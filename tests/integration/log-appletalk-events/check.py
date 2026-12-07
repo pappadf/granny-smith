@@ -91,6 +91,21 @@ def main(jsonl_path, pcap_path):
             check(False, f"frames of tresp pkt {r['f']['pkt']} have parents {parents}, not span {r['span']}")
             break
 
+    # Incoming frames name their transaction too: a request's frame, its
+    # datagram and the treq share the treq's span
+    in_reqs = [r for r in treqs if r["f"]["dir"] == "in" and "span" in r]
+    check(len(in_reqs) > 0, "no requests received")
+    ddp_by_pkt = collections.defaultdict(list)
+    for r in ddps:
+        ddp_by_pkt[r["f"]["pkt"]].append(r)
+    for r in in_reqs:
+        parents = {fr.get("parent") for fr in frame_by_pkt[r["f"]["pkt"]] if fr["f"]["type"] == "ddp"}
+        dparents = {d.get("parent") for d in ddp_by_pkt[r["f"]["pkt"]]}
+        if parents != {r["span"]} or dparents != {r["span"]}:
+            check(False, f"treq in pkt {r['f']['pkt']}: frame parents {parents}, ddp parents {dparents}, "
+                  f"not span {r['span']}")
+            break
+
     # Spans: an ATP request begins one, its responses end it
     treq_spans = {r["span"] for r in treqs if "span" in r}
     check(len(treq_spans) > 0, "treq records carry no span")
@@ -110,6 +125,19 @@ def main(jsonl_path, pcap_path):
     check(len(in_cmd) == len(calls), f"{len(calls) - len(in_cmd)} AFP calls not inside an ASP command")
     done_spans = {r.get("span") for r in dones}
     check(call_spans <= done_spans, "AFP calls with no done")
+    # AFP calls go from the workstation's node to the server's, done back:
+    # the same pair as the ASP command they run in
+    for r in calls:
+        f = r["f"]
+        if not (f.get("src") and f.get("dst") and f["src"] != f["dst"]):
+            check(False, f"AFP call from {f.get('src')} to {f.get('dst')}")
+            break
+    for r in dones:
+        f = r["f"]
+        call = next((c for c in calls if c["span"] == r.get("span")), None)
+        if call and (f.get("src"), f.get("dst")) != (call["f"]["dst"], call["f"]["src"]):
+            check(False, f"AFP done {f.get('src')}->{f.get('dst')} does not answer its call")
+            break
     names = collections.Counter(r["f"]["cmd"] for r in calls)
     check(names["Login"] == 1, f"AFP calls: {dict(names)}")
     check(names["GetSrvrParms"] >= 1, f"AFP calls: {dict(names)}")

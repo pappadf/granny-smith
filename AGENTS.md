@@ -216,7 +216,7 @@ to not break this rule in the first place.
 
 **Logpoints (`src/core/debug/debug.c`):**
 - A logpoint emits a record of class `logpoint` (an event named by its `name=`, default `logpoint`) when the CPU executes an address or range, or on a memory access, without stopping; each logpoint is its own source
-- `machine.debug.logpoints.add addr=<addr> [mode=pc|read|write|rw] [width=b|w|l] [message="…"] [name=…] [level=<n>] [kind=instant|state|counter field=…] [fields={k="template"}] [sample=n] [call=true]`; enable with `log.set class=logpoint level=3`
+- `machine.debug.logpoints.add addr=<addr> [mode=pc|read|write|rw] [width=b|w|l] [message="…"] [name=…] [level=<n>] [kind=instant|state|counter field=…] [fields={k="template"}] [sample=n] [call=true]`; a logpoint records as soon as it is added (`log.set class=logpoint level=N` lowers the class to silence the higher ones)
 - `message=` and `fields=` are fire-time templates (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `$value`, `$addr`, `$size` are per-fire bindings; `gs.fourcc`, `gs.pstr`, `gs.cstr`, `gs.mem` read guest structures
 - `call=true` on a pc logpoint makes the call a span (a `begin` at the address, an `end` at the return)
 - Entries are addressed by id: `machine.debug.logpoints.entries[<id>].remove`, ids from `machine.debug.logpoints.meta.indices('entries')`
@@ -224,7 +224,7 @@ to not break this rule in the first place.
 - Memory logpoints are implemented without slowing the fast path: covered pages are zeroed in the
   SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
 - Bus-error / exception trace ring is always on; dump with `machine.debug.exceptions [filter]`,
-  stream live as `exception` events with `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc_cpu`)
+  stream live as `exception` events with `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc601`, `ppc604`, `ppc750`)
 
 **Watchpoints (`machine.debug.watchpoints`):** a memory logpoint that **stops** the machine
 after the instruction that makes the access, instead of logging:

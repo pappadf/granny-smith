@@ -229,7 +229,7 @@ static const char *resolve_file(const log_gate_t *g) {
 // cannot be opened (the gate keeps its previous file then).
 static int gate_resolve(log_gate_t *g) {
     log_origin_t origin = LOG_ORIGIN_DEFAULT;
-    g->level = resolve_int(g, offsetof(setting_t, level), 0, &origin);
+    g->level = resolve_int(g, offsetof(setting_t, level), g->default_level, &origin);
     g->origin = (uint8_t)origin;
     g->to_stdout = (uint8_t)resolve_int(g, offsetof(setting_t, to_stdout), 1, NULL);
     g->timestamp = (uint8_t)resolve_int(g, offsetof(setting_t, timestamp), 0, NULL);
@@ -480,7 +480,8 @@ typedef struct {
     bool truncated; // an allocation failed and text was dropped
 } line_buf_t;
 
-#define LB_INIT(stack) {.p = (stack), .len = 0, .cap = sizeof(stack), .heap = false, .truncated = false}
+#define LB_INIT(stack)                                                                                                 \
+    { .p = (stack), .len = 0, .cap = sizeof(stack), .heap = false, .truncated = false }
 
 // Makes room for `need` more characters plus the NUL; false on OOM
 static bool lb_reserve(line_buf_t *b, size_t need) {
@@ -720,10 +721,16 @@ static void lb_template(line_buf_t *b, const log_event_t *ev, const log_fval_t *
 
 // === Records ================================================================================
 
-// The class a record names: its source's, or its gate's
+// The class a record names: its source's class when that is one of its
+// gate's classes (a shared gate: a ppc604 among ppc601/ppc604/ppc750), else
+// the gate's first class -- the class levels are set on.  A source of another
+// class (a SCSI target's bay, on whose behalf the bus logs) never names it.
 static const char *record_class(const log_record_t *r) {
+    const log_gate_t *g = r->gate;
     const char *cls = (r->src && s_hooks && s_hooks->source_class) ? s_hooks->source_class(r->src) : NULL;
-    return cls ? cls : log_gate_class(r->gate);
+    if (cls && gate_has_class(g, cls))
+        return cls;
+    return log_gate_class(g);
 }
 
 // The site's file relative to src/ ("core/peripherals/scsi_bus.c")

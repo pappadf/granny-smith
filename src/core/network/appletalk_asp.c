@@ -189,14 +189,26 @@ void asp_set_client(const asp_client_t *client, void *ctx) {
     g_asp_server->services[0].client_ctx = client ? ctx : NULL;
 }
 
-static uint32_t asp_client_command(asp_service_t *svc, uint16_t session_ref, uint8_t opcode, const uint8_t *in,
-                                   int in_len, uint8_t *out, int out_max, int *out_len, uint32_t span) {
+// The workstation node of the command running now (0: none)
+static uint8_t g_asp_cmd_node;
+
+uint8_t asp_command_node(void) {
+    return g_asp_cmd_node;
+}
+
+// Runs one command of a session with workstation `node` through the service's client
+static uint32_t asp_client_command(asp_service_t *svc, uint16_t session_ref, uint8_t node, uint8_t opcode,
+                                   const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len,
+                                   uint32_t span) {
     *out_len = 0;
     if (!svc->client || !svc->client->on_command)
         return AFPERR_CallNotSupported; // nothing serves commands
     g_asp_running++;
     uint32_t prev = atalk_log_set_parent(span); // the AFP call runs inside the command
+    uint8_t prev_node = g_asp_cmd_node; // a replay may nest inside another command
+    g_asp_cmd_node = node;
     uint32_t r = svc->client->on_command(svc->client_ctx, session_ref, opcode, in, in_len, out, out_max, out_len);
+    g_asp_cmd_node = prev_node;
     atalk_log_set_parent(prev);
     g_asp_running--;
     return r;
@@ -549,8 +561,8 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         } else {
             memcpy(combined, w->afp_params, (size_t)w->afp_params_len);
             memcpy(combined + w->afp_params_len, w->write_buf, (size_t)w->write_len);
-            afp_result = asp_client_command(s->service, s->sess_ref, w->afp_opcode, combined, (int)combined_len,
-                                            afp_out, (int)sizeof(afp_out), &afp_len, w->span);
+            afp_result = asp_client_command(s->service, s->sess_ref, s->client_node, w->afp_opcode, combined,
+                                            (int)combined_len, afp_out, (int)sizeof(afp_out), &afp_len, w->span);
             free(combined);
             // A write is not replayed (its data is gone): one the client cannot
             // finish now fails.
@@ -764,9 +776,9 @@ static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp
     // commands run one at a time, to completion, on the worker thread.
     uint8_t *afp_out = g_asp->reply_buf;
     int afp_len = 0;
-    uint32_t result = asp_client_command(s->service, s->sess_ref, opcode, (cmd_len > 0) ? (cmd + 1) : NULL,
-                                         (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out, max_packets * ATP_MAX_ATP_PAYLOAD,
-                                         &afp_len, span);
+    uint32_t result = asp_client_command(s->service, s->sess_ref, s->client_node, opcode,
+                                         (cmd_len > 0) ? (cmd + 1) : NULL, (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out,
+                                         max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len, span);
     LOG(6, "ASP Command result: opcode=0x%02X result=0x%08X replyLen=%d", opcode, result, afp_len);
     if (result == ASP_RESULT_DEFERRED) {
         if (replay)

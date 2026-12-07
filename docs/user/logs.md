@@ -391,7 +391,18 @@ machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state 
   lane in the Timeline (above, the task that is running).
 - `call=true` on an address logpoint turns a guest call into a bar: it
   begins at the address and ends when the call returns.
-- `sample=n` records only every n-th hit; `level=` sets its level.
+- `sample=n` records only every n-th hit (n from 1); `level=` sets its
+  level (0 to 99).
+
+A logpoint records as soon as it is added, and prints its line in the
+Terminal too; `log.set class=logpoint level=2` silences every logpoint
+above level 2, and `log.set class=logpoint stdout=false` keeps them out of
+the Terminal. Each logpoint is an entry under
+`machine.debug.logpoints.entries`, whose `mode` is what it watches (pc,
+read, write) and whose `kind` is the kind of record it makes.
+
+From the Terminal, `fields={selector="${gs.mem(machine.cpu.a7 + 4, 2)}"}`
+gives a map; its values stay templates until each hit.
 
 See [Debugger](debugger.md) for logpoints in general.
 
@@ -435,7 +446,7 @@ records of separate machines in one file can be told apart.
 
 | Area | Class | Events |
 |---|---|---|
-| Processor | `m68000` ... `m68040`, `ppc601` | `exception` (each exception and its frame), `irq` (the interrupt level, a state) |
+| Processor | `m68000` ... `m68040`, `ppc601`, `ppc604`, `ppc750` | `exception` (each exception, with its fault address on a bus or address error), `irq` (the interrupt level, a state) |
 | SCSI | `scsi_bus` | `select`, `cmd` ... `done`, `phase` (level 4), `data` (level 4), `reset`, `signal` (level 5) |
 | SCSI controllers | `ncr53c96`, `mesh`, `sym53c825` | `op` ... `op_end` (`run` ... `halt` on the 53C825) |
 | LocalTalk | `atalk_llap` | `frame`, `drop`, `rts_timeout` |

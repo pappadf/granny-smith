@@ -9,6 +9,7 @@
 #include "host_keys.h"
 #include "log.h"
 #include "machine_profile.h"
+#include "mouse.h"
 #include "object.h"
 #include "object_order.h"
 #include "scheduler.h"
@@ -30,8 +31,9 @@ LOG_EVENT_EX(key_ev, host_keyboard, 2, "key", LOG_INSTANT, (.doc = "A host key w
              F_X8(code), F_BOOL(down))
 static const char *const k_mouse_actions[] = {"move", "down", "up", NULL};
 LOG_EVENT_EX(mouse_ev, host_mouse, 2, "mouse", LOG_INSTANT,
-             (.doc = "The host mouse moved, or its button went down or up"), "mouse {action} {x},{y} {mode}",
-             F_ENUM(action, k_mouse_actions), F_I32(x), F_I32(y), F_STR(mode))
+             (.doc = "The host mouse moved (a position, or a delta in hw mode), or its button went down or up "
+                     "where the moves left it"),
+             "mouse {action} {x},{y} {mode}", F_ENUM(action, k_mouse_actions), F_I32(x), F_I32(y), F_STR(mode))
 
 // Spacing between the key events keyboard.type() queues, in nanoseconds.
 // A real keyboard reports two key transitions in one Talk R0 only when both
@@ -59,6 +61,7 @@ struct host_input {
     int budget; // key-transition bytes this machine's queue holds
     struct object *node; // machine.input; its children keyboard and mouse
     struct object *keyboard, *mouse; // the children, the input events' sources
+    int mouse_x, mouse_y; // the host pointer's position as the moves gave it, for button records
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB
@@ -419,6 +422,21 @@ void host_input_log_key(host_input_t *hi, int adb_code, bool down) {
 }
 
 void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char *mode) {
-    if (hi)
-        log_event(&mouse_ev, hi->mouse, (unsigned)action, x, y, mode ? mode : "");
+    if (!hi)
+        return;
+    if (action == HOST_MOUSE_MOVE) {
+        // A relative (hw) move carries a delta; every other mode a position
+        if (input_mouse_mode_parse(mode) == MOUSE_ROUTE_HW) {
+            hi->mouse_x += x;
+            hi->mouse_y += y;
+        } else {
+            hi->mouse_x = x;
+            hi->mouse_y = y;
+        }
+    } else {
+        // A button has no position of its own: it acts where the moves left it
+        x = hi->mouse_x;
+        y = hi->mouse_y;
+    }
+    log_event(&mouse_ev, hi->mouse, (unsigned)action, x, y, mode ? mode : "");
 }

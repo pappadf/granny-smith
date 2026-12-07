@@ -10,9 +10,17 @@
 //   EPOCH   {type, epoch}
 //   SITE    {type, id, level, kind, nfields, line} + file, class, event,
 //           template, value, duration, from, to; then per field
-//           {type, flags | width << 8, nnames} + name + nnames enum names
-//           kind is a log_kind_t, or LOG_WIRE_KIND_TEXT for a free-text site
-//   SOURCE  {type, id} + path, class
+//           {type, flags | width << 8, nnames} + name + nnames enum names;
+//           then {nclasses} + the gate's class names.
+//           kind is a log_kind_t, or LOG_WIRE_KIND_TEXT for a free-text site;
+//           class is the gate's first class
+//   SOURCE  {type, id} + path, class; class is the source object's own
+//           (a SCSI target's bay is scsi_device)
+//   A record's class: its SOURCE's class when that is one of its SITE's
+//   classes (a ppc604 CPU on the shared ppc601/ppc604/ppc750 gate), else
+//   the SITE's class (the bus's records on a target's bay are scsi_bus's);
+//   a record with no source is of the SITE's class.  The text and JSON-lines
+//   sinks apply the same rule.
 //   RECORD  {type, site, source, span, parent, level, pc, instr lo, instr hi,
 //           time_ns (f64)} + values: a free-text record carries its text (a
 //           string); an event one value per field, numbers 8 bytes (integers

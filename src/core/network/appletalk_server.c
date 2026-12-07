@@ -103,11 +103,13 @@ static const char *const s_afp_results[] = {"NoErr",
                                             "deferred",
                                             NULL};
 #define AFP_RESULT_DEFERRED_INDEX 41
-LOG_EVENT_EX(afp_ev_call, atalk_afp, 3, "call", LOG_BEGIN, (.doc = "An AFP call; ends with done"),
-             "{cmd} sess={sess} len={bytes}", F_U16(sess), F_ENUM(cmd, s_afp_cmds), F_U32(bytes))
-LOG_EVENT_EX(afp_ev_done, atalk_afp, 3, "done", LOG_END, (.doc = "An AFP call's result and reply size"),
+LOG_EVENT_EX(afp_ev_call, atalk_afp, 3, "call", LOG_BEGIN,
+             (.from = "src", .to = "dst", .doc = "An AFP call, workstation to server; ends with done"),
+             "{cmd} sess={sess} len={bytes}", F_U16(sess), F_ENUM(cmd, s_afp_cmds), F_U32(bytes), F_U8(src), F_U8(dst))
+LOG_EVENT_EX(afp_ev_done, atalk_afp, 3, "done", LOG_END,
+             (.from = "src", .to = "dst", .doc = "An AFP call's result and reply size, server to workstation"),
              "{cmd} {result} reply={bytes}", F_U16(sess), F_ENUM(cmd, s_afp_cmds), F_ENUM(result, s_afp_results),
-             F_U32(bytes))
+             F_U32(bytes), F_U8(src), F_U8(dst))
 
 // The index of an AFP result code in s_afp_results (the code itself when
 // it is not there)
@@ -2700,8 +2702,10 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
     }
     afp_req_t req = {.ctx = &ctx, .in = in, .in_len = in_len, .out = out, .out_max = out_max};
     LOG(10, "AFP >> %s (0x%02X) in_len=%d session=0x%04X", handler->name, opcode, in_len, session_id);
+    // The call travels from the workstation's node to the server's
+    unsigned ws = asp_command_node();
     uint32_t span = log_event_in(&afp_ev_call, atalk_afp_object(), atalk_log_parent(), (unsigned)session_id,
-                                 (unsigned)opcode, (unsigned)in_len);
+                                 (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
     afp_remote_command_begin();
     uint32_t result = handler->handler(&req);
     // A remote volume did not have what the command needed: it runs again
@@ -2709,7 +2713,7 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
     if (afp_remote_command_deferred()) {
         LOG(3, "AFP << %s deferred: waiting for remote data", handler->name);
         log_event_end(&afp_ev_done, atalk_afp_object(), span, (unsigned)session_id, (unsigned)opcode,
-                      afp_result_index(ASP_RESULT_DEFERRED), 0u);
+                      afp_result_index(ASP_RESULT_DEFERRED), 0u, (unsigned)ATALK_HOST_NODE, ws);
         return ASP_RESULT_DEFERRED;
     }
     if (afp_remote_command_failed()) {
@@ -2720,7 +2724,7 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
     if (out_len)
         *out_len = req.out_len;
     log_event_end(&afp_ev_done, atalk_afp_object(), span, (unsigned)session_id, (unsigned)opcode,
-                  afp_result_index(result), (unsigned)req.out_len);
+                  afp_result_index(result), (unsigned)req.out_len, (unsigned)ATALK_HOST_NODE, ws);
     return result;
 }
 

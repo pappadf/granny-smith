@@ -181,7 +181,7 @@ static void post_interrupt(scsi_53c96_t *c, uint8_t bits) {
         c->op_span = 0;
         scsi_bus_set_op_span(c->bus, 0);
     }
-    LOG(3, "post int $%02X (intr=$%02X)", bits, c->intr);
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "post int $%02X (intr=$%02X)", bits, c->intr);
     set_int(c, true);
 }
 
@@ -193,7 +193,7 @@ static void post_interrupt(scsi_53c96_t *c, uint8_t bits) {
 // chip's own `command` register names.
 static void select_timed_out(void *chip) {
     scsi_53c96_t *c = (scsi_53c96_t *)chip;
-    LOG(3, "select timeout fires (dest=%u)", c->dest_id);
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "select timeout fires (dest=%u)", c->dest_id);
     c->seq_step = 0; // no progress through the selection algorithm
     post_interrupt(c, IR_DISCONNECT);
 }
@@ -284,7 +284,7 @@ void scsi_53c96_reset(scsi_53c96_t *c) {
 static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
     uint8_t code = cmd & 0x7F;
     bool dma = (cmd & 0x80) != 0;
-    LOG(3, "53C96 command $%02X (dest=%u)", cmd, c->dest_id);
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "53C96 command $%02X (dest=%u)", cmd, c->dest_id);
     if (log_event_on(&ncr96_ev_op)) {
         int op = code == 0x41   ? 0
                  : code == 0x42 ? 1
@@ -503,7 +503,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
                     post_interrupt(c, IR_FUNC_COMPLETE | IR_BUS_SERVICE);
                 }
             } else {
-                LOG(2, "53C96 transfer info in unhandled phase %d", ph);
+                LOG_OBJ(scsi_bus_controller_object(c->bus), 2, "53C96 transfer info in unhandled phase %d", ph);
                 post_interrupt(c, IR_ILL_CMD);
             }
         } else if (code == 0x11) {
@@ -536,7 +536,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
         // Commands from a mode group the chip is not in raise the
         // illegal-command interrupt.
         post_interrupt(c, IR_ILL_CMD);
-        LOG(2, "53C96 illegal/unimplemented command $%02X", cmd);
+        LOG_OBJ(scsi_bus_controller_object(c->bus), 2, "53C96 illegal/unimplemented command $%02X", cmd);
         break;
     }
 }
@@ -612,7 +612,7 @@ uint8_t scsi_53c96_read(scsi_53c96_t *c, uint32_t reg) {
     if (!c)
         return 0;
     uint8_t v = reg_read_body(c, reg, false);
-    LOG(5, "rd reg %X -> %02X", reg & 0xF, v);
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 5, "rd reg %X -> %02X", reg & 0xF, v);
     return v;
 }
 
@@ -623,7 +623,7 @@ uint8_t scsi_53c96_peek(scsi_53c96_t *c, uint32_t reg) {
 void scsi_53c96_write(scsi_53c96_t *c, uint32_t reg, uint8_t value) {
     if (!c)
         return;
-    LOG(5, "wr reg %X = %02X", reg & 0xF, value);
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 5, "wr reg %X = %02X", reg & 0xF, value);
     switch (reg & 0xF) {
     case R_XFER_LO:
         c->xfer_count = (uint16_t)((c->xfer_count & 0xFF00) | value);
@@ -666,7 +666,7 @@ void scsi_53c96_write(scsi_53c96_t *c, uint32_t reg, uint8_t value) {
         c->clock_conv = value & 0x07;
         break;
     case R_TEST:
-        LOG(2, "53C96 test-mode write $%02X ignored", value);
+        LOG_OBJ(scsi_bus_controller_object(c->bus), 2, "53C96 test-mode write $%02X ignored", value);
         break;
     case R_CONFIG2:
         c->config2 = value;
@@ -795,7 +795,7 @@ static uint8_t pdma_in_byte(scsi_53c96_t *c) {
         return 0;
     if (!scsi_pop_data_in_byte(c->bus, &b)) {
         // Target ran out before the count — short transfer.
-        LOG(3, "pdma-in short transfer (counter=%u)", c->counter_live);
+        LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "pdma-in short transfer (counter=%u)", c->counter_live);
         scsi_external_data_in_complete(c->bus);
         refresh_phase(c);
         c->xfer_mode = XFER_IDLE;
@@ -816,7 +816,7 @@ static uint8_t pdma_in_byte(scsi_53c96_t *c) {
         // System 7.5 SCSI Manager does) must see the new one, or it waits
         // for a second interrupt that never comes.
         c->xfer_int_done = 1;
-        LOG(3, "pdma-in count done (residual=%u)", c->xfer_residual);
+        LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "pdma-in count done (residual=%u)", c->xfer_residual);
         for (uint32_t r = c->xfer_residual; r > 0; r--) {
             uint8_t rb = 0;
             if (!scsi_pop_data_in_byte(c->bus, &rb))
@@ -975,7 +975,8 @@ void scsi_53c96_dma_end_if_short(scsi_53c96_t *c, int moved, bool mem_to_scsi, b
 void scsi_53c96_dma_short_transfer(scsi_53c96_t *c) {
     if (!c || !c->bus || c->xfer_mode != XFER_DATA_IN)
         return;
-    LOG(3, "dma short transfer: target left the data phase (counter=%u)", c->counter_live);
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "dma short transfer: target left the data phase (counter=%u)",
+            c->counter_live);
     scsi_external_data_in_complete(c->bus);
     refresh_phase(c);
     c->xfer_mode = XFER_IDLE;

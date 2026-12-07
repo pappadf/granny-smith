@@ -228,7 +228,7 @@ static void mesh_select_timed_out(void *ctx) {
     mesh_t *m = (mesh_t *)ctx;
     if (!m)
         return;
-    LOG(2, "select timed out after %u ms", (unsigned)m->sel_timeout * 10u);
+    LOG_OBJ(scsi_bus_controller_object(m->bus), 4, "select timed out after %u ms", (unsigned)m->sel_timeout * 10u);
     m->connected = 0;
     raise_exception(m, EXC_SELTO);
 }
@@ -249,7 +249,7 @@ static void fifo_clear(mesh_t *m) {
 
 static void fifo_push(mesh_t *m, uint8_t v) {
     if (!byte_fifo_push(&m->fifo, v))
-        LOG(1, "FIFO overflow (byte $%02X dropped)", v);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 1, "FIFO overflow (byte $%02X dropped)", v);
 }
 
 static uint8_t fifo_pop(mesh_t *m) {
@@ -300,11 +300,13 @@ static void msgout_complete(mesh_t *m) {
         return; // more bytes still to come; nothing consumed
     int target = m->dest_id & 7;
     if (r.sdtr)
-        LOG(2, "SDTR offer answered (period=%u offset=%u): target %d", r.period, r.offset, target);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "SDTR offer answered (period=%u offset=%u): target %d", r.period,
+                r.offset, target);
     if (r.wdtr)
-        LOG(2, "WDTR offer answered %s: target %d", r.wide ? "16-bit" : "8-bit", target);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "WDTR offer answered %s: target %d", r.wide ? "16-bit" : "8-bit",
+                target);
     if (r.rejected)
-        LOG(2, "MESSAGE REJECT from initiator: target %d", target);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "MESSAGE REJECT from initiator: target %d", target);
 }
 
 // ============================================================
@@ -328,9 +330,9 @@ static void pump_out(mesh_t *m) {
         }
         uint8_t b = fifo_pop(m);
         if (m->active == CMD_MSGOUT) {
-            LOG(3, "msgout byte $%02X absorbed", b);
+            LOG_OBJ(scsi_bus_controller_object(m->bus), 4, "msgout byte $%02X absorbed", b);
             if (!scsi_msg_collect(&m->msg, b))
-                LOG(1, "message-out overflow (byte $%02X dropped)", b);
+                LOG_OBJ(scsi_bus_controller_object(m->bus), 1, "message-out overflow (byte $%02X dropped)", b);
         } else if (m->bus) {
             scsi_push_data_out_byte(m->bus, b);
         }
@@ -515,7 +517,8 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
     uint8_t cmd = value & 0x0Fu;
     bool dma = (value & SEQ_DMA_MODE) != 0;
     m->sequence = value;
-    LOG(3, "sequence $%02X (count=%u fifo=%u conn=%d)", value, count, byte_fifo_count(&m->fifo), m->connected);
+    LOG_OBJ(scsi_bus_controller_object(m->bus), 4, "sequence $%02X (count=%u fifo=%u conn=%d)", value, count,
+            byte_fifo_count(&m->fifo), m->connected);
     if (log_event_on(&mesh_ev_op) && cmd >= CMD_ARBITRATE && cmd <= CMD_BUSFREE) {
         m->op_span = log_event(&mesh_ev_op, scsi_bus_controller_object(m->bus), (unsigned)cmd, (unsigned)count,
                                (int)dma, (int)((value & SEQ_ATN) != 0));
@@ -558,14 +561,15 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         if (!m->bus || !scsi_external_select(m->bus, target)) {
             // Nobody home.  Report it after the period the driver programmed,
             // NOT inside this register write -- see mesh_select_timed_out.
-            LOG(2, "select %d: nobody answered, waiting out the period", target);
+            LOG_OBJ(scsi_bus_controller_object(m->bus), 4, "select %d: nobody answered, waiting out the period",
+                    target);
             m->connected = 0;
             scsi_bus_arm_select_timeout(m->bus, mesh_select_timeout_ns(m));
             return;
         }
         // A target answered, so any wait from a previous attempt is moot.
         scsi_bus_cancel_select_timeout(m->bus);
-        LOG(2, "select %d: connected", target);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "select %d: connected", target);
         m->connected = 1;
         m->active = 0; // a parked transfer command is superseded
         m->active_dma = 0;
@@ -627,9 +631,10 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         } else {
             pump_in(m);
         }
-        LOG(3, "datain first bytes: %02X %02X %02X %02X (fifo_n=%u remaining=%u)", byte_fifo_peek(&m->fifo, 0),
-            byte_fifo_peek(&m->fifo, 1), byte_fifo_peek(&m->fifo, 2), byte_fifo_peek(&m->fifo, 3),
-            byte_fifo_count(&m->fifo), m->remaining);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 4,
+                "datain first bytes: %02X %02X %02X %02X (fifo_n=%u remaining=%u)", byte_fifo_peek(&m->fifo, 0),
+                byte_fifo_peek(&m->fifo, 1), byte_fifo_peek(&m->fifo, 2), byte_fifo_peek(&m->fifo, 3),
+                byte_fifo_count(&m->fifo), m->remaining);
         return;
 
     case CMD_STATUS: {
@@ -650,7 +655,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
             // a UNIT ATTENTION and then polls `interrupt & 1`; with the
             // exception alone it spins there forever and never boots
             // (Rhapsody DR2 from the internal disk).
-            LOG(2, "STATUS sequence outside status phase");
+            LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "STATUS sequence outside status phase");
             raise_exception(m, EXC_PHASEMM);
             raise_int(m, INT_CMDDONE);
             return;
@@ -694,7 +699,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         }
         int msg = m->bus ? scsi_external_message_byte(m->bus) : -1;
         if (msg < 0) {
-            LOG(2, "MSGIN sequence outside message phase");
+            LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "MSGIN sequence outside message phase");
             raise_exception(m, EXC_PHASEMM);
             raise_int(m, INT_CMDDONE); // the sequence ends (see CMD_STATUS)
             return;
@@ -827,7 +832,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         return;
 
     default:
-        LOG(1, "unknown sequence command $%02X", value);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 1, "unknown sequence command $%02X", value);
         return;
     }
 }
@@ -855,7 +860,7 @@ static uint8_t mesh_read_inner(mesh_t *m, uint32_t offset, bool peek);
 
 uint8_t mesh_read(mesh_t *m, uint32_t offset) {
     uint8_t v = mesh_read_inner(m, offset, false);
-    LOG(4, "read reg %u -> $%02X", (offset >> 4) & 0xFu, v);
+    LOG_OBJ(scsi_bus_controller_object(m->bus), 4, "read reg %u -> $%02X", (offset >> 4) & 0xFu, v);
     return v;
 }
 
@@ -929,7 +934,7 @@ static uint8_t mesh_read_inner(mesh_t *m, uint32_t offset, bool peek) {
 void mesh_write(mesh_t *m, uint32_t offset, uint8_t value) {
     uint32_t idx = (offset >> 4) & 0xFu;
     if (idx != MR_SEQUENCE)
-        LOG(4, "write reg %u = $%02X", idx, value);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 4, "write reg %u = $%02X", idx, value);
     switch (idx) {
     case MR_COUNT_LO:
         m->remaining = (m->remaining & 0xFF00u) | value;
@@ -961,7 +966,7 @@ void mesh_write(mesh_t *m, uint32_t offset, uint8_t value) {
     case MR_BUS_STATUS1:
         if (value & BS1_RST) {
             // SCSI bus reset: everything back to bus-free.
-            LOG(2, "bus reset via bus_status1");
+            LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "bus reset via bus_status1");
             if (m->bus) {
                 scsi_external_release(m->bus);
                 scsi_bus_reset(m->bus, "mesh RST"); // also abandons any armed select time-out
@@ -1012,7 +1017,7 @@ void mesh_write(mesh_t *m, uint32_t offset, uint8_t value) {
         m->sel_timeout = value;
         break;
     default:
-        LOG(1, "write to read-only register %u = $%02X", idx, value);
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 1, "write to read-only register %u = $%02X", idx, value);
         break;
     }
 }

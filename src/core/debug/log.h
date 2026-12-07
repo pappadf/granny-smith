@@ -65,6 +65,7 @@ typedef struct log_gate {
     uint8_t jsonl; // the file sink takes JSON lines, not text
     uint8_t origin; // log_origin_t of `level`
     uint8_t registered; // linked into the gate list
+    int default_level; // the level with no setting (0 for all but the logpoint gate)
     const char *name; // the gate's identifier (its class, or the shared code's name)
     const char *classes[LOG_GATE_MAX_CLASSES]; // the class names it gates (NULL-terminated)
     const char *role; // the classes' role tag, or NULL
@@ -205,20 +206,34 @@ typedef struct log_event {
 } log_event_t;
 
 // Field declaration helpers
-#define F_U8(n)        {.name = #n, .type = LOG_FT_U32, .width = 1}
-#define F_U16(n)       {.name = #n, .type = LOG_FT_U32, .width = 2}
-#define F_U32(n)       {.name = #n, .type = LOG_FT_U32, .width = 4}
-#define F_X8(n)        {.name = #n, .type = LOG_FT_U32, .width = 1, .flags = LOG_FF_HEX}
-#define F_X16(n)       {.name = #n, .type = LOG_FT_U32, .width = 2, .flags = LOG_FF_HEX}
-#define F_X32(n)       {.name = #n, .type = LOG_FT_U32, .width = 4, .flags = LOG_FF_HEX}
-#define F_I32(n)       {.name = #n, .type = LOG_FT_I32, .width = 4}
-#define F_U64(n)       {.name = #n, .type = LOG_FT_U64, .width = 8}
-#define F_I64(n)       {.name = #n, .type = LOG_FT_I64, .width = 8}
-#define F_F64(n)       {.name = #n, .type = LOG_FT_F64, .width = 8}
-#define F_BOOL(n)      {.name = #n, .type = LOG_FT_BOOL, .width = 1}
-#define F_ENUM(n, tbl) {.name = #n, .type = LOG_FT_ENUM, .width = 4, .names = (tbl)}
-#define F_STR(n)       {.name = #n, .type = LOG_FT_STR}
-#define F_BYTES(n)     {.name = #n, .type = LOG_FT_BYTES}
+#define F_U8(n)                                                                                                        \
+    { .name = #n, .type = LOG_FT_U32, .width = 1 }
+#define F_U16(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_U32, .width = 2 }
+#define F_U32(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_U32, .width = 4 }
+#define F_X8(n)                                                                                                        \
+    { .name = #n, .type = LOG_FT_U32, .width = 1, .flags = LOG_FF_HEX }
+#define F_X16(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_U32, .width = 2, .flags = LOG_FF_HEX }
+#define F_X32(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_U32, .width = 4, .flags = LOG_FF_HEX }
+#define F_I32(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_I32, .width = 4 }
+#define F_U64(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_U64, .width = 8 }
+#define F_I64(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_I64, .width = 8 }
+#define F_F64(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_F64, .width = 8 }
+#define F_BOOL(n)                                                                                                      \
+    { .name = #n, .type = LOG_FT_BOOL, .width = 1 }
+#define F_ENUM(n, tbl)                                                                                                 \
+    { .name = #n, .type = LOG_FT_ENUM, .width = 4, .names = (tbl) }
+#define F_STR(n)                                                                                                       \
+    { .name = #n, .type = LOG_FT_STR }
+#define F_BYTES(n)                                                                                                     \
+    { .name = #n, .type = LOG_FT_BYTES }
 
 void log_event_register(log_event_t *ev);
 // Removes an event made at run time (a logpoint's) from the registry.
@@ -381,7 +396,11 @@ typedef struct log_setting {
 } log_setting_t;
 
 #define LOG_LEVEL_INHERIT (-2)
-#define LOG_SETTING_NONE  {.level = -1, .to_stdout = -1, .timestamp = -1, .show_pc = -1, .file = NULL, .jsonl = -1}
+// A level every site passes: the logpoint gate's default, since a logpoint is
+// itself the request to record (a logpoint's own level is at most this)
+#define LOG_LEVEL_ALL 99
+#define LOG_SETTING_NONE                                                                                               \
+    { .level = -1, .to_stdout = -1, .timestamp = -1, .show_pc = -1, .file = NULL, .jsonl = -1 }
 
 // Applies `s` to class `name` (every gate carrying it).  0, or -1 with errno
 // (EINVAL: no gate carries that class; or as fopen set it).
@@ -437,8 +456,12 @@ void log_set_stdout_sink(log_sink_fn fn, void *user);
 // epoch before first use.
 typedef struct log_record_sink {
     void (*epoch)(uint32_t epoch, void *user);
+    // `gate` is the site's: a record's class is its source's class when
+    // that is one of the gate's classes, else the gate's first
     void (*define_site)(uint32_t id, const log_site_t *site, const log_gate_t *gate, const log_event_t *ev, int level,
                         void *user);
+    // `cls` is the source object's own class (a SCSI target's scsi_device),
+    // which may differ from the class of the records emitted on it
     void (*define_source)(uint32_t id, const char *path, const char *cls, void *user);
     void (*record)(const log_record_t *r, uint32_t site_id, uint32_t source_id, void *user);
     bool wants_text; // render declared events' text for it

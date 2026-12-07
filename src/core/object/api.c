@@ -69,8 +69,10 @@ static bool emit_json(const value_t *v, const char *path, char *out_buf, size_t 
 //
 // One JSON document read with the one reader (json_value_parse): an array
 // of primitive values (numbers, strings, booleans, null) is positional; an
-// object of them is named.  Nested containers are not argument shapes the
-// methods declare; they are refused rather than guessed at.  Returns 0 on
+// object of them is named.  A named argument may also be an object of
+// primitives, for a map-typed argument (logpoints.add's fields=).  Other
+// nesting is not an argument shape the methods declare; it is refused
+// rather than guessed at.  Returns 0 on
 // success and writes `*out_argv` (heap-allocated, caller frees with
 // free_args), `*out_argc` and, for the object form, the parallel
 // `*out_names`.
@@ -95,6 +97,18 @@ static void free_arg_names(char **names, int argc) {
 // True for the kinds an argument may be: what a JSON scalar parses to.
 static bool arg_is_scalar(const value_t *v) {
     return v->kind == VK_NONE || v->kind == VK_BOOL || v->kind == VK_INT || v->kind == VK_FLOAT || v->kind == VK_STRING;
+}
+
+// True for a named argument's value: a scalar, or a map of scalars
+static bool arg_is_named_value(const value_t *v) {
+    if (arg_is_scalar(v))
+        return true;
+    if (v->kind != VK_MAP)
+        return false;
+    for (size_t i = 0; i < v->map.len; i++)
+        if (!arg_is_scalar(&v->map.entries[i].val))
+            return false;
+    return true;
 }
 
 static int json_parse_args(const char *json, value_t **out_argv, int *out_argc, char ***out_names) {
@@ -122,7 +136,7 @@ static int json_parse_args(const char *json, value_t **out_argv, int *out_argc, 
     }
     for (size_t i = 0; i < n; i++) {
         value_t *v = named ? &doc.map.entries[i].val : &doc.list.items[i];
-        if (!arg_is_scalar(v)) {
+        if (named ? !arg_is_named_value(v) : !arg_is_scalar(v)) {
             free(argv);
             free(names);
             value_free(&doc);
@@ -173,7 +187,8 @@ int object_eval(const char *path, const char *args_json, char *out_buf, size_t o
     } else if (!node_valid(n = object_resolve(object_root(), path))) {
         v = val_err("path '%s' did not resolve", path);
     } else if (args_json && *args_json && json_parse_args(args_json, &argv, &argc, &arg_names) < 0) {
-        v = val_err("args_json must be a JSON array of primitives or an object of named arguments");
+        v = val_err("args_json must be a JSON array of primitives or an object of named arguments (each a primitive "
+                    "or an object of primitives)");
     } else if (arg_names && (!n.member || n.member->kind != MK_METHOD)) {
         // Method paths always dispatch via node_call. Attribute paths route
         // to node_set when args carry exactly one value, otherwise node_get.

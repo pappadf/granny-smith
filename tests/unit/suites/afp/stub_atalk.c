@@ -28,6 +28,12 @@ void asp_set_client(const asp_client_t *client, void *ctx) {
     (void)client, (void)ctx;
 }
 
+// The workstation of the command running now: the suite calls the server
+// directly, with no ASP command around it
+uint8_t asp_command_node(void) {
+    return 0;
+}
+
 // One registry of one entity: "Taken" is refused, as another machine holding
 // the name would make it (the rename tests).
 int atalk_nbp_publish(atalk_nbp_entry_t **entry, const atalk_nbp_service_desc_t *desc) {

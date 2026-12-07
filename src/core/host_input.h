@@ -62,7 +62,9 @@ struct object *host_mouse_attach(struct object *input, host_input_t *hi);
 void host_input_log_key(host_input_t *hi, int adb_code, bool down);
 
 // Emits the `mouse` event on machine.input.mouse: a HOST_MOUSE_* action at
-// (x, y), routed by `mode` (hi may be NULL)
+// (x, y), routed by `mode` (hi may be NULL).  A move's x, y are its own (a
+// delta in hw mode); a button's are ignored and the position the moves
+// left is recorded instead
 void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char *mode);
 
 // A keyboard-and-mouse controller that takes the host's input itself (the

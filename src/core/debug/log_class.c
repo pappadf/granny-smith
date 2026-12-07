@@ -25,6 +25,8 @@
 #include "event/event.h"
 
 #include <errno.h>
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,22 +76,73 @@ static bool collect_class(struct object *o, const member_t *via, const char *pat
 
 // === log.set ===================================================================
 
-// Prints one gate's resolved settings
-static void print_gate(log_gate_t *g) {
-    out_printf("%s", g->classes[0] ? g->classes[0] : g->name);
-    for (int i = 1; i < LOG_GATE_MAX_CLASSES && g->classes[i]; i++)
-        out_printf(",%s", g->classes[i]);
-    static const char *const from[] = {"default", "role", "class"};
-    out_printf(" role=%s level=%d (%s) stdout=%s file=%s format=%s ts=%s pc=%s\n", g->role ? g->role : "-", g->level,
-               from[g->origin < 3 ? g->origin : 0], g->to_stdout ? "on" : "off", g->file_path ? g->file_path : "off",
-               g->jsonl ? "jsonl" : "text", g->timestamp ? "on" : "off", g->show_pc ? "on" : "off");
+// A growing text: log.set's summary, one line per gate it changed
+typedef struct {
+    char *p;
+    size_t len, cap;
+    bool failed; // out of memory: the summary is incomplete
+} summary_t;
+
+// Appends formatted text to the summary
+static void summary_printf(summary_t *t, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (n < 0 || t->failed)
+        return;
+    // Grow to fit the text and its terminator
+    if (t->len + (size_t)n + 1 > t->cap) {
+        size_t cap = t->cap ? t->cap : 256;
+        while (cap < t->len + (size_t)n + 1)
+            cap *= 2;
+        char *p = realloc(t->p, cap);
+        if (!p) {
+            t->failed = true;
+            return;
+        }
+        t->p = p;
+        t->cap = cap;
+    }
+    va_start(ap, fmt);
+    vsnprintf(t->p + t->len, t->cap - t->len, fmt, ap);
+    va_end(ap);
+    t->len += (size_t)n;
 }
 
-// log_foreach_gate callback: print the gates whose role matches
-static void print_role_cb(log_gate_t *g, void *ud) {
-    const char *role = ud;
-    if (g->role && strcmp(g->role, role) == 0)
-        print_gate(g);
+// Appends one gate's resolved settings to the summary, a line each
+static void summary_gate(summary_t *t, log_gate_t *g) {
+    if (t->len)
+        summary_printf(t, "\n");
+    summary_printf(t, "%s", g->classes[0] ? g->classes[0] : g->name);
+    for (int i = 1; i < LOG_GATE_MAX_CLASSES && g->classes[i]; i++)
+        summary_printf(t, ",%s", g->classes[i]);
+    static const char *const from[] = {"default", "role", "class"};
+    summary_printf(t, " role=%s level=%d (%s) stdout=%s file=%s format=%s ts=%s pc=%s", g->role ? g->role : "-",
+                   g->level, from[g->origin < 3 ? g->origin : 0], g->to_stdout ? "on" : "off",
+                   g->file_path ? g->file_path : "off", g->jsonl ? "jsonl" : "text", g->timestamp ? "on" : "off",
+                   g->show_pc ? "on" : "off");
+}
+
+// log.set's result: the summary as a string (the caller shows it, the
+// terminal by printing it), freed here
+static value_t summary_result(summary_t *t) {
+    value_t r = t->p && !t->failed ? val_str(t->p) : val_none();
+    free(t->p);
+    return r;
+}
+
+// The role whose gates a summary collects, and the summary
+typedef struct {
+    const char *role;
+    summary_t *t;
+} role_summary_t;
+
+// log_foreach_gate callback: summarise the gates whose role matches
+static void summary_role_cb(log_gate_t *g, void *ud) {
+    role_summary_t *rs = ud;
+    if (g->role && strcmp(g->role, rs->role) == 0)
+        summary_gate(rs->t, g);
 }
 
 // The error for a setting that failed: a file names fopen's reason
@@ -148,16 +201,19 @@ static DEF_METHOD(log_method_set) {
             return val_err("log.set: no class '%s' logs (log.levels{all=true} lists them)", cls);
         if (log_set_class(cls, &s) != 0)
             return set_error("class", cls, &s);
-        print_gate(log_gate_for_class(cls));
-        return val_none();
+        summary_t t = {0};
+        summary_gate(&t, log_gate_for_class(cls));
+        return summary_result(&t);
     }
     if (role) {
         if (!log_role_known(role))
             return val_err("log.set: no logging class has role '%s'", role);
         if (log_set_role(role, &s) != 0)
             return set_error("role", role, &s);
-        log_foreach_gate(print_role_cb, (void *)role);
-        return val_none();
+        summary_t t = {0};
+        role_summary_t rs = {role, &t};
+        log_foreach_gate(summary_role_cb, &rs);
+        return summary_result(&t);
     }
     // path: expanded now into class settings for every class with a gate under it
     struct object *start = resolve_object(path);
@@ -171,9 +227,10 @@ static DEF_METHOD(log_method_set) {
     value_t r = apply_classes(&set, &s);
     if (r.kind == VK_ERROR)
         return r;
+    summary_t t = {0};
     for (int i = 0; i < set.n; i++)
-        print_gate(log_gate_for_class(set.names[i]));
-    return val_none();
+        summary_gate(&t, log_gate_for_class(set.names[i]));
+    return summary_result(&t);
 }
 
 static const char *const log_format_values[] = {"text", "jsonl", NULL};
@@ -305,7 +362,7 @@ typedef struct {
 // log_foreach_gate callback: one map per gate worth listing
 static void levels_cb(log_gate_t *g, void *ud) {
     levels_acc_t *a = ud;
-    if (!a->all && g->level == 0 && g->origin == LOG_ORIGIN_DEFAULT && !g->file_path)
+    if (!a->all && g->level == g->default_level && g->origin == LOG_ORIGIN_DEFAULT && !g->file_path)
         return;
     static const char *const from[] = {"default", "role", "class"};
     value_map_builder_t *b = val_map_new();
@@ -524,52 +581,52 @@ static const member_t log_members[] = {
     {.kind = MK_METHOD,
      .name = "set",
      .doc = "Set the level and sinks of a class, a role, or every class under a path: log.set(class=|role=|path=, "
-            "level=, stdout=, file=, format=, ts=, pc=)",                                                           .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 9, .result = VK_NONE, .fn = log_method_set}},
+            "level=, stdout=, file=, format=, ts=, pc=)",                                                           .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 9, .result = VK_STRING, .fn = log_method_set}},
     {.kind = MK_METHOD,
      .name = "filter",
      .doc = "Limit the classes under a path to records from that subtree (repeatable); no path clears",
      .method =
-         {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}                                                                                                               },
+         {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}                                                                                                                 },
     {.kind = MK_METHOD,
      .name = "reset",
      .doc = "Every class and role back to its default level and sinks, and the filters cleared (log.set's and "
-            "log.filter's work undone)",                                                                            .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_reset}      },
+            "log.filter's work undone)",                                                                            .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_reset}        },
     {.kind = MK_METHOD,
      .name = "levels",
      .doc = "The gates with a setting or a level above 0 (all=true: every gate; present: the running machine has one), "
-            "the role settings, and the active filters",                                                            .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}                  },
+            "the role settings, and the active filters",                                                            .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}                    },
     {.kind = MK_ATTR,
      .name = "events",
      .doc = "Every declared log event type: class, name, level, kind, template and typed fields",
-     .attr = {.type = VK_LIST, .get = log_attr_events}                                                                                                                                                                          },
+     .attr = {.type = VK_LIST, .get = log_attr_events}                                                                                                                                                                            },
     {.kind = MK_ATTR,
      .name = "classes",
      .doc = "Every class that logs (has a gate), by name",
-     .attr = {.type = VK_LIST, .get = log_attr_classes}                                                                                                                                                                         },
+     .attr = {.type = VK_LIST, .get = log_attr_classes}                                                                                                                                                                           },
     {.kind = MK_ATTR,
      .name = "roles",
      .doc = "Every role tag a logging class carries",
-     .attr = {.type = VK_LIST, .get = log_attr_roles}                                                                                                                                                                           },
+     .attr = {.type = VK_LIST, .get = log_attr_roles}                                                                                                                                                                             },
     {.kind = MK_ATTR,
      .name = "epoch",
      .doc = "The record epoch: 1 at start, one more at each machine replacement",
-     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_epoch}                                                                                                                                                               },
+     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_epoch}                                                                                                                                                                 },
     {.kind = MK_ATTR,
      .name = "status_every",
      .doc = "Seconds between two status lines on the console (what the machine is doing); 0 (default): off",
-     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_status_every_get, .set = log_attr_status_every_set}                                                                                                                  },
+     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_status_every_get, .set = log_attr_status_every_set}                                                                                                                    },
     {.kind = MK_ATTR,
      .name = "perf_every",
      .doc = "Seconds between two perf lines on the console (MIPS, ticks, scheduler, JIT, GPU waits); 0: off",
-     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_perf_every_get, .set = log_attr_perf_every_set}                                                                                                                      },
+     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_perf_every_get, .set = log_attr_perf_every_set}                                                                                                                        },
     {.kind = MK_ATTR,
      .name = "alerts",
      .doc = "Alerts raised since start (disk errors, failed checkpoints, a hung guest...)",
-     .attr = {.type = VK_UINT, .width = 8, .get = log_attr_alerts}                                                                                                                                                              },
+     .attr = {.type = VK_UINT, .width = 8, .get = log_attr_alerts}                                                                                                                                                                },
     {.kind = MK_METHOD,
      .name = "status",
      .doc = "Print the status line now: run state, PC, MIPS, disk traffic, the Mac OS's Ticks and app, the screen",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_status}                                                                                                                                           },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_status}                                                                                                                                             },
 };
 
 static const class_desc_t log_class = {

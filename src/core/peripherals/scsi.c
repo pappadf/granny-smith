@@ -530,7 +530,7 @@ static const scsi_msg_caps_t SCSI_5380_MSG_CAPS = {.min_period = 0, .max_offset 
 static void message_out_ack(scsi_t *scsi) {
     scsi_5380_t *chip = scsi->chip5380;
     if (!scsi_msg_collect(&chip->msg, chip->reg.odr))
-        LOG(1, "scsi: MESSAGE OUT byte $%02X dropped (message too long)", chip->reg.odr);
+        LOG_OBJ(scsi->bus_object, 1, "scsi: MESSAGE OUT byte $%02X dropped (message too long)", chip->reg.odr);
     if (chip->reg.icr & ICR_ATN) {
         scsi->bus.req = true; // more to come
         return;
@@ -542,7 +542,8 @@ static void message_out_ack(scsi_t *scsi) {
         return;
     }
     if (r.incomplete)
-        LOG(1, "scsi: MESSAGE OUT ended mid extended message (%u bytes) -- ignored", chip->msg.out_len);
+        LOG_OBJ(scsi->bus_object, 1, "scsi: MESSAGE OUT ended mid extended message (%u bytes) -- ignored",
+                chip->msg.out_len);
     uint8_t reply;
     if (scsi_msg_next(&chip->msg, &reply)) {
         phase_message_in(scsi, reply); // the target answers (SDTR, WDTR, MESSAGE REJECT)
@@ -614,8 +615,8 @@ static void write_icr(scsi_t *scsi, uint8_t val) {
         // what the shipping NDEBUG build already did, the assert having been
         // compiled out -- minus the selection work, which it wrongly ran.)
         if (scsi->bus.phase != scsi_selection) {
-            LOG(1, "scsi: BSY released with SEL set in phase %s -- not a selection, ignored",
-                phase_name(scsi->bus.phase));
+            LOG_OBJ(scsi->bus_object, 1, "scsi: BSY released with SEL set in phase %s -- not a selection, ignored",
+                    phase_name(scsi->bus.phase));
         } else {
 
             // Non-arbitrated selection: A/UX's SCSI driver (and Apple's SCSI Manager
@@ -818,7 +819,8 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
         // Record the mode bit (already done above) but skip the DRQ wiring.
         if (scsi->bus.phase != scsi_command && scsi->bus.phase != scsi_data_in && scsi->bus.phase != scsi_data_out &&
             scsi->bus.phase != scsi_status && scsi->bus.phase != scsi_message_in) {
-            LOG(1, "scsi: MR.DMA set in phase %s -- no transfer partner, DRQ not armed", phase_name(scsi->bus.phase));
+            LOG_OBJ(scsi->bus_object, 1, "scsi: MR.DMA set in phase %s -- no transfer partner, DRQ not armed",
+                    phase_name(scsi->bus.phase));
             return;
         }
 
@@ -1443,8 +1445,8 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
     uint64_t buf_meta[3] = {0, 0, 0}; // max, size, pos: fixed width (scsi_checkpoint)
     system_read_checkpoint_data(checkpoint, buf_meta, sizeof buf_meta);
     if (buf_meta[0] > INT_MAX || buf_meta[1] > INT_MAX || buf_meta[2] > INT_MAX) {
-        LOG(0, "SCSI restore: transfer buffer max=%llu size=%llu pos=%llu is not valid",
-            (unsigned long long)buf_meta[0], (unsigned long long)buf_meta[1], (unsigned long long)buf_meta[2]);
+        LOG_OBJ(scsi->bus_object, 0, "SCSI restore: transfer buffer max=%llu size=%llu pos=%llu is not valid",
+                (unsigned long long)buf_meta[0], (unsigned long long)buf_meta[1], (unsigned long long)buf_meta[2]);
         checkpoint_set_error(checkpoint);
         return;
     }
@@ -1463,8 +1465,8 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
     size_t used = scsi->buf.pos + scsi->buf.size;
     size_t need = used > scsi->buf.max ? used : scsi->buf.max;
     if (used < scsi->buf.pos || scsi->buf.size > scsi->buf.max || need > INT_MAX || !scsi_buf_ensure(scsi, need)) {
-        LOG(0, "SCSI restore: transfer buffer max=%zu size=%zu pos=%zu is not valid", scsi->buf.max, scsi->buf.size,
-            scsi->buf.pos);
+        LOG_OBJ(scsi->bus_object, 0, "SCSI restore: transfer buffer max=%zu size=%zu pos=%zu is not valid",
+                scsi->buf.max, scsi->buf.size, scsi->buf.pos);
         checkpoint_set_error(checkpoint);
         scsi->buf.max = MAX_CMD_SIZE;
         scsi->buf.size = scsi->buf.pos = 0;

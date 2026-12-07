@@ -336,7 +336,7 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
         // CLF (bit 2) empties the DMA FIFO; the bit is a strobe and reads
         // back clear.  The rest of the low nibble latches (FM, WRIE, ...).
         if (value & 0x04u) {
-            LOG_OBJ(s->dev->object, 3, "ch%d: CTEST3 CLF -- DMA FIFO cleared", s->channel);
+            LOG_OBJ(s->dev->object, 4, "ch%d: CTEST3 CLF -- DMA FIFO cleared", s->channel);
             dfifo_clear(s);
         }
         s->reg[reg] = (uint8_t)(value & (uint8_t)~0x04u);

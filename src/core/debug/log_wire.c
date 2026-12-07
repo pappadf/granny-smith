@@ -124,7 +124,7 @@ static void wire_define_site(uint32_t id, const log_site_t *site, const log_gate
     wb_u32(b, ev ? ev->nfields : 0);
     wb_u32(b, (uint32_t)site->line);
     wb_str(b, log_site_file(site));
-    wb_str(b, ev ? log_gate_class(ev->gate) : log_gate_class(gate));
+    wb_str(b, log_gate_class(gate));
     wb_str(b, ev ? ev->name : "");
     wb_str(b, ev ? ev->tmpl : site->fmt);
     wb_str(b, ev ? ev->value : NULL);
@@ -144,6 +144,13 @@ static void wire_define_site(uint32_t id, const log_site_t *site, const log_gate
         for (uint32_t k = 0; k < nnames; k++)
             wb_str(b, f->names[k]);
     }
+    // Every class of the gate, for the record-class rule (log_wire.h)
+    uint32_t nclasses = 0;
+    while (nclasses < LOG_GATE_MAX_CLASSES && gate->classes[nclasses])
+        nclasses++;
+    wb_u32(b, nclasses);
+    for (uint32_t k = 0; k < nclasses; k++)
+        wb_str(b, gate->classes[k]);
     wb_send(b);
 }
 

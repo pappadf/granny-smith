@@ -262,7 +262,7 @@ bool scsi_buf_ensure(scsi_t *scsi, size_t bytes) {
         return true;
     uint8_t *grown = realloc(scsi->buf.data, bytes);
     if (!grown) {
-        LOG(0, "scsi_buf_ensure: failed to grow transfer buffer to %zu bytes", bytes);
+        LOG_OBJ(scsi->bus_object, 0, "scsi_buf_ensure: failed to grow transfer buffer to %zu bytes", bytes);
         return false;
     }
     scsi->buf.data = grown;
@@ -309,8 +309,8 @@ void phase_free(scsi_t *scsi) {
 #define PHASE_REQUIRE(scsi, cond)                                                                                      \
     do {                                                                                                               \
         if (!(cond)) {                                                                                                 \
-            LOG(1, "scsi: %s declined from phase %s (guest drove an out-of-order transition)", __func__,               \
-                phase_name((scsi)->bus.phase));                                                                        \
+            LOG_OBJ(scsi->bus_object, 1, "scsi: %s declined from phase %s (guest drove an out-of-order transition)",   \
+                    __func__, phase_name((scsi)->bus.phase));                                                          \
             return;                                                                                                    \
         }                                                                                                              \
     } while (0)
@@ -375,7 +375,6 @@ void phase_data_in(scsi_t *scsi, int bytes) {
     (void)reserved; // GS_ASSERTF compiles out in a release build
     scsi->buf.size = scsi->buf.max = bytes;
     scsi->buf.pos = 0; // fresh fill: deliver from the front
-    scsi->log.bytes_in += (uint32_t)bytes;
     log_bus_state(scsi);
     if (!scsi->log.in_rw)
         log_data(scsi, false, (uint32_t)bytes, 0);
@@ -497,7 +496,6 @@ void phase_data_out(scsi_t *scsi, int bytes) {
     (void)reserved; // GS_ASSERTF compiles out in a release build
     scsi->buf.max = bytes;
     scsi->buf.size = 0;
-    scsi->log.bytes_out += (uint32_t)bytes;
     log_bus_state(scsi);
     if (!scsi->log.in_rw)
         log_data(scsi, true, (uint32_t)bytes, 0);
@@ -525,6 +523,13 @@ void phase_status(scsi_t *scsi, uint8_t status) {
            scsi->bus.phase == scsi_message_out || scsi->bus.phase == scsi_message_in);
 
     bool was_data_in = (scsi->bus.phase == scsi_data_in);
+
+    // Count what the data phase actually moved, not what it offered: a
+    // READ that fails leaves its bytes undelivered
+    if (was_data_in)
+        scsi->log.bytes_in += (uint32_t)(scsi->buf.max - scsi->buf.size);
+    else if (scsi->bus.phase == scsi_data_out)
+        scsi->log.bytes_out += (uint32_t)scsi->buf.size;
 
     scsi->bus.phase = scsi_status;
     scsi->bus.req = scsi->bus.bsy = true;
@@ -786,8 +791,9 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
     uint64_t byte_off = 0;
     size_t byte_cnt = 0;
     if (!scsi_lba_range_ok(scsi, target, &byte_off, &byte_cnt)) {
-        LOG(1, "SCSI %s%s out of range: target=%d lba=%u tl=%u blk_sz=%u raw_size=%llu", dir, tag, target,
-            scsi->cmd.lba, scsi->cmd.tl, blk_sz, (unsigned long long)disk_size(scsi->device_images[target]));
+        LOG_OBJ(scsi->bus_object, 1, "SCSI %s%s out of range: target=%d lba=%u tl=%u blk_sz=%u raw_size=%llu", dir, tag,
+                target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
+                (unsigned long long)disk_size(scsi->device_images[target]));
         scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0x00);
         return;
     }
@@ -795,8 +801,8 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
     // Past the check, the size is known to fit the medium.  Narrate the
     // legitimately large ones: the Apple SCSI driver does issue these.
     if (byte_cnt > BUF_LIMIT)
-        LOG(2, "SCSI %s%s large transfer: tl=%u blk_sz=%u (%zu bytes > BUF_LIMIT)", dir, tag, scsi->cmd.tl, blk_sz,
-            byte_cnt);
+        LOG_OBJ(scsi->bus_object, 2, "SCSI %s%s large transfer: tl=%u blk_sz=%u (%zu bytes > BUF_LIMIT)", dir, tag,
+                scsi->cmd.tl, blk_sz, byte_cnt);
 
     if (!scsi_buf_ensure(scsi, byte_cnt)) {
         scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_NO_ASC, 0x00);
@@ -816,8 +822,8 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
     if (timed)
         log_data(scsi, false, (uint32_t)n, host_now_ns() - t0);
     if (n != byte_cnt) {
-        LOG(1, "SCSI READ%s: storage gave %zu of %zu bytes at offset %llu", tag, n, byte_cnt,
-            (unsigned long long)byte_off);
+        LOG_OBJ(scsi->bus_object, 1, "SCSI READ%s: storage gave %zu of %zu bytes at offset %llu", tag, n, byte_cnt,
+                (unsigned long long)byte_off);
         scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR, 0x00);
     }
 }
@@ -838,9 +844,9 @@ void run_cmd(scsi_t *scsi) {
     // all unless something goes wrong, which is exactly backwards when the
     // question is "what did the guest ask for?" — the answer a guest's
     // driver hung on is usually the command before the one that failed.
-    LOG(4, "CDB target=%d: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", target, scsi->buf.data[0],
-        scsi->buf.data[1], scsi->buf.data[2], scsi->buf.data[3], scsi->buf.data[4], scsi->buf.data[5],
-        scsi->buf.data[6], scsi->buf.data[7], scsi->buf.data[8], scsi->buf.data[9]);
+    LOG_OBJ(scsi->bus_object, 4, "CDB target=%d: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", target,
+            scsi->buf.data[0], scsi->buf.data[1], scsi->buf.data[2], scsi->buf.data[3], scsi->buf.data[4],
+            scsi->buf.data[5], scsi->buf.data[6], scsi->buf.data[7], scsi->buf.data[8], scsi->buf.data[9]);
     if (log_event_on(&scsi_ev_cmd)) {
         // The address and length every READ/WRITE-shaped CDB has, by group
         const uint8_t *c = scsi->buf.data;
@@ -924,7 +930,7 @@ void run_cmd(scsi_t *scsi) {
     switch (scsi->cmd.opcode) {
 
     case CMD_TEST_UNIT_READY:
-        LOG(4, "command: TEST UNIT READY");
+        LOG_OBJ(scsi->bus_object, 4, "command: TEST UNIT READY");
         // The whole point of the command is to report readiness, so it is not
         // in scsi_cmd_needs_medium (a drive with no medium must still ANSWER)
         // and carries its own check.  X3.131-1994 S9.1.3: a direct-access
@@ -939,7 +945,7 @@ void run_cmd(scsi_t *scsi) {
         break;
 
     case CMD_REZERO_UNIT:
-        LOG(4, "command: REZERO UNIT");
+        LOG_OBJ(scsi->bus_object, 4, "command: REZERO UNIT");
         // Seek to block 0 — no-op in emulation
         phase_status(scsi, STATUS_GOOD);
         break;
@@ -953,7 +959,8 @@ void run_cmd(scsi_t *scsi) {
         // LUN, then FmtData (bit 4), CmpLst (bit 3) and the defect list format
         // (bits 2-0).
         bool fmtdata = (scsi->buf.data[1] & 0x10) != 0;
-        LOG(4, "command: FORMAT UNIT target=%d fmtdata=%d byte1=%02X", target, fmtdata, scsi->buf.data[1]);
+        LOG_OBJ(scsi->bus_object, 4, "command: FORMAT UNIT target=%d fmtdata=%d byte1=%02X", target, fmtdata,
+                scsi->buf.data[1]);
 
         // Reject FORMAT on read-only devices
         if (scsi->devices[target].read_only) {
@@ -1000,17 +1007,17 @@ void run_cmd(scsi_t *scsi) {
         // FLAG/LINK and non-zero LUN aren't modeled. Decline with CHECK
         // CONDITION rather than asserting — the guest may legitimately try.
         if ((scsi->buf.data[5] & 0x3) != 0 || scsi->cmd.lun != 0) {
-            LOG(1, "SCSI %s with FLAG/LINK or LUN!=0 (data[5]=0x%02X lun=%u) — declining",
-                scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", scsi->buf.data[5], scsi->cmd.lun);
+            LOG_OBJ(scsi->bus_object, 1, "SCSI %s with FLAG/LINK or LUN!=0 (data[5]=0x%02X lun=%u) — declining",
+                    scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", scsi->buf.data[5], scsi->cmd.lun);
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_OPCODE, 0x00);
             break;
         }
 
         uint16_t blk_sz = scsi->devices[target].block_size;
 
-        LOG(4, "SCSI %s target=%d lba=%u tl=%u blk_sz=%u raw_size=%llu",
-            scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
-            scsi->device_images[target] ? (unsigned long long)image_get_raw_size(scsi->device_images[target]) : 0);
+        LOG_OBJ(scsi->bus_object, 4, "SCSI %s target=%d lba=%u tl=%u blk_sz=%u raw_size=%llu",
+                scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
+                scsi->device_images[target] ? (unsigned long long)image_get_raw_size(scsi->device_images[target]) : 0);
 
         // Reject writes on read-only devices (CD-ROM, etc.)
         if (scsi->cmd.opcode == CMD_WRITE && scsi->devices[target].read_only) {
@@ -1046,8 +1053,8 @@ void run_cmd(scsi_t *scsi) {
 
         uint16_t blk_sz = scsi->devices[target].block_size;
 
-        LOG(4, "SCSI %s(10) target=%d lba=%u tl=%u blk_sz=%u", scsi->cmd.opcode == CMD_WRITE_10 ? "WRITE" : "READ",
-            target, scsi->cmd.lba, scsi->cmd.tl, blk_sz);
+        LOG_OBJ(scsi->bus_object, 4, "SCSI %s(10) target=%d lba=%u tl=%u blk_sz=%u",
+                scsi->cmd.opcode == CMD_WRITE_10 ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz);
 
         // Reject writes on read-only devices
         if (scsi->cmd.opcode == CMD_WRITE_10 && scsi->devices[target].read_only) {
@@ -1096,11 +1103,12 @@ void run_cmd(scsi_t *scsi) {
             lba = RD_BE32(scsi->buf.data + 2);
         scsi->cmd.lba = lba;
 
-        LOG(4, "command: SEEK(%d) target=%d lba=%u", scsi->cmd.opcode == CMD_SEEK_6 ? 6 : 10, target, lba);
+        LOG_OBJ(scsi->bus_object, 4, "command: SEEK(%d) target=%d lba=%u", scsi->cmd.opcode == CMD_SEEK_6 ? 6 : 10,
+                target, lba);
 
         if (!scsi_seek_lba_ok(scsi, target, lba)) {
-            LOG(1, "SCSI SEEK out of range: target=%d lba=%u raw_size=%llu", target, lba,
-                (unsigned long long)disk_size(scsi->device_images[target]));
+            LOG_OBJ(scsi->bus_object, 1, "SCSI SEEK out of range: target=%d lba=%u raw_size=%llu", target, lba,
+                    (unsigned long long)disk_size(scsi->device_images[target]));
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0x00);
             break;
         }
@@ -1151,7 +1159,7 @@ void run_cmd(scsi_t *scsi) {
                 if (!is_disk)
                     pg0[3] = 1; // CD-ROMs list only page $00
                 int n = scsi_data_in_copy(scsi, pg0, 4 + pg0[3], scsi->cmd.tl);
-                LOG(2, "INQUIRY target=%d EVPD page $00 -> %d bytes", target, n);
+                LOG_OBJ(scsi->bus_object, 2, "INQUIRY target=%d EVPD page $00 -> %d bytes", target, n);
                 break;
             }
             if (page == 0xC7u && is_disk) {
@@ -1187,10 +1195,10 @@ void run_cmd(scsi_t *scsi) {
                 memcpy(&pg[60], "AIX", 3); // ...and the identifier itself
                 pg[72] = 3u; // max retry count
                 int n = scsi_data_in_copy(scsi, pg, (int)sizeof(pg), scsi->cmd.tl);
-                LOG(2, "INQUIRY target=%d EVPD page $C7 -> %d bytes (%u MB)", target, n, cap_mb);
+                LOG_OBJ(scsi->bus_object, 2, "INQUIRY target=%d EVPD page $C7 -> %d bytes (%u MB)", target, n, cap_mb);
                 break;
             }
-            LOG(2, "INQUIRY target=%d EVPD page $%02X unsupported", target, page);
+            LOG_OBJ(scsi->bus_object, 2, "INQUIRY target=%d EVPD page $%02X unsupported", target, page);
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
             break;
         }
@@ -1224,7 +1232,7 @@ void run_cmd(scsi_t *scsi) {
             scsi->buf.data[0] = 0x7Fu; // qualifier 011b + device type 1Fh
             if (scsi->cmd.tl >= 5)
                 scsi->buf.data[4] = 0x1Fu; // additional length, as for a real one
-            LOG(2, "INQUIRY target=%d lun=%u -> not present ($7F)", target, scsi->cmd.lun);
+            LOG_OBJ(scsi->bus_object, 2, "INQUIRY target=%d lun=%u -> not present ($7F)", target, scsi->cmd.lun);
             break;
         }
 
@@ -1278,7 +1286,7 @@ void run_cmd(scsi_t *scsi) {
         // this against every target disk as its "preliminary diagnostic
         // test" and refuses to install to a drive that fails it.
         int param_len = RD_BE16(scsi->buf.data + 3);
-        LOG(4, "command: SEND DIAGNOSTIC (len=%d)", param_len);
+        LOG_OBJ(scsi->bus_object, 4, "command: SEND DIAGNOSTIC (len=%d)", param_len);
         if (param_len == 0)
             phase_status(scsi, STATUS_GOOD);
         else
@@ -1529,7 +1537,8 @@ void run_cmd(scsi_t *scsi) {
         bool bytchk = (scsi->buf.data[1] & 0x02) != 0; // byte 1 bit 1, in both ANSI texts
         uint16_t blk_sz = scsi->devices[target].block_size;
 
-        LOG(4, "command: VERIFY target=%d lba=%u len=%u bytchk=%d", target, scsi->cmd.lba, scsi->cmd.tl, bytchk);
+        LOG_OBJ(scsi->bus_object, 4, "command: VERIFY target=%d lba=%u len=%u bytchk=%d", target, scsi->cmd.lba,
+                scsi->cmd.tl, bytchk);
 
         if (scsi->cmd.tl == 0) {
             // "A transfer length of zero indicates that no logical blocks
@@ -1552,8 +1561,9 @@ void run_cmd(scsi_t *scsi) {
             // S5.2.15 names the code -- ILLEGAL REQUEST / "LOGICAL BLOCK
             // ADDRESS NOT VALID", which its table 5-49 numbers 21h, the same
             // value READ and WRITE already report.
-            LOG(1, "SCSI VERIFY out of range: target=%d lba=%u len=%u blk_sz=%u raw_size=%llu", target, scsi->cmd.lba,
-                scsi->cmd.tl, blk_sz, (unsigned long long)disk_size(scsi->device_images[target]));
+            LOG_OBJ(scsi->bus_object, 1, "SCSI VERIFY out of range: target=%d lba=%u len=%u blk_sz=%u raw_size=%llu",
+                    target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
+                    (unsigned long long)disk_size(scsi->device_images[target]));
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0x00);
             break;
         }
@@ -1565,7 +1575,8 @@ void run_cmd(scsi_t *scsi) {
             // file cannot give back -- and that is the unrecovered read error
             // a READ of it reports.
             if (!scsi_medium_readable(scsi->device_images[target], byte_off, byte_cnt, blk_sz)) {
-                LOG(1, "SCSI VERIFY: medium unreadable: target=%d lba=%u len=%u", target, scsi->cmd.lba, scsi->cmd.tl);
+                LOG_OBJ(scsi->bus_object, 1, "SCSI VERIFY: medium unreadable: target=%d lba=%u len=%u", target,
+                        scsi->cmd.lba, scsi->cmd.tl);
                 scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR, 0x00);
                 break;
             }
@@ -1593,7 +1604,7 @@ void run_cmd(scsi_t *scsi) {
         // scdisk reserves the disk in its open path and fails the open —
         // errno EINVAL, an unusable hdisk — when the reservation does not
         // take.
-        LOG(4, "command: %s", scsi->cmd.opcode == CMD_RESERVE ? "RESERVE" : "RELEASE");
+        LOG_OBJ(scsi->bus_object, 4, "command: %s", scsi->cmd.opcode == CMD_RESERVE ? "RESERVE" : "RELEASE");
         phase_status(scsi, STATUS_GOOD);
         break;
 
@@ -1670,8 +1681,9 @@ void command_complete(scsi_t *scsi) {
         uint64_t byte_off = 0;
         size_t byte_cnt = 0;
         if (!scsi_lba_range_ok(scsi, target, &byte_off, &byte_cnt) || byte_cnt != scsi->buf.size) {
-            LOG(1, "SCSI WRITE: refusing tl=%u blk_sz=%u (%zu bytes) against buf.size=%zu raw_size=%llu", scsi->cmd.tl,
-                blk_sz, byte_cnt, scsi->buf.size, (unsigned long long)disk_size(scsi->device_images[target]));
+            LOG_OBJ(scsi->bus_object, 1,
+                    "SCSI WRITE: refusing tl=%u blk_sz=%u (%zu bytes) against buf.size=%zu raw_size=%llu", scsi->cmd.tl,
+                    blk_sz, byte_cnt, scsi->buf.size, (unsigned long long)disk_size(scsi->device_images[target]));
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0x00);
             return;
         }
@@ -1684,8 +1696,8 @@ void command_complete(scsi_t *scsi) {
         if (timed)
             log_data(scsi, true, (uint32_t)wrote, host_now_ns() - t0);
         if (wrote != byte_cnt) {
-            LOG(1, "SCSI WRITE: storage took %zu of %zu bytes at offset %llu", wrote, byte_cnt,
-                (unsigned long long)byte_off);
+            LOG_OBJ(scsi->bus_object, 1, "SCSI WRITE: storage took %zu of %zu bytes at offset %llu", wrote, byte_cnt,
+                    (unsigned long long)byte_off);
             scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_WRITE_FAULT, 0x00);
             return;
         }
@@ -1723,12 +1735,14 @@ void command_complete(scsi_t *scsi) {
         if (!readable) {
             // A block the medium cannot give back is a read error, as it is
             // to READ -- not a miscompare against data never read.
-            LOG(1, "SCSI VERIFY: medium unreadable: target=%d lba=%u len=%u", target, scsi->cmd.lba, scsi->cmd.tl);
+            LOG_OBJ(scsi->bus_object, 1, "SCSI VERIFY: medium unreadable: target=%d lba=%u len=%u", target,
+                    scsi->cmd.lba, scsi->cmd.tl);
             scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR, 0x00);
             return;
         }
         if (!same) {
-            LOG(1, "SCSI VERIFY miscompare: target=%d lba=%u len=%u", target, scsi->cmd.lba, scsi->cmd.tl);
+            LOG_OBJ(scsi->bus_object, 1, "SCSI VERIFY miscompare: target=%d lba=%u len=%u", target, scsi->cmd.lba,
+                    scsi->cmd.tl);
             scsi_check_condition(scsi, SENSE_MISCOMPARE, ASC_MISCOMPARE_VERIFY, 0x00);
             return;
         }
@@ -1745,7 +1759,7 @@ void command_complete(scsi_t *scsi) {
         if (scsi->buf.size == SCSI_FORMAT_DEFECT_HEADER) {
             size_t defect_len = RD_BE16(scsi->buf.data + 2);
             if (defect_len > 0) {
-                LOG(2, "FORMAT UNIT: taking a %zu-byte defect list", defect_len);
+                LOG_OBJ(scsi->bus_object, 2, "FORMAT UNIT: taking a %zu-byte defect list", defect_len);
                 if (!scsi_buf_ensure(scsi, SCSI_FORMAT_DEFECT_HEADER + defect_len)) {
                     scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_NO_ASC, 0x00);
                     return;
@@ -2084,8 +2098,8 @@ void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value) {
     // pushing (MESH with a transfer count larger than a MODE SELECT's
     // parameter list) is the initiator's problem, not a reason to abort.
     if ((scsi->bus.phase != scsi_command && scsi->bus.phase != scsi_data_out) || scsi->buf.size >= scsi->buf.max) {
-        LOG(2, "data-out byte $%02X dropped (phase %d, %zu/%zu staged)", value, (int)scsi->bus.phase,
-            (size_t)scsi->buf.size, (size_t)scsi->buf.max);
+        LOG_OBJ(scsi->bus_object, 2, "data-out byte $%02X dropped (phase %d, %zu/%zu staged)", value,
+                (int)scsi->bus.phase, (size_t)scsi->buf.size, (size_t)scsi->buf.max);
         return;
     }
     scsi->buf.data[scsi->buf.size++] = value;
@@ -2123,8 +2137,13 @@ void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte) {
 bool scsi_external_select(scsi_t *scsi, int target) {
     if (!scsi || target < 0 || target > 7)
         return false;
-    if (!scsi_device_present(scsi, (unsigned)target))
-        return false; // no device: the front-end times out
+    if (!scsi_device_present(scsi, (unsigned)target)) {
+        // No device: the front-end times out; the bus records the attempt
+        // as the 5380 path does (the Macintosh host is ID 7)
+        if (log_event_on(&scsi_ev_select))
+            log_event(&scsi_ev_select, bay_object(scsi, target), 7u, (unsigned)target, 1u);
+        return false;
+    }
     if (scsi->bus.phase != scsi_bus_free)
         phase_free(scsi); // a stuck prior transaction never blocks a select
     scsi->bus.initiator = 7; // Macintosh host ID

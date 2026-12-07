@@ -1,8 +1,9 @@
 # Logging
 
 Granny Smith's log is a stream of **records**. Every record carries guest
-time, the instruction count, the pc, the **class** of the object that
-emitted it (and the object's path, when the site names it), its **site**
+time, the instruction count, the pc, its **class** (the class of its
+site's gate, the one levels are set on), the path of the object it was
+emitted on when the site names one, its **site**
 and level, and either free text or the typed fields of a declared
 **event**. The core only generates records; it formats text for the
 console and files, writes JSON lines, and sends flat binary records to the
@@ -20,7 +21,7 @@ Logging is set by **class** (the object model's class: `scsi_bus`,
 | Term | Meaning |
 |---|---|
 | **gate** | a small struct, defined beside the class it logs for: the level every site of the class compares against, and its sink settings. Code serving several classes (the floppy controller for `iwm`, `swim`, `swim3` and `new_age`) has one *shared* gate carrying all their names. |
-| **class** | the object-model class a gate logs for; a record is of its source's class, or of its gate's first class when it has no source |
+| **class** | the object-model class a gate logs for. A record's class is a class of the gate it passed, one `log.set class=` takes: its source's class when that is one of the gate's classes (a `ppc604` on the shared `ppc601`/`ppc604`/`ppc750` gate), else the gate's first. The source's own class never names a record: the bus logs `select`, `cmd` and `done` on the SCSI target's bay (class `scsi_device`), and the records are `scsi_bus`'s |
 | **role** | a tag on a gate naming what the class is on any machine (`scsi_controller` for the 5380, the 53C96 and the MESH) |
 | **site** | one `LOG(...)` call, or one declared event; numbered per epoch the first time it emits |
 | **source** | the object a record was emitted on (`LOG_OBJ`, `log_event(..., obj, ...)`); numbered per epoch |
@@ -119,6 +120,21 @@ transactions, ASP sessions, AFP calls, printer jobs, nested by parent
 span from the call down to the frames). Prose sites elsewhere stay free
 text.
 
+- SCSI: every selection attempt is one `select` (`ok` or `timeout`) on
+  either path, a 5380's or a controller's that selects through
+  `scsi_external_select` (53C96, MESH, the 53C8xx); `done`'s `bytes_in`
+  and `bytes_out` are what the data phase actually moved on the bus (a
+  READ that fails in storage reports 0; an initiator that stops early, as
+  the Plus ROM does after 256 bytes of block 0, fewer), while a `data`
+  record is what the target staged from or to storage.
+- AppleTalk: AFP `call` and `done` carry `src`/`dst` (the workstation's
+  node and the server's, as ASP's do). An inbound frame and its datagram
+  name as parent the ATP transaction they carry, as outbound ones do: a
+  response's is the request's span, a new request's is the span its
+  `treq` then takes.
+- `host_mouse`: a button's `mouse` record carries the position the moves
+  left (absolute moves set it, `hw` deltas move it).
+
 
 ## Levels
 
@@ -135,7 +151,14 @@ one scale:
 
 A gate's level starts at 0, so level-0 sites always emit; that is
 deliberate (out of memory while building a machine, a table overflowing).
-A message that should be suppressible is level 1.
+A message that should be suppressible is level 1. The one exception is
+the `logpoint` gate, whose default is `LOG_LEVEL_ALL` (99): see Logpoints.
+
+For a controller (the `scsi_controller` role) level 3 is one record per
+operation (the `op`/`op_end` and `run`/`halt` events) and the bus's
+`select`/`cmd`/`done`; the chip's register-level and per-step free text
+(commands written, interrupts posted, pseudo-DMA counts, SCRIPTS moves) is
+level 4, register accesses 5.
 
 ### Alerts and the status line
 
@@ -196,6 +219,11 @@ log.levels all=true
 
 From Lua: `log.set{class = "scsi_bus", level = 3}`.
 
+`log.set` returns its summary, a line per gate it changed
+(`ncr53c96 role=scsi_controller level=3 (role) stdout=on ...`), as a
+string: the terminal shows it as a command's result, and a caller through
+`gsEval` (the web UI) gets it without anything printed to the Terminal.
+
 - **One of `class=`, `role=` or `path=`.** A class setting overrides its
   role's. A path is expanded when set into class settings for every class
   with a gate under it. An unknown class or role is an error.
@@ -248,9 +276,15 @@ its bytes padded to 4 (`log_wire.h`):
 | Message | Layout |
 |---|---|
 | EPOCH | `{type=1, epoch}` |
-| SITE | `{type=2, id, level, kind, nfields, line}` + file, class, event, template, value, duration, from, to; then per field `{type, flags \| width << 8, nnames}` + name + the enum names. A free-text site has kind 255 and no fields. |
-| SOURCE | `{type=3, id}` + path, class |
+| SITE | `{type=2, id, level, kind, nfields, line}` + file, class, event, template, value, duration, from, to; then per field `{type, flags \| width << 8, nnames}` + name + the enum names; then `{nclasses}` + the gate's class names. A free-text site has kind 255 and no fields. Its class is the gate's first class. |
+| SOURCE | `{type=3, id}` + path, class. Its class is the source object's own (`scsi_device` for a target's bay), which may differ from the class of the records emitted on it; it describes the object, not the records. |
 | RECORD | `{type=4, site, source, span, parent, level, pc, instr lo, instr hi, time_ns (f64)}` + a free-text record's text, or one value per field: numbers 8 bytes, STR and BYTES as strings |
+
+A record's class, as the text and JSON-lines sinks give it and as the
+page computes it: the SOURCE's class when it is one of the SITE's
+classes, else the SITE's class (also with no source). So a 604's
+exceptions are `ppc604`'s and the bus's records on a target's bay are
+`scsi_bus`'s.
 
 
 ## Logpoints
@@ -267,17 +301,31 @@ machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state 
 - Fields: `access`, `addr`, `value`, `size`, `pc`, `message`, then the
   user's `fields=` (each a template, evaluated at the hit).
 - `kind=instant|state|counter` (with `field=` naming the value);
-  `level=`; `sample=n` emits every n-th hit; `call=true` makes a pc
+  `level=` (0..99, recorded on each record); `sample=n` emits every n-th hit; `call=true` makes a pc
   logpoint a `begin` and adds an `end` ("return {addr}") at the return
   address, so a guest call becomes a span.
+- **Logpoints record by default.** Adding one is itself the request to
+  record, so the `logpoint` gate's default level is `LOG_LEVEL_ALL` (99),
+  above every logpoint's own `level=`: no `log.set` is needed.
+  `log.set class=logpoint level=N` still lowers it (only logpoints with
+  `level=` at or below N record; `level=0` keeps level-0 ones), and
+  `level=inherit` or `log.reset()` returns it to 99. Their records print
+  to the console like any class's (`stdout=false` stops that).
+- `fields=` is a map of templates. From the terminal it is a
+  `{name="template", ...}` map literal (`fields={a="${...}", b=$d0}`;
+  values are read as any argument is, a bare word ending at `,`); through
+  `gsEval` a named argument may be a JSON object of primitives.
 - Templates splice Lua: `${expr}`; `$value`, `$addr` and `$size` are the
   hit's own. `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest
   structures (`docs/internals/core/lua/lua.md`).
 - `machine.debug.exceptions` keeps the CPU's exception ring; with
   the CPU's class at level 3 (`log.set class=m68030 level=3`; the classes
-  are `m68000` ... `m68040` and `ppc_cpu`) every exception is also an
-  `exception` event, and every change of the interrupt level an `irq`
-  state.
+  are `m68000` ... `m68040`, and `ppc601`, `ppc604` and `ppc750`, which
+  share the `ppc_cpu` gate: setting any of them sets all three) every
+  exception is also an `exception` event, and every change of the
+  interrupt level an `irq` state. A 68K exception's text names the frame
+  format, the access and the fault address only for a bus or address
+  error (`fault`); the `fmt`, `rw` and `addr` fields are always there.
 
 
 ## The web UI

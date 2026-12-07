@@ -587,10 +587,40 @@ end
 
 local LDQ, RDQ = "\226\128\156", "\226\128\157" -- the curly quotes a paste brings
 
+local arg_value
+
+-- A `{name=value, ...}` map literal whose body is `body`: a table of the
+-- values, each read as an argument is (`raw` as for the argument).
+local function map_value(body, raw)
+  local t, k = {}, 1
+  while true do
+    k = body:find("[^%s,]", k)
+    if not k then break end
+    local key = body:match("^([%a_][%w_]*)%s*=", k)
+    if not key then error("expected name=value in a {...} map argument", 0) end
+    k = body:find("%S", body:find("=", k, true) + 1)
+    if not k then error("empty value for '" .. key .. "' in a {...} map argument", 0) end
+    local v
+    v, k = arg_value(body, k, raw, true)
+    t[key] = v
+    k = body:find("%S", k)
+    if not k then break end
+    if body:sub(k, k) ~= "," then error("expected ',' or '}' after '" .. key .. "' in a {...} map argument", 0) end
+    k = k + 1
+  end
+  return t
+end
+
 -- One argument at `i`: its value and the index after it.  `raw` keeps a
 -- "..." body as typed (a template slot: the subsystem expands it later).
-local function arg_value(s, i, raw)
+-- `in_map`: inside a {...} map literal, where a bare word also ends at ','.
+function arg_value(s, i, raw, in_map)
   local c = s:sub(i, i)
+  if c == "{" then
+    local j = close_bracket(s, i, "{", "}")
+    if not j then error("expected '}' after a {...} map argument", 0) end
+    return map_value(s:sub(i + 1, j - 1), raw), j + 1
+  end
   if c == '"' then
     local j = close_dq(s, i)
     if not j then error("unterminated string literal", 0) end
@@ -626,7 +656,7 @@ local function arg_value(s, i, raw)
   end
   -- A bare word: up to whitespace, a backslash escaping the next character.
   local out, j = {}, i
-  while j <= #s and not s:sub(j, j):match("%s") do
+  while j <= #s and not s:sub(j, j):match("%s") and not (in_map and s:sub(j, j) == ",") do
     if s:sub(j, j) == "\\" and j < #s then j = j + 1 end
     out[#out + 1] = s:sub(j, j)
     j = j + 1

@@ -61,6 +61,10 @@ void asp_service_close_sessions(int service);
 // is positive, so the value cannot collide with one.
 #define ASP_RESULT_DEFERRED 0x7FFFFFFFu
 
+// The LLAP node of the workstation whose command is running now (0 outside
+// a command): the AFP call's sender, for its log events
+uint8_t asp_command_node(void);
+
 // Replay every deferred command (the client's data arrived).  Safe to call
 // from inside a command: the replay then runs once that command is answered.
 void asp_retry_deferred(void);

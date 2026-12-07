@@ -34,7 +34,8 @@ struct class_desc;
 #define OBJ_ARG_REST        0x0002u // slurp all remaining arguments into a VK_LIST
 #define OBJ_ARG_NONEMPTY    0x0004u // VK_STRING value must be non-NULL and non-empty
 #define OBJ_ARG_STRICT_KIND 0x0008u // disable int↔uint, int→float, string→enum coercion
-// OBJ_ARG_TEMPLATE — deferred-eval string slot: the
+// OBJ_ARG_TEMPLATE — deferred-eval string slot (or a map of them: a {...}
+// map literal's values): the
 // command parser stores the raw, uninterpolated string body; the owning
 // subsystem evaluates it later (possibly repeatedly) with extra
 // bindings, e.g. logpoint messages with `$value`/`$addr`/`$size`.
@@ -123,7 +124,7 @@ void arg_doc_text(const arg_decl_t *a, char *buf, size_t size);
 
 // A required string argument naming a VFS path.
 #define ARG_PATH(arg_name, arg_doc)                                                                                    \
-    {.name = (arg_name), .kind = VK_STRING, .presentation_flags = VFLAG_PATH, .doc = (arg_doc)}
+    { .name = (arg_name), .kind = VK_STRING, .presentation_flags = VFLAG_PATH, .doc = (arg_doc) }
 
 // === Function pointer types ==================================================
 //
@@ -674,7 +675,8 @@ typedef struct object_cache {
     int n, cap;
 } object_cache_t;
 
-#define OBJECT_CACHE(entry_cls, entry_name) {.cls = (entry_cls), .name = (entry_name)}
+#define OBJECT_CACHE(entry_cls, entry_name)                                                                            \
+    { .cls = (entry_cls), .name = (entry_name) }
 
 struct object *object_cache_at(object_cache_t *c, int index, void *data); // find or make
 struct object *object_cache_key(object_cache_t *c, const char *key, void *data); // find or make

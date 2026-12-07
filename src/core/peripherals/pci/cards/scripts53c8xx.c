@@ -531,7 +531,7 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         set_dbc(s, count);
         set_reg32(s, SYM825_DNAD, addr);
         set_reg32(s, SYM825_DSP, reg32(s, SYM825_DSP) - 8u);
-        LOG_OBJ(s->dev->object, 3, "ch%d: phase mismatch — script wants %u, target presents %u", s->channel, want,
+        LOG_OBJ(s->dev->object, 4, "ch%d: phase mismatch — script wants %u, target presents %u", s->channel, want,
                 s->phase);
         sym53c8xx_raise_scsi(s, SYM825_SIST0_MA, 0);
         return;
@@ -562,7 +562,7 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     // Level 2 names the host memory each transfer touches.  A bus master that
     // delivers a payload to the wrong page corrupts whatever else lives there,
     // and the only way to see that is to have the address of every move.
-    LOG_OBJ(s->dev->object, 3, "ch%d: move phase %u addr $%08X count %u", s->channel, want, addr, count);
+    LOG_OBJ(s->dev->object, 4, "ch%d: move phase %u addr $%08X count %u", s->channel, want, addr, count);
 
     bool sfbr_set = false;
     uint32_t moved = block_move_bytes(s, want, addr, count, &sfbr_set);
@@ -578,7 +578,7 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     publish_phase(s);
 
     if (moved != count) {
-        LOG_OBJ(s->dev->object, 3, "ch%d: short Block Move (%u of %u bytes in phase %u)", s->channel, moved, count,
+        LOG_OBJ(s->dev->object, 4, "ch%d: short Block Move (%u of %u bytes in phase %u)", s->channel, moved, count,
                 want);
         sym53c8xx_raise_scsi(s, SYM825_SIST0_MA, 0);
     }
@@ -604,7 +604,7 @@ static void select_timeout_event(void *source, uint64_t data) {
     if (!s->select_timeout_armed)
         return;
     s->select_timeout_armed = false;
-    LOG_OBJ(s->dev->object, 3, "ch%d: select timed out (target %u)", s->channel, s->reg[SYM825_SDID] & 0x0Fu);
+    LOG_OBJ(s->dev->object, 4, "ch%d: select timed out (target %u)", s->channel, s->reg[SYM825_SDID] & 0x0Fu);
     s->connected = false;
     publish_phase(s);
     s->running = false;
@@ -698,7 +698,7 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
             // left every absent target's slot armed, so each later doorbell
             // re-selected a dead target ahead of the real command, and the
             // boot deadlocked waiting for a read that was never sent.
-            LOG_OBJ(s->dev->object, 3, "ch%d: select %d — arbitrating, no answer yet", s->channel, target);
+            LOG_OBJ(s->dev->object, 4, "ch%d: select %d — arbitrating, no answer yet", s->channel, target);
             s->select_timeout_armed = true;
             sym53c8xx_arm_select_timeout(s);
             return;
@@ -710,7 +710,7 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         // chip presents a virtual MESSAGE OUT until the script delivers it.
         s->msgout_pending = (insn & (1u << 24)) ? 1u : 0u;
         publish_phase(s);
-        LOG_OBJ(s->dev->object, 3, "ch%d: selected target %d%s", s->channel, target,
+        LOG_OBJ(s->dev->object, 4, "ch%d: selected target %d%s", s->channel, target,
                 s->msgout_pending ? " with ATN" : "");
         return;
     }
@@ -909,10 +909,10 @@ static void exec_transfer(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
             // its own ISTAT bit and execution continues.
             s->reg[SYM825_ISTAT] |= SYM825_ISTAT_INTF;
             sym53c8xx_update_irq(s);
-            LOG_OBJ(s->dev->object, 3, "ch%d: INTFLY vector $%08X", s->channel, dsps);
+            LOG_OBJ(s->dev->object, 4, "ch%d: INTFLY vector $%08X", s->channel, dsps);
             return;
         }
-        LOG_OBJ(s->dev->object, 3, "ch%d: INT vector $%08X", s->channel, dsps);
+        LOG_OBJ(s->dev->object, 4, "ch%d: INT vector $%08X", s->channel, dsps);
         sym53c8xx_raise_dma(s, SYM825_DSTAT_SIR);
         return;
     }
@@ -1259,7 +1259,7 @@ void sym53c8xx_start(sym53c8xx_t *s) {
     // script_start_event directly, because a yield is the same execution
     // continuing rather than the driver restarting after an interrupt.
     if (fatal_cause_latched(s)) {
-        LOG_OBJ(s->dev->object, 3, "ch%d: start ignored -- DSTAT $%02X SIST0 $%02X SIST1 $%02X not serviced yet",
+        LOG_OBJ(s->dev->object, 4, "ch%d: start ignored -- DSTAT $%02X SIST0 $%02X SIST1 $%02X not serviced yet",
                 s->channel, s->reg[SYM825_DSTAT], s->reg[SYM825_SIST0], s->reg[SYM825_SIST1]);
         return;
     }

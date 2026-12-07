@@ -429,6 +429,7 @@ static void ddp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_
 static int elap_send_ddp(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *data, int size);
 static void nbp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_t len);
 static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf, int len);
+static uint32_t inbound_frame_parent(atalk_conn_t *c, const uint8_t *d, size_t len, bool extended);
 static void atp_timers_init(atalk_conn_t *c);
 static void atp_reset(atalk_conn_t *c, bool teardown);
 // Logging: DDP and the stack's own business log as the `appletalk` class;
@@ -509,6 +510,11 @@ LOG_EVENT_EX(nbp_ev_register, atalk_nbp, 3, "register", LOG_INSTANT, (.doc = "A 
 // The packet being handled, and the span open around the running code
 static uint32_t s_pkt;
 static uint32_t s_parent;
+// The span an inbound packet belongs to, found when its frame was logged:
+// the frame and its datagram name it as their parent, and a new request
+// takes it as its transaction's span (s_in_pkt: the packet it is for)
+static uint32_t s_in_pkt;
+static uint32_t s_in_span;
 
 // Numbers a new packet: a frame in, or a datagram or control frame out
 static uint32_t pkt_new(void) {
@@ -551,7 +557,8 @@ static unsigned llap_frame_type(uint8_t type) {
 
 // Logs a DDP datagram (`len`: its whole length, header included)
 static void log_ddp(int dir, const ddp_header_t *d, unsigned src_node, unsigned src_net, unsigned len) {
-    log_event_in(&ddp_ev, atalk_object(), s_parent, (unsigned)s_pkt, (unsigned)dir, src_net, src_node,
+    uint32_t parent = dir == ATALK_DIR_IN ? (s_in_pkt == s_pkt ? s_in_span : 0) : s_parent;
+    log_event_in(&ddp_ev, atalk_object(), parent, (unsigned)s_pkt, (unsigned)dir, src_net, src_node,
                  (unsigned)d->src_socket, (unsigned)d->dst_net, (unsigned)d->llap.dst, (unsigned)d->dst_socket,
                  (unsigned)d->type, len);
 }
@@ -902,7 +909,11 @@ static void llap_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
     pkt_new();
     atalk_capture_frame(ATALK_PORT_LOCALTALK, buf, len, (double)atalk_now_ns());
     if (len >= LLAP_HEADER_SIZE)
-        log_frame(s_pkt, 0, ATALK_DIR_IN, buf[1], buf[0], llap_frame_type(buf[2]), len, ATALK_PORT_LOCALTALK);
+        log_frame(s_pkt,
+                  buf[2] == LLAP_DDP_SHORT
+                      ? inbound_frame_parent(c, buf + LLAP_HEADER_SIZE, len - LLAP_HEADER_SIZE, false)
+                      : 0,
+                  ATALK_DIR_IN, buf[1], buf[0], llap_frame_type(buf[2]), len, ATALK_PORT_LOCALTALK);
 
     // Short/malformed packets can arrive from the SCC during A/UX
     // initialization.
@@ -1717,12 +1728,14 @@ void atalk_conn_ether_input(atalk_conn_t *c, const uint8_t *frame, size_t len) {
     log_hex(&log_gate_atalk_llap, atalk_llap_object(), 11, "ELAP rx dump", frame, len, 0);
     pkt_new();
     atalk_capture_frame(ATALK_PORT_ETHER, frame, len, (double)atalk_now_ns());
-    if (log_event_on(&llap_ev_frame)) {
+    {
         bool is_ddp =
             memcmp(llc, k_elap_snap_ddp, ELAP_LLC_SIZE) == 0 && field >= ELAP_LLC_SIZE + DDP_EXTENDED_HEADER_SIZE;
         const uint8_t *d = llc + ELAP_LLC_SIZE;
-        log_frame(s_pkt, 0, ATALK_DIR_IN, is_ddp ? d[9] : 0, is_ddp ? d[8] : 0xFF, is_ddp ? FRAME_DDP_EXT : FRAME_AARP,
-                  len, ATALK_PORT_ETHER);
+        // The transaction the frame carries, for it and its datagram
+        uint32_t parent = is_ddp ? inbound_frame_parent(c, d, field - ELAP_LLC_SIZE, true) : 0;
+        log_frame(s_pkt, parent, ATALK_DIR_IN, is_ddp ? d[9] : 0, is_ddp ? d[8] : 0xFF,
+                  is_ddp ? FRAME_DDP_EXT : FRAME_AARP, len, ATALK_PORT_ETHER);
     }
     if (memcmp(llc, k_elap_snap_ddp, ELAP_LLC_SIZE) == 0) {
         c->stats.elap_rx++;
@@ -3029,6 +3042,60 @@ void atp_xo_forget(const ddp_header_t *request_ddp, const atp_packet_t *request_
     atp_xo_free(c, &c->xo_entries[idx]);
 }
 
+// The span of the transaction an inbound ATP packet belongs to: an
+// exactly-once request's entry (a retransmitted request repeats its span,
+// and sets *retry), or our request a response answers; 0 when none is known
+static uint32_t atp_in_span(atalk_conn_t *c, const ddp_header_t *ddp, const atp_packet_t *atp, bool *retry) {
+    uint8_t ctl_type = (uint8_t)(atp->ctl & 0xC0);
+    *retry = false;
+    if (ctl_type == ATP_CONTROL_TRESP) {
+        atp_request_handle_t *req = atp_match_request(c, ddp, atp);
+        return req ? req->span : 0;
+    }
+    int idx = atp_xo_find(c, atp->tid, ddp->llap.src, ddp->src_socket, ddp->dst_socket);
+    if (idx < 0)
+        return 0;
+    *retry = ctl_type == ATP_CONTROL_TREQ;
+    return c->xo_entries[idx].span;
+}
+
+// The parent of an inbound frame whose DDP datagram (short or extended
+// header) starts at `d`: the ATP transaction it carries, as outbound frames
+// name theirs.  A new request's span is taken now, so the frame, its
+// datagram and the request share it.  0 for anything else.
+static uint32_t inbound_frame_parent(atalk_conn_t *c, const uint8_t *d, size_t len, bool extended) {
+    s_in_pkt = s_pkt;
+    s_in_span = 0;
+    size_t hdr = extended ? DDP_EXTENDED_HEADER_SIZE : DDP_SHORT_HEADER_SIZE;
+    if (len < hdr + 8)
+        return 0; // no ATP header
+    ddp_header_t ddp;
+    memset(&ddp, 0, sizeof ddp);
+    if (extended) {
+        ddp.src_net = (uint16_t)((d[6] << 8) | d[7]);
+        ddp.llap.dst = d[8];
+        ddp.llap.src = d[9];
+        ddp.dst_socket = d[10];
+        ddp.src_socket = d[11];
+        ddp.type = d[12];
+    } else {
+        // A LocalTalk frame's addresses are its LLAP header's, just before
+        ddp.llap.dst = d[-3];
+        ddp.llap.src = d[-2];
+        ddp.dst_socket = d[2];
+        ddp.src_socket = d[3];
+        ddp.type = d[4];
+    }
+    atp_packet_t atp;
+    if (ddp.type != DDP_ATP || parse_atp(d + hdr, (int)(len - hdr), &atp) != 0)
+        return 0;
+    bool retry;
+    uint32_t span = atp_in_span(c, &ddp, &atp, &retry);
+    if (!span && (atp.ctl & 0xC0) == ATP_CONTROL_TREQ && log_event_on(&atp_ev_treq))
+        span = log_span_new();
+    return s_in_span = span;
+}
+
 static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf, int len) {
     atp_packet_t atp;
     if (parse_atp(buf, len, &atp) != 0) {
@@ -3038,20 +3105,11 @@ static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf,
     uint8_t ctl_type = (uint8_t)(atp.ctl & 0xC0);
 
     if (log_event_on(&atp_ev_treq) || log_event_on(&atp_ev_tresp) || log_event_on(&atp_ev_trel)) {
-        // The transaction this packet belongs to: an exactly-once request's
-        // entry (a retransmitted request repeats its span), or ours
-        uint32_t span = 0;
         bool retry = false;
-        if (ctl_type == ATP_CONTROL_TRESP) {
-            atp_request_handle_t *req = atp_match_request(c, ddp, &atp);
-            span = req ? req->span : 0;
-        } else {
-            int idx = atp_xo_find(c, atp.tid, ddp->llap.src, ddp->src_socket, ddp->dst_socket);
-            if (idx >= 0) {
-                span = c->xo_entries[idx].span;
-                retry = ctl_type == ATP_CONTROL_TREQ;
-            }
-        }
+        uint32_t span = atp_in_span(c, ddp, &atp, &retry);
+        // A new request takes the span its frame already named as parent
+        if (!span && ctl_type == ATP_CONTROL_TREQ && s_in_pkt == s_pkt)
+            span = s_in_span;
         span = log_atp(ATALK_DIR_IN, ddp->llap.src, ATALK_HOST_NODE, buf, len, span, s_parent, retry);
         if (ctl_type == ATP_CONTROL_TREQ)
             atp.span = span;
