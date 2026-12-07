@@ -493,13 +493,13 @@ static void card_connect(struct object *self, config_t *cfg) {
 
 // A card's entry: its seat
 static const param_field_t pci_card_fields[] = {
-    PARAM_FIELD(pci_card_params_t, seat.slot, PARAM_INT, "slot"),
-    PARAM_FIELD(pci_card_params_t, seat.card, PARAM_STR, "card"),
-    PARAM_FIELD(pci_card_params_t, seat.video_mode, PARAM_STR, "video_mode"),
-    PARAM_FIELD(pci_card_params_t, seat.rom, PARAM_STR, "rom"),
-    PARAM_FIELD(pci_card_params_t, seat.monitor, PARAM_STR, "monitor"),
-    PARAM_FIELD(pci_card_params_t, seat.sense, PARAM_UINT, "sense"),
-    PARAM_FIELD(pci_card_params_t, seat.connected, PARAM_BOOL, "connected"),
+    PARAM_FIELD(pci_card_params_t, seat.slot, PARAM_INT, "seat_slot"),
+    PARAM_FIELD(pci_card_params_t, seat.card, PARAM_STR, "seat_card"),
+    PARAM_FIELD(pci_card_params_t, seat.video_mode, PARAM_STR, "seat_video_mode"),
+    PARAM_FIELD(pci_card_params_t, seat.rom, PARAM_STR, "seat_rom"),
+    PARAM_FIELD(pci_card_params_t, seat.monitor, PARAM_STR, "seat_monitor"),
+    PARAM_FIELD(pci_card_params_t, seat.sense, PARAM_UINT, "seat_sense"),
+    PARAM_FIELD(pci_card_params_t, seat.connected, PARAM_BOOL, "seat_connected"),
 };
 static const object_build_ops_t pci_card_build = {.fields = pci_card_fields,
                                                   .n_fields = sizeof pci_card_fields / sizeof pci_card_fields[0],
@@ -683,8 +683,8 @@ static void slot_destroy(void *state, config_t *cfg) {
 
 // A slot's entry: what it seats
 static const param_field_t pci_slot_fields[] = {
-    PARAM_FIELD(pci_slot_params_t, plan.seat.card, PARAM_STR, "card"),
-    PARAM_FIELD(pci_slot_params_t, plan.seat.empty, PARAM_BOOL, "empty"),
+    PARAM_FIELD(pci_slot_params_t, plan.seat.card, PARAM_STR, "seat_card"),
+    PARAM_FIELD(pci_slot_params_t, plan.seat.empty, PARAM_BOOL, "seat_empty"),
     PARAM_FIELD(pci_slot_params_t, definite, PARAM_BOOL, "definite"),
 };
 static const object_build_ops_t pci_slot_build = {.fields = pci_slot_fields,

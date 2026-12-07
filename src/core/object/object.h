@@ -378,7 +378,10 @@ typedef struct object_build_ops {
     // them to the entry; a restore refuses a description whose entry differs
     // from what the object's parent gives it.  A member that points at a
     // static table of the model (a PRAM defaults table, the ROM's bytes) is in
-    // no table: the model says it.  NULL: the object has no parameters.
+    // no table: the model says it.  A key is never the name of a child the
+    // object may lack (a slot's `card`, a companion's `adb`): parameters read
+    // back as attributes where the object has no member of that name.
+    // NULL: the object has no parameters.
     const struct param_field *fields;
     size_t n_fields;
     // The block of an object these operations build, where its class is one

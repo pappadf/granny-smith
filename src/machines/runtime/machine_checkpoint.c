@@ -300,7 +300,7 @@ static void companion_build_made(const void *params, struct object_emit *e) {
 // A companion's entry
 static const param_field_t cuda_fields[] = {
     PARAM_FIELD(machine_companion_params_t, cuda, PARAM_BOOL, "cuda"),
-    PARAM_FIELD(machine_companion_params_t, adb, PARAM_BOOL, "adb"),
+    PARAM_FIELD(machine_companion_params_t, adb, PARAM_BOOL, "services_adb"),
     PARAM_FIELD(machine_companion_params_t, mode3_clock, PARAM_BOOL, "mode3_clock"),
     PARAM_FIELD(machine_companion_params_t, fw240, PARAM_BOOL, "fw240"),
 };
@@ -359,7 +359,7 @@ static void iop_build_made(const void *params, struct object_emit *e) {
 // An IOP's entry
 static const param_field_t iop_fields[] = {
     PARAM_FIELD(machine_iop_params_t, kind, PARAM_INT, "kind"),
-    PARAM_FIELD(machine_iop_params_t, adb, PARAM_BOOL, "adb"),
+    PARAM_FIELD(machine_iop_params_t, adb, PARAM_BOOL, "services_adb"),
 };
 const object_build_ops_t machine_iop_build_ops = {.fields = iop_fields,
                                                   .n_fields = sizeof iop_fields / sizeof iop_fields[0],
