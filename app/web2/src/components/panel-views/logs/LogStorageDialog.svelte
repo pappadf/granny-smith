@@ -10,6 +10,7 @@
   import Select from '@/components/ui/Select.svelte';
   import { logStore, setLogCountOnly, setLogStoreSettings } from '@/state/logStore.svelte';
   import { LogStore } from '@/logstore/store';
+  import { KIND_END } from '@/logstore/types';
 
   interface Props {
     open: boolean;
@@ -31,7 +32,12 @@
           st,
           source: src?.path || site?.cls || '?',
           // A free-text stream is named by its LOG call's place in the source
-          event: site?.event || (site ? `${site.file}:${site.line}` : '?'),
+          // A span's end has its begin's name: mark it apart
+          event: site?.event
+            ? `${site.event}${site.kind === KIND_END ? ' (end)' : ''}`
+            : site
+              ? `${site.file}:${site.line}`
+              : '?',
           key: site ? LogStore.streamKey(site, src?.path ?? '') : '',
         };
       })

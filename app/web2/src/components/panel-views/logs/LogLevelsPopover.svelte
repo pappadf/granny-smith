@@ -25,6 +25,7 @@
     type LogTarget,
   } from '@/state/logSettings.svelte';
   import { logStore } from '@/state/logStore.svelte';
+  import { machine } from '@/state/machine.svelte';
 
   interface Props {
     open: boolean;
@@ -128,7 +129,14 @@
   async function applyPath(): Promise<void> {
     pathError = '';
     const p = pathText.trim();
-    if (!p) return;
+    if (!p) {
+      pathError = 'Type a place in the machine first, such as machine.scsi.';
+      return;
+    }
+    if (machine.status === 'no-machine') {
+      pathError = 'A path names a place in a running machine: boot one first.';
+      return;
+    }
     if (!(await setLogLevel({ path: p }, pathLevel)))
       pathError = `Nothing that logs is under ${p}.`;
   }

@@ -268,6 +268,8 @@ stretch of time as the Timeline.
   frames. The **depth** control (− and +) chooses how many levels down to
   draw. Click an arrow
   to expand or fold the arrows inside it alone, and to select it.
+- A reply (the end of a span, such as a SCSI command's `done`) is a
+  dashed arrow back; arrows are coloured by their event, not by success.
 - **Time** can be **To scale** (gaps between arrows show real time) or
   **Compressed** (arrows evenly spaced).
 - If the stretch holds too many arrows to draw, the view asks you to zoom

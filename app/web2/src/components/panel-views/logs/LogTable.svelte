@@ -22,6 +22,7 @@
     filteredStreams,
     filterChoices,
     pruneLogFilter,
+    followEpoch,
     rowFilter,
     type TableRow,
   } from './logFilter.svelte';
@@ -58,6 +59,11 @@
     prevCls = cls;
     untrack(() => pruneLogFilter(meta));
   });
+  // Another machine's records: the old filters go
+  $effect(() => {
+    void meta?.epoch;
+    untrack(() => followEpoch(meta));
+  });
   const LEVELS = ['all', ...Array.from({ length: 10 }, (_, i) => String(i))];
 
   const streams = $derived(meta ? filteredStreams(meta) : []);
@@ -74,6 +80,8 @@
   let rows = $state<TableRow[]>([]);
   let truncated = $state(false);
   let querying = false;
+  // Whether a query has answered since the filters or window last changed
+  let answered = $state(false);
   let again = false;
 
   // The filters as one value, so an effect reruns only when one changes (a
@@ -88,7 +96,12 @@
     void logFilter.maxLevel;
     void logViews.window;
     void logViews.live;
-    void refresh();
+    // untracked: the query reads the store's meta, which must not make
+    // every new record re-run this effect (the next one decides that)
+    untrack(() => {
+      answered = false;
+      void refresh();
+    });
   });
 
   // Follows new records while scrolled to the bottom; scrolled up, it holds
@@ -103,7 +116,7 @@
       return;
     }
     heldAt = null;
-    void refresh();
+    untrack(() => void refresh());
   });
   const newSince = $derived(heldAt === null ? 0 : Math.max(0, (meta?.records ?? 0) - heldAt));
 
@@ -142,6 +155,7 @@
         rows = got.map((r) => decorate(r));
         truncated = got.length >= LIMIT;
       } while (again);
+      answered = true;
     } finally {
       querying = false;
     }
@@ -314,6 +328,11 @@
         {:else if !meta || meta.records === 0}
           No records yet. Boot a machine and raise a part's level in <strong>Levels…</strong>, or
           type <code>log.set class=scsi_bus level=3</code> in the Terminal.
+        {:else if !answered}
+          Loading…
+        {:else if logViews.window}
+          No records match the filters in this stretch of time. Its records may have been dropped to
+          stay within the store's budget; <strong>✕</strong> on the time range goes back to Live.
         {:else}
           No records match the filters.
         {/if}
@@ -478,7 +497,8 @@
     text-align: right;
   }
   .c-src {
-    flex: 0 0 14em;
+    flex: 0 1 14em;
+    min-width: 5em;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -487,12 +507,14 @@
     text-align: right;
   }
   .c-event {
-    flex: 0 0 9em;
+    flex: 0 1 9em;
+    min-width: 3em;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .c-text {
     flex: 1 1 auto;
+    min-width: 10em;
     overflow: hidden;
     text-overflow: ellipsis;
   }

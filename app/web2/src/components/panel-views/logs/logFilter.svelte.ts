@@ -98,6 +98,18 @@ export function pruneLogFilter(meta: StoreMeta | null): void {
   if (logFilter.event && !c.events.includes(logFilter.event)) logFilter.event = '';
 }
 
+// The epoch the filters were chosen in: a new machine's records start a
+// new epoch, and filters on the old machine's classes and sources would
+// hide everything (the pickers showing them blank)
+let filterEpoch: number | null = null;
+
+// Clears the filters when the store has moved to a new epoch
+export function followEpoch(meta: StoreMeta | null): void {
+  if (!meta) return;
+  if (filterEpoch !== null && meta.epoch !== filterEpoch) resetLogFilter();
+  filterEpoch = meta.epoch;
+}
+
 // Clears every filter
 export function resetLogFilter(): void {
   logFilter.cls = '';
