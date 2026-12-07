@@ -20,7 +20,9 @@ parameters, nested as the objects are) and the files (a ROM's bytes, by
 content id) are compared by the callers as the parts are: decode_bytes
 returns them as the pseudo-parts "(description)" and "(files)", with the
 media's entries (each bay's "image" entry and the root's "ejected" list,
-host bookkeeping) split off as "(media)".
+host bookkeeping) and the root's "clock" (the host's time when the machine
+was booted, which no two runs share; the guest's clock is the RTC's block)
+split off as "(media)".
 
 Masked by diff_block, because they are not guest state:
   * 8-byte words that hold a host pointer in both files (a device's saved
@@ -150,15 +152,16 @@ def read_index(d, name="checkpoint"):
 
 def split_description(desc, name="checkpoint"):
     """(machine, media) as canonical JSON bytes: the description without, and
-    with only, its media -- each entry of class "image" (by path) and the
-    root's "ejected" list."""
+    with only, its host-side facts -- each entry of class "image" (by path),
+    the root's "ejected" list and its boot-time "clock"."""
     try:
         root = json.loads(desc.decode())
     except (UnicodeDecodeError, ValueError) as e:
         raise CheckpointFormatError("%s: corrupt description (%s)" % (name, e))
     if not isinstance(root, dict):
         raise CheckpointFormatError("%s: corrupt description" % name)
-    media = {"images": {}, "ejected": root.get("params", {}).pop("ejected", [])}
+    params = root.get("params", {})
+    media = {"images": {}, "ejected": params.pop("ejected", []), "clock": params.pop("clock", None)}
 
     def strip(node, path):
         kids = node.get("children", {})
