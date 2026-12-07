@@ -1374,14 +1374,12 @@ static void scsi_bind_devices(scsi_t *scsi) {
         scsi->device_links[i].scsi = scsi;
         scsi->device_links[i].slot = i;
         scsi->device_objects[i] = object_new(&scsi_device_class, &scsi->device_links[i], NULL);
-        // The per-slot image node (image_class.h): returned by the
-        // device's `image` child lookup only when a medium is present.
-        scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
-        scsi->image_objects[i] = image_object_new(&scsi->image_nodes[i]);
-        // Callback-backed children: device[i] under the collection,
-        // device[i].image under its device (for its path).
+        // Callback-backed children: device[i] under the collection
         object_set_logical_parent(scsi->device_objects[i], scsi->devices_object, NULL, i, NULL);
-        object_set_logical_parent(scsi->image_objects[i], scsi->device_objects[i], "image", -1, NULL);
+        // Each device is a bay: its medium is its `image` child
+        // (image_class.h), there while it holds one.
+        scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
+        image_bay_register(scsi->device_objects[i], &scsi->image_nodes[i]);
     }
 }
 
@@ -1698,7 +1696,7 @@ void scsi_delete(scsi_t *scsi) {
         // Medium nodes first (children of the entry objects), then the
         // entries. Neither is attached to the tree, so cascade does not reach
         // them — free them explicitly here.
-        image_object_delete(&scsi->image_objects[i]);
+        image_bay_unregister(scsi->device_objects[i]);
         if (scsi->device_objects[i]) {
             object_delete(scsi->device_objects[i]);
             scsi->device_objects[i] = NULL;
@@ -1965,6 +1963,10 @@ static const arg_decl_t scsi_dev_insert_args[] = {
      .doc = "Host path or storage URI of the image to mount"},
 };
 
+struct object *scsi_device_object(scsi_t *bus, unsigned unit) {
+    return bus && unit < 8 ? bus->device_objects[unit] : NULL;
+}
+
 // `image` child lookup — return this device's medium node, but only when a
 // medium is actually loaded (so device[N].image resolves to nothing on an
 // empty/absent device, matching the "no medium" state).
@@ -1976,7 +1978,7 @@ static struct object *scsi_dev_image_lookup(struct object *self, const char *nam
         return NULL;
     if (slot >= 8)
         return NULL;
-    return scsi->image_objects[slot];
+    return image_object_in(self);
 }
 
 static const member_t scsi_device_members[] = {

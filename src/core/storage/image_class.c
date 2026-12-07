@@ -32,86 +32,111 @@ value_t io_leaf_export_image(struct image *img, const char *dest, const char *co
 void image_checkpoint_storage(const struct image *image, checkpoint_t *checkpoint) __attribute__((weak));
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) __attribute__((weak));
 
-// The node an image-class object is.
-static const image_node_t *node_of(struct object *self) {
-    return (const image_node_t *)object_data(self);
+// How the engine builds an image object, and what a run-time insert and
+// eject do to the description (image_build.c).  Weak for the same reason: a
+// unit suite of one drive builds no machine, and its bays' media come and go
+// with no image object.
+extern const object_build_ops_t image_build_ops __attribute__((weak));
+bool image_build_mount(struct object *bay, struct image *img) __attribute__((weak));
+void image_build_unmount(struct object *node) __attribute__((weak));
+
+// The image an image-class object is.
+static struct image *obj_image(struct object *self) {
+    const image_obj_t *o = self && object_class(self) == &image_class ? object_data(self) : NULL;
+    return o ? o->img : NULL;
 }
 
 struct image *image_node_image(struct object *self) {
-    const image_node_t *n = node_of(self);
-    return (n && n->ops && n->ops->image) ? n->ops->image(n->dev, n->slot) : NULL;
+    return obj_image(self);
 }
 
-// The image the node's bay holds itself (see the header).
-static struct image *node_held(const image_node_t *n) {
-    if (!n || !n->ops)
-        return NULL;
-    if (n->ops->held)
-        return n->ops->held(n->dev, n->slot);
-    return n->ops->image ? n->ops->image(n->dev, n->slot) : NULL;
+// === Bays ===================================================================
+
+typedef struct {
+    struct object *bay;
+    const image_node_t *node;
+    struct object *image; // the image object in it, or NULL
+} bay_rec_t;
+
+static bay_rec_t *s_bays;
+static int s_n_bays, s_cap_bays;
+
+static bay_rec_t *bay_find(struct object *bay) {
+    for (int i = 0; bay && i < s_n_bays; i++)
+        if (s_bays[i].bay == bay)
+            return &s_bays[i];
+    return NULL;
 }
 
-struct image *image_node_held(struct object *self) {
-    return node_held(node_of(self));
-}
-
-bool image_node_hold(struct object *self, struct image *img) {
-    const image_node_t *n = object_class(self) == &image_class ? node_of(self) : NULL;
-    if (!n || !n->ops || !n->ops->hold)
-        return false;
-    n->ops->hold(n->dev, n->slot, img);
-    return true;
-}
-
-// Every bay's image node, shown or not: what a restore hands a medium to.
-static struct object **s_nodes;
-static int s_n_nodes, s_cap_nodes;
-
-struct object *image_object_new(image_node_t *node) {
-    struct object *o = object_new(&image_class, node, "image");
-    if (!o)
-        return NULL;
-    if (s_n_nodes == s_cap_nodes) {
-        int cap = s_cap_nodes ? s_cap_nodes * 2 : 16;
-        struct object **p = realloc(s_nodes, (size_t)cap * sizeof *p);
-        if (!p) {
-            object_delete(o);
-            return NULL;
-        }
-        s_nodes = p;
-        s_cap_nodes = cap;
-    }
-    s_nodes[s_n_nodes++] = o;
-    return o;
-}
-
-void image_object_delete(struct object **o) {
-    if (!o || !*o)
+void image_bay_register(struct object *bay, const image_node_t *node) {
+    if (!bay || bay_find(bay))
         return;
-    for (int i = 0; i < s_n_nodes; i++)
-        if (s_nodes[i] == *o) {
-            s_nodes[i] = s_nodes[--s_n_nodes];
-            break;
-        }
-    object_delete(*o);
-    *o = NULL;
+    if (s_n_bays == s_cap_bays) {
+        int cap = s_cap_bays ? s_cap_bays * 2 : 16;
+        bay_rec_t *p = realloc(s_bays, (size_t)cap * sizeof *p);
+        if (!p)
+            return;
+        s_bays = p;
+        s_cap_bays = cap;
+    }
+    s_bays[s_n_bays++] = (bay_rec_t){.bay = bay, .node = node};
 }
 
-struct object *image_object_at(const char *path) {
+void image_bay_unregister(struct object *bay) {
+    bay_rec_t *r = bay_find(bay);
+    if (r)
+        *r = s_bays[--s_n_bays];
+}
+
+const image_node_t *image_bay_node(struct object *bay) {
+    bay_rec_t *r = bay_find(bay);
+    return r ? r->node : NULL;
+}
+
+struct object *image_bay_at(const char *path) {
     char p[OBJ_PATH_MAX];
-    for (int i = 0; path && i < s_n_nodes; i++) {
-        object_compute_path(s_nodes[i], p, sizeof p);
+    for (int i = 0; path && i < s_n_bays; i++) {
+        object_compute_path(s_bays[i].bay, p, sizeof p);
         if (strcmp(p, path) == 0)
-            return s_nodes[i];
+            return s_bays[i].bay;
     }
     return NULL;
 }
 
+struct object *image_object_in(struct object *bay) {
+    bay_rec_t *r = bay_find(bay);
+    return r ? r->image : NULL;
+}
+
+void image_bay_set_object(struct object *bay, struct object *node) {
+    bay_rec_t *r = bay_find(bay);
+    if (r)
+        r->image = node;
+}
+
+bool image_mounted(struct object *bay, struct image *img) {
+    if (!image_build_mount)
+        return true; // no machine is built: the bay's medium is its own
+    return image_build_mount(bay, img);
+}
+
+void image_unmounted(struct image *img) {
+    for (int i = 0; img && i < s_n_bays; i++) {
+        if (!s_bays[i].image || obj_image(s_bays[i].image) != img)
+            continue;
+        image_obj_t *o = object_data(s_bays[i].image);
+        o->img = NULL; // the caller's now
+        if (image_build_unmount)
+            image_build_unmount(s_bays[i].image);
+        return;
+    }
+}
+
 void image_objects_each_held(void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
-    for (int i = 0; fn && i < s_n_nodes; i++) {
-        struct image *img = image_node_held(s_nodes[i]);
+    for (int i = 0; fn && i < s_n_bays; i++) {
+        struct image *img = obj_image(s_bays[i].image);
         if (img)
-            fn(s_nodes[i], img, ud);
+            fn(s_bays[i].image, img, ud);
     }
 }
 
@@ -125,7 +150,7 @@ static bool nodes_each_visit(struct object *o, const member_t *via, const char *
     (void)via, (void)path, (void)basic, (void)first;
     struct nodes_each *e = ud;
     if (object_class(o) == &image_class) {
-        struct image *img = image_node_held(o);
+        struct image *img = obj_image(o);
         if (img)
             e->fn(o, img, e->ud);
     }
@@ -138,29 +163,60 @@ void image_nodes_each(struct object *root, void (*fn)(struct object *node, struc
         object_walk(root, &(object_visitor_t){.object = nodes_each_visit}, &e);
 }
 
+// The images destroyed image objects held: closed once the rest of the
+// machine is gone (a bay's own teardown may still name its medium).
+static struct image **s_released;
+static int s_n_released, s_cap_released;
+
+void image_obj_release(struct image *img);
+void image_obj_release(struct image *img) {
+    if (!img)
+        return;
+    if (s_n_released == s_cap_released) {
+        int cap = s_cap_released ? s_cap_released * 2 : 8;
+        struct image **p = realloc(s_released, (size_t)cap * sizeof *p);
+        if (!p) {
+            image_close(img); // closed now rather than leaked
+            return;
+        }
+        s_released = p;
+        s_cap_released = cap;
+    }
+    for (int i = 0; i < s_n_released; i++)
+        if (s_released[i] == img)
+            return; // two objects named one image: closed once
+    s_released[s_n_released++] = img;
+}
+
+void image_objects_close_released(void) {
+    for (int i = 0; i < s_n_released; i++)
+        image_close(s_released[i]);
+    s_n_released = 0;
+}
+
 // === The block ===============================================================
 //
-// The storage of the writable image the bay holds.  A bay that holds none,
-// or holds a read-only one (its disk is its base, or a file of the
-// checkpoint's own: checkpoint_images.h), has no block.  A restore built the
-// image from the description and handed it to the bay before the blocks
-// load (image_node_hold), so a bay has a block exactly when it had one when
-// saved.
+// The storage of a writable image.  An image object of a read-only medium
+// (its disk is its base, or a file of the checkpoint's own:
+// checkpoint_images.h) has no block.  A restore built the image from the
+// description and handed it to the bay before the blocks load, so an object
+// has a block exactly when it had one when saved.
 
 static bool image_life_has_block(void *self) {
-    struct image *img = node_held(self);
-    return img && image_is_writable(img);
+    const image_obj_t *o = self;
+    return o && o->img && image_is_writable(o->img);
 }
 
 static void image_life_save(void *self, checkpoint_t *cp) {
-    image_checkpoint_storage(node_held(self), cp);
+    const image_obj_t *o = self;
+    image_checkpoint_storage(o->img, cp);
 }
 
 static void image_life_load(void *self, checkpoint_t *cp) {
-    struct image *img = node_held(self);
-    if (storage_restore_from_checkpoint(image_get_storage(img), cp) != STATUS_OK) {
+    const image_obj_t *o = self;
+    if (storage_restore_from_checkpoint(image_get_storage(o->img), cp) != STATUS_OK) {
         out_printf("Error: cannot restore the disk %s from the checkpoint\n",
-                   image_get_filename(img) ? image_get_filename(img) : "<unnamed>");
+                   image_get_filename(o->img) ? image_get_filename(o->img) : "<unnamed>");
         checkpoint_set_error(cp);
     }
 }
@@ -318,6 +374,8 @@ static const member_t image_members[] = {
 
 const class_desc_t image_class = {
     .life = &image_life,
+    .build = &image_build_ops,
+    .params_size = sizeof(image_params_t),
     .name = "image",
     .role = "image",
     .members = image_members,

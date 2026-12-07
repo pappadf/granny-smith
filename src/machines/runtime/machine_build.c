@@ -9,6 +9,7 @@
 #include "card_slots.h" // card_slots_connect_irq
 #include "checkpoint_blocks.h"
 #include "gs_assert.h"
+#include "image_class.h" // the medium a bay's entry carries
 #include "log.h"
 #include "machine_checkpoint.h" // machine_indexed_put, the indexed collections
 #include "machine_profile.h" // machine_object
@@ -68,7 +69,7 @@ config_t *machine_build_config(void) {
 }
 
 void machine_build_fail(const char *why) {
-    static char reason[128];
+    static char reason[256];
     if (!s_failed) {
         snprintf(reason, sizeof reason, "%s", why ? why : "a construct failed");
         s_failed = reason;
@@ -227,6 +228,108 @@ void object_emit_child_at(struct object_emit *e, const char *place, const char *
     emit(e, place, name, NULL, -1, cls, cls ? cls->build : NULL, cls ? cls->params_size : 0, params);
 }
 
+// --- The media the description carries -------------------------------------
+//
+// A bay's medium is a child the bay's own children() cannot know the shape
+// of: its class and parameters are the description's entry "<bay>.image".
+// The engine builds it from that entry once the bays exist (they are their
+// controllers' entries), after the rest of the tree: the bay takes the image
+// as the image object's construct opens it.
+
+typedef void (*described_fn)(const char *path, void *ud);
+struct described_walk {
+    described_fn fn;
+    void *ud;
+};
+static void described_visit(desc_node_t *n, const char *path, void *ud) {
+    struct described_walk *w = ud;
+    if (strcmp(desc_class(n), image_class.name) == 0)
+        w->fn(path, w->ud);
+}
+static void described_each(const machine_desc_t *d, described_fn fn, void *ud) {
+    struct described_walk w = {.fn = fn, .ud = ud};
+    desc_walk(d, described_visit, &w);
+}
+
+static void build_described_one(const char *path, void *ud) {
+    config_t *cfg = ud;
+    if (s_failed)
+        return;
+    image_params_t p;
+    snprintf(p.path, sizeof p.path, "%s", path);
+    char bay[DESC_PATH_MAX];
+    snprintf(bay, sizeof bay, "%s", path);
+    char *dot = strrchr(bay, '.');
+    if (dot)
+        *dot = '\0';
+    struct object *parent = dot ? image_bay_at(bay) : NULL; // registered, shown or not
+    if (!parent || !dot || strcmp(dot + 1, "image") != 0) {
+        char why[DESC_PATH_MAX + 48];
+        snprintf(why, sizeof why, "the medium %s is in no bay this machine has", path);
+        machine_build_fail(why);
+        return;
+    }
+    build_object(cfg, parent, parent, "image", NULL, -1, &image_class, image_class.build, sizeof p, &p);
+}
+
+struct describe_described {
+    machine_describe_fn fn;
+    void *ud;
+};
+static void describe_described_one(const char *path, void *ud) {
+    struct describe_described *d = ud;
+    image_params_t p;
+    snprintf(p.path, sizeof p.path, "%s", path);
+    d->fn(d->ud, path, &image_class, image_class.life, &p);
+}
+
+struct object *machine_build_child(config_t *cfg, struct object *parent, const char *name, const class_desc_t *cls,
+                                   const void *params) {
+    GS_ASSERTF(!s_running, "machine_build_child while a machine is being built");
+    GS_ASSERTF(cls && cls->build, "build: class '%s' is not built by the engine", cls ? cls->name : "?");
+#ifndef GS_FAST
+    s_running = true;
+#endif
+    s_failed = NULL;
+    int before = cfg->n_built;
+    build_object(cfg, parent, parent, name, NULL, -1, cls, cls->build, cls->params_size, params);
+    struct object *node = NULL;
+    if (!s_failed && cfg->n_built > before && cfg->built[before].state)
+        node = cfg->built[before].node;
+    else if (cfg->n_built > before) {
+        // Nothing half-built stays: what was made goes, as an eject takes it
+        for (int i = cfg->n_built - 1; i >= before; i--) {
+            struct machine_built *b = &cfg->built[i];
+            if (b->ops && b->ops->destroy && b->state)
+                b->ops->destroy(b->state, cfg);
+            else
+                object_delete(b->node);
+        }
+        cfg->n_built = before;
+    }
+    if (s_failed)
+        LOG(0, "Error: %s could not be built: %s", name, s_failed);
+    s_failed = NULL;
+#ifndef GS_FAST
+    s_running = false;
+#endif
+    return node;
+}
+
+void machine_destroy_child(config_t *cfg, struct object *node) {
+    for (int i = cfg->n_built - 1; node && i >= 0; i--) {
+        struct machine_built *b = &cfg->built[i];
+        if (b->node != node)
+            continue;
+        if (b->ops && b->ops->destroy && b->state)
+            b->ops->destroy(b->state, cfg);
+        if (!b->claimed)
+            object_delete(node);
+        memmove(b, b + 1, (size_t)(cfg->n_built - i - 1) * sizeof *b);
+        cfg->n_built--;
+        return;
+    }
+}
 #ifndef GS_FAST
 // The debug consistency pass: the dry run lists exactly the objects the
 // build made -- the same count, in the same order, each with the same class
@@ -260,7 +363,7 @@ static void consistency_one(void *ud, const char *path, const class_desc_t *cls,
 }
 static void consistency_pass(config_t *cfg, const object_build_ops_t *family, const void *params) {
     struct consistency c = {.cfg = cfg, .ok = true};
-    machine_describe(family, params, consistency_one, &c);
+    machine_describe(family, params, cfg->desc, consistency_one, &c);
     GS_ASSERTF(!c.ok || c.at == cfg->n_built, "build: the build made %d objects the dry run does not list",
                cfg->n_built - c.at);
 }
@@ -276,6 +379,9 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     // its children and its connect
     GS_ASSERTF(!family->construct && !family->destroy, "build: a family root keeps no state");
     build_at(cfg, -1, machine_object(), family, params);
+    // The media the description carries, each under its bay
+    if (!s_failed)
+        described_each(cfg->desc, build_described_one, cfg);
     // Built and connected, and nothing armed yet: the timers a machine runs
     // from power-on are its objects' power_on's (a restored machine's are the
     // checkpoint's queue)
@@ -449,12 +555,15 @@ void machine_build_destroy(config_t *cfg) {
     cfg->n_built = cfg->cap_built = 0;
 }
 
-void machine_describe(const object_build_ops_t *family, const void *params, machine_describe_fn fn, void *ud) {
+void machine_describe(const object_build_ops_t *family, const void *params, const machine_desc_t *desc,
+                      machine_describe_fn fn, void *ud) {
     if (!family || !family->children)
         return;
     struct object_emit e = {.describe = fn, .ud = ud};
     snprintf(e.path, sizeof e.path, "machine");
     family->children(params, &e);
+    struct describe_described d = {.fn = fn, .ud = ud};
+    described_each(desc, describe_described_one, &d);
 }
 
 // --- Validation (machine_validate) ------------------------------------------
@@ -483,9 +592,10 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
     }
 }
 
-bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const void *params) {
+bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const void *params,
+                      const machine_desc_t *desc) {
     struct validate v = {.cp = cp, .ok = true};
-    machine_describe(family, params, validate_one, &v);
+    machine_describe(family, params, desc, validate_one, &v);
     return v.ok && !checkpoint_has_error(cp);
 }
 

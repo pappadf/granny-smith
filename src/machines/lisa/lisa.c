@@ -623,6 +623,7 @@ static bool lisa_profile_insert(config_t *cfg, image_t *img) {
     lisa_state_t *ls = lisa_st(cfg);
     if (!ls || !lisa_profile_attach_image(ls->profile, img))
         return false;
+    image_mounted(machine_find_role_node("disk", 0), img); // machine.disk.image
     lisa_profile_update_lines(ls); // drive OCD//BSY so the ROM sees the drive
     return true;
 }
@@ -653,8 +654,7 @@ typedef struct lisa_floppy {
     lisa_fdc_t *fdc;
     struct object *drives_obj; // machine.floppy.drive (the collection)
     struct object *drive_obj; // machine.floppy.drive[0] (returned by the indexed get)
-    struct object *image_obj; // machine.floppy.drive[0].image
-    image_node_t image_node;
+    image_node_t image_node; // the drive as a bay (image_class.h)
 } lisa_floppy_t;
 
 static DEF_METHOD(lisa_fd_drive_insert) {
@@ -701,7 +701,7 @@ static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image, 
 static struct object *lisa_fd_image_lookup(struct object *self, const char *name) {
     (void)name;
     lisa_floppy_t *fd = object_data(self);
-    return (fd && lisa_fd_node_image(fd, 0)) ? fd->image_obj : NULL;
+    return (fd && lisa_fd_node_image(fd, 0)) ? image_object_in(self) : NULL;
 }
 
 static DEF_GETTER(lisa_fd_drive_unit) {
@@ -848,18 +848,16 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
         object_attach(self, fd->drives_obj);
     fd->drive_obj = object_new(&lisa_fd_drive_class, fd, NULL); // returned by the indexed get
     fd->image_node = (image_node_t){.ops = &lisa_fd_image_ops, .dev = fd, .slot = 0};
-    fd->image_obj = image_object_new(&fd->image_node);
     if (fd->drive_obj && fd->drives_obj)
         object_set_logical_parent(fd->drive_obj, fd->drives_obj, NULL, 0, NULL);
-    if (fd->image_obj && fd->drive_obj)
-        object_set_logical_parent(fd->image_obj, fd->drive_obj, "image", -1, NULL);
+    image_bay_register(fd->drive_obj, &fd->image_node); // the drive is a bay
     return fd;
 }
 static void lisa_fd_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     lisa_floppy_t *fd = state;
     // The drive entry is unattached, like the IWM floppy's: deleted directly
-    image_object_delete(&fd->image_obj);
+    image_bay_unregister(fd->drive_obj);
     object_destroy(&fd->drive_obj);
     object_destroy(&fd->drives_obj);
     lisa_fdc_delete(fd->fdc);
@@ -872,7 +870,11 @@ static const object_build_ops_t lisa_fd_build = {.construct = lisa_fd_build_cons
 static int lisa_fd_role_insert(void *self, int drive, image_t *disk) {
     if (drive != 0)
         return -1; // one Sony drive
-    lisa_fdc_insert(((lisa_floppy_t *)self)->fdc, disk);
+    lisa_floppy_t *fd = self;
+    lisa_fdc_insert(fd->fdc, disk);
+    // The diskette is the drive's `image` child, as its description entry says
+    if (disk)
+        image_mounted(fd->drive_obj, disk);
     return 0;
 }
 static bool lisa_fd_role_present(void *self, int drive) {
@@ -905,8 +907,8 @@ static const class_desc_t lisa_fd_class = {.build = &lisa_fd_build,
 typedef struct lisa_disk {
     config_t *cfg; // the machine the disk belongs to
     lisa_profile_t *profile;
-    struct object *image_obj; // machine.disk.image
-    image_node_t image_node;
+    struct object *node; // machine.disk, a bay
+    image_node_t image_node; // how it holds its medium (image_class.h)
 } lisa_disk_t;
 
 static config_t *lisa_hd_cfg(struct object *self) {
@@ -977,7 +979,7 @@ static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image, 
 static struct object *lisa_hd_image_lookup(struct object *self, const char *name) {
     (void)name;
     lisa_disk_t *hd = object_data(self);
-    return (hd && lisa_hd_node_image(hd, 0)) ? hd->image_obj : NULL;
+    return (hd && lisa_hd_node_image(hd, 0)) ? image_object_in(self) : NULL;
 }
 
 // The Lisa's battery-backed parameter memory ($FCC181 in the FDC shared RAM)
@@ -1170,15 +1172,14 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
     object_set_label(self, "ProFile");
     object_set_order(self, OBJ_ORDER_PROFILE);
     hd->image_node = (image_node_t){.ops = &lisa_hd_image_ops, .dev = hd, .slot = 0};
-    hd->image_obj = image_object_new(&hd->image_node);
-    if (hd->image_obj)
-        object_set_logical_parent(hd->image_obj, self, "image", -1, NULL);
+    hd->node = self;
+    image_bay_register(self, &hd->image_node); // machine.disk is a bay
     return hd;
 }
 static void lisa_hd_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     lisa_disk_t *hd = state;
-    image_object_delete(&hd->image_obj);
+    image_bay_unregister(hd->node);
     lisa_profile_delete(hd->profile);
     free(hd);
 }

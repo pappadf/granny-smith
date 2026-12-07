@@ -153,6 +153,8 @@ void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *o
 void *scsi_controller(const scsi_t *bus);
 
 struct object *scsi_bus_object(scsi_t *bus);
+// Device `unit`'s node (a bay: <bus>.device[unit]), or NULL.
+struct object *scsi_device_object(scsi_t *bus, unsigned unit);
 
 void scsi_reset_pin(scsi_t *scsi);
 

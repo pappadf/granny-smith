@@ -252,12 +252,22 @@ void machine_load_blocks(struct config *cfg, checkpoint_t *cp);
 bool machine_source_key(void *cfg, void *source, char *buf, size_t size);
 
 // Whether the checkpoint `cp` holds what a build of `family` with `params`
-// reads: a block for every object the dry run (machine_describe) says saves
-// one, each one its class's check accepts.  Pure: it builds nothing, so a
-// restore runs it before it takes the running machine down.  The objects a
-// construct makes itself (a slot's card, an image in a bay) are checked by
-// the restore that reads them.
-bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params);
+// and the description `desc` reads: a block for every object the dry run
+// (machine_describe) says saves one, each one its class's check accepts, and
+// no block for an object it does not list; and every invariant across
+// blocks holds over the facts the checks emitted.  Pure: it builds nothing,
+// so a restore runs it before it takes the running machine down.
+bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params,
+                      const machine_desc_t *desc);
+
+// A child built while the machine runs -- a bay's medium, at an insert --
+// through the same engine that built the rest: `cls`'s construct and connect
+// over `params`, under `parent` as `name`.  Its node, or NULL when it could
+// not be built (nothing of it is left).  machine_destroy_child takes one
+// down again (an eject): its destroy, and its node.
+struct object *machine_build_child(struct config *cfg, struct object *parent, const char *name,
+                                   const struct class_desc *cls, const void *params);
+void machine_destroy_child(struct config *cfg, struct object *node);
 
 // The `nth` object (0: the first) under the machine node whose class carries
 // the role tag `role` (class_desc_t.role), in the tree's depth-first order:

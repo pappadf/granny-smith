@@ -82,30 +82,6 @@ static void machine_nodes_destroy(config_t *cfg);
 // assert this).
 static config_t *global_emulator = NULL;
 
-// The images a machine's bays hold, gathered at its teardown (the bays own
-// them; the machine closes them once its objects are gone).
-typedef struct {
-    image_t **img;
-    int n, cap;
-} held_images_t;
-
-static void held_add(struct object *node, image_t *img, void *ud) {
-    (void)node;
-    held_images_t *h = ud;
-    for (int i = 0; i < h->n; i++)
-        if (h->img[i] == img)
-            return; // two nodes show one image: closed once
-    if (h->n == h->cap) {
-        int cap = h->cap ? h->cap * 2 : 8;
-        image_t **p = realloc(h->img, (size_t)cap * sizeof *p);
-        if (!p)
-            return;
-        h->img = p;
-        h->cap = cap;
-    }
-    h->img[h->n++] = img;
-}
-
 // The running machine's input devices, found by role: its ADB bus, else the
 // quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
 // Lisa (its COPS takes host input itself: system_input_controller).
@@ -1135,7 +1111,11 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     // tear down whatever was made and report the failure, leaving no
     // machine.  Every teardown tolerates a partially-constructed machine,
     // which is what makes this safe here.
+    // A restore's media are built with the machine, from the description;
+    // a consolidated checkpoint fills a read-only one from its files
+    image_build_restore_from(checkpoint);
     int built = machine_build(cfg, checkpoint != NULL, profile->family, &params);
+    image_build_restore_from(NULL);
     free(slots); // the buses copied their seats, the cards their ROMs
     if (built == 0 && !describe_built(cfg)) {
         LOG(0, "Error: out of memory describing %s", profile->name);
@@ -1172,9 +1152,6 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
     // loads).
     if (checkpoint) {
         scheduler_freeze_queue(cfg->scheduler, true);
-        // Each medium its description names, handed to its bay first: the
-        // bays' blocks and their images' load over them
-        media_restore_hold(cfg, checkpoint);
         machine_load_blocks(cfg, checkpoint);
         scheduler_freeze_queue(cfg->scheduler, false);
         // Nothing runs after the loads: every receiver's copy of a line is
@@ -1347,19 +1324,13 @@ void system_destroy(config_t *config) {
     screen_delete(config->screen);
     config->screen = NULL;
 
-    // The images the bays hold go with the machine: gathered before its
-    // objects are destroyed, closed after
-    held_images_t held = {0};
-    image_objects_each_held(held_add, &held);
-
     // Delegate machine-specific teardown to the profile
     machine_teardown_bracket(config);
 
-    // Close the held images, and free the list of ejected ones: their deltas
-    // stay in the machine directory
-    for (int i = 0; i < held.n; i++)
-        image_close(held.img[i]);
-    free(held.img);
+    // The images the bays held go with the machine: their objects released
+    // them, and they close now that nothing else of it is left.  The ejected
+    // media's deltas stay in the machine directory.
+    image_objects_close_released();
 
     // The process-global pointer dies with the config it names: it is read
     // from roughly sixty places (system_scheduler, system_cpu, system_memory,
@@ -1972,7 +1943,7 @@ int system_checkpoint_load(const char *filename) {
                                          .floppies = (int)desc_int(root, "floppies", 0),
                                          .rom = res.rom,
                                          .slots = slots};
-        valid = machine_validate(checkpoint, profile->family, &params);
+        valid = machine_validate(checkpoint, profile->family, &params, desc);
     }
     free(slots);
     if (!valid) {

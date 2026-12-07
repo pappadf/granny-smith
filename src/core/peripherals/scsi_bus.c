@@ -1752,6 +1752,10 @@ void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, con
     GS_ASSERTF(scsi_id < 7, "scsi_add_device: scsi_id %d is the initiator slot, expected 0..6", scsi_id);
 
     scsi->device_images[scsi_id] = image;
+    // The medium is the device's `image` child, as its description entry
+    // says (image_class.h)
+    if (image)
+        image_mounted(scsi->device_objects[scsi_id], image);
     scsi->devices[scsi_id].type = type;
     scsi->devices[scsi_id].block_size = block_size;
     scsi->devices[scsi_id].default_block_size = block_size;

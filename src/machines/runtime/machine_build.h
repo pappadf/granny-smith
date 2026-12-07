@@ -63,12 +63,15 @@ void machine_build_fail(const char *why);
 
 // --- The dry run ------------------------------------------------------------
 
-// Every object a build of `family` with `params` would make, without making
-// any: its canonical path, class and parameters, in build order.
+// Every object a build of `family` with `params` and the description `desc`
+// would make, without making any: its canonical path, class and parameters,
+// in build order (the media the description carries last, as the build
+// makes them).
 // `life` is what saves the object's block: its build operations' where they
 // carry one, else its class's.
 typedef void (*machine_describe_fn)(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
                                     const void *params);
-void machine_describe(const object_build_ops_t *family, const void *params, machine_describe_fn fn, void *ud);
+void machine_describe(const object_build_ops_t *family, const void *params, const machine_desc_t *desc,
+                      machine_describe_fn fn, void *ud);
 
 #endif // MACHINE_BUILD_H

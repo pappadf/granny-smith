@@ -771,6 +771,9 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     }
 
     floppy->disk[drive] = disk;
+    // The disk is the drive's `image` child, as its description entry says
+    if (disk)
+        image_mounted(floppy->drive_objects[drive], disk);
     floppy_notify_present(floppy, drive, true);
 
     // The drive being loaded, not whichever the IWM SELECT line happens to
@@ -1104,13 +1107,12 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
             floppy->drive_links[i].floppy = floppy;
             floppy->drive_links[i].slot = i;
             floppy->drive_objects[i] = object_new(&floppy_drive_class, &floppy->drive_links[i], NULL);
-            // Per-drive image node: the one image class (image_class.h).
-            floppy->image_nodes[i] = (image_node_t){.ops = &floppy_image_ops, .dev = floppy, .slot = (unsigned)i};
-            floppy->image_objects[i] = image_object_new(&floppy->image_nodes[i]);
-            // Callback-backed children: drive[i] under the collection,
-            // drive[i].image under its drive (for its path).
+            // Callback-backed children: drive[i] under the collection
             object_set_logical_parent(floppy->drive_objects[i], floppy->drives_object, NULL, i, NULL);
-            object_set_logical_parent(floppy->image_objects[i], floppy->drive_objects[i], "image", -1, NULL);
+            // Each drive is a bay: its disk is its `image` child
+            // (image_class.h), there while it holds one.
+            floppy->image_nodes[i] = (image_node_t){.ops = &floppy_image_ops, .dev = floppy, .slot = (unsigned)i};
+            image_bay_register(floppy->drive_objects[i], &floppy->image_nodes[i]);
         }
     }
 
@@ -1299,7 +1301,7 @@ void floppy_delete(floppy_t *floppy) {
     for (int i = 0; i < NUM_DRIVES; i++) {
         // Medium nodes (children of the entries) first, then the entries.
         // Neither is attached, so cascade does not reach them.
-        image_object_delete(&floppy->image_objects[i]);
+        image_bay_unregister(floppy->drive_objects[i]);
         if (floppy->drive_objects[i]) {
             object_delete(floppy->drive_objects[i]);
             floppy->drive_objects[i] = NULL;
@@ -1595,7 +1597,7 @@ static struct object *floppy_drive_image_lookup(struct object *self, const char 
         return NULL;
     if (slot >= NUM_DRIVES)
         return NULL;
-    return floppy->image_objects[slot];
+    return image_object_in(self);
 }
 
 // The format of the disk in the drive (its image's layout): gcr400, gcr800,

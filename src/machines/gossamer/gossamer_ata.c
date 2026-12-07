@@ -362,6 +362,8 @@ static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path,
     else {
         ok = ata_attach_hd(&a->ata[unit >> 1], unit & 1, slot.img);
         if (ok)
+            image_mounted(a->ata_device_objects[unit], slot.img);
+        if (ok)
             LOG(1, "ATA cell %d device %d: hard disk %s (%llu sectors)", unit >> 1, unit & 1,
                 image_get_filename(slot.img) ? image_get_filename(slot.img) : "(unnamed)",
                 (unsigned long long)(disk_size(slot.img) / 512u));
@@ -517,7 +519,12 @@ static struct object *ata_dev_image_lookup(struct object *self, const char *name
     gos_ata_t *a = n->dev;
     if (n->slot >= 4 || !ata_node_image(a, n->slot))
         return NULL;
-    return a->ata_image_objects[n->slot];
+    // A hard disk is the unit's own medium; a disc is its ATAPI drive's
+    if (ata_node_held(a, n->slot))
+        return image_object_in(self);
+    struct object *drive =
+        system_media_image_scsi_bus(a->atapi, (int)n->slot) ? scsi_device_object(a->atapi, n->slot) : NULL;
+    return image_object_in(drive);
 }
 
 static const member_t ata_device_members[] = {
@@ -696,9 +703,8 @@ static void *ata_build_construct(struct object *self, const void *params, config
     for (int u = 0; u < 4; u++) {
         a->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = a, .slot = (unsigned)u};
         a->ata_device_objects[u] = object_new(&ata_device_class, &a->ata_nodes[u], NULL);
-        a->ata_image_objects[u] = image_object_new(&a->ata_nodes[u]);
         object_set_logical_parent(a->ata_device_objects[u], a->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
-        object_set_logical_parent(a->ata_image_objects[u], a->ata_device_objects[u], "image", -1, NULL);
+        image_bay_register(a->ata_device_objects[u], &a->ata_nodes[u]);
     }
     return a;
 }
@@ -707,7 +713,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
 static void ata_build_destroy(void *state, config_t *cfg) {
     gos_ata_t *a = state;
     for (int u = 0; u < 4; u++) {
-        image_object_delete(&a->ata_image_objects[u]);
+        image_bay_unregister(a->ata_device_objects[u]);
         object_delete(a->ata_device_objects[u]);
     }
     for (int c = 0; c < 2; c++) {

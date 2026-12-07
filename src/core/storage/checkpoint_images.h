@@ -61,10 +61,6 @@ void media_restore_ejected(machine_desc_t *d, checkpoint_t *cp);
 // in.  NULL, the checkpoint flagged, when it cannot be.
 image_t *media_restore_image(checkpoint_t *cp, const image_medium_t *m, const char *path);
 
-// A restore, once the machine is built and before its blocks load: build
-// each attached medium the description names and hand it to its bay.
-void media_restore_hold(config_t *cfg, checkpoint_t *cp);
-
 // Restore ONE image from a stream image_checkpoint wrote (its parameters,
 // then its storage).  The caller owns it; it is not added to any list.
 // NULL, the checkpoint flagged, when it cannot be.

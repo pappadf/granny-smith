@@ -321,7 +321,6 @@ typedef struct gos_ata {
     struct object *ata_channel_objects[2]; // ata.channel[c]
     struct object *ata_channel_devices_objects[2]; // ata.channel[c].device
     struct object *ata_device_objects[4]; // ata.channel[c].device[d], by U = c * 2 + d
-    struct object *ata_image_objects[4]; // ata.channel[c].device[d].image, by U
     image_node_t ata_nodes[4]; // both nodes' data: the config and U (image_class.h)
 } gos_ata_t;
 // The cells as the build engine makes them (machine_build.h).

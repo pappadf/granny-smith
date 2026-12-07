@@ -87,13 +87,13 @@ static void attached_one(struct object *node, image_t *img, void *ud) {
     }
     char path[DESC_PATH_MAX];
     object_compute_path(node, path, sizeof path);
-    desc_node_t *e = desc_ensure(ms->desc, path);
-    if (!e) {
+    desc_node_t *e = desc_find(ms->desc, path);
+    if (!e || strcmp(desc_class(e), "image") != 0) {
+        out_printf("Error: the medium in %s is not in the machine's description\n", path);
         image_medium_clear(&m);
         ms->failed = true;
         return;
     }
-    desc_set_class(e, "image");
     desc_set_params(e, image_medium_value(&m));
     // A consolidated checkpoint carries a read-only disk once, as a file
     if (ms->consolidated && !m.writable) {
@@ -121,33 +121,14 @@ static void attached_one(struct object *node, image_t *img, void *ud) {
     image_medium_clear(&m);
 }
 
-struct paths {
-    char (*path)[DESC_PATH_MAX];
-    int n;
-};
-static void collect_path(const char *path, desc_node_t *n, void *ud) {
-    (void)n;
-    struct paths *p = ud;
-    char(*q)[DESC_PATH_MAX] = realloc(p->path, (size_t)(p->n + 1) * sizeof *q);
-    if (!q)
-        return;
-    p->path = q;
-    snprintf(p->path[p->n++], DESC_PATH_MAX, "%s", path);
-}
-
 media_save_t *media_save_begin(config_t *cfg, checkpoint_t *cp) {
     media_save_t *ms = calloc(1, sizeof *ms);
     if (!ms)
         return NULL;
     ms->consolidated = checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED;
     ms->desc = cfg->desc;
-    // The attached images, each with the bay that holds it, as entries
-    // written now
-    struct paths p = {0};
-    image_entries_each(cfg->desc, collect_path, &p);
-    for (int i = 0; i < p.n; i++)
-        desc_remove(cfg->desc, p.path[i]);
-    free(p.path);
+    // The attached images, each with the bay that holds it: its entry,
+    // brought up to date (its delta's commit generation)
     image_nodes_each(machine_object(), attached_one, ms);
     // The ejected media.  A quick save commits each one's delta (reopened at
     // its current state, committed, closed cleanly) and records the new
@@ -425,33 +406,4 @@ bool media_probe(checkpoint_t *cp, const machine_desc_t *d) {
         image_medium_clear(&m);
     }
     return !checkpoint_has_error(cp);
-}
-
-struct hold_walk {
-    checkpoint_t *cp;
-};
-
-static void hold_entry(const char *path, desc_node_t *n, void *ud) {
-    struct hold_walk *w = ud;
-    image_medium_t m;
-    if (checkpoint_has_error(w->cp))
-        return;
-    struct object *node = image_object_at(path);
-    if (!node || !image_medium_from_value(desc_params(n), &m)) {
-        out_printf("Error: the checkpoint's medium is in %s, which this machine does not have\n", path);
-        checkpoint_set_error(w->cp);
-        return;
-    }
-    image_t *img = media_restore_image(w->cp, &m, path);
-    image_medium_clear(&m);
-    if (img && !image_node_hold(node, img)) {
-        out_printf("Error: %s cannot take the checkpoint's medium\n", path);
-        checkpoint_set_error(w->cp);
-        image_close(img);
-    }
-}
-
-void media_restore_hold(config_t *cfg, checkpoint_t *cp) {
-    struct hold_walk w = {.cp = cp};
-    image_entries_each(cfg->desc, hold_entry, &w);
 }

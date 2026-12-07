@@ -7,6 +7,7 @@
 #include "media_ejected.h"
 
 #include "common.h"
+#include "image_class.h"
 #include "log.h"
 #include "source.h"
 #include "system.h"
@@ -96,6 +97,9 @@ void ejected_remove(machine_desc_t *d, int i) {
 void ejected_release(config_t *cfg, image_t *image) {
     if (!image)
         return;
+    // The bay's `image` object and its description entry go; the image is
+    // this function's to close
+    image_unmounted(image);
     // A writable disk whose delta holds nothing leaves no entry, and its
     // instance files go with it: nothing of the disk is in them.  A quick
     // checkpoint saved while it was attached names that instance; its probe
