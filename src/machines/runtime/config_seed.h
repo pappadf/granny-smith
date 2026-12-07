@@ -55,8 +55,7 @@ int mac_seed_startup_scsi_id(const struct hw_profile *profile, const machine_des
 
 // The bus and unit of the configuration's startup device, whose bay the
 // description names by path; NULL with none.
-const storage_bus_decl_t *mac_seed_startup_bus(const struct hw_profile *profile, const machine_desc_t *d,
-                                               int *unit);
+const storage_bus_decl_t *mac_seed_startup_bus(const struct hw_profile *profile, const machine_desc_t *d, int *unit);
 
 struct of_nvram_defaults;
 
