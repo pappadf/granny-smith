@@ -831,10 +831,17 @@ it does not have:
 | `save(self, cp)` / `load(self, cp)` | The object's checkpoint block, keyed by its path: saved by a walk of the tree, loaded over the object as built once the whole machine exists ([checkpointing.md](../checkpointing.md)). |
 | `check(params, cp)` | Pure: whether a saved block is one `load` can read, before anything is built. |
 
-Two steps of a new machine are not object operations: the **seeding step**
-(`substrate->seed`, the parameter-memory records the configuration implies)
-and the CPU's reset-vector fetch (`system_cpu_reset`), both in
-`system_create` after the build and skipped on a restore.
+The CPU's `power_on` fetches nothing: it sets the saved `reset_pending`
+flag, and the reset -- the CPU half of a reset, the 68k's vector fetch from
+`$0`/`$4` included -- is taken when the CPU next runs (`cpu_run_sprint`,
+`ppc_if_run_sprint`), against the machine as power-on and the board's
+/RESET net left it.  So no `power_on` depends on another's (the vectors are
+ROM only once the overlay is armed), and a checkpoint taken before the first
+instruction resumes the same way.
+
+One step of a new machine is not an object operation: the **seeding step**
+(`substrate->seed`, the parameter-memory records the configuration implies),
+in `system_create` after the build and skipped on a restore.
 
 ## Machine lifecycle
 
@@ -852,7 +859,7 @@ takes its place, so the core is as it was before the first boot.
 | Level | Operation | What it does | Entry point |
 |---|---|---|---|
 | 2 | `machine.reset` | **Warm reset** (the reset button): the board's /RESET net, then the CPU back to its reset vector. RAM is kept. | `machine_method_reset` → `system_machine_reset` (`src/core/system.c`) |
-| 3 | `machine.restart` | **Power cycle**: every object's `power_on` over the tree (`object_power_on_tree`: RAM cleared to the state a new machine's has, the ADB devices back at their defaults, ...), the board's power-on-only state (`substrate->power_on`) and each expansion card's (`card_slots_power_cycle`) back to their constructed values -- video VRAM included, so the old picture does not outlive the power -- then the same reset as level 2. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
+| 3 | `machine.restart` | **Power cycle**: every object's `power_on` over the tree (`object_power_on_tree`: RAM cleared to the state a new machine's has, the ADB devices back at their defaults, the CPU's reset left pending, ...), the board's power-on-only state (`substrate->power_on`) and each expansion card's (`card_slots_power_cycle`) back to their constructed values -- video VRAM included, so the old picture does not outlive the power -- then the board's /RESET net; the CPU takes its reset when it next runs. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
 | -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#boot-arguments)): validates the whole document and its ROM, destroys the old machine, builds the new one and installs it. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
 | -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: validates the file, its description, its ROM, the framing of every part, every image it names and a block for every object the description builds, then destroys the old machine and builds the saved one. | `system_checkpoint_load` (`src/core/system.c`) |
 | -- | `machine.shutdown` | **Shut down**: stops the machine and destroys it with nothing swapped in; no machine is left (`machine.created` false) until the next boot or load. Emits `machine_shut_down`. | `machine_method_shutdown` → `system_shut_down` (`src/core/system.c`; `tests/integration/machine-shutdown`) |

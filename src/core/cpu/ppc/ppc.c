@@ -974,7 +974,10 @@ void ppc_checkpoint(ppc_t *restrict p, checkpoint_t *checkpoint) {
 // === Scheduler adapter (the main-CPU seam) ==================================
 
 static void ppc_if_run_sprint(void *ctx, uint32_t *instructions) {
-    ppc_run((ppc_t *)ctx, instructions);
+    ppc_t *p = ctx;
+    if (p->reset_pending)
+        ppc_reset(p); // a power-on's reset, before the first instruction
+    ppc_run(p, instructions);
     memory_lines_age();
 }
 
@@ -1011,12 +1014,16 @@ void ppc_check_power_mode(ppc_t *p) {
 
 // Stopped only while the core naps or dozes (ppc_check_power_mode).  Otherwise the
 // guest idles in loops, exactly as the real machine burns its CPU.
+// A core with a power-on reset pending is not: the reset ends the doze.
 static bool ppc_if_is_stopped(void *ctx) {
-    return ((ppc_t *)ctx)->dozing != 0;
+    return ((ppc_t *)ctx)->dozing != 0 && !((ppc_t *)ctx)->reset_pending;
 }
 
 static void ppc_if_poll_interrupt(void *ctx) {
-    ppc_poll_interrupt((ppc_t *)ctx);
+    ppc_t *p = ctx;
+    if (p->reset_pending)
+        ppc_reset(p);
+    ppc_poll_interrupt(p);
 }
 
 sched_cpu_if_t ppc_sched_if(ppc_t *p) {
@@ -1300,6 +1307,12 @@ static DEF_GETTER(ppc_attr_instr_count) {
     return val_uint(8, cpu_instr_count());
 }
 
+// `cpu.reset_pending` -- a power-on's reset not yet taken (ppc_t).
+static DEF_GETTER(ppc_attr_reset_pending) {
+    ppc_t *p = object_data(self);
+    return val_bool(p && p->reset_pending);
+}
+
 // `machine.cpu.frame([addr], [count], [before])` -- this CPU's debug frame,
 // the contract every CPU-like object shares (debug_frame_build; debug.frame
 // is the same call).
@@ -1349,6 +1362,9 @@ static const member_t ppc_members[] = {
     {.kind = MK_ATTR, .name = "instr_count", 
      .doc = "Instructions retired since the machine was created (the same count machine.cpu.instr_count gives on 68K)",
      .attr = {.type = VK_UINT, .get = ppc_attr_instr_count}},
+    {.kind = MK_ATTR, .name = "reset_pending", .flags = M_CAT_ADVANCED,
+     .doc = "True from a power-on until the core next runs and takes its reset",
+     .attr = {.type = VK_BOOL, .get = ppc_attr_reset_pending}},
     {.kind = MK_METHOD, .name = "frame", .examples = EXAMPLES("machine.cpu.frame", "machine.cpu.frame 0xfff00100 16"),
      .doc = "The CPU's debug frame: registers, a disassembly window and per-row translation",
      .method = {.result_doc = "{arch, pc, regs, rows, fpu?}", .args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = ppc_method_frame}},
@@ -1362,12 +1378,11 @@ static void ppc_life_save(void *self, checkpoint_t *cp) {
 static void ppc_life_load(void *self, checkpoint_t *cp) {
     ppc_load((ppc_t *)self, cp);
 }
-// The decrementer's expiry event runs from power-on; a power cycle leaves the
-// pending one alone (the reset that follows re-arms it against the new base)
+// Power-on: the reset is taken when the core next runs (ppc_reset, which
+// re-arms the decrementer's expiry event against its new base), after the
+// board's /RESET net; power_on itself changes nothing else.
 static void ppc_life_power_on(void *self) {
-    ppc_t *p = self;
-    if (p->scheduler && !has_event(p->scheduler, p->ev_dec))
-        ppc_dec_arm(p);
+    ((ppc_t *)self)->reset_pending = 1;
 }
 static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load, .power_on = ppc_life_power_on};
 

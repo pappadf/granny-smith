@@ -169,6 +169,11 @@ struct ppc {
     // event instead of running the idle loop, as the 68K core does for
     // STOP.  Any exception entry clears it.
     uint32_t dozing;
+    // A power-on's reset not yet taken: set by power_on and taken when the
+    // core next runs (ppc_reset, which clears it), after the board's /RESET
+    // net.  Saved, so a checkpoint taken before the first instruction
+    // resumes the same way.
+    uint32_t reset_pending;
     // The data-cache lines dcbz allocated over device pages (memory.h,
     // mem_lines_t; g_mem_lines points here while any is held).  In the
     // struct so a checkpoint carries them.

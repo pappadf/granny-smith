@@ -305,6 +305,7 @@ void cpu_reset_to_vector_68040(cpu_t *restrict cpu) {
     }
     // As on the 030: only an external reset restarts a halted processor, and a
     // reset ends a STOP (the mask is 7, so a stopped CPU would never resume).
+    cpu->reset_pending = 0; // the reset a power-on left pending is this one
     cpu->halted = 0;
     cpu->stopped = 0;
     cpu->ipl = 0;

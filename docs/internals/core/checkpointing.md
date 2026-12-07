@@ -211,8 +211,9 @@ object's parameters (sizes, counts, ranges), run before anything is built.
 3. **Build** the saved one (`system_create(profile, opts, checkpoint)`):
    - the build engine builds the whole tree, `children`, `construct` and
      `connect`, as for a boot, but runs no `power_on`;
-   - the seeding step (`substrate->seed`) and the CPU's reset-vector fetch
-     are skipped: their results are in the blocks;
+   - the seeding step (`substrate->seed`) is skipped: its result is in the
+     blocks, as is the CPU's `reset_pending` flag (a CPU saved before its
+     first instruction takes its reset when it next runs);
    - then the deferred steps, once the whole machine exists: the queue is
      frozen, each attached medium is built and handed to its bay and each
      ejected medium restored onto the ejected list (`media_restore_hold`),

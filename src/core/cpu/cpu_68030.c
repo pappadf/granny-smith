@@ -207,6 +207,7 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
     // here is the other half of MC68030UM 7.5.4's rule -- "Only an external
     // reset operation can restart a halted processor" -- and it is what lets
     // the 68000 simply STAY halted rather than resuming on its own.
+    cpu->reset_pending = 0; // the reset a power-on left pending is this one
     cpu->halted = 0;
     // A reset also ends a STOP: the core resumes only on an interrupt, and the
     // mask is 7 from here on, so a CPU left stopped would sleep forever.

@@ -107,6 +107,13 @@ struct cpu {
     // taken (cpu_check_interrupt) or on reset.
     uint32_t stopped;
 
+    // A power-on's reset not yet taken: set by the CPU's power_on, which
+    // fetches nothing, and taken when the CPU next runs (cpu_take_reset):
+    // the CPU half of a reset, the vector fetch from $0/$4 included, against
+    // the machine as power-on and the /RESET net left it.  Saved, so a
+    // checkpoint taken before the first instruction resumes the same way.
+    uint32_t reset_pending;
+
     // Last bus error PC: used to detect double bus error (same instruction
     // faulting twice = format $B retry failed).  On real 68030, RTE from a
     // bus error retries the faulting instruction; if the retry faults, the

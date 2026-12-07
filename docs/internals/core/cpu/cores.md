@@ -45,6 +45,11 @@ scheduler.  A machine's scheduler is built before its main CPU, and the
 CPU's construct attaches the seam (`scheduler_attach_cpu`) and registers
 its own event types; its destroy detaches it.
 
+A main CPU's `power_on` sets a saved `reset_pending` flag and reads
+nothing; the core takes the reset (the 68k's vector fetch included) at the
+top of its next `run_sprint` or `poll_interrupt`, and `is_stopped` is false
+while it is pending.
+
 ## The core-module contract
 
 A CPU core is a standard module (opaque struct, `_init`/`_reset`,

@@ -309,15 +309,29 @@ void cpu_set_ipl(cpu_t *restrict cpu, uint32_t value) {
     cpu->ipl = value;
 }
 
-// True if the CPU is halted by a STOP instruction (awaiting an interrupt).
+// True if the CPU is halted by a STOP instruction (awaiting an interrupt).  A
+// CPU with a power-on reset pending is not: the reset ends the STOP.
 bool cpu_is_stopped(cpu_t *restrict cpu) {
-    return cpu->stopped != 0;
+    return cpu->stopped != 0 && !cpu->reset_pending;
+}
+
+// The power-on reset, when one is pending (cpu_t.reset_pending): the CPU half
+// of a reset, by the model's own sequence, which clears the flag.
+static void cpu_take_reset(cpu_t *restrict cpu) {
+    if (__builtin_expect(!cpu->reset_pending, 1))
+        return;
+    if (cpu->cpu_model == CPU_MODEL_68040)
+        cpu_reset_to_vector_68040(cpu);
+    else
+        cpu_reset_to_vector_68030(cpu); // also the 68000's and the 68020's
 }
 
 // Service a pending interrupt if one is now eligible.  Used by the scheduler to
 // wake a STOP-halted CPU after an event raises the IPL (the check normally runs
-// only at instruction boundaries, which a stopped CPU never reaches).
+// only at instruction boundaries, which a stopped CPU never reaches).  A
+// pending power-on reset comes first.
 void cpu_poll_interrupt(cpu_t *restrict cpu) {
+    cpu_take_reset(cpu);
     cpu_check_interrupt(cpu);
 }
 
@@ -725,6 +739,7 @@ cpu_debug_if_t cpu_debug_if(cpu_t *cpu) {
 // register after each opaque call, which cost the decoders 2-5 % of their host
 // instructions per guest instruction (the bench gate's metric A).
 void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions) {
+    cpu_take_reset(cpu); // a power-on's reset, before the first instruction
     g_bus_fault_regfile = cpu->cpu_model == CPU_MODEL_68000 ? NULL : cpu->d; // d[8] then a[8]
     if (cpu->cpu_model == CPU_MODEL_68040)
         cpu_run_68040(cpu, instructions);
@@ -872,6 +887,11 @@ static DEF_GETTER(attr_cpu_instr_count) {
     return val_uint(8, cpu_instr_count());
 }
 
+// `cpu.reset_pending` -- a power-on's reset not yet taken (cpu_t).
+static DEF_GETTER(attr_cpu_reset_pending) {
+    return val_bool(cpu_from(self)->reset_pending != 0);
+}
+
 // `cpu.predecode` — 1 when the predecoded executor runs this CPU, 0 for the
 // switch core.  Mirrors `predecode.enabled` (the pool's own node) so a
 // reviewer can A/B any row from the shell without rebuilding.
@@ -984,6 +1004,9 @@ static const member_t cpu_members[] = {
     ATTR_RW_BIT("n", CPU_CCR_NEGATIVE, "Negative flag"),
     ATTR_RW_BIT("x", CPU_CCR_EXTEND, "Extend flag — the carry out that multi-precision arithmetic carries in"),
     ATTR_RO_ADV("instr_count", attr_cpu_instr_count, "Instructions retired since the machine was created"),
+    {.kind = MK_ATTR, .name = "reset_pending", .flags = M_CAT_ADVANCED,
+     .doc = "True from a power-on until the CPU next runs and takes its reset (the vector fetch)",
+     .attr = {.type = VK_BOOL, .get = attr_cpu_reset_pending}},
     {.kind = MK_ATTR, .name = "predecode", .flags = M_CAT_ADVANCED,
      .doc = "1 when the predecoded executor runs this CPU, 0 for the switch core (mirrors predecode.enabled)",
      .attr = {.type = VK_UINT, .get = attr_cpu_predecode, .set = set_cpu_predecode}},
@@ -1000,7 +1023,14 @@ static void cpu_class_life_save(void *self, checkpoint_t *cp) {
 static void cpu_class_life_load(void *self, checkpoint_t *cp) {
     cpu_load((cpu_t *)self, cp);
 }
-static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
+// Power-on: the reset is taken when the CPU next runs, against the machine as
+// power-on and the board's /RESET net leave it (the vectors at $0/$4 are ROM
+// only once the overlay is armed); power_on itself reads nothing.
+static void cpu_class_life_power_on(void *self) {
+    ((cpu_t *)self)->reset_pending = 1;
+}
+static const object_life_t cpu_class_life = {
+    .save = cpu_class_life_save, .load = cpu_class_life_load, .power_on = cpu_class_life_power_on};
 
 // The CPU's own child: its paged MMU, machine.cpu.mmu -- the 68030's PMMU,
 // or the MC68851 in a 68020's socket.  (The 68040's is part of the chip's

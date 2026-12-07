@@ -208,8 +208,8 @@ void system_keyboard_update(key_event_t event, int key) {
 // One entry point now does both halves, in the order the hardware imposes:
 // the overlay must be back before the vectors at $0/$4 are read.
 // The CPU to its reset vector: the 68k cores fetch SSP and PC from the ROM,
-// the PowerPC goes to its reset state.  The CPU half of every reset level,
-// and the one CPU reset a new machine gets at construction.
+// the PowerPC goes to its reset state.  The CPU half of a warm reset (level
+// 2); a power-on's is the CPU's own, taken when it next runs.
 static void system_cpu_reset(config_t *cfg) {
     if (cfg->cpu) {
         if (cfg->machine && cfg->machine->cpu_model == CPU_MODEL_68040)
@@ -236,11 +236,12 @@ __attribute__((weak)) void system_machine_reset(void) {
 // does not replace its chips: the CPU goes to its vector, the chipset to
 // power-on and DRAM loses its contents, while the battery-backed store, the
 // disks in the drives and the latched switches stay exactly where they were.
-// So this is level 2 with the RAM image cleared to the state a freshly
-// constructed machine has (memory_map_init calloc's it) -- deterministic,
-// where real DRAM would come up indeterminate.  The clear is what makes the
-// ROM's warm-start check take the cold path.  It runs BEFORE the reset so
-// the vector fetch reads a cold machine.
+// So this is power_on over the tree, as a new machine's is (the RAM cleared --
+// deterministic, where real DRAM would come up indeterminate; the clear is
+// what makes the ROM's warm-start check take the cold path), then the board's
+// /RESET net.  The CPU's power_on leaves its reset pending: it is taken when
+// the CPU next runs, so the vector fetch reads a cold machine with the
+// overlay armed.
 void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
@@ -254,7 +255,7 @@ void system_machine_power_cycle(void) {
     // Expansion cards lose their VRAM as main RAM does (a board's built-in
     // video is its substrate's power_on).
     card_slots_power_cycle(cfg);
-    system_machine_reset();
+    system_reset_devices();
     consistency_check(cfg, "power_on");
 }
 
@@ -1053,13 +1054,6 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // reads them again; the machine keeps only its description of them.
     describe_construction(cfg);
     cfg->build_opts = machine_build_opts_default();
-
-    // A new machine powers on: the CPU starts from its reset vector, with the
-    // ROM already in place, by the same path every reset takes.  Every device
-    // was constructed in its power-on state, so the board's /RESET net has
-    // nothing to do.  A restored CPU carries its own state.
-    if (!checkpoint)
-        system_cpu_reset(cfg);
 
     // Bind the main-CPU debug seam to whichever core the substrate built.
     switch (cpu_arch_for_model(profile->cpu_model)) {
