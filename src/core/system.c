@@ -759,11 +759,9 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
 
     // The previous save's write is still in flight on the I/O worker: the
     // buffer is its, and a save now would have nothing to save into.  Skip
-    // (the rate limit already says "not yet") and count.
-    if (checkpoint_quick_in_flight()) {
-        checkpoint_quick_note_skipped();
+    // (the rate limit already says "not yet").
+    if (checkpoint_quick_in_flight())
         return STATUS_OK;
-    }
 
     // Serialise here (the guest state is this thread's); the write and the
     // rename over final_path run on the I/O worker, which reports through

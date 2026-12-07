@@ -63,8 +63,6 @@ static void io_run(work_queue_t *q, wq_item_t *item);
 // jobs' progress, notes and acks (g_cv_ack) and g_reports.
 static work_queue_t g_wq = WORK_QUEUE_INIT(io_run, NULL);
 static uint32_t g_next_id = 1;
-static uint32_t g_jobs_done;
-static double g_last_ms;
 static void (*g_waker)(void);
 
 int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const char *final_path, char *err,
@@ -416,8 +414,6 @@ int io_worker_service(void) {
         io_job_t *j = (io_job_t *)wq_done_pop(&g_wq);
         if (!j)
             break;
-        g_jobs_done++;
-        g_last_ms = j->ms;
         service_job_reports(j);
         if (j->done)
             j->done(j->ok, j->ms, j->ok ? NULL : j->error, j->ud);

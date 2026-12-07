@@ -353,13 +353,12 @@ struct class_desc;
 // next quick save is renamed over at close; the write itself runs on the
 // I/O worker (io/io_worker.h) when there is one, and while it is in flight
 // the quick buffer is the worker's: checkpoint_quick_in_flight says so, a
-// save due meanwhile is skipped (counted), and a caller that must see the
+// save due meanwhile is skipped, and a caller that must see the
 // file complete (a snapshot, a load, a clear) waits with
 // checkpoint_quick_wait, bounded by that one write.
 void checkpoint_publish_next(const char *final_path);
 bool checkpoint_quick_in_flight(void);
 void checkpoint_quick_wait(void);
-void checkpoint_quick_note_skipped(void);
 
 void checkpoint_init(void);
 void checkpoint_delete(void);

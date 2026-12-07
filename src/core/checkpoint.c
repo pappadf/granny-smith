@@ -111,11 +111,10 @@ static size_t g_quick_write_cap = 0;
 
 // The publish the next quick save will end with (checkpoint_publish_next),
 // and the one in flight on the worker: while it is, the buffer is the
-// worker's and a save that comes due is skipped and counted.
+// worker's and a save that comes due is skipped.
 static char g_publish_final[1024];
 static char g_publish_tmp[1024];
 static bool g_quick_in_flight = false;
-static uint32_t g_quick_skipped = 0;
 
 // One index entry, in memory.
 typedef struct {
@@ -1420,10 +1419,6 @@ bool checkpoint_quick_in_flight(void) {
 void checkpoint_quick_wait(void) {
     while (g_quick_in_flight)
         io_worker_wait_idle();
-}
-
-void checkpoint_quick_note_skipped(void) {
-    g_quick_skipped++;
 }
 
 // Finish a written checkpoint: the index as a trailer, then the header that
