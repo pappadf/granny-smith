@@ -147,9 +147,13 @@ typedef struct memory_bus_err_window {
 // bus_err: the board's bus-error window (MEMORY_BUS_ERR_NONE for none)
 // rom: the ROM to build the region with (copied in; NULL or empty leaves it
 //      zero); a restore passes the ROM its description resolved
-// checkpoint: if non-NULL, restore RAM from checkpoint
+// RAM is left uncleared: exactly one of memory_map_power_on (a new machine, a
+// power cycle) and memory_map_load (a restore) fills it.
 memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
                               const rom_image_t *rom);
+// Power-on: DRAM reads zeros (deterministic, where real DRAM comes up
+// indeterminate), and the code cached from the old contents goes.  NULL-safe.
+void memory_map_power_on(memory_map_t *mem);
 // Load a saved map over one as built: RAM (memory_map_checkpoint's block).
 void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 

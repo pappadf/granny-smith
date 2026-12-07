@@ -214,6 +214,7 @@ object's parameters (sizes, counts, ranges), run before anything is built.
    - the seeding step (`substrate->seed`) is skipped: its result is in the
      blocks, as is the CPU's `reset_pending` flag (a CPU saved before its
      first instruction takes its reset when it next runs);
+   - the RAM is built uncleared and read into place by the memory's load;
    - then the deferred steps, once the whole machine exists: the queue is
      frozen, each attached medium is built and handed to its bay and each
      ejected medium restored onto the ejected list (`media_restore_hold`),

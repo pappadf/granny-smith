@@ -2742,9 +2742,12 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     mem->track_overflow = true;
     mem->dev_gen = 1; // a descriptor's gen 0 is never current
 
-    // Allocate the flat RAM+ROM image (ram_size + rom_size bytes)
+    // Allocate the flat RAM+ROM image (ram_size + rom_size bytes).  RAM is
+    // left uncleared: a new machine's power_on clears it and a restore reads
+    // it into place, so it is written exactly once (memory_map_power_on).
+    // The ROM region is filled below.
     size_t image_size = (size_t)ram_size + (size_t)rom_size;
-    mem->image = calloc(1, image_size);
+    mem->image = malloc(image_size);
     GS_ASSERTF(mem->image != NULL, "memory_map_init: out of memory allocating %zu-byte image", image_size);
 
     // Allocate page table sized for the given address space
@@ -2784,12 +2787,16 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     // Selection also makes its image code region 0 (memory_map_select).
     memory_map_select(mem);
 
-    // The ROM is on the board from power-on: the region is created filled.
+    // The ROM is on the board from power-on: the region is created filled,
+    // zeros past a short image.
+    uint32_t rom_bytes = 0;
     if (rom && rom->data && rom->size) {
-        memcpy(mem->image + ram_size, rom->data, rom->size < rom_size ? rom->size : rom_size);
+        rom_bytes = rom->size < rom_size ? rom->size : rom_size;
+        memcpy(mem->image + ram_size, rom->data, rom_bytes);
         if (rom->path)
             mem->rom_filename = strdup(rom->path);
     }
+    memset(mem->image + ram_size + rom_bytes, 0, rom_size - rom_bytes);
 
     // Object-tree binding — instance_data is the memory_map_t itself,
     // memory.peek's accessors call into the global memory_read_* helpers
@@ -2797,6 +2804,13 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     mem->memory_object = memory_object_new(mem, &mem->peek_object, &mem->poke_object);
 
     return mem;
+}
+
+void memory_map_power_on(memory_map_t *mem) {
+    if (!mem || !mem->image || !mem->ram_size)
+        return;
+    memory_host_written(mem->image, mem->ram_size); // cached code goes with it
+    memset(mem->image, 0, mem->ram_size);
 }
 
 // Load a saved map over one as built: RAM.  The ROM is a construction

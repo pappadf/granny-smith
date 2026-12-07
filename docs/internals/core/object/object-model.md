@@ -882,7 +882,7 @@ the level contract over every model in the registry.
 | Devices | New | **Kept** | **Kept** | New |
 | Model, RAM size, cards | From the document; each omitted field takes the model's default | Unchanged | Unchanged | From the checkpoint's description: the model, RAM size, each slot's seat and each card's ROM (its bytes in the checkpoint's files); a card's state is the block of its node |
 | ROM bytes | Read from the `rom=` file before the running machine is touched, and built into the new machine's ROM region at construction | Unchanged | Unchanged | From the checkpoint, by content or file reference |
-| RAM contents | Zeroed (fresh `calloc`) | **Cleared** to zero | **Kept** | Restored |
+| RAM contents | Cleared to zero by the memory's `power_on` (built uncleared) | **Cleared** to zero | **Kept** | Read into place (built uncleared, not cleared first) |
 | CPU registers | Reset | Reset vector, reset-state SR/VBR/CACR, MMU and TTx enables off | The same | Restored |
 | PRAM (RTC parameter RAM) | Family construction defaults (`rtc_init` → `pram_defaults_apply`; tables in `src/machines/runtime/pram_defaults.h`) | **Kept** | **Kept** | Restored |
 | NVRAM (`machine.nvram`: Grand Central on TNT/ANS, Heathrow on the beige G3) | Blank | **Kept** | **Kept** | From the checkpoint |

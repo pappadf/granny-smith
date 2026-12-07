@@ -55,6 +55,7 @@ static void touch_pages(uint32_t first, uint32_t end) {
 // Plus layout: 4 MB RAM at 0, 128 KB ROM at $400000, the pages touched.
 static memory_map_t *make_plus(void) {
     memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x400000, 0x580000);
     touch_pages(0, 0x580);
     return mem;
@@ -248,6 +249,7 @@ TEST(test_alias_mirror) {
 // logpoint uninstall declines too.
 TEST(test_refill_sites_honour_mark) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
@@ -283,6 +285,7 @@ TEST(test_refill_sites_honour_mark) {
 // through the physical host pointer (the write entry stays suppressed).
 TEST(test_mmu_slow_write_lands) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
@@ -325,6 +328,7 @@ static void test_overlay_resolve(void *owner, uint32_t page, decode_side_t *rd, 
 
 TEST(test_read_only_fill_drops_refused_record) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
     uint8_t *rom = (uint8_t *)memory_rom_bytes(mem);

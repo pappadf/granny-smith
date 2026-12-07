@@ -339,16 +339,11 @@ static void memory_life_save(void *self, checkpoint_t *cp) {
 static void memory_life_load(void *self, checkpoint_t *cp) {
     memory_map_load((memory_map_t *)self, cp);
 }
-// DRAM loses its contents at power-off: a power-on reads zeros (a fresh map
-// is calloc'd, so a new machine's power-on changes nothing).
+// DRAM loses its contents at power-off: a power-on reads zeros.  The map is
+// built with its RAM uncleared, so this is the one clear a new machine's RAM
+// gets (a restore's is its load).
 static void memory_life_power_on(void *self) {
-    memory_map_t *mem = self;
-    uint8_t *ram = ram_native_pointer(mem, 0);
-    uint32_t size = memory_ram_size(mem);
-    if (ram && size) {
-        memory_host_written(ram, size); // cached code goes with it
-        memset(ram, 0, size);
-    }
+    memory_map_power_on((memory_map_t *)self);
 }
 
 // A block a memory map of `params` can load: its RAM record is the RAM the
