@@ -57,8 +57,11 @@
     return () => clearInterval(timer);
   });
 
-  // Classes of the running machine with a level above 0
-  const raised = $derived(logSettings.gates.filter((g) => g.present && g.level > 0).length);
+  // Classes of the running machine raised by a setting (the logpoint class
+  // records by default, which is not a raise)
+  const raised = $derived(
+    logSettings.gates.filter((g) => g.present && g.level > 0 && g.from !== 'default').length,
+  );
   const filters = $derived(filterParts());
   const profileName = $derived(logViews.loaded?.profile.name ?? null);
 

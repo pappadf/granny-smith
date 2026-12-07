@@ -160,8 +160,8 @@
     <Hint as="p" class="lv-hint">The emulator has not started yet.</Hint>
   {:else if tab === 'role'}
     <Hint as="p" class="lv-hint">
-      A part is a job a machine's chip does, whichever chip it is: the SCSI controller is the 5380
-      on a Plus and the 53C96 on a Quadra. A class with a level of its own keeps it.
+      A part is a job a machine's chip does, whichever chip it is: the SCSI controller is the 53C96
+      on a Quadra and the MESH on a Power Mac. A class with a level of its own keeps it.
     </Hint>
     <TextInput size="sm" placeholder="Find a part" bind:value={find} aria-label="Find a part" />
     <ul class="lv-list">
@@ -210,6 +210,9 @@
             onchange={(e) => void onLevel(target(g), e)}
             aria-label={`Level for ${g.name}`}
           >
+            {#if !LEVELS.includes(g.level)}
+              <option value={String(g.level)}>{g.level} · Everything</option>
+            {/if}
             {#each LEVELS as l (l)}<option value={String(l)}>{levelLabel(l)}</option>{/each}
           </Select>
           <IconButton

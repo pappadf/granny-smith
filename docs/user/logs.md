@@ -39,7 +39,7 @@ path sets it on every class that has an object under that place.
 | 0 | Errors only (the default) |
 | 1 | Warnings too |
 | 2 | State changes: a reset, a mode switch, a key or mouse button |
-| 3 | One record per command or transaction: a SCSI command, a LocalTalk frame, an exception |
+| 3 | One record per command or transaction: a SCSI command, a LocalTalk frame, an exception (a SCSI controller chip: one per chip operation, several per SCSI command) |
 | 4 and up | Detail: bus phases, every byte transferred, register accesses |
 
 Higher levels on busy parts (the processor, memory) produce a great deal
@@ -181,8 +181,8 @@ A file receives the class's records as text lines, or with `format=jsonl`
 one JSON object per record: `t` the guest time in nanoseconds, `i` the
 instruction count, `pc`, `src` the source, `cls` the class, `site` the
 place in the emulator's source that logged it, `ev` the event, `lv` the
-level, `span` and `parent` when it has them, and `f` its fields (`msg`
-for a free-text record). Several classes can write to one file. `format=`
+level, `span` and `parent` when it has them, and `f` its fields (a
+free-text record has `msg`, its text, in place of `f`). Several classes can write to one file. `format=`
 stays with the class until you change it. `ts=true` and `pc=true` stamp
 text lines with the instruction count and the guest pc.
 

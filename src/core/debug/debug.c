@@ -790,9 +790,13 @@ static uint32_t lp_emit(logpoint_t *lp, int access, uint32_t addr, uint32_t valu
     struct object *src = lp->entry_object;
     int level = lp->level;
     int n_user = lp->n_user;
-    char *msg = lp->message ? strdup(lp->message) : NULL;
+    // A call's return evaluates nothing: its begin carries the message and
+    // the fields, which read the arguments at the call (at the return they
+    // would read whatever the stack holds then)
+    bool ret = access == LP_ACCESS_RETURN;
+    char *msg = lp->message && !ret ? strdup(lp->message) : NULL;
     char *tmpls[LP_USER_FIELDS_MAX] = {0};
-    for (int i = 0; i < n_user; i++)
+    for (int i = 0; i < n_user && !ret; i++)
         tmpls[i] = strdup(lp->user_tmpls[i]);
     const cpu_debug_if_t *dif = system_cpu_debug_if();
     uint32_t pc = dif ? dif->get_pc(dif->ctx) : 0;

@@ -255,7 +255,9 @@
   const held = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
 
   // The classes of the running machine set above 0, for the waiting hint
-  const raisedGates = $derived(logSettings.gates.filter((g) => g.present && g.level > 0));
+  const raisedGates = $derived(
+    logSettings.gates.filter((g) => g.present && g.level > 0 && g.from !== 'default'),
+  );
 </script>
 
 <div class="log-table">
@@ -347,7 +349,12 @@
             data-band={r.row.level === 0 ? 'error' : r.row.level === 1 ? 'warning' : 'normal'}
             class:selected={selectedSeq === r.row.seq}
             style="top: {(first + i) * ROW_H}px"
-            onclick={() => pick(r)}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => {
+              pick(r);
+              // The list keeps the focus: a row is drawn only while in view
+              scrollEl?.focus();
+            }}
             onkeydown={(e) => e.key === 'Enter' && pick(r)}
             title={r.site
               ? `${r.site.cls} · ${kindName(r.site.kind)}${r.row.pc ? ` · pc 0x${r.row.pc.toString(16)}` : ''}`

@@ -197,6 +197,43 @@ describe('loadProfile and unloadProfile', () => {
     expect(waitingLogpoints(loaded)).toEqual([]);
   });
 
+  it('moves a trap logpoint when the OS patches the trap', async () => {
+    const mem: Record<number, number> = {
+      [0x0c00 + 4 * 0x15]: 0x40a000,
+      [0x0400 + 4 * 2]: 0x401234,
+    };
+    const { host, calls, lps } = fakeHost('plus', mem);
+    const loaded = await loadProfile(host, profile);
+    const before = [...lps.values()].find((l) => l.name === 'tool');
+    expect(before?.addr).toBe(0x40a000);
+    // System 7 patches _SCSIDispatch: the next sync follows it
+    mem[0x0c00 + 4 * 0x15] = 0x01acd8;
+    await syncProfile(host, loaded);
+    const tools = [...lps.values()].filter((l) => l.name === 'tool');
+    expect(tools.map((l) => l.addr)).toEqual([0x01acd8]);
+    expect(added(calls).at(-1)).toBe(0x01acd8);
+    expect(loaded.logpoints.length).toBe(4);
+  });
+
+  it('gives a level back to what the user had set before loading', async () => {
+    const { host, calls } = fakeHost('plus');
+    const own = host.eval.bind(host);
+    host.eval = async (path, args) =>
+      path === 'log.levels'
+        ? { gates: [], roles: [{ role: 'scsi_bus', level: 5, stdout: true }] }
+        : own(path, args);
+    const loaded = await loadProfile(host, {
+      v: 1,
+      name: 'p',
+      levels: [{ role: 'scsi_bus', level: 4 }],
+    });
+    await unloadProfile(host, loaded);
+    expect(calls.at(-1)).toEqual({
+      path: 'log.set',
+      args: { role: 'scsi_bus', level: 5, stdout: true },
+    });
+  });
+
   it('waits for the OS before reading trap tables', async () => {
     const { host, calls, state } = fakeHost('plus', { [0x0c00 + 4 * 0x15]: 0x40a000 });
     state.os = false;

@@ -59,6 +59,8 @@
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (!t || card?.contains(t) || anchor?.contains(t)) return;
+      // A menu opened from inside the card (a row's ⋯) is part of it
+      if (t instanceof Element && t.closest('.context-menu')) return;
       if (dismissible) onClose?.();
     };
     window.addEventListener('resize', onResize);
