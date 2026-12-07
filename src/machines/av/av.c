@@ -604,7 +604,8 @@ static const display_role_ops_t av_civic_display_role = {.display = av_civic_rol
 static void *av_civic_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
-    return av_civic_init(cfg);
+    // The built-in port's sense lines, the strap the description gives
+    return av_civic_init(cfg, (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE));
 }
 static void av_civic_destroy(void *state, config_t *cfg) {
     (void)cfg;
@@ -775,7 +776,7 @@ static void av_children(const void *params, struct object_emit *e) {
     // The internal SuperDrive and the New Age FDC that drives it.  No memory
     // map: the PSC island decodes the controller (av_io_ranges), so the
     // shared module only carries the drive and its media.
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_NEW_AGE),
                       &(floppy_params_t){.type = FLOPPY_TYPE_NEW_AGE, .n_drives = drives});
     object_emit_child_at(e, "floppy", "fdc", &av_new_age_class, NULL);
@@ -787,7 +788,7 @@ static void av_children(const void *params, struct object_emit *e) {
     // cards, where the profile declares any (neither AV model does today)
     if (p->profile->nubus_slots)
         object_emit_child(e, "nubus", &nubus_class,
-                          &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
+                          &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->slots});
 }
 
 // The machine's connections, the lowest common ancestor of the board and its

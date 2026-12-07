@@ -8,7 +8,7 @@
 #define SYSTEM_H
 
 // === Includes ===
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -105,9 +105,16 @@ void system_set_default_share(const char *path);
 // machine first (system_replace_begin), and the new one is built in place as
 // the running machine.  Returns it, or NULL -- with nothing left of it, and
 // no machine -- when it could not be built.  system_install then announces
-// it.  `opts` carries the construction arguments (see machine_build_opts.h);
-// machine_boot_apply and the checkpoint restore both fill it.
-config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint);
+// it.  `desc` is the machine's description (description.h, machine_params.h),
+// which the machine takes (freed with it, or here on a failure); `res` the
+// bytes it names by content, which the build copies.  machine_boot_apply's
+// resolver and the checkpoint restore's both produce them.
+config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const machine_resources_t *res,
+                        checkpoint_t *checkpoint);
+
+// Name `rom` by its content in the description's root (`rom`: its content
+// id, size, CRC-64, checksum id, and the file(s) it came from as a hint).
+void system_describe_rom(machine_desc_t *d, const rom_image_t *rom);
 
 // Replacing the machine: announce machine_replacing, stop the running
 // machine and destroy it (no-op with none).  Called once everything that can
@@ -296,7 +303,7 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id);
 
 // A bus's run-time attach_hd / attach_cdrom configured a device in the bay
 // at canonical path `bay`, taking media of `type` (STORAGE_DEV_*): the
-// description gains that bay (machine_build_opts.h), so it stays when the
+// description gains that bay (machine_params.h), so it stays when the
 // medium is ejected and a checkpoint rebuilds it.  A bay the description
 // already has is left as it is.  False when the description is full.
 bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type);

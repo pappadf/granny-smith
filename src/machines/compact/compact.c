@@ -717,10 +717,10 @@ static void compact_children(const void *params, struct object_emit *e) {
     const compact_board_t *board = (const compact_board_t *)m->board;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){.address_bits = m->address_bits,
-                                         .ram_size = p->opts->ram_kb * 1024u,
+                                         .ram_size = p->ram_kb * 1024u,
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE, // no bus-error watchdog
-                                         .rom = &p->opts->rom});
+                                         .rom = &p->rom});
     // Average CPI for the 7.8336 MHz 68000: the Plus retires ~783k
     // instructions per emulated second (~0.78 MIPS, slightly above the ~0.7
     // MIPS of real hardware).  Calibrated against MusicWorks 0.42: its
@@ -737,7 +737,7 @@ static void compact_children(const void *params, struct object_emit *e) {
     // The RTC with the configuration's parameter-memory records over its
     // factory content (config_seed.h)
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true};
-    mac_pram_seed(m, p->opts, &rtc.seed);
+    mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
     // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
     object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
@@ -760,7 +760,7 @@ static void compact_children(const void *params, struct object_emit *e) {
     // board->floppy_chip is the board's controller chip; the slot table's
     // kinds are the drive in each position.  They are different facts: the
     // IWM drives 400K/800K GCR drives, the SWIM the 1.4 MB SuperDrive too.
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(m);
+    int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(board->floppy_chip),
                       &(floppy_params_t){.type = board->floppy_chip, .n_drives = drives});
     machine_serial_children(e, false);

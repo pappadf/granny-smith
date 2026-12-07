@@ -30,7 +30,7 @@
 #include "regfile.h"
 #include "scheduler.h"
 #include "system.h"
-#include "system_internal.h" // full config_t, for cfg->build_opts
+#include "system_internal.h" // full config_t
 
 #include <stdlib.h>
 #include <string.h>

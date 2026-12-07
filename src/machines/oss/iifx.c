@@ -1486,7 +1486,7 @@ static void iifx_children(const void *params, struct object_emit *e) {
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){.ncr5380 = true});
     object_emit_child(e, "scsi_dma", &iifx_scsi_dma_class, NULL);
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
                       &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});
     // The internal speaker takes the left channel
@@ -1501,7 +1501,7 @@ static void iifx_children(const void *params, struct object_emit *e) {
                      &(machine_iop_params_t){.kind = SwimIopNum, .adb = true});
     // The OSS board decodes slot space: machine.nubus holds the slots and
     // their cards
-    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->slots});
 }
 
 // The board's address decode once the machine's devices exist: the board's

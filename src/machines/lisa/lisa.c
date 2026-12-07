@@ -1404,10 +1404,10 @@ static void lisa_children(const void *params, struct object_emit *e) {
     const lisa_board_desc_t *board = (const lisa_board_desc_t *)m->board;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){.address_bits = m->address_bits,
-                                         .ram_size = p->opts->ram_kb * 1024u,
+                                         .ram_size = p->ram_kb * 1024u,
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE,
-                                         .rom = &p->opts->rom});
+                                         .rom = &p->rom});
     // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
     // (7.8336 MHz): the VIAs' timer clock is CPU/N, so the wrong CPU frequency
     // would skew every VIA-timer-derived rate -- including the ~250 Hz tick
@@ -1454,7 +1454,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // Expose the Sony drive so disks can be inserted/ejected at runtime
     // (floppy.drive[0].insert / .eject), e.g. swapping the MacWorks loader
     // disk for its system disk.
-    const storage_bus_decl_t *boot = mac_seed_startup_bus(p->profile, p->opts, NULL);
+    const storage_bus_decl_t *boot = mac_seed_startup_bus(p->profile, p->desc, NULL);
     object_emit_child(
         e, "floppy", &lisa_fd_class,
         &(lisa_fd_params_t){.diskrom = board->fdc_diskrom, .boot_profile = boot && boot->kind == STORAGE_KIND_PROFILE});

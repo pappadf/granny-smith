@@ -18,8 +18,8 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "cpu.h" // cpu_has_fpu (profile_has_fpu)
-#include "machine_build_opts.h"
 #include "machine_config_decl.h"
+#include "machine_params.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -132,8 +132,8 @@ typedef struct builtin_video_desc {
     // always available whether listed or not.
     bool (*monitor_at)(size_t i, const char **id, const char **monitor);
     // Resolve one of the tokens above to its monitor sense code; false if the
-    // token is not one of them.  RESOLVE ONLY -- the caller puts the answer
-    // into machine_build_opts_t and system_create carries it to the device.
+    // token is not one of them.  RESOLVE ONLY -- the resolver puts the answer
+    // in the description (builtin_sense) and the build carries it to the device.
     bool (*monitor_sense)(const char *id, uint8_t *out_sense);
     // The catalogue id of the monitor a stock machine has plugged in.
     const char *default_monitor;
@@ -206,11 +206,17 @@ typedef struct media_bay {
 #define MEDIA_HD_BAYS_MAX 14
 
 // The build engine's root step (machine_build.h), as the system drives it.
-// A family's parameters: the machine's description -- the model's profile and
-// the build options it was booted or restored with.
+// A family's parameters: the machine node's entry in the description
+// (machine_params.h), with the model's profile, and the typed reads of it
+// every family makes -- its RAM, floppy drives, slot table -- and the ROM
+// bytes the resolver found for the content id it names.
 typedef struct machine_build_params {
     const struct hw_profile *profile;
-    const machine_build_opts_t *opts;
+    const machine_desc_t *desc;
+    uint32_t ram_kb;
+    int floppies;
+    rom_image_t rom;
+    const machine_slots_t *slots;
 } machine_build_params_t;
 
 // Run the family's build operations on the machine node, with `params` (its
@@ -227,6 +233,10 @@ int machine_build(struct config *cfg, bool restoring, const struct object_build_
 // with its data (object_life_resolve_fn; ctx is the machine).  What a block,
 // a power-on and a reset walk over the tree all call.
 const struct object_life *machine_object_life(void *ctx, struct object *o, void **self);
+
+// Enter each object the build made in the machine's description (cfg->desc):
+// its entry, by its canonical path, names its class.  False out of memory.
+bool machine_build_describe(struct config *cfg);
 
 // Write the block of every object of the machine that has one, under its
 // path (checkpoint_blocks.h).
@@ -412,7 +422,7 @@ typedef struct hw_profile {
     const struct pram_defaults *pram;
 
     // Check a configuration's Open Firmware variables ("nvram": n pairs
-    // packed as machine_build_opts_t.of_vars) by setting them on the board's
+    // packed as machine_desc_of_vars packs them) by setting them on the board's
     // factory store (of_nvram.h): NULL when it takes them all, else the
     // reason, with *bad naming the variable.  NULL hook: the model has no
     // NVRAM a configuration can set -- every 68k Mac, the PDM boards, and

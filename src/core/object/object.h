@@ -435,6 +435,20 @@ void object_set_params(struct object *o, const void *params, size_t size);
 const void *object_params(const struct object *o);
 void object_set_owned_name(struct object *o, const char *name);
 
+// --- Construction parameters, as attributes ----------------------------------
+//
+// An object's construction parameters are its entry in the machine's
+// description (description.h), and they read back as read-only attributes
+// of the object: `machine.ram_kb`, `<bay>.image.writable`.  A name the
+// object's class already has as a member, or as a child, is the member's;
+// the parameter of that name is still in `meta.params`.  The provider is the
+// system's (it knows the running machine's description); NULL: none.
+typedef const value_t *(*object_params_provider_fn)(struct object *o);
+void object_set_params_provider(object_params_provider_fn fn);
+// The object's parameters: a VK_MAP (borrowed until the description next
+// changes), or NULL when it has no entry.
+const value_t *object_described_params(struct object *o);
+
 // Cascade-delete: free `o` and its entire owned subtree in post-order
 // (deepest children first, then `o`). "Owned" means the attached-child
 // (object_attach) edges, which form the spanning tree and the canonical

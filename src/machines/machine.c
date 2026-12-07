@@ -185,7 +185,7 @@ int profile_floppy_count(const hw_profile_t *p) {
 }
 
 int machine_floppy_count(const struct config *cfg) {
-    return cfg->build_opts.n_floppies >= 0 ? cfg->build_opts.n_floppies : profile_floppy_count(cfg->machine);
+    return (int)desc_int(desc_root(cfg->desc), "floppies", 0);
 }
 
 // The unit of `bay` when it is a device of the bus at `bus_path`
@@ -206,24 +206,21 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool ow
     // "<path>.device[<unit>]"
     char path[OBJ_PATH_MAX];
     object_compute_path(scsi_bus_object(bus), path, sizeof path);
-    // The configuration's CD-ROM drives on this bus, empty (a load restores
-    // the device records over them).  SCSI is not hot-plug -- the guest's CD
-    // driver claims its targets at the boot-time bus scan -- so a drive must
-    // exist from power-on, disc or no disc.
-    for (int i = 0; i < cfg->build_opts.n_storage; i++) {
-        const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
-        const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
-        int unit = bay_unit_on(d->bay, path);
-        if (drive && d->type == STORAGE_DEV_CD && unit >= 0)
-            scsi_add_cd_drive(bus, unit, drive);
-    }
-    // Every device of the configuration on this bus is a bay, a device[n]
-    // object with a medium in it or not.
-    for (int i = 0; i < cfg->n_storage; i++) {
-        const machine_storage_dev_t *d = &cfg->storage[i];
+    // Every bay the description configures on this bus is a device[n]
+    // object with a medium in it or not.  A CD-ROM drive is there empty (a
+    // load restores the device record over it): SCSI is not hot-plug -- the
+    // guest's CD driver claims its targets at the boot-time bus scan -- so a
+    // drive must exist from power-on, disc or no disc.
+    machine_storage_dev_t bays[MACHINE_STORAGE_MAX];
+    int n = machine_desc_bays(cfg->desc, bays, MACHINE_STORAGE_MAX);
+    for (int i = 0; i < n; i++) {
+        const machine_storage_dev_t *d = &bays[i];
         int unit = bay_unit_on(d->bay, path);
         if (unit < 0)
             continue;
+        const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
+        if (drive && d->type == STORAGE_DEV_CD)
+            scsi_add_cd_drive(bus, unit, drive);
         char label[64], position[112];
         machine_bay_label(d->bay, label, sizeof label, position, sizeof position);
         scsi_declare_bay(bus, unit, d->type == STORAGE_DEV_CD, label, position);
@@ -307,21 +304,35 @@ static DEF_GETTER(attr_catalog_models) {
 }
 
 // The ejected media (media_ejected.h): {source, kind} for each, oldest first.
+// `machine.config` -- the machine's description as it is now: every
+// object's construction parameters, nested as the objects are
+// (description.h).  It follows the machine: a run-time attach or eject is in
+// it, and it is what a checkpoint writes.
+static DEF_GETTER(attr_machine_config) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("config", &err);
+    if (!cfg)
+        return err;
+    return desc_value(cfg->desc);
+}
+
 static DEF_GETTER(attr_machine_ejected) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ejected", &err);
     if (!cfg)
         return err;
-    size_t n = (size_t)ejected_count(cfg);
+    size_t n = (size_t)ejected_count(cfg->desc);
     value_t *items = n ? (value_t *)calloc(n, sizeof(value_t)) : NULL;
     if (n && !items)
         return val_err("machine.ejected: out of memory");
     for (size_t i = 0; i < n; i++) {
-        const image_medium_t *e = ejected_at(cfg, (int)i);
+        image_medium_t e;
+        bool ok = ejected_get(cfg->desc, (int)i, &e);
         value_map_builder_t *m = val_map_new();
-        val_map_put(m, "source", val_str(e->name ? e->name : ""));
-        val_map_put(m, "kind", val_str(image_kind_name((image_kind_t)e->kind)));
+        val_map_put(m, "source", val_str(ok && e.name ? e.name : ""));
+        val_map_put(m, "kind", val_str(image_kind_name(ok ? (image_kind_t)e.kind : IMAGE_KIND_NONE)));
         items[i] = val_map_finish(m);
+        image_medium_clear(&e);
     }
     return val_list(items, n);
 }
@@ -569,6 +580,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     if (val_is_error(&cerr))
         return cerr;
     value_t result = val_none();
+    machine_desc_t *desc = NULL;
 
     // 1. Validation — all of it before anything is built.  The document is
     // the whole specification: nothing is filled in from the previous
@@ -604,8 +616,12 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     // Everything but the ROM: memory, options, floppies, storage, the startup
     // device, the cards and the displays, from the document and the named
     // arguments it was given as (machine_config.c).
-    machine_build_opts_t build_opts = machine_build_opts_default();
-    result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, &build_opts);
+    desc = desc_new();
+    if (!desc) {
+        result = val_err("machine.boot: out of memory");
+        goto out;
+    }
+    result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, desc);
     if (val_is_error(&result))
         goto out;
 
@@ -618,14 +634,18 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     result = boot_rom_read(&doc, profile, &rom_bytes, &build_rom, &rom_identity);
     if (val_is_error(&result))
         goto out;
-    build_opts.rom = build_rom;
+    // The description names the ROM by its content; the build reads the
+    // bytes the resolver read (machine_resources_t)
+    system_describe_rom(desc, &build_rom);
+    machine_resources_t res = {.rom = build_rom};
 
     // 2. Destroy the running machine, 3. build the new one from the document
     // alone.  Everything that can be checked without a machine was checked
     // above, so what fails from here (the host out of memory) leaves no
     // machine.
     system_replace_begin();
-    config_t *cfg = system_create(profile, &build_opts, NULL);
+    config_t *cfg = system_create(profile, desc, &res, NULL);
+    desc = NULL; // the machine's now (or freed with the failed one)
     free(rom_bytes); // copied into the ROM region
     if (!cfg) {
         system_replace_failed();
@@ -638,6 +658,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     // The RAM is ram_kb * 1024 bytes (the memory map's), so the division is exact.
     LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, memory_ram_size(cfg->memory_map) / 1024u);
 out:
+    desc_free(desc);
     value_free(&config);
     return result;
 }
@@ -730,11 +751,13 @@ static DEF_METHOD(machine_method_export_ejected) {
     if (!cfg)
         return err;
     const char *codec = (argc > 2 && argv[2].kind == VK_STRING) ? argv[2].s : NULL;
-    for (int i = ejected_count(cfg) - 1; i >= 0; i--) {
-        const char *name = ejected_at(cfg, i)->name;
-        if (!name || strcmp(name, argv[0].s) != 0)
+    for (int i = ejected_count(cfg->desc) - 1; i >= 0; i--) {
+        image_medium_t e;
+        bool match = ejected_get(cfg->desc, i, &e) && e.name && strcmp(e.name, argv[0].s) == 0;
+        image_medium_clear(&e);
+        if (!match)
             continue;
-        image_t *img = ejected_open(cfg, i);
+        image_t *img = ejected_open(cfg->desc, i);
         if (!img)
             return val_err("machine.export_ejected: '%s' will not reopen", argv[0].s);
         int rc = image_export_to_codec(img, argv[1].s, codec);
@@ -939,6 +962,10 @@ static const member_t machine_members[] = {
      .name = "ram",
      .doc = "Active RAM size in KB",
      .attr = {.type = VK_UINT, .get = attr_machine_ram, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "config",
+     .doc = "The machine's description: each object's construction parameters, nested as the objects are",
+     .attr = {.type = VK_MAP, .get = attr_machine_config, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "ejected",
      .doc = "Writable disks ejected with their writes, which an insert of the same file continues: {source, kind}",

@@ -21,10 +21,10 @@
 #include <stdint.h>
 
 #include "machine_config_decl.h"
+#include "machine_params.h"
 #include "rtc.h"
 
 struct hw_profile;
-struct machine_build_opts;
 
 // The parameter-memory records of every machine whose Mac OS PRAM is the
 // RTC's, as the RTC's construction parameter (rtc_params_t.seed): the default
@@ -32,14 +32,16 @@ struct machine_build_opts;
 // with AppleTalk's on/off state as port B use and the mouse tracking slowed
 // to no acceleration), the addressing mode (MMFlags bit 0) and each NuBus
 // card's startup video mode (its slot record, from the seat its slot is
-// built with).  Pure: a function of the profile and the build options.
-void mac_pram_seed(const struct hw_profile *profile, const struct machine_build_opts *o, rtc_pram_seed_t *seed);
+// built with).  Pure: a function of the profile and the description (and
+// its slot table).
+void mac_pram_seed(const struct hw_profile *profile, const machine_desc_t *d, const machine_slots_t *slots,
+                   rtc_pram_seed_t *seed);
 
 // Write the same SysParam (AppleTalk record, mouse tracking) into a 256-byte
 // XPRAM image (an Open Firmware machine's NVRAM partition), around the
 // SysParam of `pram` (the family's measured defaults).  The startup device
 // there is the family's own of_nvram_set_startup_scsi.
-void mac_seed_xpram_sysparam(uint8_t xpram[256], const struct machine_build_opts *o, const pram_defaults_t *pram);
+void mac_seed_xpram_sysparam(uint8_t xpram[256], const machine_desc_t *d, const pram_defaults_t *pram);
 
 // mac_seed_startup_scsi_id's two answers that are not an ID (sentinels,
 // not errors).
@@ -49,11 +51,11 @@ void mac_seed_xpram_sysparam(uint8_t xpram[256], const struct machine_build_opts
 // The startup SCSI ID the configuration names on the bus the ROM's record
 // addresses (the profile's first storage bus), SEED_STARTUP_NONE or
 // SEED_STARTUP_UNSET.
-int mac_seed_startup_scsi_id(const struct hw_profile *profile, const struct machine_build_opts *o);
+int mac_seed_startup_scsi_id(const struct hw_profile *profile, const machine_desc_t *d);
 
 // The bus and unit of the configuration's startup device, whose bay the
 // description names by path; NULL with none.
-const storage_bus_decl_t *mac_seed_startup_bus(const struct hw_profile *profile, const struct machine_build_opts *o,
+const storage_bus_decl_t *mac_seed_startup_bus(const struct hw_profile *profile, const machine_desc_t *d,
                                                int *unit);
 
 struct of_nvram_defaults;
@@ -63,13 +65,13 @@ struct of_nvram_defaults;
 // partition (mac_seed_xpram_sysparam, around d->pram) and, when the
 // configuration names a SCSI startup device on bus "scsi", the family's
 // startup record (of_nvram_set_startup_scsi).
-void mac_seed_of_nvram(uint8_t *nv, const struct hw_profile *profile, const struct machine_build_opts *o,
+void mac_seed_of_nvram(uint8_t *nv, const struct hw_profile *profile, const machine_desc_t *desc,
                        const struct of_nvram_defaults *d);
 
 // The tail of that seeding: the configuration's own Open Firmware variables
 // ("nvram"), applied last so its boot-device wins over the records before.
 // machine_config_resolve set each on a factory store already, so a failure
 // here is a bug and is logged.
-void mac_seed_of_config_vars(uint8_t *nv, const struct machine_build_opts *o);
+void mac_seed_of_config_vars(uint8_t *nv, const machine_desc_t *d);
 
 #endif // GS_MACHINES_RUNTIME_CONFIG_SEED_H

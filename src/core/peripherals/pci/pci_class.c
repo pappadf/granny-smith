@@ -713,7 +713,7 @@ static const class_desc_t pci_slot_class = {.name = "pci_slot",
                                             .params_size = sizeof(pci_slot_params_t)};
 
 void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, const pci_slot_decl_t *slots,
-                    const machine_build_opts_t *o) {
+                    const machine_slots_t *o) {
     pci_slot_plan_t plan[PCI_OBJ_SLOTS];
     int n = pci_plan_slots(slots, o, plan, PCI_OBJ_SLOTS);
     for (int i = 0; i < n; i++) {

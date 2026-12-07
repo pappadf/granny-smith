@@ -361,8 +361,7 @@ bool nubus_slot_seat_valid(const nubus_slot_decl_t *slots, const char *model, sl
     return false;
 }
 
-int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_build_opts *o, nubus_slot_plan_t *out,
-                     int max) {
+int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_slots *o, nubus_slot_plan_t *out, int max) {
     int n = 0;
     for (const nubus_slot_decl_t *s = slots; s && s->slot != 0 && n < max; s++) {
         if (s->slot <= 0 || s->slot >= NUBUS_MAX_SLOTS)
@@ -375,12 +374,12 @@ int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_build_
         slot_opts_t *seat = &p->seat;
         if (o->slots_definite) {
             // A restore: the definite seat its description gives
-            const slot_opts_t *e = machine_build_opts_slot(o, s->slot);
+            const slot_opts_t *e = machine_slots_find(o, s->slot);
             if (e)
                 *seat = *e;
             seat->slot = s->slot;
         } else {
-            const slot_opts_t *entry = machine_build_opts_slot(o, s->slot);
+            const slot_opts_t *entry = machine_slots_find(o, s->slot);
             if (entry)
                 *seat = *entry;
             seat->slot = s->slot;

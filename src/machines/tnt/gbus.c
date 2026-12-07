@@ -503,11 +503,11 @@ static void *gbus_build_construct(struct object *self, const void *params, confi
     if (!g)
         return NULL;
     g->desc = tnt_board(cfg);
-    const char *key = machine_build_opts_option(&cfg->build_opts, "keyswitch");
+    const char *key = machine_desc_option(cfg->desc, "keyswitch");
     g->keyswitch = (key && strcmp(key, "locked") == 0)    ? ANS_KEY_LOCKED
                    : (key && strcmp(key, "service") == 0) ? ANS_KEY_SERVICE
                                                           : ANS_KEY_NORMAL;
-    const char *psu = machine_build_opts_option(&cfg->build_opts, "power_supplies");
+    const char *psu = machine_desc_option(cfg->desc, "power_supplies");
     g->two_supplies = psu && strcmp(psu, "two") == 0;
     g->rear_locked = 1;
     tnt_gbus_reset(g);

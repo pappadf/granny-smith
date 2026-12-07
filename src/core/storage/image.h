@@ -12,6 +12,7 @@
 #include "common.h"
 #include "image_kind.h"
 #include "storage.h"
+#include "value.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -166,12 +167,12 @@ void image_medium_clear(image_medium_t *m);
 // A deep copy.  False out of memory (`dst` is then empty).
 bool image_medium_copy(image_medium_t *dst, const image_medium_t *src);
 
-// The bytes a medium is recorded as: malloc'd (the caller frees), *len set.
-// NULL out of memory.
-uint8_t *image_medium_encode(const image_medium_t *m, size_t *len);
-// Read one recorded medium from `len` bytes at `p`: the bytes it took, or 0
-// when they are not one (malformed, out of range; *m is then empty).
-size_t image_medium_decode(const uint8_t *p, size_t len, image_medium_t *m);
+// The parameters as a description holds them (a VK_MAP: source, key, kind,
+// writable, sectors, tag_bytes, units_in_file, wrap, instance, generation,
+// capture_crc), and back.  image_medium_from_value is false (*m empty) for a
+// value that is not one: a field missing or out of range.
+value_t image_medium_value(const image_medium_t *m);
+bool image_medium_from_value(const value_t *v, image_medium_t *m);
 
 // How image_medium_open builds an image from its parameters.
 typedef enum image_medium_how {

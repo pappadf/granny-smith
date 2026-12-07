@@ -492,7 +492,7 @@ static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .params_size = sizeof(nubus_slot_params_t)};
 
 void nubus_emit_slots(struct object_emit *e, const char *place, const nubus_slot_decl_t *slots,
-                      const machine_build_opts_t *o) {
+                      const machine_slots_t *o) {
     nubus_slot_plan_t plan[NUBUS_OBJ_SLOTS];
     int n = nubus_plan_slots(slots, o, plan, NUBUS_OBJ_SLOTS);
     for (int i = 0; i < n; i++) {

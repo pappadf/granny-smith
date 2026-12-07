@@ -625,7 +625,7 @@ static const object_life_t grk_life = {.save = grk_life_save, .load = grk_life_l
 static void grk_build_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     object_emit_with(e, "heathrow", &gos_heathrow_class, gos_heathrow_class.build, sizeof(machine_build_params_t), p);
-    pci_emit_slots(e, gossamer_pci_bus_places[GOS_PCI_BUS], GOS_PCI_BUS, p->profile->pci_slots, p->opts);
+    pci_emit_slots(e, gossamer_pci_bus_places[GOS_PCI_BUS], GOS_PCI_BUS, p->profile->pci_slots, p->slots);
 }
 
 // The bridge, its bus with the cards of its slots, its DRAM decode from the

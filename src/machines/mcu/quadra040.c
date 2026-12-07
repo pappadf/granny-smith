@@ -213,16 +213,16 @@ void quadra040_children(struct object_emit *e, const machine_build_params_t *p, 
     // EASC: an ASC-compatible core, the left channel to the speaker
     object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
                      &(asc_params_t){.mix = ASC_MIX_CH_A});
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
                       &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});
     // The monitor on the built-in port, a parameter of the build: the
     // document's on a boot, the description's on a restore
     object_emit_child_at(e, "board", "display", &dafb_node_class,
-                         &(dafb_params_t){.video = spec->video, .sense = p->opts->builtin_sense});
+                         &(dafb_params_t){.video = spec->video, .sense = p->slots->builtin_sense});
     if (spec->bridge) { // a board with NuBus: the bridge decodes slot space and holds the slots
         object_emit_child_at(e, "board", "nubus_bridge", &yancc_class, &spec->bridge);
-        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->opts);
+        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->slots);
     }
 }
 

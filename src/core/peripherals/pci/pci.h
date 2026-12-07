@@ -51,7 +51,7 @@ typedef struct checkpoint checkpoint_t;
 typedef struct display display_t;
 
 struct object_emit;
-struct machine_build_opts;
+struct machine_slots;
 
 // === Machine topology =======================================================
 
@@ -237,7 +237,7 @@ typedef struct pci_slot_plan {
 // monitor; a BUILTIN_FALLBACK stands down when a socket supplies a card of
 // its class.  A restore (o->slots_definite) takes the description's seats as
 // they stand.  At most `max`, the count returned.  Pure.
-int pci_plan_slots(const pci_slot_decl_t *slots, const struct machine_build_opts *o, pci_slot_plan_t *out, int max);
+int pci_plan_slots(const pci_slot_decl_t *slots, const struct machine_slots *o, pci_slot_plan_t *out, int max);
 
 // Declare, as children of the bridge at `place` (a path under the machine
 // node), the slots of bus `bus_index`, each with the card its plan seats:
@@ -245,7 +245,7 @@ int pci_plan_slots(const pci_slot_decl_t *slots, const struct machine_build_opts
 // (pci_slot_decl_t.function), each the device itself: `<place>.scsi[n]`.
 // For a family's children().
 void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, const pci_slot_decl_t *slots,
-                    const struct machine_build_opts *o);
+                    const struct machine_slots *o);
 
 // The device of the card in `slot`, or NULL for an empty or undeclared slot;
 // a slot card's kind.

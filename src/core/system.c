@@ -20,6 +20,7 @@
 #include "consistency.h"
 #include "cpu.h"
 #include "debug_mac.h" // the Toolbox cursor, a Macintosh's host mouse
+#include "description.h"
 #include "display.h"
 #include "display_class.h" // display_role_ops_t
 #include "drive_catalog.h"
@@ -629,6 +630,18 @@ static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
 }
 
 // One-time, machine-independent process setup: log categories, the image
+// The parameters of object `o`: its entry in the running machine's
+// description, by its canonical path (object_set_params_provider).
+static const value_t *described_params(struct object *o) {
+    config_t *cfg = global_emulator;
+    if (!cfg || !cfg->desc)
+        return NULL;
+    char path[DESC_PATH_MAX];
+    object_compute_path(o, path, sizeof path);
+    desc_node_t *n = path[0] ? desc_find(cfg->desc, path) : NULL;
+    return n ? desc_params(n) : NULL;
+}
+
 // system, the AppleTalk network.
 void system_init(void) {
     out_printf("Granny Smith build %s\n", build_id_get());
@@ -646,6 +659,10 @@ void system_init(void) {
     // The AppleTalk network: host state, one per process.  Machines plug into
     // it as they are built (atalk_conn_new) and never tear it down.
     appletalk_network_init();
+
+    // An object's construction parameters read back as its attributes: its
+    // entry in the running machine's description
+    object_set_params_provider(described_params);
 }
 
 // The default AppleShare volume.  The platform names its path once, at
@@ -980,33 +997,73 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
-// The storage devices a machine is built with: the document's, as the
-// resolver produced it from the boot document (or a restore's description,
-// which is one).  Without one the machine has none.
-static void storage_configure(config_t *cfg) {
-    cfg->n_storage = 0;
-    if (cfg->build_opts.storage_given) {
-        cfg->n_storage = cfg->build_opts.n_storage;
-        memcpy(cfg->storage, cfg->build_opts.storage, sizeof cfg->storage);
+// The description follows the machine once it is built.  Each object the
+// build made is its entry, by its path, with its class; and the slots are
+// the seats the buses made -- each declared slot's card, monitor, ROM
+// choice and options, or empty, and the content of each card's ROM -- in
+// place of a boot document's requests.  So the description a checkpoint
+// writes is total: a restore builds from it what this build made.
+static bool describe_built(config_t *cfg) {
+    if (!machine_build_describe(cfg))
+        return false;
+    // The bays: entries of the objects they are
+    machine_storage_dev_t bays[MACHINE_STORAGE_MAX];
+    int nb = machine_desc_bays(cfg->desc, bays, MACHINE_STORAGE_MAX);
+    for (int i = 0; i < nb; i++) {
+        node_t at = object_resolve(object_root(), bays[i].bay);
+        struct object *o = !node_valid(at) ? NULL : !at.member ? at.obj : NULL;
+        if (node_valid(at) && at.member && at.member->kind == MK_CHILD) {
+            value_t v = node_get(at);
+            o = v.kind == VK_OBJECT ? v.obj : NULL;
+            value_free(&v);
+        }
+        const class_desc_t *cls = o ? object_class(o) : NULL;
+        if (cls && cls->name)
+            desc_set_class(desc_find(cfg->desc, bays[i].bay), cls->name);
     }
+    desc_node_t *root = desc_root(cfg->desc);
+    slot_opts_t seats[MACHINE_SLOTS_MAX];
+    int n = card_slots_seats(cfg, seats, MACHINE_SLOTS_MAX);
+    value_t *items = n ? calloc((size_t)n, sizeof *items) : NULL;
+    if (n && !items)
+        return false;
+    for (int i = 0; i < n; i++) {
+        items[i] = slot_opts_value(&seats[i]);
+        const uint8_t *data = NULL;
+        size_t size = 0;
+        const char *hint = NULL;
+        if (items[i].kind == VK_MAP && card_slots_rom(cfg, seats[i].slot, &data, &size, &hint)) {
+            char cid[ROM_CONTENT_ID_MAX];
+            rom_content_id(cid, sizeof cid, size, codec_crc64(0, data, size));
+            value_map_builder_t *b = val_map_new();
+            for (size_t k = 0; k < items[i].map.len; k++)
+                val_map_put(b, items[i].map.entries[k].key, value_dup(&items[i].map.entries[k].val));
+            val_map_put(b, "rom_content", val_str(cid));
+            val_map_put(b, "rom_hint", val_str(hint ? hint : ""));
+            value_free(&items[i]);
+            items[i] = val_map_finish(b);
+        }
+    }
+    desc_unset(root, "slot_requests");
+    desc_set(root, "slots", val_list(items, (size_t)n));
+    return true;
 }
 
-// What the machine under construction is, from the build options as the
-// build resolved them: kept in cfg->description once build_opts is cleared.
-static void describe_construction(config_t *cfg) {
-    machine_description_t *d = &cfg->description;
-    const machine_build_opts_t *o = &cfg->build_opts;
-    memset(d, 0, sizeof *d); // the padding too: the description is written whole
-    snprintf(d->model, sizeof d->model, "%s", cfg->machine->id);
-    d->ram_kb = o->ram_kb; // validated and defaulted by the caller
-    d->n_floppies = machine_floppy_count(cfg);
-    snprintf(d->rom_path, sizeof d->rom_path, "%s", o->rom.path ? o->rom.path : "");
-    snprintf(d->rom_path2, sizeof d->rom_path2, "%s", o->rom.path2 ? o->rom.path2 : "");
-    d->n_options = o->n_options;
-    memcpy(d->options, o->options, sizeof d->options);
-    d->builtin_sense = o->builtin_sense;
-    d->builtin_connected = o->builtin_connected ? 1 : 0;
-    snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
+void system_describe_rom(machine_desc_t *d, const rom_image_t *rom) {
+    uint64_t crc = codec_crc64(0, rom->data, rom->size);
+    char cid[ROM_CONTENT_ID_MAX], hex[17];
+    rom_content_id(cid, sizeof cid, rom->size, crc);
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)crc);
+    rom_identity_t id;
+    rom_identify_data(rom->data, (uint32_t)rom->size, &id);
+    value_map_builder_t *b = val_map_new();
+    val_map_put(b, "id", val_str(cid));
+    val_map_put(b, "size", val_int((int64_t)rom->size));
+    val_map_put(b, "crc64", val_str(hex));
+    val_map_put(b, "checksum", val_str(id.id));
+    val_map_put(b, "path", val_str(rom->path ? rom->path : ""));
+    val_map_put(b, "path2", val_str(rom->path2 ? rom->path2 : ""));
+    desc_set(desc_root(d), "rom", val_map_finish(b));
 }
 
 // The bracket around every machine teardown: stop the scheduler so no device
@@ -1029,28 +1086,45 @@ static void machine_teardown_bracket(config_t *cfg) {
 
 // Create an emulator instance for the given machine profile: allocate the
 // config_t, wire the machine descriptor, and build it (machine_build).
-config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint) {
+config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const machine_resources_t *res,
+                        checkpoint_t *checkpoint) {
 
     assert(profile != NULL);
     assert(profile->family != NULL);
-    assert(opts != NULL && opts->ram_kb != 0);
-    assert(checkpoint != NULL || (opts->rom.data != NULL && opts->rom.size != 0)); // a machine has its ROM
+    assert(desc != NULL && res != NULL);
+    assert(res->rom.data != NULL && res->rom.size != 0); // a machine has its ROM
     // One machine at a time: the running one was destroyed first
     // (system_replace_begin), and this one is built as the running machine.
     GS_ASSERTF(global_emulator == NULL, "system_create: a machine is running");
 
     config_t *cfg = malloc(sizeof(config_t));
-    if (!cfg)
+    machine_slots_t *slots = malloc(sizeof *slots);
+    if (!cfg || !slots) {
+        free(cfg);
+        free(slots);
+        desc_free(desc);
         return NULL;
+    }
     memset(cfg, 0, sizeof(config_t));
-    cfg->build_opts = *opts;
-
     cfg->machine = profile;
-
-    // What the machine is -- the model, the RAM, the storage -- comes from
-    // the build options on a restore as on a boot: the restore read them
-    // from the checkpoint's description (system_checkpoint_load).
-    storage_configure(cfg);
+    // What the machine is -- the model, the RAM, the storage, the slots --
+    // is its description, on a restore as on a boot
+    cfg->desc = desc;
+    const desc_node_t *root = desc_root(desc);
+    machine_build_params_t params = {.profile = profile,
+                                     .desc = desc,
+                                     .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
+                                     .floppies = (int)desc_int(root, "floppies", 0),
+                                     .rom = res->rom,
+                                     .slots = slots};
+    assert(params.ram_kb != 0);
+    if (!machine_desc_slots(desc, res, slots)) {
+        LOG(0, "Error: the description's slot table is malformed");
+        free(slots);
+        desc_free(desc);
+        free(cfg);
+        return NULL;
+    }
 
     // The machine being built is the running machine: there is no other.
     global_emulator = cfg;
@@ -1061,20 +1135,17 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // tear down whatever was made and report the failure, leaving no
     // machine.  Every teardown tolerates a partially-constructed machine,
     // which is what makes this safe here.
-    int built = machine_build(cfg, checkpoint != NULL, profile->family,
-                              &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
+    int built = machine_build(cfg, checkpoint != NULL, profile->family, &params);
+    free(slots); // the buses copied their seats, the cards their ROMs
+    if (built == 0 && !describe_built(cfg)) {
+        LOG(0, "Error: out of memory describing %s", profile->name);
+        built = -1;
+    }
     if (built != 0) {
         LOG(0, "Error: failed to construct %s", profile->name);
         system_destroy(cfg);
         return NULL;
     }
-
-    // The build options are construction's arguments, and construction is
-    // over: every device took what it needed (the memory map copied the ROM,
-    // the buses their slot entries, the video its monitor strap).  Nothing
-    // reads them again; the machine keeps only its description of them.
-    describe_construction(cfg);
-    cfg->build_opts = machine_build_opts_default();
 
     // Bind the main-CPU debug seam to whichever core the family built.
     switch (cpu_arch_for_model(profile->cpu_model)) {
@@ -1103,7 +1174,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         scheduler_freeze_queue(cfg->scheduler, true);
         // Each medium its description names, handed to its bay first: the
         // bays' blocks and their images' load over them
-        media_restore_hold(cfg, checkpoint, opts->media);
+        media_restore_hold(cfg, checkpoint);
         machine_load_blocks(cfg, checkpoint);
         scheduler_freeze_queue(cfg->scheduler, false);
         // Nothing runs after the loads: every receiver's copy of a line is
@@ -1289,7 +1360,6 @@ void system_destroy(config_t *config) {
     for (int i = 0; i < held.n; i++)
         image_close(held.img[i]);
     free(held.img);
-    ejected_free(config);
 
     // The process-global pointer dies with the config it names: it is read
     // from roughly sixty places (system_scheduler, system_cpu, system_memory,
@@ -1299,6 +1369,7 @@ void system_destroy(config_t *config) {
 
     machine_nodes_destroy(config);
     consistency_free(config);
+    desc_free(config->desc);
     free(config);
 }
 
@@ -1614,95 +1685,64 @@ struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdr
     return bay_call_ok(r, err, errlen, why) ? o : NULL;
 }
 
-// The content id a checkpoint names a ROM by: its size and a CRC-64 of its
-// bytes.
-static void rom_content_id(char *out, size_t n, uint64_t size, uint64_t crc) {
-    snprintf(out, n, "rom-%llu-%016llx", (unsigned long long)size, (unsigned long long)crc);
-}
-
 // Whether a file at `path` outlives the session (the browser's OPFS): a
 // quick checkpoint may then name it rather than carry it.
 static bool path_persists(const char *path) {
     return path && strncmp(path, "/opfs/", 6) == 0;
 }
 
-// Write the running machine's description, and the ROM it ran -- its bytes
-// as they are in the machine's memory, never re-read from the file -- when
-// the checkpoint must carry it: always in a consolidated checkpoint, and in
-// a quick one unless the file it was booted from persists.
+// Write the running machine's description, then the files the checkpoint
+// carries: each card's ROM, the main ROM -- its bytes as they are in the
+// machine's memory, never re-read from the file -- when this kind carries it
+// (always in a consolidated checkpoint, in a quick one unless the file it was
+// booted from persists), and the disks a consolidated checkpoint carries.
 static void write_description(config_t *cfg, checkpoint_t *cp) {
-    machine_description_t d;
-    memcpy(&d, &cfg->description, sizeof d); // padding included: the description is written whole
-    d.n_storage = cfg->n_storage;
-    memcpy(d.storage, cfg->storage, sizeof d.storage);
-    const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
-    uint32_t rom_size = memory_rom_size(cfg->memory_map);
-    d.rom_size = rom_size;
-    d.rom_crc64 = rom ? codec_crc64(0, rom, rom_size) : 0;
-    rom_identity_t id;
-    rom_identify_data(rom, rom_size, &id);
-    snprintf(d.rom_id, sizeof d.rom_id, "%s", id.id);
-    // The expansion slots as the machine was built, and the ROM each card
-    // runs: always carried, since a card's ROM is small and the offers it was
-    // found among are the host's, not the checkpoint's.
-    const uint8_t *card_rom[MACHINE_SLOTS_MAX] = {0};
-    memset(d.slots, 0, sizeof d.slots);
-    memset(d.slot_roms, 0, sizeof d.slot_roms);
-    d.n_slots = card_slots_seats(cfg, d.slots, MACHINE_SLOTS_MAX);
-    for (int slot = 1, r = 0; slot < MACHINE_SLOTS_MAX; slot++) {
-        const uint8_t *data = NULL;
-        size_t size = 0;
-        const char *path = NULL;
-        bool has = card_slots_rom(cfg, slot, &data, &size, &path);
-        if (!has)
-            continue;
-        slot_rom_desc_t *e = &d.slot_roms[r];
-        e->slot = slot;
-        e->size = size;
-        e->crc64 = codec_crc64(0, data, size);
-        snprintf(e->path, sizeof e->path, "%s", path ? path : "");
-        card_rom[r++] = data;
-    }
-    // The media: the description's section after the fixed part
-    // (checkpoint_images.h).  A quick save commits each writable disk here,
-    // so the description records the commit the checkpoint's disk is at.
-    uint8_t *media = NULL;
-    size_t media_len = 0;
-    media_save_t *ms = media_save_begin(cfg, cp, &media, &media_len);
-    // The description: the media section's length, the media, the fixed part
-    // (so a reader can tell the media -- host bookkeeping, paths and delta
-    // instances -- from the machine's construction facts)
-    uint32_t ml = (uint32_t)media_len;
-    uint8_t *desc = ms ? malloc(sizeof ml + media_len + sizeof d) : NULL;
-    if (!desc) {
-        LOG(0, "Error: cannot describe the machine's media for the checkpoint");
-        free(media);
+    // The media up to the moment: a quick save commits each writable disk
+    // here, so the description records the commit the checkpoint's disk is at
+    media_save_t *ms = media_save_begin(cfg, cp);
+    size_t len = 0;
+    char *text = ms ? desc_encode(cfg->desc, &len) : NULL;
+    if (!text) {
+        LOG(0, "Error: cannot describe the machine for the checkpoint");
         media_save_end(ms, NULL);
         checkpoint_set_error(cp);
         return;
     }
-    memcpy(desc, &ml, sizeof ml);
-    memcpy(desc + sizeof ml, media, media_len);
-    memcpy(desc + sizeof ml + media_len, &d, sizeof d);
-    checkpoint_write_description(cp, desc, sizeof ml + media_len + sizeof d);
-    free(desc);
-    free(media);
-    for (int r = 0; r < MACHINE_SLOTS_MAX && d.slot_roms[r].slot; r++) {
-        bool seen = false; // two cards running one ROM carry it once
-        for (int q = 0; q < r && !seen; q++)
-            seen = d.slot_roms[q].size == d.slot_roms[r].size && d.slot_roms[q].crc64 == d.slot_roms[r].crc64;
-        if (seen)
+    checkpoint_write_description(cp, text, len);
+    free(text);
+    // Each card's ROM, by its content id: always carried, since a card's ROM
+    // is small and the offers it was found among are the host's
+    const value_t *slots = desc_get(desc_root(cfg->desc), "slots");
+    for (size_t i = 0; slots && slots->kind == VK_LIST && i < slots->list.len; i++) {
+        const value_t *seat = &slots->list.items[i];
+        const value_t *num = value_map_get(seat, "slot");
+        const value_t *cid = value_map_get(seat, "rom_content");
+        if (!num || num->kind != VK_INT || !cid || cid->kind != VK_STRING)
             continue;
-        char cid[64];
-        rom_content_id(cid, sizeof cid, d.slot_roms[r].size, d.slot_roms[r].crc64);
-        checkpoint_write_embedded(cp, cid, card_rom[r], (size_t)d.slot_roms[r].size);
+        bool seen = false; // two cards running one ROM carry it once
+        for (size_t k = 0; k < i && !seen; k++) {
+            const value_t *other = value_map_get(&slots->list.items[k], "rom_content");
+            seen = other && other->kind == VK_STRING && strcmp(other->s, cid->s) == 0;
+        }
+        const uint8_t *data = NULL;
+        size_t size = 0;
+        const char *hint = NULL;
+        if (!seen && card_slots_rom(cfg, (int)num->i, &data, &size, &hint))
+            checkpoint_write_embedded(cp, cid->s, data, size);
     }
-    bool hint_persists = path_persists(d.rom_path) && (!d.rom_path2[0] || path_persists(d.rom_path2));
-    if (rom && (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists)) {
-        char cid[64];
-        rom_content_id(cid, sizeof cid, d.rom_size, d.rom_crc64);
-        checkpoint_write_embedded(cp, cid, rom, rom_size);
-    }
+    const desc_node_t *root = desc_root(cfg->desc);
+    const value_t *rom_desc = desc_get(root, "rom");
+    const value_t *rom_id = value_map_get(rom_desc, "id");
+    const value_t *p1 = value_map_get(rom_desc, "path");
+    const value_t *p2 = value_map_get(rom_desc, "path2");
+    const char *path = p1 && p1->kind == VK_STRING ? p1->s : "";
+    const char *path2 = p2 && p2->kind == VK_STRING ? p2->s : "";
+    const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
+    uint32_t rom_size = memory_rom_size(cfg->memory_map);
+    bool hint_persists = path_persists(path) && (!path2[0] || path_persists(path2));
+    if (rom && rom_id && rom_id->kind == VK_STRING &&
+        (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists))
+        checkpoint_write_embedded(cp, rom_id->s, rom, rom_size);
     // The disks a consolidated checkpoint carries as files of its own: each
     // read-only one once, and each ejected one
     media_save_end(ms, cp);
@@ -1756,190 +1796,131 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
 // 256 KB; a NuBus declaration ROM chip less).
 #define SLOT_CARD_ROM_MAX (256u * 1024u)
 
-// Free the card ROMs read_description gave a restore's build options.
-static void machine_build_opts_free_slot_roms(machine_build_opts_t *o) {
-    for (int i = 0; i < MACHINE_SLOTS_MAX; i++) {
-        free((void *)o->slot_rom[i].data);
-        free((void *)o->slot_rom[i].path);
-        o->slot_rom[i] = (rom_image_t){0};
-    }
-    media_list_free(o->media);
-    o->media = NULL;
+// A string member of the map `v`, or "".
+static const char *map_str(const value_t *v, const char *key) {
+    const value_t *x = value_map_get(v, key);
+    return x && x->kind == VK_STRING && x->s ? x->s : "";
 }
 
-// Read a checkpoint's description into build options: the model to build,
-// its RAM, its floppy drives, options, storage and built-in monitor, and
-// its ROM -- the bytes the checkpoint carries, else the file the machine was
-// booted from, if that still holds the same bytes.  Everything is checked as
-// a boot checks it.  Returns the profile, or NULL (having said why); *rom is
-// the caller's to free.
-static const hw_profile_t *read_description(checkpoint_t *cp, const char *filename, machine_build_opts_t *o,
-                                            uint8_t **rom) {
+// The resolver of a restore: read a checkpoint's description and resolve
+// what it names by content -- the ROM (the bytes the checkpoint carries,
+// else the file the machine was booted from, if that still holds the same
+// bytes) and each card's ROM (always carried) -- into `res`.  The
+// description is checked as a boot checks a document: a model this build
+// has, a RAM size and floppy count the model offers, the model's ROM size,
+// a well-formed slot table.  Returns the description and *profile, or NULL
+// (having said why); res->rom's bytes and the card ROMs are the caller's.
+static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, const hw_profile_t **profile,
+                                        machine_resources_t *res) {
     log_category_t *cat = log_register_category("ckpt");
-    *o = machine_build_opts_default();
-    *rom = NULL;
+    *profile = NULL;
+    memset(res, 0, sizeof *res);
     size_t len = 0;
-    uint8_t *raw = checkpoint_read_description(cp, &len);
-    // [media length][media][the fixed part] (write_description)
-    uint32_t media_len = 0;
-    if (raw && len >= sizeof media_len)
-        memcpy(&media_len, raw, sizeof media_len);
-    if (!raw || len < sizeof media_len || media_len > len - sizeof media_len ||
-        len - sizeof media_len - media_len != sizeof(machine_description_t)) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads", filename);
-        free(raw);
-        return NULL;
-    }
-    machine_description_t *d = malloc(sizeof *d);
-    if (!d) {
-        free(raw);
-        return NULL;
-    }
-    memcpy(d, raw + sizeof media_len + media_len, sizeof *d);
-    o->media = media_list_parse(raw + sizeof media_len, media_len);
+    char *raw = checkpoint_read_description(cp, &len);
+    char why_desc[160] = "";
+    machine_desc_t *d = raw ? desc_decode(raw, len, why_desc, sizeof why_desc) : NULL;
     free(raw);
-    if (!o->media) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: its list of media is corrupt", filename);
-        free(d);
+    if (!d) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads%s%s", filename,
+                 why_desc[0] ? ": " : "", why_desc);
         return NULL;
     }
-    // Every string terminated, every count in range: the description is a
-    // value off disk
-    d->model[sizeof d->model - 1] = '\0';
-    d->rom_id[sizeof d->rom_id - 1] = '\0';
-    d->rom_path[sizeof d->rom_path - 1] = '\0';
-    d->rom_path2[sizeof d->rom_path2 - 1] = '\0';
-    d->builtin_monitor[sizeof d->builtin_monitor - 1] = '\0';
-    const hw_profile_t *profile = machine_find(d->model);
+    const desc_node_t *root = desc_root(d);
+    const value_t *rom = desc_get(root, "rom");
+    const value_t *rsize = value_map_get(rom, "size");
+    const char *model = desc_str(root, "model", "");
+    uint64_t rom_size = rsize && rsize->kind == VK_INT && rsize->i > 0 ? (uint64_t)rsize->i : 0;
+    unsigned long long rom_crc = 0;
+    const char *crc_text = map_str(rom, "crc64");
+    bool crc_ok = strlen(crc_text) == 16 && sscanf(crc_text, "%16llx", &rom_crc) == 1;
+    char cid[ROM_CONTENT_ID_MAX];
+    rom_content_id(cid, sizeof cid, rom_size, rom_crc);
+    const hw_profile_t *p = machine_find(model);
+    int64_t floppies = desc_int(root, "floppies", -1);
+    int64_t sense = desc_int(root, "builtin_sense", -1);
+    machine_slots_t *slots = malloc(sizeof *slots);
     const char *why = NULL;
-    if (!profile)
+    if (!slots)
+        why = "out of memory";
+    else if (!p)
         why = "it names no model this build has";
-    else if (!hw_profile_ram_option_allowed(profile, d->ram_kb))
+    else if (!hw_profile_ram_option_allowed(p, (uint32_t)desc_int(root, "ram_kb", 0)))
         why = "its RAM size is not one the model offers";
-    else if (d->n_floppies < 0 || d->n_floppies > profile_floppy_count(profile))
+    else if (floppies < 0 || floppies > profile_floppy_count(p))
         why = "its floppy drive count is not one the model has";
-    else if (d->n_options < 0 || d->n_options > MACHINE_OPTIONS_MAX || d->n_storage < 0 ||
-             d->n_storage > MACHINE_STORAGE_MAX || d->builtin_sense > MACHINE_SENSE_NONE)
+    else if (sense < 0 || sense > 14 || !crc_ok || strcmp(map_str(rom, "id"), cid) != 0)
         why = "it is corrupt";
-    else if (d->rom_size != profile->rom_size)
+    else if (rom_size != p->rom_size)
         why = "its ROM is not the model's ROM size";
     if (why) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, d->model);
-        machine_build_opts_free_slot_roms(o);
-        free(d);
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, model);
+        free(slots);
+        desc_free(d);
         return NULL;
     }
     // The ROM: carried, or found where the machine was booted from it
-    char cid[64];
-    rom_content_id(cid, sizeof cid, d->rom_size, d->rom_crc64);
-    uint8_t *bytes = malloc((size_t)d->rom_size);
-    bool have = bytes && checkpoint_read_embedded(cp, cid, bytes, (size_t)d->rom_size);
-    if (bytes && !have && !checkpoint_has_error(cp) && d->rom_path[0]) {
+    const char *path = map_str(rom, "path"), *path2 = map_str(rom, "path2");
+    uint8_t *bytes = malloc((size_t)rom_size);
+    bool have = bytes && checkpoint_read_embedded(cp, cid, bytes, (size_t)rom_size);
+    if (bytes && !have && !checkpoint_has_error(cp) && path[0]) {
         size_t n = 0;
-        uint8_t *f =
-            d->rom_path2[0] ? rom_load_lisa_pair(d->rom_path, d->rom_path2, &n) : rom_read_file(d->rom_path, &n, true);
-        if (f && n == d->rom_size && codec_crc64(0, f, n) == d->rom_crc64) {
+        uint8_t *f = path2[0] ? rom_load_lisa_pair(path, path2, &n) : rom_read_file(path, &n, true);
+        if (f && n == rom_size && codec_crc64(0, f, n) == rom_crc) {
             memcpy(bytes, f, n);
             have = true;
         }
         free(f);
     }
     if (!have) {
+        const char *checksum = map_str(rom, "checksum");
         LOG_WITH(cat, 0,
                  "Error: checkpoint %s needs the ROM it was saved with (id %s, %llu bytes), which it does not carry "
                  "and %s%s no longer holds",
-                 filename, d->rom_id[0] ? d->rom_id : "unknown", (unsigned long long)d->rom_size,
-                 d->rom_path[0] ? d->rom_path : "(no file)", d->rom_path2[0] ? " (with its pair)" : "");
-        machine_build_opts_free_slot_roms(o);
+                 filename, checksum[0] ? checksum : "unknown", (unsigned long long)rom_size,
+                 path[0] ? path : "(no file)", path2[0] ? " (with its pair)" : "");
         free(bytes);
-        free(d);
+        free(slots);
+        desc_free(d);
         return NULL;
     }
-    // The build options, as the saved machine's build resolved them.  The
-    // paths are copied into the ROM image's own storage: the description is
-    // freed below, and system_create keeps the path as the ROM's file.
-    static char path[MACHINE_DESC_PATH_MAX], path2[MACHINE_DESC_PATH_MAX];
-    snprintf(path, sizeof path, "%s", d->rom_path);
-    snprintf(path2, sizeof path2, "%s", d->rom_path2);
-    o->ram_kb = d->ram_kb;
-    o->rom = (rom_image_t){.data = bytes, .size = (size_t)d->rom_size, .path = path, .path2 = path2[0] ? path2 : NULL};
-    o->n_floppies = d->n_floppies;
-    o->n_options = d->n_options;
-    memcpy(o->options, d->options, sizeof o->options);
-    for (int i = 0; i < o->n_options; i++) {
-        o->options[i].id[sizeof o->options[i].id - 1] = '\0';
-        o->options[i].value[sizeof o->options[i].value - 1] = '\0';
-    }
-    o->storage_given = true;
-    o->n_storage = d->n_storage;
-    memcpy(o->storage, d->storage, sizeof o->storage);
-    for (int i = 0; i < o->n_storage; i++) {
-        o->storage[i].bay[sizeof o->storage[i].bay - 1] = '\0';
-        o->storage[i].model[sizeof o->storage[i].model - 1] = '\0';
-    }
-    o->builtin_sense = d->builtin_sense;
-    o->builtin_connected = d->builtin_connected != 0;
-    snprintf(o->builtin_monitor, sizeof o->builtin_monitor, "%s", d->builtin_monitor);
-    // The slots as the saved machine was built: its definite seats, which the
-    // buses take as they stand, and the ROM each card ran.
-    if (d->n_slots < 0 || d->n_slots > MACHINE_SLOTS_MAX) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: its slot table is corrupt", filename);
-        machine_build_opts_free_slot_roms(o);
-        free(bytes);
-        free(d);
-        return NULL;
-    }
-    o->slots_definite = true;
-    o->n_slots = d->n_slots;
-    memcpy(o->slots, d->slots, sizeof o->slots);
-    for (int i = 0; i < o->n_slots; i++) {
-        slot_opts_t *e = &o->slots[i];
-        e->card[sizeof e->card - 1] = '\0';
-        e->video_mode[sizeof e->video_mode - 1] = '\0';
-        e->custom_mode[sizeof e->custom_mode - 1] = '\0';
-        e->rom[sizeof e->rom - 1] = '\0';
-        e->monitor[sizeof e->monitor - 1] = '\0';
-        if (e->n_options < 0 || e->n_options > SLOT_OPTIONS_MAX)
-            e->n_options = 0;
-        for (int k = 0; k < e->n_options; k++) {
-            e->options[k].key[sizeof e->options[k].key - 1] = '\0';
-            e->options[k].value[sizeof e->options[k].value - 1] = '\0';
-        }
-    }
-    for (int r = 0; r < MACHINE_SLOTS_MAX && d->slot_roms[r].slot; r++) {
-        slot_rom_desc_t *e = &d->slot_roms[r];
-        e->path[sizeof e->path - 1] = '\0';
-        char cid[64];
-        rom_content_id(cid, sizeof cid, e->size, e->crc64);
-        uint8_t *card = (e->slot > 0 && e->slot < MACHINE_SLOTS_MAX && e->size && e->size <= SLOT_CARD_ROM_MAX &&
-                         !o->slot_rom[e->slot].data)
-                            ? malloc((size_t)e->size)
-                            : NULL;
-        if (!card || !checkpoint_read_embedded(cp, cid, card, (size_t)e->size) ||
-            codec_crc64(0, card, (size_t)e->size) != e->crc64) {
-            LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: it does not carry slot %d's card ROM", filename,
-                     e->slot);
+    // The paths live in the description, which the machine keeps
+    res->rom = (rom_image_t){.data = bytes, .size = (size_t)rom_size, .path = path, .path2 = path2[0] ? path2 : NULL};
+    // Each card's ROM, which the checkpoint carries by its content
+    const value_t *list = desc_get(root, "slots");
+    bool ok = list && list->kind == VK_LIST && list->list.len <= MACHINE_SLOTS_MAX;
+    for (size_t i = 0; ok && i < list->list.len; i++) {
+        const value_t *seat = &list->list.items[i];
+        const char *id = map_str(seat, "rom_content");
+        if (!id[0])
+            continue;
+        unsigned long long size = 0, crc = 0;
+        ok = sscanf(id, "rom-%llu-%16llx", &size, &crc) == 2 && size && size <= SLOT_CARD_ROM_MAX;
+        if (!ok || machine_resources_card(res, id))
+            continue;
+        uint8_t *card = malloc((size_t)size);
+        ok = card && checkpoint_read_embedded(cp, id, card, (size_t)size) && codec_crc64(0, card, (size_t)size) == crc;
+        if (ok)
+            ok = machine_resources_add_card(res, id, card, (size_t)size, map_str(seat, "rom_hint"));
+        else
             free(card);
-            machine_build_opts_free_slot_roms(o);
-            free(bytes);
-            free(d);
-            return NULL;
-        }
-        o->slot_rom[e->slot] =
-            (rom_image_t){.data = card, .size = (size_t)e->size, .path = e->path[0] ? strdup(e->path) : NULL};
     }
-    *rom = bytes;
-    free(d);
-    return profile;
+    // The slot table must read as a bus would build it
+    if (!ok || !machine_desc_slots(d, res, slots)) {
+        LOG_WITH(cat, 0,
+                 "Error: checkpoint %s cannot be restored: its slot table is corrupt or a card's ROM is missing",
+                 filename);
+        machine_resources_free_cards(res);
+        free(bytes);
+        res->rom = (rom_image_t){0};
+        free(slots);
+        desc_free(d);
+        return NULL;
+    }
+    free(slots);
+    *profile = p;
+    return d;
 }
 
-// Load a saved checkpoint.  `filename` NULL or empty auto-loads the latest
-// valid background checkpoint.
-//
-// The "probe" subcommand this used to carry is now system_checkpoint_probe():
-// it was reached by string-matching argv[1], and since the typed method passed
-// the USER'S PATH as argv[1], `checkpoint.load("probe")` ran a probe instead
-// of loading a file called probe.  That collision goes with the argv[] layer.
 // The last restored checkpoint's annotation (checkpoint_was_running), for
 // the caller of checkpoint.load to decide whether to run the machine.
 static bool s_loaded_was_running;
@@ -1948,6 +1929,8 @@ bool system_checkpoint_loaded_was_running(void) {
     return s_loaded_was_running;
 }
 
+// Load a saved checkpoint.  `filename` NULL or empty auto-loads the latest
+// valid background checkpoint.
 int system_checkpoint_load(const char *filename) {
     char auto_buf[1024];
     if (!filename || !*filename) {
@@ -1962,39 +1945,56 @@ int system_checkpoint_load(const char *filename) {
     }
 
     // 1. Validate, with the running machine untouched: the file's header,
-    // build and index (checkpoint_open_read), the description and the ROM it
-    // names (read_description), the framing of every part, and every image
-    // the checkpoint names (opened read-only), and -- for a family the build
-    // engine builds -- a block for every object the description makes, each
-    // one its class can read (machine_validate).  A failure here is the common
-    // one -- a file damaged, an image gone or changed -- and changes nothing.
+    // build and index (checkpoint_open_read), the description and what it
+    // names by content (read_description), the framing of every part, every
+    // medium it names (media_probe), and -- from the dry run of the build --
+    // a block for every object the description makes, each one its class
+    // can read, and every invariant across blocks (machine_validate).  A
+    // failure here is the common one -- a file damaged, an image gone or
+    // changed -- and changes nothing.
     log_category_t *cat = log_register_category("ckpt");
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
     if (!checkpoint) {
         LOG_WITH(cat, 0, "Error: failed to open checkpoint file for reading: %s", filename);
         return -1;
     }
-    machine_build_opts_t build_opts;
-    uint8_t *rom = NULL;
-    const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
-    if (!profile || !checkpoint_validate_records(checkpoint) ||
-        !mac_checkpoint_probe_images(checkpoint, build_opts.media) ||
-        !machine_validate(checkpoint, profile->family,
-                          &(machine_build_params_t){.profile = profile, .opts = &build_opts})) {
+    const hw_profile_t *profile = NULL;
+    machine_resources_t res;
+    machine_desc_t *desc = read_description(checkpoint, filename, &profile, &res);
+    machine_slots_t *slots = desc ? malloc(sizeof *slots) : NULL;
+    bool valid = slots && machine_desc_slots(desc, &res, slots) && checkpoint_validate_records(checkpoint) &&
+                 media_probe(checkpoint, desc);
+    if (valid) {
+        const desc_node_t *root = desc_root(desc);
+        machine_build_params_t params = {.profile = profile,
+                                         .desc = desc,
+                                         .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
+                                         .floppies = (int)desc_int(root, "floppies", 0),
+                                         .rom = res.rom,
+                                         .slots = slots};
+        valid = machine_validate(checkpoint, profile->family, &params);
+    }
+    free(slots);
+    if (!valid) {
         LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
-        free(rom);
-        machine_build_opts_free_slot_roms(&build_opts);
+        free((void *)res.rom.data);
+        machine_resources_free_cards(&res);
+        desc_free(desc);
         checkpoint_close(checkpoint);
         return -1;
     }
 
-    // 2. Destroy the running machine, 3. build the saved one.  A failure from
-    // here on (the host out of memory, a file gone between the probe and the
-    // open) leaves no machine.
+    // 2. Destroy the running machine, then bring each ejected medium to the
+    // checkpoint's state (no object holds those), 3. build the saved one.  A
+    // failure from here on (the host out of memory, a file gone between the
+    // probe and the open) leaves no machine.
     system_replace_begin();
-    config_t *new_config = system_create(profile, &build_opts, checkpoint);
-    free(rom); // copied into the ROM region
-    machine_build_opts_free_slot_roms(&build_opts); // the cards copied theirs; the media are open
+    media_restore_ejected(desc, checkpoint);
+    config_t *new_config = checkpoint_has_error(checkpoint) ? NULL : system_create(profile, desc, &res, checkpoint);
+    if (checkpoint_has_error(checkpoint) && !new_config)
+        desc_free(desc);
+    free((void *)res.rom.data); // copied into the ROM region
+    machine_resources_free_cards(&res); // the cards copied theirs
     // A part no constructor read belongs to a machine other than the one
     // built.
     const char *unread = new_config ? checkpoint_unread_part(checkpoint) : NULL;
@@ -2058,17 +2058,26 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
 }
 
 bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) {
-    if (!cfg || !bay || !*bay)
+    if (!cfg || !bay || !*bay || strlen(bay) >= MACHINE_STORAGE_BAY_MAX)
         return false;
-    for (int i = 0; i < cfg->n_storage; i++)
-        if (strcmp(cfg->storage[i].bay, bay) == 0)
-            return true;
-    if (cfg->n_storage >= MACHINE_STORAGE_MAX)
+    machine_storage_dev_t d = {.type = type};
+    snprintf(d.bay, sizeof d.bay, "%s", bay);
+    char label[64], position[112];
+    machine_bay_label(bay, label, sizeof label, position, sizeof position);
+    if (!machine_desc_add_bay(cfg->desc, &d, label))
         return false;
-    machine_storage_dev_t *d = &cfg->storage[cfg->n_storage++];
-    memset(d, 0, sizeof *d);
-    snprintf(d->bay, sizeof d->bay, "%s", bay);
-    d->type = type;
+    // The bay is an object: its entry names its class
+    node_t at = object_resolve(object_root(), bay);
+    const class_desc_t *cls = NULL;
+    if (node_valid(at) && at.member && at.member->kind == MK_CHILD) {
+        value_t v = node_get(at);
+        cls = v.kind == VK_OBJECT ? object_class(v.obj) : NULL;
+        value_free(&v);
+    } else if (node_valid(at)) {
+        cls = object_class(at.obj);
+    }
+    if (cls && cls->name)
+        desc_set_class(desc_find(cfg->desc, bay), cls->name);
     return true;
 }
 

@@ -32,7 +32,7 @@ struct checkpoint;
 struct display;
 struct object;
 struct object_emit;
-struct machine_build_opts;
+struct machine_slots;
 typedef struct config config_t;
 typedef struct checkpoint checkpoint_t;
 typedef struct display display_t;
@@ -189,8 +189,7 @@ typedef struct nubus_slot_plan {
 // Plan every slot of `slots` that takes a card (a socket or a builtin), from
 // the build options (see nubus_emit_slots).  At most `max`, the count
 // returned.  Pure.
-int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_build_opts *o, nubus_slot_plan_t *out,
-                     int max);
+int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_slots *o, nubus_slot_plan_t *out, int max);
 
 // Whether a restore's seat holds as a boot's entry would, bar the ROM file
 // (logged when it does not).
@@ -207,14 +206,14 @@ bool nubus_slot_seat_valid(const nubus_slot_decl_t *slots, const char *model, sl
 // monitor its entry chose or its default.  A restore seats the definite seats
 // its description gives, as they stand.  For a children().
 void nubus_emit_slots(struct object_emit *e, const char *place, const nubus_slot_decl_t *slots,
-                      const struct machine_build_opts *o);
+                      const struct machine_slots *o);
 
 // The `nubus` object that decodes slot space where the board's glue does
 // (machine.nubus), its slots its children: emit it as the family's child
 // `nubus` with these parameters.
 typedef struct nubus_params {
     const nubus_slot_decl_t *slots;
-    const struct machine_build_opts *opts;
+    const struct machine_slots *opts;
 } nubus_params_t;
 extern const struct class_desc nubus_class;
 

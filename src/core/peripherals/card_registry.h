@@ -17,7 +17,7 @@
 
 // === Includes ===
 
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include "value.h"
 
 #include <stdbool.h>

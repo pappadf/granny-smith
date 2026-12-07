@@ -804,7 +804,8 @@ TEST(test_slot_plan) {
         {.slot = 3, .kind = PCI_SLOT_SOCKET, .label = "C1", .bus = 0, .device = 15, .int_line = 25},
         {0},
     };
-    machine_build_opts_t o = machine_build_opts_default();
+    machine_slots_t o;
+    machine_slots_init(&o);
     pci_slot_plan_t plan[8];
 
     // A socket ships empty unless the boot document names a card for it, so
@@ -827,7 +828,8 @@ TEST(test_slot_plan_seats_the_documents_entries) {
         {.slot = 3, .kind = PCI_SLOT_SOCKET, .label = "C1", .bus = 0, .device = 15},
         {0},
     };
-    machine_build_opts_t o = machine_build_opts_default();
+    machine_slots_t o;
+    machine_slots_init(&o);
     o.n_slots = 2;
     o.slots[0] = (slot_opts_t){.slot = 2, .empty = true};
     o.slots[1] = (slot_opts_t){.slot = 3, .card = "mach64_gx", .n_options = 1, .options = {{"vram", "4m"}}};
@@ -877,7 +879,8 @@ TEST(test_monitor_is_checked_and_drives_the_sense) {
 
     // Planned: slot 1 with the 21" plugged in (its row's sense, 0), slot 2
     // naming no monitor (the first row, sense 6).
-    machine_build_opts_t o = machine_build_opts_default();
+    machine_slots_t o;
+    machine_slots_init(&o);
     o.n_slots = 2;
     o.slots[0] = (slot_opts_t){.slot = 1, .card = "mach64_gx"};
     card_entry_set_monitor(&o.slots[0], card_monitor_row(stub_mach64_monitors, "21in_rgb"));
@@ -980,7 +983,8 @@ TEST(test_variant_builds_the_base_with_its_defaults) {
         {.slot = 3, .kind = PCI_SLOT_SOCKET, .label = "C1", .bus = 0, .device = 15},
         {0},
     };
-    machine_build_opts_t o = machine_build_opts_default();
+    machine_slots_t o;
+    machine_slots_init(&o);
     o.n_slots = 3;
     o.slots[0] = (slot_opts_t){.slot = 1, .card = "voodoo2_webgpu"};
     o.slots[1] = (slot_opts_t){.slot = 2, .card = "voodoo2_webgpu", .n_options = 1, .options = {{"raster", "thread"}}};

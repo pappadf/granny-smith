@@ -707,7 +707,7 @@ static uint64_t civic_fb_base(void *owner) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_civic_t, cfg);
 
-av_civic_t *av_civic_init(config_t *cfg) {
+av_civic_t *av_civic_init(config_t *cfg, uint8_t sense) {
     av_civic_t *cv = calloc(1, sizeof(*cv));
     if (!cv)
         return NULL;
@@ -729,7 +729,7 @@ av_civic_t *av_civic_init(config_t *cfg) {
     // Power-on state: the VDC clock gate reads 1 (clock OFF) so the frame
     // engine is parked until the digitizer starts it.
     cv->slot[SLOT_VDCCLK] = 1;
-    cv->sense = cfg->build_opts.builtin_sense;
+    cv->sense = sense;
 
     civic_update_display(cv);
 

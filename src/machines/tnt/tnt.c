@@ -153,7 +153,7 @@ static const class_desc_t tnt_chaos_class = {
 // board keeps no clock synthesiser of its own.
 static bool tnt_control_seated(const machine_build_params_t *p) {
     pci_slot_plan_t plan[16]; // slot numbers are 1-based, at most 15
-    int n = p->profile->pci_slots ? pci_plan_slots(p->profile->pci_slots, p->opts, plan, 16) : 0;
+    int n = p->profile->pci_slots ? pci_plan_slots(p->profile->pci_slots, p->slots, plan, 16) : 0;
     for (int i = 0; i < n; i++)
         if (plan[i].kind == &tnt_control_kind)
             return true;
@@ -179,10 +179,10 @@ static void tnt_board_children(const void *params, struct object_emit *e) {
     for (int k = 0; k < bd->bandit_count; k++)
         object_emit_entry_with(e, "pci_bridge", k, &tnt_bandit_class, tnt_bandit_class.build, 0, NULL);
     if (bd->has_chaos)
-        pci_emit_slots(e, tnt_pci_bus_places[TNT_PCI_BUS_VCI], TNT_PCI_BUS_VCI, p->profile->pci_slots, p->opts);
+        pci_emit_slots(e, tnt_pci_bus_places[TNT_PCI_BUS_VCI], TNT_PCI_BUS_VCI, p->profile->pci_slots, p->slots);
     for (int k = 0; k < bd->bandit_count; k++) {
         int bus = k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2;
-        pci_emit_slots(e, tnt_pci_bus_places[bus], bus, p->profile->pci_slots, p->opts);
+        pci_emit_slots(e, tnt_pci_bus_places[bus], bus, p->profile->pci_slots, p->slots);
     }
     object_emit_with_at(e, "board.pci_bridge[0]", "gc", &tnt_gc_class, tnt_gc_class.build,
                         sizeof(machine_build_params_t), p);
@@ -826,6 +826,6 @@ const pci_slot_decl_t ans_pci_slots[] = {
 // writes them): Mac OS keeps its PRAM in the NVRAM's XPRAM partition here,
 // not in Cuda, so the SysParam and startup-device records go there.
 void tnt_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
-    mac_seed_of_nvram(nv, p->profile, p->opts, &of_nvram_defaults_tnt);
-    mac_seed_of_config_vars(nv, p->opts); // last: its boot-device wins
+    mac_seed_of_nvram(nv, p->profile, p->desc, &of_nvram_defaults_tnt);
+    mac_seed_of_config_vars(nv, p->desc); // last: its boot-device wins
 }

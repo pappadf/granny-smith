@@ -1253,6 +1253,56 @@ static const member_t k_synth_count = {
     .attr = {.type = VK_UINT, .width = 4, .get = synth_count_get}
 };
 
+// --- Construction parameters as attributes (object.h) ------------------------
+
+static object_params_provider_fn s_params_provider;
+
+void object_set_params_provider(object_params_provider_fn fn) {
+    s_params_provider = fn;
+}
+
+const value_t *object_described_params(struct object *o) {
+    const value_t *p = (o && s_params_provider) ? s_params_provider(o) : NULL;
+    return p && p->kind == VK_MAP ? p : NULL;
+}
+
+static DEF_GETTER(param_attr_get) {
+    const value_t *v = value_map_get(object_described_params(self), m->name);
+    return v ? value_dup(v) : val_err("%s: no such parameter", m->name);
+}
+
+// One synthetic attribute member per (parameter name, kind): what a path
+// segment naming a parameter resolves to.  Interned for the process.
+static const member_t *param_member(const char *name, value_kind_t kind) {
+    static member_t **s_members;
+    static size_t s_n, s_cap;
+    for (size_t i = 0; i < s_n; i++)
+        if (s_members[i]->attr.type == kind && strcmp(s_members[i]->name, name) == 0)
+            return s_members[i];
+    if (s_n == s_cap) {
+        size_t cap = s_cap ? s_cap * 2 : 32;
+        member_t **p = realloc(s_members, cap * sizeof *p);
+        if (!p)
+            return NULL;
+        s_members = p;
+        s_cap = cap;
+    }
+    member_t *m = calloc(1, sizeof *m);
+    char *n = strdup(name);
+    if (!m || !n) {
+        free(m);
+        free(n);
+        return NULL;
+    }
+    m->kind = MK_ATTR;
+    m->name = n;
+    m->doc = "A construction parameter (the object's entry in the machine's description)";
+    m->attr.type = kind;
+    m->attr.get = param_attr_get;
+    s_members[s_n++] = m;
+    return m;
+}
+
 // Safety net for object_set_logical_parent: a callback-backed child whose
 // creator did not register its logical parent gets one the first time the
 // resolver hands it out, so it still has a path.  Owning (attached) children
@@ -1556,6 +1606,11 @@ static node_t node_child_at(node_t n, const char *segment, long long ival) {
     struct object *child = find_attached_child(here, segment);
     if (child)
         return (node_t){.obj = child, .member = NULL, .index = -1};
+    // Last, a construction parameter of the object (object_set_params_provider)
+    const value_t *pv = value_map_get(object_described_params(here), segment);
+    const member_t *pm = pv ? param_member(segment, pv->kind) : NULL;
+    if (pm)
+        return (node_t){.obj = here, .member = pm, .index = -1};
     return bad;
 }
 

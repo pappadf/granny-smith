@@ -13,6 +13,7 @@
 #include "of_nvram.h"
 #include "rtc.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("board");
@@ -50,8 +51,8 @@ LOG_USE_CATEGORY_NAME("board");
 #define SLOT_PRAM_BASE 0x46u
 
 // The configuration's AppleTalk choice, or -1 when it has no such option.
-static int appletalk_choice(const machine_build_opts_t *o) {
-    const char *v = machine_build_opts_option(o, "appletalk");
+static int appletalk_choice(const machine_desc_t *d) {
+    const char *v = machine_desc_option(d, "appletalk");
     if (!v)
         return -1;
     return strcmp(v, "active") == 0;
@@ -72,44 +73,50 @@ static void sysparam_image(uint8_t img[256], const uint8_t sysparam[20], int ata
     memcpy(img + SYSPARAM_PHYS_LO, sp + 16, 4);
 }
 
-void mac_seed_xpram_sysparam(uint8_t xpram[256], const machine_build_opts_t *o, const pram_defaults_t *pram) {
+void mac_seed_xpram_sysparam(uint8_t xpram[256], const machine_desc_t *d, const pram_defaults_t *pram) {
     if (pram && pram->sysparam)
-        sysparam_image(xpram, pram->sysparam, appletalk_choice(o));
+        sysparam_image(xpram, pram->sysparam, appletalk_choice(d));
 }
 
-const storage_bus_decl_t *mac_seed_startup_bus(const hw_profile_t *profile, const machine_build_opts_t *o, int *unit) {
-    const machine_startup_t *s = &o->startup;
-    if (!o->storage_given || s->none || !s->bay[0])
+const storage_bus_decl_t *mac_seed_startup_bus(const hw_profile_t *profile, const machine_desc_t *d, int *unit) {
+    machine_startup_t s;
+    if (!machine_desc_startup(d, &s) || s.none || !s.bay[0])
         return NULL;
     int u = 0;
-    const storage_bus_decl_t *b = machine_storage_bay_find(profile, s->bay, &u);
+    const storage_bus_decl_t *b = machine_storage_bay_find(profile, s.bay, &u);
     if (unit)
         *unit = u;
     return b;
 }
 
-int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_build_opts_t *o) {
-    if (!o->storage_given)
+int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *d) {
+    machine_startup_t s;
+    if (!machine_desc_startup(d, &s))
         return SEED_STARTUP_UNSET;
     int unit = 0;
-    const storage_bus_decl_t *bus = mac_seed_startup_bus(profile, o, &unit);
+    const storage_bus_decl_t *bus = mac_seed_startup_bus(profile, d, &unit);
     // The record names a SCSI ID on the profile's first bus
     if (!bus || bus != profile->storage)
         return SEED_STARTUP_NONE;
     return unit;
 }
 
-void mac_seed_of_nvram(uint8_t *nv, const hw_profile_t *profile, const machine_build_opts_t *o,
+void mac_seed_of_nvram(uint8_t *nv, const hw_profile_t *profile, const machine_desc_t *desc,
                        const of_nvram_defaults_t *d) {
-    mac_seed_xpram_sysparam(nv + OF_NVRAM_XPRAM, o, d->pram); // SysParam into XPRAM
-    int id = mac_seed_startup_scsi_id(profile, o);
+    mac_seed_xpram_sysparam(nv + OF_NVRAM_XPRAM, desc, d->pram); // SysParam into XPRAM
+    int id = mac_seed_startup_scsi_id(profile, desc);
     if (id != SEED_STARTUP_UNSET) // the configuration names a startup device (or none)
         of_nvram_set_startup_scsi(nv, id, d);
 }
 
-void mac_seed_of_config_vars(uint8_t *nv, const machine_build_opts_t *o) {
+void mac_seed_of_config_vars(uint8_t *nv, const machine_desc_t *d) {
     const char *bad = NULL;
-    const char *err = of_nvram_setenv_packed(nv, o->n_of_vars, o->of_vars, &bad);
+    char *packed = malloc(MACHINE_OF_VARS_BYTES);
+    if (!packed)
+        return;
+    int n = machine_desc_of_vars(d, packed, MACHINE_OF_VARS_BYTES);
+    const char *err = of_nvram_setenv_packed(nv, n, packed, &bad);
+    free(packed);
     if (err)
         LOG(0, "configuration nvram %s: %s", bad, err);
 }
@@ -126,13 +133,14 @@ static void seed_byte(rtc_pram_seed_t *seed, unsigned addr, uint8_t value) {
     seed->set[addr & 0xFFu] = value;
 }
 
-void mac_pram_seed(const hw_profile_t *profile, const machine_build_opts_t *o, rtc_pram_seed_t *seed) {
+void mac_pram_seed(const hw_profile_t *profile, const machine_desc_t *d, const machine_slots_t *slots,
+                   rtc_pram_seed_t *seed) {
     memset(seed->keep, 0xFF, sizeof seed->keep);
     memset(seed->set, 0, sizeof seed->set);
     const pram_defaults_t *pd = profile->pram;
     if (pd && pd->sysparam) {
         uint8_t img[256] = {0};
-        sysparam_image(img, pd->sysparam, appletalk_choice(o));
+        sysparam_image(img, pd->sysparam, appletalk_choice(d));
         for (unsigned i = 0; i < 16; i++)
             seed_byte(seed, SYSPARAM_PHYS_HI + i, img[SYSPARAM_PHYS_HI + i]);
         for (unsigned i = 0; i < 4; i++)
@@ -141,7 +149,7 @@ void mac_pram_seed(const hw_profile_t *profile, const machine_build_opts_t *o, r
     // The addressing mode: MMFlags bit 0, as the Memory control panel saves
     // it.  32-bit writes what a System booted that way leaves ($05), so
     // 7.6 and later find it set and do not rewrite it and restart.
-    const char *addressing = machine_build_opts_option(o, "addressing");
+    const char *addressing = machine_desc_option(d, "addressing");
     if (addressing) {
         if (strcmp(addressing, "32") == 0)
             seed->set[PRAM_MMFLAGS] |= PRAM_MMFLAGS_32BIT_BOOTED;
@@ -152,12 +160,13 @@ void mac_pram_seed(const hw_profile_t *profile, const machine_build_opts_t *o, r
     // slot PRAM record the Monitors control panel would have saved (the
     // profile and the card know the format), from the seats the slots are
     // built with.
-    if (o->builtin_startup.slot >= 0x9 && o->builtin_startup.slot <= 0xE)
+    int bslot = 0;
+    uint8_t brec[8];
+    if (machine_desc_builtin_startup(d, &bslot, brec) && bslot >= 0x9 && bslot <= 0xE)
         for (int i = 0; i < 8; i++)
-            seed_byte(seed, SLOT_PRAM_BASE + (unsigned)(o->builtin_startup.slot - 0x9) * 8u + (unsigned)i,
-                      o->builtin_startup.record[i]);
+            seed_byte(seed, SLOT_PRAM_BASE + (unsigned)(bslot - 0x9) * 8u + (unsigned)i, brec[i]);
     nubus_slot_plan_t plan[16]; // slots $0..$F
-    int n = profile->nubus_slots ? nubus_plan_slots(profile->nubus_slots, o, plan, 16) : 0;
+    int n = profile->nubus_slots ? nubus_plan_slots(profile->nubus_slots, slots, plan, 16) : 0;
     for (int slot = 0x9; slot <= 0xE; slot++) {
         for (int k = 0; k < n; k++) {
             const nubus_slot_plan_t *pl = &plan[k];
@@ -172,7 +181,7 @@ void mac_pram_seed(const hw_profile_t *profile, const machine_build_opts_t *o, r
     // A ROM with no Start Manager table (the Plus's) has no record to seed.
     if (pd && !pd->startmgr)
         return;
-    int id = mac_seed_startup_scsi_id(profile, o);
+    int id = mac_seed_startup_scsi_id(profile, d);
     if (id == SEED_STARTUP_UNSET)
         return;
     // "No default": the refnum of no driver, which the Start Manager answers

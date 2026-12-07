@@ -858,7 +858,7 @@ bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_o
 // that card's monitor (the first socket's default card's first monitor, as
 // the stand-in's own row for that monitor; else the stand-in's default), and
 // the connection when no other display device has it.
-static void fallback_seat(const pci_slot_decl_t *slots, const machine_build_opts_t *o, slot_opts_t *entry,
+static void fallback_seat(const pci_slot_decl_t *slots, const machine_slots_t *o, slot_opts_t *entry,
                           const pci_slot_decl_t *s) {
     slot_opts_t *e = &entry[s->slot];
     bool taken = o->builtin_connected;
@@ -880,7 +880,7 @@ static void fallback_seat(const pci_slot_decl_t *slots, const machine_build_opts
     e->connected = !taken;
 }
 
-int pci_plan_slots(const pci_slot_decl_t *slots, const machine_build_opts_t *o, pci_slot_plan_t *out, int max) {
+int pci_plan_slots(const pci_slot_decl_t *slots, const machine_slots_t *o, pci_slot_plan_t *out, int max) {
     // What the document said about each slot (the card a socket seats, its
     // ROM and options), or a restore's definite seats: the description.  A
     // slot it says nothing about has slot == 0.

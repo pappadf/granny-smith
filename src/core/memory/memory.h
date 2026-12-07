@@ -11,7 +11,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "gs_assert.h"
-#include "machine_build_opts.h" // rom_image_t
+#include "machine_params.h" // rom_image_t
 
 #include <stdbool.h>
 #include <stddef.h>

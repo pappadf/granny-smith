@@ -28,7 +28,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "config_space.h"
-#include "machine_build_opts.h" // slot_opts_t
+#include "machine_params.h" // slot_opts_t
 #include "memory.h" // memory_interface_t (a BAR's device-handler backing)
 
 #include <stdbool.h>

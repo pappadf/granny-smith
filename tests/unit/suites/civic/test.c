@@ -416,8 +416,7 @@ TEST(test_overlay_stride_bounded) {
 }
 
 int main(void) {
-    s_cfg.build_opts.builtin_sense = 6; // the Hi-Res 13" the machine ships with
-    s_st.civic = av_civic_init(&s_cfg);
+    s_st.civic = av_civic_init(&s_cfg, 6); // the Hi-Res 13" the machine ships with
     ASSERT_TRUE(s_st.civic != NULL);
     // The stub above records the PSC's slot-interrupt calls, so any handle
     // will do; no digitizer (its clock-gate hook is stubbed)

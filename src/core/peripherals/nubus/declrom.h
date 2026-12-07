@@ -15,7 +15,7 @@
 #define NUBUS_DECLROM_H
 
 #include "common.h"
-#include "machine_build_opts.h" // rom_image_t
+#include "machine_params.h" // rom_image_t
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

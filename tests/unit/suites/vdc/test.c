@@ -636,7 +636,7 @@ TEST(test_clock_gate_notifications) {
 int main(void) {
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_st, 0, sizeof(s_st));
-    s_st.civic = av_civic_init(&s_cfg);
+    s_st.civic = av_civic_init(&s_cfg, 0); // sense lines all grounded, as a zeroed machine reads
     ASSERT_TRUE(s_st.civic != NULL);
     s_st.vdc = av_vdc_init(&s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);

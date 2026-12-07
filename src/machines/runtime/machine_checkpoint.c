@@ -103,9 +103,9 @@ void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, b
     // The configuration's printer, plugged in on the port AppleTalk leaves
     // free -- the modem port while it is active, else the printer port; the
     // Lisa's Serial A.  A restore's printer block replaces it.
-    const char *choice = machine_build_opts_option(&cfg->build_opts, "imagewriter");
+    const char *choice = machine_desc_option(cfg->desc, "imagewriter");
     if (printer && choice && strcmp(choice, "none") != 0) {
-        const char *atalk = machine_build_opts_option(&cfg->build_opts, "appletalk");
+        const char *atalk = machine_desc_option(cfg->desc, "appletalk");
         bool atalk_active = !atalk || strcmp(atalk, "inactive") != 0;
         iw_connection_t conn = (lisa || atalk_active) ? IW_CONN_SERIAL_A : IW_CONN_SERIAL_B;
         iw_model_t model = strcmp(choice, "imagewriter") == 0 ? IW_MODEL_IW1 : IW_MODEL_IW2;

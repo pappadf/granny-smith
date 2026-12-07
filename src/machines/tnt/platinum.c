@@ -691,7 +691,7 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
     p->map = cfg->memory_map;
     p->cpu = cfg->ppc;
     plat_bank_inventory(p, memory_ram_size(cfg->memory_map));
-    p->mon_grounded = (uint8_t)(~cfg->build_opts.builtin_sense & 7u);
+    p->mon_grounded = (uint8_t)(~(uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE) & 7u);
     if (tnt_fb_alloc(&p->fb, cfg, "Platinum") != 0) {
         free(p);
         return NULL;

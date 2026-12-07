@@ -56,6 +56,16 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
     (void)config, (void)bus, (void)filename, (void)scsi_id;
     return false;
 }
+// The image's own stream names its kind (image_medium.c); this suite's
+// medium is a hard disk
+const char *image_kind_name(image_kind_t kind) {
+    (void)kind;
+    return "hd";
+}
+image_kind_t image_kind_by_name(const char *name) {
+    (void)name;
+    return IMAGE_KIND_HD;
+}
 
 // ---- An in-memory checkpoint stream (support/stub_checkpoint.c omitted) ----
 

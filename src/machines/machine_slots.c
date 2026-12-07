@@ -149,7 +149,7 @@ static char *trim(char *s) {
 }
 
 // Parse the slots= spec into `o`.  Every slot named must exist on the model.
-static value_t parse_slots(const hw_profile_t *p, slots_bus_t bus, const char *spec, machine_build_opts_t *o) {
+static value_t parse_slots(const hw_profile_t *p, slots_bus_t bus, const char *spec, machine_slots_t *o) {
     if (bus == SLOTS_NONE)
         return val_err("machine.boot: model '%s' has no expansion slots for slots=", p->id);
     char *buf = strdup(spec);
@@ -179,11 +179,11 @@ static value_t parse_slots(const hw_profile_t *p, slots_bus_t bus, const char *s
                           slot_txt);
             break;
         }
-        if (machine_build_opts_slot(o, slot)) {
+        if (machine_slots_find(o, slot)) {
             err = val_err("machine.boot: slots= names slot %d twice", slot);
             break;
         }
-        slot_opts_t *e = machine_build_opts_slot_get_or_add(o, slot);
+        slot_opts_t *e = machine_slots_get_or_add(o, slot);
         if (!e) {
             err = val_err("machine.boot: slots= names too many slots");
             break;
@@ -263,7 +263,7 @@ static bool names_builtin(const hw_profile_t *p, slots_bus_t bus, const char *ca
 // pci_card=, pci_option=) to the sugar slot.  It may not contradict an
 // explicit slots= entry for the same slot.
 static value_t apply_socket_sugar(const hw_profile_t *p, slots_bus_t bus, const boot_config_t *doc,
-                                  machine_build_opts_t *o) {
+                                  machine_slots_t *o) {
     bool nubus_sugar = (doc->video_card && *doc->video_card) || (doc->video_mode && *doc->video_mode) ||
                        (doc->custom_mode && *doc->custom_mode);
     bool pci_sugar = (doc->pci_card && *doc->pci_card) || (doc->pci_option && *doc->pci_option);
@@ -282,8 +282,8 @@ static value_t apply_socket_sugar(const hw_profile_t *p, slots_bus_t bus, const 
     int slot = sugar_slot(p, bus);
     if (!slot)
         return val_err("machine.boot: model '%s' has no slot for video_card= / pci_card=", p->id);
-    bool existed = machine_build_opts_slot(o, slot) != NULL;
-    slot_opts_t *e = machine_build_opts_slot_get_or_add(o, slot);
+    bool existed = machine_slots_find(o, slot) != NULL;
+    slot_opts_t *e = machine_slots_get_or_add(o, slot);
     if (!e)
         return val_err("machine.boot: slots= names too many slots");
     const char *card = bus == SLOTS_NUBUS ? doc->video_card : doc->pci_card;
@@ -341,8 +341,7 @@ static value_t apply_socket_sugar(const hw_profile_t *p, slots_bus_t bus, const 
 // vrom= / prom=: the file is the ROM of every slot whose card it provides --
 // configured or declared.  A file whose card the machine does not seat, or a
 // vrom= / prom= on a model without that bus, rejects the boot.
-static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boot_config_t *doc,
-                               machine_build_opts_t *o) {
+static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boot_config_t *doc, machine_slots_t *o) {
     const char *path = NULL, *card_id = NULL;
     if (doc->vrom && *doc->vrom) {
         vrom_id_t vid;
@@ -378,7 +377,7 @@ static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boo
             if (!d->slot)
                 break;
             slot = d->slot;
-            const slot_opts_t *e = machine_build_opts_slot(o, slot);
+            const slot_opts_t *e = machine_slots_find(o, slot);
             kind_id = (e && e->empty)                 ? NULL
                       : (e && e->card[0])             ? e->card
                       : d->kind == NUBUS_SLOT_SOCKET  ? d->default_card
@@ -389,7 +388,7 @@ static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boo
             if (!d->slot)
                 break;
             slot = d->slot;
-            const slot_opts_t *e = machine_build_opts_slot(o, slot);
+            const slot_opts_t *e = machine_slots_find(o, slot);
             kind_id = (e && e->empty)              ? NULL
                       : (e && e->card[0])          ? e->card
                       : d->kind == PCI_SLOT_SOCKET ? d->default_card
@@ -406,7 +405,7 @@ static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boo
         if (strcmp(kind_id, card_id) != 0)
             continue;
         matched++;
-        slot_opts_t *e = machine_build_opts_slot_get_or_add(o, slot);
+        slot_opts_t *e = machine_slots_get_or_add(o, slot);
         if (!e)
             return val_err("machine.boot: slots= names too many slots");
         if (e->rom[0] || e->substitute)
@@ -425,7 +424,7 @@ static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boo
 // Check every entry; with roms_final, also that each card the document named
 // resolves its ROM (the ROM sugar has run).  The checks are the buses' own,
 // which a restore applies to the entries its checkpoint carries.
-static value_t check_entries(const hw_profile_t *profile, slots_bus_t bus, const machine_build_opts_t *out,
+static value_t check_entries(const hw_profile_t *profile, slots_bus_t bus, const machine_slots_t *out,
                              bool roms_final) {
     for (int i = 0; i < out->n_slots; i++) {
         char why[256];
@@ -445,11 +444,11 @@ static value_t check_entries(const hw_profile_t *profile, slots_bus_t bus, const
 // its place), and says so.  Decided here, by the resolver, and written into
 // the entries, so the build never consults the host's offers and a
 // checkpoint's description says what the slot holds.
-static value_t settle_pci_defaults(const hw_profile_t *p, machine_build_opts_t *out) {
+static value_t settle_pci_defaults(const hw_profile_t *p, machine_slots_t *out) {
     for (const pci_slot_decl_t *d = p->pci_slots; d && d->slot; d++) {
         if (d->kind != PCI_SLOT_SOCKET || !d->default_card)
             continue;
-        const slot_opts_t *e = machine_build_opts_slot(out, d->slot);
+        const slot_opts_t *e = machine_slots_find(out, d->slot);
         if (e && (e->empty || e->card[0]))
             continue;
         const pci_card_kind_t *k = pci_card_find(d->default_card);
@@ -458,7 +457,7 @@ static value_t settle_pci_defaults(const hw_profile_t *p, machine_build_opts_t *
         out_printf("PCI slot %d: no expansion ROM available for the %s; the card cannot enumerate without its own "
                    "FCode, so the slot is left empty\n",
                    d->slot, k->display_name ? k->display_name : k->id);
-        slot_opts_t *empty = machine_build_opts_slot_get_or_add(out, d->slot);
+        slot_opts_t *empty = machine_slots_get_or_add(out, d->slot);
         if (!empty)
             return val_err("machine.boot: slots= names too many slots");
         *empty = (slot_opts_t){.slot = d->slot, .empty = true};
@@ -473,11 +472,11 @@ static value_t settle_pci_defaults(const hw_profile_t *p, machine_build_opts_t *
 // whose ROM is not offered leaves its slot empty, and says so.  Decided here,
 // by the resolver, and written into the entries, so the build never consults
 // the host's offers.
-static value_t settle_nubus_seats(const hw_profile_t *p, machine_build_opts_t *out) {
+static value_t settle_nubus_seats(const hw_profile_t *p, machine_slots_t *out) {
     for (const nubus_slot_decl_t *d = p->nubus_slots; d && d->slot; d++) {
         if (d->kind != NUBUS_SLOT_BUILTIN && d->kind != NUBUS_SLOT_SOCKET)
             continue;
-        const slot_opts_t *e = machine_build_opts_slot(out, d->slot);
+        const slot_opts_t *e = machine_slots_find(out, d->slot);
         if (e && e->empty)
             continue;
         const char *card = e && e->card[0]                 ? e->card
@@ -492,7 +491,7 @@ static value_t settle_nubus_seats(const hw_profile_t *p, machine_build_opts_t *o
                        !vrom_card_resolvable(k->id, probe.rom[0] ? probe.rom : NULL);
         if (!substitute && !missing)
             continue;
-        slot_opts_t *w = machine_build_opts_slot_get_or_add(out, d->slot);
+        slot_opts_t *w = machine_slots_get_or_add(out, d->slot);
         if (!w)
             return val_err("machine.boot: slots= names too many slots");
         if (missing) {
@@ -506,7 +505,7 @@ static value_t settle_nubus_seats(const hw_profile_t *p, machine_build_opts_t *o
     return val_none();
 }
 
-value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_build_opts_t *out) {
+value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_slots_t *out) {
     slots_bus_t bus = model_bus(profile);
     out->n_slots = 0;
     value_t err = val_none();

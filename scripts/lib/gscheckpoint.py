@@ -15,9 +15,12 @@ machine, named by the object's path (checkpoint_blocks.h); blocks are found
 through the index, never by position.  Every record in a part is size u64,
 tag u32, encoding u8 and a payload, so a part is walked without knowing its
 writer.
-The description (what the machine is) and the files (a ROM's bytes, by
+The description (what the machine is: a JSON tree of each object's
+parameters, nested as the objects are) and the files (a ROM's bytes, by
 content id) are compared by the callers as the parts are: decode_bytes
-returns them as the pseudo-parts "(description)" and "(files)".
+returns them as the pseudo-parts "(description)" and "(files)", with the
+media's entries (each bay's "image" entry and the root's "ejected" list,
+host bookkeeping) split off as "(media)".
 
 Masked by diff_block, because they are not guest state:
   * 8-byte words that hold a host pointer in both files (a device's saved
@@ -35,6 +38,7 @@ Self-test: python3 scripts/lib/gscheckpoint.py selftest
 """
 
 import collections
+import json
 import re
 import struct
 import sys
@@ -70,7 +74,8 @@ def tag_hash(name):
 
 
 # The media (host-side records of the disks, not guest state): the
-# description's media section, each writable attached image's storage (the
+# description's image entries and ejected list, each writable attached
+# image's storage (the
 # block of its bay's image object), and the files a consolidated checkpoint
 # carries disks in (a read-only disk's "medium.<id>", an ejected one's
 # "ejected.<i>").
@@ -143,15 +148,40 @@ def read_index(d, name="checkpoint"):
     return sorted(parts, key=lambda p: p[1])
 
 
+def split_description(desc, name="checkpoint"):
+    """(machine, media) as canonical JSON bytes: the description without, and
+    with only, its media -- each entry of class "image" (by path) and the
+    root's "ejected" list."""
+    try:
+        root = json.loads(desc.decode())
+    except (UnicodeDecodeError, ValueError) as e:
+        raise CheckpointFormatError("%s: corrupt description (%s)" % (name, e))
+    if not isinstance(root, dict):
+        raise CheckpointFormatError("%s: corrupt description" % name)
+    media = {"images": {}, "ejected": root.get("params", {}).pop("ejected", [])}
+
+    def strip(node, path):
+        kids = node.get("children", {})
+        for k in list(kids):
+            if kids[k].get("class") == "image":
+                media["images"][path + "." + k] = kids.pop(k).get("params", {})
+            else:
+                strip(kids[k], path + "." + k)
+
+    strip(root, "machine")
+
+    def canon(v):
+        return json.dumps(v, sort_keys=True, separators=(",", ":")).encode()
+
+    return canon(root), canon(media)
+
+
 def decode_bytes(d, name="checkpoint"):
     """[Block] for every block of the checkpoint held in `d`: the description,
     each file, then part by part in file order."""
     desc, files = read_sections(d, name)
-    # The description: the media section's length, the media, the fixed part
-    if len(desc) < 4 or struct.unpack_from("<I", desc)[0] > len(desc) - 4:
-        raise CheckpointFormatError("%s: corrupt description" % name)
-    ml = struct.unpack_from("<I", desc)[0]
-    out = [Block("(description)", 0, 0, "data", desc[4 + ml:]), Block(MEDIA_PART, 0, 0, "data", desc[4:4 + ml])]
+    machine, media = split_description(desc, name)
+    out = [Block("(description)", 0, 0, "data", machine), Block(MEDIA_PART, 0, 0, "data", media)]
     for n, fid in enumerate(sorted(files)):
         out.append(Block("(files)", n, 0, "file:" + fid, files[fid]))
     for pname, off, size in read_index(d, name):
@@ -291,13 +321,17 @@ def selftest():
             ("cpu", _data_block(tag_hash("cpu"), b"\0" * 4) + _data_block(tag_hash("cpu"), cpu)),
             ("via1", _data_block(tag_hash("via"), ptr + guest)),
             ("machine.floppy.drive[0].image", _data_block(0, b"/tmp/a")),
-        ], desc=struct.pack("<I", 2) + b"md" + b"plus", files=[("rom-4-0", b"ROM!")])
+        ], desc=json.dumps({"class": "machine", "params": {"model": "plus", "ejected": [{"source": "x"}]},
+                            "children": {"floppy": {"children": {"drive[0]": {"children": {
+                                "image": {"class": "image", "params": {"source": "/tmp/a"}}}}}}}}).encode(),
+           files=[("rom-4-0", b"ROM!")])
 
     a = decode_bytes(image(cpu_a, ptr_a, ram_a, b"\1\2"), "a")
     b = decode_bytes(image(cpu_b, ptr_b, ram_b, b"\1\3"), "b")
     assert [x.kind for x in a] == ["data", "data", "file:rom-4-0", "data", "data", "data", "data", "data"], a
-    assert a[0].part == "(description)" and a[0].data == b"plus" and a[2].data == b"ROM!"
-    assert a[1].part == "(media)" and a[1].data == b"md" and is_storage_block(a[1])
+    assert a[0].part == "(description)" and b"plus" in a[0].data and b"/tmp/a" not in a[0].data
+    assert a[2].data == b"ROM!"
+    assert a[1].part == "(media)" and b"/tmp/a" in a[1].data and b'"x"' in a[1].data and is_storage_block(a[1])
     a, b = a[2:], b[2:]
     assert a[1].data == ram_a, "RLE decode"
     assert block_name(a[3]) == "cpu#1"

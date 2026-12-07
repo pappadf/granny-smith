@@ -453,8 +453,8 @@ static void v8_children(const void *params, struct object_emit *e) {
         .asc_version = b->asc_version,
         .asc_fifo_only = true,
     };
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
-    uint8_t sense = b->crt_width ? b->crt_sense : (uint8_t)(p->opts->builtin_sense & 7u);
+    int drives = p->floppies;
+    uint8_t sense = b->crt_width ? b->crt_sense : (uint8_t)(p->slots->builtin_sense & 7u);
     rbv_board_children(e, &spec, RBV_VARIANT_V8, sense, drives);
 }
 
@@ -472,7 +472,7 @@ static bool v8_setup(struct object *self, config_t *cfg) {
         return false;
 
     // The pseudo-VIA2's video, its MonP sense lines strapped with the monitor
-    if (v8_video_init(st, cfg->build_opts.builtin_sense) != 0) {
+    if (v8_video_init(st, (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE)) != 0) {
         LOG(0, "Error: out of memory constructing the %s video", v8_ops(cfg)->desc.chipset);
         return false;
     }

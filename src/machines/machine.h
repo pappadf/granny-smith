@@ -13,7 +13,7 @@
 #ifndef MACHINE_H
 #define MACHINE_H
 
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include "machine_profile.h" // public descriptor + registry API
 #include "value.h"
 
@@ -76,6 +76,6 @@ value_t machine_boot_apply(const boot_config_t *doc);
 // slot whose card the file provides) -- into validated per-slot entries in
 // out->slots / out->n_slots (machine_slots.c).  Every check runs here, before
 // the running machine is touched; VK_ERROR names the slot on a rejection.
-value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_build_opts_t *out);
+value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_slots_t *out);
 
 #endif // MACHINE_H

@@ -10,7 +10,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "gsvrom.h" // gsvrom_personality_t, for the substitute the bus seats
-#include "machine_build_opts.h" // slot_opts_t
+#include "machine_params.h" // slot_opts_t
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

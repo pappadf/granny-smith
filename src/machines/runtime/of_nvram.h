@@ -75,7 +75,7 @@ of_var_kind_t of_nvram_getenv(const uint8_t nv[OF_NVRAM_SIZE], const char *name,
 const char *of_nvram_setenv(uint8_t nv[OF_NVRAM_SIZE], const char *name, const char *value);
 
 // Set `n` variables given as packed pairs -- name, NUL, value, NUL, back to
-// back (machine_build_opts_t.of_vars) -- in order, each as of_nvram_setenv
+// back (machine_desc_of_vars) -- in order, each as of_nvram_setenv
 // sets it.  NULL on success, else the first failure's reason, with *bad
 // (may be NULL) naming its variable.
 const char *of_nvram_setenv_packed(uint8_t nv[OF_NVRAM_SIZE], int n, const char *packed, const char **bad);

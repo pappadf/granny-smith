@@ -1024,7 +1024,7 @@ static void hr_build_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "nvram", &nvram8k_class, &(nvram8k_params_t){.defaults = &of_nvram_defaults_g3});
     object_emit_with(e, "dma", &dbdma_class, &dma_build, 0, NULL);
     object_emit_with_at(e, GOS_HR ".cuda", "i2c", &i2c_bus_class, &gos_i2c_build_ops, 0, NULL);
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    int drives = p->floppies;
     object_emit_with(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3), floppy_class_for(FLOPPY_TYPE_SWIM3)->build,
                      sizeof(floppy_params_t), &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
     object_emit_child_at(e, GOS_HR ".floppy", "fdc", &gos_fdc_class, NULL);

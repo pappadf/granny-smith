@@ -36,6 +36,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+// One scalar machine option the document chose, by option id (memory travels
+// as ram_kb): the description's root `options` map, once resolved.
+#define MACHINE_OPTIONS_MAX   8
+#define MACHINE_OPTION_ID_MAX 24
+typedef struct machine_option_value {
+    char id[MACHINE_OPTION_ID_MAX];
+    char value[MACHINE_OPTION_ID_MAX];
+} machine_option_value_t;
+
 // ============================================================================
 // Small helpers
 // ============================================================================
@@ -444,7 +453,7 @@ static value_t bad(const char *fmt, ...) __attribute__((format(printf, 1, 2))); 
 // Every storage device on a card's bus needs a card there that brings one:
 // "machine.board.pci_bridge[0].slot[1].card.bus" is the SCSI bus of the
 // 53C825A in PCI slot 1, and nothing without it.
-static value_t check_card_buses(const hw_profile_t *p, const machine_build_opts_t *o, int n_storage,
+static value_t check_card_buses(const hw_profile_t *p, const machine_slots_t *o, int n_storage,
                                 const machine_storage_dev_t *storage) {
     for (int i = 0; i < n_storage; i++) {
         int unit = 0;
@@ -597,12 +606,7 @@ void machine_bay_label(const char *bay, char *label, size_t label_len, char *pos
 
 unsigned machine_bay_type(const char *bay) {
     config_t *cfg = system_running();
-    if (!cfg || !bay)
-        return 0;
-    for (int i = 0; i < cfg->n_storage; i++)
-        if (strcmp(cfg->storage[i].bay, bay) == 0)
-            return cfg->storage[i].type;
-    return 0;
+    return cfg && bay ? machine_desc_bay_type(cfg->desc, bay) : 0;
 }
 
 static const char *storage_type_id(unsigned type) {
@@ -2138,8 +2142,8 @@ static uint8_t builtin_sense(const hw_profile_t *p, const char *mon) {
 
 // The built-in port's monitor row (NULL: none plugged in), where the port's
 // monitors are a card kind's rows; the build hands it to that device's slot
-// entry (machine_build_opts_t.builtin_monitor).
-static void builtin_set_monitor(const hw_profile_t *p, const nubus_monitor_t *row, machine_build_opts_t *out) {
+// entry (the description's builtin_monitor).
+static void builtin_set_monitor(const hw_profile_t *p, const nubus_monitor_t *row, machine_slots_t *out) {
     out->builtin_monitor[0] = '\0';
     if (builtin_rows(p))
         copy_str(out->builtin_monitor, sizeof out->builtin_monitor, row ? row->id : MONITOR_NONE);
@@ -2148,7 +2152,15 @@ static void builtin_set_monitor(const hw_profile_t *p, const nubus_monitor_t *ro
 // Apply the displays to the resolved slot entries: each card's monitor row and
 // sense, the built-in port's, and which device is connected.  Every display
 // device gets a definite monitor -- "none" where the document plugs none in.
-static value_t apply_displays(const hw_profile_t *p, const doc_t *d, machine_build_opts_t *out) {
+// The built-in port's startup mode: the slot whose PRAM record keeps it
+// (0: none chosen) and the record.
+typedef struct {
+    int slot;
+    uint8_t record[8];
+} builtin_startup_rec_t;
+
+static value_t apply_displays(const hw_profile_t *p, const doc_t *d, machine_slots_t *out,
+                              builtin_startup_rec_t *startup) {
     int connected = 0;
     out->builtin_connected = false;
     out->builtin_sense = MACHINE_SENSE_NONE;
@@ -2173,9 +2185,9 @@ static value_t apply_displays(const hw_profile_t *p, const doc_t *d, machine_bui
                 if (!m || !m->depth)
                     return bad("displays.builtin: mode \"%s\" is not one of the built-in video's modes on that monitor",
                                x->mode);
-                out->builtin_startup.slot = p->builtin_video->startup_slot;
-                memcpy(out->builtin_startup.record, r->record, sizeof r->record);
-                out->builtin_startup.record[2] = m->saved_mode;
+                startup->slot = p->builtin_video->startup_slot;
+                memcpy(startup->record, r->record, sizeof r->record);
+                startup->record[2] = m->saved_mode;
             }
             continue;
         }
@@ -2207,7 +2219,7 @@ static value_t apply_displays(const hw_profile_t *p, const doc_t *d, machine_bui
 // card's connector (whose monitor row stays, so its geometry does), or the
 // built-in port, which on a Quadra's DAFB also takes Apple's indexed codes
 // 8..14.  A PCI card senses the monitor its entry names instead.
-static value_t override_sense(const hw_profile_t *p, int sense, machine_build_opts_t *out) {
+static value_t override_sense(const hw_profile_t *p, int sense, machine_slots_t *out) {
     for (int i = 0; i < out->n_slots; i++) {
         slot_opts_t *e = &out->slots[i];
         if (!e->connected)
@@ -2235,7 +2247,7 @@ static value_t override_sense(const hw_profile_t *p, int sense, machine_build_op
 
 // The legacy arguments' connection rule: built-in video unless its monitor
 // was unplugged, else the first display card seated (lowest slot).
-static void legacy_displays(const hw_profile_t *p, const boot_config_t *legacy, machine_build_opts_t *out) {
+static void legacy_displays(const hw_profile_t *p, const boot_config_t *legacy, machine_slots_t *out) {
     bool builtin_on = p->builtin_video && !(legacy->monitor && strcmp(legacy->monitor, MONITOR_NONE) == 0);
     out->builtin_connected = builtin_on;
     if (builtin_on)
@@ -2245,7 +2257,7 @@ static void legacy_displays(const hw_profile_t *p, const boot_config_t *legacy, 
     for (const nubus_slot_decl_t *d = p->nubus_slots; d && d->slot; d++) {
         if (d->kind != NUBUS_SLOT_SOCKET && d->kind != NUBUS_SLOT_BUILTIN)
             continue;
-        const slot_opts_t *e = machine_build_opts_slot(out, d->slot);
+        const slot_opts_t *e = machine_slots_find(out, d->slot);
         if (e && e->empty)
             continue;
         const char *card = (e && e->card[0])              ? e->card
@@ -2258,14 +2270,14 @@ static void legacy_displays(const hw_profile_t *p, const boot_config_t *legacy, 
     for (const pci_slot_decl_t *d = p->pci_slots; best < 0 && d && d->slot; d++) {
         if (d->kind != PCI_SLOT_SOCKET)
             continue;
-        const slot_opts_t *e = machine_build_opts_slot(out, d->slot);
+        const slot_opts_t *e = machine_slots_find(out, d->slot);
         const char *card = (e && e->card[0]) ? e->card : d->default_card;
         const pci_card_kind_t *k = card ? pci_card_find(card) : NULL;
         if (k && strcmp(pci_class(k), "display") == 0)
             best = d->slot;
     }
     if (best >= 0) {
-        slot_opts_t *e = machine_build_opts_slot_get_or_add(out, best);
+        slot_opts_t *e = machine_slots_get_or_add(out, best);
         if (e)
             e->connected = true;
     }
@@ -2275,40 +2287,103 @@ static void legacy_displays(const hw_profile_t *p, const boot_config_t *legacy, 
 // Each is set here on the board's factory store, so a name the firmware
 // does not have, a value it cannot take, or a set the 2 KB partition cannot
 // hold is refused before anything is built; the seeding step writes them.
-static value_t read_nvram(const hw_profile_t *p, const value_t *m, machine_build_opts_t *out) {
+static value_t read_nvram(const hw_profile_t *p, const value_t *m, desc_node_t *root) {
     if (m->kind != VK_MAP)
         return bad("nvram: expected an object of Open Firmware variables");
     if (!p->of_nvram_check)
         return bad("nvram: model '%s' has no Open Firmware NVRAM a configuration can set", p->id);
+    char *packed = malloc(MACHINE_OF_VARS_BYTES);
+    if (!packed)
+        return bad("out of memory");
     size_t at = 0;
     int n = 0;
-    for (size_t i = 0; i < m->map.len; i++) {
+    value_map_builder_t *vars = val_map_new();
+    value_t err = val_none();
+    for (size_t i = 0; i < m->map.len && !val_is_error(&err); i++) {
         const char *k = m->map.entries[i].key;
         const value_t *v = &m->map.entries[i].val;
         const char *text = v->kind == VK_STRING ? v->s : v->kind == VK_BOOL ? (v->b ? "true" : "false") : NULL;
+        size_t lk = strlen(k) + 1, lv = text ? strlen(text) + 1 : 0;
         if (!text)
-            return bad("nvram.%s: expected a string (or true / false)", k);
-        size_t lk = strlen(k) + 1, lv = strlen(text) + 1;
-        if (at + lk + lv > sizeof out->of_vars)
-            return bad("nvram: the variables take more than %zu bytes", sizeof out->of_vars);
-        memcpy(out->of_vars + at, k, lk);
-        memcpy(out->of_vars + at + lk, text, lv);
+            err = bad("nvram.%s: expected a string (or true / false)", k);
+        else if (at + lk + lv > MACHINE_OF_VARS_BYTES)
+            err = bad("nvram: the variables take more than %d bytes", MACHINE_OF_VARS_BYTES);
+        if (val_is_error(&err))
+            break;
+        memcpy(packed + at, k, lk);
+        memcpy(packed + at + lk, text, lv);
         at += lk + lv;
         n++;
+        val_map_put(vars, k, val_str(text));
     }
     const char *name = "";
-    const char *err = p->of_nvram_check(n, out->of_vars, &name);
-    if (err)
-        return bad("nvram.%s: %s", name, err);
-    out->n_of_vars = n;
+    const char *why = val_is_error(&err) ? NULL : p->of_nvram_check(n, packed, &name);
+    free(packed);
+    value_t list = val_map_finish(vars);
+    if (why)
+        err = bad("nvram.%s: %s", name, why);
+    if (val_is_error(&err)) {
+        value_free(&list);
+        return err;
+    }
+    desc_set(root, "nvram", list);
+    return val_none();
+}
+
+// The description's root and bays from what the document resolved to.
+static value_t write_description(const hw_profile_t *p, const doc_t *d, int n_floppies, const machine_slots_t *st,
+                                 const builtin_startup_rec_t *startup, machine_desc_t *out) {
+    desc_node_t *root = desc_root(out);
+    desc_set(root, "model", val_str(p->id));
+    desc_set(root, "ram_kb", val_int(d->ram_kb));
+    desc_set(root, "floppies", val_int(n_floppies));
+    value_map_builder_t *ob = val_map_new();
+    for (int i = 0; i < d->n_options; i++)
+        val_map_put(ob, d->options[i].id, val_str(d->options[i].value));
+    desc_set(root, "options", val_map_finish(ob));
+    desc_set(root, "startup", machine_startup_value(&d->startup));
+    desc_set(root, "builtin_sense", val_int(st->builtin_sense));
+    desc_set(root, "builtin_monitor", val_str(st->builtin_monitor));
+    desc_set(root, "builtin_connected", val_bool(st->builtin_connected));
+    if (startup->slot) {
+        char hex[17];
+        for (int i = 0; i < 8; i++)
+            snprintf(hex + 2 * i, 3, "%02x", startup->record[i]);
+        value_map_builder_t *sb = val_map_new();
+        val_map_put(sb, "slot", val_int(startup->slot));
+        val_map_put(sb, "record", val_str(hex));
+        desc_set(root, "builtin_startup", val_map_finish(sb));
+    }
+    // The document's slot entries: the bus seats each slot from its entry
+    // and its declaration as it builds, and the description then holds the
+    // definite seats (system.c)
+    value_t *items = st->n_slots ? calloc((size_t)st->n_slots, sizeof *items) : NULL;
+    if (st->n_slots && !items)
+        return bad("out of memory");
+    for (int i = 0; i < st->n_slots; i++)
+        items[i] = slot_opts_value(&st->slots[i]);
+    desc_set(root, "slot_requests", val_list(items, (size_t)st->n_slots));
+    // Each bay, at its canonical path
+    for (int i = 0; i < d->n_storage; i++) {
+        char label[64], position[112];
+        machine_bay_label(d->storage[i].bay, label, sizeof label, position, sizeof position);
+        if (!machine_desc_add_bay(out, &d->storage[i], label))
+            return bad("storage: \"%s\" cannot be described", d->storage[i].bay);
+    }
     return val_none();
 }
 
 value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, const boot_config_t *legacy,
-                               machine_build_opts_t *out) {
+                               machine_desc_t *desc) {
     doc_t *d = calloc(1, sizeof *d);
-    if (!d)
+    machine_slots_t *out = calloc(1, sizeof *out);
+    if (!d || !out) {
+        free(d);
+        free(out);
         return bad("out of memory");
+    }
+    machine_slots_init(out);
+    builtin_startup_rec_t startup = {0};
     value_t err = val_none();
     doc_defaults(p, d);
     bool have = config && config->kind == VK_MAP;
@@ -2426,10 +2501,10 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
 
     // Displays: per-device monitor sense and the connected device.
     if (have && (v_cards || v_disp)) {
-        if ((err = apply_displays(p, d, out), val_is_error(&err)))
+        if ((err = apply_displays(p, d, out, &startup), val_is_error(&err)))
             goto done;
     } else if (have && !legacy_cards && !legacy_monitor) {
-        if ((err = apply_displays(p, d, out), val_is_error(&err)))
+        if ((err = apply_displays(p, d, out, &startup), val_is_error(&err)))
             goto done;
     } else {
         // The legacy arguments: monitor= straps the built-in port (a family
@@ -2469,7 +2544,7 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
         if (strcmp(d->options[i].id, "video_rom") != 0 || strcmp(d->options[i].value, "generic") != 0)
             continue;
         const nubus_slot_decl_t *bv = builtin_video_slot(p);
-        slot_opts_t *e = bv ? machine_build_opts_slot_get_or_add(out, bv->slot) : NULL;
+        slot_opts_t *e = bv ? machine_slots_get_or_add(out, bv->slot) : NULL;
         if (!e) {
             err = bad("options.video_rom: the built-in video has no slot entry");
             goto done;
@@ -2482,20 +2557,14 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
     if ((err = check_card_buses(p, out, d->n_storage, d->storage), val_is_error(&err)))
         goto done;
 
-    // Everything else straight across.
-    out->ram_kb = d->ram_kb;
-    out->n_options = d->n_options;
-    memcpy(out->options, d->options, sizeof d->options);
-    out->n_floppies = n_floppies;
-    out->storage_given = true;
-    out->n_storage = d->n_storage;
-    memcpy(out->storage, d->storage, sizeof d->storage);
-    out->startup = d->startup;
-    // Open Firmware variables (V10).
-    out->n_of_vars = 0;
-    if (v_nvram && (err = read_nvram(p, v_nvram, out), val_is_error(&err)))
+    // The description: the root's parameters and each bay; then the Open
+    // Firmware variables (V10)
+    if ((err = write_description(p, d, n_floppies, out, &startup, desc), val_is_error(&err)))
+        goto done;
+    if (v_nvram && (err = read_nvram(p, v_nvram, desc_root(desc)), val_is_error(&err)))
         goto done;
 done:
+    free(out);
     free(d);
     return err;
 }

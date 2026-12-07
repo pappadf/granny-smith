@@ -313,6 +313,20 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     return rc;
 }
 
+bool machine_build_describe(config_t *cfg) {
+    for (int i = 0; i < cfg->n_built; i++) {
+        struct object *o = cfg->built[i].node;
+        char path[BUILD_PATH_MAX];
+        object_compute_path(o, path, sizeof path);
+        desc_node_t *n = path[0] ? desc_ensure(cfg->desc, path) : NULL;
+        if (!n)
+            return false;
+        const class_desc_t *cls = object_class(o);
+        desc_set_class(n, cls && cls->name ? cls->name : "");
+    }
+    return true;
+}
+
 // --- The machine's blocks ---------------------------------------------------
 
 // The life that saves object `o`'s block (checkpoint_blocks.h): the build

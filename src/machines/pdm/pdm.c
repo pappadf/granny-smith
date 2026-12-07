@@ -211,7 +211,7 @@ static void pdm_board_children(const void *params, struct object_emit *e) {
     object_emit_with(e, "amic", &pdm_amic_class, pdm_amic_class.build, sizeof(machine_build_params_t), p);
     if (p->profile->nubus_slots) { // BART decodes slot space and holds the slots
         object_emit_child(e, "nubus_bridge", &pdm_bart_class, NULL);
-        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->opts);
+        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->slots);
     }
 }
 

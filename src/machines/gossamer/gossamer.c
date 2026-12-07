@@ -42,6 +42,7 @@
 #include "log.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
+#include "memory.h"
 #include "of_nvram.h"
 #include "pci.h"
 #include "ppc.h"
@@ -444,8 +445,7 @@ static const char *gos_ata_of_node(const char *bus) {
 }
 
 // The Rev C ROM ($78F57389): the firmware the patch's addresses are for.
-static bool gos_rom_is_rev_c(const machine_build_opts_t *o) {
-    const rom_image_t *rom = &o->rom;
+static bool gos_rom_is_rev_c(const rom_image_t *rom) {
     if (!rom->data)
         return false;
     rom_identity_t id;
@@ -459,9 +459,8 @@ static bool gos_rom_is_rev_c(const machine_build_opts_t *o) {
 // on ATA, the boot-device that names it -- what Startup Disk writes on a G3
 // that has run Mac OS X.
 void gos_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
-    const machine_build_opts_t *o = p->opts;
-    mac_seed_of_nvram(nv, p->profile, o, &of_nvram_defaults_g3);
-    if (gos_rom_is_rev_c(o)) {
+    mac_seed_of_nvram(nv, p->profile, p->desc, &of_nvram_defaults_g3);
+    if (gos_rom_is_rev_c(&p->rom)) {
         for (size_t i = 0; i < sizeof gos_osx_patch / sizeof gos_osx_patch[0]; i++) {
             const char *err = of_nvram_setenv(nv, gos_osx_patch[i][0], gos_osx_patch[i][1]);
             if (err)
@@ -470,17 +469,19 @@ void gos_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
         // An ATA startup partition: Open Firmware boots it, BootX when the
         // partition has one.  SCSI stays /AAPL,ROM -- the ROM's Mac OS boot
         // reads XPRAM's startup device -- as does a disk with no partition.
-        const machine_startup_t *s = &o->startup;
+        machine_startup_t s;
         int unit = 0;
-        const storage_bus_decl_t *bus = s->partition > 0 ? mac_seed_startup_bus(p->profile, o, &unit) : NULL;
+        const storage_bus_decl_t *bus = machine_desc_startup(p->desc, &s) && s.partition > 0
+                                            ? mac_seed_startup_bus(p->profile, p->desc, &unit)
+                                            : NULL;
         const char *node = bus ? gos_ata_of_node(bus->path) : NULL;
         if (node) {
             char dev[96];
-            snprintf(dev, sizeof dev, "%s/@%d:%d", node, unit, s->partition);
+            snprintf(dev, sizeof dev, "%s/@%d:%d", node, unit, s.partition);
             const char *err = of_nvram_setenv(nv, "boot-device", dev);
             if (err)
                 LOG(0, "boot-device %s: %s", dev, err);
         }
     }
-    mac_seed_of_config_vars(nv, o); // last: its boot-device wins
+    mac_seed_of_config_vars(nv, p->desc); // last: its boot-device wins
 }

@@ -25,7 +25,7 @@
 // === Includes ===
 
 #include "line.h"
-#include "machine_build_opts.h" // slot_opts_t
+#include "machine_params.h" // slot_opts_t
 #include "object.h"
 
 #include <stdbool.h>

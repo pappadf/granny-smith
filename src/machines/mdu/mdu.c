@@ -117,10 +117,10 @@ static void mdu_children(const void *params, struct object_emit *e) {
                                         .exact_clock = true
     });
     object_emit_child(e, "board", &mdu_board_class, NULL);
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
-    rbv_board_children(e, &board->spec, board->rbv_variant, p->opts->builtin_sense, drives);
+    int drives = p->floppies;
+    rbv_board_children(e, &board->spec, board->rbv_variant, p->slots->builtin_sense, drives);
     // The MDU decodes slot space: machine.nubus holds the slots and their cards
-    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->slots});
 }
 
 // The board's address decode once the machine's devices exist: the board's

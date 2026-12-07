@@ -1194,12 +1194,12 @@ static const object_life_t amic_life = {.save = amic_life_save, .load = amic_lif
 static void amic_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const pdm_board_desc_t *bd = (const pdm_board_desc_t *)p->profile->board;
-    object_emit_child(e, "display", &pdm_video_class, &p->opts->builtin_sense);
+    object_emit_child(e, "display", &pdm_video_class, &p->slots->builtin_sense);
     object_emit_with(e, "sound", sound_class_named("amic_sound"), &pdm_awacs_build_ops, 0, NULL);
     // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes the
     // controller through the AMIC island, not through a floppy region of its
     // own, so the shared module only carries the drive and media.
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    int drives = p->floppies;
     object_emit_with(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3), floppy_class_for(FLOPPY_TYPE_SWIM3)->build,
                      sizeof(floppy_params_t), &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
     object_emit_child_at(e, "board.amic.floppy", "fdc", &pdm_swim3_class, NULL);

@@ -19,33 +19,45 @@
 
 LOG_USE_CATEGORY_NAME("image");
 
-// The list a config owns.
-struct ejected_list {
-    image_medium_t *items;
-    int n;
-    int cap;
-};
+// The root's `ejected` list, made when absent (NULL: out of memory, or no
+// description).
+static value_t *list_of(machine_desc_t *d, bool make) {
+    desc_node_t *root = desc_root(d);
+    const value_t *v = desc_get(root, "ejected");
+    if (!v && make && root) {
+        desc_set(root, "ejected", val_list(NULL, 0));
+        v = desc_get(root, "ejected");
+    }
+    return v && v->kind == VK_LIST ? (value_t *)v : NULL;
+}
 
-bool ejected_add(config_t *cfg, const image_medium_t *m) {
-    if (!cfg || !m)
+int ejected_count(const machine_desc_t *d) {
+    value_t *l = list_of((machine_desc_t *)d, false);
+    return l ? (int)l->list.len : 0;
+}
+
+bool ejected_get(const machine_desc_t *d, int i, image_medium_t *out) {
+    value_t *l = list_of((machine_desc_t *)d, false);
+    memset(out, 0, sizeof *out);
+    if (!l || i < 0 || (size_t)i >= l->list.len)
         return false;
-    if (!cfg->ejected) {
-        cfg->ejected = calloc(1, sizeof(*cfg->ejected));
-        if (!cfg->ejected)
-            return false;
-    }
-    struct ejected_list *l = cfg->ejected;
-    if (l->n == l->cap) {
-        int cap = l->cap ? l->cap * 2 : 4;
-        image_medium_t *p = realloc(l->items, (size_t)cap * sizeof(*p));
-        if (!p)
-            return false;
-        l->items = p;
-        l->cap = cap;
-    }
-    if (!image_medium_copy(&l->items[l->n], m))
+    return image_medium_from_value(&l->list.items[i], out);
+}
+
+bool ejected_add(machine_desc_t *d, const image_medium_t *m) {
+    value_t *l = list_of(d, true);
+    value_t v = l && m ? image_medium_value(m) : val_none();
+    if (v.kind != VK_MAP) {
+        value_free(&v);
         return false;
-    l->n++;
+    }
+    value_t *items = realloc(l->list.items, (l->list.len + 1) * sizeof *items);
+    if (!items) {
+        value_free(&v);
+        return false;
+    }
+    items[l->list.len++] = v;
+    l->list.items = items;
     return true;
 }
 
@@ -56,6 +68,29 @@ static void remove_instance(const char *stem) {
         unlink(path);
     if (snprintf(path, sizeof path, "%s.journal", stem) < (int)sizeof path)
         unlink(path);
+}
+
+bool ejected_set(machine_desc_t *d, int i, const image_medium_t *m) {
+    value_t *l = list_of(d, false);
+    if (!l || i < 0 || (size_t)i >= l->list.len)
+        return false;
+    value_t v = image_medium_value(m);
+    if (v.kind != VK_MAP) {
+        value_free(&v);
+        return false;
+    }
+    value_free(&l->list.items[i]);
+    l->list.items[i] = v;
+    return true;
+}
+
+void ejected_remove(machine_desc_t *d, int i) {
+    value_t *l = list_of(d, false);
+    if (!l || i < 0 || (size_t)i >= l->list.len)
+        return;
+    value_free(&l->list.items[i]);
+    memmove(&l->list.items[i], &l->list.items[i + 1], (l->list.len - (size_t)i - 1) * sizeof l->list.items[0]);
+    l->list.len--;
 }
 
 void ejected_release(config_t *cfg, image_t *image) {
@@ -82,7 +117,7 @@ void ejected_release(config_t *cfg, image_t *image) {
     // source key) and a delta that holds something (a writable blank, with
     // no source key, is closed with its delta)
     if (cfg && image_is_writable(image) && image_has_blocks(image) && image_medium_of(image, &m)) {
-        bool kept = m.key && *m.key && m.name && *m.name && m.instance && ejected_add(cfg, &m);
+        bool kept = m.key && *m.key && m.name && *m.name && m.instance && ejected_add(cfg->desc, &m);
         if (kept)
             LOG(1, "'%s' ejected with its writes; its delta %s is kept for a reinsertion", m.name, m.instance);
         image_medium_clear(&m);
@@ -94,60 +129,44 @@ void ejected_release(config_t *cfg, image_t *image) {
     image_close(image);
 }
 
-int ejected_count(const config_t *cfg) {
-    return cfg && cfg->ejected ? cfg->ejected->n : 0;
-}
-
-image_medium_t *ejected_at(const config_t *cfg, int i) {
-    return i >= 0 && i < ejected_count(cfg) ? &cfg->ejected->items[i] : NULL;
-}
-
-// Remove entry `i`.
-static void ejected_remove(config_t *cfg, int i) {
-    struct ejected_list *l = cfg->ejected;
-    image_medium_clear(&l->items[i]);
-    memmove(&l->items[i], &l->items[i + 1], (size_t)(l->n - i - 1) * sizeof(l->items[0]));
-    l->n--;
-}
-
-void ejected_free(config_t *cfg) {
-    if (!cfg || !cfg->ejected)
-        return;
-    for (int i = 0; i < cfg->ejected->n; i++)
-        image_medium_clear(&cfg->ejected->items[i]);
-    free(cfg->ejected->items);
-    free(cfg->ejected);
-    cfg->ejected = NULL;
-}
-
-image_t *ejected_open(const config_t *cfg, int i) {
-    const image_medium_t *m = ejected_at(cfg, i);
+image_t *ejected_open(const machine_desc_t *d, int i) {
+    image_medium_t m;
+    if (!ejected_get(d, i, &m))
+        return NULL;
     char err[256];
-    image_t *img = m ? image_medium_open(m, IMAGE_MEDIUM_RESUME, NULL, NULL, err, sizeof err) : NULL;
-    if (m && !img)
-        LOG(0, "the ejected disk %s will not reopen: %s", m->name ? m->name : "?", err);
+    image_t *img = image_medium_open(&m, IMAGE_MEDIUM_RESUME, NULL, NULL, err, sizeof err);
+    if (!img)
+        LOG(0, "the ejected disk %s will not reopen: %s", m.name ? m.name : "?", err);
+    image_medium_clear(&m);
     return img;
 }
 
 image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opts_t *o, char *err, size_t err_cap) {
     bool fresh = o && o->writable && !(o->instance && *o->instance) && !o->delta_dir;
-    if (fresh && path && ejected_count(cfg)) {
+    machine_desc_t *d = cfg ? cfg->desc : NULL;
+    if (fresh && path && ejected_count(d)) {
         source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
         char *key = s ? strdup(source_key(s)) : NULL;
         source_release(s);
-        for (int i = ejected_count(cfg) - 1; key && i >= 0; i--) {
-            image_medium_t *e = ejected_at(cfg, i);
-            if (e->kind != (uint8_t)o->kind || !e->key || !source_key_same_source(e->key, key))
+        for (int i = ejected_count(d) - 1; key && i >= 0; i--) {
+            image_medium_t e;
+            if (!ejected_get(d, i, &e))
                 continue;
+            if (e.kind != (uint8_t)o->kind || !e.key || !source_key_same_source(e.key, key)) {
+                image_medium_clear(&e);
+                continue;
+            }
             // The disk as it was ejected, under the path it is inserted by
-            image_medium_t m = *e;
-            m.name = (char *)path;
+            char *name = e.name;
+            e.name = (char *)path;
             char why[256];
-            image_t *img = image_medium_open(&m, IMAGE_MEDIUM_RESUME, NULL, NULL, why, sizeof why);
+            image_t *img = image_medium_open(&e, IMAGE_MEDIUM_RESUME, NULL, NULL, why, sizeof why);
             if (!img)
                 LOG(0, "'%s': the delta it was ejected with (%s) will not reopen (%s); opening it afresh", path,
-                    e->instance ? e->instance : "?", why);
-            ejected_remove(cfg, i);
+                    e.instance ? e.instance : "?", why);
+            e.name = name;
+            image_medium_clear(&e);
+            ejected_remove(d, i);
             if (img) {
                 free(key);
                 return img;

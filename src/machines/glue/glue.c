@@ -221,13 +221,13 @@ static void glue_children(const void *params, struct object_emit *e) {
     // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){.ncr5380 = true});
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    int drives = p->floppies;
     floppy_type_t chip = board->iwm ? FLOPPY_TYPE_IWM : FLOPPY_TYPE_SWIM;
     object_emit_child(e, "floppy", floppy_class_for(chip), &(floppy_params_t){.type = chip, .n_drives = drives});
     object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
                      &(asc_params_t){.mix = board->desc->asc_mix}); // the board's speaker fold
     // The GLUE decodes slot space: machine.nubus holds the slots and their cards
-    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->slots});
 }
 
 // The board's address decode once the machine's devices exist -- the

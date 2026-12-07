@@ -2,13 +2,13 @@
 // Copyright (c) pappadf
 
 // checkpoint_images.h
-// A machine's media in its checkpoint.  The checkpoint's description lists
-// them (what the machine is built with), each as its parameters
-// (image_medium_t): every attached image with the image node of the bay
-// that holds it, then the ejected media (media_ejected.h).
+// A machine's media in its checkpoint.  The description names each of them
+// by its parameters (image_medium_t, as image_medium_value writes them): a
+// medium in a bay is the entry "<bay>.image" (class image), an ejected one
+// an element of the root's `ejected` list (media_ejected.h).
 //
 // Where each medium's disk is:
-//   - a writable attached image's storage is its image node's block
+//   - a writable attached image's storage is its image object's block
 //     (image_class.c): in a quick checkpoint the commit generation the save
 //     made, in a consolidated one every block of the disk;
 //   - a read-only attached image has no block: a quick checkpoint names its
@@ -24,54 +24,21 @@
 #define GS_CORE_STORAGE_CHECKPOINT_IMAGES_H
 
 #include "checkpoint.h"
+#include "description.h"
 #include "image.h"
 #include "system_internal.h"
 
-// One attached medium as the description names it: its parameters and the
-// path of the image node of the bay that holds it.
-typedef struct media_entry {
-    image_medium_t m;
-    char *block;
-} media_entry_t;
-
-typedef struct media_list {
-    uint32_t n_images;
-    media_entry_t *images;
-    uint32_t n_ejected;
-    image_medium_t *ejected;
-} media_list_t;
-
-// Read the description's media section (`len` bytes): NULL when it is
-// malformed or a count is out of range.  media_list_free frees it.
-media_list_t *media_list_parse(const uint8_t *data, size_t len);
-void media_list_free(media_list_t *m);
-
-// Saving.  media_save_begin describes the machine's media as the
-// description's media section (*tail, malloc'd, the caller's).  A quick save
-// commits each writable medium first -- the attached images' deltas and each
-// ejected one's (reopened, committed, closed cleanly) -- so the description
-// records the generation the checkpoint's disk is at.  media_save_end writes
-// the files a consolidated checkpoint carries its media in (with `cp`, after
-// the description and before any part): each read-only attached disk once,
-// and each ejected disk.  NULL (having said why) when a medium cannot be
-// described.
+// Saving.  media_save_begin brings the description's media up to the
+// moment: a quick save commits each writable medium -- the attached images'
+// deltas and each ejected one's (reopened, committed, closed cleanly) -- and
+// records the generation the checkpoint's disk is at in its entry.
+// media_save_end writes the files a consolidated checkpoint carries its
+// media in (with `cp`, after the description and before any block): each
+// read-only attached disk once, and each ejected disk.  NULL (having said
+// why) when a medium cannot be described.
 typedef struct media_save media_save_t;
-media_save_t *media_save_begin(config_t *cfg, checkpoint_t *cp, uint8_t **tail, size_t *tail_len);
+media_save_t *media_save_begin(config_t *cfg, checkpoint_t *cp);
 void media_save_end(media_save_t *ms, checkpoint_t *cp);
-
-// The restore's side, once the machine is built and before its blocks load:
-// build each attached medium the description lists and hand it to the bay
-// whose image node its entry names (image_node_hold; a writable one's
-// storage is that node's block, a read-only one's is its base or the file
-// the checkpoint carries it in), and bring each ejected one to the
-// checkpoint's state onto the machine's ejected list.  Fails loudly via
-// checkpoint_set_error.
-void media_restore_hold(config_t *cfg, checkpoint_t *cp, const media_list_t *m);
-
-// Restore ONE image from a stream image_checkpoint wrote (its parameters,
-// then its storage).  The caller owns it; it is not added to any list.
-// NULL, the checkpoint flagged, when it cannot be.
-image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp);
 
 // Before a restore touches anything: every medium the description names is
 // there to be restored.  A quick checkpoint's base must open and be the same
@@ -79,6 +46,28 @@ image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp);
 // be at the commit generation the checkpoint recorded; nothing is opened
 // writable.  False (the checkpoint flagged, the reason printed) when one is
 // not.
-bool mac_checkpoint_probe_images(checkpoint_t *cp, const media_list_t *m);
+bool media_probe(checkpoint_t *cp, const machine_desc_t *d);
+
+// A restore, after the destroy and before the build: bring each ejected
+// medium the description lists to the checkpoint's state -- a quick
+// checkpoint's delta rolled back to the commit it recorded, a consolidated
+// one's built afresh and filled from its file (its new instance recorded in
+// the entry).  Touches no object.  Fails via checkpoint_set_error.
+void media_restore_ejected(machine_desc_t *d, checkpoint_t *cp);
+
+// Build the image a restore's description names at `path` (an image entry):
+// a quick checkpoint's over its delta at the recorded commit, a consolidated
+// one's afresh, filled from the file the checkpoint carries a read-only disk
+// in.  NULL, the checkpoint flagged, when it cannot be.
+image_t *media_restore_image(checkpoint_t *cp, const image_medium_t *m, const char *path);
+
+// A restore, once the machine is built and before its blocks load: build
+// each attached medium the description names and hand it to its bay.
+void media_restore_hold(config_t *cfg, checkpoint_t *cp);
+
+// Restore ONE image from a stream image_checkpoint wrote (its parameters,
+// then its storage).  The caller owns it; it is not added to any list.
+// NULL, the checkpoint flagged, when it cannot be.
+image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp);
 
 #endif // GS_CORE_STORAGE_CHECKPOINT_IMAGES_H

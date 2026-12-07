@@ -39,10 +39,10 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
     const hw_profile_t *m = p->profile;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){.address_bits = m->address_bits,
-                                         .ram_size = p->opts->ram_kb * 1024u,
+                                         .ram_size = p->ram_kb * 1024u,
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE,
-                                         .rom = &p->opts->rom});
+                                         .rom = &p->rom});
     // The scheduler before the CPU: the core attaches itself to it and
     // registers its decrementer's event type in its construct
     object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = o->cpi});
@@ -54,7 +54,7 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
     // factory content where Mac OS keeps its PRAM there (config_seed.h)
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = o->seed_pram};
     if (o->seed_pram)
-        mac_pram_seed(m, p->opts, &rtc.seed);
+        mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child_at(e, place, "rtc", &rtc_class, &rtc);
     object_emit_child_at(e, place, "serial", &scc_class,
                          &(scc_params_t){.pclk_hz = PPC_SCC_PCLK_HZ, .rtxc_hz = l->scc_rtxc_hz});

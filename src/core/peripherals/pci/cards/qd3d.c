@@ -76,7 +76,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "log.h"
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include "object.h"
 #include "pci.h"
 #include "qd3d_raster.h"

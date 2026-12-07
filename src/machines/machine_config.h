@@ -12,7 +12,7 @@
 // (catalog.default_config).  machine.boot takes such a document (config=) and,
 // for every older caller, the named arguments it rewrites into one; both are
 // normalised against the model's defaults, validated, and turned into the
-// construction arguments (machine_build_opts_t) here.
+// machine's description (description.h, machine_params.h) here.
 
 #ifndef MACHINE_CONFIG_H
 #define MACHINE_CONFIG_H
@@ -37,11 +37,12 @@ value_t machine_config_defaults(const hw_profile_t *p);
 // Resolve everything a boot needs besides the ROM -- memory, options,
 // floppies, storage, the startup device, the expansion cards and the display
 // devices -- from the configuration document `config` (a VK_MAP, or NULL when
-// the caller gave none) and the named arguments in `legacy`, into `out`.
+// the caller gave none) and the named arguments in `legacy`, into the
+// description `desc` (its root's parameters, and an entry for each bay).
 // Every check runs here, before the running machine is touched; VK_ERROR
 // names the node on a rejection.
 value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, const boot_config_t *legacy,
-                               machine_build_opts_t *out);
+                               machine_desc_t *desc);
 
 // === Storage bays ===
 //

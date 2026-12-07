@@ -6,7 +6,7 @@
 // table of known ROMs lives in rom_table.c.
 //
 // The ROM is a construction argument: machine.boot reads and validates the
-// file and the machine is built with it (machine_build_opts_t.rom); a running
+// file and the machine is built with it (the description names it by content); a running
 // machine's ROM is never swapped.  Multiple machines can share the same ROM
 // image (the SE/30, IIcx, and IIx all run the universal ROM), so
 // rom.identify(path) returns the *list* of compatible models — the user is the

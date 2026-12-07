@@ -13,12 +13,12 @@
 #define SYSTEM_INTERNAL_H
 
 // Only the headers whose types config_t embeds by value: the profile and
-// storage-device table (machine_profile.h), the build options
-// (machine_build_opts.h), cpu_debug_if_t (debug.h) and the handle typedefs
+// storage-device table (machine_profile.h), the description and its typed
+// views (machine_params.h), cpu_debug_if_t (debug.h) and the handle typedefs
 // (system.h).  The devices config_t points at are forward-declared -- in
 // system.h, or below -- so a TU that dereferences one includes its header.
 #include "debug.h"
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include "machine_profile.h"
 #include "system.h"
 
@@ -39,22 +39,11 @@ struct ppc;
 
 struct config {
     const hw_profile_t *machine; // active machine profile (set by system_create)
-    // Construction's arguments: what the caller asked for, filled by
-    // system_create and read by whoever needs it during construction, then
-    // cleared once the machine is built -- nothing reads them afterwards
-    // (machine_build_opts.h).
-    machine_build_opts_t build_opts;
-    // The storage devices the machine was built with -- its document's, or
-    // its model's default configuration's: the positions an image can be
-    // attached to (the bays).    Kept for the machine's life and in its
-    // checkpoint.
-    int n_storage;
-    machine_storage_dev_t storage[MACHINE_STORAGE_MAX];
-    // What the machine is, as its checkpoints describe it: the build options
-    // as construction resolved them, kept when build_opts is cleared.  The
-    // storage and the ROM's content are filled in at each save
-    // (machine_build_opts.h).
-    machine_description_t description;
+    // What the machine is: the description (description.h), every object's
+    // construction parameters keyed by its path.  The build read it; it
+    // follows the machine from then on (a run-time attach or eject edits
+    // it), and a checkpoint writes it.  Owned.
+    machine_desc_t *desc;
     // The debug-build consistency pass's lines and invariants (consistency.h)
     struct consistency *consistency;
     // The objects the build engine made, in construction order (machine_build.h)
@@ -82,9 +71,6 @@ struct config {
     struct screen *screen;
 
     debug_t *debugger;
-
-    // Writable disks ejected with writes in their deltas (media_ejected.h)
-    struct ejected_list *ejected;
 
     scheduler_t *scheduler;
 
