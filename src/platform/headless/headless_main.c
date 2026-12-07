@@ -211,7 +211,7 @@ static void print_usage(const char *program) {
     printf("  --help, -h      Display this help message\n");
     printf("  --speed=MODE    Pacing mode: paced, accelerated, turbo (default: paced). Headless\n");
     printf("                  runs are budget-driven; only 'accelerated' changes execution\n");
-    printf("                  (more instructions per frame-unit, scheduler.speed multiplier).\n");
+    printf("                  (more instructions per frame-unit, machine.scheduler.speed multiplier).\n");
     printf("  --cycles=N      Run for N CPU cycles then exit (for testing)\n");
     printf("  --quiet, -q     Suppress startup messages\n");
     printf("  --daemon        Start in daemon mode (TCP socket interface for AI agents).\n");
@@ -240,7 +240,7 @@ static void print_usage(const char *program) {
     printf("Examples:\n");
     printf("  %s rom=plus.rom\n", program);
     printf("  %s rom=plus.rom hd=disk.img\n", program);
-    printf("  %s rom=plus.rom fd=system.dsk script=boot.sh\n", program);
+    printf("  %s rom=plus.rom fd=system.dsk script=boot.lua\n", program);
     printf("  %s --daemon rom=iix-iicx-se30-97221136.rom\n", program);
     printf("  %s --daemon --port=7000 rom=iix-iicx-se30-97221136.rom hd=disk.img\n", program);
 }
