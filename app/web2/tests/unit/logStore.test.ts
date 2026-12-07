@@ -248,7 +248,7 @@ describe('log store', () => {
     s.setCountOnly([LogStore.siteKey(MARK)], true);
     for (let i = 0; i < 5; i++) s.ingest(rec(MARK, 1, i, [1]));
     const st = s.meta().streams[0];
-    expect([st.stored, st.dropped, st.countOnly]).toEqual([0, 5, true]);
+    expect([st.stored, st.dropped, st.counted, st.countOnly]).toEqual([0, 0, 5, true]);
     expect(await s.rows({ limit: 10, anchor: 'end' })).toEqual([]);
     expect([...s.binned([0], 0, 1e6, 1e6)!.counts]).toEqual([5]);
   });
@@ -301,6 +301,56 @@ describe('log store', () => {
     s.ingest(w.epoch(2));
     const m = s.meta();
     expect([m.epoch, m.records, m.streams.length, m.sites.length]).toEqual([2, 0, 0, 0]);
+  });
+
+  it('Clear drops the records but keeps the sites and sources, so logging goes on', async () => {
+    const s = freshStore();
+    s.ingest(rec(CMD, 1, 100, [0, 1, 7, 0], 11));
+    s.ingest(rec(MARK, 1, 200, [3]));
+    s.clear();
+    let m = s.meta();
+    expect([m.records, m.streams.length, m.rawBytes]).toEqual([0, 0, 0]);
+    expect(await s.spansIn({ t0: 0, t1: 1e9, limit: 10 })).toEqual([]);
+    // The core does not define them again in this epoch: records still arrive
+    s.ingest(rec(MARK, 1, 300, [4]));
+    s.ingest(rec(TASK, 2, 400, ['A']));
+    m = s.meta();
+    expect([m.records, m.lost]).toEqual([2, 0]);
+    const rows = await s.rows({ limit: 10, anchor: 'start' });
+    expect(rows.map((r) => r.values[0])).toEqual([4, 'A']);
+  });
+
+  it('counts a record of an undefined site or source as unreadable', () => {
+    const s = freshStore();
+    s.ingest(
+      w.record(
+        { site: 99, source: 1, span: 0, parent: 0, level: 3, pc: 0, instr: 0, time: 1, values: [] },
+        [],
+      ),
+    );
+    s.ingest(rec(MARK, 42, 2, [1]));
+    s.ingest(rec(MARK, 0, 3, [1])); // no source at all is fine
+    const m = s.meta();
+    expect([m.records, m.lost]).toEqual([1, 2]);
+  });
+
+  it('count-only per stream: one source’s stream, not the others of its event', () => {
+    const s = freshStore();
+    s.ingest(w.source({ id: 3, path: 'machine.scsi.bus.device[0]', cls: 'scsi_device' }));
+    s.setCountOnly([LogStore.streamKey(MARK, 'machine.scsi.bus.device[0]')], true);
+    for (let i = 0; i < 3; i++) {
+      s.ingest(rec(MARK, 3, i, [1]));
+      s.ingest(rec(MARK, 1, i, [1]));
+    }
+    const [dev, bus] = s.meta().streams;
+    expect([dev.source, dev.countOnly, dev.stored, dev.counted, dev.dropped]).toEqual([
+      3,
+      true,
+      0,
+      3,
+      0,
+    ]);
+    expect([bus.source, bus.countOnly, bus.stored, bus.counted]).toEqual([1, false, 3, 0]);
   });
 
   it('takes a batch of length-prefixed messages', () => {

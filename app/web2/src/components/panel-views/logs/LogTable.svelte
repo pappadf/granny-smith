@@ -17,7 +17,14 @@
   import TextInput from '@/components/ui/TextInput.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
   import { logViews, selectRecord } from '@/state/logViews.svelte';
-  import { logFilter, filteredStreams, type TableRow } from './logFilter.svelte';
+  import {
+    logFilter,
+    filteredStreams,
+    filterChoices,
+    pruneLogFilter,
+    rowFilter,
+    type TableRow,
+  } from './logFilter.svelte';
   import { formatValue, renderText, formatTime } from '@/logstore/render';
   import { kindName, type Row, type SiteInfo, type SourceInfo } from '@/logstore/types';
 
@@ -35,31 +42,22 @@
   const siteById = $derived(new Map((meta?.sites ?? []).map((s) => [s.id, s])));
   const sourceById = $derived(new Map((meta?.sources ?? []).map((s) => [s.id, s])));
 
-  // The choices of the pickers, from what the store holds
-  const classes = $derived(
-    [
-      ...new Set(
-        (meta?.sources ?? []).map((s) => s.cls).concat((meta?.sites ?? []).map((s) => s.cls)),
-      ),
-    ]
-      .filter(Boolean)
-      .sort(),
-  );
-  const sources = $derived(
-    (meta?.sources ?? [])
-      .filter((s) => s.path && (!logFilter.cls || s.cls === logFilter.cls))
-      .map((s) => s.path)
-      .sort(),
-  );
-  const events = $derived(
-    [
-      ...new Set(
-        (meta?.sites ?? [])
-          .filter((s) => s.event && (!logFilter.cls || s.cls === logFilter.cls))
-          .map((s) => s.event),
-      ),
-    ].sort(),
-  );
+  // The choices of the pickers, from what the store holds; a record's class
+  // is its site's (the event's)
+  const choices = $derived(filterChoices(meta));
+  const classes = $derived(choices.classes);
+  const sources = $derived(choices.sources);
+  const events = $derived(choices.events);
+
+  // A new class drops a chosen source or event it does not offer, which
+  // would otherwise filter on unseen (the picker showing it blank)
+  let prevCls = logFilter.cls;
+  $effect(() => {
+    const cls = logFilter.cls;
+    if (cls === prevCls) return;
+    prevCls = cls;
+    untrack(() => pruneLogFilter(meta));
+  });
   const LEVELS = ['all', ...Array.from({ length: 10 }, (_, i) => String(i))];
 
   const streams = $derived(meta ? filteredStreams(meta) : []);
@@ -137,8 +135,7 @@
           streams,
           t0: w?.t0,
           t1: w?.t1,
-          maxLevel: logFilter.maxLevel ?? undefined,
-          text: logFilter.text || undefined,
+          ...rowFilter(),
           limit: LIMIT,
           anchor: w ? 'start' : 'end',
         });
@@ -341,7 +338,7 @@
           >
             <span class="c-time">{formatTime(r.row.time)}</span>
             <span class="c-src" title={r.source?.path || ''}>
-              {shortPath(r.source?.path || r.source?.cls || r.site?.cls || '')}
+              {shortPath(r.source?.path || r.site?.cls || '')}
             </span>
             <span class="c-lvl">{r.row.level}</span>
             {#if columnSite}

@@ -246,7 +246,8 @@ export class LogStore {
   private rollupBytes = 0;
   private rollupFrom = ROLLUP_RES.map(() => -Infinity);
   private settings: StoreSettings;
-  private countOnly = new Set<string>(); // site keys (siteKey)
+  private countOnly = new Set<string>(); // site keys (siteKey) and stream keys (streamKey)
+  private unknown = 0; // records of a site or source not defined this epoch
   private cache = new Map<SealedChunk, ChunkData>();
   private cacheBytes = 0;
   private tmin = NaN;
@@ -264,6 +265,19 @@ export class LogStore {
     return s.kind === KIND_TEXT ? `${s.cls}:${s.file}:${s.line}` : `${s.cls}.${s.event}`;
   }
 
+  // A stream's key that stays the same across epochs: its site's key and
+  // its source's path
+  static streamKey(s: SiteInfo, sourcePath: string): string {
+    return `${LogStore.siteKey(s)}@${sourcePath}`;
+  }
+
+  // True when a stream's records are counted only: its site or the stream
+  // itself is marked so
+  private isCountOnly(site: SiteInfo, source: number): boolean {
+    if (this.countOnly.has(LogStore.siteKey(site))) return true;
+    return this.countOnly.has(LogStore.streamKey(site, this.sources.get(source)?.path ?? ''));
+  }
+
   // --- Ingest ------------------------------------------------------------------
 
   // Takes one message from the core
@@ -272,7 +286,7 @@ export class LogStore {
     if (!m) return;
     switch (m.type) {
       case 'epoch':
-        this.clear(m.epoch);
+        this.newEpoch(m.epoch);
         break;
       case 'site':
         this.sites.set(m.site.id, m.site);
@@ -300,13 +314,22 @@ export class LogStore {
     }
   }
 
-  // Starts epoch `epoch`: everything of the last one goes
-  clear(epoch = this.epoch): void {
+  // Starts epoch `epoch`: everything of the last one goes, the site and
+  // source definitions too (the core defines them again in the new epoch)
+  private newEpoch(epoch: number): void {
     this.epoch = epoch;
-    this.seq = 0;
-    this.records = 0;
     this.sites.clear();
     this.sources.clear();
+    this.unknown = 0;
+    this.clear();
+  }
+
+  // Drops the records, rollups and spans (the Logs panel's Clear).  The
+  // site and source definitions stay: the core defines each only once per
+  // epoch, so the records still to come name them
+  clear(): void {
+    this.seq = 0;
+    this.records = 0;
     this.streams = [];
     this.streamOf.clear();
     this.spans = new SpanTable();
@@ -337,11 +360,12 @@ export class LogStore {
         emitted: 0,
         stored: 0,
         dropped: 0,
+        counted: 0,
         tmin: NaN,
         tmax: NaN,
         rawFrom: NaN,
         bytes: 0,
-        countOnly: this.countOnly.has(LogStore.siteKey(site)),
+        countOnly: this.isCountOnly(site, source),
       },
       site,
       sealed: [],
@@ -356,7 +380,12 @@ export class LogStore {
   // Adds one record
   private add(r: WireRecord): void {
     const site = this.sites.get(r.site);
-    if (!site) return;
+    // A record of a site or source not defined this epoch cannot be told
+    // apart: it counts as unreadable
+    if (!site || (r.source !== 0 && !this.sources.has(r.source))) {
+      this.unknown++;
+      return;
+    }
     const s = this.streamFor(site, r.source);
     const seq = this.seq++;
     this.records++;
@@ -379,10 +408,11 @@ export class LogStore {
     else if (site.kind === KIND_END && r.span) this.spans.end(r.span, info.id, seq, r.time);
 
     // Raw
-    if (
-      info.countOnly ||
-      (this.settings.keep === 'oldest' && this.rawBytes >= this.settings.rawBudget)
-    ) {
+    if (info.countOnly) {
+      info.counted++;
+      return;
+    }
+    if (this.settings.keep === 'oldest' && this.rawBytes >= this.settings.rawBudget) {
       info.dropped++;
       return;
     }
@@ -475,14 +505,14 @@ export class LogStore {
     this.generation++;
   }
 
-  // Makes the streams of the sites with these keys count-only (rolled up,
-  // not kept), or not
-  setCountOnly(siteKeys: string[], on: boolean): void {
-    for (const k of siteKeys) {
+  // Makes the streams with these keys (streamKey), or every stream of the
+  // sites with these keys (siteKey), count-only (rolled up, not kept), or not
+  setCountOnly(keys: string[], on: boolean): void {
+    for (const k of keys) {
       if (on) this.countOnly.add(k);
       else this.countOnly.delete(k);
     }
-    for (const s of this.streams) s.info.countOnly = this.countOnly.has(LogStore.siteKey(s.site));
+    for (const s of this.streams) s.info.countOnly = this.isCountOnly(s.site, s.info.source);
     this.generation++;
   }
 
@@ -568,7 +598,7 @@ export class LogStore {
       tmax: this.tmax,
       settings: { ...this.settings },
       rollupFrom: [...this.rollupFrom],
-      lost: this.decoder.lost,
+      lost: this.decoder.lost + this.unknown,
     };
   }
 
@@ -660,7 +690,7 @@ export class LogStore {
           count += hi - lo;
         } else count += c.n; // an upper bound, without decoding
       }
-      const partial = !(s.info.rawFrom <= q.t0) && s.info.dropped > 0;
+      const partial = !(s.info.rawFrom <= q.t0) && s.info.dropped + s.info.counted > 0;
       const prior = await this.priorRow(s, q.t0);
       if (count > q.limit || s.info.countOnly || (partial && count === 0)) {
         out.push({

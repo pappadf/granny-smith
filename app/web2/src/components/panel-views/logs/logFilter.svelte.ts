@@ -2,6 +2,7 @@
 // read what the table selects) and kept across tab switches.
 
 import type { Row, SiteInfo, SourceInfo, StoreMeta } from '@/logstore/types';
+import type { RowQuery } from '@/logstore/store';
 
 interface LogFilterState {
   cls: string; // '' all
@@ -27,7 +28,8 @@ export interface TableRow {
   text: string;
 }
 
-// The streams the class, source and event filters let through
+// The streams the class, source and event filters let through.  A
+// record's class is its site's (the event's), whichever object emitted it
 export function filteredStreams(meta: StoreMeta): number[] {
   // A lookup built and dropped within the call, not reactive state
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -39,13 +41,61 @@ export function filteredStreams(meta: StoreMeta): number[] {
     const site = sites.get(st.site);
     const src = sources.get(st.source);
     if (!site) continue;
-    if (logFilter.cls && (src?.cls || site.cls) !== logFilter.cls && site.cls !== logFilter.cls)
-      continue;
+    if (logFilter.cls && site.cls !== logFilter.cls) continue;
     if (logFilter.source && (src?.path ?? '') !== logFilter.source) continue;
     if (logFilter.event && site.event !== logFilter.event) continue;
     out.push(st.id);
   }
   return out;
+}
+
+// The level and text filters as a rows query takes them (the Table's
+// query and the exports, which must select the same records)
+export function rowFilter(): Pick<RowQuery, 'maxLevel' | 'text'> {
+  return { maxLevel: logFilter.maxLevel ?? undefined, text: logFilter.text || undefined };
+}
+
+// What the class, source and event pickers offer: what the store holds,
+// the sources and events narrowed to the chosen class
+export interface FilterChoices {
+  classes: string[];
+  sources: string[];
+  events: string[];
+}
+
+// The pickers' choices from the store's streams
+export function filterChoices(meta: StoreMeta | null): FilterChoices {
+  // Sets built and dropped within the call, not reactive state
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const sites = new Map((meta?.sites ?? []).map((s) => [s.id, s]));
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const sources = new Map((meta?.sources ?? []).map((s) => [s.id, s]));
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const classes = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const paths = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const events = new Set<string>();
+  for (const st of meta?.streams ?? []) {
+    const site = sites.get(st.site);
+    if (!site) continue;
+    if (site.cls) classes.add(site.cls);
+    if (logFilter.cls && site.cls !== logFilter.cls) continue;
+    const path = sources.get(st.source)?.path;
+    if (path) paths.add(path);
+    if (site.event) events.add(site.event);
+  }
+  return { classes: [...classes].sort(), sources: [...paths].sort(), events: [...events].sort() };
+}
+
+// Drops a chosen source or event the chosen class no longer offers (after
+// the class changed), so no filter is left in force that the pickers do
+// not show
+export function pruneLogFilter(meta: StoreMeta | null): void {
+  if (!meta) return;
+  const c = filterChoices(meta);
+  if (logFilter.source && !c.sources.includes(logFilter.source)) logFilter.source = '';
+  if (logFilter.event && !c.events.includes(logFilter.event)) logFilter.event = '';
 }
 
 // Clears every filter

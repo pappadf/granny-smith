@@ -176,12 +176,14 @@ export function setLogStoreSettings(settings: Partial<StoreSettings>): void {
   send({ type: 'settings', settings });
 }
 
-// Makes the streams of these sites count-only, or not
-export function setLogCountOnly(siteKeys: string[], on: boolean): void {
-  send({ type: 'countOnly', keys: siteKeys, on });
+// Makes the streams with these keys (LogStore.streamKey), or every stream
+// of the sites with these keys (LogStore.siteKey), count-only, or not
+export function setLogCountOnly(keys: string[], on: boolean): void {
+  send({ type: 'countOnly', keys, on });
 }
 
-// Empties the store (the Logs panel's Clear)
+// Empties the store of its records (the Logs panel's Clear); the sites and
+// sources stay defined, so the records still to come are kept
 export function clearLogStore(): void {
   flushLogRecords();
   send({ type: 'clear' });

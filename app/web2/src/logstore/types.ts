@@ -107,7 +107,8 @@ export interface StreamInfo {
   site: number;
   emitted: number; // records the core sent
   stored: number; // raw records held now
-  dropped: number; // raw records dropped (budget) or never kept (count-only)
+  dropped: number; // raw records dropped under the budget
+  counted: number; // records only counted, not kept (count-only)
   tmin: number; // guest ns of the first record seen (NaN when none)
   tmax: number; // ... of the last
   rawFrom: number; // guest ns from which raw records are held (NaN: none)
@@ -146,7 +147,7 @@ export interface StoreMeta {
   // Rollup resolutions (guest ns) and from which time each still holds
   // buckets (older ones were merged away under the budget)
   rollupFrom: number[];
-  lost: number; // messages the decoder could not read
+  lost: number; // messages the decoder could not read, and records of an undefined site or source
 }
 
 // A record as a query answers it

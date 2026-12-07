@@ -7,14 +7,23 @@ import { META_INTERVAL_MS, type FromWorker, type ToWorker } from './protocol';
 
 const store = new LogStore();
 let metaTimer: ReturnType<typeof setTimeout> | null = null;
+let metaAt = -Infinity; // when the meta was last reported (performance.now)
 
-// Reports the meta soon (coalesced)
+// Reports the meta now
+function postMeta(): void {
+  if (metaTimer !== null) clearTimeout(metaTimer);
+  metaTimer = null;
+  metaAt = performance.now();
+  post({ type: 'meta', meta: store.meta() });
+}
+
+// Reports the meta at most every META_INTERVAL_MS.  Under a steady stream
+// of batches a timer would wait behind them (message tasks run first), so
+// a change past the interval reports at once; a quieter one at the end of it
 function scheduleMeta(): void {
-  if (metaTimer !== null) return;
-  metaTimer = setTimeout(() => {
-    metaTimer = null;
-    post({ type: 'meta', meta: store.meta() });
-  }, META_INTERVAL_MS);
+  const wait = metaAt + META_INTERVAL_MS - performance.now();
+  if (wait <= 0) postMeta();
+  else if (metaTimer === null) metaTimer = setTimeout(postMeta, wait);
 }
 
 function post(m: FromWorker): void {

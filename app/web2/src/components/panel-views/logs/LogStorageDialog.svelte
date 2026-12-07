@@ -1,7 +1,8 @@
 <script lang="ts">
   // How much of the run the Logs panel keeps: the store's budgets for raw
   // records and for rollups, which records go when it is full, and each
-  // stream's counts (emitted, stored, dropped) with its count-only switch.
+  // stream's counts (emitted, stored, dropped under the budget, counted
+  // only) with its count-only switch.
   import Modal from '@/components/common/Modal.svelte';
   import Hint from '@/components/ui/Hint.svelte';
   import Checkbox from '@/components/ui/Checkbox.svelte';
@@ -28,9 +29,10 @@
         const src = sources.get(st.source);
         return {
           st,
-          source: src?.path || src?.cls || site?.cls || '?',
-          event: site?.event || '(text)',
-          key: site ? LogStore.siteKey(site) : '',
+          source: src?.path || site?.cls || '?',
+          // A free-text stream is named by its LOG call's place in the source
+          event: site?.event || (site ? `${site.file}:${site.line}` : '?'),
+          key: site ? LogStore.streamKey(site, src?.path ?? '') : '',
         };
       })
       .sort((a, b) => b.st.emitted - a.st.emitted);
@@ -98,19 +100,24 @@
         <table class="st-streams">
           <thead>
             <tr>
-              <th>Source</th><th>Event</th><th>Sent</th><th>Held</th><th>Dropped</th><th>
-                Count only
-              </th>
+              <th>Source</th>
+              <th>Event</th>
+              <th>Sent</th>
+              <th>Held</th>
+              <th title="Dropped when the store was full">Dropped</th>
+              <th title="Counted, not kept (Count only)">Counted only</th>
+              <th>Count only</th>
             </tr>
           </thead>
           <tbody>
             {#each streamRows as s (s.st.id)}
               <tr>
                 <td class="st-name" title={s.source}>{s.source}</td>
-                <td class="st-name">{s.event}</td>
+                <td class="st-name" title={s.event}>{s.event}</td>
                 <td>{s.st.emitted}</td>
                 <td>{s.st.stored}</td>
                 <td>{s.st.dropped}</td>
+                <td>{s.st.counted}</td>
                 <td>
                   <Checkbox
                     size="sm"
