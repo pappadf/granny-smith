@@ -280,6 +280,43 @@ describe('log store', () => {
     expect(mark.bins?.counts.reduce((a, b) => a + b, 0)).toBe(50);
   });
 
+  it("bounds a window's rows in all, the quietest streams first, and skips unwanted priors", async () => {
+    const s = freshStore();
+    s.ingest(rec(TASK, 2, 0, ['A']));
+    for (let i = 0; i < 30; i++) s.ingest(rec(MARK, 1, 10e6 + i * 1e6, [i]));
+    for (let i = 0; i < 5; i++) s.ingest(rec(TASK, 2, 12e6 + i * 1e6, [i % 2 ? 'A' : 'B']));
+    const [task, mark] = await s.window({
+      t0: 5e6,
+      t1: 100e6,
+      streams: [0, 1],
+      limit: 100,
+      binWidth: 10e6,
+      total: 20,
+      prior: [0],
+    });
+    expect(task.rows?.length).toBe(5);
+    expect(task.prior?.values).toEqual(['A']);
+    expect(mark.rows).toBeNull();
+    expect(mark.prior).toBeNull();
+    expect(mark.bins?.counts.reduce((a, b) => a + b, 0)).toBe(30);
+  });
+
+  it("pages rows after a given one, a record at the window's end included", async () => {
+    const s = freshStore();
+    const t = 500739855.6012101; // where t + 1e-9 === t
+    for (let i = 0; i < 10; i++) s.ingest(rec(MARK, 1, t - 9 + i, [i]));
+    s.ingest(rec(MARK, 1, t, [10]));
+    const all = await s.rows({ t1: t, limit: 100, anchor: 'start' });
+    expect(all.length).toBe(11);
+    const first = await s.rows({ limit: 4, anchor: 'start' });
+    const next = await s.rows({
+      limit: 100,
+      anchor: 'start',
+      after: { time: first[3].time, seq: first[3].seq },
+    });
+    expect([...first, ...next].map((r) => r.seq)).toEqual(all.map((r) => r.seq));
+  });
+
   it('gives the pivot columns, fields by name, categories coded', async () => {
     const s = freshStore();
     s.ingest(rec(CMD, 1, 100, [0, 1, 7, 0], 11));

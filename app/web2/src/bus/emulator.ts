@@ -8,7 +8,7 @@
 // races that state. Every JS→C call MUST route through the SAB-backed
 // bridge slot (`pending=1`, single in-flight). See docs/guide/web.md.
 
-import { pushLogRecord } from '@/state/logStore.svelte';
+import { logRecordHold, pushLogRecord } from '@/state/logStore.svelte';
 import { gsErrorText, gsOk, type GsError } from '@/lib/gsResult';
 import {
   machine,
@@ -292,7 +292,7 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   mailbox.on(dispatchCoreEvent);
   // The core's log records (src/core/debug/log_wire.h) go to the log store,
   // which the Logs panel's views read.
-  mailbox.onRecord(pushLogRecord);
+  mailbox.onRecord(pushLogRecord, logRecordHold);
   // Whether the Voodoo2 takeover has a WebGPU device is host state the
   // core reads when it offers the voodoo2_webgpu card kind and when a card
   // picks its raster backend, so it is written before the page reports

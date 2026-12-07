@@ -1,6 +1,7 @@
 // The log store's worker: the store (store.ts) off the page's thread.  It
-// takes the batches of core log messages the page transfers, answers the
-// views' queries, and reports the store's meta after changes.
+// takes the batches of core log messages the page transfers (acknowledging
+// each once stored: the page's flow control), answers the views' queries,
+// and reports the store's meta after changes.
 
 import { LogStore } from './store';
 import { META_INTERVAL_MS, type FromWorker, type ToWorker } from './protocol';
@@ -58,7 +59,8 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
   switch (m.type) {
     case 'batch':
-      store.ingestBatch(new Uint8Array(m.buf));
+      store.ingestBatch(new Uint8Array(m.buf, 0, m.len));
+      post({ type: 'ack', bytes: m.len });
       scheduleMeta();
       break;
     case 'settings':
@@ -76,7 +78,15 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
     case 'query': {
       try {
         const fn = (store as unknown as Record<string, (...a: unknown[]) => unknown>)[m.method];
-        const value = await fn.apply(store, m.args);
+        // A long query (an export) reports its progress under its id
+        const args =
+          m.method === 'exportBlob'
+            ? [
+                ...m.args,
+                (done: number, total: number) => post({ type: 'progress', id: m.id, done, total }),
+              ]
+            : m.args;
+        const value = await fn.apply(store, args);
         (self as unknown as Worker).postMessage(
           { type: 'result', id: m.id, ok: true, value } satisfies FromWorker,
           transferables(value),

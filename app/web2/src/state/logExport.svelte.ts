@@ -2,11 +2,14 @@
 // trace of the records the Table's filters select (class, source, event,
 // level and text, as the Table's own query applies them), over the
 // Timeline's window (or all the store holds).
+//
+// The store builds the file (LogStore.exportBlob, in the worker), a page of
+// records at a time into a Blob, so a large export neither holds every row
+// on this page nor blocks it; past a moment a toast shows its progress.
 
-import { lookupFromMeta, toCsv, toJsonLines, toPerfetto } from '@/logstore/export';
 import { logViews } from './logViews.svelte';
 import { logStore, logQuery } from './logStore.svelte';
-import { showNotification } from './toasts.svelte';
+import { dismissToast, showNotification, toasts } from './toasts.svelte';
 import { saveBlob } from '@/lib/saveBlob';
 import { compactLocalStamp } from '@/lib/time';
 import { filteredStreams, rowFilter } from '@/components/panel-views/logs/logFilter.svelte';
@@ -15,6 +18,14 @@ export type LogExportFormat = 'csv' | 'jsonl' | 'perfetto';
 
 // The most records an export writes
 const EXPORT_LIMIT = 2_000_000;
+// How long an export runs before its progress shows
+const PROGRESS_AFTER_MS = 700;
+
+const SUFFIX: Record<LogExportFormat, string> = {
+  csv: 'csv',
+  jsonl: 'jsonl',
+  perfetto: 'perfetto.json',
+};
 
 // Saves the records the table's filters select of `streams` (by default
 // the streams those filters select) over the timeline's window (or all the
@@ -27,51 +38,44 @@ export async function exportLogs(format: LogExportFormat, streams?: number[]): P
     return;
   }
   const w = logViews.window;
-  const filter = rowFilter();
-  const rows = await logQuery.rows({
-    streams,
-    t0: w?.t0,
-    t1: w?.t1,
-    ...filter,
-    limit: EXPORT_LIMIT,
-    anchor: 'start',
-  });
-  const look = lookupFromMeta(meta);
-  const stamp = compactLocalStamp();
-  let text: string;
-  let type: string;
-  let name: string;
-  if (format === 'csv') {
-    text = toCsv(rows, look);
-    type = 'text/csv';
-    name = `logs-${stamp}.csv`;
-  } else if (format === 'jsonl') {
-    text = toJsonLines(rows, look);
-    type = 'application/x-ndjson';
-    name = `logs-${stamp}.jsonl`;
-  } else {
-    const t0 = w?.t0 ?? meta.tmin;
-    const t1 = w?.t1 ?? meta.tmax;
-    let spans = await logQuery.spansIn({
-      t0,
-      t1,
-      streams,
-      limit: EXPORT_LIMIT,
-      withValues: true,
-    });
-    // With a level or text filter, only the spans whose begin record it let through
-    if (filter.maxLevel !== undefined || filter.text) {
-      // A lookup built and dropped within the call, not reactive state
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity
-      const kept = new Set(rows.map((r) => `${r.stream}:${r.seq}`));
-      spans = spans.filter((s) => kept.has(`${s.beginStream}:${s.beginSeq}`));
+  const started = performance.now();
+  let toast = 0;
+  // The toast's text, kept current while the export runs
+  const setProgress = (text: string): void => {
+    if (!toast) {
+      toast = showNotification(text, 'info');
+      return;
     }
-    text = toPerfetto(rows, spans, look, t1);
-    type = 'application/json';
-    name = `logs-${stamp}.perfetto.json`;
+    const t =
+      toasts.active.find((x) => x.id === toast) ?? toasts.queued.find((x) => x.id === toast);
+    if (t) t.msg = text;
+  };
+  const onProgress = (done: number, total: number): void => {
+    if (performance.now() - started < PROGRESS_AFTER_MS) return;
+    const pct = total > 0 ? Math.min(99, Math.floor((done / total) * 100)) : 0;
+    setProgress(`Exporting records… ${done.toLocaleString()} (${pct}%)`);
+  };
+  let result;
+  try {
+    result = await logQuery.exportBlob(
+      {
+        format,
+        streams,
+        t0: w?.t0,
+        t1: w?.t1,
+        ...rowFilter(),
+        limit: EXPORT_LIMIT,
+      },
+      onProgress,
+    );
+  } catch (e) {
+    if (toast) dismissToast(toast);
+    showNotification(`Export failed: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    return;
   }
-  saveBlob(new Blob([text], { type }), name);
-  if (rows.length >= EXPORT_LIMIT)
+  if (toast) dismissToast(toast);
+  saveBlob(result.blob, `logs-${compactLocalStamp()}.${SUFFIX[format]}`);
+  if (result.truncated)
     showNotification(
       `Exported the first ${EXPORT_LIMIT} records; narrow the window for the rest`,
       'warning',

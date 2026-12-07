@@ -19,6 +19,7 @@ import {
   EVT_NOTIFY,
   EVT_RESULT,
   EVT_PROGRESS,
+  EVT_LREC,
   REQ_ACK_BUF,
   REQ_EVAL,
 } from '@/bus/mailbox';
@@ -210,5 +211,37 @@ describe('core events on the mailbox', () => {
     expect(ack.words[2]).toBe(7);
     answer(l, 0, ack.words[0], 'true');
     expect(await p).toBe(true);
+  });
+
+  it('a record hold leaves log records, and what follows them, in the ring until it lifts', async () => {
+    const l = layout();
+    const mb = new Mailbox(l.heap, l.ctrlPtr, 1);
+    const seen: string[] = [];
+    let held = false;
+    let resume: (() => void) | null = null;
+    mb.on((_kind, json) => seen.push(json));
+    mb.onRecord((msg) => seen.push(`rec ${msg[0]}`), {
+      held: () => held,
+      wait: () => new Promise<void>((r) => (resume = r)),
+    });
+    let wr = emit(l, 0, EVT_LREC, '\u0001');
+    wr = emit(l, wr, EVT_STATE, '"a"');
+    for (let i = 0; i < 20 && seen.length < 2; i++) await tick();
+    expect(seen).toEqual(['rec 1', '"a"']);
+    // Held: the reader stops at the next record and the state behind it
+    held = true;
+    const at = wr;
+    wr = emit(l, wr, EVT_LREC, '\u0002');
+    wr = emit(l, wr, EVT_STATE, '"b"');
+    for (let i = 0; i < 20 && !resume; i++) await tick();
+    expect(resume).not.toBeNull();
+    expect(seen).toEqual(['rec 1', '"a"']);
+    expect(Atomics.load(l.ctrl, C_EVT_TAIL) >>> 0).toBe(at);
+    // Lifted: it reads on, in order
+    held = false;
+    resume!();
+    for (let i = 0; i < 20 && seen.length < 4; i++) await tick();
+    expect(seen).toEqual(['rec 1', '"a"', 'rec 2', '"b"']);
+    expect(Atomics.load(l.ctrl, C_EVT_TAIL) >>> 0).toBe(wr);
   });
 });

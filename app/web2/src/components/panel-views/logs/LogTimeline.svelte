@@ -125,6 +125,11 @@
     }, wait);
   }
 
+  // Raw rows one window may hold, all lanes together (past it the busiest
+  // lanes draw from their rollups): what the page builds and draws stays
+  // bounded however many records the store holds
+  const TOTAL_ROWS = 20000;
+
   // Runs the window's queries, one at a time, the last change winning
   async function refresh(): Promise<void> {
     if (querying) {
@@ -139,18 +144,24 @@
         const m = meta;
         const p = plan;
         const w = win;
-        if (!m || !p || !w) {
+        if (!m || !p || !w || !(w.t1 > w.t0)) {
           model = null;
           continue;
         }
         const plotW = Math.max(100, width - 160);
-        const input = await fetchTimeline(logQuery, p, w.t0, w.t1, m.tmax, {
-          limit: Math.min(20000, Math.max(2000, plotW * 3)),
-          binWidth: ((w.t1 - w.t0) / plotW) * 2,
-          spanLimit: 20000,
-        });
-        const next = buildTimeline(p, input);
-        model = next;
+        try {
+          const input = await fetchTimeline(logQuery, p, w.t0, w.t1, m.tmax, {
+            limit: Math.min(20000, Math.max(2000, plotW * 3)),
+            binWidth: ((w.t1 - w.t0) / plotW) * 2,
+            spanLimit: 20000,
+            total: TOTAL_ROWS,
+          });
+          model = buildTimeline(p, input);
+        } catch (e) {
+          // The lanes and the axis still draw, without marks
+          console.warn('[timeline] window query failed', e);
+          model = buildTimeline(p, { t0: w.t0, t1: w.t1, now: m.tmax, windows: [], spans: [] });
+        }
         modelWin = w;
       } while (again);
     } finally {
@@ -184,13 +195,25 @@
     return readToken('--gs-accent') || undefined;
   });
 
+  // Before the first answer the lanes and the axis draw empty
+  const EMPTY: TimelineModel = {
+    items: [],
+    counters: [],
+    markers: [],
+    frames: [],
+    splitValues: new Map(),
+    nest: new Map(),
+    legend: new Map(),
+  };
+
   // What the next drawing shows
   function scene(): TimelineScene {
+    const w = model ? modelWin : (win ?? modelWin);
     return {
       rows,
-      model: model!,
-      t0: modelWin.t0,
-      t1: modelWin.t1,
+      model: model ?? EMPTY,
+      t0: w.t0,
+      t1: w.t1,
       selection: { span: logViews.selection.span, seq: logViews.selection.seq },
       range,
       scrollY,
@@ -201,6 +224,7 @@
   let frame = 0;
   $effect(() => {
     void model;
+    if (!model) void win; // the empty lanes follow the window until the first answer
     void rows;
     void logViews.selection;
     void range;
@@ -217,7 +241,7 @@
 
   // Draws the canvas from the last answers
   function draw(): void {
-    if (!canvas || !model || width < 10 || height < 10) {
+    if (!canvas || width < 10 || height < 10) {
       geom = null;
       return;
     }

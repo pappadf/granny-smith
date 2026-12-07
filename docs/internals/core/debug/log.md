@@ -331,7 +331,11 @@ machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state 
 ## The web UI
 
 The page batches the binary messages and transfers them to a worker
-(`app/web2/src/logstore/`) that keeps:
+(`app/web2/src/logstore/`), which acknowledges each batch once stored.
+With more than about 4 MB unacknowledged the page stops reading log
+records from the ring (`Mailbox.onRecord`'s hold) until the worker is back
+under 2 MB, so the core waits on a full ring instead of the page's memory
+growing; events after a held record wait with it.  The worker keeps:
 
 - **streams**, one per (source, site), each in column chunks sealed and
   compressed when full, strings dictionary-coded;

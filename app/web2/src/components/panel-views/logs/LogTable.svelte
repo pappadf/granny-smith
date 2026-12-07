@@ -129,7 +129,15 @@
     });
   }
 
+  // False once the table is gone: a query answered after a switch to another
+  // view must not decorate rows for a destroyed component
+  let alive = true;
+  $effect(() => () => {
+    alive = false;
+  });
+
   async function refresh(): Promise<void> {
+    if (!alive) return;
     if (querying) {
       again = true;
       return;
@@ -152,6 +160,7 @@
           limit: LIMIT,
           anchor: w ? 'start' : 'end',
         });
+        if (!alive) return;
         rows = got.map((r) => decorate(r));
         truncated = got.length >= LIMIT;
       } while (again);

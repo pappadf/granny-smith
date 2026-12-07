@@ -754,7 +754,9 @@ function densityOf(
     g.push({ counts: e.counts, held: e.held, value });
   }
   for (const [row, parts] of groups) {
-    if (ls.draw === 'state' && vf) {
+    // A state whose value is a number has no per-value counts (numbers are
+    // summed, not tuples): its bins count records, as an event's do
+    if (ls.draw === 'state' && vf && valueAt >= 0) {
       // Each bin stacked by the share of time each value held
       for (let i = 0; i < n; i++) {
         let base = 0;
@@ -1090,14 +1092,20 @@ export async function fetchTimeline(
   t0: number,
   t1: number,
   now: number,
-  o: { limit: number; binWidth: number; spanLimit: number },
+  o: { limit: number; binWidth: number; spanLimit: number; total?: number },
 ): Promise<TimelineInput> {
+  // Only a state's or a counter's value at t0 is drawn
+  const prior: number[] = [];
+  for (const [id, ls] of plan.streams)
+    if (ls.draw === 'state' || ls.draw === 'counter') prior.push(id);
   const windows = await q.window({
     t0,
     t1,
     streams: queryStreams(plan),
     limit: o.limit,
     binWidth: Math.max(1, o.binWidth),
+    total: o.total,
+    prior,
   });
   const begins = windows
     .filter((w) => w.rows && plan.streams.get(w.stream)?.draw === 'span')

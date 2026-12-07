@@ -2,7 +2,9 @@
 // columns), JSON lines in the core's JSON-lines file sink format, and Perfetto / Chrome trace-event JSON, in which
 // spans and state runs are complete events ("X"), instants "i" and
 // counters "C", and each source is a thread.  Pure functions over query
-// results, so the tests drive them without a worker.
+// results, so the tests drive them without a worker; each also writes a
+// page of rows at a time, so the store's exportBlob builds a large export
+// in pieces (in the worker) without holding every row at once.
 
 import type { FieldInfo, Row, SiteInfo, SourceInfo, StoreMeta } from './types';
 import {
@@ -49,15 +51,14 @@ function cell(v: string): string {
   return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 }
 
-// The field names of the rows' sites, in order of first appearance
-function fieldNames(rows: readonly Row[], look: StreamLookup): string[] {
+// The field names of the sites, in order
+export function siteFieldNames(sites: Iterable<SiteInfo | undefined>): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
-  const sites = new Set<SiteInfo>();
-  for (const r of rows) {
-    const s = look.site(r.stream);
-    if (!s || sites.has(s)) continue;
-    sites.add(s);
+  const done = new Set<SiteInfo>();
+  for (const s of sites) {
+    if (!s || done.has(s)) continue;
+    done.add(s);
     if (!s.event) continue;
     for (const f of s.fields)
       if (!seen.has(f.name)) {
@@ -66,6 +67,15 @@ function fieldNames(rows: readonly Row[], look: StreamLookup): string[] {
       }
   }
   return names;
+}
+
+// The field names of the rows' sites, in order of first appearance
+function fieldNames(rows: readonly Row[], look: StreamLookup): string[] {
+  return siteFieldNames(
+    (function* () {
+      for (const r of rows) yield look.site(r.stream);
+    })(),
+  );
 }
 
 // The CSV's own columns, before the fields
@@ -89,14 +99,43 @@ const CSV_BASE = [
 // headed `f.pc`, so every column is unique).  The class is the event's
 export function toCsv(rows: readonly Row[], look: StreamLookup): string {
   const fields = fieldNames(rows, look);
+  return csvHeader(fields) + csvRows(rows, look, fields);
+}
+
+// The CSV's header line for these field columns
+export function csvHeader(fields: readonly string[]): string {
   const head = [...CSV_BASE, ...fields.map((f) => (CSV_BASE.includes(f) ? 'f.' + f : f))];
-  const lines = [head.map(cell).join(',')];
+  return head.map(cell).join(',') + '\n';
+}
+
+// CSV lines for rows, with these field columns (a page of an export)
+export function csvRows(
+  rows: readonly Row[],
+  look: StreamLookup,
+  fields: readonly string[],
+): string {
+  // Per site, the column of each of its fields (-1: none)
+  const colsOf = new Map<SiteInfo, number[]>();
+  const columnsOf = (site: SiteInfo): number[] => {
+    let c = colsOf.get(site);
+    if (!c) {
+      c = site.event ? site.fields.map((f) => fields.indexOf(f.name)) : [];
+      colsOf.set(site, c);
+    }
+    return c;
+  };
+  const lines: string[] = [];
+  const extra: string[] = new Array<string>(fields.length);
   for (const r of rows) {
     const site = look.site(r.stream);
     const src = look.source(r.stream);
-    const byName = new Map<string, string>();
-    if (site?.event)
-      site.fields.forEach((f, i) => byName.set(f.name, formatValue(f, r.values[i], true)));
+    extra.fill('');
+    if (site?.event) {
+      const cols = columnsOf(site);
+      // Of two fields of one name the last wins
+      for (let i = 0; i < site.fields.length; i++)
+        if (cols[i] >= 0) extra[cols[i]] = formatValue(site.fields[i], r.values[i], true);
+    }
     const out = [
       String(r.instr),
       (r.time / 1e9).toFixed(9),
@@ -109,11 +148,11 @@ export function toCsv(rows: readonly Row[], look: StreamLookup): string {
       r.span ? String(r.span) : '',
       r.parent ? String(r.parent) : '',
       site ? renderText(site, r.values, true) : '',
-      ...fields.map((f) => byName.get(f) ?? ''),
+      ...extra,
     ];
     lines.push(out.map(cell).join(','));
   }
-  return lines.join('\n') + '\n';
+  return lines.length ? lines.join('\n') + '\n' : '';
 }
 
 // A JSON string as the core's sink escapes it (log_json_escape): quote,
@@ -219,17 +258,49 @@ export function toPerfetto(
   t1: number,
   names?: (stream: number) => string,
 ): string {
-  const events: TraceEvent[] = [];
-  const tids = new Map<string, number>();
-  const tidOf = (stream: number): number => {
-    const src = look.source(stream);
-    const site = look.site(stream);
-    const lane = names?.(stream) ?? (src?.path || site?.cls || '?');
-    let t = tids.get(lane);
+  const w = new PerfettoWriter(look, names);
+  return w.head() + w.rows(rows) + w.finish(spans, t1);
+}
+
+// Perfetto written a page of rows at a time: head(), rows() per page (in
+// time order), then finish() with the spans; the pieces concatenated are
+// toPerfetto's text
+export class PerfettoWriter {
+  private readonly tids = new Map<string, number>();
+  // State runs: each record until the next of its stream
+  private readonly lastState = new Map<number, Row>();
+  private first = true;
+  private out: string[] = [];
+
+  constructor(
+    private readonly look: StreamLookup,
+    private readonly names?: (stream: number) => string,
+  ) {}
+
+  head(): string {
+    return '{"traceEvents":[';
+  }
+
+  private emit(e: TraceEvent): void {
+    this.out.push((this.first ? '' : ',') + JSON.stringify(e));
+    this.first = false;
+  }
+
+  private take(): string {
+    const s = this.out.join('');
+    this.out = [];
+    return s;
+  }
+
+  private tidOf(stream: number): number {
+    const src = this.look.source(stream);
+    const site = this.look.site(stream);
+    const lane = this.names?.(stream) ?? (src?.path || site?.cls || '?');
+    let t = this.tids.get(lane);
     if (t === undefined) {
-      t = tids.size + 1;
-      tids.set(lane, t);
-      events.push({
+      t = this.tids.size + 1;
+      this.tids.set(lane, t);
+      this.emit({
         name: 'thread_name',
         cat: '',
         ph: 'M',
@@ -240,10 +311,11 @@ export function toPerfetto(
       });
     }
     return t;
-  };
+  }
+
   // A record's fields as args: numbers stay numbers, booleans booleans;
   // enum values by name and hex fields as 0x text
-  const args = (site: SiteInfo, values: readonly (number | string | null)[]) => {
+  private args(site: SiteInfo, values: readonly (number | string | null)[]) {
     const a: Record<string, unknown> = {};
     site.fields.forEach((f, i) => {
       const v = values[i];
@@ -253,80 +325,118 @@ export function toPerfetto(
       else a[f.name] = v;
     });
     return a;
-  };
-  // State runs: each record until the next of its stream
-  const lastState = new Map<number, Row>();
-  const flushState = (r: Row, end: number) => {
-    const site = look.site(r.stream)!;
+  }
+
+  private flushState(r: Row, end: number): void {
+    const site = this.look.site(r.stream)!;
     const vi = site.fields.findIndex((f) => f.name === site.value);
     const label = vi >= 0 ? formatValue(site.fields[vi], r.values[vi]) : renderText(site, r.values);
-    events.push({
+    this.emit({
       name: label,
       cat: site.cls,
       ph: 'X',
       ts: r.time / 1e3,
       dur: Math.max(0, end - r.time) / 1e3,
       pid: 1,
-      tid: tidOf(r.stream),
-      args: args(site, r.values),
+      tid: this.tidOf(r.stream),
+      args: this.args(site, r.values),
     });
-  };
-  for (const r of rows) {
-    const site = look.site(r.stream);
-    if (!site) continue;
-    if (site.kind === KIND_BEGIN || site.kind === KIND_END) continue; // from spans
-    if (site.kind === KIND_STATE) {
-      const prev = lastState.get(r.stream);
-      if (prev) flushState(prev, r.time);
-      lastState.set(r.stream, r);
-      continue;
-    }
-    if (site.kind === KIND_COUNTER) {
-      const vi = site.fields.findIndex((f) => f.name === site.value);
-      const v = vi >= 0 ? r.values[vi] : null;
-      events.push({
-        name: site.event,
+  }
+
+  // The events of a page of rows
+  rows(rows: readonly Row[]): string {
+    for (const r of rows) {
+      const site = this.look.site(r.stream);
+      if (!site) continue;
+      if (site.kind === KIND_BEGIN || site.kind === KIND_END) continue; // from spans
+      if (site.kind === KIND_STATE) {
+        const prev = this.lastState.get(r.stream);
+        if (prev) this.flushState(prev, r.time);
+        this.lastState.set(r.stream, r);
+        continue;
+      }
+      if (site.kind === KIND_COUNTER) {
+        const vi = site.fields.findIndex((f) => f.name === site.value);
+        const v = vi >= 0 ? r.values[vi] : null;
+        this.emit({
+          name: site.event,
+          cat: site.cls,
+          ph: 'C',
+          ts: r.time / 1e3,
+          pid: 1,
+          tid: this.tidOf(r.stream),
+          args: { [site.value || 'value']: typeof v === 'number' ? v : Number(v) || 0 },
+        });
+        continue;
+      }
+      // A free-text instant is named by its class, its text in the args
+      const text = site.kind === KIND_TEXT;
+      this.emit({
+        name: text ? site.cls || 'text' : site.event,
         cat: site.cls,
-        ph: 'C',
+        ph: 'i',
+        s: 't',
         ts: r.time / 1e3,
         pid: 1,
-        tid: tidOf(r.stream),
-        args: { [site.value || 'value']: typeof v === 'number' ? v : Number(v) || 0 },
+        tid: this.tidOf(r.stream),
+        args: text ? { message: renderText(site, r.values) } : this.args(site, r.values),
       });
-      continue;
     }
-    // A free-text instant is named by its class, its text in the args
-    const text = site.kind === KIND_TEXT;
-    events.push({
-      name: text ? site.cls || 'text' : site.event,
-      cat: site.cls,
-      ph: 'i',
-      s: 't',
-      ts: r.time / 1e3,
-      pid: 1,
-      tid: tidOf(r.stream),
-      args: text ? { message: renderText(site, r.values) } : args(site, r.values),
-    });
+    return this.take();
   }
-  for (const r of lastState.values()) flushState(r, Math.max(t1, r.time));
-  for (const s of spans) {
-    const site = look.site(s.beginStream);
-    if (!site) continue;
-    const end = Number.isFinite(s.t1) ? s.t1 : t1;
-    const a: Record<string, unknown> = s.begin ? args(site, s.begin) : {};
-    const endSite = s.endStream >= 0 ? look.site(s.endStream) : undefined;
-    if (endSite && s.end)
-      for (const [k, v] of Object.entries(args(endSite, s.end))) a['end.' + k] = v;
-    events.push({
-      name: site.event || 'span',
-      cat: site.cls,
-      ph: 'X',
-      ts: s.t0 / 1e3,
-      dur: Math.max(0, end - s.t0) / 1e3,
-      pid: 1,
-      tid: tidOf(s.beginStream),
-      args: a,
-    });
+
+  // The last state runs, the spans, and the end of the document
+  finish(spans: readonly SpanRow[], t1: number): string {
+    for (const r of this.lastState.values()) this.flushState(r, Math.max(t1, r.time));
+    this.lastState.clear();
+    for (const sp of spans) {
+      const site = this.look.site(sp.beginStream);
+      if (!site) continue;
+      const end = Number.isFinite(sp.t1) ? sp.t1 : t1;
+      const a: Record<string, unknown> = sp.begin ? this.args(site, sp.begin) : {};
+      const endSite = sp.endStream >= 0 ? this.look.site(sp.endStream) : undefined;
+      if (endSite && sp.end)
+        for (const [k, v] of Object.entries(this.args(endSite, sp.end))) a['end.' + k] = v;
+      this.emit({
+        name: site.event || 'span',
+        cat: site.cls,
+        ph: 'X',
+        ts: sp.t0 / 1e3,
+        dur: Math.max(0, end - sp.t0) / 1e3,
+        pid: 1,
+        tid: this.tidOf(sp.beginStream),
+        args: a,
+      });
+    }
+    return this.take() + '],"displayTimeUnit":"ns"}';
   }
-  return JSON.stringify({ traceEvents: events, displayTimeUnit: 'ns' });
 }
+
+// --- Exports built in the store ---------------------------------------------
+
+export type ExportFormat = 'csv' | 'jsonl' | 'perfetto';
+
+// What to export: the records of the streams (in a window), filtered as the
+// Table filters them, at most `limit`
+export interface ExportQuery {
+  format: ExportFormat;
+  streams: number[];
+  t0?: number;
+  t1?: number;
+  maxLevel?: number;
+  text?: string;
+  limit: number;
+  page?: number; // rows read at a time (the store's default when absent)
+}
+
+export interface ExportResult {
+  blob: Blob;
+  rows: number; // records written
+  truncated: boolean; // more matched than `limit`
+}
+
+export const EXPORT_TYPES: Record<ExportFormat, string> = {
+  csv: 'text/csv',
+  jsonl: 'application/x-ndjson',
+  perfetto: 'application/json',
+};

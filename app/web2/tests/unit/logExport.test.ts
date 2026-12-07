@@ -269,4 +269,36 @@ describe('log exports', () => {
     expect(String(txt.args!.message)).toMatch(/^IFR write/);
     expect(ev.some((e) => e.ph === 'i' && /^IFR write/.test(e.name))).toBe(false);
   });
+
+  it('the store builds an export a page at a time, the same as all at once', async () => {
+    const s = demoStore();
+    s.sealAll();
+    const meta = s.meta();
+    const look = lookupFromMeta(meta);
+    const streams = meta.streams.map((st) => st.id);
+    const rows = await s.rows({ streams, limit: 1e6, anchor: 'start' });
+    expect(rows.length).toBeGreaterThan(100);
+    const pages: number[] = [];
+    const jsonl = await s.exportBlob({ format: 'jsonl', streams, limit: 1e6, page: 37 }, (done) =>
+      pages.push(done),
+    );
+    expect(jsonl.rows).toBe(rows.length);
+    expect(jsonl.truncated).toBe(false);
+    expect(await jsonl.blob.text()).toBe(toJsonLines(rows, look));
+    expect(pages.length).toBeGreaterThan(2);
+    const spans = await s.spansIn({ t0: meta.tmin, t1: meta.tmax, limit: 1e6, withValues: true });
+    const trace = await s.exportBlob({ format: 'perfetto', streams, limit: 1e6, page: 50 });
+    expect(await trace.blob.text()).toBe(toPerfetto(rows, spans, look, meta.tmax));
+    const csv = await s.exportBlob({ format: 'csv', streams, limit: 1e6, page: 64 });
+    const lines = (await csv.blob.text()).trimEnd().split('\n');
+    expect(lines.length).toBe(rows.length + 1);
+    expect(new Set(lines[0].split(','))).toEqual(
+      new Set(toCsv(rows, look).split('\n')[0].split(',')),
+    );
+    // A limit cuts it short and says so
+    const cut = await s.exportBlob({ format: 'jsonl', streams, limit: 100, page: 30 });
+    expect(cut.rows).toBe(100);
+    expect(cut.truncated).toBe(true);
+    expect(await cut.blob.text()).toBe(toJsonLines(rows.slice(0, 100), look));
+  });
 });

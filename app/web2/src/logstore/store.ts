@@ -32,11 +32,27 @@ import {
   type WireRecord,
 } from './types';
 import { WireDecoder } from './wire';
+import {
+  csvHeader,
+  csvRows,
+  EXPORT_TYPES,
+  lookupFromMeta,
+  PerfettoWriter,
+  siteFieldNames,
+  toJsonLines,
+  type ExportQuery,
+  type ExportResult,
+} from './export';
 
 // Decoded chunks kept for repeated queries, in bytes
 const DECODED_CACHE_BYTES = 64 << 20;
 // Spans the span table holds before the oldest finished ones go
 const MAX_SPANS = 1 << 21;
+// Rows an export reads at a time; between pages it yields, so the batches
+// of records keep being stored (the page's flow control waits for them)
+const EXPORT_PAGE = 16384;
+// Text an export gathers before it moves it into a Blob
+const EXPORT_PIECE = 4 << 20;
 
 // One stream and what the store holds of it
 interface Stream {
@@ -163,6 +179,8 @@ export interface RowQuery {
   text?: string; // a substring of the rendered text, case-insensitive
   limit: number;
   anchor: 'start' | 'end'; // the earliest or the latest `limit` rows
+  // Only rows after this one (by time, then arrival): the next page
+  after?: { time: number; seq: number };
 }
 
 export interface WindowQuery {
@@ -173,6 +191,11 @@ export interface WindowQuery {
   // its rollup at `binWidth`
   limit: number;
   binWidth: number;
+  // Raw rows all the streams together may answer with (the streams with
+  // the fewest records in the window get them first); no bound when absent
+  total?: number;
+  // The streams whose value at t0 (`prior`) is wanted; all when absent
+  prior?: number[];
 }
 
 // One stream's part of a window
@@ -582,6 +605,18 @@ export class LogStore {
     return lo;
   }
 
+  // First index with time > t
+  private static upperBound(a: Float64Array, n: number, t: number): number {
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (a[mid] <= t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
   // --- Queries ------------------------------------------------------------------
 
   meta(): StoreMeta {
@@ -605,7 +640,8 @@ export class LogStore {
   // Rows of the streams in a time range, interleaved by time (then arrival),
   // the earliest or latest `limit` of them
   async rows(q: RowQuery): Promise<Row[]> {
-    const t0 = q.t0 ?? -Infinity;
+    const after = q.after;
+    const t0 = Math.max(q.t0 ?? -Infinity, after?.time ?? -Infinity);
     const t1 = q.t1 ?? Infinity;
     const ids = q.streams ?? this.streams.map((s) => s.info.id);
     const needle = q.text?.toLowerCase() || '';
@@ -625,22 +661,35 @@ export class LogStore {
     const out: Row[] = [];
     const cmp = (a: Row, b: Row): number => a.time - b.time || a.seq - b.seq;
     let threshold = fromEnd ? -Infinity : Infinity;
+    // Keeps the `limit` rows wanted of those collected, and the time past
+    // which (or before which, from the end) no other row can be wanted
+    const trim = (): void => {
+      out.sort(cmp);
+      if (fromEnd) out.splice(0, out.length - q.limit);
+      else out.length = q.limit;
+      threshold = fromEnd ? out[0].time : out[out.length - 1].time;
+    };
     for (const ref of refs) {
       if (out.length >= q.limit && (fromEnd ? ref.tmax < threshold : ref.tmin > threshold)) break;
       const d = await this.data(ref.c);
       const lo = LogStore.lowerBound(d.time, d.n, t0);
-      for (let i = lo; i < d.n && d.time[i] <= t1; i++) {
+      const hi = t1 === Infinity ? d.n : LogStore.upperBound(d.time, d.n, t1);
+      // From the end, only the rows at or after the threshold can be wanted
+      let from = lo;
+      if (fromEnd && out.length >= q.limit)
+        from = Math.max(lo, LogStore.lowerBound(d.time, d.n, threshold));
+      for (let i = from; i < hi; i++) {
+        // From the start, rows past the threshold are not wanted (times
+        // ascend in a chunk)
+        if (!fromEnd && out.length >= q.limit && d.time[i] > threshold) break;
         if (q.maxLevel !== undefined && d.level[i] > q.maxLevel) continue;
+        if (after && d.time[i] === after.time && d.seq[i] <= after.seq) continue;
         const row = this.row(ref.s.info.id, d, i);
         if (needle && !renderText(ref.s.site, row.values).toLowerCase().includes(needle)) continue;
         out.push(row);
+        if (out.length >= 2 * q.limit) trim();
       }
-      if (out.length >= q.limit) {
-        out.sort(cmp);
-        if (fromEnd) out.splice(0, out.length - q.limit);
-        else out.length = q.limit;
-        threshold = fromEnd ? out[0].time : out[out.length - 1].time;
-      }
+      if (out.length >= q.limit) trim();
     }
     out.sort(cmp);
     if (out.length > q.limit) {
@@ -656,13 +705,20 @@ export class LogStore {
     if (!s) return seqs.map(() => null);
     const chunks: (SealedChunk | HotChunk)[] = [...s.sealed];
     if (s.hot && s.hot.n) chunks.push(s.hot);
+    const lo = (k: SealedChunk | HotChunk): number => (k instanceof HotChunk ? k.seq[0] : k.seqMin);
+    const hi = (k: SealedChunk | HotChunk): number =>
+      k instanceof HotChunk ? k.seq[k.n - 1] : k.seqMax;
     const out: (Row | null)[] = [];
     for (const q of seqs) {
-      const c = chunks.find((k) =>
-        k instanceof HotChunk
-          ? q >= k.seq[0] && q <= k.seq[k.n - 1]
-          : q >= k.seqMin && q <= k.seqMax,
-      );
+      // The chunks ascend by seq: the last one starting at or before q
+      let a = 0;
+      let b = chunks.length;
+      while (a < b) {
+        const m = (a + b) >> 1;
+        if (lo(chunks[m]) <= q) a = m + 1;
+        else b = m;
+      }
+      const c = a > 0 && q <= hi(chunks[a - 1]) ? chunks[a - 1] : undefined;
       if (!c) {
         out.push(null);
         continue;
@@ -677,7 +733,11 @@ export class LogStore {
   // Each stream's records in a window, or its rollup when there are more
   // than `limit`; a state stream also answers its value at t0
   async window(q: WindowQuery): Promise<StreamWindow[]> {
-    const out: StreamWindow[] = [];
+    const wantPrior = q.prior ? new Set(q.prior) : null;
+    // Each stream's chunks in the window and how many records they hold at
+    // most (a sealed chunk's count without decoding it)
+    const plans: { id: number; s: Stream; chunks: (SealedChunk | HotChunk)[]; count: number }[] =
+      [];
     for (const id of q.streams) {
       const s = this.streams[id];
       if (!s) continue;
@@ -686,20 +746,34 @@ export class LogStore {
       for (const c of chunks) {
         if (c instanceof HotChunk) {
           const lo = LogStore.lowerBound(c.time, c.n, q.t0);
-          const hi = LogStore.lowerBound(c.time, c.n, q.t1 + 1e-9);
+          const hi = LogStore.upperBound(c.time, c.n, q.t1);
           count += hi - lo;
         } else count += c.n; // an upper bound, without decoding
       }
+      plans.push({ id, s, chunks, count });
+    }
+    // Which streams answer with rows: within `limit` each and `total` in
+    // all, the fewest first
+    const rowsFor = new Set<number>();
+    let budget = q.total ?? Infinity;
+    for (const p of [...plans].sort((a, b) => a.count - b.count || a.id - b.id)) {
+      if (p.count > q.limit || p.count > budget) continue;
+      rowsFor.add(p.id);
+      budget -= p.count;
+    }
+    const out: StreamWindow[] = [];
+    for (const { id, s, chunks, count } of plans) {
       const partial = !(s.info.rawFrom <= q.t0) && s.info.dropped + s.info.counted > 0;
-      const prior = await this.priorRow(s, q.t0);
-      if (count > q.limit || s.info.countOnly || (partial && count === 0)) {
-        out.push({
-          stream: id,
-          rows: null,
-          prior,
-          bins: this.binnedOf([s], q.t0, q.t1, q.binWidth),
-          partial,
-        });
+      const prior = !wantPrior || wantPrior.has(id) ? await this.priorRow(s, q.t0) : null;
+      const bins = (): StreamWindow => ({
+        stream: id,
+        rows: null,
+        prior,
+        bins: this.binnedOf([s], q.t0, q.t1, q.binWidth),
+        partial,
+      });
+      if (!rowsFor.has(id) || s.info.countOnly || (partial && count === 0)) {
+        out.push(bins());
         continue;
       }
       const rows: Row[] = [];
@@ -709,14 +783,7 @@ export class LogStore {
           rows.push(this.row(id, d, i));
         if (rows.length > q.limit) break;
       }
-      if (rows.length > q.limit)
-        out.push({
-          stream: id,
-          rows: null,
-          prior,
-          bins: this.binnedOf([s], q.t0, q.t1, q.binWidth),
-          partial,
-        });
+      if (rows.length > q.limit) out.push(bins());
       else out.push({ stream: id, rows, prior, bins: null, partial });
     }
     return out;
@@ -848,7 +915,7 @@ export class LogStore {
         const d = await this.data(c);
         const lo = LogStore.lowerBound(d.time, d.n, t0);
         let hi = d.n;
-        if (t1 !== Infinity) hi = LogStore.lowerBound(d.time, d.n, t1 + 1e-9);
+        if (t1 !== Infinity) hi = LogStore.upperBound(d.time, d.n, t1);
         if (hi > lo) {
           parts.push({ stream: id, d, lo, hi });
           n += hi - lo;
@@ -926,6 +993,107 @@ export class LogStore {
       }
     }
     return cols;
+  }
+
+  // An export of the records (export.ts's formats) built a page at a time
+  // into a Blob, reporting progress after each page: the worker answers it
+  // without holding every row, or every line, at once
+  async exportBlob(
+    q: ExportQuery,
+    progress?: (done: number, total: number) => void,
+  ): Promise<ExportResult> {
+    const look = lookupFromMeta(this.meta());
+    const ids = q.streams.filter((id) => this.streams[id]);
+    // What is held now: records that arrive while it runs are not chased
+    let t1 = q.t1 ?? -Infinity;
+    if (q.t1 === undefined) for (const id of ids) t1 = Math.max(t1, this.streams[id].info.tmax);
+    // The upper bound progress counts to: every held record of the streams
+    let total = 0;
+    for (const id of ids) total += this.streams[id].info.stored;
+    total = Math.min(total, q.limit);
+    const pieces: Blob[] = [];
+    let text: string[] = [];
+    let textLen = 0;
+    const out = (t: string): void => {
+      if (!t) return;
+      text.push(t);
+      textLen += t.length;
+      if (textLen >= EXPORT_PIECE) {
+        pieces.push(new Blob(text));
+        text = [];
+        textLen = 0;
+      }
+    };
+    // CSV columns: the fields of the streams' sites, the earliest stream first
+    const fields =
+      q.format === 'csv'
+        ? siteFieldNames(
+            [...ids]
+              .sort((a, b) => this.streams[a].info.tmin - this.streams[b].info.tmin || a - b)
+              .map((id) => this.streams[id].site),
+          )
+        : [];
+    const perfetto = q.format === 'perfetto' ? new PerfettoWriter(look) : null;
+    if (q.format === 'csv') out(csvHeader(fields));
+    if (perfetto) out(perfetto.head());
+    // With a level or text filter, Perfetto keeps only the spans whose
+    // begin record it let through
+    const filtered = q.maxLevel !== undefined || !!q.text;
+    const kept = perfetto && filtered ? new Set<string>() : null;
+    let done = 0;
+    let after: { time: number; seq: number } | undefined;
+    let truncated = false;
+    for (;;) {
+      const want = Math.min(q.page ?? EXPORT_PAGE, q.limit - done);
+      const page = await this.rows({
+        streams: ids,
+        t0: q.t0,
+        t1,
+        maxLevel: q.maxLevel,
+        text: q.text,
+        limit: want + 1, // one more says whether there are more
+        anchor: 'start',
+        after,
+      });
+      const more = page.length > want;
+      if (more) page.length = want;
+      if (q.format === 'csv') out(csvRows(page, look, fields));
+      else if (q.format === 'jsonl') out(toJsonLines(page, look));
+      else out(perfetto!.rows(page));
+      if (kept) for (const r of page) kept.add(`${r.stream}:${r.seq}`);
+      done += page.length;
+      if (!more) break;
+      if (done >= q.limit) {
+        truncated = true;
+        break;
+      }
+      const last = page[page.length - 1];
+      after = { time: last.time, seq: last.seq };
+      progress?.(done, Math.max(total, done));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (perfetto) {
+      // Open spans and the last state runs end where the window does, or at
+      // the newest record
+      const s0 = q.t0 ?? this.tmin;
+      const s1 = q.t1 ?? this.tmax;
+      let spans = await this.spansIn({
+        t0: s0,
+        t1: s1,
+        streams: ids,
+        limit: q.limit,
+        withValues: true,
+      });
+      if (kept) spans = spans.filter((sp) => kept.has(`${sp.beginStream}:${sp.beginSeq}`));
+      out(perfetto.finish(spans, s1));
+    }
+    pieces.push(new Blob(text));
+    progress?.(done, done);
+    return {
+      blob: new Blob(pieces, { type: EXPORT_TYPES[q.format] }),
+      rows: done,
+      truncated,
+    };
   }
 
   // The site and source of a stream

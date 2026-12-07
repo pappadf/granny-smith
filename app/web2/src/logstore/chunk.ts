@@ -88,6 +88,10 @@ export class HotChunk implements ChunkData {
   cols: Col[];
   private index: (Map<string, number> | null)[];
   private cap: number;
+  // dataBytes(this), kept as records are appended (counting it again per
+  // record would walk the dictionaries each time)
+  private size = 0;
+  private readonly rowBytes: number;
 
   constructor(
     readonly fields: readonly FieldInfo[],
@@ -107,6 +111,8 @@ export class HotChunk implements ChunkData {
         : { kind: 'num', v: new Float64Array(this.cap) },
     );
     this.index = fields.map((f) => (isStringField(f) ? new Map() : null));
+    this.rowBytes = 8 + 8 + 8 + 4 + 4 + 4 + 1;
+    for (const c of this.cols) this.rowBytes += c.kind === 'num' ? 8 : 4;
   }
 
   get full(): boolean {
@@ -158,6 +164,7 @@ export class HotChunk implements ChunkData {
     this.span[i] = span;
     this.parent[i] = parent;
     this.level[i] = level;
+    this.size += this.rowBytes;
     for (let k = 0; k < this.cols.length; k++) {
       const c = this.cols[k];
       const v = values[k];
@@ -173,18 +180,20 @@ export class HotChunk implements ChunkData {
           code = c.dict.length;
           c.dict.push(s);
           index.set(s, code);
+          this.size += 2 * s.length + 16;
         } else {
           code = INLINE;
           c.inline.set(i, s);
+          this.size += 2 * s.length + 24;
         }
       }
       c.codes[i] = code;
     }
   }
 
-  // The bytes it takes, roughly
+  // The bytes it takes, roughly (as dataBytes counts them)
   bytes(): number {
-    return dataBytes(this);
+    return this.size;
   }
 
   // Its columns trimmed to the records held
