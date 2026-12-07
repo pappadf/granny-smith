@@ -322,9 +322,7 @@ and SVG/PNG of any chart.
 
 ### Cost
 
-- Disabled: one load and one compare, no call, no argument evaluated
-  (checked in the generated code of hot sites such as a VIA register
-  access).
+- Disabled: one load and one compare, no call, no argument evaluated.
 - Enabled: the record is stamped (time, instruction count, pc), its text
   rendered only when a text sink wants it, and each sink called
   synchronously on the emulator thread. A line renders into a 768-byte
