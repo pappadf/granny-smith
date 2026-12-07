@@ -360,10 +360,12 @@ so one busy part cannot push out the rest. The counts behind the
 Timeline's density and the Pivot's time bins cover the whole run even
 after the records themselves are gone.
 
-**Storage** also lists each stream (a source's records of one event) with
-how many records it sent, how many are held and how many were dropped.
-Tick **Count only** on a stream you only want counted (the video frames,
-say): its records are not kept, only their counts.
+**Storage** also lists each stream (one source's records of one event; a
+free-text stream is named by the place in the emulator that logged it)
+with how many records it sent, how many are held, how many were dropped
+to stay within the budget, and how many were only counted. Tick **Count
+only** on a stream you only want counted (the video frames, say): its
+records are not kept, only their counts.
 
 **⋯** → **Clear records…** empties the store, once you confirm. Booting
 another machine clears it too.
