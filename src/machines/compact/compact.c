@@ -22,6 +22,7 @@
 
 #include "board_io.h"
 #include "config_seed.h"
+#include "description.h"
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
 
@@ -667,8 +668,16 @@ static void compact_board_destroy(void *state, config_t *cfg) {
     free(state);
 }
 
-static const object_build_ops_t compact_board_build = {
-    .children = compact_board_children, .construct = compact_board_construct, .destroy = compact_board_destroy};
+// The board's entry
+static const param_field_t compact_board_fields[] = {
+    PARAM_FIELD(compact_board_params_t, bbu, PARAM_BOOL, "bbu"),
+};
+static const object_build_ops_t compact_board_build = {.fields = compact_board_fields,
+                                                       .n_fields =
+                                                           sizeof compact_board_fields / sizeof compact_board_fields[0],
+                                                       .children = compact_board_children,
+                                                       .construct = compact_board_construct,
+                                                       .destroy = compact_board_destroy};
 
 static const class_desc_t compact_board_class = {
     .build = &compact_board_build,

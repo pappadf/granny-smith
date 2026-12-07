@@ -5,6 +5,7 @@
 // Zilog SCC (Serial Communications Controller) emulation for Mac Plus.
 
 #include "scc.h"
+#include "description.h"
 
 #include "checkpoint.h"
 #include "cpu.h"
@@ -2396,7 +2397,15 @@ static void scc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     scc_delete(state);
 }
-static const object_build_ops_t scc_build = {.construct = scc_build_construct, .destroy = scc_build_destroy};
+// The SCC's entry: its clocks
+static const param_field_t scc_fields[] = {
+    PARAM_FIELD(scc_params_t, pclk_hz, PARAM_UINT, "pclk_hz"),
+    PARAM_FIELD(scc_params_t, rtxc_hz, PARAM_UINT, "rtxc_hz"),
+};
+static const object_build_ops_t scc_build = {.fields = scc_fields,
+                                             .n_fields = sizeof scc_fields / sizeof scc_fields[0],
+                                             .construct = scc_build_construct,
+                                             .destroy = scc_build_destroy};
 
 const class_desc_t scc_class = {
     .build = &scc_build,

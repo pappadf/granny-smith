@@ -5,6 +5,7 @@
 // CPU lifecycle, public API, and runtime dispatch for Motorola 68000.
 
 #include "cpu_internal.h"
+#include "description.h"
 
 #include "alias.h"
 #include "checkpoint.h"
@@ -1107,8 +1108,17 @@ static void cpu_build_destroy(void *state, struct config *cfg) {
     cpu_delete(cpu);
 }
 
-static const object_build_ops_t cpu_build = {
-    .children = cpu_build_children, .construct = cpu_build_construct, .destroy = cpu_build_destroy};
+// The CPU's entry
+static const param_field_t cpu_fields[] = {
+    PARAM_FIELD(cpu_params_t, model, PARAM_INT, "model"),
+    PARAM_FIELD(cpu_params_t, fpu, PARAM_BOOL, "fpu"),
+    PARAM_FIELD(cpu_params_t, mmu851, PARAM_BOOL, "mmu851"),
+};
+static const object_build_ops_t cpu_build = {.fields = cpu_fields,
+                                             .n_fields = sizeof cpu_fields / sizeof cpu_fields[0],
+                                             .children = cpu_build_children,
+                                             .construct = cpu_build_construct,
+                                             .destroy = cpu_build_destroy};
 
 // One class per processor over the same members.
 #define CPU_CLASS(var, class_name, class_doc)                                                                          \

@@ -339,6 +339,22 @@ static value_t field_value(const param_field_t *f, const void *s) {
         return val_bool(*(const bool *)at);
     case PARAM_STR:
         return val_str((const char *)at);
+    case PARAM_CSTR:
+        return val_str(*(const char *const *)at ? *(const char *const *)at : "");
+    case PARAM_BYTES: {
+        static const char hex[] = "0123456789abcdef";
+        char *t = malloc(f->size * 2 + 1);
+        if (!t)
+            return val_none();
+        for (size_t i = 0; i < f->size; i++) {
+            t[2 * i] = hex[at[i] >> 4];
+            t[2 * i + 1] = hex[at[i] & 15];
+        }
+        t[f->size * 2] = '\0';
+        value_t v = val_str(t);
+        free(t);
+        return v;
+    }
     case PARAM_INT: {
         int64_t v = 0;
         if (f->size == 1)
@@ -384,6 +400,20 @@ static bool field_store(const param_field_t *f, const value_t *v, void *s) {
         memcpy(at, v->s, strlen(v->s) + 1);
         return true;
     }
+    case PARAM_CSTR:
+        return false; // a static string: nothing to point at
+    case PARAM_BYTES: {
+        if (v->kind != VK_STRING || !v->s || strlen(v->s) != f->size * 2)
+            return false;
+        for (size_t i = 0; i < f->size * 2; i++) {
+            char c = v->s[i];
+            int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            if (d < 0)
+                return false;
+            at[i / 2] = (uint8_t)(i & 1 ? (at[i / 2] & 0xF0) | d : d << 4);
+        }
+        return true;
+    }
     case PARAM_INT:
     case PARAM_UINT: {
         if (v->kind != VK_INT && v->kind != VK_UINT)
@@ -424,6 +454,29 @@ value_t params_value(const param_field_t *fields, size_t n_fields, const void *s
     for (size_t i = 0; i < n_fields; i++)
         val_map_put(b, fields[i].name, field_value(&fields[i], s));
     return val_map_finish(b);
+}
+
+bool params_match(const desc_node_t *n, const param_field_t *fields, size_t n_fields, const void *s,
+                  const char **field) {
+    for (size_t i = 0; i < n_fields; i++) {
+        const param_field_t *f = &fields[i];
+        const value_t *have = n ? desc_get(n, f->name) : NULL;
+        value_t want = field_value(f, s);
+        bool same = have && have->kind == want.kind;
+        if (same && want.kind == VK_STRING)
+            same = have->s && want.s && strcmp(have->s, want.s) == 0;
+        else if (same && want.kind == VK_BOOL)
+            same = have->b == want.b;
+        else if (same && want.kind == VK_INT)
+            same = have->i == want.i;
+        value_free(&want);
+        if (!same) {
+            if (field)
+                *field = f->name;
+            return false;
+        }
+    }
+    return true;
 }
 
 bool params_from_value(const value_t *map, const param_field_t *fields, size_t n_fields, void *s) {

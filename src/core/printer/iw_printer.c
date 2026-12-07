@@ -14,6 +14,7 @@
 // state.
 
 #include "iw_printer.h"
+#include "description.h"
 #include "system_internal.h" // config_t: the machine a build constructs into
 
 #include "appletalk.h"
@@ -1601,7 +1602,13 @@ static void iw_printer_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     iw_printer_delete(state);
 }
-static const object_build_ops_t iw_printer_build = {.construct = iw_printer_build_construct,
+// The printer's entry
+static const param_field_t iw_printer_fields[] = {
+    PARAM_FIELD(iw_printer_params_t, network, PARAM_BOOL, "network"),
+};
+static const object_build_ops_t iw_printer_build = {.fields = iw_printer_fields,
+                                                    .n_fields = sizeof iw_printer_fields / sizeof iw_printer_fields[0],
+                                                    .construct = iw_printer_build_construct,
                                                     .destroy = iw_printer_build_destroy};
 
 const class_desc_t iw_printer_class = {

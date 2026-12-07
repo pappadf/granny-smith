@@ -169,7 +169,11 @@ static void emit(struct object_emit *e, const char *place, const char *name, con
         }
         if (!child_path(child.path, place ? placed : e->path, collection ? collection : name, collection ? index : -1))
             return;
-        e->describe(e->ud, child.path, cls, ops && ops->life ? ops->life : cls ? cls->life : NULL, params, e->made);
+        e->describe(e->ud, child.path, cls, ops,
+                    ops && ops->life ? ops->life
+                    : cls            ? cls->life
+                                     : NULL,
+                    params, e->made);
         if (ops && ops->children)
             ops->children(params, &child);
         if (ops && ops->made) {
@@ -286,7 +290,7 @@ static void describe_described_one(const char *path, void *ud) {
     struct describe_described *d = ud;
     image_params_t p;
     snprintf(p.path, sizeof p.path, "%s", path);
-    d->fn(d->ud, path, &image_class, image_class.life, &p, false);
+    d->fn(d->ud, path, &image_class, image_class.build, image_class.life, &p, false);
 }
 
 struct object *machine_build_child(config_t *cfg, struct object *parent, const char *name, const class_desc_t *cls,
@@ -347,9 +351,9 @@ struct consistency {
     int at;
     bool ok;
 };
-static void consistency_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
-                            const void *params, bool made) {
-    (void)params, (void)life;
+static void consistency_one(void *ud, const char *path, const class_desc_t *cls, const object_build_ops_t *ops,
+                            const object_life_t *life, const void *params, bool made) {
+    (void)params, (void)life, (void)ops;
     struct consistency *c = ud;
     if (!c->ok || made)
         return;
@@ -435,6 +439,9 @@ bool machine_build_describe(config_t *cfg) {
             return false;
         const class_desc_t *cls = object_class(o);
         desc_set_class(n, cls && cls->name ? cls->name : "");
+        const object_build_ops_t *ops = cfg->built[i].ops;
+        if (ops && ops->fields)
+            params_put(n, ops->fields, ops->n_fields, object_params(o));
     }
     return true;
 }
@@ -583,6 +590,7 @@ void machine_describe(const object_build_ops_t *family, const void *params, cons
 
 struct validate {
     checkpoint_t *cp;
+    const machine_desc_t *desc;
     bool ok;
     check_facts_t *facts;
     // The invariants of the classes the description builds, each once
@@ -610,10 +618,17 @@ static void validate_note_path(struct validate *v, const char *path) {
 // One object a build would make: a class that saves a block must find its
 // block in the index, and the block must be one the class can read (its
 // check, which may emit facts for the invariants across blocks).
-static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
-                         const void *params, bool made) {
+static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_build_ops_t *ops,
+                         const object_life_t *life, const void *params, bool made) {
     struct validate *v = ud;
     validate_note_path(v, path);
+    // The entry holds the parameters the object's parent gives it
+    const char *field = NULL;
+    if (ops && ops->fields && !params_match(desc_find(v->desc, path), ops->fields, ops->n_fields, params, &field)) {
+        LOG(0, "Error: the description's entry '%s' does not hold the parameters its machine gives it ('%s')", path,
+            field ? field : "?");
+        v->ok = false;
+    }
     for (const check_invariant_t *inv = life ? life->invariants : NULL; inv && inv->holds; inv++) {
         bool seen = false;
         for (int i = 0; i < v->n_invariants && !seen; i++)
@@ -638,7 +653,7 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
 
 bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const void *params,
                       const machine_desc_t *desc) {
-    struct validate v = {.cp = cp, .ok = true, .facts = check_facts_new()};
+    struct validate v = {.cp = cp, .desc = desc, .ok = true, .facts = check_facts_new()};
     if (!v.facts)
         return false;
     machine_describe(family, params, desc, validate_one, &v);

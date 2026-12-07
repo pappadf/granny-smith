@@ -124,9 +124,18 @@ what a machine is built with:
   the resolver found for the content id it names); a bus reads the slots, a
   SCSI bus its bays, a bay's medium is built from its entry.
 - **It follows the machine.** Once built, each object the build made is an
-  entry with its class (`machine_build_describe`), and the slot table holds
-  the seats the buses made; a run-time attach or eject edits it. So what a
-  checkpoint writes is the machine as it is at that moment.
+  entry with its class and its parameters (`machine_build_describe`), and
+  the slot table holds the seats the buses made; a run-time attach or
+  eject edits it. So what a checkpoint writes is the machine as it is at
+  that moment.
+- **Each entry holds its object's parameters.** A class's build operations
+  carry a field table (`object_build_ops_t.fields`, `PARAM_FIELD`) naming
+  each member of its parameter struct; the build writes them to the
+  object's entry (`params_put`): a VIA's clock and straps, the scheduler's
+  clock and CPI, the CPU's model, a SCSI bus's controller, the RTC's
+  parameter-memory seed and power-on `seconds`, a card's seat.  A member
+  that points at a static table of the model (a PRAM defaults table, the
+  ROM's bytes) is in no table: the model says it.
 - **The objects show it.** An object's parameters read back as its
   attributes -- `machine.ram_kb`, `machine.floppies`,
   `<bay>.image.writable` -- wherever the class has no member of that name
@@ -144,7 +153,7 @@ What the root entry (`machine`) holds (`machine_params.h`):
 | `options` | Every declared option's value, by option id |
 | `startup` | The startup device: `{none, bay, type, partition}` |
 | `nvram` | Open Firmware variables, in the order set |
-| `clock` | The clock's power-on value (Mac seconds): the host's local time when the boot's resolver read the document |
+| `clock` | The clock's power-on value (Mac seconds): the host's local time when the boot's resolver read the document; `children()` hands it to the RTC as its construct-time `seconds`, beside its parameter-memory seed |
 | `builtin_sense`, `builtin_monitor`, `builtin_connected`, `builtin_startup` | The built-in video port's strap: the code its sense lines read, its monitor row, whether its display is the one shown, its startup mode's slot record |
 | `slots` | Each declared slot's definite seat (card, monitor, sense, ROM choice, options, or empty), and each card's ROM by content (`rom_content`, `rom_hint`) |
 | `ejected` | The writable media ejected with their writes (below) |
@@ -153,6 +162,19 @@ A **bay** (a SCSI or ATA device, the Lisa's ProFile) is the entry at its
 canonical path, `{type, label, model}`: `type` is `hd` or `cd`, `model` a
 CD-ROM drive's model. There are no bus ids. A bay's **medium** is the
 entry `<bay>.image`, class `image`, with the medium's parameters (below).
+
+A child's entry is derived, not read: `children()` computes each object's
+parameters from its parent's (ultimately the root's), and the build
+records them in the entry; a restore's validation recomputes them in the
+dry run and refuses a description whose entry differs
+(`params_match`), naming the entry and the field.  The build does not
+take an inner entry's parameters as given because they are a function of
+the root's: reading them instead would let a file build a machine no
+document resolves to (a VIA clocked differently from its scheduler, a bus
+seating a card the slot table does not), and `children()` would stop being
+the one place a machine's shape is decided.  Comparing keeps the entries
+authoritative as a record -- a tool reads any object's parameters from the
+file -- and catches a file written by a build whose derivation differs.
 
 The built-in video port's strap is the root's, not the display chip's:
 the sense lines are the logic board's connector, and the chip that reads
@@ -309,7 +331,8 @@ before anything is built.
    controller's `drive[n]`, an ADB bus node, the G3's ATAPI back end --
    from each build's `made` hook), `machine_validate`: a block for every
    object the description builds that has one, each accepted by its
-   class's `check`; every part the index names is exactly one of the dry
+   class's `check`; each entry holding the parameters the dry run gives
+   its object; every part the index names is exactly one of the dry
    run's paths (a block of no object the description makes is a file of
    another machine, or a damaged one); and every invariant across blocks
    over the facts the checks emitted. A failure here leaves the running machine as it was.

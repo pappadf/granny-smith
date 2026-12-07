@@ -21,8 +21,9 @@ content id) are compared by the callers as the parts are: decode_bytes
 returns them as the pseudo-parts "(description)" and "(files)", with the
 media's entries (each bay's "image" entry and the root's "ejected" list,
 host bookkeeping) and the root's "clock" (the host's time when the machine
-was booted, which no two runs share; the guest's clock is the RTC's block)
-split off as "(media)".
+was booted, which no two runs share; the guest's clock is the RTC's block),
+with the RTC entry's "seconds" that the clock gives it, split off as
+"(media)".
 
 Masked by diff_block, because they are not guest state:
   * 8-byte words that hold a host pointer in both files (a device's saved
@@ -153,7 +154,8 @@ def read_index(d, name="checkpoint"):
 def split_description(desc, name="checkpoint"):
     """(machine, media) as canonical JSON bytes: the description without, and
     with only, its host-side facts -- each entry of class "image" (by path),
-    the root's "ejected" list and its boot-time "clock"."""
+    the root's "ejected" list and its boot-time "clock" (and the RTC entry's
+    "seconds", which is that clock)."""
     try:
         root = json.loads(desc.decode())
     except (UnicodeDecodeError, ValueError) as e:
@@ -168,8 +170,10 @@ def split_description(desc, name="checkpoint"):
         for k in list(kids):
             if kids[k].get("class") == "image":
                 media["images"][path + "." + k] = kids.pop(k).get("params", {})
-            else:
-                strip(kids[k], path + "." + k)
+                continue
+            if kids[k].get("class") == "rtc":
+                kids[k].get("params", {}).pop("seconds", None)
+            strip(kids[k], path + "." + k)
 
     strip(root, "machine")
 

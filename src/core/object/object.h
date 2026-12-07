@@ -363,6 +363,14 @@ typedef struct object_build_ops {
     // lists every object of the machine, as a checkpoint's index does.  The
     // engine builds none of them.  NULL: it makes none.
     void (*made)(const void *params, struct object_emit *emit);
+    // How the parameters (the struct children() hands the object) are its
+    // description entry's: a field table (description.h).  The build writes
+    // them to the entry; a restore refuses a description whose entry differs
+    // from what the object's parent gives it.  A member that points at a
+    // static table of the model (a PRAM defaults table, the ROM's bytes) is in
+    // no table: the model says it.  NULL: the object has no parameters.
+    const struct param_field *fields;
+    size_t n_fields;
     // The block of an object these operations build, where its class is one
     // several devices share and does not carry it (a sound surface, an I2C
     // bus): called with what construct returned.  NULL: the class's own.

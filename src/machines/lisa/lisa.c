@@ -11,6 +11,7 @@
 
 #include "board_io.h"
 #include "config_seed.h"
+#include "description.h"
 #include "image_class.h"
 #include "machine.h"
 #include "machine_build.h"
@@ -283,7 +284,17 @@ static void lisa_video_destroy(void *state, config_t *cfg) {
     object_destroy(&v->fb); // before the engine deletes the display node
     free(state);
 }
-static const object_build_ops_t lisa_video_build = {.construct = lisa_video_construct, .destroy = lisa_video_destroy};
+// The Lisa's video entry
+static const param_field_t lisa_video_fields[] = {
+    PARAM_FIELD(lisa_video_params_t, width, PARAM_UINT, "width"),
+    PARAM_FIELD(lisa_video_params_t, height, PARAM_UINT, "height"),
+    PARAM_FIELD(lisa_video_params_t, par_w, PARAM_UINT, "par_w"),
+    PARAM_FIELD(lisa_video_params_t, par_h, PARAM_UINT, "par_h"),
+};
+static const object_build_ops_t lisa_video_build = {.fields = lisa_video_fields,
+                                                    .n_fields = sizeof lisa_video_fields / sizeof lisa_video_fields[0],
+                                                    .construct = lisa_video_construct,
+                                                    .destroy = lisa_video_destroy};
 
 // The raster as the machine's display (display_role_ops_t): NULL while the
 // video latch points nowhere a raster can be fetched from.
@@ -868,8 +879,16 @@ static void lisa_fd_build_made(const void *params, struct object_emit *e) {
     (void)params;
     object_emit_entry(e, "drive", 0, &lisa_fd_drive_class, NULL);
 }
-static const object_build_ops_t lisa_fd_build = {
-    .made = lisa_fd_build_made, .construct = lisa_fd_build_construct, .destroy = lisa_fd_build_destroy};
+// The Lisa's floppy controller's entry
+static const param_field_t lisa_fd_fields[] = {
+    PARAM_FIELD(lisa_fd_params_t, diskrom, PARAM_UINT, "diskrom"),
+    PARAM_FIELD(lisa_fd_params_t, boot_profile, PARAM_BOOL, "boot_profile"),
+};
+static const object_build_ops_t lisa_fd_build = {.fields = lisa_fd_fields,
+                                                 .n_fields = sizeof lisa_fd_fields / sizeof lisa_fd_fields[0],
+                                                 .made = lisa_fd_build_made,
+                                                 .construct = lisa_fd_build_construct,
+                                                 .destroy = lisa_fd_build_destroy};
 
 // The controller's one Sony drive as core asks it (floppy_role_ops_t).
 static int lisa_fd_role_insert(void *self, int drive, image_t *disk) {

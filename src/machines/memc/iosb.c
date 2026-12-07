@@ -6,6 +6,7 @@
 // -- see iosb.h.
 
 #include "iosb.h"
+#include "description.h"
 
 #include "checkpoint.h"
 #include "log.h"
@@ -84,7 +85,14 @@ static void iosb_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     free(state);
 }
-static const object_build_ops_t iosb_build = {.construct = iosb_build_construct, .destroy = iosb_build_destroy};
+// The IOSB's entry
+static const param_field_t iosb_fields[] = {
+    PARAM_FIELD(iosb_params_t, bus_33mhz, PARAM_BOOL, "bus_33mhz"),
+};
+static const object_build_ops_t iosb_build = {.fields = iosb_fields,
+                                              .n_fields = sizeof iosb_fields / sizeof iosb_fields[0],
+                                              .construct = iosb_build_construct,
+                                              .destroy = iosb_build_destroy};
 
 const class_desc_t iosb_class = {
     .build = &iosb_build,

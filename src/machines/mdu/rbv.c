@@ -34,6 +34,7 @@
 // (IFR & IER & $7F) is non-zero.
 
 #include "rbv.h"
+#include "description.h"
 
 #include "checkpoint.h"
 #include "irq_controller.h"
@@ -477,7 +478,15 @@ static void rbv_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     rbv_delete(state);
 }
-static const object_build_ops_t rbv_build = {.construct = rbv_build_construct, .destroy = rbv_build_destroy};
+// The RBV's entry
+static const param_field_t rbv_fields[] = {
+    PARAM_FIELD(rbv_params_t, variant, PARAM_INT, "variant"),
+    PARAM_FIELD(rbv_params_t, sense, PARAM_UINT, "sense"),
+};
+static const object_build_ops_t rbv_build = {.fields = rbv_fields,
+                                             .n_fields = sizeof rbv_fields / sizeof rbv_fields[0],
+                                             .construct = rbv_build_construct,
+                                             .destroy = rbv_build_destroy};
 
 const class_desc_t rbv_class = {
     .build = &rbv_build,

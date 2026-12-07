@@ -9,6 +9,7 @@
 // API and the fast-path aliases.
 
 #include "memory_class.h"
+#include "description.h"
 
 #include "addr_format.h"
 #include "cpu.h"
@@ -379,7 +380,18 @@ static void memory_build_destroy(void *state, struct config *cfg) {
     memory_map_delete(state);
 }
 
-static const object_build_ops_t memory_build = {.construct = memory_build_construct, .destroy = memory_build_destroy};
+// The memory map's entry (the ROM's bytes are the description's root `rom`)
+static const param_field_t memory_fields[] = {
+    PARAM_FIELD(memory_params_t, address_bits, PARAM_INT, "address_bits"),
+    PARAM_FIELD(memory_params_t, ram_size, PARAM_UINT, "ram_size"),
+    PARAM_FIELD(memory_params_t, rom_size, PARAM_UINT, "rom_size"),
+    PARAM_FIELD(memory_params_t, bus_err.lo, PARAM_UINT, "bus_err_lo"),
+    PARAM_FIELD(memory_params_t, bus_err.hi, PARAM_UINT, "bus_err_hi"),
+};
+static const object_build_ops_t memory_build = {.fields = memory_fields,
+                                                .n_fields = sizeof memory_fields / sizeof memory_fields[0],
+                                                .construct = memory_build_construct,
+                                                .destroy = memory_build_destroy};
 
 const class_desc_t memory_class = {
     .build = &memory_build,

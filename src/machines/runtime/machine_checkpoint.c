@@ -5,6 +5,7 @@
 // header.
 
 #include "machine_checkpoint.h"
+#include "description.h"
 #include "machine_build.h"
 #include "machine_irq.h"
 
@@ -229,8 +230,17 @@ static void asc_life_power_on(void *self) {
     asc_power_on((asc_t *)self);
 }
 static const object_life_t asc_life = {.save = asc_life_save, .load = asc_life_load, .power_on = asc_life_power_on};
-const object_build_ops_t machine_asc_build_ops = {
-    .construct = asc_build_construct, .destroy = asc_build_destroy, .life = &asc_life};
+// The sound chip's entry
+static const param_field_t asc_fields[] = {
+    PARAM_FIELD(asc_params_t, mix, PARAM_INT, "mix"),
+    PARAM_FIELD(asc_params_t, version, PARAM_UINT, "version"),
+    PARAM_FIELD(asc_params_t, fifo_only, PARAM_BOOL, "fifo_only"),
+};
+const object_build_ops_t machine_asc_build_ops = {.fields = asc_fields,
+                                                  .n_fields = sizeof asc_fields / sizeof asc_fields[0],
+                                                  .construct = asc_build_construct,
+                                                  .destroy = asc_build_destroy,
+                                                  .life = &asc_life};
 
 // Built by the engine (machine_build.h): the companion, with the ADB bus it
 // services as its child (its block keyed under the companion's node).  Its
@@ -287,11 +297,22 @@ static void companion_build_made(const void *params, struct object_emit *e) {
     if (((const machine_companion_params_t *)params)->adb)
         adb_bus_made(e);
 }
-const object_build_ops_t machine_cuda_build_ops = {.construct = companion_build_construct,
+// A companion's entry
+static const param_field_t cuda_fields[] = {
+    PARAM_FIELD(machine_companion_params_t, cuda, PARAM_BOOL, "cuda"),
+    PARAM_FIELD(machine_companion_params_t, adb, PARAM_BOOL, "adb"),
+    PARAM_FIELD(machine_companion_params_t, mode3_clock, PARAM_BOOL, "mode3_clock"),
+    PARAM_FIELD(machine_companion_params_t, fw240, PARAM_BOOL, "fw240"),
+};
+const object_build_ops_t machine_cuda_build_ops = {.fields = cuda_fields,
+                                                   .n_fields = sizeof cuda_fields / sizeof cuda_fields[0],
+                                                   .construct = companion_build_construct,
                                                    .connect = cuda_build_connect,
                                                    .destroy = cuda_build_destroy,
                                                    .made = companion_build_made};
-const object_build_ops_t machine_egret_build_ops = {.construct = companion_build_construct,
+const object_build_ops_t machine_egret_build_ops = {.fields = cuda_fields,
+                                                    .n_fields = sizeof cuda_fields / sizeof cuda_fields[0],
+                                                    .construct = companion_build_construct,
                                                     .connect = egret_build_connect,
                                                     .destroy = egret_build_destroy,
                                                     .made = companion_build_made};
@@ -335,7 +356,14 @@ static void iop_build_made(const void *params, struct object_emit *e) {
     if (((const machine_iop_params_t *)params)->adb)
         adb_bus_made(e);
 }
-const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_construct,
+// An IOP's entry
+static const param_field_t iop_fields[] = {
+    PARAM_FIELD(machine_iop_params_t, kind, PARAM_INT, "kind"),
+    PARAM_FIELD(machine_iop_params_t, adb, PARAM_BOOL, "adb"),
+};
+const object_build_ops_t machine_iop_build_ops = {.fields = iop_fields,
+                                                  .n_fields = sizeof iop_fields / sizeof iop_fields[0],
+                                                  .construct = iop_build_construct,
                                                   .connect = iop_build_connect,
                                                   .destroy = iop_build_destroy,
                                                   .made = iop_build_made};
@@ -510,5 +538,16 @@ static void scsi_bus_build_destroy(void *state, struct config *cfg) {
 static void scsi_bus_build_made(const void *params, struct object_emit *e) {
     scsi_made(e, NULL, ((const machine_scsi_params_t *)params)->own_node);
 }
-const object_build_ops_t machine_scsi_build_ops = {
-    .construct = scsi_bus_build_construct, .destroy = scsi_bus_build_destroy, .made = scsi_bus_build_made};
+// A SCSI bus's entry: what drives it
+static const param_field_t scsi_bus_fields[] = {
+    PARAM_FIELD(machine_scsi_params_t, ncr5380, PARAM_BOOL, "ncr5380"),
+    PARAM_FIELD(machine_scsi_params_t, ncr53c96_hz, PARAM_UINT, "ncr53c96_hz"),
+    PARAM_FIELD(machine_scsi_params_t, bus_master, PARAM_BOOL, "bus_master"),
+    PARAM_FIELD(machine_scsi_params_t, mesh, PARAM_BOOL, "mesh"),
+    PARAM_FIELD(machine_scsi_params_t, own_node, PARAM_BOOL, "own_node"),
+};
+const object_build_ops_t machine_scsi_build_ops = {.fields = scsi_bus_fields,
+                                                   .n_fields = sizeof scsi_bus_fields / sizeof scsi_bus_fields[0],
+                                                   .construct = scsi_bus_build_construct,
+                                                   .destroy = scsi_bus_build_destroy,
+                                                   .made = scsi_bus_build_made};

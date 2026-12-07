@@ -5,6 +5,7 @@
 // Real-Time Clock (RTC) and Parameter RAM emulation for Mac Plus.
 
 #include "rtc.h"
+#include "description.h"
 
 #include "byte_store.h"
 #include "checkpoint.h"
@@ -714,7 +715,18 @@ static void rtc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     rtc_delete(state);
 }
-static const object_build_ops_t rtc_build = {.construct = rtc_build_construct, .destroy = rtc_build_destroy};
+// The clock's entry: its parameter-memory seed and its power-on time (the PRAM defaults table is the model's)
+static const param_field_t rtc_fields[] = {
+    PARAM_FIELD(rtc_params_t, extended, PARAM_BOOL, "extended"),
+    PARAM_FIELD(rtc_params_t, seeded, PARAM_BOOL, "seeded"),
+    PARAM_FIELD(rtc_params_t, seed.keep, PARAM_BYTES, "seed_keep"),
+    PARAM_FIELD(rtc_params_t, seed.set, PARAM_BYTES, "seed_set"),
+    PARAM_FIELD(rtc_params_t, seconds, PARAM_UINT, "seconds"),
+};
+static const object_build_ops_t rtc_build = {.fields = rtc_fields,
+                                             .n_fields = sizeof rtc_fields / sizeof rtc_fields[0],
+                                             .construct = rtc_build_construct,
+                                             .destroy = rtc_build_destroy};
 
 const class_desc_t rtc_class = {
     .build = &rtc_build,

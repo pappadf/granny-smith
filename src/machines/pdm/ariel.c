@@ -21,6 +21,7 @@
 // mode-change, WaitVSync-gated CLUT streams, the V8-convention reduced-depth
 // palette window) this model serves.
 
+#include "description.h"
 #include "pdm.h"
 
 #include "display_class.h" // display_role_ops_t
@@ -238,7 +239,14 @@ static void video_destroy(void *state, config_t *cfg) {
     free(v);
 }
 
-static const object_build_ops_t video_build = {.construct = video_construct, .destroy = video_destroy};
+// The video's entry: its monitor's sense code
+static const param_field_t pdm_video_fields[] = {
+    {.name = "sense", .kind = PARAM_UINT, .offset = 0, .size = sizeof(uint8_t)},
+};
+static const object_build_ops_t video_build = {.fields = pdm_video_fields,
+                                               .n_fields = sizeof pdm_video_fields / sizeof pdm_video_fields[0],
+                                               .construct = video_construct,
+                                               .destroy = video_destroy};
 
 // The scanout as the machine's display (display_role_ops_t).
 static display_t *video_role_display(void *self) {

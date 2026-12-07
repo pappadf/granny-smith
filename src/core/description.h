@@ -93,7 +93,10 @@ const char *desc_str(const desc_node_t *n, const char *key, const char *def);
 // parameters are a plain struct describes them once with a table, and the
 // two directions below move them between the struct and the description.
 
-typedef enum { PARAM_INT, PARAM_UINT, PARAM_BOOL, PARAM_STR } param_kind_t;
+// PARAM_BYTES: a byte array, written as lowercase hex.  PARAM_CSTR: a
+// `const char *` member naming a static string (written, and compared by
+// params_match, but never read back into the struct: params_get refuses it).
+typedef enum { PARAM_INT, PARAM_UINT, PARAM_BOOL, PARAM_STR, PARAM_BYTES, PARAM_CSTR } param_kind_t;
 
 typedef struct param_field {
     const char *name;
@@ -114,6 +117,11 @@ bool params_get(const desc_node_t *n, const param_field_t *fields, size_t n_fiel
 // The same over a VK_MAP value (an element of a list parameter).
 value_t params_value(const param_field_t *fields, size_t n_fields, const void *s);
 bool params_from_value(const value_t *map, const param_field_t *fields, size_t n_fields, void *s);
+// Whether the entry holds exactly the struct `s`'s fields: each the table
+// names present, of its kind and equal.  On a mismatch `*field` (non-NULL)
+// is the first field that differs.
+bool params_match(const desc_node_t *n, const param_field_t *fields, size_t n_fields, const void *s,
+                  const char **field);
 
 // --- Text -------------------------------------------------------------------------
 

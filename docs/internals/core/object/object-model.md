@@ -769,10 +769,12 @@ build reads it, a run-time attach or eject edits it, a checkpoint writes it
   describes them once (`param_field_t`, `PARAM_FIELD`), and
   `params_put` / `params_get` move them between the struct and its entry:
   a slot's seat (`slot_opts_t`), a bay (`machine_storage_dev_t`), the
-  startup device.
+  startup device, and every built object's parameters through its build
+  operations' table (`object_build_ops_t.fields`).
 - **Once built**, every object the build made is an entry with its class
-  (`machine_build_describe`), so the description shows the tree a restore
-  of it will build.
+  and its parameters (`machine_build_describe`), so the description shows
+  the tree a restore of it will build; the restore's dry run checks each
+  entry against the parameters `children()` gives it (`params_match`).
 
 - `children(params, emit)` is **pure**: it names the objects an object has
   for its parameters, in build order -- `object_emit_child`,

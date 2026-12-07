@@ -7,6 +7,7 @@
 // and SWIM (SE/30) controller types.
 
 #include "floppy.h"
+#include "description.h"
 #include "floppy_internal.h"
 #include "log.h"
 #include "memory_iface_sized.h"
@@ -1397,8 +1398,16 @@ static void floppy_build_made(const void *params, struct object_emit *e) {
     for (int i = 0; i < NUM_DRIVES; i++)
         object_emit_entry(e, "drive", i, &floppy_drive_class, NULL);
 }
-static const object_build_ops_t floppy_build = {
-    .construct = floppy_build_construct, .destroy = floppy_build_destroy, .made = floppy_build_made};
+// A floppy controller's entry
+static const param_field_t floppy_fields[] = {
+    PARAM_FIELD(floppy_params_t, type, PARAM_INT, "type"),
+    PARAM_FIELD(floppy_params_t, n_drives, PARAM_INT, "n_drives"),
+};
+static const object_build_ops_t floppy_build = {.fields = floppy_fields,
+                                                .n_fields = sizeof floppy_fields / sizeof floppy_fields[0],
+                                                .construct = floppy_build_construct,
+                                                .destroy = floppy_build_destroy,
+                                                .made = floppy_build_made};
 
 // The controller's drives as core asks them (floppy_role_ops_t).
 static int floppy_role_insert(void *self, int drive, image_t *disk) {

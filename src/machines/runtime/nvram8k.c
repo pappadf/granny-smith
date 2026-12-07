@@ -5,6 +5,7 @@
 // See nvram8k.h.
 
 #include "nvram8k.h"
+#include "description.h"
 
 #include "byte_store.h"
 #include "checkpoint.h"
@@ -203,7 +204,14 @@ static void nvram_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     free(state);
 }
-static const object_build_ops_t nvram_build = {.construct = nvram_build_construct, .destroy = nvram_build_destroy};
+// The store's entry (its defaults table is the model's)
+static const param_field_t nvram_fields[] = {
+    PARAM_FIELD(nvram8k_params_t, blank, PARAM_BOOL, "blank"),
+};
+static const object_build_ops_t nvram_build = {.fields = nvram_fields,
+                                               .n_fields = sizeof nvram_fields / sizeof nvram_fields[0],
+                                               .construct = nvram_build_construct,
+                                               .destroy = nvram_build_destroy};
 
 const class_desc_t nvram8k_class = {
     .build = &nvram_build,

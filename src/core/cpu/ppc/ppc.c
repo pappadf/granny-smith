@@ -6,6 +6,7 @@
 // scheduler and debugger adapters, object class.  The interpreter lives in
 // ppc_run.c; model-specific behavior is discriminated on ppc_t.cpu_model.
 
+#include "description.h"
 #include "ppc_internal.h"
 #include "ppc_jit.h" // g_ppc_decode_gen
 #include "ppc_softfp.h"
@@ -1438,7 +1439,18 @@ static void ppc_build_destroy(void *state, struct config *cfg) {
     ppc_delete(p);
 }
 
-static const object_build_ops_t ppc_build = {.construct = ppc_build_construct, .destroy = ppc_build_destroy};
+// The CPU's entry
+static const param_field_t ppc_fields[] = {
+    PARAM_FIELD(ppc_params_t, model, PARAM_INT, "model"),
+    PARAM_FIELD(ppc_params_t, set_identity, PARAM_BOOL, "set_identity"),
+    PARAM_FIELD(ppc_params_t, pvr, PARAM_UINT, "pvr"),
+    PARAM_FIELD(ppc_params_t, hid1, PARAM_UINT, "hid1"),
+    PARAM_FIELD(ppc_params_t, tb_hz, PARAM_UINT, "tb_hz"),
+};
+static const object_build_ops_t ppc_build = {.fields = ppc_fields,
+                                             .n_fields = sizeof ppc_fields / sizeof ppc_fields[0],
+                                             .construct = ppc_build_construct,
+                                             .destroy = ppc_build_destroy};
 
 PPC_CLASS(ppc_cpu_class, "ppc601", "The main CPU, a PowerPC 601: registers and execution state");
 PPC_CLASS(ppc_cpu_class_604, "ppc604", "The main CPU, a PowerPC 604: registers and execution state");

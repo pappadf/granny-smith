@@ -25,6 +25,7 @@
 #include "card_slots.h"
 #include "card_view.h"
 #include "config_space.h"
+#include "description.h"
 #include "display.h"
 #include "display_class.h"
 #include "log.h"
@@ -490,8 +491,22 @@ static void card_connect(struct object *self, config_t *cfg) {
         c->kind->connect_scsi_bus(c->dev, bus, cfg);
 }
 
-static const object_build_ops_t pci_card_build = {
-    .children = card_children, .construct = card_construct, .connect = card_connect, .destroy = card_destroy};
+// A card's entry: its seat
+static const param_field_t pci_card_fields[] = {
+    PARAM_FIELD(pci_card_params_t, seat.slot, PARAM_INT, "slot"),
+    PARAM_FIELD(pci_card_params_t, seat.card, PARAM_STR, "card"),
+    PARAM_FIELD(pci_card_params_t, seat.video_mode, PARAM_STR, "video_mode"),
+    PARAM_FIELD(pci_card_params_t, seat.rom, PARAM_STR, "rom"),
+    PARAM_FIELD(pci_card_params_t, seat.monitor, PARAM_STR, "monitor"),
+    PARAM_FIELD(pci_card_params_t, seat.sense, PARAM_UINT, "sense"),
+    PARAM_FIELD(pci_card_params_t, seat.connected, PARAM_BOOL, "connected"),
+};
+static const object_build_ops_t pci_card_build = {.fields = pci_card_fields,
+                                                  .n_fields = sizeof pci_card_fields / sizeof pci_card_fields[0],
+                                                  .children = card_children,
+                                                  .construct = card_construct,
+                                                  .connect = card_connect,
+                                                  .destroy = card_destroy};
 
 // The class every card's is named after (card_slot_class_named).
 static const class_desc_t pci_card_class = {
@@ -666,8 +681,17 @@ static void slot_destroy(void *state, config_t *cfg) {
     free(s);
 }
 
-static const object_build_ops_t pci_slot_build = {
-    .children = slot_children, .construct = slot_construct, .destroy = slot_destroy};
+// A slot's entry: what it seats
+static const param_field_t pci_slot_fields[] = {
+    PARAM_FIELD(pci_slot_params_t, plan.seat.card, PARAM_STR, "card"),
+    PARAM_FIELD(pci_slot_params_t, plan.seat.empty, PARAM_BOOL, "empty"),
+    PARAM_FIELD(pci_slot_params_t, definite, PARAM_BOOL, "definite"),
+};
+static const object_build_ops_t pci_slot_build = {.fields = pci_slot_fields,
+                                                  .n_fields = sizeof pci_slot_fields / sizeof pci_slot_fields[0],
+                                                  .children = slot_children,
+                                                  .construct = slot_construct,
+                                                  .destroy = slot_destroy};
 
 // --- soldered function -------------------------------------------------------
 //

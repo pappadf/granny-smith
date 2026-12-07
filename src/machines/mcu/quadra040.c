@@ -6,6 +6,7 @@
 // quadra040.h.
 
 #include "quadra040.h"
+#include "description.h"
 
 #include "card_slots.h"
 #include "consistency.h"
@@ -81,7 +82,14 @@ static void yancc_build_destroy(void *state, config_t *cfg) {
     nubus_decode_free(y->slots);
     free(y);
 }
-static const object_build_ops_t yancc_build = {.construct = yancc_build_construct, .destroy = yancc_build_destroy};
+// The bridge's entry: which chip it is
+static const param_field_t yancc_fields[] = {
+    {.name = "chip", .kind = PARAM_CSTR, .offset = 0, .size = sizeof(const char *)},
+};
+static const object_build_ops_t yancc_build = {.fields = yancc_fields,
+                                               .n_fields = sizeof yancc_fields / sizeof yancc_fields[0],
+                                               .construct = yancc_build_construct,
+                                               .destroy = yancc_build_destroy};
 
 static const class_desc_t yancc_class = {
     .build = &yancc_build,
@@ -135,7 +143,18 @@ static void dafb_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     dafb_delete(state);
 }
-static const object_build_ops_t dafb_build = {.construct = dafb_build_construct, .destroy = dafb_build_destroy};
+// DAFB's entry
+static const param_field_t dafb_fields[] = {
+    PARAM_FIELD(dafb_params_t, video.vram_size, PARAM_UINT, "vram_size"),
+    PARAM_FIELD(dafb_params_t, video.version, PARAM_UINT, "version"),
+    PARAM_FIELD(dafb_params_t, video.ac842a, PARAM_BOOL, "ac842a"),
+    PARAM_FIELD(dafb_params_t, video.antelope, PARAM_BOOL, "antelope"),
+    PARAM_FIELD(dafb_params_t, sense, PARAM_UINT, "sense"),
+};
+static const object_build_ops_t dafb_build = {.fields = dafb_fields,
+                                              .n_fields = sizeof dafb_fields / sizeof dafb_fields[0],
+                                              .construct = dafb_build_construct,
+                                              .destroy = dafb_build_destroy};
 static const object_life_t dafb_node_life = {
     .save = dafb_life_save, .load = dafb_life_load, .power_on = dafb_life_power_on};
 

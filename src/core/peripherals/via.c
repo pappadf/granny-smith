@@ -12,6 +12,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "cpu.h"
+#include "description.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "object.h"
@@ -1404,7 +1405,16 @@ static void via_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     via_delete(state);
 }
-static const object_build_ops_t via_build = {.construct = via_build_construct, .destroy = via_build_destroy};
+// A VIA's entry
+static const param_field_t via_fields[] = {
+    PARAM_FIELD(via_params_t, freq_factor, PARAM_UINT, "freq_factor"),
+    PARAM_FIELD(via_params_t, strap_low, PARAM_BYTES, "strap_low"),
+    PARAM_FIELD(via_params_t, exact_clock_hz, PARAM_UINT, "exact_clock_hz"),
+};
+static const object_build_ops_t via_build = {.fields = via_fields,
+                                             .n_fields = sizeof via_fields / sizeof via_fields[0],
+                                             .construct = via_build_construct,
+                                             .destroy = via_build_destroy};
 
 const class_desc_t via_class = {
     .build = &via_build,

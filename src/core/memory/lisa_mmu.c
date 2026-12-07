@@ -24,6 +24,7 @@
 //    source is authoritative.)
 
 #include "lisa_mmu.h"
+#include "description.h"
 
 #include "checkpoint.h" // system_{read,write}_checkpoint_data are macros
 #include "cpu.h"
@@ -1333,7 +1334,13 @@ static void lisa_mmu_build_destroy(void *state, struct config *cfg) {
         memory_map_set_lisa_mmu(cfg->memory_map, NULL);
     lisa_mmu_delete(state);
 }
-static const object_build_ops_t lisa_mmu_build = {.construct = lisa_mmu_build_construct,
+// The Lisa MMU's entry
+static const param_field_t lisa_mmu_fields[] = {
+    PARAM_FIELD(lisa_mmu_params_t, ram_high, PARAM_BOOL, "ram_high"),
+};
+static const object_build_ops_t lisa_mmu_build = {.fields = lisa_mmu_fields,
+                                                  .n_fields = sizeof lisa_mmu_fields / sizeof lisa_mmu_fields[0],
+                                                  .construct = lisa_mmu_build_construct,
                                                   .destroy = lisa_mmu_build_destroy};
 
 const class_desc_t lisa_mmu_class = {

@@ -8,6 +8,7 @@
 // their own.  The pacing attributes are mirrors of the host's setting, whose
 // reads, validation and writes live in pacing.c with the root `pacing` node.
 
+#include "description.h"
 #include "scheduler.h"
 #include "scheduler_internal.h"
 
@@ -332,7 +333,14 @@ static void scheduler_build_destroy(void *state, struct config *cfg) {
     scheduler_delete(state);
 }
 
-static const object_build_ops_t scheduler_build = {.construct = scheduler_build_construct,
+// The scheduler's entry
+static const param_field_t scheduler_fields[] = {
+    PARAM_FIELD(scheduler_params_t, frequency, PARAM_UINT, "frequency"),
+    PARAM_FIELD(scheduler_params_t, cpi, PARAM_UINT, "cpi"),
+};
+static const object_build_ops_t scheduler_build = {.fields = scheduler_fields,
+                                                   .n_fields = sizeof scheduler_fields / sizeof scheduler_fields[0],
+                                                   .construct = scheduler_build_construct,
                                                    .destroy = scheduler_build_destroy};
 
 const class_desc_t scheduler_class = {

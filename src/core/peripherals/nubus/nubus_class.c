@@ -21,6 +21,7 @@
 #include "card_slots.h"
 #include "card_view.h"
 #include "declrom.h"
+#include "description.h"
 #include "display.h"
 #include "display_class.h"
 #include "log.h"
@@ -355,7 +356,20 @@ static void card_destroy(void *state, config_t *cfg) {
     free(o);
 }
 
-static const object_build_ops_t nubus_card_build = {.construct = card_construct, .destroy = card_destroy};
+// A card's entry: its seat
+static const param_field_t nubus_card_fields[] = {
+    PARAM_FIELD(nubus_card_params_t, seat.slot, PARAM_INT, "slot"),
+    PARAM_FIELD(nubus_card_params_t, seat.card, PARAM_STR, "card"),
+    PARAM_FIELD(nubus_card_params_t, seat.video_mode, PARAM_STR, "video_mode"),
+    PARAM_FIELD(nubus_card_params_t, seat.rom, PARAM_STR, "rom"),
+    PARAM_FIELD(nubus_card_params_t, seat.monitor, PARAM_STR, "monitor"),
+    PARAM_FIELD(nubus_card_params_t, seat.sense, PARAM_UINT, "sense"),
+    PARAM_FIELD(nubus_card_params_t, seat.connected, PARAM_BOOL, "connected"),
+};
+static const object_build_ops_t nubus_card_build = {.fields = nubus_card_fields,
+                                                    .n_fields = sizeof nubus_card_fields / sizeof nubus_card_fields[0],
+                                                    .construct = card_construct,
+                                                    .destroy = card_destroy};
 
 // The class every card's is named after (card_slot_class_named).
 static const class_desc_t nubus_card_class = {.name = "nubus_card",
@@ -477,8 +491,17 @@ static void slot_destroy(void *state, config_t *cfg) {
     free(s);
 }
 
-static const object_build_ops_t nubus_slot_build = {
-    .children = slot_children, .construct = slot_construct, .destroy = slot_destroy};
+// A slot's entry: what it seats
+static const param_field_t nubus_slot_fields[] = {
+    PARAM_FIELD(nubus_slot_params_t, plan.seat.card, PARAM_STR, "card"),
+    PARAM_FIELD(nubus_slot_params_t, plan.seat.empty, PARAM_BOOL, "empty"),
+    PARAM_FIELD(nubus_slot_params_t, definite, PARAM_BOOL, "definite"),
+};
+static const object_build_ops_t nubus_slot_build = {.fields = nubus_slot_fields,
+                                                    .n_fields = sizeof nubus_slot_fields / sizeof nubus_slot_fields[0],
+                                                    .children = slot_children,
+                                                    .construct = slot_construct,
+                                                    .destroy = slot_destroy};
 
 static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .role = "nubus_slot",
