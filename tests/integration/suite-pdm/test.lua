@@ -109,7 +109,7 @@ local function bart_exists()
 end
 
 -- Shared post-boot facts + the two goldens for one model row.
-local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
+local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about, monitor)
     local t0 = machine.scheduler.host_user_ns
     boot_pdm_75(model, ram_kb, id)
     assert(machine.id == model, F"${model}: machine.id != ${model}")
@@ -126,6 +126,22 @@ local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
     -- ...and, read the same way, what the ROM concluded about BART.
     assert(bart_exists() == want_bart, F"${model}: BARTExists ${bart_exists()}, want ${want_bart}")
     mac.check_ex(finder, 0, 440, 20, 640)
+    if monitor then
+        -- The picture ON THE MONITOR: the bus's bytes through the 13" RGB's
+        -- response (ariel.c pdm_monitors, pdm_gamma.h), which takes the
+        -- driver's "Mac Std Gamma" pre-correction back out.  When adopted, every
+        -- pixel of this golden equalled Apple's standard 8-bit palette colour
+        -- for its framebuffer index, checked one by one -- e.g. index 129
+        -- ($66 gray) reads 102 here and 135 on the bus.
+        if mac.REGEN_MODE == "1" then
+            recorder.snapshot(monitor)
+        else
+            local shot = F"${vars.WORK_DIR}/monitor.png"
+            recorder.snapshot(shot)
+            local at = files.path_compare(shot, monitor)
+            assert(at == -1, F"${model}: the monitor picture differs from ${monitor} at byte ${at}")
+        end
+    end
     -- About This Macintosh: the Gestalt machine name end-to-end.
     mac.about_box()
     mac.check_about_clock(about)
@@ -142,7 +158,7 @@ end
 -- optional PDS adapter, so the probe faults and the machine boots anyway.
 local function row_6100_75_hd() pdm_75_row("pm6100", 24576, 69, false, 0, "goldens/pm6100-7.5-640x480-finder.png", "goldens/pm6100-7.5-640x480-about.png") end
 -- The disk at id 2, not 0: the startup device follows it.
-local function row_7100_75_hd() pdm_75_row("pm7100", 24576, 106, true, 2, "goldens/pm7100-7.5-640x480-finder.png", "goldens/pm7100-7.5-640x480-about.png") end
+local function row_7100_75_hd() pdm_75_row("pm7100", 24576, 106, true, 2, "goldens/pm7100-7.5-640x480-finder.png", "goldens/pm7100-7.5-640x480-about.png", "goldens/pm7100-7.5-640x480-finder-monitor.png") end
 local function row_8100_75_hd() pdm_75_row("pm8100", 16384, 59, true, 0, "goldens/pm8100-7.5-640x480-finder.png", "goldens/pm8100-7.5-640x480-about.png") end
 
 -- ---- 8100-75-24ac -----------------------------------------------------------

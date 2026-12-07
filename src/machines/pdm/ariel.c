@@ -28,6 +28,7 @@
 #include "log.h"
 #include "machine_build.h"
 #include "monitor_catalog.h"
+#include "pdm_gamma.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -48,13 +49,22 @@ LOG_USE_CATEGORY_NAME("video");
 // The straps this model can present.  Restricted to the eight 3-bit codes
 // on purpose: the monitors Apple distinguished with the EXTENDED sense walk
 // (VGA, GoldFish) need per-line strapping this model does not carry.
+//
+// Each monitor's CRT response is the inverse of the gamma table the ROM's
+// driver loads for it -- measured, not assumed: booting System 7.5 on each
+// strap and comparing every on-screen palette index with Apple's palette, the
+// CLUT matched these tables at every sample, with no error.  The 13" RGB and
+// the colour Portrait get "Mac Std Gamma", the 12" RGB "Mac RGB Gamma", and
+// the monochrome Portrait (whose driver runs the screen as a gray ramp)
+// "Mac Gray Gamma".  A monitor's response is physical: it stays fixed when
+// software loads another table (the Monitors control panel), as on a real CRT.
 const pdm_monitor_kind_t pdm_monitors[] = {
-    {"hires",          "13in_rgb",            0x6u          },
-    {"portrait",       "15in_portrait",       0x1u          },
-    {"portrait_color", "15in_portrait_color", 0x5u          },
-    {"rubik",          "12in_rgb",            0x2u          },
-    {"none",           "none",                PDM_SENSE_NONE},
-    {NULL,             NULL,                  0             },
+    {"hires",          "13in_rgb",            0x6u,           pdm_crt_std },
+    {"portrait",       "15in_portrait",       0x1u,           pdm_crt_gray},
+    {"portrait_color", "15in_portrait_color", 0x5u,           pdm_crt_std },
+    {"rubik",          "12in_rgb",            0x2u,           pdm_crt_rgb },
+    {"none",           "none",                PDM_SENSE_NONE, NULL        },
+    {NULL,             NULL,                  0,              NULL        },
 };
 
 // hw_profile_t.builtin_video (machine_profile.h).  Two thin adapters over
@@ -161,7 +171,17 @@ void pdm_video_update(pdm_video_t *v) {
     v->display.format = f;
     v->display.par_w = 0;
     v->display.par_h = 0;
-    v->display.crt_response = NULL;
+    // The attached monitor's response, at every depth: at 16 bpp the CLUT is
+    // bypassed and the raw pixel reaches the CRT uncorrected, which is what
+    // the monitor then shows.
+    const uint8_t(*response)[256] = NULL;
+    for (const pdm_monitor_kind_t *m = pdm_monitors; m->id; m++)
+        if (m->sense == v->sense)
+            response = m->crt_response;
+    if (v->display.crt_response != response) {
+        v->display.crt_response = response;
+        v->display.response_dirty = true;
+    }
     uint32_t stride = w * display_bpp(f) / 8u;
 
     // The blank bit stops syncs; the monitor shows black.  Presenting a

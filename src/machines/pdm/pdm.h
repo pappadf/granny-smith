@@ -216,6 +216,10 @@ typedef struct pdm_monitor_kind {
     const char *id; // config token ("hires", "none", ...)
     const char *monitor; // its shared catalogue id (monitor_catalog.h)
     uint8_t sense; // the 3-bit strap this monitor presents
+    // The monitor's CRT response (display_t.crt_response): the inverse of the
+    // gamma table the ROM's driver pre-corrects this monitor's CLUT with
+    // (pdm_gamma.h).  NULL = identity (no monitor).
+    const uint8_t (*crt_response)[256];
 } pdm_monitor_kind_t;
 
 // Straps this model can express.  Only the eight 3-bit codes are reachable:
