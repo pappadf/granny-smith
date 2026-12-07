@@ -61,8 +61,8 @@ Behind AMIC's decode, two datapaths have their own modules:
 
 Reused models: the behavioral **Cuda** (`core/peripherals/cuda.c`, the same
 341S0788 firmware 2.37 part) on the pseudo-VIA1 shift-register transport;
-the Tier-1 **6522** core; the shared **NuBus** bus controller and card
-drivers (`core/peripherals/nubus/`) behind BART; the shared **floppy**
+the Tier-1 **6522** core; the shared **NuBus** slots and card models
+(`core/peripherals/nubus/`) behind BART; the shared **floppy**
 module (`core/peripherals/floppy.c`) for the drive and its media.  MACE
 is a stub in `amic.c` until a real model lands.
 

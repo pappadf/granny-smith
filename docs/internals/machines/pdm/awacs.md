@@ -66,8 +66,8 @@ golden WAV sample-exactly.
 
 ## Object surface
 
-`machine.sound`: `sample_rate`, `out_enabled`, `frames` (output halves
+`machine.board.amic.sound`: `sample_rate`, `out_enabled`, `frames` (output halves
 rendered), `peak` (loudest |sample| since power-on), `match` (golden-WAV
-compare) — plus the shared `machine.sound.capture` sink.  The host stream
+compare) — plus the shared `machine.board.amic.sound.capture` sink.  The host stream
 opens at 44 100 Hz (the AWACS master-clock family rate), so a capture
 armed before the chime stays valid for golden matching.

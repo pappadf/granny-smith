@@ -55,7 +55,7 @@ shared `board_io` engine runs the I/O island at $50000000
 is not adopted: no MEMC startup records are measured.
 
 The Centris 610's FPU is absent through `hw_profile_t.fpu_absent`, which
-`m68k_board_build_core` passes to `cpu_init_fpu`: every FPU instruction then
+`profile_has_fpu` turns into the CPU's `fpu` parameter (`runtime/m68k_board.c`): every FPU instruction then
 takes the F-line trap and the System's software floating point runs.
 
 **The MEMCjr boards.** `memc_board_desc_t.chip` selects the memory
@@ -129,9 +129,9 @@ MEMCjr and PrimeTime timing. A MEMCjr board differs from a MEMC one in:
 field counts 4 MB. A populated bank decodes from its start up to the next
 populated bank above it, or 64 MB, and mirrors its size through that span:
 the boot ROM sizes a bank by parking it on a 64 MB boundary and looking for
-the repeat, then stitches the banks contiguous. Before a remap the pages the
-last mapping reached (`ram_extent`, seeded to the whole 640 MB span at the
-layout and the `/RESET` re-arm) are cleared, so a moved bank leaves no stale
+the repeat, then stitches the banks contiguous. The banks are windows
+of the board's RAM claim (`m68k_board_ram_claim`, over the whole 640 MB
+span), and a remap re-decodes all of it, so a moved bank leaves no stale
 image. A bank register landing while the ROM overlay is armed remaps
 nothing; the overlay drop maps the banks as they then stand. A RAM total
 that is no SIMM population of the board is presented as one bank. Register
@@ -162,14 +162,19 @@ port (`scsi_53c96_set_bus_master`: PDM, TNT) have no residual.
 ## 4. Object-model / shell surface
 
 Nothing family-specific: the machine's devices appear under the usual
-`machine.*` nodes (`machine.scsi`, `machine.floppy`, `machine.nubus`).
+`machine.*` nodes (`machine.scsi`, `machine.floppy`,
+`machine.board.nubus_bridge` — the Kiwi and its slots).
 
 ## 5. Checkpointing
 
-The `memc` part saves the overlay state, the MEMC and Kiwi register
-files, the MEMCjr per-bank latch bits, the slot-IRQ mask, the SONIC byte
-latch and the IOSB; the MEMCjr boards' Cuda is its own `cuda` part; a restore
-re-applies the bank map through the overlay drop. The DAFB's monitor strap
+Each object the build makes has its own block, keyed by its path
+([checkpointing.md](../../core/checkpointing.md)).  The board's
+(`machine.board`, `memc_board_save`) holds the overlay flag, the memory
+controller's register file, the MEMCjr per-bank latch bits, the slot-IRQ
+mask and the SONIC byte latch; the Kiwi, the IOSB (`machine.iosb`) and the
+MEMCjr boards' Cuda (`machine.cuda`) save their own.  The board's load marks
+the overlay's decode stale, and a dropped overlay's RAM decodes from the
+loaded banks. The DAFB's monitor strap
 is the description's built-in sense. `suite-memc`'s
 `q800-checkpoint` row round-trips a booted Finder, `suite-memcjr`'s
 `q605-checkpoint` the MEMCjr side.

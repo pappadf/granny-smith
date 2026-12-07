@@ -11,10 +11,12 @@ protocol verified against the rev-H boot ROM (`Lisa Boot ROM RM248.{K,S,M}`).
 
 ## How it attaches
 
-The COPS is not memory-mapped; it lives behind **VIA1**. `lisa.c` routes VIA1's
-output callback to `cops_via_output()` and the COPS drives VIA1 input pins
-(`via_input`, `via_input_c`) — so the model acts only on real VIA pin traffic,
-never on guest memory.
+The COPS is not memory-mapped; it lives behind **VIA1**. `lisa.c` hands VIA1's
+port-B output to `cops_via_output()` and connects port A's written pulse to
+`cops_via_written()`, and the COPS drives VIA1 input pins through its host
+side (`cops_host_ops_t`, which `lisa.c` implements with `via_input` and
+`via_input_c`) — so the model acts only on real VIA pin traffic, never on
+guest memory.
 
 ## Protocol (host ↔ COPS)
 
@@ -99,20 +101,21 @@ quadrature — which is exactly what `cops_inject_mouse` feeds.
   next mouse tick, as the real COPS reports counted edges) and, on a button-state
   change, queue the button keycode.
 
-These are wired generically: `machine.h`'s `hw_profile_t.input_key /
-input_mouse_move / input_mouse_button` hooks let the standard `keyboard` /
-`mouse` object methods (`keyboard.press`, `mouse.move`, `mouse.click`) route to
-the Lisa COPS (via `system_input_*` in `system.c`) instead of the default Mac
-ADB/Toolbox path — which is untouched, so Mac machines are unaffected.
+These are wired generically: the cops class has the role
+`input_controller`, and its `host_input_ops_t` (`host_input.h`, the class's
+role operations: `key`, `key_raw`, `mouse_move`, `mouse_button`) let the
+standard `keyboard` / `mouse` object methods (`keyboard.press`, `mouse.move`,
+`mouse.click`) route to the Lisa COPS (via `system_input_*` in `system.c`)
+instead of the default Mac ADB/Toolbox path — which is untouched, so Mac
+machines are unaffected.
 Those objects sit at `machine.input.keyboard` / `machine.input.mouse`, the path
 they have on every machine; a Lisa has no ADB, so the COPS's
-`host_input_ops_t` (`label` / `doc`; the cops class is the machine's
-`input_controller`) make the node read **COPS** in the device list
+`host_input_ops_t` (`label` / `doc`) make the node read **COPS** in the device list
 ("COPS microcontroller: keyboard and mouse") rather than "ADB".
-`input_key` takes an **ADB raw keycode**, the model's universal key
-identity; `lisa_keymap.c` translates it to a COPS keycode. A fourth hook,
-`input_key_raw`, carries a COPS wire byte verbatim for the rows that are
-testing the wire (`keyboard.raw`), and is NULL on every Mac.  Verified:
+`key` takes an **ADB raw keycode**, the model's universal key
+identity; `lisa_keymap.c` translates it to a COPS keycode. `key_raw`
+carries a COPS wire byte verbatim for the rows that are testing the wire
+(`keyboard.raw`); a Mac has no input controller.  Verified:
 keycodes and `[$00,dx,dy]` reports are delivered to and consumed by the OS's
 COPS state machine, and `MouseMovement` updates the OS cursor globals.  (Note: the
 Lisa boot **menu** is mouse-driven — its input loop watches for the mouse-button
@@ -133,13 +136,15 @@ guest that did would see a stopped clock.
 
 A `$2x` mode byte with `p = 0` (`$20`, `$21`, `$23`: the OS's `PowerDown`,
 the boot ROM's `PowerOff`) **switches the machine off**: the COPS drops the
-ON line (`supply_off`, checkpointed with the COPS) and calls the machine's
-handler, `lisa_power_down` in `lisa.c`, which holds the CPU
+ON line (`supply_off`, checkpointed with the COPS) and pulses its power-off
+output (`cops_power_off`), which `lisa.c` connects to `lisa_power_down`; that
+holds the CPU
 (`cpu_power_off`: stopped, levels 1–6 masked), ends the run in progress and
 emits a `power` state event; the web UI's status bar then says "Powered
-off". `machine.power.state` reads `on`/`off`; `machine.power.on` (or
+off". `machine.cops.power.state` reads `on`/`off`; `machine.cops.power.on` (or
 `machine.restart`) power-cycles the machine, keeping parameter memory and
-media, and `lisa_power_on` tells the COPS the supply is back. The `$23`
+media, and the COPS's power-on (`lisa_cops_life_power_on`) tells it the
+supply is back (`cops_power_restored`). The `$23`
 wake-up alarm is not modelled: the machine stays off. Before this the CPU
 went on looping in the OS with a black screen.
 
