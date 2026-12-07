@@ -23,7 +23,7 @@
 
 #include "m68k_board.h"
 #include "machine.h"
-#include "mdu.h" // mdu_substrate + mdu_board_t
+#include "mdu.h" // mdu_family + mdu_board_t
 #include "slot_tables.h"
 #include "system_internal.h"
 
@@ -144,7 +144,7 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
     // through its own PMMU tables.
     nubus_decode_claim_mode24(slots, bank_a_size);
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -250,7 +250,7 @@ static void iici_memory_layout(iici_state_t *st, struct nubus_decode *slots) {
 static const uint32_t iici_ram_options_kb[] = {1024,  2048,  4096,  5120,  8192,  16384,  17408, 20480,
                                                32768, 65536, 66560, 69632, 81920, 131072, 0};
 
-// IIci board: the shared mdu_substrate reads its data descriptor + VIA1 hooks
+// IIci board: the shared mdu_family reads its data descriptor + VIA1 hooks
 // + the address decode.
 // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 1/0/1/1 for the
 // production (no Parity Generator Card) IIci -- mask $56, value $46 per
@@ -294,6 +294,6 @@ const hw_profile_t machine_iici = {
     .nubus_slots = iici_slots,
 
     .pram = &pram_defaults_iici,
-    .substrate = &mdu_substrate, // shared MDU+RBV-family substrate
+    .family = &mdu_family, // the MDU+RBV family
     .board = &iici_board,
 };

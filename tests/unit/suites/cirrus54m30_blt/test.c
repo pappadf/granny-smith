@@ -134,7 +134,6 @@ static pci_device_t *g_dev;
 static const memory_interface_t *g_win;
 static void *g_wctx;
 
-static machine_substrate_t g_substrate;
 static hw_profile_t g_profile;
 static config_t g_cfg;
 
@@ -209,7 +208,6 @@ static void cfg_write32(uint32_t reg, uint32_t value) {
 }
 
 static void rig_setup(void) {
-    g_profile.substrate = &g_substrate;
     g_cfg.machine = &g_profile;
     g_bus = pci_bus_create(&g_cfg, "bandit1", 1);
     pci_bus_add_window(g_bus, PCI_SPACE_MEM, WIN_MAP, WIN_SIZE, WIN_MAP, 0xFFFFFFFFu, "pci-mem");

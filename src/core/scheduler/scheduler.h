@@ -316,7 +316,14 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
 // the thread emulates nearly all of the time.
 void scheduler_set_turbo_slice(double secs);
 
-// Run one VBL frame-unit: pulse the machine's VBL line (trigger_vbl) then run
+// The frame tick: a pulse fired at the start of every VBL frame-unit
+// (scheduler_run_frame).  The board connects it, in its family's connect, to
+// what turns it into the machine's 60.15 Hz interrupt.  Unconnected (a unit
+// suite), nothing happens.
+struct pulse;
+struct pulse *scheduler_frame(struct scheduler *s);
+
+// Run one VBL frame-unit: fire the frame tick (scheduler_frame) then run
 // exactly one VBL period of emulated time.  This is the atomic unit shared by
 // every target's run loop — web2's scheduler_main_loop() calls it once per
 // host-clock VBL, the headless pump calls it once per synthetic tick — so the

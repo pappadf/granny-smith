@@ -111,7 +111,7 @@ void av_psc_level_source(av_psc_t *psc, int level, int bit, bool active);
 // Latch a pulse source on L3-L6 (60.15 Hz → L6 b0); cleared by IR write.
 void av_psc_level_latch(av_psc_t *psc, int level, int bit);
 
-// The 60.15 Hz tick (wired from the substrate VBL callback).
+// The 60.15 Hz tick (from the board's frame tick, av_vbl).
 void av_psc_tick60(av_psc_t *psc);
 
 // === DSP + Singer wiring ====================================================

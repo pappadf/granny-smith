@@ -12,7 +12,6 @@
 #include "machine_checkpoint.h"
 #include "mcu.h"
 
-#include "mac_host_io.h"
 #include "machine.h"
 #include "slot_tables.h"
 #include "system_internal.h"
@@ -79,7 +78,7 @@ static const uint32_t q700_ram_options_kb[] = {4096, 8192, 20480, 36864, 69632, 
 // aligned with slot E (a PDS card precludes a NuBus card there — not modeled
 // as a constraint in v1).  The built-in DAFB video is pseudo-slot 9: its
 // declaration ROM lives in the system ROM and its apertures are mapped
-// directly by the substrate, so it is not a card on this bus.
+// directly by the family, so it is not a card on this bus.
 static const nubus_slot_decl_t q700_nubus_slots[] = {
     {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 1},
     {.slot = 0xE, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot E", .fill_order = 2},
@@ -127,6 +126,6 @@ const hw_profile_t machine_q700 = {
     .nubus_slots = q700_nubus_slots,
 
     .pram = &pram_defaults_iifx,
-    .substrate = &mcu_substrate,
+    .family = &mcu_family,
     .board = &q700_board,
 };

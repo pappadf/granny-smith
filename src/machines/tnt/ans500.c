@@ -126,6 +126,6 @@ const hw_profile_t machine_ans500 = {
     .pci_slots = ans_pci_slots,
     .pci_bus_places = tnt_pci_bus_places,
 
-    .substrate = &tnt_substrate,
+    .family = &tnt_family,
     .board = &ans500_board,
 };

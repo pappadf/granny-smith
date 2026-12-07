@@ -18,7 +18,7 @@
 //   * No buffer-select handling on VIA1 PA6 (no built-in framebuffer).
 //
 // The family-shared lifecycle + I/O dispatch live in glue.c and glue_io.c
-// (the GLUE substrate); this file is the IIcx's per-machine deltas (board descriptor +
+// (the GLUE family); this file is the IIcx's per-machine deltas (board descriptor +
 // VIA/ID hooks) on top of it.  iix.c reuses these via iicx_internal.h.
 
 #include "glue.h"
@@ -92,7 +92,7 @@ void iicx_memory_layout_tail(glue_state_t *st, struct nubus_decode *slots) {
     else
         nubus_decode_claim_mode24(slots, memory_ram_size(cfg->memory_map));
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -146,7 +146,7 @@ static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed) {
     }
 }
 
-// (VBL is the default GLUE NuBus VBL in glue_substrate — CA1 heartbeat +
+// (VBL is the default GLUE NuBus VBL of the GLUE family (glue_vbl) — CA1 heartbeat +
 // nubus_tick_vbl; the per-card on_vbl handler raises slot IRQs.  No override.)
 
 // ============================================================
@@ -237,6 +237,6 @@ const hw_profile_t machine_iicx = {
     .nubus_slots = iicx_slots,
 
     .pram = &pram_defaults_mac_ii,
-    .substrate = &glue_substrate, // shared GLUE-family substrate
+    .family = &glue_family, // the GLUE family
     .board = &iicx_board,
 };

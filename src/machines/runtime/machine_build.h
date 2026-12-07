@@ -37,7 +37,7 @@
 // --- Building ---------------------------------------------------------------
 
 // The root step and its parameters, machine_build and machine_build_params_t,
-// are declared with the substrate (machine_profile.h), which the system calls
+// are declared with the profile (machine_profile.h), which the system calls
 // them through.
 
 // The machine under construction: valid during machine_build, for a class's

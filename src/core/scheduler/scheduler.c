@@ -646,6 +646,10 @@ static bool scheduler_restore_saved_ok(const struct scheduler *s, checkpoint_t *
     return false;
 }
 
+pulse_t *scheduler_frame(struct scheduler *s) {
+    return s ? &s->frame : NULL;
+}
+
 void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu) {
     GS_ASSERT(s != NULL);
     if (!cpu) {
@@ -1500,7 +1504,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // scheduled event so its interrupt can wake the CPU.  Idle time consumes
         // the cycle budget but executes no instructions (the correct behaviour).
         if (cpu->is_stopped(cpu->ctx)) { // Take any interrupt already pending at entry FIRST — e.g. the VBL,
-            // which trigger_vbl asserts just before this loop for only a short
+            // which the frame tick asserts just before this loop for only a short
             // retrace window.  Advancing to the next event before checking could
             // skip past (and clear) that window, dropping the heartbeat.
             cpu->poll_interrupt(cpu->ctx);
@@ -1720,7 +1724,7 @@ void scheduler_run_frame(struct scheduler *restrict s, config_t *config, const h
     scheduler_apply_pacing(s, pacing);
 
     if (s->saved.frame_cycles_left == 0) {
-        trigger_vbl(config);
+        pulse_fire(&s->frame, 0);
         // Open a new frame: one VBL period's worth of whole instructions at
         // the effective CPI, converted back to cycles, so a frame that runs
         // to completion consumes exactly that instruction budget's cycles.
@@ -1855,7 +1859,7 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
     now = host_time_ms() / 1000.0; // seconds
 
     // Execute the VBL frame-units the host clock earned this tick.  Each is a
-    // trigger_vbl + one-VBL-period run (scheduler_run_frame) — the same unit the
+    // the frame tick + one-VBL-period run (scheduler_run_frame) — the same unit the
     // headless pump runs, so the guest execution sequence is identical across
     // targets; only how many units a single host tick batches differs.
     crumb_tick_begin((uint32_t)budget.vbls, s->host_secs_per_vbl * 1e6, s->host_secs_per_loop * 1e6,

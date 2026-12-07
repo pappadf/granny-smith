@@ -26,6 +26,8 @@
 #include "debug.h"
 #include "display.h"
 #include "display_class.h"
+#include "floppy.h" // floppy_role_ops_t
+#include "host_input.h" // host_input_ops_t
 #include "image.h"
 #include "image_kind.h"
 #include "io_leaf.h"
@@ -96,7 +98,6 @@ typedef struct lisa_state {
     // host's auto-repeat) or an up with no down is not a key transition, and
     // the COPS must not report one -- the ADB and Plus keyboards suppress the
     // same.  Host-side state, so not checkpointed.
-    bool key_held[128];
 } lisa_state_t;
 
 // Video geometry, 1 bpp MSB-first (docs/reference/machines/lisa/lisa.md §8).  The unmodified Lisa 2 has
@@ -199,7 +200,7 @@ static const lisa_board_desc_t *lisa_board_of(const config_t *cfg) {
 }
 
 // The machine's board (machine.board), for what is handed the machine -- the
-// substrate's hooks and the bays' methods; NULL before it is built.
+// bays' methods; NULL before it is built.
 static lisa_state_t *lisa_st(config_t *cfg) {
     return machine_built_child(cfg, machine_object(), "board");
 }
@@ -284,19 +285,21 @@ static void lisa_video_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t lisa_video_build = {.construct = lisa_video_construct, .destroy = lisa_video_destroy};
 
+// The raster as the machine's display (display_role_ops_t): NULL while the
+// video latch points nowhere a raster can be fetched from.
+static display_t *lisa_video_display(void *self) {
+    return lisa_video_fb_resolve(self);
+}
+static const display_role_ops_t lisa_video_display_role = {.display = lisa_video_display};
+
 static const class_desc_t lisa_video_class = {
     .build = &lisa_video_build,
     .params_size = sizeof(lisa_video_params_t),
     .name = "lisa_video",
     .role = "display",
+    .role_ops = &lisa_video_display_role,
     .doc = "The Lisa's built-in video: the raster fetched out of main RAM where the MMU's video latch points",
 };
-
-// hw_profile_t.display callback — surface the framebuffer on the non-NuBus path.
-static display_t *lisa_display(config_t *cfg) {
-    lisa_state_t *ls = lisa_st(cfg);
-    return ls && ls->video->display.bits ? &ls->video->display : NULL;
-}
 
 // ============================================================
 // Interrupt routing (fixed 68000 IPL levels — docs/reference/machines/lisa/lisa.md §7.1)
@@ -509,29 +512,19 @@ static void lisa_profile_update_lines(lisa_state_t *ls) {
 // 2026-09-21 the up leg was a no-op and only a raw wire byte was accepted, so
 // `keyboard.press("return")` failed with "unknown key" and no chord could
 // hold a modifier.
-static int lisa_input_key(config_t *cfg, int adb_code, bool down) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (!ls)
-        return -1;
+static int cops_input_key(void *self, int adb_code, bool down) {
     uint8_t code = lisa_keycode_for_adb(adb_code);
     if (code == LISA_NO_KEY)
         return -1; // a key this keyboard does not have
-    if (ls->key_held[adb_code] == down)
-        return 0; // no transition: a repeat, or an up without its down
-    ls->key_held[adb_code] = down;
-    cops_inject_key(ls->cops, (uint8_t)(down ? (code | 0x80) : (code & 0x7F)));
-    return 0;
+    return cops_host_key(self, adb_code, code, down);
 }
 
 // A raw COPS byte, direction bit included -- `raw 0xC8` sends $C8 and nothing
 // else.  The boot-menu and Xenix-install rows drive the wire this way because
-// that is what they are testing; it is not a portable key press, and the
-// substrate hook is NULL on every other machine.
-static int lisa_input_key_raw(config_t *cfg, uint8_t byte) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (!ls)
-        return -1;
-    cops_inject_key(ls->cops, byte);
+// that is what they are testing; it is not a portable key press, and no other
+// machine has such an operation.
+static int cops_input_key_raw(void *self, uint8_t byte) {
+    cops_inject_key(self, byte);
     return 0;
 }
 
@@ -543,28 +536,40 @@ static int lisa_input_key_raw(config_t *cfg, uint8_t byte) {
 // regardless of the scaling.  This lets a test place the cursor on a button by
 // pixel coordinate.  mouse.click → the COPS button keycode, which the OS hit-tests
 // against the cursor it has tracked there.
-static int lisa_input_mouse_move(config_t *cfg, int x, int y, const char *mode) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (!ls)
-        return -1;
+static int cops_input_mouse_move(void *self, int x, int y, const char *mode) {
     if (mode && strcmp(mode, "global") == 0) {
         // Absolute: steer the OS cursor to screen pixel (x,y) via the COPS
         // closed-loop warp.  Converges over the next several mouse reports, so the
         // caller follows with scheduler.run.
-        cops_set_warp(ls->cops, x, y);
+        cops_set_warp(self, x, y);
         return 0;
     }
-    cops_inject_mouse(ls->cops, x, y, -1);
+    cops_inject_mouse(self, x, y, -1);
     return 0;
 }
-static int lisa_input_mouse_button(config_t *cfg, bool down, const char *mode) {
+static int cops_input_mouse_button(void *self, bool down, const char *mode) {
     (void)mode;
-    lisa_state_t *ls = lisa_st(cfg);
-    if (!ls)
-        return -1;
-    cops_inject_mouse(ls->cops, 0, 0, down ? 1 : 0);
+    cops_inject_mouse(self, 0, 0, down ? 1 : 0);
     return 0;
 }
+
+// The COPS takes the host's keys and mouse itself (host_input_ops_t).  No
+// key_queue_bytes of its own: keyboard.type takes the default budget.  It
+// used to be 24 bytes (11 unshifted characters), sized as if a whole line
+// landed in the 32-byte COPS response FIFO at once.  It does not:
+// keyboard.type paces transitions 4 ms apart (host_input.c), and the OS
+// drains each byte within ~100 us of its arrival, so the FIFO only ever holds
+// what the guest has not yet read -- a 20-character mixed-case file name (60
+// bytes) arrives intact in LOS's desktop.  A Lisa has no ADB: the device list
+// names what its keys and mouse go through.
+static const host_input_ops_t cops_input_ops = {
+    .key = cops_input_key,
+    .key_raw = cops_input_key_raw,
+    .mouse_move = cops_input_mouse_move,
+    .mouse_button = cops_input_mouse_button,
+    .label = "COPS",
+    .doc = "COPS microcontroller: keyboard and mouse",
+};
 
 // ============================================================
 // Floppy controller (6504A) wiring
@@ -610,21 +615,6 @@ static void lisa_fdir_in(void *ctx, bool asserted) {
     via_input(ls->via1, 1, 4, asserted); // PB4 = FDIR (polled by the ROM)
     ls->l1_floppy = asserted;
     lisa_update_l1(ls); // floppy aggregates to IPL 1 (used by the OS driver)
-}
-
-// hw_profile_t.fd_insert / fd_present — the Lisa uses lisa_fdc, not the floppy object.
-static int lisa_fd_insert(config_t *cfg, int drive, struct image *disk) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (drive != 0 || !ls)
-        return -1; // one Sony drive
-    lisa_fdc_insert(ls->fdc, (image_t *)disk);
-    return 0;
-}
-static bool lisa_fd_present(config_t *cfg, int drive) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (drive != 0)
-        return false; // only drive 0 exists; the others hold nothing
-    return ls && lisa_fdc_disk_present(ls->fdc);
 }
 
 // The ProFile's medium: in (the image belongs to the bay, machine.disk, as
@@ -819,6 +809,13 @@ static const object_life_t lisa_fd_life = {.save = lisa_fd_life_save, .load = li
 // machine.floppy's parameters: the disk-controller ROM id the board reports.
 typedef struct lisa_fd_params {
     uint8_t diskrom; // lisa_board_desc_t.fdc_diskrom (0: the controller's default)
+    // The configuration's startup device is the ProFile: parameter memory
+    // says BootVol = 2 (the parallel-port ProFile) with the checksum left NOT
+    // verifying -- a Lisa whose battery was just replaced.  The boot ROM then
+    // goes to the ProFile instead of stopping at its startup-device screen,
+    // and the OS restores its device table from the boot volume's own
+    // snapshot.  Otherwise the factory content: BootVol = the floppy.
+    bool boot_profile;
 } lisa_fd_params_t;
 
 // Built by the engine (machine_build.h): the 6504A controller over the
@@ -839,6 +836,8 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     // detect (lisa_board_desc_t.fdc_diskrom).
     if (p->diskrom)
         lisa_fdc_set_diskrom(fd->fdc, p->diskrom);
+    if (p->boot_profile)
+        lisa_fdc_pram_init(fd->fdc, 2, false, false); // the configuration's record (a load replaces it)
     scheduler_set_source_object(cfg->scheduler, fd->fdc, self); // the FDC's events are the floppy's
     object_set_label(self, "Floppy");
     object_set_order(self, OBJ_ORDER_FLOPPY);
@@ -869,11 +868,24 @@ static void lisa_fd_build_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t lisa_fd_build = {.construct = lisa_fd_build_construct,
                                                  .destroy = lisa_fd_build_destroy};
 
+// The controller's one Sony drive as core asks it (floppy_role_ops_t).
+static int lisa_fd_role_insert(void *self, int drive, image_t *disk) {
+    if (drive != 0)
+        return -1; // one Sony drive
+    lisa_fdc_insert(((lisa_floppy_t *)self)->fdc, disk);
+    return 0;
+}
+static bool lisa_fd_role_present(void *self, int drive) {
+    return drive == 0 && lisa_fdc_disk_present(((lisa_floppy_t *)self)->fdc);
+}
+static const floppy_role_ops_t lisa_fd_role_ops = {.insert = lisa_fd_role_insert, .present = lisa_fd_role_present};
+
 static const class_desc_t lisa_fd_class = {.build = &lisa_fd_build,
                                            .params_size = sizeof(lisa_fd_params_t),
                                            .life = &lisa_fd_life,
                                            .name = "lisa_fdc",
                                            .role = "floppy_controller",
+                                           .role_ops = &lisa_fd_role_ops,
                                            .members = NULL,
                                            .n_members = 0,
                                            .doc = "The Lisa's floppy controller (a 6504) and its drive"};
@@ -1337,8 +1349,15 @@ static void lisa_cops_life_save(void *self, checkpoint_t *cp) {
 static void lisa_cops_life_load(void *self, checkpoint_t *cp) {
     cops_load((cops_t *)self, cp);
 }
+// Power-on: the free-running CRDY toggle, and the supply is on again after
+// a soft power-off.
 static void lisa_cops_life_power_on(void *self) {
-    cops_power_on((cops_t *)self);
+    cops_t *c = self;
+    cops_power_on(c);
+    if (cops_powered_off(c)) {
+        cops_power_restored(c); // the supply is on again
+        event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"on\"}");
+    }
 }
 static const object_life_t lisa_cops_life = {
     .save = lisa_cops_life_save, .load = lisa_cops_life_load, .power_on = lisa_cops_life_power_on};
@@ -1368,6 +1387,8 @@ static const class_desc_t lisa_cops_class = {
     .build = &lisa_cops_build,
     .life = &lisa_cops_life,
     .name = "cops",
+    .role = "input_controller",
+    .role_ops = &cops_input_ops,
     .doc = "The COPS microcontroller: keyboard, mouse, clock and the power switch",
 };
 
@@ -1433,7 +1454,10 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // Expose the Sony drive so disks can be inserted/ejected at runtime
     // (floppy.drive[0].insert / .eject), e.g. swapping the MacWorks loader
     // disk for its system disk.
-    object_emit_child(e, "floppy", &lisa_fd_class, &(lisa_fd_params_t){.diskrom = board->fdc_diskrom});
+    const storage_bus_decl_t *boot = mac_seed_startup_bus(p->profile, p->opts, NULL);
+    object_emit_child(
+        e, "floppy", &lisa_fd_class,
+        &(lisa_fd_params_t){.diskrom = board->fdc_diskrom, .boot_profile = boot && boot->kind == STORAGE_KIND_PROFILE});
     // The ProFile parallel hard disk
     object_emit_child(e, "disk", &lisa_hd_class, NULL);
 }
@@ -1541,6 +1565,8 @@ static void lisa_setup(struct object *self, config_t *cfg) {
 // The wiring among the core's devices: the VIAs' and the SCC's interrupts and
 // the VIAs' ports, the AppleTalk cable and the ImageWriter on the SCC, the
 // cold-boot IRQ state.
+static void lisa_vbl(void *rx, uint32_t word);
+
 static void lisa_connect(struct object *self, config_t *cfg) {
     lisa_setup(self, cfg); // the family root keeps no state of its own
     lisa_state_t *ls = machine_built_child(cfg, self, "board");
@@ -1577,10 +1603,11 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     // parameter memory to seed AppleTalk's on/off state into, so the profile
     // has no AppleTalk option: the cable is always in.
     machine_serial_connect(cfg, self, ls->scc, true);
+    pulse_connect(scheduler_frame(cfg->scheduler), lisa_vbl, ls); // the frame tick
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t lisa_build = {.children = lisa_children, .connect = lisa_connect};
+static const object_build_ops_t lisa_family = {.children = lisa_children, .connect = lisa_connect};
 
 // ============================================================
 // Checkpoint
@@ -1619,8 +1646,10 @@ static void lisa_vbl_ack(void *source, uint32_t word) {
     }
 }
 
-static void lisa_trigger_vbl(config_t *cfg) {
-    lisa_state_t *ls = lisa_st(cfg);
+// The frame tick (scheduler_frame), connected to the board.
+static void lisa_vbl(void *rx, uint32_t word) {
+    (void)word;
+    lisa_state_t *ls = rx;
     // VBL is an IPL-1 interrupt source (docs/reference/machines/lisa/lisa.md §8) gated by the VTMSK
     // latch ($E01A on / $E018 off).  Real hardware FIREs the video
     // IRQ at the retrace edge and LATCHes it until the CPU services it, so a
@@ -1715,60 +1744,6 @@ static const builtin_video_desc_t lisa_builtin_video = {
     .default_monitor = "lisa_12in",
 };
 
-// The seeding step: with the startup device on the ProFile, parameter memory
-// says BootVol = 2 (the parallel-port ProFile) with the checksum left NOT
-// verifying -- a Lisa whose battery was just replaced.  The boot ROM then
-// goes to the ProFile instead of stopping at its startup-device screen, and
-// the OS restores its device table from the boot volume's own snapshot.
-// "No default" leaves the factory content: BootVol = the floppy.
-static void lisa_seed(config_t *cfg) {
-    lisa_state_t *ls = lisa_st(cfg);
-    const storage_bus_decl_t *bus = mac_seed_startup_bus(cfg, NULL);
-    if (!ls || !bus || bus->kind != STORAGE_KIND_PROFILE)
-        return;
-    lisa_fdc_pram_init(ls->fdc, 2, false, false);
-}
-
-// A power cycle's power-on-only half (machine_profile.h): the MMU's START
-// latch comes back set, which is how the 68000's vector fetch reaches the boot
-// ROM, and the descriptor RAM loses its contents -- without that the ROM's
-// warm-start check (segment 126 still reading $x901) would take the reset path
-// into the ROM monitor instead of a cold start.  A reset touches neither.
-static void lisa_power_on(config_t *cfg) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (ls && cops_powered_off(ls->cops)) {
-        cops_power_restored(ls->cops); // the supply is on again
-        event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"on\"}");
-    }
-    if (ls)
-        lisa_mmu_power_on(ls->mmu);
-}
-
-// Apple Lisa 2 hardware profile.
-static const machine_substrate_t lisa_substrate = {
-    .build = &lisa_build,
-    .power_on = lisa_power_on,
-    .seed = lisa_seed,
-    .trigger_vbl = lisa_trigger_vbl,
-    .display = lisa_display,
-    .fd_insert = lisa_fd_insert,
-    .fd_present = lisa_fd_present,
-    .input_key = lisa_input_key,
-    .input_key_raw = lisa_input_key_raw,
-    // No key_queue_bytes of its own: keyboard.type takes the default budget.
-    // It used to be 24 bytes (11 unshifted characters), sized as if a whole
-    // line landed in the 32-byte COPS response FIFO at once.  It does not:
-    // keyboard.type paces transitions 4 ms apart (host_input.c), and the OS
-    // drains each byte within ~100 us of its arrival, so the FIFO only ever
-    // holds what the guest has not yet read -- a 20-character mixed-case
-    // file name (60 bytes) arrives intact in LOS's desktop.
-    .input_mouse_move = lisa_input_mouse_move,
-    .input_mouse_button = lisa_input_mouse_button,
-    // A Lisa has no ADB: the device list names what its keys and mouse go through.
-    .input_label = "COPS",
-    .input_doc = "COPS microcontroller: keyboard and mouse",
-};
-
 const hw_profile_t machine_lisa = {
     .name = "Lisa 2",
     .id = "lisa",
@@ -1792,7 +1767,7 @@ const hw_profile_t machine_lisa = {
     .realtime_default = true, // the page starts it at Real, not Faster
 
     .board = &lisa_board,
-    .substrate = &lisa_substrate,
+    .family = &lisa_family,
 };
 
 // Macintosh XL: the same Lisa 2 hardware sold with the "3A" boot ROM and the
@@ -1823,5 +1798,5 @@ const hw_profile_t machine_macxl = {
     .realtime_default = true, // the page starts it at Real, as the Lisa 2
 
     .board = &macxl_board,
-    .substrate = &lisa_substrate,
+    .family = &lisa_family,
 };

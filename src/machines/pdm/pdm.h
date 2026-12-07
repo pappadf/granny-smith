@@ -12,7 +12,7 @@
 // verified against the shipping ROM; source citations in the .c files use
 // the primary documents (Apple Developer Notes, schematics, MPC601 UM).
 //
-// The core of the substrate is the machine skeleton that carries the HWInit
+// The core of the family is the machine skeleton that carries the HWInit
 // boot ladder (pdm-rom-ladder rungs L1-L12): the memory map with all ROM
 // alias windows, the HMC with both boot-time measurement mechanisms, the
 // AMIC register file, and Cuda on the pseudo-VIA1 transport.
@@ -50,7 +50,7 @@ typedef enum pdm_bank_layout {
 // Up to 8 SIMM banks (8100) plus the soldered motherboard bank.
 #define PDM_MAX_BANKS 8
 
-// Per-model board descriptor (pure data; the shared substrate interprets it).
+// Per-model board descriptor (pure data; the shared family interprets it).
 typedef struct pdm_board_desc {
     uint16_t machine_id; // low half of $5FFFFFFC: $3010 / $3012 / $3013
     uint32_t bus_hz; // bus clock (30/33.33/40 MHz)
@@ -250,7 +250,7 @@ extern const uint32_t pm8100_ram_options_kb[];
 // The profile fields: a 601 with the 4 MB ROM, 32 MB of the 264 MB, the
 // 8100's SIMM totals, the SuperDrive, the Curio bus with its CD-ROM bay,
 // LocalTalk, the AppleCD 300i Plus, Ariel's built-in video and the PDM PRAM
-// and substrate.  A model file includes slot_tables.h and pram_defaults.h
+// and family.  A model file includes slot_tables.h and pram_defaults.h
 // for the names it expands to.
 #define PDM_8100_PROFILE_COMMON                                                                                        \
     .cpu_model = CPU_MODEL_PPC601, .mmu_kind = MMU_PPC_601, .address_bits = 32, .ram_default = 0x2000000,              \
@@ -258,13 +258,13 @@ extern const uint32_t pm8100_ram_options_kb[];
     .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.amic.floppy",                                  \
     .storage = pdm_storage_scsi_cd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,             \
     .cdrom_drive = &scsi_cd_drive_applecd_300i_plus, .builtin_video = &pdm_builtin_video, .pram = &pram_defaults_pdm,  \
-    .substrate = &pdm_substrate
+    .family = &pdm_family
 
 // === Video presentation state (ariel.c) =====================================
 // Everything here is DERIVED from the amic register file (vid_mode/vid_depth/
 // clut) and rebuilt on init, reset and checkpoint restore — never saved.
 typedef struct pdm_video {
-    display_t display; // the substrate .display descriptor
+    display_t display; // the display descriptor (pdm_video_display)
     // Where its registers are: the AMIC's register file (mode, depth, sense,
     // Ariel) and the HMC's configuration (the scan base, bit 33), joined in
     // connect; the DRAM it scans.
@@ -338,6 +338,7 @@ typedef struct pdm_awacs {
 // -- with typed pointers to its chips (its children).
 typedef struct pdm_board {
     const struct pdm_board_desc *desc;
+    config_t *cfg; // the machine the board is (its frame tick's way back)
     pdm_hmc_t *hmc; // machine.board.memory_controller
     pdm_amic_t *amic; // machine.board.amic
     pdm_bart_t *bart; // machine.board.nubus_bridge; NULL on a 6100 (no bridge)
@@ -480,6 +481,6 @@ void pdm_ariel_write(pdm_amic_t *a, uint32_t off, uint8_t value);
 
 // === pdm.c ==================================================================
 
-extern const machine_substrate_t pdm_substrate;
+extern const struct object_build_ops pdm_family;
 
 #endif // GS_MACHINES_PDM_H

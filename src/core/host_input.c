@@ -34,7 +34,7 @@ LOG_USE_CATEGORY_NAME("keyboard");
 // The default key-queue budget, in key-transition bytes: the ADB ring and the
 // Plus's M0110A queue are both 128 and a character costs two of them (four
 // when shifted), so a refused line is one that could not have survived the
-// ring's drop-oldest overflow anyway.  A substrate with a smaller queue says
+// ring's drop-oldest overflow anyway.  An input controller with a smaller queue says
 // so -- the Lisa's COPS FIFO is 32.
 #define KEY_QUEUE_BYTES_DEFAULT 96
 
@@ -70,11 +70,11 @@ static host_input_t *hi_from(struct object *self) {
 
 // Shared arg decode for press/down/up: a key NAME or an ADB raw keycode.
 // Both resolve to an ADB keycode here, once, because that is the model's
-// universal key identity -- see machine_profile.h's input_key.  Substrates
+// universal key identity -- see machine_profile.h's input_key.  Families
 // never see a name, and an integer means the same key on every machine.
 //
 // It used to render the integer back into "0x%02x" and hand the string down
-// for each substrate to re-parse, which is how `keyboard.press 0xC8` came to
+// for each machine to re-parse, which is how `keyboard.press 0xC8` came to
 // mean an ADB keycode on a Mac and a raw COPS wire byte on a Lisa.  The wire
 // form has its own method now (`keyboard.raw`).
 static int keyboard_arg_keycode(const value_t *arg) {
@@ -109,7 +109,7 @@ static value_t keyboard_method_press(struct object *self, const member_t *m, int
     if (code < 0)
         return val_err("keyboard.press: unknown key '%s'", as_written);
 
-    // Tap (down then up) through the machine substrate: Macs inject via the
+    // Tap (down then up) through the machine (system_input_key): Macs inject via the
     // keyboard / Toolbox path, the Lisa via its COPS — one uniform path.
     // A negative result here means this KEYBOARD has no
     // such key, which is a different thing from an unknown name: the Lisa has
@@ -306,7 +306,7 @@ static const class_desc_t keyboard_class = {
 //
 // It injects the host's keys and mouse movement into whatever carries them on
 // this machine, and groups the two as named children.  `keyboard.press` and
-// `mouse.move` route through the machine substrate, so on a Mac Plus they
+// `mouse.move` route through the machine (system_input_*), so on a Mac Plus they
 // reach the VIA shift-register keyboard and the quadrature mouse, and on a
 // Lisa the COPS.  The emulated devices are elsewhere: an ADB bus under its
 // transceiver or companion, the Plus's under machine.board.
@@ -314,7 +314,7 @@ static const class_desc_t keyboard_class = {
 // What the node SHOWS is another matter: its label and doc are what a device
 // list prints, and a device list is read as what the machine contains.  So
 // they follow the machine: "ADB" only where there is an ADB bus, the
-// substrate's own name for its keyboard-and-mouse hardware where it gives one
+// input controller's own name for its keyboard-and-mouse hardware where it gives one
 // (the Lisa's COPS), and the neutral default below everywhere else.
 #define INPUT_NODE_LABEL "Keyboard & Mouse"
 #define INPUT_NODE_DOC   "Keyboard and mouse: the host's input, injected into whatever carries them on this machine"
@@ -326,14 +326,15 @@ static const class_desc_t host_input_class = {
 
 // Build the node and its two children (the caller has set hi->cfg).
 static void input_nodes_new(host_input_t *hi) {
-    const machine_substrate_t *substrate = hi->cfg->machine ? hi->cfg->machine->substrate : NULL;
+    void *ctl = NULL;
+    const host_input_ops_t *ops = system_input_controller(&ctl);
     const char *label = INPUT_NODE_LABEL, *doc = INPUT_NODE_DOC;
     if (machine_find_role_node("adb", 0)) {
         label = "ADB";
         doc = "Apple Desktop Bus: keyboard and mouse";
-    } else if (substrate && substrate->input_label) {
-        label = substrate->input_label;
-        doc = substrate->input_doc ? substrate->input_doc : doc;
+    } else if (ops && ops->label) {
+        label = ops->label;
+        doc = ops->doc ? ops->doc : doc;
     }
     hi->node = object_attach_new(machine_object(), &host_input_class, hi, "input", label, OBJ_ORDER_ADB);
     if (!hi->node)
@@ -354,7 +355,9 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     hi->cfg = cfg;
     hi->sched = scheduler;
 
-    int declared = cfg->machine && cfg->machine->substrate ? cfg->machine->substrate->key_queue_bytes : 0;
+    void *ctl = NULL;
+    const host_input_ops_t *ops = system_input_controller(&ctl);
+    int declared = ops ? ops->key_queue_bytes : 0;
     hi->budget = declared > 0 ? declared : KEY_QUEUE_BYTES_DEFAULT;
 
     // Registered at construction, so a checkpoint taken with typing in flight

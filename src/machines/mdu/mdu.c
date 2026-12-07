@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // mdu.c
-// The one MDU+RBV-family substrate — see mdu.h.  IIci and IIsi share this; the
+// The one MDU+RBV-family — see mdu.h.  IIci and IIsi share this; the
 // reset/checkpoint/VBL lifecycle is the former per-machine clones, unified
 // (the IIsi's Egret is the board's spec, rbv_board.h; the IIci has none).
 
@@ -10,9 +10,7 @@
 #include "appletalk.h"
 #include "log.h"
 
-#include "config_seed.h"
 #include "m68k_board.h" // shared core/finish/reset/irq/build_mmu + board desc
-#include "mac_host_io.h" // mac_fd_*/mac_input_*
 #include "mdu_io.h" // mdu_state_t + mdu_io_bind
 
 #include "adb.h"
@@ -39,7 +37,7 @@
 #include <assert.h>
 #include <stdlib.h>
 
-// The machine-level category every family substrate logs under (915a7ea).
+// The machine-level category every family logs under (915a7ea).
 LOG_USE_CATEGORY_NAME("board");
 
 static inline const mdu_board_t *mdu_board(config_t *cfg) {
@@ -62,7 +60,17 @@ static void mdu_board_load(void *self, checkpoint_t *cp) {
     m68k_board_overlay_loaded(&st->overlay, armed);
 }
 
-static const object_life_t mdu_board_life = {.save = mdu_board_save, .load = mdu_board_load};
+// The board's share of its /RESET net: VIA1 pulls Overlay high, so the MDU
+// uses the ROM overlay map again, and the RBV, which stands where VIA2 does,
+// goes back to power-on; the other devices on the net are reset by their own
+// classes.
+static void mdu_board_reset(void *self) {
+    mdu_state_t *st = self;
+    m68k_board_overlay_arm(&st->overlay); // unconditionally: the pages may have changed
+    rbv_reset(st->devs.rbv);
+}
+
+static const object_life_t mdu_board_life = {.save = mdu_board_save, .load = mdu_board_load, .reset = mdu_board_reset};
 
 // The board's own state (its RBV is its child, which the RBV boards' shared
 // code places there, rbv_board.h).
@@ -76,10 +84,6 @@ static void *mdu_board_construct(struct object *self, const void *params, config
     st->board_object = self;
     st->cfg = cfg;
     return st;
-}
-
-mdu_state_t *mdu_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
 }
 
 static void mdu_board_destroy(void *state, config_t *cfg) {
@@ -105,7 +109,7 @@ static void mdu_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const mdu_board_t *board = (const mdu_board_t *)p->profile->board;
     // VIA1's timers run from the CPU clock exactly: the integer divisor
-    // rounds, and on this substrate that rounding is not negligible -- the
+    // rounds, and on this family that rounding is not negligible -- the
     // IIsi lands 1.80% slow, the IIci 0.27% (via_set_exact_clock)
     m68k_board_core_children_vias(e, p, board->desc, 0,
                                   &(m68k_core_vias_t){
@@ -139,6 +143,7 @@ static void mdu_rbv_blank(void *context, bool video_off);
 static void mdu_rbv_mode(void *context, uint32_t depth_code);
 
 static void mdu_nubus_slot_irq(void *board, int slot, bool active);
+static void mdu_vbl(void *rx, uint32_t word);
 
 // The 68k core's wiring with the board's VIA1 handlers, the devices the RBV
 // boards share (the RTC is the machine's to wire: the IIci bit-bangs it on
@@ -165,24 +170,12 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     pulse_connect(rbv_mode(rbv), mdu_rbv_mode, st);
     line_connect(rbv_blank(rbv), mdu_rbv_blank, st, NULL);
     card_slots_connect_irq(cfg, mdu_nubus_slot_irq, st); // straight to the RBV's slot-interrupt register
+    pulse_connect(scheduler_frame(cfg->scheduler), mdu_vbl, st); // the frame tick
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t mdu_build = {.children = mdu_children, .connect = mdu_connect};
-
-// The MDU board's /RESET net: the overlay and the common devices (the
-// shared GLUE-family half), plus the RBV, which stands where VIA2 does.
-static void mdu_bus_reset(config_t *cfg) {
-    mdu_state_t *st = mdu_board_of(cfg);
-    m68k_board_bus_reset(cfg, &st->overlay);
-    rbv_reset(st->devs.rbv);
-}
-
-// A power cycle's power-on-only half (machine_profile.h): the ASC's Power On
-// Clear.
-static void mdu_power_on(config_t *cfg) {
-    asc_power_on(mdu_board_of(cfg)->devs.asc);
-}
+// The family: the IIci and IIsi build with it.
+const object_build_ops_t mdu_family = {.children = mdu_children, .connect = mdu_connect};
 
 // The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the RBV aggregates NuBus slot interrupts itself
 // (RvSInt & RvSEnb -> RvAnySlot -> the chip's combined interrupt -> IPL 2), so a
@@ -227,10 +220,13 @@ static void mdu_rbv_mode(void *context, uint32_t depth_code) {
     builtin_rbv_video_set_depth(((mdu_state_t *)context)->video_card, (int)depth_code);
 }
 
-// MDU VBL: single VIA1 CA1 pulse (no VIA2), then fan out to NuBus.
-static void mdu_trigger_vbl(config_t *cfg) {
-    via_pulse_c(mdu_board_of(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(cfg);
+// The frame tick (scheduler_frame): a single VIA1 CA1 pulse (no VIA2), then
+// the NuBus cards' VBLs.
+static void mdu_vbl(void *rx, uint32_t word) {
+    (void)word;
+    mdu_state_t *st = rx;
+    via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
+    nubus_tick_vbl(st->cfg);
 }
 
 // The RBV's built-in video as a display device: the BUILTIN pseudo-slot's
@@ -269,13 +265,4 @@ const builtin_video_desc_t mdu_builtin_video_iisi = {
     .slot_monitors = true,
     .startup_slot = 0xE,
     .startup = iisi_startup,
-};
-
-const machine_substrate_t mdu_substrate = {
-    .build = &mdu_build,
-    .bus_reset = mdu_bus_reset,
-    .power_on = mdu_power_on,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = mdu_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
 };

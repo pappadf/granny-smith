@@ -843,7 +843,7 @@ frame-unit*. They differ only in **pacing**: how fast the run loop issues frame-
 `scheduler_run_frame(s, config)`
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)) is the atomic step:
 
-1. `trigger_vbl(config)` — pulse the machine's VBL line (VIA CA1, `image_tick_all`, …).
+1. `pulse_fire(&s->frame)` — the frame tick the board connected (`scheduler_frame`): the machine's VBL line (VIA CA1, `image_tick_all`, …).
 2. `scheduler_run_instructions` for one VBL period's worth of instructions — exactly one VBL
    period of emulated time.
 

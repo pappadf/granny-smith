@@ -45,6 +45,7 @@
 // timing-set shape; the shipping ROM's own POST, Open Firmware and native
 // video driver for the bank registers, the sense port and the status bit.
 
+#include "display_class.h" // display_role_ops_t
 #include "regfile.h"
 #include "tnt.h"
 
@@ -253,7 +254,7 @@ static void tnt_plat_update(tnt_platinum_t *p) {
         p->dac_reg[DAC_CTRL], p->fb.display.bits == p->fb.blank ? " BLANKED" : "");
 }
 
-// The raster's descriptor (substrate.display), NULL before init.
+// The raster's descriptor (the platinum class's display), NULL before init.
 display_t *tnt_plat_display(tnt_platinum_t *p) {
     if (!p->fb.blank)
         return NULL;
@@ -745,10 +746,19 @@ static void plat_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t plat_build = {.construct = plat_construct, .destroy = plat_destroy};
 
+// Its raster as the machine's display (display_role_ops_t): the Catalyst
+// board's built-in video is no slot device.
+static display_t *plat_role_display(void *self) {
+    return tnt_plat_display(self);
+}
+static const display_role_ops_t plat_display_role = {.display = plat_role_display};
+
 const class_desc_t tnt_platinum_class = {
     .build = &plat_build,
     .life = &plat_life,
     .name = "platinum",
+    .role = "display",
+    .role_ops = &plat_display_role,
     .doc = "Platinum: the Catalyst board's memory controller and video",
 };
 

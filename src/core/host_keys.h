@@ -10,7 +10,7 @@
 // held-key bookkeeping only on the Lisa side, so a key-up the browser kept
 // (an accelerator, a focus change) left a Mac's key down.  Now there is one
 // path for every machine: DOM code -> ADB raw keycode (the model's key
-// identity, machine_profile.h) -> system_input_key, which each substrate
+// identity, machine_profile.h) -> system_input_key, which each machine
 // translates for its own keyboard.  This file is platform-free so it builds
 // natively and is unit-tested (tests/unit/suites/host_keys).
 

@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // v8.c
-// The V8 family substrate -- see v8.h.  One build for the LC and LC II (V8),
+// The V8 family -- see v8.h.  One build for the LC and LC II (V8),
 // the Classic II (Eagle) and the Color Classic (Spice): the II-family core, VIA1
 // with the Egret or Cuda companion on its shift register, the Combo's SCC and 5380,
 // the sound block (an ASC subset), SWIM, the RBV-style pseudo-VIA2 at
@@ -27,11 +27,11 @@
 // address once sized and lives in a side buffer.
 
 #include "v8.h"
+#include "display_class.h" // display_role_ops_t
 #include "v8_internal.h"
 
-#include "config_seed.h"
 #include "m68k_board.h"
-#include "mac_host_io.h"
+
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "mdu_io.h" // mdu_io_ranges_tbl: the island
@@ -153,19 +153,14 @@ static void v8_map_ram_decode(v8_state_t *st, uint8_t exp) {
     memory_decode_changed(cfg->memory_map, 0, V8_RAM_SPACE);
 }
 
-// Overlay drop: RAM at zero, as the size bits currently decode (the overlay
-// turns both ROM windows direct itself; its alias is the 32-bit ROM space).
-// The overlay hands its hooks the machine.
-static void v8_map_ram(config_t *cfg) {
-    v8_state_t *st = v8_board_of(cfg);
-    v8_map_ram_decode(st, rbv_exp(st->devs.rbv));
-}
-
-// The overlay's change hook: a drop decodes the RAM space (an arm leaves it
-// as it was: the overlay covers the bottom of it).
-static void v8_overlay_changed(config_t *cfg, bool armed) {
+// The overlay's change hook: a drop decodes the RAM space, RAM at zero as
+// the size bits currently decode (the overlay turns both ROM windows direct
+// itself; its alias is the 32-bit ROM space).  An arm leaves it as it was:
+// the overlay covers the bottom of it.
+static void v8_overlay_changed(void *owner, bool armed) {
+    v8_state_t *st = owner;
     if (!armed)
-        v8_map_ram(cfg);
+        v8_map_ram_decode(st, rbv_exp(st->devs.rbv));
 }
 
 // The RAM-decode register written (the V8's expansion register, Sonora's RAM
@@ -271,7 +266,7 @@ static void v8_memory_layout_init(v8_state_t *st) {
     // either map.  Its trigger aperture is the 24-bit ROM window; the 32-bit
     // ROM space is its alias, routed through the same trigger on every arm
     // (the ROM's restart path runs on there after its RESET) until the drop.
-    m68k_board_overlay_init(&st->overlay, cfg, V8_LOW_ROM_START, V8_LOW_ROM_END, v8_map_ram, v8_ops(cfg)->desc.chipset);
+    m68k_board_overlay_init(&st->overlay, cfg, st, V8_LOW_ROM_START, V8_LOW_ROM_END, v8_ops(cfg)->desc.chipset);
     m68k_board_overlay_set_alias(&st->overlay, V8_ROM_START, V8_ROM_END);
     st->overlay.on_change = v8_overlay_changed;
     m68k_board_overlay_claim(&st->overlay);
@@ -376,7 +371,28 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
 // Init / teardown
 // ============================================================
 
-static const object_life_t v8_board_life = {.save = part_save_v8, .load = part_load_v8};
+// The board's share of its /RESET net: the overlay re-arms, the decoder's
+// own half, the pseudo-VIA2 (whose RAM-decode register clears, so the RAM
+// decode follows) and the map RvDataB's reset value selects; the other
+// devices on the net are reset by their own classes.
+static void v8_board_reset(void *self) {
+    v8_state_t *st = self;
+    m68k_board_overlay_arm(&st->overlay); // unconditionally: the pages may have changed
+    if (v8_ops(st->cfg)->bus_reset)
+        v8_ops(st->cfg)->bus_reset(st);
+    rbv_reset(st->devs.rbv);
+    st->ram_exp = 0;
+    v8_apply_map_select(st); // RvDataB's reset value selects the map
+}
+
+static const object_life_t v8_board_life = {.save = part_save_v8, .load = part_load_v8, .reset = v8_board_reset};
+
+// The built-in video as the machine's display (display_role_ops_t): the
+// decoder's video is no slot device.
+static display_t *v8_board_display(void *self) {
+    return v8_video_display(self);
+}
+static const display_role_ops_t v8_display_role = {.display = v8_board_display};
 
 // The board's own state, built empty: the family root's connect lays out its
 // decode once the devices it decodes exist (v8_setup).
@@ -393,8 +409,7 @@ static void *v8_board_construct(struct object *self, const void *params, config_
 }
 
 // What the board holds that the engine does not build: the video's buffers
-// and its node, the soldered RAM's hidden half.  v8_teardown has released
-// them already on a machine that was torn down.
+// and its node, the soldered RAM's hidden half.
 static void v8_board_destroy(void *state, config_t *cfg) {
     (void)cfg;
     v8_state_t *st = state;
@@ -408,6 +423,8 @@ static const object_build_ops_t v8_board_build = {.construct = v8_board_construc
 static const class_desc_t v8_board_class = {
     .build = &v8_board_build,
     .name = "v8_board",
+    .role = "display",
+    .role_ops = &v8_display_role,
     .doc = "The V8 / Sonora decoder: the RAM decode and map select, the ROM overlay, the I/O island and the video",
     .life = &v8_board_life,
 };
@@ -474,6 +491,8 @@ static bool v8_setup(struct object *self, config_t *cfg) {
     return true;
 }
 
+static void v8_vbl(void *rx, uint32_t word);
+
 // The island's chips, the 68k core's wiring with the decoder's VIA1 port A,
 // the devices the RBV boards share, the pseudo-VIA2's outputs and the map it
 // selects; the cold-boot IRQ/IPL state.
@@ -506,63 +525,20 @@ static void v8_connect(struct object *self, config_t *cfg) {
     // The map RvDataB selects at its reset value (a load replaces the latch)
     st->map32 = (rbv_datab(st->devs.rbv) & V8_DATAB_MAP32) != 0;
     v8_apply_map_select(st);
+    pulse_connect(scheduler_frame(cfg->scheduler), v8_vbl, st); // the frame tick
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t v8_build = {.children = v8_children, .connect = v8_connect};
-
-// The board's /RESET net: the overlay re-arms, the shared devices, the
-// decoder's own half, the pseudo-VIA2 (whose RAM-decode register clears, so
-// the RAM decode follows).
-static void v8_bus_reset(config_t *cfg) {
-    v8_state_t *st = v8_board_of(cfg);
-    m68k_board_bus_reset(cfg, &st->overlay);
-    if (v8_ops(cfg)->bus_reset)
-        v8_ops(cfg)->bus_reset(st);
-    rbv_reset(st->devs.rbv);
-    st->ram_exp = 0;
-    v8_apply_map_select(st); // RvDataB's reset value selects the map
-}
-
-// A power cycle's power-on-only half: the sound block's power-on clear.
-static void v8_power_on(config_t *cfg) {
-    asc_power_on(v8_board_of(cfg)->devs.asc);
-}
-
-// What the engine did not build, before it destroys what it did: the video's
-// node and buffers, the soldered RAM's hidden half.
-static void v8_teardown(config_t *cfg) {
-    v8_state_t *st = v8_board_of(cfg);
-    if (st) {
-        v8_video_teardown(st);
-        free(st->pcb_hidden);
-        st->pcb_hidden = NULL;
-    }
-}
+// The family: every V8 and Sonora model builds with it.
+const object_build_ops_t v8_family = {.children = v8_children, .connect = v8_connect};
 
 // VBL: the 60.15 Hz tick on VIA1 CA1 and the built-in video's frame
 // interrupt (slot 0, bit 6 of the slot-interrupt register).
-static void v8_trigger_vbl(config_t *cfg) {
-    v8_state_t *st = v8_board_of(cfg);
+static void v8_vbl(void *rx, uint32_t word) {
+    (void)word;
+    v8_state_t *st = rx;
     via_pulse_c(st->core.via1, 0, 0);
     if (v8_video_display(st))
         rbv_assert_slot_irq(st->devs.rbv, 0);
     v8_video_vbl(st);
 }
-
-// substrate.display: the built-in video, which is no slot device.
-static display_t *v8_display(config_t *cfg) {
-    v8_state_t *st = v8_board_of(cfg);
-    return st ? v8_video_display(st) : NULL;
-}
-
-const machine_substrate_t v8_substrate = {
-    .build = &v8_build,
-    .bus_reset = v8_bus_reset,
-    .power_on = v8_power_on,
-    .teardown = v8_teardown,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = v8_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    .display = v8_display,
-};

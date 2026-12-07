@@ -4,7 +4,7 @@
 // mouse_class.c
 // The `mouse` object-model class: the host mouse of one machine, a child of
 // its `machine.input` node (data: the machine's host_input_t).  Its methods
-// inject through the machine's input substrate (Mac Toolbox cursor, Lisa
+// inject through the machine's input path (Mac Toolbox cursor, Lisa
 // COPS).  It holds no mouse_t -- the Plus quadrature model itself is in
 // mouse.c.
 
@@ -25,7 +25,7 @@
 
 // Mode-string → mouse_route_t for debug_mac_*_mode().
 // The single mode parser, declared in mouse.h and also used by the machine
-// side (mac_host_io.c).  See the header for the mapping.
+// side (system.c).  See the header for the mapping.
 mouse_route_t input_mouse_mode_parse(const char *mode) {
     if (!mode || !*mode || strcmp(mode, "default") == 0)
         return MOUSE_ROUTE_DEFAULT;
@@ -52,7 +52,7 @@ static DEF_METHOD(mouse_method_move) {
         return val_err("mouse.move: no machine");
     int64_t x = argv[0].i;
     int64_t y = argv[1].i;
-    // The substrate takes int: reject rather than truncate (0x100000004 would
+    // The machine takes int: reject rather than truncate (0x100000004 would
     // otherwise move 4 pixels).  1e6 is far beyond any screen or useful delta.
     if (x < -MOUSE_MOVE_ARG_MAX || x > MOUSE_MOVE_ARG_MAX || y < -MOUSE_MOVE_ARG_MAX || y > MOUSE_MOVE_ARG_MAX)
         return val_err("mouse.move: x/y out of range");
@@ -60,7 +60,7 @@ static DEF_METHOD(mouse_method_move) {
     // Validate the cursor mode up front so a bad mode gives a clear error.
     if ((argc >= 3) && mouse_mode_route(&argv[2]) == MOUSE_ROUTE_INVALID)
         return val_err("mouse.move: mode must be one of \"default\"/\"relative\"/\"global\"/\"hw\"/\"aux\"");
-    // Inject through the machine substrate: Mac Toolbox cursor / Lisa COPS —
+    // Inject through the machine: Mac Toolbox cursor / Lisa COPS —
     // one uniform path.
     if (system_input_mouse_move((int)x, (int)y, modestr) < 0)
         return val_err("mouse.move: machine rejected request");
@@ -75,7 +75,7 @@ static DEF_METHOD(mouse_method_click) {
     // Validate the cursor mode up front so a bad mode gives a clear error.
     if ((argc >= 2) && mouse_mode_route(&argv[1]) == MOUSE_ROUTE_INVALID)
         return val_err("mouse.click: mode must be one of \"default\"/\"relative\"/\"global\"/\"hw\"/\"aux\"");
-    // Inject through the machine substrate (Mac Toolbox cursor / Lisa COPS).
+    // Inject through the machine (Mac Toolbox cursor / Lisa COPS).
     if (system_input_mouse_button(down, modestr) < 0)
         return val_err("mouse.click: machine rejected request");
     return val_none();

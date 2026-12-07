@@ -16,7 +16,7 @@ for `src/codec/`.
    the path mirrored from its owning source: its directory is the `src/`
    directory that owns the subject, and its basename follows the owning
    source file (`sonic.md` for `sonic.c`, `tnt.md` for the `tnt.c` family
-   substrate) or the subsystem/directory name when the doc owns many files
+   family) or the subsystem/directory name when the doc owns many files
    (`scheduler.md` for `src/core/scheduler/`).
 3. **Deviations are registered, never improvised.** Every doc that cannot
    follow the basename convention is a row in the Exceptions table below —

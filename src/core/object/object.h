@@ -369,6 +369,13 @@ typedef struct class_desc {
     // What an object of the class is for, on any model (floppy_drive,
     // scsi_device, display, ...): the tag `find role=` matches.  NULL: none.
     const char *role;
+    // What core asks of an object of the class in its role, called with the
+    // object's data (NULL: nothing): for a display controller its raster
+    // (display_role_ops_t, display_class.h), for a floppy controller its
+    // drives (floppy_role_ops_t, floppy.h), for a keyboard-and-mouse
+    // controller the host's input (host_input_ops_t, host_input.h).  The
+    // methods on the object that owns the behaviour, found by its role.
+    const void *role_ops;
     // How an object of the class is built, and the size of its parameter
     // struct (NULL / 0: the class is not built by the engine -- a view, a
     // namespace, or an object its owner makes).
@@ -736,15 +743,23 @@ typedef struct object_visitor {
 
 void object_walk(struct object *start, const object_visitor_t *v, void *ud);
 
-// Run every class's power_on (object_life_t) over the subtree at `root`, the
-// root first, then its attached children depth first.  A power_on writes only
-// its own object's state and drives no line, so the order is not load-bearing.
-void object_power_on_tree(struct object *root);
+// The lifecycle of object `o` and what it is called with (*self): its class's
+// with its data unless the resolver knows better (the build engine's: the
+// build operations' life of an object of a shared class, called with what its
+// construct made).  NULL: none.
+typedef const object_life_t *(*object_life_resolve_fn)(void *ctx, struct object *o, void **self);
 
-// Run every class's reset (object_life_t) over the subtree at `root`: the
+// Run every object's power_on (object_life_t) over the subtree at `root`, the
+// root first, then its attached children depth first, each object's life as
+// `resolve` gives it (NULL: its class's, with its data).  A power_on writes
+// only its own object's state and drives no line, so the order is not
+// load-bearing.
+void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx);
+
+// Run every object's reset (object_life_t) over the subtree at `root`: the
 // machine's /RESET line reaching each object on it.  A reset drives no
 // output, so the order is not load-bearing.
-void object_reset_tree(struct object *root);
+void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx);
 
 // === Node and resolution =====================================================
 

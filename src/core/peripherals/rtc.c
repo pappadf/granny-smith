@@ -705,7 +705,11 @@ static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const rtc_params_t *p = params;
-    return rtc_init(cfg->scheduler, p->extended, p->defaults);
+    rtc_t *rtc = rtc_init(cfg->scheduler, p->extended, p->defaults);
+    // The configuration's records over the factory content (rtc_pram_seed_t)
+    for (int i = 0; rtc && p->seeded && i < 256; i++)
+        rtc->pram[i] = (uint8_t)((rtc->pram[i] & p->seed.keep[i]) | p->seed.set[i]);
+    return rtc;
 }
 static void rtc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

@@ -147,8 +147,9 @@ table. Each `member_t` is one of three kinds:
   and the mouse" and is `input` on every model; a Plus and a Lisa have no ADB
   bus, and a device list is read as what the machine contains. So the node
   is labelled when it is built (`host_input_init`): "ADB" where there is an
-  ADB bus (role `adb`), the substrate's `input_label` where it gives one (the
-  Lisa's "COPS"), and "Keyboard & Mouse" otherwise — a Plus. Its doc follows
+  ADB bus (role `adb`), the input controller's label where the machine has
+  one (role `input_controller`, `host_input_ops_t.label`: the Lisa's
+  "COPS"), and "Keyboard & Mouse" otherwise — a Plus. Its doc follows
   the same rule. With no machine there is no `machine.input`.
 - **`MK_METHOD`** — a callable taking declared `arg_decl_t` parameters
   and returning a `value_t`. Each parameter declares its kind,
@@ -779,7 +780,7 @@ attaches the core to it (`scheduler_attach_cpu`) and registers the core's
 own event types there (the PowerPC decrementer, `ppc_bind_time`).
 
 **The root step.**  The `machine` node exists already.  A build runs the
-family's operations (`machine_substrate_t.build`) on it with the machine's
+family's operations (`hw_profile_t.family`) on it with the machine's
 description as parameters (`machine_build_params_t`: the profile and the
 build options), exactly as for any other object, except that a family root
 keeps no state: it has children and a connect, no construct and no
@@ -797,11 +798,11 @@ description, its bays and its ejected media, and no device: core code finds
 a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).
 
 **Teardown** (`machine_teardown_bracket` in `system.c`): the scheduler
-stops, the family's `teardown` frees what its construct made beside the
-engine, the debugger goes, then `machine_build_destroy` runs the family's
-`destroy` and every built object's `destroy` in the reverse of the order
-they were made -- children before their parent, the infrastructure last --
-and deletes the remaining nodes.
+stops, the debugger goes, then `machine_build_destroy` runs every built
+object's `destroy` in the reverse of the order they were made -- children
+before their parent, the infrastructure last -- and deletes the remaining
+nodes.  What an object holds beside the engine (the V8 video's buffers, the
+IIfx FMC's inverted ROM image) is its own destroy's to free.
 
 Because `children` is pure, running it without building
 (`machine_describe`) lists exactly the objects a build makes, with their
@@ -826,10 +827,28 @@ it does not have:
 
 | Operation | When it runs |
 |---|---|
-| `power_on(self)` | A new machine: once the whole machine is built and connected, over every built object in construction order (`machine_build`), never on a restore.  A power cycle (`machine.restart`): over the tree (`object_power_on_tree`).  It sets the object's volatile state, writes only its own state and drives no line, so the order does not matter. |
-| `reset(self)` | The board's /RESET net: `object_reset_tree` over the machine's tree, from `system_reset_common_devices`, which each family's `substrate->bus_reset` calls before its own additions. |
+| `power_on(self)` | A new machine: once the whole machine is built and connected, over every built object in construction order (`machine_build`), never on a restore.  A power cycle (`machine.restart`): over the tree (`object_power_on_tree`).  It sets the object's volatile state -- what a power-up initialises and /RESET does not reach included (the Lisa MMU's START latch, the ASC's Power On Clear, Cuda's host handshake) --, writes only its own state and drives no line, so the order does not matter. |
+| `reset(self)` | The board's /RESET net: `object_reset_tree` over the machine's tree (`system_reset_devices`).  Each object on the net resets itself; a board object resets the decode state it holds (the ROM overlay) and the chips whose reset it fans out, a card its bus's RST#. |
 | `save(self, cp)` / `load(self, cp)` | The object's checkpoint block, keyed by its path: saved by a walk of the tree, loaded over the object as built once the whole machine exists ([checkpointing.md](../checkpointing.md)). |
 | `check(params, cp)` | Pure: whether a saved block is one `load` can read, before anything is built. |
+
+Every walk calls an object's build operations' life where they carry one
+(`object_build_ops_t.life`, a class several devices share, called with what
+its construct made), else its class's, called with its data
+(`machine_object_life`): the build's power-on, a power cycle's and a reset's
+walks over the tree, and the save and load of blocks.
+
+A class may also carry the operations core asks of an object in its role
+(`class_desc_t.role_ops`), found by the role (`machine_find_role_node`):
+a display controller's raster (`display_role_ops_t`: what `system_display`
+shows when no card has the monitor), a floppy controller's drives
+(`floppy_role_ops_t`: insert and present), a keyboard-and-mouse controller
+that takes the host's input itself (`host_input_ops_t`, role
+`input_controller`: the Lisa's COPS; on a Macintosh the keyboard and mouse
+are reached by their own roles).  The machine's frame tick is a connection:
+the scheduler fires its `frame` pulse (`scheduler_frame`) once per VBL
+frame-unit, and the family's connect wires it to the board, which turns it
+into the 60.15 Hz interrupt and its cards' VBLs.
 
 The CPU's `power_on` fetches nothing: it sets the saved `reset_pending`
 flag, and the reset -- the CPU half of a reset, the 68k's vector fetch from
@@ -839,9 +858,12 @@ flag, and the reset -- the CPU half of a reset, the 68k's vector fetch from
 ROM only once the overlay is armed), and a checkpoint taken before the first
 instruction resumes the same way.
 
-One step of a new machine is not an object operation: the **seeding step**
-(`substrate->seed`, the parameter-memory records the configuration implies),
-in `system_create` after the build and skipped on a restore.
+Non-volatile state is set by `construct` from the parameters, a load then
+replacing it: the parameter-memory records the configuration implies
+(`config_seed.h`) are the RTC's construction parameter
+(`rtc_params_t.seed`, computed by `mac_pram_seed` in the family's
+`children`), and an Open Firmware NVRAM's or the Lisa's are written by the
+construct of the chip that holds the store.
 
 ## Machine lifecycle
 
@@ -859,7 +881,7 @@ takes its place, so the core is as it was before the first boot.
 | Level | Operation | What it does | Entry point |
 |---|---|---|---|
 | 2 | `machine.reset` | **Warm reset** (the reset button): the board's /RESET net, then the CPU back to its reset vector. RAM is kept. | `machine_method_reset` → `system_machine_reset` (`src/core/system.c`) |
-| 3 | `machine.restart` | **Power cycle**: every object's `power_on` over the tree (`object_power_on_tree`: RAM cleared to the state a new machine's has, the ADB devices back at their defaults, the CPU's reset left pending, ...), the board's power-on-only state (`substrate->power_on`) and each expansion card's (`card_slots_power_cycle`) back to their constructed values -- video VRAM included, so the old picture does not outlive the power -- then the board's /RESET net; the CPU takes its reset when it next runs. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
+| 3 | `machine.restart` | **Power cycle**: every object's `power_on` over the tree (`object_power_on_tree`: RAM cleared to the state a new machine's has, the ADB devices back at their defaults, the CPU's reset left pending, a board's power-on-only state, ...) and each expansion card's (`card_slots_power_cycle`) back to their constructed values -- video VRAM included, so the old picture does not outlive the power -- then the board's /RESET net; the CPU takes its reset when it next runs. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
 | -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#boot-arguments)): validates the whole document and its ROM, destroys the old machine, builds the new one and installs it. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
 | -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: validates the file, its description, its ROM, the framing of every part, every image it names and a block for every object the description builds, then destroys the old machine and builds the saved one. | `system_checkpoint_load` (`src/core/system.c`) |
 | -- | `machine.shutdown` | **Shut down**: stops the machine and destroys it with nothing swapped in; no machine is left (`machine.created` false) until the next boot or load. Emits `machine_shut_down`. | `machine_method_shutdown` → `system_shut_down` (`src/core/system.c`; `tests/integration/machine-shutdown`) |
@@ -929,14 +951,15 @@ instructions executed, so the write lands before the ROM has looked at
 anything. There is no pre-boot form and no holder that survives into the
 next machine.
 
-**The /RESET net, and what a power cycle adds.** Each family binds one
-`substrate->bus_reset`: every device that board wires to /RESET. Levels 1
-and 2 both call it, and level 2 adds only the CPU half
-(`cpu_reset_to_vector_*`, `ppc_reset`). A power cycle runs one more,
-optional hook first, `substrate->power_on`, for state a power-up clears
-and /RESET does not reach: the Lisa MMU's START latch and descriptor RAM,
-the ASC's Power On Clear, the IIfx's OSS, IOPs and SCSI DMA, Cuda's host
-handshake. Two shared pieces belong to every board: the ADB bus loses
+**The /RESET net, and what a power cycle adds.** The net is the machine's
+tree: `system_reset_devices` runs every object's `reset`, each object on
+the net resetting itself and a board object the decode state it holds and
+the chips whose reset it fans out. Levels 1 and 2 both run it, and level 2
+adds only the CPU half (`cpu_reset_to_vector_*`, `ppc_reset`). A power
+cycle runs every object's `power_on` first, which also covers what a
+power-up clears and /RESET does not reach: the Lisa MMU's START latch and
+descriptor RAM, the ASC's Power On Clear, the IIfx's OSS, IOPs and SCSI
+DMA, Cuda's host handshake, the MEMC's video registers. Two shared pieces belong to every board: the ADB bus loses
 power with the machine (`adb_power_on`), and with VIA1 reset the RTC's
 `/CE` floats high, so the clock chip drops any half-done transfer
 (`rtc_deselect`).
@@ -1096,14 +1119,15 @@ than its 2 KB partition holds -- each set on a factory store to find out
 (V10).  `tests/integration/machine-config-validation` pins one case per
 rule.
 
-The document is a construction input only.  The **seeding step**
-(`machine_substrate_t.seed`, `src/machines/runtime/config_seed.h`) writes
-the parameter-memory records that follow from it -- AppleTalk's on/off
+The document is a construction input only.  The parameter-memory records
+that follow from it (`src/machines/runtime/config_seed.h`) are
+construction parameters of the store that holds them -- AppleTalk's on/off
 state in SysParam (with the rest of SysParam as the machine's own ROM
 initialises it, `pram_defaults_t.sysparam`) and the default startup
 device, then on the Open Firmware Macs the document's `nvram` variables
-(`of_nvram_setenv_packed`) -- once, when a new machine is built; never on
-a restore, a reset or a power cycle, after which the store is the guest's.
+(`of_nvram_setenv_packed`) -- set by the store's construct; a restore's
+load replaces them, and a reset or a power cycle never sees them, after
+which the store is the guest's.
 
 A running machine keeps no record of the document it was built from: each
 fact is read from the object that holds it -- `machine.id`, `machine.ram`,

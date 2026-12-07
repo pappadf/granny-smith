@@ -27,6 +27,14 @@
 
 #include <stdint.h>
 
+// A display controller's operations (class_desc_t.role_ops of a class with
+// role "display" that is built-in video, no slot's card): its raster, NULL
+// while it has none.  system_display shows the first built-in display that
+// has a raster when no card has the monitor.
+typedef struct display_role_ops {
+    display_t *(*display)(void *self);
+} display_role_ops_t;
+
 // How one source's framebuffer node reaches its state.  The struct must
 // outlive the node; sources keep it beside the rest of their node storage.
 typedef struct display_fb_node {

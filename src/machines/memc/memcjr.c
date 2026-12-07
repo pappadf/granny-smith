@@ -6,7 +6,7 @@
 // $FF7439EE: the LC 475 ("Primus", LC-style low-profile case), the Quadra
 // 605 ("Aladdin", the same board in its own low-profile case) and the
 // LC 575 ("Optimus", the all-in-one case with a built-in 14" colour display
-// and a communication slot).  One substrate with the MEMC boards
+// and a communication slot).  One family with the MEMC boards
 // (memc.c); the models differ in data: CPU-ID, clock, FPU and display.
 //
 // The ROM tells them apart by the CPU-ID register alone: $A55A2221 (LC 475),
@@ -78,7 +78,7 @@ static const builtin_video_desc_t lc575_builtin_video = {
     .cpu_model = 68040, .mmu_kind = MMU_68040, .address_bits = 32, .rom_size = 0x100000,                               \
     .floppy_slots = mac_floppy_slots_1hd, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,           \
     .ram_default = 0x00800000u, .ram_max = MEMCJR_RAM_MAX, .ram_options = mac_ram_options_4mb_72pin_kb,                \
-    .cdrom_drive = &scsi_cd_drive_applecd_300i, .pram = &pram_defaults_iifx, .substrate = &memc_substrate
+    .cdrom_drive = &scsi_cd_drive_applecd_300i, .pram = &pram_defaults_iifx, .family = &memc_family
 
 const hw_profile_t machine_lc475 = {
     .name = "Macintosh LC 475",

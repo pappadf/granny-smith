@@ -79,6 +79,11 @@ void cops_via_written(void *cops, uint8_t out, uint8_t ddr);
 // A), exactly like a key the COPS itself would report.
 void cops_inject_key(cops_t *cops, uint8_t code);
 
+// A host key transition, ADB raw keycode `adb_code` that is the COPS's
+// `code`: injected only when it is one (a repeat, or an up without its
+// down, sends nothing).  0, or -1 for a code out of range.
+int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down);
+
 // Inject host mouse movement: accumulate `dx`/`dy` (reported on the next mouse
 // tick, like the real COPS counting pulse edges) and, if `button` (-1 = no
 // change, 0 = up, 1 = down) differs from the current state, deliver the

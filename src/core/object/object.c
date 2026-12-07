@@ -2475,35 +2475,58 @@ value_t node_bind_args(node_t n, int pos_argc, const value_t *pos_argv, int name
 
 // === The lifecycle over a tree =================================================
 
+struct life_walk {
+    object_life_resolve_fn resolve;
+    void *ctx;
+};
+
+// The life of `o` the walk calls, and its argument.
+static const object_life_t *walk_life(const struct life_walk *w, struct object *o, void **self) {
+    if (w->resolve)
+        return w->resolve(w->ctx, o, self);
+    *self = o->instance_data;
+    return o->cls ? o->cls->life : NULL;
+}
+
+static void power_on_walk(struct object *root, const struct life_walk *w);
+
 // Power one object on, then its attached children in attach order.
 static void power_on_visit(struct object *parent, struct object *child, void *ud) {
     (void)parent;
-    object_power_on_tree(child);
-    (void)ud;
+    power_on_walk(child, ud);
 }
 
-void object_power_on_tree(struct object *root) {
+static void power_on_walk(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
-    const class_desc_t *cls = root->cls;
-    if (cls && cls->life && cls->life->power_on)
-        cls->life->power_on(root->instance_data);
-    object_each_attached_ordered(root, power_on_visit, NULL);
+    void *self = NULL;
+    const object_life_t *life = walk_life(w, root, &self);
+    if (life && life->power_on && self)
+        life->power_on(self);
+    object_each_attached_ordered(root, power_on_visit, (void *)w);
 }
+
+void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
+    struct life_walk w = {.resolve = resolve, .ctx = ctx};
+    power_on_walk(root, &w);
+}
+
+static void reset_walk(struct object *root, const struct life_walk *w);
 
 // Reset one object, then its attached children in attach order.
 static void reset_visit(struct object *parent, struct object *child, void *ud) {
     (void)parent;
-    (void)ud;
-    object_reset_tree(child);
+    reset_walk(child, ud);
 }
 
-void object_reset_tree(struct object *root) {
+static void reset_walk(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
     const class_desc_t *cls = root->cls;
-    if (cls && cls->life && cls->life->reset)
-        cls->life->reset(root->instance_data);
+    void *self = NULL;
+    const object_life_t *life = walk_life(w, root, &self);
+    if (life && life->reset && self)
+        life->reset(self);
     // The entries of its indexed collections (machine.scsi[1]) are on the
     // net as its attached children are
     for (size_t i = 0; cls && i < cls->n_members; i++) {
@@ -2511,7 +2534,12 @@ void object_reset_tree(struct object *root) {
         if (m->kind != MK_CHILD || !m->child.collection)
             continue;
         for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
-            object_reset_tree(object_entry_at(root, m, k));
+            reset_walk(object_entry_at(root, m, k), w);
     }
-    object_each_attached_ordered(root, reset_visit, NULL);
+    object_each_attached_ordered(root, reset_visit, (void *)w);
+}
+
+void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
+    struct life_walk w = {.resolve = resolve, .ctx = ctx};
+    reset_walk(root, &w);
 }

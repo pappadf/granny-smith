@@ -318,7 +318,7 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
 // The life that saves object `o`'s block (checkpoint_blocks.h): the build
 // operations' where they carry one (a shared class's object, called with what
 // its construct made), else its class's, called with its data.
-static const object_life_t *engine_block_life(void *ctx, struct object *o, void **self) {
+const object_life_t *machine_object_life(void *ctx, struct object *o, void **self) {
     config_t *cfg = ctx;
     for (int i = 0; i < cfg->n_built; i++) {
         const struct machine_built *b = &cfg->built[i];
@@ -333,11 +333,11 @@ static const object_life_t *engine_block_life(void *ctx, struct object *o, void 
 }
 
 void machine_save_blocks(config_t *cfg, checkpoint_t *cp) {
-    checkpoint_blocks_save(machine_object(), cp, engine_block_life, cfg);
+    checkpoint_blocks_save(machine_object(), cp, machine_object_life, cfg);
 }
 
 void machine_load_blocks(config_t *cfg, checkpoint_t *cp) {
-    checkpoint_blocks_load(machine_object(), cp, engine_block_life, cfg);
+    checkpoint_blocks_load(machine_object(), cp, machine_object_life, cfg);
 }
 
 // --- Event sources ----------------------------------------------------------

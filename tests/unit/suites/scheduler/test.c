@@ -69,6 +69,7 @@
 
 #include "checkpoint.h"
 #include "gs_assert.h"
+#include "line.h"
 #include "memory.h"
 #include "object.h"
 #include "scheduler.h"
@@ -173,8 +174,9 @@ uint32_t platform_current_client(void) {
     return g_client;
 }
 
-void trigger_vbl(config_t *restrict config) {
-    (void)config;
+// The frame tick's receiver (scheduler_frame), connected by test_scheduler_new.
+static void test_frame(void *rx, uint32_t word) {
+    (void)rx, (void)word;
     g_host.vbls++;
 }
 
@@ -433,8 +435,10 @@ static const sched_cpu_if_t g_test_cpu_if = {&g_dummy_cpu, test_run_sprint, test
 // A scheduler running the stub CPU.
 static scheduler_t *test_scheduler_new(void) {
     scheduler_t *s = scheduler_init();
-    if (s)
+    if (s) {
         scheduler_attach_cpu(s, TEST_CPU);
+        pulse_connect(scheduler_frame(s), test_frame, NULL);
+    }
     return s;
 }
 

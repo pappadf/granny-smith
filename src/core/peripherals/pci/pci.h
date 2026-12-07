@@ -284,7 +284,7 @@ bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_o
 // One line per slot: INTA-D are strapped together on these machines, so a
 // multi-function card collapses onto one line.  The bus keeps the
 // aggregate and calls the family's delivery hook
-// (machine_substrate_t.pci_slot_irq); pci.c never learns what a Grand
+// (card_slots_connect_irq); pci.c never learns what a Grand
 // Central is.
 void pci_assert_irq(pci_device_t *dev);
 void pci_deassert_irq(pci_device_t *dev);

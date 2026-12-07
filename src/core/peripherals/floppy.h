@@ -171,4 +171,14 @@ const struct class_desc *floppy_class_for(int type);
 struct object;
 floppy_t *floppy_from_object(struct object *o);
 
+// A floppy controller's operations as core asks them (class_desc_t.role_ops
+// of a class with the role "floppy_controller"): put a disk in drive `drive`
+// (0, or <0 when it cannot take one), and whether a disk is in it.  The
+// caller has bounded `drive` by the machine's drive count.
+struct image;
+typedef struct floppy_role_ops {
+    int (*insert)(void *self, int drive, struct image *disk);
+    bool (*present)(void *self, int drive);
+} floppy_role_ops_t;
+
 #endif // FLOPPY_H

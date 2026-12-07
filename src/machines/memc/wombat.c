@@ -4,7 +4,7 @@
 // wombat.c
 // The five MEMC machines (February-October 1993): the three-slot "Wombat"
 // boards -- Centris 650, Quadra 650, Quadra 800 -- and the PDS-only "WLCD"
-// boards -- Centris 610, Quadra 610.  One substrate (memc.c); the models
+// boards -- Centris 610, Quadra 610.  One family (memc.c); the models
 // differ only in data: clock, VIA1 identity straps, soldered RAM, SIMM
 // sockets, NuBus sockets and the FPU.  Every board is modelled with its
 // Ethernet populated: the ROM resets the SONIC unconditionally on all of
@@ -75,7 +75,7 @@ static const memc_board_desc_t q800_board = WOMBAT_BOARD(0x12); // Frigidaire pa
     .cpu_model = 68040, .mmu_kind = MMU_68040, .address_bits = 32, .rom_size = 0x100000,                               \
     .floppy_slots = mac_floppy_slots_1hd, .storage = mac_storage_scsi_cd_bay,                                          \
     .default_storage = mac_default_storage_hd0_cd3, .appletalk = true, .builtin_video = &memc_builtin_video,           \
-    .cdrom_drive = &scsi_cd_drive_applecd_300i, .pram = &pram_defaults_iifx, .substrate = &memc_substrate
+    .cdrom_drive = &scsi_cd_drive_applecd_300i, .pram = &pram_defaults_iifx, .family = &memc_family
 
 const hw_profile_t machine_c610 = {
     .name = "Macintosh Centris 610",

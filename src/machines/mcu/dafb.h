@@ -104,7 +104,7 @@ void dafb_power_on(dafb_t *dafb);
 uint8_t *dafb_vram(dafb_t *dafb);
 uint32_t dafb_vram_size(dafb_t *dafb);
 
-// The scanout display (substrate .display hook).
+// The scanout display (the dafb class's display_role_ops_t).
 display_t *dafb_display(dafb_t *dafb);
 
 // Attach machine.video{,.framebuffer} for this chip.  Called once the object

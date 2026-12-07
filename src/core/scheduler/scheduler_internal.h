@@ -13,6 +13,7 @@
 #define SCHEDULER_INTERNAL_H
 
 #include "governor.h"
+#include "line.h"
 #include "scheduler.h"
 #include "value.h"
 
@@ -146,6 +147,10 @@ struct scheduler {
     event_type_t *event_types[MAX_EVENT_TYPES];
     int num_event_types;
     sched_event_t ev_run_stop; // the run's instruction budget (unsaved)
+    // The frame tick: fired once per VBL frame-unit (scheduler_run_frame),
+    // received by the board that turns it into its 60.15 Hz interrupt and
+    // its cards' VBLs (connected in the family's connect).
+    pulse_t frame;
 
     // The host's pacing this machine currently runs under, as last handed to
     // scheduler_apply_pacing by the run step.  Host policy, never machine

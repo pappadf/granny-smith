@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // tnt.c
-// The TNT family substrate (Power Macintosh 7500/8500/9500) — the second
+// The TNT family (Power Macintosh 7500/8500/9500) — the second
 // PowerPC family and the first PCI machine.  See tnt.h.
 //
 // Memory model (Apple, "Power Macintosh 7500 and 8500 Computers"
@@ -41,7 +41,6 @@
 #include "floppy.h"
 #include "image.h"
 #include "log.h"
-#include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "nvram8k.h"
@@ -269,7 +268,47 @@ static const object_build_ops_t tnt_board_build = {.children = tnt_board_childre
                                                    .connect = tnt_board_connect,
                                                    .destroy = tnt_board_destroy};
 
+// The board's share of its /RESET net: the chipset registers to their
+// power-on state.  The CPU going back to $FFF00100 is the CPU half and
+// belongs to level 2 (system_machine_reset), not to the net.  NVRAM survives
+// -- it is non-volatile, and POST's log plus the Open Firmware environment
+// must persist across restarts.  The floppy CONTROLLER behind Grand Central
+// +$15000 (the drive and its media are reset by their own class).  The
+// bridges are put back, not by zeroing mode_select: BANDIT_BIG_ENDIAN SET is
+// big-endian, so a zeroed register is one with its byte lanes REVERSED
+// (little-endian, for Windows NT), and every reset would leave the Mac OS
+// half of the machine talking to its PCI devices backwards; tnt_bandit_reset
+// puts each bridge back to big-endian and re-applies the lane mapping to its
+// bus, and the bridges' own device-11 headers follow.  The DBDMA engine, the
+// SCSI controllers, the SCC, the PCI cards (RST#) and the other devices on
+// the net are reset by their own classes.
+static void tnt_board_reset(void *self) {
+    tnt_board_t *b = self;
+    tnt_gc_t *gc = b->gc;
+    if (b->hh)
+        tnt_hh_reset(b->hh);
+    else
+        tnt_plat_reset(b->plat);
+    tnt_gc_reset(gc);
+    swim3_reset(&gc->fdc->swim3);
+    if (gc->mace)
+        tnt_mace_reset(gc);
+    tnt_awacs_reset(gc->snd);
+    if (!b->plat)
+        tnt_control_reset(b->control);
+    if (gc->gbus) {
+        tnt_gbus_reset(gc->gbus);
+        tnt_lcd_reset(gc->lcd);
+    }
+    tnt_bandit_reset(b);
+    tnt_bandit_bus_reset(b);
+    tnt_gc_recompute(gc);
+}
+
+static const object_life_t tnt_board_life = {.reset = tnt_board_reset};
+
 static const class_desc_t tnt_board_class = {
+    .life = &tnt_board_life,
     .name = "tnt_board",
     .doc = "The TNT board: its memory controller, its bridges and the I/O controller behind the first",
 };
@@ -283,7 +322,8 @@ static void board_synth_save(void *self, checkpoint_t *cp) {
 static void board_synth_load(void *self, checkpoint_t *cp) {
     tnt_control_load(&((tnt_board_t *)self)->synth, cp);
 }
-static const object_life_t tnt_board_synth_life = {.save = board_synth_save, .load = board_synth_load};
+static const object_life_t tnt_board_synth_life = {
+    .save = board_synth_save, .load = board_synth_load, .reset = tnt_board_reset};
 static const class_desc_t tnt_board_control_class = {
     .life = &tnt_board_synth_life,
     .name = "tnt_board_control",
@@ -366,6 +406,7 @@ static void tnt_setup(struct object *self, config_t *cfg) {
 }
 
 static void tnt_pci_slot_irq(void *rx, int slot, bool active);
+static void tnt_vbl(void *rx, uint32_t word);
 
 // The core's cells into Grand Central (its island rows, the ESCC's DBDMA
 // ports, the interrupts), the Cuda on VIA1 with Control's pixel-clock
@@ -382,63 +423,12 @@ static void tnt_connect(struct object *self, config_t *cfg) {
     tnt_gc_take_core(b->gc, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &tnt_lowspeed, b->gc);
     card_slots_connect_irq(cfg, tnt_pci_slot_irq, cfg); // the slots' INTA-D lines into Grand Central
+    pulse_connect(scheduler_frame(cfg->scheduler), tnt_vbl, b); // the frame tick
 }
 
-static const object_build_ops_t tnt_build = {.children = tnt_children, .connect = tnt_connect};
-
-// A power cycle's power-on-only half (machine_profile.h): Cuda stays
-// powered, but the host side of its VIA1 handshake went down under it.
-static void tnt_power_on(config_t *cfg) {
-    cuda_host_power_cycle(tnt_board_of(cfg)->gc->core.cuda);
-}
-
-static void tnt_bus_reset(config_t *cfg) {
-    tnt_board_t *b = tnt_board_of(cfg);
-    tnt_gc_t *gc = b->gc;
-    // Chipset registers to their power-on state.  The CPU going back to
-    // $FFF00100 is the CPU half and belongs to level 2
-    // (system_machine_reset); see the PDM twin.  NVRAM survives — it is
-    // non-volatile, and POST's log plus the Open Firmware environment must
-    // persist across restarts (warm-restart semantics proper are observed at
-    // the ladder).
-    if (b->hh)
-        tnt_hh_reset(b->hh);
-    else
-        tnt_plat_reset(b->plat);
-    tnt_gc_reset(gc);
-    dbdma_reset(gc->dbdma);
-    // The floppy CONTROLLER behind Grand Central +$15000.  the floppy object (the
-    // drive and its media) is reset by the shared chain; the SWIM3 was the
-    // one controller in the tree that survived a reset.
-    swim3_reset(&gc->fdc->swim3);
-    if (gc->mace)
-        tnt_mace_reset(gc);
-    tnt_awacs_reset(gc->snd);
-    if (!b->plat)
-        tnt_control_reset(b->control);
-    if (gc->mesh)
-        mesh_reset(gc->mesh);
-    if (gc->gbus) {
-        tnt_gbus_reset(gc->gbus);
-        tnt_lcd_reset(gc->lcd);
-    }
-    scsi_53c96_reset(gc->scsi96);
-    scc_reset(gc->core.scc);
-    // The bridges first, and not by zeroing mode_select: BANDIT_BIG_ENDIAN
-    // SET is big-endian, so a zeroed register is one with its byte lanes
-    // REVERSED (little-endian, for Windows NT), and every reset would leave
-    // the Mac OS half of the machine talking to its PCI devices backwards.
-    // tnt_bandit_reset puts each bridge back to big-endian and re-applies the
-    // lane mapping to its bus.
-    tnt_bandit_reset(b);
-    // PCI RST# (every seated device's header back to power-on, dropping the
-    // assigned BARs and with them the decode), NuBus and SCSI -- the shared
-    // fan-out, since they are all on the one net -- and the bridges' own
-    // devices.
-    system_reset_common_devices(cfg);
-    tnt_bandit_bus_reset(b);
-    tnt_gc_recompute(gc);
-}
+// The family: every TNT board -- the Power Macintosh 7200 to 9600 and the
+// Network Servers -- builds with it.
+const object_build_ops_t tnt_family = {.children = tnt_children, .connect = tnt_connect};
 
 // Frame tick (scheduler-paced, one per VBL frame-unit): the 60.15 Hz
 // reference into VIA1 CA1 — the same line AMIC (PDM) and the AV feed
@@ -450,14 +440,15 @@ static void tnt_bus_reset(config_t *cfg) {
 // InitADB).
 // Also: media insertion polling and the display's re-upload mark (guest
 // CPU writes into VRAM bypass the renderer).
-static void tnt_trigger_vbl(config_t *cfg) {
-    tnt_board_t *b = tnt_board_of(cfg);
+static void tnt_vbl(void *rx, uint32_t word) {
+    (void)word;
+    tnt_board_t *b = rx;
     via_pulse_c(b->gc->core.via1, 0, 0); // VBL: CA1 low then high
     if (b->plat)
         tnt_plat_host_vbl(b->plat);
     else
         tnt_control_host_vbl(b->control);
-    tnt_bandit_tick_vbl(cfg);
+    tnt_bandit_tick_vbl(b->gc->machine);
 }
 
 // A PCI slot's strapped INTA-D line.  The slot table names the Grand
@@ -483,7 +474,7 @@ static void tnt_pci_slot_irq(void *rx, int slot, bool active) {
 // The board's one internal SuperDrive is the same shape the Quadras and the
 // PDM Power Macs present, so the five profiles reference the shared
 // mac_floppy_slots_1hd (slot_tables.h) rather than the TNT keeping a seventh
-// identical copy.  The shared mac_fd_* (MAC_SUBSTRATE_HOST_IO) refuse
+// identical copy.  The floppy controller's operations (bounded by the drive count) refuse
 // every drive past that one slot.
 
 // The Power Macintosh boards' internal bus, MESH: the hard disk bay at ID 0
@@ -823,27 +814,10 @@ const pci_slot_decl_t ans_pci_slots[] = {
     {0},
 };
 
-// The seeding step: Mac OS keeps its PRAM in the NVRAM's XPRAM partition
-// here, not in Cuda, so the SysParam and startup-device records go there.
-static void tnt_seed(config_t *cfg) {
-    tnt_gc_t *gc = tnt_board_of(cfg)->gc;
-    mac_seed_of_nvram(gc->nvram, cfg, &of_nvram_defaults_tnt);
-    mac_seed_of_config_vars(gc->nvram, cfg); // last: its boot-device wins
+// The configuration's records in Grand Central's NVRAM (its construct
+// writes them): Mac OS keeps its PRAM in the NVRAM's XPRAM partition here,
+// not in Cuda, so the SysParam and startup-device records go there.
+void tnt_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
+    mac_seed_of_nvram(nv, p->profile, p->opts, &of_nvram_defaults_tnt);
+    mac_seed_of_config_vars(nv, p->opts); // last: its boot-device wins
 }
-
-// substrate.display: Platinum's raster on the Catalyst board, which is no
-// slot device; every other board's built-in video is a PCI device (Control).
-static display_t *tnt_display(config_t *cfg) {
-    tnt_platinum_t *p = tnt_board_of(cfg)->plat;
-    return p ? tnt_plat_display(p) : NULL;
-}
-
-const machine_substrate_t tnt_substrate = {
-    .build = &tnt_build,
-    .bus_reset = tnt_bus_reset,
-    .power_on = tnt_power_on,
-    .seed = tnt_seed,
-    .trigger_vbl = tnt_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    .display = tnt_display,
-};

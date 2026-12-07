@@ -121,10 +121,10 @@ the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
 The family's build creates the drive with `floppy_init(FLOPPY_TYPE_SWIM3, …)`,
 cabling the profile's one drive — it maps nothing: PDM decodes SWIM3 through the AMIC
 island, not through a memory-mapped floppy region, so the shared module
-carries only the drive and the media.  The shared `mac_fd_insert` /
-`mac_fd_present` (`runtime/mac_host_io.c`, bounded by the profile's
-floppy slots) forward to it for drive 0 and refuse drive 1, which does not
-exist on this family.
+carries only the drive and the media.  The floppy controller's role
+operations (`floppy_role_ops_t`, asked by `system.c`, bounded by the
+profile's floppy slots) forward to it for drive 0 and refuse drive 1, which
+does not exist on this family.
 
 The chip is its own object, `machine.board.amic.floppy.fdc` (`pdm_swim3_class`
 in `pdm.c`), whose checkpoint block is the chip's plain-data prefix

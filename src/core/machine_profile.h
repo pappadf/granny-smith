@@ -205,131 +205,6 @@ typedef struct media_bay {
 // Most default hard disks a caller asks for at once.
 #define MEDIA_HD_BAYS_MAX 14
 
-// Machine lifecycle + host-input vtable.  The behavior half of a machine:
-// hw_profile_t is pure descriptor DATA and points at one of
-// these.  system.c / nubus.c / pci.c dispatch through it; every hook is
-// NULL-safe.
-// There is no checkpoint hook: the build makes the machine's objects, and
-// each object whose class has a block saves and loads it under its path
-// (checkpoint_blocks.h).
-typedef struct machine_substrate {
-    // How the machine is built (machine_build.h): the family's children,
-    // construct and connect run on the machine node, with the machine's
-    // description as parameters (machine_build_params_t).  A construct that
-    // fails makes system_create tear down what was built and return NULL,
-    // which machine_boot_apply already handles, so a machine that cannot be
-    // constructed rejects the boot instead of leaving a half-built config.
-    // The engine's objects are destroyed after `teardown`.
-    const struct object_build_ops *build;
-    // The board's /RESET net: every device THIS BOARD wires to it.
-    //
-    // /RESET is ONE bidirectional net with one destination list (MC68030 UM
-    // 3rd ed. §5.10.1; Guide to the Macintosh Family Hardware 2e, the 68000
-    // PDS signal table: "Master reset for entire board").  The emulator used
-    // to hold two lists -- system_reset_devices() reset machine.scsi and
-    // the NuBus cards and nothing else, while substrate->reset re-armed the ROM
-    // overlay and disabled the MMU -- and they reset DISJOINT sets, which is
-    // how two lists always end up.  They are one list now, and both entry
-    // points call it.
-    //
-    // CPU-INTERNAL STATE IS NOT HERE.  On the 68030 the MMU is inside the
-    // CPU, so an external chip reset must not touch it; that half lives in
-    // cpu_hardware_reset / cpu_hardware_reset_040.  The dividing line is the
-    // package boundary, which is the only line the hardware draws.
-    //
-    // The ROM overlay IS here, and that is not arbitrary: the overlay is a
-    // VIA1 OUTPUT and VIA1 is on the net.  Guide p.256 -- "When VIA1 is
-    // reset, it pulls the Overlay signal high, which causes the
-    // memory-control IC (GLUE or MDU) to use the ROM overlay address map."
-    //
-    // NULL on the `lisa` substrate, and that is a GAP, not a statement about
-    // the hardware: the Lisa physically resets -- from a guest executing the
-    // 68000 RESET opcode among others -- and system_reset_devices falls back
-    // to system_reset_common_devices for it.  (The Plus had the same gap; it
-    // binds plus_bus_reset now.)
-    //
-    // A NULL that means "no such hardware" and a NULL that means "not written
-    // yet" must not read the same way here, or this header becomes the reason
-    // nobody notices the second kind.
-    void (*bus_reset)(struct config *cfg);
-    // Power-on-only state: what switching the machine off and on clears that
-    // the /RESET net does NOT reach -- latches and SRAM a chip initialises only
-    // when power is applied.  Called by a power cycle (machine.restart) before
-    // its level-2 reset, never by a reset.  NULL on a board whose every
-    // volatile device is on the net.  The Lisa is the case that needs it: its
-    // MMU's START latch is "satisfied automatically at power-on time" and
-    // reset does not set it, while the descriptor RAM survives a reset and
-    // does not survive a power loss (Lisa Hardware Reference Manual §2.3.3,
-    // §4.7.2).
-    void (*power_on)(struct config *cfg);
-    void (*teardown)(struct config *cfg);
-
-    // The seeding step of a new machine (level 4 only): after every device is
-    // built with its factory content and before the first instruction, write
-    // the parameter-memory records that follow from the configuration in
-    // cfg->build_opts -- the startup device, AppleTalk on/off.  Not called on
-    // a restore, a reset or a power cycle: the store is state from then on.
-    // NULL on a machine with nothing to seed.
-    void (*seed)(struct config *cfg);
-
-    void (*trigger_vbl)(struct config *cfg);
-
-    // Floppy insertion + host-input injection + primary display.  The first
-    // five ARE bound by all 9 substrates (Macs route to the shared mac_*
-    // helpers, the Lisa to its FDC / COPS), so the NULL guards on them in
-    // system.c are defence-in-depth rather than a fallback path -- do not
-    // delete them, but do not read them as evidence that a substrate may skip
-    // these either.
-    //
-    // `display` is the built-in video that is no slot device (the Plus, the
-    // Lisa, the DAFB, CIVIC, Ariel); NULL where the built-in video, if any,
-    // is a NuBus or PCI device.  system_display() shows the device the
-    // configuration connected the monitor to, and this when no slot device
-    // has it.
-    int (*fd_insert)(struct config *cfg, int drive, struct image *disk);
-    bool (*fd_present)(struct config *cfg, int drive);
-    // Key identity across the whole model is the ADB RAW keycode (0x00-0x7F):
-    // what an ADB keyboard transmits, not the Mac OS "virtual" code its
-    // driver turns that into.  The two agree for every key but the arrows
-    // (raw $3B-$3E, virtual $7B-$7E) and the right-hand modifiers (raw
-    // $7B-$7D): a name that resolved to the virtual left arrow, $7B, pressed
-    // Right Shift on every ADB Mac.  This holds whatever the machine's own
-    // keyboard actually speaks.  That
-    // was already true for every Mac -- system_keyboard_update hands the same
-    // int to the ADB transceiver or to the Plus's M0110A, which converts on
-    // the wire with Guide 2e p.282's `(adb << 1) | 1` plus its keypad
-    // exceptions -- and the Lisa now joins, converting ADB to COPS from the
-    // boot ROM's own key table.  Name resolution happens ONCE, above the
-    // substrate, so a substrate never sees a key name.
-    int (*input_key)(struct config *cfg, int adb_code, bool down);
-    // Inject a byte in this machine's NATIVE keyboard encoding, direction bit
-    // and all.  Not portable and deliberately so: it exists for tests that
-    // drive a keyboard wire rather than press a key (the Lisa's COPS, whose
-    // bit 7 is down/up).  NULL on every machine that has no such notion, and
-    // the object surface reports that rather than guessing.
-    int (*input_key_raw)(struct config *cfg, uint8_t byte);
-    int (*input_mouse_move)(struct config *cfg, int x, int y, const char *mode);
-    int (*input_mouse_button)(struct config *cfg, bool down, const char *mode);
-    struct display *(*display)(struct config *cfg);
-
-    // How many key-transition bytes this machine's keyboard queue holds
-    // before it starts dropping, which is what keyboard.type costs itself
-    // against: it refuses a line it could not deliver rather than typing half
-    // of it.  0 means the ADB default.  The Lisa's COPS FIFO is 32 bytes
-    // against the ADB ring's 128, so this cannot be one constant -- and it
-    // was one constant, sized for ADB, until keyboard.type could reach a
-    // Lisa at all.
-    int key_queue_bytes;
-
-    // What a device list calls this machine's keyboard-and-mouse node
-    // (`machine.input`, a path that is the same on every machine) when the
-    // machine has no ADB bus, and its one-line doc: the Lisa's COPS.  NULL
-    // takes the neutral "Keyboard & Mouse".  Not read on a machine with an
-    // ADB transceiver, whose node says ADB.
-    const char *input_label;
-    const char *input_doc;
-} machine_substrate_t;
-
 // The build engine's root step (machine_build.h), as the system drives it.
 // A family's parameters: the machine's description -- the model's profile and
 // the build options it was booted or restored with.
@@ -345,6 +220,13 @@ typedef struct machine_build_params {
 // once it is built; a restore's (`restoring`) is left as built, for
 // machine_load_blocks.  No checkpoint reaches construction.
 int machine_build(struct config *cfg, bool restoring, const struct object_build_ops *family, const void *params);
+
+// The lifecycle of the machine's object `o` and what it is called with
+// (*self): its build operations' where they carry one (a shared class's
+// object, called with what its construct made), else its class's, called
+// with its data (object_life_resolve_fn; ctx is the machine).  What a block,
+// a power-on and a reset walk over the tree all call.
+const struct object_life *machine_object_life(void *ctx, struct object *o, void **self);
 
 // Write the block of every object of the machine that has one, under its
 // path (checkpoint_blocks.h).
@@ -388,8 +270,8 @@ void *machine_find_role(const char *role, int nth);
 // keeps no state, so it has no destroy.)
 void machine_build_destroy(struct config *cfg);
 
-// Machine descriptor: static metadata for each emulated machine model.  The
-// behavior (lifecycle + host input) lives on the bound machine_substrate_t.
+// Machine descriptor: static metadata for each emulated machine model, and
+// the family that builds it.
 struct pram_defaults; // rtc.h
 
 typedef struct hw_profile {
@@ -511,7 +393,7 @@ typedef struct hw_profile {
     //
     // Family-specific scalar options (power supplies, keyswitch, …), NULL-id
     // terminated; NULL for none.  Memory (from ram_options) and AppleTalk
-    // (on every machine whose substrate seeds it) are added by the registry.
+    // (on every machine that seeds it into parameter memory) are added by the registry.
     const config_option_decl_t *options;
     // The storage buses (machine_config_decl.h), NULL-id terminated, and the
     // devices the default configuration puts on them.  The first hard disk
@@ -519,15 +401,9 @@ typedef struct hw_profile {
     const storage_bus_decl_t *storage;
     const storage_device_decl_t *default_storage;
     // The machine seeds AppleTalk's on/off state into its parameter memory
-    // (machine_substrate_t.seed), so it has the "AppleTalk" option.
+    // (config_seed.h), so it has the "AppleTalk" option.
     bool appletalk;
 
-    // Behavior: the lifecycle + host-input vtable for this machine.  Machines
-    // of the same chipset family SHARE one substrate (glue_substrate for
-    // SE/30-IIcx-IIx, mdu_substrate for IIci-IIsi, and so on).  A family with
-    // one machine still gets its own -- the IIfx and both PowerPC families --
-    // which is a statement about how many machines share the board, not about
-    // how much code the family writes for itself.
     //
     // The PRAM the machine powers up with (rtc.h pram_defaults_t; the
     // tables are machines/runtime/pram_defaults.c).  NULL: all zero -- the
@@ -543,18 +419,20 @@ typedef struct hw_profile {
     // the Network Servers, whose store starts blank.
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
 
-    // "Bespoke substrate" is not "bespoke machine": every II-class 68k family,
-    // the IIfx included, builds its core through m68k_board_core_children /
-    // _construct / _connect (the Plus and the Lisa emit their own), and
-    // every family's devices are the build engine's to destroy.  What a family keeps for itself is what
-    // its hardware actually does differently -- for the IIfx, the OSS
-    // interrupt controller, the FMC ROM-invert POST window, the SCSI DMA
-    // engine, and a ROM overlay that doubles as a trip-wire.
-    const machine_substrate_t *substrate;
+    // How the machine is built (machine_build.h): the family's children and
+    // connect, run on the machine node with the machine's description as
+    // parameters (machine_build_params_t).  Machines of the same chipset
+    // family share one (glue_family for the SE/30, IIcx and IIx, mdu_family
+    // for the IIci and IIsi, and so on).  Everything a machine does after that --
+    // its resets, its power-on, its frame tick, its display, its floppy
+    // controller, its host input -- is an operation of one of the objects it
+    // builds: the board's lifecycle, a chip's, a connection made in the
+    // family's connect, or a role's operations (class_desc_t.role_ops).
+    const struct object_build_ops *family;
 
-    // Per-machine board descriptor — chipset-family data the shared substrate
-    // interprets.  Typed by convention: the family
-    // substrate casts it to its concrete type.  NULL where a substrate serves
+    // Per-machine board descriptor — chipset-family data the shared family
+    // interprets.  Typed by convention: the family casts it to its concrete
+    // type.  NULL where a family serves
     // exactly one machine and can therefore reach its data directly (Plus,
     // IIfx).  The IIfx does define a m68k_board_desc_t of its own -- it
     // simply has no second machine to vary against, so routing it through here

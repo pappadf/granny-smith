@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // quadra040.h
-// The device block and board plumbing every 68040 Quadra substrate built
+// The device block and board plumbing every 68040 Quadra family built
 // around the Quadra 700's parts shares: the MCU family (Quadra 700/900/950,
 // mcu.h) and the MEMC family (Centris/Quadra 610/650/800 and the MEMCjr
 // boards, memc/memc.h).  Both carry the same 53C96, SONIC and MAC
@@ -58,7 +58,7 @@ struct floppy;
     }
 
 // The state every 040 board's object (machine.board) starts with: the first
-// member of mcu_board_state_t and memc_board_state_t, so quadra040_of()
+// member of mcu_board_state_t and memc_board_state_t, so the shared code
 // reaches it whichever family is running.  The board's own decode -- the
 // island, the ROM overlay, the /SLOTIRQ aggregate, the SONIC write latch --
 // and the concrete pointers to the peers it decodes and wires, which the
@@ -96,10 +96,6 @@ typedef struct quadra040 {
     board_io_t io; // device handles for the shared I/O engine
     memory_interface_t io_interface; // registered at the $50000000 island
 } quadra040_t;
-
-// The running 040 board's state (machine.board's data): for the substrate's
-// hooks, which are called with the configuration.
-quadra040_t *quadra040_of(config_t *cfg);
 
 // The island's register-port rows the 040 boards' own registers sit on
 // (board_io.h: BOARD_DEV_FAMILY + n); each slot is bound to the board.
@@ -183,18 +179,11 @@ void quadra040_board_loaded(quadra040_t *q, bool armed);
 
 // --- Lifecycle ---------------------------------------------------------------
 
-// The shared half of the board's /RESET: the overlay re-arms, the video
-// resets when `reset_video` (the MCU's DAFB is on the net, the MEMC's is
-// not), the 53C96 resets (the CPU's MMU is reset with the CPU).  The caller
-// adds its own parts, then system_reset_common_devices.
-void quadra040_bus_reset(quadra040_t *q, bool reset_video);
-
-// substrate.trigger_vbl: VIA1 CA1 (the 60.15 Hz chain), the NuBus cards'
-// VBL, the image tick.  The video interrupt is the DAFB's own timing.
-void quadra040_trigger_vbl(config_t *cfg);
-
-// substrate.display: the built-in video's scanout.
-struct display *quadra040_display(config_t *cfg);
+// The shared half of the board's own /RESET (its lifecycle's reset): the
+// overlay re-arms, the video resets when `reset_video` (the MCU's DAFB is on
+// the net, the MEMC's is not).  The 53C96, the bridge and the other devices
+// on the net are reset by their own classes, the CPU's MMU with the CPU.
+void quadra040_board_reset(quadra040_t *q, bool reset_video);
 
 // --- Interrupt wiring -----------------------------------------------------------
 

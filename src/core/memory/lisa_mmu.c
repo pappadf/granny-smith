@@ -101,7 +101,7 @@ struct lisa_mmu {
     bool vtir_enabled; // vertical-retrace interrupt enable (VTMSK)
     bool sfmsk; // soft memory-error detect enable
     bool hdmsk; // hard memory-error detect enable
-    bool vbl_active; // legacy: forced retrace bit (still set by trigger_vbl; unused by status read)
+    bool vbl_active; // legacy: forced retrace bit (still set by the frame tick; unused by status read)
     uint8_t status_toggle; // unused (retrace bit is cycle-derived); kept for checkpoint layout
     struct scheduler *sched; // clock source for the cycle-accurate retrace bit
     bool vertical; // vertical-retrace latch: 1 while in retrace (Status Register bit 2 reads 0)
@@ -1301,7 +1301,16 @@ static void lisa_mmu_life_save(void *self, checkpoint_t *cp) {
 static void lisa_mmu_life_load(void *self, checkpoint_t *cp) {
     lisa_mmu_checkpoint_restore((lisa_mmu_t *)self, cp);
 }
-static const object_life_t lisa_mmu_life = {.save = lisa_mmu_life_save, .load = lisa_mmu_life_load};
+// Power-on: the START latch comes back set, which is how the 68000's vector
+// fetch reaches the boot ROM, and the descriptor RAM loses its contents --
+// without that the ROM's warm-start check (segment 126 still reading $x901)
+// would take the reset path into the ROM monitor instead of a cold start.  A
+// reset touches neither (Lisa Hardware Reference Manual §2.3.3, §4.7.2).
+static void lisa_mmu_life_power_on(void *self) {
+    lisa_mmu_power_on((lisa_mmu_t *)self);
+}
+static const object_life_t lisa_mmu_life = {
+    .save = lisa_mmu_life_save, .load = lisa_mmu_life_load, .power_on = lisa_mmu_life_power_on};
 
 // Built by the engine (machine_build.h): the MMU over the flat RAM and ROM
 // the memory map allocated (ROM already in place), installed as the memory

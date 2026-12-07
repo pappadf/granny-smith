@@ -265,12 +265,6 @@ const nubus_slot_decl_t *nubus_slot_decl_find(const nubus_slot_decl_t *slots, in
 void nubus_assert_irq(nubus_card_t *card);
 void nubus_deassert_irq(nubus_card_t *card);
 
-// The seeding step's record for `slot`: the 8-byte slot PRAM record
-// (at $46 + (slot - 9) * 8) that starts its card in the video mode its seat
-// chose.  False when the slot seats no card with a startup mode, chose none,
-// or has no monitor plugged in.
-bool nubus_startup_record(config_t *cfg, int slot, uint8_t rec[8]);
-
 // Every registered card-driver id (catalog.nubus_cards).
 value_t nubus_cards_list(void);
 

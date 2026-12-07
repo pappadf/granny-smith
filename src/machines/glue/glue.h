@@ -3,7 +3,7 @@
 
 // glue.h
 // The GLUE family (SE/30, IIcx, IIx): its unified machine state, its board
-// hooks, the shared init and substrate, and the family's lifecycle leaves.
+// hooks, the shared init and family, and the family's lifecycle leaves.
 // It builds on the 68k board runtime (m68k_board.h); its I/O tables are
 // glue_io.h.
 
@@ -82,10 +82,6 @@ typedef struct glue_state {
     struct asc *asc;
 } glue_state_t;
 
-// The machine's board (machine.board), for the substrate's hooks, which are
-// handed the machine; NULL before it is built.
-glue_state_t *glue_board_of(config_t *cfg);
-
 // The I/O window sits directly above the ROM window and is 256 MB on every
 // GLUE machine ($50000000-$5FFFFFFF), so its base is desc->rom_end.
 #define GLUE_IO_SIZE 0x10000000UL
@@ -136,11 +132,11 @@ typedef struct glue_board {
     bool iwm;
 } glue_board_t;
 
-// The one GLUE-family substrate: SE/30, IIcx and IIx all bind
-// this; their per-machine deltas live entirely in their glue_board_t
+// The GLUE family: SE/30, IIcx and IIx all build with
+// it; their per-machine deltas live entirely in their glue_board_t
 // (named via hw_profile_t.board) and profile.  The lifecycle methods read the
 // board from cfg->machine->board.
-extern const machine_substrate_t glue_substrate;
+extern const struct object_build_ops glue_family;
 
 // The GLUE machines' RAM range: 8 MB stock, 128 MB the most the 68030 boards
 // here take (SE/30, IIcx, IIx profiles).

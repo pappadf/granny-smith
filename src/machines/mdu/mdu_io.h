@@ -104,8 +104,4 @@ typedef struct mdu_state {
     rbv_board_devs_t devs;
 } mdu_state_t;
 
-// The machine's board (machine.board), for the substrate's hooks, which are
-// handed the machine; NULL before it is built.
-mdu_state_t *mdu_board_of(config_t *cfg);
-
 #endif // GS_MACHINES_MDU_IO_H

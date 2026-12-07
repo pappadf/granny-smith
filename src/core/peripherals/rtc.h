@@ -185,12 +185,25 @@ void rtc_pram_reset(rtc_t *rtc);
 // the node's path, checkpoint_blocks.h).
 struct object *rtc_object(rtc_t *self);
 
+// What a configuration writes into parameter memory when the machine is built
+// (config_seed.h): each byte becomes (byte & keep) | set over the factory
+// defaults.  A construction parameter, so non-volatile state is set by
+// construct from the description: a load replaces it, and a power cycle or a
+// reset never sees it.
+typedef struct rtc_pram_seed {
+    uint8_t keep[256];
+    uint8_t set[256];
+} rtc_pram_seed_t;
+
 // The RTC as the build engine makes it (machine_build.h): extended (the
-// 256-byte PRAM) or not, and its factory defaults.  The board connects its
-// outputs (rtc_data, rtc_one_hz).
+// 256-byte PRAM) or not, its factory defaults and, when `seeded`, the
+// configuration's records over them.  The board connects its outputs
+// (rtc_data, rtc_one_hz).
 typedef struct rtc_params {
     bool extended;
     const pram_defaults_t *defaults;
+    bool seeded;
+    rtc_pram_seed_t seed;
 } rtc_params_t;
 struct class_desc;
 extern const struct class_desc rtc_class;

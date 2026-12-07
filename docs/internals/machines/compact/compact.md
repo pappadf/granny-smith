@@ -1,7 +1,7 @@
 # Compact family — Macintosh 128K, 512K, 512K enhanced, Plus, SE, SE FDHD, Classic
 
 `src/machines/compact/compact.c` implements every 68000 compact Macintosh as
-one substrate (`compact_substrate`) with a small per-model board descriptor
+one family (`compact_family`) with a small per-model board descriptor
 (`compact_board_t`, reached through `hw_profile_t.board`). Hardware
 reference: [compact.md](../../../reference/machines/compact/compact.md)
 (family) and its machine pages
@@ -50,8 +50,8 @@ clears vOverlay. The image exists only while the overlay is on — it is
 RAM from offset 0, wrapping on a board smaller than the 2 MB window — and
 the range is empty again once the ROM drops the overlay; the overlay
 object's `on_change` hook (`compact_pal_overlay_changed`) maps and clears
-it. Both generations take the shared `m68k_board_bus_reset` (overlay
-re-armed, then the common devices), and in both a dropped overlay
+it. Both generations re-arm the overlay in the board's /RESET share (its
+class's reset; the other devices reset themselves), and in both a dropped overlay
 declines its pages, so the board's RAM claim answers at zero again.
 
 **BBU boards** (SE, SE FDHD, Classic) differ in four wired facts:
@@ -92,8 +92,9 @@ handlers used to answer it.
   the PAL boards' keyboard and mouse) and its peers under the machine (the
   VIA, SCC, RTC, ADB transceiver, 5380 and floppy chip), which
   `compact_connect` names.  The family keeps no state of its own.
-- `compact_substrate` — build (`compact_children`, `compact_connect`), bus reset, teardown, PRAM seed, VBL, host I/O
-  and media, and the display hook.
+- `compact_family` — the build (`compact_children`, `compact_connect`, which connects the frame tick, `compact_vbl`);
+  the board's /RESET share is its class's reset, the PRAM records the RTC's parameters, the display the video class's
+  `display_role_ops_t`.
 
 ## 3. Behaviour/algorithms
 
@@ -118,7 +119,7 @@ has no speed control of its own: the board's disk-speed PWM sets its
 spindle, and the 64 KB ROM calibrates that by timing /TACH at two speed
 settings and dividing by the difference — a self-regulating drive gives a
 zero difference and a divide-by-zero Sad Mac (0F0004). Once a frame
-`compact_trigger_vbl` averages the disk-speed bytes (the low byte of each
+`compact_vbl` (the frame tick) averages the disk-speed bytes (the low byte of each
 of the 370 sound-buffer words, read through `sound_main_buffer`: always the
 main buffer, whichever one vSndPg2 selects for playback) as positions along the PWM's 63-state
 shift-register sequence and hands the resulting speed to

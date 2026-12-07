@@ -16,6 +16,7 @@
 #include "object.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 struct config;
 struct scsi;
@@ -72,5 +73,15 @@ struct scheduler;
 struct sched_cpu_if;
 __attribute__((weak)) void scheduler_attach_cpu(struct scheduler *s, const struct sched_cpu_if *cpu) {
     (void)s, (void)cpu;
+}
+
+// The NVRAM holders' constructs write the configuration's records with their
+// family's seeding; a suite that builds the chip alone has no family.
+struct machine_build_params;
+__attribute__((weak)) void tnt_nvram_seed(uint8_t *nv, const struct machine_build_params *p) {
+    (void)nv, (void)p;
+}
+__attribute__((weak)) void gos_nvram_seed(uint8_t *nv, const struct machine_build_params *p) {
+    (void)nv, (void)p;
 }
 #endif

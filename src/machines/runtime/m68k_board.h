@@ -155,12 +155,6 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
 void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
                           m68k_board_ram_t *ram, struct mmu_state *mmu);
 
-// Hardware RESET (the board's /RESET net): re-enable the ROM overlay and reset
-// the devices every board shares.  The 68030 PMMU is inside the CPU, not on the
-// net, so it is left to cpu_hardware_reset.  `overlay` is the machine's
-// line-following ROM overlay.
-void m68k_board_bus_reset(config_t *cfg, m68k_board_overlay_t *overlay);
-
 struct nubus_slot_decl;
 
 // The 68k board descriptor: the per-machine HARDWARE DATA,

@@ -20,7 +20,7 @@ Hammerhead's place (see "The Catalyst board" below).
 
 One file per model holds its board descriptor and its profile; what the
 Macintosh models share is written once in `tnt.h` — `TNT_MAC_PROFILE_COMMON`
-(bus width, ROM size, LocalTalk, the SuperDrive, the substrate and its
+(bus width, ROM size, LocalTalk, the SuperDrive, the family and its
 NVRAM check), `TNT_CPU_601` / `TNT_CPU_604`, `TNT_MAC_BOARD_COMMON` (the
 `$39` Hammerhead identifier, MESH, Chaos) and the strap macros
 (`TNT_BOXID_7500` / `_8500` / `_9500`, `TNT_HH_R20_7500` / `_9500`) with the
@@ -276,7 +276,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   Until the synthesiser and both period registers are programmed (power
   on, the blanked window of a mode-set) the event runs at a nominal
   60 Hz.  This is Control's retrace and not the 60.15 Hz machine tick:
-  `tnt_trigger_vbl()` still feeds VIA1 CA1 once per scheduler frame-unit.
+  `tnt_vbl()` (the frame tick) still feeds VIA1 CA1 once per scheduler frame-unit.
   Scanout presents through the shared `display_t`; geometry derives from
   the blank-pair timing registers (width = (hsblank − heblank) × 2,
   height = (vsblank − veblank) / 2) with the pitch as the scan-line
@@ -601,7 +601,7 @@ shared unchanged.
 | `$F0000000` / `$F1000000` (`bandit.c`, `tnt.c`; `has_chaos`) | the Chaos bridge and its window | no Chaos; `$F1000000` is Platinum's VRAM aperture |
 | GC `+$1B000` (`grand_central.c` → `video->dac_*`) | RaDACal (`control.c`) | DACula (`platinum.c`) |
 | SCSI (`tnt.c`; `has_mesh`) | 53C94 on `gc.scsi[0]`, MESH on `gc.scsi[1]` | 53C94 on `gc.scsi[0]`; no `scsi[1]` |
-| Display (`video->display`) | Control, a PCI card on the Chaos bus | `substrate.display` → `tnt_plat_display` |
+| Display (`video->display`) | Control, a PCI card on the Chaos bus | the platinum class's display (`display_role_ops_t`) → `tnt_plat_display` |
 
 Hammerhead's register file is powered on (`tnt_hh_init`) on every board,
 the Catalyst board included: it is in the memory controller's checkpoint

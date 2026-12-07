@@ -6,7 +6,7 @@
 // YANCC + stand-alone-DAFB generation.  Chip-named like glue/, mdu/, oss/ —
 // MCU is the memory controller that defines the generation.
 //
-// Family traits this substrate implements:
+// Traits this family implements:
 //   * access-triggered ROM-at-zero overlay: the MCU maps the 1 MiB boot ROM
 //     at $00000000 out of reset; the FIRST access to the normal ROM aperture
 //     ($40000000-$4FFFFFFF) restores RAM at zero — unlike GLUE/MDU,
@@ -75,7 +75,7 @@ struct sonic;
 #define ORWELL_BANK_WINDOW 0x04000000u // 64 MB decode window per bank
 
 // The MCU-family board descriptor: per-machine hardware data consumed by the
-// shared substrate (parallel to m68k_board_desc_t).
+// shared family (parallel to m68k_board_desc_t).
 typedef struct mcu_board_desc {
     // The eight fields the shared 68k code reads -- see m68k_board_desc_t.
     // Embedded, not repeated: one definition, one place to document it.
@@ -132,7 +132,7 @@ typedef struct mcu_board {
 // shared part, the Orwell's registers and the bank map they drive, the
 // towers' wired-OR latches, and the board's pointers to the towers' peers.
 typedef struct mcu_board_state {
-    quadra040_t q; // the 040 boards' shared part -- first, for quadra040_of()
+    quadra040_t q; // the 040 boards' shared part -- first, for the shared code
     const mcu_board_t *board; // the profile's board
 
     // --- Tower (Q900/Q950) peers -- NULL on the Q700 (the family's connect) ---
@@ -154,8 +154,8 @@ typedef struct mcu_board_state {
     m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
 } mcu_board_state_t;
 
-// The one MCU-family substrate; q700/q900/q950 bind this.
-extern const machine_substrate_t mcu_substrate;
+// The MCU family; q700/q900/q950 build with it.
+extern const struct object_build_ops mcu_family;
 
 // The DAFB as a display device: every monitor the Q700/Q900 ROM was measured
 // with, or (the Q950, measured on the passive codes only) the passive ones.

@@ -211,9 +211,10 @@ object's parameters (sizes, counts, ranges), run before anything is built.
 3. **Build** the saved one (`system_create(profile, opts, checkpoint)`):
    - the build engine builds the whole tree, `children`, `construct` and
      `connect`, as for a boot, but runs no `power_on`;
-   - the seeding step (`substrate->seed`) is skipped: its result is in the
-     blocks, as is the CPU's `reset_pending` flag (a CPU saved before its
-     first instruction takes its reset when it next runs);
+   - the parameter-memory records the description implies are set by the
+     stores' constructs and replaced by their loads, and the CPU's
+     `reset_pending` flag is in its block (a CPU saved before its first
+     instruction takes its reset when it next runs);
    - the RAM is built uncleared and read into place by the memory's load;
    - then the deferred steps, once the whole machine exists: the queue is
      frozen, each attached medium is built and handed to its bay and each

@@ -1,7 +1,7 @@
-# The AV family substrate (Quadra 840AV / Centris 660AV)
+# The AV family (Quadra 840AV / Centris 660AV)
 
 The **Cyclone/Tempest generation** — Apple's "AV" Quadras — is one platform on
-two boards. The shared substrate lives in
+two boards. The shared family lives in
 [src/machines/av/av.c](../../../../src/machines/av/av.c) /
 [av.h](../../../../src/machines/av/av.h); the machines bind it through an
 `av_board_t` (per-machine hooks) + `av_board_desc_t` (per-machine data), the

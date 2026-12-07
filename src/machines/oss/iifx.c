@@ -5,10 +5,8 @@
 // Macintosh IIfx machine implementation.
 
 #include "appletalk.h"
-#include "config_seed.h"
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
-#include "mac_host_io.h"
 #include "machine.h"
 #include "machine_build.h"
 #include "slot_tables.h"
@@ -301,17 +299,15 @@ typedef struct iifx_state {
 } iifx_state_t;
 
 // The machine's board (machine.board), for what is handed the machine -- the
-// substrate's hooks and the island's handler rows; NULL before it is built.
+// island's handler rows; NULL before it is built.
 static iifx_state_t *iifx_board_of(config_t *cfg) {
     return machine_built_child(cfg, machine_object(), "board");
 }
 
 // Forward declarations for profile callbacks.
-static void iifx_teardown(config_t *cfg);
-static void iifx_bus_reset(config_t *cfg);
 static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots);
 static void iifx_nubus_slot_irq(void *board, int slot, bool active);
-static void iifx_trigger_vbl(config_t *cfg);
+static void iifx_vbl(void *rx, uint32_t word);
 
 // Repoints the page-table entries for $40008000-$4000FFFF to either
 // the ROM image or a pre-computed bitwise-inverted ROM image,
@@ -435,8 +431,8 @@ static void iifx_apply_fmc_rom_invert(iifx_state_t *st, bool enable) {
 // The dropped ROM aperture's image for one page (m68k_board_overlay_t's
 // aperture_image): the inverted copy over the FMC test window while the
 // invert is on, else the ROM itself.
-static uint8_t *iifx_fmc_image(config_t *cfg, uint32_t page) {
-    iifx_state_t *st = iifx_board_of(cfg); // the overlay hands its hooks the machine
+static uint8_t *iifx_fmc_image(void *owner, uint32_t page) {
+    iifx_state_t *st = owner;
     uint32_t a = page << MEM_PAGE_SHIFT;
     if (st->fmc_rom_invert && st->fmc_inverted_rom && a - IIFX_FMC_INVERT_BASE < IIFX_FMC_INVERT_SIZE)
         return st->fmc_inverted_rom;
@@ -1089,7 +1085,7 @@ static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const 
 
 // Read entry-points: the machine-ID register sits above the I/O mirror, so it
 // is resolved here before delegating to the shared engine.  Writes have no such
-// special case and use the engine directly (see the substrate registration).
+// special case and use the engine directly (see the family registration).
 static uint8_t iifx_io_read_uint8(void *ctx, uint32_t addr) {
     if (addr >= 0x0ffffffc) // machine-ID register at the top of the I/O space
         return be_lane8(0xa55a000d, addr);
@@ -1220,7 +1216,7 @@ static void iifx_scsi_irq(void *context, bool level) {
 //
 // This used to go the long way round: nubus.c dispatched to the shared
 // mac030_nubus_slot_irq_via_ipl, which converted the slot to a source mask
-// and called back out through substrate.update_ipl into a three-line
+// and called back out through a family update_ipl hook into a three-line
 // adapter here.  That indirection was the last survivor of nubus.c's old
 // "non-VIA2 path"; the IIfx was the only machine still using it, so both
 // hops and the vtable slot behind them are gone.
@@ -1231,14 +1227,15 @@ static void iifx_nubus_slot_irq(void *board, int slot, bool active) {
     oss_set_source_mask(((iifx_state_t *)board)->oss, (uint16_t)(1u << source), active);
 }
 
-// Pulses the IIfx 60 Hz sources.
-static void iifx_trigger_vbl(config_t *cfg) {
-    iifx_state_t *st = iifx_board_of(cfg);
+// The frame tick (scheduler_frame): pulses the IIfx 60 Hz sources.
+static void iifx_vbl(void *rx, uint32_t word) {
+    (void)word;
+    iifx_state_t *st = rx;
     via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
     oss_set_source(st->oss, IIFX_OSS_60HZ, true);
     // (Per-IOP periodic state machines run via scheduler_new_cpu_event
     // from iop_swim.c / iop_scc.c — they don't need VBL ticks here.)
-    nubus_tick_vbl(cfg);
+    nubus_tick_vbl(st->cfg);
 }
 
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.
@@ -1265,7 +1262,7 @@ static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots
     // The overlay and its trip-wire over the ROM window ("ROM switch"):
     // while armed the window is the trigger device, once dropped the ROM
     // image mirrored every rom_size (m68k_board_overlay_claim).
-    m68k_board_overlay_init(&st->overlay, cfg, IIFX_ROM_START, IIFX_ROM_END, NULL, "IIfx");
+    m68k_board_overlay_init(&st->overlay, cfg, st, IIFX_ROM_START, IIFX_ROM_END, "IIfx");
     st->overlay.aperture_image = iifx_fmc_image;
     m68k_board_overlay_claim(&st->overlay);
 
@@ -1290,28 +1287,26 @@ static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots
     m68k_board_overlay_arm(&st->overlay);
 }
 
-// Reasserts reset-time IIfx hardware state.
-static void iifx_bus_reset(config_t *cfg) {
-    iifx_state_t *st = iifx_board_of(cfg);
+// The board's share of its /RESET net: the overlay re-arms, and both IOPs
+// are on the net (iop_reset cites the F19 theory of operation); the other
+// devices on it are reset by their own classes.  The 68030 PMMU is inside
+// the CPU, not on the net.
+static void iifx_board_reset(void *self) {
+    iifx_state_t *st = self;
     m68k_board_overlay_arm(&st->overlay);
-    system_reset_common_devices(cfg);
-    // Both IOPs are on the net (iop_reset cites the F19 theory of operation).
     iop_reset(st->scc_iop);
     iop_reset(st->swim_iop);
-    // The 68030 PMMU is inside the CPU and moved to cpu_hardware_reset.
 }
 
-// A power cycle's power-on-only half (machine_profile.h): the chips this
-// board has no /RESET source for are powered up again into the state their
-// constructors give them -- the OSS, both IOPs (65C02 in reset, RAM blank;
-// the ROM downloads their firmware again), the ASC's Power On Clear and the
-// FMC's ROM-invert flip-flop.
-static void iifx_power_on(config_t *cfg) {
-    iifx_state_t *st = iifx_board_of(cfg);
+// The board's power-on: the chips it has no /RESET source for are powered up
+// into the state their constructors give them -- both IOPs (65C02 in reset,
+// RAM blank; the ROM downloads their firmware again), the SCSI DMA wrapper
+// and the FMC's ROM-invert flip-flop.  The OSS and the ASC are powered on by
+// their own classes.
+static void iifx_board_power_on(void *self) {
+    iifx_state_t *st = self;
     iop_power_on(st->scc_iop);
     iop_power_on(st->swim_iop);
-    oss_power_on(st->oss);
-    asc_power_on(st->asc);
     iifx_scsidma_power_on(st);
     if (st->fmc_rom_invert) {
         st->fmc_rom_invert = false; // "initially false at reset"
@@ -1436,10 +1431,11 @@ static void iifx_board_load(void *self, checkpoint_t *cp) {
     }
 }
 
-static const object_life_t iifx_board_life = {.save = iifx_board_save, .load = iifx_board_load};
+static const object_life_t iifx_board_life = {
+    .save = iifx_board_save, .load = iifx_board_load, .power_on = iifx_board_power_on, .reset = iifx_board_reset};
 
-// The board's state: made with its node, freed with it once the devices it
-// holds are gone (iifx_teardown).
+// The board's state: made with its node, freed with it (the FMC's inverted
+// ROM image with it).
 static void *iifx_board_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     iifx_state_t *st = calloc(1, sizeof(*st));
@@ -1456,6 +1452,7 @@ static void iifx_board_destroy(void *state, config_t *cfg) {
     iifx_state_t *st = state;
     (void)cfg;
     st->board_object = NULL; // the engine deletes the node
+    free(st->fmc_inverted_rom);
     free(st);
 }
 
@@ -1476,7 +1473,7 @@ static void iifx_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     // VIA1's machine-ID straps: PA7/PA6/PA5/PA4/PA2/PA1/PA0 = 1/1/0/1/0/1/1,
     // PA5 and PA2 tied low; its timers from the CPU clock exactly (the integer
-    // divisor rounds, and on this substrate that is not negligible: 40 MHz
+    // divisor rounds, and on this family that is not negligible: 40 MHz
     // lands 0.12% fast)
     m68k_board_core_children_vias(e, p, &iifx_board_desc, M68K_CORE_NO_IRQ_ROUTER,
                                   &(m68k_core_vias_t){
@@ -1562,32 +1559,14 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
     machine_connect_rtc_via1(st->core.rtc, st->core.via1);
     card_slots_connect_irq(cfg, iifx_nubus_slot_irq, st); // slots $9-$E → OSS source bits 0-5
+    pulse_connect(scheduler_frame(cfg->scheduler), iifx_vbl, st); // the frame tick
     machine_irq_cold_reset(cfg);
 }
 
-// What the engine did not build, before it destroys what it did.
-static void iifx_teardown(config_t *cfg) {
-    iifx_state_t *st = iifx_board_of(cfg);
-    if (st) {
-        free(st->fmc_inverted_rom);
-        st->fmc_inverted_rom = NULL;
-    }
-}
-
-static const object_build_ops_t iifx_build = {.children = iifx_children, .connect = iifx_connect};
+static const object_build_ops_t iifx_family = {.children = iifx_children, .connect = iifx_connect};
 
 // Machine descriptor data.
 static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 131072, 0};
-
-static const machine_substrate_t iifx_substrate = {
-    .build = &iifx_build,
-    .bus_reset = iifx_bus_reset,
-    .power_on = iifx_power_on,
-    .teardown = iifx_teardown,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = iifx_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-};
 
 const hw_profile_t machine_iifx = {
     .name = "Macintosh IIfx",
@@ -1612,5 +1591,5 @@ const hw_profile_t machine_iifx = {
     .nubus_slots = iifx_slots,
 
     .pram = &pram_defaults_iifx,
-    .substrate = &iifx_substrate,
+    .family = &iifx_family,
 };

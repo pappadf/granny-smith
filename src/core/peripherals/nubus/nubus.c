@@ -430,15 +430,6 @@ nubus_card_t *nubus_slot_card(config_t *cfg, int slot) {
     return s && cfg->machine && nubus_slot_decl_find(cfg->machine->nubus_slots, slot) ? s->card : NULL;
 }
 
-bool nubus_startup_record(config_t *cfg, int slot, uint8_t rec[8]) {
-    nubus_card_t *card = nubus_slot_card(cfg, slot);
-    const card_slot_t *s = card_slot_find(cfg, slot);
-    const nubus_card_kind_t *k = card ? card->kind : NULL;
-    if (!k || !k->startup_record || strcmp(s->seat.monitor, "none") == 0)
-        return false;
-    return k->startup_record(&s->seat, rec);
-}
-
 void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
                        bool writable) {
     nubus_region_host_mirrored(rs, name, host, addr, size, size, writable);

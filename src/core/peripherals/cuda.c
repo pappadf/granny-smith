@@ -949,7 +949,7 @@ static void cuda_reset_event(void *source, uint64_t data) {
     // which on the AV families left the 68040 executing from wherever it was
     // while the ROM overlay came back under it -- RAM yanked out from beneath
     // $00000000 with the machine still running.  It
-    // survived on PDM and TNT only because their substrate handlers called
+    // survived on PDM and TNT only because their board reset handlers called
     // ppc_reset() from inside the bus half, which is now where it is not.
     system_machine_reset();
 }
@@ -1203,10 +1203,13 @@ static void cuda_life_save(void *self, checkpoint_t *cp) {
 static void cuda_life_load(void *self, checkpoint_t *cp) {
     cuda_load((cuda_t *)self, cp);
 }
-// The self-re-arming tick runs from power-on; a power cycle leaves the
-// running one alone (a restored machine's is the checkpoint's)
+// Power-on: the Cuda stays powered from the battery, but the host side of its
+// handshake went down (cuda_host_power_cycle); the self-re-arming tick runs
+// from power-on, and a power cycle leaves the running one alone (a restored
+// machine's is the checkpoint's).
 static void cuda_life_power_on(void *self) {
     cuda_t *cuda = self;
+    cuda_host_power_cycle(cuda);
     if (cuda->sched && !has_event(cuda->sched, cuda->ev_tick))
         scheduler_new_cpu_event(cuda->sched, cuda->ev_tick, 0, 0, (uint64_t)CUDA_TICK_NS);
 }

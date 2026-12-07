@@ -9,6 +9,7 @@
 
 #include "card_slots.h"
 #include "consistency.h"
+#include "display_class.h" // display_role_ops_t
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "slot_irq.h"
@@ -55,7 +56,12 @@ static void part_load_yancc(void *obj, checkpoint_t *cp) {
     CP_ARRAY(system_read_checkpoint_data, cp, y->regs);
     CP_FIELD(system_read_checkpoint_data, cp, y->touched);
 }
-static const object_life_t yancc_life = {.save = part_save_yancc, .load = part_load_yancc};
+// The bridge is on the NuBus /RESET: its register file clears, and an error
+// request pending at reset no longer holds level 7.
+static void yancc_life_reset(void *self) {
+    yancc_reset((yancc_t *)self);
+}
+static const object_life_t yancc_life = {.save = part_save_yancc, .load = part_load_yancc, .reset = yancc_life_reset};
 
 // Built by the engine (machine_build.h): the register file at reset, named
 // for its log lines, and the bridge's claim of its slots' space; the board
@@ -91,11 +97,14 @@ static void dafb_life_save(void *self, checkpoint_t *cp) {
 static void dafb_life_load(void *self, checkpoint_t *cp) {
     dafb_load((dafb_t *)self, cp);
 }
-// Power-on: VRAM lost and the power-on raster (black), and the Swatch's
-// frame clock running (a power cycle leaves it where it is).
+// Power-on: VRAM lost and the power-on raster (black), the Swatch's frame
+// clock running (a power cycle leaves it where it is), and the registers at
+// their reset values -- on the MEMC boards too, whose controller is not on
+// the 040's /RESET: they go with the power.
 static void dafb_life_power_on(void *self) {
     dafb_power_on((dafb_t *)self);
     dafb_start_frames((dafb_t *)self);
+    dafb_reset((dafb_t *)self);
 }
 
 // The built-in video's parameters: the board's video and the monitor
@@ -130,11 +139,18 @@ static const object_build_ops_t dafb_build = {.construct = dafb_build_construct,
 static const object_life_t dafb_node_life = {
     .save = dafb_life_save, .load = dafb_life_load, .power_on = dafb_life_power_on};
 
+// The built-in video's scanout as the machine's display (display_role_ops_t).
+static display_t *dafb_role_display(void *self) {
+    return dafb_display(self);
+}
+static const display_role_ops_t dafb_display_role = {.display = dafb_role_display};
+
 static const class_desc_t dafb_node_class = {
     .build = &dafb_build,
     .params_size = sizeof(dafb_params_t),
     .name = "dafb",
     .role = "display",
+    .role_ops = &dafb_display_role,
     .doc = "The DAFB built-in video: its registers, CLUT, clock and VRAM",
     .life = &dafb_node_life,
 };
@@ -210,15 +226,10 @@ void quadra040_children(struct object_emit *e, const machine_build_params_t *p, 
     }
 }
 
-quadra040_t *quadra040_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
-}
-
-// The overlay's change hook (it is called with the configuration): a drop
-// decodes the RAM, through the family's map.
-static void quadra040_overlay_changed(config_t *cfg, bool armed) {
+// The overlay's change hook: a drop decodes the RAM, through the family's map.
+static void quadra040_overlay_changed(void *owner, bool armed) {
     if (!armed) {
-        quadra040_t *q = quadra040_of(cfg);
+        quadra040_t *q = owner;
         q->map_ram(q);
     }
 }
@@ -246,7 +257,7 @@ void quadra040_board_init(quadra040_t *q, config_t *cfg, const m68k_board_desc_t
     memory_map_add(cfg->memory_map, 0x50000000u, 0x04000000u, "I/O", &q->io_interface, &q->io);
     // The overlay over low memory and its ROM-aperture trip-wire, as claims;
     // its drop decodes the RAM through the change hook.
-    m68k_board_overlay_init(&q->overlay, cfg, common->rom_base, common->rom_end, NULL, name);
+    m68k_board_overlay_init(&q->overlay, cfg, q, common->rom_base, common->rom_end, name);
     q->overlay.on_change = quadra040_overlay_changed;
     m68k_board_overlay_claim(&q->overlay);
     m68k_board_overlay_arm(&q->overlay);
@@ -333,6 +344,7 @@ void quadra040_turbo_scsi(quadra040_t *q, struct scsi_53c96 *scsi96_ext) {
 }
 
 static void quadra040_nubus_slot_irq(void *board, int slot, bool active);
+static void quadra040_vbl(void *rx, uint32_t word);
 
 void quadra040_connect_finish(quadra040_t *q) {
     // NuBus: the bridge decodes its slots' space (its claim, in its
@@ -341,6 +353,7 @@ void quadra040_connect_finish(quadra040_t *q) {
     // Systems are 32-bit clean, and a low window would shadow RAM at
     // $00s00000 on large-memory configurations.
     card_slots_connect_irq(q->cfg, quadra040_nubus_slot_irq, q);
+    pulse_connect(scheduler_frame(q->cfg->scheduler), quadra040_vbl, q); // the frame tick
     board_io_validate(&q->io, q->cfg->machine->id);
     q->cfg->debugger = debug_init();
 }
@@ -370,25 +383,21 @@ void quadra040_map_video(quadra040_t *q, const char *regs_name, const memory_int
 // Lifecycle
 // ============================================================
 
-void quadra040_bus_reset(quadra040_t *q, bool reset_video) {
+void quadra040_board_reset(quadra040_t *q, bool reset_video) {
     // The overlay re-arms with /RESET.  The 040's own MMU is reset by
     // cpu_hardware_reset_040 -- it is inside the CPU, not on the net.
     m68k_board_overlay_arm(&q->overlay);
     if (reset_video)
         dafb_reset(q->dafb);
-    // The 53C96 is on /RESET as on PDM and TNT: its configuration and FIFO
-    // clear (the bus itself is reset by the shared chain).
-    scsi_53c96_reset(q->scsi96);
 }
 
-void quadra040_trigger_vbl(config_t *cfg) {
-    via_pulse_c(quadra040_of(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(cfg);
-}
-
-struct display *quadra040_display(config_t *cfg) {
-    quadra040_t *q = quadra040_of(cfg); // none before the board is built
-    return q ? dafb_display(q->dafb) : NULL;
+// The frame tick (scheduler_frame): VIA1 CA1 (the 60.15 Hz chain) and the
+// NuBus cards' VBL.  The video interrupt is the DAFB's own timing.
+static void quadra040_vbl(void *rx, uint32_t word) {
+    (void)word;
+    quadra040_t *q = rx;
+    via_pulse_c(q->core.via1, 0, 0); // VBL: CA1 low then high
+    nubus_tick_vbl(q->cfg);
 }
 
 // ============================================================

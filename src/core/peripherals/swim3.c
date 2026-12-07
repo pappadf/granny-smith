@@ -353,7 +353,7 @@ uint8_t swim3_peek(swim3_t *sw, unsigned reg) {
 // Setup register, and the board's /RESET net -- the SWIM3 has a hardware
 // `Reset/` input like any other part, and it is the floppy CONTROLLER on
 // PDM and TNT, which is the role `floppy_reset` fills for every other
-// family (system_reset_common_devices calls it "the SWIM of that list",
+// family (the /RESET walk calls it "the SWIM of that list",
 // against the Guide's /RESET destinations "MC68000, VIA, SWIM, SCC, SCSI,
 // BBU").  Until this existed the SWIM3 was the one floppy controller in the
 // tree that survived a machine reset.

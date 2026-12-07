@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // pdm.c
-// The PDM family substrate (Power Macintosh 6100/7100/8100) — the first
+// The PDM family (Power Macintosh 6100/7100/8100) — the first
 // machines whose main CPU is the PowerPC 601 (config_t.cpu is NULL; the 68k
 // world exists only as ROM bytes the 601 executes).  See pdm.h.
 //
@@ -29,13 +29,11 @@
 #include "card_slots.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
-#include "config_seed.h"
 #include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
 #include "log.h"
-#include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "nubus.h"
@@ -224,6 +222,7 @@ static void *pdm_board_construct(struct object *self, const void *params, config
     if (!b)
         return NULL;
     b->desc = pdm_board(cfg);
+    b->cfg = cfg;
     b->hmc = machine_built_child(cfg, self, "memory_controller");
     b->amic = machine_built_child(cfg, self, "amic");
     b->bart = machine_built_child(cfg, self, "nubus_bridge");
@@ -253,12 +252,38 @@ static const object_build_ops_t pdm_board_build = {.children = pdm_board_childre
                                                    .construct = pdm_board_construct,
                                                    .connect = pdm_board_connect,
                                                    .destroy = pdm_board_destroy};
+// The board's share of its /RESET net -- the chipset half only.  The 601
+// going back to its reset vector is the CPU half and belongs to level 2
+// (system_machine_reset), not to the net.  (The 68k-RESET warm path
+// re-enters HWInit with MSR[IR] on and AMIC state SURVIVING -- that path is
+// guest-driven.)  The AMIC's reset clears its register file, its ICR sources
+// with it (its cells are their own objects, and its pointers to them
+// survive); BART's latches go back to power-on with it (the NuBus /RESET
+// fan-out to the cards themselves is theirs); the floppy CONTROLLER, this
+// family's SWIM3 (the drive and its media are reset by their own class); the
+// HMC; and the blanked power-on raster follows the reset registers.  The
+// SCC, the 53C96 chips and the other devices on the net are reset by their
+// own classes.
+static void pdm_board_reset(void *self) {
+    pdm_board_t *b = self;
+    pdm_amic_t *a = b->amic;
+    pdm_amic_reset(a);
+    if (b->bart)
+        pdm_bart_reset(b->bart);
+    swim3_reset(a->swim3);
+    pdm_hmc_reset(b->hmc);
+    pdm_video_update(a->video); // blanked power-on raster follows the reset regs
+}
+
+static const object_life_t pdm_board_life = {.reset = pdm_board_reset};
+
 static const class_desc_t pdm_board_class = {
+    .life = &pdm_board_life,
     .name = "pdm_board",
     .doc = "The PDM board: the I/O island dispatch, the ROM windows and the CPU-ID page",
 };
 
-// The board, from the family's hooks (machine_profile.h): the machine's
+// The board, for what is handed the machine (the island's rows): the machine's
 // `board` child.
 static pdm_board_t *pdm_board_of(config_t *cfg) {
     return machine_built_child(cfg, machine_object(), "board");
@@ -272,7 +297,7 @@ static pdm_board_t *pdm_board_of(config_t *cfg) {
 // the 601 is near-1-CPI on HWInit's measurement loop, and 1.0 makes the
 // measured clock land exactly on the snap-table value.  The 601's RTC input:
 // 7.8336 MHz on every PDM board.
-static const ppc_core_opts_t pdm_core = {.cpi = 1, .tb_hz = 7833600u};
+static const ppc_core_opts_t pdm_core = {.cpi = 1, .tb_hz = 7833600u, .seed_pram = true};
 
 // The ESCC cell in Curio behind the AMIC island decode (single base
 // $50F04000, +0 bCtl / +2 aCtl / +4 bData / +6 aData; PCLK 15.6672 MHz, RTxC
@@ -308,6 +333,15 @@ static void pdm_setup(struct object *self, config_t *cfg) {
     cfg->debugger = debug_init();
 }
 
+// The frame tick (scheduler_frame): the AMIC-internal 60.15 Hz tick, a VIA1
+// CA1 pulse, and the NuBus cards' VBLs.
+static void pdm_vbl(void *rx, uint32_t word) {
+    (void)word;
+    pdm_board_t *b = rx;
+    via_pulse_c(b->amic->core.via1, 0, 0); // VBL: CA1 low then high
+    nubus_tick_vbl(b->cfg);
+}
+
 // The core's cells into the AMIC: its island rows for the VIA and the SCC,
 // their interrupts as ICR sources, the Cuda on the pseudo-VIA1, and the
 // serial side (AppleTalk, the printers).
@@ -318,65 +352,9 @@ static void pdm_connect(struct object *self, config_t *cfg) {
     ppc_core_cells(cfg, self, &core);
     pdm_amic_take_core(a, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &pdm_lowspeed, a);
+    pulse_connect(scheduler_frame(cfg->scheduler), pdm_vbl, pdm_board_of(cfg)); // the frame tick
 }
 
-static const object_build_ops_t pdm_build = {.children = pdm_children, .connect = pdm_connect};
-
-// A power cycle's power-on-only half (machine_profile.h): Cuda stays
-// powered, but the host side of its VIA1 handshake went down under it.
-static void pdm_power_on(config_t *cfg) {
-    cuda_host_power_cycle(pdm_board_of(cfg)->amic->core.cuda);
-}
-
-static void pdm_bus_reset(config_t *cfg) {
-    pdm_board_t *b = pdm_board_of(cfg);
-    pdm_amic_t *a = b->amic;
-    // The chipset half only.  The 601 going back to its reset vector is the
-    // CPU half and belongs to level 2 (system_machine_reset), not to the
-    // board's /RESET net -- this used to call ppc_reset() from here, which is
-    // why the Cuda path happened to work on PDM and TNT while leaving the AV
-    // families' 68040 running.  (The 68k-RESET warm path re-enters HWInit
-    // with MSR[IR] on and AMIC state SURVIVING — that path is guest-driven.)
-    // The AMIC's reset clears its register file, its ICR sources with it;
-    // its cells are their own objects, and its pointers to them survive.
-    pdm_amic_reset(a);
-    // BART's latches go back to power-on with it; the NuBus /RESET fan-out
-    // to the cards themselves is the bus controller's (system_reset_devices).
-    if (b->bart)
-        pdm_bart_reset(b->bart);
-    scc_reset(a->core.scc);
-    // The floppy CONTROLLER: the drive and its media are reset by the shared
-    // chain; the SWIM3 is this family's controller.
-    swim3_reset(a->swim3);
-    for (int i = 0; i < 2; i++)
-        if (a->scsi96[i])
-            scsi_53c96_reset(a->scsi96[i]);
-    pdm_hmc_reset(b->hmc);
-    pdm_video_update(a->video); // blanked power-on raster follows the reset regs
-    system_reset_common_devices(cfg); // scsi, NuBus -- the same net
-}
-
-// The AMIC-internal 60.15 Hz tick: VIA1 CA1 pulse.
-static void pdm_trigger_vbl(config_t *cfg) {
-    via_pulse_c(pdm_board_of(cfg)->amic->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(cfg);
-}
-
-// Primary display: the Ariel scanout over physical DRAM 0 (ariel.c).
-static struct display *pdm_display(config_t *cfg) {
-    return pdm_video_display(pdm_board_of(cfg)->amic->video);
-}
-
-// Floppy: the one internal SuperDrive behind SWIM3.  Drive 1 is the only
-// bay the family has — there is no external port on any PDM — so the shared
-// mac_fd_* (bounded by the profile's floppy_slots) refuse slot 1.
-
-const machine_substrate_t pdm_substrate = {
-    .build = &pdm_build,
-    .bus_reset = pdm_bus_reset,
-    .power_on = pdm_power_on,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = pdm_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    .display = pdm_display,
-};
+// The family: the Power Macintosh 6100, 7100, 8100 and the WGS 9150 build
+// with it.
+const object_build_ops_t pdm_family = {.children = pdm_children, .connect = pdm_connect};

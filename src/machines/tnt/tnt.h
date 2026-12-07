@@ -25,7 +25,7 @@
 // corpus for these exact machines (Linux powermac, NetBSD macppc,
 // OSF/Apple MkLinux DR3).  Per-register citations in the .c files.
 //
-// The substrate: the machine skeleton (memory map, Hammerhead, Bandit
+// The family: the machine skeleton (memory map, Hammerhead, Bandit
 // config space, Grand Central decode + interrupt block, BoxID, banked
 // NVRAM, Cuda/VIA) and the DBDMA engine (dbdma.c) behind the island's
 // +$8000 channel window, which MESH, AWACS, the floppy and the other
@@ -564,13 +564,18 @@ static inline const tnt_board_desc_t *tnt_board(config_t *cfg) {
     return (const tnt_board_desc_t *)cfg->machine->board;
 }
 
-// The board, from the family's hooks (machine_profile.h): the machine's
+// The board, for what is handed the machine (the island's rows): the machine's
 // `board` child.
 tnt_board_t *tnt_board_of(config_t *cfg);
 
 // === tnt.c ==================================================================
 
-extern const machine_substrate_t tnt_substrate;
+extern const struct object_build_ops tnt_family;
+
+// The configuration's records in Grand Central's NVRAM, written by its
+// construct over the factory store `nv` (config_seed.h).
+struct machine_build_params;
+void tnt_nvram_seed(uint8_t *nv, const struct machine_build_params *p);
 
 // The Power Macintosh boards' storage: the internal MESH bus with two (7500)
 // or three (8500, 9500) bays, and the default hard disk (tnt.c).
@@ -634,11 +639,11 @@ extern const uint32_t ans_ram_options_kb[];
 // === The Macintosh profiles' shared fields ==================================
 // What every Power Macintosh TNT profile (pm7200 ... pm9600) carries
 // identically: a 32-bit bus, the 4 MB ROM, LocalTalk, the one internal
-// SuperDrive, the TNT substrate and its NVRAM check.  A model file includes
+// SuperDrive, the TNT family and its NVRAM check.  A model file includes
 // of_nvram.h and slot_tables.h for the names it expands to.
 #define TNT_MAC_PROFILE_COMMON                                                                                         \
     .address_bits = 32, .rom_size = 0x400000, .appletalk = true, .floppy_slots = mac_floppy_slots_1hd,                 \
-    .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .substrate = &tnt_substrate,                               \
+    .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .family = &tnt_family,                                     \
     .of_nvram_check = of_nvram_check_tnt
 // The processor cards.  The 1997 boards' 604e cards (7300/7600/8600/9600)
 // run on the 604 core with its default PVR ($0004), not the 604e's
@@ -757,7 +762,7 @@ extern const builtin_video_desc_t tnt_platinum_video;
 void tnt_plat_reset(tnt_platinum_t *p);
 // The host frame: re-composite, mark the frame dirty.
 void tnt_plat_host_vbl(tnt_platinum_t *p);
-// substrate.display: its raster (it is no slot device).
+// The platinum class's display: its raster (it is no slot device).
 display_t *tnt_plat_display(tnt_platinum_t *p);
 
 // === control.c ==============================================================

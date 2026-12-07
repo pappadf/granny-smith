@@ -845,12 +845,7 @@ void asc_set_version(asc_t *asc, uint8_t version) {
 
 void asc_set_fifo_only(asc_t *asc) {
     asc->fifo_only = true;
-    asc->mode = MODE_FIFO; // running from power-on (asc_start)
-}
-
-void asc_start(asc_t *asc) {
-    if (asc->fifo_only && asc->scheduler && !has_event(asc->scheduler, asc->ev_fifo_drain))
-        asc_schedule_fifo_drain(asc);
+    asc->mode = MODE_FIFO; // running from power-on (asc_power_on)
 }
 
 // ============================================================================

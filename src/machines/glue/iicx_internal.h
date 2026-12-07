@@ -7,7 +7,7 @@
 // and only diverge in a handful of decisions: slot table, machine-ID bits,
 // soft-power policy, sound-jack policy.  iix.c reuses iicx.c's internals via
 // this header; the family-shared lifecycle lives in glue.c (the GLUE
-// substrate) on the 68k board runtime (runtime/m68k_board*, board_io).
+// family) on the 68k board runtime (runtime/m68k_board*, board_io).
 
 #ifndef IICX_INTERNAL_H
 #define IICX_INTERNAL_H

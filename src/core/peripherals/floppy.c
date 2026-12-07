@@ -1390,6 +1390,15 @@ static void floppy_build_destroy(void *state, struct config *cfg) {
 }
 static const object_build_ops_t floppy_build = {.construct = floppy_build_construct, .destroy = floppy_build_destroy};
 
+// The controller's drives as core asks them (floppy_role_ops_t).
+static int floppy_role_insert(void *self, int drive, image_t *disk) {
+    return floppy_insert(self, drive, disk);
+}
+static bool floppy_role_present(void *self, int drive) {
+    return floppy_is_inserted(self, drive);
+}
+static const floppy_role_ops_t floppy_role_ops = {.insert = floppy_role_insert, .present = floppy_role_present};
+
 #define FLOPPY_CLASS(var, class_name, class_doc)                                                                       \
     static const class_desc_t var = {                                                                                  \
         .life = &floppy_class_life,                                                                                    \
@@ -1397,6 +1406,7 @@ static const object_build_ops_t floppy_build = {.construct = floppy_build_constr
         .params_size = sizeof(floppy_params_t),                                                                        \
         .name = class_name,                                                                                            \
         .role = "floppy_controller",                                                                                   \
+        .role_ops = &floppy_role_ops,                                                                                  \
         .members = floppy_members,                                                                                     \
         .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),                                               \
         .doc = class_doc,                                                                                              \

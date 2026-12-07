@@ -325,7 +325,11 @@ static void oss_life_save(void *self, checkpoint_t *cp) {
 static void oss_life_load(void *self, checkpoint_t *cp) {
     oss_load((oss_t *)self, cp);
 }
-static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load};
+// Power-on: the chip powered up into the state its constructor gives it.
+static void oss_life_power_on(void *self) {
+    oss_power_on((oss_t *)self);
+}
+static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load, .power_on = oss_life_power_on};
 
 // Built by the engine (machine_build.h): the chip, its interrupt and control
 // outputs connected by its board (oss_changed, oss_control).

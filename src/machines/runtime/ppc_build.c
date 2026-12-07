@@ -10,6 +10,7 @@
 
 #include "adb.h"
 #include "appletalk.h"
+#include "config_seed.h"
 #include "iw_printer.h"
 #include "log.h"
 #include "machine_build.h"
@@ -49,7 +50,12 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
         e, "cpu", ppc_class_for(m->cpu_model),
         &(ppc_params_t){
             .model = m->cpu_model, .set_identity = o->set_identity, .pvr = o->pvr, .hid1 = o->hid1, .tb_hz = o->tb_hz});
-    object_emit_child_at(e, place, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
+    // The RTC, with the configuration's parameter-memory records over its
+    // factory content where Mac OS keeps its PRAM there (config_seed.h)
+    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = o->seed_pram};
+    if (o->seed_pram)
+        mac_pram_seed(m, p->opts, &rtc.seed);
+    object_emit_child_at(e, place, "rtc", &rtc_class, &rtc);
     object_emit_child_at(e, place, "serial", &scc_class,
                          &(scc_params_t){.pclk_hz = PPC_SCC_PCLK_HZ, .rtxc_hz = l->scc_rtxc_hz});
     // VIA1: timers at the classic 783.36 kHz; no PowerPC CPU clock divides

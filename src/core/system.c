@@ -19,7 +19,9 @@
 #include "codec.h"
 #include "consistency.h"
 #include "cpu.h"
+#include "debug_mac.h" // the Toolbox cursor, a Macintosh's host mouse
 #include "display.h"
+#include "display_class.h" // display_role_ops_t
 #include "drive_catalog.h"
 #include "floppy.h"
 #include "gs_assert.h"
@@ -105,7 +107,7 @@ static void held_add(struct object *node, image_t *img, void *ud) {
 
 // The running machine's input devices, found by role: its ADB bus, else the
 // quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
-// Lisa (its COPS takes host input through the substrate).
+// Lisa (its COPS takes host input itself: system_input_controller).
 static adb_t *input_adb(void) {
     return global_emulator ? machine_find_role("adb", 0) : NULL;
 }
@@ -198,7 +200,7 @@ void system_keyboard_update(key_event_t event, int key) {
 // The two callers of the old
 // system_hardware_reset() had incompatible expectations: cpu_hardware_reset()
 // called it and then reset the CPU itself, while cuda_reset_event() called it
-// ALONE.  That was survivable on PDM and TNT only because their substrate
+// ALONE.  That was survivable on PDM and TNT only because their board reset
 // handlers happened to call ppc_reset() from inside the bus half.  On the AV
 // families nothing reset the 68040 at all, so a guest Cuda CMD_RESET -- which
 // is how System 7.5 restarts an AV machine -- re-armed the ROM overlay and
@@ -246,65 +248,35 @@ void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
         return;
-    // power_on over the machine's tree: each class's own (DRAM loses its
-    // contents, the ADB devices lose power, ...)
-    object_power_on_tree(machine_object());
-    // State a power-up initialises and /RESET does not (machine_profile.h).
-    if (cfg->machine && cfg->machine->substrate->power_on)
-        cfg->machine->substrate->power_on(cfg);
-    // Expansion cards lose their VRAM as main RAM does (a board's built-in
-    // video is its substrate's power_on).
+    // power_on over the machine's tree: each object's own (DRAM loses its
+    // contents, the ADB devices lose power, a board's power-on-only latches
+    // come back, ...)
+    object_power_on_tree(machine_object(), machine_object_life, cfg);
+    // Expansion cards lose their VRAM as main RAM does
     card_slots_power_cycle(cfg);
     system_reset_devices();
     consistency_check(cfg, "power_on");
 }
 
-// The 68k RESET instruction asserts the bus /RESET line, which resets the
-// external peripheral chips (SCSI, NuBus cards, …) to their power-on state.
-// It does NOT reset the CPU core (registers / caches / MMU) — that is why the
-// boot ROM reconfigures the MMU itself (PMOVE) right after executing RESET.
-// A Mac warm restart (Finder ▸ Restart) runs exactly this: mask interrupts →
-// RESET → set up the MMU → jump to the boot entry.  Without this, the SCSI
-// controller and the video card would carry stale OS-session state into the
-// reboot (a garbage-video hang + a write_mr phase assertion).
-// The devices every Macintosh board wires to /RESET, whatever its chipset.
-// A family's bus_reset calls this and then adds its own.
+// Level 1 -- the board's /RESET net: the 68k RESET instruction asserts it,
+// and every warmer level starts with it.  It resets the external chips (the
+// SCSI buses, the VIAs -- VIA1's Overlay output going high is why the ROM
+// overlay comes back --, the RTC, the SCC, the floppy chip, the expansion
+// cards ...) and not the CPU core (registers / caches / MMU), which is why
+// the boot ROM reconfigures the MMU itself (PMOVE) right after executing
+// RESET.  A Mac warm restart (Finder > Restart) runs exactly this: mask
+// interrupts, RESET, set up the MMU, jump to the boot entry.
 //
-// This used to BE system_reset_devices() -- a core-owned list of two devices
-// that no board could extend, which is why it never grew a PCI arm and why
-// adding one there would have been dead code.
-void system_reset_common_devices(config_t *cfg) {
-    if (!cfg)
-        return;
-    // Each object on the net, by its class's reset: the SCSI buses (a reset
-    // condition on the wire frees the bus and returns every target to its
-    // power-on state; a 5380's registers clear too), both VIAs (VIA1's
-    // Overlay output goes high, which is why the ROM overlay comes back), the
-    // RTC (its /CE floats once VIA1 lets go of PB2), the SCC and the floppy
-    // chip ("MC68000, VIA, SWIM, SCC, SCSI, BBU")
-    // The expansion cards are on the net as well: each card's class resets
-    // it (NuBus /RESET, PCI RST#).
-    object_reset_tree(machine_object());
-}
-
-// Level 1 -- the 68k RESET opcode asserts the peripheral reset line.
-//
-// It now delegates to the board's own /RESET destination list instead of
-// resetting a fixed pair of devices.  Two consequences, both intended and
-// both per the sources in machine_profile.h: a guest RESET re-arms the ROM
-// overlay (it did not before, and the boot ROM executes RESET while the
-// overlay is already on), and the PPC families' chipsets are reached for the
-// first time from this path.  Weak so the single-step CPU suite, which
-// executes the RESET opcode without system.c, links its stub instead.
+// The net is the machine's tree: each object on it is reset by its own
+// lifecycle's reset (object_life_t.reset) -- a board's the decode state it
+// holds (the ROM overlay) and the chips whose reset it fans out, a card's its
+// bus's RST#.  Weak so the single-step CPU suite, which executes the RESET
+// opcode without system.c, links its stub instead.
 __attribute__((weak)) void system_reset_devices(void) {
     config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->bus_reset) {
-        // No bus_reset bound (the Lisa -- a gap, not hardware).  Fall back
-        // to the common set so it keeps the behaviour it had.
-        system_reset_common_devices(cfg);
+    if (!cfg)
         return;
-    }
-    cfg->machine->substrate->bus_reset(cfg);
+    object_reset_tree(machine_object(), machine_object_life, cfg);
 }
 
 // One accessor for the active machine's subsystem `field`: NULL with no
@@ -322,7 +294,7 @@ DEFINE_SUBSYSTEM_ACCESSOR(cpu_t, system_cpu, cpu) // the 68K main CPU (NULL on P
 
 // Main-CPU debug interface accessor.  Returns NULL until
 // a machine with a main CPU has been built (ctx doubles as the "populated"
-// flag — system_create fills the vtable right after substrate init).
+// flag — system_create fills the vtable right after the build).
 const struct cpu_debug_if *system_cpu_debug_if(void) {
     if (!global_emulator || !global_emulator->cpu_dbg.ctx)
         return NULL;
@@ -368,36 +340,67 @@ void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DR
     }
 }
 
-// Host-input dispatch through the machine substrate.  Every
-// substrate implements these — Macs route to the shared mac_input_* helpers
-// (keyboard / Toolbox cursor), the Lisa to its COPS — so there is one uniform
-// path and no caller-side fallback.  Each returns 0 on success, <0 on failure
-// (unknown key/mode, uninitialised memory, no machine).
+// The machine's keyboard-and-mouse controller that takes the host's input
+// itself (the Lisa's COPS): the first object with the role
+// "input_controller" whose class carries host_input_ops_t, and its data.
+// NULL on a Macintosh, whose keyboard and mouse are reached by their own
+// roles (the ADB bus, or the Plus's keyboard and mouse).
+static const host_input_ops_t *input_controller(void **self) {
+    struct object *o = global_emulator ? machine_find_role_node("input_controller", 0) : NULL;
+    const class_desc_t *cls = o ? object_class(o) : NULL;
+    if (!cls || !cls->role_ops)
+        return NULL;
+    *self = object_data(o);
+    return cls->role_ops;
+}
+
+const host_input_ops_t *system_input_controller(void **self) {
+    return input_controller(self);
+}
+
+// Host-input dispatch: to the machine's input controller where it has one,
+// else to the Macintosh keyboard (system_keyboard_update) and the Toolbox
+// cursor (debug_mac).  Each returns 0 on success, <0 on failure (unknown
+// key/mode, uninitialised memory, no machine).
 int system_input_key(int adb_code, bool down) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_key)
+    if (!global_emulator || adb_code < 0 || adb_code > 0x7F)
         return -1;
-    if (adb_code < 0 || adb_code > 0x7F)
-        return -1;
-    return cfg->machine->substrate->input_key(cfg, adb_code, down);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->key ? ops->key(self, adb_code, down) : -1;
+    system_keyboard_update(down ? key_down : key_up, adb_code);
+    return 0;
 }
 int system_input_key_raw(uint8_t byte) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_key_raw)
-        return -1;
-    return cfg->machine->substrate->input_key_raw(cfg, byte);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    return ops && ops->key_raw ? ops->key_raw(self, byte) : -1;
 }
 int system_input_mouse_move(int x, int y, const char *mode) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_mouse_move)
+    if (!global_emulator)
         return -1;
-    return cfg->machine->substrate->input_mouse_move(cfg, x, y, mode);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
+    mouse_route_t route = input_mouse_mode_parse(mode);
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    return debug_mac_set_mouse_mode((long)x, (long)y, route) < 0 ? -1 : 0;
 }
 int system_input_mouse_button(bool down, const char *mode) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_mouse_button)
+    if (!global_emulator)
         return -1;
-    return cfg->machine->substrate->input_mouse_button(cfg, down, mode);
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->mouse_button ? ops->mouse_button(self, down, mode) : -1;
+    mouse_route_t route = input_mouse_mode_parse(mode);
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    debug_mac_mouse_button_mode(down, route);
+    return 0;
 }
 
 // System-level framebuffer accessor: thin wrapper over system_display()
@@ -417,13 +420,29 @@ display_t *system_display_synced_of(config_t *cfg) {
     return d;
 }
 
+// The machine's built-in display: the first object with the role "display"
+// whose class says how to reach its raster (display_role_ops_t) and that has
+// one now.  NULL with none.
+static display_t *builtin_display(void) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("display", n)) != NULL; n++) {
+        const class_desc_t *cls = object_class(o);
+        const display_role_ops_t *ops = cls ? cls->role_ops : NULL;
+        display_t *d = ops && ops->display ? ops->display(object_data(o)) : NULL;
+        if (d)
+            return d;
+    }
+    return NULL;
+}
+
 // System-level display accessor: the display device the monitor is plugged
 // into.  A card (or a built-in video that is a slot device -- the SE/30's,
 // the IIci's RBV, the TNT's Control, Gossamer's Rage Pro) marked connected
-// by the configuration wins; otherwise the machine's own built-in video
-// (substrate .display -- Plus, Lisa, the DAFB, CIVIC, Ariel).  Returns NULL
-// when no machine is booted or the booted machine has no screen (a IIcx with
-// no card seated, or a configuration that plugs no monitor in).
+// by the configuration wins; otherwise the machine's own built-in video, its
+// display controller (the Plus's, the Lisa's, the DAFB, CIVIC, Ariel, the
+// V8's, Platinum).  Returns NULL when no machine is booted or the booted
+// machine has no screen (a IIcx with no card seated, or a configuration that
+// plugs no monitor in).
 display_t *system_display(void) {
     return system_display_of(global_emulator);
 }
@@ -434,7 +453,7 @@ display_t *system_display_of(config_t *cfg) {
     display_t *connected = card_slots_display(cfg);
     if (connected)
         return connected;
-    return cfg->machine->substrate->display ? cfg->machine->substrate->display(cfg) : NULL;
+    return builtin_display();
 }
 
 // Check if emulator is initialized and running
@@ -454,26 +473,38 @@ const char *system_machine_model_id(void) {
     return global_emulator->machine->id;
 }
 
-// Floppy insertion through the machine substrate: every
-// substrate implements fd_present/fd_insert — Macs route to mac_fd_* (their
-// IWM/SWIM via the floppy object), the Lisa to its parallel FDC — so there is one
-// uniform path and no the floppy object special-case here.
-//
-// A substrate without the hooks (none today) has no drive a disk can go in,
-// and both helpers say so the same way: sys_fd_is_inserted answers
-// "occupied" so no drive is ever picked for it, and sys_fd_insert refuses.
-// Callers pick before they insert (sys_fd_pick), so the refusal is the
-// backstop, never the first answer.
+// Floppy insertion through the machine's floppy controller: the first object
+// with the role "floppy_controller" whose class carries floppy_role_ops_t (a
+// Mac's IWM, SWIM, SWIM3 or New Age; the Lisa's parallel FDC), bounded by the
+// configuration's drive count (machine_floppy_count): a drive the machine
+// does not have refuses a disk and holds none.  With no controller nothing
+// can be inserted, and every drive answers "occupied" so none is picked.
+static const floppy_role_ops_t *fd_controller(void **self) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("floppy_controller", n)) != NULL; n++) {
+        const class_desc_t *cls = object_class(o);
+        if (cls && cls->role_ops) {
+            *self = object_data(o);
+            return cls->role_ops;
+        }
+    }
+    return NULL;
+}
+
 static bool sys_fd_is_inserted(config_t *cfg, int drive) {
-    if (cfg->machine && cfg->machine->substrate->fd_present)
-        return cfg->machine->substrate->fd_present(cfg, drive);
-    return true; // no controller: nothing can be inserted, so never pickable
+    if (drive < 0 || drive >= machine_floppy_count(cfg))
+        return false;
+    void *self = NULL;
+    const floppy_role_ops_t *ops = fd_controller(&self);
+    return ops ? ops->present(self, drive) : true;
 }
 
 static int sys_fd_insert(config_t *cfg, int drive, image_t *disk) {
-    if (cfg->machine && cfg->machine->substrate->fd_insert)
-        return cfg->machine->substrate->fd_insert(cfg, drive, disk);
-    return -1;
+    if (drive < 0 || drive >= machine_floppy_count(cfg))
+        return -1;
+    void *self = NULL;
+    const floppy_role_ops_t *ops = fd_controller(&self);
+    return ops ? ops->insert(self, drive, disk) : -1;
 }
 
 // Public present-state accessor for the active machine's floppy drive `drive`.
@@ -978,16 +1009,14 @@ static void describe_construction(config_t *cfg) {
     snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
 }
 
-// The bracket around every substrate teardown: stop the scheduler so no
-// device callback fires mid-teardown, let the family delete what its
-// construct made beside the engine, then the engine destroys what it built
-// (the family's private state with it).  Tolerates a partially-constructed
+// The bracket around every machine teardown: stop the scheduler so no device
+// callback fires mid-teardown, drop the debugger, then the engine destroys
+// what it built, each object's destroy freeing what its construct made (the
+// family's private state with it).  Tolerates a partially-constructed
 // machine.
 static void machine_teardown_bracket(config_t *cfg) {
     if (cfg->scheduler)
         scheduler_stop(cfg->scheduler);
-    if (cfg->machine && cfg->machine->substrate->teardown)
-        cfg->machine->substrate->teardown(cfg);
     if (cfg->debugger) {
         debug_cleanup(cfg->debugger);
         cfg->debugger = NULL;
@@ -1003,7 +1032,7 @@ static void machine_teardown_bracket(config_t *cfg) {
 config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint) {
 
     assert(profile != NULL);
-    assert(profile->substrate != NULL && profile->substrate->build != NULL);
+    assert(profile->family != NULL);
     assert(opts != NULL && opts->ram_kb != 0);
     assert(checkpoint != NULL || (opts->rom.data != NULL && opts->rom.size != 0)); // a machine has its ROM
     // One machine at a time: the running one was destroyed first
@@ -1032,21 +1061,13 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // tear down whatever was made and report the failure, leaving no
     // machine.  Every teardown tolerates a partially-constructed machine,
     // which is what makes this safe here.
-    int built = machine_build(cfg, checkpoint != NULL, profile->substrate->build,
+    int built = machine_build(cfg, checkpoint != NULL, profile->family,
                               &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
     if (built != 0) {
         LOG(0, "Error: failed to construct %s", profile->name);
         system_destroy(cfg);
         return NULL;
     }
-
-    // The seeding step: a NEW machine's parameter memory gets the records that
-    // follow from its configuration -- the startup device, AppleTalk -- after
-    // every device and its factory content exist and before the first
-    // instruction.  Never on a restore: the store came back from the
-    // checkpoint, and whatever the guest chose since is state.
-    if (!checkpoint && profile->substrate->seed)
-        profile->substrate->seed(cfg);
 
     // The build options are construction's arguments, and construction is
     // over: every device took what it needed (the memory map copied the ROM,
@@ -1055,7 +1076,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     describe_construction(cfg);
     cfg->build_opts = machine_build_opts_default();
 
-    // Bind the main-CPU debug seam to whichever core the substrate built.
+    // Bind the main-CPU debug seam to whichever core the family built.
     switch (cpu_arch_for_model(profile->cpu_model)) {
     case CPU_ARCH_M68K:
         if (cfg->cpu)
@@ -1068,7 +1089,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     }
 
     // The `machine.input` object (keyboard and mouse), per machine.  After
-    // the substrate because it wants the scheduler, and says whether the
+    // the build because it wants the scheduler, and says whether the
     // machine has an ADB bus.
     cfg->host_input = host_input_init(cfg, cfg->scheduler);
     // `machine.screen`, per machine: the display the user sees.
@@ -1958,7 +1979,7 @@ int system_checkpoint_load(const char *filename) {
     const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
     if (!profile || !checkpoint_validate_records(checkpoint) ||
         !mac_checkpoint_probe_images(checkpoint, build_opts.media) ||
-        !machine_validate(checkpoint, profile->substrate->build,
+        !machine_validate(checkpoint, profile->family,
                           &(machine_build_params_t){.profile = profile, .opts = &build_opts})) {
         LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
         free(rom);

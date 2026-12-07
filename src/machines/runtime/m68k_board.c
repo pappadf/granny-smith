@@ -7,6 +7,7 @@
 #include "m68k_board.h"
 
 #include "appletalk.h"
+#include "config_seed.h"
 #include "iw_printer.h"
 #include "machine_build.h"
 #include "memory_class.h"
@@ -65,7 +66,11 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
         &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m), .mmu851 = m->mmu_kind == MMU_68851});
     if (!(flags & M68K_CORE_NO_IRQ_ROUTER))
         object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
-    object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
+    // The RTC with the configuration's parameter-memory records over its
+    // factory content (config_seed.h)
+    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true};
+    mac_pram_seed(m, p->opts, &rtc.seed);
+    object_emit_child(e, "rtc", &rtc_class, &rtc);
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac
     object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
     // The VIA clock is derived from the CPU's, never a literal divisor
@@ -190,20 +195,6 @@ void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int cou
         w[n++] = (m68k_board_ram_window_t){start, end - start, banks[b].image_off, size};
     }
     m68k_board_ram_decode(ram, w, n, mmu);
-}
-
-// Hardware RESET: ROM overlay back on, shared devices reset.
-// The GLUE/MDU half of the board's /RESET net: VIA1 goes back to power-on and
-// pulls Overlay high, so the memory controller uses the ROM overlay map
-// again (Guide p.256), plus the devices every board shares.
-//
-// The 68030 PMMU used to be cleared here.  It is INSIDE THE CPU and not on
-// the net, so an external chip reset must not touch it; that moved to
-// cpu_hardware_reset.  The `mmu` parameter is gone
-// with it.
-void m68k_board_bus_reset(config_t *cfg, m68k_board_overlay_t *overlay) {
-    m68k_board_overlay_arm(overlay); // unconditionally: the pages may have changed since
-    system_reset_common_devices(cfg);
 }
 
 // Shared IRQ callbacks — route a device's interrupt line to the CPU IPL.

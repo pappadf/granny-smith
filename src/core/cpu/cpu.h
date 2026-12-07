@@ -99,7 +99,7 @@ void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint);
 // The CPU half of a reset: everything inside the package, PC and SSP reloaded
 // from the vectors at $0/$4.  The BUS half must already have run -- those
 // vectors are ROM only while the overlay is armed.  Level 2 (machine.reset(),
-// the reset button, Cuda CMD_RESET) is bus_reset plus one of these.
+// the reset button, Cuda CMD_RESET) is the board's /RESET net plus one of these.
 // cpu_reset_to_vector_68030 also serves the 68000 and the 68020 (with its
 // MC68851, when one is fitted).
 void cpu_reset_to_vector_68030(cpu_t *restrict cpu);

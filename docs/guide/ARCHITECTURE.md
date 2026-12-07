@@ -242,7 +242,7 @@ interactions are handled cleanly.
     *opts, checkpoint_t *)`: Allocates the `config_t`, wires the selected
     machine descriptor, and builds it with the build engine
     (`machine_build`, `src/machines/runtime/machine_build.h`): the family's
-    `substrate->build` operations emit the machine's objects, each built
+    build operations (`hw_profile_t.family`) emit the machine's objects, each built
     with its class's construct, then the family's own construct and
     connect; a restore then loads each object's block over the machine as
     built.  The new machine is not the
@@ -256,10 +256,9 @@ interactions are handled cleanly.
     active one (global, object root, memory-map selection, label,
     `machine_booted`).
   - `system_destroy(config_t *)`: Deletes the NuBus cards, then stops the
-    scheduler, calls `profile->substrate->teardown(cfg)` (what the family
-    made beside the engine), then destroys what the engine built, in the
-    reverse of the order it was built (`machine_teardown_bracket`), closes
-    images, and frees the configuration.
+    scheduler and destroys what the engine built, each object's destroy in
+    the reverse of the order it was built (`machine_teardown_bracket`),
+    closes images, and frees the configuration.
 
 - **Module interconnection via callbacks:**
   - Peripherals use function pointer callbacks for hardware signal routing,
@@ -273,12 +272,14 @@ interactions are handled cleanly.
     shared `m68k_board_via1_irq`) — not in `system.c` — and are passed to
     peripherals at construction, so machines route signals differently without
     changing peripheral code.
-  - Machine *behavior* (init, teardown, reset, checkpoint, IRQ→IPL, VBL,
-    NuBus-slot IRQ, and host floppy/keyboard/mouse/display input) is itself a
-    vtable — `machine_substrate_t`, bound by the profile's `.substrate` field.
-    `system.c` and `nubus.c` dispatch every per-machine action through it, so
-    neither carries `if (model == …)` branches. See **Multi-machine support**
-    below.
+  - Machine *behavior* is the objects': the family's build operations (the
+    profile's `.family`) make them, and every per-machine action is an
+    operation of one of them -- a lifecycle operation (power-on, the /RESET
+    net, a checkpoint block), a connection made in the family's connect (the
+    frame tick, the slots' interrupts), or the operations of a role found by
+    `find` (the display controller's raster, the floppy controller's drives,
+    the Lisa's input controller).  `system.c` and `nubus.c` carry no
+    `if (model == …)` branches. See **Multi-machine support** below.
 
 This design centralizes system wiring and cross-module logic, keeping individual
 modules focused and decoupled, while ensuring accurate emulation of
@@ -444,7 +445,7 @@ The repository is organized as follows:
       HFS/HFS+ and A/UX UFS volumes)
     - **shell/** — Command framework (types, parser, symbol resolver, I/O
       capture, completion, JSON bridge, dispatcher)
-  - **machines/** — Machine profiles, substrates, and chipset families
+  - **machines/** — Machine profiles, families, and chipset families
     (machine *implementations* — the platform-agnostic core must not include
     these; the public types live in `core/machine_profile.h`)
     - _machine.c_ — Static `const` profile registry + the `machine.*` object surface
@@ -459,11 +460,11 @@ The repository is organized as follows:
     - _mcu/_ — MCU+DAFB chipset family (q700, q900, q950) + dafb
     - _av/_ — YMCA+PSC "AV" chipset family (q840av, q660av) + psc, civic,
       dsp, mace, new_age, vdc, singer
-    - _compact/_ — Compact-68000 substrate (plus; Mac SE assumed next)
-    - _lisa/_ — Lisa segment-MMU substrate (lisa, macxl) + cops, lisa_fdc, lisa_profile
-    - _pdm/_ — Power Macintosh PDM substrate (pm6100, pm7100, pm8100) +
+    - _compact/_ — Compact-68000 family (plus; Mac SE assumed next)
+    - _lisa/_ — Lisa segment-MMU family (lisa, macxl) + cops, lisa_fdc, lisa_profile
+    - _pdm/_ — Power Macintosh PDM family (pm6100, pm7100, pm8100) +
       hmc, amic, bart, awacs
-    - _tnt/_ — Power Macintosh TNT substrate (pm7500, pm8500, pm9500,
+    - _tnt/_ — Power Macintosh TNT family (pm7500, pm8500, pm9500,
       ans500, ans700) + bandit, awacs
   - **platform/** — Platform abstraction layer (PAL)
     - **wasm/** — Emscripten/WebAssembly-specific implementation (browser
@@ -515,13 +516,13 @@ registry.)
   NCR-5380 SCSI, sound, the NuBus subtree, and the chips several families
   share (Egret, Cuda and the IOP). Single-machine chips do **not** live
   here.
-- **Tier 2 — substrates** (`src/machines/<substrate>/`): a substrate owns a
+- **Tier 2 — families** (`src/machines/<family>/`): a family owns a
   machine's lifecycle. Six exist: **`m68k_board`** (the Macintosh II/Quadra
   board runtime in `runtime/` — lifecycle spine, the descriptor face of the
   table-driven `$50Fxxxxx` I/O dispatch engine `board_io`, the ROM overlay,
   and the 68030 MMU builder), **`compact`** (the compact
   68000 Macs — Plus today, Mac SE assumed next), **`lisa`** (the Lisa
-  segment-MMU machines), and the three PowerPC substrates, **`pdm`**
+  segment-MMU machines), and the three PowerPC families, **`pdm`**
   (pm6100/pm7100/pm8100), **`tnt`** (pm7500/pm8500/pm9500 and the Network
   Servers) and **`gossamer`** (the beige G3: pmg3dt/pmg3mt).
 - **Tier 3 — chipset families** compose `m68k_board` as *siblings* (not as
@@ -565,15 +566,15 @@ the single source of truth (`cpu_model`, `freq`, `address_bits`, `mmu_kind`,
 RAM/ROM sizes), and the slot tables that shape the config dialog. It binds two
 behavior pointers:
 
-- **`.substrate`** — a `machine_substrate_t` lifecycle + host-input vtable
-  (`init`/`reset`/`teardown`/`checkpoint_save`/`update_ipl`/`trigger_vbl`/
-  `fd_*`/`input_*`/`display`), shared **per family**: all three
-  GLUE machines bind the same `glue_substrate`, both MDU machines bind
-  `mdu_substrate`, all three Quadras bind `mcu_substrate`, both AV machines
-  bind `av_substrate`, and the bespoke IIfx binds `iifx_substrate`. `system.c` and
-  `nubus.c` dispatch through this vtable, so they hold no machine knowledge.
+- **`.family`** — the family's build operations (`object_build_ops_t`: its
+  `children` and `connect`), shared **per family**: all three GLUE machines
+  build with `glue_family`, both MDU machines with `mdu_family`, all three
+  Quadras with `mcu_family`, both AV machines with `av_family`, and the
+  bespoke IIfx with its own.  What a machine does after that is its
+  objects' operations, so `system.c` and `nubus.c` hold no machine
+  knowledge.
 - **`.board`** — a typed-by-convention board descriptor (e.g.
-  `glue_board_t`) the family substrate interprets: the ROM window, the
+  `glue_board_t`) the family interprets: the ROM window, the
   I/O window table, NuBus slots, and per-machine hooks (VIA output, machine-ID
   strap, memory layout, optional checkpoint/VBL deltas). Adding a same-family
   machine is a new profile + board descriptor and one registry line — no new

@@ -133,7 +133,7 @@ typedef enum memc_adb {
     MEMC_ADB_CUDA, // a Cuda on VIA1's SR and PB3-PB5 (the MEMCjr boards)
 } memc_adb_t;
 
-// The MEMC board descriptor: per-model data the shared substrate reads.
+// The MEMC board descriptor: per-model data the shared family reads.
 typedef struct memc_board_desc {
     m68k_board_desc_t common; // the fields the shared 68k code reads
     memc_chip_t chip; // MEMC or MEMCjr
@@ -179,7 +179,7 @@ extern const board_io_range_t memcjr_io_ranges[];
 // drive, the CPU-ID page, the video latch, and the board's pointers to the
 // Cuda and the IOSB (the family's connect).
 typedef struct memc_board_state {
-    quadra040_t q; // the 040 boards' shared part -- first, for quadra040_of()
+    quadra040_t q; // the 040 boards' shared part -- first, for the shared code
     const memc_board_desc_t *desc; // the profile's board
     struct cuda *cuda; // the Cuda (ADB, PRAM, clock) on MEMC_ADB_CUDA boards; NULL otherwise
 
@@ -197,9 +197,9 @@ typedef struct memc_board_state {
     m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
 } memc_board_state_t;
 
-// The one MEMC substrate; c610/c650/q610/q650/q800 and lc475/lc575/q605
+// The MEMC family; c610/c650/q610/q650/q800 and lc475/lc575/q605
 // bind it.
-extern const machine_substrate_t memc_substrate;
+extern const struct object_build_ops memc_family;
 
 // The built-in video as a display device (the monitors the WombatDAFB
 // drives: quadra040's DAFB table).

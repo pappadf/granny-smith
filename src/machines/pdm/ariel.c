@@ -23,6 +23,7 @@
 
 #include "pdm.h"
 
+#include "display_class.h" // display_role_ops_t
 #include "log.h"
 #include "machine_build.h"
 #include "monitor_catalog.h"
@@ -238,11 +239,19 @@ static void video_destroy(void *state, config_t *cfg) {
 }
 
 static const object_build_ops_t video_build = {.construct = video_construct, .destroy = video_destroy};
+
+// The scanout as the machine's display (display_role_ops_t).
+static display_t *video_role_display(void *self) {
+    return pdm_video_display(self);
+}
+static const display_role_ops_t video_display_role = {.display = video_role_display};
+
 const class_desc_t pdm_video_class = {
     .build = &video_build,
     .params_size = sizeof(uint8_t),
     .name = "pdm_video",
     .role = "display",
+    .role_ops = &video_display_role,
     .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
 };
 

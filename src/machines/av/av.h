@@ -7,7 +7,7 @@
 // Chip-named like mcu/, mdu/, oss/ — YMCA is the memory controller that
 // defines the generation, but the family is best known by its "AV" branding.
 //
-// Family traits this substrate implements:
+// Traits this family implements:
 //   * access-triggered ROM-at-zero overlay: the 2 MB boot ROM is readable at
 //     $00000000 out of reset; the FIRST access to the ROM aperture
 //     ($40800000-$40A00000) restores RAM at zero.  There is no software
@@ -90,7 +90,7 @@ struct scsi_53c96;
 #define AV_IRQ_NMI  (1 << 6) // IPL 7: NMI switch
 
 // The AV-family board descriptor: per-machine hardware data consumed by the
-// shared substrate (parallel to mcu_board_desc_t).
+// shared family (parallel to mcu_board_desc_t).
 typedef struct av_board_desc {
     // The eight fields the shared 68k code reads -- see m68k_board_desc_t.
     // Embedded, not repeated: one definition, one place to document it.
@@ -165,8 +165,8 @@ typedef struct av_board_state {
     cpuid_page_t cpuid; // $5FFFFFFC CPU-ID register page
 } av_board_state_t;
 
-// The one AV-family substrate; q840av/q660av bind this.
-extern const machine_substrate_t av_substrate;
+// The AV family; q840av/q660av build with it.
+extern const struct object_build_ops av_family;
 // CIVIC built-in video as a display device (840AV, 660AV).
 extern const builtin_video_desc_t av_builtin_video_q840av;
 extern const builtin_video_desc_t av_builtin_video_q660av;

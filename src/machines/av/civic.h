@@ -97,7 +97,7 @@ void av_civic_vdc_field(av_civic_t *cv);
 
 // === Display ================================================================
 
-// The scanout display (substrate .display hook).
+// The scanout display (the civic class's display_role_ops_t).
 display_t *av_civic_display(av_civic_t *cv);
 
 #endif // GS_MACHINES_AV_CIVIC_H

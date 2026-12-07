@@ -333,6 +333,7 @@ extern const class_desc_t gos_ata_class;
 // the ROM windows, and typed pointers to its chips.
 typedef struct gos_board {
     const gossamer_board_desc_t *desc;
+    config_t *cfg; // the machine the board is (its frame tick's way back)
     gos_grackle_t *grackle; // machine.board.grackle
     gos_heathrow_t *hr; // machine.board.grackle.heathrow
     memory_interface_t board_if; // $FF000000 bank-1 page
@@ -342,13 +343,18 @@ static inline const gossamer_board_desc_t *gos_board(config_t *cfg) {
     return (const gossamer_board_desc_t *)cfg->machine->board;
 }
 
-// The board, from the family's hooks (machine_profile.h): the machine's
+// The board, for what is handed the machine (the island's rows): the machine's
 // `board` child.
 gos_board_t *gos_board_of(config_t *cfg);
 
 // === gossamer.c =============================================================
 
-extern const machine_substrate_t gossamer_substrate;
+extern const struct object_build_ops gossamer_family;
+
+// The configuration's records in Heathrow's NVRAM, written by its construct
+// over the factory store `nv` (config_seed.h).
+struct machine_build_params;
+void gos_nvram_seed(uint8_t *nv, const struct machine_build_params *p);
 extern const storage_bus_decl_t gossamer_storage[];
 extern const storage_device_decl_t gossamer_default_storage[];
 extern const builtin_video_desc_t gossamer_builtin_video;

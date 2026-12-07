@@ -1038,7 +1038,6 @@ static void hr_build_children(const void *params, struct object_emit *e) {
 // The chip at power-on over its store, the typed pointers to its cells, and
 // its island decode (the VIA and SCC rows once the root hands them over).
 static void *hr_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
     gos_heathrow_t *hr = calloc(1, sizeof *hr);
     if (!hr)
         return NULL;
@@ -1047,6 +1046,9 @@ static void *hr_build_construct(struct object *self, const void *params, config_
     hr->map = cfg->memory_map;
     hr->ram_size = memory_ram_size(cfg->memory_map);
     hr->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
+    // The configuration's records in the store it holds (non-volatile: a
+    // load replaces them)
+    gos_nvram_seed(hr->nvram, params);
     hr->dbdma = machine_built_child(cfg, self, "dma");
     hr->i2c = machine_built_child(cfg, self, "i2c");
     hr->floppy = machine_built_child(cfg, self, "floppy");

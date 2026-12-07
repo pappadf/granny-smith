@@ -49,7 +49,7 @@ const hw_profile_t machine_pmg3mt = {
     .pci_slots = gossamer_pci_slots,
     .pci_bus_places = gossamer_pci_bus_places,
 
-    .substrate = &gossamer_substrate,
+    .family = &gossamer_family,
     .of_nvram_check = of_nvram_check_g3,
     .board = &pmg3mt_board,
 };

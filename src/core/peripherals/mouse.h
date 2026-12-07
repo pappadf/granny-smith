@@ -47,8 +47,8 @@ bool mouse_input_pending(const mouse_t *mouse);
 // === Routing mode ===========================================================
 //
 // The one parser for the mouse.move / mouse.click `mode` argument, shared
-// across the substrate boundary: the object methods in mouse.c validate with
-// it, and the machine-side hooks (mac_host_io.c) decode with it.  It used to
+// across the machine boundary: the object methods in mouse.c validate with
+// it, and the machine side (system.c's system_input_mouse_*) decode with it.  It used to
 // exist twice, and the copies had already drifted apart in what they accepted.
 //
 //   "default" (or empty/NULL) -> MOUSE_ROUTE_DEFAULT  the machine's usual

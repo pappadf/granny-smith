@@ -2,17 +2,15 @@
 // Copyright (c) pappadf
 
 // mcu.c
-// The MCU/Orwell family substrate (Quadra 700/900/950) — see mcu.h.
+// The MCU/Orwell family (Quadra 700/900/950) — see mcu.h.
 // Implements the family lifecycle plus the pieces unique to this generation:
 // the access-triggered ROM-at-zero overlay, the accept-and-log MCU register
 // file, and the Q700 I/O island decode table run on the shared board_io engine.
 
 #include "mcu.h"
 #include "appletalk.h"
-#include "config_seed.h"
 #include "regfile.h"
 
-#include "mac_host_io.h" // mac_fd_*/mac_input_*
 #include "mmu040.h"
 
 #include "adb.h"
@@ -347,7 +345,16 @@ static void mcu_board_load(void *obj, checkpoint_t *cp) {
     quadra040_board_loaded(&st->q, overlay);
 }
 
-static const object_life_t mcu_board_life = {.save = mcu_board_save, .load = mcu_board_load};
+// The board's share of its /RESET net: the overlay re-arms (VIA1 pulls it
+// high) and the DAFB's registers clear; the 53C96 chips, the YANCC and the
+// other devices on the net are reset by their own classes.  The Orwell keeps
+// its bank configuration (the RAM decode survives a RESET instruction; the
+// ROM reprograms it as it sizes).
+static void mcu_board_reset(void *self) {
+    quadra040_board_reset(&((mcu_board_state_t *)self)->q, /*reset_video*/ true);
+}
+
+static const object_life_t mcu_board_life = {.save = mcu_board_save, .load = mcu_board_load, .reset = mcu_board_reset};
 
 // Built by the engine (machine_build.h): the board's own decode -- the
 // Orwell's bank arrangement and its RAM claim, the I/O island with the
@@ -387,7 +394,7 @@ static const class_desc_t mcu_board_class = {
 };
 
 // ============================================================
-// Substrate lifecycle
+// Family lifecycle
 // ============================================================
 
 // The machine's objects, in the order they are built (machine_build.h): the
@@ -466,23 +473,8 @@ static void mcu_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t mcu_build = {.children = mcu_children, .connect = mcu_connect};
-
-// substrate.bus_reset: the board's /RESET net.
-static void mcu_bus_reset(config_t *cfg) {
-    mcu_board_state_t *st = (mcu_board_state_t *)quadra040_of(cfg);
-    // Overlay re-arms (VIA1 pulls it high), DAFB registers clear, the bus
-    // MMU goes off and the 53C96 chips reset (scsi96_ext is NULL on the
-    // Q700).
-    quadra040_bus_reset(&st->q, /*reset_video*/ true);
-    scsi_53c96_reset(st->scsi96_ext);
-    // The YANCC is on the NuBus /RESET: its register file clears, and an
-    // error request pending at reset no longer holds level 7.  The Orwell
-    // keeps its bank configuration (the RAM decode survives a RESET
-    // instruction; the ROM reprograms it as it sizes).
-    yancc_reset(st->q.yancc);
-    system_reset_common_devices(cfg);
-}
+// The family: the Quadra 700, 900 and 950 build with it.
+const object_build_ops_t mcu_family = {.children = mcu_children, .connect = mcu_connect};
 
 // === Built-in video as a display device ======================================
 // The DAFB's monitors are quadra040's table (quadra040_monitor_*): every one
@@ -547,12 +539,3 @@ const builtin_video_desc_t mcu_builtin_video_q900 = MCU_BUILTIN_VIDEO(quadra040_
 // The Quadra 950's ROM is not measured beyond the passive codes, so it offers
 // those monitors.
 const builtin_video_desc_t mcu_builtin_video_q950 = MCU_BUILTIN_VIDEO(quadra040_monitor_passive_at, q950_startup);
-
-const machine_substrate_t mcu_substrate = {
-    .build = &mcu_build,
-    .bus_reset = mcu_bus_reset,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = quadra040_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    .display = quadra040_display,
-};

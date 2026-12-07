@@ -2,19 +2,19 @@
 // Copyright (c) pappadf
 
 // mdu.h
-// The one MDU+RBV-family substrate:
-// the IIci and IIsi both bind `mdu_substrate`.  Their per-machine deltas live
+// The MDU+RBV family:
+// the IIci and IIsi both build with `mdu_family`.  Their per-machine deltas live
 // in a mdu_board_t (named via hw_profile_t.board) — the board's data
 // descriptor, its VIA1 callbacks and straps, the built-in video's slot, and
 // one memory_layout hook (the MMU's strap, the RAM banks, the ROM, the I/O
-// island, the overlay).  The shared substrate supplies the common spine (the
+// island, the overlay).  The shared family supplies the common spine (the
 // 68k core and the devices the RBV boards share, then memory_layout, then the
 // connections) and the reset/checkpoint/VBL lifecycle.
 
 #ifndef GS_MACHINES_MDU_MDU_H
 #define GS_MACHINES_MDU_MDU_H
 
-#include "machine_profile.h" // machine_substrate_t
+#include "machine_profile.h"
 #include "rbv_board.h"
 #include "system_internal.h"
 
@@ -52,8 +52,8 @@ typedef struct mdu_board {
     void (*memory_layout)(struct mdu_state *st, struct nubus_decode *slots);
 } mdu_board_t;
 
-// The one MDU+RBV-family substrate (IIci + IIsi).
-extern const machine_substrate_t mdu_substrate;
+// The MDU+RBV family (IIci + IIsi).
+extern const struct object_build_ops mdu_family;
 // The RBV built-in video as a display device (IIci and IIsi).
 extern const builtin_video_desc_t mdu_builtin_video_iici;
 extern const builtin_video_desc_t mdu_builtin_video_iisi;

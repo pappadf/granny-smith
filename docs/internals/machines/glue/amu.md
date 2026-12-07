@@ -1,4 +1,4 @@
-# The Macintosh II on the GLUE substrate — the AMU and the 68020 boards
+# The Macintosh II on the GLUE family — the AMU and the 68020 boards
 
 Granny Smith's model of the 68020 Macintosh II: the Macintosh II (`macii`),
 the same board with the optional MC68851 (`macii_pmmu`) and the Macintosh II
@@ -14,7 +14,7 @@ this page is how the emulator models it.  The Address Management Unit is
 |---|---|
 | `src/machines/glue/iix.c` | the IIx and the three Macintosh II profiles (`GLUE_II_PROFILE_COMMON`, the six-slot table `GLUE_SIX_SLOTS`), the `macii_board` / `maciifdhd_board` hooks: VIA2 PB3 to the AMU, the PA6 strap, the memory-layout tail |
 | `src/machines/glue/amu.h`, `amu.c` | the AMU: its 24-bit translation (`amu_translate24`), its claim of the 24-bit window and its `cpu_decode` |
-| `src/machines/glue/glue.c` | the GLUE substrate every member builds through; it picks the floppy chip from `glue_board_t.iwm`, builds the AMU on a 68020 board with no PMMU, and arms TT1 only on a 68030 PMMU |
+| `src/machines/glue/glue.c` | the GLUE family every member builds through; it picks the floppy chip from `glue_board_t.iwm`, builds the AMU on a 68020 board with no PMMU, and arms TT1 only on a 68030 PMMU |
 | `src/core/memory/memory.c` | claims and `decode_claim_t.cpu_decode`, the run-time address mask and bus-error window |
 | `src/core/peripherals/nubus/nubus.c` | the slots' decode, and the Mode-24 slot window the AMU answers in 32-bit mode |
 
@@ -37,7 +37,7 @@ The three models differ from the IIx, and from each other, only in data:
 | ROMs (rom_table.c) | `MACII`: v1, v2 | `MACII`: v1, v2 | `UNIVERSAL` |
 | slot $9 default | `mac_ii_video_card` | `mac_ii_video_card` | `mac_ii_video_card` |
 
-Clock, RAM banks, storage, PRAM and the substrate are the IIx's
+Clock, RAM banks, storage, PRAM and the family are the IIx's
 (`GLUE_II_PROFILE_COMMON`); the board descriptor (`iicx_iix_board_desc`),
 VIA1 hook and I/O table are the IIcx/IIx ones.  The 851 is a profile of its
 own rather than a configuration option because it is a construction fact

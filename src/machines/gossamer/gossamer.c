@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // gossamer.c
-// The Gossamer family substrate (the beige Power Macintosh G3).  See
+// The Gossamer family (the beige Power Macintosh G3).  See
 // gossamer.h for the platform.
 //
 // Memory model (Grackle address map B, MPC106UM Table 3-4; Apple, "Power
@@ -40,7 +40,6 @@
 #include "floppy.h"
 #include "image.h"
 #include "log.h"
-#include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "of_nvram.h"
@@ -114,6 +113,7 @@ static void *gos_board_construct(struct object *self, const void *params, config
     if (!b)
         return NULL;
     b->desc = gos_board(cfg);
+    b->cfg = cfg;
     b->grackle = machine_built_child(cfg, self, "grackle");
     b->hr = machine_built_child(cfg, machine_built_node(cfg, self, "grackle"), "heathrow");
     uint8_t *rom = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map));
@@ -137,7 +137,29 @@ static void gos_board_destroy(void *state, config_t *cfg) {
 
 static const object_build_ops_t gos_board_build = {
     .children = gos_board_children, .construct = gos_board_construct, .destroy = gos_board_destroy};
+// The board's share of its /RESET net: the chipset's registers to power-on
+// (NVRAM and the DIMM inventory survive) -- Grackle, Heathrow and its cells
+// (the sound, the floppy controller, the ATA cells, the BMAC) and PCI RST#
+// for Grackle's and Heathrow's own headers -- then Heathrow's interrupt
+// output from the reset sources.  The DBDMA engine, the MESH, the SCC and
+// the other devices on the net are reset by their own classes.
+static void gos_board_reset(void *self) {
+    gos_board_t *b = self;
+    gos_heathrow_t *hr = b->hr;
+    gos_grackle_reset(b->grackle);
+    gos_heathrow_reset(hr);
+    davbus_reset(&hr->screamer->host);
+    swim3_reset(&hr->fdc->chip);
+    gos_ata_reset(hr->ata);
+    bmac_reset(hr->bmac);
+    pci_bus_reset(b->grackle->bus);
+    gos_recompute_irq(hr);
+}
+
+static const object_life_t gos_board_life = {.reset = gos_board_reset};
+
 static const class_desc_t gos_board_class = {
+    .life = &gos_board_life,
     .name = "gossamer_board",
     .doc = "The Gossamer board: the $FF000000 board register page",
 };
@@ -199,6 +221,7 @@ static void gos_setup(struct object *self, config_t *cfg) {
 }
 
 static void gossamer_pci_slot_irq(void *rx, int slot, bool active);
+static void gos_vbl(void *rx, uint32_t word);
 
 // The core's cells into Heathrow (its island rows, the ESCC's DBDMA ports,
 // the interrupts), the I2C bus on Cuda, and the serial side; a card's SCSI
@@ -213,40 +236,19 @@ static void gos_connect(struct object *self, config_t *cfg) {
     gos_heathrow_take_core(hr, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &gos_lowspeed, hr);
     card_slots_connect_irq(cfg, gossamer_pci_slot_irq, cfg); // the slots' INTA lines into Heathrow
+    pulse_connect(scheduler_frame(cfg->scheduler), gos_vbl, gos_board_of(cfg)); // the frame tick
 }
 
-static const object_build_ops_t gos_build = {.children = gos_children, .connect = gos_connect};
+// The family: the beige G3 desktop and minitower build with it.
+const object_build_ops_t gossamer_family = {.children = gos_children, .connect = gos_connect};
 
-// A power cycle's power-on-only half (machine_profile.h): Cuda stays
-// powered, but the host side of its VIA1 handshake went down under it.
-static void gossamer_power_on(config_t *cfg) {
-    cuda_host_power_cycle(gos_board_of(cfg)->hr->core.cuda);
-}
-
-// The board's /RESET net: the chipset's registers to power-on (NVRAM and
-// the DIMM inventory survive), every cell, and the shared fan-out.
-static void gossamer_bus_reset(config_t *cfg) {
-    gos_board_t *b = gos_board_of(cfg);
-    gos_heathrow_t *hr = b->hr;
-    gos_grackle_reset(b->grackle);
-    gos_heathrow_reset(hr);
-    dbdma_reset(hr->dbdma);
-    davbus_reset(&hr->screamer->host);
-    swim3_reset(&hr->fdc->chip);
-    mesh_reset(hr->mesh);
-    gos_ata_reset(hr->ata);
-    bmac_reset(hr->bmac);
-    scc_reset(hr->core.scc);
-    system_reset_common_devices(cfg);
-    pci_bus_reset(b->grackle->bus); // PCI RST# for Grackle's and Heathrow's own headers
-    gos_recompute_irq(hr);
-}
-
-// The 60.15 Hz reference into VIA1 CA1 (Cuda's driver waits on it), and the
-// PCI cards' VBL.
-static void gossamer_trigger_vbl(config_t *cfg) {
-    via_pulse_c(gos_board_of(cfg)->hr->core.via1, 0, 0); // VBL: CA1 low then high
-    pci_tick_vbl(cfg);
+// The frame tick (scheduler_frame): the 60.15 Hz reference into VIA1 CA1
+// (Cuda's driver waits on it), and the PCI cards' VBL.
+static void gos_vbl(void *rx, uint32_t word) {
+    (void)word;
+    gos_board_t *b = rx;
+    via_pulse_c(b->hr->core.via1, 0, 0); // VBL: CA1 low then high
+    pci_tick_vbl(b->cfg);
 }
 
 // A PCI slot's INTA line: the Heathrow source its slot entry names.  The
@@ -442,8 +444,8 @@ static const char *gos_ata_of_node(const char *bus) {
 }
 
 // The Rev C ROM ($78F57389): the firmware the patch's addresses are for.
-static bool gos_rom_is_rev_c(const config_t *cfg) {
-    const rom_image_t *rom = &cfg->build_opts.rom;
+static bool gos_rom_is_rev_c(const machine_build_opts_t *o) {
+    const rom_image_t *rom = &o->rom;
     if (!rom->data)
         return false;
     rom_identity_t id;
@@ -451,42 +453,34 @@ static bool gos_rom_is_rev_c(const config_t *cfg) {
     return strncmp(id.id, "78f57389", 8) == 0;
 }
 
-// The seeding step: Mac OS keeps its PRAM in the NVRAM's XPRAM partition;
-// Open Firmware's partition gets the Mac OS X patch and, for a startup
-// partition on ATA, the boot-device that names it -- what Startup Disk
-// writes on a G3 that has run Mac OS X.
-static void gossamer_seed(config_t *cfg) {
-    gos_heathrow_t *hr = gos_board_of(cfg)->hr;
-    mac_seed_of_nvram(hr->nvram, cfg, &of_nvram_defaults_g3);
-    if (gos_rom_is_rev_c(cfg)) {
+// The configuration's records in Heathrow's NVRAM (its construct writes
+// them): Mac OS keeps its PRAM in the NVRAM's XPRAM partition; Open
+// Firmware's partition gets the Mac OS X patch and, for a startup partition
+// on ATA, the boot-device that names it -- what Startup Disk writes on a G3
+// that has run Mac OS X.
+void gos_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
+    const machine_build_opts_t *o = p->opts;
+    mac_seed_of_nvram(nv, p->profile, o, &of_nvram_defaults_g3);
+    if (gos_rom_is_rev_c(o)) {
         for (size_t i = 0; i < sizeof gos_osx_patch / sizeof gos_osx_patch[0]; i++) {
-            const char *err = of_nvram_setenv(hr->nvram, gos_osx_patch[i][0], gos_osx_patch[i][1]);
+            const char *err = of_nvram_setenv(nv, gos_osx_patch[i][0], gos_osx_patch[i][1]);
             if (err)
                 LOG(0, "Mac OS X NVRAM patch %s: %s", gos_osx_patch[i][0], err);
         }
         // An ATA startup partition: Open Firmware boots it, BootX when the
         // partition has one.  SCSI stays /AAPL,ROM -- the ROM's Mac OS boot
         // reads XPRAM's startup device -- as does a disk with no partition.
-        const machine_startup_t *s = &cfg->build_opts.startup;
+        const machine_startup_t *s = &o->startup;
         int unit = 0;
-        const storage_bus_decl_t *bus = s->partition > 0 ? mac_seed_startup_bus(cfg, &unit) : NULL;
+        const storage_bus_decl_t *bus = s->partition > 0 ? mac_seed_startup_bus(p->profile, o, &unit) : NULL;
         const char *node = bus ? gos_ata_of_node(bus->path) : NULL;
         if (node) {
             char dev[96];
             snprintf(dev, sizeof dev, "%s/@%d:%d", node, unit, s->partition);
-            const char *err = of_nvram_setenv(hr->nvram, "boot-device", dev);
+            const char *err = of_nvram_setenv(nv, "boot-device", dev);
             if (err)
                 LOG(0, "boot-device %s: %s", dev, err);
         }
     }
-    mac_seed_of_config_vars(hr->nvram, cfg); // last: its boot-device wins
+    mac_seed_of_config_vars(nv, o); // last: its boot-device wins
 }
-
-const machine_substrate_t gossamer_substrate = {
-    .build = &gos_build,
-    .bus_reset = gossamer_bus_reset,
-    .power_on = gossamer_power_on,
-    .seed = gossamer_seed,
-    .trigger_vbl = gossamer_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-};

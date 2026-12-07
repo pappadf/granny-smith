@@ -23,7 +23,11 @@ static void dbdma_life_save(void *self, checkpoint_t *cp) {
 static void dbdma_life_load(void *self, checkpoint_t *cp) {
     dbdma_load((dbdma_t *)self, cp);
 }
-static const object_life_t dbdma_life = {.save = dbdma_life_save, .load = dbdma_life_load};
+// On its board's /RESET: every channel's registers to power-on.
+static void dbdma_life_reset(void *self) {
+    dbdma_reset((dbdma_t *)self);
+}
+static const object_life_t dbdma_life = {.save = dbdma_life_save, .load = dbdma_life_load, .reset = dbdma_life_reset};
 
 const class_desc_t dbdma_class = {
     .life = &dbdma_life,
@@ -50,7 +54,10 @@ const class_desc_t mace_class = {
 
 // === ncr53c96 ===============================================================
 
+// On every board that has one the chip is on /RESET: its configuration and
+// FIFO clear, then the bus it drives is reset.
 static void ncr53c96_life_reset(void *self) {
+    scsi_53c96_reset((scsi_53c96_t *)self);
     scsi_t *bus = scsi_53c96_bus((scsi_53c96_t *)self);
     if (bus)
         scsi_reset_pin(bus);
@@ -82,7 +89,8 @@ const class_desc_t ncr53c96_class = {
 // === mesh ===================================================================
 
 // The node's data is the mesh_t: its block is the bus it drives and then the
-// chip, as a 5380's holds its bus.  The bus is on the board's /RESET net.
+// chip, as a 5380's holds its bus.  The cell and its bus are on the board's
+// /RESET net.
 static void mesh_life_save(void *self, checkpoint_t *cp) {
     mesh_t *m = self;
     if (m->bus)
@@ -97,6 +105,7 @@ static void mesh_life_load(void *self, checkpoint_t *cp) {
 }
 static void mesh_life_reset(void *self) {
     mesh_t *m = self;
+    mesh_reset(m); // the cell, then the bus it drives
     if (m->bus)
         scsi_reset_pin(m->bus);
 }

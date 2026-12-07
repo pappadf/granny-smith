@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // sonora.c
-// The Sonora chip kind of the V8 family substrate (see v8.h): the decoder of
+// The Sonora chip kind of the V8 family (see v8.h): the decoder of
 // the Macintosh LC III and its successors.  Sonora "integrates the functions
 // of the V8 and SWIM chips" (Apple, *Macintosh LC III* Developer Note (1993),
 // p. 7); the Ardbeg of the LC 520 family is the same decoder with a power
@@ -209,17 +209,12 @@ static void sonora_map_ram_decode(v8_state_t *st, uint8_t cfg_reg) {
     memory_decode_changed(cfg->memory_map, 0, SONORA_RAM_SPACE);
 }
 
-// Overlay drop: RAM at zero as the register decodes it.  The overlay hands
-// its hooks the machine.
-static void sonora_map_ram(config_t *cfg) {
-    v8_state_t *st = v8_board_of(cfg);
-    sonora_map_ram_decode(st, st->ram_exp);
-}
-
-// The overlay's change hook: a drop decodes the RAM space.
-static void sonora_overlay_changed(config_t *cfg, bool armed) {
+// The overlay's change hook: a drop decodes the RAM space, RAM at zero as
+// the register decodes it.
+static void sonora_overlay_changed(void *owner, bool armed) {
+    v8_state_t *st = owner;
     if (!armed)
-        sonora_map_ram(cfg);
+        sonora_map_ram_decode(st, st->ram_exp);
 }
 
 static int sonora_ram_layout(v8_state_t *st) {
@@ -264,7 +259,7 @@ static void sonora_memory_layout_init(v8_state_t *st) {
 
     // The overlay: ROM at zero until the first access to the ROM space.
     const m68k_board_desc_t *d = &sonora_chip_ops.desc;
-    m68k_board_overlay_init(&st->overlay, cfg, d->rom_base, d->rom_end, sonora_map_ram, v8_ops(cfg)->desc.chipset);
+    m68k_board_overlay_init(&st->overlay, cfg, st, d->rom_base, d->rom_end, v8_ops(cfg)->desc.chipset);
     st->overlay.on_change = sonora_overlay_changed;
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);

@@ -95,7 +95,7 @@ static void memory_label(uint32_t kb, char *buf, size_t len) {
 // Options
 // ============================================================================
 //
-// Memory comes from the profile's RAM list, AppleTalk from the substrate's
+// Memory comes from the profile's RAM list, AppleTalk from the profile's
 // seeding, the rest from the family's own declarations.  Each is presented
 // through the same shape, so the dialog and the document treat them alike.
 

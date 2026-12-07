@@ -20,7 +20,6 @@
 #include "mcu.h"
 #include "q900_internal.h"
 
-#include "mac_host_io.h"
 #include "machine.h"
 #include "slot_tables.h"
 #include "system_internal.h"
@@ -233,6 +232,6 @@ const hw_profile_t machine_q900 = {
     .nubus_slots = q900_nubus_slots,
 
     .pram = &pram_defaults_iifx,
-    .substrate = &mcu_substrate,
+    .family = &mcu_family,
     .board = &q900_board,
 };

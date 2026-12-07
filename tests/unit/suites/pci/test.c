@@ -210,12 +210,10 @@ void card_slot_drive_irq(struct config *cfg, int number, bool level) {
 }
 
 // A machine just real enough for pci.c: a profile.
-static machine_substrate_t g_substrate;
 static hw_profile_t g_profile;
 static config_t g_cfg;
 
 static config_t *test_cfg(void) {
-    g_profile.substrate = &g_substrate;
     g_cfg.machine = &g_profile;
     return &g_cfg;
 }

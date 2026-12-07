@@ -70,6 +70,6 @@ const hw_profile_t machine_q840av = {
     .nubus_slots = NULL,
 
     .pram = &pram_defaults_av,
-    .substrate = &av_substrate,
+    .family = &av_family,
     .board = &q840av_board,
 };

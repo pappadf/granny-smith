@@ -205,6 +205,9 @@ struct cops {
     pulse_t power_off;
     struct scheduler *sched;
     sched_event_t ev_pump, ev_mouse, ev_crdy; // its event types (scheduler handles)
+    // The host's keys held down, by ADB raw keycode: host input, not COPS
+    // state (cops_host_key)
+    bool key_held[128];
 };
 
 // === Real-time clock ========================================================
@@ -753,4 +756,14 @@ static void cops_restore(cops_t *c, checkpoint_t *cp) {
     if (!c || !cp)
         return;
     checkpoint_load_prefix(cp, c, cops_t);
+}
+
+int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down) {
+    if (adb_code < 0 || adb_code >= 128)
+        return -1;
+    if (c->key_held[adb_code] == down)
+        return 0; // no transition: a repeat, or an up without its down
+    c->key_held[adb_code] = down;
+    cops_inject_key(c, (uint8_t)(down ? (code | 0x80) : (code & 0x7F)));
+    return 0;
 }

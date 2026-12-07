@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // av.c
-// The Cyclone/Tempest AV family substrate (Quadra 840AV / Centris 660AV) —
+// The Cyclone/Tempest AV family (Quadra 840AV / Centris 660AV) —
 // see av.h.  Implements the family lifecycle plus the pieces unique to this
 // generation: the access-triggered ROM-at-zero overlay (no software overlay
 // control exists), the YMCA 1-bit register file with the
@@ -12,9 +12,9 @@
 
 #include "av.h"
 #include "appletalk.h"
+#include "display_class.h" // display_role_ops_t
 #include "regfile.h"
 
-#include "config_seed.h"
 #include "cpuid_page.h"
 
 #include "chip_classes.h"
@@ -27,7 +27,6 @@
 #include "singer.h"
 #include "vdc.h"
 
-#include "mac_host_io.h" // mac_fd_*/mac_input_*
 #include "mmu040.h"
 
 #include "adb.h"
@@ -54,12 +53,6 @@
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("board");
-
-// The running board's state (machine.board's data): for the substrate's
-// hooks and the overlay's, which are called with the configuration.
-static inline av_board_state_t *av_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
-}
 
 // The island's register-port rows (board_io.h: BOARD_DEV_FAMILY + n), each
 // bound to the chip it decodes -- the board's own for YMCA and MUNI.
@@ -546,9 +539,9 @@ static void av_ymca_remap(av_board_state_t *st) {
 }
 
 // The overlay's change hook: a drop decodes the RAM.
-static void av_overlay_changed(config_t *cfg, bool armed) {
+static void av_overlay_changed(void *owner, bool armed) {
     if (!armed)
-        av_ymca_remap(av_board_of(cfg));
+        av_ymca_remap(owner);
 }
 
 // ============================================================
@@ -594,9 +587,20 @@ static void av_mace_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t av_mace_build = {.construct = av_mace_construct, .destroy = av_mace_destroy};
 
-// CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).
-static const object_life_t av_civic_life = {
-    .save = av_civic_life_save, .load = av_civic_life_load, .power_on = part_power_on_av_civic};
+// CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).  On /RESET
+// its sync goes off until the ROM re-enables video.
+static void av_civic_life_reset(void *self) {
+    av_civic_reset(self);
+}
+static const object_life_t av_civic_life = {.save = av_civic_life_save,
+                                            .load = av_civic_life_load,
+                                            .power_on = part_power_on_av_civic,
+                                            .reset = av_civic_life_reset};
+// Its scanout as the machine's display (display_role_ops_t).
+static display_t *av_civic_role_display(void *self) {
+    return av_civic_display(self);
+}
+static const display_role_ops_t av_civic_display_role = {.display = av_civic_role_display};
 static void *av_civic_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -612,6 +616,7 @@ static const class_desc_t av_civic_class = {
     .life = &av_civic_life,
     .name = "civic",
     .role = "display",
+    .role_ops = &av_civic_display_role,
     .doc = "CIVIC and Sebastian: the AV Quadras' built-in video",
 };
 
@@ -648,8 +653,20 @@ static void av_board_power_on(void *obj) {
     av_ymca_split(obj);
 }
 
+// The board's share of its /RESET net: the overlay re-arms (the 040's own MMU
+// is reset with the CPU), the floppy CONTROLLER (the drive and its media are
+// reset by their own class) and the MACE, whose registers go to their reset
+// values and its FIFOs empty (the station address RAM survives).  The CIVIC,
+// the 53C96 and the other devices on the net are reset by their own classes.
+static void av_board_reset(void *obj) {
+    av_board_state_t *st = obj;
+    m68k_board_overlay_arm(&st->overlay);
+    av_new_age_reset(st->fdc);
+    av_enet_reset(st->enet);
+}
+
 static const object_life_t av_board_life = {
-    .save = av_board_save, .load = av_board_load, .power_on = av_board_power_on};
+    .save = av_board_save, .load = av_board_load, .power_on = av_board_power_on, .reset = av_board_reset};
 
 // Built by the engine (machine_build.h): the board's own decode -- the
 // installed RAM as its banks, the I/O island (serialized at $50F00000, its
@@ -691,7 +708,7 @@ static void *av_board_construct(struct object *self, const void *params, config_
     m68k_board_ram_claim(cfg, &st->ram, (128u << 20) + (16u << 20), "YMCA RAM");
     // The overlay over low memory and its ROM-aperture trip-wire, as claims;
     // its drop decodes the RAM (the change hook).
-    m68k_board_overlay_init(&st->overlay, cfg, desc->common.rom_base, desc->common.rom_end, NULL, "AV");
+    m68k_board_overlay_init(&st->overlay, cfg, st, desc->common.rom_base, desc->common.rom_end, "AV");
     st->overlay.on_change = av_overlay_changed;
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
@@ -711,7 +728,7 @@ static const class_desc_t av_board_class = {
 };
 
 // ============================================================
-// Substrate lifecycle
+// Family lifecycle
 // ============================================================
 
 // The machine's objects, in the order they are built (machine_build.h): the
@@ -724,7 +741,7 @@ static void av_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const av_board_t *board = (const av_board_t *)p->profile->board;
     // VIA1 on exact-rational phi2: the integer divisor rounds, and on this
-    // substrate that rounding is not negligible -- the 840AV lands 0.12%
+    // family that rounding is not negligible -- the 840AV lands 0.12%
     // fast, the 660AV 0.27% slow.  via_set_exact_clock installs ticks =
     // cycles x 783360/cpu_hz reduced, which is what the PowerPC families
     // already do.  Its idle input levels are its parameters.  Port A: PA0/PA1
@@ -781,6 +798,8 @@ static void av_children(const void *params, struct object_emit *e) {
 // keeping the RTC, the PSC's hooks into the DSP, the 53C96, the SCC and the
 // MACE, the MACE's AAUI cable, the digitizer on Cuda's I2C bus, the New Age
 // on its drive, and the cold-boot IRQ state.
+static void av_vbl(void *rx, uint32_t word);
+
 static void av_connect(struct object *self, config_t *cfg) {
     av_board_state_t *st = machine_built_child(cfg, self, "board");
     const av_board_desc_t *desc = st->desc;
@@ -832,49 +851,22 @@ static void av_connect(struct object *self, config_t *cfg) {
     av_new_age_attach(st->fdc, floppy, st->psc);
     board_io_validate(&st->io, cfg->machine->id);
     card_slots_connect_irq(cfg, av_nubus_slot_irq, st); // slots C/D/E → PSC SInt bits 3-5
+    pulse_connect(scheduler_frame(cfg->scheduler), av_vbl, st); // the frame tick
     cfg->debugger = debug_init();
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t av_build = {.children = av_children, .connect = av_connect};
+// The family: the Quadra 840AV and the Centris/Quadra 660AV build with it.
+const object_build_ops_t av_family = {.children = av_children, .connect = av_connect};
 
-// A power cycle's power-on-only half (machine_profile.h): Cuda stays
-// powered, but the host side of its VIA1 handshake went down under it.  (The
-// CIVIC's VRAM and YMCA's bank registers are their objects' power-on.)
-static void av_power_on(config_t *cfg) {
-    cuda_host_power_cycle(av_board_of(cfg)->cuda);
-}
-
-static void av_bus_reset(config_t *cfg) {
-    av_board_state_t *st = av_board_of(cfg);
-    // Overlay re-arms; the 040's own MMU is reset by cpu_hardware_reset_040.
-    m68k_board_overlay_arm(&st->overlay);
-    av_civic_reset(st->civic); // sync off until the ROM re-enables video
-    // The floppy CONTROLLER; the drive and its media are reset by the shared
-    // chain.
-    av_new_age_reset(st->fdc);
-    // The 53C96 is on /RESET as on PDM and TNT: its configuration and FIFO
-    // clear (the bus itself is reset by the shared chain).
-    scsi_53c96_reset(st->scsi96);
-    // The MACE is on /RESET too: its registers to their reset values and
-    // its FIFOs empty (the station address RAM survives).
-    av_enet_reset(st->enet);
-    system_reset_common_devices(cfg);
-}
-
-// VBL tick: VIA1 CA1 pulse (60 Hz reference) + the PSC's own 60.15 Hz
-// level-6 source.
-static void av_trigger_vbl(config_t *cfg) {
-    av_board_state_t *st = av_board_of(cfg);
+// The frame tick (scheduler_frame): VIA1 CA1 pulse (60 Hz reference) + the
+// PSC's own 60.15 Hz level-6 source.
+static void av_vbl(void *rx, uint32_t word) {
+    (void)word;
+    av_board_state_t *st = rx;
     via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
     av_psc_tick60(st->psc);
-    nubus_tick_vbl(cfg);
-}
-
-// Primary display: the CIVIC scanout (substrate .display hook).
-static struct display *av_display(config_t *cfg) {
-    av_board_state_t *st = av_board_of(cfg); // none before the board is built
-    return st ? av_civic_display(st->civic) : NULL;
+    nubus_tick_vbl(st->cfg);
 }
 
 // CIVIC's built-in video as a display device.  Its monitor strap is fixed at
@@ -930,14 +922,4 @@ const builtin_video_desc_t av_builtin_video_q660av = {
     .default_monitor = "13in_rgb",
     .startup_slot = 0x9,
     .startup = q660av_startup,
-};
-
-const machine_substrate_t av_substrate = {
-    .build = &av_build,
-    .bus_reset = av_bus_reset,
-    .power_on = av_power_on,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = av_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    .display = av_display,
 };

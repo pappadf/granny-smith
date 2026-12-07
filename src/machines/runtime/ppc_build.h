@@ -35,6 +35,10 @@ typedef struct ppc_core_opts {
     bool set_identity;
     uint32_t pvr, hid1;
     bool cuda_fw240; // the Cuda is the 341S0060 with firmware 2.40 (cuda_set_firmware_240)
+    // Mac OS keeps its PRAM in the RTC (the PDM boards): the RTC is built
+    // with the configuration's records (mac_pram_seed); an Open Firmware
+    // board's go into its NVRAM instead.
+    bool seed_pram;
 } ppc_core_opts_t;
 
 // The receivers of the SCC's and VIA1's interrupts (their context the

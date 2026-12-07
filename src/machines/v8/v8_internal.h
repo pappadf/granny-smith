@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // v8_internal.h
-// Private state of the V8 family substrate (v8.c) and its built-in video
+// Private state of the V8 family (v8.c) and its built-in video
 // (v8_video.c).  Not for use outside src/machines/v8/.
 
 #ifndef GS_MACHINES_V8_V8_INTERNAL_H
@@ -130,8 +130,7 @@ extern const v8_chip_ops_t v8_chip_ops;
 extern const v8_chip_ops_t sonora_chip_ops; // sonora.c
 
 // The machine's board (machine.board), for what is handed the machine -- the
-// substrate's hooks, the overlay's and the I/O island's callbacks; NULL
-// before it is built.
+// I/O island's row callbacks; NULL before it is built.
 v8_state_t *v8_board_of(config_t *cfg);
 
 static inline const v8_board_t *v8_board(config_t *cfg) {

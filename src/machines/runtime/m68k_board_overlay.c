@@ -45,7 +45,7 @@ void m68k_board_overlay_drop(m68k_board_overlay_t *ov) {
     LOG(2, "%s overlay off: RAM at $00000000 (pc=%08X)", ov->name, cpu_get_pc(ov->cfg->cpu));
     overlay_decode_changed(ov);
     if (ov->on_change)
-        ov->on_change(ov->cfg, false);
+        ov->on_change(ov->owner, false);
 }
 
 void m68k_board_overlay_set_line(m68k_board_overlay_t *ov, bool on) {
@@ -62,7 +62,7 @@ void m68k_board_overlay_arm(m68k_board_overlay_t *ov) {
     ov->armed = true;
     overlay_decode_changed(ov);
     if (ov->on_change)
-        ov->on_change(ov->cfg, true);
+        ov->on_change(ov->owner, true);
 }
 
 // Trigger-device handlers: any access drops the overlay and completes from the
@@ -118,14 +118,14 @@ static void overlay_write32(void *ctx, uint32_t offset, uint32_t value) {
 }
 
 // Fill in `ov` and its trigger interface.  Does not arm.
-void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, uint32_t rom_base, uint32_t rom_end,
-                             void (*map_ram)(struct config *cfg), const char *name) {
+void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, void *owner, uint32_t rom_base,
+                             uint32_t rom_end, const char *name) {
     ov->cfg = cfg;
+    ov->owner = owner;
     ov->rom_base = rom_base;
     ov->rom_end = rom_end;
     ov->rom_base2 = 0;
     ov->rom_end2 = 0;
-    ov->map_ram = map_ram;
     ov->on_change = NULL;
     ov->name = name;
     ov->policy = M68K_BOARD_OVERLAY_DROP_ON_ACCESS;
@@ -142,15 +142,15 @@ void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, uint3
     ov->iface.write_uint32 = overlay_write32;
 }
 
-void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, const char *name) {
+void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, void *owner, const char *name) {
     // No aperture: rom_base/rom_end stay 0 and the trigger interface unused
-    m68k_board_overlay_init(ov, cfg, 0, 0, NULL, name);
+    m68k_board_overlay_init(ov, cfg, owner, 0, 0, name);
     ov->policy = M68K_BOARD_OVERLAY_FOLLOW_LINE;
 }
 
-void m68k_board_overlay_init_line_reads(m68k_board_overlay_t *ov, struct config *cfg, const char *name,
-                                        void (*on_change)(struct config *cfg, bool armed)) {
-    m68k_board_overlay_init(ov, cfg, 0, 0, NULL, name);
+void m68k_board_overlay_init_line_reads(m68k_board_overlay_t *ov, struct config *cfg, void *owner, const char *name,
+                                        void (*on_change)(void *owner, bool armed)) {
+    m68k_board_overlay_init(ov, cfg, owner, 0, 0, name);
     ov->policy = M68K_BOARD_OVERLAY_FOLLOW_READS;
     ov->on_change = on_change;
 }
@@ -183,7 +183,7 @@ static void overlay_resolve_window(m68k_board_overlay_t *ov, uint32_t base, uint
     }
     uint32_t rom_pages = ov->cfg->machine->rom_size >> MEM_PAGE_SHIFT;
     uint32_t off = (page - (base >> MEM_PAGE_SHIFT)) % rom_pages;
-    uint8_t *image = ov->aperture_image ? ov->aperture_image(ov->cfg, page) : NULL;
+    uint8_t *image = ov->aperture_image ? ov->aperture_image(ov->owner, page) : NULL;
     *rd =
         (decode_side_t){.kind = DECODE_HOST, .host = (image ? image : overlay_rom_data(ov)) + (off << MEM_PAGE_SHIFT)};
     *wr = (decode_side_t){.kind = DECODE_EMPTY};

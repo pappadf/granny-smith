@@ -58,6 +58,6 @@ const hw_profile_t machine_pm6100 = {
     .nubus_slots = NULL,
 
     .pram = &pram_defaults_pdm,
-    .substrate = &pdm_substrate,
+    .family = &pdm_family,
     .board = &pm6100_board,
 };

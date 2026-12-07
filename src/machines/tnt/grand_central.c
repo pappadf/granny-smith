@@ -1331,7 +1331,6 @@ static void gc_build_children(const void *params, struct object_emit *e) {
 // cells, its island decode (the VIA and SCC rows once the root hands them
 // over) and the island's window at $F3000000.
 static void *gc_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
     tnt_gc_t *gc = calloc(1, sizeof *gc);
     if (!gc)
         return NULL;
@@ -1342,6 +1341,9 @@ static void *gc_build_construct(struct object *self, const void *params, config_
     gc->ram_size = memory_ram_size(cfg->memory_map);
     gc->nvram_object = machine_built_node(cfg, self, "nvram");
     gc->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
+    // The configuration's records in the store it holds (non-volatile: a
+    // load replaces them)
+    tnt_nvram_seed(gc->nvram, params);
     gc->dbdma = machine_built_child(cfg, self, "dma");
     gc->floppy = machine_built_child(cfg, self, "floppy");
     gc->fdc = machine_built_child(cfg, self, "fdc");

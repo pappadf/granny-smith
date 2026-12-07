@@ -59,40 +59,41 @@ typedef struct m68k_board_overlay {
     // and the 32-bit ROM space).  m68k_board_overlay_set_alias.
     uint32_t rom_base2;
     uint32_t rom_end2;
-    void (*map_ram)(struct config *cfg); // the family's RAM-at-zero mapping
+    // The board the overlay is part of: what its hooks are called with.
+    void *owner;
     // Optional: called after every arm (true) and every effective drop
     // (false), for what else the board's overlay map changes (the PAL boards'
-    // RAM image at $600000).
-    void (*on_change)(struct config *cfg, bool armed);
+    // RAM image at $600000, the V8's RAM decode).
+    void (*on_change)(void *owner, bool armed);
     const char *name; // log prefix, e.g. "AV" or "MCU"
     m68k_board_overlay_policy_t policy;
     memory_interface_t iface; // the trigger device while armed (DROP_ON_ACCESS)
-    bool armed; // checkpointed by the MCU substrate; GLUE/MDU re-derive it from VIA1
+    bool armed; // checkpointed by the board; GLUE/MDU re-derive it from VIA1
     // Optional (DROP_ON_ACCESS): the ROM image a dropped aperture's page
     // shows, NULL for the ROM itself -- the IIfx FMC's inverted image over
     // its test window.  The owner reports a change with memory_decode_changed.
-    uint8_t *(*aperture_image)(struct config *cfg, uint32_t page);
+    uint8_t *(*aperture_image)(void *owner, uint32_t page);
 } m68k_board_overlay_t;
 
 // The overlay decodes through claims (m68k_board_overlay_claim): arming and
 // dropping change `armed` and report the decode change, and its claims answer
 // what the pages are; nothing is pushed into the page table.
 
-// Fill in `ov` and its trigger interface.  Does not arm; call _arm after
-// m68k_board_overlay_claim.  `map_ram` is the board's own hook, kept for it
-// (NULL: none); the overlay never calls it.
-void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, uint32_t rom_base, uint32_t rom_end,
-                             void (*map_ram)(struct config *cfg), const char *name);
+// Fill in `ov` and its trigger interface, part of the board `owner` (what its
+// hooks are called with).  Does not arm; call _arm after
+// m68k_board_overlay_claim.
+void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, void *owner, uint32_t rom_base,
+                             uint32_t rom_end, const char *name);
 
 // Fill in `ov` for the FOLLOW_LINE policy (GLUE, MDU): no trigger device and
 // no aperture of its own; dropped, the board's RAM claim answers at zero.
 // Does not arm.
-void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, const char *name);
+void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, void *owner, const char *name);
 
 // The same for the FOLLOW_READS policy (the compact PAL boards), with an
 // optional on_change hook.  Does not arm.
-void m68k_board_overlay_init_line_reads(m68k_board_overlay_t *ov, struct config *cfg, const char *name,
-                                        void (*on_change)(struct config *cfg, bool armed));
+void m68k_board_overlay_init_line_reads(m68k_board_overlay_t *ov, struct config *cfg, void *owner, const char *name,
+                                        void (*on_change)(void *owner, bool armed));
 
 // Add an alias of the ROM aperture, [base2, end2) (DROP_ON_ACCESS): armed,
 // its pages are the trigger device too (offsets relative to base2); dropped,

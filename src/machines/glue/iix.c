@@ -51,7 +51,7 @@
 // (no soft-power-off, no sound-jack-detect), so it takes the family's
 // ignored-output callbacks.
 
-// (VBL is the default GLUE NuBus VBL in glue_substrate; no IIx override.)
+// (VBL is the default GLUE NuBus VBL of the GLUE family (glue_vbl); no IIx override.)
 
 // ============================================================
 // Slot table
@@ -163,7 +163,7 @@ static const glue_board_t maciifdhd_board = {
         .ram_options = iicx_iix_ram_options_kb, /* shared, 5120 included (iicx.c) */                                   \
         .storage = mac_storage_scsi_hd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,         \
     .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .pram = &pram_defaults_mac_ii,                                      \
-    .substrate = &glue_substrate /* shared GLUE-family substrate */
+    .family = &glue_family /* the GLUE family */
 
 const hw_profile_t machine_iix = {
     .name = "Macintosh IIx",

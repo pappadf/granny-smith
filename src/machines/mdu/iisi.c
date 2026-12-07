@@ -22,7 +22,7 @@
 
 #include "m68k_board.h"
 #include "machine.h"
-#include "mdu.h" // mdu_substrate + mdu_board_t
+#include "mdu.h" // mdu_family + mdu_board_t
 #include "slot_tables.h"
 #include "system_internal.h"
 
@@ -96,7 +96,7 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     // (slot-$E base $FEE08000 / $00E08000 -> physical 0 -> Bank A), and the card
     // renders straight out of Bank A — both resolve via the normal RAM path.
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -193,7 +193,7 @@ static void iisi_memory_layout(iisi_state_t *st, struct nubus_decode *slots) {
 // soldered alone included.
 static const uint32_t iisi_ram_options_kb[] = {1024, 2048, 3072, 5120, 9216, 17408, 66560, 0};
 
-// IIsi board: the shared mdu_substrate reads its data descriptor + VIA1 hooks
+// IIsi board: the shared mdu_family reads its data descriptor + VIA1 hooks
 // + the address decode (the 2-bank RAM lives in memory_layout; Egret is the
 // spec's companion).
 // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 0/1/1/1 for the IIsi
@@ -236,6 +236,6 @@ const hw_profile_t machine_iisi = {
     .nubus_slots = iisi_slots,
 
     .pram = &pram_defaults_iici,
-    .substrate = &mdu_substrate, // shared MDU+RBV-family substrate
+    .family = &mdu_family, // the MDU+RBV family
     .board = &iisi_board,
 };

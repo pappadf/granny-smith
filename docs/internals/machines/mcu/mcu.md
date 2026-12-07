@@ -1,7 +1,7 @@
-# The MCU family substrate (Quadra 700 / 900 / 950)
+# The MCU family (Quadra 700 / 900 / 950)
 
 The **MCU/Orwell generation** — the 68040 Quadras — is Granny Smith's first
-68040 family. The shared substrate lives in
+68040 family. The shared family lives in
 [src/machines/mcu/mcu.c](../../../../src/machines/mcu/mcu.c) /
 [mcu.h](../../../../src/machines/mcu/mcu.h); the machines bind it through an
 `mcu_board_t` (per-machine hooks) + `mcu_board_desc_t` (per-machine data),
@@ -84,8 +84,10 @@ slot $A → PA1 … $E → PA5).
 
 `quadra040_t` is the first member of the board object's state
 (`machine.board`: `mcu_board_state_t`, and the MEMC family's
-`memc_board_state_t`), so `quadra040_of(cfg)` reaches it from the
-substrate's hooks whichever family runs. It holds the board's own decode —
+`memc_board_state_t`), so the shared code takes it whichever family runs:
+the board's lifecycle operations (its /RESET share,
+`quadra040_board_reset`), the overlay's change hook and the frame tick
+(`quadra040_vbl`) are called with it. It holds the board's own decode —
 the island and its I/O engine, the ROM overlay, the `/SLOTIRQ` mask and
 its lines, the SONIC write latch, the MAC-PROM bytes — and the board's
 pointers to the devices both generations carry (EASC, DAFB, the first

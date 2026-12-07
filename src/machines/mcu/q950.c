@@ -63,6 +63,6 @@ const hw_profile_t machine_q950 = {
     .nubus_slots = q900_nubus_slots, // same Eclipse board (q900_internal.h)
 
     .pram = &pram_defaults_q950,
-    .substrate = &mcu_substrate,
+    .family = &mcu_family,
     .board = &q950_board,
 };

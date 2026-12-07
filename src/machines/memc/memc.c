@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // memc.c
-// The MEMC family substrate (Centris 610/650, Quadra 610/650/800, and the
+// The MEMC family (Centris 610/650, Quadra 610/650/800, and the
 // MEMCjr boards LC 475/575, Quadra 605) -- see memc.h.  Implements the
 // family lifecycle and the pieces of this generation: the MEMC and MEMCjr
 // bank decodes and register files, the ROM-at-zero overlay, the CPU-ID
@@ -11,9 +11,7 @@
 
 #include "memc.h"
 
-#include "config_seed.h"
 #include "cpuid_page.h"
-#include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "regfile.h"
@@ -478,7 +476,20 @@ static void memc_board_load(void *obj, checkpoint_t *cp) {
     quadra040_board_loaded(&st->q, overlay);
 }
 
-static const object_life_t memc_board_life = {.save = memc_board_save, .load = memc_board_load};
+// The board's share of its /RESET net: the overlay re-arms.  The
+// frame-buffer controller is NOT on the 040's reset (Apple's PrimaryInit
+// resets it by hand on this board), so its registers survive; the ROM
+// reprograms them.  The memory controller's bank registers are kept -- the
+// RAM decode must survive a RESET instruction, and the ROM reprograms them
+// as it sizes -- and so are the IOSB's timing registers, which the ROM sets
+// once at start-up.  The Kiwi, the 53C96 and the other devices on the net
+// are reset by their own classes.
+static void memc_board_reset(void *self) {
+    quadra040_board_reset(&((memc_board_state_t *)self)->q, /*reset_video*/ false);
+}
+
+static const object_life_t memc_board_life = {
+    .save = memc_board_save, .load = memc_board_load, .reset = memc_board_reset};
 
 // The family's MAC-address PROM: the Quadra 700's presentation (quadra040.c)
 // of 08:00:07:09:07:02 -- Apple's OUI, one past the Quadra 700's, so two
@@ -528,7 +539,7 @@ static const class_desc_t memc_board_class = {
 };
 
 // ============================================================
-// Substrate lifecycle
+// Family lifecycle
 // ============================================================
 
 // The machine's objects, in the order they are built (machine_build.h): the
@@ -606,34 +617,8 @@ static void memc_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t memc_build = {.children = memc_children, .connect = memc_connect};
-
-// substrate.bus_reset: the board's /RESET net.
-static void memc_bus_reset(config_t *cfg) {
-    memc_board_state_t *st = (memc_board_state_t *)quadra040_of(cfg);
-    // The overlay re-arms with /RESET.  The frame-buffer controller is NOT
-    // on the 040's reset (Apple's PrimaryInit resets it by hand on this
-    // board), so its registers survive; the ROM reprograms them.
-    quadra040_bus_reset(&st->q, /*reset_video*/ false);
-    // The Kiwi is on the NuBus /RESET: its register file clears, and an
-    // error request pending at reset no longer holds level 7.  The memory
-    // controller's bank registers are kept -- the RAM decode must survive a
-    // RESET instruction, and the ROM reprograms them as it sizes -- and so
-    // are the IOSB's timing registers, which the ROM sets once at start-up.
-    if (st->q.yancc)
-        yancc_reset(st->q.yancc);
-    system_reset_common_devices(cfg);
-}
-
-// Power cycle: the video's registers go with main RAM (its VRAM is its own
-// power_on's); the Cuda stays powered, the host side of its handshake went
-// down.
-static void memc_power_on(config_t *cfg) {
-    memc_board_state_t *st = (memc_board_state_t *)quadra040_of(cfg);
-    if (st->cuda)
-        cuda_host_power_cycle(st->cuda);
-    dafb_reset(st->q.dafb);
-}
+// The family: every MEMC and MEMCjr model builds with it.
+const object_build_ops_t memc_family = {.children = memc_children, .connect = memc_connect};
 
 // === Built-in video as a display device ======================================
 // The WombatDAFB drives the DAFB's monitors (quadra040's table); the two
@@ -651,13 +636,3 @@ static void memc_power_on(config_t *cfg) {
 const builtin_video_desc_t memc_builtin_video = MEMC_BUILTIN_VIDEO("MEMC (DAFB-compatible) + Antelope");
 // The LC 475's and Quadra 605's: the same monitors on the MEMCjr's video.
 const builtin_video_desc_t memcjr_builtin_video = MEMC_BUILTIN_VIDEO("MEMCjr (DAFB-compatible) + Antelope");
-
-const machine_substrate_t memc_substrate = {
-    .build = &memc_build,
-    .bus_reset = memc_bus_reset,
-    .power_on = memc_power_on,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = quadra040_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    .display = quadra040_display,
-};

@@ -255,15 +255,6 @@ const hw_profile_t *const *machine_list(size_t *out_count) {
     return builtin_machines;
 }
 
-// Pulse the machine's vertical-blanking line (system.h): the scheduler's
-// per-frame tick, dispatched to the substrate.  Here rather than in system.c
-// so the scheduler need not know hw_profile_t and system.c carries no
-// per-machine dispatch wrappers.
-void trigger_vbl(struct config *restrict config) {
-    if (config && config->machine && config->machine->substrate->trigger_vbl)
-        config->machine->substrate->trigger_vbl(config);
-}
-
 // === Object-model class descriptor =========================================
 //
 // machine is a process-singleton namespace: registered once by core_init

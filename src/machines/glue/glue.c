@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // glue.c
-// The GLUE family's init, peripherals, memory layout and substrate — see
+// The GLUE family's init, peripherals, memory layout and build — see
 // glue.h.
 
 #include "glue.h"
@@ -12,8 +12,7 @@
 #include "config_seed.h"
 #include "machine_build.h"
 
-#include "mac_host_io.h" // mac_fd_*/mac_input_* substrate methods (shared by all Macs)
-#include "machine_profile.h" // machine_substrate_t
+#include "machine_profile.h"
 
 #include "adb.h"
 #include "asc.h"
@@ -44,10 +43,6 @@ static void glue_scsi_irq(void *rx, bool level) {
 }
 static void glue_scsi_drq(void *rx, bool level) {
     via_input_c((via_t *)rx, 0, 1, !level);
-}
-
-glue_state_t *glue_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
 }
 
 // The GLUE family's memory layout — RAM, ROM and the I/O dispatcher.
@@ -123,7 +118,15 @@ static void glue_board_load(void *self, checkpoint_t *cp) {
     m68k_board_overlay_loaded(&st->overlay, armed);
 }
 
-static const object_life_t glue_board_life = {.save = glue_board_save, .load = glue_board_load};
+// The board's share of its /RESET net: VIA1 goes back to power-on and pulls
+// Overlay high, so the GLUE uses the ROM overlay map again (Guide p.256);
+// the other devices on the net are reset by their own classes.
+static void glue_board_reset(void *self) {
+    m68k_board_overlay_arm(&((glue_state_t *)self)->overlay); // unconditionally: the pages may have changed
+}
+
+static const object_life_t glue_board_life = {
+    .save = glue_board_save, .load = glue_board_load, .reset = glue_board_reset};
 
 // The AMU's block: the level of vFC3 it last saw (its 24-bit map follows it).
 static void glue_amu_save(void *self, checkpoint_t *cp) {
@@ -266,6 +269,8 @@ static void glue_nubus_slot_irq(void *board, int slot, bool active) {
 // on VIA1, AppleTalk and the ImageWriter) and the ADB transceiver on VIA1.
 // Every receiver of the VIAs' ports latches what it acts on in its own
 // block, so a restore re-drives nothing.
+static void glue_vbl(void *rx, uint32_t word);
+
 static void glue_connect(struct object *self, config_t *cfg) {
     glue_setup(self, cfg); // the family root keeps no state of its own
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
@@ -295,6 +300,7 @@ static void glue_connect(struct object *self, config_t *cfg) {
     st->slot_check = (slot_irq_check_t){.via2 = &st->core.via2, .mask = &st->slot_pa_mask};
     consistency_add_check(cfg, slot_irq_consistent, &st->slot_check, "GLUE /SLOTIRQ mask vs VIA2 port A");
     card_slots_connect_irq(cfg, glue_nubus_slot_irq, st); // the slots' /NMRQ lines
+    pulse_connect(scheduler_frame(cfg->scheduler), glue_vbl, st); // the frame tick
     // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
     machine_irq_cold_reset(cfg);
 }
@@ -312,37 +318,13 @@ void glue_slot_irq_source(glue_state_t *st, int pa_bit, bool active) {
     slot_irq_source(st->core.via2, &st->slot_pa_mask, pa_bit, active);
 }
 
-// ============================================================
-// The shared GLUE-family substrate
-// ============================================================
-//
-// SE/30, IIcx and IIx all bind this one substrate.  Each machine's deltas live
-// in its glue_board_t (reached via cfg->machine->board) + its profile;
-// the per-machine init/reset/teardown/checkpoint clones are gone.
-
 static inline const glue_board_t *glue_board(config_t *cfg) {
     return (const glue_board_t *)cfg->machine->board;
 }
 
-// The board's /RESET net: VIA1 goes back to power-on and pulls Overlay high,
-// so the GLUE uses the ROM overlay map again (Guide p.256), plus the devices
-// every board shares (m68k_board_bus_reset).
-static void glue_bus_reset(config_t *cfg) {
-    m68k_board_bus_reset(cfg, &glue_board_of(cfg)->overlay);
-}
-
-// What the engine does not destroy: the NuBus cards and the debugger go
-// first, then the connections the 68k core made.  The board's destroy frees
-// the PMMU, the ASC and the AMU with its state; the engine destroys the
-// devices.
-static void glue_teardown(config_t *cfg) {
-    if (cfg->debugger) {
-        debug_cleanup(cfg->debugger);
-        cfg->debugger = NULL;
-    }
-}
-
-static const object_build_ops_t glue_build = {.children = glue_children, .connect = glue_connect};
+// The family: SE/30, IIcx and IIx all build with it.  Each machine's deltas
+// live in its glue_board_t (reached via cfg->machine->board) + its profile.
+const object_build_ops_t glue_family = {.children = glue_children, .connect = glue_connect};
 
 // One 60.15 Hz VBL pulse on a VIA's CA1.  The lines idle high (via_init parks
 // them there), so the active transition is the falling edge and the line is
@@ -352,9 +334,11 @@ void mac_vbl_pulse(struct via *via) {
     via_input_c(via, 0, 0, true);
 }
 
-static void glue_trigger_vbl(config_t *cfg) {
-    const glue_board_t *board = glue_board(cfg);
-    glue_state_t *st = glue_board_of(cfg);
+// The frame tick (scheduler_frame), connected to the board.
+static void glue_vbl(void *rx, uint32_t word) {
+    (void)word;
+    glue_state_t *st = rx;
+    const glue_board_t *board = glue_board(st->cfg);
     if (board->trigger_vbl) {
         board->trigger_vbl(st); // SE/30: built-in slot-$E video VBL
         return;
@@ -370,14 +354,5 @@ static void glue_trigger_vbl(config_t *cfg) {
     // interrupt (VBL) request, WHICH IS SENT BY VIA2 TO VIA1."  Two different
     // interrupts; only one of them lands on a CA1 pin here.
     mac_vbl_pulse(st->core.via1);
-    nubus_tick_vbl(cfg);
+    nubus_tick_vbl(st->cfg);
 }
-
-const machine_substrate_t glue_substrate = {
-    .build = &glue_build,
-    .bus_reset = glue_bus_reset,
-    .teardown = glue_teardown,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = glue_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-};

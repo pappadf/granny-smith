@@ -1,7 +1,7 @@
 # MEMC family — Centris 610/650, Quadra 610/650/800, LC 475/575, Quadra 605
 
 `src/machines/memc/memc.c` implements the five MEMC machines and the
-three MEMCjr machines as one substrate (`memc_substrate`) with a per-model
+three MEMCjr machines as one family (`memc_family`) with a per-model
 board descriptor (`memc_board_desc_t`, reached through
 `hw_profile_t.board`); `src/machines/memc/wombat.c` holds the MEMC
 descriptors and profiles, `src/machines/memc/memcjr.c` the MEMCjr ones,
@@ -38,7 +38,7 @@ on every member) and the VIA1 port-A straps PA6/PA4/PA2/PA1
 (`memc_board_desc_t.via1_id`). Both ROMs (`F1A6F343`, `F1ACAD13`) boot all
 five models; the BoxFlag column is what each derives.
 
-The substrate reuses the Quadra 700's pieces where the hardware is
+The family reuses the Quadra 700's pieces where the hardware is
 software-compatible, through the MCU family's shared 040 Quadra block
 (`mcu/quadra040.c`, [../mcu/mcu.md](../mcu/mcu.md) "Shared 040 Quadra
 block"): the board object's state, `memc_board_state_t`, opens with a

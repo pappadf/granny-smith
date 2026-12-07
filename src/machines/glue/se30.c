@@ -129,7 +129,7 @@ static void se30_memory_layout_tail(se30_state_t *se30, struct nubus_decode *slo
     config_t *cfg = se30->cfg;
 
     // --- ROM overlay: map ROM at $00000000 on reset ---
-    m68k_board_overlay_init_line(&se30->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_init_line(&se30->overlay, cfg, se30, cfg->machine->name);
     m68k_board_overlay_claim(&se30->overlay);
     m68k_board_overlay_arm(&se30->overlay);
 }
@@ -313,7 +313,7 @@ static void se30_connect_video(se30_state_t *se30) {
     // process kill this used to be -- machine_boot_apply's whole contract is
     // that a rejected boot leaves the running machine untouched (it validates
     // before system_destroy and closes transferred media if system_create
-    // fails), and exit(1) from inside substrate->init() defeated all of it:
+    // fails), and exit(1) from inside the family's init defeated all of it:
     // in the browser it killed the emulator, and a machine.restart's in-transit
     // media handles went with it.  (The card always comes up: without Apple's
     // onboard-video ROM it runs its substitute.)
@@ -411,6 +411,6 @@ const hw_profile_t machine_se30 = {
     .nubus_slots = se30_slots,
 
     .pram = &pram_defaults_mac_ii,
-    .substrate = &glue_substrate, // shared GLUE-family substrate
+    .family = &glue_family, // the GLUE family
     .board = &se30_board,
 };

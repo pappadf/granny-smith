@@ -134,10 +134,6 @@ void system_destroy(config_t *config);
 // False when no machine is active.
 bool system_shut_down(void);
 
-// Pulse the machine's vertical-blanking line: the scheduler's per-frame tick,
-// dispatched to the substrate's trigger_vbl (defined in machines/machine.c).
-void trigger_vbl(config_t *restrict config);
-
 // Save current machine state to a checkpoint file.
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
@@ -182,15 +178,12 @@ void system_machine_reset(void);
 // survive for the hardware's own reason: nothing destroyed them.
 void system_machine_power_cycle(void);
 
-// Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: reset
-// the external peripheral chips (SCSI, NuBus cards) to power-on state,
-// leaving the CPU core (registers / caches / MMU) untouched.  Called from
-// OP_RESET; the boot ROM relies on this during a warm restart.
+// Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: each
+// object of the machine's tree on the net reset by its own lifecycle
+// (object_life_t.reset), leaving the CPU core (registers / caches / MMU)
+// untouched.  Called from OP_RESET; the boot ROM relies on this during a warm
+// restart.
 void system_reset_devices(void);
-
-// The devices every Macintosh board wires to /RESET.  A family's bus_reset
-// calls this, then resets its own chipset.
-void system_reset_common_devices(struct config *cfg);
 
 // Accessors for the ACTIVE machine's subsystems.  Naming convention: an
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),
@@ -232,12 +225,10 @@ struct scheduler *system_running_scheduler(void);
 // counters, for the drive-activity lights (storage/drive_activity.h).
 void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]);
 
-// Host-input dispatch through the machine's substrate (a Mac's ADB or M0110A,
-// the Lisa's COPS).  Each returns 0 when the machine took the request and -1
-// when it refused it (a key its keyboard has not got, a bad mouse mode) or no
-// machine is running.
-// `adb_code` is an ADB raw keycode (0x00-0x7F) -- the model's universal
-// key identity, see machine_profile.h.  Resolve names with
+// Host-input dispatch to what carries it on the machine (a Mac's ADB or
+// M0110A by their roles, the Lisa's COPS as its input controller).  Each returns 0 when the machine took the request
+// and -1 when it refused it (a key its keyboard has not got, a bad mouse mode) or no machine is running. `adb_code` is
+// an ADB raw keycode (0x00-0x7F) -- the model's universal key identity, see machine_profile.h.  Resolve names with
 // host_keymap_name_to_adb (host_keys.h) before calling.
 int system_input_key(int adb_code, bool down);
 // This machine's own keyboard wire byte; -1 if the machine has no raw form.
@@ -288,8 +279,8 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 // presented as the closest catalog drive.  NULL bus: refused (no SCSI).
 bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id);
 
-// Whether a disk is in floppy drive `drive` (routes through the machine
-// substrate's fd_present hook — Mac IWM/SWIM or the Lisa FDC).  Used by the
+// Whether a disk is in floppy drive `drive` (asks the machine's floppy
+// controller by its role -- Mac IWM/SWIM or the Lisa FDC).  Used by the
 // platform tick to push drive-present changes to the UI.
 bool system_fd_present(int drive);
 

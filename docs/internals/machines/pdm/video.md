@@ -27,7 +27,7 @@ answers the ROM's six-bit extended-sense walk correctly.
 `monitor=none` (code 7, grounding nothing) is the interesting one: the
 shipping ROM reads all-ones from the extended walk and turns built-in video
 off entirely — its PrimaryInit prunes every built-in video sResource, and
-the Start Manager skips carving the framebuffer out of DRAM.  The substrate
+the Start Manager skips carving the framebuffer out of DRAM.  The family
 display hook returns NULL to match; the configuration connects the monitor
 to a seated card instead, and `system_display()` shows that card.
 Verified against the ROM's own arithmetic: MemTop is 618,496 bytes (604 KB)
@@ -61,7 +61,7 @@ the Ariel II cell, §2.4 for the AMIC video-control registers.)
 for the fetch pipeline and the framebuffer's three addresses, §3.4 for the
 depth-windowed palette.)
 
-The substrate `.display` hook publishes a `display_t` over host RAM at
+The video class's display operation (`display_role_ops_t`) publishes a `display_t` over host RAM at
 physical 0 — always inside the soldered bank, which the HMC never
 relocates, so the window is host-contiguous on every model and every RAM
 configuration.  Geometry derives entirely from mode + depth (stride =
