@@ -52,7 +52,7 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
             .model = m->cpu_model, .set_identity = o->set_identity, .pvr = o->pvr, .hid1 = o->hid1, .tb_hz = o->tb_hz});
     // The RTC, with the configuration's parameter-memory records over its
     // factory content where Mac OS keeps its PRAM there (config_seed.h)
-    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = o->seed_pram};
+    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = o->seed_pram, .seconds = machine_desc_clock(p->desc)};
     if (o->seed_pram)
         mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child_at(e, place, "rtc", &rtc_class, &rtc);

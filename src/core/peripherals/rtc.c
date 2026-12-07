@@ -384,11 +384,9 @@ static void one_second_interrupt(void *source, uint64_t data) {
 // runtime assert it replaces was.
 static_assert(sizeof(time_t) >= 4, "time_t must hold at least 32 bits for the Mac epoch conversion");
 
-// The host's current local time as Mac seconds.  The Mac RTC holds local
-// time, not UTC: the OS shows the counter as-is and keeps the zone separately
-// (the Map control panel's offset in extended PRAM), so a counter seeded from
-// UTC shows a clock hours off everywhere but Greenwich (#351).
-static uint32_t wall_clock_seconds(void) {
+// The host's current local time as Mac seconds (rtc.h): a counter seeded
+// from UTC shows a clock hours off everywhere but Greenwich (#351).
+uint32_t rtc_host_local_seconds(void) {
     time_t now = time(NULL);
     // The host's offset from UTC right now, DST included.  Under Emscripten
     // localtime_r runs JS Date in the calling thread, so this is the
@@ -499,7 +497,8 @@ void rtc_pram_reset(rtc_t *rtc) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(rtc_t, data);
 
-rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults) {
+rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults,
+                uint32_t seconds) {
     rtc_t *rtc = (rtc_t *)malloc(sizeof(rtc_t));
     if (rtc == NULL)
         return NULL;
@@ -511,7 +510,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     rtc->defaults = defaults;
     pram_defaults_apply(rtc->pram, defaults); // a load restores over it
 
-    rtc->seconds = wall_clock_seconds();
+    rtc->seconds = seconds; // a parameter: the host clock is the resolver's
 
     // The serial state machine starts waiting for a command byte.  Without
     // this, rx_bits and tx_bits are both zero after the memset and the only
@@ -705,7 +704,7 @@ static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const rtc_params_t *p = params;
-    rtc_t *rtc = rtc_init(cfg->scheduler, p->extended, p->defaults);
+    rtc_t *rtc = rtc_init(cfg->scheduler, p->extended, p->defaults, p->seconds);
     // The configuration's records over the factory content (rtc_pram_seed_t)
     for (int i = 0; rtc && p->seeded && i < 256; i++)
         rtc->pram[i] = (uint8_t)((rtc->pram[i] & p->seed.keep[i]) | p->seed.set[i]);

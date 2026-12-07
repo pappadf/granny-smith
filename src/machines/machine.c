@@ -23,6 +23,7 @@
 #include "platform.h"
 #include "prom.h"
 #include "rom.h"
+#include "rtc.h"
 #include "scheduler.h"
 #include "scsi.h"
 #include "system.h"
@@ -624,6 +625,9 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, desc);
     if (val_is_error(&result))
         goto out;
+    // The clock's power-on value: the host's, read here and nowhere in the
+    // build, so a machine is what its description says
+    desc_set(desc_root(desc), "clock", val_int(rtc_host_local_seconds()));
 
     // The ROM, read now: the machine is built with it, so a ROM that cannot
     // be read, is unknown, belongs to another model or has the wrong size is

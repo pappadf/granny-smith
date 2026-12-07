@@ -18,6 +18,8 @@
 //   options          {option id: value id}, every declared option present
 //   startup          {none, bay, type, partition}: the startup device
 //   nvram            {name: value}: Open Firmware variables, in order
+//   clock            the clock's power-on value, Mac seconds (the host's
+//                    local time when the boot document was resolved)
 //   builtin_sense    the built-in video port's sense code
 //   builtin_monitor  its monitor row ("" where the port has none)
 //   builtin_connected  whether its display is the one shown
@@ -215,6 +217,10 @@ bool machine_desc_startup(const machine_desc_t *d, machine_startup_t *out);
 
 // --- The root's other parameters ----------------------------------------------
 
+// The clock's power-on value (`clock`, Mac seconds): the host's local time
+// when the resolver read the boot document.  0 when the root has none.
+uint32_t machine_desc_clock(const machine_desc_t *d);
+
 // The value the machine's option `id` has, or NULL.
 const char *machine_desc_option(const machine_desc_t *d, const char *id);
 
@@ -251,7 +257,8 @@ typedef struct machine_resources {
 
 // The card ROM with content id `id` (NULL: none).
 const rom_image_t *machine_resources_card(const machine_resources_t *r, const char *id);
-// Take ownership of a card ROM's bytes (copied path).  False when full.
+// Take ownership of a card ROM's bytes (copied path), kept or freed.  False when
+// full.
 bool machine_resources_add_card(machine_resources_t *r, const char *id, uint8_t *data, size_t size, const char *path);
 // Free the card ROMs (the main ROM's bytes are the caller's).
 void machine_resources_free_cards(machine_resources_t *r);

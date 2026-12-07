@@ -736,7 +736,7 @@ static void compact_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     // The RTC with the configuration's parameter-memory records over its
     // factory content (config_seed.h)
-    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true};
+    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
     // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz

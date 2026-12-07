@@ -114,8 +114,6 @@ bool machine_desc_slots(const machine_desc_t *d, const machine_resources_t *res,
 
 static const char *const k_bay_types[] = {"", "hd", "cd"};
 
-int machine_desc_bays(const machine_desc_t *d, machine_storage_dev_t *out, int max);
-
 struct bays_walk {
     machine_storage_dev_t *out;
     int max, n;
@@ -191,6 +189,11 @@ bool machine_desc_startup(const machine_desc_t *d, machine_startup_t *out) {
 
 // --- Options, NVRAM, the built-in port ---------------------------------------------
 
+uint32_t machine_desc_clock(const machine_desc_t *d) {
+    int64_t s = desc_int(desc_root(d), "clock", 0);
+    return s > 0 && s <= (int64_t)UINT32_MAX ? (uint32_t)s : 0;
+}
+
 const char *machine_desc_option(const machine_desc_t *d, const char *id) {
     const value_t *v = value_map_get(desc_get(desc_root(d), "options"), id);
     return v && v->kind == VK_STRING ? v->s : NULL;
@@ -249,8 +252,10 @@ bool machine_resources_add_card(machine_resources_t *r, const char *id, uint8_t 
         free(data);
         return true;
     }
-    if (r->n_cards >= MACHINE_SLOTS_MAX || strlen(id) >= ROM_CONTENT_ID_MAX)
+    if (r->n_cards >= MACHINE_SLOTS_MAX || strlen(id) >= ROM_CONTENT_ID_MAX) {
+        free(data); // taken either way
         return false;
+    }
     char *p = path && *path ? strdup(path) : NULL;
     snprintf(r->card[r->n_cards].id, sizeof r->card[0].id, "%s", id);
     r->card[r->n_cards].image = (rom_image_t){.data = data, .size = size, .path = p};

@@ -111,7 +111,15 @@ void pram_defaults_apply(uint8_t pram[256], const pram_defaults_t *d);
 // `defaults` is the PRAM the machine powers up with (NULL: all zero -- the
 // Open Firmware machines, whose Mac OS keeps its PRAM in their NVRAM
 // instead, of_nvram.h); a checkpoint restores over it.
-rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults);
+// `seconds` is the clock's power-on value, a parameter: the description's
+// `clock`, which the resolver took from the host (rtc_host_local_seconds).
+rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults, uint32_t seconds);
+
+// The host's current local time as Mac seconds: what a resolver seeds a new
+// machine's clock with.  The Mac RTC holds local time, not UTC: the OS shows
+// the counter as-is and keeps the zone separately (the Map control panel's
+// offset in extended PRAM).
+uint32_t rtc_host_local_seconds(void);
 // Load a saved RTC over one as built (rtc_checkpoint's block).
 void rtc_load(rtc_t *rtc, checkpoint_t *checkpoint);
 
@@ -204,6 +212,7 @@ typedef struct rtc_params {
     const pram_defaults_t *defaults;
     bool seeded;
     rtc_pram_seed_t seed;
+    uint32_t seconds; // the clock's power-on value (the description's `clock`)
 } rtc_params_t;
 struct class_desc;
 extern const struct class_desc rtc_class;
