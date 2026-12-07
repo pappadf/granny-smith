@@ -283,8 +283,8 @@ other than none or the empty string), `member_is_readonly`,
 questions for meta, usage and lint.
 
 `machine` is the instance; `catalog` is the catalogue. Expansion slots sit
-under the node that decodes them: a board names it per bus
-(`machine_set_slot_holder`) -- YANCC or Kiwi as
+under the node that decodes them: a board's `children()` emits each bus's
+slots under it (`nubus_emit_slots`, `pci_emit_slots`) -- YANCC or Kiwi as
 `machine.board.nubus_bridge` on the MCU and MEMC boards, BART on PDM, each
 Bandit (`machine.board.pci_bridge[b]`) and Chaos on TNT, Grackle on Gossamer
 -- and where the glue decodes slot space they are `machine.nubus`'s. NuBus
@@ -295,8 +295,8 @@ machine declares** (a socket or a built-in slot), populated or not, carrying
 `card` child; a populated one has `empty` false and its card under `card`,
 whose class is its kind's (`mdc_8_24`, `mach64_gx`, ...). PCI's slot nodes add the declaration (`label`,
 `firmware_name`, `bus`, `device`, `irq`). The root's own
-methods are `objects`, `attributes`, `methods`, `help`, `time`, `quit` and
-`echo`.
+methods are `find`, `objects`, `attributes`, `methods`, `help`, `time`,
+`quit` and `echo`.
 
 ### Objects are instances; nodes are addresses
 
@@ -341,7 +341,7 @@ references in depth-first tree order.  A class may carry one **role** tag
 `floppy_fdc`, `floppy_drive`, `scsi_controller`, `scsi_bus`, `scsi_device`,
 `ata_controller`, `ata_device`, `disk`, `image`, `display`, `sound`,
 `ethernet`, `serial`, `via`, `rtc`, `interrupt_router`, `adb`, `keyboard`,
-`mouse`, `nubus_slot`, `pci_slot`, `printer`, `appletalk`, `video_in`,
+`mouse`, `input_controller`, `nubus_slot`, `pci_slot`, `printer`, `appletalk`, `video_in`,
 `audio_in` (grep `.role =` for the current set).  The web page finds its
 floppy drives this way, and the test library's `M.role(r)`
 (`tests/integration/lib/mac.lua`) is the first object with a role.  C code
@@ -451,9 +451,11 @@ bool-typed argument slots only.
   slots store the raw string body; the subsystem evaluates it at fire
   time with per-fire bindings (`$value`/`$addr`/`$size` for logpoint
   messages).
-- **Tree layout:** emulated hardware lives under `machine.*`; tooling
-  and session surfaces (`scheduler`, `checkpoint`, `recorder`, `files`,
-  `debug`, `log`, `shell`, `catalog`) live at the root.
+- **Tree layout:** emulated hardware lives under `machine.*`, and so do
+  the machine's own run and debug surfaces (`machine.scheduler`,
+  `machine.debug`, `machine.input`, `machine.screen`); the emulator's
+  tooling and session surfaces (`checkpoint`, `recorder`, `files`, `log`,
+  `shell`, `catalog`) live at the root.
 
 ## Typed dispatch validation
 
@@ -683,8 +685,8 @@ JSON-RPC-shaped message, Lua proxy access) into a node operation.
 Objects in the tree fall into two camps:
 
 - **Process-singletons.** Stateless or process-global facades — the
-  archive extractor, the platform mouse / keyboard / screen / vfs /
-  find facades, the rom / vrom / machine / checkpoint orchestrators —
+  archive extractor, `files`, `log`, `shell`, `catalog`, `pacing`, the
+  `machine` container and the `checkpoint` orchestrator —
   attach themselves at `core_init` time via their owning module's
   `*_init` (or `*_class_register`) function and stay attached for the
   process lifetime. Their methods consult the active machine where
@@ -694,7 +696,7 @@ Objects in the tree fall into two camps:
   created (`system_create` → the build engine, below) and destroyed with
   it. A few nodes are made by their owner rather than emitted (a bay's
   `image` node, the indexed containers such as `scsi[n]`, `machine.input`,
-  the debugger); they are torn down with the machine too.
+  `machine.screen`, the debugger); they are torn down with the machine too.
 
 The root is created once, with its class (the top-level methods), by
 `root_init` at `core_init` time, which also attaches the shell namespace.
@@ -969,12 +971,12 @@ the level contract over every model in the registry.
 | Mounted media | None. The old machine's images are closed (`system_destroy`); a CD bay is registered empty | **Kept** | **Kept** (`floppy_reset` keeps media) | From the checkpoint |
 | Caps Lock latch | Released | **Kept** | Kept (`adb_reset` preserves held keys) | From the checkpoint's ADB state |
 | ADB devices | New | Back at their default addresses (the bus loses power: `adb_power_on`) | Kept; the ROM's ADB SendReset resets them | Restored |
-| Host pacing (`pacing.mode`, `.speed`, `.min_speed`, `.max_speed`; also reached as `scheduler.*` while a machine runs) | Host state (the platform's run loop): untouched, and the new machine runs under it | Unchanged | Unchanged | Untouched: never in a checkpoint |
+| Host pacing (`pacing.mode`, `.speed`, `.min_speed`, `.max_speed`; also reached as `machine.scheduler.*` while a machine runs) | Host state (the platform's run loop): untouched, and the new machine runs under it | Unchanged | Unchanged | Untouched: never in a checkpoint |
 | vROM/PROM offer registries | Process-global; survive | Survive | Survive | Survive |
 | A slot's ROM file (`vrom=`/`prom=`, a slot's `rom=`) | The document's, an argument of that slot's card; never written to the offer registries | Unchanged | Unchanged | From the checkpoint's description, which names the card's ROM by content; its bytes are in the checkpoint's files, so a checkpoint restores without the file |
 | Each display device's monitor (the document's displays; `monitor=`, `video_sense=`) | The document's, an argument of the device: the built-in port's sense code, each card's monitor row and sense code in its slot entry | Unchanged | Unchanged | From the checkpoint's description: the built-in port's sense and monitor, each slot's seat |
 | Each NuBus card's declaration ROM: Apple's or its substitute | Decided as the bus seats the card | Unchanged | Unchanged | From the checkpoint's description and files (Apple's bytes, or nothing for the substitute, which is regenerated) |
-| Object tree | Machine-scoped nodes rebuilt (the build engine); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
+| Object tree | Machine-scoped nodes rebuilt (the build engine); process singletons (the `machine` container, `checkpoint`, `pacing`, `catalog`, `appletalk`, …) stay | Untouched | Untouched | Rebuilt |
 | AppleTalk network (`appletalk.*`: the AFP server and its shares, the LaserWriter, the program-linking peer, their NBP names) | Host state: untouched, but for the LaserWriter, which restarts (a job in flight and what jobs made permanent go); the new machine plugs into it | Untouched | Untouched | As `machine.boot`: never in a checkpoint. Nor kept across a page reload: the web app saves none of it, and a reloaded page starts with only the default share |
 | The machine's AppleTalk connection (`machine.appletalk`: link state and counters, ATP transactions, its ASP / AFP / ADSP / PPC sessions, forks, Apple events) | New, with no sessions; the old machine's sessions closed | Kept | Kept | Its block restored (enabled flag, link counters, session and ATP transaction numbering), with no sessions: the guest sees a restarted server |
 
@@ -1047,17 +1049,17 @@ JS bridge passes them as one JSON object (`initEmulator`,
 `app/web2/src/bus/boot.ts`), whose `config` member is the configuration
 document as a JSON string. An empty string, `0`, or `0xFF` for
 `video_sense` means "not given". An explicitly empty value such as `rom=`
-is rejected by the grammar before binding (`machine.c:1256-1264`). On
+is rejected by the grammar before binding. On
 success the call returns `true`; otherwise it returns a `VK_ERROR` and the
 old machine keeps running.
 
 | Argument | Kind | Default | Meaning and validation |
 |---|---|---|---|
-| `model` | string | **required** | Machine model id (`catalog.profile(id)` describes one). Rejected if missing or not registered (`machine.c:857-862`). |
-| `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM whose compatible list contains `model` ([mac-rom.md §10](../../../reference/formats/mac-rom.md#10-rom-provisioning); `machine.c:873-899`). |
+| `model` | string | **required** | Machine model id (`catalog.profile(id)` describes one). Rejected if missing or not registered (`machine_boot_apply`). |
+| `rom` | string | **required** | Path to the ROM file. It must be readable and identify, by content id, as a known ROM whose compatible list contains `model`, and be the model's ROM size ([mac-rom.md §10](../../../reference/formats/mac-rom.md#10-rom-provisioning); `boot_rom_read`). |
 | `config` | string (JSON) | the model's default configuration | The configuration document ([below](#the-configuration-document)): options, floppy drives, storage devices, the startup device, expansion cards and the connected display. |
 | `ram` | uint (KB) | the model's default memory | Sugar for `options.memory`. Must be one of the model's memory sizes (`catalog.profile(id).options`, the `memory` entry); a restored checkpoint's size passes the same check. |
-| `rom2` | string | none | The second chip of a two-chip Lisa/XL ROM. It only has to be readable: the chips identify after interleaving, so per-file identification and the compatibility check are skipped (`machine.c:878-884`). |
+| `rom2` | string | none | The second chip of a two-chip Lisa/XL ROM. The chips identify only after interleaving, so neither file is identified alone: the interleaved pair is identified and checked as one ROM (`rom_load_lisa_pair`, `boot_rom_read`). |
 | `slots` | string | the slots' own cards | Per-slot configuration, `SLOT=CARD[,key=value]*;...` (`machine_slots.c`). `SLOT` is the slot number as the `slot[N]` nodes index it (decimal, or `$A` / `0xA`); `CARD` is a card id, `none` for an empty socket, or empty for the slot's own card. `mode=`, `custom=` and `rom=` set the slot's video mode, custom geometry and ROM file (`rom=substitute`: the card's substitute declaration ROM); any other key is a card option. Every entry is checked against its slot before teardown: the slot exists and takes a card, the card fits it, the mode belongs to the card (with the ROM it will run), the geometry fits it, the card accepts each option, and the ROM identifies as the card's. |
 | `vrom` | string | resolved from the offers | A NuBus declaration-ROM file: the ROM of every slot whose card its content provides (sugar for those slots' `rom=`). The file must identify as a known declaration ROM (`vrom_identify_card`). |
 | `video_card` | string | the slot default | Card id for the machine's **first** NuBus socket (on a machine with none, its built-in slot): sugar for that slot's `slots=` entry, which it may not contradict. Rejected on a model with no NuBus slots, and for an unknown id (with a "did you mean" hint). |
@@ -1198,23 +1200,24 @@ shows it, a checkpoint writes it, and `checkpoint.load` builds from it before
 each object loads its own block ([checkpointing.md](../checkpointing.md)).
 
 **Headless command line.** The CLI arguments fill the same document and
-call `machine_boot_apply` directly (`src/platform/headless/headless_main.c:1343-1350`):
+call `machine_boot_apply` directly (`src/platform/headless/headless_main.c`):
 
 | CLI | Boot document | Notes |
 |---|---|---|
-| `rom=<file>` | `rom` | Required. The CLI identifies the file itself first and exits if it does not identify (`headless_main.c:1298`). The directory's `*.vrom` and `*.prom` files are offered before the boot (`offer_sibling_card_roms`, `headless_main.c:931`). |
-| `model=<id>` | `model` | Defaults to the first entry of the ROM's compatible list (for the Universal ROM, `se30`). An id outside that list is refused with the list printed (`headless_main.c:1303-1326`). |
-| `ram=<kb>` | `ram` | Parsed with `strtoul`. A non-number becomes `0`, which means the model default (`headless_main.c:1156`). |
+| `rom=<file>` | `rom` | Required. The CLI identifies the file itself first and exits if it does not identify (`rom_probe_file`). The directory's `*.vrom` and `*.prom` files are offered before the boot (`offer_sibling_card_roms`). |
+| `model=<id>` | `model` | Defaults to the first entry of the ROM's compatible list (for the Universal ROM, `se30`). An id outside that list is refused with the list printed. |
+| `ram=<kb>` | `ram` | Parsed with `strtoul`. A non-number becomes `0`, which means the model default. |
 | `config=<file or JSON>` | `config` | A file holding the document, or the document itself. |
-| `drive=<bus>:<unit>:<type>[:<image>]` | `config.storage` | Repeatable: adds a drive to the default configuration's (or `config`'s), with its image attached after the boot. A CD-ROM drive's type may name its model, `cd@applecd600i`. |
+| `drive=<bay>:<type>[:<image>]` | `config.storage` | Repeatable: adds a drive, named by its bay's path as `catalog.profile` lists it (`drive=machine.scsi.bus.device[4]:hd:data.img`), to the default configuration's (or `config`'s), with its image attached after the boot. A CD-ROM drive's type may name its model, `cd@applecd600i`. |
 | `fd1=<image>` (or a second `fd=`) | `config.floppies` | Puts a drive at the second position when the default configuration leaves it empty. |
 | `video_card=<id>` | `video_card` | |
 | `slots=<spec>` | `slots` | |
 | `monitor=<id>` | `monitor` | |
 | (none) | `video_sense` | Always `-1` (unset). |
 
-`hd=` and `cdrom=` keep their meaning: the image for the default
-configuration's first hard disk and its CD-ROM drive.  `vrom`, `prom`,
+`hd=` and `cdrom=` keep their meaning: `hd=` (repeatable) puts each image
+in the model's next hard-disk bay, the boot bay first (the ProFile on a
+Lisa), and `cdrom=` its image in the model's CD bay.  `vrom`, `prom`,
 `pci_card`, `pci_option`, `video_mode`, `video_sense`, `custom_mode` and
 `rom2` have no CLI form. A script that needs them calls `machine.boot`
 itself.
@@ -1271,10 +1274,10 @@ and the bridges are stable; those are what this document covers.
 To see what's actually exposed at any given moment, walk the tree:
 
 ```
-objects()           # children of the root
-attributes(cpu)     # all readable/writable attributes on cpu
-methods(scsi)       # all callable methods on scsi
-help(machine.cpu.pc)        # the doc string declared on the member
+objects                       # children of the root
+attributes machine.cpu        # all readable/writable attributes on the CPU
+methods machine.scsi.bus      # all callable methods on the SCSI bus
+help machine.cpu.pc           # the doc string declared on the member
 ```
 
 Those four root methods are themselves part of the object model, so

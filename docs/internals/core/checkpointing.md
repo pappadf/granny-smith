@@ -215,9 +215,9 @@ both `save` and `load`:
   (`checkpoint_part_begin`), **children first** (an object after its whole
   subtree).
 - The lifecycle is the class's, called with the object's data; for an object
-  whose class several devices share (a sound surface, an ADB bus node), the
+  whose class several devices share (a sound surface, an I2C bus), the
   build operations carry it (`object_build_ops_t.life`), called with what
-  the construct returned (`engine_block_life` in `machine_build.c`).
+  the construct returned (`machine_object_life` in `machine_build.c`).
 - `checkpoint_blocks_load` walks the same tree. Each object opens its block
   by path (`checkpoint_part_open`), reads it, and must have read it to its
   end (`checkpoint_part_end`). The walk repeats until it meets no object it
@@ -341,7 +341,8 @@ before anything is built.
    hook), `machine_validate`: a block for every
    object the description builds that has one, each accepted by its
    class's `check`; each entry holding the parameters the dry run gives
-   its object; each pending event one its source's class declares saved
+   its object; each pending event one whose source is an object of the
+   described machine and whose source's class declares it saved
    (`class_desc_t.events`, which every class whose objects register an
    event type has); every part the index names is exactly one of the dry
    run's paths (a block of no object the description makes is a file of

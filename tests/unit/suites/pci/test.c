@@ -208,6 +208,11 @@ void card_slot_drive_irq(struct config *cfg, int number, bool level) {
     g_last_irq_slot = number;
     g_last_irq_active = level;
 }
+void card_slot_restore_irq(struct config *cfg, int number, bool level) {
+    (void)cfg;
+    (void)number;
+    (void)level;
+}
 
 // A machine just real enough for pci.c: a profile.
 static hw_profile_t g_profile;

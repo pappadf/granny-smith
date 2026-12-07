@@ -1260,11 +1260,11 @@ static void lisa_power_down(void *ctx, uint32_t word) {
     (void)word;
     config_t *cfg = ((lisa_state_t *)ctx)->cfg;
     // The supply is off (the COPS keeps that, checkpointed): the CPU is held
-    // until machine.power.on or machine.restart power-cycles the machine.
+    // until machine.cops.power.on or machine.restart power-cycles the machine.
     cpu_power_off(cfg->cpu);
     scheduler_stop(cfg->scheduler);
     event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"off\"}");
-    out_printf("machine powered off (machine.power.on starts it again)\n");
+    out_printf("machine powered off (machine.cops.power.on starts it again)\n");
     LOG(2, "power off: the machine is off");
 }
 
@@ -1279,7 +1279,7 @@ static DEF_GETTER(lisa_power_state) {
 static DEF_METHOD(lisa_power_on_method) {
     lisa_power_t *pw = object_data(self);
     if (!cops_powered_off(pw->cops))
-        return val_err("power.on: the machine is already on (machine.power.off asks the OS to shut down)");
+        return val_err("power.on: the machine is already on (machine.cops.power.off asks the OS to shut down)");
     system_machine_power_cycle(); // lisa_power_on tells the COPS the supply is back
     return val_none();
 }

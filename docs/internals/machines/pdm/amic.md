@@ -64,9 +64,10 @@ after **every** flag/enable write:
 - Pseudo-VIA2 slot IFR reads **active-low** with unused bits high (reset
   `$7F`); slot bits are live card levels (`bit = slot - 9`) — bit 2 = the
   decoded-but-unpopulated `$B`, bits 3/4/5 = the connectors `$C`/`$D`/`$E`
-  (the set a booted OS enables), driven from the bus controller
-  through `pdm_amic_set_slot_irq` (each connector's `/NMRQ` runs to an AMIC
-  pin; the bridge is not in that path — see bart.md); VBL (bit 6) is the only
+  (the set a booted OS enables), driven by each slot's `irq` line
+  (`card_slots_connect_irq`) through `pdm_amic_set_slot_irq` (each
+  connector's `/NMRQ` runs to an AMIC pin; the bridge only forwards the
+  connection — see bart.md); VBL (bit 6) is the only
   software-clearable bit (write `$40`).  The device bank aggregates
   SCSI/FDC/any-slot levels gated by set/clear-convention IERs (writable
   masks `$78` slot / `$7B` device — bit 6 is the 8100's fast-SCSI-B

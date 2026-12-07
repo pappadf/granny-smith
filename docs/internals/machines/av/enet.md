@@ -34,8 +34,8 @@ and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
 - **The cable.** `wire_tx` hands every frame the MACE puts on the wire to
   the AppleTalk network (`atalk_conn_ether_input`), and the network's
   frames for this machine come back through `mace_wire_rx` — the port is
-  attached with `atalk_conn_attach_ether` when the part is built and
-  detached when it is deleted. The network speaks EtherTalk Phase 2 there
+  attached with `atalk_conn_attach_ether` when the family's connect wires
+  the part (`av_enet_connect`) and detached when it is deleted. The network speaks EtherTalk Phase 2 there
   ([appletalk.md](../../../reference/protocols/appletalk.md), Part I-B;
   `appletalk.h`, "EtherTalk").
 
@@ -46,10 +46,11 @@ that started it (`PrimeXmitRS` toggles its next-set offset after the arming
 write; a synchronous completion would interrupt between the two). A
 transmit set moves 20 µs after the touch that made it ready; received
 frames reach memory one per wire time (800 ns a byte at 10 Mb/s plus the
-9.6 µs gap). The pumps are two scheduler events (`enet.tx`, `enet.rx`),
-registered at construction and armed only while there is work: by the
-PSC's Ethernet touch hook (any write to channel 1's or 2's registers) and
-by the core's `rx_ready`/`tx_ready` hooks.
+9.6 µs gap). The pumps are two scheduler events (`tx`, `rx`, whose source is the
+Ethernet object, `machine.ethernet`), registered at construction and armed
+only while there is work: by the PSC's Ethernet touch pulse
+(`av_psc_enet_touch`: any write to channel 1's or 2's registers) and by the
+core's `rx_ready`/`tx_ready` hooks.
 
 ## Reset and checkpoint
 

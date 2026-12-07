@@ -1,7 +1,7 @@
 # MMU inspection: translate, walk, map, descriptor
 
-The inspection methods every MMU kind's `machine.cpu.mmu` node answers the
-same way. The shared half — result shapes, the `map` sweep, the argument
+The inspection methods every MMU kind's node answers the same way: the
+CPU's `machine.cpu.mmu`, and on the Lisa the board's `machine.board.mmu`. The shared half — result shapes, the `map` sweep, the argument
 tables — is
 [src/core/debug/debug_mmu.c](../../../../src/core/debug/debug_mmu.c) /
 [debug_mmu.h](../../../../src/core/debug/debug_mmu.h). The trace types are in

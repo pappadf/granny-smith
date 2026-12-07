@@ -825,7 +825,7 @@ static void qd3d_checkpoint_save(pci_device_t *dev, checkpoint_t *cp) {
 
 static void qd3d_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     qd3d_t *q = (qd3d_t *)dev->priv;
-    uint32_t irq = 0, len = 0;
+    uint32_t len = 0;
     q3_raster_sync(q->raster);
     checkpoint_load_prefix(cp, q, qd3d_t);
     system_read_checkpoint_data(cp, &len, sizeof(len));
@@ -842,10 +842,9 @@ static void qd3d_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
         q->tgt.out_failed = true;
     }
     q3_raster_state_dirty(q->raster);
-    // Re-derive the line from the restored state.
-    irq = q->irq;
-    q->irq = 0;
-    update_irq(q, irq != 0);
+    // The request's level is the restored latch; the receiver restores its
+    // own, so nothing is told.
+    pci_restore_irq(q->dev, q->irq != 0);
 }
 
 static const pci_device_ops_t qd3d_ops = {

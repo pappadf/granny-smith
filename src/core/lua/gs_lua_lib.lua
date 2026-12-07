@@ -797,10 +797,11 @@ function gs.classify(text)
   if not ok or not path then return "lua" end
   local rest = trim(line:sub(i))
   if rest == "" or rest:match("^=[^=]") or rest == "=" then return "command" end
-  -- A method followed by anything but a Lua call's `(` or `:` takes
-  -- arguments (`files.ls /tmp`, `scheduler.run 20000000`); after an attribute
-  -- the rest is an expression (`machine.cpu.pc + 4`).
-  if gs._kind(path) == "method" and not rest:match("^[(:]") then return "command" end
+  -- A method followed by anything but a Lua call's `(`, `{` (a table of
+  -- named arguments: `machine.debug.logpoints.add{addr = pc}`) or `:` takes
+  -- arguments (`files.ls /tmp`, `machine.scheduler.run 20000000`); after an
+  -- attribute the rest is an expression (`machine.cpu.pc + 4`).
+  if gs._kind(path) == "method" and not rest:match("^[(:{]") then return "command" end
   return "lua"
 end
 

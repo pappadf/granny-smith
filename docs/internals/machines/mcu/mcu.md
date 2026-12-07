@@ -41,8 +41,7 @@ Evidence labels below follow the DAFB-family implementation reference:
 - **MCU/Orwell register file at `$5000E000`.** Orwell has a single config
   data bit, written and read one bit at a time through a run of longword
   addresses (bit N at byte offset N*4, only bit 0 of the datum wired). The
-  model implements the semantics recovered from the ROM sources
-  (`HardwarePrivateEqu.a` "Orwell Memory Controller Equates": bank start
+  model implements the Orwell's configuration semantics (bank start
   addresses, DRAM/ROM speed, refresh, page mode — the `orwell_cfg` word,
   with the bank starts latched when the matching latch address is poked).
   (Reference: [mcu.md](../../../reference/machines/mcu/mcu.md) §2.4–§2.7.)
@@ -63,10 +62,10 @@ Evidence labels below follow the DAFB-family implementation reference:
   verbatim. Slot-level sources aggregate on **/SLOTIRQ** (below).
   (Reference: [mcu.md](../../../reference/machines/mcu/mcu.md) §5.1–§5.2.)
 - **Bus-side physical resolver.** The 68040's MMU is on-chip
-  ([mmu040.md](../../core/memory/mmu040.md)); each machine builds a bus
-  `mmu_state_t` (flat RAM at 0 + ROM-aperture mirrors) and attaches the
-  CPU-owned register file with `mmu_attach_mmu040`, so table walks and
-  physical DMA (SONIC) resolve through one place.
+  ([mmu040.md](../../core/memory/mmu040.md)); the CPU makes its bus
+  `mmu_state_t` over the memory map and attaches its own register file to
+  it with `mmu_attach_mmu040`; the board straps it (`quadra040_connect`), so
+  table walks and physical DMA (SONIC) resolve through one place.
 
 ## /SLOTIRQ aggregate
 
@@ -107,12 +106,13 @@ keeps no state of its own: the board is an object of its own class
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
 it with `"MCU+DAFB"`).
 
-RAM banks are mapped by the shared `m68k_board_map_banks`
-(`runtime/m68k_board.c`): each populated bank mirrors from its start to the
-next bank above it or its 64 MB window. Before a remap the pages the last
-mapping reached (`ram_extent`, seeded to the Orwell's 316 MB reach at the
-layout and at the `/RESET` re-arm) are cleared, so a bank the ROM moves
-while sizing leaves no stale image, and the bus MMU's TLB is flushed.
+RAM banks are decoded by the shared `m68k_board_map_banks`
+(`runtime/m68k_board.c`) as windows of the board's RAM claim
+(`m68k_board_ram_claim`, over the Orwell's 316 MB reach): each populated
+bank mirrors from its start to the next bank above it or its 64 MB window.
+A remap re-decodes the claim's whole reach (`memory_decode_changed`), so a
+bank the ROM moves while sizing leaves no stale image, and the bus MMU's
+TLB is flushed.
 
 ## Checkpoint / save-state
 
@@ -120,7 +120,7 @@ Each object the build makes has its own block, keyed by its path
 ([checkpointing.md](../../core/checkpointing.md)): the CPU (with the 040
 MMU's registers), the VIAs, the 53C96s, SONIC, the EASC, the floppy, the
 Caboose and the IOPs, DAFB, YANCC, and so on.  The board's own block
-(`mcu_board_class`, `part_save_mcu_private`) is the overlay flag, the
+(`mcu_board_class`, `mcu_board_save`) is the overlay flag, the
 Orwell configuration and bank starts, the /SLOTIRQ mask, the SONIC write
 latch and the towers' wire-OR interrupt masks.  Its load re-applies the
 overlay (a post-overlay snapshot drops it) and drives no interrupt line:

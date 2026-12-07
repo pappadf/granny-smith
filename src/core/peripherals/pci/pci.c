@@ -1049,6 +1049,12 @@ void pci_deassert_irq(pci_device_t *dev) {
     card_slot_drive_irq(dev->bus->cfg, dev->slot_index, /*active*/ false);
 }
 
+void pci_restore_irq(pci_device_t *dev, bool level) {
+    if (!dev || !dev->bus || dev->slot_index <= 0 || dev->slot_index >= PCI_MAX_SLOTS)
+        return;
+    card_slot_restore_irq(dev->bus->cfg, dev->slot_index, level);
+}
+
 // === Bus mastering ==========================================================
 
 // May `dev` master the bus right now?  Seated, on a bus with a machine

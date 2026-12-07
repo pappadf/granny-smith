@@ -24,8 +24,13 @@ document covers the emulator's model.
   semantics: chip reset, NOP, flush FIFO, SCSI bus reset,
   enable/disable selection, select sequences (with/without ATN, DMA
   variants), Transfer Information, ICCS, message-accepted.
+- An initiator command (Transfer Information, ICCS, Message Accepted)
+  issued with no target connected — the bus free, as it always is on an
+  empty chain — is an illegal command: it posts the illegal-command
+  interrupt, which is what a driver probing an empty chain sees.
+  Reselect (target role) is illegal too.
 - Selection time-outs scale from the register value ×8192 ×
-  clock-conversion / clock (a scheduler event).
+  clock-conversion / clock (the bus's `select_timeout` event).
 - INT is a level output (VIA2 CB2 on the Quadras; the towers wire-OR two
   controllers), a line the board connects once (`scsi_53c96_irq_line`)
   whose level is computed from the chip's saved `int_line`: loading the
@@ -62,7 +67,8 @@ found the hard way during the System 7.1 HD-boot bring-up:
    records the bus phase at that interrupt and otherwise waits forever
    for a phase change (seen on the MEMC Quadras, whose longword BIOS
    drain leaves odd residuals). A board whose DMA engine drains the port
-   (`scsi_53c96_set_bus_master`: PDM's AMIC, TNT's DBDMA)
+   (the `bus_master` parameter of its `scsi` node, applied with
+   `scsi_53c96_set_bus_master`: PDM's AMIC, TNT's DBDMA)
    has no residual: every byte moves through DREQ/DACK.
 2. **Command-phase Transfer Information.** The SCSI Manager selects
    without ATN, then issues non-DMA Transfer Info in COMMAND phase to
@@ -79,8 +85,11 @@ found the hard way during the System 7.1 HD-boot bring-up:
 
 ## State
 
-`scsi_53c96_checkpoint` serializes the whole chip struct; restore NULLs
-the pointer/callback fields for rebinding and (for now) resets
-`xfer_mode` to idle — a checkpoint saved mid-pseudo-DMA-burst resumes at
-the transaction boundary. Machine wiring: [q700](../../machines/mcu/q700.md)
+`scsi_53c96_checkpoint` saves the chip's plain-data prefix, up to its
+first host pointer; `scsi_53c96_load` reads it back into the chip as
+built, so the pointers and the board's parameters (the clock,
+`bus_master`) stay as the build made them. Nothing is normalised: a
+transfer in flight — even mid-pseudo-DMA burst — resumes at the next
+aperture access or DMA step from `xfer_mode`, the counter, the FIFO and
+the bus's buffer. Machine wiring: [q700](../../machines/mcu/q700.md)
 one controller, [q900/q950](../../machines/mcu/q900.md) dual.

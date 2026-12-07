@@ -90,6 +90,15 @@ the devcontainer image.)
 - Debug build: `make debug`
 - Output: `build/` directory with `index.html`, `main.mjs`, etc.
 
+**Build the headless variant:** `make headless` (= `make -f Makefile.headless`)
+→ `build/headless/gs-headless`; `MODE=fast` builds the benchmarking profile
+into `build/headless-fast/`.
+
+**Warnings:** every build compiles warning-free; CI passes `WERROR=1`
+(`src/build-flags.mk`). The shipped wasm build and `MODE=fast` compile with
+`-DGS_FAST -DNDEBUG`, which removes `assert` and `GS_ASSERT`, so a variable
+or function used only by them must still compile warning-free there.
+
 **Run tests:**
 - Unit tests: `make -j$(nproc) -C tests/unit run` (~1.5 min at -j8; ~6 min serial) — uses the
   `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68020/68030/68040,
@@ -235,7 +244,7 @@ after the instruction that makes the access, instead of logging:
 - Same page machinery as memory logpoints, and the same semantics on 68K and PowerPC; a
   watchpoint is never listed under `machine.debug.logpoints`
 
-**In Playwright E2E tests:** Use `await runCommand(page, 'log.set class=<class> level=<n>')` or `await runCommand(page, 'machine.debug.logpoints.add ...')` to enable logging or set logpoints programmatically.
+**In Playwright E2E tests:** Use `await gsCallInPage(page, 'log.set', { class: '<class>', level: <n> })` or `await gsCallInPage(page, 'machine.debug.logpoints.add', { addr: 0x…, message: '…' })` (`tests/e2e/helpers/web2-eval.ts`) to enable logging or set logpoints programmatically.
 
 ## Coding Guidelines
 
@@ -271,7 +280,8 @@ simulated network are its siblings at the root:
   `machine.serial`, `machine.rtc`, `machine.input.keyboard` / `machine.input.mouse`
   (the input path on every machine; the node is *labelled* ADB only where
   there is an ADB bus — "COPS" on a Lisa, "Keyboard & Mouse" on a Plus),
-  `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (one
+  `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (each
+  drive is named by its bay's path; one
   `image` node under every bay, the medium in it:
   `docs/internals/core/storage/image_kind.md` §3; every bay -- a floppy
   drive, a SCSI or ATA device, the Lisa's `machine.disk` -- is an object
@@ -280,7 +290,7 @@ simulated network are its siblings at the root:
   `find role=floppy_drive|scsi_device|ata_device|disk`; the images in
   them are `find role=image`, and disks ejected with writes are
   `machine.ejected` / `machine.export_ejected`),
-  `machine.sound`, `machine.screen`, the expansion slots under the object
+  `machine.sound` (`machine.board.sound` on a Plus), `machine.screen`, the expansion slots under the object
   that decodes them (`machine.nubus.slot[N]` where the glue decodes slot
   space, `machine.board.nubus_bridge.slot[N]` behind a NuBus bridge,
   `machine.board.pci_bridge[n].slot[N]` on PCI; `find role=pci_slot` on any
@@ -289,8 +299,9 @@ simulated network are its siblings at the root:
   the AV machines add
   `machine.dsp` (the DSP3210 aux core), `machine.cuda.i2c.digitizer` and
   `machine.board.psc.sound.audioin` (host camera/microphone source surfaces). (Lisa adds
-  `machine.hd` (ProFile, `machine.disk.image`) and `machine.power`; the G3
-  desktop adds `machine.board.grackle.heathrow.ata.channel[c].device[d].image`.)
+  `machine.disk` (the ProFile port, `machine.disk.image`) and
+  `machine.cops.power`; the G3 desktop adds
+  `machine.board.grackle.heathrow.ata.channel[c].device[d].image`.)
 - **emulator services** (siblings of `machine`, in this fixed root order):
   `checkpoint`, `pacing`, `predecode`, `jit`, `recorder` (the screen and
   sound to a lossless `.mkv` on the guest's clock: `recorder.start(path)` /
@@ -304,11 +315,19 @@ simulated network are its siblings at the root:
   `sessions` / `stats` subtrees, `printer` with its `stats`, and the
   program-linking layers `adsp`, `ppc` and `aevt`).
 - **root verbs**: `objects`, `attributes`, `methods`, `help`, `echo`,
-  `quit`, `time` (`assert` is a statement keyword).
+  `find` (`find role=<role>` or `find class=<class>`: the objects that
+  match, in tree order), `quit`, `time` (`assert` is a statement keyword).
 
-Hardware paths are model-independent: `machine.scsi.bus.device[0]` means the
-same on a Plus, a IIcx, and a Lisa. The `$reg` aliases (`$pc`, `$d0`, …)
-still resolve (now to `machine.cpu.*`). On the PowerPC machines (pm6100/
+Every chip is an object at one canonical path: where it sits in the
+machine. The paths above are those of most 68K Macintoshes; a chip behind
+another chip nests under it. The SCSI
+bay at ID 0 is `machine.scsi.bus.device[0]` on a Plus or a IIcx,
+`machine.scsi[0].bus.device[0]` on a Quadra 950 (two buses),
+`machine.board.amic.scsi[0].bus.device[0]` on a Power Macintosh 6100 and
+`machine.board.grackle.heathrow.scsi.bus.device[0]` on the G3; the Lisa has
+no SCSI. `find role=…` lists the bays (or slots) of any model, and
+`tostring()` of an entry is its path. The `$reg` aliases (`$pc`, `$d0`, …)
+resolve to `machine.cpu.*`. On the PowerPC machines (pm6100/
 pm7100/pm8100, the TNT pm7500/pm8500/pm9500 and the beige G3 pmg3dt/
 pmg3mt) the aliases are the PPC
 set instead — `$pc $lr $ctr $cr
@@ -331,7 +350,7 @@ children are globals, and
 
   machine.cpu.pc                        -- attribute read
   machine.cpu.d0 = 0x1234               -- typed write
-  machine.cpu.step(1000)                -- method call
+  machine.debug.step(1000)              -- method call
   machine.boot{model = "plus", rom = vars.ROM}   -- named arguments: a trailing table
   local t0 = machine.scheduler.host_user_ns
   echo(F"pc=${machine.cpu.pc:08x}")     -- F"…" templates; gs.try, gs.ok, gs.bytes
@@ -340,7 +359,7 @@ A tree error is a Lua error (`pcall`, `gs.try`); the first uncaught one
 aborts the script. Integration tests are `test.lua` with
 `tests/integration/lib/mac.lua`. A terminal or daemon line is either a
 command line -- a tree path, a command word or `$alias` with argument-mode
-words (`machine.cpu.step 1000`, `files.ls /tmp`, `machine.cpu.d0 = 0x10`) --
+words (`machine.debug.step 1000`, `files.ls /tmp`, `machine.cpu.d0 = 0x10`) --
 or a Lua chunk (`docs/internals/core/lua/lua.md`, "The terminal").
 
 A terminal line is a script job (`REQ_SCRIPT` on the mailbox, run as a

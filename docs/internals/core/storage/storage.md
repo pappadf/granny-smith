@@ -128,7 +128,7 @@ Every storage snapshot in a checkpoint starts with a 24-byte little-endian heade
 
 **Quick checkpoints:** `storage_checkpoint()` commits (`storage_clear_rollback()` copies the current bitmap and table to committed, records the slot high-water mark, bumps the generation, flushes the metadata to the delta, and truncates the journal) and writes the generation (u64) as the payload: the checkpoint's disk is the delta at that commit. If no blocks were modified since the last commit, nothing is flushed and the generation stays (zero OPFS I/O): the disk is the same.
 
-**Consolidated checkpoints:** `storage_save_state()` streams every block (from delta where bitmap is set, from base otherwise) into the checkpoint. The stream reads as `storage_read_block` does: a block past the end of a short base streams as zeros, and a block the base holds and cannot read fails the stream with `STATUS_E_IO` — an export or a consolidated checkpoint never embeds zeros in its place. `image_checkpoint` then marks the checkpoint failed, so its `.tmp` is never renamed over a good one.
+**Consolidated checkpoints:** `storage_save_state()` streams every block (from delta where bitmap is set, from base otherwise) into the checkpoint. The stream reads as `storage_read_block` does: a block past the end of a short base streams as zeros, and a block the base holds and cannot read fails the stream with `STATUS_E_IO` — an export or a consolidated checkpoint never embeds zeros in its place. `image_checkpoint_storage` then marks the checkpoint failed, so its `.tmp` is never renamed over a good one.
 
 A restore that has no disk to load a snapshot into skips it. It checks the snapshot's geometry first, as `storage_new` would: a block size outside `[512, STORAGE_MAX_BLOCK_SIZE]` or a block count past `UINT32_MAX` is refused (`STATUS_E_INVAL`), so a crafted checkpoint cannot overrun the skip's stack buffer.
 
@@ -226,8 +226,8 @@ text resources but unsafe for arbitrary code/PICT/SND bytes.
 
 The parser lives in `src/core/storage/resource_fork.{c,h}` and exposes
 a small C API (`rfork_parse`, `rfork_num_types`, `rfork_id_at`,
-`rfork_lookup`, …) that downstream consumers (e.g. the `re`
-orchestrator under `src/core/re/`) call directly without routing
-through the VFS. Parsed maps are cached LRU-style under `image_vfs.c`
+`rfork_lookup`, …) that downstream consumers (e.g. the NDIF reader,
+`src/core/storage/image_ndif.c`, which finds its chunk map in a `bcem`
+resource) call directly without routing through the VFS. Parsed maps are cached LRU-style under `image_vfs.c`
 keyed on `(mount, hfs_cnid)` with capacity 8; the cache is invalidated
 when the parent mount is destroyed.

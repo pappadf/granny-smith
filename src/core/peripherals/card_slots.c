@@ -40,6 +40,12 @@ void card_slot_drive_irq(struct config *cfg, int number, bool level) {
         line_drive(&s->irq, level);
 }
 
+void card_slot_restore_irq(struct config *cfg, int number, bool level) {
+    card_slot_t *s = card_slot_find(cfg, number);
+    if (s)
+        line_restore(&s->irq, level);
+}
+
 // A slot's request reached its receiver: tell it which slot.
 static void slot_irq_changed(void *rx, bool level) {
     card_slot_t *s = rx;

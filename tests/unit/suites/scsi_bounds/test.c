@@ -885,7 +885,7 @@ TEST(read_capacity_reports_the_last_block) {
 // Route one: a HARD DISK whose image was detached.  The medium gate used to
 // test `type == scsi_dev_cdrom`, so every other device type walked past it and
 // READ CAPACITY answered GOOD with 0xFFFFFFFF -- four billion blocks.
-// scsi.devices[N].eject() takes any ID, which is how a disk gets here.
+// device[N].eject() takes any ID, which is how a disk gets here.
 TEST(an_emptied_hard_disk_is_not_ready) {
     scsi_t *scsi = attach_disk();
     ASSERT_EQ_INT(scsi_eject_device(scsi, TARGET), 1);

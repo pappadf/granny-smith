@@ -241,7 +241,7 @@ av_enet_t *av_enet_init(config_t *cfg) {
         free(e);
         return NULL;
     }
-    // Registered at construction, before a checkpoint's event queue replays.
+    // Registered at construction, so a load finds the types its events name.
     e->ev_tx = scheduler_new_event_type(cfg->scheduler, e, "tx", &av_enet_tx_event);
     e->ev_rx = scheduler_new_event_type(cfg->scheduler, e, "rx", &av_enet_rx_event);
     return e;

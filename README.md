@@ -89,7 +89,7 @@ Keeping it simple means for users that the emulator runs in the browser with no 
 
 ## Getting Started
 
-1. **[Open Granny Smith](https://pappadf.github.io/gs-pages/v0.9.3/)** in a Chromium-based browser.
+1. **[Open Granny Smith](https://pappadf.github.io/gs-pages/v0.10.1/)** in a Chromium-based browser.
 2. Load a ROM for the machine you want (Granny Smith includes no Apple ROMs) and a disk with system software.
 3. Choose **New Machine**, pick the model and its disks, and click **Start**.
 

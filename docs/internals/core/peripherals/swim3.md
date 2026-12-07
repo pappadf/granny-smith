@@ -1,8 +1,8 @@
 # SWIM III — the shared floppy controller model (`swim3.c`, `swim3_xfer.c`)
 
 SWIM III is Apple's third-generation Sony floppy controller: every Power
-Macintosh 6100/7100/8100, the 7500/8500/9500 family, and the Network
-Servers carry one, always driving a single internal manual-inject
+Macintosh 6100/7100/8100, the 7500/8500/9500 family, the Network
+Servers and the beige G3 carry one, always driving a single internal manual-inject
 SuperDrive.  The chip is the same part everywhere; what differs per board
 is how it is decoded, which DMA engine feeds it and where its interrupt
 lands.  So the chip lives here, once, and each board supplies a small
@@ -12,8 +12,8 @@ backend:
 |---|---|---|
 | register file + drive protocol | `src/core/peripherals/swim3.c` | the 16 registers, their readback / read-to-clear semantics, the interrupt contract, the Sony drive-register sense/strobe protocol, head routing |
 | transfer engine | `src/core/peripherals/swim3_xfer.c` | header hunt, sector read and write, whole-track format, raw capture, the GCR nibble stream (the codec, shared with the IWM/SWIM track codec and the MOOF reader, is `src/core/storage/gcr.c`), the rotational model |
-| drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, `machine.floppy.*` |
-| board backend | `src/machines/pdm/swim3.c`, `src/machines/tnt/swim3.c` | register stride, the DMA byte movers, the interrupt sink |
+| drive and media | `src/core/peripherals/floppy.c` | head position, motor, the disk image, the drive's bay (`<controller>.drive[0]`, e.g. `machine.board.amic.floppy.drive[0]`) |
+| board backend | `src/machines/pdm/swim3.c`, `src/machines/tnt/swim3.c`, `src/machines/gossamer/heathrow.c`; the DBDMA byte ring the last two share, `src/machines/runtime/swim3_dbdma.c` | register stride, the DMA byte movers, the interrupt sink |
 
 Sources: Apple SWIM3 ERS v1.2 (3/24/93); the ISM ASIC specification rev
 4.1 and SWIM2 ERS rev 3.1 for lineage; Apple, *Power Macintosh Computers*
@@ -37,22 +37,23 @@ void (*set_irq)(void *ctx, bool level);    // the chip's IRQ pin
 The engine sees only "one byte, yes or no".  A `false` is what the chip's
 own FIFO would report — an underrun on write, an overrun on read — and
 ends the transfer with the matching Error bit.  The PDM answers from the
-AMIC floppy channel (`pdm_amic_fd_dma_*`); the TNT family answers from a
-byte ring in front of DBDMA channel 1 (`tnt/swim3.c`), which turns the
-engine's push into the DBDMA engine's pull.
+AMIC floppy channel (`pdm_amic_fd_dma_*`); Grand Central (TNT) and
+Heathrow (the beige G3) answer from a byte ring in front of DBDMA channel
+1 (`runtime/swim3_dbdma.c`), which turns the engine's push into the DBDMA
+engine's pull.
 
 `swim3_t` is plain data first — the checkpoint block (`swim3_checkpoint`,
 or `SWIM3_CP` in a board's own field list) is that prefix — followed by the
 drive, scheduler and backend pointers, which the board binds once with
-`swim3_bind()` (the scheduler at construction, the drive and backend in its
-connect).  A restore binds nothing.
+`swim3_bind()` in its connect (directly on the PDM, through
+`swim3_dbdma_bind` behind DBDMA).  A restore binds nothing.
 
 ## Registers
 
 Sixteen byte-wide registers, addressed here by **index**; the board
 decodes its own stride (`$200` on the PDM, index = offset >> 9; `$10`
-behind Grand Central, index = offset >> 4).  Three indices read and write
-different things.
+behind Grand Central and Heathrow, index = offset >> 4).  Three indices
+read and write different things.
 
 | # | Write | Read |
 |---|---|---|
@@ -113,7 +114,7 @@ header read (`$04`), a transfer done (`$08`) and a Sense-line transition
 asserts when `EnableInts && (Interrupt & IntMask)`, and reading Interrupt
 clears every flag and drops the line.  Where the line goes is the
 board's: pseudo-VIA2 device bit 5 on the PDM, Grand Central interrupt 19
-on the TNT boards.
+on the TNT boards, Heathrow's SWIM3 source on the beige G3.
 
 ## The drive
 

@@ -1073,8 +1073,8 @@ from.  The memory layer guarantees that without a check on any fast path
    and **returns 0 for a marked page**, so the refill leaves the store on
    the slow path.  The sites are:
    - `rebuild_soa_page` (the lazy identity install);
-   - the 030 PMMU fill, the 68040 fill, the PowerPC `user_soa_fill` and
-     `sv_soa_fill`.
+   - the 030 PMMU fill, the 68040 fill, the PowerPC `soa_fill` (its user
+     and supervisor-translated sets).
 
    Read entries are untouched, so **fetches and loads stay on the fast
    path**.
@@ -1269,8 +1269,8 @@ the switch core would hold is re-planted and the bit is cleared.
 
 While predecode marks no page, nothing ever sets a bit.
 
-The PowerPC needs a different fix for user mode, `user_phys_fallback`
-(`memory.md`).  Its user tables are filled logically, and a refused fill
+The PowerPC needs a different fix for user mode, `soa_phys_fallback`
+([ppc.md](ppc.md)).  Its user tables are filled logically, and a refused fill
 falls back to a physical index, which must not alias another page's slot.
 
 ### 3.16 The debug-build audit

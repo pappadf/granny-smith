@@ -31,14 +31,17 @@ byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardwar
 Minimum-viable: enough to boot
 System 7 to a colour desktop and let the Monitors control panel switch depth.
 
-- The card factory loads `mdc-8-24-revb-d1629664.vrom` and registers VRAM, the
-  declaration ROM, and the register window on the bus.
+- The bus seats the declaration ROM — Apple's `mdc-8-24-revb-d1629664.vrom`,
+  or the [substitute ROM](../../nubus_generic_vrom.md) — before the card's
+  `card_init`, which allocates the VRAM; VRAM, the declaration ROM and the
+  register window are the card's on the bus.
 - One I/O dispatcher handles all four register blocks (JMFB / Stopwatch / CLUT /
   Endeavor). The registers the boot path depends on are **modelled**; everything
   else is **accept-and-log** so an OS write that should be a no-op never
   bus-errors.
 - **Sense lines** satisfy the JMFB `PrimaryInit` read, so the OS picks up the
-  user's `monitor=` choice (`mdc_8_24_monitors[]`, matched by name/`spID`).
+  monitor the slot entry connects (its seat's `sense`, one of the
+  `mdc_8_24_monitors[]` rows).
 - **CLUT** writes feed `display.clut` (`clut_dirty`); depth changes via
   `CLUTPBCR` feed `display.format` (`shape_dirty`).
 - **VideoBase / RowWords** are modelled; the framebuffer base lives in VRAM

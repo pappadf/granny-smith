@@ -57,7 +57,7 @@ decoders, built into a module of their own
   indexed pixels through the palette, per pixel for direct colour. A
   decoded frame therefore equals the canvas and differs from
   `machine.screen.save` on a monitor with a curve (the Kong 21").
-- **A recording is process state.** It spans machine swaps, never enters a
+- **A recording is process state.** It spans machine replacements, never enters a
   checkpoint, and is finalised when the active machine goes with nothing in
   its place (`quit`, `machine.shutdown`).
 - **A file can be finished without ending the recording.** Suspending

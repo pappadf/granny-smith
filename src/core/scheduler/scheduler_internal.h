@@ -216,7 +216,7 @@ uint32_t scheduler_current_speed_x256(struct scheduler *s);
 // Total events dispatched since process start (scheduler.events_fired).
 extern uint64_t g_sched_events_fired;
 
-// Create the `scheduler` node for `s` and attach it under the root
+// Create the `scheduler` node for `s` (machine.scheduler)
 // (scheduler_class.c); NULL if the object could not be made.
 struct object *scheduler_object_new(struct scheduler *s);
 // Detach and free a node made by scheduler_object_new (NULL is a no-op).

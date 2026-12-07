@@ -226,8 +226,10 @@ The SE/30 routes both 5380 interrupt outputs into VIA2:
   main use is debugging / polling.
 
 See `scsi_update_irq()` and `scsi_update_drq()` in
-[scsi.c](../../../../src/core/peripherals/scsi.c) for the emulator plumbing.
-Both signals are driven "active-low" through `via_input_c()`.
+[scsi.c](../../../../src/core/peripherals/scsi.c) for the emulator plumbing:
+they drive the chip's IRQ and DRQ output lines (`ncr5380_irq_line`,
+`ncr5380_drq_line`), which the GLUE board connects to VIA2 when the machine
+is built; the receivers drive both "active-low" through `via_input_c()`.
 
 ### 4.3 Three distinct access paths
 
@@ -773,7 +775,7 @@ Three outcomes, and the difference between them is the point:
   applied, GOOD.
 * **A length the *drive* has but this emulator does not** (256, 1024,
   2336, 2340 on the CD-ROM; anything but 512 on a hard disk) — a
-  **host-side fault**, `SCSI_UNIMPLEMENTED`, naming the function and the
+  **host-side fault**, `GS_UNIMPLEMENTED`, naming the function and the
   value.  Deliberately *not* a SCSI error: the request was legal, and
   telling the guest otherwise sends whoever is debugging it to look at
   the driver.
@@ -828,9 +830,9 @@ Whether a device has a medium is tracked per device (`medium_present`),
 and every command that needs one is failed before it can reach for the
 absent image.  This applies to **all** device types.  Before
 2026-09-14 the check tested for a CD-ROM specifically, and any other
-device walked past it: a hard disk emptied through
-`scsi.devices[N].eject()` answered TEST UNIT READY with GOOD and
-READ CAPACITY with `0xFFFFFFFF` — four billion blocks — also with
+device walked past it: a hard disk emptied through its bay's `eject()`
+(`machine.scsi.bus.device[N].eject`) answered TEST UNIT READY with GOOD
+and READ CAPACITY with `0xFFFFFFFF` — four billion blocks — also with
 GOOD.
 
 A device with no medium still answers selection, on every front-end.

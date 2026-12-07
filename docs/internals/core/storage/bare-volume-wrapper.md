@@ -13,8 +13,9 @@ driver it names, and that driver is what puts the disk's volumes in the drive
 queue. The ROM's SCSI Manager mounts nothing by itself. Without a map and a
 driver, the disk is visible to SCSI probes and to nothing else.
 
-So `scsi.bus.attach_hd` (every SCSI hard-disk attach: `machine.attach_hd`, the
-`hd=` command-line argument, the web UI's `?hd0=`) **wraps** a bare volume:
+So every SCSI hard-disk attach (a bus's `attach_hd`, such as
+`machine.scsi.bus.attach_hd`, a hard-disk bay's `insert`, `machine.attach_hd`,
+the `hd=` command-line argument, the web UI's `?hd0=`) **wraps** a bare volume:
 the guest sees a disk with a synthesised map and an in-tree driver in front of
 the untouched volume.
 
@@ -322,7 +323,8 @@ fallback when the assembler is missing. The sniffs and sizing live in
 
 - The PDM ROM needs a default startup device in PRAM before it boots from
   any SCSI disk (Apple-formatted ones too); the web UI and the test rows set
-  it (`machine.rtc.pram.boot_device`).
+  it (the RTC's `pram.boot_device`, `find{role = 'rtc'}[1].pram.boot_device`:
+  `machine.board.amic.rtc` on the PDM boards).
 - The volume must be < 4 GB (the driver computes byte positions in 32 bits,
   as the Device Manager does).
 - Up to 4 `Apple_HFS` partitions per disk (the wrapper makes one). A

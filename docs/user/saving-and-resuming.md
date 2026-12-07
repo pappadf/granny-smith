@@ -84,8 +84,12 @@ To restore it:
 1. Shut down any running machine (toolbar power button).
 2. On the Home screen, click **Open Checkpoint...** and choose the file —
    or drop the file onto the display.
-3. The machine continues where it was saved. A file that is not a Granny
-   Smith checkpoint is refused with a message saying so.
+3. The machine continues where it was saved. A machine saved while it was
+   paused (in the debugger, say) comes back paused. A file that is not a
+   Granny Smith checkpoint, or one made by another version of the
+   emulator (§6), is refused with a message saying so; a machine already
+   running (a checkpoint loaded from the Checkpoints panel) is left as it
+   was.
 
 ## 6. What is kept, and for how long
 

@@ -1448,7 +1448,8 @@ static void open_libs(lua_State *L) {
         luaL_requiref(L, lib->name, lib->func, 1);
         lua_pop(L, 1);
     }
-    // Lua's debug library moves to `luadebug`: `debug` is the tree's debugger.
+    // Lua's debug library moves to `luadebug`, so `debug` is not mistaken
+    // for the debugger, which is machine.debug.
     lua_getglobal(L, "debug");
     lua_setglobal(L, "luadebug");
     lua_pushnil(L);

@@ -129,7 +129,7 @@ static const config_value_decl_t k_imagewriter_values[] = {
     {.id = NULL},
 };
 
-// The dot-matrix printer on a serial port (machine.imagewriter): every
+// The dot-matrix printer on a serial port (machine.printer): every
 // machine, default none.  It goes on the port AppleTalk does not use
 // (machine_serial_connect).
 static const config_option_decl_t k_imagewriter_option = {

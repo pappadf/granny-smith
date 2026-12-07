@@ -42,8 +42,11 @@ make -f Makefile.headless                       # -> build/headless/gs-headless
   Large images ship as `.7z` — extract with `7z e -o<dir> <file>.7z`.
 - CLI args: `rom=` (required), `model=` (e.g. `iicx`; the universal
   IIx/IIcx/SE/30 ROM otherwise boots as `se30`), `ram=<KB>`, `hd=` (repeatable),
-  `cdrom=`, `fd=` / `fd0=` / `fd1=`, `video_card=`, `monitor=`, `script=<file>`,
-  `--var NAME=VAL`.
+  `cdrom=`, `fd=` / `fd0=` / `fd1=`, `drive=<bay>:<hd|cd>[:image]` (a drive in
+  a bay named by its path, e.g. `drive=machine.scsi.bus.device[4]:hd:data.img`),
+  `config=` (a whole configuration document: a JSON file, or JSON inline),
+  `video_card=`, `slots=`, `monitor=`, `script=<file>` (Lua), `--var NAME=VAL`
+  (`vars.NAME` in a script). `--help` lists them all.
 - Flags: `--port=N` (default 6800), `--kill` (replace a daemon on that port:
   SIGTERM, then SIGKILL after 5 s; the daemon holds an flock on its PID file,
   so only a live daemon is signalled),
@@ -53,7 +56,7 @@ make -f Makefile.headless                       # -> build/headless/gs-headless
 - Startup order: `script=` first, then `--script-stdin`, then the daemon. A
   `quit` in a script (or a failing `script=`) ends it there: the daemon prints
   `READY` and exits at once.
-- More than 8 `hd=`/`cdrom=`, 2 `fd=`, 16 `drive=` or 64 `--var` is an error.
+- More than 8 `hd=`, 1 `cdrom=`, 2 `fd=`, 16 `drive=` or 64 `--var` is an error.
 - **Security:** the daemon binds 127.0.0.1 with no authentication. Any local
   process can run any statement as your user, host file reads and writes
   (`files.cp`, `checkpoint.save` to any path) included. While a client is
@@ -78,7 +81,8 @@ printf 'machine.debug.step\nmachine.cpu.pc\n' | nc -w 3 localhost 6800
 - Each statement runs the moment it is complete (newline, balanced braces),
   however the input is chunked; pipelined statements wait their turn. The
   daemon closes 500 ms after the client goes quiet with nothing running. An
-  unclosed block at the end is reported (`incomplete block at end of input`).
+  unclosed block at the end is reported (`error: incomplete chunk at end of
+  input; not run`).
 - During `machine.scheduler.run` the daemon prints `# running... N instructions`
   heartbeats; filter with `grep -v '^#'`.
 - While a run is in flight, another connection accepts only `stop`,
@@ -99,7 +103,7 @@ machine.cpu.pc                          -- command line: bare path, read and pri
 machine.cpu.d0 = machine.cpu.pc + 4     -- typed write; RHS is a Lua expression
 machine.scheduler.mode = turbo                  -- a bare word naming nothing is an enum label
 machine.debug.disasm 0x408986 3                 -- argument mode: bare words are strings/numbers
-machine.debug.breakpoints.add ($pc + 0x10) space=physical   -- (expr) is Lua; name=value
+machine.debug.breakpoints.add addr=($pc + 0x10) space=physical   -- (expr) is Lua; name=value
 machine.boot model="plus" rom="${vars.ROM}"         -- "..." fills ${expr}
 machine.debug.disasm(0x408986, 3)               -- Lua call (a method followed by `(`)
 t0 = machine.cpu.instr_count            -- Lua: a global, kept across lines
@@ -113,6 +117,10 @@ mac = dofile("tests/integration/lib/mac.lua")
 
 - A Lua chunk that is not finished (`for i = 1, 3 do`) waits for more lines;
   a command line is always one line.
+- Named arguments as a Lua table (`machine.debug.logpoints.add{addr = 0x400,
+  message = "x"}`) are a Lua call, on a daemon line as in a script file; the
+  command form takes `name=value` words
+  (`machine.debug.logpoints.add addr=0x400 message=x`).
 - Formats in `F"..."` and `"..."` arguments: `${x:d}`, `${x:08x}`, `${x:5d}`,
   `${x:s}` (a `string.format` spec, `%` optional).
 - Library: `gs.try(fn, fallback)`, `gs.ok(fn)`, `gs.str(v)`, `#list`,
@@ -130,10 +138,10 @@ mac = dofile("tests/integration/lib/mac.lua")
 ## Introspection
 
 ```
-objects                        # root: storage shell debug appletalk scheduler find vfs archive checkpoint machine
-objects machine                # devices: cpu memory screen adb floppy scsi via1 via2 scc rtc sound nubus pci rom vrom prom config ...
+objects                        # root: machine checkpoint pacing predecode jit recorder files log shell catalog appletalk
+objects machine                # this machine's objects: a Plus has interrupt_router board scheduler cpu memory rom via1 debug serial rtc input floppy scsi screen ...
 attributes machine.cpu
-methods debug
+methods machine.debug
 help machine.debug.disasm
 ```
 
@@ -174,9 +182,13 @@ machine.debug.breakpoints[0].remove
 machine.debug.breakpoints.clear
 ```
 
-- A hit prints `breakpoint hit at $XXXXXXXX` after the run's `true`.
+- A hit prints `breakpoint hit at $XXXXXXXX` when the run stops.
   Running again resumes past the current breakpoint.
-- Ids are never reused; take them from the `add` result.
+- Ids are never reused; take them from the `add` result. Adding an address
+  that already has a breakpoint returns that entry (with the new condition).
+- In a command line a method followed by `(` is a Lua call, so
+  `machine.debug.breakpoints.add ($pc + 4)` is not argument mode: name the
+  argument (`addr=($pc + 4)`) or write the Lua call.
 - Conditions fire on transient values; confirm with a second register if it matters.
 
 ## Logpoints (log without stopping)
@@ -290,7 +302,7 @@ Region markers (`ScrapEnd`, ...) have no size: use `address` and peek.
 
 ```
 machine.screen.save "/tmp/now.png"          # .png only
-machine.screen.checksum                     # signed int
+machine.screen.checksum                     # an integer hash of the framebuffer
 machine.screen.checksum 0 0 100 100         # top left bottom right
 machine.screen.matches "ref.png"            # true/false, silent: use this in loops
 machine.screen.match "ref.png"              # prints MATCH OK/FAILED
@@ -325,6 +337,13 @@ checkpoint.save "/tmp/a.gscp"
 checkpoint.load "/tmp/a.gscp"
 ```
 
+A checkpoint carries its machine: loading one saved on another model builds
+that model in place of the running one. A checkpoint that cannot be restored
+(one saved by another version of the emulator, say) is refused with a
+message, and the running machine is left as it was.
+`checkpoint.was_running` says whether the machine was running when the
+restored checkpoint was saved; a load leaves it stopped.
+
 `checkpoint.load` drops all breakpoints and logpoints. Logpoints of every
 kind, memory ones included, added after a load fire (checked on the Plus
 and the Lisa, RAM and the Lisa's MMU latches).
@@ -334,14 +353,15 @@ and the Lisa, RAM and the Lisa's MMU latches).
 ```
 machine.id                                  # plus, se30, iicx, ...
 machine.ram                                 # KB
-machine.nubus.slot[9].card.id               # what a slot seats (also .card.declrom.path / .crc)
+machine.nubus.slot[9].card.id               # what a slot seats, e.g. mdc_8_24 on a IIcx (also .card.declrom.path / .crc)
 catalog.profile "se30"                      # static model description
 machine.rom.identify "tests/data/roms/plus-v3-4d1f8172.rom"
-machine.floppy.create "/tmp/blank.dsk"      # 800K blank, into a free drive; won't overwrite
-machine.floppy.drive[1].eject
-machine.floppy.drive[1].insert "/tmp/blank.dsk"
-machine.scsi.bus.attach_hd "disk.img" 0
-machine.scsi.bus.device[0]                      # vendor product image ...
+files.create "/tmp/blank.dsk" "floppy" "800K"   # a blank image (won't overwrite); inserts nothing
+machine.floppy.drive[0].insert "/tmp/blank.dsk"  # a drive is a bay: insert / eject
+machine.floppy.drive[0].eject
+files.create "/tmp/disk.img" "hd" "40M"
+machine.scsi.bus.device[0].insert "/tmp/disk.img"   # the SCSI bay at ID 0
+machine.scsi.bus.device[0]                      # label position type vendor product present image ...
 machine.scsi.bus.phase
 machine.via1                                # ifr ier acr pcr sr, .port_a/.port_b
 machine.rtc.pram.peek 0x10                  # peek poke dump snapshot restore
@@ -367,11 +387,11 @@ For guest-paced input, `mac = dofile("tests/integration/lib/mac.lua")` and use
 ## Disk images and files (VFS)
 
 ```
-files.probe "tests/data/systems/System_6_0_8.dsk"
+files.identify "tests/data/systems/System_6_0_8.dsk"
 files.ls "tests/data/systems/System_6_0_8.dsk/partition1/System Folder/Finder/rsrc/"
 files.cat ".../Finder/rsrc/vers/1.info"      # {"name":"","attrs":["purgeable"],"size":50}
 files.cp ".../Finder/rsrc/CODE/1" "/tmp/code1.bin"
-files.cp -r ".../Finder/rsrc/" "/tmp/finder-rsrc/"
+files.cp ".../Finder/rsrc/" "/tmp/finder-rsrc/" recursive=true
 ```
 
 A file's resource fork appears as `<file>/rsrc/<TYPE>/<id>`, each with a

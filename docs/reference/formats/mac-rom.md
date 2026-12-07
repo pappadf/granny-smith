@@ -411,6 +411,7 @@ The ROM fixtures in `tests/data/roms` (a copy of `gs-test-data`; see
 write `TEST_ROM :=`: nothing parses them and nothing checks them against a
 grammar. What a file is comes from the identify surfaces alone. The
 `tests/integration/rom-catalog` row checks that every file there is
-recognised, and every CPU ROM intact and supported; `scripts/rom-manifest.sh`
+recognised, and every CPU ROM intact (one no model uses yet is listed as
+not yet emulated); `scripts/rom-manifest.sh`
 and `scripts/test-matrix.py` ask `gs-headless` rather than reading
 filenames. Only the browser store gives a ROM a canonical name, its id.

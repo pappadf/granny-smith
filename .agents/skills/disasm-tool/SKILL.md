@@ -25,24 +25,24 @@ triggers:
 
 ## Overview
 
-`disasm` is a standalone command-line 68000/68030 disassembler that works on raw
-binary files (ROM images, disk dumps, code extracts). It uses the same decoder as
+`disasm` is a standalone command-line 68000/68030 disassembler (and, with `-A`,
+DSP3210 and PowerPC) that works on raw binary files (ROM images, disk dumps,
+code extracts). It uses the same decoder as
 the emulator's built-in disassembler but runs independently — no emulator or
 daemon needed.
 
 ## 1. Building
 
 ```bash
-cd /workspaces/granny-smith/tools/disasm
-make
+make -C tools/disasm
 ```
 
-The binary is produced at `tools/disasm/disasm`.
+The binary is produced at `tools/disasm/disasm` (gitignored).
 
 To rebuild from scratch:
 
 ```bash
-make clean && make
+make -C tools/disasm clean all
 ```
 
 ## 2. Location
@@ -50,16 +50,17 @@ make clean && make
 ```
 tools/disasm/disasm          # the built executable
 tools/disasm/disasm.c        # main source (CLI, annotation logic)
-tools/disasm/trap_lookup.c   # A-trap name resolver
-tools/disasm/stubs.c         # linker stubs (gs_assert_fail)
-tools/disasm/trap_lookup.h   # header for trap_lookup.c
-tools/disasm/Makefile         # build rules
+tools/disasm/stubs.c         # linker stubs for symbols the shared annotator references
+tools/disasm/trap_lookup.h   # A-trap name lookup (implemented by src/core/debug/mac_traps_data.c)
+tools/disasm/Makefile        # build rules
 ```
 
-Core sources (`cpu_disasm.c`, `cpu_decode.h`, `mac_traps_data.c`) are compiled
-directly from `src/` via `-I` include paths — not copied. A force-included
-`platform.h` override provides the `PLATFORM_H` guard and minimal platform
-stubs, following the same pattern as `tests/unit/support/platform.h`.
+Core sources (`cpu_disasm.c` with its `cpu_decode.h` template,
+`dsp3210/dsp3210_disasm.c`, `ppc/ppc_disasm.c`, `debug/mac_traps_data.c`) and
+`tools/dump/annotate_disasm.c` (the branch-target annotation, shared with the
+`dump` tool) are compiled directly from their directories — not copied. The
+shared platform header `src/platform/platform.h` is force-included, as in
+`tests/unit/`.
 
 ## 3. Command-Line Interface
 
@@ -75,6 +76,7 @@ stubs, following the same pattern as `tests/unit/support/platform.h`.
 | `-l` | `--length <bytes>` | Number of bytes to disassemble from the offset | entire file from offset |
 | `-a` | `--address-offset <addr>` | Base address added to displayed addresses (decimal or `0xHEX`) | `0` |
 | `-n` | `--count <n>` | Maximum number of instructions to disassemble | unlimited |
+| `-A` | `--arch <name>` | Instruction set: `m68k`, `dsp3210`, `ppc` (alias `ppc601`), `ppc604` or `ppc750` | `m68k` |
 | `-h` | `--help` | Show help message | — |
 
 ### Address Calculation
@@ -107,8 +109,8 @@ Each line uses the same format as the emulator's built-in disassembler:
 - **mnemonic**: left-aligned in a 10-character field
 - **operands**: instruction operands
 - **branch annotation** (optional): for PC-relative branches (`Bcc`, `BRA`,
-  `BSR`, `DBcc`, `FBcc`, `PBcc`), appends `; -> $HHHHHHHH` with the absolute
-  destination address
+  `BSR`, `DBcc`, `FBcc`, `PBcc`), appends a tab and `; -> $HHHHHHHH` with the
+  absolute destination address
 
 The column layout matches the emulator's `debugger_disasm()` exactly:
 `"$%08X  %04x  %-10s<operands>"`.
@@ -118,9 +120,11 @@ The column layout matches the emulator's `debugger_disasm()` exactly:
 ```
 $40802A14  3e7c  MOVEA.W   #$2000,A7
 $40802A18  7e00  MOVEQ     #$00,D7
-$40802A1C  41fa  LEA       *-$218,A0
-$40802A3C  660a  BNE.S     *+$000C       ; -> $40802A48
-$40802A72  6600  BNE       *+$01CA       ; -> $40802C3C
+$40802A1A  7c00  MOVEQ     #$00,D6
+$40802A1C  41fa  LEA       *-$216,A0	; -> $40802806
+$40802A20  4e7b  MOVEC     A0,VBR
+...
+; 10 instructions disassembled, 38 bytes
 ```
 
 ## 5. Common Workflows
@@ -210,7 +214,7 @@ Works on any raw 68K binary (disk sector dumps, code resources, etc.):
 
 - **Headless emulator debugging**: See the `headless-debug` skill for interactive
   debugging (single-step, breakpoints, memory examine) using the headless daemon.
-  The daemon's `disasm` command uses the same disassembler engine as this tool.
+  The daemon's `machine.debug.disasm` uses the same disassembler engine as this tool.
 - **Source code**: `src/core/cpu/cpu_disasm.c` is the disassembler core, included
   by both this tool and the emulator. `src/core/cpu/cpu_decode.h` is the shared
   instruction decoder template.

@@ -282,6 +282,8 @@ TEST(test_classification) {
     ASSERT_TRUE(!gs_lua_is_command_line("machine.cpu.pc == 5"));
     ASSERT_TRUE(!gs_lua_is_command_line("machine.floppy.drive[0].insert(\"a.img\")"));
     ASSERT_TRUE(!gs_lua_is_command_line("util.echo (1 + 2)")); // a Lua call, as Lua reads it
+    // A table of named arguments is a Lua call too (`path{name = value}`).
+    ASSERT_TRUE(!gs_lua_is_command_line("machine.floppy.drive[0].insert{path = \"a.img\"}"));
     ASSERT_TRUE(!gs_lua_is_command_line("ghost x"));
     ASSERT_TRUE(!gs_lua_is_command_line("x = 1"));
     ASSERT_TRUE(!gs_lua_is_command_line("print(1)"));

@@ -4,8 +4,9 @@
 # asserts:
 #   1. the file is RECOGNISED by its surface (no unknown blobs in the directory);
 #   2. every CPU ROM is INTACT (its own stored checksum verifies — this is also
-#      the permanent check on reconstructed images) and SUPPORTED (its row in
-#      the core's ROM table names at least one emulated model).
+#      the permanent check on reconstructed images).  One whose row in the
+#      core's ROM table names no emulated model yet is listed, not failed: the
+#      test data may carry a ROM ahead of its model.
 # Test-data filenames are free-form labels: nothing here parses them.
 #
 # Uses a run.sh runner because the object-model shell has no directory
@@ -13,7 +14,7 @@
 # identify pass over all files.  TEST_ROM is just the harness's boot ROM.
 
 TEST_NAME := ROM/vROM/PROM test-data catalog
-TEST_DESC := every tests/data/roms file is recognised; every CPU ROM is intact and supported
+TEST_DESC := every tests/data/roms file is recognised; every CPU ROM is intact
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 TEST_RUNNER := run.sh

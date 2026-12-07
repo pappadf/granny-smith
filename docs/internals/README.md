@@ -15,7 +15,7 @@ for `src/codec/`.
 2. **Placement is determined, not chosen.** If a doc exists, it lives at
    the path mirrored from its owning source: its directory is the `src/`
    directory that owns the subject, and its basename follows the owning
-   source file (`sonic.md` for `sonic.c`, `tnt.md` for the `tnt.c` family
+   source file (`sonic.md` for `sonic.c`, `tnt.md` for the `tnt.c`
    family) or the subsystem/directory name when the doc owns many files
    (`scheduler.md` for `src/core/scheduler/`).
 3. **Deviations are registered, never improvised.** Every doc that cannot

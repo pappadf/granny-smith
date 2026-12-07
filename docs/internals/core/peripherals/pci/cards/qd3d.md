@@ -160,7 +160,7 @@ The plain-data head of `qd3d_t` up to `dev` — registers, channel and parser st
 descriptor list, counters and both SRAMs — is one checkpoint block, after a fence. A frame in flight has its
 rendered output after it (a byte count, then the bytes), since those pixels reach host memory only when it
 completes; with no frame in flight the count is 0. A pending `frame-done` event is a registered scheduler
-event and is restored with the scheduler's queue; the interrupt line is re-derived from the restored state.
+event and is restored with the scheduler's queue; the slot's interrupt request is put back at the restored level without telling its receiver, which restores its own latch.
 
 ## 7. Testing
 

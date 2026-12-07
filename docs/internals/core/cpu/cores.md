@@ -232,7 +232,7 @@ re-executes the instruction from scratch, so every op that modifies
 architectural state before a memory access must undo that state when
 `g_bus_error_pending` is set — otherwise the restart runs with
 already-incremented registers or committed stack moves.  The mechanism
-is staging plus rollback macros (`_move_src_an_save`, `_cmpm_ay_save`,
+is staging plus rollback locals (`move_src_an_save_`, `cmpm_ay_save_`,
 …), now applied across MOVE src-An, CMPM, ADDX/SUBX, ABCD/SBCD, CAS,
 PACK/UNPK, PUSH/POP (SP committed only if no bus error), and MOVEM
 (`movem_to_register` stages register updates and bails before touching

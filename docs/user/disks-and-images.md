@@ -163,7 +163,7 @@ alongside its saved state. This means:
   Lisa has ejected with changes on it is listed by `machine.ejected` and
   saved with `machine.export_ejected "<its file>" "<new name>"`);
   attach that new image to the new machine.
-  Shut the Office System down first (**machine.power.off**) so the disk is
+  Shut the Office System down first (`machine.cops.power.off` in the Terminal) so the disk is
   written in a clean state.
 
 ## 7. Storage space

@@ -3,9 +3,9 @@
 
 // iw_printer.h
 // The virtual ImageWriters: the machine's dot-matrix printer,
-// `machine.imagewriter`, on a serial port (the guest's own ImageWriter
+// `machine.printer`, on a serial port (the guest's own ImageWriter
 // driver talks to it through the SCC), and, independent of it, the AppleTalk
-// ImageWriter, `appletalk.imagewriter`: an ImageWriter II with the LocalTalk
+// ImageWriter, `machine.appletalk.printer`: an ImageWriter II with the LocalTalk
 // Option card, always on the network (PAP) like the LaserWriter.  Whatever
 // feeds it, the bytes go to one interpreter (iw_interp.h); a job ends when
 // the input goes quiet (serial), at the PAP EOF (AppleTalk) or on eject(),

@@ -4,7 +4,7 @@
 // gossamer_ata.c
 // Heathrow's two ATA cells (core/peripherals/ata.c) on the beige G3: the
 // register decode, the interrupt and DMA wiring, the feature-control gates,
-// the ATAPI back end, media transit and the machine.ata object.
+// the ATAPI back end, media transit and the ata object (heathrow.ata).
 //
 // Wiring (the Rev C device tree: ide@20000 and ide@21000, AAPL,interrupts
 // `0d 02` and `0e 03`):
@@ -376,7 +376,7 @@ static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path,
     return 0;
 }
 
-// ---- machine.ata ---------------------------------------------------------------
+// ---- heathrow.ata ----------------------------------------------------------
 
 static value_t ata_attach(struct object *self, const value_t *argv, bool cdrom) {
     gos_ata_t *a = object_data(self);
@@ -404,7 +404,7 @@ static value_t ata_method_attach_cdrom(struct object *self, const member_t *m, i
     return ata_attach(self, argv, true);
 }
 
-// ---- machine.ata.device[U] ------------------------------------------------------
+// ---- heathrow.ata.channel[C].device[U] -------------------------------------
 //
 // One entry per unit (U = cell * 2 + device), whatever it holds: its `type`,
 // `present`, `eject()` and, while loaded, the `image` node (image_class.h).

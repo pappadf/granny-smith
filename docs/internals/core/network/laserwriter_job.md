@@ -131,7 +131,8 @@ machine into the next:
 | `machine.restart` (the same machine power-cycled; nothing torn down) | kept |
 | `machine.reset` (warm reset) | kept |
 | `checkpoint.load` that succeeds | new (the printer is never in a checkpoint) |
-| `checkpoint.load` that fails | kept: the running machine never left the cable |
+| `checkpoint.load` refused by its check (before anything changes) | kept: the running machine never left the cable |
+| `checkpoint.load` that fails after the running machine was destroyed | gone with the machine; no machine is on the cable |
 | `appletalk.printer.restart()` | new; the machine is untouched |
 | an interpreter wedged by an earlier job | replaced, logged |
 
