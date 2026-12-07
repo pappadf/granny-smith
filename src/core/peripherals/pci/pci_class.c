@@ -323,19 +323,24 @@ static void card_reset(void *self) {
         c->dev->ops->reset(c->dev, c->cfg);
 }
 
-// Pure: the card's header record, then what its device's own check reads.
-static bool card_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
-    const pci_card_params_t *p = params;
+// Pure: a card's block, of a card of `kind`: its header record, then what
+// its device's own check reads.
+static bool kind_check(const pci_card_kind_t *kind, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     uint64_t size = 0;
     if (!checkpoint_peek_record_size(cp, &size) || size != sizeof(pci_cfg_state_t))
         return false;
     pci_cfg_state_t hdr;
     system_read_checkpoint_data(cp, &hdr, sizeof hdr, "pci.cfg");
-    const pci_card_kind_t *base = p ? pci_card_base(p->kind) : NULL;
+    const pci_card_kind_t *base = kind ? pci_card_base(kind) : NULL;
     const pci_device_ops_t *ops = base ? base->ops : NULL;
     if (ops && ops->checkpoint_check)
         return ops->checkpoint_check(cp, path, facts);
     return !checkpoint_has_error(cp);
+}
+
+static bool card_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    const pci_card_params_t *p = params;
+    return kind_check(p ? p->kind : NULL, cp, path, facts);
 }
 
 // The invariants across blocks the cards take part in (pci_card.h).
@@ -722,10 +727,32 @@ static void function_children(const void *params, struct object_emit *e) {
     card_emit_bus(((const pci_slot_params_t *)params)->plan.kind, e);
 }
 
+// A soldered function's block is its card's, read and written by the card's
+// life; its parameters are its slot's plan, so its check reads the kind there.
+static void function_save(void *self, checkpoint_t *cp) {
+    card_save(((pci_slot_obj_t *)self)->card, cp);
+}
+static void function_load(void *self, checkpoint_t *cp) {
+    card_load(((pci_slot_obj_t *)self)->card, cp);
+}
+static void function_reset(void *self) {
+    card_reset(((pci_slot_obj_t *)self)->card);
+}
+static bool function_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    const pci_slot_params_t *p = params;
+    return kind_check(p ? p->plan.kind : NULL, cp, path, facts);
+}
+static const object_life_t pci_function_life = {.save = function_save,
+                                                .load = function_load,
+                                                .reset = function_reset,
+                                                .check = function_check,
+                                                .invariants = pci_card_invariants};
+
 static const object_build_ops_t pci_function_build = {.children = function_children,
                                                       .construct = function_construct,
                                                       .connect = card_connect,
-                                                      .destroy = function_destroy};
+                                                      .destroy = function_destroy,
+                                                      .life = &pci_function_life};
 
 static const class_desc_t pci_slot_class = {.name = "pci_slot",
                                             .role = "pci_slot",
