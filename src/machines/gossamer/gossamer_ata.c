@@ -733,7 +733,7 @@ static void ata_build_destroy(void *state, config_t *cfg) {
 // its own, `atapi`) and each channel's unit bays
 static void ata_build_made(const void *params, struct object_emit *e) {
     (void)params;
-    scsi_made(e, "atapi", false);
+    machine_scsi_made(e, "atapi", false);
     for (int c = 0; c < 2; c++) {
         object_emit_entry(e, "channel", c, &ata_channel_class, NULL);
         char name[32];

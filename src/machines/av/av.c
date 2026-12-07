@@ -566,7 +566,8 @@ static void av_civic_life_load(void *self, checkpoint_t *cp) {
 }
 static bool av_civic_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     (void)params, (void)facts;
-    return av_civic_check(cp, path);
+    const uint64_t sizes[] = {av_civic_registers_size(), AV_CIVIC_VRAM_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
 
 // Power-on: VRAM lost and the first picture black (a restore loads real

@@ -57,7 +57,7 @@ static struct image *scsi_node_held(void *dev, unsigned slot) {
 
 static const image_node_ops_t scsi_image_ops = {
     .image = scsi_node_image, .held = scsi_node_held, .hold = scsi_node_hold};
-static const class_desc_t scsi_device_class;
+const class_desc_t scsi_device_class;
 
 #include <assert.h>
 #include <limits.h>
@@ -1963,22 +1963,6 @@ static const arg_decl_t scsi_dev_insert_args[] = {
      .doc = "Host path or storage URI of the image to mount"},
 };
 
-void scsi_made(struct object_emit *e, const char *under, bool bus_is_node) {
-    char name[64];
-    if (bus_is_node) {
-        for (int i = 0; i < 8; i++)
-            object_emit_entry(e, "device", i, &scsi_device_class, NULL);
-        return;
-    }
-    if (under)
-        object_emit_child(e, under, &scsi_class, NULL);
-    snprintf(name, sizeof name, "%s%sbus", under ? under : "", under ? "." : "");
-    object_emit_child(e, name, &scsi_bus_class, NULL);
-    snprintf(name, sizeof name, "%s%sbus.device", under ? under : "", under ? "." : "");
-    for (int i = 0; i < 8; i++)
-        object_emit_entry(e, name, i, &scsi_device_class, NULL);
-}
-
 struct object *scsi_device_object(scsi_t *bus, unsigned unit) {
     return bus && unit < 8 ? bus->device_objects[unit] : NULL;
 }
@@ -2065,7 +2049,7 @@ static const member_t scsi_device_members[] = {
      .child = {.cls = &image_class, .lookup = scsi_dev_image_lookup}},
 };
 
-static const class_desc_t scsi_device_class = {
+const class_desc_t scsi_device_class = {
     .name = "scsi_device",
     .role = "scsi_device",
     .members = scsi_device_members,

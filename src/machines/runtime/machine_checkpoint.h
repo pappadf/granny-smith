@@ -119,4 +119,12 @@ void machine_connect_adb_via1(struct adb *adb, struct via *via1);
 void machine_connect_cuda_via1(struct cuda *cuda, struct via *via1, struct rtc *rtc);
 void machine_connect_egret_via1(struct egret *eg, struct via *via1, struct rtc *rtc);
 
+// For a dry run (object_build_ops_t.made): the nodes a SCSI bus's construct
+// makes under its controller node, named relative to the emitter.  `under`:
+// the controller's name when the emitter is its parent ("atapi"), NULL when
+// the emitter is the controller.  `bus_is_node`: the emitter is the bus
+// itself (scsi_init_bus), so only its device[n] bays.
+struct object_emit;
+void machine_scsi_made(struct object_emit *e, const char *under, bool bus_is_node);
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

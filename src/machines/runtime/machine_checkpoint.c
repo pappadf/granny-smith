@@ -534,9 +534,25 @@ static void scsi_bus_build_destroy(void *state, struct config *cfg) {
         scsi_53c96_delete(chip);
     scsi_delete(state);
 }
+void machine_scsi_made(struct object_emit *e, const char *under, bool bus_is_node) {
+    char name[64];
+    if (bus_is_node) {
+        for (int i = 0; i < 8; i++)
+            object_emit_entry(e, "device", i, &scsi_device_class, NULL);
+        return;
+    }
+    if (under)
+        object_emit_child(e, under, &scsi_class, NULL);
+    snprintf(name, sizeof name, "%s%sbus", under ? under : "", under ? "." : "");
+    object_emit_child(e, name, &scsi_bus_class, NULL);
+    snprintf(name, sizeof name, "%s%sbus.device", under ? under : "", under ? "." : "");
+    for (int i = 0; i < 8; i++)
+        object_emit_entry(e, name, i, &scsi_device_class, NULL);
+}
+
 // The bus and its device bays, which the bus's construct makes
 static void scsi_bus_build_made(const void *params, struct object_emit *e) {
-    scsi_made(e, NULL, ((const machine_scsi_params_t *)params)->own_node);
+    machine_scsi_made(e, NULL, ((const machine_scsi_params_t *)params)->own_node);
 }
 // A SCSI bus's entry: what drives it
 static const param_field_t scsi_bus_fields[] = {

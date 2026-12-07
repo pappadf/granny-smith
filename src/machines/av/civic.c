@@ -796,9 +796,8 @@ void av_civic_delete(av_civic_t *cv) {
     free(cv);
 }
 
-bool av_civic_check(checkpoint_t *cp, const char *path) {
-    const uint64_t sizes[] = {av_civic_t_cp_prefix, AV_CIVIC_VRAM_SIZE};
-    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+size_t av_civic_registers_size(void) {
+    return av_civic_t_cp_prefix;
 }
 
 void av_civic_checkpoint(av_civic_t *cv, checkpoint_t *cp) {

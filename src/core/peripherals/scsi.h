@@ -125,13 +125,8 @@ scsi_t *scsi_init_named(struct scheduler *sched, const char *name);
 scsi_t *scsi_init_bus(struct scheduler *sched);
 extern const struct class_desc scsi_bus_class;
 
-// For a dry run (object_build_ops_t.made): the nodes a bus's construct makes
-// under its controller node, named relative to the emitter.  `under`: the
-// controller's name when the emitter is its parent ("atapi"), NULL when the
-// emitter is the controller.  `bus_is_node`: the emitter is the bus itself
-// (scsi_init_bus), so only its device[n] bays.
-struct object_emit;
-void scsi_made(struct object_emit *e, const char *under, bool bus_is_node);
+// A bus's bays, `device[n]` (the nodes scsi_init_bus makes).
+extern const struct class_desc scsi_device_class;
 // Load a saved bus over one as built: its block (signals, command block,
 // device records, the transfer buffer) and its 5380's,
 // if it has one.

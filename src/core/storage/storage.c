@@ -1207,9 +1207,6 @@ static status_t storage_skip_snapshot(checkpoint_t *checkpoint, const storage_sn
 }
 
 bool storage_check_snapshot(checkpoint_t *checkpoint, uint64_t block_count) {
-    uint64_t size = 0;
-    if (!checkpoint_peek_record_size(checkpoint, &size) || size != STORAGE_SNAPSHOT_HEADER_BYTES)
-        return false;
     uint8_t h[STORAGE_SNAPSHOT_HEADER_BYTES];
     system_read_checkpoint_data(checkpoint, h, sizeof(h));
     if (checkpoint_has_error(checkpoint))
