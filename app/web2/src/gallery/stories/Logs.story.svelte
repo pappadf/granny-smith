@@ -3,6 +3,7 @@
   import { pushLogRecord, flushLogRecords } from '@/state/logStore.svelte';
   import { logViews, type LogViewName } from '@/state/logViews.svelte';
   import { logSettings, type GateRow } from '@/state/logSettings.svelte';
+  import { machine } from '@/state/machine.svelte';
   import { demoMessages } from '@/logstore/demo';
   import type { StoryProps } from '../registry';
 
@@ -36,14 +37,16 @@
   });
   logSettings.gates = [
     gate('scsi_bus', 'scsi_bus', 3, 'class'),
-    gate('scsi', 'scsi_controller', 3, 'role'),
+    gate('floppy', 'floppy_controller', 2, 'role'),
     gate('via6522', 'via', 0, 'default'),
-    gate('iwm', 'floppy_controller', 0, 'default'),
     gate('z8530', 'serial', 0, 'default'),
     gate('m68000', null, 0, 'default'),
   ];
-  logSettings.roles = [{ role: 'scsi_controller', level: 3, stdout: null }];
+  logSettings.roles = [{ role: 'floppy_controller', level: 2, stdout: null }];
   logSettings.loaded = true;
+  // A machine running, as when records arrive (the Levels popover lists
+  // the running machine's parts)
+  machine.status = 'running';
 </script>
 
 <LogsView />

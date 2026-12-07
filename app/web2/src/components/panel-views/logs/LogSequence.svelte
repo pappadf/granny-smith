@@ -396,7 +396,7 @@
     </span>
     <span class="grow"></span>
     <Button size="sm" onclick={exportMenu} aria-haspopup="menu" title="Save the ladder as an image">
-      Image <span aria-hidden="true">▾</span>
+      Image&nbsp;<span aria-hidden="true">▾</span>
     </Button>
   </div>
   <div class="seq-body" bind:this={scroller}>

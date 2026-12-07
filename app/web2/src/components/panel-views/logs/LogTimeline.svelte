@@ -677,7 +677,7 @@
       aria-haspopup="menu"
       title="Save the visible window as an image"
     >
-      Image <span aria-hidden="true">▾</span>
+      Image&nbsp;<span aria-hidden="true">▾</span>
     </Button>
   </div>
   <Modal
