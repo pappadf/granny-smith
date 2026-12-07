@@ -1796,6 +1796,10 @@ static const class_desc_t adb_bus_class = {
     .life = &adb_bus_life,
 };
 
+void adb_bus_made(struct object_emit *e) {
+    object_emit_child(e, "adb", &adb_bus_class, NULL);
+}
+
 // Attach the transceiver and its bus (see the header).
 struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name) {
     if (!adb || !parent || adb->object)

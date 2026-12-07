@@ -189,7 +189,13 @@ static void adb_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     adb_delete(state);
 }
-const object_build_ops_t machine_adb_build_ops = {.construct = adb_build_construct, .destroy = adb_build_destroy};
+// The bus node the transceiver's construct makes (adb_attach_object)
+static void adb_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    adb_bus_made(e);
+}
+const object_build_ops_t machine_adb_build_ops = {
+    .construct = adb_build_construct, .destroy = adb_build_destroy, .made = adb_build_made};
 
 // Built by the engine (machine_build.h): the sound block, keyed by its node
 // (machine.sound), whose class is the shared sound surface's: its block is
@@ -276,10 +282,19 @@ static void egret_build_connect(struct object *self, struct config *cfg) {
     if (egret_adb(eg))
         pulse_connect(adb_data(egret_adb(eg)), egret_adb_data_in, eg);
 }
-const object_build_ops_t machine_cuda_build_ops = {
-    .construct = companion_build_construct, .connect = cuda_build_connect, .destroy = cuda_build_destroy};
-const object_build_ops_t machine_egret_build_ops = {
-    .construct = companion_build_construct, .connect = egret_build_connect, .destroy = egret_build_destroy};
+// The bus node a companion with ADB makes under its own
+static void companion_build_made(const void *params, struct object_emit *e) {
+    if (((const machine_companion_params_t *)params)->adb)
+        adb_bus_made(e);
+}
+const object_build_ops_t machine_cuda_build_ops = {.construct = companion_build_construct,
+                                                   .connect = cuda_build_connect,
+                                                   .destroy = cuda_build_destroy,
+                                                   .made = companion_build_made};
+const object_build_ops_t machine_egret_build_ops = {.construct = companion_build_construct,
+                                                    .connect = egret_build_connect,
+                                                    .destroy = egret_build_destroy,
+                                                    .made = companion_build_made};
 
 // Built by the engine (machine_build.h): an IOP, the SWIM IOP with the ADB
 // bus it services as its child.  Its board connects its interrupt (iop_irq)
@@ -315,8 +330,15 @@ static void iop_build_connect(struct object *self, struct config *cfg) {
     if (iop_adb(iop))
         pulse_connect(adb_data(iop_adb(iop)), iop_swim_adb_data_in, iop);
 }
-const object_build_ops_t machine_iop_build_ops = {
-    .construct = iop_build_construct, .connect = iop_build_connect, .destroy = iop_build_destroy};
+// The bus node the SWIM IOP makes under its own
+static void iop_build_made(const void *params, struct object_emit *e) {
+    if (((const machine_iop_params_t *)params)->adb)
+        adb_bus_made(e);
+}
+const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_construct,
+                                                  .connect = iop_build_connect,
+                                                  .destroy = iop_build_destroy,
+                                                  .made = iop_build_made};
 
 // --- Connection recipes (see the header) -------------------------------------
 
@@ -484,5 +506,9 @@ static void scsi_bus_build_destroy(void *state, struct config *cfg) {
         scsi_53c96_delete(chip);
     scsi_delete(state);
 }
-const object_build_ops_t machine_scsi_build_ops = {.construct = scsi_bus_build_construct,
-                                                   .destroy = scsi_bus_build_destroy};
+// The bus and its device bays, which the bus's construct makes
+static void scsi_bus_build_made(const void *params, struct object_emit *e) {
+    scsi_made(e, NULL, ((const machine_scsi_params_t *)params)->own_node);
+}
+const object_build_ops_t machine_scsi_build_ops = {
+    .construct = scsi_bus_build_construct, .destroy = scsi_bus_build_destroy, .made = scsi_bus_build_made};

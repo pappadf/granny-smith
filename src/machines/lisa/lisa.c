@@ -863,8 +863,13 @@ static void lisa_fd_build_destroy(void *state, config_t *cfg) {
     lisa_fdc_delete(fd->fdc);
     free(fd);
 }
-static const object_build_ops_t lisa_fd_build = {.construct = lisa_fd_build_construct,
-                                                 .destroy = lisa_fd_build_destroy};
+// The one drive the FDC's construct makes
+static void lisa_fd_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_entry(e, "drive", 0, &lisa_fd_drive_class, NULL);
+}
+static const object_build_ops_t lisa_fd_build = {
+    .made = lisa_fd_build_made, .construct = lisa_fd_build_construct, .destroy = lisa_fd_build_destroy};
 
 // The controller's one Sony drive as core asks it (floppy_role_ops_t).
 static int lisa_fd_role_insert(void *self, int drive, image_t *disk) {

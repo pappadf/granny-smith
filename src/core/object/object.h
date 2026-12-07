@@ -357,6 +357,12 @@ typedef struct object_build_ops {
     // events.  A device's delete also frees the node it claimed
     // (object_claim); the engine deletes any other node.
     void (*destroy)(void *state, struct config *cfg);
+    // Pure, like children(): the objects the construct makes itself -- its
+    // own entries and sub-nodes (a SCSI bus's device[n] bays, a floppy
+    // controller's drive[n], an ADB bus node) -- named for the dry run so it
+    // lists every object of the machine, as a checkpoint's index does.  The
+    // engine builds none of them.  NULL: it makes none.
+    void (*made)(const void *params, struct object_emit *emit);
     // The block of an object these operations build, where its class is one
     // several devices share and does not carry it (a sound surface, an I2C
     // bus): called with what construct returned.  NULL: the class's own.

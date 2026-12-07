@@ -804,6 +804,11 @@ build reads it, a run-time attach or eject edits it, a checkpoint writes it
 - `destroy(state, cfg)` frees what construct made and cancels the object's
   own events.  A device's delete also frees the node it claimed; the engine
   deletes every other node.
+- `made(params, emit)` (optional, pure like `children`) names the objects
+  a construct makes itself -- a SCSI bus and its `device[n]` bays, a
+  floppy controller's `drive[n]`, an ADB bus node -- so a dry run
+  (`machine_describe`) lists every object of the machine, the set a
+  checkpoint's index must equal.  The engine builds none of them.
 - **At run time** the same engine builds and destroys a child
   (`machine_build_child`, `machine_destroy_child`): a bay's medium at an
   insert and an eject, the one kind of object that comes and goes while a

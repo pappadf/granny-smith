@@ -198,6 +198,11 @@ uint16_t adb_device_mask(const adb_t *adb);
 // out_data must hold 8 bytes, the same contract as adb_iop_transact's.
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out);
 
+// For a dry run (object_build_ops_t.made): the bus node, `adb`, that
+// adb_attach_bus makes under its parent (the emitter).
+struct object_emit;
+void adb_bus_made(struct object_emit *e);
+
 // Put a discrete transceiver in the machine's tree as `name` under `parent`
 // (class adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns
 // the bus: it carries the block, a part keyed by its path.

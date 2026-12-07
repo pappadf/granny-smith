@@ -106,6 +106,11 @@ const char *checkpoint_unread_part(checkpoint_t *checkpoint);
 // Whether the file (reading) or the stream so far (writing) has part `name`.
 bool checkpoint_has_part(checkpoint_t *checkpoint, const char *name);
 
+// Reading: the parts the index lists, by position (0 .. count-1): what a
+// restore checks against the objects its description makes.
+uint32_t checkpoint_part_count(checkpoint_t *checkpoint);
+const char *checkpoint_part_name(checkpoint_t *checkpoint, uint32_t i);
+
 // === Liveness during long checkpoint work ===
 
 // Called on every block read or written.  A checkpoint of a machine with a

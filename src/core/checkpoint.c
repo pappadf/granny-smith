@@ -467,6 +467,14 @@ bool checkpoint_has_part(checkpoint_t *cp, const char *name) {
     return cp && cp_find_part(cp, name) >= 0;
 }
 
+uint32_t checkpoint_part_count(checkpoint_t *cp) {
+    return cp && !cp->is_writing ? cp->n_parts : 0;
+}
+
+const char *checkpoint_part_name(checkpoint_t *cp, uint32_t i) {
+    return cp && !cp->is_writing && i < cp->n_parts ? cp->parts[i].name : NULL;
+}
+
 // === Description and files ===
 //
 // Written once each, in that order, before the first part: the description

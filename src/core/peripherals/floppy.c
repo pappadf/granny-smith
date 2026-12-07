@@ -1390,7 +1390,15 @@ static void floppy_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     floppy_delete(state);
 }
-static const object_build_ops_t floppy_build = {.construct = floppy_build_construct, .destroy = floppy_build_destroy};
+// What the controller's construct makes: its controller view and its drives
+static void floppy_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "controller", &floppy_controller_class, NULL);
+    for (int i = 0; i < NUM_DRIVES; i++)
+        object_emit_entry(e, "drive", i, &floppy_drive_class, NULL);
+}
+static const object_build_ops_t floppy_build = {
+    .construct = floppy_build_construct, .destroy = floppy_build_destroy, .made = floppy_build_made};
 
 // The controller's drives as core asks them (floppy_role_ops_t).
 static int floppy_role_insert(void *self, int drive, image_t *disk) {

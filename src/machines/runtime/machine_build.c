@@ -41,6 +41,7 @@ struct object_emit {
     char path[BUILD_PATH_MAX]; // a dry run: the parent's path
     machine_describe_fn describe;
     void *ud;
+    bool made; // a dry run under an object a construct makes (object_build_ops_t.made)
 };
 
 // A child's path in a dry run: the parent's, then ".name" or ".name[index]".
@@ -160,7 +161,7 @@ static void build_object(config_t *cfg, struct object *parent, struct object *em
 static void emit(struct object_emit *e, const char *place, const char *name, const char *collection, int index,
                  const class_desc_t *cls, const object_build_ops_t *ops, size_t params_size, const void *params) {
     if (e->describe) {
-        struct object_emit child = {.describe = e->describe, .ud = e->ud};
+        struct object_emit child = {.describe = e->describe, .ud = e->ud, .made = e->made};
         char placed[BUILD_PATH_MAX];
         if (place && snprintf(placed, sizeof placed, "machine.%s", place) >= (int)sizeof placed) {
             GS_ASSERTF(false, "build: the place '%s' is too long", place);
@@ -168,9 +169,14 @@ static void emit(struct object_emit *e, const char *place, const char *name, con
         }
         if (!child_path(child.path, place ? placed : e->path, collection ? collection : name, collection ? index : -1))
             return;
-        e->describe(e->ud, child.path, cls, ops && ops->life ? ops->life : cls ? cls->life : NULL, params);
+        e->describe(e->ud, child.path, cls, ops && ops->life ? ops->life : cls ? cls->life : NULL, params, e->made);
         if (ops && ops->children)
             ops->children(params, &child);
+        if (ops && ops->made) {
+            struct object_emit made = child;
+            made.made = true;
+            ops->made(params, &made);
+        }
         return;
     }
     // A placed child is built where it ends up when that node exists already
@@ -280,7 +286,7 @@ static void describe_described_one(const char *path, void *ud) {
     struct describe_described *d = ud;
     image_params_t p;
     snprintf(p.path, sizeof p.path, "%s", path);
-    d->fn(d->ud, path, &image_class, image_class.life, &p);
+    d->fn(d->ud, path, &image_class, image_class.life, &p, false);
 }
 
 struct object *machine_build_child(config_t *cfg, struct object *parent, const char *name, const class_desc_t *cls,
@@ -342,10 +348,10 @@ struct consistency {
     bool ok;
 };
 static void consistency_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
-                            const void *params) {
+                            const void *params, bool made) {
     (void)params, (void)life;
     struct consistency *c = ud;
-    if (!c->ok)
+    if (!c->ok || made)
         return;
     if (c->at >= c->cfg->n_built) {
         GS_ASSERTF(false, "build: the dry run lists '%s', which the build did not make", path);
@@ -562,6 +568,11 @@ void machine_describe(const object_build_ops_t *family, const void *params, cons
     struct object_emit e = {.describe = fn, .ud = ud};
     snprintf(e.path, sizeof e.path, "machine");
     family->children(params, &e);
+    if (family->made) {
+        struct object_emit m = e;
+        m.made = true;
+        family->made(params, &m);
+    }
     struct describe_described d = {.fn = fn, .ud = ud};
     described_each(desc, describe_described_one, &d);
 }
@@ -577,14 +588,32 @@ struct validate {
     // The invariants of the classes the description builds, each once
     const check_invariant_t *invariants[VALIDATE_INVARIANTS_MAX];
     int n_invariants;
+    // Every object the description makes, by path: what the index may name
+    char (*paths)[BUILD_PATH_MAX];
+    int n_paths, cap_paths;
 };
+
+static void validate_note_path(struct validate *v, const char *path) {
+    if (v->n_paths == v->cap_paths) {
+        int cap = v->cap_paths ? v->cap_paths * 2 : 256;
+        char(*p)[BUILD_PATH_MAX] = realloc(v->paths, (size_t)cap * sizeof *p);
+        if (!p) {
+            v->ok = false;
+            return;
+        }
+        v->paths = p;
+        v->cap_paths = cap;
+    }
+    snprintf(v->paths[v->n_paths++], BUILD_PATH_MAX, "%s", path);
+}
 
 // One object a build would make: a class that saves a block must find its
 // block in the index, and the block must be one the class can read (its
 // check, which may emit facts for the invariants across blocks).
 static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
-                         const void *params) {
+                         const void *params, bool made) {
     struct validate *v = ud;
+    validate_note_path(v, path);
     for (const check_invariant_t *inv = life ? life->invariants : NULL; inv && inv->holds; inv++) {
         bool seen = false;
         for (int i = 0; i < v->n_invariants && !seen; i++)
@@ -592,8 +621,9 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
         if (!seen && v->n_invariants < VALIDATE_INVARIANTS_MAX)
             v->invariants[v->n_invariants++] = inv;
     }
-    // An object whose block depends on what it holds is checked as it loads
-    if (!life || !life->save || !life->load || life->has_block)
+    // An object whose block depends on what it holds, and one a construct
+    // makes (what it holds is its owner's to say), is checked as it loads
+    if (!life || !life->save || !life->load || life->has_block || made)
         return;
     if (!checkpoint_has_part(v->cp, path)) {
         LOG(0, "Error: the checkpoint has no block for '%s', which the machine it describes has", path);
@@ -612,6 +642,19 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
     if (!v.facts)
         return false;
     machine_describe(family, params, desc, validate_one, &v);
+    // The objects the description implies are exactly the paths in the
+    // index: a block for an object it does not make is a file of another
+    // machine, or a damaged one
+    for (uint32_t i = 0; i < checkpoint_part_count(cp); i++) {
+        const char *part = checkpoint_part_name(cp, i);
+        bool known = false;
+        for (int k = 0; k < v.n_paths && !known; k++)
+            known = strcmp(v.paths[k], part) == 0;
+        if (!known) {
+            LOG(0, "Error: the checkpoint's block '%s' belongs to no object of the machine it describes", part);
+            v.ok = false;
+        }
+    }
     // Every invariant across blocks, over the facts the checks emitted
     for (int i = 0; v.ok && i < v.n_invariants; i++) {
         char why[256] = "";
@@ -621,6 +664,7 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
         }
     }
     check_facts_free(v.facts);
+    free(v.paths);
     return v.ok && !checkpoint_has_error(cp);
 }
 

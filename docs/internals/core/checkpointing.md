@@ -304,12 +304,15 @@ before anything is built.
    same capture fingerprint, and a reused delta's `.delta` and `.journal`
    must exist, the delta at the commit generation the checkpoint recorded);
    and, from the dry run of the build (`machine_describe`, which lists the
-   media the description carries with the rest), `machine_validate`: a
-   block for every object the description builds that has one, each
-   accepted by its class's `check`; no block outside the objects it builds
-   (a part must be an object's, or under one: a bay's block is under its
-   controller); and every invariant across blocks over the facts the checks
-   emitted. A failure here leaves the running machine as it was.
+   media the description carries with the rest, and the objects a
+   construct makes itself -- a SCSI bus and its `device[n]` bays, a floppy
+   controller's `drive[n]`, an ADB bus node, the G3's ATAPI back end --
+   from each build's `made` hook), `machine_validate`: a block for every
+   object the description builds that has one, each accepted by its
+   class's `check`; every part the index names is exactly one of the dry
+   run's paths (a block of no object the description makes is a file of
+   another machine, or a damaged one); and every invariant across blocks
+   over the facts the checks emitted. A failure here leaves the running machine as it was.
 2. **Destroy** the running machine (`system_replace_begin`: emits
    `machine_replacing`, waits for a quick publish in flight, closes its
    disks), then bring each ejected medium the description lists to the

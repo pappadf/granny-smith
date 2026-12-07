@@ -69,8 +69,10 @@ void machine_build_fail(const char *why);
 // makes them).
 // `life` is what saves the object's block: its build operations' where they
 // carry one, else its class's.
+// `made`: an object a construct makes itself (object_build_ops_t.made),
+// which the engine does not build.
 typedef void (*machine_describe_fn)(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
-                                    const void *params);
+                                    const void *params, bool made);
 void machine_describe(const object_build_ops_t *family, const void *params, const machine_desc_t *desc,
                       machine_describe_fn fn, void *ud);
 

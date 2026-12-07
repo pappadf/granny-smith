@@ -729,7 +729,21 @@ static void ata_build_destroy(void *state, config_t *cfg) {
         scsi_delete(a->atapi);
     free(a);
 }
-static const object_build_ops_t ata_build = {.construct = ata_build_construct, .destroy = ata_build_destroy};
+// What the controller's construct makes: the ATAPI back end (a SCSI bus of
+// its own, `atapi`) and each channel's unit bays
+static void ata_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    scsi_made(e, "atapi", false);
+    for (int c = 0; c < 2; c++) {
+        object_emit_entry(e, "channel", c, &ata_channel_class, NULL);
+        char name[32];
+        snprintf(name, sizeof name, "channel[%d].device", c);
+        for (int d = 0; d < 2; d++)
+            object_emit_entry(e, name, d, &ata_device_class, NULL);
+    }
+}
+static const object_build_ops_t ata_build = {
+    .construct = ata_build_construct, .destroy = ata_build_destroy, .made = ata_build_made};
 
 const class_desc_t gos_ata_class = {
     .build = &ata_build,
