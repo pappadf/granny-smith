@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mailbox");
+LOG_CLASS(Shell);
 
 // The I/O worker's completions wake the emulator thread the way a request
 // does: on REQ_HEAD, where the idle wait parks.
@@ -473,6 +473,40 @@ bool mailbox_emit(mailbox_t *m, uint32_t kind, const char *json) {
     uint8_t *p = mbx_payload(&m->evt, at);
     WR_LE32(p + 4 * GS_MBX_EVENT_JSON_LEN, n);
     memcpy(p + 4 * GS_MBX_EVENT_WORDS, json, n);
+    stat_add(m, GS_MBX_C_STAT_EVENTS, 1);
+    mbx_publish(&m->evt);
+    platform_wake(&m->ctrl[GS_MBX_C_EVT_HEAD]);
+    return true;
+}
+
+bool mailbox_emit_record(mailbox_t *m, const void *msg, uint32_t n) {
+    uint32_t len = MBX_HDR_BYTES + 4u * GS_MBX_EVENT_WORDS + ((n + 3u) & ~3u);
+    if (len > mailbox_record_max()) {
+        stat_add(m, GS_MBX_C_STAT_DROPPED, 1);
+        return false;
+    }
+    uint32_t at;
+    for (;;) {
+        if (mbx_load(m->ctrl, GS_MBX_C_STATUS) != GS_MBX_STATUS_ATTACHED) {
+            stat_add(m, GS_MBX_C_STAT_DROPPED, 1);
+            return false;
+        }
+        at = mbx_reserve(&m->evt, GS_MBX_EVT_LREC, len);
+        if (at != UINT32_MAX)
+            break;
+        // Full: publish what is written so the page can take it, then wait
+        // for the reader to move its tail (rechecking the status now and
+        // then: a page that goes away leaves nobody to wait for)
+        uint32_t tail = mbx_load(m->evt.ctrl, m->evt.tail_word);
+        mbx_publish(&m->evt);
+        platform_wake(&m->ctrl[GS_MBX_C_EVT_HEAD]);
+        platform_wait(&m->ctrl[m->evt.tail_word], tail, 100);
+    }
+    uint8_t *p = mbx_payload(&m->evt, at);
+    WR_LE32(p + 4 * GS_MBX_EVENT_JSON_LEN, n);
+    memcpy(p + 4 * GS_MBX_EVENT_WORDS, msg, n);
+    if ((n & 3u) != 0)
+        memset(p + 4 * GS_MBX_EVENT_WORDS + n, 0, 4u - (n & 3u));
     stat_add(m, GS_MBX_C_STAT_EVENTS, 1);
     mbx_publish(&m->evt);
     platform_wake(&m->ctrl[GS_MBX_C_EVT_HEAD]);

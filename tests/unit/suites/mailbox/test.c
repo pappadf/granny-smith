@@ -42,6 +42,34 @@ void platform_wake(volatile uint32_t *word) {
     g_notified++;
 }
 
+// The page taking records while the core waits for room: platform_wait
+// consumes the oldest event record (counted) when record_wait_takes is set
+static bool g_wait_takes;
+static int g_waits;
+static uint32_t g_taken_seq[4096];
+static int g_taken;
+int platform_wait(volatile uint32_t *word, uint32_t expect, uint32_t timeout_ms) {
+    (void)word, (void)expect, (void)timeout_ms;
+    g_waits++;
+    if (!g_wait_takes)
+        return -1;
+    for (;;) {
+        uint32_t head = mbx_load(g_ctrl, GS_MBX_C_EVT_HEAD);
+        mbx_rec_t rec;
+        if (mbx_next(&g_evt, head, &rec) <= 0)
+            return -1;
+        if (rec.kind == MBX_R_PAD) {
+            mbx_consume(&g_evt, &rec);
+            continue;
+        }
+        const uint8_t *pl = mbx_rec_payload(&g_evt, &rec);
+        if (g_taken < 4096)
+            g_taken_seq[g_taken++] = RD_LE32(pl + 4 * GS_MBX_EVENT_WORDS);
+        mbx_consume(&g_evt, &rec);
+        return 0;
+    }
+}
+
 // The stub leaf: answers {"path": <path>, "args": <args or null>}; a path
 // starting with "fail" returns -1 with an error document; a path starting
 // with "big:N" answers N bytes of 'x'.
@@ -594,6 +622,47 @@ TEST(a_flood_of_log_events_leaves_half_the_ring_for_other_events) {
     while (mailbox_emit(&g_m, GS_MBX_EVT_STATE, big))
         others++;
     ASSERT_TRUE(others >= 1);
+}
+
+// Log records (EVT_LREC) are never dropped: when the ring is full the core
+// waits for the page to take some, and every record arrives, in order.
+TEST(a_full_ring_makes_log_records_wait_never_drop) {
+    fresh();
+    g_wait_takes = true;
+    g_waits = 0;
+    g_taken = 0;
+    uint8_t msg[1000];
+    memset(msg, 'r', sizeof msg);
+    const int total = 400; // several rings' worth
+    for (int i = 0; i < total; i++) {
+        WR_LE32(msg, (uint32_t)i);
+        ASSERT_TRUE(mailbox_emit_record(&g_m, msg, sizeof msg));
+    }
+    g_wait_takes = false;
+    ASSERT_TRUE(g_waits > 0);
+    ASSERT_EQ_INT(g_ctrl[GS_MBX_C_STAT_DROPPED], 0);
+    // What the waits took, then what is left, is every record in order.
+    int next = 0;
+    for (int i = 0; i < g_taken; i++)
+        ASSERT_EQ_INT((int)g_taken_seq[i], next++);
+    uint8_t buf[1100];
+    uint32_t len;
+    uint32_t kind;
+    while ((kind = take_any(buf, sizeof buf, &len)) != 0) {
+        ASSERT_EQ_INT(kind, GS_MBX_EVT_LREC);
+        ASSERT_EQ_INT((int)RD_LE32(buf + 4 * GS_MBX_EVENT_JSON_LEN), (int)sizeof msg);
+        ASSERT_EQ_INT((int)RD_LE32(buf + 4 * GS_MBX_EVENT_WORDS), next++);
+    }
+    ASSERT_EQ_INT(next, total);
+}
+
+// With nobody attached a record is dropped and counted, not waited for.
+TEST(a_log_record_with_no_page_attached_is_dropped) {
+    fresh();
+    mbx_store(g_ctrl, GS_MBX_C_STATUS, GS_MBX_STATUS_LOST);
+    uint8_t msg[16] = {0};
+    ASSERT_TRUE(!mailbox_emit_record(&g_m, msg, sizeof msg));
+    ASSERT_EQ_INT(g_ctrl[GS_MBX_C_STAT_DROPPED], 1);
 }
 
 // A drain steps the active job once; finished jobs are answered with the
@@ -1356,6 +1425,8 @@ int main(void) {
     RUN(an_event_is_published_at_once_and_ordered_before_the_result);
     RUN(an_event_with_no_room_is_dropped_and_counted_never_blocking);
     RUN(a_flood_of_log_events_leaves_half_the_ring_for_other_events);
+    RUN(a_full_ring_makes_log_records_wait_never_drop);
+    RUN(a_log_record_with_no_page_attached_is_dropped);
     RUN(a_script_runs_as_a_job_and_answers_the_prompt);
     RUN(cancel_and_mode_stop_are_answered_and_stop_only_the_owner);
     RUN(the_in_process_client_posts_and_reads_like_the_page);

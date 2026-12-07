@@ -26,7 +26,7 @@ import {
 } from './mailboxRing';
 
 export const MAGIC = 0x47534d42; // 'GSMB'
-export const VERSION = 9;
+export const VERSION = 10;
 
 // Control-block word indices (Int32Array view at the control base).
 export const C_MAGIC = 0;
@@ -65,6 +65,7 @@ export const EVT_PROGRESS = 17;
 export const EVT_STATE = 18;
 export const EVT_NOTIFY = 19;
 export const EVT_LOG = 20;
+export const EVT_LREC = 21; // a log record message (src/core/debug/log_wire.h): {len} + bytes
 
 // REQ_EVAL payload words: {id, client, deadline_ms, path_len, args_len} + path + args.
 // REQ_SCRIPT payload words: {id, client, deadline_ms, src_len} + src.
@@ -108,6 +109,8 @@ const READ_SLICE_MS = 8;
 
 // A core event as it comes off the ring: the record kind and its JSON text.
 export type EventListener = (kind: number, json: string) => void;
+// Takes one log record message (EVT_LREC; src/core/debug/log_wire.h), a copy
+export type RecordListener = (msg: Uint8Array) => void;
 
 // An I/O job's progress: `done` of `total` (bytes, files; 0 when unknown).
 export type ProgressListener = (done: number, total: number) => void;
@@ -162,6 +165,7 @@ export class Mailbox {
   private reading = false;
   private onLost: ((why: string) => void) | null = null;
   private readonly listeners = new Set<EventListener>();
+  private readonly recordListeners = new Set<RecordListener>();
   private readonly liveHeap: HeapAccessor;
 
   // Binds to the control block at `ctrlPtr` in `heap`.  Throws on a MAGIC
@@ -236,6 +240,17 @@ export class Mailbox {
     void this.readLoop();
     return () => {
       this.listeners.delete(cb);
+    };
+  }
+
+  // Subscribes to the core's log records (EVT_LREC).  The core waits while
+  // the ring is full, so a record listener must keep up; the loop runs for as
+  // long as anyone listens.  Returns the unsubscribe.
+  onRecord(cb: RecordListener): () => void {
+    this.recordListeners.add(cb);
+    void this.readLoop();
+    return () => {
+      this.recordListeners.delete(cb);
     };
   }
 
@@ -422,7 +437,7 @@ export class Mailbox {
     this.reading = true;
     try {
       let sliceStart = performance.now();
-      while ((this.pending.size > 0 || this.listeners.size > 0) && !this.failed) {
+      while ((this.pending.size > 0 || this.listeners.size > 0 || this.recordListeners.size > 0) && !this.failed) {
         const head = Atomics.load(this.ctrl, C_EVT_HEAD) >>> 0;
         if (head === this.rd) {
           if (Atomics.load(this.ctrl, C_STATUS) === STATUS_LOST) {
@@ -501,6 +516,19 @@ export class Mailbox {
             cb(rec.kind, json);
           } catch (e) {
             console.error('mailbox event listener failed:', e);
+          }
+        }
+      } else if (rec.kind === EVT_LREC) {
+        const p = rec.payload;
+        const n = getU32(this.evt.u8, p + 4 * EVENT_JSON_LEN);
+        if (this.recordListeners.size > 0) {
+          const msg = this.evt.u8.slice(p + 4 * EVENT_WORDS, p + 4 * EVENT_WORDS + n);
+          for (const cb of this.recordListeners) {
+            try {
+              cb(msg);
+            } catch (e) {
+              console.error('mailbox record listener failed:', e);
+            }
           }
         }
       } else if (rec.kind !== R_PAD) {
