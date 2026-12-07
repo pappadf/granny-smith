@@ -147,7 +147,6 @@ The soft-float core is built on portable 128-bit integer helpers:
 
 - `uint128_add()` / `uint128_sub()` — 128-bit unsigned add/subtract
 - `uint64_mul128()` — 64×64→128 unsigned multiply. Uses `__uint128_t` when available (GCC/Clang on 64-bit hosts), with a portable four-32×32 fallback for Emscripten/WASM.
-- `uint128_shr()` / `uint128_shl()` — 128-bit shift right/left
 - `uint128_shr_sticky()` — right shift with sticky bit (shifted-out nonzero bits OR into LSB)
 
 These primitives ensure identical behavior across x86-64, aarch64, and WebAssembly targets.
@@ -163,7 +162,7 @@ All arithmetic operates on `fpu_unpacked_t` values using pure integer algorithms
 | `fpu_op_mul()` | Multiply: full 128×128→256-bit mantissa product (four 64×64 partial products); top 128 bits kept, the rest folded into sticky |
 | `fpu_op_div()` | Division via iterative shift-and-subtract over the full mantissas (64-bit divisors, every register operand, on a 64-bit remainder; 128-bit internal divisors on a 128-bit one), correctly rounded with an exact sticky bit; unnormal operands are normalized first |
 | `fpu_op_sqrt()` | Square root: exact integer `floor(sqrt)` of the 128-bit mantissa by integer Newton-Raphson (no host `sqrt()`), remainder encoded for correct rounding |
-| `fpu_op_rem()` / `fpu_op_mod()` | IEEE remainder (FREM) / modulo (FMOD) with quotient in FPSR |
+| FREM / FMOD (opmodes `$25` / `$21`, in the dyadic dispatch) | IEEE remainder (FREM) / modulo (FMOD) by iterative shift-and-subtract, with the quotient in FPSR |
 | `fpu_normalize()` | Shift mantissa left until J-bit set, decrementing exponent |
 
 Each function handles special cases (NaN propagation, infinity arithmetic, zero rules) before performing the mantissa computation.

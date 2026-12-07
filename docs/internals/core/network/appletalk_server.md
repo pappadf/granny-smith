@@ -2829,12 +2829,14 @@ carried: they name a volume only inside the session that opened it, and a
 reconnecting client opens the volume again. What must outlive a restart --
 the CNIDs aliases store -- lives in each share's catalog on the host (§4.1).
 
-A load builds the new machine while the old one still runs, off the cable:
-its timers are registered with its own scheduler, and nothing else changes.
-Only when the build is complete and the new machine becomes the active one
-does its connection take the cable, and the old one's sessions close. If the
-load fails, the new connection was never plugged in, and the running
-machine's sessions carry on untouched.
+A load first validates the checkpoint with the running machine untouched;
+a load refused there changes nothing, and the running machine's sessions
+carry on. Once it is valid, the running machine is destroyed -- its
+connection leaves the cable and its sessions close -- and the saved machine
+is built in its place, its connection off the cable until the machine
+becomes the active one (`system_install`). A failure after the destroy (the
+host out of memory, a file gone between the check and the open) leaves no
+machine, and nothing on the cable.
 
 ---
 
