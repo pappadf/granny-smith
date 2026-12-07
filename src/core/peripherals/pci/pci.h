@@ -288,6 +288,8 @@ bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_o
 // Central is.
 void pci_assert_irq(pci_device_t *dev);
 void pci_deassert_irq(pci_device_t *dev);
+// A load puts the request's level back without telling the receiver.
+void pci_restore_irq(pci_device_t *dev, bool level);
 
 // === Bus mastering ==========================================================
 //
