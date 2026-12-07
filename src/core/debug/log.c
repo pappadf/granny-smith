@@ -480,8 +480,7 @@ typedef struct {
     bool truncated; // an allocation failed and text was dropped
 } line_buf_t;
 
-#define LB_INIT(stack)                                                                                                 \
-    { .p = (stack), .len = 0, .cap = sizeof(stack), .heap = false, .truncated = false }
+#define LB_INIT(stack) {.p = (stack), .len = 0, .cap = sizeof(stack), .heap = false, .truncated = false}
 
 // Makes room for `need` more characters plus the NUL; false on OOM
 static bool lb_reserve(line_buf_t *b, size_t need) {

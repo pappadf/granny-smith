@@ -124,7 +124,7 @@ void arg_doc_text(const arg_decl_t *a, char *buf, size_t size);
 
 // A required string argument naming a VFS path.
 #define ARG_PATH(arg_name, arg_doc)                                                                                    \
-    { .name = (arg_name), .kind = VK_STRING, .presentation_flags = VFLAG_PATH, .doc = (arg_doc) }
+    {.name = (arg_name), .kind = VK_STRING, .presentation_flags = VFLAG_PATH, .doc = (arg_doc)}
 
 // === Function pointer types ==================================================
 //
@@ -675,8 +675,7 @@ typedef struct object_cache {
     int n, cap;
 } object_cache_t;
 
-#define OBJECT_CACHE(entry_cls, entry_name)                                                                            \
-    { .cls = (entry_cls), .name = (entry_name) }
+#define OBJECT_CACHE(entry_cls, entry_name) {.cls = (entry_cls), .name = (entry_name)}
 
 struct object *object_cache_at(object_cache_t *c, int index, void *data); // find or make
 struct object *object_cache_key(object_cache_t *c, const char *key, void *data); // find or make
