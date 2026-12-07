@@ -203,8 +203,11 @@ each hit calls it non-yieldably, and false, nil, 0 and none are false, an
 error true (so a typo does not swallow hits).  `gs.shell_template` compiles
 a template once: `${expr}` and `${expr:08x}` as in `F`, `$name` and a bare
 tree path keeping the tree's text, the per-fire bindings `value` and `addr`
-reading as hex and `size` as a number.  `shell.expand(text)` expands one
-against the globals.  An alias is read when the code runs, so adding or
+reading as hex and `size` as a number.  `gs.template_check` (C:
+`gs_lua_template_check`) compiles one and says why it does not, which
+`machine.debug.logpoints.add` refuses; a `${}` that fails only when it runs
+reads as `error: <why>`, the chunk name and line stripped.
+`shell.expand(text)` expands one against the globals.  An alias is read when the code runs, so adding or
 removing one takes effect at once.
 
 ## Interrupts and failures

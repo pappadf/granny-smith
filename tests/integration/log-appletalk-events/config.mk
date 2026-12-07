@@ -4,11 +4,12 @@
 # the volume list), run with every class under `appletalk` at level 3 into a
 # JSON-lines file and the cable captured to pcapng.  check.py then reads the
 # file: each layer logs its own events, the events of one frame share `pkt`,
-# requests are spans their replies end, and each layer's span sits inside the
-# one below it (an AFP call in its ASP command, that in its ATP transaction).
+# requests are spans their replies end, and spans nest from the top: an AFP
+# call holds its ASP command, that its ATP transaction, that its frames and
+# their RTS/CTS handshakes.
 
 TEST_NAME := AppleTalk log events
-TEST_DESC := AppleShare mount with appletalk logging at level 3: frames, DDP, ATP, ASP and AFP events, spans and the pcapng capture.
+TEST_DESC := AppleShare mount with appletalk logging at level 3: frames, DDP, ATP, ASP and AFP events, spans nested AFP > ASP > ATP > frames, and the pcapng capture.
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 

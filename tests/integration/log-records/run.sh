@@ -22,4 +22,4 @@ if [ $status -ne 0 ] || ! grep -q "log-records: done" "$LOG"; then
     tail -20 "$LOG"
     exit 1
 fi
-python3 check.py "$WORK_DIR/scsi.jsonl" "$WORK_DIR/lp.jsonl"
+python3 check.py "$WORK_DIR/scsi.jsonl" "$WORK_DIR/lp.jsonl" "$WORK_DIR/input.jsonl"

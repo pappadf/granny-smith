@@ -113,6 +113,10 @@ uint32_t debug_mac_xlate(uint32_t addr);
 // watch's Mac OS detectors (watch.c) apply only then.
 bool debug_mac_os_running(void);
 
+// The guest's cursor (MTemp, h then v) while Mac OS runs: false, leaving
+// *x and *y alone, when it does not (debug_mac_os_running).
+bool debug_mac_cursor(int *x, int *y);
+
 struct breakpoint;
 typedef struct breakpoint breakpoint_t;
 

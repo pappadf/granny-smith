@@ -359,9 +359,12 @@ int system_input_key_raw(uint8_t byte) {
 int system_input_mouse_move(int x, int y, const char *mode) {
     if (!global_emulator)
         return -1;
-    host_input_log_mouse(global_emulator->host_input, HOST_MOUSE_MOVE, x, y, mode);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
+    // x, y are a delta in the relative modes; an input controller (the
+    // Lisa's COPS) takes a position only in "global" (mouse.h)
+    bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : input_mouse_mode_parse(mode) == MOUSE_ROUTE_HW;
+    host_input_log_mouse(global_emulator->host_input, HOST_MOUSE_MOVE, x, y, mode, relative);
     if (ops)
         return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
     mouse_route_t route = input_mouse_mode_parse(mode);
@@ -372,7 +375,7 @@ int system_input_mouse_move(int x, int y, const char *mode) {
 int system_input_mouse_button(bool down, const char *mode) {
     if (!global_emulator)
         return -1;
-    host_input_log_mouse(global_emulator->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode);
+    host_input_log_mouse(global_emulator->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode, false);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     if (ops)

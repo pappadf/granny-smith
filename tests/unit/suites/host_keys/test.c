@@ -76,6 +76,20 @@ TEST(ascii_resolves_with_shift) {
     ASSERT_EQ_INT(host_keymap_ascii_to_adb((char)0xA7, &shift), -1);
 }
 
+// A keycode's name, for the key records: a key name, the character, the
+// DOM code or the hex form, and every one reads back as the same key
+TEST(every_keycode_has_a_name_that_reads_back) {
+    char buf[24];
+    ASSERT_TRUE(strcmp(host_keymap_adb_to_name(0x00, buf, sizeof buf), "a") == 0);
+    ASSERT_TRUE(strcmp(host_keymap_adb_to_name(0x24, buf, sizeof buf), "return") == 0);
+    ASSERT_TRUE(strcmp(host_keymap_adb_to_name(0x3B, buf, sizeof buf), "left") == 0);
+    ASSERT_TRUE(strcmp(host_keymap_adb_to_name(0x38, buf, sizeof buf), "shift") == 0);
+    ASSERT_TRUE(strcmp(host_keymap_adb_to_name(0x64, buf, sizeof buf), "F8") == 0);
+    ASSERT_TRUE(strcmp(host_keymap_adb_to_name(0x29, buf, sizeof buf), ";") == 0);
+    for (int code = 0; code <= 0x7F; code++)
+        ASSERT_EQ_INT(host_keymap_name_to_adb(host_keymap_adb_to_name(code, buf, sizeof buf)), code);
+}
+
 // --- The DOM table --------------------------------------------------------
 
 TEST(dom_codes_map_to_adb_raw_codes) {
@@ -269,6 +283,7 @@ TEST(release_all_lets_go_of_everything_but_caps_lock) {
 int main(void) {
     RUN(names_reach_every_key_in_the_table);
     RUN(ascii_resolves_with_shift);
+    RUN(every_keycode_has_a_name_that_reads_back);
     RUN(dom_codes_map_to_adb_raw_codes);
     RUN(the_extended_keyboard_block_is_mapped);
     RUN(every_key_a_lisa_has_survives);

@@ -198,7 +198,7 @@ static DEF_METHOD(log_method_set) {
 
     if (cls) {
         if (!log_gate_for_class(cls))
-            return val_err("log.set: no class '%s' logs (log.levels{all=true} lists them)", cls);
+            return val_err("log.set: no class '%s' logs (log.levels all=true lists them)", cls);
         if (log_set_class(cls, &s) != 0)
             return set_error("class", cls, &s);
         summary_t t = {0};

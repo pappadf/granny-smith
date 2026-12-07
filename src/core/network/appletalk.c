@@ -158,6 +158,7 @@ typedef struct {
     uint8_t trel_hint;
     uint32_t release_generation;
     uint32_t span; // the transaction's log span: a retransmitted request repeats it
+    uint32_t parent; // the span its handler opened around it (atp_packet_t.parent)
     atp_resp_packet_cache_t packets[ATP_MAX_RESPONSE_FRAGMENTS];
 } atp_xo_entry_t;
 
@@ -515,6 +516,10 @@ static uint32_t s_parent;
 // takes it as its transaction's span (s_in_pkt: the packet it is for)
 static uint32_t s_in_pkt;
 static uint32_t s_in_span;
+// The span a node's lapRTS reserved for the request its frame will carry
+// (llap_in_rts_parent), taken or dropped by that frame
+static uint32_t s_rts_node;
+static uint32_t s_rts_span;
 
 // Numbers a new packet: a frame in, or a datagram or control frame out
 static uint32_t pkt_new(void) {
@@ -901,6 +906,47 @@ static void atalk_drop(atalk_conn_t *c, atalk_drop_t kind, const char *fmt, ...)
     log_event_in(&llap_ev_drop, atalk_llap_object(), s_parent, (unsigned)s_pkt, (unsigned)kind, (const char *)msg);
 }
 
+// The parent of a node's lapRTS to us, and of the lapCTS that answers it:
+// the transaction of the frame it announces, which has not arrived yet.  An
+// exactly-once request of ours to the node still waiting for its response
+// (a tickle, at-least-once, never gets one), or a response of ours whose
+// release it owes, is the likely one; otherwise the frame will open a
+// transaction, whose span is reserved now for that frame's request to take
+// (inbound_frame_parent).  A frame that turns out to be neither (an ADSP
+// datagram, a stray retransmission) leaves its lapRTS naming a reservation
+// no transaction took.
+static uint32_t llap_in_rts_parent(atalk_conn_t *c, uint8_t src) {
+    s_rts_span = 0;
+    if (!log_event_on(&llap_ev_frame) || !log_event_on(&atp_ev_treq))
+        return 0;
+    for (int i = 0; i < ATP_MAX_OUTGOING; i++) {
+        const atp_request_handle_t *req = &c->atp_requests[i];
+        if (req->in_use && req->xo && req->span && req->dest.node == src && req->pending_bitmap)
+            return req->span;
+    }
+    for (int i = 0; i < ATP_MAX_XO_CACHE; i++) {
+        const atp_xo_entry_t *e = &c->xo_entries[i];
+        if (e->in_use && e->span && e->response_ready && e->requester_node == src)
+            return e->span;
+    }
+    s_rts_node = src;
+    return s_rts_span = log_span_new();
+}
+
+// The parent of an inbound control frame: a lapRTS to us (and so the CTS
+// we answer with) as llap_in_rts_parent says, a lapCTS the frame of ours
+// it clears.  0 for anything else.
+static uint32_t llap_in_control_parent(atalk_conn_t *c, const uint8_t *buf) {
+    if (buf[0] != ATALK_HOST_NODE)
+        return 0;
+    if (buf[2] == LLAP_RTS)
+        return llap_in_rts_parent(c, buf[1]);
+    if (buf[2] == LLAP_CTS && c->llap_rts.rts_out && c->llap_rts.count > 0 &&
+        buf[1] == c->llap_rts.q[c->llap_rts.head].dst)
+        return c->llap_rts.q[c->llap_rts.head].parent;
+    return 0;
+}
+
 static void llap_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
     llap_header_t header;
 
@@ -908,12 +954,14 @@ static void llap_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
         return; // the stack is detached from the link
     pkt_new();
     atalk_capture_frame(ATALK_PORT_LOCALTALK, buf, len, (double)atalk_now_ns());
-    if (len >= LLAP_HEADER_SIZE)
-        log_frame(s_pkt,
-                  buf[2] == LLAP_DDP_SHORT
-                      ? inbound_frame_parent(c, buf + LLAP_HEADER_SIZE, len - LLAP_HEADER_SIZE, false)
-                      : 0,
-                  ATALK_DIR_IN, buf[1], buf[0], llap_frame_type(buf[2]), len, ATALK_PORT_LOCALTALK);
+    // The transaction the frame belongs to; a lapRTS's is its CTS's too
+    uint32_t parent = 0;
+    if (len >= LLAP_HEADER_SIZE) {
+        parent = buf[2] == LLAP_DDP_SHORT
+                     ? inbound_frame_parent(c, buf + LLAP_HEADER_SIZE, len - LLAP_HEADER_SIZE, false)
+                     : llap_in_control_parent(c, buf);
+        log_frame(s_pkt, parent, ATALK_DIR_IN, buf[1], buf[0], llap_frame_type(buf[2]), len, ATALK_PORT_LOCALTALK);
+    }
 
     // Short/malformed packets can arrive from the SCC during A/UX
     // initialization.
@@ -965,7 +1013,9 @@ static void llap_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
             cts.src = ATALK_HOST_NODE;
             cts.type = LLAP_CTS;
             LOG_LLAP(11, "LLAP send CTS to=%02X", (unsigned)cts.dst);
+            uint32_t prev = atalk_log_set_parent(parent);
             llap_send(c, &cts, NULL, 0);
+            atalk_log_set_parent(prev);
             llap_wire_reserve_for_peer(c);
         }
         break;
@@ -2746,6 +2796,7 @@ static int atp_xo_alloc(atalk_conn_t *c, const ddp_header_t *ddp, const atp_pack
             c->xo_entries[i].responder_socket = ddp->dst_socket;
             c->xo_entries[i].trel_hint = (uint8_t)(atp->ctl & 0x07);
             c->xo_entries[i].span = atp->span;
+            c->xo_entries[i].parent = atp->parent;
             // Start release timer immediately (Inside AppleTalk p. 9-17)
             atp_xo_schedule_release(c, &c->xo_entries[i]);
             LOG_ATP(10, "ATP: XO alloc slot=%d tid=0x%04X node=%u sock=%u->%u trel=%u", i, atp->tid, ddp->llap.src,
@@ -2943,6 +2994,7 @@ static int parse_atp(const uint8_t *buf, int len, atp_packet_t *atp) {
     atp->data = &buf[8];
     atp->data_len = len - 8;
     atp->span = 0;
+    atp->parent = 0;
     return 0;
 }
 
@@ -3043,29 +3095,38 @@ void atp_xo_forget(const ddp_header_t *request_ddp, const atp_packet_t *request_
 }
 
 // The span of the transaction an inbound ATP packet belongs to: an
-// exactly-once request's entry (a retransmitted request repeats its span,
-// and sets *retry), or our request a response answers; 0 when none is known
-static uint32_t atp_in_span(atalk_conn_t *c, const ddp_header_t *ddp, const atp_packet_t *atp, bool *retry) {
+// exactly-once request's entry (a retransmitted request repeats its span
+// and its parent, sets *retry), or our request a response answers; 0 when
+// none is known.  *parent: the span the transaction runs inside
+static uint32_t atp_in_span(atalk_conn_t *c, const ddp_header_t *ddp, const atp_packet_t *atp, bool *retry,
+                            uint32_t *parent) {
     uint8_t ctl_type = (uint8_t)(atp->ctl & 0xC0);
     *retry = false;
+    *parent = 0;
     if (ctl_type == ATP_CONTROL_TRESP) {
         atp_request_handle_t *req = atp_match_request(c, ddp, atp);
+        *parent = req ? req->parent : 0;
         return req ? req->span : 0;
     }
     int idx = atp_xo_find(c, atp->tid, ddp->llap.src, ddp->src_socket, ddp->dst_socket);
     if (idx < 0)
         return 0;
     *retry = ctl_type == ATP_CONTROL_TREQ;
+    *parent = c->xo_entries[idx].parent;
     return c->xo_entries[idx].span;
 }
 
 // The parent of an inbound frame whose DDP datagram (short or extended
 // header) starts at `d`: the ATP transaction it carries, as outbound frames
 // name theirs.  A new request's span is taken now, so the frame, its
-// datagram and the request share it.  0 for anything else.
+// datagram and the request share it -- the one its lapRTS reserved, when
+// that came from the same node (llap_in_rts_parent).  0 for anything else.
 static uint32_t inbound_frame_parent(atalk_conn_t *c, const uint8_t *d, size_t len, bool extended) {
     s_in_pkt = s_pkt;
     s_in_span = 0;
+    // A reservation serves only the frame its lapRTS announced: this one
+    uint32_t reserved = !extended && s_rts_node == d[-2] ? s_rts_span : 0;
+    s_rts_span = 0;
     size_t hdr = extended ? DDP_EXTENDED_HEADER_SIZE : DDP_SHORT_HEADER_SIZE;
     if (len < hdr + 8)
         return 0; // no ATP header
@@ -3090,9 +3151,10 @@ static uint32_t inbound_frame_parent(atalk_conn_t *c, const uint8_t *d, size_t l
     if (ddp.type != DDP_ATP || parse_atp(d + hdr, (int)(len - hdr), &atp) != 0)
         return 0;
     bool retry;
-    uint32_t span = atp_in_span(c, &ddp, &atp, &retry);
+    uint32_t parent;
+    uint32_t span = atp_in_span(c, &ddp, &atp, &retry, &parent);
     if (!span && (atp.ctl & 0xC0) == ATP_CONTROL_TREQ && log_event_on(&atp_ev_treq))
-        span = log_span_new();
+        span = reserved ? reserved : log_span_new();
     return s_in_span = span;
 }
 
@@ -3106,11 +3168,20 @@ static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf,
 
     if (log_event_on(&atp_ev_treq) || log_event_on(&atp_ev_tresp) || log_event_on(&atp_ev_trel)) {
         bool retry = false;
-        uint32_t span = atp_in_span(c, ddp, &atp, &retry);
-        // A new request takes the span its frame already named as parent
-        if (!span && ctl_type == ATP_CONTROL_TREQ && s_in_pkt == s_pkt)
-            span = s_in_span;
-        span = log_atp(ATALK_DIR_IN, ddp->llap.src, ATALK_HOST_NODE, buf, len, span, s_parent, retry);
+        uint32_t parent = 0;
+        uint32_t span = atp_in_span(c, ddp, &atp, &retry, &parent);
+        if (ctl_type == ATP_CONTROL_TREQ && !retry) {
+            // A new request takes the span its frame already named as
+            // parent, and runs inside the span its handler will open for it
+            if (!span && s_in_pkt == s_pkt)
+                span = s_in_span;
+            atp_handler_slot_t *slot = atp_find_handler_slot(ddp->dst_socket);
+            parent = slot && slot->handler.log_parent ? slot->handler.log_parent(ddp, &atp, slot->ctx) : s_parent;
+            atp.parent = parent;
+        } else if (ctl_type != ATP_CONTROL_TREQ) {
+            parent = s_parent;
+        }
+        span = log_atp(ATALK_DIR_IN, ddp->llap.src, ATALK_HOST_NODE, buf, len, span, parent, retry);
         if (ctl_type == ATP_CONTROL_TREQ)
             atp.span = span;
     }

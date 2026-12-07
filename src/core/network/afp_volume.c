@@ -473,6 +473,11 @@ static uint32_t afp_asp_command(void *ctx, uint16_t session_ref, uint8_t opcode,
     afp_use_server(prev);
     return r;
 }
+// The call span of the next command (asp_client_t.call_span)
+static uint32_t afp_asp_call_span(void *ctx) {
+    (void)ctx;
+    return afp_log_call_span();
+}
 static void afp_asp_close(void *ctx, uint16_t session_ref) {
     afp_server_t *prev = afp_use_server(ctx);
     afp_session_closed(session_ref);
@@ -503,6 +508,7 @@ static const asp_client_t k_afp_asp_client = {
     .on_open = afp_asp_open,
     .on_close = afp_asp_close,
     .on_command = afp_asp_command,
+    .call_span = afp_asp_call_span,
     .get_status = afp_asp_status,
     .open_forks = afp_asp_open_forks,
     .session_version = afp_asp_version,

@@ -29,6 +29,11 @@ typedef struct {
     // payload goes in `out` (at most `out_max` bytes), its length in *out_len.
     uint32_t (*on_command)(void *ctx, uint16_t session_ref, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
                            int out_max, int *out_len);
+    // A span id (log_span_new) for the call the next on_command logs, or 0
+    // when it logs none: the command's record names it as parent, since the
+    // call is the outer span, and on_command opens its call with it
+    // (asp_command_call_span), refused or not.  NULL: the client logs none.
+    uint32_t (*call_span)(void *ctx);
     // The service status block SPGetStatus returns (malloc'd; ASP frees it).
     // 0 on success.
     int (*get_status)(void *ctx, uint8_t **out, size_t *out_len);
@@ -64,6 +69,10 @@ void asp_service_close_sessions(int service);
 // The LLAP node of the workstation whose command is running now (0 outside
 // a command): the AFP call's sender, for its log events
 uint8_t asp_command_node(void);
+
+// The span id the running command's call opens with (asp_client_t's
+// call_span gave it), 0 outside a command or when the client logs no call
+uint32_t asp_command_call_span(void);
 
 // Replay every deferred command (the client's data arrived).  Safe to call
 // from inside a command: the replay then runs once that command is answered.

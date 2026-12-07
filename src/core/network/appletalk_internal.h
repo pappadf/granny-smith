@@ -167,6 +167,7 @@ typedef struct {
     const uint8_t *data; // borrowed, see above
     int data_len;
     uint32_t span; // a request's: its transaction's log span (log.h), 0 if not logged
+    uint32_t parent; // a request's: the span its handler opens for it (log_parent), 0 if none
 } atp_packet_t;
 
 // `atp` without its data: the copy to keep when only the header (TID, user
@@ -187,10 +188,12 @@ typedef struct {
 
 // Log context (appletalk.c).  Every frame in or out has a packet number, a
 // counter of the network, which the events of every layer that handles it
-// carry as `pkt`; atalk_log_pkt is the one being handled.  The parent span
-// is the innermost transaction open around the code running now (an ASP
-// command, an AFP call): ATP requests started under it record it as their
-// parent.  atalk_log_set_parent returns the previous one, to restore.
+// carry as `pkt`; atalk_log_pkt is the one being handled.  Spans nest from
+// the top: an AFP call contains the ASP command that carries it, which
+// contains its ATP transactions, which contain their frames.  The parent
+// span is the innermost transaction open around the code running now (an
+// ASP command): ATP requests started under it record it as their parent.
+// atalk_log_set_parent returns the previous one, to restore.
 uint32_t atalk_log_pkt(void);
 uint32_t atalk_log_parent(void);
 uint32_t atalk_log_set_parent(uint32_t span);
@@ -252,8 +255,14 @@ typedef struct {
     bool eom;
 } atp_response_packet_desc_t;
 
+// A server socket's handler.  log_parent (optional) is asked, before a new
+// request's treq record is written, for the span the handler will open
+// around it (an ASP command): it takes the id now (log_span_new), the treq
+// names it as parent, and the handler opens its span with it from
+// request->parent.  0 when it opens none for this request.
 typedef struct {
     void (*handle_request)(const ddp_header_t *ddp, atp_packet_t *request, void *ctx);
+    uint32_t (*log_parent)(const ddp_header_t *ddp, const atp_packet_t *request, void *ctx);
 } atp_socket_handler_t;
 
 int atp_register_socket_handler(uint8_t socket, const atp_socket_handler_t *handler, void *ctx);

@@ -438,15 +438,39 @@ function gs.shell_template(text)
   return f
 end
 
+-- A template's error without where it was raised: "template:1: attempt
+-- to index a nil value" is "attempt to index a nil value"; a compile
+-- error's "template: " and its " in <the template as compiled>" go too.
+local function template_why(e)
+  local m, compiled = gs.errtext(e), false
+  repeat
+    local before = m
+    m = m:gsub("^[^%s:]+:%d+: ", "")
+    if m:sub(1, 10) == "template: " then m, compiled = m:sub(11), true end
+  until m == before
+  local cut = compiled and m:find(" in ", 1, true)
+  if cut then m = m:sub(1, cut - 1) end
+  return m
+end
+
+-- gs.template_check(text): nil when the shell template compiles, else why
+-- not (a syntax error; what fails only when it runs cannot be known here).
+function gs.template_check(text)
+  local ok, e = pcall(gs.shell_template, text)
+  if ok then return nil end
+  passthrough(e)
+  return template_why(e)
+end
+
 -- gs.expand(text, bindings): the shell template filled: the bindings, then
--- the globals.  A failure reads as its message.
+-- the globals.  A failure reads as "error: " and its message.
 function gs.expand(text, bindings)
   local ok, r = pcall(function()
     return gs.shell_template(text)(setmetatable(bindings or {}, { __index = _G }))
   end)
   if ok then return r end
   passthrough(r)
-  return gs.errtext(r)
+  return "error: " .. template_why(r)
 end
 
 -- --- The terminal: one line, a command or a Lua chunk ------------------------

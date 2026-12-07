@@ -2972,6 +2972,26 @@ static DEF_METHOD(lp_method_add) {
         if (fields->map.entries[i].val.kind != VK_STRING)
             return val_err("logpoints.add: field '%s' must be a template string", k);
     }
+    // The templates compile now, so a broken one is refused here rather than
+    // recorded as its error at every hit (what fails only when it runs --
+    // a nil index -- still reads as "error: ..." in its field)
+    if (message) {
+        value_t why = gs_lua_template_check(message);
+        if (why.kind == VK_ERROR) {
+            value_t r = val_err("logpoints.add: message= does not compile: %s", why.err ? why.err : "?");
+            value_free(&why);
+            return r;
+        }
+    }
+    for (size_t i = 0; fields && i < fields->map.len; i++) {
+        value_t why = gs_lua_template_check(fields->map.entries[i].val.s ? fields->map.entries[i].val.s : "");
+        if (why.kind == VK_ERROR) {
+            value_t r = val_err("logpoints.add: field '%s' does not compile: %s", fields->map.entries[i].key,
+                                why.err ? why.err : "?");
+            value_free(&why);
+            return r;
+        }
+    }
     // field= names one of the record's fields: an intrinsic one or one of fields=
     if (value_field) {
         static const char *const intrinsic[] = {"addr", "value", "size", "pc"};
@@ -3759,6 +3779,19 @@ bool debug_mac_os_running(void) {
     bool in_rom = line_a - (base & mask) < memory_rom_size(mem); // the ROM's dispatcher
     bool in_sys_heap = sys_zone < appl_zone && line_a >= sys_zone && line_a < appl_zone; // a patched one
     return in_rom || in_sys_heap;
+}
+
+// The guest's cursor while Mac OS runs (debug.h)
+bool debug_mac_cursor(int *x, int *y) {
+    if (!system_memory() || !debug_mac_os_running())
+        return false;
+    uint32_t addr = debug_mac_lookup_global_address("MTemp");
+    if (!addr)
+        return false;
+    // A Point is {v, h}
+    *y = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr));
+    *x = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr + 2));
+    return true;
 }
 
 // The refusal every debug.mac method gives where the Macintosh views do

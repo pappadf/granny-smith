@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Judges test.lua's JSON-lines files: SCSI records of class scsi_bus, select
-timeouts, done byte counts, and logpoint records with their fields."""
+timeouts, done byte counts, logpoint records with their fields (a field
+failing at run time reads as a short error), and the host input's records
+(a click at the pointer, moves with where to and by how much, keys by name)."""
 import collections
 import json
 import sys
@@ -24,7 +26,7 @@ def load(path):
     return [r for r in recs if "epoch" not in r]
 
 
-def main(scsi_path, lp_path):
+def main(scsi_path, lp_path, input_path):
     scsi = load(scsi_path)
     evs = collections.Counter(r.get("ev", "(text)") for r in scsi)
     print("scsi records:", dict(evs))
@@ -69,6 +71,37 @@ def main(scsi_path, lp_path):
             check(f.get("val") == f"{int(f['value'], 16):08x}", f"fields val={f.get('val')!r}, value {f['value']}")
             check(r["lv"] == 3, f"the logpoint's level {r['lv']}")
             break
+    # A field that fails when it runs reads as a short error
+    nil = [r for r in lps if r.get("ev") == "nilidx"]
+    check(len(nil) > 0, "the nil-index logpoint recorded nothing")
+    for r in nil[:1]:
+        a = r["f"].get("a", "")
+        check(a.startswith("error: ") and "nil" in a and "template:" not in a and len(a) < 80,
+              f"the failing field reads {a!r}")
+
+    # Host input
+    inp = load(input_path)
+    print("input records:", [r.get("ev") for r in inp])
+    moves = [r for r in inp if r.get("ev") == "move"]
+    buttons = [r for r in inp if r.get("ev") == "mouse"]
+    keys = [r for r in inp if r.get("ev") == "key"]
+    check(len(moves) == 2 and len(buttons) == 2 and len(keys) == 4,
+          f"{len(moves)} moves, {len(buttons)} buttons, {len(keys)} keys")
+    if len(moves) == 2 and len(buttons) == 2:
+        m0, m1 = moves[0]["f"], moves[1]["f"]
+        check((m0["x"], m0["y"], m0["known"]) == (100, 80, True), f"the absolute move {m0}")
+        check((m1["dx"], m1["dy"], m1["known"]) == (5, -3, True), f"the relative move {m1}")
+        check((m1["x"] - m1["dx"], m1["y"] - m1["dy"]) != (0, 0), f"the relative move starts nowhere: {m1}")
+        d = buttons[0]
+        check(d["f"]["action"] == "down" and d["f"]["button"] == "left" and d["f"]["known"],
+              f"the button record {d}")
+        # At the guest's cursor (Mac OS runs): a screen position, not a sum of deltas
+        check(0 <= d["f"]["x"] < 512 and 0 <= d["f"]["y"] < 342, f"the click at {d['f']['x']},{d['f']['y']}")
+        check(buttons[1]["f"]["action"] == "up", f"the release {buttons[1]}")
+    names = [(r["f"]["name"], r["f"]["action"]) for r in keys]
+    check(names == [("a", "down"), ("a", "up"), ("return", "down"), ("return", "up")], f"keys {names}")
+    check(all(r["lv"] == 2 for r in buttons + keys) and all(r["lv"] == 3 for r in moves),
+          f"levels: buttons and keys 2, moves 3")
 
     for f in failures:
         print("FAIL:", f)
@@ -76,4 +109,4 @@ def main(scsi_path, lp_path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3]))

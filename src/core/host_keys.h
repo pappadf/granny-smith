@@ -18,6 +18,7 @@
 #define HOST_KEYS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // The ADB raw keycode for a DOM KeyboardEvent.code ("KeyA", "ArrowLeft",
@@ -37,6 +38,12 @@ int host_keymap_ascii_to_adb(char c, bool *shift);
 // (the key that types it, Shift ignored).  keyboard.press/down/up's
 // resolver.
 int host_keymap_name_to_adb(const char *name);
+
+// The name of ADB raw keycode `adb_code`, written into `buf`: its first key
+// name ("return", "esc", "left", "shift"), else the character it types
+// unshifted ("a", "7", ";"), else its DOM code ("F8", "Numpad5"), else
+// "0x%02x".  host_keymap_name_to_adb reads every one back.  Returns buf.
+const char *host_keymap_adb_to_name(int adb_code, char *buf, size_t size);
 
 // Where a key transition goes: 0 when the machine took it, <0 when it
 // refused (a key its keyboard has not got).  The web host passes

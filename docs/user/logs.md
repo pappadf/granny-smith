@@ -469,7 +469,7 @@ records of separate machines in one file can be told apart.
 | LocalTalk | `atalk_llap` | `frame`, `drop`, `rts_timeout` |
 | AppleTalk | `appletalk`, `atalk_atp`, `atalk_nbp`, `adsp`, `atalk_asp`, `atalk_afp` | `ddp`; `treq` ... `tresp`, `trel`; `lookup`, `reply`, `register`; `open`, `close`, `data`, `ack`; `cmd` ... `reply`, `tickle`, `attention`; `call` ... `done` |
 | Printer | `imagewriter` | `job_begin` ... `job_end` |
-| You | `host_mouse`, `host_keyboard` | `mouse`, `key` (level 2) |
+| You | `host_mouse`, `host_keyboard` | `mouse` (a button, where the cursor is) and `key` (its name, down or up) at level 2; `move` (each pointer move) at level 3 |
 | Video | `screen` | `frame` |
 
 Every other class logs free text at the levels in section 1.

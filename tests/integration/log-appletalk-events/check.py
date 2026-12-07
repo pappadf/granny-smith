@@ -2,8 +2,10 @@
 """Judges the AppleTalk log of test.lua: a JSON-lines file and a pcapng capture.
 
 Each layer logs its own events; the events of one frame share `pkt`; requests
-are spans (ATP treq, ASP cmd, AFP call) their replies end; and each layer's
-span runs inside the one below (call in cmd in treq).
+are spans (ATP treq, ASP cmd, AFP call) their replies end; and spans nest from
+the top: an AFP call contains the ASP command carrying it, which contains the
+ATP transaction carrying that, which contains its frames both ways (the
+lapRTS/lapCTS handshakes included).
 """
 import collections
 import json
@@ -111,20 +113,72 @@ def main(jsonl_path, pcap_path):
     check(len(treq_spans) > 0, "treq records carry no span")
     resp_spans = {r["span"] for r in tresps if "span" in r}
     check(len(resp_spans & treq_spans) > 0, "no tresp ends a treq's span")
-    # An ASP command runs inside the ATP transaction that carried it, and its
-    # reply ends it
-    for r in cmds:
-        check(r.get("parent") in treq_spans, f"asp cmd span {r.get('span')} not inside a treq (parent {r.get('parent')})")
-        break
     cmd_spans = {r["span"] for r in cmds}
     reply_spans = {r.get("span") for r in replies}
     check(cmd_spans <= reply_spans | {None}, f"asp commands never answered: {sorted(cmd_spans - reply_spans)[:5]}")
-    # An AFP call runs inside its ASP command; done ends it
     call_spans = {r["span"] for r in calls}
-    in_cmd = [r for r in calls if r.get("parent") in cmd_spans]
-    check(len(in_cmd) == len(calls), f"{len(calls) - len(in_cmd)} AFP calls not inside an ASP command")
     done_spans = {r.get("span") for r in dones}
     check(call_spans <= done_spans, "AFP calls with no done")
+
+    # The nesting, from the top.  An AFP call is the outermost span: it has
+    # no parent, and the ASP command that carried it names it.
+    for r in calls:
+        if r.get("parent"):
+            check(False, f"AFP call span {r['span']} has a parent ({r['parent']}): it is the outermost")
+            break
+    cmd_parents = {r.get("parent") for r in cmds}
+    lonely = sorted(call_spans - cmd_parents)
+    check(not lonely, f"{len(lonely)} AFP calls no ASP command runs inside: {lonely[:5]}")
+    # Every ASP command (here all commands carry a call) is inside its call
+    outside = [r["span"] for r in cmds if r.get("parent") not in call_spans]
+    check(not outside, f"{len(outside)} ASP commands not inside an AFP call: {outside[:5]}")
+    # The request carrying a command (the same packet) is inside the command
+    treq_by_pkt = collections.defaultdict(list)
+    for r in treqs:
+        treq_by_pkt[r["f"]["pkt"]].append(r)
+    for r in cmds:
+        carriers = [t for t in treq_by_pkt[r["f"]["pkt"]] if t["f"]["dir"] == "in"]
+        if len(carriers) != 1 or carriers[0].get("parent") != r["span"]:
+            check(False, f"ASP cmd span {r['span']} (pkt {r['f']['pkt']}): its request "
+                  f"{[(t.get('span'), t.get('parent')) for t in carriers]} is not inside it")
+            break
+    # ... and no request is inside anything but a command (or nothing)
+    stray = [r["span"] for r in treqs if r.get("parent") and r.get("parent") not in cmd_spans]
+    check(not stray, f"{len(stray)} treqs inside something other than an ASP command: {stray[:5]}")
+
+    # The handshakes: a lapRTS and the lapCTS answering it are inside the
+    # transaction of the frame they clear -- the guest's request (its RTS in,
+    # our CTS out) and our response (our RTS out, its CTS in)
+    in_treq_span = {r["f"]["pkt"]: r["span"] for r in in_reqs if not r["f"].get("retry")}
+    out_resp_span = {r["f"]["pkt"]: r["span"] for r in out_resps}
+    checked_in = checked_out = 0
+    for i, fr in enumerate(frames):
+        f = fr["f"]
+        if f["type"] != "ddp":
+            continue
+        want = in_treq_span.get(f["pkt"]) if f["dir"] == "in" else out_resp_span.get(f["pkt"])
+        if want is None:
+            continue
+        # The handshake just before this frame: the RTS from its sender and
+        # the CTS from its receiver
+        rts = next((p for p in reversed(frames[:i]) if p["f"]["type"] == "rts" and p["f"]["src"] == f["src"]
+                    and p["f"]["dst"] == f["dst"]), None)
+        cts = next((p for p in reversed(frames[:i]) if p["f"]["type"] == "cts" and p["f"]["src"] == f["dst"]
+                    and p["f"]["dst"] == f["src"]), None)
+        if rts is None or cts is None:
+            continue
+        if rts.get("parent") != want or cts.get("parent") != want:
+            check(False, f"{f['dir']} ddp pkt {f['pkt']} (span {want}): its RTS parent {rts.get('parent')}, "
+                  f"CTS parent {cts.get('parent')}")
+            break
+        if f["dir"] == "in":
+            checked_in += 1
+        else:
+            checked_out += 1
+    check(checked_in > 0, "no inbound request's handshake to check")
+    check(checked_out > 0, "no outbound response's handshake to check")
+    print(f"handshakes checked: {checked_in} in, {checked_out} out")
+
     # AFP calls go from the workstation's node to the server's, done back:
     # the same pair as the ASP command they run in
     for r in calls:

@@ -45,8 +45,11 @@ LOG_CLASS(atalk_asp);
 #define ASP_ATTENTION      8
 
 // Events (log.h): one per ASP function a session sees.  A command (or
-// write) is a span from cmd to its reply, inside the ATP transaction that
-// carried it; the AFP call it runs is inside it.
+// write) is a span from cmd to its reply, inside the AFP call it carries;
+// the ATP transactions that carry it (its request, a write's
+// WriteContinue) are inside it.  The request's treq is written before the
+// command is known to ATP, so the command's span id is taken when ATP asks
+// (asp_log_parent) and the call's when the command is opened.
 static const char *const s_asp_funcs[] = {"0",      "close_sess", "command",        "get_stat",  "open_sess",
                                           "tickle", "write",      "write_continue", "attention", NULL};
 static const char *const s_asp_dirs[] = {"in", "out", NULL};
@@ -112,6 +115,7 @@ typedef struct {
     uint8_t write_buf[ASP_WRITE_QUANTUM];
     int write_len;
     uint32_t span; // the write's log span (asp_ev_cmd)
+    uint32_t call_span; // the span its call opens with (asp_client_t.call_span)
 } asp_write_t;
 
 struct asp_session {
@@ -141,6 +145,7 @@ typedef struct {
     atp_packet_t atp;
     uint8_t data[ATP_MAX_ATP_PAYLOAD];
     uint32_t span; // the command's log span (asp_ev_cmd)
+    uint32_t call_span; // the span its call opens with, again on each replay
 } asp_deferred_t;
 
 struct asp_link {
@@ -196,18 +201,43 @@ uint8_t asp_command_node(void) {
     return g_asp_cmd_node;
 }
 
-// Runs one command of a session with workstation `node` through the service's client
+// The span id the running command's call opens with (0: none)
+static uint32_t g_asp_call_span;
+
+uint32_t asp_command_call_span(void) {
+    return g_asp_call_span;
+}
+
+// A span id for the call a command of `svc` will run, when its client logs calls
+static uint32_t asp_client_call_span(const asp_service_t *svc) {
+    if (!svc->client || !svc->client->on_command || !svc->client->call_span)
+        return 0;
+    return svc->client->call_span(svc->client_ctx);
+}
+
+// Opens a command's span: `span` is the id ATP's treq already names as
+// parent (0: take one), inside the call `call` (0: the span open now)
+static uint32_t asp_open_command(asp_session_t *s, const atp_packet_t *atp, uint8_t func, uint32_t call) {
+    return asp_log(&asp_ev_cmd, atp->parent, call ? call : atalk_log_parent(), 0, func, s->sess_id, s->client_node,
+                   RD_BE16(&atp->user[2]), 0);
+}
+
+// Runs one command of a session with workstation `node` through the
+// service's client: inside the command's span, its call opening with `call`
 static uint32_t asp_client_command(asp_service_t *svc, uint16_t session_ref, uint8_t node, uint8_t opcode,
                                    const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len,
-                                   uint32_t span) {
+                                   uint32_t span, uint32_t call) {
     *out_len = 0;
     if (!svc->client || !svc->client->on_command)
         return AFPERR_CallNotSupported; // nothing serves commands
     g_asp_running++;
-    uint32_t prev = atalk_log_set_parent(span); // the AFP call runs inside the command
+    uint32_t prev = atalk_log_set_parent(span); // requests the call starts are the command's
     uint8_t prev_node = g_asp_cmd_node; // a replay may nest inside another command
+    uint32_t prev_call = g_asp_call_span;
     g_asp_cmd_node = node;
+    g_asp_call_span = call;
     uint32_t r = svc->client->on_command(svc->client_ctx, session_ref, opcode, in, in_len, out, out_max, out_len);
+    g_asp_call_span = prev_call;
     g_asp_cmd_node = prev_node;
     atalk_log_set_parent(prev);
     g_asp_running--;
@@ -561,8 +591,9 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         } else {
             memcpy(combined, w->afp_params, (size_t)w->afp_params_len);
             memcpy(combined + w->afp_params_len, w->write_buf, (size_t)w->write_len);
-            afp_result = asp_client_command(s->service, s->sess_ref, s->client_node, w->afp_opcode, combined,
-                                            (int)combined_len, afp_out, (int)sizeof(afp_out), &afp_len, w->span);
+            afp_result =
+                asp_client_command(s->service, s->sess_ref, s->client_node, w->afp_opcode, combined, (int)combined_len,
+                                   afp_out, (int)sizeof(afp_out), &afp_len, w->span, w->call_span);
             free(combined);
             // A write is not replayed (its data is gone): one the client cannot
             // finish now fails.
@@ -594,8 +625,8 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     const uint8_t *cmd = atp->data;
     int cmd_len = atp->data_len;
     uint8_t opcode = (cmd_len > 0) ? cmd[0] : 0;
-    uint32_t span =
-        asp_log(&asp_ev_cmd, 0, atp->span, 0, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), 0);
+    uint32_t call = asp_client_call_span(s->service);
+    uint32_t span = asp_open_command(s, atp, ASP_WRITE, call);
     LOG(6, "ASP Write: session=0x%02X seq=0x%04X opcode=0x%02X len=%d", s->sess_id, (unsigned)RD_BE16(&atp->user[2]),
         opcode, cmd_len);
     if (s->write) {
@@ -610,6 +641,7 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     }
     w->owner = s;
     w->span = span;
+    w->call_span = call;
     w->orig_ddp = *ddp;
     w->orig_atp = *atp;
     // The ATP data points into the receive buffer; keep a copy.
@@ -730,7 +762,8 @@ static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const 
 
 // Keep a command its client deferred, to be run again by asp_retry_deferred.
 // False when the table is full.
-static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, uint32_t span) {
+static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, uint32_t span,
+                      uint32_t call) {
     for (int i = 0; i < ASP_MAX_DEFERRED; i++) {
         asp_deferred_t *d = &g_asp->deferred[i];
         if (d->in_use)
@@ -738,6 +771,7 @@ static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
         d->in_use = true;
         d->sess_ref = s->sess_ref;
         d->span = span;
+        d->call_span = call;
         d->ddp = *ddp;
         d->atp = *atp;
         int len = atp->data_len > (int)sizeof(d->data) ? (int)sizeof(d->data) : atp->data_len;
@@ -767,7 +801,7 @@ static bool asp_is_deferred(const ddp_header_t *ddp, const atp_packet_t *atp) {
 // replay (the request is already kept) that defers again sends nothing and
 // returns false; true once the command is answered.
 static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, bool replay,
-                            uint32_t span) {
+                            uint32_t span, uint32_t call) {
     const uint8_t *cmd = atp->data;
     int cmd_len = atp->data_len;
     uint8_t opcode = (cmd_len > 0) ? cmd[0] : 0;
@@ -778,12 +812,12 @@ static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp
     int afp_len = 0;
     uint32_t result = asp_client_command(s->service, s->sess_ref, s->client_node, opcode,
                                          (cmd_len > 0) ? (cmd + 1) : NULL, (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out,
-                                         max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len, span);
+                                         max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len, span, call);
     LOG(6, "ASP Command result: opcode=0x%02X result=0x%08X replyLen=%d", opcode, result, afp_len);
     if (result == ASP_RESULT_DEFERRED) {
         if (replay)
             return false; // still waiting; the caller keeps the entry
-        if (asp_defer(s, ddp, atp, span)) {
+        if (asp_defer(s, ddp, atp, span, call)) {
             LOG(3, "ASP Command deferred: session=0x%02X opcode=0x%02X", s->sess_id, opcode);
             return false;
         }
@@ -818,7 +852,7 @@ void asp_retry_deferred(void) {
             // clears the entry.
             asp_deferred_t copy = *d;
             copy.atp.data = copy.data;
-            if (asp_run_command(s, &copy.ddp, &copy.atp, true, copy.span))
+            if (asp_run_command(s, &copy.ddp, &copy.atp, true, copy.span, copy.call_span))
                 d->in_use = false;
         }
     } while (g_asp_retry_wanted); // more data arrived during the replay
@@ -882,9 +916,9 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
             (unsigned)RD_BE16(&atp->user[2]), atp->data_len > 0 ? atp->data[0] : 0, atp->data_len);
         if (asp_is_deferred(ddp, atp))
             return; // a retransmission of one still waiting for its data
-        uint32_t span =
-            asp_log(&asp_ev_cmd, 0, atp->span, 0, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), 0);
-        asp_run_command(s, ddp, atp, false, span);
+        uint32_t call = asp_client_call_span(svc);
+        uint32_t span = asp_open_command(s, atp, ASP_COMMAND, call);
+        asp_run_command(s, ddp, atp, false, span, call);
         if (g_asp_retry_wanted)
             asp_retry_deferred();
         return;
@@ -910,7 +944,24 @@ static void asp_reset(asp_link_t *link) {
     memset(link->deferred, 0, sizeof(link->deferred));
 }
 
-static const atp_socket_handler_t k_asp_handler = {.handle_request = asp_in};
+// ATP's question before a new request's treq is written: the span id of
+// the command it carries, which asp_in opens with it (atp->parent).  Only
+// the requests asp_in opens a command for: a Command on its session's own
+// server that is not a deferred one's retransmission, and a Write.
+static uint32_t asp_log_parent(const ddp_header_t *ddp, const atp_packet_t *atp, void *ctx) {
+    asp_service_t *svc = (asp_service_t *)ctx;
+    if (!g_asp || !svc || !svc->in_use || !log_event_on(&asp_ev_cmd))
+        return 0;
+    uint8_t func = atp->user[0];
+    if (func != ASP_COMMAND && func != ASP_WRITE)
+        return 0;
+    asp_session_t *s = asp_find(atp->user[1], ddp);
+    if (!s || (func == ASP_COMMAND && (s->service != svc || asp_is_deferred(ddp, atp))))
+        return 0;
+    return log_span_new();
+}
+
+static const atp_socket_handler_t k_asp_handler = {.handle_request = asp_in, .log_parent = asp_log_parent};
 
 asp_server_t *asp_init(void) {
     asp_server_t *server = calloc(1, sizeof(*server));

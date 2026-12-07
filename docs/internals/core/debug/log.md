@@ -28,7 +28,7 @@ Logging is set by **class** (the object model's class: `scsi_bus`,
 | **event** | a declared record type: a name, a kind, typed fields and a text template (`LOG_EVENT`) |
 | **kind** | what an event is, so a view can draw it without knowing it: `instant`, `begin`/`end` (a span), `state` (holds until the next change), `counter` |
 | **span** | the id a `begin` takes and its `end` repeats; any record may name a **parent** span it runs inside |
-| **epoch** | one machine's life: a new one starts at start-up and at each machine replacement (`system_replace_begin`); ids restart, the web UI clears its store |
+| **epoch** | one machine's life: a new one starts at start-up and at each machine replacement (`system_replace_begin`): a boot, and a `checkpoint.load` too, which builds the saved machine in place of the running one; ids restart, the web UI clears its store |
 
 
 ## Declaring a class's gate
@@ -128,12 +128,38 @@ text.
   the Plus ROM does after 256 bytes of block 0, fewer), while a `data`
   record is what the target staged from or to storage.
 - AppleTalk: AFP `call` and `done` carry `src`/`dst` (the workstation's
-  node and the server's, as ASP's do). An inbound frame and its datagram
-  name as parent the ATP transaction they carry, as outbound ones do: a
-  response's is the request's span, a new request's is the span its
-  `treq` then takes.
-- `host_mouse`: a button's `mouse` record carries the position the moves
-  left (absolute moves set it, `hw` deltas move it).
+  node and the server's, as ASP's do). Spans nest from the top: an AFP
+  `call` is the outermost; the ASP `cmd` carrying it names it as parent;
+  the ATP transactions carrying the command (its request's `treq`, a
+  write's WriteContinue) name the `cmd`; the frames and datagrams of a
+  transaction, both ways, name the `treq`. A lower layer's record comes
+  first on the wire, so its parent's id is taken before the upper span
+  opens: an inbound frame takes its new request's span when the frame is
+  logged; before the `treq` is written ATP asks the socket's handler
+  (`atp_socket_handler_t.log_parent`), and ASP takes the `cmd`'s id for a
+  Command or Write; when ASP opens the `cmd` its client (AFP) gives the
+  `call`'s id (`asp_client_t.call_span`), and AFP opens its call with it
+  (`asp_command_call_span`), a refused one included. A child can thus
+  precede its parent in the stream; consumers match by id. A deferred
+  command's replays repeat its call's id. A lapRTS and its lapCTS name the
+  transaction of the frame they clear: ours, the queued frame's; a node's
+  RTS to us, the one its frame will carry, decided when the RTS arrives
+  (a request of ours to that node awaiting its response, a response of
+  ours whose release it owes, else a span reserved for the request the
+  frame opens). A frame that turns out to be none of those (an ADSP
+  datagram, a retransmission) leaves its RTS and CTS naming a span that
+  never opens, as does a write whose data never came (its call never
+  runs).
+- `host_mouse`: `mouse` is a button (`down`/`up`, level 2) at the
+  pointer's position: the guest's cursor (`MTemp`) while Mac OS runs,
+  else where the host's moves put it; `known` is false (x, y 0) when
+  neither is had. `move` (level 3) is a move: `x`,`y` where it takes the
+  pointer (an absolute move's target, a relative one's start plus its
+  delta, before the guest's acceleration) and `dx`,`dy` by how much.
+  A move is relative in the `relative`/`hw` modes, and on a machine with
+  an input controller (the Lisa's COPS) in every mode but `global`.
+- `host_keyboard`: `key` names the key (`host_keymap_adb_to_name`:
+  `return`, `a`, `F8`), with its ADB `code` and `action` `down` or `up`.
 
 
 ## Levels
@@ -316,7 +342,10 @@ machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state 
   values are read as any argument is, a bare word ending at `,`); through
   `gsEval` a named argument may be a JSON object of primitives.
 - Templates splice Lua: `${expr}`; `$value`, `$addr` and `$size` are the
-  hit's own. `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest
+  hit's own. `add` compiles each template (`gs_lua_template_check`) and
+  refuses one that does not compile (`logpoints.add: field 'a' does not
+  compile: ...`); what fails only when it runs (a nil index) reads as
+  `error: <why>` in that field of the record. `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest
   structures (`docs/internals/core/lua/lua.md`).
 - `machine.debug.exceptions` keeps the CPU's exception ring; with
   the CPU's class at level 3 (`log.set class=m68030 level=3`; the classes

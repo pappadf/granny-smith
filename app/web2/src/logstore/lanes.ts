@@ -104,7 +104,7 @@ export const FRAME_LANE = 'frames';
 // The default markers: a mouse button or a key going down
 export const DEFAULT_MARKERS: MarkerRule[] = [
   { match: { cls: 'host_mouse', event: 'mouse' }, label: 'click' },
-  { match: { cls: 'host_keyboard', event: 'key' }, label: 'key {code}' },
+  { match: { cls: 'host_keyboard', event: 'key' }, label: 'key {name}' },
 ];
 
 // The default markers' record filter: only a button or key going down

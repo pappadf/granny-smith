@@ -2651,14 +2651,11 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
     return -1;
 }
 
-// The 2.1 calls are only legal once the session has negotiated 2.1; before
-// that the client must use its 2.0 fallbacks (AFP_21_22 result codes).
-uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
-                            int out_max, int *out_len) {
-    // The server's tables are unlocked globals: single worker thread only
-    EMU_THREAD_CHECK("afp_handle_command");
-    if (out_len)
-        *out_len = 0;
+// Runs one command (afp_handle_command, which logs it as a call).  The 2.1
+// calls are only legal once the session has negotiated 2.1; before that the
+// client must use its 2.0 fallbacks (AFP_21_22 result codes).
+static uint32_t afp_run_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
+                                int out_max, int *out_len) {
     // Handlers write their fixed-size replies without checking the room: the
     // reply buffer is never smaller than one ATP packet.  They used to check
     // it one by one, some only after acting -- FPOpenFork after opening the
@@ -2702,18 +2699,12 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
     }
     afp_req_t req = {.ctx = &ctx, .in = in, .in_len = in_len, .out = out, .out_max = out_max};
     LOG(10, "AFP >> %s (0x%02X) in_len=%d session=0x%04X", handler->name, opcode, in_len, session_id);
-    // The call travels from the workstation's node to the server's
-    unsigned ws = asp_command_node();
-    uint32_t span = log_event_in(&afp_ev_call, atalk_afp_object(), atalk_log_parent(), (unsigned)session_id,
-                                 (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
     afp_remote_command_begin();
     uint32_t result = handler->handler(&req);
     // A remote volume did not have what the command needed: it runs again
     // when that arrives (ASP holds it), or fails if it could not be had.
     if (afp_remote_command_deferred()) {
         LOG(3, "AFP << %s deferred: waiting for remote data", handler->name);
-        log_event_end(&afp_ev_done, atalk_afp_object(), span, (unsigned)session_id, (unsigned)opcode,
-                      afp_result_index(ASP_RESULT_DEFERRED), 0u, (unsigned)ATALK_HOST_NODE, ws);
         return ASP_RESULT_DEFERRED;
     }
     if (afp_remote_command_failed()) {
@@ -2721,10 +2712,33 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
         req.out_len = 0;
     }
     afp_count_result(opcode, result);
+    *out_len = req.out_len;
+    return result;
+}
+
+uint32_t afp_log_call_span(void) {
+    return log_event_on(&afp_ev_call) ? log_span_new() : 0;
+}
+
+uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
+                            int out_max, int *out_len) {
+    // The server's tables are unlocked globals: single worker thread only
+    EMU_THREAD_CHECK("afp_handle_command");
+    // The call travels from the workstation's node to the server's, and is
+    // the outermost span: the ASP command carrying it, opened first, took
+    // its id (asp_command_call_span) and names it as parent.  So a refused
+    // command is a call too.
+    unsigned ws = asp_command_node();
+    uint32_t pre = asp_command_call_span();
+    uint32_t span =
+        log_event_span(&afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(), (unsigned)session_id,
+                       (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
+    int reply_len = 0;
+    uint32_t result = afp_run_command(session_id, opcode, in, in_len, out, out_max, &reply_len);
     if (out_len)
-        *out_len = req.out_len;
+        *out_len = reply_len;
     log_event_end(&afp_ev_done, atalk_afp_object(), span, (unsigned)session_id, (unsigned)opcode,
-                  afp_result_index(result), (unsigned)req.out_len, (unsigned)ATALK_HOST_NODE, ws);
+                  afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
     return result;
 }
 
