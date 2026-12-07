@@ -379,5 +379,6 @@ standard log pipeline:
   ad-hoc `fprintf` instrumentation in `cpu_internal.h` for MMU/bus-error
   debugging sessions.
 
-These categories are auto-registered the first time their feature is used; they
-also appear in `log` with no arguments once registered.
+Like every category they are declared in the manifest (`log_categories.h`),
+which `log_register_manifest` registers at startup, so they appear in
+`log.levels` from the start.

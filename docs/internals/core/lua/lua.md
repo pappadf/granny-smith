@@ -41,13 +41,14 @@ the same way.
 
 ## The tree from Lua
 
-**Root children are globals.** `machine`, `scheduler`, `debug`, `files`,
-`shell`, `log`, `checkpoint`, `catalog`, `appletalk`, and the root verbs
-(`objects`, `attributes`, `methods`, `help`, `time`) resolve through the
-global table's `__index` whenever the name is not a Lua global.  Declaring
-a global that names a root object is an error, so a script cannot shadow
-`machine` by accident.  Lua's own `debug` library is reachable as
-`luadebug`, since `debug` is the tree's debugger.
+**Root children are globals.** `machine`, `files`, `shell`, `log`,
+`checkpoint`, `recorder`, `pacing`, `catalog`, `appletalk`, and the root
+verbs (`find`, `objects`, `attributes`, `methods`, `help`, `time`) resolve
+through the global table's `__index` whenever the name is not a Lua global.
+The scheduler and the debugger are the machine's (`machine.scheduler`,
+`machine.debug`).  Declaring a global that names a root object is an error,
+so a script cannot shadow `machine` by accident.  Lua's own `debug` library
+is reachable as `luadebug`; the global `debug` is not bound.
 
 **Node proxies.** `machine`, `machine.cpu`, `machine.floppy.drive[0]` and
 `machine.debug.breakpoints.entries` are proxies: userdata holding path text, not a
