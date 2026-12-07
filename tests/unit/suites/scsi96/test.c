@@ -192,7 +192,8 @@ void scsi_external_release(struct scsi *bus) {
 // there are no targets to return to a power-on state -- count the call, so a
 // test can assert the chip made it.
 int g_bus_resets;
-void scsi_bus_reset(struct scsi *bus) {
+void scsi_bus_reset(struct scsi *bus, const char *cause) {
+    (void)cause;
     (void)bus;
     g_bus_resets++;
 }

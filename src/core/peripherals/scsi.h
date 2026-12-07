@@ -176,7 +176,11 @@ void scsi_reset_pin(scsi_t *scsi);
 // returns operating modes (MODE SELECT block size, PREVENT/ALLOW MEDIUM
 // REMOVAL) to their defaults, and raises UNIT ATTENTION 0x29 on every
 // populated target.
-void scsi_bus_reset(scsi_t *bus);
+void scsi_bus_reset(scsi_t *bus, const char *cause);
+// The controller driving `bus` (the bus node's parent), the source of its log records
+struct object *scsi_bus_controller_object(scsi_t *bus);
+// The controller operation running on `bus`, the parent span of the commands it starts (0: none)
+void scsi_bus_set_op_span(scsi_t *bus, uint32_t span); // cause: who asserted RST, for the log
 
 // Arm a selection time-out: nobody answered, so tell me again in `ns`.
 //

@@ -48,17 +48,41 @@ typedef struct log_event {
     log_gate_t *gate;
     int level;
 } log_event_t;
-#define LOG_INSTANT                                                       0
-#define LOG_BEGIN                                                         1
-#define LOG_END                                                           2
-#define LOG_STATE                                                         3
-#define LOG_COUNTER                                                       4
-#define LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, opts, tmpl_, ...) static log_event_t var __attribute__((unused))
-#define LOG_EVENT(var, gate_id, lvl, evname, evkind, tmpl_, ...)          static log_event_t var __attribute__((unused))
-#define log_event_on(ev)                                                  ((void)(ev), 0)
-#define log_event(ev, src, ...)                                           ((void)(ev), (void)(src), 0u)
-#define log_event_in(ev, src, parent, ...)                                ((void)(ev), (void)(src), (void)(parent), 0u)
-#define log_event_end(ev, src, span, ...)                                 ((void)(ev), (void)(src), (void)(span), 0u)
+#define LOG_INSTANT 0
+#define LOG_BEGIN   1
+#define LOG_END     2
+#define LOG_STATE   3
+#define LOG_COUNTER 4
+/* A declaration ends in a function body, as the real one does, so
+   declarations need no semicolon between them */
+#define LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, opts, tmpl_, ...)                                              \
+    static log_event_t var __attribute__((unused));                                                                    \
+    static inline __attribute__((unused)) void log_event_decl_##var(void) {}
+#define LOG_EVENT(var, gate_id, lvl, evname, evkind, tmpl_, ...)                                                       \
+    LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, (), tmpl_)
+/* Emission type-checks the values and evaluates none of them (a dead
+   branch: a helper named only in a log call need not link) */
+static inline uint32_t log_event_stub_(const void *ev, const void *src, ...) {
+    (void)ev;
+    (void)src;
+    return 0;
+}
+static inline int log_event_on_stub_(const void *ev) {
+    (void)ev;
+    return 0;
+}
+#define log_event_on(ev) log_event_on_stub_((ev))
+#define LOG_EVENT_STUB_(...)                                                                                           \
+    __extension__({                                                                                                    \
+        uint32_t log_r_ = 0;                                                                                           \
+        if (0)                                                                                                         \
+            log_r_ = log_event_stub_(__VA_ARGS__);                                                                     \
+        log_r_;                                                                                                        \
+    })
+#define log_event(ev, src, ...)                    LOG_EVENT_STUB_((ev), (src), ##__VA_ARGS__)
+#define log_event_in(ev, src, parent, ...)         LOG_EVENT_STUB_((ev), (src), (parent), ##__VA_ARGS__)
+#define log_event_end(ev, src, span, ...)          LOG_EVENT_STUB_((ev), (src), (span), ##__VA_ARGS__)
+#define log_event_span(ev, src, span, parent, ...) LOG_EVENT_STUB_((ev), (src), (span), (parent), ##__VA_ARGS__)
 static inline uint32_t log_span_new(void) {
     return 0;
 }

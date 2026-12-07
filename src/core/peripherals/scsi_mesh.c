@@ -53,6 +53,17 @@
 
 LOG_CLASS(mesh, .role = "scsi_controller");
 
+// A sequence command, from the sequence register write to the interrupt that
+// reports it: the parent of the bus command it starts
+static const char *const mesh_op_names[] = {"0",        "arbitrate", "select",    "command",   "status",    "dataout",
+                                            "datain",   "msgout",    "msgin",     "busfree",   "enbparity", "disparity",
+                                            "enbresel", "disresel",  "resetmesh", "flushfifo", NULL};
+LOG_EVENT_EX(mesh_ev_op, mesh, 3, "op", LOG_BEGIN, (.doc = "A sequence command runs until its interrupt"),
+             "{op} count={count} dma={dma} atn={atn}", F_ENUM(op, mesh_op_names), F_U32(count), F_BOOL(dma),
+             F_BOOL(atn))
+LOG_EVENT_EX(mesh_ev_op_end, mesh, 3, "op_end", LOG_END, (.doc = "The interrupt that ended a sequence command"),
+             "int={interrupt} exc={exception} err={error}", F_X8(interrupt), F_X8(exception), F_X8(error))
+
 // Register indices (offset / $10).
 #define MR_COUNT_LO    0x0
 #define MR_COUNT_HI    0x1
@@ -174,6 +185,12 @@ uint8_t mesh_dbdma_s_bits(void *ctx) {
 
 static void raise_int(mesh_t *m, uint8_t bits) {
     m->interrupt |= bits;
+    if (m->op_span) {
+        log_event_end(&mesh_ev_op_end, scsi_bus_controller_object(m->bus), m->op_span, (unsigned)m->interrupt,
+                      (unsigned)m->exception, (unsigned)m->error);
+        m->op_span = 0;
+        scsi_bus_set_op_span(m->bus, 0);
+    }
     mesh_update_irq(m);
 }
 
@@ -499,6 +516,11 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
     bool dma = (value & SEQ_DMA_MODE) != 0;
     m->sequence = value;
     LOG(3, "sequence $%02X (count=%u fifo=%u conn=%d)", value, count, byte_fifo_count(&m->fifo), m->connected);
+    if (log_event_on(&mesh_ev_op) && cmd >= CMD_ARBITRATE && cmd <= CMD_BUSFREE) {
+        m->op_span = log_event(&mesh_ev_op, scsi_bus_controller_object(m->bus), (unsigned)cmd, (unsigned)count,
+                               (int)dma, (int)((value & SEQ_ATN) != 0));
+        scsi_bus_set_op_span(m->bus, m->op_span);
+    }
 
     // Starting a sequence command clears the PREVIOUS command's cause
     // latches: the ROM's native driver reads exception unconditionally
@@ -942,7 +964,7 @@ void mesh_write(mesh_t *m, uint32_t offset, uint8_t value) {
             LOG(2, "bus reset via bus_status1");
             if (m->bus) {
                 scsi_external_release(m->bus);
-                scsi_bus_reset(m->bus); // also abandons any armed select time-out
+                scsi_bus_reset(m->bus, "mesh RST"); // also abandons any armed select time-out
             }
             m->connected = 0;
             m->msgout_pending = 0;

@@ -353,7 +353,7 @@ static void scsi_reset(scsi_t *scsi) {
     // The wire first: every target goes back to its power-on state, which is
     // the same thing the other three controllers now do.  Then this chip's own
     // registers, below.
-    scsi_bus_reset(scsi);
+    scsi_bus_reset(scsi, "ncr5380 RST");
 
     // A reset abandons any pseudo-DMA transfer in flight, so the DRQ pulse it
     // was waiting on must not land on the reset chip -- the same reasoning
@@ -401,7 +401,7 @@ void scsi_reset_pin(scsi_t *scsi) {
     // A warm restart calls this for every machine (system_reset_devices), and
     // most machines have no 5380: reset the wire, and stop.
     if (!scsi->chip5380) {
-        scsi_bus_reset(scsi);
+        scsi_bus_reset(scsi, "machine reset");
         return;
     }
     scsi_reset(scsi);
@@ -639,9 +639,11 @@ static void write_icr(scsi_t *scsi, uint8_t val) {
             // command layer answers NOT READY for what needs a disc.  Testing for
             // an image here hid an empty drive from the ROM scan and from System
             // 7's CD driver, which then never saw a disc inserted later.
-            if (!target_bits || !scsi_device_present(scsi, scsi->bus.target))
+            if (!target_bits || !scsi_device_present(scsi, scsi->bus.target)) {
+                if (target_bits)
+                    scsi_bus_log_select_timeout(scsi, scsi->bus.target);
                 phase_free(scsi);
-            else
+            } else
                 phase_command(scsi);
         }
     }
@@ -1351,6 +1353,8 @@ static scsi_t *scsi_new(struct scheduler *sched) {
     // Servers do not, and no longer carry a register file they never touch.
 
     scsi->bus.phase = scsi_bus_free;
+    scsi->log.pending_select = -1;
+    scsi->log.signals = 0xFF;
 
     scsi->buf.data = malloc(BUF_LIMIT);
     GS_ASSERTF(scsi->buf.data != NULL, "scsi_init: failed to allocate %zu-byte transfer buffer", (size_t)BUF_LIMIT);

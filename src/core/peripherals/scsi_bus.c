@@ -50,6 +50,147 @@ LOG_CLASS(scsi_bus, .role = "scsi_bus");
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+// ============================================================================
+// Log events
+// ============================================================================
+//
+// Every controller drives this bus, so the command view is the same on every
+// model: `log.set role=scsi_bus level=3`.  The source is the target's bay
+// (`<controller>.bus.device[n]`), or the bus for events with no target.  The
+// bus holds BSY and REQ (REQ steps per byte only in the 5380's programmed
+// I/O); SEL, RST, ATN and ACK are the controllers' and are not in `signal`.
+
+// Operation names, by opcode ("op_XX" for the ones without a name)
+static const char *s_op_names[257];
+static char s_op_hex[256][6];
+
+// Fills the operation names once at start-up
+__attribute__((constructor)) static void scsi_op_names_init(void) {
+    static const struct {
+        uint8_t op;
+        const char *name;
+    } named[] = {
+        {CMD_TEST_UNIT_READY,  "TEST_UNIT_READY" },
+        {CMD_REZERO_UNIT,      "REZERO_UNIT"     },
+        {CMD_REQUEST_SENSE,    "REQUEST_SENSE"   },
+        {CMD_FORMAT_UNIT,      "FORMAT_UNIT"     },
+        {CMD_READ,             "READ(6)"         },
+        {CMD_WRITE,            "WRITE(6)"        },
+        {CMD_SEEK_6,           "SEEK(6)"         },
+        {CMD_INQUIRY,          "INQUIRY"         },
+        {CMD_MODE_SELECT,      "MODE_SELECT"     },
+        {CMD_RESERVE,          "RESERVE"         },
+        {CMD_RELEASE,          "RELEASE"         },
+        {CMD_MODE_SENSE,       "MODE_SENSE"      },
+        {CMD_START_STOP_UNIT,  "START_STOP_UNIT" },
+        {CMD_SEND_DIAGNOSTIC,  "SEND_DIAGNOSTIC" },
+        {CMD_PREVENT_ALLOW,    "PREVENT_ALLOW"   },
+        {CMD_READ_CAPACITY,    "READ_CAPACITY"   },
+        {CMD_READ_10,          "READ(10)"        },
+        {CMD_WRITE_10,         "WRITE(10)"       },
+        {CMD_SEEK_10,          "SEEK(10)"        },
+        {CMD_WRITE_VERIFY,     "WRITE_VERIFY"    },
+        {CMD_VERIFY,           "VERIFY"          },
+        {CMD_READ_SUB_CHANNEL, "READ_SUB_CHANNEL"},
+        {CMD_READ_TOC,         "READ_TOC"        },
+        {CMD_READ_HEADER,      "READ_HEADER"     },
+        {CMD_PLAY_AUDIO_10,    "PLAY_AUDIO(10)"  },
+        {CMD_PLAY_AUDIO_MSF,   "PLAY_AUDIO_MSF"  },
+        {CMD_PAUSE_RESUME,     "PAUSE_RESUME"    },
+        {CMD_MODE_SENSE_10,    "MODE_SENSE(10)"  },
+        {CMD_READ_12,          "READ(12)"        },
+    };
+    for (int i = 0; i < 256; i++) {
+        snprintf(s_op_hex[i], sizeof s_op_hex[i], "op_%02X", i);
+        s_op_names[i] = s_op_hex[i];
+    }
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++)
+        s_op_names[named[i].op] = named[i].name;
+    s_op_names[256] = NULL;
+}
+
+static const char *const s_select_results[] = {"ok", "timeout", NULL};
+static const char *const s_dirs[] = {"in", "out", NULL};
+static const char *const s_phase_names[] = {"bus_free",   "arbitration", "selection", "reselection",
+                                            "command",    "data_in",     "data_out",  "status",
+                                            "message_in", "message_out", NULL};
+
+LOG_EVENT_EX(scsi_ev_select, scsi_bus, 3, "select", LOG_INSTANT,
+             (.from = "initiator", .to = "target", .doc = "A selection: answered, or nobody home"),
+             "select {initiator} -> {target}: {result}", F_U8(initiator), F_U8(target),
+             F_ENUM(result, s_select_results))
+LOG_EVENT_EX(scsi_ev_cmd, scsi_bus, 3, "cmd", LOG_BEGIN,
+             (.from = "initiator", .to = "target", .doc = "A command block arrived; ends with done"),
+             "{op} target={target} lun={lun} lba={lba} blocks={blocks}", F_U8(initiator), F_U8(target), F_U8(lun),
+             F_ENUM(op, s_op_names), F_U32(lba), F_U32(blocks), F_BYTES(cdb))
+LOG_EVENT_EX(scsi_ev_phase, scsi_bus, 4, "phase", LOG_STATE, (.value = "phase", .doc = "The bus phase changed"),
+             "{phase}", F_ENUM(phase, s_phase_names))
+LOG_EVENT_EX(scsi_ev_data, scsi_bus, 4, "data", LOG_INSTANT,
+             (.from = "src", .to = "dst", .duration = "host_ns",
+              .doc = "A data phase: direction, bytes, and host time spent in storage"),
+             "data {dir} {bytes} bytes", F_ENUM(dir, s_dirs), F_U32(bytes), F_U64(host_ns), F_U8(src), F_U8(dst))
+LOG_EVENT_EX(scsi_ev_done, scsi_bus, 3, "done", LOG_END,
+             (.from = "target", .to = "initiator", .doc = "The command ended with its status"),
+             "status={status} sense={sense_key}/{asc} in={bytes_in} out={bytes_out}", F_U8(target), F_U8(initiator),
+             F_X8(status), F_X8(sense_key), F_X8(asc), F_U32(bytes_in), F_U32(bytes_out))
+LOG_EVENT_EX(scsi_ev_reset, scsi_bus, 2, "reset", LOG_INSTANT, (.doc = "A bus reset"), "bus reset ({cause})",
+             F_STR(cause))
+LOG_EVENT_EX(scsi_ev_signal, scsi_bus, 5, "signal", LOG_STATE,
+             (.value = "bsy", .doc = "The bus signals the model holds (BSY, REQ) changed"), "bsy={bsy} req={req}",
+             F_BOOL(bsy), F_BOOL(req))
+
+// The bay object of `target`, or the bus when it has none
+static struct object *bay_object(const scsi_t *scsi, int target) {
+    if (target >= 0 && target < 8 && scsi->device_objects[target])
+        return scsi->device_objects[target];
+    return scsi->bus_object;
+}
+
+// The host's monotonic clock, for the storage time of a data phase
+static uint64_t host_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+// Logs the bus phase, and BSY/REQ when they changed
+static void log_bus_state(scsi_t *scsi) {
+    if (log_event_on(&scsi_ev_phase))
+        log_event(&scsi_ev_phase, scsi->bus_object, (unsigned)scsi->bus.phase);
+    if (log_event_on(&scsi_ev_signal)) {
+        uint8_t sig = (uint8_t)((scsi->bus.bsy ? 1 : 0) | (scsi->bus.req ? 2 : 0));
+        if (sig != scsi->log.signals) {
+            scsi->log.signals = sig;
+            log_event(&scsi_ev_signal, scsi->bus_object, (int)scsi->bus.bsy, (int)scsi->bus.req);
+        }
+    }
+}
+
+// Logs one data phase of the command in flight
+static void log_data(scsi_t *scsi, bool out, uint32_t bytes, uint64_t host_ns) {
+    if (!log_event_on(&scsi_ev_data))
+        return;
+    int t = scsi->bus.target & 7, i = scsi->bus.initiator & 7;
+    log_event_in(&scsi_ev_data, bay_object(scsi, t), scsi->log.cmd_span, (unsigned)(out ? 1 : 0), (unsigned)bytes,
+                 (unsigned long long)host_ns, (unsigned)(out ? i : t), (unsigned)(out ? t : i));
+}
+
+struct object *scsi_bus_controller_object(scsi_t *bus) {
+    return bus && bus->bus_object ? object_parent(bus->bus_object) : NULL;
+}
+
+void scsi_bus_set_op_span(scsi_t *bus, uint32_t span) {
+    if (bus)
+        bus->log.op_span = span;
+}
+
+void scsi_bus_log_select_timeout(scsi_t *bus, int target) {
+    if (bus && log_event_on(&scsi_ev_select))
+        log_event(&scsi_ev_select, bay_object(bus, target), (unsigned)(bus->bus.initiator & 7), (unsigned)(target & 7),
+                  1u);
+}
 
 // Determine the length of a SCSI command from its group code -- the top three
 // bits of the opcode.
@@ -147,6 +288,7 @@ void phase_free(scsi_t *scsi) {
     scsi->bus.phase = scsi_bus_free;
     scsi->bus.req = false;
     scsi->bus.bsy = false;
+    log_bus_state(scsi);
     scsi_5380_bus_freed(scsi);
     scsi_cancel_drq_service(scsi);
     scsi_update_drq(scsi);
@@ -187,6 +329,7 @@ void phase_arbitration(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_bus_free);
 
     scsi->bus.phase = scsi_arbitration;
+    log_bus_state(scsi);
 }
 
 // Transition SCSI bus to selection phase (from arbitration or bus-free for non-arbitrated selection)
@@ -194,6 +337,7 @@ void phase_selection(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_arbitration || scsi->bus.phase == scsi_bus_free);
 
     scsi->bus.phase = scsi_selection;
+    log_bus_state(scsi);
 }
 
 // Transition SCSI bus to command phase
@@ -208,6 +352,12 @@ void phase_command(scsi_t *scsi) {
     scsi->buf.max = MAX_CMD_SIZE;
     scsi->buf.size = 0;
     scsi->bus.phase = scsi_command;
+    // Entering COMMAND is the target answering its selection
+    if (log_event_on(&scsi_ev_select))
+        log_event(&scsi_ev_select, bay_object(scsi, scsi->bus.target & 7), (unsigned)(scsi->bus.initiator & 7),
+                  (unsigned)(scsi->bus.target & 7), 0u);
+    scsi->log.bytes_in = scsi->log.bytes_out = 0;
+    log_bus_state(scsi);
     scsi_update_irq(scsi);
 }
 
@@ -225,6 +375,10 @@ void phase_data_in(scsi_t *scsi, int bytes) {
     (void)reserved; // GS_ASSERTF compiles out in a release build
     scsi->buf.size = scsi->buf.max = bytes;
     scsi->buf.pos = 0; // fresh fill: deliver from the front
+    scsi->log.bytes_in += (uint32_t)bytes;
+    log_bus_state(scsi);
+    if (!scsi->log.in_rw)
+        log_data(scsi, false, (uint32_t)bytes, 0);
     // Skip scsi_update_irq: prevents spurious phase-mismatch IRQ when
     // run_cmd fires during pseudo-DMA ODR write with MR_DMA still set
     // for command phase.
@@ -343,6 +497,10 @@ void phase_data_out(scsi_t *scsi, int bytes) {
     (void)reserved; // GS_ASSERTF compiles out in a release build
     scsi->buf.max = bytes;
     scsi->buf.size = 0;
+    scsi->log.bytes_out += (uint32_t)bytes;
+    log_bus_state(scsi);
+    if (!scsi->log.in_rw)
+        log_data(scsi, true, (uint32_t)bytes, 0);
     // Entering DATA OUT resets a 5380's priming state, if there is one.
     scsi_5380_entered_data_out(scsi);
     if (!sch)
@@ -357,6 +515,7 @@ void phase_message_out(scsi_t *scsi) {
     scsi->bus.phase = scsi_message_out;
     // MSG + C/D + REQ + BSY, no I/O (direction is initiator → target)
     scsi->bus.req = scsi->bus.bsy = true;
+    log_bus_state(scsi);
     scsi_update_irq(scsi);
 }
 
@@ -370,6 +529,17 @@ void phase_status(scsi_t *scsi, uint8_t status) {
     scsi->bus.phase = scsi_status;
     scsi->bus.req = scsi->bus.bsy = true;
     scsi->bus.data = status;
+    log_bus_state(scsi);
+    // STATUS ends the command: its done record closes the cmd span
+    if (log_event_on(&scsi_ev_done)) {
+        int t = scsi->bus.target & 7;
+        log_event_end(&scsi_ev_done, bay_object(scsi, t), scsi->log.cmd_span, (unsigned)t,
+                      (unsigned)(scsi->bus.initiator & 7), (unsigned)status,
+                      (unsigned)(status ? scsi->devices[t].sense.key : 0),
+                      (unsigned)(status ? scsi->devices[t].sense.asc : 0), (unsigned)scsi->log.bytes_in,
+                      (unsigned)scsi->log.bytes_out);
+    }
+    scsi->log.cmd_span = 0;
 
     // STATUS is the end of every data phase, so the staging buffer is spent:
     // this function owns resetting it, and no caller should clear it again.
@@ -409,6 +579,7 @@ void phase_message_in(scsi_t *scsi, uint8_t message) {
     scsi->bus.phase = scsi_message_in;
     scsi->bus.req = scsi->bus.bsy = true;
     scsi->bus.data = message;
+    log_bus_state(scsi);
     scsi_update_irq(scsi);
 }
 
@@ -600,7 +771,16 @@ static bool scsi_seek_lba_ok(const scsi_t *scsi, int target, uint32_t lba) {
 // already pushed a whole data-out phase is a late phase change some
 // initiators do not recover from (the Network Server's SCRIPTS program
 // is one -- see the empty-CD-bay note above).
+// The transfer itself, below: READ and WRITE log their own data records
+static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *tag);
+
 static void scsi_rw_transfer(scsi_t *scsi, int target, bool write, const char *tag) {
+    scsi->log.in_rw = true;
+    scsi_rw_transfer_(scsi, target, write, tag);
+    scsi->log.in_rw = false;
+}
+
+static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *tag) {
     const char *dir = write ? "WRITE" : "READ";
     uint16_t blk_sz = scsi->devices[target].block_size;
     uint64_t byte_off = 0;
@@ -630,7 +810,11 @@ static void scsi_rw_transfer(scsi_t *scsi, int target, bool write, const char *t
     // The range is already known to fit, so a short read is a backing-store
     // failure: report it as a MEDIUM ERROR, never as GOOD over stale bytes
     // (an assert() here was compiled out by -DNDEBUG in the release build).
+    bool timed = log_event_on(&scsi_ev_data);
+    uint64_t t0 = timed ? host_now_ns() : 0;
     size_t n = disk_read_data(scsi->device_images[target], byte_off, scsi->buf.data, byte_cnt);
+    if (timed)
+        log_data(scsi, false, (uint32_t)n, host_now_ns() - t0);
     if (n != byte_cnt) {
         LOG(1, "SCSI READ%s: storage gave %zu of %zu bytes at offset %llu", tag, n, byte_cnt,
             (unsigned long long)byte_off);
@@ -657,6 +841,27 @@ void run_cmd(scsi_t *scsi) {
     LOG(4, "CDB target=%d: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", target, scsi->buf.data[0],
         scsi->buf.data[1], scsi->buf.data[2], scsi->buf.data[3], scsi->buf.data[4], scsi->buf.data[5],
         scsi->buf.data[6], scsi->buf.data[7], scsi->buf.data[8], scsi->buf.data[9]);
+    if (log_event_on(&scsi_ev_cmd)) {
+        // The address and length every READ/WRITE-shaped CDB has, by group
+        const uint8_t *c = scsi->buf.data;
+        size_t len = cmd_size(c[0]);
+        uint32_t lba = 0, blocks = 0;
+        if (len == 6) {
+            lba = ((uint32_t)(c[1] & 0x1F) << 16) | ((uint32_t)c[2] << 8) | c[3];
+            blocks = c[4];
+            if (!blocks && (c[0] == CMD_READ || c[0] == CMD_WRITE))
+                blocks = 256;
+        } else if (len == 10) {
+            lba = ((uint32_t)c[2] << 24) | ((uint32_t)c[3] << 16) | ((uint32_t)c[4] << 8) | c[5];
+            blocks = ((uint32_t)c[7] << 8) | c[8];
+        } else if (len == 12) {
+            lba = ((uint32_t)c[2] << 24) | ((uint32_t)c[3] << 16) | ((uint32_t)c[4] << 8) | c[5];
+            blocks = ((uint32_t)c[6] << 24) | ((uint32_t)c[7] << 16) | ((uint32_t)c[8] << 8) | c[9];
+        }
+        scsi->log.cmd_span = log_event_in(&scsi_ev_cmd, bay_object(scsi, target), scsi->log.op_span,
+                                          (unsigned)(scsi->bus.initiator & 7), (unsigned)target, (unsigned)(c[1] >> 5),
+                                          (unsigned)c[0], (unsigned)lba, (unsigned)blocks, (const void *)c, len);
+    }
 
     // Pending UNIT ATTENTION, reported on the first command that is not exempt.
     //
@@ -1473,7 +1678,11 @@ void command_complete(scsi_t *scsi) {
 
         // And report a short write rather than discarding the count: an
         // in-bounds backing-store failure is a MEDIUM ERROR, not success.
+        bool timed = log_event_on(&scsi_ev_data);
+        uint64_t t0 = timed ? host_now_ns() : 0;
         size_t wrote = disk_write_data(scsi->device_images[target], byte_off, scsi->buf.data, byte_cnt);
+        if (timed)
+            log_data(scsi, true, (uint32_t)wrote, host_now_ns() - t0);
         if (wrote != byte_cnt) {
             LOG(1, "SCSI WRITE: storage took %zu of %zu bytes at offset %llu", wrote, byte_cnt,
                 (unsigned long long)byte_off);
@@ -1673,7 +1882,7 @@ void scsi_bus_register_events(scsi_t *bus) {
 // Reservations (2) need nothing: RESERVE and RELEASE are modelled as always
 // succeeding because a single initiator can never conflict, so there is no
 // reservation state to release.  That is an absence, not an omission.
-void scsi_bus_reset(scsi_t *bus) {
+void scsi_bus_reset(scsi_t *bus, const char *cause) {
     if (!bus)
         return;
 
@@ -1697,7 +1906,10 @@ void scsi_bus_reset(scsi_t *bus) {
         bus->devices[i].unit_attention = true;
         scsi_set_sense(bus, i, SENSE_UNIT_ATTENTION, ASC_POWER_ON_OR_RESET, 0x00);
     }
-    LOG(2, "bus reset: devices returned to their power-on state");
+    // A command in flight is abandoned: its span stays open (it never
+    // completed), and the next one starts afresh
+    bus->log.cmd_span = 0;
+    log_event(&scsi_ev_reset, bus->bus_object, cause ? cause : "RST");
 }
 
 // Emit Apple's vendor-identification MODE SENSE page $30.

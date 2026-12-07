@@ -22,6 +22,15 @@
 
 LOG_CLASS(ncr53c96, .role = "scsi_controller");
 
+// A sequence command, from its issue to the interrupt that reports it: the
+// parent of the bus command it starts
+static const char *const ncr96_op_names[] = {"select",        "select_atn", "select_atn_stop", "select_atn3",
+                                             "transfer_info", "iccs",       "msg_accepted",    NULL};
+LOG_EVENT_EX(ncr96_ev_op, ncr53c96, 3, "op", LOG_BEGIN, (.doc = "A sequence command runs until its interrupt"),
+             "{op} dest={dest} dma={dma}", F_ENUM(op, ncr96_op_names), F_U8(dest), F_BOOL(dma))
+LOG_EVENT_EX(ncr96_ev_op_end, ncr53c96, 3, "op_end", LOG_END, (.doc = "The interrupt that ended a sequence command"),
+             "intr={intr} step={step}", F_X8(intr), F_U8(step))
+
 // Register addresses (A3..A0)
 #define R_XFER_LO   0x0 // r: transfer counter / w: transfer count
 #define R_XFER_HI   0x1
@@ -117,6 +126,7 @@ struct scsi_53c96 {
     struct scsi *bus; // bus/target model (NULL until attached)
     line_t irq; // the INT output (a computed line: int_line), its receiver the board
     line_t dreq; // DREQ (a computed line: scsi_53c96_dreq), pulled by a DMA engine
+    uint32_t op_span; // the sequence command running, for the log (0: none)
 };
 
 // Pseudo-DMA transfer modes
@@ -165,6 +175,12 @@ static void set_int(scsi_53c96_t *c, bool active) {
 // Post an interrupt cause: latch the bits and raise INT.
 static void post_interrupt(scsi_53c96_t *c, uint8_t bits) {
     c->intr |= bits;
+    if (c->op_span) {
+        log_event_end(&ncr96_ev_op_end, scsi_bus_controller_object(c->bus), c->op_span, (unsigned)c->intr,
+                      (unsigned)c->seq_step);
+        c->op_span = 0;
+        scsi_bus_set_op_span(c->bus, 0);
+    }
     LOG(3, "post int $%02X (intr=$%02X)", bits, c->intr);
     set_int(c, true);
 }
@@ -269,6 +285,21 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
     uint8_t code = cmd & 0x7F;
     bool dma = (cmd & 0x80) != 0;
     LOG(3, "53C96 command $%02X (dest=%u)", cmd, c->dest_id);
+    if (log_event_on(&ncr96_ev_op)) {
+        int op = code == 0x41   ? 0
+                 : code == 0x42 ? 1
+                 : code == 0x43 ? 2
+                 : code == 0x46 ? 3
+                 : code == 0x10 ? 4
+                 : code == 0x11 ? 5
+                 : code == 0x12 ? 6
+                                : -1;
+        if (op >= 0) {
+            c->op_span = log_event(&ncr96_ev_op, scsi_bus_controller_object(c->bus), (unsigned)op, (unsigned)c->dest_id,
+                                   (int)dma);
+            scsi_bus_set_op_span(c->bus, c->op_span);
+        }
+    }
 
     switch (code) {
     case 0x00: // NOP
@@ -296,7 +327,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
             scsi_external_release(c->bus);
             // Every target on the wire goes back to its power-on state; this
             // chip's own state is the two lines around it.
-            scsi_bus_reset(c->bus);
+            scsi_bus_reset(c->bus, "ncr53c96 reset command");
         }
         // Interrupt only when reset reporting is enabled (Config 1 bit 6 = 0).
         if (!(c->config1 & 0x40))

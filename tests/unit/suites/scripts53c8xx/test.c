@@ -228,7 +228,8 @@ void pci_cfg_reset(struct pci_device *dev) {
 // so there is nothing on the wire to return to a power-on state -- record the
 // call and move on.
 static int s_bus_resets;
-void scsi_bus_reset(struct scsi *bus) {
+void scsi_bus_reset(struct scsi *bus, const char *cause) {
+    (void)cause;
     (void)bus;
     s_bus_resets++;
 }
