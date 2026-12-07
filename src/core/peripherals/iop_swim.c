@@ -573,7 +573,7 @@ static void swim_handle_xmt_slot(iop_t *iop, int slot) {
     // ReqKind=0 echo as a noop.
     iop->ram[IOPXmtMsgBase + IOPMsgState(slot)] = MsgCompleted;
     iop_raise_int0(iop);
-    LOG_OBJ(iop->object, 3, "SWIM IOP: XmtMsg[%d] (unhandled channel) — acking with no work", slot);
+    LOG_OBJ(iop->object, 1, "SWIM IOP: XmtMsg[%d] (unhandled channel) — acking with no work", slot);
 }
 
 // ============================================================================
@@ -624,7 +624,7 @@ static void swim_handle_initialize(iop_t *iop) {
     iop->ram[pl + SIM_DRIVE_KINDS + 2] = DRIVE_KIND_DSMFM_HD;
     iop->ram[pl + SIM_DRIVE_KINDS + 3] = DRIVE_KIND_NONE;
 
-    LOG_OBJ(iop->object, 3, "SWIM IOP: Initialize — DriveKinds = {%02x %02x %02x %02x}",
+    LOG_OBJ(iop->object, 2, "SWIM IOP: Initialize — DriveKinds = {%02x %02x %02x %02x}",
             iop->ram[pl + SIM_DRIVE_KINDS + 0], iop->ram[pl + SIM_DRIVE_KINDS + 1], iop->ram[pl + SIM_DRIVE_KINDS + 2],
             iop->ram[pl + SIM_DRIVE_KINDS + 3]);
 
@@ -637,7 +637,7 @@ static void swim_handle_initialize(iop_t *iop) {
 static void swim_handle_start_polling(iop_t *iop) {
     iop->ram[SWIM_MODEL_POLL_ENABLED] = 1;
     iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED] = 0;
-    LOG_OBJ(iop->object, 3, "SWIM IOP: StartPolling — autonomous drive scan enabled");
+    LOG_OBJ(iop->object, 2, "SWIM IOP: StartPolling — autonomous drive scan enabled");
 
     if (iop->scheduler) {
         remove_event(iop->scheduler, iop->ev_drive_poll);
@@ -648,7 +648,7 @@ static void swim_handle_start_polling(iop_t *iop) {
 
 static void swim_handle_stop_polling(iop_t *iop) {
     iop->ram[SWIM_MODEL_POLL_ENABLED] = 0;
-    LOG_OBJ(iop->object, 3, "SWIM IOP: StopPolling — autonomous drive scan disabled");
+    LOG_OBJ(iop->object, 2, "SWIM IOP: StopPolling — autonomous drive scan disabled");
     if (iop->scheduler)
         remove_event(iop->scheduler, iop->ev_drive_poll);
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
@@ -658,7 +658,7 @@ static void swim_handle_set_hfs_tag(iop_t *iop) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
     uint32_t addr = swim_ram_read_be32(iop, pl + SIM_BUFFER_ADDR);
     swim_ram_write_be32(iop, SWIM_MODEL_HFS_TAG_ADDR, addr);
-    LOG_OBJ(iop->object, 3, "SWIM IOP: SetHFSTagAddr — host MFS-tag buffer at $%08x", addr);
+    LOG_OBJ(iop->object, 2, "SWIM IOP: SetHFSTagAddr — host MFS-tag buffer at $%08x", addr);
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
 }
 
@@ -973,7 +973,7 @@ static int16_t swim_do_format(iop_t *iop, floppy_t *floppy, int idx, image_t *im
     uint16_t allowed = 0;
     swim_format_masks(img, NULL, &allowed);
     if (kind > 15u || !((allowed >> kind) & 1u)) {
-        LOG_OBJ(iop->object, 2, "SWIM IOP: Format kind %u not among allowed formats $%04X", kind, allowed);
+        LOG_OBJ(iop->object, 1, "SWIM IOP: Format kind %u not among allowed formats $%04X", kind, allowed);
         return MAC_ERR_PARAM;
     }
 
@@ -1095,7 +1095,7 @@ static void swim_dispatch_slot2(iop_t *iop) {
         swim_slot2_complete(iop, MAC_ERR_PARAM);
         break;
     default:
-        LOG_OBJ(iop->object, 2, "SWIM IOP: XmtMsg[2] unknown req=$%02x — returning paramErr", req);
+        LOG_OBJ(iop->object, 1, "SWIM IOP: XmtMsg[2] unknown req=$%02x — returning paramErr", req);
         swim_slot2_complete(iop, MAC_ERR_PARAM);
         break;
     }

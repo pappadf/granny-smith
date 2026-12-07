@@ -38,7 +38,7 @@ static uint32_t cpuid_read32(void *ctx, uint32_t offset) {
 // Writes are dropped: the register is read-only.
 static void cpuid_write8(void *ctx, uint32_t offset, uint8_t value) {
     (void)ctx;
-    LOG(2, "CPU-ID write $%03X = $%02X ignored (read-only)", offset, value);
+    LOG(1, "CPU-ID write $%03X = $%02X ignored (read-only)", offset, value);
 }
 
 // A word write, dropped.

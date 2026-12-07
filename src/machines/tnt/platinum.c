@@ -175,7 +175,7 @@ static void tnt_plat_remap(tnt_platinum_t *p) {
     plat_vram_map(p);
     for (unsigned k = 0; k < TNT_PLAT_BANKS; k++)
         if (p->bank_size[k])
-            LOG_OBJ(p->object, 3, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
+            LOG_OBJ(p->object, 2, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
     memory_decode_changed(p->map, 0, PLAT_DECODE_TOP);
 }
 
@@ -405,27 +405,27 @@ static void plat_reg_written(tnt_platinum_t *p, unsigned idx) {
 // Byte read of the register window (offsets 0..$7FF), big-endian lanes.
 static uint8_t tnt_plat_read(tnt_platinum_t *p, uint32_t offset) {
     if (offset >= TNT_PLAT_REGS * 0x10u) {
-        LOG_OBJ(p->object, 2, "read beyond the register file: +$%03X", offset);
+        LOG_OBJ(p->object, 1, "read beyond the register file: +$%03X", offset);
         return 0;
     }
     uint32_t lane = offset & 0xFu;
     uint32_t value = plat_reg_read(p, offset >> 4);
     uint8_t b = (lane < 4) ? be_lane8(value, lane) : 0;
-    LOG_OBJ(p->object, 4, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(p->cpu));
+    LOG_OBJ(p->object, 5, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(p->cpu));
     return b;
 }
 
 // Byte write of the register window; a register acts once its last lane lands.
 static void tnt_plat_write(tnt_platinum_t *p, uint32_t offset, uint8_t value) {
     if (offset >= TNT_PLAT_REGS * 0x10u || (offset & 0xFu) >= 4) {
-        LOG_OBJ(p->object, 2, "write outside the register lanes: +$%03X = $%02X", offset, value);
+        LOG_OBJ(p->object, 1, "write outside the register lanes: +$%03X = $%02X", offset, value);
         return;
     }
     unsigned idx = offset >> 4;
     be_lane8_set(&p->reg[idx], offset & 3u, value);
     if (idx == PR_ID)
         p->reg[PR_ID] = PLAT_ID;
-    LOG_OBJ(p->object, 3, "write +$%03X = $%02X (reg now $%08X) pc=$%08X", offset, value, p->reg[idx],
+    LOG_OBJ(p->object, 4, "write +$%03X = $%02X (reg now $%08X) pc=$%08X", offset, value, p->reg[idx],
             ppc_get_pc(p->cpu));
     // Act once the register's last lane lands (the bus writes longwords as
     // four byte lanes through the window's byte path).
@@ -462,12 +462,12 @@ static uint8_t tnt_plat_dac_peek(tnt_platinum_t *p, uint32_t offset) {
 static void tnt_plat_dac_write(tnt_platinum_t *p, uint32_t offset, uint8_t value) {
     uint8_t idx, a = ramdac_seq_addr(&p->dac);
     if ((offset & 0x30u) == 0x20u) {
-        LOG_OBJ(p->object, 2, "DACula reg[$%02X] = $%02X", a, value);
+        LOG_OBJ(p->object, 4, "DACula reg[$%02X] = $%02X", a, value);
         p->dac_reg[a] = value;
         if (a == DAC_CTRL || a == 0x10u || a == 0x11u)
             tnt_plat_update(p);
     } else if (tnt_dac_port_write(&p->dac, &p->pal, offset, value, &idx)) {
-        LOG_OBJ(p->object, 3, "CLUT[$%02X] = %02X %02X %02X pc=$%08X", idx, p->pal.clut[idx][0], p->pal.clut[idx][1],
+        LOG_OBJ(p->object, 4, "CLUT[$%02X] = %02X %02X %02X pc=$%08X", idx, p->pal.clut[idx][0], p->pal.clut[idx][1],
                 p->pal.clut[idx][2], ppc_get_pc(p->cpu));
         plat_refresh_clut(p);
     }
@@ -479,7 +479,7 @@ static void tnt_plat_dac_write(tnt_platinum_t *p, uint32_t offset, uint8_t value
 
 static void vhole_log(void *ctx, uint32_t offset, bool write, uint32_t value) {
     tnt_platinum_t *p = ctx;
-    LOG_OBJ(p->object, 2, "VRAM aperture +$%06X past the fitted VRAM: %s $%X pc=$%08X", offset + p->vram_size,
+    LOG_OBJ(p->object, 1, "VRAM aperture +$%06X past the fitted VRAM: %s $%X pc=$%08X", offset + p->vram_size,
             write ? "write" : "read", value, ppc_get_pc(p->cpu));
 }
 static uint8_t vhole_read8(void *ctx, uint32_t offset) {

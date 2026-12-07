@@ -158,7 +158,7 @@ static void gc_boot(display_card_824gc_priv_t *p) {
     p->booted = true;
     p->expected_seq = 0;
     p->state = GC_ST_BOOTED;
-    LOG_OBJ(p->card->object, 1, "8*24 GC: boot handshake: CB published at NuBus $%08x (free %uB)", p->cb_nubus,
+    LOG_OBJ(p->card->object, 2, "8*24 GC: boot handshake: CB published at NuBus $%08x (free %uB)", p->cb_nubus,
             free_size);
 }
 
@@ -339,7 +339,7 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         } else {
             // A known-but-unimplemented func: succeed benignly (bookkeeping).
             result = 0;
-            LOG_OBJ(p->card->object, 2, "8*24 GC: func $%02x accepted (no-op)", func);
+            LOG_OBJ(p->card->object, 1, "8*24 GC: func $%02x accepted (no-op)", func);
         }
         break;
     }
@@ -359,7 +359,7 @@ static void gc_rpc(display_card_824gc_priv_t *p) {
     uint32_t result = 0, statusw;
     if (func != 1 && seq != p->expected_seq) {
         // Sequence desync (GCQD fault recovery relies on the seq-error bits).
-        LOG_OBJ(p->card->object, 2, "8*24 GC: RPC seq desync: got %u expected %u (func $%02x)", seq, p->expected_seq,
+        LOG_OBJ(p->card->object, 1, "8*24 GC: RPC seq desync: got %u expected %u (func $%02x)", seq, p->expected_seq,
                 func);
         dram_set_be32(p, GC824_DRAM_CB + GC824_CB_STATUS, dram_be32(p, GC824_DRAM_CB + GC824_CB_STATUS) | 3u);
         statusw = GC824_STATUSW_ERR;
@@ -459,11 +459,11 @@ static void gc_vidcomm(display_card_824gc_priv_t *p) {
                                         width, height, p->blank, GC824_DRAM_SIZE);
         p->display.shape_dirty = true;
         p->display.fb_dirty = true;
-        LOG_OBJ(p->card->object, fits ? 1 : 0,
+        LOG_OBJ(p->card->object, fits ? 2 : 0,
                 "8*24 GC: VidComm mode change%s: fb=$%08x rowBytes=%u bpp=%u scanlines=%u",
                 fits ? "" : " does not fit the DRAM (blanked)", fbbase, rowbytes, bpp, scanlines);
     } else {
-        LOG_OBJ(p->card->object, 0, "8*24 GC: VidComm mode change rejected: fb=$%08x rowBytes=%u bpp=%u scanlines=%u",
+        LOG_OBJ(p->card->object, 1, "8*24 GC: VidComm mode change rejected: fb=$%08x rowBytes=%u bpp=%u scanlines=%u",
                 fbbase, rowbytes, bpp, scanlines);
     }
     dram_set_be32(p, vc + GC824_VC_ACK, 0); // ack: host polls byte 0 == 0
@@ -487,7 +487,7 @@ static void gc_check_triggers(display_card_824gc_priv_t *p) {
         p->mailbox = dram_be32(p, GC824_DRAM_CB + GC824_CB_MAILBOX);
         if (p->state < GC_ST_ARMED)
             p->state = GC_ST_ARMED;
-        LOG_OBJ(p->card->object, 1, "8*24 GC: CB armed: reply-mailbox phys $%08x", p->mailbox);
+        LOG_OBJ(p->card->object, 2, "8*24 GC: CB armed: reply-mailbox phys $%08x", p->mailbox);
     }
     // Doorbell RPC.
     if (dram_be32(p, GC824_DRAM_CB + GC824_CB_DOORBELL) == 0xFFFFFFFFu)
@@ -682,7 +682,7 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
     if (cl >= GC824_DRAM_MIRROR_OFFSET && cl < GC824_DRAM_MIRROR_OFFSET + GC824_DRAM_SIZE)
         return buf_read(p->dram, cl - GC824_DRAM_MIRROR_OFFSET, GC824_DRAM_SIZE, width);
     if (!peek)
-        LOG_OBJ(p->card->object, 3, "8*24 GC: read card-local $%07x (unmapped) w%u", cl, width);
+        LOG_OBJ(p->card->object, 1, "8*24 GC: read card-local $%07x (unmapped) w%u", cl, width);
     return 0xFFFFFFFFu >> ((4 - width) * 8); // NuBus unmapped reads float high
 }
 
@@ -726,7 +726,7 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
         if (cl == GC824_REG_ATTACH) {
             if (val == 0xFFFFFFFFu) {
                 p->attached = true;
-                LOG_OBJ(p->card->object, 1, "8*24 GC: attach ($04000028 = -1)");
+                LOG_OBJ(p->card->object, 2, "8*24 GC: attach ($04000028 = -1)");
             } else if (val == 0) {
                 p->attached = false;
             }
@@ -740,13 +740,13 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
                 p->risc_cmd_shift = 0;
                 if (cmd == 1) {
                     p->vbl_enabled = true;
-                    LOG_OBJ(p->card->object, 1, "8*24 GC: RISC serial command 1 (run) -> slot VBL on");
+                    LOG_OBJ(p->card->object, 2, "8*24 GC: RISC serial command 1 (run) -> slot VBL on");
                 } else if (cmd == 3) {
                     p->vbl_enabled = false;
                     nubus_deassert_irq(p->card);
-                    LOG_OBJ(p->card->object, 1, "8*24 GC: RISC serial command 3 (stop) -> slot VBL off");
+                    LOG_OBJ(p->card->object, 2, "8*24 GC: RISC serial command 3 (stop) -> slot VBL off");
                 } else {
-                    LOG_OBJ(p->card->object, 2, "8*24 GC: RISC serial command $%03x (ignored)", cmd);
+                    LOG_OBJ(p->card->object, 1, "8*24 GC: RISC serial command $%03x (ignored)", cmd);
                 }
             }
         } else if (cl == GC824_REG_VBL_ACK) {
@@ -757,7 +757,7 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
             p->gc_on = true;
             if (p->state < GC_ST_ON)
                 p->state = GC_ST_ON;
-            LOG_OBJ(p->card->object, 1, "8*24 GC: firmware kick ($04000050 = -1) -> GC ON");
+            LOG_OBJ(p->card->object, 2, "8*24 GC: firmware kick ($04000050 = -1) -> GC ON");
         } else if (cl == GC824_REG_ACDC_ADDR) {
             // ACDC RAMDAC address port: a write sets the palette index and
             // resets the R/G/B phase.  (The ACDC probe / loadCRTCandCLUT write
@@ -785,7 +785,7 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
         gc_check_triggers(p);
         return;
     }
-    LOG_OBJ(p->card->object, 3, "8*24 GC: write card-local $%07x = $%08x (unmapped) w%u", cl, val, width);
+    LOG_OBJ(p->card->object, 1, "8*24 GC: write card-local $%07x = $%08x (unmapped) w%u", cl, val, width);
 }
 
 // === Memory interface (single dispatcher over every region) =================

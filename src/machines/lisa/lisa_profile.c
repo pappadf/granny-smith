@@ -164,7 +164,7 @@ static void pro_fill_read(lisa_profile_t *pf, uint32_t block) {
         info[21] = (uint8_t)(PRO_BLOCK >> 8); // 21..22: bytes per block
         info[22] = (uint8_t)(PRO_BLOCK);
         info[23] = 32; // 23: spare-block count (cosmetic)
-        LOG(2, "device-info: %u blocks", pf->nblocks);
+        LOG(3, "device-info: %u blocks", pf->nblocks);
     } else if (pf->image && block < pf->nblocks) {
         // The whole 532-byte block is opaque (data + inline tag): one aligned
         // storage read, base or delta, no de-interleave.  A block the image
@@ -175,7 +175,7 @@ static void pro_fill_read(lisa_profile_t *pf, uint32_t block) {
         if (disk_read_units(pf->image, block, &pf->buf[PRO_STATUS], 1) != PRO_BLOCK) {
             memset(&pf->buf[PRO_STATUS], 0, PRO_BLOCK);
             pf->buf[0] = 0x09;
-            LOG(1, "read block %u: unreadable in the image; CRC error status", block);
+            LOG(0, "read block %u: unreadable in the image; CRC error status", block);
         }
     } else {
         pf->buf[1] = 0x02; // out-of-range → flag in status (non-fatal here)
@@ -196,7 +196,7 @@ static void pro_commit_write(lisa_profile_t *pf, uint32_t block) {
         return;
     }
     disk_write_units(pf->image, block, pf->buf, 1);
-    LOG(2, "wrote block %u", block);
+    LOG(3, "wrote block %u", block);
 }
 
 // === Command frame ==========================================================
@@ -213,13 +213,13 @@ static void pro_parse_command(lisa_profile_t *pf) {
         pro_fill_read(pf, block);
         pf->state_byte = ST_READ;
         pf->after_hs = PH_READ;
-        LOG(2, "cmd READ block %u", block);
+        LOG(3, "cmd READ block %u", block);
     } else { // write / write-verify
         pf->buf_len = PRO_BLOCK;
         pf->buf_idx = 0;
         pf->state_byte = ST_WRITE;
         pf->after_hs = PH_WRITE;
-        LOG(2, "cmd WRITE block %u", block);
+        LOG(3, "cmd WRITE block %u", block);
     }
     pf->phase = PH_CMD_DONE;
 }
@@ -268,10 +268,10 @@ void lisa_profile_portb(lisa_profile_t *pf, uint8_t portb) {
         }
         pf->phase = PH_HS;
         pro_set_busy(pf, true);
-        LOG(3, "CMD/ asserted, present state $%02x", pf->state_byte);
+        LOG(4, "CMD/ asserted, present state $%02x", pf->state_byte);
     } else {
         // CMD/ rising edge: the host has read the state byte and sent its reply.
-        LOG(3, "CMD/ deasserted, reply $%02x", pf->reply);
+        LOG(4, "CMD/ deasserted, reply $%02x", pf->reply);
         if (pf->phase == PH_HS && pf->reply == 0x55 && pf->after_hs == PH_READ && pf->sched) {
             // A read command was accepted.  Model the disk-read latency: keep
             // BSY LOW (still busy) and raise it on a deferred event instead of

@@ -232,7 +232,7 @@ static uint8_t rbv_reg_read(rbv_t *rbv, uint32_t addr, bool peek) {
         uint8_t v = (uint8_t)(~rbv->slot_pending & 0x7Fu);
         if (peek)
             return v;
-        LOG(4, "read RvSInt = $%02X", v);
+        LOG_OBJ(rbv->object, 5, "read RvSInt = $%02X", v);
         // The built-in-video VBL flag (RvIRQ0 = bit 6) is clear-on-read: a
         // vblank pulse is observed once per frame then deasserts.  NuBus slot
         // bits (0-5) are level and not cleared here.
@@ -247,11 +247,11 @@ static uint8_t rbv_reg_read(rbv_t *rbv, uint32_t addr, bool peek) {
         // Bit 7 on read = "any enabled interrupt is pending".
         if ((ifr & rbv->reg_ier & 0x7Fu) != 0)
             ifr |= RVIFR_SETCLR;
-        LOG(4, "read RvIFR = $%02X", ifr);
+        LOG_OBJ(rbv->object, 5, "read RvIFR = $%02X", ifr);
         return ifr;
     }
     case RV_MONP:
-        LOG(4, "read RvMonP = $%02X", rbv->reg_monp);
+        LOG_OBJ(rbv->object, 5, "read RvMonP = $%02X", rbv->reg_monp);
         return rbv->reg_monp;
     case RV_CHPT:
         return rbv->reg_chpt;
@@ -261,7 +261,7 @@ static uint8_t rbv_reg_read(rbv_t *rbv, uint32_t addr, bool peek) {
         // Bit 7 always reads 0 (it is a write-only set/clr selector).
         return (uint8_t)(rbv->reg_ier & 0x7Fu);
     default:
-        LOG(2, "read unmapped RBV offset $%04X", addr);
+        LOG_OBJ(rbv->object, 1, "read unmapped RBV offset $%04X", addr);
         return 0xFF;
     }
 }
@@ -282,7 +282,7 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
         } else if (!rbv->power_armed && new_pwr_high) {
             rbv->power_armed = true;
         } else if (rbv->power_armed && !new_pwr_high) {
-            LOG(1, "RBV soft power-off (RvPowerOff = 0)");
+            LOG_OBJ(rbv->object, 2, "RBV soft power-off (RvPowerOff = 0)");
             pulse_fire(&rbv->power_off, 0);
         }
         rbv->reg_datab = value;
@@ -303,7 +303,7 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
         }
         // Slot-interrupt status is driven by the cards, not the CPU; writes
         // are accepted (the OS pokes it during self-test) but do not latch.
-        LOG(3, "write RvSInt = $%02X (accept-and-log)", value);
+        LOG_OBJ(rbv->object, 4, "write RvSInt = $%02X (accept-and-log)", value);
         return;
     case RV_IFR: {
         // Most of RvIFR is composed live from source state (rbv_compose_ifr),
@@ -321,10 +321,10 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
         // So honour write-1-to-clear over the latched set, the way the PSC
         // does with AV_PSC_VIA2_LATCH_MASK: bit 7 = 0 selects clear, and a 1
         // in RvAnySlot clears the only latched contributor there is.
-        LOG(3, "write RvIFR = $%02X (set/clr=%d)", value, (value & RVIFR_SETCLR) ? 1 : 0);
+        LOG_OBJ(rbv->object, 4, "write RvIFR = $%02X (set/clr=%d)", value, (value & RVIFR_SETCLR) ? 1 : 0);
         if (!(value & RVIFR_SETCLR) && (value & RVIFR_ANYSLOT) && (rbv->slot_pending & (1u << 6))) {
             rbv->slot_pending &= (uint8_t) ~(1u << 6);
-            LOG(4, "  RvIRQ0 latch cleared by RvIFR write");
+            LOG_OBJ(rbv->object, 5, "  RvIRQ0 latch cleared by RvIFR write");
         }
         rbv_update_irq(rbv);
         return;
@@ -336,8 +336,8 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
         // monitor-sense field (bits 3-5) is read-only and preserved.
         rbv->reg_monp = (uint8_t)((value & ~RVMONP_SENSE_MASK) | (rbv->reg_monp & RVMONP_SENSE_MASK));
         uint8_t new_depth = rbv->reg_monp & RVMONP_DEPTH_MASK;
-        LOG(3, "write RvMonP = $%02X (depth=%d vidoff=%d)", rbv->reg_monp, new_depth,
-            (rbv->reg_monp & RVMONP_VIDOFF) ? 1 : 0);
+        LOG_OBJ(rbv->object, 4, "write RvMonP = $%02X (depth=%d vidoff=%d)", rbv->reg_monp, new_depth,
+                (rbv->reg_monp & RVMONP_VIDOFF) ? 1 : 0);
         if (new_depth != old_depth)
             pulse_fire(&rbv->mode, new_depth);
         bool new_vidoff = (rbv->reg_monp & RVMONP_VIDOFF) != 0;
@@ -351,19 +351,19 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
     case RV_SENB: {
         // RvSEnb uses the same set/clr-via-bit-7 convention as RvIER.
         rbv->reg_senb = via_setclr(rbv->reg_senb, value, 0x7Fu);
-        LOG(3, "write RvSEnb = $%02X -> $%02X", value, rbv->reg_senb);
+        LOG_OBJ(rbv->object, 4, "write RvSEnb = $%02X -> $%02X", value, rbv->reg_senb);
         rbv_update_irq(rbv);
         return;
     }
     case RV_IER: {
         // Bit 7 selects set (1) vs clear (0) of the named enable bits.
         rbv->reg_ier = via_setclr(rbv->reg_ier, value, 0x7Fu);
-        LOG(3, "write RvIER = $%02X -> $%02X", value, rbv->reg_ier);
+        LOG_OBJ(rbv->object, 4, "write RvIER = $%02X -> $%02X", value, rbv->reg_ier);
         rbv_update_irq(rbv);
         return;
     }
     default:
-        LOG(2, "write unmapped RBV offset $%04X = $%02X", addr, value);
+        LOG_OBJ(rbv->object, 1, "write unmapped RBV offset $%04X = $%02X", addr, value);
         return;
     }
 }
@@ -507,7 +507,7 @@ rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3) {
     // Unconnected until the board connects them (rbv.h)
     rbv->irq = (line_t){.compute = irq_level, .drv = rbv};
     rbv->blank = (line_t){.compute = blank_level, .drv = rbv};
-    LOG(1, "RBV init (variant=%s)", rbv_variant_name(variant));
+    LOG(2, "RBV init (variant=%s)", rbv_variant_name(variant));
 
     // Reset defaults: cache enabled, power on, sound to internal speaker.
     // RvPowerOff (bit 2) idles high (= powered on); the detector arms on it.
@@ -552,7 +552,7 @@ void rbv_reset(rbv_t *rbv) {
     if (old_vidoff)
         line_notify(&rbv->blank);
     rbv_update_irq(rbv);
-    LOG(1, "RBV reset");
+    LOG_OBJ(rbv->object, 2, "RBV reset");
 }
 
 void rbv_delete(rbv_t *rbv) {

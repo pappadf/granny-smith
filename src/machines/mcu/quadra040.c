@@ -494,7 +494,7 @@ static uint8_t quadra040_prom_read(void *board, unsigned reg, bool peek) {
 
 static void quadra040_prom_write(void *board, unsigned reg, uint8_t value) {
     (void)board;
-    LOG(2, "MAC PROM write $%X = $%02X ignored (read-only)", reg & 7u, value);
+    LOG(1, "MAC PROM write $%X = $%02X ignored (read-only)", reg & 7u, value);
 }
 
 static const reg_port8_t quadra040_prom_port = {.read = quadra040_prom_read, .write = quadra040_prom_write};

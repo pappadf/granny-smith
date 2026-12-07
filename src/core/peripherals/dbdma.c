@@ -348,7 +348,7 @@ static void run_channel_loop(dbdma_t *d, int n) {
             // (low bytes of cmdDep), per the published architecture.
             uint32_t len = (req == 1 || req == 2) ? req : 4;
             if (req != len)
-                LOG(2, "ch%d quad with reqCount $%04X treated as 4 bytes", n, req);
+                LOG(1, "ch%d quad with reqCount $%04X treated as 4 bytes", n, req);
             // One bus transaction of `len` bytes, not a byte stream: the
             // target is typically a device register that acts on the
             // whole quadlet (a codec command through the AWACS codec
@@ -367,7 +367,7 @@ static void run_channel_loop(dbdma_t *d, int n) {
             // cmdDep carries the quad, so these commands have no branch
             // target; a set b-modifier is a driver bug — log, don't jump.
             if (cond_eval(b_mod, c->br_sel, devstat(d, n)))
-                LOG(2, "ch%d branch modifier on a quad command ignored", n);
+                LOG(1, "ch%d branch modifier on a quad command ignored", n);
             break;
         }
         case CMD_NOP:
@@ -511,7 +511,7 @@ uint32_t dbdma_reg_read(dbdma_t *d, int chan, uint32_t offset) {
     default:
         // commandPtrHi and the rest of the optional set: implemented as
         // read-zero on Grand Central.
-        LOG(3, "ch%d read of unimplemented reg +$%02X", chan, offset);
+        LOG(1, "ch%d read of unimplemented reg +$%02X", chan, offset);
         return 0;
     }
 }
@@ -596,7 +596,7 @@ void dbdma_reg_write(dbdma_t *d, int chan, uint32_t offset, uint32_t value) {
         c->wait_sel = value & 0x00FF00FFu;
         break;
     default:
-        LOG(2, "ch%d write of unimplemented reg +$%02X = $%08X", chan, offset, value);
+        LOG(1, "ch%d write of unimplemented reg +$%02X = $%08X", chan, offset, value);
         break;
     }
 }

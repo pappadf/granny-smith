@@ -537,7 +537,7 @@ q3_raster_t *q3_raster_create(const char *kind, q3_target_t *tgt, q3_state_build
                "the synchronous walker");
 #endif
     } else if (kind && strcmp(kind, "sw") != 0) {
-        LOG(0, "unknown raster backend '%s' -- using the synchronous walker", kind);
+        LOG(1, "unknown raster backend '%s' -- using the synchronous walker", kind);
     }
     return r;
 }

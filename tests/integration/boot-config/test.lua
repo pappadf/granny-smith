@@ -32,7 +32,7 @@ assert(not gs.ok(function() return machine.nubus.slot[10].card.id end), "an empt
 -- --- A log line written while a machine is built carries the running
 -- machine's PC and instruction count; it used to reach for the machine
 -- under construction and stop on the construction assert. ---
-log.set{class = "machine", level = 1, ts = true, pc = true}
+log.set{class = "machine", level = 2, ts = true, pc = true}
 log.set{class = "nubus_slot", level = 1, ts = true, pc = true}
 assert(machine.boot{model = "iicx", rom = vars.ROM}, "a boot with decorated construction logs")
 log.set{class = "machine", level = 0, ts = false, pc = false}

@@ -195,14 +195,14 @@ static void lt_rx_frame(void *ctx, const uint8_t *frame, size_t len) {
     if (len > IOP_LT_FRAME_MAX)
         return;
     if (s->lt_rxq_count >= IOP_LT_RXQ_DEPTH) {
-        LOG_OBJ(iop->object, 2, "SCC IOP: LocalTalk receive queue full, dropping a %zu-byte frame", len);
+        LOG_OBJ(iop->object, 1, "SCC IOP: LocalTalk receive queue full, dropping a %zu-byte frame", len);
         return;
     }
     iop_lt_frame_t *f = &s->lt_rxq[(s->lt_rxq_head + s->lt_rxq_count) % IOP_LT_RXQ_DEPTH];
     memcpy(f->buf, frame, len);
     f->len = (uint16_t)len;
     s->lt_rxq_count++;
-    LOG_OBJ(iop->object, 4, "SCC IOP: LocalTalk rx %zu bytes %02x->%02x type %02x", len, src, dst, type);
+    LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk rx %zu bytes %02x->%02x type %02x", len, src, dst, type);
     lt_post_next(iop);
 }
 
@@ -243,10 +243,10 @@ static bool lt_write(iop_t *iop, unsigned len) {
     frame[1] = s->lt_node;
     uint8_t dst = frame[0], type = frame[2];
     if (dst != LLAP_BCAST && type < LLAP_CTL_BASE && !lt_dialog(iop, dst, s->lt_node, LLAP_RTS, LLAP_CTS)) {
-        LOG_OBJ(iop->object, 4, "SCC IOP: LocalTalk tx to %02x: no lapCTS", dst);
+        LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk tx to %02x: no lapCTS", dst);
         return false;
     }
-    LOG_OBJ(iop->object, 4, "SCC IOP: LocalTalk tx %u bytes %02x->%02x type %02x", len, s->lt_node, dst, type);
+    LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk tx %u bytes %02x->%02x type %02x", len, s->lt_node, dst, type);
     lt_wire_tx(iop, frame, len);
     return true;
 }
@@ -383,7 +383,7 @@ static bool ser_command(iop_t *iop, int drv, int box, uint8_t *msg) {
         if (s->ser_open[drv])
             scc_port_tx_bytes(iop_scc_chip(iop), (unsigned)drv, &iop->ram[s->ser_wbuf[drv]], len);
         msg[0] = s->ser_open[drv] ? KERN_NO_ERR : KERN_ERROR;
-        LOG_OBJ(iop->object, 4, "SCC IOP: serial %c write %u bytes", 'A' + drv, len);
+        LOG_OBJ(iop->object, 3, "SCC IOP: serial %c write %u bytes", 'A' + drv, len);
         return true;
     }
     default:
@@ -404,7 +404,7 @@ static bool ser_command(iop_t *iop, int drv, int box, uint8_t *msg) {
             LOG_OBJ(iop->object, 2, "SCC IOP: serial driver %c closed", 'A' + drv);
             break;
         default: // control: the settings have no effect on a byte stream
-            LOG_OBJ(iop->object, 4, "SCC IOP: serial %c control $%02x", 'A' + drv, msg[2]);
+            LOG_OBJ(iop->object, 3, "SCC IOP: serial %c control $%02x", 'A' + drv, msg[2]);
             break;
         }
         msg[0] = KERN_NO_ERR;
@@ -496,7 +496,7 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
             // port, only.
             if (image_is_localtalk(iop)) {
                 if (drv != DRIVER_B) {
-                    LOG_OBJ(iop->object, 2, "SCC IOP: LocalTalk on channel A is not modelled");
+                    LOG_OBJ(iop->object, 1, "SCC IOP: LocalTalk on channel A is not modelled");
                     result = KERN_ERROR;
                     break;
                 }

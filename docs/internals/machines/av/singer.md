@@ -256,7 +256,7 @@ machine.board.psc.sound.audioin.capture.stop "/tmp/mic.wav"
 ```
 
 `machine.board.psc.sound.audioin.advise` judges the incoming audio once a second against
-what PlainTalk needs (`log.set singer level=1` to see it):
+what PlainTalk needs (`log.set class=av_audio_in level=3` to see it):
 
 ```
 audioin advice: level 1250 rms (+0.4 dB vs target, ok)  peak 5319 x2.37 = 12613 (ok)

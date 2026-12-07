@@ -295,13 +295,13 @@ static void hmc_shift_in(pdm_hmc_t *h, uint32_t bit) {
     // Copland's, whose kernel owns physical 0 for its vector page); AMIC
     // has no framebuffer-base register.
     if (n == 33) {
-        LOG(1, "video base bit <- %u (scan from $%X)", bit, bit ? 0u : 0x100000u);
+        LOG(2, "video base bit <- %u (scan from $%X)", bit, bit ? 0u : 0x100000u);
         pdm_video_update(h->video); // scan base moves with the bit (ariel.c)
     }
 
     // Derived consequences, applied only when the relevant field changed
     if ((old_lo ^ h->cfg_lo) & (HMC_SIMM_SIZE | HMC_MB_4MB)) {
-        LOG(1, "config remap: lo=$%08X hi=$%X", h->cfg_lo, h->cfg_hi);
+        LOG(2, "config remap: lo=$%08X hi=$%X", h->cfg_lo, h->cfg_hi);
         hmc_remap(h);
     }
     h->wait_state = (h->cfg_lo & HMC_TIMING) == 0;

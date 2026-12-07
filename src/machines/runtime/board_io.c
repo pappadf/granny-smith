@@ -38,9 +38,9 @@ static void io_log_miss_once(board_io_t *io, uint32_t offset, bool is_write, uin
         return;
     *seen |= bit;
     if (is_write)
-        LOG(2, "I/O island: write of unwired offset $%05X = $%02X (first touch in this 4K)", offset, value);
+        LOG(1, "I/O island: write of unwired offset $%05X = $%02X (first touch in this 4K)", offset, value);
     else
-        LOG(2, "I/O island: read of unwired offset $%05X -> $%02X (first touch in this 4K)", offset, io->unmapped_read);
+        LOG(1, "I/O island: read of unwired offset $%05X -> $%02X (first touch in this 4K)", offset, io->unmapped_read);
 }
 
 // ============================================================
@@ -494,7 +494,7 @@ static uint8_t row_read8(board_io_row_dev_t *d, uint32_t addr, bool peek) {
         else if (r->penalty)
             memory_io_penalty(r->penalty);
         if (r->xform == BOARD_IO_REG && !board_io_row_on_lane(r, addr))
-            LOG(3, "off-lane read at +$%05X: '%s' answers on one byte lane only", addr,
+            LOG(1, "off-lane read at +$%05X: '%s' answers on one byte lane only", addr,
                 r->debug_name ? r->debug_name : "(unnamed)");
     }
     return board_io_port_read(r, d->port, d->chip, addr, peek, d->unmapped_read);
@@ -510,7 +510,7 @@ static void row_write8(board_io_row_dev_t *d, uint32_t addr, uint8_t value) {
     else if (r->penalty)
         memory_io_penalty(r->penalty);
     if (r->xform == BOARD_IO_REG && !board_io_row_on_lane(r, addr))
-        LOG(3, "off-lane write at +$%05X = $%02X: '%s' answers on one byte lane only", addr, value,
+        LOG(1, "off-lane write at +$%05X = $%02X: '%s' answers on one byte lane only", addr, value,
             r->debug_name ? r->debug_name : "(unnamed)");
     board_io_port_write(r, d->port, d->chip, addr, value);
 }

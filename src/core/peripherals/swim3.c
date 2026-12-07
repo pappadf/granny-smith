@@ -190,7 +190,7 @@ static void drive_strobe(swim3_t *sw) {
     case 7: // wEjectOn — the mechanism takes up to 1.5 s, which the driver
         // spends waiting for rNoDiskInPl to read 1; the media leaves now.
         if (fd && floppy_drive_eject(fd, FD))
-            LOG_OBJ(floppy_object(sw->fd), 1, "eject: media removed");
+            LOG_OBJ(floppy_object(sw->fd), 2, "eject: media removed");
         break;
     case 9: // wMFMModeOn
         sw->mfm_mode = 1;
@@ -450,7 +450,7 @@ void swim3_write(swim3_t *sw, unsigned reg, uint8_t value) {
         swim3_update_irq(sw);
         break;
     default: // R_DATA / R_ERROR / R_INTR: not writable in this model
-        LOG_OBJ(floppy_object(sw->fd), 2, "write to reg %u = $%02X ignored", reg, value);
+        LOG_OBJ(floppy_object(sw->fd), 1, "write to reg %u = $%02X ignored", reg, value);
         break;
     }
 }

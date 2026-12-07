@@ -413,7 +413,7 @@ static int64_t vram_map(const rage128_t *r, uint32_t a) {
 static uint32_t r128_reg_read(rage128_t *r, uint32_t off, bool peek) {
     off &= (R128_REG_APER_SIZE - 1u) & ~3u;
     if (!peek)
-        LOG(6, "Rage 128: reg $%04X read", off);
+        LOG_OBJ(r->dev->object, 6, "Rage 128: reg $%04X read", off);
     if (r128_cce_owns(off))
         return r128_cce_read(r, off, peek);
     switch (off) {
@@ -489,7 +489,8 @@ static uint32_t r128_reg_read(rage128_t *r, uint32_t off, bool peek) {
         // The read-only copy of configuration space.
         if (off == R_CFG_MIRROR + 8u && !peek && !r->rev_warned) {
             r->rev_warned = true;
-            LOG(1, "Rage 128: the guest read REVISION_ID through the register mirror ($%02X)", R128_REVISION);
+            LOG_OBJ(r->dev->object, 1, "Rage 128: the guest read REVISION_ID through the register mirror ($%02X)",
+                    R128_REVISION);
         }
         return pci_cfg_read(r->dev, off - R_CFG_MIRROR);
     }
@@ -519,7 +520,7 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
             return;
         }
         if (a >= R128_REG_APER_SIZE || a == R_MM_DATA) {
-            LOG(2, "Rage 128: MM_DATA write through an out-of-range MM_INDEX $%08X", idx);
+            LOG_OBJ(r->dev->object, 1, "Rage 128: MM_DATA write through an out-of-range MM_INDEX $%08X", idx);
             return;
         }
         r128_reg_write(r, a, value, mask);
@@ -529,7 +530,7 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
         uint32_t ci = r->reg[R_CLOCK_CNTL_INDEX / 4];
         uint32_t idx = ci & PLL_ADDR_MASK;
         if (!(ci & PLL_WR_EN)) {
-            LOG(3, "Rage 128: PLL $%02X write with PLL_WR_EN clear — ignored", idx);
+            LOG_OBJ(r->dev->object, 1, "Rage 128: PLL $%02X write with PLL_WR_EN clear — ignored", idx);
             return;
         }
         uint32_t v = (r->pll[idx] & ~mask) | (value & mask);
@@ -537,11 +538,11 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
         if (idx == PLL_PPLL_REF_DIV || (idx >= PLL_PPLL_DIV_0 && idx <= PLL_PPLL_DIV_3))
             v &= ~PPLL_ATOMIC_UPDATE;
         r->pll[idx] = v;
-        LOG(4, "Rage 128: PLL $%02X := $%08X", idx, v);
+        LOG_OBJ(r->dev->object, 4, "Rage 128: PLL $%02X := $%08X", idx, v);
         return;
     }
     case R_GEN_INT_STATUS:
-        LOG(5, "Rage 128: GEN_INT_STATUS ack $%08X", value & mask);
+        LOG_OBJ(r->dev->object, 5, "Rage 128: GEN_INT_STATUS ack $%08X", value & mask);
         *p &= ~(value & mask); // write 1 to clear
         r128_irq_sync(r);
         return;
@@ -578,9 +579,9 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
     }
     case R_CONFIG_CNTL:
         if ((merged ^ *p) & (APER_REG_ENDIAN | 0xFu))
-            LOG(1, "Rage 128: CONFIG_CNTL := $%08X (aperture 0 %u, aperture 1 %u, registers %s)",
-                merged & CONFIG_CNTL_WMASK, APER_0_ENDIAN(merged), APER_1_ENDIAN(merged),
-                (merged & APER_REG_ENDIAN) ? "swapped" : "straight");
+            LOG_OBJ(r->dev->object, 2, "Rage 128: CONFIG_CNTL := $%08X (aperture 0 %u, aperture 1 %u, registers %s)",
+                    merged & CONFIG_CNTL_WMASK, APER_0_ENDIAN(merged), APER_1_ENDIAN(merged),
+                    (merged & APER_REG_ENDIAN) ? "swapped" : "straight");
         *p = merged & CONFIG_CNTL_WMASK;
         return;
     case R_GEN_RESET_CNTL:
@@ -618,7 +619,7 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
         return;
     }
     *p = merged;
-    LOG(5, "Rage 128: reg $%04X := $%08X (lanes $%08X)", off, merged, mask);
+    LOG_OBJ(r->dev->object, 5, "Rage 128: reg $%04X := $%08X (lanes $%08X)", off, merged, mask);
     if (off >= R_GUI_FIRST) {
         r128_2d_write(r, off, merged);
         return;
@@ -779,7 +780,7 @@ static void aper_write8(void *ctx, uint32_t off, uint8_t v) {
     rage128_t *r = (rage128_t *)ctx;
     int64_t a = aper_map(r, off);
     if (a < 0) {
-        LOG(4, "Rage 128: write past VRAM at aperture offset $%07X — dropped", off);
+        LOG_OBJ(r->dev->object, 1, "Rage 128: write past VRAM at aperture offset $%07X — dropped", off);
         return;
     }
     r128_vram_access(r, (uint32_t)a, 1, true);
@@ -1054,7 +1055,7 @@ static void r128_update(rage128_t *r) {
     uint32_t stride = (r->reg[R_CRTC_PITCH / 4] & 0x3FFu) * 8u * bpp;
     uint32_t base = r128_vram_wrap(r, r->crtc_offset_live);
     if (width > 2048u || height > 1536u) {
-        LOG(2, "Rage 128: implausible CRTC geometry %ux%u — blanking", width, height);
+        LOG_OBJ(r->dev->object, 1, "Rage 128: implausible CRTC geometry %ux%u — blanking", width, height);
         width = 640;
         height = 480;
         stride = 0;
@@ -1090,8 +1091,8 @@ static void r128_update(rage128_t *r) {
     }
     r->display.shape_dirty = true;
     r->display.fb_dirty = true;
-    LOG(2, "Rage 128: mode %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u, r->display.stride, base,
-        r->scan_blanked ? " BLANKED" : "");
+    LOG_OBJ(r->dev->object, 2, "Rage 128: mode %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u,
+            r->display.stride, base, r->scan_blanked ? " BLANKED" : "");
 }
 
 // A CRTC_OFFSET write.  With the CRTC off (a mode set) it applies at once;
@@ -1120,7 +1121,7 @@ static void r128_flip_latch(rage128_t *r) {
     r->crtc_offset_live = r->reg[R_CRTC_OFFSET / 4] & CRTC_OFFSET_MASK;
     r->flip_pending = false;
     r->diag.flips++;
-    LOG(4, "Rage 128: flip to $%06X", r->crtc_offset_live);
+    LOG_OBJ(r->dev->object, 3, "Rage 128: flip to $%06X", r->crtc_offset_live);
     r128_update(r);
 }
 
@@ -1432,7 +1433,8 @@ static void r128_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     if (c.vram_size != r->vram_size) {
         // The card was built from the staged memory option, a construction
         // parameter: a block from a card of another size is not this card's.
-        LOG(0, "Rage 128: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size, r->vram_size);
+        LOG_OBJ(r->dev->object, 0, "Rage 128: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size,
+                r->vram_size);
         checkpoint_set_error(cp);
         return;
     }
@@ -1743,7 +1745,7 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
         }
     }
 
-    LOG(1, "Rage 128: seated in slot %d: %u MB VRAM, monitor '%s', %zu-byte expansion ROM, %s rasteriser",
+    LOG(2, "Rage 128: seated in slot %d: %u MB VRAM, monitor '%s', %zu-byte expansion ROM, %s rasteriser",
         dev->slot_index, r->vram_size >> 20, r->mon ? r->mon->id : MONITOR_NONE, prom_size,
         r->gpu ? "WebGPU" : "software");
     watch_add_reporter(r128_watch_report, r);

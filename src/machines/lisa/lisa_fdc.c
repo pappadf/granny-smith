@@ -203,7 +203,7 @@ static void fdc_execute_rwts(lisa_fdc_t *fdc) {
     }
     if (track < 0 || track > 79 || sector < 0 || sector >= floppy_zone_sectors_per_track(track)) {
         fdc->ram[FDC_STATUS] = 0x17; // unreadable
-        LOG(2, "fdc unreadable: rwts=%02x trk=%d sec=%d side=%d (out of Sony geometry)", rwts, track, sector, side);
+        LOG(1, "fdc unreadable: rwts=%02x trk=%d sec=%d side=%d (out of Sony geometry)", rwts, track, sector, side);
         return;
     }
 
@@ -215,13 +215,13 @@ static void fdc_execute_rwts(lisa_fdc_t *fdc) {
         disk_read_tag(fdc->image, (size_t)offset / 512, &fdc->ram[FDC_HDR], 12);
         size_t got = disk_read_data(fdc->image, offset, &fdc->ram[FDC_DATA], 512);
         fdc->ram[FDC_STATUS] = (got == 512) ? 0x00 : 0x17;
-        LOG(2, "fdc read trk=%d side=%d sec=%d off=%zu -> status=%02x", track, side, sector, offset,
+        LOG(3, "fdc read trk=%d side=%d sec=%d off=%zu -> status=%02x", track, side, sector, offset,
             fdc->ram[FDC_STATUS]);
     } else if (rwts == RWTS_WRITE && !image_is_writable(fdc->image)) {
         // A write-protected diskette: the controller refuses before touching
         // the medium (status $20, the write-protect error).
         fdc->ram[FDC_STATUS] = 0x20;
-        LOG(2, "fdc write trk=%d side=%d sec=%d: write-protected", track, side, sector);
+        LOG(1, "fdc write trk=%d side=%d sec=%d: write-protected", track, side, sector);
     } else if (rwts == RWTS_WRITE) {
         size_t put = disk_write_data(fdc->image, offset, &fdc->ram[FDC_DATA], 512);
         // The Sony controller writes the data sector AND its tag (pagelabel)
@@ -240,7 +240,7 @@ static void fdc_execute_rwts(lisa_fdc_t *fdc) {
     } else {
         // format / verify: acknowledge with OK for now
         fdc->ram[FDC_STATUS] = 0x00;
-        LOG(2, "fdc rwts=%02x (format/verify) trk=%d sec=%d", rwts, track, sector);
+        LOG(1, "fdc rwts=%02x (format/verify) trk=%d sec=%d", rwts, track, sector);
     }
 }
 
@@ -278,7 +278,7 @@ static void fdc_command(lisa_fdc_t *fdc, uint8_t cmd) {
         fdc->ram[6] = 0; // clear the busy/completion flag the host polls
         fdc->ram[FDC_STATUS] = 0; // report OK
         fdc->ram[FDC_CMDREG] = 0;
-        LOG(2, "fdc $84 JSR-to-controller-RAM (acknowledged)");
+        LOG(3, "fdc $84 JSR-to-controller-RAM (acknowledged)");
         break;
     case CMD_CLRSTAT:
         fdc->ram[FDC_DRVSTAT] = 0; // CLRSTAT acknowledges all latched drive events
@@ -309,11 +309,11 @@ static void fdc_command(lisa_fdc_t *fdc, uint8_t cmd) {
         fdc->ram[FDC_CMDREG] = 0; // accept unknown command issues
         break;
     }
-    // Floppy command trace (enable: `log.set "floppy" 1`).  One line per
+    // Floppy command trace (enable: `log.set "floppy" 3`).  One line per
     // command issued, with the resulting status, whether media is present, and
     // the guest PC — so a ROM-vs-OS floppy access can be told apart on a real
     // boot.  $81=EXEC(RWTS) $83=SEEK $84=JSR $85=CLRSTAT $86=ENBLDRV $87=COLDWAIT.
-    LOG(1, "fdc cmd=$%02x rwts=$%02x trk=%d sec=%d drv=$%02x img=%d status=$%02x pc=$%06x", cmd, fdc->ram[FDC_RWTS],
+    LOG(3, "fdc cmd=$%02x rwts=$%02x trk=%d sec=%d drv=$%02x img=%d status=$%02x pc=$%06x", cmd, fdc->ram[FDC_RWTS],
         fdc->ram[FDC_TRACK], fdc->ram[FDC_SECTOR], fdc->ram[FDC_DRIVE], fdc->image != NULL, fdc->ram[FDC_STATUS],
         fdc_guest_pc());
 }
@@ -333,12 +333,12 @@ static uint8_t fdc_read_byte(lisa_fdc_t *fdc, uint32_t off) {
     if (off & 1) {
         uint32_t idx = off >> 1;
         uint8_t v = idx < FDC_RAM_BYTES ? fdc->ram[idx] : 0xFF;
-        // Trace the disk-presence reads (enable: `log.set "floppy" 1`): the OS
+        // Trace the disk-presence reads (enable: `log.set "floppy" 4`): the OS
         // Sony driver polls DISKIN ($41) for "media present" and reads DRVSTAT
         // ($5F) as the interrupt source.  Seeing whether/when these are read,
         // and their value, tells us how the OS decides a disk is in the drive.
         if (idx == FDC_DISKIN || idx == FDC_DRVSTAT)
-            LOG(1, "fdc read %s val=$%02x img=%d pc=$%06x", idx == FDC_DISKIN ? "DISKIN" : "DRVSTAT", v,
+            LOG(4, "fdc read %s val=$%02x img=%d pc=$%06x", idx == FDC_DISKIN ? "DISKIN" : "DRVSTAT", v,
                 fdc->image != NULL, fdc_guest_pc());
         return v;
     }

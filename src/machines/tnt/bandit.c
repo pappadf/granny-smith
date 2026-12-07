@@ -267,7 +267,7 @@ static void config_write(tnt_bandit_t *b, uint32_t byte, uint32_t value, uint32_
     if (!decode_type0(b, &dev, &fn, &reg))
         return;
     if (b->is_chaos && !chaos_writable(reg)) {
-        LOG_OBJ(b->object, 2, "chaos config write $%02X ignored", reg);
+        LOG_OBJ(b->object, 1, "chaos config write $%02X ignored", reg);
         return;
     }
     pci_bus_cfg_write(b->bus, dev, fn, reg, byte, (uint8_t)(value & mask));
@@ -284,7 +284,7 @@ static uint8_t addr_raw_read8(tnt_bandit_t *b, uint32_t offset) {
 
 static void addr_raw_write8(tnt_bandit_t *b, uint32_t offset, uint8_t value) {
     le_lane8_set(&b->cfg_addr, offset, value);
-    LOG_OBJ(b->object, 3, "$%08X config addr = $%08X", b->base, b->cfg_addr);
+    LOG_OBJ(b->object, 4, "$%08X config addr = $%08X", b->base, b->cfg_addr);
 }
 
 static uint8_t addr_read8(void *ctx, uint32_t offset) {
@@ -339,12 +339,12 @@ static void addr_write32(void *ctx, uint32_t offset, uint32_t value) {
 static uint8_t data_raw_read8(tnt_bandit_t *b, uint32_t offset) {
     uint32_t v = config_read(b);
     uint8_t byte = le_lane8(v, offset);
-    LOG_OBJ(b->object, 3, "$%08X config data[%u] -> $%02X (addr $%08X)", b->base, offset & 7u, byte, b->cfg_addr);
+    LOG_OBJ(b->object, 4, "$%08X config data[%u] -> $%02X (addr $%08X)", b->base, offset & 7u, byte, b->cfg_addr);
     return byte;
 }
 
 static void data_raw_write8(tnt_bandit_t *b, uint32_t offset, uint8_t value) {
-    LOG_OBJ(b->object, 3, "$%08X config data[%u] = $%02X (addr $%08X)", b->base, offset & 7u, value, b->cfg_addr);
+    LOG_OBJ(b->object, 4, "$%08X config data[%u] = $%02X (addr $%08X)", b->base, offset & 7u, value, b->cfg_addr);
     config_write(b, offset & 3u, value, 0xFFu);
 }
 

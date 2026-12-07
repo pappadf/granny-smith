@@ -1583,7 +1583,7 @@ v2_raster_t *v2_raster_create(const char *kind, v2_target_t *tgt, v2_state_build
     } else if (kind && strcmp(kind, "thread") == 0) {
 #if GS_RASTER_THREAD_BACKEND
         if (v2_raster_watch_armed(tgt)) {
-            LOG(0, "raster=thread refused while the pixel-provenance watch is armed — using the synchronous walker");
+            LOG(1, "raster=thread refused while the pixel-provenance watch is armed — using the synchronous walker");
         } else if (v2_thread_start(r)) {
             r->kind = V2_BACKEND_THREAD;
         } else {
@@ -1600,7 +1600,7 @@ v2_raster_t *v2_raster_create(const char *kind, v2_target_t *tgt, v2_state_build
         // the worker finds r->gpu set from its first command.
 #if GS_RASTER_THREAD_BACKEND
         if (v2_raster_watch_armed(tgt)) {
-            LOG(0, "raster=webgpu refused while the pixel-provenance watch is armed — using the synchronous walker");
+            LOG(1, "raster=webgpu refused while the pixel-provenance watch is armed — using the synchronous walker");
         } else {
             r->gpu = v2_gpu_create(tgt);
             if (v2_thread_start(r))
@@ -1613,7 +1613,7 @@ v2_raster_t *v2_raster_create(const char *kind, v2_target_t *tgt, v2_state_build
                "synchronous walker");
 #endif
     } else if (kind && strcmp(kind, "sw") != 0) {
-        LOG(0, "unknown raster backend '%s' — using the synchronous walker", kind);
+        LOG(1, "unknown raster backend '%s' — using the synchronous walker", kind);
     }
     v2_raster_instruments_changed(r);
     return r;

@@ -203,7 +203,7 @@ static bool agp_to_host(rage128_t *r, uint32_t agp, uint32_t *host, gart_memo_t 
     *host = (page & 0xFFFFF000u) | (agp & (GART_PAGE - 1u));
     if (memo)
         memo->page = key, memo->host = page & 0xFFFFF000u;
-    LOG(5, "Rage 128 CCE: GART: AGP $%07X -> host $%08X (entry %u)", agp, *host, agp / GART_PAGE);
+    LOG_OBJ(r->dev->object, 4, "Rage 128 CCE: GART: AGP $%07X -> host $%08X (entry %u)", agp, *host, agp / GART_PAGE);
     return true;
 }
 
@@ -443,9 +443,11 @@ static bool walk_grow(void **buf, uint32_t *cap, uint32_t n, size_t size) {
 static void draw_inline(rage128_t *r, uint32_t fmt, uint32_t cntl, const uint32_t *d, uint32_t n) {
     uint32_t vs = r128_3d_vertex_dwords(fmt), count = VC_NUM(cntl);
     if (VC_WALK(cntl) != WALK_RING)
-        LOG(2, "Rage 128 CCE: 3D_RNDR_GEN_PRIM with walk %u — its vertices read inline", VC_WALK(cntl));
+        LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: 3D_RNDR_GEN_PRIM with walk %u — its vertices read inline",
+                VC_WALK(cntl));
     if (count > n / vs) {
-        LOG(2, "Rage 128 CCE: 3D_RNDR_GEN_PRIM names %u vertices, the packet holds %u", count, n / vs);
+        LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: 3D_RNDR_GEN_PRIM names %u vertices, the packet holds %u", count,
+                n / vs);
         count = n / vs;
     }
     if (!count)
@@ -455,7 +457,7 @@ static void draw_inline(rage128_t *r, uint32_t fmt, uint32_t cntl, const uint32_
     r128_vertex_t *v = r->walk_v;
     for (uint32_t i = 0; i < count; i++)
         r128_3d_vertex_decode(fmt, d + i * vs, &v[i]);
-    LOG(4, "Rage 128 CCE: 3D prim %u, %u inline vertices of %u dwords", VC_PRIM(cntl), count, vs);
+    LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: 3D prim %u, %u inline vertices of %u dwords", VC_PRIM(cntl), count, vs);
     r128_3d_draw(r, VC_PRIM(cntl), v, count);
 }
 
@@ -508,7 +510,7 @@ static void draw_walked(rage128_t *r, uint32_t vloff, uint32_t vsize, uint32_t f
         for (uint32_t i = 0; i < count; i++) {
             uint32_t k = WALK_K(i);
             if (k >= vsize && vsize) {
-                LOG(2, "Rage 128 CCE: vertex %u is past the list's %u", k, vsize);
+                LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: vertex %u is past the list's %u", k, vsize);
                 continue;
             }
             uint32_t j = k - kmin;
@@ -522,19 +524,20 @@ static void draw_walked(rage128_t *r, uint32_t vloff, uint32_t vsize, uint32_t f
         for (uint32_t i = 0; i < count; i++) {
             uint32_t k = WALK_K(i);
             if (k >= vsize && vsize) {
-                LOG(2, "Rage 128 CCE: vertex %u is past the list's %u", k, vsize);
+                LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: vertex %u is past the list's %u", k, vsize);
                 continue;
             }
             if (!card_read(r, base + k * vs * 4u, r->walk_raw, vs, &memo)) {
-                LOG(1, "Rage 128 CCE: vertex fetch at card address $%08X failed", base + k * vs * 4u);
+                LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: vertex fetch at card address $%08X failed",
+                        base + k * vs * 4u);
                 break;
             }
             r128_3d_vertex_decode(fmt, r->walk_raw, &v[got++]);
         }
     }
 #undef WALK_K
-    LOG(4, "Rage 128 CCE: 3D prim %u, %u %s vertices of %u dwords at $%08X", VC_PRIM(cntl), got,
-        walk == WALK_INDEXED ? "indexed" : "listed", vs, base);
+    LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: 3D prim %u, %u %s vertices of %u dwords at $%08X", VC_PRIM(cntl), got,
+            walk == WALK_INDEXED ? "indexed" : "listed", vs, base);
     r128_3d_draw(r, VC_PRIM(cntl), v, got);
 }
 
@@ -553,7 +556,7 @@ static void exec_type3(rage128_t *r, uint32_t op, const uint32_t *b, uint32_t n)
     case OP_SET_MODE_24BPP:
         // A flag inside the microengine for its own 24 bpp arithmetic; the
         // native packets never need it.
-        LOG(3, "Rage 128 CCE: SET_MODE_24BPP %u", n ? b[0] : 0u);
+        LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: SET_MODE_24BPP %u", n ? b[0] : 0u);
         return;
     case OP_PAINT:
         // [TOP | LEFT] [BOTTOM | RIGHT] pairs, the bottom-right exclusive.
@@ -649,7 +652,7 @@ static void exec_type3(rage128_t *r, uint32_t op, const uint32_t *b, uint32_t n)
         while (i + 3u <= n) {
             uint32_t count = b[i + 2];
             if (count > n - i - 3u) {
-                LOG(2, "Rage 128 CCE: HOSTDATA_BLT bitmap of %u dwords overruns its packet", count);
+                LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: HOSTDATA_BLT bitmap of %u dwords overruns its packet", count);
                 count = n - i - 3u;
             }
             host_rect(r, b[i], b[i + 1], b + i + 3, count);
@@ -691,12 +694,14 @@ static void exec_type3(rage128_t *r, uint32_t op, const uint32_t *b, uint32_t n)
         return;
     default:
         tell_once(r, op, "unknown");
-        LOG(2, "Rage 128 CCE: opcode $%02X body (%u dwords): %08X %08X %08X %08X %08X %08X %08X %08X", op, n,
-            n > 0 ? b[0] : 0u, n > 1 ? b[1] : 0u, n > 2 ? b[2] : 0u, n > 3 ? b[3] : 0u, n > 4 ? b[4] : 0u,
-            n > 5 ? b[5] : 0u, n > 6 ? b[6] : 0u, n > 7 ? b[7] : 0u);
+        LOG_OBJ(r->dev->object, 3,
+                "Rage 128 CCE: opcode $%02X body (%u dwords): %08X %08X %08X %08X %08X %08X %08X %08X", op, n,
+                n > 0 ? b[0] : 0u, n > 1 ? b[1] : 0u, n > 2 ? b[2] : 0u, n > 3 ? b[3] : 0u, n > 4 ? b[4] : 0u,
+                n > 5 ? b[5] : 0u, n > 6 ? b[6] : 0u, n > 7 ? b[7] : 0u);
         return;
     }
-    LOG(2, "Rage 128 CCE: type-3 opcode $%02X: packet of %u dwords is too short for its SETTINGS", op, n);
+    LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: type-3 opcode $%02X: packet of %u dwords is too short for its SETTINGS",
+            op, n);
 }
 
 // A complete packet: header in buf[0], body after it.
@@ -707,11 +712,12 @@ static void exec_packet(rage128_t *r, const uint32_t *p, uint32_t n) {
     case 0: {
         uint32_t base = (h & 0x7FFu) * 4u;
         bool one = (h & 0x8000u) != 0;
-        LOG(4, "Rage 128 CCE: type 0: %u dword(s) to $%04X%s", n - 1u, base, one ? " (one register)" : "");
+        LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: type 0: %u dword(s) to $%04X%s", n - 1u, base,
+                one ? " (one register)" : "");
         for (uint32_t k = 1; k < n; k++) {
             uint32_t off = one ? base : base + 4u * (k - 1u);
             if (off >= 0x1000u && off < 0x1400u) {
-                LOG(2, "Rage 128 CCE: a packet writes the CCE FIFO ($%04X) — dropped", off);
+                LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: a packet writes the CCE FIFO ($%04X) — dropped", off);
                 continue;
             }
             wr(r, off & (R128_REG_APER_SIZE - 4u), p[k]);
@@ -719,13 +725,13 @@ static void exec_packet(rage128_t *r, const uint32_t *p, uint32_t n) {
         return;
     }
     case 1:
-        LOG(4, "Rage 128 CCE: type 1: $%04X, $%04X", (h & 0x7FFu) * 4u, ((h >> 11) & 0x7FFu) * 4u);
+        LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: type 1: $%04X, $%04X", (h & 0x7FFu) * 4u, ((h >> 11) & 0x7FFu) * 4u);
         wr(r, (h & 0x7FFu) * 4u, p[1]);
         wr(r, ((h >> 11) & 0x7FFu) * 4u, p[2]);
         return;
     case 3: {
         uint32_t op = (h >> 8) & 0xFFu;
-        LOG(4, "Rage 128 CCE: type 3: opcode $%02X, %u dwords", op, n - 1u);
+        LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: type 3: opcode $%02X, %u dwords", op, n - 1u);
         exec_type3(r, op, p + 1, n - 1u);
         return;
     }
@@ -806,8 +812,9 @@ static void ring_run(rage128_t *r) {
             run = FETCH_RUN;
         uint32_t chunk[FETCH_RUN];
         if (!r128_card_read(r, base + rptr * 4u, chunk, run)) {
-            LOG(1, "Rage 128 CCE: ring fetch at card address $%08X failed (bus mastering %s) — the ring stalls",
-                base + rptr * 4u, bm_enabled(r) ? "on" : "disabled by BUS_CNTL");
+            LOG_OBJ(r->dev->object, 1,
+                    "Rage 128 CCE: ring fetch at card address $%08X failed (bus mastering %s) — the ring stalls",
+                    base + rptr * 4u, bm_enabled(r) ? "on" : "disabled by BUS_CNTL");
             break;
         }
         for (uint32_t k = 0; k < run; k++)
@@ -816,7 +823,7 @@ static void ring_run(rage128_t *r) {
         moved += run;
         // A runaway: a packet in the ring rewrote WPTR to chase itself.
         if (moved > 4u * size) {
-            LOG(1, "Rage 128 CCE: the ring will not drain — stopped");
+            LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: the ring will not drain — stopped");
             break;
         }
     }
@@ -828,7 +835,7 @@ static void ring_run(rage128_t *r) {
         if (bm_enabled(r))
             pci_dma_write(r->dev, to & ~3u, le, 4);
     }
-    LOG(4, "Rage 128 CCE: ring drained %u dwords, RPTR %u", moved, rptr);
+    LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: ring drained %u dwords, RPTR %u", moved, rptr);
 }
 
 // The indirect buffer: INDSIZE dwords at INDOFF, linear, no wrap.
@@ -839,17 +846,17 @@ static void indirect_run(rage128_t *r) {
     uint32_t addr = CARD_AGP_BIT | (REG(r, C_PM4_IW_INDOFF) & CARD_AGP_MASK);
     uint32_t count = REG(r, C_PM4_IW_INDSIZE) & 0x7FFFFFu;
     if (r->cce.in_indirect) {
-        LOG(1, "Rage 128 CCE: the indirect buffer calls itself — ignored");
+        LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: the indirect buffer calls itself — ignored");
         return;
     }
-    LOG(4, "Rage 128 CCE: indirect buffer, %u dwords at $%08X", count, addr);
+    LOG_OBJ(r->dev->object, 3, "Rage 128 CCE: indirect buffer, %u dwords at $%08X", count, addr);
     r->cce.in_indirect = true;
     r->cce.ind.len = r->cce.ind.need = 0;
     while (count) {
         uint32_t run = count > FETCH_RUN ? FETCH_RUN : count;
         uint32_t chunk[FETCH_RUN];
         if (!r128_card_read(r, addr, chunk, run)) {
-            LOG(1, "Rage 128 CCE: indirect-buffer fetch at card address $%08X failed", addr);
+            LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: indirect-buffer fetch at card address $%08X failed", addr);
             break;
         }
         for (uint32_t k = 0; k < run; k++)
@@ -857,8 +864,8 @@ static void indirect_run(rage128_t *r) {
         addr += run * 4u, count -= run;
     }
     if (r->cce.ind.need)
-        LOG(2, "Rage 128 CCE: the indirect buffer ends inside a packet (%u of %u dwords)", r->cce.ind.len,
-            r->cce.ind.need);
+        LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: the indirect buffer ends inside a packet (%u of %u dwords)",
+                r->cce.ind.len, r->cce.ind.need);
     r->cce.ind.len = r->cce.ind.need = 0;
     r->cce.in_indirect = false;
 }
@@ -878,9 +885,11 @@ static void ucode_check(rage128_t *r) {
     uint32_t crc = codec_crc32(0, be, sizeof(be));
     r->cce.ucode_state = crc == R128_UCODE_CRC ? R128_UCODE_KNOWN : R128_UCODE_UNKNOWN;
     if (r->cce.ucode_state == R128_UCODE_KNOWN)
-        LOG(1, "Rage 128 CCE: microcode uploaded — ATI's published Rage 128 image (CRC $%08X)", crc);
+        LOG_OBJ(r->dev->object, 2, "Rage 128 CCE: microcode uploaded — ATI's published Rage 128 image (CRC $%08X)",
+                crc);
     else
-        LOG(1, "Rage 128 CCE: microcode uploaded — not the known image (CRC $%08X); packets still run natively", crc);
+        LOG_OBJ(r->dev->object, 2,
+                "Rage 128 CCE: microcode uploaded — not the known image (CRC $%08X); packets still run natively", crc);
 }
 
 const char *r128_cce_microcode_name(const rage128_t *r) {
@@ -919,11 +928,11 @@ void r128_cce_write(rage128_t *r, uint32_t off, uint32_t v) {
         break;
     case C_PM4_BUFFER_CNTL:
         if (PM4_MODE(v) != PM4_MODE(REG(r, off)))
-            LOG(2, "Rage 128 CCE: PM4_BUFFER_CNTL mode %u (%s), ring %u dwords", PM4_MODE(v),
-                mode_is_bm(PM4_MODE(v))    ? "bus master"
-                : mode_is_pio(PM4_MODE(v)) ? "PIO"
-                                           : "CCE off",
-                2u << PM4_SIZE_L2QW(v));
+            LOG_OBJ(r->dev->object, 2, "Rage 128 CCE: PM4_BUFFER_CNTL mode %u (%s), ring %u dwords", PM4_MODE(v),
+                    mode_is_bm(PM4_MODE(v))    ? "bus master"
+                    : mode_is_pio(PM4_MODE(v)) ? "PIO"
+                                               : "CCE off",
+                    2u << PM4_SIZE_L2QW(v));
         REG(r, off) = v;
         return;
     case C_PM4_BUFFER_DL_WPTR:
@@ -944,7 +953,7 @@ void r128_cce_write(rage128_t *r, uint32_t off, uint32_t v) {
         if (!mode_is_pio(mode)) {
             if (!(r->cce.told[0] & 1u)) {
                 r->cce.told[0] |= 1u; // opcode $00 is never a type-3 op: reuse its bit
-                LOG(1, "Rage 128 CCE: PIO FIFO write in PM4 mode %u — dropped", mode);
+                LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: PIO FIFO write in PM4 mode %u — dropped", mode);
             }
             return;
         }
@@ -990,7 +999,7 @@ void r128_cce_reset(rage128_t *r) {
 
 void r128_cce_soft_reset(rage128_t *r) {
     if (r->cce.main.need || r->cce.ind.need || r->host.active)
-        LOG(2, "Rage 128 CCE: SOFT_RESET_GUI drops a packet or host-data operation in flight");
+        LOG_OBJ(r->dev->object, 1, "Rage 128 CCE: SOFT_RESET_GUI drops a packet or host-data operation in flight");
     r->cce.main.len = r->cce.main.need = 0;
     r->cce.ind.len = r->cce.ind.need = 0;
     r->host.active = false;

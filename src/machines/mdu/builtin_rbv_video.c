@@ -174,7 +174,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     if (p->halted)
         LOG_OBJ(card->object, 1, "RBV video: sense %u decodes to no monitor; video halted", sense);
     else
-        LOG_OBJ(card->object, 1, "RBV video: sense %u -> %s, %ux%u", sense, t->name, p->width, p->height);
+        LOG_OBJ(card->object, 2, "RBV video: sense %u -> %s, %ux%u", sense, t->name, p->width, p->height);
 
     p->fb = calloc(1, BUILTIN_RBV_VRAM_SIZE);
     p->blank = calloc(1, p->blank_size);
@@ -430,7 +430,7 @@ void builtin_rbv_video_vdac_write(nubus_card_t *card, uint32_t off, uint8_t val)
         ramdac_seq_set_raddr(&p->vdac, val);
         return;
     default:
-        LOG_OBJ(card->object, 2, "RBV video: VDAC write at +%X = $%02X (unmodeled)", off, val);
+        LOG_OBJ(card->object, 1, "RBV video: VDAC write at +%X = $%02X (unmodeled)", off, val);
         return;
     }
 }

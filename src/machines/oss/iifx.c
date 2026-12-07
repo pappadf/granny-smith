@@ -415,10 +415,10 @@ static void iifx_apply_fmc_rom_invert(iifx_state_t *st, bool enable) {
             // $90's comparison then fails and the ROM reports a bad logic
             // board -- a hardware fault the user cannot act on.  We still
             // cannot invert, but the log now says why the machine did that.
-            LOG(0,
-                "Error: out of memory building the %u-byte inverted ROM image; the phase-$90 invert "
-                "cannot be applied and POST will report a logic-board fault",
-                (unsigned)rom_size);
+            LOG_OBJ(st->board_object, 0,
+                    "Error: out of memory building the %u-byte inverted ROM image; the phase-$90 invert "
+                    "cannot be applied and POST will report a logic-board fault",
+                    (unsigned)rom_size);
             return;
         }
         for (uint32_t i = 0; i < rom_size; i++)
@@ -1132,7 +1132,7 @@ static void iifx_oss_control(void *context, uint32_t word) {
     uint8_t value = (uint8_t)word;
     iifx_state_t *st = context;
     if (value & 0x80u) {
-        LOG(0, "IIfx soft power-off (OSS ROM control bit 7)");
+        LOG_OBJ(st->board_object, 2, "IIfx soft power-off (OSS ROM control bit 7)");
         scheduler_stop(st->cfg->scheduler);
     }
     bool new_bit3 = (value & 0x08u) != 0;
@@ -1444,7 +1444,7 @@ static void *iifx_board_construct(struct object *self, const void *params, confi
     (void)params;
     iifx_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
+        LOG_OBJ(self, 0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
         return NULL;
     }
     st->cfg = cfg;

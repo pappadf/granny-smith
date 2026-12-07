@@ -150,7 +150,7 @@ static void ramdac_write(toby_t *t, unsigned reg, uint8_t v) {
         break;
     }
     default:
-        LOG(2, "TFB: RAMDAC write to register %u = $%02X (unmodelled)", reg, v);
+        LOG_OBJ(t->card->object, 1, "TFB: RAMDAC write to register %u = $%02X (unmodelled)", reg, v);
         break;
     }
 }
@@ -201,7 +201,7 @@ static void io_write(toby_t *t, uint32_t rel, uint32_t bus) {
         }
         break;
     default:
-        LOG(2, "TFB: write at +$%05X = $%08X (unmodelled)", a, bus);
+        LOG_OBJ(t->card->object, 1, "TFB: write at +$%05X = $%08X (unmodelled)", a, bus);
         break;
     }
 }

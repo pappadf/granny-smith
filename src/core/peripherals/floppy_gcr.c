@@ -661,7 +661,7 @@ uint8_t *iwm_track_data(floppy_drive_t *drive, image_t *img, int sel, struct sch
         size_t len = 0;
         bool captured = false;
         if (!floppy_media_from_image(img, &m) || media_track_ruled(&m, drive->track, sel, &buf, &len, &captured) != 0) {
-            LOG_OBJ(NULL, 1, "Track build failed track=%d side=%d", drive->track, sel);
+            LOG_OBJ(NULL, 0, "Track build failed track=%d side=%d", drive->track, sel);
             return NULL;
         }
         track->data = buf;
@@ -1057,7 +1057,7 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
 
             // Respect write-protect: do not modify underlying image
             if (!image_is_writable(img)) {
-                LOG_OBJ(NULL, 2, "Drive %d: Skip flush track %d side %d - write-protected", drive_index, tr, side);
+                LOG_OBJ(NULL, 1, "Drive %d: Skip flush track %d side %d - write-protected", drive_index, tr, side);
                 t->modified = false;
                 continue;
             }

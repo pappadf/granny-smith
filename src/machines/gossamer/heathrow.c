@@ -238,7 +238,7 @@ static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value) {
             if (hr->mode1[b])
                 hr->latch[b] = 0; // the acknowledge drops the line
         }
-        LOG(3, "clear%d $%08X -> events $%08X (mode %d)", b + 1, value, hr->events[b], hr->mode1[b]);
+        LOG(4, "clear%d $%08X -> events $%08X (mode %d)", b + 1, value, hr->events[b], hr->mode1[b]);
         // DBDMA completions are held levels until acknowledged here.
         for (int ch = 0; ch < DBDMA_CHANNELS_HEATHROW; ch++) {
             int src = gos_dbdma_source(ch);
@@ -255,12 +255,12 @@ static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value) {
         uint32_t newly = value & ~hr->mask[b];
         hr->mask[b] = value;
         hr->latch[b] |= (hr->events[b] | hr->levels[b]) & newly;
-        LOG(3, "mask%d = $%08X (pc=$%08X)", b + 1, value, ppc_get_pc(hr->cpu));
+        LOG(4, "mask%d = $%08X (pc=$%08X)", b + 1, value, ppc_get_pc(hr->cpu));
         break;
     }
     default:
         // SCSI Manager 4.3 writes Levels in its clear path; nothing happens.
-        LOG(3, "write to read-only Levels%d ($%08X) ignored", b + 1, value);
+        LOG(4, "write to read-only Levels%d ($%08X) ignored", b + 1, value);
         break;
     }
     gos_recompute_irq(hr);
@@ -340,14 +340,14 @@ static void ctrl_write8(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
 static uint8_t nvram_read(gos_heathrow_t *hr, uint32_t off) {
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
     if ((off & 0xFu) != 0)
-        LOG(3, "NVRAM read off-centre +$%05X", off);
+        LOG(1, "NVRAM read off-centre +$%05X", off);
     return hr->nvram[idx];
 }
 
 static void nvram_write(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
     if ((off & 0xFu) != 0) {
-        LOG(2, "NVRAM write off-centre +$%05X = $%02X ignored", off, value);
+        LOG(1, "NVRAM write off-centre +$%05X = $%02X ignored", off, value);
         return;
     }
     LOG(4, "NVRAM nv[$%04X] = $%02X", idx, value);
@@ -490,7 +490,7 @@ static void hr_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t 
     gos_heathrow_t *hr = owner;
     (void)addr;
     if (!escc_aperture_write(&hr->escc_dma, hr->core.scc, win_off, value))
-        LOG(3, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
+        LOG(1, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
 // Byte k of a DAVbus (Screamer) little-endian register; the block answers

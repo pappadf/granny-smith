@@ -134,7 +134,8 @@ static void mouse_train_start(mouse_t *m, int axis, double now_ns) {
     else
         m->gap_ns_y = gap;
     uint64_t first = axis == AXIS_X ? gap : gap / 2;
-    LOG(3, "train %s: %+d count(s), %llu ns apart", axis == AXIS_X ? "X" : "Y", pending, (unsigned long long)gap);
+    LOG_OBJ(m->object, 3, "train %s: %+d count(s), %llu ns apart", axis == AXIS_X ? "X" : "Y", pending,
+            (unsigned long long)gap);
     scheduler_new_cpu_event(m->scheduler, m->ev_train, (uint64_t)axis, 0, first);
 }
 

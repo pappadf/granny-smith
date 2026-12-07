@@ -404,14 +404,14 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
     scc_t *scc = (scc_t *)source;
     scc_channel_t *ch = &scc->ch[data];
 
-    LOG(4, "brg_zero_count: ch=%d counter reached 0", ch->index);
+    LOG_OBJ(scc->object, 4, "brg_zero_count: ch=%d counter reached 0", ch->index);
 
     // Reload counter from time constant
     ch->brg.counter = ch->brg.time_constant;
 
     // If zero count interrupt is enabled, generate External/Status interrupt
     if ((ch->wr[15] & WR15_ZERO_COUNT_IE) && (ch->wr[1] & WR1_EXT_STAT_INT)) {
-        LOG(4, "brg_zero_count: generating interrupt (WR15 bit1=1, WR1 bit0=1)");
+        LOG_OBJ(scc->object, 4, "brg_zero_count: generating interrupt (WR15 bit1=1, WR1 bit0=1)");
         // Set External/Status interrupt in RR3
         scc->ch[0].rr[3] |= (ch->index ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT);
         update_irqs(scc);
@@ -431,7 +431,7 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
 // Only schedules a scheduler event if zero-count interrupts are enabled.
 static void brg_start(scc_channel_t *ch) {
     if (!ch->scc->scheduler) {
-        LOG(2, "brg_start: ch=%d - no scheduler available", ch->index);
+        LOG_OBJ(ch->scc->object, 1, "brg_start: ch=%d - no scheduler available", ch->index);
         return;
     }
 
@@ -439,12 +439,13 @@ static void brg_start(scc_channel_t *ch) {
     remove_event_by_data(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index);
 
     if (!brg_needs_event(ch)) {
-        LOG(4, "brg_start: ch=%d - BRG event not needed (enabled=%d, ZC_IE=%d, EXT_INT=%d)", ch->index, ch->brg.enabled,
-            !!(ch->wr[15] & WR15_ZERO_COUNT_IE), !!(ch->wr[1] & WR1_EXT_STAT_INT));
+        LOG_OBJ(ch->scc->object, 4, "brg_start: ch=%d - BRG event not needed (enabled=%d, ZC_IE=%d, EXT_INT=%d)",
+                ch->index, ch->brg.enabled, !!(ch->wr[15] & WR15_ZERO_COUNT_IE), !!(ch->wr[1] & WR1_EXT_STAT_INT));
         return;
     }
 
-    LOG(4, "brg_start: ch=%d time_constant=0x%04X counter=0x%04X", ch->index, ch->brg.time_constant, ch->brg.counter);
+    LOG_OBJ(ch->scc->object, 4, "brg_start: ch=%d time_constant=0x%04X counter=0x%04X", ch->index,
+            ch->brg.time_constant, ch->brg.counter);
 
     // Schedule BRG zero-count event using nanoseconds if clock is configured
     uint64_t ns = brg_period_ns(ch->scc, ch);
@@ -460,7 +461,7 @@ static void brg_stop(scc_channel_t *ch) {
         return;
     }
 
-    LOG(4, "brg_stop: ch=%d", ch->index);
+    LOG_OBJ(ch->scc->object, 4, "brg_stop: ch=%d", ch->index);
     remove_event_by_data(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index);
 }
 
@@ -500,8 +501,8 @@ static bool irq_level(void *drv) {
 
 // Update the interrupt request lines based on pending SCC interrupts
 static void update_irqs(scc_t *scc) {
-    LOG(4, "update_irqs: rr3=0x%02X wr9=0x%02X MIE=%d -> %s", scc->ch[0].rr[3], scc->ch[0].wr[9],
-        !!(scc->ch[0].wr[9] & WR9_MIE), irq_level(scc) ? "FIRE" : "clear");
+    LOG_OBJ(scc->object, 4, "update_irqs: rr3=0x%02X wr9=0x%02X MIE=%d -> %s", scc->ch[0].rr[3], scc->ch[0].wr[9],
+            !!(scc->ch[0].wr[9] & WR9_MIE), irq_level(scc) ? "FIRE" : "clear");
     // The receiver hears every recompute, not only a change: the boards fold
     // the level into shared IPL bookkeeping, and a repeat is what keeps them
     // in step.  Each call is a couple of bit tests on our side.
@@ -534,7 +535,8 @@ static void check_rx(scc_channel_t *ch) {
             // Addressed to somebody else.  Drop it: a real receiver simply
             // never latches such a frame, whereas holding it here would block
             // every frame queued behind it forever.
-            LOG(6, "scc:rx frame for node 0x%02X discarded (we are 0x%02X)", ch->sdlc_in.buf[0], ch->wr[6]);
+            LOG_OBJ(ch->scc->object, 6, "scc:rx frame for node 0x%02X discarded (we are 0x%02X)", ch->sdlc_in.buf[0],
+                    ch->wr[6]);
             ch->sdlc_in.len = 0;
             return;
         }
@@ -571,13 +573,13 @@ static void check_rx(scc_channel_t *ch) {
         // only support irq on first char for now; if the guest selected
         // "interrupt on every char" (mode 2), behave like mode 1 and log.
         if (irq_mode != 1)
-            LOG(1, "scc: rx irq_mode=%u not fully modeled — treating as mode 1", irq_mode);
+            LOG_OBJ(ch->scc->object, 1, "scc: rx irq_mode=%u not fully modeled — treating as mode 1", irq_mode);
 
         update_irqs(ch->scc);
     }
 
-    LOG(4, "scc:rx deliver len=%zu dest=0x%02X irq_mode=%u rr3=0x%02X pending=%d", frame_len, dest, irq_mode,
-        ch->scc->ch[0].rr[3], ch->pending_rx.count);
+    LOG_OBJ(ch->scc->object, 3, "scc:rx deliver len=%zu dest=0x%02X irq_mode=%u rr3=0x%02X pending=%d", frame_len, dest,
+            irq_mode, ch->scc->ch[0].rr[3], ch->pending_rx.count);
     log_frame_preview(7, "scc:rx bytes", ch->rx.buf, frame_len);
 }
 
@@ -663,9 +665,9 @@ static void scc_schedule_rx_if_ready(scc_channel_t *ch) {
     ch->sdlc_in.len = len;
     ch->pending_rx.tail = (slot + 1) % RX_PENDING_QUEUE_DEPTH;
     ch->pending_rx.count--;
-    if (scc_should_log(4)) {
-        LOG(4, "scc:rx dispatch len=%zu pending=%d hunt_prev=%d rr0=0x%02X", len, ch->pending_rx.count, hunt_before,
-            ch->rr[0]);
+    if (scc_should_log(3)) {
+        LOG_OBJ(ch->scc->object, 3, "scc:rx dispatch len=%zu pending=%d hunt_prev=%d rr0=0x%02X", len,
+                ch->pending_rx.count, hunt_before, ch->rr[0]);
     }
     check_rx(ch);
 }
@@ -689,7 +691,7 @@ static uint8_t rr2(scc_t *scc, int ch) {
     // "status low" placement (bits 0-2); WR9 bit 4 is guest-controllable so
     // log and continue rather than aborting.
     if (scc->ch[0].wr[9] & WR9_STATUS_HIGH)
-        LOG(1, "scc: WR9.STATUS_HIGH set but only STATUS_LOW is modeled");
+        LOG_OBJ(scc->object, 1, "scc: WR9.STATUS_HIGH set but only STATUS_LOW is modeled");
 
     // The vector the guest programmed into WR2, with ONLY the status field
     // replaced.  Z8530 UM §5.3.3: "RR2 contains the interrupt vector written
@@ -769,7 +771,7 @@ static uint8_t rr8(scc_channel_t *ch) {
     // makes this the LOG-and-fall-back case, not GS_UNIMPLEMENTED, which
     // would stop the scheduler over a read the model can honestly serve.
     if (SDLC_MODE(ch) && ch->index != 1)
-        LOG(1, "rr8: SDLC receive is not modelled on channel A; reading the byte as async");
+        LOG_OBJ(ch->scc->object, 1, "rr8: SDLC receive is not modelled on channel A; reading the byte as async");
 
     // In loopback or non-SDLC mode, use simple async byte read
     if (loopback_mode || !SDLC_MODE(ch) || ch->index != 1) {
@@ -782,7 +784,7 @@ static uint8_t rr8(scc_channel_t *ch) {
             ch->rr[0] &= ~RR0_RX_CHAR_AVAILABLE;
         }
 
-        LOG(4, "rr8: async/loopback mode, read byte=0x%02X, remaining=%zu", value, RX_LEN(ch));
+        LOG_OBJ(ch->scc->object, 4, "rr8: async/loopback mode, read byte=0x%02X, remaining=%zu", value, RX_LEN(ch));
         return value;
     }
 
@@ -807,8 +809,8 @@ static uint8_t rr8(scc_channel_t *ch) {
     if (RX_EMPTY(ch)) {
         ch->rx.head = ch->rx.tail = 0;
         ch->rr[0] |= RR0_SYNC_HUNT;
-        if (scc_should_log(4)) {
-            LOG(4, "scc:rx fifo drained pending=%d", ch->pending_rx.count);
+        if (scc_should_log(3)) {
+            LOG_OBJ(ch->scc->object, 3, "scc:rx fifo drained pending=%d", ch->pending_rx.count);
         }
         scc_schedule_rx_if_ready(ch);
     }
@@ -863,7 +865,7 @@ static void tx_underrun(scc_channel_t *ch) {
     size_t len = (size_t)ch->tx.len;
 
     if (!TX_EMPTY(ch)) {
-        LOG(4, "scc:tx underrun len=%d", ch->tx.len);
+        LOG_OBJ(scc->object, 3, "scc:tx underrun len=%d", ch->tx.len);
         log_frame_preview(7, "scc:tx bytes", ch->tx.buf, (size_t)ch->tx.len);
         if (ch->index == 1 && SDLC_MODE(ch) && scc->frame_sink)
             scc->frame_sink(scc->frame_ctx, ch->tx.buf, (size_t)ch->tx.len);
@@ -1051,13 +1053,13 @@ static void wr8(scc_channel_t *c, uint8_t value) {
         c->rr[0] |= RR0_TX_BUFFER_EMPTY;
         c->rr[1] |= 0x01; // RR1 bit 0 = All Sent
     }
-    LOG(4, "wr8 ch=%d value=0x%02X, wr1=0x%02X (TX int enable=%d), wr14=0x%02X (loopback=%d)", c->index, value,
-        c->wr[1], !!(c->wr[1] & 0x02), c->wr[14], !!(c->wr[14] & 0x10));
+    LOG_OBJ(c->scc->object, 4, "wr8 ch=%d value=0x%02X, wr1=0x%02X (TX int enable=%d), wr14=0x%02X (loopback=%d)",
+            c->index, value, c->wr[1], !!(c->wr[1] & 0x02), c->wr[14], !!(c->wr[14] & 0x10));
 
     // Check if Local Loopback mode is enabled (WR14 bit 4)
     if (c->wr[14] & 0x10) {
         // Local loopback: transmitted data is immediately received on same channel
-        LOG(4, "wr8: Local loopback enabled, routing TX to RX");
+        LOG_OBJ(c->scc->object, 4, "wr8: Local loopback enabled, routing TX to RX");
 
         // Add byte to RX buffer if there's space
         if (rx_push(c, value)) {
@@ -1073,7 +1075,8 @@ static void wr8(scc_channel_t *c, uint8_t value) {
             uint8_t rx_int_mode = (c->wr[1] >> 3) & 0x03;
             if (rx_int_mode != 0) {
                 c->scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX);
-                LOG(4, "wr8: RX interrupt enabled in loopback, setting rr3=0x%02X", c->scc->ch[0].rr[3]);
+                LOG_OBJ(c->scc->object, 4, "wr8: RX interrupt enabled in loopback, setting rr3=0x%02X",
+                        c->scc->ch[0].rr[3]);
                 update_irqs(c->scc);
             }
         } else {
@@ -1087,7 +1090,7 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // Only when internal loopback is OFF — internal loopback keeps data on-chip
     if (c->scc->external_loopback && !(c->wr[14] & 0x10)) {
         scc_channel_t *other = &c->scc->ch[c->index ? 0 : 1];
-        LOG(4, "wr8: external loopback, routing ch%d TX to ch%d RX", c->index, other->index);
+        LOG_OBJ(c->scc->object, 4, "wr8: external loopback, routing ch%d TX to ch%d RX", c->index, other->index);
 
         if (rx_push(other, value)) {
             other->rr[0] |= RR0_RX_CHAR_AVAILABLE;
@@ -1096,7 +1099,8 @@ static void wr8(scc_channel_t *c, uint8_t value) {
             uint8_t rx_int_mode = (other->wr[1] >> 3) & 0x03;
             if (rx_int_mode != 0) {
                 c->scc->ch[0].rr[3] |= (other->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX);
-                LOG(4, "wr8: external loopback RX int on ch%d, rr3=0x%02X", other->index, c->scc->ch[0].rr[3]);
+                LOG_OBJ(c->scc->object, 4, "wr8: external loopback RX int on ch%d, rr3=0x%02X", other->index,
+                        c->scc->ch[0].rr[3]);
                 update_irqs(c->scc);
             }
         } else {
@@ -1110,7 +1114,7 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // if tx interrupts are enabled (wr1 bit 1) and buffer is empty, raise the interrupt
     if (!paced && (c->wr[1] & 0x02)) {
         c->scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_TX : RR3_CHANNEL_A_TX);
-        LOG(4, "wr8: TX interrupt enabled, setting rr3=0x%02X", c->scc->ch[0].rr[3]);
+        LOG_OBJ(c->scc->object, 4, "wr8: TX interrupt enabled, setting rr3=0x%02X", c->scc->ch[0].rr[3]);
         update_irqs(c->scc);
     }
     // Tap the byte for the host-side capture before the SDLC framing buffer
@@ -1131,13 +1135,14 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // would otherwise crash the emulator.
     if (c->tx.len >= TX_BUF_SIZE) {
         if (c->scc->tx_dropped[c->index]++ == 0)
-            LOG(1, "wr8 ch=%d: transmit buffer full (%d bytes), dropping bytes (further drops counted silently)",
-                c->index, TX_BUF_SIZE);
+            LOG_OBJ(c->scc->object, 1,
+                    "wr8 ch=%d: transmit buffer full (%d bytes), dropping bytes (further drops counted silently)",
+                    c->index, TX_BUF_SIZE);
         return;
     }
     c->tx.buf[c->tx.len++] = value;
     if (prev_len == 0)
-        LOG(6, "scc:tx start first=0x%02X", value);
+        LOG_OBJ(c->scc->object, 6, "scc:tx start first=0x%02X", value);
 }
 
 // master interrupt control
@@ -1149,7 +1154,7 @@ static void wr9(scc_t *scc, uint8_t value) {
     // equal state.  Guest-unbreakable.
     GS_ASSERT(scc->ch[0].wr[9] == scc->ch[1].wr[9]);
 
-    LOG(4, "wr9: value=0x%02X (MIE=%d, reset_cmd=%d)", value, !!(value & WR9_MIE), (value >> 6) & 3);
+    LOG_OBJ(scc->object, 4, "wr9: value=0x%02X (MIE=%d, reset_cmd=%d)", value, !!(value & WR9_MIE), (value >> 6) & 3);
 
     // check for hardware reset command (bits 7 & 6)
     uint8_t reset_cmd = (value >> 6) & 3;
@@ -1194,7 +1199,7 @@ uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
         if (reg == 0x08) // the byte the next data read would return
             return RX_EMPTY(c) ? 0xFF : c->rx.buf[c->rx.tail];
     } else {
-        LOG(4, "scc_read: ch=%d dc=%d reg=%d", ch, dc, reg);
+        LOG_OBJ(scc->object, 4, "scc_read: ch=%d dc=%d reg=%d", ch, dc, reg);
         scc->ch[ch].pointer = 0;
     }
 
@@ -1218,7 +1223,7 @@ uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
     default: {
         uint8_t val = scc->ch[ch].rr[reg];
         if (reg == 0 && !peek)
-            LOG(4, "rr0 ch=%d value=0x%02X", ch, val);
+            LOG_OBJ(scc->object, 4, "rr0 ch=%d value=0x%02X", ch, val);
         return val;
     }
     }
@@ -1233,7 +1238,7 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
     GS_ASSERT(scc->ch[ch].pointer >= 0 && scc->ch[ch].pointer < 16);
     int reg = dc ? 8 : (scc->ch[ch].pointer & 0x0F);
 
-    LOG(4, "scc_write: ch=%d dc=%d reg=%d value=0x%02X", ch, dc, reg, value);
+    LOG_OBJ(scc->object, 4, "scc_write: ch=%d dc=%d reg=%d value=0x%02X", ch, dc, reg, value);
 
     scc->ch[ch].pointer = 0;
 
@@ -1244,7 +1249,8 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
 
     case 0x01:
         // write register 1 - interrupt enables
-        LOG(4, "wr1 ch=%d: value=0x%02X (TX int enable=%d, RX int=%d)", ch, value, !!(value & 0x02), (value >> 3) & 3);
+        LOG_OBJ(scc->object, 4, "wr1 ch=%d: value=0x%02X (TX int enable=%d, RX int=%d)", ch, value, !!(value & 0x02),
+                (value >> 3) & 3);
         {
             bool prev_ext = !!(scc->ch[ch].wr[1] & WR1_EXT_STAT_INT);
             scc->ch[ch].wr[1] = value;
@@ -1261,7 +1267,7 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
         // Reset Tx Int Pending, the pending Tx interrupt is raised now
         if ((value & 0x02) && (scc->ch[ch].rr[0] & RR0_TX_BUFFER_EMPTY) && scc->ch[ch].tx_ip_armed) {
             scc->ch[0].rr[3] |= (ch ? RR3_CHANNEL_B_TX : RR3_CHANNEL_A_TX);
-            LOG(4, "wr1: TX int enabled and buffer empty, setting rr3=0x%02X", scc->ch[0].rr[3]);
+            LOG_OBJ(scc->object, 4, "wr1: TX int enabled and buffer empty, setting rr3=0x%02X", scc->ch[0].rr[3]);
         }
         // The enables gate the INT pin: a pending interrupt appears or goes away
         update_irqs(scc);
@@ -1305,7 +1311,7 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
         // WR12 - BRG time constant low byte
         scc->ch[ch].wr[12] = value;
         scc->ch[ch].brg.time_constant = (scc->ch[ch].wr[13] << 8) | value;
-        LOG(4, "wr12 ch=%d: time_constant=0x%04X", ch, scc->ch[ch].brg.time_constant);
+        LOG_OBJ(scc->object, 4, "wr12 ch=%d: time_constant=0x%04X", ch, scc->ch[ch].brg.time_constant);
         // Reload counter if BRG is enabled
         if (scc->ch[ch].brg.enabled) {
             scc->ch[ch].brg.counter = scc->ch[ch].brg.time_constant;
@@ -1317,7 +1323,7 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
         // WR13 - BRG time constant high byte
         scc->ch[ch].wr[13] = value;
         scc->ch[ch].brg.time_constant = (value << 8) | scc->ch[ch].wr[12];
-        LOG(4, "wr13 ch=%d: time_constant=0x%04X", ch, scc->ch[ch].brg.time_constant);
+        LOG_OBJ(scc->object, 4, "wr13 ch=%d: time_constant=0x%04X", ch, scc->ch[ch].brg.time_constant);
         // Reload counter if BRG is enabled
         if (scc->ch[ch].brg.enabled) {
             scc->ch[ch].brg.counter = scc->ch[ch].brg.time_constant;
@@ -1337,8 +1343,8 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
         scc->ch[ch].brg.pclk_source = !!(value & 0x02);
         bool prev_enabled = scc->ch[ch].brg.enabled;
         scc->ch[ch].brg.enabled = !!(value & 0x01);
-        LOG(4, "wr14 ch=%d: value=0x%02X (BRG enable=%d, source=%s, loopback=%d)", ch, value, scc->ch[ch].brg.enabled,
-            scc->ch[ch].brg.pclk_source ? "PCLK" : "RTxC", loopback);
+        LOG_OBJ(scc->object, 4, "wr14 ch=%d: value=0x%02X (BRG enable=%d, source=%s, loopback=%d)", ch, value,
+                scc->ch[ch].brg.enabled, scc->ch[ch].brg.pclk_source ? "PCLK" : "RTxC", loopback);
 
         // Start or stop BRG based on enable bit
         if (scc->ch[ch].brg.enabled && !prev_enabled) {
@@ -1474,7 +1480,7 @@ void scc_port_present_in(void *rx, bool present) {
     scc_port_rx_t *r = rx;
     scc_t *scc = r->scc;
     scc->port[r->ch].peer_present = present;
-    LOG(2, "scc: channel %c device %s", r->ch ? 'B' : 'A', present ? "plugged" : "unplugged");
+    LOG_OBJ(scc->object, 2, "scc: channel %c device %s", r->ch ? 'B' : 'A', present ? "plugged" : "unplugged");
     update_ready_line(scc, r->ch);
 }
 
@@ -1511,7 +1517,7 @@ bool scc_set_output(scc_t *scc, unsigned int ch, const char *path) {
     if (path) {
         f = fopen(path, "wb");
         if (!f) {
-            LOG(1, "scc: cannot open output %s for channel %c", path, ch ? 'B' : 'A');
+            LOG_OBJ(scc->object, 0, "scc: cannot open output %s for channel %c", path, ch ? 'B' : 'A');
             return false;
         }
         copy = strdup(path);
@@ -1525,7 +1531,7 @@ bool scc_set_output(scc_t *scc, unsigned int ch, const char *path) {
     free(scc->port[ch].out_path);
     scc->port[ch].out = f;
     scc->port[ch].out_path = copy;
-    LOG(2, "scc: channel %c output %s", ch ? 'B' : 'A', path ? path : "closed");
+    LOG_OBJ(scc->object, 2, "scc: channel %c output %s", ch ? 'B' : 'A', path ? path : "closed");
     // An output is a device on the cable: the wired ready line follows it
     update_ready_line(scc, ch);
     return true;
@@ -1564,7 +1570,7 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     // An I/O processor runs the link: the frame is its to receive.
     if (diverted(scc)) {
         if (len < 3 || len > SDLC_MAX_FRAME) {
-            LOG(1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
+            LOG_OBJ(scc->object, 1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
             return -1;
         }
         scc->divert->rx_frame(scc->divert_ctx, buf, len);
@@ -1587,22 +1593,23 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     // strips assert and GS_ASSERT alike.  A bounds check has to be a
     // runtime check in every build or it is not a check.
     if (!SDLC_MODE(ch)) {
-        LOG(1, "scc_sdlc_send: channel B left SDLC mode before the frame went out; dropping len=%zu", len);
+        LOG_OBJ(scc->object, 1, "scc_sdlc_send: channel B left SDLC mode before the frame went out; dropping len=%zu",
+                len);
         return -1;
     }
     if (len < 3 || len > SDLC_MAX_FRAME) {
-        LOG(1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
+        LOG_OBJ(scc->object, 1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
         return -1;
     }
 
     if (rx_queue_enqueue(ch, buf, len) != 0) {
-        LOG(1, "scc:rx queue full dropping len=%zu", len);
+        LOG_OBJ(scc->object, 1, "scc:rx queue full dropping len=%zu", len);
         return -1;
     }
 
-    if (scc_should_log(4)) {
-        LOG(4, "scc:rx queue+ len=%zu dest=0x%02X pending=%d inflight=%zu hunt=%d", len, buf[0], ch->pending_rx.count,
-            ch->sdlc_in.len, !!(ch->rr[0] & RR0_SYNC_HUNT));
+    if (scc_should_log(3)) {
+        LOG_OBJ(scc->object, 3, "scc:rx queue+ len=%zu dest=0x%02X pending=%d inflight=%zu hunt=%d", len, buf[0],
+                ch->pending_rx.count, ch->sdlc_in.len, !!(ch->rr[0] & RR0_SYNC_HUNT));
     }
     log_frame_preview(7, "scc:rx enqueue", buf, len);
 
@@ -1632,7 +1639,7 @@ static void update_loopback_signals(scc_t *scc, int ch) {
     bool old_dcd = !!(scc->ch[other].rr[0] & RR0_DCD);
     if (cable_level != old_dcd) {
         scc->ch[other].rr[0] ^= RR0_DCD;
-        LOG(4, "loopback: ch%d DTR=%d → ch%d DCD=%d", ch, dtr, other, cable_level);
+        LOG_OBJ(scc->object, 4, "loopback: ch%d DTR=%d → ch%d DCD=%d", ch, dtr, other, cable_level);
         // fire DCD interrupt if enabled on receiving channel
         if ((scc->ch[other].wr[15] & WR15_DCD) && (scc->ch[other].wr[1] & WR1_EXT_STAT_INT)) {
             scc->ch[0].rr[3] |= other ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
@@ -1652,7 +1659,7 @@ static void update_loopback_signals(scc_t *scc, int ch) {
         bool old_cts = !!(scc->ch[other].rr[0] & RR0_CTS);
         if (cable_level != old_cts) {
             scc->ch[other].rr[0] ^= RR0_CTS;
-            LOG(4, "loopback: ch%d DTR=%d → ch%d CTS=%d", ch, dtr, other, cable_level);
+            LOG_OBJ(scc->object, 4, "loopback: ch%d DTR=%d → ch%d CTS=%d", ch, dtr, other, cable_level);
             // fire CTS interrupt if enabled on receiving channel
             if ((scc->ch[other].wr[15] & WR15_CTS) && (scc->ch[other].wr[1] & WR1_EXT_STAT_INT)) {
                 scc->ch[0].rr[3] |= other ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
@@ -1683,7 +1690,8 @@ void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
         return;
 
     scc->ch[ch].rr[0] ^= RR0_DCD;
-    LOG(11, "scc:dcd ch=%u new=%u rr0=0x%02X wr15=0x%02X", ch, dcd, scc->ch[ch].rr[0], scc->ch[ch].wr[15]);
+    LOG_OBJ(scc->object, 11, "scc:dcd ch=%u new=%u rr0=0x%02X wr15=0x%02X", ch, dcd, scc->ch[ch].rr[0],
+            scc->ch[ch].wr[15]);
 
     if ((scc->ch[ch].wr[15] & WR15_DCD) && (scc->ch[ch].wr[1] & WR1_EXT_STAT_INT)) {
 
@@ -1859,8 +1867,8 @@ void scc_load(scc_t *scc, checkpoint_t *checkpoint) {
         line_in_t *q = &scc->port[i].line_in;
         system_read_checkpoint_data(checkpoint, q, sizeof(*q));
         if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE) {
-            LOG(0, "SCC restore: channel %c's line-in queue (head %u, %u bytes) is not valid", i ? 'B' : 'A', q->head,
-                q->len);
+            LOG_OBJ(scc->object, 0, "SCC restore: channel %c's line-in queue (head %u, %u bytes) is not valid",
+                    i ? 'B' : 'A', q->head, q->len);
             checkpoint_set_error(checkpoint);
             q->head = q->len = 0; // never index past the ring, though the restore fails
         }
@@ -1891,7 +1899,7 @@ void scc_set_external_loopback(scc_t *scc, bool enabled) {
     if (!scc)
         return;
     scc->external_loopback = enabled;
-    LOG(2, "external loopback %s", enabled ? "enabled" : "disabled");
+    LOG_OBJ(scc->object, 2, "external loopback %s", enabled ? "enabled" : "disabled");
     // snapshot current DTR so CTS mirroring waits for first real change
     for (int i = 0; i < 2; i++)
         scc->ch[i].loopback_prev_dtr = !!(scc->ch[i].wr[5] & 0x80);
@@ -2236,7 +2244,7 @@ static DEF_METHOD(scc_ch_method_receive) {
     // A full host-side queue takes what fits; the count says how much
     size_t accepted = scc_line_send(scc, (unsigned)c->index, bytes, len);
     if (accepted)
-        LOG(3, "receive: ch=%d queued %zu byte(s)", c->index, accepted);
+        LOG_OBJ(scc->object, 3, "receive: ch=%d queued %zu byte(s)", c->index, accepted);
     return val_uint(4, accepted);
 }
 
@@ -2285,7 +2293,7 @@ static DEF_METHOD(scc_ch_method_sent) {
     value_t v = val_str(text);
     free(text);
     free(raw);
-    LOG(3, "sent: ch=%u drained %zu byte(s)", idx, len);
+    LOG_OBJ(scc->object, 3, "sent: ch=%u drained %zu byte(s)", idx, len);
     return v;
 }
 

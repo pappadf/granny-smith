@@ -92,7 +92,7 @@ static uint32_t board_read32(void *ctx, uint32_t o) {
 }
 static void board_write8(void *ctx, uint32_t o, uint8_t v) {
     (void)ctx;
-    LOG(2, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
+    LOG(1, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
 }
 static void board_write16(void *ctx, uint32_t o, uint16_t v) {
     board_write8(ctx, o, (uint8_t)v);

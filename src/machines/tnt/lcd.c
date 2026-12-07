@@ -88,17 +88,17 @@ static void lcd_command(tnt_lcd_t *l, uint8_t cmd) {
     } else if (cmd & 0x40u) { // Set CGRAM address — the ROM never uses this
         l->addr = cmd & 0x3Fu;
         l->cgram = true;
-        LOG(2, "set CGRAM address $%02X (no custom glyphs are modelled)", l->addr);
+        LOG(1, "set CGRAM address $%02X (no custom glyphs are modelled)", l->addr);
     } else if (cmd & 0x20u) { // Function set: interface width, lines, font
-        LOG(4, "function set $%02X", cmd);
+        LOG(3, "function set $%02X", cmd);
     } else if (cmd & 0x10u) { // Cursor or display shift
-        LOG(2, "cursor/display shift $%02X (not modelled)", cmd);
+        LOG(1, "cursor/display shift $%02X (not modelled)", cmd);
     } else if (cmd & 0x08u) { // Display on/off control
         l->display_on = (cmd & 0x04u) != 0;
-        LOG(4, "display %s", l->display_on ? "on" : "off");
+        LOG(2, "display %s", l->display_on ? "on" : "off");
     } else if (cmd & 0x04u) { // Entry mode set
         l->entry_inc = (cmd & 0x02u) != 0;
-        LOG(4, "entry mode: address %s", l->entry_inc ? "increments" : "decrements");
+        LOG(3, "entry mode: address %s", l->entry_inc ? "increments" : "decrements");
     } else if (cmd & 0x02u) { // Return home
         l->addr = 0;
         l->cgram = false;

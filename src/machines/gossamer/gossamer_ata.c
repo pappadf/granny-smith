@@ -143,7 +143,7 @@ static uint8_t cell_read8(gos_ata_t *a, uint32_t off, bool peek) {
     if (rel >= ATA_TIMING && rel < ATA_TIMING + 4u)
         return (uint8_t)(ch->timing >> (8u * (rel - ATA_TIMING)));
     if (!peek)
-        LOG(2, "cell %d: read of unassigned +$%03X", ch->index, rel);
+        LOG(1, "cell %d: read of unassigned +$%03X", ch->index, rel);
     return 0xFF;
 }
 
@@ -172,7 +172,7 @@ void gos_ata_write8(gos_ata_t *a, uint32_t off, uint8_t value) {
         le_lane8_set(&ch->timing, rel - ATA_TIMING, value);
         return;
     }
-    LOG(2, "cell %d: write of unassigned +$%03X = $%02X", ch->index, rel, value);
+    LOG(1, "cell %d: write of unassigned +$%03X = $%02X", ch->index, rel, value);
 }
 
 // The data register is the cell's one 16-bit port: the halfword carries the
@@ -364,7 +364,7 @@ static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path,
         if (ok)
             image_mounted(a->ata_device_objects[unit], slot.img);
         if (ok)
-            LOG(1, "ATA cell %d device %d: hard disk %s (%llu sectors)", unit >> 1, unit & 1,
+            LOG(2, "ATA cell %d device %d: hard disk %s (%llu sectors)", unit >> 1, unit & 1,
                 image_get_filename(slot.img) ? image_get_filename(slot.img) : "(unnamed)",
                 (unsigned long long)(disk_size(slot.img) / 512u));
     }

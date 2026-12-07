@@ -222,7 +222,7 @@ static uint8_t av_enet_prom_read(void *chip, unsigned off, bool peek) {
 
 static void av_enet_prom_write(void *chip, unsigned off, uint8_t value) {
     (void)chip;
-    LOG(2, "PROM write $%X = $%02X ignored (read-only)", off & 0xFFu, value);
+    LOG(1, "PROM write $%X = $%02X ignored (read-only)", off & 0xFFu, value);
 }
 
 const reg_port8_t av_enet_prom_port = {.read = av_enet_prom_read, .write = av_enet_prom_write};

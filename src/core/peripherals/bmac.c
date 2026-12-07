@@ -171,7 +171,7 @@ static bool rx_accept(const bmac_t *b, const uint8_t *f) {
 
 bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
     if (len < 14 || len > FRAME_MAX - ETH_FCS - 2) {
-        LOG(2, "receive: %d-byte frame dropped", len);
+        LOG(1, "receive: %d-byte frame dropped", len);
         return false;
     }
     if (!rx_accept(b, frame)) {
@@ -182,7 +182,7 @@ bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
     if (b->rx_count == RXQ_DEPTH) {
         b->reg[R(BMAC_STATUS)] |= BMAC_ST_RX_OVERFLOW;
         update_irq(b);
-        LOG(2, "receive: queue full, frame dropped");
+        LOG(1, "receive: queue full, frame dropped");
         return false;
     }
     int slot = (b->rx_head + b->rx_count) % RXQ_DEPTH;
@@ -272,11 +272,11 @@ static void tx_port_last(void *ctx) {
     int n = b->tx_len;
     b->tx_len = 0;
     if (!(b->reg[R(BMAC_TXCFG)] & TXCFG_ENABLE)) {
-        LOG(2, "transmit: %d bytes with the transmitter disabled, dropped", n);
+        LOG(1, "transmit: %d bytes with the transmitter disabled, dropped", n);
         return;
     }
     if (n < 14) {
-        LOG(2, "transmit: %d-byte runt dropped", n);
+        LOG(1, "transmit: %d-byte runt dropped", n);
         return;
     }
     // The chip pads a short frame and (TxDisableFCS clear) appends the FCS;
@@ -341,7 +341,7 @@ static void srom_write(bmac_t *b, uint16_t v) {
                 b->srom_bit = 15;
                 b->srom_do = 0; // the dummy zero before D15
             } else {
-                LOG(2, "EEPROM: opcode %u ignored (read-only part)", (unsigned)(b->srom_cmd >> 6));
+                LOG(1, "EEPROM: opcode %u ignored (read-only part)", (unsigned)(b->srom_cmd >> 6));
                 b->srom_state = SROM_IGNORE;
             }
         }
@@ -371,7 +371,7 @@ static uint16_t reg_read(bmac_t *b, uint32_t off, bool peek) {
     off &= 0xFF0u;
     if (off > 0x770u) {
         if (!peek)
-            LOG(2, "read of unmapped +$%03X", off);
+            LOG(1, "read of unmapped +$%03X", off);
         return 0;
     }
     uint16_t v = b->reg[R(off)];
@@ -416,7 +416,7 @@ uint16_t bmac_peek(bmac_t *b, uint32_t off) {
 void bmac_write(bmac_t *b, uint32_t off, uint16_t value) {
     off &= 0xFF0u;
     if (off > 0x770u) {
-        LOG(2, "write of unmapped +$%03X = $%04X", off, value);
+        LOG(1, "write of unmapped +$%03X = $%04X", off, value);
         return;
     }
     LOG(4, "wr +$%03X = $%04X", off, value);

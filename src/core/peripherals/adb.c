@@ -352,22 +352,24 @@ static void kbd_enqueue(adb_t *adb, uint8_t byte) {
     unsigned int head = kbd_queue_next(adb->kbd_queue.head);
     if (head == adb->kbd_queue.tail) {
         if (!(byte & 0x80u)) {
-            LOG(1, "kbd_queue full, refusing key-down $%02X rather than displace a queued release", byte);
+            LOG_OBJ(adb->bus_object, 1, "kbd_queue full, refusing key-down $%02X rather than displace a queued release",
+                    byte);
             return;
         }
         if (kbd_queue_drop_first(adb, kbd_byte_is_press, 0)) {
-            LOG(1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X", byte);
+            LOG_OBJ(adb->bus_object, 1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X",
+                    byte);
         } else if (kbd_queue_drop_first(adb, kbd_byte_same_key, byte)) {
             // Nothing but releases left, so a press was refused earlier and its
             // release is now unpaired.  An identical one is already waiting;
             // dropping that costs nothing and leaves every OTHER key's release
             // where it is -- which is the whole point of the exercise.
-            LOG(1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
+            LOG_OBJ(adb->bus_object, 1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
         } else {
             // Every entry is a release for a different key, which would mean
             // more keys held than a keyboard has.  Refuse rather than evict
             // someone else's release.
-            LOG(1, "kbd_queue full of distinct releases, refusing $%02X", byte);
+            LOG_OBJ(adb->bus_object, 1, "kbd_queue full of distinct releases, refusing $%02X", byte);
             return;
         }
         head = kbd_queue_next(adb->kbd_queue.head);
@@ -532,7 +534,7 @@ static void kbd_rereport_held(adb_t *adb, const char *why) {
         if (next < 0)
             return;
         sent[next] = true;
-        LOG(2, "%s: key $%02X is still held: re-reporting the key-down", why, next);
+        LOG_OBJ(adb->bus_object, 3, "%s: key $%02X is still held: re-reporting the key-down", why, next);
         kbd_enqueue(adb, (uint8_t)next);
     }
 }
@@ -656,7 +658,7 @@ bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8
 
 // Resets all ADB devices to power-on defaults and clears all data queues
 static void adb_reset(adb_t *adb) {
-    LOG(2, "adb_reset: resetting all devices to defaults");
+    LOG_OBJ(adb->bus_object, 2, "adb_reset: resetting all devices to defaults");
 
     adb->kbd.address = KBD_DEFAULT_ADDR;
     adb->kbd.handler = KBD_HANDLER_ID;
@@ -700,11 +702,11 @@ static adb_device_t *find_device(adb_t *adb, uint8_t addr) {
 // Flushes the data buffer for the device at the given ADB address
 static void flush_device(adb_t *adb, uint8_t addr) {
     if (addr == adb->kbd.address) {
-        LOG(2, "flush_device: flushing keyboard at addr %d", addr);
+        LOG_OBJ(adb->bus_object, 3, "flush_device: flushing keyboard at addr %d", addr);
         kbd_queue_reset(adb);
         kbd_rereport_held(adb, "flush_device");
     } else if (addr == adb->mouse.address) {
-        LOG(2, "flush_device: flushing mouse at addr %d", addr);
+        LOG_OBJ(adb->bus_object, 3, "flush_device: flushing mouse at addr %d", addr);
         adb->mouse_dx = 0;
         adb->mouse_dy = 0;
         // Clear the pending flag too, or device_has_pending_data() keeps
@@ -723,7 +725,7 @@ static void flush_device(adb_t *adb, uint8_t addr) {
         adb->mouse_button_unreported = false;
         adb->mouse_data_pending = false;
     } else {
-        LOG(2, "flush_device: unknown device at addr %d, ignoring", addr);
+        LOG_OBJ(adb->bus_object, 3, "flush_device: unknown device at addr %d, ignoring", addr);
     }
 }
 
@@ -894,25 +896,25 @@ static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
         // registered device in turn; only the device with pending data should
         // respond.  Idle devices must timeout so the scan advances.
         if (!device_has_pending_data(adb, addr)) {
-            LOG(2, "talk R0 addr=%d: no pending data (timeout)", addr);
+            LOG_OBJ(adb->bus_object, 3, "talk R0 addr=%d: no pending data (timeout)", addr);
             prepare_no_device_reply(adb);
         } else if (addr == adb->kbd.address) {
             prepare_kbd_reply(adb);
-            LOG(2, "talk R0 kbd: [%02X %02X]", adb->reply_buf[0], adb->reply_buf[1]);
+            LOG_OBJ(adb->bus_object, 3, "talk R0 kbd: [%02X %02X]", adb->reply_buf[0], adb->reply_buf[1]);
         } else if (addr == adb->mouse.address) {
             prepare_mouse_reply(adb);
-            LOG(2, "talk R0 mouse: [%02X %02X]", adb->reply_buf[0], adb->reply_buf[1]);
+            LOG_OBJ(adb->bus_object, 3, "talk R0 mouse: [%02X %02X]", adb->reply_buf[0], adb->reply_buf[1]);
         } else {
-            LOG(2, "talk R0 unknown addr=%d: no device", addr);
+            LOG_OBJ(adb->bus_object, 3, "talk R0 unknown addr=%d: no device", addr);
             prepare_no_device_reply(adb);
         }
     } else if (reg == 3) {
         adb_device_t *dev = find_device(adb, addr);
         if (dev) {
             prepare_reg3_reply(adb, dev);
-            LOG(2, "talk R3 addr=%d: [%02X %02X]", addr, adb->reply_buf[0], adb->reply_buf[1]);
+            LOG_OBJ(adb->bus_object, 3, "talk R3 addr=%d: [%02X %02X]", addr, adb->reply_buf[0], adb->reply_buf[1]);
         } else {
-            LOG(2, "talk R3 unknown addr=%d: no device", addr);
+            LOG_OBJ(adb->bus_object, 3, "talk R3 unknown addr=%d: no device", addr);
             prepare_no_device_reply(adb);
         }
     } else if (reg == 1 && addr == adb->mouse.address && adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED) {
@@ -921,17 +923,17 @@ static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
         memcpy(adb->reply_buf, k_mouse_reg1, sizeof k_mouse_reg1);
         adb->reply_len = (int)sizeof k_mouse_reg1;
         adb->mouse_ext_identified = true;
-        LOG(2, "talk R1 mouse: extended device record");
+        LOG_OBJ(adb->bus_object, 3, "talk R1 mouse: extended device record");
     } else if (reg == 2 && addr == adb->kbd.address) {
         // Keyboard Register 2 is a state register, not an event queue: it
         // always answers, whether or not any key has changed since the last
         // poll.  This is how the OS learns that Caps Lock is latched.
         prepare_kbd_reg2_reply(adb);
-        LOG(2, "talk R2 kbd: [%02X %02X]", adb->reply_buf[0], adb->reply_buf[1]);
+        LOG_OBJ(adb->bus_object, 3, "talk R2 kbd: [%02X %02X]", adb->reply_buf[0], adb->reply_buf[1]);
     } else {
         // Register 1 exists only on the extended mouse, and only the keyboard
         // implements Register 2; anything else reads as no device.
-        LOG(2, "talk R%d addr=%d: unimplemented register", reg, addr);
+        LOG_OBJ(adb->bus_object, 1, "talk R%d addr=%d: unimplemented register", reg, addr);
         prepare_no_device_reply(adb);
     }
 }
@@ -940,7 +942,7 @@ static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
 static void apply_listen_data(adb_t *adb) {
     if (adb->listen_index < 2) {
         // Incomplete Listen data; OS must have aborted the transaction
-        LOG(1, "apply_listen_data: only %d bytes received, ignoring", adb->listen_index);
+        LOG_OBJ(adb->bus_object, 1, "apply_listen_data: only %d bytes received, ignoring", adb->listen_index);
         return;
     }
 
@@ -972,8 +974,8 @@ static void apply_listen_data(adb_t *adb) {
                 // using a Listen Register 3 command with a Device Handler ID
                 // of $00... To enable the Service Request ability, set this
                 // bit to 1."  So this form moves the address AND sets SRQ.
-                LOG(2, "listen R3 addr=%d: move to addr=%d, SRQ %s (handler preserved)", adb->listen_addr, new_addr,
-                    (adb->listen_buf[0] & 0x20) ? "on" : "off");
+                LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: move to addr=%d, SRQ %s (handler preserved)",
+                        adb->listen_addr, new_addr, (adb->listen_buf[0] & 0x20) ? "on" : "off");
                 dev->address = new_addr;
                 dev->srq_enabled = (adb->listen_buf[0] & 0x20) != 0;
                 break;
@@ -987,12 +989,14 @@ static void apply_listen_data(adb_t *adb) {
                 // its input would stop arriving unasked.  Leaving SRQ alone
                 // here costs nothing if the guess is wrong, because the host
                 // has the $00 form when it means to change the bit.
-                LOG(2, "listen R3 addr=%d: move to addr=%d (handler and SRQ preserved)", adb->listen_addr, new_addr);
+                LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: move to addr=%d (handler and SRQ preserved)",
+                        adb->listen_addr, new_addr);
                 dev->address = new_addr;
                 break;
             case 0xFD:
             case 0xFF:
-                LOG(2, "listen R3 addr=%d: command 0x%02X (no state change)", adb->listen_addr, cmd_byte);
+                LOG_OBJ(adb->bus_object, 3, "listen R3 addr=%d: command 0x%02X (no state change)", adb->listen_addr,
+                        cmd_byte);
                 break;
             default:
                 // A device adopts only the handler IDs it implements.  The
@@ -1004,22 +1008,24 @@ static void apply_listen_data(adb_t *adb) {
                 // In $04 it now sends the extended report.
                 if (dev == &adb->mouse && cmd_byte != MOUSE_HANDLER_ID && cmd_byte != MOUSE_HANDLER_ID_200CPI &&
                     cmd_byte != MOUSE_HANDLER_ID_EXTENDED) {
-                    LOG(2, "listen R3 addr=%d: handler 0x%02X not implemented by the mouse, kept 0x%02X",
-                        adb->listen_addr, cmd_byte, dev->handler);
+                    LOG_OBJ(adb->bus_object, 1,
+                            "listen R3 addr=%d: handler 0x%02X not implemented by the mouse, kept 0x%02X",
+                            adb->listen_addr, cmd_byte, dev->handler);
                     break;
                 }
-                LOG(2, "listen R3 addr=%d: handler 0x%02X adopted", adb->listen_addr, cmd_byte);
+                LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: handler 0x%02X adopted", adb->listen_addr, cmd_byte);
                 dev->handler = cmd_byte;
                 if (dev == &adb->mouse)
                     adb->mouse_ext_identified = false; // a new driver: identified again by Register 1
                 break;
             }
         } else {
-            LOG(2, "listen R3 unknown addr=%d, ignoring", adb->listen_addr);
+            LOG_OBJ(adb->bus_object, 3, "listen R3 unknown addr=%d, ignoring", adb->listen_addr);
         }
     } else {
         // Registers 0, 1, 2 not implemented; accept and discard
-        LOG(2, "listen R%d addr=%d: unimplemented register, ignoring", adb->listen_reg, adb->listen_addr);
+        LOG_OBJ(adb->bus_object, 1, "listen R%d addr=%d: unimplemented register, ignoring", adb->listen_reg,
+                adb->listen_addr);
     }
 }
 
@@ -1030,7 +1036,7 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd) {
     uint8_t reg = cmd & 0x03;
     static const char *type_names[] = {"SendReset", "Flush", "Listen", "Talk"};
 
-    LOG(2, "adb_decode_command: cmd=0x%02X (%s R%d) addr=%d", cmd, type_names[type], reg, addr);
+    LOG_OBJ(adb->bus_object, 3, "adb_decode_command: cmd=0x%02X (%s R%d) addr=%d", cmd, type_names[type], reg, addr);
 
     // Only a Talk R0 is repeated by the idle transceiver (see last_cmd_talk_r0)
     adb->last_cmd_talk_r0 = (type == CMD_TYPE_TALK && reg == 0);
@@ -1084,7 +1090,7 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd) {
         // Mapping this to flush_device was a "defensive alias" that is not in
         // the spec: a host probing with $24 would get its keyboard buffer
         // flushed.  Log and ignore, the way an unimplemented encoding should.
-        LOG(1, "ADB: reserved command type 01 ($%02X) ignored (Guide 2e Table 8-13)", cmd);
+        LOG_OBJ(adb->bus_object, 1, "ADB: reserved command type 01 ($%02X) ignored (Guide 2e Table 8-13)", cmd);
         break;
 
     case CMD_TYPE_LISTEN:
@@ -1118,8 +1124,8 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // before jumping to the resume handler; bit3=HIGH (Z=0) means "no SRQ,
         // normal data", while bit3=LOW (Z=1) signals SRQ/end-of-transfer.
         uint8_t byte = adb->reply_buf[adb->reply_index++];
-        LOG(3, "adb_deliver_next_byte: byte[%d]=0x%02X (%d remaining)", adb->reply_index - 1, byte,
-            adb->reply_len - adb->reply_index);
+        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: byte[%d]=0x%02X (%d remaining)", adb->reply_index - 1, byte,
+                adb->reply_len - adb->reply_index);
         set_adb_int(adb, true); // bit3=1 → continue fetching
         adb->host.ops->shift_in(adb->host.peer, byte);
     } else if (adb->reply_len == 0 && adb->state == ADB_STATE_ODD) {
@@ -1138,7 +1144,7 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // reached on this path either way (no-reply exits via $4080719C /
         // $40807184), so the byte value is irrelevant.
         bool srq = other_device_service_requesting(adb, 0xFF); // any device at all
-        LOG(3, "adb_deliver_next_byte: no-reply second byte (SRQ=%d)", srq);
+        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: no-reply second byte (SRQ=%d)", srq);
         adb->dummy_sent = true;
         set_adb_int(adb, !srq);
         adb->host.ops->shift_in(adb->host.peer, 0xFF);
@@ -1146,7 +1152,7 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // All reply bytes delivered (or reply_len=0 for "no device"):
         // Send a dummy byte with vADBInt LOW (asserted) to signal end-of-transfer.
         // The ROM sees bit3=LOW → BEQ at fetch exit → completion handler.
-        LOG(3, "adb_deliver_next_byte: dummy byte (end-of-transfer)");
+        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: dummy byte (end-of-transfer)");
         adb->dummy_sent = true; // suppress further deliveries during replay
         set_adb_int(adb, false); // bit3=0 → stop fetching
         adb->host.ops->shift_in(adb->host.peer, 0xFF);
@@ -1172,8 +1178,8 @@ static void adb_deliver_next_byte_deferred(void *source, uint64_t data) {
 static void adb_shift_complete_deferred(void *source, uint64_t data) {
     (void)data;
     adb_t *adb = (adb_t *)source;
-    LOG(2, "adb_shift_complete_deferred: state=%d reply_len=%d reply_idx=%d", adb->state, adb->reply_len,
-        adb->reply_index);
+    LOG_OBJ(adb->bus_object, 4, "adb_shift_complete_deferred: state=%d reply_len=%d reply_idx=%d", adb->state,
+            adb->reply_len, adb->reply_index);
     // Feed back the current SR value to set IFR_SR; the VIA must be in shift-in
     // mode (ACR mode 3) by now — the ROM switches from mode 7 to mode 3
     // after writing SR.  The byte value does not matter; the ROM reads
@@ -1248,8 +1254,8 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
     adb_t *adb = (adb_t *)source;
     adb->idle_talk_pending = false;
 
-    LOG(3, "idle talk: entry state=%d pending=%d mouse_pending=%d mouse_btn=%d", adb->state, has_pending_data(adb),
-        adb->mouse_data_pending, adb->mouse_button);
+    LOG_OBJ(adb->bus_object, 4, "idle talk: entry state=%d pending=%d mouse_pending=%d mouse_btn=%d", adb->state,
+            has_pending_data(adb), adb->mouse_data_pending, adb->mouse_button);
 
     // Only the VIA-side transceiver schedules this (xcvr_idle_talk); a
     // machine whose ADB is Egret, Cuda or the IOP has no VIA here.
@@ -1278,7 +1284,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
         // The real transceiver gets no response and stays quiet.  Don't fire
         // IFR_SR — the ROM remains waiting, and so does the model: new data
         // for the polled device schedules the next answer.
-        LOG(3, "idle talk: nothing to report");
+        LOG_OBJ(adb->bus_object, 4, "idle talk: nothing to report");
         return;
     }
 
@@ -1290,7 +1296,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
         // The SR byte (0xFF) is a wake-up only; actual data is delivered via
         // EVEN/ODD transitions starting from reply_index 0.
         prepare_talk_reply(adb, poll_addr, 0);
-        LOG(2, "idle talk: addr=%d has data, signalling ROM", poll_addr);
+        LOG_OBJ(adb->bus_object, 3, "idle talk: addr=%d has data, signalling ROM", poll_addr);
         adb->reply_index = 0;
         adb->dummy_sent = false;
         set_adb_int(adb, true); // bit3=HIGH → data available
@@ -1299,7 +1305,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
         // Last-polled device has no data, but another device does (SRQ case).
         // Signal SRQ (bit3=LOW) to prompt the ROM's SRQ handler to poll other
         // devices and discover which one needs attention.
-        LOG(2, "idle talk: addr=%d no data, SRQ for other device", poll_addr);
+        LOG_OBJ(adb->bus_object, 3, "idle talk: addr=%d no data, SRQ for other device", poll_addr);
         adb->reply_len = 0;
         adb->reply_index = 0;
         set_adb_int(adb, false); // bit3=LOW → SRQ from another device
@@ -1454,8 +1460,8 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
     int new_state = extract_state(value);
     adb->state = new_state;
 
-    LOG(3, "adb_port_b_output: port_b=0x%02X new_state=%d reply_len=%d reply_idx=%d", value, new_state, adb->reply_len,
-        adb->reply_index);
+    LOG_OBJ(adb->bus_object, 4, "adb_port_b_output: port_b=0x%02X new_state=%d reply_len=%d reply_idx=%d", value,
+            new_state, adb->reply_len, adb->reply_index);
 
     switch (new_state) {
     case ADB_STATE_CMD:
@@ -1542,13 +1548,14 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
                 // front of the queue to be re-presented next poll.  This is the
                 // keyboard's discrete-event analogue of the mouse re-mark below:
                 // a real ADB keyboard keeps unread data until the host reads it.
-                LOG(2, "IDLE: aborted kbd Talk, restoring queue tail (re-present %d byte(s))", adb->reply_len);
+                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted kbd Talk, restoring queue tail (re-present %d byte(s))",
+                        adb->reply_len);
                 adb->kbd_queue.tail = adb->kbd_reply_tail;
             } else if (adb->reply_from_mouse) {
                 // Put the consumed deltas back into the accumulators
                 // (additive — new motion may have arrived since the prepare).
-                LOG(2, "IDLE: aborted mouse Talk, restoring deltas (dx=%d dy=%d)", adb->mouse_reply_dx,
-                    adb->mouse_reply_dy);
+                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted mouse Talk, restoring deltas (dx=%d dy=%d)",
+                        adb->mouse_reply_dx, adb->mouse_reply_dy);
                 adb->mouse_dx += adb->mouse_reply_dx;
                 adb->mouse_dy += adb->mouse_reply_dy;
                 adb->mouse_button_unreported = adb->mouse_reply_unreported;
@@ -1557,7 +1564,8 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
             } else {
                 // A register read (Talk R2 / R3) consumes nothing, so there is
                 // nothing to put back -- and no device gains data from it.
-                LOG(2, "IDLE: aborted register Talk (reply_len=%d), nothing to restore", adb->reply_len);
+                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted register Talk (reply_len=%d), nothing to restore",
+                        adb->reply_len);
             }
         }
         xcvr_cancel_idle_talk(adb);
@@ -1574,17 +1582,17 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
 // Enqueues a host keyboard event into the ADB keyboard queue in Register 0 format.
 // Bit 7 = key-up flag; bits 6-0 = ADB virtual key code.  Auto-repeat is suppressed.
 void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
-    LOG(2, "adb_keyboard_event: %s key=0x%02X", event == key_down ? "key_down" : "key_up", key);
+    LOG_OBJ(adb->bus_object, 3, "adb_keyboard_event: %s key=0x%02X", event == key_down ? "key_down" : "key_up", key);
 
     if (key < 0 || key >= 128) {
-        LOG(1, "adb_keyboard_event: invalid key %d, ignoring", key);
+        LOG_OBJ(adb->bus_object, 1, "adb_keyboard_event: invalid key %d, ignoring", key);
         return;
     }
 
     if (event == key_down) {
         if (adb->kbd_pressed[key]) {
             // Suppress host auto-repeat: the OS manages key repeat itself
-            LOG(3, "adb_keyboard_event: suppressing repeat for key 0x%02X", key);
+            LOG_OBJ(adb->bus_object, 4, "adb_keyboard_event: suppressing repeat for key 0x%02X", key);
             return;
         }
         adb->kbd_pressed[key] = true;
@@ -1592,7 +1600,7 @@ void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
     } else {
         if (!adb->kbd_pressed[key]) {
             // Spurious key-up (key was never seen as down); discard to avoid confusion
-            LOG(3, "adb_keyboard_event: spurious key_up for key 0x%02X, ignoring", key);
+            LOG_OBJ(adb->bus_object, 1, "adb_keyboard_event: spurious key_up for key 0x%02X, ignoring", key);
             return;
         }
         adb->kbd_pressed[key] = false;
@@ -1624,7 +1632,7 @@ static bool mouse_latest_button(const adb_t *adb) {
 // reports every transition.  With the single state alone, a release before
 // the next poll overwrote the press and the click never happened.
 void adb_mouse_event(adb_t *adb, bool button, int dx, int dy) {
-    LOG(3, "adb_mouse_event: button=%d dx=%d dy=%d", button, dx, dy);
+    LOG_OBJ(adb->bus_object, 4, "adb_mouse_event: button=%d dx=%d dy=%d", button, dx, dy);
 
     bool button_changed = (button != mouse_latest_button(adb));
     if (!ring_empty(&adb->mouse_queue) || (button_changed && adb->mouse_button_unreported)) {
@@ -1637,8 +1645,8 @@ void adb_mouse_event(adb_t *adb, bool button, int dx, int dy) {
         } else {
             (void)ring_push(&adb->mouse_queue, ((struct adb_mouse_ev){.button = button, .dx = dx, .dy = dy}));
         }
-        LOG(3, "adb_mouse_event: queued behind an unreported button change (%u waiting)",
-            ring_count(&adb->mouse_queue));
+        LOG_OBJ(adb->bus_object, 4, "adb_mouse_event: queued behind an unreported button change (%u waiting)",
+                ring_count(&adb->mouse_queue));
         adb->mouse_data_pending = true;
         device_data_arrived(adb);
         return;

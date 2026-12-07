@@ -56,7 +56,7 @@ static DEF_METHOD(nvram_method_clear) {
     if (!nv)
         return val_err("nvram not available");
     nvram8k_clear(nv);
-    LOG(1, "NVRAM cleared (battery removed)");
+    LOG_OBJ(self, 2, "NVRAM cleared (battery removed)");
     return val_bool(true);
 }
 

@@ -153,11 +153,11 @@ void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len
     for (int i = 1; i < len; i++) {
         int r = sub + (i - 1);
         if (r >= nregs) {
-            LOG(1, "I2C write past $%02X register file (sub $%02X + %d) ignored", slave, sub, i - 1);
+            LOG_OBJ(vdc->object, 1, "I2C write past $%02X register file (sub $%02X + %d) ignored", slave, sub, i - 1);
             break;
         }
         regs[r] = data[i];
-        LOG(3, "%s[$%02X] = $%02X", slave == 0x8A ? "DMSD" : "VDC", r, data[i]);
+        LOG_OBJ(vdc->object, 4, "%s[$%02X] = $%02X", slave == 0x8A ? "DMSD" : "VDC", r, data[i]);
     }
 }
 
@@ -168,7 +168,7 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
         // The status registers — the only reads real hardware ever serves
         // (shadowed register reads normally never reach the wire).
         out[0] = (slave == 0x8B) ? vdc_dmsd_status(vdc) : vdc_vdc_status(vdc);
-        LOG(3, "%s status read = $%02X", slave == 0x8B ? "DMSD" : "VDC", out[0]);
+        LOG_OBJ(vdc->object, 4, "%s status read = $%02X", slave == 0x8B ? "DMSD" : "VDC", out[0]);
         return 1;
     }
     // Subaddressed read: serve the register file from `sub` up (the Enabler
@@ -311,13 +311,13 @@ static void vdc_write_field(av_vdc_t *vdc, av_civic_t *cv, int parity) {
         // Edge-triggered: a sustained YUV capture would otherwise log 60x/s.
         if (vdc->warned_fs != fs) {
             vdc->warned_fs = fs;
-            LOG(1, "FS=%d (YUV) output format not modelled — fields dropped until it changes", fs);
+            LOG_OBJ(vdc->object, 1, "FS=%d (YUV) output format not modelled — fields dropped until it changes", fs);
         }
         return;
     }
     vdc->warned_fs = 0;
     if ((vdc->vdc[0x0A] | (vdc->vdc[0x0B] & 0x04)) != 0)
-        LOG(4, "VBI bypass region programmed (VC != 0) — not modelled"); // per-field; quiet by default
+        LOG_OBJ(vdc->object, 4, "VBI bypass region programmed (VC != 0) — not modelled"); // per-field; quiet by default
 
     int bpp = (fs == 0) ? 2 : 1;
     for (int j = 0; j < w.yd; j++) {
@@ -399,7 +399,7 @@ void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off) {
     if (on == vdc->clock_on)
         return;
     vdc->clock_on = on;
-    LOG(2, "VDC clock %s", on ? "on (capture running)" : "off");
+    LOG_OBJ(vdc->object, 2, "VDC clock %s", on ? "on (capture running)" : "off");
     // Camera lifecycle: the host attaches/stops its capture with the guest.
     platform_video_in_state(on);
 }
@@ -594,7 +594,7 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
     // The capture clock's state is host-observed: the platform pulls it when
     // the machine is booted (`capturing`); only a run-time change is pushed.
 
-    LOG(1, "VDC init (SAA7191B + SAA7186, source %s)", vdc_src_name(vdc->src_mode));
+    LOG_OBJ(vdc->object, 2, "VDC init (SAA7191B + SAA7186, source %s)", vdc_src_name(vdc->src_mode));
     return vdc;
 }
 

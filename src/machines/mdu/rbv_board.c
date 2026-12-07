@@ -43,7 +43,7 @@ static void rbv_board_asc_irq(void *context, bool active) {
 void rbv_board_power_off(void *context, uint32_t word) {
     (void)word;
     config_t *cfg = (config_t *)context;
-    LOG(1, "%s soft power-off", cfg->machine->name);
+    LOG(2, "%s soft power-off", cfg->machine->name);
     scheduler_stop(cfg->scheduler);
 }
 

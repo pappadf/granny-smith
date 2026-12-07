@@ -735,7 +735,7 @@ av_civic_t *av_civic_init(config_t *cfg, uint8_t sense) {
     cv->fb_node = (display_fb_node_t){.owner = cv, .resolve = civic_fb_resolve, .base = civic_fb_base};
     cv->video_node = display_attach_video_node(&cv->fb_node, "Video (CIVIC)");
 
-    LOG(1, "CIVIC init (Hi-Res 640x480 monitor, 2 MB VRAM)");
+    LOG(2, "CIVIC init (Hi-Res 640x480 monitor, 2 MB VRAM)");
     return cv;
 }
 

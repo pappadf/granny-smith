@@ -348,7 +348,7 @@ static void fifo_push_msg(cops_t *c, const uint8_t *bytes, int n) {
     if (n <= 0)
         return;
     if (fifo_free(c) < n) {
-        LOG(1, "cops response FIFO full, dropping a %d-byte message (first byte 0x%02x)", n, bytes[0]);
+        LOG(0, "cops response FIFO full, dropping a %d-byte message (first byte 0x%02x)", n, bytes[0]);
         return;
     }
     for (int i = 0; i < n; i++)
@@ -403,7 +403,7 @@ static void cops_pump(void *source, uint64_t data) {
     uint8_t byte = c->fifo[c->head];
     c->head = (c->head + 1) % COPS_FIFO;
     cops_present_byte(c, byte);
-    LOG(2, "cops delivered 0x%02x", byte);
+    LOG(4, "cops delivered 0x%02x", byte);
     if (!fifo_empty(c)) {
         scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
         c->pump_scheduled = true;
@@ -512,7 +512,7 @@ void cops_inject_key(cops_t *c, uint8_t code) {
         return;
     fifo_push(c, code);
     cops_kick_pump(c);
-    LOG(2, "cops inject key 0x%02x", code);
+    LOG(3, "cops inject key 0x%02x", code);
 }
 
 line_t *cops_crdy(cops_t *c) {
@@ -556,7 +556,7 @@ void cops_soft_power_off(cops_t *c) {
     const uint8_t pwroff[2] = {COPS_RSTCODE, COPS_PWROFF};
     fifo_push_msg(c, pwroff, 2);
     cops_kick_pump(c);
-    LOG(1, "cops soft power-off ($80 $FB)");
+    LOG(2, "cops soft power-off ($80 $FB)");
 }
 
 // Begin an absolute "warp" of the OS cursor to screen pixel (x,y).  The mouse
@@ -597,7 +597,7 @@ void cops_inject_mouse(cops_t *c, int dx, int dy, int button) {
             cops_inject_key(c, down ? COPS_BTN_DOWN : COPS_BTN_UP);
         }
     }
-    LOG(2, "cops inject mouse dx=%d dy=%d button=%d", dx, dy, button);
+    LOG(3, "cops inject mouse dx=%d dy=%d button=%d", dx, dy, button);
 }
 
 // === Command handling =======================================================
@@ -642,7 +642,7 @@ static void cops_command(cops_t *c, uint8_t cmd) {
         // the wake-up alarm armed -- not modelled: the machine stays off).
         // The COPS drops the ON line and the supply goes; it keeps running
         // on the standby rail (reference cops.md §3.6).
-        LOG(1, "cops power off ($%02x)", cmd);
+        LOG(2, "cops power off ($%02x)", cmd);
         c->supply_off = true;
         pulse_fire(&c->power_off, 0);
     } else if ((cmd & 0xF0) == 0x10) {
@@ -653,7 +653,7 @@ static void cops_command(cops_t *c, uint8_t cmd) {
             c->clock_set[c->clock_set_count++] = cmd & 0x0F;
     }
     // 0x2x set-modes, 0x5n/0x6n NMI-key: accepted.
-    LOG(2, "cops command 0x%02x", cmd);
+    LOG(3, "cops command 0x%02x", cmd);
 }
 
 void cops_via_written(void *ctx, uint8_t out, uint8_t ddr) {
@@ -681,7 +681,7 @@ void cops_via_output(cops_t *c, uint8_t port, uint8_t value) {
             const uint8_t reset_id[2] = {COPS_RSTCODE, COPS_KBD_ID};
             fifo_push_msg(c, reset_id, 2);
             cops_kick_pump(c);
-            LOG(1, "cops reset released → keyboard id 0x%02x", COPS_KBD_ID);
+            LOG(2, "cops reset released → keyboard id 0x%02x", COPS_KBD_ID);
         }
         c->reset_asserted = reset_now;
     }

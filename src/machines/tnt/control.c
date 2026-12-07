@@ -426,7 +426,7 @@ static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value)
         LOG_OBJ(control_object(c), 1, "Control: register write off-centre +$%03X = $%08X", offset, value);
         return;
     }
-    LOG_OBJ(control_object(c), 2, "Control: reg[%u] = $%08X", idx, value);
+    LOG_OBJ(control_object(c), 4, "Control: reg[%u] = $%08X", idx, value);
     c->reg[idx] = value;
     switch (idx) {
     case CR_START_ADDR:
@@ -710,7 +710,7 @@ static void tnt_control_rad_write(tnt_control_t *c, uint32_t offset, uint8_t val
     uint8_t idx;
     switch (offset & 0x30u) {
     case 0x20:
-        LOG_OBJ(control_object(c), 2, "Control: RaDACal misc[$%02X] = $%02X", addr, value);
+        LOG_OBJ(control_object(c), 4, "Control: RaDACal misc[$%02X] = $%02X", addr, value);
         switch (addr) {
         case 0x20:
             c->rad_ctrl = value; // depth control — geometry follows
@@ -732,13 +732,13 @@ static void tnt_control_rad_write(tnt_control_t *c, uint32_t offset, uint8_t val
         }
         break;
     case 0x10:
-        LOG_OBJ(control_object(c), 4, "Control: cursor data [%u.%u] = $%02X (pc=%08X)", addr, c->pal.crsr_seq.phase,
+        LOG_OBJ(control_object(c), 5, "Control: cursor data [%u.%u] = $%02X (pc=%08X)", addr, c->pal.crsr_seq.phase,
                 value, ppc_get_pc(c->cpu));
         tnt_dac_port_write(&c->rad, &c->pal, offset, value, &idx);
         break;
     default: // the address port, and the CLUT data port (+$30)
         if (tnt_dac_port_write(&c->rad, &c->pal, offset, value, &idx)) {
-            LOG_OBJ(control_object(c), 3, "Control: CLUT[$%02X] = %02X %02X %02X", idx, c->pal.clut[idx][0],
+            LOG_OBJ(control_object(c), 4, "Control: CLUT[$%02X] = %02X %02X %02X", idx, c->pal.clut[idx][0],
                     c->pal.clut[idx][1], c->pal.clut[idx][2]);
             control_refresh_clut(c);
         }

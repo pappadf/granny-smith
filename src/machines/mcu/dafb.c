@@ -376,7 +376,7 @@ static uint8_t sense_read(dafb_t *dafb) {
     uint8_t lines = 0;
     if (dafb->sense_ext_on && sense_read_extended(dafb, drive, &lines)) {
         uint8_t ev = (uint8_t)(~lines & 0x7u);
-        LOG(3, "sense read (ext $%02X): drive=$%X lines=$%X -> $%X", dafb->sense_ext, drive, lines, ev);
+        LOG(4, "sense read (ext $%02X): drive=$%X lines=$%X -> $%X", dafb->sense_ext, drive, lines, ev);
         return ev;
     }
     for (int i = 0; i < 3; i++) {
@@ -389,7 +389,7 @@ static uint8_t sense_read(dafb_t *dafb) {
     // Non-inverted readback made the ROM decode the 13" display's cross-
     // drive tuple as an NTSC television (observed in bring-up).
     uint8_t v = (uint8_t)(~lines & 0x7u);
-    LOG(3, "sense read: drive=$%X lines=$%X -> $%X", drive, lines, v);
+    LOG(4, "sense read: drive=$%X lines=$%X -> $%X", drive, lines, v);
     return v;
 }
 
@@ -492,11 +492,11 @@ static inline uint32_t reg_off(uint32_t offset) {
 static void log_touch(dafb_t *dafb, uint32_t offset, bool write, uint32_t value) {
     uint32_t idx = reg_off(offset) >> 2;
     if (dafb->touched[idx] && !write) {
-        LOG(3, "DAFB read  $%03X -> $%08X", reg_off(offset), value); // full trace at level 3
+        LOG(5, "DAFB read  $%03X -> $%08X", reg_off(offset), value); // full trace at level 3
         return;
     }
     dafb->touched[idx] = 1;
-    LOG(2, "DAFB %s $%03X %s $%08X", write ? "write" : "read", reg_off(offset), write ? "=" : "->", value);
+    LOG(4, "DAFB %s $%03X %s $%08X", write ? "write" : "read", reg_off(offset), write ? "=" : "->", value);
 }
 
 // 32-bit-value write side effects, shared by all lanes once assembled.

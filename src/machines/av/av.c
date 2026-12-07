@@ -114,7 +114,7 @@ static void av_ymca_write(void *board, unsigned reg, uint8_t value) {
     if (idx >= AV_YMCA_CPUID0 && idx < AV_YMCA_CPUID0 + 4)
         return; // straps are inputs
     st->ymca_regs[idx] = (uint8_t)((value >> 7) & 1);
-    LOG(3, "YMCA write $%03X = %d (pc=%08X)", off, st->ymca_regs[idx], cpu_get_pc(st->cfg->cpu));
+    LOG(4, "YMCA write $%03X = %d (pc=%08X)", off, st->ymca_regs[idx], cpu_get_pc(st->cfg->cpu));
     // A bank's ten bits are written boundary first and Sz2 last (the ROM's
     // split and merge passes), so its last write moves the bank.
     for (int b = 0; b < AV_YMCA_BANK_COUNT; b++)

@@ -123,7 +123,7 @@ void ejected_release(config_t *cfg, image_t *image) {
     if (cfg && image_is_writable(image) && image_has_blocks(image) && image_medium_of(image, &m)) {
         bool kept = m.key && *m.key && m.name && *m.name && m.instance && ejected_add(cfg->desc, &m);
         if (kept)
-            LOG(1, "'%s' ejected with its writes; its delta %s is kept for a reinsertion", m.name, m.instance);
+            LOG(2, "'%s' ejected with its writes; its delta %s is kept for a reinsertion", m.name, m.instance);
         image_medium_clear(&m);
         if (kept) {
             image_close_clean(image);

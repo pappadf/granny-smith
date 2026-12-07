@@ -1265,7 +1265,7 @@ static void lisa_power_down(void *ctx, uint32_t word) {
     scheduler_stop(cfg->scheduler);
     event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"off\"}");
     out_printf("machine powered off (machine.power.on starts it again)\n");
-    LOG(1, "power off: the machine is off");
+    LOG(2, "power off: the machine is off");
 }
 
 // `state`: "on", or "off" once the OS has switched the supply off.

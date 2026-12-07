@@ -172,7 +172,7 @@ static void queue_reset(keyboard_t *keyboard) {
 
 // Sends a byte to the Mac via the VIA shift register
 static void tx_to_via(keyboard_t *keyboard, uint8_t byte) {
-    LOG(3, "tx_to_via: 0x%02X", (int)byte);
+    LOG_OBJ(keyboard->object, 5, "tx_to_via: 0x%02X", (int)byte);
 
     pulse_fire(&keyboard->data, byte);
 }
@@ -182,7 +182,8 @@ static void keyboard_timeout_callback(void *source, uint64_t data) {
     (void)data;
     keyboard_t *keyboard = (keyboard_t *)source;
 
-    LOG(3, "keyboard_timeout_callback: inquiry timed out, sending NULL_RESPONSE 0x%02X", NULL_RESPONSE);
+    LOG_OBJ(keyboard->object, 4, "keyboard_timeout_callback: inquiry timed out, sending NULL_RESPONSE 0x%02X",
+            NULL_RESPONSE);
 
     // Send null response to signal that no key event occurred
     tx_to_via(keyboard, NULL_RESPONSE);
@@ -196,12 +197,13 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
     (void)data;
     keyboard_t *keyboard = (keyboard_t *)source;
 
-    LOG(3, "keyboard_tx_callback: active_cmd=0x%02X, queue_empty=%d", keyboard->active_cmd, queue_empty(keyboard));
+    LOG_OBJ(keyboard->object, 5, "keyboard_tx_callback: active_cmd=0x%02X, queue_empty=%d", keyboard->active_cmd,
+            queue_empty(keyboard));
 
     // if there is data queued up...
     if (!queue_empty(keyboard)) {
         uint8_t byte = dequeue(keyboard);
-        LOG(3, "keyboard_tx_callback: sending queued byte 0x%02X", byte);
+        LOG_OBJ(keyboard->object, 5, "keyboard_tx_callback: sending queued byte 0x%02X", byte);
 
         // ...then send it
         tx_to_via(keyboard, byte);
@@ -209,7 +211,7 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
         // remove any pending timeout
         remove_event(keyboard->scheduler, keyboard->ev_timeout);
     } else if (keyboard->active_cmd == CMD_INSTANT) {
-        LOG(3, "keyboard_tx_callback: INSTANT with empty queue, sending NULL_RESPONSE");
+        LOG_OBJ(keyboard->object, 5, "keyboard_tx_callback: INSTANT with empty queue, sending NULL_RESPONSE");
 
         // This used to assert that no timeout was armed.  It is an ordinary
         // guest sequence that arms one: INQUIRY schedules the 250 ms timer
@@ -219,13 +221,14 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
         // was there to do if nothing else did; leaving it armed would put a
         // second, unsolicited NULL_RESPONSE on the wire 250 ms later.
         if (has_event(keyboard->scheduler, keyboard->ev_timeout)) {
-            LOG(2, "keyboard_tx_callback: dropping the INQUIRY timeout superseded by this INSTANT");
+            LOG_OBJ(keyboard->object, 4,
+                    "keyboard_tx_callback: dropping the INQUIRY timeout superseded by this INSTANT");
             remove_event(keyboard->scheduler, keyboard->ev_timeout);
         }
 
         tx_to_via(keyboard, NULL_RESPONSE);
     } else {
-        LOG(3, "keyboard_tx_callback: no data, setting tx_pending=true");
+        LOG_OBJ(keyboard->object, 5, "keyboard_tx_callback: no data, setting tx_pending=true");
         keyboard->tx_pending = true;
     }
 }
@@ -234,7 +237,7 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
 // key transition) when the queue is full
 static void enqueue_response(keyboard_t *keyboard, uint8_t byte) {
     if (queue_room(keyboard) == 0) {
-        LOG(1, "queue full, refusing response 0x%02X", byte);
+        LOG_OBJ(keyboard->object, 1, "queue full, refusing response 0x%02X", byte);
         return;
     }
     enqueue(keyboard, byte);
@@ -252,13 +255,13 @@ static void enqueue_response(keyboard_t *keyboard, uint8_t byte) {
 // prefix is never separated from its code.  (This used to drop the oldest
 // BYTE, which could be a queued release or half of a keypad sequence.)
 static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned int n) {
-    LOG(2, "add_key_sequence: code=0x%02X (%u bytes), tx_pending=%d, queue_empty=%d", seq[n - 1], n,
-        keyboard->tx_pending, queue_empty(keyboard));
+    LOG_OBJ(keyboard->object, 3, "add_key_sequence: code=0x%02X (%u bytes), tx_pending=%d, queue_empty=%d", seq[n - 1],
+            n, keyboard->tx_pending, queue_empty(keyboard));
     bool release = (seq[n - 1] & 0x80) != 0;
 
     // If Mac is waiting and nothing queued, send the first byte immediately
     if (keyboard->tx_pending && queue_empty(keyboard)) {
-        LOG(2, "add_key_sequence: sending immediately to via");
+        LOG_OBJ(keyboard->object, 4, "add_key_sequence: sending immediately to via");
         tx_to_via(keyboard, seq[0]);
         keyboard->tx_pending = false;
         remove_event(keyboard->scheduler, keyboard->ev_timeout);
@@ -271,42 +274,45 @@ static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned 
     // Make room: a release displaces the oldest queued presses; a press waits for nobody
     while (queue_room(keyboard) < n) {
         if (!release) {
-            LOG(1, "queue full, refusing key-down 0x%02X rather than displace a queued release", seq[n - 1]);
+            LOG_OBJ(keyboard->object, 1, "queue full, refusing key-down 0x%02X rather than displace a queued release",
+                    seq[n - 1]);
             return;
         }
         if (!queue_drop_oldest_press(keyboard)) {
-            LOG(1, "queue full of releases, refusing 0x%02X", seq[n - 1]);
+            LOG_OBJ(keyboard->object, 1, "queue full of releases, refusing 0x%02X", seq[n - 1]);
             return;
         }
-        LOG(1, "queue full, dropped the oldest key-down to make room for release 0x%02X", seq[n - 1]);
+        LOG_OBJ(keyboard->object, 1, "queue full, dropped the oldest key-down to make room for release 0x%02X",
+                seq[n - 1]);
     }
-    LOG(2, "add_key_sequence: enqueueing for later");
+    LOG_OBJ(keyboard->object, 4, "add_key_sequence: enqueueing for later");
     for (unsigned int i = 0; i < n; i++)
         enqueue(keyboard, seq[i]);
 }
 
 // Processes a key event from the host and converts to Mac keyboard protocol
 void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
-    LOG(3, "keyboard_update: event=%s, host_key=0x%02X", event == key_down ? "key_down" : "key_up", host_key);
+    LOG_OBJ(keyboard->object, 4, "keyboard_update: event=%s, host_key=0x%02X",
+            event == key_down ? "key_down" : "key_up", host_key);
 
     // Two checks with different jobs: this one bounds pressed[] (any int can
     // arrive from the host layer); the table lookup below rejects in-range
     // ADB codes the Plus keyboard does not have.
     if (host_key < 0 || host_key >= 128) {
-        LOG(1, "keyboard_update: invalid host_key=%d, ignoring", host_key);
+        LOG_OBJ(keyboard->object, 1, "keyboard_update: invalid host_key=%d, ignoring", host_key);
         return;
     }
 
     // Suppress auto-repeat key_down if already pressed
     if (event == key_down) {
         if (keyboard->pressed[host_key]) {
-            LOG(3, "keyboard_update: ignoring repeat for key 0x%02X", host_key);
+            LOG_OBJ(keyboard->object, 4, "keyboard_update: ignoring repeat for key 0x%02X", host_key);
             return; // ignore repeat
         }
         keyboard->pressed[host_key] = true;
     } else { // key_up
         if (!keyboard->pressed[host_key]) {
-            LOG(3, "keyboard_update: spurious key_up for key 0x%02X, ignoring", host_key);
+            LOG_OBJ(keyboard->object, 1, "keyboard_update: spurious key_up for key 0x%02X, ignoring", host_key);
             // Spurious key_up – ignore (or could still emit)
             return;
         }
@@ -469,7 +475,7 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
     }
     if (!found) {
         if (host_key >= (int)(sizeof plus_has_key / sizeof plus_has_key[0]) || !plus_has_key[host_key]) {
-            LOG(1, "keyboard_update: unknown ADB virtual key 0x%02X", host_key);
+            LOG_OBJ(keyboard->object, 1, "keyboard_update: unknown ADB virtual key 0x%02X", host_key);
             return;
         }
         raw_code = (uint8_t)((host_key << 1) | 1);
@@ -494,8 +500,8 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
     if (event == key_up)
         raw_code |= 0x80;
 
-    LOG(2, "keyboard_update: ADB 0x%02X -> raw 0x%02X (%s)", host_key, raw_code,
-        (raw_code & 0x80) ? "key_up" : "key_down");
+    LOG_OBJ(keyboard->object, 3, "keyboard_update: ADB 0x%02X -> raw 0x%02X (%s)", host_key, raw_code,
+            (raw_code & 0x80) ? "key_up" : "key_down");
 
     seq[n++] = raw_code;
     add_key_sequence(keyboard, seq, n);
@@ -503,14 +509,14 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
 
 // Resets keyboard state including queue and pressed key tracking
 static void reset(keyboard_t *keyboard) {
-    LOG(2, "reset: clearing queue and pressed state");
+    LOG_OBJ(keyboard->object, 2, "reset: clearing queue and pressed state");
     queue_reset(keyboard);
     memset(keyboard->pressed, 0, sizeof(keyboard->pressed));
 }
 
 // Handles a command byte received from the Mac via VIA shift register
 void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
-    LOG(3, "keyboard_input: received command 0x%02X", byte);
+    LOG_OBJ(keyboard->object, 5, "keyboard_input: received command 0x%02X", byte);
 
     keyboard->active_cmd = byte;
 
@@ -518,11 +524,11 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 
     switch (byte) {
     case 0: // NOP / unused
-        LOG(3, "keyboard_input: NOP command, no response");
+        LOG_OBJ(keyboard->object, 5, "keyboard_input: NOP command, no response");
         schedule_tx = false;
         break;
     case CMD_INQUIRY:
-        LOG(2, "keyboard_input: INQUIRY command, scheduling 250ms timeout");
+        LOG_OBJ(keyboard->object, 4, "keyboard_input: INQUIRY command, scheduling 250ms timeout");
         // A new Inquiry restarts the window: drop a timeout still pending from
         // an earlier one, or both would fire and send two NULL responses.
         remove_event(keyboard->scheduler, keyboard->ev_timeout);
@@ -530,26 +536,26 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
         // Respond promptly (spec: host polls roughly every 0.25s; keyboard must not wait that long)
         break;
     case CMD_INSTANT:
-        LOG(2, "keyboard_input: INSTANT command, immediate response");
+        LOG_OBJ(keyboard->object, 4, "keyboard_input: INSTANT command, immediate response");
         // Immediate response (no 0.25s timeout); we'll still use the standard small delay.
         break;
     case CMD_MODEL_NUMBER:
-        LOG(2, "keyboard_input: MODEL_NUMBER command, responding 0x%02X", MODEL_NUMBER);
+        LOG_OBJ(keyboard->object, 3, "keyboard_input: MODEL_NUMBER command, responding 0x%02X", MODEL_NUMBER);
         reset(keyboard);
         enqueue_response(keyboard, MODEL_NUMBER);
         break;
     case CMD_TEST:
-        LOG(2, "keyboard_input: TEST command, responding ACK 0x%02X", TEST_ACK_RESPONSE);
+        LOG_OBJ(keyboard->object, 3, "keyboard_input: TEST command, responding ACK 0x%02X", TEST_ACK_RESPONSE);
         enqueue_response(keyboard, TEST_ACK_RESPONSE);
         break;
     default:
-        LOG(1, "keyboard_input: unsupported command 0x%02X", byte);
+        LOG_OBJ(keyboard->object, 1, "keyboard_input: unsupported command 0x%02X", byte);
         schedule_tx = false;
         break;
     }
 
     if (schedule_tx) {
-        LOG(3, "keyboard_input: scheduling tx callback");
+        LOG_OBJ(keyboard->object, 5, "keyboard_input: scheduling tx callback");
         scheduler_new_cpu_event(keyboard->scheduler, keyboard->ev_tx, 0, 0, RX_TO_TX_DELAY);
     }
 }

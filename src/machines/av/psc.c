@@ -238,7 +238,7 @@ void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value) {
         break;
     case 0x1E00:
         // VIA2InitCyclone ORs one byte of zeros in here; no writable state.
-        LOG(3, "VIA2 SInt write $%02X ignored (pc=%08X)", value, cpu_get_pc(psc->cfg->cpu));
+        LOG_OBJ(psc->object, 4, "VIA2 SInt write $%02X ignored (pc=%08X)", value, cpu_get_pc(psc->cfg->cpu));
         break;
     default:
         break;
@@ -305,7 +305,7 @@ static void psc_dma_complete(av_psc_t *psc, int n) {
     int s = ch->active_set;
     ch->cs[s] = (uint8_t)((ch->cs[s] & ~PSC_CS_ENABLED) | PSC_CS_TERMCNT | PSC_CS_IF);
     ch->active_set ^= 1;
-    LOG(2, "DMA ch%d set %d complete; active set -> %d", n, s, ch->active_set);
+    LOG_OBJ(psc->object, 3, "DMA ch%d set %d complete; active set -> %d", n, s, ch->active_set);
     psc_update_dma_ipl(psc);
 }
 
@@ -370,7 +370,7 @@ static int psc_dma_transfer(av_psc_t *psc, int n, const uint8_t *in, uint8_t *ou
         // The PSC cannot DMA into ROM/NuBus space (Radar #1059322): latch a
         // bus error instead of transferring.
         ch->berr = true;
-        LOG(1, "DMA ch%d bus error: addr $%08X >= $40000000", n, ch->addr[s]);
+        LOG_OBJ(psc->object, 1, "DMA ch%d bus error: addr $%08X >= $40000000", n, ch->addr[s]);
         return 0;
     }
     uint32_t count = (uint32_t)len < remain ? (uint32_t)len : remain;
@@ -396,7 +396,7 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
     uint32_t base = ch->addr[s];
     if (base >= 0x40000000u) {
         ch->berr = true; // no DMA into ROM/NuBus space, as for the byte channels
-        LOG(1, "DMA ch%d bus error: chain buffer $%08X >= $40000000", chan, base);
+        LOG_OBJ(psc->object, 1, "DMA ch%d bus error: chain buffer $%08X >= $40000000", chan, base);
         return false;
     }
     // A frame longer than the buffer's data area is cut at its end.
@@ -407,7 +407,8 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
     ch->addr[s] = base + stride;
     ch->cnt[s]--;
     ch->cs[s] |= PSC_CS_IF; // every buffer interrupts (Mace.a PSCInterrupt)
-    LOG(3, "DMA ch%d set %d: %d-byte frame into $%08X, %u buffers left", chan, s, len, base, ch->cnt[s]);
+    LOG_OBJ(psc->object, 3, "DMA ch%d set %d: %d-byte frame into $%08X, %u buffers left", chan, s, len, base,
+            ch->cnt[s]);
     if (ch->cnt[s] == 0)
         psc_dma_complete(psc, chan);
     else
@@ -457,7 +458,7 @@ static void psc_ctrl_write(av_psc_t *psc, int n, uint32_t lane, uint8_t value) {
     ch->sense_last = sense;
     if (bits & 0x04) { // PAUSE
         ch->pause = sense;
-        LOG(3, "DMA ch%d %s", n, sense ? "pause" : "run");
+        LOG_OBJ(psc->object, 3, "DMA ch%d %s", n, sense ? "pause" : "run");
     }
     if ((bits & 0x08) && sense) { // SWRESET: paused, both sets disarmed
         // The channel also starts over at set 0 with no completion pending:
@@ -470,7 +471,7 @@ static void psc_ctrl_write(av_psc_t *psc, int n, uint32_t lane, uint8_t value) {
         ch->cs[0] &= (uint8_t)~done;
         ch->cs[1] &= (uint8_t)~done;
         ch->active_set = 0;
-        LOG(2, "DMA ch%d swreset", n);
+        LOG_OBJ(psc->object, 2, "DMA ch%d swreset", n);
     }
     if (bits & 0x10) // CIE
         ch->cie = sense;
@@ -676,7 +677,7 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
     case 0x200:
         psc->snd[off & 0x1F] = value;
         if ((off & 3) == 1) // second lane of the sndComCtl word landed
-            LOG(2, "sndComCtl = $%04X (pc=%08X)", av_psc_snd_read16(psc, 0), cpu_get_pc(cfg->cpu));
+            LOG_OBJ(psc->object, 2, "sndComCtl = $%04X (pc=%08X)", av_psc_snd_read16(psc, 0), cpu_get_pc(cfg->cpu));
         return;
     case 0x204:
     case 0x208:
@@ -690,7 +691,8 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
         if ((off & 3) == 0) {
             // dspOverRun: sense-bit convention on bits 0-2.
             psc->dsp_overrun = via_setclr(psc->dsp_overrun, value, 0x07);
-            LOG(2, "dspOverRun write $%02X -> $%02X (pc=%08X)", value, psc->dsp_overrun, cpu_get_pc(cfg->cpu));
+            LOG_OBJ(psc->object, 4, "dspOverRun write $%02X -> $%02X (pc=%08X)", value, psc->dsp_overrun,
+                    cpu_get_pc(cfg->cpu));
             // FRMOVRN (L5 bit 1) is a level view of the sticky bit: it
             // re-latches until the host clears pdspFrameOvr itself.
             av_psc_level_source(psc, AV_PSC_L5, 1, (psc->dsp_overrun & 0x04) != 0);
@@ -705,7 +707,7 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
             psc->berrie = (uint8_t)(value & 1);
         return;
     default:
-        LOG(3, "PSC write $%04X = $%02X ignored (pc=%08X)", off, value, cpu_get_pc(cfg->cpu));
+        LOG_OBJ(psc->object, 1, "PSC write $%04X = $%02X ignored (pc=%08X)", off, value, cpu_get_pc(cfg->cpu));
         return;
     }
 }

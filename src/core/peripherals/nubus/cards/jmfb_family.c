@@ -128,9 +128,9 @@ static void jmfb_block_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t of
             LOG_OBJ(b->card->object, 2, "%s CSR: VRSTB master reset", b->tag);
         }
         if (val & JMFB_CSR_REFEN)
-            LOG_OBJ(b->card->object, 3, "%s CSR: REFEN set", b->tag);
+            LOG_OBJ(b->card->object, 4, "%s CSR: REFEN set", b->tag);
         if (val & JMFB_CSR_VIDGO)
-            LOG_OBJ(b->card->object, 3, "%s CSR: VIDGO set (video transfer enabled)", b->tag);
+            LOG_OBJ(b->card->object, 4, "%s CSR: VIDGO set (video transfer enabled)", b->tag);
         return;
     case JMFB_REG_LSR:
     case JMFB_REG_VIDEO_BASE:
@@ -138,7 +138,7 @@ static void jmfb_block_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t of
         return; // high half of a long write -- bus discards
     case JMFB_REG_LSR + 2:
         r->lsr = val;
-        LOG_OBJ(b->card->object, 3, "%s LSR write %04x (accept-and-log)", b->tag, val);
+        LOG_OBJ(b->card->object, 4, "%s LSR write %04x (accept-and-log)", b->tag, val);
         return;
     case JMFB_REG_VIDEO_BASE + 2:
         r->video_base = val;
@@ -159,7 +159,7 @@ static void jmfb_block_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t of
             b->display->shape_dirty = true;
         return;
     default:
-        LOG_OBJ(b->card->object, 2, "%s block write at +%02x = %04x (unmodeled)", b->tag, off, val);
+        LOG_OBJ(b->card->object, 1, "%s block write at +%02x = %04x (unmodeled)", b->tag, off, val);
         return;
     }
 }
@@ -186,7 +186,7 @@ static uint16_t jmfb_block_read16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t
     case JMFB_REG_ROW_WORDS + 2:
         return r->row_words;
     default:
-        LOG_OBJ(b->card->object, 2, "%s block read at +%02x (unmodeled, returning 0)", b->tag, off);
+        LOG_OBJ(b->card->object, 1, "%s block read at +%02x (unmodeled, returning 0)", b->tag, off);
         return 0;
     }
 }
@@ -223,7 +223,7 @@ static void stopwatch_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off
         r->sw_status = val;
         return;
     default:
-        LOG_OBJ(b->card->object, 2, "%s Stopwatch block write at +%02x = %04x (unmodeled)", b->tag, off, val);
+        LOG_OBJ(b->card->object, 1, "%s Stopwatch block write at +%02x = %04x (unmodeled)", b->tag, off, val);
         return;
     }
 }
@@ -249,7 +249,7 @@ static uint16_t stopwatch_read16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t 
     case JMFB_REG_SW_IC + 2:
         return r->sw_ic;
     default:
-        LOG_OBJ(b->card->object, 2, "%s Stopwatch block read at +%02x (unmodeled)", b->tag, off);
+        LOG_OBJ(b->card->object, 1, "%s Stopwatch block read at +%02x (unmodeled)", b->tag, off);
         return 0;
     }
 }
@@ -305,7 +305,7 @@ static void clut_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off, uin
         return;
     }
     default:
-        LOG_OBJ(b->card->object, 2, "%s CLUT block write at +%02x = %04x (unmodeled)", b->tag, off, val);
+        LOG_OBJ(b->card->object, 1, "%s CLUT block write at +%02x = %04x (unmodeled)", b->tag, off, val);
         return;
     }
 }
@@ -320,7 +320,7 @@ static uint16_t clut_read16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off) 
     case JMFB_REG_CLUT_PBCR + 2:
         return r->clut_pbcr;
     default:
-        LOG_OBJ(b->card->object, 2, "%s CLUT block read at +%02x (unmodeled)", b->tag, off);
+        LOG_OBJ(b->card->object, 1, "%s CLUT block read at +%02x (unmodeled)", b->tag, off);
         return 0;
     }
 }

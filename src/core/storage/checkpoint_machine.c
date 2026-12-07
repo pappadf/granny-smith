@@ -102,7 +102,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
     }
     // Ensure parent + machine dir exist.
     if (mkdir_p(machine_root()) != 0) {
-        LOG(1, "checkpoint_machine_set: cannot create root %s", machine_root());
+        LOG(0, "checkpoint_machine_set: cannot create root %s", machine_root());
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
@@ -112,7 +112,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
         return -1;
     }
     if (mkdir_p(g_machine_dir) != 0) {
-        LOG(1, "checkpoint_machine_set: cannot create machine dir %s", g_machine_dir);
+        LOG(0, "checkpoint_machine_set: cannot create machine dir %s", g_machine_dir);
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
@@ -247,6 +247,6 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     free(body);
     free(path);
     if (rc != 0)
-        LOG(1, "checkpoint_machine: failed to write manifest");
+        LOG(0, "checkpoint_machine: failed to write manifest");
     return rc;
 }

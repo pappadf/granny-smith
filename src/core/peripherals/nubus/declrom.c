@@ -812,13 +812,13 @@ uint8_t *declrom_load(const char *path, size_t expected_size) {
         return NULL;
     FILE *f = fopen(path, "rb");
     if (!f) {
-        LOG(1, "declrom_load: cannot open '%s'", path);
+        LOG(0, "declrom_load: cannot open '%s'", path);
         return NULL;
     }
     uint8_t *buf = malloc(expected_size);
     if (!buf) {
         fclose(f);
-        LOG(1, "declrom_load: out of memory allocating %zu bytes for '%s'", expected_size, path);
+        LOG(0, "declrom_load: out of memory allocating %zu bytes for '%s'", expected_size, path);
         return NULL;
     }
     size_t n = fread(buf, 1, expected_size, f);
@@ -1102,7 +1102,7 @@ bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_
         // The machine around the card stays whole; a build whose description
         // carried the ROM's bytes (a restore's) fails, since the card it
         // describes is not the one that would run
-        LOG(0, "slot $%X: %s: the declaration ROM could not be loaded; running the substitute", card->slot, name);
+        LOG(1, "slot $%X: %s: the declaration ROM could not be loaded; running the substitute", card->slot, name);
         if (restored && restored->data)
             machine_build_fail("a card's declaration ROM is not the one its description carries");
         card->substitute = true;

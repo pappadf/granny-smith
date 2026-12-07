@@ -218,7 +218,7 @@ static void mfm_build_sector(floppy_t *floppy) {
     // it back was a self-assignment that made the data flow unreadable.
     floppy->mfm_cur_track = (uint8_t)track;
 
-    LOG_OBJ(floppy->object, 4, "SWIM ISM: Built MFM sector T=%d S=%d Sec=%d (%d bytes)", track, side, sector, pos);
+    LOG_OBJ(floppy->object, 3, "SWIM ISM: Built MFM sector T=%d S=%d Sec=%d (%d bytes)", track, side, sector, pos);
 }
 
 // Advances to the next MFM sector and builds its buffer
@@ -396,14 +396,14 @@ static void ism_write_capture_reset(floppy_t *floppy) {
 // Flushes captured sector data to the disk image
 static void ism_write_capture_flush(floppy_t *floppy) {
     if (floppy->ism_write_pos != 512) {
-        LOG_OBJ(floppy->object, 2, "ISM write: incomplete sector (%d bytes), not flushing", floppy->ism_write_pos);
+        LOG_OBJ(floppy->object, 1, "ISM write: incomplete sector (%d bytes), not flushing", floppy->ism_write_pos);
         return;
     }
 
     int drv = ISM_DRIVE_INDEX(floppy);
     image_t *img = floppy_cabled_disk(floppy, drv);
     if (!img) {
-        LOG_OBJ(floppy->object, 2, "ISM write: no disk in drive %d", drv);
+        LOG_OBJ(floppy->object, 1, "ISM write: no disk in drive %d", drv);
         return;
     }
 
@@ -430,12 +430,12 @@ static void ism_write_capture_flush(floppy_t *floppy) {
         // header check, a field naming anything else is dropped, never folded
         // onto some other block.
         if (id[0] >= NUM_TRACKS || id[1] >= m.sides || id[2] < 1 || id[2] > sectors_per_track) {
-            LOG_OBJ(floppy->object, 2, "ISM write: ID field C=%d H=%d R=%d N=%d outside the medium; data field dropped",
+            LOG_OBJ(floppy->object, 1, "ISM write: ID field C=%d H=%d R=%d N=%d outside the medium; data field dropped",
                     id[0], id[1], id[2], id[3]);
             return;
         }
         if (id[0] != track || id[1] != side)
-            LOG_OBJ(floppy->object, 3, "ISM write: ID field C=%d H=%d written with the head at T=%d S=%d", id[0], id[1],
+            LOG_OBJ(floppy->object, 1, "ISM write: ID field C=%d H=%d written with the head at T=%d S=%d", id[0], id[1],
                     track, side);
         track = id[0];
         side = id[1];
@@ -443,13 +443,13 @@ static void ism_write_capture_flush(floppy_t *floppy) {
     }
 
     if (sector < 1 || sector > sectors_per_track) {
-        LOG_OBJ(floppy->object, 2, "ISM write: invalid sector %d (max %d)", sector, sectors_per_track);
+        LOG_OBJ(floppy->object, 1, "ISM write: invalid sector %d (max %d)", sector, sectors_per_track);
         return;
     }
     // A write-protected disk takes no data field (the drive's sense says so;
     // a guest that writes anyway lays nothing down).
     if (!image_is_writable(img)) {
-        LOG_OBJ(floppy->object, 2, "ISM write: T=%d S=%d Sec=%d refused, the disk is write-protected", track, side,
+        LOG_OBJ(floppy->object, 1, "ISM write: T=%d S=%d Sec=%d refused, the disk is write-protected", track, side,
                 sector);
         return;
     }
@@ -458,7 +458,7 @@ static void ism_write_capture_flush(floppy_t *floppy) {
     size_t block = (size_t)(track * 2 + side) * sectors_per_track + (sector - 1);
     size_t offset = block * 512;
     if (offset + 512 > disk_size(img)) {
-        LOG_OBJ(floppy->object, 2, "ISM write: offset %zu + 512 > disk size %llu", offset,
+        LOG_OBJ(floppy->object, 0, "ISM write: offset %zu + 512 > disk size %llu", offset,
                 (unsigned long long)disk_size(img));
         return;
     }
@@ -550,7 +550,7 @@ static void swim_ism_reset(floppy_t *floppy) {
                         (IWM_CA0(floppy) ? 0x01 : 0) | (IWM_CA1(floppy) ? 0x02 : 0) | (IWM_CA2(floppy) ? 0x04 : 0) |
                         (IWM_LSTRB(floppy) ? 0x08 : 0);
 
-    LOG_OBJ(floppy->object, 3, "SWIM: ISM registers reset (phase=0x%02X)", floppy->ism_phase);
+    LOG_OBJ(floppy->object, 2, "SWIM: ISM registers reset (phase=0x%02X)", floppy->ism_phase);
 }
 
 // ============================================================================
@@ -787,7 +787,7 @@ static uint8_t swim_ism_read(floppy_t *floppy, uint32_t offset, bool peek) {
         return hdshk;
     }
     default:
-        LOG_OBJ(floppy->object, 2, "ISM: Unknown read register %d", offset);
+        LOG_OBJ(floppy->object, 1, "ISM: Unknown read register %d", offset);
         return 0;
     }
 }
@@ -1040,7 +1040,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         break;
     }
     default:
-        LOG_OBJ(floppy->object, 2, "ISM: Unknown write register %d = 0x%02X", offset, byte);
+        LOG_OBJ(floppy->object, 1, "ISM: Unknown write register %d = 0x%02X", offset, byte);
         break;
     }
 }
@@ -1129,12 +1129,12 @@ void floppy_swim_motor_spinup_callback(void *source, uint64_t data) {
     int drive_index = (int)data;
 
     if (drive_index < 0 || drive_index >= NUM_DRIVES) {
-        LOG_OBJ(floppy->object, 1, "Drive %d: Invalid drive in spin-up callback", drive_index);
+        LOG_OBJ(floppy->object, 0, "Drive %d: Invalid drive in spin-up callback", drive_index);
         return;
     }
 
     floppy->drives[drive_index].motor_spinning_up = false;
-    LOG_OBJ(floppy->object, 3, "Drive %d: Motor spin-up complete, now ready", drive_index);
+    LOG_OBJ(floppy->object, 2, "Drive %d: Motor spin-up complete, now ready", drive_index);
 }
 
 // Sets up the SWIM's ISM initial state.  Every SWIM machine decodes its own

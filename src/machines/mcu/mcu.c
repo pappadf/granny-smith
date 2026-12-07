@@ -365,7 +365,7 @@ static void *mcu_board_construct(struct object *self, const void *params, config
     (void)params;
     mcu_board_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
-        LOG(0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
+        LOG_OBJ(self, 0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
         return NULL;
     }
     st->board = (const mcu_board_t *)cfg->machine->board;

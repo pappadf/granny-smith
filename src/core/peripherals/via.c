@@ -270,7 +270,7 @@ static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_ev
     if (!dequeued)
         remove_event(via->scheduler, ev);
 
-    LOG(2, "arm_timer: timer=%d counter=0x%04x", timer, counter);
+    LOG_OBJ(via->object, 5, "arm_timer: timer=%d counter=0x%04x", timer, counter);
 
     via->timers[timer].start_value = counter;
     via->timers[timer].counter = counter;
@@ -290,7 +290,7 @@ static void sr_shift_complete_callback(void *source, uint64_t data) {
 
     // Only complete the shift if still pending (not cancelled by ACR change)
     if (!via->sr_shift_pending) {
-        LOG(2, "sr_shift_complete_callback: shift was cancelled, ignoring");
+        LOG_OBJ(via->object, 5, "sr_shift_complete_callback: shift was cancelled, ignoring");
         return;
     }
 
@@ -317,9 +317,9 @@ static void t1_callback(void *source, uint64_t data) {
 
     GS_ASSERT(via->timers[TIMER_1].started);
 
-    LOG(1, "t1_callback: acr=0x%02x mode=%u latch=0x%04x start_value=0x%04x", via->acr, (unsigned)(via->acr >> 6),
-        via->timers[TIMER_1].latch, via->timers[TIMER_1].start_value);
-    LOG(2, "t1_callback: IFR will be set to 0x%02x", (unsigned)(via->ifr | IFR_T1));
+    LOG_OBJ(via->object, 4, "t1_callback: acr=0x%02x mode=%u latch=0x%04x start_value=0x%04x", via->acr,
+            (unsigned)(via->acr >> 6), via->timers[TIMER_1].latch, via->timers[TIMER_1].start_value);
+    LOG_OBJ(via->object, 5, "t1_callback: IFR will be set to 0x%02x", (unsigned)(via->ifr | IFR_T1));
 
     switch (via->acr >> 6) {
     case 0: // One-shot
@@ -366,8 +366,8 @@ static void t2_callback(void *source, uint64_t data) {
 
     GS_ASSERT(via->timers[TIMER_2].started);
 
-    LOG(2, "t2_callback: IFR will be set to 0x%02x", (unsigned)(via->ifr | IFR_T2));
-    LOG(1, "t2_callback: timer2 expired latch=0x%04x", via->timers[TIMER_2].latch);
+    LOG_OBJ(via->object, 5, "t2_callback: IFR will be set to 0x%02x", (unsigned)(via->ifr | IFR_T2));
+    LOG_OBJ(via->object, 4, "t2_callback: timer2 expired latch=0x%04x", via->timers[TIMER_2].latch);
 
     // Per R6522 spec: "After timing out, the counter will continue to decrement.
     // However, setting of the interrupt flag is disabled after initial time-out
@@ -507,12 +507,14 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
         if (!peek)
             update_ifr(via, via->ifr & ~IFR_T1); // interrupt flag cleared by reading T1C-L
         ret = (uint8_t)read_timer(via, TIMER_1);
-        LOG(2, "Read register T1C_L=0x%02x (%s)", ret, via->timers[TIMER_1].started ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Read register T1C_L=0x%02x (%s)", ret,
+                via->timers[TIMER_1].started ? "counting" : "stopped");
         break;
 
     case T1C_H:
         ret = (uint8_t)(read_timer(via, TIMER_1) >> 8);
-        LOG(2, "Read register T1C_H=0x%02x (%s)", ret, via->timers[TIMER_1].started ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Read register T1C_H=0x%02x (%s)", ret,
+                via->timers[TIMER_1].started ? "counting" : "stopped");
         break;
 
     case T1L_L:
@@ -529,12 +531,14 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
         if (!peek)
             update_ifr(via, via->ifr & ~IFR_T2);
         ret = (uint8_t)read_timer(via, TIMER_2);
-        LOG(2, "Read register T2C_L=0x%02x (%s)", ret, via->timers[TIMER_2].started ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Read register T2C_L=0x%02x (%s)", ret,
+                via->timers[TIMER_2].started ? "counting" : "stopped");
         break;
 
     case T2C_H:
         ret = (uint8_t)(read_timer(via, TIMER_2) >> 8);
-        LOG(2, "Read register T2C_H=0x%02x (%s)", ret, via->timers[TIMER_2].started ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Read register T2C_H=0x%02x (%s)", ret,
+                via->timers[TIMER_2].started ? "counting" : "stopped");
         break;
 
     case SR:
@@ -578,7 +582,7 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
     }
 
     if (generic_reg_log(rs))
-        LOG(2, "Read register %s=0x%02x", via_reg_names[rs], ret);
+        LOG_OBJ(via->object, 5, "Read register %s=0x%02x", via_reg_names[rs], ret);
 
     return ret;
 }
@@ -607,8 +611,8 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     case T1C_L: {
         uint16_t old_latch = via->timers[TIMER_1].latch;
         via->timers[TIMER_1].latch = (old_latch & 0xFF00) | value;
-        LOG(2, "Write register T1C_L=0x%02x (latch 0x%04x->0x%04x, %s)", value, old_latch, via->timers[TIMER_1].latch,
-            via->timers[TIMER_1].started ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Write register T1C_L=0x%02x (latch 0x%04x->0x%04x, %s)", value, old_latch,
+                via->timers[TIMER_1].latch, via->timers[TIMER_1].started ? "counting" : "stopped");
         break;
     }
 
@@ -617,8 +621,8 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         bool was_counting = via->timers[TIMER_1].started;
         update_ifr(via, via->ifr & ~IFR_T1); // interrupt flag cleared by writing T1C-H
         set_t1c_high(via, value);
-        LOG(2, "Write register T1C_H=0x%02x (latch 0x%04x->0x%04x, %s->counting)", value, old_latch,
-            via->timers[TIMER_1].latch, was_counting ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Write register T1C_H=0x%02x (latch 0x%04x->0x%04x, %s->counting)", value, old_latch,
+                via->timers[TIMER_1].latch, was_counting ? "counting" : "stopped");
         break;
     }
 
@@ -633,8 +637,8 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     case T2C_L: {
         uint16_t old_latch = via->timers[TIMER_2].latch;
         via->timers[TIMER_2].latch = (old_latch & 0xFF00) | (value & 0xFF);
-        LOG(2, "Write register T2C_L=0x%02x (latch 0x%04x->0x%04x, %s)", value, old_latch, via->timers[TIMER_2].latch,
-            via->timers[TIMER_2].started ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Write register T2C_L=0x%02x (latch 0x%04x->0x%04x, %s)", value, old_latch,
+                via->timers[TIMER_2].latch, via->timers[TIMER_2].started ? "counting" : "stopped");
         break;
     }
 
@@ -642,8 +646,8 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         uint16_t old_latch = via->timers[TIMER_2].latch;
         bool was_counting = via->timers[TIMER_2].started;
         set_t2c_high(via, value);
-        LOG(2, "Write register T2C_H=0x%02x (latch 0x%04x->0x%04x, %s->counting)", value, old_latch,
-            via->timers[TIMER_2].latch, was_counting ? "counting" : "stopped");
+        LOG_OBJ(via->object, 5, "Write register T2C_H=0x%02x (latch 0x%04x->0x%04x, %s->counting)", value, old_latch,
+                via->timers[TIMER_2].latch, was_counting ? "counting" : "stopped");
         break;
     }
 
@@ -651,7 +655,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         via->sr = value;
         update_ifr(via, via->ifr & ~IFR_SR);
         if (via->acr & 0x10) { // shift out (bit 4 set means output mode)
-            LOG(2, "via SR write: value=0x%02x (shift out, mode=%u)", value, (via->acr >> 2) & 7);
+            LOG_OBJ(via->object, 5, "via SR write: value=0x%02x (shift out, mode=%u)", value, (via->acr >> 2) & 7);
             // Store data and mark shift as pending - don't deliver until complete
             via->sr_shift_data = value;
             via->sr_shift_pending = true;
@@ -675,11 +679,12 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
             // device on the shift-out side (the Plus keyboard, Egret, Cuda)
             // keeps the timer: for those the timer IS the external clock.
             if (((via->acr >> 2) & 7) == 7 && !pulse_connected(&via->sr_out))
-                LOG(3, "via SR write: mode 7 with no shift-out device; completion waits for via_input_sr");
+                LOG_OBJ(via->object, 6,
+                        "via SR write: mode 7 with no shift-out device; completion waits for via_input_sr");
             else
                 scheduler_new_cpu_event(via->scheduler, via->ev_sr, 0, via_cycles_to_cpu(via, 8), 0);
         } else {
-            LOG(3, "via SR write: value=0x%02x (shift in mode, not sent)", value);
+            LOG_OBJ(via->object, 6, "via SR write: value=0x%02x (shift in mode, not sent)", value);
         }
         break;
 
@@ -691,7 +696,8 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
 
         // If shift register mode changed and we had a pending shift, cancel it
         if (old_sr_mode != new_sr_mode && via->sr_shift_pending) {
-            LOG(2, "via ACR write: SR mode changed %u->%u, cancelling pending shift", old_sr_mode, new_sr_mode);
+            LOG_OBJ(via->object, 2, "via ACR write: SR mode changed %u->%u, cancelling pending shift", old_sr_mode,
+                    new_sr_mode);
             via->sr_shift_pending = false;
             remove_event(via->scheduler, via->ev_sr);
         }
@@ -747,7 +753,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
     }
 
     if (generic_reg_log(rs))
-        LOG(2, "Write register %s=0x%02x", via_reg_names[rs], value);
+        LOG_OBJ(via->object, 5, "Write register %s=0x%02x", via_reg_names[rs], value);
 }
 
 // The register port's entries (reg_port.h): one-jump adapters, since the
@@ -837,7 +843,7 @@ void via_reset(via_t *restrict via) {
     // nothing is driving, so the lines sit high, which is what the board
     // already believes.
 
-    LOG(1, "via_reset: registers cleared, timers stopped (counters kept)");
+    LOG_OBJ(via->object, 2, "via_reset: registers cleared, timers stopped (counters kept)");
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -949,7 +955,7 @@ void via_load(via_t *via, checkpoint_t *checkpoint) {
 
     // The outputs are not re-driven: each receiver of the ports latches the
     // levels it acts on in its own block.
-    LOG(1, "via_load: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
+    LOG_OBJ(via->object, 2, "via_load: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
 }
 
 // ============================================================================
@@ -1019,7 +1025,7 @@ void via_set_exact_clock(via_t *via, uint32_t cpu_hz) {
 void via_delete(via_t *via) {
     if (!via)
         return;
-    LOG(1, "via_delete: freeing via");
+    LOG_OBJ(via->object, 2, "via_delete: freeing via");
     // Drop everything the scheduler still holds for this object before any
     // of it is torn down.
     scheduler_forget_source(via->scheduler, via);
@@ -1173,10 +1179,10 @@ void via_input_sr(via_t *restrict via, uint8_t byte) {
         if (via->sr_shift_pending) {
             via->sr_shift_pending = false;
             remove_event(via->scheduler, via->ev_sr);
-            LOG(3, "via_input_sr: mode 7 completes pending shift-out 0x%02x", via->sr_shift_data);
+            LOG_OBJ(via->object, 6, "via_input_sr: mode 7 completes pending shift-out 0x%02x", via->sr_shift_data);
             pulse_fire(&via->sr_out, via->sr_shift_data);
         }
-        LOG(3, "via_input_sr: mode 7 -> setting IFR_SR (byte=0x%02x, sr=0x%02x)", byte, via->sr);
+        LOG_OBJ(via->object, 6, "via_input_sr: mode 7 -> setting IFR_SR (byte=0x%02x, sr=0x%02x)", byte, via->sr);
         update_ifr(via, via->ifr | IFR_SR);
         return;
     }
@@ -1187,8 +1193,9 @@ void via_input_sr(via_t *restrict via, uint8_t byte) {
     if (sr_mode != 3) {
         // VIA not configured for external-clock shift-in — silently drop the byte.
         // This can happen during early boot or after reset before OS configures VIA.
-        LOG(1, "via_input_sr: dropping byte 0x%02x - VIA SR not configured (mode=%u, ACR=0x%02x, expected mode 3)",
-            byte, sr_mode, via->acr);
+        LOG_OBJ(via->object, 1,
+                "via_input_sr: dropping byte 0x%02x - VIA SR not configured (mode=%u, ACR=0x%02x, expected mode 3)",
+                byte, sr_mode, via->acr);
         return;
     }
 

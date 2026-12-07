@@ -71,7 +71,7 @@ static uint8_t sonora_misc_read(config_t *cfg, uint32_t win_off, uint32_t addr) 
 
 static void sonora_misc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    LOG(2, "Sonora register $%02X = $%02X", (unsigned)(4 + win_off), value);
+    LOG(4, "Sonora register $%02X = $%02X", (unsigned)(4 + win_off), value);
     v8_state_t *st = v8_board_of(cfg);
     st->sonora.misc[win_off % sizeof st->sonora.misc] = value;
 }
@@ -102,13 +102,13 @@ static void sonora_vctl_write(config_t *cfg, uint32_t win_off, uint32_t addr, ui
     v8_state_t *st = v8_board_of(cfg);
     switch (win_off) {
     case 0:
-        LOG(2, "Sonora video mode = $%02X", value);
+        LOG(4, "Sonora video mode = $%02X", value);
         st->sonora.vd_mode = value;
         v8_video_set_mode(st, value & 0x0Fu);
         v8_video_set_blank(st, (value & 0x80u) != 0); // bit 7 switches the video off
         break;
     case 1:
-        LOG(2, "Sonora video depth = $%02X", value);
+        LOG(4, "Sonora video depth = $%02X", value);
         st->sonora.vd_colr = value;
         v8_video_set_depth(st, value & 0x07u);
         break;
@@ -226,7 +226,7 @@ static int sonora_ram_layout(v8_state_t *st) {
     st->pcb_host = ram;
     st->simm_host = ram + st->pcb_size;
     st->sonora.vd_sense = 7; // the sense lines come up tri-stated
-    LOG(1, "%s RAM: %u KB soldered + %u KB SIMM", v8_ops(cfg)->desc.chipset, st->pcb_size / 1024, st->simm_size / 1024);
+    LOG(2, "%s RAM: %u KB soldered + %u KB SIMM", v8_ops(cfg)->desc.chipset, st->pcb_size / 1024, st->simm_size / 1024);
     return 0;
 }
 

@@ -259,7 +259,7 @@ bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     // $FFF03334 — lands here and changes nothing.
     if (len >= 1)
         bus->ptr = data[0];
-    LOG(2, "write $%02X sub $%02X (%d data bytes ignored: write-protected)", addr8, len >= 1 ? data[0] : 0,
+    LOG(1, "write $%02X sub $%02X (%d data bytes ignored: write-protected)", addr8, len >= 1 ? data[0] : 0,
         len > 1 ? len - 1 : 0);
     return true;
 }

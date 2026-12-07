@@ -207,10 +207,10 @@ static void handle_endeavor_write16(jmfb_priv_t *p, uint32_t off, uint16_t val) 
         p->endeavor_reserved = val;
         break;
     default:
-        LOG_OBJ(p->card->object, 2, "JMFB: Endeavor block write at +%02x = %04x (unmodeled)", off, val);
+        LOG_OBJ(p->card->object, 1, "JMFB: Endeavor block write at +%02x = %04x (unmodeled)", off, val);
         return;
     }
-    LOG_OBJ(p->card->object, 3, "JMFB: Endeavor +%02x = %04x (accept-and-log)", off, val);
+    LOG_OBJ(p->card->object, 4, "JMFB: Endeavor +%02x = %04x (accept-and-log)", off, val);
 }
 
 static uint16_t handle_endeavor_read16(jmfb_priv_t *p, uint32_t off) {
@@ -229,7 +229,7 @@ static uint16_t handle_endeavor_read16(jmfb_priv_t *p, uint32_t off) {
     case EndeavorReserved + 2:
         return EndeavorID;
     default:
-        LOG_OBJ(p->card->object, 2, "JMFB: Endeavor block read at +%02x (unmodeled)", off);
+        LOG_OBJ(p->card->object, 1, "JMFB: Endeavor block read at +%02x (unmodeled)", off);
         return 0;
     }
 }
@@ -249,7 +249,7 @@ static uint16_t reg_read16(jmfb_priv_t *p, uint32_t addr, bool peek) {
     uint16_t v = blk == JMFB_BLK_ENDEAVOR ? handle_endeavor_read16(p, off)
                  : peek                   ? jmfb_peek16(&p->regs, &p->bind, blk, off)
                                           : jmfb_read16(&p->regs, &p->bind, blk, off);
-    // Register-level trace (`log.set video 5`): every guest access, block:offset.
+    // Register-level trace (`log.set class=mdc level=5`): every guest access, block:offset.
     if (!peek)
         LOG_OBJ(p->card->object, 5, "JMFB rd %d:%02x = %04x", blk, off, v);
     return v;

@@ -212,10 +212,10 @@ int image_wrap_volume(image_t *image) {
     if (image_wrap_apply(image, &p) != 0)
         return -1;
     if (p.kind == IMAGE_WRAP_BARE)
-        LOG(1, "wrapped bare volume %s: %u-block partition map + GSDisk driver in front of %llu blocks",
+        LOG(2, "wrapped bare volume %s: %u-block partition map + GSDisk driver in front of %llu blocks",
             image->filename ? image->filename : "?", IMAGE_WRAP_PREFIX_BLOCKS, (unsigned long long)blocks);
     else
-        LOG(1,
+        LOG(2,
             "wrapped driverless partitioned disk %s: %u-block partition map + GSDisk driver in front of its "
             "Apple_HFS partition (%llu blocks at block %llu)",
             image->filename ? image->filename : "?", IMAGE_WRAP_PREFIX_BLOCKS, (unsigned long long)blocks,

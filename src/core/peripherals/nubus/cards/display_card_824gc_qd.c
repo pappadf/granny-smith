@@ -1347,7 +1347,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
                 LOG_OBJ(p->card->object, 0, "8*24 GC QD: opSwapFont: cache miss (wt key $%08x) — text will drop",
                         wtkey);
             if (dram_be32(p, off + 0x14) != dram_be32(p, off + 0x18))
-                LOG_OBJ(p->card->object, 0,
+                LOG_OBJ(p->card->object, 1,
                         "8*24 GC QD: opSwapFont: scaled text (numer != denom) not modelled — drawn unscaled");
             break;
         }
@@ -1643,7 +1643,7 @@ static uint32_t gc_offscreen_base(display_card_824gc_priv_t *p, uint32_t pm, uin
         return master ? master : 0; // purged/empty handle → decline
     }
     default: // 4 = transient $4842 swizzle (or unknown) → ROM path
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit: pmVersion %u source declined", pmver);
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit: pmVersion %u source declined", pmver);
         return 0;
     }
 }
@@ -1717,7 +1717,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
     // Accept only: boolean modes, destination is the screen FB, 1:1 (no stretch).
     uint32_t screen = p->super_base | (GC824_DRAM_OFFSET + GC824_FB_OFFSET);
     if (mode > 7 || dstBase != screen) {
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: mode $%x dst $%08x (screen $%08x)", mode, dstBase,
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: mode $%x dst $%08x (screen $%08x)", mode, dstBase,
                 screen);
         return 0; // arithmetic/hilite (incl. pending-hilite 50) → ROM
     }
@@ -1737,13 +1737,13 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
     // resolution.  (That it IS sized for one resolution is a separate,
     // still-open question.)
     if (p->display.height > GC824_CLIP_ROWS || p->display.width > GC824_CLIP_STRIDE * 8u) {
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: %ux%u exceeds the %ux%u clip mask", p->display.width,
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: %ux%u exceeds the %ux%u clip mask", p->display.width,
                 p->display.height, GC824_CLIP_STRIDE * 8u, GC824_CLIP_ROWS);
         return 0;
     }
     if ((dRb - dRt) != (int16_t)dram_be16(p, rb + 0xB4) - sRt ||
         (dRr - dRl) != (int16_t)dram_be16(p, rb + 0xB6) - sRl) {
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: stretched %dx%d -> %dx%d",
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: stretched %dx%d -> %dx%d",
                 (int16_t)dram_be16(p, rb + 0xB4) - sRt, (int16_t)dram_be16(p, rb + 0xB6) - sRl, dRb - dRt, dRr - dRl);
         return 0; // stretched → decline
     }
@@ -1759,7 +1759,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
         (depth == 16 && srcPS != 16 && srcPS != 1) || (depth == 32 && srcPS != 32 && srcPS != 1)) {
         // dst must match the screen depth; sources may be same-depth or
         // 1-bit-expanded — cross-depth blits route to the ROM path.
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: depth %d dstPS %d srcPS %d", depth, dstPS, srcPS);
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: depth %d dstPS %d srcPS %d", depth, dstPS, srcPS);
         return 0;
     }
     // Offscreen (GWorld) sources: pmVersion tags the baseAddr form the GCQD
@@ -1780,7 +1780,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             return 0;
     }
     if (maskBase && (dram_be16(p, rb + 0x6E) & 0x8000) && dram_be16(p, rb + 0x6A + 0x20) != 1) {
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: deep mask (%u bpp)", dram_be16(p, rb + 0x6A + 0x20));
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: deep mask (%u bpp)", dram_be16(p, rb + 0x6A + 0x20));
         return 0; // only 1-bit masks (deep CopyDeepMask blends -> ROM)
     }
     if (depth == 8 && srcPS == 8 && !gc_ctab_match(dram_be32(p, rb + 0x60), dram_be32(p, rb + 0x2C))) {
@@ -1788,7 +1788,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
         // path remaps every pixel through the inverse table, so the raw index
         // copy is wrong (e.g. Marathon's HUD, blitted from a GWorld carrying
         // the picture's own palette).
-        LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: src ctab $%08x != dst ctab $%08x (needs ITab remap)",
+        LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: src ctab $%08x != dst ctab $%08x (needs ITab remap)",
                 dram_be32(p, rb + 0x60), dram_be32(p, rb + 0x2C));
         return 0;
     }
@@ -1799,7 +1799,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
         if (dram_be16(p, rb + 0xE8) != 0 || dram_be16(p, rb + 0xEA) != 0 || dram_be16(p, rb + 0xEC) != 0 ||
             dram_be16(p, rb + 0xEE) != 0xFFFF || dram_be16(p, rb + 0xF0) != 0xFFFF ||
             dram_be16(p, rb + 0xF2) != 0xFFFF) {
-            LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: colorized fg %04x/%04x/%04x bk %04x/%04x/%04x",
+            LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: colorized fg %04x/%04x/%04x bk %04x/%04x/%04x",
                     dram_be16(p, rb + 0xE8), dram_be16(p, rb + 0xEA), dram_be16(p, rb + 0xEC), dram_be16(p, rb + 0xEE),
                     dram_be16(p, rb + 0xF0), dram_be16(p, rb + 0xF2));
             return 0;
@@ -1816,7 +1816,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
             continue;
         uint8_t buf[GC824_RGN_MAX];
         if (!gc_fetch_guest_rgn(rgn, rsz, buf)) {
-            LOG_OBJ(p->card->object, 2, "8*24 GC QD: blit declined: region %d @$%08x size %u unfetchable", i, rgn, rsz);
+            LOG_OBJ(p->card->object, 3, "8*24 GC QD: blit declined: region %d @$%08x size %u unfetchable", i, rgn, rsz);
             return 0;
         }
         // The regions are PORT-LOCAL like every other coordinate in the
@@ -2187,7 +2187,7 @@ int gc824_cache_pixpat(display_card_824gc_priv_t *p) {
     free(e->pix);
     *e = (struct gc_pixpat){
         .key = key, .w = (uint16_t)w, .h = (uint16_t)h, .fmt = (uint8_t)p->display.format, .pix = pix};
-    LOG_OBJ(p->card->object, 2, "8*24 GC QD: func $0C: cached PixPat $%08x %dx%d depth %d", key, w, h, depth);
+    LOG_OBJ(p->card->object, 3, "8*24 GC QD: func $0C: cached PixPat $%08x %dx%d depth %d", key, w, h, depth);
     return 1;
 }
 void gc824_pixpats_flush(display_card_824gc_priv_t *p, uint32_t key) {
@@ -2237,7 +2237,7 @@ int gc824_font_download(display_card_824gc_priv_t *p) {
                 return 0;
         }
     }
-    LOG_OBJ(p->card->object, 2, "8*24 GC QD: func $30 FontDownload mask $%02x cached", mask);
+    LOG_OBJ(p->card->object, 3, "8*24 GC QD: func $30 FontDownload mask $%02x cached", mask);
     return 1;
 }
 

@@ -243,13 +243,13 @@ static void stream_note(swim3_parse_t *p, uint8_t b) {
 // Deposit one parsed data field.
 static void swim3_deposit(swim3_t *sw, swim3_parse_t *p, int sector, uint8_t *data, const uint8_t *tag) {
     if (sector < 0 || sector >= swim3_spt(p->m, p->track)) {
-        LOG_OBJ(floppy_object(sw->fd), 2, "stream: data field for out-of-range sector %d on track %d", sector,
+        LOG_OBJ(floppy_object(sw->fd), 1, "stream: data field for out-of-range sector %d on track %d", sector,
                 p->track);
         return;
     }
     if (!swim3_write_sector(p->m, p->track, p->side, sector, data, tag)) {
         sw->error |= SWIM3_E_UNDERRUN; // write-protected or off the end
-        LOG_OBJ(floppy_object(sw->fd), 2, "stream: sector %d/%d side %d not written", p->track, sector, p->side);
+        LOG_OBJ(floppy_object(sw->fd), 1, "stream: sector %d/%d side %d not written", p->track, sector, p->side);
         return;
     }
     p->sectors_written++;
@@ -302,7 +302,7 @@ static bool swim3_parse_mfm(swim3_t *sw, swim3_parse_t *p) {
             break;
         }
     }
-    LOG_OBJ(floppy_object(sw->fd), 2, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
+    LOG_OBJ(floppy_object(sw->fd), 1, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
     return false;
 }
 
@@ -367,7 +367,7 @@ static bool swim3_parse_gcr(swim3_t *sw, swim3_parse_t *p) {
         prev2 = prev;
         prev = b;
     }
-    LOG_OBJ(floppy_object(sw->fd), 2, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
+    LOG_OBJ(floppy_object(sw->fd), 1, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
     return false;
 }
 

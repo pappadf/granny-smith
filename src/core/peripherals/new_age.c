@@ -710,7 +710,7 @@ static void na_event(void *source, uint64_t data) {
         na->eject_pending[d] = 0;
         na->motor_ready[d] = 0;
         if (na->fd && floppy_drive_eject(na->fd, (unsigned)d))
-            LOG_OBJ(floppy_object(na->fd), 1, "drive %d: disk ejected", d);
+            LOG_OBJ(floppy_object(na->fd), 2, "drive %d: disk ejected", d);
         return;
     default:
         return;
@@ -958,7 +958,7 @@ void new_age_write(new_age_t *na, unsigned reg, uint8_t value) {
         if (na->cmd_expect == 0) {
             // An undefined or Apple-mode-illegal opcode: straight to a
             // one-byte result, ST0 = $80 [§3.3.2].
-            LOG_OBJ(floppy_object(na->fd), 2, "invalid command $%02X", value);
+            LOG_OBJ(floppy_object(na->fd), 1, "invalid command $%02X", value);
             na->cmd[0] = value;
             na->result[0] = NEW_AGE_ST0_INVALID;
             na_enter_result(na, 1, true);

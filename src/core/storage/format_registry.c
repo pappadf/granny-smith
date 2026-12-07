@@ -298,7 +298,7 @@ static int peeler_unwrap(const format_probe_t *p, const char *name, source_t **d
     peel_err_t *err = NULL;
     peel_archive_t *a = peel_open_as(name, p->data, source_scratch_sink(), NULL, &err);
     if (!a) {
-        LOG(2, "%s wrapper '%s' did not open: %s", name, source_key(p->data), peel_err_msg(err));
+        LOG(1, "%s wrapper '%s' did not open: %s", name, source_key(p->data), peel_err_msg(err));
         peel_err_free(err);
         return -EINVAL;
     }

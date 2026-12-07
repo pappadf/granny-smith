@@ -385,7 +385,7 @@ static const object_build_ops_t compact_video_build = {.construct = compact_vide
 static void compact_pal_overlay_changed(void *owner, bool on) {
     memory_decode_changed(((compact_state_t *)owner)->cfg->memory_map, COMPACT_OVLY_RAM_START,
                           COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START);
-    LOG(1, "ROM overlay %s", on ? "on: ROM at $000000" : "off: RAM at $000000");
+    LOG(2, "ROM overlay %s", on ? "on: ROM at $000000" : "off: RAM at $000000");
 }
 
 // The PAL overlay map's RAM image at $600000: RAM from offset 0 while the
@@ -404,20 +404,20 @@ static void compact_resolve_ovly_ram(void *owner, uint32_t page, decode_side_t *
 // The PAL boards' Phase Read area -- a STUB.  On hardware the value read tells
 // the ROM whether the video and CPU clocks are in phase (Guide p.122, below);
 // the emulator's clocks always are, so every read answers 0 and the phase
-// adjustment loop is never exercised.  `log.set board 2` shows the reads.
+// adjustment loop is never exercised.  `log.set class=compact_board level=4` shows the reads.
 static uint8_t compact_phase_read_uint8(void *dev, uint32_t addr) {
     (void)dev;
-    LOG(2, "Phase Read (byte) at $%06x: not modelled, reads 0", addr);
+    LOG(4, "Phase Read (byte) at $%06x: not modelled, reads 0", addr);
     return 0;
 }
 static uint16_t compact_phase_read_uint16(void *dev, uint32_t addr) {
     (void)dev;
-    LOG(2, "Phase Read (word) at $%06x: not modelled, reads 0", addr);
+    LOG(4, "Phase Read (word) at $%06x: not modelled, reads 0", addr);
     return 0;
 }
 static uint32_t compact_phase_read_uint32(void *dev, uint32_t addr) {
     (void)dev;
-    LOG(2, "Phase Read (long) at $%06x: not modelled, reads 0", addr);
+    LOG(4, "Phase Read (long) at $%06x: not modelled, reads 0", addr);
     return 0;
 }
 
@@ -869,7 +869,7 @@ static void compact_update_ipl(config_t *cfg, int source, bool active) {
     // above describes (compact_irq_routes).
     int new_ipl = machine_irq_update(cfg, compact_irq_routes, source, active);
 
-    LOG(2, "compact_update_ipl: source=%d active=%d irq:%u->%u ipl:%d->%d", source, active ? 1 : 0, old_irq,
+    LOG(3, "compact_update_ipl: source=%d active=%d irq:%u->%u ipl:%d->%d", source, active ? 1 : 0, old_irq,
         cfg->irq_router->irq, old_ipl, new_ipl);
 }
 

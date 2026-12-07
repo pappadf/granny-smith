@@ -150,7 +150,7 @@ static uint8_t gbus_read8(tnt_gbus_t *g, uint32_t offset, bool peek) {
             eprom_doorbell(g);
         // Cells on $10 centres; anything off-centre lands on no cell.
         if ((offset & 0xFu) != 0 || ((offset & 0xFFFu) >> 4) >= ANS_EPROM_CELLS) {
-            LOG(2, "Ethernet PROM read off-centre +$%05X", offset);
+            LOG(1, "Ethernet PROM read off-centre +$%05X", offset);
             return 0xFF;
         }
         uint8_t v = g->eprom[(offset & 0xFFu) >> 4];
@@ -160,7 +160,7 @@ static uint8_t gbus_read8(tnt_gbus_t *g, uint32_t offset, bool peek) {
     case ANS_OFF_BREG2: {
         // Byte j of the little-endian halfword (the ROM reads +0 and +1).
         uint8_t b = (uint8_t)(breg2_value(g) >> (8 * (offset & 1u)));
-        LOG(3, "Board Register 2 byte read +%u -> $%02X", offset & 1u, b);
+        LOG(4, "Board Register 2 byte read +%u -> $%02X", offset & 1u, b);
         return b;
     }
     default:
@@ -182,12 +182,12 @@ void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value) {
     case ANS_OFF_EPROM:
         // The PROM is read-only silicon; the write still rings the doorbell.
         eprom_doorbell(g);
-        LOG(2, "write to the read-only Ethernet PROM +$%05X = $%02X ignored", offset, value);
+        LOG(1, "write to the read-only Ethernet PROM +$%05X = $%02X ignored", offset, value);
         return;
     case ANS_OFF_BREG2:
         // Every documented bit is an input pin.  A guest write drives
         // nothing; recording it keeps a surprise visible.
-        LOG(2, "write to read-only Board Register 2 +$%05X = $%02X ignored", offset, value);
+        LOG(1, "write to read-only Board Register 2 +$%05X = $%02X ignored", offset, value);
         return;
     default:
         LOG(1, "byte write of unwired GBUS offset +$%05X = $%02X", offset, value);
@@ -201,7 +201,7 @@ void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value) {
 static uint32_t gbus_read32(tnt_gbus_t *g, uint32_t offset, bool peek) {
     switch (offset & 0x1F000u) {
     case ANS_OFF_BREG2:
-        LOG(3, "Board Register 2 read -> $%04X", breg2_value(g));
+        LOG(4, "Board Register 2 read -> $%04X", breg2_value(g));
         return TNT_LE32(breg2_value(g));
     case ANS_OFF_EPROM: {
         // A byte-wide cell answering a longword cycle drives lane 0 only,
@@ -334,7 +334,7 @@ static value_t board_attr_rear_key_set(struct object *self, const member_t *m, v
     // unlocked.  A real machine simply does not run; an emulator that
     // silently ran anyway would hide the fact, so say so loudly.
     if (!g->rear_locked)
-        LOG(1, "rear keyswitch UNLOCKED — a real Network Server powers down; the model keeps running");
+        LOG_OBJ(self, 1, "rear keyswitch UNLOCKED — a real Network Server powers down; the model keeps running");
     return val_none();
 }
 
@@ -353,7 +353,8 @@ static value_t board_attr_rear_key_set(struct object *self, const member_t *m, v
             g->env_faults |= (MASK);                                                                                   \
         else                                                                                                           \
             g->env_faults &= (uint16_t) ~(MASK);                                                                       \
-        LOG(1, NAME " = %d (Board Register 2 now $%04X)", on ? 1 : 0, breg2_value((tnt_gbus_t *)object_data(self)));   \
+        LOG_OBJ(self, 2, NAME " = %d (Board Register 2 now $%04X)", on ? 1 : 0,                                        \
+                breg2_value((tnt_gbus_t *)object_data(self)));                                                         \
         return val_none();                                                                                             \
     }
 
