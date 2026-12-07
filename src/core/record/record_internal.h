@@ -126,9 +126,6 @@ int rec_coder_record(rec_coder_t *c, uint32_t kind, const uint8_t *p, size_t len
 // The coder's counters so far (any thread).
 void rec_coder_stats(const rec_coder_t *c, rec_stats_t *out);
 
-// Why the coder failed, in a few words, or "" (after rec_coder_stats says err).
-const char *rec_coder_message(const rec_coder_t *c);
-
 // Finalise whatever is open (as STOP would) and free the coder.
 void rec_coder_free(rec_coder_t *c);
 
@@ -168,9 +165,6 @@ void rec_worker_sync(rec_worker_t *w);
 
 // The coder's counters (any time).
 void rec_worker_stats(rec_worker_t *w, rec_stats_t *out);
-
-// The coder's failure message (once its err is set).
-const char *rec_worker_message(rec_worker_t *w);
 
 // After a STOP record was committed: wait for the coder to finish it, and
 // free the worker and the coder.  `final` (may be NULL) receives the

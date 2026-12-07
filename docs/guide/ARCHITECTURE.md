@@ -308,7 +308,6 @@ Both patterns are in use, each where it fits:
     - `system_memory()` — Returns the memory map (use `memory_map_interface()` to get read/write functions)
     - `system_cpu()` — Returns the CPU instance
     - `system_debug()` — Returns the debugger instance
-    - `system_framebuffer()` — Returns the video RAM pointer
     - `system_is_initialized()` — Checks if the emulator is initialized
   - These accessors internally check the global emulator pointer and return
     NULL if the system is not initialized.

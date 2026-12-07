@@ -151,10 +151,6 @@ bool io_worker_start(size_t stack_bytes) {
     return wq_start(&g_wq, stack_bytes);
 }
 
-bool io_worker_running(void) {
-    return g_wq.running;
-}
-
 void io_worker_set_waker(void (*wake)(void)) {
     g_waker = wake;
     g_wq.wake = wake; // also after each completion
@@ -413,13 +409,6 @@ bool io_worker_has_work(void) {
     return __atomic_load_n(&g_wq.done, __ATOMIC_ACQUIRE) != NULL || __atomic_load_n(&g_reports, __ATOMIC_ACQUIRE);
 }
 
-bool io_worker_busy(void) {
-    wq_lock(&g_wq);
-    bool busy = g_wq.head || g_wq.active || g_wq.done;
-    wq_unlock(&g_wq);
-    return busy;
-}
-
 int io_worker_service(void) {
     int n = 0;
     service_reports();
@@ -448,12 +437,4 @@ void io_worker_wait_idle(void) {
             return;
         usleep(500);
     }
-}
-
-uint32_t io_worker_jobs_done(void) {
-    return g_jobs_done;
-}
-
-double io_worker_last_ms(void) {
-    return g_last_ms;
 }

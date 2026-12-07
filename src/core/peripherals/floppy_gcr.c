@@ -77,9 +77,6 @@ int floppy_zone_sectors_per_track(int track) {
 int floppy_zone_rpm(int track) {
     return iwm_track_rpm(track);
 }
-size_t floppy_zone_track_length(int track) {
-    return iwm_track_length(track);
-}
 size_t floppy_zone_image_offset(int track, int side, int num_sides) {
     return iwm_disk_image_offset(track, side, num_sides);
 }

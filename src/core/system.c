@@ -380,13 +380,6 @@ int system_input_mouse_button(bool down, const char *mode) {
     return 0;
 }
 
-// System-level framebuffer accessor: thin wrapper over system_display()
-// for renderer call sites that want just the raw bits pointer.
-uint8_t *system_framebuffer(void) {
-    display_t *d = system_display();
-    return d ? (uint8_t *)d->bits : NULL;
-}
-
 display_t *system_display_synced(void) {
     return system_display_synced_of(global_emulator);
 }
@@ -482,11 +475,6 @@ static int sys_fd_insert(config_t *cfg, int drive, image_t *disk) {
     void *self = NULL;
     const floppy_role_ops_t *ops = fd_controller(&self);
     return ops ? ops->insert(self, drive, disk) : -1;
-}
-
-// Public present-state accessor for the active machine's floppy drive `drive`.
-bool system_fd_present(int drive) {
-    return global_emulator ? sys_fd_is_inserted(global_emulator, drive) : false;
 }
 
 // ============================================================================

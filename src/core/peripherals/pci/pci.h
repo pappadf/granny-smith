@@ -250,7 +250,6 @@ void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, con
 // The device of the card in `slot`, or NULL for an empty or undeclared slot;
 // a slot card's kind.
 pci_device_t *pci_slot_device(config_t *cfg, int slot);
-const pci_card_kind_t *pci_device_kind(const pci_device_t *dev);
 
 // Put every slot card of bus `bus_index` on `bus` at its slot's IDSEL, with
 // its slot's interrupt line seeded into its header.  The bridge's family,

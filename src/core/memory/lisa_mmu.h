@@ -128,8 +128,6 @@ line_t *lisa_mmu_nmi(lisa_mmu_t *m);
 // ROM's video test / the OS VBL handler observe a retrace.  Called by the
 // machine's frame tick (lisa_vbl).  Returns the prior bit state.
 void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active);
-// True while a VBL interrupt is latched (set by the frame tick, cleared on ack).
-bool lisa_mmu_vbl_active(const lisa_mmu_t *m);
 // Fired when the OS's read of the Status Register acks the latched VBL.
 pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m);
 

@@ -988,10 +988,6 @@ pci_device_t *pci_slot_device(config_t *cfg, int slot) {
     return s ? s->card : NULL;
 }
 
-const pci_card_kind_t *pci_device_kind(const pci_device_t *dev) {
-    return dev ? dev->kind : NULL;
-}
-
 void pci_bus_seat_cards(config_t *cfg, pci_bus_t *bus, int bus_index) {
     for (const pci_slot_decl_t *d = cfg && cfg->machine ? cfg->machine->pci_slots : NULL; bus && d && d->slot; d++) {
         pci_device_t *dev = d->bus == bus_index ? pci_slot_device(cfg, d->slot) : NULL;

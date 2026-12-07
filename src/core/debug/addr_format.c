@@ -21,14 +21,6 @@
 // Display mode: auto (collapsed unless the MMU is active)
 static addr_display_mode_t s_addr_display_mode = ADDR_DISPLAY_AUTO;
 
-addr_display_mode_t addr_display_get_mode(void) {
-    return s_addr_display_mode;
-}
-
-void addr_display_set_mode(addr_display_mode_t mode) {
-    s_addr_display_mode = mode;
-}
-
 // Parse an address string with optional L:/P: prefix and $/0x notation.
 // Bare numbers without prefix are parsed as hexadecimal.
 bool parse_address(const char *str, uint32_t *addr_out, addr_space_t *space_out) {

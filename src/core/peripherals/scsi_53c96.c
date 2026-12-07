@@ -876,13 +876,6 @@ uint16_t scsi_53c96_pdma_read16(scsi_53c96_t *c) {
     return (uint16_t)((hi << 8) | lo);
 }
 
-void scsi_53c96_pdma_write16(scsi_53c96_t *c, uint16_t value) {
-    if (!c)
-        return;
-    pdma_out_byte(c, (uint8_t)(value >> 8));
-    pdma_out_byte(c, (uint8_t)value);
-}
-
 uint8_t scsi_53c96_pdma_read8(scsi_53c96_t *c) {
     return c ? pdma_in_byte(c) : 0;
 }

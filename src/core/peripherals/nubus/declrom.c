@@ -848,14 +848,9 @@ uint8_t *declrom_load(const char *path, size_t expected_size) {
 // chip byte at offset i lands at byte lane `lane` of longword i (bus offset
 // i*4 + lane); the other three lanes stay zero.  Apple display-card
 // declaration ROMs are 8-bit chips wired to one NuBus byte lane.
-void declrom_expand_lane(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf, unsigned lane) {
+static void declrom_expand_lane(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf, unsigned lane) {
     for (size_t i = 0; i < chip_size; i++)
         bus_buf[i * 4 + (lane & 3u)] = chip[i];
-}
-
-// Back-compat lane-3 wrapper (the JMFB / 24AC layout, byteLanes $78).
-void declrom_expand_lane3(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf) {
-    declrom_expand_lane(chip, chip_size, bus_buf, 3);
 }
 
 bool declrom_layout_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf, size_t bus_size, uint8_t byte_lanes) {

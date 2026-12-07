@@ -709,31 +709,14 @@ uint32_t ppc_get_pc(ppc_t *restrict p) {
     return p->pc;
 }
 
-void ppc_set_pc(ppc_t *restrict p, uint32_t pc) {
-    p->pc = pc;
-}
-
 uint32_t ppc_get_gpr(ppc_t *restrict p, int n) {
     assert(n >= 0 && n < 32);
     return p->gpr[n];
 }
 
-void ppc_set_gpr(ppc_t *restrict p, int n, uint32_t value) {
-    assert(n >= 0 && n < 32);
-    p->gpr[n] = value;
-}
-
-uint32_t ppc_get_msr(ppc_t *restrict p) {
-    return p->msr;
-}
-
 void ppc_set_msr(ppc_t *restrict p, uint32_t value) {
     p->msr = value & ppc_msr_mask(p);
     ppc_update_active_maps(p);
-}
-
-bool ppc_is_supervisor(ppc_t *restrict p) {
-    return !(p->msr & PPC_MSR_PR);
 }
 
 // === Lifecycle ==============================================================
@@ -1467,11 +1450,6 @@ const class_desc_t *ppc_class_for(int model) {
     return model == CPU_MODEL_PPC604   ? &ppc_cpu_class_604
            : model == CPU_MODEL_PPC750 ? &ppc_cpu_class_750
                                        : &ppc_cpu_class;
-}
-
-// The core's node in the machine's tree (see the header).
-struct object *ppc_object(ppc_t *p) {
-    return p ? p->cpu_object : NULL;
 }
 
 // === machine.cpu.mmu ========================================================

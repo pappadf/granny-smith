@@ -593,9 +593,6 @@ static uint8_t av_civic_seb_read_access(av_civic_t *cv, uint32_t off, bool peek)
 uint8_t av_civic_seb_read(av_civic_t *cv, uint32_t off) {
     return av_civic_seb_read_access(cv, off, false);
 }
-uint8_t av_civic_seb_peek(av_civic_t *cv, uint32_t off) {
-    return av_civic_seb_read_access(cv, off, true);
-}
 
 void av_civic_seb_write(av_civic_t *cv, uint32_t off, uint8_t value) {
     uint32_t reg = (off & 0xFFu) >> 4;

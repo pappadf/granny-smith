@@ -3007,18 +3007,6 @@ static uint32_t frame_anchor(const cpu_debug_if_t *dif, uint32_t pc, int before)
     return best;
 }
 
-value_t debug_translation_result(uint32_t phys, bool valid, const char *via) {
-    value_map_builder_t *b = val_map_new();
-    if (valid) {
-        value_t p = val_uint(4, phys);
-        p.flags |= VFLAG_HEX;
-        val_map_put(b, "phys", p);
-    }
-    val_map_put(b, "valid", val_bool(valid));
-    val_map_put(b, "via", val_str(via));
-    return val_map_finish(b);
-}
-
 bool debug_parse_space(int argc, const value_t *argv, int idx, bool *physical) {
     *physical = false;
     if (argc <= idx || argv[idx].kind == VK_NONE)

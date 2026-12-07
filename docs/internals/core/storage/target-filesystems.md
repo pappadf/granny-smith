@@ -68,7 +68,7 @@ typedef struct vfs_backend {
 } vfs_backend_t;
 ```
 
-`vfs_stat`/`vfs_opendir`/`vfs_open`/`vfs_mkdir`/`vfs_unlink`/`vfs_rename` are the
+`vfs_stat`/`vfs_opendir`/`vfs_open`/`vfs_mkdir`/`vfs_rename` are the
 convenience wrappers that combine resolution with a backend call and are the
 primary entry points for shell commands.
 

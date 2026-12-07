@@ -208,22 +208,9 @@ static inline bool board_io_row_is_port(const board_io_range_t *r) {
     return r->xform == BOARD_IO_REG || r->xform == BOARD_IO_DACK;
 }
 
-// Handler-row adapters: stamp out a read_fn / write_fn named NAME around a
-// chip face that takes (cfg, window offset[, value]) and has no use for the
-// raw bus address -- the PowerPC islands' chip faces all look like that.
-#define BOARD_IO_ROW_READ(NAME, FN)                                                                                    \
-    static uint8_t NAME(struct config *cfg, uint32_t win_off, uint32_t addr) {                                         \
-        (void)addr;                                                                                                    \
-        return FN(cfg, win_off);                                                                                       \
-    }
-#define BOARD_IO_ROW_WRITE(NAME, FN)                                                                                   \
-    static void NAME(struct config *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {                             \
-        (void)addr;                                                                                                    \
-        FN(cfg, win_off, value);                                                                                       \
-    }
-// The same for an island a device object decodes: a read_at / write_at /
-// peek_at named NAME around a face that takes (TYPE *owner, window offset
-// [, value]).
+// Handler-row adapters for an island a device object decodes: a read_at /
+// write_at / peek_at named NAME around a face that takes (TYPE *owner,
+// window offset[, value]), with no use for the raw bus address.
 #define BOARD_IO_AT_READ(NAME, TYPE, FN)                                                                               \
     static uint8_t NAME(void *owner, uint32_t win_off, uint32_t addr) {                                                \
         (void)addr;                                                                                                    \

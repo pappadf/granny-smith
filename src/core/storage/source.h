@@ -148,9 +148,6 @@ int source_read_all(source_t *s, size_t max, uint8_t **out, size_t *out_len);
 // `max` bytes.  0 or a negative errno.
 int source_read_path(const char *path, size_t max, uint8_t **out, size_t *out_len);
 
-// The tier's name ("random", "indexed", "earned", "stream", "whole").
-const char *source_tier_name(source_tier_t t);
-
 // === Opening a path =========================================================
 //
 // The storage engine and the ROM loader open what the user named.  With the

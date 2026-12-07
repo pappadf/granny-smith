@@ -39,8 +39,6 @@ typedef struct desc_node desc_node_t;
 // parameters).  NULL when out of memory.
 machine_desc_t *desc_new(void);
 void desc_free(machine_desc_t *d);
-// A deep copy (NULL when out of memory).
-machine_desc_t *desc_dup(const machine_desc_t *d);
 
 desc_node_t *desc_root(const machine_desc_t *d);
 
@@ -51,12 +49,6 @@ desc_node_t *desc_find(const machine_desc_t *d, const char *path);
 desc_node_t *desc_ensure(machine_desc_t *d, const char *path);
 // Drop the entry at `path` and everything under it.  False: none there.
 bool desc_remove(machine_desc_t *d, const char *path);
-
-// The entry `name` directly under `n` (NULL: none).
-desc_node_t *desc_child(const desc_node_t *n, const char *name);
-int desc_child_count(const desc_node_t *n);
-desc_node_t *desc_child_at(const desc_node_t *n, int i);
-const char *desc_name(const desc_node_t *n);
 
 // The class the entry is an object of ("" when the entry only holds the
 // way to an entry below it).
@@ -76,7 +68,6 @@ const value_t *desc_params(const desc_node_t *n);
 const value_t *desc_get(const desc_node_t *n, const char *key);
 // Set a parameter, taking ownership of `v` (replacing any value it had).
 void desc_set(desc_node_t *n, const char *key, value_t v);
-void desc_unset(desc_node_t *n, const char *key);
 // Replace every parameter with the map `params` (taken).
 void desc_set_params(desc_node_t *n, value_t params);
 
@@ -110,10 +101,6 @@ typedef struct param_field {
 
 // Write the struct `s`'s fields to the entry's parameters.
 void params_put(desc_node_t *n, const param_field_t *fields, size_t n_fields, const void *s);
-// Read the entry's parameters into the struct `s`: every field the table
-// names must be present and of its kind, a string must fit its buffer and
-// a number its member.  False (`s` partly written) when one does not.
-bool params_get(const desc_node_t *n, const param_field_t *fields, size_t n_fields, void *s);
 // The same over a VK_MAP value (an element of a list parameter).
 value_t params_value(const param_field_t *fields, size_t n_fields, const void *s);
 bool params_from_value(const value_t *map, const param_field_t *fields, size_t n_fields, void *s);

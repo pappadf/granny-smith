@@ -109,14 +109,6 @@ void sym53c8xx_write_block(sym53c8xx_t *s, uint32_t phys, const uint8_t *buf, ui
         memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
 }
 
-// One big-endian longword of host memory.  SCRIPTS instructions are stored
-// in the host's byte order, and this host is big-endian.
-uint32_t sym53c8xx_read32(sym53c8xx_t *s, uint32_t phys) {
-    uint8_t b[4];
-    sym53c8xx_read_block(s, phys, b, 4);
-    return RD_BE32(b);
-}
-
 // ============================================================
 // Interrupts
 // ============================================================

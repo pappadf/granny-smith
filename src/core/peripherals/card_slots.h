@@ -115,11 +115,6 @@ void card_slot_delete_views(struct object *card_node);
 
 // --- The machine's slots ------------------------------------------------------
 
-// The seats the machine's slots were built from, for its description: at
-// most `max` into `out`, in slot order, the count returned.  On a NuBus
-// machine every declared slot has one (a slot that takes no card: empty).
-int card_slots_seats(struct config *cfg, slot_opts_t *out, int max);
-
 // The ROM the card in `slot` runs, for the checkpoint to carry (see
 // card_slot_ops_t.rom).
 bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *size, const char **path);

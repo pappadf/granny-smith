@@ -86,10 +86,6 @@ int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t 
 // over chunks on its way to the one asked for).  0 or a negative errno.
 int chunk_cache_put(chunk_cache_t *c, const char *key, uint64_t idx, const void *data, size_t len);
 
-// True (and the length in *len) when chunk (key, idx) is held, in memory or
-// spilled; copies it into `out` when `out` is non-NULL.
-bool chunk_cache_peek(chunk_cache_t *c, const char *key, uint64_t idx, void *out, size_t cap, size_t *len);
-
 // Forget every chunk of `key` (memory and spill).
 void chunk_cache_drop_key(chunk_cache_t *c, const char *key);
 

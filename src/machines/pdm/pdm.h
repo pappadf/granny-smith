@@ -414,7 +414,6 @@ void pdm_amic_set_fdc_irq(pdm_amic_t *a, bool level);
 // state and one byte in either direction (address advance, count decrement
 // and the terminal-count interrupt are the movers' business).
 bool pdm_amic_fd_dma_running(pdm_amic_t *a);
-bool pdm_amic_fd_dma_to_device(pdm_amic_t *a);
 bool pdm_amic_fd_dma_get(pdm_amic_t *a, uint8_t *out);
 bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value);
 

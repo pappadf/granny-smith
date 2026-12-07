@@ -57,11 +57,6 @@ rtc_t *system_rtc(void) {
     return NULL;
 }
 
-uint8_t *system_framebuffer(void) {
-    test_context_t *ctx = test_get_active_context();
-    return ctx ? test_get_framebuffer(ctx) : NULL;
-}
-
 // Stub display descriptor — unit tests don't render but a few code paths
 // (debug.c screen.* methods) reach for system_display(); return a 1bpp
 // 512x342 descriptor pointing at the harness framebuffer when present.

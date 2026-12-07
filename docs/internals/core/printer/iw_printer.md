@@ -152,7 +152,7 @@ again while the alert shows, then OK, prints the job. Deselected mid-job, the
 driver resumes on its own. Whether a real Macintosh behaves the same is not
 known.
 
-**LocalTalk.** The AppleTalk ImageWriter (`iw_printer_new_network`,
+**LocalTalk.** The AppleTalk ImageWriter (`machine.appletalk.printer`, built with `network`,
 connection fixed at `localtalk`, model fixed at the ImageWriter II)
 publishes the card; the machine's serial printer refuses `localtalk`: `appletalk_imagewriter.c` registers `localtalk_name:ImageWriter@*`
 on its own PAP socket (9), separate from the LaserWriter's server

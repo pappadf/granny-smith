@@ -270,10 +270,6 @@ void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active) {
         m->vbl_active = active;
 }
 
-bool lisa_mmu_vbl_active(const lisa_mmu_t *m) {
-    return m && m->vbl_active;
-}
-
 pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m) {
     return &m->vbl_ack;
 }

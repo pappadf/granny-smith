@@ -126,9 +126,4 @@ void rbv_set_scsi_drq(rbv_t *rbv, bool active);
 // (matches the IIfx, whose ASC has no IRQ callback), kept for completeness.
 void rbv_set_snd_irq(rbv_t *rbv, bool active);
 
-// === Configuration ==========================================================
-
-// Current video depth code (0..3) latched in RvMonP bits 0-2.
-int rbv_current_depth(rbv_t *rbv);
-
 #endif // RBV_H

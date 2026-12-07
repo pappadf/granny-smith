@@ -833,10 +833,6 @@ bool pdm_amic_fd_dma_running(pdm_amic_t *a) {
     return (a->floppy.ctrl & DMA_RUN) != 0;
 }
 
-bool pdm_amic_fd_dma_to_device(pdm_amic_t *a) {
-    return (a->floppy.ctrl & 0x40u) != 0; // DMADIR: 1 = memory -> SWIM3
-}
-
 // Memory -> SWIM3 (write / format streams).  False when the channel is
 // stopped or its address is outside physical RAM.
 bool pdm_amic_fd_dma_get(pdm_amic_t *a, uint8_t *out) {

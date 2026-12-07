@@ -135,7 +135,6 @@ int atalk_afp_server_remove(const char *name, char *err, size_t err_len);
 int atalk_afp_server_find(const char *name); // index, or -1
 int atalk_afp_server_max(void);
 const char *atalk_afp_server_name(int index); // NULL for an empty index
-unsigned atalk_afp_server_socket(int index);
 
 // === AFP server identity (object model: `appletalk.afp`) ====================
 
@@ -223,7 +222,6 @@ struct object *atalk_object(void);
 // (atalk_conn_set_scc).
 struct class_desc;
 extern const struct class_desc atalk_link_class;
-bool atalk_imagewriter_published(void);
 // The NBP object name ("Virtual ImageWriter"); renaming re-publishes.  The
 // name follows NBP's rule (atalk_nbp_name_check); -1 with `err` saying why.
 const char *atalk_imagewriter_name(void);

@@ -372,13 +372,6 @@ void format_register(const format_t *f) {
         g_all[g_n_all++] = f;
 }
 
-const format_t *const *format_list(int *count) {
-    table_init();
-    if (count)
-        *count = g_n_all;
-    return g_all;
-}
-
 static struct ns *(*g_wrapper_ns)(source_t *src, const char *format);
 
 void format_set_wrapper_namespace(struct ns *(*open)(source_t *src, const char *format)) {

@@ -85,9 +85,6 @@ const char *of_nvram_setenv_packed(uint8_t nv[OF_NVRAM_SIZE], int n, const char 
 const char *of_nvram_check_tnt(int n, const char *packed, const char **bad);
 const char *of_nvram_check_g3(int n, const char *packed, const char **bad);
 
-// The variable names in slot order, for listing; `count` gets the length.
-const char *const *of_nvram_var_names(size_t *count);
-
 // === Mac OS settings in the store ============================================
 
 // The default startup device (XPRAM $78..$7B, the Start Manager's

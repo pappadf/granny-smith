@@ -24,10 +24,6 @@ typedef enum {
     ADDR_DISPLAY_EXPANDED // always show both L: and P:
 } addr_display_mode_t;
 
-// Current display mode (ADDR_DISPLAY_AUTO until set)
-addr_display_mode_t addr_display_get_mode(void);
-void addr_display_set_mode(addr_display_mode_t mode);
-
 // Parse an address string with optional L:/P: prefix and $/0x notation.
 // Returns true on success, fills out addr and space.
 // Handles: "$408000", "0x408000", "L:$408000", "P:0x408000", "408000", and

@@ -843,11 +843,6 @@ bool floppy_drive_motor_on(const floppy_t *floppy, unsigned drive) {
     // motoron is active-low: false = motor running.
     return !floppy->drives[drive].motoron;
 }
-const char *floppy_drive_disk_path(const floppy_t *floppy, unsigned drive) {
-    if (!floppy || drive >= NUM_DRIVES || !floppy->disk[drive])
-        return NULL;
-    return image_path(floppy->disk[drive]);
-}
 
 image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive) {
     if (!floppy || drive >= NUM_DRIVES)
@@ -1833,9 +1828,4 @@ static const class_desc_t floppy_drives_collection_class = {
 // The node in the machine's tree (see the header).
 struct object *floppy_object(floppy_t *self) {
     return self ? self->object : NULL;
-}
-
-// The controller's register view (see the header).
-struct object *floppy_controller_object(floppy_t *floppy) {
-    return floppy ? floppy->controller_object : NULL;
 }

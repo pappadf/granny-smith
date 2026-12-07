@@ -71,12 +71,6 @@ void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, ui
 bool debug_cpu_is_supervisor(void) {
     return true;
 }
-value_t debug_translation_result(uint32_t phys, bool valid, const char *via) {
-    (void)phys;
-    (void)valid;
-    (void)via;
-    return (value_t){.kind = VK_NONE};
-}
 bool debug_parse_space(int argc, const value_t *argv, int idx, bool *physical) {
     (void)argc;
     (void)argv;

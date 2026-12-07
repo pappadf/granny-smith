@@ -129,9 +129,6 @@ Every compressor and decompressor here — and the PNG reader's, peeler's zip an
 
   Image-layer readers (`image_read_bytes`, partition and filesystem walkers, the wrapper sniff) get `-EIO` / false and fail their operation.
 
-**Background work**
-- **`image_tick_all(config_t *config)`** calls `storage_tick()` for each registered image. With the delta model, `storage_tick()` is a no-op (no consolidation needed).
-
 **Persisting changes / Exporting**
 - **`image_export_to(image_t *image, const char *dest_path)`** streams the disk (base + delta) to a new file, in the format the destination's name picks:
 	- `.dmg` (512-byte blocks): a UDIF written by the streaming writer — a modified 2 GB disk exports at its content's size.

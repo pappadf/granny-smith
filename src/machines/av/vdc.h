@@ -96,8 +96,4 @@ bool av_vdc_connected(av_vdc_t *vdc);
 // gate and pushes host camera-lifecycle notifications (platform_video_in_state).
 void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off);
 
-// Its node in the machine's tree.
-struct object;
-struct object *av_vdc_object(av_vdc_t *self);
-
 #endif // GS_MACHINES_AV_VDC_H

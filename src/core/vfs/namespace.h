@@ -85,10 +85,6 @@ void ns_register_formats(void);
 // is that partition's filesystem (HFS/HFS+/UFS), when it holds one we read.
 ns_t *ns_open_disk(source_t *src);
 
-// A filesystem volume directly (no partitions): HFS/HFS+ or UFS at offset 0.
-ns_t *ns_open_hfs(source_t *src);
-ns_t *ns_open_ufs(source_t *src);
-
 // An archive peeler reads (sit, cpt, zip, and the wrappers hqx, bin, gz):
 // the member tree, two-fork members with their resource forks and Finder
 // info.  `format` is the peeler format name.  Members are named and matched

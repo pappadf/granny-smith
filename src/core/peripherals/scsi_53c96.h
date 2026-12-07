@@ -64,7 +64,6 @@ struct scsi *scsi_53c96_bus(const scsi_53c96_t *c);
 // the DRQ-gated acknowledge timing, which this functional model always
 // satisfies immediately (the data is buffer-backed).
 uint16_t scsi_53c96_pdma_read16(scsi_53c96_t *c);
-void scsi_53c96_pdma_write16(scsi_53c96_t *c, uint16_t value);
 uint8_t scsi_53c96_pdma_read8(scsi_53c96_t *c);
 // The aperture's next word/byte, consuming nothing (an inspection).
 uint16_t scsi_53c96_pdma_peek16(scsi_53c96_t *c);

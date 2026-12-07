@@ -212,8 +212,6 @@ struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *
 struct object *adb_attach_bus(adb_t *adb, struct object *parent);
 // Take the bus off its parent before the parent's node goes.
 void adb_detach_bus(adb_t *adb);
-// The bus's node, or NULL when it has none (yet).
-struct object *adb_object(adb_t *adb);
 
 // The ADB transceiver's class (the BBU boards' and the SE/30's
 // machine.adb_transceiver), what a family emits it as

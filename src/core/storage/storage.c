@@ -1439,10 +1439,6 @@ struct storage_export_view {
     storage_t *storage; // locked; checked against the live registry at end
 };
 
-bool storage_export_locked(const storage_t *storage) {
-    return storage && storage->export_locks > 0;
-}
-
 storage_export_view_t *storage_export_view_begin(storage_t *storage) {
     if (!storage)
         return NULL;
@@ -1638,13 +1634,4 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 
     // Commit: bitmaps → delta, clear journal
     return commit_state(storage);
-}
-
-// ============================================================================
-// Public API: Maintenance
-// ============================================================================
-
-status_t storage_tick(storage_t *storage) {
-    (void)storage;
-    return STATUS_OK;
 }

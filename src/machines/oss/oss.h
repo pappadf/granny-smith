@@ -64,9 +64,6 @@ void oss_set_source_mask(oss_t *oss, uint16_t mask, bool active);
 // Returns the currently pending OSS source bit mask.
 uint16_t oss_pending(const oss_t *oss);
 
-// Returns the programmed CPU interrupt level for one source.
-uint8_t oss_level(const oss_t *oss, int source);
-
 // Returns the highest active CPU interrupt level after source masking.
 uint8_t oss_highest_ipl(const oss_t *oss);
 

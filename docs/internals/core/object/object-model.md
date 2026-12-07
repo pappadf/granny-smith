@@ -767,7 +767,7 @@ build reads it, a run-time attach or eject edits it, a checkpoint writes it
   `<object>.meta.params`.  `machine.config` is the whole description.
 - **Field tables.**  A class whose parameters are a plain C struct
   describes them once (`param_field_t`, `PARAM_FIELD`), and
-  `params_put` / `params_get` move them between the struct and its entry:
+  `params_put` writes the struct into its entry and `params_match` compares them:
   a slot's seat (`slot_opts_t`), a bay (`machine_storage_dev_t`), the
   startup device, and every built object's parameters through its build
   operations' table (`object_build_ops_t.fields`).

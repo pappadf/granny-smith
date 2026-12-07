@@ -327,17 +327,11 @@ void dsp3210_request_interrupt(dsp3210_t *s, int vector);
 // and waiti sleep slots both count), then the pin reads negated again.
 void dsp3210_ext_pulse(dsp3210_t *s, int vector, uint32_t slots);
 
-// Copy bytes into emulated memory through the address map (for loading
-// program images).  Returns 0, or -1 if part of the range is unmapped.
-int dsp3210_load(dsp3210_t *s, uint32_t addr, const void *buf, size_t len);
-
 // Raw memory peek/poke through the address map (endianness per pcw[8]).
 // Return 0 on success, -1 on unmapped/misaligned.  No exceptions raised, no
 // MMIO side effects (MMIO words read their RAM shadow).
 int dsp3210_peek(dsp3210_t *s, uint32_t addr, int size, uint32_t *out);
 int dsp3210_poke(dsp3210_t *s, uint32_t addr, int size, uint32_t val);
-
-const char *dsp3210_step_name(int status);
 
 #ifdef __cplusplus
 }

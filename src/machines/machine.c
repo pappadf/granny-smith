@@ -170,10 +170,6 @@ int profile_hd_bays(const hw_profile_t *p, media_bay_t *out, int max) {
     return machine_storage_default_bays(p, STORAGE_DEV_HD, out, max);
 }
 
-bool profile_default_hd_bay(const hw_profile_t *p, media_bay_t *out) {
-    return profile_hd_bays(p, out, 1) == 1;
-}
-
 bool profile_cdrom_bay(const hw_profile_t *p, media_bay_t *out) {
     return machine_storage_default_bays(p, STORAGE_DEV_CD, out, 1) == 1;
 }
@@ -1173,16 +1169,4 @@ void machine_set_active_label(const char *name) {
 
 void machine_init(void) {
     (void)machine_object();
-}
-
-void machine_delete(void) {
-    if (s_machine_object) {
-        // Never cascade here: the hardware children are per-cfg and owned by
-        // their modules (freed in system_destroy). This only drops the
-        // persistent container wrapper. In practice machine_delete is never
-        // called — the container outlives every cfg.
-        object_detach(s_machine_object);
-        object_delete(s_machine_object);
-        s_machine_object = NULL;
-    }
 }

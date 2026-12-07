@@ -40,9 +40,6 @@ typedef enum {
 // application as UTF-8 in `out` (`cap` bytes), false when there is none.
 typedef bool (*iw_title_fn)(char *out, size_t cap);
 
-// Build the machine's printer.
-iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc);
-
 // The printer as the build engine makes it (machine_build.h): a node of
 // iw_printer_class with these parameters -- the serial printer, or the
 // AppleTalk one.  Its cable is a connection (below).
@@ -64,12 +61,6 @@ line_t *iw_printer_ready_line(iw_printer_t *p, unsigned int ch);
 // The machine's title source (a Macintosh reads CurApName); jobs without
 // one are titled "Print".
 void iw_printer_set_title_source(iw_printer_t *p, iw_title_fn fn);
-
-// The AppleTalk ImageWriter: an ImageWriter II with the LocalTalk Option
-// card, published on the network from now on.  Built after the machine's
-// AppleTalk connection; the newest one takes the card over (build, swap,
-// destroy).
-iw_printer_t *iw_printer_new_network(struct scheduler *scheduler);
 
 // Load a saved printer over one as built (iw_printer_checkpoint's block):
 // its settings, job, sheet and queued input, plugged into the saved port.
@@ -112,11 +103,6 @@ bool iw_printer_paper_out(const iw_printer_t *p);
 bool iw_printer_selected(const iw_printer_t *p);
 bool iw_printer_sheet_feeder(const iw_printer_t *p);
 bool iw_printer_busy(const iw_printer_t *p); // a job is in progress
-const char *iw_printer_status(const iw_printer_t *p);
 const char *iw_printer_name(const iw_printer_t *p);
-
-// The ImageWriter's node in the machine's tree (its checkpoint block is keyed by
-// the node's path, checkpoint_blocks.h).
-struct object *iw_printer_object(iw_printer_t *self);
 
 #endif // IW_PRINTER_H

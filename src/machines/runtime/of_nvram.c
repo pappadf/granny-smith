@@ -148,12 +148,6 @@ void of_nvram_factory(uint8_t nv[OF_NVRAM_SIZE], const of_nvram_defaults_t *d) {
     }
 }
 
-const char *const *of_nvram_var_names(size_t *count) {
-    if (count)
-        *count = OF_N_VARS;
-    return k_var_names;
-}
-
 static int var_slot(const char *name) {
     for (size_t i = 0; i < OF_N_VARS; i++)
         if (strcmp(k_var_names[i], name) == 0)

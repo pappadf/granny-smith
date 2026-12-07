@@ -427,17 +427,6 @@ int vfs_mkdir(const char *path) {
     return be->mkdir(ctx, tail);
 }
 
-int vfs_unlink(const char *path) {
-    char resolved[VFS_PATH_MAX];
-    const vfs_backend_t *be = NULL;
-    void *ctx = NULL;
-    const char *tail = NULL;
-    int rc = resolve_writable(path, resolved, &be, &ctx, &tail);
-    if (rc)
-        return rc;
-    return be->unlink(ctx, tail);
-}
-
 int vfs_rename(const char *src, const char *dst, unsigned flags) {
     // Both tails point into these two buffers, which outlive the backend
     // call below; nothing keeps a tail past it.

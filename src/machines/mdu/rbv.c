@@ -643,10 +643,6 @@ void rbv_set_snd_irq(rbv_t *rbv, bool active) {
 
 // === Configuration ==========================================================
 
-int rbv_current_depth(rbv_t *rbv) {
-    return rbv->reg_monp & RVMONP_DEPTH_MASK;
-}
-
 // The RBV's node (see the header).
 struct object *rbv_object(rbv_t *rbv) {
     return rbv ? rbv->object : NULL;

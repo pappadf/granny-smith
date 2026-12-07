@@ -2904,11 +2904,6 @@ void memory_map_print(memory_map_t *restrict mem) {
     }
 }
 
-// The node in the machine's tree (see the header).
-struct object *memory_map_object(memory_map_t *mem) {
-    return mem ? mem->memory_object : NULL;
-}
-
 // === The decode dump ==========================================================
 //
 // What every physical page of the selected map decodes to, as text a build can

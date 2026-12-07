@@ -336,10 +336,6 @@ void prom_offer_dir(const char *dir, const char *ext) {
     offer_registry_add_dir(&s_offers, dir, ext);
 }
 
-void prom_offer_clear(void) {
-    offer_registry_clear(&s_offers);
-}
-
 const char *prom_offer_find(const char *card_id, int idx, size_t *out_size) {
     return offer_registry_find(&s_offers, card_id, idx, out_size, NULL);
 }
@@ -509,9 +505,4 @@ void prom_init(struct object *parent) {
         object_set_category(s_prom_object, M_CAT_ADVANCED);
         object_attach(parent, s_prom_object);
     }
-}
-
-void prom_delete(void) {
-    object_destroy(&s_prom_object);
-    prom_offer_clear();
 }

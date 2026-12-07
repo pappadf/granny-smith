@@ -293,7 +293,6 @@ void check_fact_add(check_facts_t *f, const char *path, const char *name, int64_
 void check_fact_set(check_facts_t *f, const char *path, const char *name, int64_t value);
 // The fact's value (0: no check emitted it), and whether one did.
 int64_t check_fact_get(const check_facts_t *f, const char *path, const char *name);
-bool check_fact_has(const check_facts_t *f, const char *path, const char *name);
 // Every fact, in the order first emitted.
 int check_facts_count(const check_facts_t *f);
 const char *check_fact_path_at(const check_facts_t *f, int i);

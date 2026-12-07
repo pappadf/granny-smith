@@ -127,27 +127,6 @@ void card_slot_delete_views(struct object *card_node) {
 
 // --- The machine's slots ------------------------------------------------------
 
-// A NuBus machine's declaration of `slot`, or NULL.
-static const nubus_slot_decl_t *nubus_decl(struct config *cfg, int slot) {
-    for (const nubus_slot_decl_t *d = cfg && cfg->machine ? cfg->machine->nubus_slots : NULL; d && d->slot; d++)
-        if (d->slot == slot)
-            return d;
-    return NULL;
-}
-
-int card_slots_seats(struct config *cfg, slot_opts_t *out, int max) {
-    int n = 0;
-    for (int i = 1; cfg && i < MACHINE_SLOTS_MAX && n < max; i++) {
-        const card_slot_t *s = cfg->card_slot[i];
-        if (s && s->described)
-            out[n++] = s->seat;
-        else if (!s && nubus_decl(cfg, i))
-            // A NuBus slot that takes no card (no connector): empty
-            out[n++] = (slot_opts_t){.slot = i, .empty = true};
-    }
-    return n;
-}
-
 bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *size, const char **path) {
     card_slot_t *s = card_slot_find(cfg, slot);
     *path = NULL;

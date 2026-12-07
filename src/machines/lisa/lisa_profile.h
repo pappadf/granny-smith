@@ -89,7 +89,4 @@ void lisa_profile_porta_write(lisa_profile_t *pf, uint8_t value, bool handshake)
 // Controller reset (VIA1 PB7 / CRES/ pulsed low): abort any transfer → idle.
 void lisa_profile_reset(lisa_profile_t *pf);
 
-// The BSY line's level, the controller's state (true = busy).
-bool lisa_profile_busy(const lisa_profile_t *pf);
-
 #endif // LISA_PROFILE_H

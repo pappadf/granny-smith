@@ -1477,17 +1477,6 @@ static char *dup_or_null(const char *s, bool *ok) {
     return d;
 }
 
-bool image_medium_copy(image_medium_t *dst, const image_medium_t *src) {
-    bool ok = true;
-    *dst = *src;
-    dst->name = dup_or_null(src->name, &ok);
-    dst->key = dup_or_null(src->key, &ok);
-    dst->instance = dup_or_null(src->instance, &ok);
-    if (!ok)
-        image_medium_clear(dst);
-    return ok;
-}
-
 bool image_medium_of(const image_t *image, image_medium_t *out) {
     memset(out, 0, sizeof *out);
     if (!image)

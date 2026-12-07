@@ -225,16 +225,6 @@ void av_dsp_overrun_hook(void *ctx, uint32_t word) {
     av_dsp_overrun_write((av_dsp_t *)ctx, (uint8_t)word, (uint8_t)(word >> 8));
 }
 
-void av_dsp_irq(av_dsp_t *d, int vector) {
-    if (!d || !d->started || d->reset_held)
-        return;
-    dsp3210_request_interrupt(d->core, vector);
-    // Wake a parked core promptly: burst at the next cycle, and end the
-    // main sprint at the next instruction boundary (the IRQ trick).
-    av_dsp_arm(d, 1);
-    cpu_reschedule(d->cfg->scheduler);
-}
-
 // Frame tick: a short active-low pulse on EXT1 (IR1N), width in core time
 // (instruction-slots).  It must outlast the kernel's 2-slot `if (ir1s)
 // goto self` spin period (so a spin never misses a pulse) but expire
@@ -653,9 +643,4 @@ void av_dsp_checkpoint(av_dsp_t *d, checkpoint_t *cp) {
 
 void av_dsp_connect(av_dsp_t *d, av_psc_t *psc) {
     d->psc = psc;
-}
-
-// The node (see the header).
-struct object *av_dsp_object(av_dsp_t *self) {
-    return self ? self->object : NULL;
 }

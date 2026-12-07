@@ -1065,9 +1065,6 @@ int adsp_conn_id(const adsp_conn_t *c) {
 adsp_state_t adsp_conn_state(const adsp_conn_t *c) {
     return c ? c->state : ADSP_STATE_CLOSED;
 }
-bool adsp_conn_is_open(const adsp_conn_t *c) {
-    return c && c->in_use && c->state == ADSP_STATE_OPEN;
-}
 const atalk_socket_addr_t *adsp_conn_remote(const adsp_conn_t *c) {
     return c ? &c->remote : NULL;
 }

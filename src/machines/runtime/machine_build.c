@@ -603,13 +603,6 @@ struct object *machine_built_node(config_t *cfg, struct object *parent, const ch
     return NULL;
 }
 
-bool machine_build_owns(const config_t *cfg, const void *state) {
-    for (int i = 0; state && i < cfg->n_built; i++)
-        if (cfg->built[i].state == state)
-            return true;
-    return false;
-}
-
 void *machine_built_child(config_t *cfg, struct object *parent, const char *name) {
     for (int i = 0; parent && i < cfg->n_built; i++) {
         struct object *o = cfg->built[i].node;

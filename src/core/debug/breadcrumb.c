@@ -19,21 +19,6 @@ static volatile uint32_t g_crumb[CRUMB_WORDS] = {
     [CRUMB_MAGIC] = CRUMB_MAGIC_VALUE, [CRUMB_VERSION] = CRUMB_VERSION_VALUE};
 static double g_wait_ms; // CRUMB_GPU_WAIT_MS, unrounded
 
-static const char *const k_names[CRUMB_PHASES] = {
-    [CRUMB_EVENT_LOOP] = "event-loop",
-    [CRUMB_TICK] = "tick",
-    [CRUMB_RUN] = "run",
-    [CRUMB_VIDEO] = "video",
-    [CRUMB_REQUESTS] = "requests",
-    [CRUMB_IDLE] = "idle",
-    [CRUMB_GPU_RING] = "gpu-ring",
-    [CRUMB_GPU_ACK] = "gpu-ack",
-    [CRUMB_GPU_PACE] = "gpu-pace",
-    [CRUMB_JIT_INSTALL] = "jit-install",
-    [CRUMB_CHECKPOINT] = "checkpoint",
-    [CRUMB_WATCH] = "watch",
-};
-
 // The block's times are wall-clock milliseconds (low 32 bits): another
 // thread reads them against its own clock, and Date.now() is the one clock
 // the page and the emulator's worker share
@@ -47,10 +32,6 @@ static inline uint32_t now32(void) {
 
 volatile uint32_t *crumb_block(void) {
     return g_crumb;
-}
-
-const char *crumb_phase_name(crumb_phase_t phase) {
-    return phase < CRUMB_PHASES && k_names[phase] ? k_names[phase] : "?";
 }
 
 crumb_phase_t crumb_enter(crumb_phase_t phase) {

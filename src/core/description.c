@@ -77,27 +77,6 @@ static desc_node_t *node_child_n(const desc_node_t *n, const char *name, size_t 
     return NULL;
 }
 
-static desc_node_t *node_dup(const desc_node_t *n) {
-    desc_node_t *c = node_new(n->name, strlen(n->name));
-    if (!c)
-        return NULL;
-    desc_set_class(c, n->cls);
-    value_free(&c->params);
-    c->params = value_dup(&n->params);
-    bool ok = c->params.kind == VK_MAP;
-    for (int i = 0; ok && i < n->n_kids; i++) {
-        desc_node_t *k = node_dup(n->kids[i]);
-        ok = k && node_add(c, k);
-        if (!ok)
-            node_free(k);
-    }
-    if (!ok) {
-        node_free(c);
-        return NULL;
-    }
-    return c;
-}
-
 // --- The tree ----------------------------------------------------------------------
 
 machine_desc_t *desc_new(void) {
@@ -118,20 +97,6 @@ void desc_free(machine_desc_t *d) {
         return;
     node_free(d->root);
     free(d);
-}
-
-machine_desc_t *desc_dup(const machine_desc_t *d) {
-    if (!d)
-        return NULL;
-    machine_desc_t *c = calloc(1, sizeof *c);
-    if (!c)
-        return NULL;
-    c->root = node_dup(d->root);
-    if (!c->root) {
-        free(c);
-        return NULL;
-    }
-    return c;
 }
 
 desc_node_t *desc_root(const machine_desc_t *d) {
@@ -201,22 +166,6 @@ bool desc_remove(machine_desc_t *d, const char *path) {
     return false;
 }
 
-desc_node_t *desc_child(const desc_node_t *n, const char *name) {
-    return name ? node_child_n(n, name, strlen(name)) : NULL;
-}
-
-int desc_child_count(const desc_node_t *n) {
-    return n ? n->n_kids : 0;
-}
-
-desc_node_t *desc_child_at(const desc_node_t *n, int i) {
-    return n && i >= 0 && i < n->n_kids ? n->kids[i] : NULL;
-}
-
-const char *desc_name(const desc_node_t *n) {
-    return n ? n->name : "";
-}
-
 const char *desc_class(const desc_node_t *n) {
     return n ? n->cls : "";
 }
@@ -260,21 +209,6 @@ const value_t *desc_params(const desc_node_t *n) {
 
 const value_t *desc_get(const desc_node_t *n, const char *key) {
     return n ? value_map_get(&n->params, key) : NULL;
-}
-
-void desc_unset(desc_node_t *n, const char *key) {
-    if (!n || !key)
-        return;
-    for (size_t i = 0; i < n->params.map.len; i++) {
-        struct value_entry *e = &n->params.map.entries[i];
-        if (strcmp(e->key, key) != 0)
-            continue;
-        free(e->key);
-        value_free(&e->val);
-        memmove(e, e + 1, (n->params.map.len - i - 1) * sizeof *e);
-        n->params.map.len--;
-        return;
-    }
 }
 
 void desc_set(desc_node_t *n, const char *key, value_t v) {
@@ -443,10 +377,6 @@ static bool field_store(const param_field_t *f, const value_t *v, void *s) {
 void params_put(desc_node_t *n, const param_field_t *fields, size_t n_fields, const void *s) {
     for (size_t i = 0; n && i < n_fields; i++)
         desc_set(n, fields[i].name, field_value(&fields[i], s));
-}
-
-bool params_get(const desc_node_t *n, const param_field_t *fields, size_t n_fields, void *s) {
-    return n && params_from_value(&n->params, fields, n_fields, s);
 }
 
 value_t params_value(const param_field_t *fields, size_t n_fields, const void *s) {

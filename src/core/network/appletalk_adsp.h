@@ -174,7 +174,6 @@ void adsp_run_timers(adsp_stack_t *s);
 
 int adsp_conn_id(const adsp_conn_t *c);
 adsp_state_t adsp_conn_state(const adsp_conn_t *c);
-bool adsp_conn_is_open(const adsp_conn_t *c);
 const atalk_socket_addr_t *adsp_conn_remote(const adsp_conn_t *c);
 uint8_t adsp_conn_local_socket(const adsp_conn_t *c);
 uint16_t adsp_conn_local_cid(const adsp_conn_t *c);

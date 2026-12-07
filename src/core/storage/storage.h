@@ -90,8 +90,6 @@ storage_export_view_t *storage_export_view_begin(storage_t *storage);
 int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb);
 // Emulator thread: closes the view's handles and lifts the lock.
 void storage_export_view_end(storage_export_view_t *v);
-// True while an export of this storage is in flight.
-bool storage_export_locked(const storage_t *storage);
 typedef int (*storage_read_callback_t)(void *context, void *data, size_t size);
 
 // === Lifecycle ===
@@ -206,9 +204,6 @@ status_t storage_save_state(storage_t *storage, void *context, storage_write_cal
 status_t storage_load_state(storage_t *storage, void *context, storage_read_callback_t read_cb);
 
 // === Maintenance ===
-
-// No-op (consolidation is not needed with the delta model).
-status_t storage_tick(storage_t *storage);
 
 // The `files` process singleton, created at shell init.
 void files_init(void);

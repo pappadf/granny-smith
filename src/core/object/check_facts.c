@@ -81,10 +81,6 @@ int64_t check_fact_get(const check_facts_t *f, const char *path, const char *nam
     return e ? e->value : 0;
 }
 
-bool check_fact_has(const check_facts_t *f, const char *path, const char *name) {
-    return fact_find(f, path, name) != NULL;
-}
-
 int check_facts_count(const check_facts_t *f) {
     return f ? f->n : 0;
 }

@@ -430,11 +430,6 @@ void lisa_fdc_insert(lisa_fdc_t *fdc, image_t *image) {
         fdc_update_int(fdc);
     }
 }
-// Re-derive FDIR from shared RAM and drive it through the callback.
-void lisa_fdc_update_int(lisa_fdc_t *fdc) {
-    if (fdc)
-        fdc_update_int(fdc);
-}
 void lisa_fdc_eject(lisa_fdc_t *fdc) {
     image_t *disk = fdc->image;
     fdc->image = NULL;

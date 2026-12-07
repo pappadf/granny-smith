@@ -477,10 +477,6 @@ void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
     pf->buf_idx = sv.buf_idx;
 }
 
-bool lisa_profile_busy(const lisa_profile_t *pf) {
-    return pf && pf->busy;
-}
-
 void lisa_profile_delete(lisa_profile_t *pf) {
     if (!pf)
         return;

@@ -54,9 +54,6 @@ static inline void script_quote_step(script_quote_t *q, char c) {
         q->quote = c;
 }
 
-// The first unquoted `c` in [p, end), or NULL.
-const char *script_find_unquoted(const char *p, const char *end, char c);
-
 // The shape of a command line.
 typedef enum {
     SCRIPT_STMT_EMPTY = 0, // blank

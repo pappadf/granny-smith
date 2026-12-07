@@ -134,9 +134,6 @@ bool atalk_ppc_browse_in_flight(void);
 // not usable until `on_ready` fires.
 ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client, void *ctx, char *err, size_t err_len);
 
-// An already-open session to that port, or NULL.
-ppc_session_t *atalk_ppc_find_open(const char *port_name);
-
 // Write one message block (§4.7).  Returns 0 on success.
 int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint32_t user_data, const uint8_t *payload,
                          int len);
@@ -145,7 +142,6 @@ void atalk_ppc_close(ppc_session_t *s, const char *reason);
 void atalk_ppc_close_all(const char *reason);
 
 // Accessors for the object model.
-int atalk_ppc_session_slot_max(void);
 ppc_session_t *atalk_ppc_session_at(int slot);
 ppc_session_state_t atalk_ppc_session_state(const ppc_session_t *s);
 bool atalk_ppc_session_initiator(const ppc_session_t *s);

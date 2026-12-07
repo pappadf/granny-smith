@@ -490,8 +490,6 @@ Each machine owns a directory under `/opfs/checkpoints/`:
   `machine.register(id, created)` once at startup, before any image is
   opened (`system_register_machine` -> `checkpoint_machine_set`); the
   identity cannot change within a process.
-- `checkpoint_machine_sweep_others` removes every other `<16 hex>-<stamp>`
-  directory and leftover `*.tmp` files.
 - Writable images keep their delta and journal in the machine directory
   (`image_delta_dir`); base images under `/opfs/images/` are never written.
   The web app copies an uploaded or fetched image under `/opfs/images/`

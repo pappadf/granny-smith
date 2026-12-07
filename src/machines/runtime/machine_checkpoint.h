@@ -36,12 +36,6 @@ void machine_serial_connect(struct config *cfg, struct object *machine, struct s
 struct object;
 struct class_desc;
 
-// machine.board built by the engine (machine_build.h): emitted with these
-// operations under the family's board class, with the config as its
-// instance (the board's block spans the family's decode state).
-struct object_build_ops;
-extern const struct object_build_ops machine_board_build_ops;
-
 // Move `node` under `parent`, renamed `name` (NULL keeps its name): a node
 // a family places once its own nodes exist.
 void machine_node_move(struct object *node, struct object *parent, const char *name);

@@ -127,21 +127,6 @@ value_t val_err(const char *fmt, ...) {
     return v;
 }
 
-bool val_is_heap(const value_t *v) {
-    if (!v)
-        return false;
-    switch (v->kind) {
-    case VK_STRING:
-    case VK_BYTES:
-    case VK_LIST:
-    case VK_MAP:
-    case VK_ERROR:
-        return true;
-    default:
-        return false;
-    }
-}
-
 // === Map builder =============================================================
 
 // Growable entry array plus a sticky error flag (val_map_finish surfaces

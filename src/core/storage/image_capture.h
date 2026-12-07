@@ -51,11 +51,6 @@ bool image_has_capture(const image_t *img);
 // as a plain sector image).  Emulator thread only.
 image_capture_t *image_capture(image_t *img);
 
-// The captured bits of (track, side): MSB first, looping at *nbits.  False
-// for a track the capture does not hold (a blank TMAP entry, side 1 of a
-// 400K disk) and for any image with no capture.
-bool image_track_bits(image_t *img, int track, int side, const uint8_t **bits, uint32_t *nbits);
-
 // What the capture held for a block (a sector, in image order).
 // IMAGE_SECTOR_OK for any image with no capture.
 image_sector_status_t image_sector_status(image_t *img, uint64_t block);

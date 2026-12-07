@@ -53,9 +53,6 @@ typedef struct format {
 // order).  Idempotent per name.
 void format_register(const format_t *f);
 
-// Every format, wrappers first.  *count set.
-const format_t *const *format_list(int *count);
-
 // Fill a probe of `data` (+ `rsrc`, not retained).  0 or a negative errno.
 int format_probe_init(format_probe_t *p, source_t *data, source_t *rsrc);
 void format_probe_free(format_probe_t *p);

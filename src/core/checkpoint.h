@@ -358,7 +358,6 @@ struct class_desc;
 void checkpoint_publish_next(const char *final_path);
 bool checkpoint_quick_in_flight(void);
 void checkpoint_quick_wait(void);
-uint32_t checkpoint_quick_skipped(void);
 void checkpoint_quick_note_skipped(void);
 
 void checkpoint_init(void);

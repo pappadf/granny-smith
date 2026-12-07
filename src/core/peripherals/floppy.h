@@ -116,7 +116,6 @@ int floppy_drive_track(const floppy_t *floppy, unsigned drive);
 int floppy_drive_format(const floppy_t *floppy, unsigned drive);
 int floppy_drive_side(const floppy_t *floppy, unsigned drive);
 bool floppy_drive_motor_on(const floppy_t *floppy, unsigned drive);
-const char *floppy_drive_disk_path(const floppy_t *floppy, unsigned drive);
 // Eject the disk in the given drive — clears the controller's image
 // pointer, drops the cached track buffers. Returns true if a disk was
 // removed, false if the drive was already empty / index invalid.
@@ -154,8 +153,6 @@ void floppy_swim3_set_side(floppy_t *floppy, unsigned drive, int side);
 // The floppy controller's node in the machine's tree (its checkpoint block is keyed by
 // the node's path, checkpoint_blocks.h).
 struct object *floppy_object(floppy_t *self);
-// The controller's register view, <floppy>.controller.
-struct object *floppy_controller_object(floppy_t *floppy);
 
 // The floppy controller as the build engine makes it (machine_build.h): the
 // class of a controller of `type`, its chip and drive count.

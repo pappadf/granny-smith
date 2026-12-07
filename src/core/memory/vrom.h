@@ -51,15 +51,12 @@ bool vrom_identify_bytes(const uint8_t *img, size_t size, vrom_id_t *out);
 // directory or builds a path.  `path` is opaque: used to open the file and
 // stored for round-trip reporting.  Unrecognised offers are dropped (with a
 // debug log), not errors.  Offers persist across machine.boot; the registry
-// is process-lifetime state torn down by vrom_offer_clear()/vrom_delete().
+// is process-lifetime state.
 
 // Add one candidate (idempotent by content).
 void vrom_offer(const char *path);
 // Offer every file in `dir` ending in `ext` (NULL: any), skipping dotfiles.
 void vrom_offer_dir(const char *dir, const char *ext);
-
-// Drop every registered offer (teardown).
-void vrom_offer_clear(void);
 
 // Enumerate the offered candidates that provide the card `card_id`, in pick
 // order: catalog `preferred` rows, then remaining catalog order.  Returns the
@@ -67,10 +64,6 @@ void vrom_offer_clear(void);
 // chip size via *out_chip_size and its Format-Block CRC via *out_crc (both
 // optional), or NULL when exhausted.
 const char *vrom_offer_find(const char *card_id, int idx, size_t *out_chip_size, uint32_t *out_crc);
-
-// True iff the catalog lists a declaration ROM for this card id — i.e. the
-// card needs a vROM and boot's strict-resolution validation applies.
-bool vrom_card_catalogued(const char *card_id);
 
 // True iff card `card_id` has a declaration ROM: `rom` (the slot's own file,
 // NULL for none) when given -- it must identify as this card's -- else an
@@ -81,6 +74,5 @@ bool vrom_card_resolvable(const char *card_id, const char *rom);
 // Create the catalog.vroms registry node under `parent` (the catalog).
 struct object;
 void vrom_init(struct object *parent);
-void vrom_delete(void);
 
 #endif // VROM_H

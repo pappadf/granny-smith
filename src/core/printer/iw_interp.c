@@ -59,10 +59,6 @@ const char *iw_pitch_name(unsigned pitch) {
     return pitch < IW_PITCH_COUNT ? pitches[pitch].name : "?";
 }
 
-uint32_t iw_interp_dot_pitch_units(const iw_interp_t *in) {
-    return (uint32_t)pitches[in->st.pitch].dot;
-}
-
 // The DIP pitch (switches 1-6, 1-7): 10 cpi, 12 cpi, 17 cpi, 160 dpi proportional
 static uint8_t dip_pitch(uint8_t dip1) {
     static const uint8_t map[4] = {IW_PITCH_PICA, IW_PITCH_ELITE, IW_PITCH_ULTRACONDENSED, IW_PITCH_PROP_ELITE};

@@ -209,15 +209,6 @@ const char *rom_kind_name(rom_kind_t kind) {
     }
 }
 
-int rom_info_compatible_count(const rom_info_t *info) {
-    if (!info || !info->compatible)
-        return 0;
-    int n = 0;
-    for (const char *const *p = info->compatible; *p; p++)
-        n++;
-    return n;
-}
-
 // ============================================================================
 // File I/O
 // ============================================================================
@@ -508,8 +499,4 @@ void rom_init(void) {
         object_set_order(s_rom_object, OBJ_ORDER_ROM);
         object_attach(machine_object(), s_rom_object);
     }
-}
-
-void rom_delete(void) {
-    object_destroy(&s_rom_object);
 }

@@ -374,10 +374,10 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
   (`src/machines/glue/builtin_se30_video.c`). See
   [object-model.md, Boot arguments](../../internals/core/object/object-model.md#boot-arguments).
 - **Lifetime.** The registries are process-global. Offers survive
-  `machine.boot`, `machine.restart` and `checkpoint.load`, and are dropped
-  only by `vrom_delete`/`prom_delete`. The card ROMs themselves are not
-  checkpointed; on restore each slot's is resolved again from the record's
-  slot entry (its named file) or the registry (`system_checkpoint_load`).
+  `machine.boot`, `machine.restart` and `checkpoint.load`, and live for the
+  process. The card ROMs themselves are not checkpointed; on restore each
+  slot's is resolved again from the record's slot entry (its named file) or
+  the registry (`system_checkpoint_load`).
 - **Hooks.** `catalog.vroms.offer(path)` and `catalog.proms.offer(path)`
   register one file and return `true` only if it was recognised.
 

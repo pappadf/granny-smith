@@ -315,10 +315,6 @@ void sym53c8xx_update_irq(sym53c8xx_t *s);
 void sym53c8xx_raise_dma(sym53c8xx_t *s, uint8_t dstat_bits);
 void sym53c8xx_raise_scsi(sym53c8xx_t *s, uint8_t sist0_bits, uint8_t sist1_bits);
 
-// Host-memory access, as a bus master.  RAM is moved through the backing
-// store directly; anything else goes through the slow path.  Exposed so
-// the unit suite can substitute a mock.
-uint32_t sym53c8xx_read32(sym53c8xx_t *s, uint32_t phys);
 // The register file's guest-visible semantics, in one place (sym53c825.c).
 //
 // Every guest-facing access goes through these -- host MMIO through the BAR

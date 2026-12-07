@@ -1422,10 +1422,6 @@ void checkpoint_quick_wait(void) {
         io_worker_wait_idle();
 }
 
-uint32_t checkpoint_quick_skipped(void) {
-    return g_quick_skipped;
-}
-
 void checkpoint_quick_note_skipped(void) {
     g_quick_skipped++;
 }

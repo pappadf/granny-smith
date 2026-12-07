@@ -403,15 +403,6 @@ void machine_connect_egret_via1(egret_t *eg, via_t *via1, rtc_t *rtc) {
     *egret_rtc_store(eg) = (rtc_store_t){.ops = &rtc_store_ops, .peer = rtc};
 }
 
-// machine.board as the engine builds it (see the header): its data the
-// machine's configuration.
-static void *board_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
-    (void)params;
-    return cfg;
-}
-const object_build_ops_t machine_board_build_ops = {.construct = board_build_construct};
-
 // Entry `index` of an indexed node.
 static struct object *machine_indexed_get(struct object *self, int index) {
     struct machine_indexed *x = object_data(self);

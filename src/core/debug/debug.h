@@ -80,13 +80,6 @@ typedef struct cpu_debug_if {
 extern const arg_decl_t debug_frame_args[DEBUG_FRAME_NARGS];
 value_t debug_frame_build(const cpu_debug_if_t *dif, const char *who, int argc, const value_t *argv);
 
-// The result of a typed `machine.cpu.mmu.translate`, the same shape on every
-// MMU kind: {phys, valid, via}.  `phys` is absent when the translation is
-// invalid; `via` says how it resolved: "identity" (translation off), "tt"
-// (68K transparent translation), "bat" (PPC block translation), "page"
-// (a table walk), "segment" (PPC direct-store segment, or the Lisa's MMU).
-value_t debug_translation_result(uint32_t phys, bool valid, const char *via);
-
 // The values of every `space` argument: "logical", "physical".
 extern const char *const debug_space_values[];
 

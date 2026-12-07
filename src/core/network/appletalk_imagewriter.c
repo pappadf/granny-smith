@@ -379,10 +379,6 @@ int atalk_imagewriter_publish(bool on) {
     return 0;
 }
 
-bool atalk_imagewriter_published(void) {
-    return g_iw.published;
-}
-
 const char *atalk_imagewriter_name(void) {
     return g_iw.object;
 }

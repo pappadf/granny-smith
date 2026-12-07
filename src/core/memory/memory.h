@@ -1050,8 +1050,4 @@ static inline __attribute__((always_inline)) void memory_write_uint32(uint32_t a
     memory_write_uint32_slow(masked, value);
 }
 
-// The memory map's node in the machine's tree (its checkpoint block is keyed
-// by the node's path, checkpoint_blocks.h).
-struct object *memory_map_object(memory_map_t *mem);
-
 #endif // MEMORY_H

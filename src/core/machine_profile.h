@@ -188,10 +188,6 @@ typedef struct media_slot {
     char revision[5];
 } media_slot_t;
 
-// A ProFile block: 512 data bytes plus a 20-byte tag.  A property of the
-// ProFile protocol, whatever machine the drive is on.
-#define PROFILE_BLOCK_SIZE 532
-
 // A place a medium goes: a bay, by its canonical path (a SCSI or ATA
 // bus's "<bus>.device[<unit>]", the Lisa's "machine.disk"), with the label
 // of the storage bus it is on.  Derived from the profile's storage
@@ -508,8 +504,6 @@ const hw_profile_t *const *machine_list(size_t *out_count);
 // machine.attach_hd's index and the headless hd= arguments name.  Writes up
 // to `max` into `out` and returns the count.
 int profile_hd_bays(const hw_profile_t *p, media_bay_t *out, int max);
-// The first of those: where "the hard disk" goes.  False with no bay at all.
-bool profile_default_hd_bay(const hw_profile_t *p, media_bay_t *out);
 // The default CD-ROM drive, on a machine that has one; false otherwise.
 bool profile_cdrom_bay(const hw_profile_t *p, media_bay_t *out);
 // How many floppy positions the machine has (its floppy_slots).

@@ -167,10 +167,6 @@ bool afp_applog_append(afp_applog_t *log, uint8_t op, const void *payload, uint1
     return true;
 }
 
-size_t afp_applog_records(const afp_applog_t *log) {
-    return log ? log->records : 0;
-}
-
 void afp_applog_close(afp_applog_t *log, size_t live) {
     if (!log)
         return;

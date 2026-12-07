@@ -171,8 +171,6 @@ typedef struct image_medium {
 // The parameters of an open image (strings copied).  False out of memory.
 bool image_medium_of(const image_t *image, image_medium_t *out);
 void image_medium_clear(image_medium_t *m);
-// A deep copy.  False out of memory (`dst` is then empty).
-bool image_medium_copy(image_medium_t *dst, const image_medium_t *src);
 
 // The parameters as a description holds them (a VK_MAP: source, key, kind,
 // writable, sectors, tag_bytes, units_in_file, wrap, instance, generation,

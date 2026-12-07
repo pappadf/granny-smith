@@ -62,8 +62,6 @@ void av_civic_write(av_civic_t *cv, uint32_t off, uint8_t value);
 
 // Sebastian RAMDAC (island $30800: index/data/PCBR, $10 stride).
 uint8_t av_civic_seb_read(av_civic_t *cv, uint32_t off);
-// The same register without the RGBA phase step (an inspection).
-uint8_t av_civic_seb_peek(av_civic_t *cv, uint32_t off);
 void av_civic_seb_write(av_civic_t *cv, uint32_t off, uint8_t value);
 
 // Endeavor/Clifton/PUMA clock synthesizer (island $2E000).

@@ -216,9 +216,6 @@ static inline bool val_is_error(const value_t *v) {
     return v && v->kind == VK_ERROR;
 }
 
-// True if *v is one of the heap-owning kinds.
-bool val_is_heap(const value_t *v);
-
 // Lower-case name of a kind ("uint", "enum", "any" for VK_ANY): the one
 // spelling used by type descriptors, usage text and validation errors.
 const char *value_kind_name(value_kind_t k);

@@ -218,10 +218,6 @@ static void update_status(iw_printer_t *p) {
     printer_sink_status(iw_printer_name(p), p->status);
 }
 
-const char *iw_printer_status(const iw_printer_t *p) {
-    return p->status;
-}
-
 bool iw_printer_paper_out(const iw_printer_t *p) {
     return p->set.paper_out;
 }
@@ -862,14 +858,6 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, bool
     if (p->object)
         object_set_label(p->object, network ? "AppleTalk ImageWriter" : "ImageWriter");
     return p;
-}
-
-iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc) {
-    return printer_build(scheduler, scc, false);
-}
-
-iw_printer_t *iw_printer_new_network(struct scheduler *scheduler) {
-    return printer_build(scheduler, NULL, true);
 }
 
 const scc_port_peer_t *iw_printer_port_peer(void) {
@@ -1630,8 +1618,3 @@ const class_desc_t iw_printer_class = {
     .members = iw_printer_members,
     .n_members = sizeof(iw_printer_members) / sizeof(iw_printer_members[0]),
 };
-
-// The node in the machine's tree (see the header).
-struct object *iw_printer_object(iw_printer_t *self) {
-    return self ? self->object : NULL;
-}

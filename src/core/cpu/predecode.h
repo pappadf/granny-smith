@@ -140,10 +140,6 @@ void predecode_set_thrash(uint32_t limit, uint32_t window_lookups, uint32_t demo
 // re-decoded: entries hold absolute PC-relative and out-of-page targets.
 pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t arch);
 
-// Release a block (demotion or eviction): clears the page's code mark so
-// its write entries refill lazily.
-void predecode_release(pd_block_t *blk);
-
 // Drop every block (memory map replaced, hardware reset, model change).
 void predecode_reset(void);
 

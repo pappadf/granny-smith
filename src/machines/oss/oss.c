@@ -496,13 +496,6 @@ uint16_t oss_pending(const oss_t *oss) {
     return oss ? oss->pending : 0;
 }
 
-// Returns the programmed interrupt level for one source.
-uint8_t oss_level(const oss_t *oss, int source) {
-    if (!oss || source < 0 || source >= OSS_NUM_SOURCES)
-        return 0;
-    return oss->level[source] & 7u;
-}
-
 // Computes the highest active interrupt priority.
 uint8_t oss_highest_ipl(const oss_t *oss) {
     if (!oss)

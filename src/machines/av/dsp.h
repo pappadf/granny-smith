@@ -50,10 +50,6 @@ void av_dsp_connect(av_dsp_t *dsp, struct av_psc *psc);
 // The receiver of the PSC's dspOverRun pulse (av_psc_dsp; ctx = the av_dsp_t).
 void av_dsp_overrun_hook(void *ctx, uint32_t word);
 
-// Assert an external interrupt request (DSP3210_VEC_EXT0/EXT1) without a
-// pin pulse; waking a parked core re-arms its burst promptly.
-void av_dsp_irq(av_dsp_t *dsp, int vector);
-
 // The Singer frame tick: a short active-low EXT1 (IR1N) pin pulse, once
 // per sound frame while `pFrmIntEn` is set.  Latches the interrupt request
 // and drives the live PS.IR1 pin mirror the kernel's calibration gadget
@@ -67,9 +63,5 @@ bool av_dsp_ext1_pending(av_dsp_t *dsp);
 
 // True once the RTM has started the DSP and it has not been re-held.
 bool av_dsp_running(av_dsp_t *dsp);
-
-// Its node in the machine's tree.
-struct object;
-struct object *av_dsp_object(av_dsp_t *self);
 
 #endif // GS_MACHINES_AV_DSP_H

@@ -126,9 +126,6 @@ typedef enum {
 // with; ROM_LISA_CHIP_NONE unless it is exactly half a Lisa ROM.
 rom_lisa_chip_t rom_lisa_chip(const uint8_t *data, size_t size);
 
-// Number of entries in info->compatible (NULL-terminated walk).
-int rom_info_compatible_count(const rom_info_t *info);
-
 // === File-level helpers =====================================================
 
 // What a ROM file is: its table row (if known), identity and size.
@@ -149,6 +146,5 @@ int rom_probe_file(const char *path, rom_file_info_t *out);
 uint8_t *rom_read_file(const char *path, size_t *out_size, bool quiet);
 
 void rom_init(void);
-void rom_delete(void);
 
 #endif // ROM_H

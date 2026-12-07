@@ -243,9 +243,6 @@ int system_input_key_raw(uint8_t byte);
 int system_input_mouse_move(int x, int y, const char *mode);
 int system_input_mouse_button(bool down, const char *mode);
 
-// System-level framebuffer accessor: returns pointer to video RAM buffer.
-// Equivalent to system_display()->bits.
-uint8_t *system_framebuffer(void);
 // The active display after its pixels were made current: a card whose
 // frame lives elsewhere (the Voodoo2 under the WebGPU takeover) reads
 // it back first.  Use this, not system_display(), before READING bits.
@@ -285,11 +282,6 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 // Attach a writable SCSI hard disk image (base + delta) on `bus` at `scsi_id`,
 // presented as the closest catalog drive.  NULL bus: refused (no SCSI).
 bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id);
-
-// Whether a disk is in floppy drive `drive` (asks the machine's floppy
-// controller by its role -- Mac IWM/SWIM or the Lisa FDC).  Used by the
-// platform tick to push drive-present changes to the UI.
-bool system_fd_present(int drive);
 
 // Typed object-model entry points for disk operations. The typed
 // methods (floppy.drives[N].insert, scsi.attach_hd)

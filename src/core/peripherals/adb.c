@@ -1838,8 +1838,3 @@ void adb_detach_bus(adb_t *adb) {
     if (adb && adb->bus_object)
         object_detach(adb->bus_object);
 }
-
-// The bus's node, or NULL (see the header).
-struct object *adb_object(adb_t *adb) {
-    return adb ? adb->bus_object : NULL;
-}

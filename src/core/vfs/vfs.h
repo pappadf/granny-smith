@@ -155,7 +155,6 @@ int vfs_lstat(const char *path, vfs_stat_t *out);
 int vfs_opendir(const char *path, vfs_dir_t **out, const vfs_backend_t **be);
 int vfs_open(const char *path, vfs_file_t **out, const vfs_backend_t **be);
 int vfs_mkdir(const char *path);
-int vfs_unlink(const char *path);
 // Rename within one backend and mount (-EXDEV across them).  `flags` is
 // VFS_RENAME_* (0: POSIX rename, which replaces an existing `dst`).
 int vfs_rename(const char *src, const char *dst, unsigned flags);

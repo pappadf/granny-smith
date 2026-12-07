@@ -74,9 +74,6 @@ struct class_desc;
 const struct class_desc *ppc_class_for(int model);
 // Load a saved core over one as built (ppc_checkpoint's block).
 void ppc_load(ppc_t *p, checkpoint_t *checkpoint);
-// The core's node, machine.cpu (its checkpoint part is keyed by its path).
-struct object;
-struct object *ppc_object(ppc_t *p);
 
 // The hooks this CPU hangs on its machine's memory map
 // (memory_map_set_cpu_hooks): logical fills in the user SoA arrays, the
@@ -148,11 +145,7 @@ void ppc_mmu_invalidate_all(ppc_t *p);
 // === Register access (tests / glue; the shell reads via machine.cpu.*) ===
 
 uint32_t ppc_get_pc(ppc_t *restrict p);
-void ppc_set_pc(ppc_t *restrict p, uint32_t pc);
 uint32_t ppc_get_gpr(ppc_t *restrict p, int n);
-void ppc_set_gpr(ppc_t *restrict p, int n, uint32_t value);
-uint32_t ppc_get_msr(ppc_t *restrict p);
 void ppc_set_msr(ppc_t *restrict p, uint32_t value);
-bool ppc_is_supervisor(ppc_t *restrict p);
 
 #endif // GS_CPU_PPC_H

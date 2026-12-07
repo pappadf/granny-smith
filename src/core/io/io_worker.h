@@ -37,7 +37,6 @@ typedef void (*io_done_fn)(bool ok, double ms, const char *error, void *ud);
 // Starts the worker; false when it could not be created (work then runs
 // inline).  Once, at boot.
 bool io_worker_start(size_t stack_bytes);
-bool io_worker_running(void);
 
 // Publish: unlink tmp_path, write buf[len] to it in chunks, close, rename
 // over final_path.  The buffer belongs to the worker until `done` has run.
@@ -60,9 +59,6 @@ int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const
 // reporting them (runs the callbacks).  Returns how many ran.
 bool io_worker_has_work(void);
 int io_worker_service(void);
-
-// True while a job is queued, running, or completed but not yet reported.
-bool io_worker_busy(void);
 
 // Emulator thread: waits until nothing is in flight, reporting completions
 // as they land.  Bounded by the work already queued.
@@ -146,9 +142,5 @@ bool io_worker_ack(uint32_t id, uint32_t tag);
 // duration of io_run_inline, which runs `work` with the observers bound
 // and returns its result.
 int io_run_inline(const io_job_desc_t *d, char *err, size_t err_cap);
-
-// Statistics: jobs completed, and how long the last one took.
-uint32_t io_worker_jobs_done(void);
-double io_worker_last_ms(void);
 
 #endif // GS_IO_WORKER_H

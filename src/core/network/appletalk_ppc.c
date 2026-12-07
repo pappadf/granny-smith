@@ -875,17 +875,6 @@ ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client,
     return s;
 }
 
-ppc_session_t *atalk_ppc_find_open(const char *port_name) {
-    if (!port_name)
-        return NULL;
-    for (int i = 0; i < PPC_MAX_SESSIONS; i++) {
-        ppc_session_t *s = &g_ppc->sessions[i];
-        if (s->in_use && s->use == PPC_USE_SESSION && s->state == PPC_SESSION_OPEN && !strcmp(s->port_name, port_name))
-            return s;
-    }
-    return NULL;
-}
-
 void atalk_ppc_close(ppc_session_t *s, const char *reason) {
     ppc_session_release(s, reason ? reason : "closed locally", false);
 }
@@ -970,9 +959,6 @@ void atalk_ppc_set_inbound_client(const ppc_client_t *client, void *ctx) {
 // Operations — accessors
 // ============================================================================
 
-int atalk_ppc_session_slot_max(void) {
-    return PPC_MAX_SESSIONS;
-}
 ppc_session_t *atalk_ppc_session_at(int slot) {
     if (slot < 0 || slot >= PPC_MAX_SESSIONS || !g_ppc->sessions[slot].in_use)
         return NULL;

@@ -277,16 +277,6 @@ bool pdf_writer_add_indexed4_page(pdf_writer_t *w, double width_pt, double heigh
     return ok;
 }
 
-void pdf_writer_set_title(pdf_writer_t *w, const char *title) {
-    if (!w)
-        return;
-    char *t = dup_str(title);
-    if (!t)
-        return;
-    free(w->title);
-    w->title = t;
-}
-
 // Serialised layout, big-endian: magic, object count, page count, body
 // length, title length, producer length; then the offsets (u32 each), the
 // page objects (u32 each), the body, the title and the producer.

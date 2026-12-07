@@ -2031,31 +2031,6 @@ int scsi_get_bus_initiator(const scsi_t *scsi) {
     return scsi ? scsi->bus.initiator : -1;
 }
 
-uint8_t scsi_get_cmd_opcode(const scsi_t *scsi) {
-    return scsi ? scsi->cmd.opcode : 0;
-}
-
-int scsi_get_cmd_target(const scsi_t *scsi) {
-    return scsi ? (scsi->bus.target & 7) : -1;
-}
-
-uint32_t scsi_get_cmd_lba(const scsi_t *scsi) {
-    return scsi ? scsi->cmd.lba : 0;
-}
-
-// Narrowed deliberately: a transfer length is 16 bits on the wire, and the
-// field is wider only so the decode and the LOG lines do not have to cast.
-uint16_t scsi_get_cmd_tl(const scsi_t *scsi) {
-    return scsi ? (uint16_t)scsi->cmd.tl : 0;
-}
-
-uint16_t scsi_get_cmd_blk_sz(const scsi_t *scsi) {
-    if (!scsi)
-        return 0;
-    int t = scsi->bus.target & 7;
-    return scsi->devices[t].block_size;
-}
-
 bool scsi_device_present(const scsi_t *scsi, unsigned which) {
     return scsi_device_type(scsi, which) != scsi_dev_none;
 }

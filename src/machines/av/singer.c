@@ -1243,16 +1243,6 @@ void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp) {
     checkpoint_write_blob(cp, s->wav, s->wav ? s->wav_frames * SINGER_WAV_FRAME_BYTES : 0, "singer.wav");
 }
 
-// The node (see the header).
-struct object *av_singer_object(av_singer_t *self) {
-    return self ? self->object : NULL;
-}
-
-// The node (see the header).
-struct object *av_singer_audioin_object(av_singer_t *self) {
-    return self ? self->ain_object : NULL;
-}
-
 // Built by the engine (machine_build.h): the frame engine.  Its node's class
 // is the shared sound surface's, so its block is these operations' (keyed by
 // its node).
