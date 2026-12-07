@@ -7,6 +7,7 @@
   //
   // Live, it holds the newest LIMIT records and follows them; paused, or
   // when the Timeline has a window, it holds that window's.
+  import { untrack } from 'svelte';
   import Hint from '@/components/ui/Hint.svelte';
   import Select from '@/components/ui/Select.svelte';
   import TextInput from '@/components/ui/TextInput.svelte';
@@ -67,17 +68,27 @@
   let querying = false;
   let again = false;
 
-  // Re-queries when the store, the filters or the window change; one query
-  // at a time, the last change winning
+  // The filters as one value, so an effect reruns only when one changes (a
+  // new store generation rebuilds the streams array, not its contents)
+  const streamKey = $derived(streams.join(','));
+
+  // Re-queries when the filters or the window change, paused or not: the
+  // table always shows what they select, also when it first opens
   $effect(() => {
-    void meta?.generation;
-    void streams;
+    void streamKey;
     void logFilter.text;
     void logFilter.maxLevel;
     void logViews.window;
     void logViews.live;
     void logFilter.paused;
-    if (logFilter.paused) return;
+    void refresh();
+  });
+
+  // Follows new records unless paused; one query at a time, the last
+  // change winning
+  $effect(() => {
+    void meta?.generation;
+    if (untrack(() => logFilter.paused)) return;
     void refresh();
   });
 

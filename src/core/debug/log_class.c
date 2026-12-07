@@ -460,6 +460,12 @@ static DEF_METHOD(log_method_status) {
     return val_none();
 }
 
+// `log.reset()` — every class and role back to its default, filters cleared
+static DEF_METHOD(log_method_reset) {
+    log_reset_settings();
+    return val_none();
+}
+
 static const member_t log_members[] = {
     {.kind = MK_METHOD,
      .name = "set",
@@ -470,6 +476,10 @@ static const member_t log_members[] = {
      .doc = "Limit the classes under a path to records from that subtree (repeatable); no path clears",
      .method =
          {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}                                                                                                               },
+    {.kind = MK_METHOD,
+     .name = "reset",
+     .doc = "Every class and role back to its default level and sinks, and the filters cleared (log.set's and "
+            "log.filter's work undone)",                                                                            .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_reset}      },
     {.kind = MK_METHOD,
      .name = "levels",
      .doc = "The gates with a setting or a level above 0 (all=true: every gate), and the active filters",

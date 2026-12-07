@@ -61,6 +61,12 @@ assert(not gs.ok(function() return log.set{class = "no_such_cls", level = 1} end
 assert(not gs.ok(function() return log.set{class = "scsi_bus", role = "scsi_controller", level = 1} end),
        "class= and role= together are an error")
 assert(gs.try(function() return log.category end, "none") == "none", "log.category is gone")
+-- log.reset undoes every setting and filter: the defaults again
+log.set{class = "scsi_bus", level = 4}
+log.filter{path = "machine.scsi"}
+log.reset()
+assert(gate_of("scsi_bus").level == 0 and gate_of("scsi_bus").from == "default", "log.reset restores the default")
+assert(#log.levels().filters == 0, "log.reset clears the filters")
 
 -- === catalog: what the emulator can build or fit ===========================
 assert(#catalog.models > 10, "catalog.models lists the roster")

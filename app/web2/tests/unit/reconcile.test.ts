@@ -329,8 +329,9 @@ describe('one post-boot reconciliation, every path', () => {
     expect(machine.status).toBe('paused');
   });
 
-  // Shut down tears the machine down in the core and discards its autosave
-  // (S1018-39, S1018-40): the page then shows no machine, as at a first load.
+  // Shut down tears the machine down in the core, discards its autosave
+  // (S1018-39, S1018-40) and resets the log settings: the page then shows no
+  // machine, as at a first load.
   it('a shut down leaves no machine and discards its checkpoint', async () => {
     se30();
     await initEmulator(BOOT);
@@ -343,9 +344,12 @@ describe('one post-boot reconciliation, every path', () => {
     bridge.reset();
     bridge.reply('machine.shutdown', true);
     bridge.reply('checkpoint.clear', true);
+    bridge.reply('log.reset', null);
     resetToasts();
     await shutdownEmulator();
-    expect(bridge.paths()).toEqual(['machine.shutdown', 'checkpoint.clear']);
+    // The log settings go with the machine: the core's back to the
+    // defaults, the panel's copy re-read
+    expect(bridge.paths().slice(0, 3)).toEqual(['machine.shutdown', 'checkpoint.clear', 'log.reset']);
     expect(machine.status).toBe('no-machine');
     expect(machine.model).toBeNull();
     expect(machine.ram).toBeNull();

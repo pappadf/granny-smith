@@ -21,6 +21,8 @@ import { reapplyCameraSource } from '@/state/camera.svelte';
 import { reapplyMicrophoneSource } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { debug, resetDebugSections } from '@/state/debug.svelte';
+import { logViews } from '@/state/logViews.svelte';
+import { refreshLogSettings } from '@/state/logSettings.svelte';
 import { formatRamKb } from '@/lib/machine';
 import { recentLabel } from '@/lib/recentMachines';
 import { addRecentMachine } from '@/state/recent.svelte';
@@ -266,6 +268,11 @@ export async function shutdownEmulator(): Promise<void> {
   // The autosave goes before the page forgets the machine, so a view that
   // re-reads the checkpoints on that (the Checkpoints tab) finds it gone.
   const cleared = await gsEval('checkpoint.clear');
+  // The log settings go with the machine, as its other settings do: the
+  // next machine starts at the defaults (a setting made before a first boot
+  // still holds on it)
+  await gsEval('log.reset');
+  await forgetLogSettings();
   await forgetMachine();
   if (cleared === true) showNotification('Machine shut down', 'info');
   else
@@ -273,6 +280,13 @@ export async function shutdownEmulator(): Promise<void> {
       `Machine shut down, but its saved state could not be discarded: ${gsErrorText(cleared)}`,
       'warning',
     );
+}
+
+// The Logs panel's copy of the core's settings, after log.reset: the
+// loaded profile is gone with them (its logpoints went with the machine)
+async function forgetLogSettings(): Promise<void> {
+  logViews.loaded = null;
+  await refreshLogSettings();
 }
 
 // The page's copy of a machine that is gone: what reconcileUiWithMachine set,
