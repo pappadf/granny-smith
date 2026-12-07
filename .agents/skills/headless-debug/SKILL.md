@@ -117,11 +117,10 @@ mac = dofile("tests/integration/lib/mac.lua")
 
 - A Lua chunk that is not finished (`for i = 1, 3 do`) waits for more lines;
   a command line is always one line.
-- Named arguments as a Lua table work in a script file
-  (`machine.debug.logpoints.add{addr = 0x400, message = "x"}`), but on a
-  daemon line a path followed by `{` is read as argument mode and refused
-  (`positional argument after named argument`): there write `name=value`
-  words, or make it Lua (`lp = machine.debug.logpoints.add{...}`).
+- Named arguments as a Lua table (`machine.debug.logpoints.add{addr = 0x400,
+  message = "x"}`) are a Lua call, on a daemon line as in a script file; the
+  command form takes `name=value` words
+  (`machine.debug.logpoints.add addr=0x400 message=x`).
 - Formats in `F"..."` and `"..."` arguments: `${x:d}`, `${x:08x}`, `${x:5d}`,
   `${x:s}` (a `string.format` spec, `%` optional).
 - Library: `gs.try(fn, fallback)`, `gs.ok(fn)`, `gs.str(v)`, `#list`,
