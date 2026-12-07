@@ -47,10 +47,14 @@ export const LEVEL_NAMES: readonly string[] = [
   'Full detail',
 ];
 
-// A level as the UI shows it: "3 · Commands", or the number past the names
+// A level as the UI shows it: "3 · Commands"; past the named ones each
+// adds yet more detail, "7 · Full detail+"
 export function levelLabel(level: number): string {
   const name = LEVEL_NAMES[level];
-  return name ? `${level} · ${name}` : String(level);
+  if (name) return `${level} · ${name}`;
+  return level > LEVEL_NAMES.length - 1
+    ? `${level} · ${LEVEL_NAMES[LEVEL_NAMES.length - 1]}+`
+    : String(level);
 }
 
 // What a setting names: a class, a role, or every class under a path
@@ -103,6 +107,7 @@ export async function setLogStdout(target: LogTarget, on: boolean): Promise<bool
   return logSet({ ...target, stdout: on });
 }
 
+// Runs log.set with the given arguments, then re-reads the settings
 async function logSet(args: Record<string, unknown>): Promise<boolean> {
   const { gsEval, gsOk, isModuleReady } = await import('@/bus/emulator');
   if (!isModuleReady()) return false;
@@ -112,19 +117,27 @@ async function logSet(args: Record<string, unknown>): Promise<boolean> {
 }
 
 // The roles the gates carry, sorted: each with its own level (null: none
-// set, its classes at the default), how many classes carry it (on the
-// running machine when `presentOnly`), and how many of them differ from the
-// role's level (a class level of their own)
+// set, its classes at the default), the level its classes get from it
+// (`effective`: its own level, or the default 0), how many classes carry it
+// (on the running machine when `presentOnly`), and how many of them differ
+// from the role's level (a class level of their own).  A role whose setting
+// the core does not list is known by its classes: one that follows its role
+// carries the role's level
 export function roleLevels(
   rows: readonly GateRow[],
   settings: readonly RoleSetting[] = [],
   presentOnly = false,
-): { role: string; level: number | null; gates: number; differ: number }[] {
+): { role: string; level: number | null; effective: number; gates: number; differ: number }[] {
   // A tally built and dropped within the call, not reactive state
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const by = new Map<string, { gates: number; differ: number }>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const own = new Map(settings.map((s) => [s.role, s.level]));
+  // The level a class following its role has, over every gate (a role set
+  // only on another model's classes still has its level)
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const followed = new Map<string, number>();
+  for (const g of rows) if (g.role && g.from === 'role') followed.set(g.role, g.level);
   for (const g of rows) {
     if (!g.role || (presentOnly && !g.present)) continue;
     const e = by.get(g.role) ?? { gates: 0, differ: 0 };
@@ -133,6 +146,9 @@ export function roleLevels(
     by.set(g.role, e);
   }
   return [...by.entries()]
-    .map(([role, e]) => ({ role, level: own.get(role) ?? null, ...e }))
+    .map(([role, e]) => {
+      const level = own.get(role) ?? followed.get(role) ?? null;
+      return { role, level, effective: level ?? 0, ...e };
+    })
     .sort((a, b) => a.role.localeCompare(b.role));
 }

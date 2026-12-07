@@ -23,10 +23,12 @@ import {
 } from '@/logstore/lanes';
 import type { Profile } from '@/logstore/profile';
 import {
+  FT_ENUM,
   FT_U32,
   KIND_BEGIN,
   KIND_END,
   KIND_INSTANT,
+  KIND_TEXT,
   type FieldInfo,
   type SiteInfo,
   type StoreMeta,
@@ -391,6 +393,64 @@ describe('timeline lanes: contain rules', () => {
     expect(a.items.map((i) => i.seq)).toEqual(b.items.map((i) => i.seq));
   });
 
+  it('keeps the nesting when the outer lane is idle, showing it as a heading', async () => {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [CALL_B, CALL_E, CMD_B, CMD_E]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.debug.logpoints.entries[0]', cls: 'logpoint' }));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    const rec = (site: SiteInfo, source: number, span: number, time: number) =>
+      store.ingest(
+        w.record(
+          {
+            site: site.id,
+            source,
+            span,
+            parent: 0,
+            level: 2,
+            pc: 0,
+            instr: time,
+            time,
+            values: [0],
+          },
+          site.fields,
+        ),
+      );
+    rec(CALL_B, 1, 1, 100);
+    rec(CMD_B, 2, 2, 200);
+    rec(CMD_E, 2, 2, 300);
+    rec(CALL_E, 1, 1, 400);
+    rec(CMD_B, 2, 3, 500);
+    rec(CMD_E, 2, 3, 600);
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      timeline: { contain: [{ inner: { cls: 'bus' }, outer: { cls: 'logpoint', event: 'call' } }] },
+    };
+    // Both windows lay the bus lane out under the calls' lane, in its group
+    const layout = async (t0: number, t1: number) => {
+      const { plan, model } = await timeline(store, profile, t0, t1);
+      const idle = idleLanes(plan, model);
+      return {
+        idle,
+        rows: laneRows(plan, {
+          splitValues: model.splitValues,
+          nest: model.nest,
+          collapsed: new Set(),
+          hidden: idle,
+        }),
+      };
+    };
+    const busy = await layout(0, 1000);
+    const quiet = await layout(450, 700); // only the command outside every call
+    expect(quiet.idle.has('src:1')).toBe(true);
+    const pick = (rows: typeof busy.rows) =>
+      rows.map((r) => ({ key: r.key, depth: r.depth, group: r.group }));
+    expect(pick(quiet.rows)).toEqual(pick(busy.rows));
+    expect(quiet.rows.find((r) => r.key === 'src:1')!.idle).toBe(true);
+    expect(busy.rows.find((r) => r.key === 'src:1')!.idle).toBeUndefined();
+  });
+
   it('fills a label template with display names', () => {
     const site: SiteInfo = { ...CALL_B, fields: [f('sel'), f('target')] };
     const p: Profile = { v: 1, name: 't', names: { target: { '7': 'Mac' } } };
@@ -492,4 +552,175 @@ describe('timeline lanes: order and empty lanes', () => {
     const all = await timeline(store, null, 0, 400);
     expect(idleLanes(all.plan, all.model).size).toBe(0);
   });
+});
+
+describe('timeline lanes: labels and colours', () => {
+  const f = (name: string, names: string[] = []): FieldInfo => ({
+    name,
+    type: names.length ? FT_ENUM : FT_U32,
+    flags: 0,
+    width: 4,
+    names,
+  });
+  const base = { file: 'x.c', line: 1, value: '', duration: '', from: '', to: '', level: 2 };
+  const DDP: SiteInfo = {
+    ...base,
+    id: 1,
+    kind: KIND_INSTANT,
+    cls: 'appletalk',
+    event: 'ddp',
+    tmpl: '',
+    fields: [f('type', ['ddp', 'rtmp', 'nbp'])],
+  };
+  const TEXT: SiteInfo = {
+    ...base,
+    id: 2,
+    kind: KIND_TEXT,
+    cls: 'appletalk',
+    event: '',
+    tmpl: '%s',
+    fields: [],
+  };
+  const TREQ: SiteInfo = {
+    ...base,
+    id: 3,
+    kind: KIND_INSTANT,
+    cls: 'atalk_atp',
+    event: 'treq',
+    tmpl: '',
+    fields: [f('src')],
+  };
+
+  // A store with a stack's lanes: two that would both be "appletalk"
+  function stack(): LogStore {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [DDP, TEXT, TREQ]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'appletalk', cls: 'appletalk' }));
+    store.ingest(w.source({ id: 2, path: '', cls: 'appletalk' }));
+    store.ingest(w.source({ id: 3, path: 'appletalk.atp', cls: 'atalk_atp' }));
+    const rec = (site: SiteInfo, source: number, time: number, values: (number | string)[]) =>
+      store.ingest(
+        w.record(
+          { site: site.id, source, span: 0, parent: 0, level: 2, pc: 0, instr: time, time, values },
+          site.fields,
+        ),
+      );
+    rec(DDP, 1, 100, [0]);
+    rec(TEXT, 2, 150, ['hello']);
+    rec(TREQ, 3, 200, [10]);
+    rec(TREQ, 3, 300, [33]);
+    rec(DDP, 1, 400, [2]);
+    return store;
+  }
+
+  it('makes lane labels unique and split rows "<field> <value>"', async () => {
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      names: { src: { '33': 'server' } },
+      timeline: { lanes: [{ match: { cls: 'atalk_atp', event: 'treq' }, split: 'src' }] },
+    };
+    const { plan, model } = await timeline(stack(), profile, 0, 1000);
+    const labels = [...plan.lanes.values()].map((l) => l.label);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels).toContain('appletalk · ddp');
+    expect(labels).toContain('appletalk · text');
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(),
+    });
+    const sub = rows.filter((r) => r.key.includes('='));
+    expect(sub.map((r) => r.label)).toEqual(['src 10', 'src server']);
+  });
+
+  it("keeps a value's colour key domain from the store, not the window", async () => {
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      timeline: { lanes: [{ match: { cls: 'appletalk', event: 'ddp' }, colorBy: 'type' }] },
+    };
+    const store = stack();
+    const a = await timeline(store, profile, 0, 120); // ddp only
+    const b = await timeline(store, profile, 0, 1000); // ddp and nbp
+    expect(a.model.domain.values.get('type')).toEqual(['ddp', 'nbp', 'rtmp']);
+    expect(b.model.domain).toBe(b.plan.colors);
+    expect(a.model.domain.values.get('type')).toEqual(b.model.domain.values.get('type'));
+    expect(a.model.domain.lanes).toEqual(b.model.domain.lanes);
+  });
+});
+
+describe('timeline lanes: one hot lane', () => {
+  it('draws a single lane of many exceptions as density, in a live window', async () => {
+    // Program-check exceptions, all on one lane, every 13.6 µs (1.1 M in 15 s)
+    const hex = (name: string): FieldInfo => ({
+      name,
+      type: FT_U32,
+      flags: 1,
+      width: 4,
+      names: [],
+    });
+    const EXC: SiteInfo = {
+      id: 1,
+      level: 3,
+      kind: KIND_INSTANT,
+      line: 1,
+      file: 'd.c',
+      cls: 'cpu',
+      event: 'exception',
+      tmpl: 'vec={vector}',
+      value: '',
+      duration: '',
+      from: '',
+      to: '',
+      fields: ['vector', 'dar', 'pc', 'srr0', 'msr'].map(hex),
+    };
+    const w = new WireWriter();
+    const store = new LogStore();
+    store.ingest(w.site(EXC));
+    store.ingest(w.source({ id: 1, path: 'machine.cpu', cls: 'cpu' }));
+    const n = 220000; // 3 s of them
+    for (let i = 0; i < n; i++) {
+      const time = 27e9 + i * 13636;
+      store.ingest(
+        w.record(
+          {
+            site: 1,
+            source: 1,
+            span: 0,
+            parent: 0,
+            level: 3,
+            pc: 0,
+            instr: i,
+            time,
+            values: [0x700, 0, 1, 1, 0x3000],
+          },
+          EXC.fields,
+        ),
+      );
+    }
+    const meta = store.meta();
+    const plan = planLanes(meta, null);
+    const t1 = meta.tmax;
+    const t0 = t1 - 2e9;
+    // As the view asks: rows up to a limit, the rollup past a total
+    const input = await fetchTimeline(store, plan, t0, t1, meta.tmax, {
+      limit: 4200,
+      binWidth: ((t1 - t0) / 1400) * 2,
+      spanLimit: 20000,
+      total: 20000,
+    });
+    const model = buildTimeline(plan, input);
+    expect(model.items.length).toBeGreaterThan(100);
+    expect(model.items.every((i) => i.type === 'density')).toBe(true);
+    expect(idleLanes(plan, model).size).toBe(0);
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(),
+      hidden: idleLanes(plan, model),
+    });
+    expect(rows.filter((r) => r.kind === 'lane').length).toBe(1);
+  }, 60000);
 });

@@ -13,7 +13,8 @@
   // (paused).  Wheel zooms, drag or the arrow keys pan, shift-drag selects
   // a range for its totals, click selects a mark (linked with the other
   // views), hover shows the record and the screen at that time.  Lanes
-  // with nothing in the window (idle) are hidden unless asked for.
+  // with nothing in the window (idle) are hidden unless asked for.  A drag
+  // never selects the page's text.
   import {
     darkTheme,
     downloadBlob,
@@ -36,6 +37,7 @@
     fitLive,
     logViews,
     MIN_SPAN,
+    noteStoreMeta,
     selectRecord,
     selectSpan,
     setLogWindow,
@@ -72,6 +74,9 @@
   // newest liveSpan of records (logViews.shownWindow, which the Sequence
   // view shares)
   const win = $derived(shownWindow(meta));
+
+  // A Clear while a window is held goes back to Live
+  $effect(() => noteStoreMeta(meta));
 
   let collapsed = $state(new Set<string>());
   // The marks of the last window queried
@@ -204,6 +209,7 @@
     splitValues: new Map(),
     nest: new Map(),
     legend: new Map(),
+    domain: { values: new Map(), lanes: [] },
   };
 
   // What the next drawing shows
@@ -222,6 +228,7 @@
   }
 
   let frame = 0;
+  let frameTimer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
     void model;
     if (!model) void win; // the empty lanes follow the window until the first answer
@@ -232,11 +239,30 @@
     void height;
     void scrollY;
     void theme;
-    if (frame) cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
+    void canvas;
+    requestDraw();
+  });
+
+  // Draws at the next frame, of the state then.  A pending drawing is
+  // never put off again (changes faster than frames, a busy store, must
+  // not starve it), and one the browser holds back past 250 ms (frames
+  // throttled under load) runs from a timer instead
+  function requestDraw(): void {
+    if (frame) return;
+    const run = (): void => {
+      if (frame) cancelAnimationFrame(frame);
+      if (frameTimer !== null) clearTimeout(frameTimer);
       frame = 0;
+      frameTimer = null;
       draw();
-    });
+    };
+    frame = requestAnimationFrame(run);
+    frameTimer = setTimeout(run, 250);
+  }
+
+  $effect(() => () => {
+    if (frame) cancelAnimationFrame(frame);
+    if (frameTimer !== null) clearTimeout(frameTimer);
   });
 
   // Draws the canvas from the last answers
@@ -354,9 +380,13 @@
     zoom(Math.exp(ev.deltaY * 0.002), geom.x.invert(x));
   }
 
-  // Starts a pan, or a range with shift; a group's heading folds
+  // Starts a pan, or a range with shift; a group's heading folds.  The
+  // press never starts a text selection (a shift-drag would select the
+  // panel's text otherwise)
   function onDown(ev: PointerEvent): void {
     if (!geom || !win || ev.button !== 0) return;
+    ev.preventDefault();
+    window.getSelection()?.removeAllRanges();
     canvas?.focus();
     const { x, y } = local(ev);
     // A group's heading folds its lanes
@@ -590,8 +620,9 @@
     );
   }
 
-  // The help popover: what the pointer and the keys do
+  // The help popover, anchored under its button: what the pointer and the keys do
   let helpOpen = $state(false);
+  let helpBtn = $state<HTMLElement | null>(null);
   const HELP = [
     { keys: 'Wheel, + / −', does: 'Zoom in or out (the wheel about the pointer)' },
     { keys: 'Drag, ← / →, sideways scroll', does: 'Pan' },
@@ -631,9 +662,11 @@
     {/if}
     <Button
       size="sm"
-      onclick={() => (helpOpen = true)}
+      bind:ref={helpBtn}
+      onclick={() => (helpOpen = !helpOpen)}
       aria-label="Timeline controls"
       aria-haspopup="dialog"
+      aria-expanded={helpOpen}
       title="Mouse and keyboard controls"
     >
       ?
@@ -650,6 +683,7 @@
   <Modal
     open={helpOpen}
     variant="popover"
+    anchor={helpBtn}
     title="Timeline controls"
     closeButton
     onClose={() => (helpOpen = false)}
@@ -677,8 +711,16 @@
         onpointermove={onMove}
         onpointerup={onUp}
         onpointerleave={() => (pointer = null)}
+        onmousedown={(e) => e.preventDefault()}
         onkeydown={onKey}
       ></canvas>
+      {#if model && logViews.window && !model.items.length && !model.counters.length && !model.markers.length}
+        <div class="tl-empty">
+          <Hint>
+            No records in this window; <strong>✕</strong> on the time range goes back to Live.
+          </Hint>
+        </div>
+      {/if}
       {#each thumbs as t (t.key)}
         <img class="tl-thumb" src={t.url} alt="" style="left: {t.left}px; top: {t.top}px" />
       {/each}
@@ -810,10 +852,23 @@
     min-height: 0;
     overflow: hidden;
     background: var(--gs-surface-app);
+    user-select: none;
   }
   .plot-surface {
     display: block;
     touch-action: none;
+    user-select: none;
+  }
+  .tl-empty {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: var(--gs-space-1) var(--gs-space-2);
+    background: var(--gs-surface-app);
+    border: var(--gs-border-width) solid var(--gs-border-subtle);
+    border-radius: var(--gs-radius-sm);
+    pointer-events: none;
   }
   .tl-thumb {
     position: absolute;

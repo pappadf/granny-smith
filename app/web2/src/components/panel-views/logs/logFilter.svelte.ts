@@ -138,3 +138,8 @@ export function filterParts(): string[] {
   if (logFilter.text) out.push(`text “${logFilter.text}”`);
   return out;
 }
+
+// A count as the Logs panel shows it everywhere: grouped, "2,394"
+export function formatCount(n: number): string {
+  return n.toLocaleString('en-US');
+}

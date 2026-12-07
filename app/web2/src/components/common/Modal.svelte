@@ -36,18 +36,33 @@
     actions,
   }: Props = $props();
 
-  // Anchored: placed under the anchor, kept inside the window
+  // Anchored: placed under the anchor (or above it when there is more room
+  // there), kept inside the window
   const anchored = $derived(variant === 'popover' && !!anchor);
   let pos = $state({ top: 0, left: 0 });
+  // The gap to the anchor and to the window's edges
+  const GAP = 4;
+  const EDGE = 8;
 
-  // Where the anchored card goes: under the anchor's left edge
+  // Where the anchored card goes: under the anchor's left edge when it fits
+  // there, otherwise on the side with more room, its height capped to that
+  // room (its body scrolls)
   function place(): void {
-    if (!anchor) return;
+    if (!anchor || !card) return;
     const r = anchor.getBoundingClientRect();
-    const w = card?.offsetWidth ?? 0;
+    // Its natural height, uncapped
+    card.style.maxHeight = 'none';
+    const h = card.offsetHeight;
+    const w = card.offsetWidth;
+    const below = window.innerHeight - r.bottom - GAP - EDGE;
+    const above = r.top - GAP - EDGE;
+    const under = h <= below || below >= above;
+    const room = Math.max(0, under ? below : above);
+    const shown = Math.min(h, room);
+    card.style.maxHeight = `${Math.floor(room)}px`;
     pos = {
-      top: Math.round(r.bottom + 4),
-      left: Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8))),
+      top: Math.round(under ? r.bottom + GAP : r.top - GAP - shown),
+      left: Math.round(Math.max(EDGE, Math.min(r.left, window.innerWidth - w - EDGE))),
     };
   }
 
@@ -63,9 +78,16 @@
       if (t instanceof Element && t.closest('.context-menu')) return;
       if (dismissible) onClose?.();
     };
+    // New content (another tab, a longer list) is placed again
+    let ro: ResizeObserver | null = null;
+    if (card && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => place());
+      ro.observe(card);
+    }
     window.addEventListener('resize', onResize);
     document.addEventListener('pointerdown', onDown, true);
     return () => {
+      ro?.disconnect();
       window.removeEventListener('resize', onResize);
       document.removeEventListener('pointerdown', onDown, true);
     };
@@ -76,6 +98,7 @@
   const FOCUSABLE =
     'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
+  // A click on the backdrop itself (not the card) dismisses it
   function handleBackdropClick(e: MouseEvent) {
     if (e.target === e.currentTarget && dismissible) onClose?.();
   }
@@ -83,6 +106,11 @@
   $effect(() => {
     if (!open || !dismissible) return;
     const onKey = (e: KeyboardEvent) => {
+      // Esc in a menu opened from inside the card (a row's ⋯, a select's
+      // list) closes only the menu: the menu handles it first (and may be
+      // gone already), marking it handled
+      if (e.key === 'Escape' && (e.defaultPrevented || document.querySelector('.context-menu')))
+        return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose?.();
@@ -101,12 +129,15 @@
   });
 
   // Focus moves into the card when it opens (unless a field inside took
-  // it already) and back to where it was when it closes.
+  // it already): to its field marked data-autofocus (a popover's search),
+  // else the card; and back to where it was when it closes.
   $effect(() => {
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
     void tick().then(() => {
-      if (card && !card.contains(document.activeElement)) card.focus();
+      if (!card || card.contains(document.activeElement)) return;
+      const field = card.querySelector<HTMLElement>('[data-autofocus]');
+      (field ?? card).focus();
     });
     return () => {
       // Only when nothing else took focus meanwhile.
@@ -175,7 +206,9 @@
     aria-modal="false"
     aria-label={label ?? title}
     tabindex="-1"
-    style="top: {pos.top}px; left: {pos.left}px"
+    style:top="{pos.top}px"
+    style:left="{pos.left}px"
+    onkeydown={trapTab}
   >
     {@render cardBody()}
   </div>
@@ -259,6 +292,19 @@
   .gs-modal--anchored {
     position: fixed;
     z-index: var(--gs-z-popover);
+  }
+  /* Capped to the room beside its anchor: the body takes what is left after
+     the title, and a list in it scrolls (or the body itself) */
+  .gs-modal--anchored[data-variant='popover'] {
+    max-height: none;
+    overflow: hidden;
+  }
+  .gs-modal--anchored .gs-modal__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
   }
   .gs-modal__header {
     display: flex;

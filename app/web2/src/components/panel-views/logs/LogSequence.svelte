@@ -4,7 +4,10 @@
   // A depth control chooses how deep in the span nesting to draw; clicking
   // an arrow selects it (linked with the Timeline) and expands or folds
   // its children alone.  Time is to scale or compressed.  Past ARROW_LIMIT
-  // arrows it asks to narrow the window instead of drawing.
+  // arrows it asks to narrow the window instead of drawing.  Guest calls
+  // (logpoint call spans, a contain rule's outer spans) are messages on a
+  // column of their own, with the commands they contain nested under them.
+  // Live, a window holding no message widens to the newest LIVE_MESSAGES.
   import {
     darkTheme,
     downloadBlob,
@@ -27,13 +30,21 @@
     selectRecord,
     selectSpan,
     sequenceSettings as settings,
+    noteStoreMeta,
     shownWindow,
   } from '@/state/logViews.svelte';
   import { resolved } from '@/state/appearance.svelte';
   import { readToken } from '@/lib/tokens';
   import type { SequenceRow } from '@/logstore/store';
   import { formatTime } from '@/logstore/render';
-  import { buildSequence, formatGap, type SeqItem } from '@/logstore/sequence';
+  import {
+    buildSequence,
+    callRows,
+    callStreams,
+    formatGap,
+    mergeRows,
+    type SeqItem,
+  } from '@/logstore/sequence';
   import {
     bodyHeight,
     drawSequence,
@@ -48,6 +59,8 @@
   const ARROW_LIMIT = 400;
   // The most records asked of the store
   const ROW_LIMIT = 20000;
+  // Live, the newest messages shown when the live window holds none
+  const LIVE_MESSAGES = 100;
 
   const meta = $derived(logStore.meta);
   const profile = $derived(activeProfile());
@@ -72,6 +85,11 @@
 
   let rows = $state<SequenceRow[]>([]);
   let truncated = $state(false);
+  // Live, the stretch drawn when it was widened to the newest messages
+  let widened = $state<{ t0: number; t1: number } | null>(null);
+
+  // A Clear while a window is held goes back to Live
+  $effect(() => noteStoreMeta(meta));
   let querying = false;
   let again = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -80,6 +98,7 @@
   $effect(() => {
     void meta?.generation;
     void win;
+    void profile;
     if (timer !== null) return;
     timer = setTimeout(
       () => {
@@ -102,13 +121,47 @@
         again = false;
         lastQuery = Date.now();
         const w = win;
-        if (!w) {
+        const m = meta;
+        if (!w || !m) {
           rows = [];
+          widened = null;
           continue;
         }
-        const r = await logQuery.sequence({ t0: w.t0, t1: w.t1, limit: ROW_LIMIT });
-        rows = r.rows;
+        let span = w;
+        let r = await logQuery.sequence({ t0: w.t0, t1: w.t1, limit: ROW_LIMIT });
+        let wide: { t0: number; t1: number } | null = null;
+        // Live, a short window often holds no message: the newest ones instead
+        if (!r.rows.length && !logViews.window) {
+          const ids = m.streams
+            .filter((st) => {
+              const site = m.sites.find((x) => x.id === st.site);
+              return !!site && !!(site.from || site.to);
+            })
+            .map((st) => st.id);
+          const last = ids.length
+            ? await logQuery.rows({ streams: ids, limit: LIVE_MESSAGES, anchor: 'end' })
+            : [];
+          if (last.length) {
+            const times = last.map((x) => x.time);
+            wide = { t0: Math.min(...times), t1: Math.max(w.t1, ...times) };
+            span = wide;
+            r = await logQuery.sequence({ t0: wide.t0, t1: wide.t1, limit: ROW_LIMIT });
+          }
+        }
+        // The guest's calls in the same stretch, as messages of their own
+        const calls = callStreams(m, profile);
+        const spans = calls.length
+          ? await logQuery.spansIn({
+              t0: span.t0,
+              t1: span.t1,
+              streams: calls,
+              limit: ROW_LIMIT,
+              withValues: true,
+            })
+          : [];
+        rows = spans.length ? mergeRows(r.rows, callRows(spans, span.t1)) : r.rows;
         truncated = r.truncated;
+        widened = wide;
       } while (again);
     } finally {
       querying = false;
@@ -172,7 +225,9 @@
     void theme;
     void logViews.selection;
     void canvas;
-    if (frame) cancelAnimationFrame(frame);
+    // One drawing per frame, of the state then: a pending one is never
+    // put off again, so changes faster than frames cannot starve it
+    if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (!canvas || !drawable) return;
@@ -244,12 +299,13 @@
 
   // Saves the drawing as SVG or PNG
   async function save(kind: 'svg' | 'png'): Promise<void> {
-    if (!model || !drawable || !win) return;
+    const w = widened ?? win;
+    if (!model || !drawable || !w) return;
     const sc: SequenceScene = { ...scene(), selection: { span: null, seq: null } };
     const t = exportDark ? darkTheme : lightTheme;
     const p = profile ? `${profile.name}: ` : '';
     const title = exportGuides
-      ? `${p}sequence, ${formatTime(win.t0)} – ${formatTime(win.t1)} s of guest time`
+      ? `${p}sequence, ${formatTime(w.t0)} – ${formatTime(w.t1)} s of guest time`
       : undefined;
     const sz = exportSize(sc, { theme: t, title, legend: exportGuides, width: 800 });
     const opts = { ...sz, theme: t, transparent: exportTransparent, title, legend: exportGuides };
@@ -257,7 +313,7 @@
       s: Parameters<typeof drawSequence>[0],
       ctx: { theme: Theme; title?: string; legend: boolean },
     ) => void drawSequence(s, sc, ctx);
-    const name = `sequence-${Math.round(win.t0 / 1e6)}ms`;
+    const name = `sequence-${Math.round(w.t0 / 1e6)}ms`;
     if (kind === 'svg') downloadBlob(svgBlob(exportSvg(fn, opts)), `${name}.svg`);
     else downloadBlob(await exportPng(fn, opts, 2), `${name}.png`);
   }
@@ -329,7 +385,10 @@
       size="sm"
     />
     <span class="seq-status">
-      {#if win}
+      {#if widened}
+        last {LIVE_MESSAGES} messages, {formatTime(widened.t0)} – {formatTime(widened.t1)} s (none in
+        the live window) · {model?.arrows ?? 0} arrows
+      {:else if win}
         {formatTime(win.t0)} – {formatTime(win.t1)} s · {model?.arrows ?? 0} arrows{truncated
           ? ` · first ${ROW_LIMIT} records`
           : ''}
@@ -351,7 +410,7 @@
     {:else if model.tooMany}
       <Hint inset="view">
         {model.arrows} arrows in this window, more than {ARROW_LIMIT} can be read. Narrow the window on
-        the Timeline, or reduce the depth.
+        the Timeline{model.depth > model.minDepth ? ', or reduce the depth' : ''}.
       </Hint>
     {:else}
       <canvas

@@ -49,7 +49,23 @@
   });
 
   let find = $state('');
+  // The tab's search (or path) field: it takes the focus when it appears
+  // while the popover itself has it (the rows arrive after it opens)
+  let field = $state<HTMLInputElement | null>(null);
+  $effect(() => {
+    const el = field;
+    if (!open || !el) return;
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && at.classList.contains('gs-modal')) el.focus();
+  });
   let allModels = $state(false);
+
+  // Before any machine is booted only "All models" lists anything
+  const noMachine = $derived(machine.status === 'no-machine' && !allModels);
+  // The gates listed: the running machine's, or every one with All models
+  const listed = $derived(
+    noMachine ? [] : allModels ? logSettings.gates : logSettings.gates.filter((g) => g.present),
+  );
 
   // Matches the search text
   function matches(...names: (string | null | undefined)[]): boolean {
@@ -66,13 +82,13 @@
   }
 
   const gates = $derived(
-    logSettings.gates
-      .filter((g) => (allModels || g.present) && matches(g.gate, g.role, ...g.classes))
+    listed
+      .filter((g) => matches(g.gate, g.role, ...g.classes))
       .map((g) => ({ ...g, name: g.classes.join(', ') || g.gate }))
       .sort(byLevel),
   );
   const roles = $derived(
-    roleLevels(logSettings.gates, logSettings.roles, !allModels)
+    roleLevels(noMachine ? [] : logSettings.gates, logSettings.roles, !allModels)
       .filter((r) => matches(r.role))
       .map((r) => ({ ...r, name: r.role }))
       .sort(byLevel),
@@ -163,46 +179,70 @@
       A part is a job a machine's chip does, whichever chip it is: the SCSI controller is the 53C96
       on a Quadra and the MESH on a Power Mac. A class with a level of its own keeps it.
     </Hint>
-    <TextInput size="sm" placeholder="Find a part" bind:value={find} aria-label="Find a part" />
+    <TextInput
+      size="sm"
+      placeholder="Find a part"
+      bind:value={find}
+      aria-label="Find a part"
+      data-autofocus
+      bind:ref={field}
+    />
     <ul class="lv-list">
       {#each roles as r (r.role)}
+        {@const meta = `${r.gates === 1 ? '1 class' : `${r.gates.toLocaleString()} classes`}${
+          r.differ ? ` · ${r.differ.toLocaleString()} with its own level` : ''
+        }`}
         <li class="lv-row">
-          <span class="lv-name">
-            {r.role}
-            <span class="lv-meta">
-              {r.gates === 1 ? '1 class' : `${r.gates} classes`}{r.differ
-                ? ` · ${r.differ} with its own level`
-                : ''}
-            </span>
+          <span class="lv-name" title={`${r.role}: ${meta}`}>
+            <span class="lv-key">{r.role}</span>
+            <span class="lv-meta">{meta}</span>
           </span>
           <Select
             size="inline"
             value={r.level === null ? 'inherit' : String(r.level)}
             onchange={(e) => void onLevel({ role: r.role }, e)}
             aria-label={`Level for ${r.role}`}
+            title={`Its classes without a level of their own are at ${
+              r.level === null ? 'the default, 0' : levelLabel(r.effective)
+            }`}
           >
             <option value="inherit">Default (0)</option>
+            {#if r.level !== null && !LEVELS.includes(r.level)}
+              <option value={String(r.level)}>{levelLabel(r.level)}</option>
+            {/if}
             {#each LEVELS as l (l)}<option value={String(l)}>{levelLabel(l)}</option>{/each}
           </Select>
         </li>
       {:else}
-        <li class="lv-empty">No part matches.</li>
+        <li class="lv-empty">
+          {noMachine ? 'Boot a machine, or tick All models to see every part.' : 'No part matches.'}
+        </li>
       {/each}
     </ul>
   {:else if tab === 'class'}
     <Hint as="p" class="lv-hint">
       Each kind of chip or device. Its level holds for every one of it in the machine.
     </Hint>
-    <TextInput size="sm" placeholder="Find a class" bind:value={find} aria-label="Find a class" />
+    <TextInput
+      size="sm"
+      placeholder="Find a class"
+      bind:value={find}
+      aria-label="Find a class"
+      data-autofocus
+      bind:ref={field}
+    />
     <ul class="lv-list">
       {#each gates as g (g.gate)}
+        {@const meta = [
+          g.role && g.role !== g.name ? `part ${g.role}` : '',
+          g.from === 'role' ? 'level from its part' : g.from === 'class' ? 'own level' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         <li class="lv-row">
-          <span class="lv-name" title={g.classes.join(', ')}>
-            {g.name}
-            {#if g.role}<span class="lv-meta">{g.role}</span>{/if}
-            {#if g.from !== 'default'}
-              <span class="lv-meta lv-from">{g.from === 'role' ? 'from its part' : 'own'}</span>
-            {/if}
+          <span class="lv-name" title={meta ? `${g.name}: ${meta}` : g.name}>
+            <span class="lv-key">{g.name}</span>
+            {#if meta}<span class="lv-meta">{meta}</span>{/if}
           </span>
           <Select
             size="inline"
@@ -211,7 +251,7 @@
             aria-label={`Level for ${g.name}`}
           >
             {#if !LEVELS.includes(g.level)}
-              <option value={String(g.level)}>{g.level} · Everything</option>
+              <option value={String(g.level)}>{levelLabel(g.level)}</option>
             {/if}
             {#each LEVELS as l (l)}<option value={String(l)}>{levelLabel(l)}</option>{/each}
           </Select>
@@ -225,7 +265,11 @@
           />
         </li>
       {:else}
-        <li class="lv-empty">No class matches.</li>
+        <li class="lv-empty">
+          {noMachine
+            ? 'Boot a machine, or tick All models to see every class.'
+            : 'No class matches.'}
+        </li>
       {/each}
     </ul>
   {:else}
@@ -241,6 +285,8 @@
         list="lv-paths"
         bind:value={pathText}
         aria-label="Object path"
+        data-autofocus
+        bind:ref={field}
       />
       <datalist id="lv-paths">
         {#each pathChoices as p (p)}<option value={p}></option>{/each}
@@ -271,11 +317,15 @@
     justify-content: space-between;
     gap: var(--gs-space-2);
   }
+  /* Shrinks first when the popover is capped to the room beside its
+     button, scrolling inside */
   .lv-list {
     list-style: none;
     margin: var(--gs-space-1) 0 0;
     padding: 0;
-    max-height: 40vh;
+    flex: 1 1 auto;
+    min-height: 4em;
+    max-height: 50vh;
     overflow-y: auto;
   }
   .lv-row {
@@ -285,9 +335,15 @@
     padding: var(--gs-space-0-5) 0;
     font-size: var(--gs-font-size-sm);
   }
+  /* The name, and under it what the row's count or origin is: the second
+     line wraps rather than being cut */
   .lv-name {
     flex: 1 1 auto;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .lv-key {
     font-family: var(--gs-font-mono);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -297,7 +353,7 @@
     color: var(--gs-text-muted);
     font-family: var(--gs-font-ui);
     font-size: var(--gs-font-size-xs);
-    margin-left: var(--gs-space-1);
+    line-height: var(--gs-line-height-base);
   }
   .lv-empty {
     color: var(--gs-text-muted);

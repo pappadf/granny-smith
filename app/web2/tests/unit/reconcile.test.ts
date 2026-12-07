@@ -329,9 +329,10 @@ describe('one post-boot reconciliation, every path', () => {
     expect(machine.status).toBe('paused');
   });
 
-  // Shut down tears the machine down in the core, discards its autosave
-  // (S1018-39, S1018-40) and resets the log settings: the page then shows no
-  // machine, as at a first load.
+  // Shut down tears the machine down in the core and discards its autosave
+  // (S1018-39, S1018-40): the page then shows no machine, as at a first
+  // load.  The log settings are reset on the core's machine_shut_down event
+  // (below), not here.
   it('a shut down leaves no machine and discards its checkpoint', async () => {
     se30();
     await initEmulator(BOOT);
@@ -344,16 +345,10 @@ describe('one post-boot reconciliation, every path', () => {
     bridge.reset();
     bridge.reply('machine.shutdown', true);
     bridge.reply('checkpoint.clear', true);
-    bridge.reply('log.reset', null);
     resetToasts();
     await shutdownEmulator();
-    // The log settings go with the machine: the core's back to the
-    // defaults, the panel's copy re-read
-    expect(bridge.paths().slice(0, 3)).toEqual([
-      'machine.shutdown',
-      'checkpoint.clear',
-      'log.reset',
-    ]);
+    expect(bridge.paths().slice(0, 2)).toEqual(['machine.shutdown', 'checkpoint.clear']);
+    expect(bridge.paths()).not.toContain('log.reset');
     expect(machine.status).toBe('no-machine');
     expect(machine.model).toBeNull();
     expect(machine.ram).toBeNull();
@@ -361,6 +356,23 @@ describe('one post-boot reconciliation, every path', () => {
     expect(machine.drives).toEqual({ hd: false, fd: false, cd: false });
     expect(images.mounted).toEqual({});
     expect(toasts.active.map((t) => t.msg)).toContain('Machine shut down');
+  });
+
+  // However the machine went (the toolbar, machine.shutdown in the
+  // Terminal), the core says machine_shut_down: the log settings go back to
+  // their defaults once and the loaded profile is forgotten
+  it('the machine_shut_down event resets the logging once', async () => {
+    const { dispatchCoreEvent } = await import('@/bus/emulator');
+    const { EVT_STATE } = await import('@/bus/mailbox');
+    const { logViews } = await import('@/state/logViews.svelte');
+    logViews.loaded = { profile: { v: 1, name: 'x' } } as unknown as typeof logViews.loaded;
+    bridge.reset();
+    bridge.reply('log.reset', null);
+    bridge.reply('log.levels', { gates: [], roles: [], filters: [] });
+    dispatchCoreEvent(EVT_STATE, '{"event":"machine_shut_down"}');
+    await vi.waitFor(() => expect(bridge.paths()).toContain('log.levels'));
+    expect(bridge.paths().filter((p) => p === 'log.reset')).toHaveLength(1);
+    expect(logViews.loaded).toBeNull();
   });
 
   it('a refused shut down changes nothing and says why', async () => {

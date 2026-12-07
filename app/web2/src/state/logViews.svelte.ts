@@ -23,8 +23,11 @@ interface LogViewsState {
   // Live, the Timeline shows every record held (Fit) rather than the newest
   // stretch, still following new ones; a zoom or pan, or followLive, ends it
   liveFit: boolean;
-  // Live, the stretch of newest guest time shown (ns); a zoom sets it
+  // Live, the stretch of newest guest time shown (ns)
   liveSpan: number;
+  // Whether Live showed every record held (Fit) when a zoom or pan left
+  // it: going back to Live returns to that, not to the zoomed width
+  resumeFit: boolean;
   selection: LogSelection;
   loaded: LoadedProfile | null;
   settingsOpen: boolean; // the Levels popover
@@ -36,6 +39,7 @@ export const logViews: LogViewsState = $state({
   live: true,
   liveFit: false,
   liveSpan: 2e9,
+  resumeFit: false,
   selection: { span: null, seq: null, stream: null },
   loaded: null,
   settingsOpen: false,
@@ -43,6 +47,9 @@ export const logViews: LogViewsState = $state({
 
 // The narrowest window (ns)
 export const MIN_SPAN = 1e3;
+
+// The stretch of newest guest time Live shows (ns)
+export const DEFAULT_LIVE_SPAN = 2e9;
 
 // The window every view shows: the shared one, else (live) every record
 // held under Fit, or the newest liveSpan of records -- the Timeline's, so
@@ -105,19 +112,35 @@ export function selectRecord(
   logViews.selection = { span, seq, stream };
 }
 
-// Sets the shared window (the Timeline's zoom or pan): no longer live
+// Sets the shared window (the Timeline's zoom or pan): no longer live; the
+// live span stays as it was, for the way back to Live
 export function setLogWindow(t0: number, t1: number): void {
+  if (!logViews.window) logViews.resumeFit = logViews.liveFit;
   logViews.window = { t0, t1 };
-  logViews.liveSpan = t1 - t0;
   logViews.live = false;
   logViews.liveFit = false;
 }
 
-// Follows the newest records again
+// Follows the newest records again: the default live span, or every
+// record held when Fit was on before the zoom
 export function followLive(): void {
   logViews.window = null;
   logViews.live = true;
-  logViews.liveFit = false;
+  logViews.liveFit = logViews.resumeFit;
+  logViews.liveSpan = DEFAULT_LIVE_SPAN;
+  logViews.resumeFit = false;
+}
+
+// The record count the views last saw, to notice a Clear
+let lastRecords = 0;
+
+// Notes the store's meta: when it holds fewer records than before (the
+// panel's Clear, a new run) while a window is held, goes back to Live, so
+// the views follow the records to come instead of an emptied stretch
+export function noteStoreMeta(meta: Pick<StoreMeta, 'records'> | null): void {
+  const n = meta?.records ?? 0;
+  if (n < lastRecords && logViews.window) followLive();
+  lastRecords = n;
 }
 
 // Live, shows every record held while still following new ones
@@ -125,4 +148,5 @@ export function fitLive(): void {
   logViews.window = null;
   logViews.live = true;
   logViews.liveFit = true;
+  logViews.resumeFit = false;
 }

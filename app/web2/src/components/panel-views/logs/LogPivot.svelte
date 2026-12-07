@@ -183,8 +183,8 @@
       [
         { label: 'CSV', icon: 'download', action: a.exportCsv },
         { sep: true },
-        { label: 'SVG image', icon: 'download', action: a.exportSvg },
-        { label: 'PNG image', icon: 'download', action: () => void a.exportPng() },
+        { label: 'SVG', icon: 'download', action: a.exportSvg },
+        { label: 'PNG', icon: 'download', action: () => void a.exportPng() },
       ],
       r.left,
       r.bottom,
@@ -216,10 +216,10 @@
     onclick={(e: MouseEvent) => exportMenu(e, a)}
     disabled={!a.canExport}
     aria-haspopup="menu"
-    aria-label="Export pivot"
-    title="Save the pivot as CSV or as an image"
+    aria-label="Save table"
+    title="Save the pivot table as CSV, or as an SVG or PNG image"
   >
-    Export ▾
+    Save table ▾
   </Button>
 {/snippet}
 

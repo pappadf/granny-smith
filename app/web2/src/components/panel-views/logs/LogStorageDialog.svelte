@@ -11,6 +11,7 @@
   import { logStore, setLogCountOnly, setLogStoreSettings } from '@/state/logStore.svelte';
   import { LogStore } from '@/logstore/store';
   import { KIND_END } from '@/logstore/types';
+  import { formatCount } from './logFilter.svelte';
 
   interface Props {
     open: boolean;
@@ -51,102 +52,124 @@
 </script>
 
 <Modal {open} title="Storage" label="Log storage" closeButton {onClose}>
-  {#if meta}
-    <div class="st-settings">
-      <label>
-        Records
-        <Select
-          size="inline"
-          value={String(meta.settings.rawBudget / MB)}
-          onchange={(e) => setLogStoreSettings({ rawBudget: budget(e) })}
-          aria-label="Budget for records"
-        >
-          {#each [32, 64, 128, 256, 512, 1024] as n (n)}<option value={String(n)}>
-              {n} MB
-            </option>{/each}
-        </Select>
-      </label>
-      <label>
-        Counts
-        <Select
-          size="inline"
-          value={String(meta.settings.rollupBudget / MB)}
-          onchange={(e) => setLogStoreSettings({ rollupBudget: budget(e) })}
-          aria-label="Budget for counts"
-        >
-          {#each [8, 16, 32, 64, 128] as n (n)}<option value={String(n)}>{n} MB</option>{/each}
-        </Select>
-      </label>
-      <label>
-        When full, keep
-        <Select
-          size="inline"
-          value={meta.settings.keep}
-          onchange={(e) =>
-            setLogStoreSettings({
-              keep: (e.currentTarget as HTMLSelectElement).value as 'newest' | 'oldest',
-            })}
-          aria-label="Which records to keep when full"
-        >
-          <option value="newest">the newest</option>
-          <option value="oldest">the oldest</option>
-        </Select>
-      </label>
-    </div>
-    <Hint as="p" class="st-hint">
-      Holding {(meta.rawBytes / MB).toFixed(1)} MB of records and {(meta.rollupBytes / MB).toFixed(
-        1,
-      )} MB of counts; {meta.records} records this run{meta.lost
-        ? `, ${meta.lost} unreadable`
-        : ''}. The counts behind the Timeline's density and the Pivot's time bins cover the whole
-      run after records are dropped. A count-only stream keeps its counts and no records.
-    </Hint>
-    {#if streamRows.length}
-      <div class="st-scroll">
-        <table class="st-streams">
-          <thead>
-            <tr>
-              <th>Source</th>
-              <th>Event</th>
-              <th>Sent</th>
-              <th>Held</th>
-              <th title="Dropped when the store was full">Dropped</th>
-              <th title="Counted, not kept (Count only)">Counted</th>
-              <th>Count only</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each streamRows as s (s.st.id)}
-              <tr>
-                <td class="st-name st-src" title={s.source}><bdi>{s.source}</bdi></td>
-                <td class="st-name" title={s.event}>{s.event}</td>
-                <td>{s.st.emitted}</td>
-                <td>{s.st.stored}</td>
-                <td>{s.st.dropped}</td>
-                <td>{s.st.counted}</td>
-                <td>
-                  <Checkbox
-                    size="sm"
-                    checked={s.st.countOnly}
-                    onchange={(v: boolean) => setLogCountOnly([s.key], v)}
-                    title={`Count only: ${s.source} ${s.event}`}
-                  />
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+  <div class="st-body">
+    {#if meta}
+      <div class="st-settings">
+        <label>
+          Records
+          <Select
+            size="inline"
+            value={String(meta.settings.rawBudget / MB)}
+            onchange={(e) => setLogStoreSettings({ rawBudget: budget(e) })}
+            aria-label="Budget for records"
+          >
+            {#each [32, 64, 128, 256, 512, 1024] as n (n)}<option value={String(n)}>
+                {n} MB
+              </option>{/each}
+          </Select>
+        </label>
+        <label>
+          Counts
+          <Select
+            size="inline"
+            value={String(meta.settings.rollupBudget / MB)}
+            onchange={(e) => setLogStoreSettings({ rollupBudget: budget(e) })}
+            aria-label="Budget for counts"
+          >
+            {#each [8, 16, 32, 64, 128] as n (n)}<option value={String(n)}>{n} MB</option>{/each}
+          </Select>
+        </label>
+        <label>
+          When full, keep
+          <Select
+            size="inline"
+            value={meta.settings.keep}
+            onchange={(e) =>
+              setLogStoreSettings({
+                keep: (e.currentTarget as HTMLSelectElement).value as 'newest' | 'oldest',
+              })}
+            aria-label="Which records to keep when full"
+          >
+            <option value="newest">the newest</option>
+            <option value="oldest">the oldest</option>
+          </Select>
+        </label>
       </div>
+      <Hint as="p" class="st-hint">
+        Holding {(meta.rawBytes / MB).toFixed(1)} MB of records and {(
+          meta.rollupBytes / MB
+        ).toFixed(1)} MB of counts; {formatCount(meta.records)} records this run{meta.lost
+          ? `, ${formatCount(meta.lost)} unreadable`
+          : ''}. The counts behind the Timeline's density and the Pivot's time bins cover the whole
+        run after records are dropped. A count-only stream keeps its counts and no records.
+      </Hint>
+      {#if streamRows.length}
+        <div class="st-scroll">
+          <table class="st-streams">
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>Event</th>
+                <th>Sent</th>
+                <th>Held</th>
+                <th title="Dropped when the store was full">Dropped</th>
+                <th
+                  class="st-only"
+                  title="Keep only the stream's counts, not its records; the number is how many were counted and not kept"
+                >
+                  Keep counts only
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each streamRows as s (s.st.id)}
+                <tr>
+                  <td class="st-name st-src" title={s.source}><bdi>{s.source}</bdi></td>
+                  <td class="st-name" title={s.event}>{s.event}</td>
+                  <td>{formatCount(s.st.emitted)}</td>
+                  <td>{formatCount(s.st.stored)}</td>
+                  <td>{formatCount(s.st.dropped)}</td>
+                  <td class="st-only">
+                    <span class="st-only-cell">
+                      <Checkbox
+                        size="sm"
+                        checked={s.st.countOnly}
+                        onchange={(v: boolean) => setLogCountOnly([s.key], v)}
+                        title={`Keep counts only: ${s.source} ${s.event}`}
+                      />
+                      {#if s.st.counted}<span
+                          class="st-counted"
+                          title={`${formatCount(s.st.counted)} counted, not kept`}
+                        >
+                          {formatCount(s.st.counted)}
+                        </span>{/if}
+                    </span>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    {:else}
+      <Hint as="p" class="st-hint">No records yet.</Hint>
     {/if}
-  {:else}
-    <Hint as="p" class="st-hint">No records yet.</Hint>
-  {/if}
+  </div>
   {#snippet actions()}
     <Button onclick={onClose}>Done</Button>
   {/snippet}
 </Modal>
 
 <style>
+  /* The dialog widens to fit the streams table (within the window) */
+  :global(.gs-modal:has(> .gs-modal__body > .st-body)) {
+    max-width: min(92vw, 720px);
+  }
+  .st-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
   .st-settings {
     display: flex;
     flex-wrap: wrap;
@@ -186,9 +209,21 @@
   .st-streams th:nth-child(-n + 2) {
     text-align: left;
   }
+  .st-streams th.st-only,
+  .st-streams td.st-only {
+    text-align: left;
+  }
+  .st-only-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--gs-space-1);
+  }
+  .st-counted {
+    color: var(--gs-text-muted);
+  }
   .st-name {
     font-family: var(--gs-font-mono);
-    max-width: 11em;
+    max-width: 14em;
     overflow: hidden;
     text-overflow: ellipsis;
   }

@@ -6,8 +6,25 @@
 import { describe, expect, it } from 'vitest';
 import { LogStore } from '@/logstore/store';
 import { demoMessages } from '@/logstore/demo';
-import { buildSequence, formatGap } from '@/logstore/sequence';
+import {
+  buildSequence,
+  CALL_LABEL,
+  callRows,
+  callStreams,
+  formatGap,
+  mergeRows,
+} from '@/logstore/sequence';
 import type { Profile } from '@/logstore/profile';
+import { WireWriter } from '@/logstore/wire';
+import {
+  FT_STR,
+  FT_U32,
+  KIND_BEGIN,
+  KIND_END,
+  KIND_INSTANT,
+  type FieldInfo,
+  type SiteInfo,
+} from '@/logstore/types';
 
 // The demo run's sequence rows in [t0, t1]
 async function rowsOf(t0: number, t1: number) {
@@ -106,5 +123,135 @@ describe('sequence model', () => {
     const m = buildSequence(rows, meta, profile, { depth: 9, expanded: new Set(), limit: 10 });
     expect(m.arrows).toBeGreaterThan(10);
     expect(m.tooMany).toBe(true);
+  });
+});
+
+describe('sequence: guest calls and contain rules', () => {
+  const f = (name: string, type = FT_U32): FieldInfo => ({
+    name,
+    type,
+    flags: 0,
+    width: 4,
+    names: [],
+  });
+  const base = { file: 'x.c', line: 1, value: '', duration: '', level: 2 };
+  const CALL_B: SiteInfo = {
+    ...base,
+    id: 1,
+    kind: KIND_BEGIN,
+    cls: 'logpoint',
+    event: 'scsi_call',
+    tmpl: 'pc {selector}',
+    from: '',
+    to: '',
+    fields: [f('selector', FT_STR)],
+  };
+  const CALL_E: SiteInfo = { ...CALL_B, id: 2, kind: KIND_END, tmpl: 'return' };
+  const SEL: SiteInfo = {
+    ...base,
+    id: 3,
+    kind: KIND_INSTANT,
+    cls: 'bus',
+    event: 'select',
+    tmpl: 'select {initiator} -> {target}',
+    from: 'initiator',
+    to: 'target',
+    fields: [f('initiator'), f('target')],
+  };
+  const CMD_B: SiteInfo = { ...SEL, id: 4, kind: KIND_BEGIN, event: 'cmd', tmpl: 'cmd' };
+  const CMD_E: SiteInfo = {
+    ...SEL,
+    id: 5,
+    kind: KIND_END,
+    event: 'done',
+    tmpl: 'done',
+    from: 'target',
+    to: 'initiator',
+  };
+
+  // A store with one guest call holding a bus command, and one command outside
+  function calls(): LogStore {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [CALL_B, CALL_E, SEL, CMD_B, CMD_E]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.debug.logpoints.entries[0]', cls: 'logpoint' }));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    const rec = (
+      site: SiteInfo,
+      src: number,
+      span: number,
+      time: number,
+      values: (number | string)[],
+    ) =>
+      store.ingest(
+        w.record(
+          {
+            site: site.id,
+            source: src,
+            span,
+            parent: 0,
+            level: 2,
+            pc: 0,
+            instr: time,
+            time,
+            values,
+          },
+          site.fields,
+        ),
+      );
+    rec(CALL_B, 1, 1, 100, ['5']);
+    rec(SEL, 2, 0, 150, [7, 0]);
+    rec(CMD_B, 2, 2, 200, [7, 0]);
+    rec(CMD_E, 2, 2, 300, [7, 0]);
+    rec(CALL_E, 1, 1, 400, ['5']);
+    rec(CMD_B, 2, 3, 500, [7, 0]); // outside every call
+    rec(CMD_E, 2, 3, 600, [7, 0]);
+    return store;
+  }
+
+  const profile: Profile = {
+    v: 1,
+    name: 't',
+    names: { selector: { '5': 'SCSIRead' }, initiator: { '7': 'Mac' } },
+    timeline: {
+      lanes: [{ match: { cls: 'logpoint', event: 'scsi_call' }, label: '{selector}' }],
+      contain: [
+        { inner: { cls: 'bus', event: 'cmd' }, outer: { cls: 'logpoint', event: 'scsi_call' } },
+      ],
+    },
+  };
+
+  it('draws a guest call as a message with the commands it contains under it', async () => {
+    const store = calls();
+    const meta = store.meta();
+    const { rows } = await store.sequence({ t0: 0, t1: 1000, limit: 1000 });
+    const streams = callStreams(meta, profile);
+    expect(streams.length).toBe(1);
+    const spans = await store.spansIn({ t0: 0, t1: 1000, streams, limit: 100, withValues: true });
+    const all = mergeRows(rows, callRows(spans, 1000));
+    const m = buildSequence(all, meta, profile, { depth: 0, expanded: new Set(), limit: 400 });
+    // At depth 0: the call (a message on the guest's column) and the command outside it
+    const col = m.participants.findIndex((p) => p.label === CALL_LABEL);
+    expect(col).toBeGreaterThanOrEqual(0);
+    const call = m.items.find((i) => i.event === 'scsi_call' && i.begin)!;
+    expect(call.arrow).toBe(true);
+    expect(call.from).toBe(col);
+    expect(call.to).toBe(col);
+    expect(call.text).toBe('scsi_call SCSIRead');
+    expect(call.hidden).toBeGreaterThan(0);
+    expect(m.items.filter((i) => i.event === 'cmd').map((i) => i.span)).toEqual([3]);
+    // One level more: the command inside the call, nested under it
+    const deep = buildSequence(all, meta, profile, { depth: 1, expanded: new Set(), limit: 400 });
+    const inner = deep.items.find((i) => i.event === 'cmd' && i.span === 2)!;
+    expect(inner.parent).toBe(1);
+    expect(inner.depth).toBe(1);
+    // The call's activation spans its begin to its return, on its column
+    expect(deep.activations.find((a) => a.span === 1)!.participant).toBe(col);
+    // Arrows read "→" wherever they are drawn
+    const sel = deep.items.find((i) => i.event === 'select');
+    expect(sel!.text).toBe('select 7 → 0');
+    expect(deep.items.every((i) => !i.text.includes('->'))).toBe(true);
+    // Every declared event is in the colours' domain
+    expect(deep.events).toEqual(expect.arrayContaining(['scsi_call', 'cmd', 'done', 'select']));
   });
 });

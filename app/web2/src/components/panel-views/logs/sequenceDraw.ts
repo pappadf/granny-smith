@@ -14,7 +14,7 @@ import {
 } from '@granny-smith/draw';
 import { formatTime } from '@/logstore/render';
 import { formatGap, type SequenceModel, type SeqItem } from '@/logstore/sequence';
-import { assignSlots, valuePalette } from './timelineDraw';
+import { assignSlots, stableHash, valuePalette } from './timelineDraw';
 
 // Everything one drawing needs
 export interface SequenceScene {
@@ -84,15 +84,16 @@ export function rowYs(
   return out;
 }
 
-// The colours of a drawing's events: keyed by the event's name, distinct
-// within the drawing
+// The colours of a drawing's events: keyed by the event's name, slots
+// resolved over every event the store declares (not only those drawn), so
+// an event keeps its colour whatever else the window holds
 function eventColors(scene: SequenceScene, theme: Theme): (event: string) => string {
   const pal = valuePalette(theme);
   const slots = assignSlots(
-    scene.model.items.map((i) => i.event || 'text'),
+    [...scene.model.events, ...scene.model.items.map((i) => i.event || 'text')],
     pal.length,
   );
-  return (event) => pal[(slots.get(event) ?? 0) % pal.length];
+  return (event) => pal[(slots.get(event) ?? stableHash(event)) % pal.length];
 }
 
 // The legend: one entry per event drawn
@@ -226,7 +227,7 @@ export function drawSequence(
           ['L', x + 24, y + 4],
           ['L', x + 6, y + 4],
         ],
-        { stroke: color, lineWidth: lw },
+        { stroke: color, lineWidth: lw, dash: it.end ? [5, 3] : undefined },
       );
     } else s.rect(x - 3, y - 3, 6, 6, { fill: color });
     const text = fit(s, it.text + badge, colW - 34, style);

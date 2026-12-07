@@ -4,7 +4,7 @@
   // profile, the levels, the exports and the store.  The views share the
   // Timeline's window and the selection (state/logViews); the bar shows
   // which stretch of time they cover (Live, or the window) and, outside the
-  // Table, the Table's filters that the exports and the Pivot follow.
+  // Table, the Table's filters that the exports (and the Pivot) follow.
   import Button from '@/components/ui/Button.svelte';
   import IconButton from '@/components/ui/IconButton.svelte';
   import Badge from '@/components/ui/Badge.svelte';
@@ -26,7 +26,7 @@
   import { exportLogs } from '@/state/logExport.svelte';
   import { builtinProfiles } from '@/logstore/profile';
   import { formatTime } from '@/logstore/render';
-  import { filteredStreams, filterParts, resetLogFilter } from './logFilter.svelte';
+  import { filteredStreams, filterParts, formatCount, resetLogFilter } from './logFilter.svelte';
   import LogTable from './LogTable.svelte';
   import LogTimeline from './LogTimeline.svelte';
   import LogSequence from './LogSequence.svelte';
@@ -64,12 +64,23 @@
   );
   const filters = $derived(filterParts());
   const profileName = $derived(logViews.loaded?.profile.name ?? null);
+  // What follows the Table's filters outside the Table: the exports always,
+  // the Pivot unless a profile chooses its records (the Timeline and the
+  // Sequence view do not)
+  const filteredFor = $derived(profileName ? 'Exports' : 'Exports & Pivot');
+  const filteredTitle = $derived(
+    `The Table's filters (${filters.join(' · ')}) select what ${
+      profileName ? 'the exports save' : 'the exports save and the Pivot counts'
+    }${logViews.view === 'pivot' && !profileName ? '' : '; this view does not follow them'}`,
+  );
 
+  // Opens a menu under the button that was clicked
   function menuAt(ev: MouseEvent, items: ContextMenuItem[]): void {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     openContextMenu(items, r.left, r.bottom);
   }
 
+  // The Profile menu: the built-in profiles, a file, save and unload
   function profileMenu(ev: MouseEvent): void {
     const items: ContextMenuItem[] = builtinProfiles().map((p) => ({
       label: p.name,
@@ -86,6 +97,7 @@
     menuAt(ev, items);
   }
 
+  // The Export menu: the Table's selection in each format
   function exportMenu(ev: MouseEvent): void {
     const streams = logStore.meta ? filteredStreams(logStore.meta) : [];
     const what = filters.length ? ' (filtered)' : '';
@@ -104,6 +116,7 @@
     ]);
   }
 
+  // The ⋯ menu: storage and clearing
   function moreMenu(ev: MouseEvent): void {
     menuAt(ev, [
       { label: 'Storage…', action: () => (storageOpen = true) },
@@ -119,7 +132,7 @@
       n > 0 &&
       !(await askConfirm({
         title: 'Clear Records',
-        message: `Throw away the ${n} records collected so far? They cannot be brought back.`,
+        message: `Throw away the ${formatCount(n)} records collected so far? They cannot be brought back.`,
         confirmText: 'Clear',
         danger: true,
       }))
@@ -128,6 +141,7 @@
     clearLogStore();
   }
 
+  // Loads the profile file the user picked
   async function onFile(ev: Event): Promise<void> {
     const input = ev.currentTarget as HTMLInputElement;
     const f = input.files?.[0];
@@ -169,8 +183,8 @@
     </span>
     <span class="grow"></span>
     {#if filters.length && logViews.view !== 'table'}
-      <span class="chip" title="The Table's filters, which the exports and the Pivot follow">
-        Filtered: {filters.join(' · ')}
+      <span class="chip filtered" title={filteredTitle}>
+        <span class="chip-text">{filteredFor}: {filters.join(' · ')}</span>
         <IconButton
           size="sm"
           tone="panel"
@@ -277,7 +291,17 @@
     color: var(--gs-text);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+  /* Only the text is cut: the ✕ stays in view */
+  .chip.filtered :global(button) {
+    flex: 0 0 auto;
+  }
+  .chip.filtered {
     max-width: 40ch;
+    min-width: 0;
+  }
+  .chip-text {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }

@@ -7,8 +7,12 @@ import {
   assignSlots,
   drawTimeline,
   stableHash,
+  timeTicks,
   valuePalette,
+  valueSlot,
 } from '@/components/panel-views/logs/timelineDraw';
+import { timeScale } from '@granny-smith/draw';
+import { colorKey, type ColorDomain } from '@/logstore/lanes';
 import { rowYs } from '@/components/panel-views/logs/sequenceDraw';
 import type { TimelineModel } from '@/logstore/lanes';
 import type { SequenceModel, SeqItem } from '@/logstore/sequence';
@@ -35,6 +39,98 @@ describe('value colours', () => {
   });
 });
 
+describe('stable value colours', () => {
+  const domain: ColorDomain = {
+    values: new Map([['phase', ['bus_free', 'command', 'data_in', 'data_out', 'status']]]),
+    lanes: [],
+  };
+
+  it("gives a value its field's slot, whatever else a window holds", () => {
+    const slot = (field: string, v: string) => valueSlot(domain, colorKey(field, v), 20);
+    // A dictionary's values never share a slot, and keep it
+    const phases = domain.values.get('phase')!.map((v) => slot('phase', v));
+    expect(new Set(phases).size).toBe(phases.length);
+    expect(slot('phase', 'command')).toBe(
+      assignSlots(domain.values.get('phase')!, 20).get('command'),
+    );
+    // A number outside any dictionary: by its value, neighbours apart
+    expect(slot('status', '0x00')).not.toBe(slot('status', '0x02'));
+    expect(slot('status', '0x00')).toBe(slot('status', '0x00'));
+  });
+
+  it('draws the same value in the same colour in two windows', () => {
+    // Two windows: "command" alone, then with every other phase
+    const fills = (values: string[]): Map<string, string> => {
+      const model: TimelineModel = {
+        items: values.map((v, i) => ({
+          lane: 'a',
+          type: 'bar',
+          t0: 1000 + i * 100,
+          t1: 1090 + i * 100,
+          color: colorKey('phase', v),
+          level: 0,
+          stream: 0,
+          seq: i,
+          time: 1000 + i * 100,
+          values: null,
+          span: 0,
+          parent: 0,
+        })),
+        counters: [],
+        markers: [],
+        frames: [],
+        splitValues: new Map(),
+        nest: new Map(),
+        legend: new Map(values.map((v) => [colorKey('phase', v), `phase: ${v}`])),
+        domain,
+      };
+      const s = new SvgSurface({ width: 800, height: 200 });
+      drawTimeline(
+        s,
+        {
+          rows: [{ kind: 'lane', key: 'a', label: 'a', depth: 1, draw: 'state', group: 'g' }],
+          model,
+          t0: 1000,
+          t1: 2000,
+          selection: { span: null, seq: null },
+          range: null,
+          scrollY: 0,
+        },
+        { theme: lightTheme, legend: true, full: true },
+      );
+      // The legend's swatch colour per label
+      const out = new Map<string, string>();
+      const svg = s.toString();
+      for (const v of values) {
+        const pal = valuePalette(lightTheme);
+        const c = pal[valueSlot(domain, colorKey('phase', v), pal.length)];
+        expect(svg).toContain(c);
+        out.set(v, c);
+      }
+      return out;
+    };
+    const alone = fills(['command']);
+    const all = fills(['bus_free', 'data_in', 'command', 'status', 'data_out']);
+    expect(all.get('command')).toBe(alone.get('command'));
+  });
+});
+
+describe('timeline axis', () => {
+  it('labels ticks in guest seconds, relative to the first when far in', () => {
+    const x = timeScale([215.0476e9, 215.0486e9], [0, 1000], { unit: 1e-9 });
+    const ticks = timeTicks(x, 8);
+    expect(ticks.every((t) => / s$/.test(t.label))).toBe(true);
+    expect(ticks[0].label).toMatch(/^215\.04\d+ s$/);
+    // Far in: the first absolute, the rest "+n ns"
+    const far = timeTicks(timeScale([215e9, 215e9 + 2000], [0, 1000], { unit: 1e-9 }), 8);
+    expect(far[0].label).toMatch(/^215\.\d{7,9} s$/);
+    expect(far.slice(1).every((t) => t.label.startsWith('+'))).toBe(true);
+    // Zoomed out: whole seconds, never m:ss
+    const out = timeTicks(timeScale([0, 300e9], [0, 1000], { unit: 1e-9 }), 8);
+    expect(out.every((t) => /^\d+ s$/.test(t.label))).toBe(true);
+  });
+});
+
 describe('timeline markers', () => {
   it('leaves out a label that would run into the one before', () => {
     const model: TimelineModel = {
@@ -45,6 +141,7 @@ describe('timeline markers', () => {
       splitValues: new Map(),
       nest: new Map(),
       legend: new Map(),
+      domain: { values: new Map(), lanes: [] },
     };
     const s = new SvgSurface({ width: 800, height: 200 });
     drawTimeline(
@@ -62,6 +159,9 @@ describe('timeline markers', () => {
     );
     const svg = s.toString();
     expect(svg.match(/>click</g)?.length).toBe(2);
+    // Each label sits on a chip of the background, drawn after the lines
+    const lastLine = svg.lastIndexOf('stroke-dasharray');
+    expect(svg.indexOf('>click<')).toBeGreaterThan(lastLine);
   });
 });
 

@@ -95,7 +95,7 @@ describe('LogsView (table)', () => {
     const { container, getByRole } = render(LogsView);
     logFilter.cls = 'scsi_bus';
     logViews.view = 'sequence';
-    await waitFor(() => expect(container.textContent).toContain('Filtered: class scsi_bus'));
+    await waitFor(() => expect(container.textContent).toContain('Exports & Pivot: class scsi_bus'));
     getByRole('button', { name: 'Clear the filters' }).click();
     await waitFor(() => expect(logFilter.cls).toBe(''));
   });

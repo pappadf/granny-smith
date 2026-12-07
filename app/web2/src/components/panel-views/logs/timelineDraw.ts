@@ -8,10 +8,10 @@ import {
   contrastText,
   drawAxis,
   drawFrame,
-  scaleTicks,
   SvgSurface,
   tickStyle,
   timeScale,
+  type AxisTick,
   type LegendItem,
   type Mark,
   type Rect,
@@ -21,12 +21,14 @@ import {
 } from '@granny-smith/draw';
 import {
   baseOf,
+  type ColorDomain,
   type CounterLine,
   type LaneRow,
   type TimelineModel,
   type TItem,
   type TMarker,
 } from '@/logstore/lanes';
+import { formatGap } from '@/logstore/sequence';
 
 // What a mark of the timeline stands for
 export type HitDatum =
@@ -69,6 +71,26 @@ export function rowHeight(r: LaneRow): number {
   return 20;
 }
 
+// Guest seconds with the decimals a step of `stepNs` needs
+function secondsText(ns: number, stepNs: number): string {
+  const d = Math.max(0, Math.min(9, Math.ceil(-Math.log10(stepNs / 1e9) - 1e-9)));
+  return `${(ns / 1e9).toFixed(d)} s`;
+}
+
+// The axis ticks: guest seconds as the panel's time range shows them
+// ("215.0476 s"); zoomed in past a microsecond step, the first tick
+// absolute and the rest relative to it ("+200 ns"), which stays readable
+export function timeTicks(x: Scale, count: number): AxisTick[] {
+  const ts = x.ticks(count);
+  if (!ts.length) return [];
+  const step = ts.length > 1 ? ts[1] - ts[0] : Math.abs(x.domain[1] - x.domain[0]);
+  if (step >= 1e3) return ts.map((t) => ({ pos: x.map(t), label: secondsText(t, step) }));
+  return ts.map((t, i) => ({
+    pos: x.map(t),
+    label: i === 0 ? secondsText(t, step) : formatGap(t - ts[0]),
+  }));
+}
+
 // A string's stable hash (FNV-1a, 32 bits), for palette slots keyed by value
 export function stableHash(text: string): number {
   let h = 0x811c9dc5;
@@ -106,27 +128,61 @@ export function assignSlots(keys: Iterable<string>, n: number): Map<string, numb
   return out;
 }
 
-// The colours of one drawing: the legend's values distinct from each other,
-// the lanes' own colours (marks without a value) apart from them
+// The colours of one drawing: a value's from its field and the value alone,
+// a lane's (marks without a value) from its key alone
 interface Colors {
   of(key: string, lane: string): string;
+}
+
+// Slots per colour domain and palette size, made once per plan
+const slotCache = new WeakMap<
+  ColorDomain,
+  Map<number, { values: Map<string, Map<string, number>>; lanes: Map<string, number> }>
+>();
+
+// The palette slots of a domain: each field's values resolved against that
+// field's whole dictionary, the lanes against every lane
+function domainSlots(
+  domain: ColorDomain,
+  n: number,
+): { values: Map<string, Map<string, number>>; lanes: Map<string, number> } {
+  let byN = slotCache.get(domain);
+  if (!byN) slotCache.set(domain, (byN = new Map()));
+  let out = byN.get(n);
+  if (!out) {
+    const values = new Map<string, Map<string, number>>();
+    for (const [field, dict] of domain.values) values.set(field, assignSlots(dict, n));
+    out = { values, lanes: assignSlots(domain.lanes, n) };
+    byN.set(n, out);
+  }
+  return out;
+}
+
+// A value's palette slot, a pure function of its field and the value given
+// the field's dictionary: a dictionary value its resolved slot; any other
+// a number by its value (neighbours apart), else text by its hash
+export function valueSlot(domain: ColorDomain, key: string, n: number): number {
+  const i = key.indexOf('\u0001');
+  const field = i < 0 ? '' : key.slice(0, i);
+  const value = i < 0 ? key : key.slice(i + 1);
+  const hit = domainSlots(domain, n).values.get(field)?.get(value);
+  if (hit !== undefined) return hit;
+  const num = value.trim() === '' ? NaN : Number(value);
+  if (Number.isInteger(num)) return (((num + stableHash(field)) % n) + n) % n;
+  return stableHash(key) % n;
 }
 
 // The colours of a scene's values and lanes
 function colorsOf(scene: TimelineScene, theme: Theme): Colors {
   const pal = valuePalette(theme);
-  const values = new Set<string>();
-  const lanes = new Set<string>();
-  for (const it of scene.model.items)
-    if (it.color) values.add(it.color);
-    else lanes.add(`lane\u0001${baseOf(it.lane)}`);
-  for (const c of scene.model.counters) lanes.add(`lane\u0001${baseOf(c.lane)}`);
-  const vs = assignSlots(values, pal.length);
-  const ls = assignSlots(lanes, pal.length);
+  const n = pal.length;
+  const domain = scene.model.domain;
+  const lanes = domainSlots(domain, n).lanes;
   return {
     of(key, lane) {
-      const i = key ? vs.get(key) : ls.get(`lane\u0001${baseOf(lane)}`);
-      return pal[(i ?? stableHash(key || lane) % pal.length) % pal.length];
+      if (key) return pal[valueSlot(domain, key, n)];
+      const base = baseOf(lane);
+      return pal[lanes.get(base) ?? stableHash(`lane\u0001${base}`) % n];
     },
   };
 }
@@ -174,7 +230,7 @@ export function drawTimeline(
     h: Math.max(0, area.h - AXIS_H),
   };
   const x = timeScale([scene.t0, scene.t1], [plot.x, plot.x + plot.w], { unit: 1e-9 });
-  const ticks = scaleTicks(x, Math.max(2, Math.floor(plot.w / 100)));
+  const ticks = timeTicks(x, Math.max(2, Math.floor(plot.w / 110)));
   drawAxis(s, {
     orient: 'top',
     x: plot.x,
@@ -219,7 +275,7 @@ export function drawTimeline(
     s.pushClip(area.x, g.y, labelW - 4, g.h);
     s.text(area.x + 4 + r.depth * 10, g.y + g.h / 2, r.label, {
       ...style,
-      color: r.kind === 'frames' ? theme.muted : theme.foreground,
+      color: r.kind === 'frames' || r.idle ? theme.muted : theme.foreground,
       baseline: 'middle',
     });
     s.popClip();
@@ -317,13 +373,15 @@ export function drawTimeline(
   const shownMarkers = scene.model.markers
     .filter((m) => m.t >= t0 && m.t <= t1)
     .sort((a, b) => a.t - b.t);
+  const labels: { x: number; text: string; color: string; w: number }[] = [];
   for (const m of shownMarkers) {
     const mx = x.map(m.t);
     const color = m.color ?? theme.marker;
     s.line(mx, plot.y, mx, lanesBottom, { stroke: color, dash: [4, 3] });
     if (m.label && mx + 3 >= labelEnd + 4) {
-      s.text(mx + 3, lanesBottom - 2, m.label, { ...style, color, baseline: 'bottom' });
-      labelEnd = mx + 3 + s.measureText(m.label, style);
+      const w = s.measureText(m.label, style);
+      labels.push({ x: mx + 3, text: m.label, color, w });
+      labelEnd = mx + 3 + w + 4;
     }
     marks.push({
       x: mx - 3,
@@ -341,6 +399,14 @@ export function drawTimeline(
     s.rect(ra, plot.y, Math.max(1, rb - ra), lanesBottom - plot.y, { fill: accent, opacity: 0.15 });
     s.line(ra, plot.y, ra, lanesBottom, { stroke: accent });
     s.line(rb, plot.y, rb, lanesBottom, { stroke: accent });
+  }
+
+  // The markers' labels last, each on a chip of the background, so no line
+  // or mark runs through them
+  const chipH = theme.fontSize + 4;
+  for (const l of labels) {
+    s.rect(l.x - 2, lanesBottom - 1 - chipH, l.w + 4, chipH, { fill: theme.background });
+    s.text(l.x, lanesBottom - 3, l.text, { ...style, color: l.color, baseline: 'bottom' });
   }
   s.popClip();
   return { plot, labelX: area.x, rows, x, marks, contentHeight: content };

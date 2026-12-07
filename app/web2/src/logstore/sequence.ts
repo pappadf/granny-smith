@@ -6,11 +6,22 @@
 // expanded alone.  The view names no protocol: the depth is the nesting
 // depth by parent span, counted from the outermost span that is a message
 // (a bus command under a guest call with no ends is at the top).
+//
+// Call spans (a logpoint's call:true span, or the outer span of a profile's
+// contain rule) have no ends of their own: callRows() turns their spans into
+// rows, drawn as messages to themselves on a column of their own (the guest's
+// calls), and a contain rule nests the spans it names under the call that
+// contains them in time, as the Timeline does.
 
-import { displayName, type Profile } from './profile';
+import { fillTemplate } from './lanes';
+import { displayName, matches, type ContainRule, type Profile } from './profile';
 import { renderText } from './render';
-import type { SequenceRow } from './store';
-import { KIND_BEGIN, KIND_END, type SiteInfo, type StoreMeta } from './types';
+import type { SequenceRow, SpanRow } from './store';
+import { KIND_BEGIN, KIND_END, type SiteInfo, type SourceInfo, type StoreMeta } from './types';
+
+// The key and the label of the column of the guest's calls
+export const CALL_PARTICIPANT = 'call:guest';
+export const CALL_LABEL = 'Guest calls';
 
 // A column
 export interface SeqParticipant {
@@ -92,6 +103,7 @@ export interface SequenceModel {
   depth: number; // the depth in effect (never above the shallowest record)
   t0: number;
   t1: number;
+  events: string[]; // every event the store declares: the colours' domain
 }
 
 // The options
@@ -99,6 +111,88 @@ export interface SequenceOptions {
   depth: number;
   expanded: ReadonlySet<number>;
   limit: number;
+}
+
+// The site and the source of a stream, from the meta
+function streamParts(
+  meta: StoreMeta,
+  stream: number,
+): { site: SiteInfo | undefined; source: SourceInfo | undefined } {
+  const st = meta.streams[stream];
+  if (!st) return { site: undefined, source: undefined };
+  return {
+    site: meta.sites.find((s) => s.id === st.site),
+    source: meta.sources.find((s) => s.id === st.source),
+  };
+}
+
+// Whether a site's spans are calls: a span with no ends of its own that is
+// a logpoint's call or the outer span of a contain rule
+function isCallSite(
+  site: SiteInfo,
+  source: SourceInfo | undefined,
+  contain: readonly ContainRule[],
+): boolean {
+  if (site.kind !== KIND_BEGIN || site.from || site.to) return false;
+  return site.cls === 'logpoint' || contain.some((r) => matches(r.outer, site, source));
+}
+
+// The streams whose spans the Sequence draws as calls
+export function callStreams(meta: StoreMeta, profile: Profile | null): number[] {
+  const contain = profile?.timeline?.contain ?? [];
+  const out: number[] = [];
+  for (const st of meta.streams) {
+    const { site, source } = streamParts(meta, st.id);
+    if (site && isCallSite(site, source, contain)) out.push(st.id);
+  }
+  return out;
+}
+
+// The rows of call spans: each span's begin, and its end when it ended by
+// t1 (an end later than the window is left open)
+export function callRows(spans: readonly SpanRow[], t1 = Infinity): SequenceRow[] {
+  const out: SequenceRow[] = [];
+  for (const sp of spans) {
+    const base = { instr: 0, pc: 0, span: sp.span, parent: sp.parent, level: 0 };
+    out.push({
+      row: {
+        ...base,
+        seq: sp.beginSeq,
+        stream: sp.beginStream,
+        time: sp.t0,
+        values: sp.begin ?? [],
+      },
+      from: '',
+      to: '',
+      depth: sp.depth,
+    });
+    if (sp.endStream >= 0 && !Number.isNaN(sp.t1) && sp.t1 <= t1)
+      out.push({
+        row: { ...base, seq: sp.endSeq, stream: sp.endStream, time: sp.t1, values: sp.end ?? [] },
+        from: '',
+        to: '',
+        depth: sp.depth,
+      });
+  }
+  return out;
+}
+
+// Merges two lists of rows in time (then arrival) order, a row once
+export function mergeRows(a: readonly SequenceRow[], b: readonly SequenceRow[]): SequenceRow[] {
+  const seen = new Set<string>();
+  const out: SequenceRow[] = [];
+  for (const r of [...a, ...b]) {
+    const k = `${r.row.stream}:${r.row.seq}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(r);
+  }
+  return out.sort((x, y) => x.row.time - y.row.time || x.row.seq - y.row.seq);
+}
+
+// A message's text as drawn: the record's, its arrows as one glyph
+function messageText(text: string): string {
+  return text.replace(/\s*->\s*/g, ' → ');
 }
 
 // Builds the model of the rows a sequence query answered
@@ -110,17 +204,66 @@ export function buildSequence(
 ): SequenceModel {
   const ids = idClasses(meta.sites);
   const siteById = new Map(meta.sites.map((s) => [s.id, s]));
+  const sourceById = new Map(meta.sources.map((s) => [s.id, s]));
   const siteOf = (stream: number): SiteInfo | undefined => {
     const st = meta.streams[stream];
     return st ? siteById.get(st.site) : undefined;
   };
+  const sourceOf = (stream: number): SourceInfo | undefined => {
+    const st = meta.streams[stream];
+    return st ? sourceById.get(st.source) : undefined;
+  };
+  const contain = profile?.timeline?.contain ?? [];
   const spanParent = new Map<number, number>();
   const beginRow = new Map<number, SequenceRow>();
+  const endTime = new Map<number, number>(); // span -> its end's time here
   for (const r of rows) {
     const site = siteOf(r.row.stream);
     if (site?.kind === KIND_BEGIN && r.row.span) {
       if (r.row.parent) spanParent.set(r.row.span, r.row.parent);
       if (!beginRow.has(r.row.span)) beginRow.set(r.row.span, r);
+    } else if (site?.kind === KIND_END && r.row.span) endTime.set(r.row.span, r.row.time);
+  }
+  // Whether a row is a call (drawn on the guest's calls column)
+  const isCall = (r: SequenceRow): boolean => {
+    const site = siteOf(r.row.stream);
+    if (!site || r.from || r.to || !r.row.span) return false;
+    if (site.kind === KIND_END) {
+      const b = beginRow.get(r.row.span);
+      return !!b && b !== r && isCall(b);
+    }
+    return isCallSite(site, sourceOf(r.row.stream), contain);
+  };
+
+  // Contain rules: a span with no parent nests under the smallest call span
+  // of the rule's outer streams that contains it in time (of equal ones the
+  // lowest span id), as on the Timeline
+  const containLink = new Set<number>(); // spans placed by a contain rule
+  for (const rule of contain) {
+    const outer: { span: number; t0: number; t1: number }[] = [];
+    for (const [span, b] of beginRow) {
+      const site = siteOf(b.row.stream);
+      if (site && matches(rule.outer, site, sourceOf(b.row.stream)))
+        outer.push({ span, t0: b.row.time, t1: endTime.get(span) ?? Infinity });
+    }
+    if (!outer.length) continue;
+    for (const [span, b] of beginRow) {
+      if (spanParent.has(span)) continue;
+      const site = siteOf(b.row.stream);
+      if (!site || !matches(rule.inner, site, sourceOf(b.row.stream))) continue;
+      const t0 = b.row.time;
+      const t1 = endTime.get(span) ?? t0;
+      let best: { span: number; t0: number; t1: number } | null = null;
+      for (const o of outer) {
+        if (o.span === span || o.t0 > t0 || o.t1 < t1) continue;
+        const len = o.t1 - o.t0;
+        const bestLen = best ? best.t1 - best.t0 : Infinity;
+        if (!best || len < bestLen || (len === bestLen && o.span < best.span)) best = o;
+      }
+      if (best) {
+        spanParent.set(span, best.span);
+        containLink.add(span);
+      }
     }
   }
 
@@ -132,24 +275,29 @@ export function buildSequence(
     return r.row.parent;
   };
   // A record's level: its nesting depth below the outermost of its
-  // ancestors that is a message here (a span whose parent, a guest call
-  // say, has no ends of its own is at the top)
+  // ancestors drawn here (a span whose parent, a guest call say, is not
+  // among the rows is at the top); a step the core nests counts as the
+  // store's depths differ, a step a contain rule made as one level
   const levels = new Map<SequenceRow, number>();
-  const rootOf = (r: SequenceRow): SequenceRow => {
-    let q = r;
-    for (let guard = 0; guard < 64; guard++) {
-      const p = parentOf(q);
-      const b = p ? beginRow.get(p) : undefined;
-      if (!b || b === q) break;
-      q = b;
+  const levelAt = (r: SequenceRow, guard = 0): number => {
+    const hit = levels.get(r);
+    if (hit !== undefined) return hit;
+    const p = parentOf(r);
+    const b = p ? beginRow.get(p) : undefined;
+    let lvl = 0;
+    if (b && b !== r && guard < 64) {
+      const site = siteOf(r.row.stream);
+      const own = site?.kind === KIND_BEGIN || site?.kind === KIND_END;
+      const step = own && containLink.has(r.row.span) ? 1 : Math.max(0, r.depth - b.depth);
+      lvl = levelAt(b, guard + 1) + step;
     }
-    return q;
+    levels.set(r, lvl);
+    return lvl;
   };
   let minDepth = Infinity;
   let maxDepth = 0;
   for (const r of rows) {
-    const lvl = Math.max(0, r.depth - rootOf(r).depth);
-    levels.set(r, lvl);
+    const lvl = levelAt(r);
     minDepth = Math.min(minDepth, lvl);
     maxDepth = Math.max(maxDepth, lvl);
   }
@@ -205,6 +353,25 @@ export function buildSequence(
   }
   const participants: SeqParticipant[] = [];
   const pIndex = new Map<string, number>();
+  // The column of the guest's calls
+  const callColumn = (): number => {
+    let i = pIndex.get(CALL_PARTICIPANT);
+    if (i === undefined) {
+      i = participants.length;
+      pIndex.set(CALL_PARTICIPANT, i);
+      participants.push({ key: CALL_PARTICIPANT, label: CALL_LABEL });
+    }
+    return i;
+  };
+  // A call's text: its event and the label the profile's lane rule gives it
+  const callText = (r: SequenceRow, site: SiteInfo): string => {
+    if (site.kind === KIND_END) return renderText(site, r.row.values);
+    const rule = profile?.timeline?.lanes?.find((l) =>
+      matches(l.match, site, sourceOf(r.row.stream)),
+    );
+    const label = rule?.label ? fillTemplate(rule.label, site, r.row.values, profile) : '';
+    return label ? `${site.event} ${label}` : renderText(site, r.row.values);
+  };
   const participant = (site: SiteInfo, field: string, value: string): number => {
     if (!value) return -1;
     const fam: Family = ids.has(site.cls) ? 'id' : 'node';
@@ -228,8 +395,9 @@ export function buildSequence(
     if (!visible(r)) continue;
     const site = siteOf(r.row.stream);
     if (!site) continue;
-    const from = participant(site, site.from, r.from);
-    const to = participant(site, site.to, r.to);
+    const call = isCall(r);
+    const from = call ? callColumn() : participant(site, site.from, r.from);
+    const to = call ? from : participant(site, site.to, r.to);
     if (from < 0 && to < 0) continue;
     const arrow = from >= 0 && to >= 0;
     if (arrow) arrows++;
@@ -242,7 +410,7 @@ export function buildSequence(
       from,
       to,
       arrow,
-      text: renderText(site, r.row.values),
+      text: messageText(call ? callText(r, site) : renderText(site, r.row.values)),
       event: site.event,
       depth: levelOf(r),
       span: r.row.span,
@@ -306,6 +474,7 @@ export function buildSequence(
     depth,
     t0: items.length ? items[0].time : NaN,
     t1: items.length ? items[items.length - 1].time : NaN,
+    events: [...new Set(['text', ...meta.sites.map((s) => s.event || 'text')])].sort(),
   };
 }
 

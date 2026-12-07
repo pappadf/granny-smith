@@ -60,9 +60,10 @@ by their source.
 
 **Settings and machines.** Levels belong to the emulator, not to a
 machine. You can set them before booting, and they hold on the machine
-you boot. **Shut down** puts them all back to their defaults (the
-**Print in the Terminal** choices included) and unloads the profile, so
-the next machine starts quiet. Restarting the machine and loading a
+you boot. Shutting the machine down (**Shut down** in the toolbar, or
+`machine.shutdown` in the Terminal) puts them all back to their defaults
+(the **Print in the Terminal** choices included) and unloads the profile,
+so the next machine starts quiet. Restarting the machine and loading a
 checkpoint keep them, and a restart keeps the records collected so far.
 
 ## 2. The Logs panel at a glance
@@ -75,7 +76,7 @@ Open the **Logs** tab in the bottom panel. The bar along its top holds:
 | **Profile:** *name* ▾ | Loads a ready-made set of levels, logpoints and view rules for one question; shows the loaded profile, or *none* |
 | **Levels…** | Opens the levels, under the button, while the records stay in view; the number beside it counts the classes of this machine set above 0 |
 | **● Live**, or a time range | Which stretch of guest time every view shows: **● Live** while they follow the newest records, or the Timeline's window (`31.51–32.85 s`) once you zoom or pan; its **✕** goes back to Live |
-| **Filtered: …** | Shown outside the Table when its filters are set: the exports and the Pivot follow them too. **✕** clears them |
+| **Exports & Pivot: …** | Shown outside the Table when its filters are set, naming them: the exports and the Pivot follow them (with a profile loaded, only the exports: **Exports: …**). The Timeline and the Sequence view show every record. **✕** clears them |
 | **Export** ▾ | Saves the records as CSV, JSON lines or a Perfetto trace |
 | **⋯** | **Storage…** (how much is kept, section 9) and **Clear records…** |
 
@@ -92,24 +93,30 @@ The fastest way to see something:
 
 ### 3.1 The Levels popover
 
-**Levels…** opens the levels just under the button. The panel stays
-usable while it is open, so you can watch records arrive as you change a
-level. Click outside it or press **Esc** to close it. Each level is
-chosen by name: **0 · Errors only**, **1 · Warnings**, **2 · State
-changes**, **3 · Commands**, **4 · Detail**, **5 · Full detail**, and the
-numbers above.
+**Levels…** opens the levels just under the button (or above it, when
+there is more room there), with the search field ready for typing. The
+panel stays usable while it is open, so you can watch records arrive as
+you change a level. **Tab** moves around inside it; click outside it or
+press **Esc** to close it (in a row's **⋯** menu, **Esc** closes only the
+menu). Each level is chosen by name: **0 · Errors only**, **1 ·
+Warnings**, **2 · State changes**, **3 · Commands**, **4 · Detail**, **5 ·
+Full detail**, and above that **6 · Full detail+** and so on, each with
+yet more.
 
 It has three tabs. **Parts** and **Classes** list what the running machine
-has; tick **All models** to list every class the emulator knows. Rows with
-a level above 0 come first, and the search field narrows the list.
+has (before a machine is booted they are empty); tick **All models** to
+list every class the emulator knows. Rows with a level above 0 come
+first, and the search field narrows the list.
 
-- **Parts** lists the roles (section 1). A part's level holds for each of
-  its classes that has no level of its own; the row says how many classes
-  the part has and how many of them have their own level. **Default (0)**
-  removes the part's setting.
+- **Parts** lists the roles (section 1). A part's level, shown in its
+  row, holds for each of its classes that has no level of its own
+  (**Default (0)** when the part has none); under its name the row says
+  how many classes the part has and how many of them have their own
+  level. **Default (0)** removes the part's setting.
 - **Classes** lists every class, one row each (classes that share one
-  setting share a row), with the part it belongs to. A level set on the
-  class is marked *own*; one that comes from its part, *from its part*.
+  setting share a row), with the part it belongs to when that is named
+  differently. A level set on the class is marked *own level*; one that
+  comes from its part, *level from its part*.
   The row's **⋯** menu holds **Print in the Terminal** and **Follow its
   part again** (which clears the class's own level).
 - **Path** sets a level on everything under a place in the machine: type
@@ -195,8 +202,9 @@ show. In the headless emulator the path is a file on disk.
 
 The Table lists the records, oldest at the top and newest at the bottom,
 with the guest time in seconds, the source, the level, the event and the
-record's text. Errors show in red and warnings have their level marked;
-everything else is plain. A long source is cut at its start, so
+record's text, in columns that line up in every row (in a narrow panel
+the table scrolls sideways, its header with it). Errors show in red and
+warnings have their level marked; everything else is plain. A long source is cut at its start, so
 its end (`device[3]`) stays visible; hover it for the whole path.
 
 The Table follows the newest records as they arrive while it is scrolled
@@ -212,12 +220,15 @@ bottom again).
 - **Choose one event** (for example `cmd`) and the table shows that
   event's fields as columns instead of a text column.
 - **Click a row** to select it, or use **↑**/**↓**, **Page Up**/**Page
-  Down**, **Home** and **End** once the table has the focus. The selection
-  is shared with the Timeline and the Sequence view.
+  Down**, **Home** and **End** (the newest record) once the table has the
+  focus. The selection is shared with the Timeline and the Sequence view.
+  While live, a selected row holds the table still, so it stays in view;
+  **Jump to newest** follows the newest records again.
 - The table shows up to 20,000 records at a time: the newest, or, when
   the bar shows a time range instead of **● Live**, that range's. The line
-  at its foot says how many are shown, how many the store holds and how
-  much memory they take (click it for **Storage**).
+  at its foot says how many are shown, how many the store holds (counts
+  are written `2,394`) and how much memory they take (click it for
+  **Storage**).
 
 ## 5. The Timeline
 
@@ -272,6 +283,11 @@ stretch of time as the Timeline.
   dashed arrow back; arrows are coloured by their event, not by success.
 - **Time** can be **To scale** (gaps between arrows show real time) or
   **Compressed** (arrows evenly spaced).
+- A profile's guest calls (scsi-stack's `_SCSIDispatch`) appear on a
+  **Guest calls** column as self-messages, with the bus commands each call
+  caused nested under it.
+- While live, if the stretch shown holds no messages, the view shows the
+  newest 100 instead and says so.
 - If the stretch holds too many arrows to draw, the view asks you to zoom
   the Timeline in first.
 - **Image** ▾ saves the ladder as SVG or PNG.
@@ -292,7 +308,7 @@ store while live).
 - A profile can join a state to each record as an attribute ("the task
   that was running"), so you can count SCSI commands per application, for
   example.
-- **Export** ▾ saves the table as CSV, or the table or chart as SVG or
+- **Save table** ▾ saves the table as CSV, or the table or chart as SVG or
   PNG.
 
 ## 8. Profiles
@@ -365,9 +381,10 @@ after the records themselves are gone.
 **Storage** also lists each stream (one source's records of one event; a
 free-text stream is named by the place in the emulator that logged it)
 with how many records it sent, how many are held, how many were dropped
-to stay within the budget, and how many were only counted. Tick **Count
-only** on a stream you only want counted (the video frames, say): its
-records are not kept, only their counts.
+to stay within the budget. Tick **Keep counts only** on a stream you only
+want counted (the video frames, say): its records are not kept, only
+their counts; the number beside the tick is how many were counted that
+way.
 
 **⋯** → **Clear records…** empties the store, once you confirm. Booting
 another machine clears it too.
@@ -425,7 +442,7 @@ See [Debugger](debugger.md) for logpoints in general.
 Up to two million records are exported at a time; narrow the window for
 more. The Timeline and the Sequence view also save their pictures
 (**Image** ▾, SVG or PNG), and the Pivot its table or chart (its own
-**Export** ▾: CSV, SVG or PNG).
+**Save table** ▾: CSV, SVG or PNG).
 
 ## 12. In the headless emulator
 
@@ -464,7 +481,7 @@ Every other class logs free text at the levels in section 1.
 - Use roles to repeat an investigation on another model unchanged.
 - Turn off **Print in the Terminal** for busy classes; the Terminal is
   slower than the Logs panel.
-- Use **count only** for a stream you need only as a rate (frames,
+- Use **Keep counts only** for a stream you need only as a rate (frames,
   interrupts).
 - To compare runs, export JSON lines from each and compare them with
   your own tools.

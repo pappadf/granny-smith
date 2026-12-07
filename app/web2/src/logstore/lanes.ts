@@ -24,10 +24,13 @@ import { formatValue } from './render';
 import type { SpanQuery, SpanRow, StreamWindow, WindowQuery } from './store';
 import { tupleFields, type Binned } from './rollup';
 import {
+  FT_BOOL,
+  FT_ENUM,
   KIND_BEGIN,
   KIND_COUNTER,
   KIND_END,
   KIND_STATE,
+  KIND_TEXT,
   type FieldInfo,
   type Row,
   type SiteInfo,
@@ -62,6 +65,15 @@ export interface Lane {
   split: string | null; // the field it splits by
 }
 
+// What a value's colour is chosen against: per field, every value it can
+// show (its enum names, true / false, the profile's names for it), and
+// every lane; never what one window holds, so a value keeps its colour
+// from window to window
+export interface ColorDomain {
+  values: Map<string, string[]>; // field -> its values as shown, sorted
+  lanes: string[]; // every lane's key, sorted
+}
+
 // A marker rule with its streams
 export interface MarkerPlan {
   rule: MarkerRule;
@@ -83,6 +95,7 @@ export interface LanePlan {
   nest: Map<string, string>;
   profile: Profile | null;
   sites: Map<number, SiteInfo>; // every stream's site, hidden ones included
+  colors: ColorDomain;
 }
 
 // The key of the frame lane
@@ -173,6 +186,7 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
     nest: new Map(),
     profile,
     sites: new Map(),
+    colors: { values: new Map(), lanes: [] },
   };
   const ends: LaneStream[] = [];
   for (const st of meta.streams) {
@@ -235,6 +249,8 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
     else plan.lanes.get(e.lane)!.streams.push(e.stream);
   }
   containNest(plan);
+  uniqueLabels(plan);
+  plan.colors = colorDomain(meta, profile, plan);
   // Markers: the profile's, or a click or a key going down
   const markerRules = profile?.timeline?.markers;
   for (const rule of markerRules ?? DEFAULT_MARKERS) {
@@ -248,6 +264,65 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
       plan.markers.push({ rule, streams, where: markerRules ? null : defaultWhere });
   }
   return plan;
+}
+
+// Every value each field can show, and every lane: what colours are
+// chosen against (see ColorDomain)
+function colorDomain(meta: StoreMeta, p: Profile | null, plan: LanePlan): ColorDomain {
+  const sets = new Map<string, Set<string>>();
+  const add = (field: string, v: string): void => {
+    let set = sets.get(field);
+    if (!set) sets.set(field, (set = new Set()));
+    set.add(v);
+  };
+  for (const site of meta.sites)
+    for (const f of site.fields) {
+      if (f.type === FT_ENUM) f.names.forEach((_, i) => add(f.name, shown(p, f, i)));
+      else if (f.type === FT_BOOL) [0, 1].forEach((i) => add(f.name, shown(p, f, i)));
+    }
+  for (const [field, names] of Object.entries(p?.names ?? {}))
+    for (const v of Object.values(names)) add(field, v);
+  const values = new Map<string, string[]>();
+  for (const [field, set] of sets) values.set(field, [...set].sort());
+  return { values, lanes: [...plan.lanes.keys()].sort() };
+}
+
+// The events a lane draws, as words ("ddp", "text" for free text)
+function laneEvents(plan: LanePlan, lane: Lane): string[] {
+  const out = new Set<string>();
+  for (const id of lane.streams) {
+    const site = plan.streams.get(id)?.site;
+    if (site && (plan.streams.get(id)?.draw ?? '') !== 'end')
+      out.add(site.kind === KIND_TEXT || !site.event ? 'text' : site.event);
+  }
+  return [...out].sort();
+}
+
+// Makes lane labels unique: a lane named as another (or as its own group's
+// last part) adds the events it draws ("appletalk · ddp"), then its source's
+// path, then a number
+function uniqueLabels(plan: LanePlan): void {
+  const lanes = [...plan.lanes.values()].sort(
+    (a, b) => a.order - b.order || a.key.localeCompare(b.key),
+  );
+  const count = (label: string) => lanes.filter((l) => l.label === label).length;
+  const tail = (g: string) => g.slice(g.lastIndexOf('.') + 1);
+  for (const l of lanes) {
+    if (count(l.label) < 2 && l.label !== tail(l.group)) continue;
+    const ev = laneEvents(plan, l);
+    if (ev.length) l.label = `${l.label} · ${ev.join(', ')}`;
+  }
+  for (const l of lanes) {
+    if (count(l.label) < 2) continue;
+    const src = plan.streams.get(l.streams[0])?.source?.path;
+    if (src && !l.label.includes(src)) l.label = `${l.label} (${src})`;
+  }
+  const seen = new Map<string, number>();
+  for (const l of lanes) {
+    const n = (seen.get(l.label) ?? 0) + 1;
+    seen.set(l.label, n);
+    if (n > 1) l.label = `${l.label} #${n}`;
+  }
 }
 
 // The lane nesting the contain rules ask for: each lane of a rule's inner
@@ -360,6 +435,7 @@ export interface TimelineModel {
   splitValues: Map<string, Set<string>>;
   nest: Map<string, string>;
   legend: Map<string, string>; // colour key -> legend label
+  domain: ColorDomain; // what the colours are chosen against
 }
 
 // What a window's queries answered
@@ -412,6 +488,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     splitValues: new Map(),
     nest: new Map(),
     legend: new Map(),
+    domain: plan.colors,
   };
   const { t0, t1 } = input;
   const end = Math.min(t1, Number.isFinite(input.now) ? input.now : t1);
@@ -857,6 +934,7 @@ export interface LaneRow {
   draw: LaneDraw;
   group: string;
   collapsed?: boolean; // a group's heading: its lanes are hidden
+  idle?: boolean; // a lane idle in the window, shown as the heading of lanes under it
 }
 
 // What the rows depend on besides the plan
@@ -916,8 +994,10 @@ function byValue(a: string, b: string): number {
 }
 
 // The rows: groups in tree order, each lane under its group or under the
-// lane of its parent spans, split lanes with a sub-row per value; siblings
-// in natural order, hidden lanes left out
+// lane of its parent spans, split lanes with a sub-row per value ("target
+// 0"); siblings in natural order.  A hidden (idle) lane is left out, but
+// one with a lane under it that shows stays as that lane's heading: hiding
+// a lane never moves another
 export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
   const rows: LaneRow[] = [];
   if (plan.showFrames)
@@ -930,15 +1010,13 @@ export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
       group: '',
     });
   // Siblings in natural order (device[2] before device[10]), by group first
-  const lanes = [...plan.lanes.values()]
-    .filter((l) => !o.hidden?.has(l.key))
-    .sort(
-      (a, b) =>
-        naturalCompare(a.group, b.group) ||
-        naturalCompare(a.label, b.label) ||
-        a.order - b.order ||
-        a.key.localeCompare(b.key),
-    );
+  const lanes = [...plan.lanes.values()].sort(
+    (a, b) =>
+      naturalCompare(a.group, b.group) ||
+      naturalCompare(a.label, b.label) ||
+      a.order - b.order ||
+      a.key.localeCompare(b.key),
+  );
   // Children by parent lane, refusing parents that are not lanes
   const children = new Map<string, Lane[]>();
   const top: Lane[] = [];
@@ -950,18 +1028,40 @@ export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
       c.push(l);
     } else top.push(l);
   }
+  const hidden = (l: Lane): boolean => !!o.hidden?.has(l.key);
+  // Whether a lane shows: not hidden, or a heading of a lane under it that shows
+  const showsMemo = new Map<string, boolean>();
+  const shows = (l: Lane, guard = 0): boolean => {
+    const hit = showsMemo.get(l.key);
+    if (hit !== undefined) return hit;
+    showsMemo.set(l.key, !hidden(l)); // a cycle stops here
+    const v =
+      !hidden(l) || (guard < 64 && (children.get(l.key) ?? []).some((c) => shows(c, guard + 1)));
+    showsMemo.set(l.key, v);
+    return v;
+  };
   const placed = new Set<string>();
   const emit = (l: Lane, depth: number, group: string): void => {
     if (placed.has(l.key)) return;
     placed.add(l.key);
-    rows.push({ kind: 'lane', key: l.key, label: l.label, depth, draw: l.draw, group });
-    if (l.split) {
+    if (!shows(l)) return;
+    const idle = hidden(l);
+    rows.push({
+      kind: 'lane',
+      key: l.key,
+      label: l.label,
+      depth,
+      draw: l.draw,
+      group,
+      ...(idle ? { idle } : {}),
+    });
+    if (l.split && !idle) {
       const values = [...(o.splitValues.get(l.key) ?? [])].sort(byValue);
       for (const v of values)
         rows.push({
           kind: 'lane',
           key: subLane(l.key, v),
-          label: v,
+          label: `${l.split} ${v}`,
           depth: depth + 1,
           draw: l.draw,
           group,
@@ -971,6 +1071,7 @@ export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
   };
   let group: string | null = null;
   for (const l of top) {
+    if (!shows(l)) continue;
     if (l.group !== group) {
       group = l.group;
       const collapsed = o.collapsed.has(group);

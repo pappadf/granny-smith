@@ -24,6 +24,7 @@
     pruneLogFilter,
     followEpoch,
     rowFilter,
+    formatCount,
     type TableRow,
   } from './logFilter.svelte';
   import { formatValue, renderText, formatTime } from '@/logstore/render';
@@ -110,7 +111,7 @@
   let heldAt = $state<number | null>(null);
   $effect(() => {
     void meta?.generation;
-    const following = untrack(() => pinned || !!logViews.window);
+    const following = untrack(() => (pinned && !holding) || !!logViews.window);
     if (!following) {
       if (heldAt === null) heldAt = untrack(() => meta?.records ?? 0);
       return;
@@ -123,6 +124,7 @@
   // Back to the bottom, and following again
   function jumpToNewest(): void {
     pinned = true;
+    holding = false;
     heldAt = null;
     void refresh().then(() => {
       if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -136,6 +138,7 @@
     alive = false;
   });
 
+  // Queries the rows the filters and the window select (the last change wins)
   async function refresh(): Promise<void> {
     if (!alive) return;
     if (querying) {
@@ -184,49 +187,93 @@
   let scrollTop = $state(0);
   let viewH = $state(400);
   let pinned = $state(true);
+  // A row chosen by key or click holds the table still while live, so the
+  // selection stays in view (the jump button follows the newest again)
+  let holding = $state(false);
+  // The next scroll event is the selection's own (onKey), not the user's
+  let keyScroll = false;
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - 10));
   const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + 10));
   const visible = $derived(rows.slice(first, last));
 
+  // Tracks the scroll position: at the bottom it follows the newest again,
+  // and the header follows a sideways scroll
   function onScroll(): void {
     if (!scrollEl) return;
     scrollTop = scrollEl.scrollTop;
+    if (headEl) headEl.scrollLeft = scrollEl.scrollLeft;
     const was = pinned;
     pinned = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - ROW_H;
+    if (keyScroll) {
+      keyScroll = false;
+      return;
+    }
     // Scrolled back down by hand: catch up
-    if (pinned && !was && heldAt !== null) jumpToNewest();
+    if (pinned && !was && (heldAt !== null || holding)) jumpToNewest();
   }
 
   // Following the newest: kept at the bottom while live and pinned
   $effect(() => {
     void rows.length;
-    if (!scrollEl || !logViews.live || !pinned || logViews.window) return;
+    if (!scrollEl || !logViews.live || !pinned || holding || logViews.window) return;
     queueMicrotask(() => {
       if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
     });
   });
 
+  // The list is as tall as a whole number of rows fits in its box, so no
+  // row is cut at its top or bottom when scrolled to either end
+  let boxEl = $state<HTMLDivElement | null>(null);
+  let headEl = $state<HTMLDivElement | null>(null);
   $effect(() => {
-    if (!scrollEl || typeof ResizeObserver === 'undefined') return;
+    if (!scrollEl || !boxEl || typeof ResizeObserver === 'undefined') return;
     const el = scrollEl;
-    const ro = new ResizeObserver(() => (viewH = el.clientHeight));
+    const box = boxEl;
+    const fit = () => {
+      // A sideways scrollbar takes from the rows' height
+      const chrome = el.offsetHeight - el.clientHeight;
+      const n = Math.max(1, Math.floor((box.clientHeight - chrome) / ROW_H));
+      el.style.height = `${n * ROW_H + chrome}px`;
+      viewH = el.clientHeight;
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
     ro.observe(el);
     return () => ro.disconnect();
   });
 
+  // A row's i-th field as its column shows it
   function field(r: TableRow, i: number): string {
     const s = r.site;
     if (!s || !s.fields[i]) return '';
     return formatValue(s.fields[i], r.row.values[i]);
   }
 
+  // Selects a row's record in every view
   function pick(r: TableRow): void {
     selectRecord(r.row.seq, r.row.stream, r.row.span || null);
   }
 
   const selectedSeq = $derived(logViews.selection.seq);
 
+  // The columns the header and every row share: Time, Lvl and Event fixed,
+  // Source and the Message (or the event's fields) taking the rest; and the
+  // narrowest a row may be before the list scrolls sideways
+  const grid = $derived.by(() => {
+    const lead = '7.5em minmax(5em, 16em) 2.5em';
+    const pad = 'var(--gs-space-2)';
+    if (columnSite) {
+      const n = Math.max(1, columnSite.fields.length);
+      return {
+        cols: `${lead} repeat(${n}, minmax(6em, 1fr))`,
+        min: `calc(${15 + 6 * n}em + ${n + 4} * ${pad})`,
+      };
+    }
+    return { cols: `${lead} 7em minmax(10em, 1fr)`, min: `calc(32em + 6 * ${pad})` };
+  });
+
   // ↑/↓, Page Up/Down, Home and End move the selection, keeping it in view
+  // (while live the table holds still on it: the newest go on collecting)
   function onKey(ev: KeyboardEvent): void {
     if (!rows.length || !scrollEl) return;
     const page = Math.max(1, Math.floor(viewH / ROW_H) - 1);
@@ -244,15 +291,29 @@
     else return;
     ev.preventDefault();
     to = Math.max(0, Math.min(rows.length - 1, to));
+    hold();
     pick(rows[to]);
     const y = to * ROW_H;
-    if (y < scrollEl.scrollTop) scrollEl.scrollTop = y;
-    else if (y + ROW_H > scrollEl.scrollTop + scrollEl.clientHeight)
-      scrollEl.scrollTop = y + ROW_H - scrollEl.clientHeight;
+    let top = scrollEl.scrollTop;
+    if (y < top) top = y;
+    else if (y + ROW_H > top + scrollEl.clientHeight) top = y + ROW_H - scrollEl.clientHeight;
+    if (top !== scrollEl.scrollTop) {
+      keyScroll = true;
+      scrollEl.scrollTop = top;
+    }
+    // Drawn at once, not at the scroll event: the selected row is in view
+    scrollTop = top;
   }
 
-  // Records the store holds now, over every stream
-  const held = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
+  // Holds the table still on a chosen row while live
+  function hold(): void {
+    if (!logViews.window) holding = true;
+  }
+
+  // Records the store holds now, over every stream: never fewer than the
+  // table shows (the store's figures arrive after its query answers)
+  const stored = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
+  const held = $derived(logViews.window ? stored : Math.max(stored, rows.length));
 
   // The classes of the running machine set above 0, for the waiting hint
   const raisedGates = $derived(
@@ -260,7 +321,7 @@
   );
 </script>
 
-<div class="log-table">
+<div class="log-table" style:--log-cols={grid.cols} style:--log-row-min={grid.min}>
   <div class="filters" role="toolbar" aria-label="Log filters">
     <Select size="inline" bind:value={logFilter.cls} aria-label="Class">
       <option value="">All classes</option>
@@ -296,106 +357,113 @@
     />
   </div>
 
-  <div class="head" role="row">
-    <span class="c-time">Time (s)</span>
-    <span class="c-src">Source</span>
-    <span class="c-lvl" title="Level">Lvl</span>
-    {#if columnSite}
-      {#each columnSite.fields as f (f.name)}<span class="c-field">{f.name}</span>{/each}
-    {:else}
-      <span class="c-event">Event</span>
-      <span class="c-text">Message</span>
-    {/if}
+  <div class="head-box" bind:this={headEl}>
+    <div class="head" role="row">
+      <span class="c-time">Time (s)</span>
+      <span class="c-src">Source</span>
+      <span class="c-lvl" title="Level">Lvl</span>
+      {#if columnSite}
+        {#each columnSite.fields as f (f.name)}<span class="c-field">{f.name}</span>{/each}
+      {:else}
+        <span class="c-event">Event</span>
+        <span class="c-text">Message</span>
+      {/if}
+    </div>
   </div>
 
-  <div
-    class="scroll"
-    bind:this={scrollEl}
-    onscroll={onScroll}
-    onkeydown={onKey}
-    tabindex="0"
-    role="grid"
-    aria-label="Log records"
-    aria-rowcount={rows.length}
-  >
-    {#if rows.length === 0}
-      <Hint class="logs-empty" inset="view">
-        {#if (!meta || meta.records === 0) && raisedGates.length}
-          {raisedGates
-            .slice(0, 3)
-            .map((g) => `${g.classes[0] ?? g.gate} at level ${g.level}`)
-            .join(', ')}{raisedGates.length > 3 ? ', …' : ''}: waiting for its first records.
-        {:else if !meta || meta.records === 0}
-          No records yet. Boot a machine and raise a part's level in <strong>Levels…</strong>, or
-          type <code>log.set class=scsi_bus level=3</code> in the Terminal.
-        {:else if !answered}
-          Loading…
-        {:else if logViews.window}
-          No records match the filters in this stretch of time. Its records may have been dropped to
-          stay within the store's budget; <strong>✕</strong> on the time range goes back to Live.
-        {:else}
-          No records match the filters.
-        {/if}
-      </Hint>
-    {:else}
-      <div class="spacer" style="height: {rows.length * ROW_H}px">
-        {#each visible as r, i (r.row.stream + ':' + r.row.seq)}
-          <div
-            class="row"
-            role="row"
-            aria-selected={selectedSeq === r.row.seq}
-            aria-rowindex={first + i + 1}
-            tabindex="-1"
-            data-band={r.row.level === 0 ? 'error' : r.row.level === 1 ? 'warning' : 'normal'}
-            class:selected={selectedSeq === r.row.seq}
-            style="top: {(first + i) * ROW_H}px"
-            onmousedown={(e) => e.preventDefault()}
-            onclick={() => {
-              pick(r);
-              // The list keeps the focus: a row is drawn only while in view
-              scrollEl?.focus();
-            }}
-            onkeydown={(e) => e.key === 'Enter' && pick(r)}
-            title={r.site
-              ? `${r.site.cls} · ${kindName(r.site.kind)}${r.row.pc ? ` · pc 0x${r.row.pc.toString(16)}` : ''}`
-              : ''}
-          >
-            <span class="c-time">{formatTime(r.row.time)}</span>
-            <!-- cut at the start, so the distinguishing end (device[3]) shows -->
-            <span class="c-src" title={r.source?.path || ''}>
-              <bdi>{r.source?.path || r.site?.cls || ''}</bdi>
-            </span>
-            <span class="c-lvl">{r.row.level}</span>
-            {#if columnSite}
-              {#each columnSite.fields as f, fi (f.name)}<span class="c-field">
-                  {field(r, fi)}
-                </span>{/each}
-            {:else}
-              <span class="c-event">{r.site?.event ?? ''}</span>
-              <span class="c-text">{r.text}</span>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
+  <div class="scroll-box" bind:this={boxEl}>
+    <div
+      class="scroll"
+      bind:this={scrollEl}
+      onscroll={onScroll}
+      onkeydown={onKey}
+      tabindex="0"
+      role="grid"
+      aria-label="Log records"
+      aria-rowcount={rows.length}
+    >
+      {#if rows.length === 0}
+        <Hint class="logs-empty" inset="view">
+          {#if (!meta || meta.records === 0) && raisedGates.length}
+            {raisedGates
+              .slice(0, 3)
+              .map((g) => `${g.classes[0] ?? g.gate} at level ${g.level}`)
+              .join(', ')}{raisedGates.length > 3 ? ', …' : ''}: waiting for its first records.
+          {:else if !meta || meta.records === 0}
+            No records yet. Boot a machine and raise a part's level in <strong>Levels…</strong>, or
+            type <code>log.set class=scsi_bus level=3</code> in the Terminal.
+          {:else if !answered}
+            Loading…
+          {:else if logViews.window}
+            No records match the filters in this stretch of time. Its records may have been dropped
+            to stay within the store's budget; <strong>✕</strong> on the time range goes back to Live.
+          {:else}
+            No records match the filters.
+          {/if}
+        </Hint>
+      {:else}
+        <div class="spacer" style="height: {rows.length * ROW_H}px">
+          {#each visible as r, i (r.row.stream + ':' + r.row.seq)}
+            <div
+              class="row"
+              role="row"
+              aria-selected={selectedSeq === r.row.seq}
+              aria-rowindex={first + i + 1}
+              tabindex="-1"
+              data-band={r.row.level === 0 ? 'error' : r.row.level === 1 ? 'warning' : 'normal'}
+              class:selected={selectedSeq === r.row.seq}
+              style="top: {(first + i) * ROW_H}px"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => {
+                hold();
+                pick(r);
+                // The list keeps the focus: a row is drawn only while in view
+                scrollEl?.focus();
+              }}
+              onkeydown={(e) => e.key === 'Enter' && pick(r)}
+              title={r.site
+                ? `${r.site.cls} · ${kindName(r.site.kind)}${r.row.pc ? ` · pc 0x${r.row.pc.toString(16)}` : ''}`
+                : ''}
+            >
+              <span class="c-time">{formatTime(r.row.time)}</span>
+              <!-- cut at the start, so the distinguishing end (device[3]) shows -->
+              <span class="c-src" title={r.source?.path || ''}>
+                <bdi>{r.source?.path || r.site?.cls || ''}</bdi>
+              </span>
+              <span class="c-lvl">{r.row.level}</span>
+              {#if columnSite}
+                {#each columnSite.fields as f, fi (f.name)}<span class="c-field">
+                    {field(r, fi)}
+                  </span>{/each}
+              {:else}
+                <span class="c-event">{r.site?.event ?? ''}</span>
+                <span class="c-text">{r.text}</span>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
   </div>
 
-  {#if newSince > 0}
+  {#if newSince > 0 || holding}
     <div class="jump">
       <Button size="sm" onclick={jumpToNewest}>
         <span aria-hidden="true">↓</span>
-        {newSince} new · Jump to newest
+        {newSince > 0 ? `${formatCount(newSince)} new · ` : ''}Jump to newest
       </Button>
     </div>
   {/if}
 
   <Hint as="div" inset="statusline" class="logs-status">
-    {rows.length}{truncated ? '+' : ''} shown{logViews.window ? ' in the window' : ''} of {held}
-    held ·
+    {formatCount(rows.length)}{truncated ? '+' : ''} shown{logViews.window ? ' in the window' : ''}
+    of {formatCount(held)} held ·
     <button type="button" class="link" onclick={() => onstorage?.()} title="Storage…">
       {((meta?.rawBytes ?? 0) / 1048576).toFixed(1)} MB
     </button>
-    {#if heldAt !== null}· holding still while scrolled up{/if}
+    {#if heldAt !== null || holding}· holding still{holding
+        ? ' on the selected row'
+        : ' while scrolled up'}{/if}
   </Hint>
 </div>
 
@@ -419,29 +487,53 @@
     flex: 1 1 8em;
     min-width: 6em;
   }
+  /* The header and every row share one grid (--log-cols), so the columns
+     line up in a narrow panel too; both are at least --log-row-min wide,
+     scrolling sideways together below that */
   .head,
   .row {
-    display: flex;
-    gap: var(--gs-space-2);
+    display: grid;
+    grid-template-columns: var(--log-cols);
+    column-gap: var(--gs-space-2);
+    align-items: center;
     padding: 0 var(--gs-space-2);
+    min-width: var(--log-row-min);
     font-family: var(--gs-font-mono);
     font-size: var(--gs-font-size-xs);
     white-space: nowrap;
     line-height: 18px;
+  }
+  .row {
     height: 18px;
   }
-  .head {
+  .head > span,
+  .row > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .head-box {
+    flex: 0 0 auto;
+    overflow: hidden;
+    scrollbar-gutter: stable;
     color: var(--gs-text-muted);
     border-bottom: var(--gs-border-width) solid var(--gs-border);
   }
-  .scroll {
+  .scroll-box {
     flex: 1 1 auto;
     min-height: 0;
-    overflow: auto;
     background: var(--gs-surface-app);
+  }
+  .scroll {
+    height: 100%;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    font-family: var(--gs-font-mono);
+    font-size: var(--gs-font-size-xs);
   }
   .spacer {
     position: relative;
+    min-width: var(--log-row-min);
   }
   .row {
     position: absolute;
@@ -501,39 +593,12 @@
     text-decoration: underline;
     cursor: pointer;
   }
-  .c-time {
-    flex: 0 0 7.5em;
+  .c-time,
+  .c-lvl {
     text-align: right;
   }
   .row .c-src {
     direction: rtl;
     text-align: left;
-  }
-  .c-src {
-    flex: 0 1 14em;
-    min-width: 5em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .c-lvl {
-    flex: 0 0 2em;
-    text-align: right;
-  }
-  .c-event {
-    flex: 0 1 9em;
-    min-width: 3em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .c-text {
-    flex: 1 1 auto;
-    min-width: 10em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .c-field {
-    flex: 1 1 6em;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>
