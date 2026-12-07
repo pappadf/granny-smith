@@ -21,6 +21,17 @@
 #include <stdlib.h>
 
 LOG_CLASS(host_input);
+LOG_GATE(host_keyboard)
+LOG_GATE(host_mouse)
+
+// Host input as markers on the timeline: what the user (or a script) did,
+// before the machine's controller turns it into wire traffic
+LOG_EVENT_EX(key_ev, host_keyboard, 2, "key", LOG_INSTANT, (.doc = "A host key went down or up"), "key {code} {down}",
+             F_X8(code), F_BOOL(down))
+static const char *const k_mouse_actions[] = {"move", "down", "up", NULL};
+LOG_EVENT_EX(mouse_ev, host_mouse, 2, "mouse", LOG_INSTANT,
+             (.doc = "The host mouse moved, or its button went down or up"), "mouse {action} {x},{y} {mode}",
+             F_ENUM(action, k_mouse_actions), F_I32(x), F_I32(y), F_STR(mode))
 
 // Spacing between the key events keyboard.type() queues, in nanoseconds.
 // A real keyboard reports two key transitions in one Talk R0 only when both
@@ -47,6 +58,7 @@ struct host_input {
     sched_event_t ev_typed, ev_trace; // its event types (scheduler handles)
     int budget; // key-transition bytes this machine's queue holds
     struct object *node; // machine.input; its children keyboard and mouse
+    struct object *keyboard, *mouse; // the children, the input events' sources
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB
@@ -237,7 +249,8 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
         }
         typed++;
     }
-    LOG(3, "keyboard.type: %llu character(s), paced to %llu ns", (unsigned long long)typed, (unsigned long long)at);
+    LOG_OBJ(hi->node, 3, "keyboard.type: %llu character(s), paced to %llu ns", (unsigned long long)typed,
+            (unsigned long long)at);
     return val_uint(8, typed);
 }
 
@@ -348,8 +361,8 @@ static void input_nodes_new(host_input_t *hi) {
     if (!hi->node)
         return;
     object_set_doc(hi->node, doc);
-    object_attach_new(hi->node, &keyboard_class, hi, "keyboard", "Keyboard", 10);
-    host_mouse_attach(hi->node, hi);
+    hi->keyboard = object_attach_new(hi->node, &keyboard_class, hi, "keyboard", "Keyboard", 10);
+    hi->mouse = host_mouse_attach(hi->node, hi);
 }
 
 // === Per-machine lifecycle ==================================================
@@ -382,7 +395,7 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // that is what makes the scheduler source above legitimate (a saved
     // event names it by the `input` node's path).
     input_nodes_new(hi);
-    LOG(2, "input object ready (queue budget %d bytes)", hi->budget);
+    LOG_OBJ(hi->node, 2, "input object ready (queue budget %d bytes)", hi->budget);
     return hi;
 }
 
@@ -398,4 +411,14 @@ void host_input_delete(host_input_t *hi) {
     if (hi->sched)
         scheduler_forget_source(hi->sched, hi);
     free(hi);
+}
+
+void host_input_log_key(host_input_t *hi, int adb_code, bool down) {
+    if (hi)
+        log_event(&key_ev, hi->keyboard, (unsigned)adb_code, (int)down);
+}
+
+void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char *mode) {
+    if (hi)
+        log_event(&mouse_ev, hi->mouse, (unsigned)action, x, y, mode ? mode : "");
 }

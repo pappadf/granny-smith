@@ -124,8 +124,10 @@ bool ppc_ext_irq(const ppc_t *p) {
 
 void ppc_set_ext_irq(ppc_t *p, bool level) {
     uint32_t next = level ? 1u : 0u;
-    if (next != p->ext_irq) // temporary diagnostics for the 604 boot wall
-        LOG_OBJ(p->cpu_object, 3, "ext_irq %u->%u pc=$%08X msr=$%08X", p->ext_irq, next, p->pc, p->msr);
+    if (next != p->ext_irq) {
+        debug_irq_level_ppc(p->cpu_object, next);
+        LOG_OBJ(p->cpu_object, 4, "ext_irq %u->%u pc=$%08X msr=$%08X", p->ext_irq, next, p->pc, p->msr);
+    }
     p->ext_irq = next;
 }
 

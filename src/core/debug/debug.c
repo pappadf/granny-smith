@@ -845,6 +845,16 @@ EXC_68K_EVENT(exc_ev_68000, m68000)
 EXC_68K_EVENT(exc_ev_68020, m68020)
 EXC_68K_EVENT(exc_ev_68030, m68030)
 EXC_68K_EVENT(exc_ev_68040, m68040)
+// The interrupt level the CPU sees, as a state: 0-7 on a 68K, the external
+// interrupt line (0 or 1) on a PowerPC
+#define IRQ_EVENT(var, gate)                                                                                           \
+    LOG_EVENT_EX(var, gate, 3, "irq", LOG_STATE,                                                                       \
+                 (.value = "level", .doc = "The interrupt level the CPU sees changed"), "irq {level}", F_U8(level))
+IRQ_EVENT(irq_ev_68000, m68000)
+IRQ_EVENT(irq_ev_68020, m68020)
+IRQ_EVENT(irq_ev_68030, m68030)
+IRQ_EVENT(irq_ev_68040, m68040)
+IRQ_EVENT(irq_ev_ppc, ppc_cpu)
 LOG_EVENT(exc_ev_ppc, ppc_cpu, 3, "exception", LOG_INSTANT, "vec={vector} dar={dar} pc={pc} srr0={srr0} msr={msr}",
           F_X32(vector), F_X32(dar), F_X32(pc), F_X32(srr0), F_X32(msr));
 
@@ -913,6 +923,24 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
     log_event_emit(ev, cpu, 0, 0, (unsigned)vector, trap_name, (unsigned)format_frame, rw ? "R" : "W",
                    (unsigned)fault_addr, (unsigned)faulting_pc, (unsigned)saved_pc, (unsigned)sr, (unsigned)vbr,
                    double_fault_kind != 0);
+}
+
+void debug_irq_level(uint32_t level) {
+    if (!(log_event_on(&irq_ev_68000) || log_event_on(&irq_ev_68020) || log_event_on(&irq_ev_68030) ||
+          log_event_on(&irq_ev_68040)))
+        return;
+    struct object *cpu = exc_cpu_object();
+    const class_desc_t *c = cpu ? object_class(cpu) : NULL;
+    log_event_t *evs[] = {&irq_ev_68000, &irq_ev_68020, &irq_ev_68030, &irq_ev_68040};
+    for (int i = 0; c && i < 4; i++)
+        if (strcmp(log_gate_class(evs[i]->gate), c->name) == 0) {
+            log_event(evs[i], cpu, (unsigned)level);
+            return;
+        }
+}
+
+void debug_irq_level_ppc(struct object *cpu, uint32_t level) {
+    log_event(&irq_ev_ppc, cpu, (unsigned)level);
 }
 
 // The PowerPC exception entry: MSR goes in the vbr slot, DAR in fault_addr
@@ -3901,7 +3929,21 @@ static const class_desc_t debug_mac_class = {
 struct screen {
     struct config *cfg; // the machine whose display this is
     struct object *node; // machine.screen
+    uint64_t frames; // frame-units completed since the machine was built
 };
+
+// A frame-unit completed: the screen is the one just before the next retrace
+LOG_EVENT_EX(frame_ev, screen, 3, "frame", LOG_INSTANT, (.doc = "A frame-unit ran to completion"), "frame {n}",
+             F_U64(n))
+
+void screen_frame_done(void) {
+    config_t *cfg = system_running();
+    screen_t *sc = cfg ? cfg->screen : NULL;
+    if (!sc)
+        return;
+    sc->frames++;
+    log_event(&frame_ev, sc->node, (unsigned long long)sc->frames);
+}
 
 // The display the machine's screen shows, its pixels made current; NULL
 // when the monitor is on no display.

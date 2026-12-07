@@ -343,6 +343,7 @@ const host_input_ops_t *system_input_controller(void **self) {
 int system_input_key(int adb_code, bool down) {
     if (!global_emulator || adb_code < 0 || adb_code > 0x7F)
         return -1;
+    host_input_log_key(global_emulator->host_input, adb_code, down);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     if (ops)
@@ -358,6 +359,7 @@ int system_input_key_raw(uint8_t byte) {
 int system_input_mouse_move(int x, int y, const char *mode) {
     if (!global_emulator)
         return -1;
+    host_input_log_mouse(global_emulator->host_input, HOST_MOUSE_MOVE, x, y, mode);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     if (ops)
@@ -370,6 +372,7 @@ int system_input_mouse_move(int x, int y, const char *mode) {
 int system_input_mouse_button(bool down, const char *mode) {
     if (!global_emulator)
         return -1;
+    host_input_log_mouse(global_emulator->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     if (ops)
@@ -635,12 +638,12 @@ void system_set_default_share(const char *path) {
     if (!path || !*path || atalk_afp_volume_find(GS_DEFAULT_SHARE_NAME) >= 0)
         return;
     if (mkdir(path, 0755) != 0 && errno != EEXIST) {
-        LOG(0, "warning: default share: cannot create %s: %s", path, strerror(errno));
+        LOG(1, "warning: default share: cannot create %s: %s", path, strerror(errno));
         return;
     }
     char err[192];
     if (atalk_afp_volume_add(GS_DEFAULT_SHARE_NAME, path, err, sizeof(err)) < 0)
-        LOG(0, "warning: default share: %s", err);
+        LOG(1, "warning: default share: %s", err);
 }
 
 // The quick-checkpoint heartbeat: the web status bar flashes on it.
@@ -1250,7 +1253,7 @@ bool system_shut_down(void) {
     system_destroy(old);
     system_forget_machine();
 
-    LOG(1, "Machine shut down");
+    LOG(2, "Machine shut down");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
     return true;
 }
@@ -1392,12 +1395,12 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
     // Find the closest drive model from the catalog
     const struct drive_model *best = drive_catalog_find_closest(sz);
     if (!best) {
-        LOG(1, "system_media_open: drive catalog is empty; cannot attach %s", path);
+        LOG(0, "system_media_open: drive catalog is empty; cannot attach %s", path);
         image_close(slot->img);
         slot->img = NULL;
         return false;
     }
-    LOG(1, "Attaching SCSI drive: %s as %s %s (size: %llu bytes)", path, best->vendor, best->product,
+    LOG(2, "Attaching SCSI drive: %s as %s %s (size: %llu bytes)", path, best->vendor, best->product,
         (unsigned long long)sz);
     slot->scsi_type = scsi_dev_hd;
     slot->block_size = 512;
@@ -1715,9 +1718,9 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
 
     double elapsed_ms = host_time_ms() - start_time;
     // Ambient by default — the browser's background auto-saves land here
-    // every ~15 s and used to spam the terminal. `log.set ckpt 1`
+    // every ~15 s and used to spam the terminal. `log.set class=checkpoint level=2`
     // restores the line; the status bar gets its own push (em_main.c).
-    LOG_CLASS_OBJ(checkpoint, NULL, 1, "Checkpoint saved to %s (%.2f ms)", filename, elapsed_ms);
+    LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint saved to %s (%.2f ms)", filename, elapsed_ms);
     return STATUS_OK;
 }
 
@@ -1869,7 +1872,7 @@ int system_checkpoint_load(const char *filename) {
             return 1;
         }
         snprintf(auto_buf, sizeof(auto_buf), "%s", auto_path);
-        LOG(1, "Auto-loading checkpoint: %s", auto_buf);
+        LOG(2, "Auto-loading checkpoint: %s", auto_buf);
         filename = auto_buf;
     }
 
@@ -1943,7 +1946,7 @@ int system_checkpoint_load(const char *filename) {
     }
     s_loaded_was_running = checkpoint_was_running(checkpoint);
     checkpoint_close(checkpoint);
-    LOG_CLASS_OBJ(checkpoint, NULL, 1, "Checkpoint restored from %s", filename);
+    LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint restored from %s", filename);
 
     // The new machine becomes the active one.  The caller is a typed method
     // on the emulator thread: object nodes and commands are process-wide,

@@ -55,6 +55,18 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
     (void)double_fault_kind;
 }
 
+struct object;
+
+// The irq events: nothing logs in the unit build
+void debug_irq_level(uint32_t level) {
+    (void)level;
+}
+
+void debug_irq_level_ppc(struct object *cpu, uint32_t level) {
+    (void)cpu;
+    (void)level;
+}
+
 // PPC flavour of the exception trace ring stub (ppc.c's exception entry).
 void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr) {
     (void)vector;
