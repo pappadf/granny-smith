@@ -408,6 +408,17 @@ deviation — it materialises only when no socket supplied a display card,
 and a seated real PCI display card (the Mach64 GX of `suite-tnt`'s
 `pm9500-76-mach64` row) boots the machine instead.
 
+Control is one object, `machine.board.display_bridge.display`: the display
+bridge's soldered function (its slot table entry names the function
+`display`, as the Network Server's 54M30 and the G3's Rage Pro are their
+bridges'), its node the PCI card's -- the generic header, its BARs and its
+block -- and its device data the chip (`tnt_control_t`: the registers,
+VRAM and RaDACal), started by the card's init (`tnt_control_start`) and
+reset by its PCI RST#.  Where it stands down (a 9500 whose socket supplies
+the display) or the board has none (the 7200, the Network Servers) there is
+no such object, and the board keeps only Control's clock synthesiser behind
+Cuda's I2C address $50, in its own block.
+
 ### Endianness
 
 The memory map stays big-endian; each LE register block (interrupt block,
@@ -511,7 +522,7 @@ symptom was #115 — "256 colours leaves Control uninitialised" — which was
 really "the second `machine.restart` on any store never boots"; the colour
 depth was the innocent bystander that made the reporter restart.
 `suite-tnt`'s `pm7500-76-8bpp-restart` holds it: a formatted store, the
-depth pinned through `machine.board.display_bridge.display.depth` (Control's record in the NVRAM), a power-cycle, the Finder at 8 bpp.
+depth pinned through `machine.board.pci_bridge[0].gc.control_depth` (Control's record in the NVRAM), a power-cycle, the Finder at 8 bpp.
 
 Known open items:
 

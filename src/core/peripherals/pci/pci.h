@@ -92,7 +92,8 @@ typedef struct pci_slot_decl {
     // SOCKET: Apple's recommended order for an added card (lowest first);
     // 0 = after every slot that has one, in table order.
     int fill_order;
-    // BUILTIN: a soldered function, not a slot -- the name the device has
+    // BUILTIN or BUILTIN_FALLBACK: a soldered function, not a slot -- the
+    // name the device has (none while a fallback stands down)
     // under the bridge that decodes it (the role's: `scsi`, `display`), as
     // entry `function_index` of that indexed name (`scsi[1]`), or as a plain
     // child with -1 (`display`); and no `slot[N]` object.  The declaration

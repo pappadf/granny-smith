@@ -148,6 +148,18 @@ static const class_desc_t tnt_chaos_class = {
     .doc = "Chaos, the display-bus bridge Control sits behind",
 };
 
+// Whether the slot table seats Control (the display bridge's soldered
+// function, its 9500 stand-in unless a socket supplies the display): then the
+// board keeps no clock synthesiser of its own.
+static bool tnt_control_seated(const machine_build_params_t *p) {
+    pci_slot_plan_t plan[16]; // slot numbers are 1-based, at most 15
+    int n = p->profile->pci_slots ? pci_plan_slots(p->profile->pci_slots, p->opts, plan, 16) : 0;
+    for (int i = 0; i < n; i++)
+        if (plan[i].kind == &tnt_control_kind)
+            return true;
+    return false;
+}
+
 // The board's chips, in the order they are built: the memory controller
 // (Platinum on the 7200, Hammerhead elsewhere), the bridges (Chaos where
 // there is one, machine.board.display_bridge, with Control as its display on
@@ -158,15 +170,12 @@ static const class_desc_t tnt_chaos_class = {
 static void tnt_board_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
-    bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
     if (bd->platinum)
         object_emit_child(e, "platinum", &tnt_platinum_class, NULL);
     else
         object_emit_child(e, "hammerhead", &tnt_hammerhead_class, NULL);
     if (bd->has_chaos)
         object_emit_child(e, "display_bridge", &tnt_chaos_class, NULL);
-    if (control_node)
-        object_emit_child_at(e, "board.display_bridge", "display", &tnt_control_class, NULL);
     for (int k = 0; k < bd->bandit_count; k++)
         object_emit_entry_with(e, "pci_bridge", k, &tnt_bandit_class, tnt_bandit_class.build, 0, NULL);
     if (bd->has_chaos)
@@ -198,9 +207,10 @@ static void *tnt_board_construct(struct object *self, const void *params, config
     for (int k = 0; k < bd->bandit_count; k++)
         b->bridge[nb++] = machine_built_state(cfg, machine_indexed_entry(cfg, self, "pci_bridge", k));
     b->gc = machine_built_child(cfg, self, "gc");
-    // Control: the node's where the board has one, else the clock synthesiser
-    // the board's own block carries
-    b->control = machine_built_child(cfg, machine_built_node(cfg, self, "display_bridge"), "display");
+    // Control: the chip of the display bridge's soldered function where the
+    // board seats it, else the clock synthesiser the board's own block carries
+    pci_device_t *control = tnt_control_card(cfg);
+    b->control = control ? control->priv : NULL;
     if (!b->control) {
         b->control = &b->synth;
         tnt_control_init_chip(&b->synth, cfg);
@@ -250,11 +260,8 @@ static void tnt_board_connect(struct object *self, config_t *cfg) {
         b->gc->dac = &tnt_control_dac;
         b->gc->dac_chip = b->control;
     }
-    pci_device_t *card = tnt_control_card(cfg);
-    if (card && tnt_control_start(b->control, card) != 0) {
-        machine_build_fail("Control's VRAM could not be allocated");
-        return;
-    }
+    if (b->control->dev)
+        tnt_control_reset(b->control); // the power-on registers, its VBL source on Grand Central
     tnt_bandit_claim_memory(b);
 }
 
@@ -294,8 +301,8 @@ static void tnt_board_reset(void *self) {
     if (gc->mace)
         tnt_mace_reset(gc);
     tnt_awacs_reset(gc->snd);
-    if (!b->plat)
-        tnt_control_reset(b->control);
+    if (!b->plat && !b->control->dev)
+        tnt_control_reset(b->control); // the board's clock synthesiser (a seated Control is its card's)
     if (gc->gbus) {
         tnt_gbus_reset(gc->gbus);
         tnt_lcd_reset(gc->lcd);
@@ -384,8 +391,7 @@ static void tnt_children(const void *params, struct object_emit *e) {
         .tb_hz = (p->profile->cpu_model == CPU_MODEL_PPC601) ? 7833600u : bd->bus_hz / 4u,
     };
     ppc_core_children(e, p, &core_opts, &tnt_lowspeed, "board.pci_bridge[0].gc");
-    bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
-    object_emit_with(e, "board", control_node ? &tnt_board_class : &tnt_board_control_class, &tnt_board_build,
+    object_emit_with(e, "board", tnt_control_seated(p) ? &tnt_board_class : &tnt_board_control_class, &tnt_board_build,
                      sizeof(machine_build_params_t), p);
 }
 
@@ -613,7 +619,9 @@ const uint32_t tnt_ram_options_kb[] = {TNT_RAM_TOTALS_KB, 0};
      .bus = TNT_PCI_BUS_VCI,                                                                                           \
      .device = 11,                                                                                                     \
      .int_line = TNT_INT_VBL,                                                                                          \
-     .builtin_card_id = "tnt_control"}
+     .builtin_card_id = "tnt_control",                                                                                 \
+     .function = "display",                                                                                            \
+     .function_index = -1}
 
 // The one-Bandit boards' PCI topology (7500, 8500).  Three sockets on Bandit
 // 1 at IDSEL 13/14/15 — the ROM's own `slot-names` bitmask ($0000E000) on

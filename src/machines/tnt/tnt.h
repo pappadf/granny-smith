@@ -497,7 +497,7 @@ typedef struct tnt_control {
     // --- As built: outside the block ---------------------------------------
     // Its VRAM and the raster it scans, where the board seats its card (the
     // VCI slot's BUILTIN entry, or the 9500's stand-in); none where Control
-    // stands down or is only the clock synthesiser (tnt_control_start).
+    // stands down or is only the clock synthesiser (the board's own).
     tnt_fb_t fb;
     pci_device_t *dev; // its card on the Chaos bus, or NULL
     struct tnt_gc *gc; // its VBL lands on Grand Central line 26 (the board's connect)
@@ -767,20 +767,25 @@ display_t *tnt_plat_display(tnt_platinum_t *p);
 
 // === control.c ==============================================================
 
-// Control is a registered PCI card kind ("tnt_control", BUILTIN attach):
-// the machine's slot table names it, the VCI slot is built with its card, and
-// the board's connect starts the chip on it (tnt_control_start): VRAM,
-// display and BAR backings, at the sense its seat gave it.
-// machine.board.display_bridge.display: the chip, as the build engine makes it.
-extern const struct class_desc tnt_control_class;
+// Control is a registered PCI card kind ("tnt_control", BUILTIN attach, the
+// 9500's BUILTIN_FALLBACK stand-in): the machine's slot table names it as
+// the display bridge's soldered function, machine.board.display_bridge.
+// display, one object whose device data is the chip (tnt_control_t).  Its
+// card's init starts the chip (tnt_control_start); where it stands down or
+// the board has none, the board keeps only its clock synthesiser.
 // Its registers at power-on, with no card (the state the board's own
-// synthesiser instance starts in, and the node's).
+// synthesiser instance starts in).
 void tnt_control_init_chip(tnt_control_t *c, config_t *cfg);
 // The card the VCI slot seats as Control, or NULL (a Network Server, a 7200,
 // or a 9500 whose sockets supply the display).
 pci_device_t *tnt_control_card(config_t *cfg);
-// Start the chip on its card: 0 on success, -1 when the VRAM could not be had.
-int tnt_control_start(tnt_control_t *c, pci_device_t *dev);
+// Its card kind (the registry's, pci.c).
+extern const struct pci_card_kind tnt_control_kind;
+// Start the chip on its device (the card's init): VRAM, display and BAR
+// backings, at the sense `sense` its seat gave the port.  0 on success, -1
+// when the VRAM could not be had.  The board's connect resets it once Grand
+// Central, which takes its VBL, is joined.
+int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense);
 void tnt_control_reset(tnt_control_t *c); // power-on registers (VRAM survives)
 void tnt_control_host_vbl(tnt_control_t *c); // the host frame: re-composite, mark the frame dirty
 // The pixel-clock synthesiser on Cuda's I2C bus (the write hook of the board's
@@ -879,8 +884,8 @@ void tnt_gc_scc_irq(void *gc, bool active);
 // (8/16/32; 0 before the first save), read at boot (grand_central.c).
 struct object;
 struct member;
-value_t tnt_control_attr_depth(struct object *self, const struct member *m);
-value_t tnt_control_attr_depth_set(struct object *self, const struct member *m, value_t in);
+value_t tnt_gc_attr_control_depth(struct object *self, const struct member *m);
+value_t tnt_gc_attr_control_depth_set(struct object *self, const struct member *m, value_t in);
 // Momentary event on line n (edge-latch only; Levels untouched).
 void tnt_gc_pulse_event(tnt_gc_t *gc, int n);
 // Recompute ((events | levels) & mask) and drive the CPU external line.

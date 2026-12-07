@@ -719,7 +719,7 @@ void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, con
         if (d->bus != bus_index)
             continue;
         pci_slot_params_t sp = {.plan = plan[i], .rom = o->slot_rom[d->slot], .definite = o->slots_definite};
-        if (d->function && d->kind == PCI_SLOT_BUILTIN) {
+        if (d->function && d->kind != PCI_SLOT_SOCKET) {
             // A soldered function: the card itself, by its role's name
             if (!plan[i].kind)
                 continue;

@@ -411,16 +411,16 @@ assert(not gs.truthy(function() return machine.screen.matches(F"${vars.WORK_DIR}
 -- so the Control/Chaos entry is a BUILTIN_FALLBACK that stands in only
 -- while no socket supplies a display card.  With the Mach64 seated it
 -- retires, and the 9500 is the single-display machine the hardware is.
-assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "Control must stand down for a real display card")
+assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "Control must stand down for a real display card")
 
 -- ...and with no display card seated it stands in again, so a cardless boot
 -- still has somewhere to draw.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, slots = "1=none"}
-assert(machine.board.display_bridge.slot[7].card.name == "Control", "Control stands in when no display card is seated")
+assert(machine.board.display_bridge.display.name == "Control", "Control stands in when no display card is seated")
 -- With nothing named, the 9500 has its factory card (its ROM is offered here).
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM}
 assert(machine.board.pci_bridge[0].slot[1].card.id == "mach64_gx", "the 9500's default card is the Accelerated PCI Graphics Card")
-assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "Control stands down for the default card")
+assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "Control stands down for the default card")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx"}
 
 -- --- Card options reach the card through the boot document. -----------------

@@ -159,7 +159,7 @@ local function row_pm9500_76_mach64()
     -- The Control/Chaos entry is a BUILTIN_FALLBACK: with a display card in a
     -- socket it stands down, and the machine is the single-display machine
     -- the hardware is.
-    assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
+    assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
 
     -- The screen is the CARD's, derived from the CRTC registers the card's
     -- own driver programmed — not a machine framebuffer.
@@ -217,7 +217,7 @@ end
 
 local function row_pm9500_76_rage128()
     tnt_hd_boot("pm9500", "rage128", 4000000000)
-    assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
+    assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
     assert(machine.screen.source.width == 640, "640 pixels across")
     assert(machine.screen.source.height == 480, "480 lines")
     assert(machine.screen.source.depth == 16, "the ndrv's own choice: thousands of colours")

@@ -121,7 +121,6 @@ scsi_class
 shell_alias_class
 shell_class
 shell_command_class
-tnt_control_class
 tnt_fdc_class
 tnt_gbus_class
 tnt_gc_class

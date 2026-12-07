@@ -391,29 +391,33 @@ static DEF_GETTER(gc_attr_clear_mode) {
 }
 
 static const member_t gc_members[] = {
+    {.kind = MK_ATTR,
+     .name = "control_depth",
+     .doc = "The depth Control's driver saved in the NVRAM, in bpp (8/16/32; 0 = not saved yet), read at boot",
+     .attr = {.type = VK_UINT, .get = tnt_gc_attr_control_depth, .set = tnt_gc_attr_control_depth_set}              },
     IRQ_CONTROLLER_MEMBERS(&gc_irq_ops){.kind = MK_ATTR,
-                                        .name = "events",
-                                        .doc = "Edge-latched source rising edges (write-1-to-clear in mode 0)",
-                                        .attr = {.type = VK_UINT,
+     .name = "events",
+     .doc = "Edge-latched source rising edges (write-1-to-clear in mode 0)",
+     .attr = {.type = VK_UINT,
                                                  .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE,
                                                  .get = gc_attr_events,
-                                                 .set = NULL}                                                                                          },
+                                                 .set = NULL}                                                       },
     {.kind = MK_ATTR,
-                                        .name = "source_levels",
-                                        .doc = "Live source picture, never latched",
-                                        .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = gc_attr_levels, .set = NULL}},
+     .name = "source_levels",
+     .doc = "Live source picture, never latched",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = gc_attr_levels, .set = NULL}},
     {.kind = MK_ATTR,
-                                        .name = "mask",
-                                        .doc = "Per-source enables",
-                                        .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = gc_attr_mask, .set = NULL}                   },
+     .name = "mask",
+     .doc = "Per-source enables",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = gc_attr_mask, .set = NULL}                   },
     {.kind = MK_ATTR,
-                                        .name = "latch",
-                                        .doc = "Mode-1 per-source output latch",
-                                        .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = gc_attr_latch, .set = NULL} },
+     .name = "latch",
+     .doc = "Mode-1 per-source output latch",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = gc_attr_latch, .set = NULL} },
     {.kind = MK_ATTR,
-                                        .name = "clear_mode",
-                                        .doc = "0 = power-on ((events|levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
-                                        .attr = {.type = VK_UINT, .get = gc_attr_clear_mode, .set = NULL}                                              },
+     .name = "clear_mode",
+     .doc = "0 = power-on ((events|levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
+     .attr = {.type = VK_UINT, .get = gc_attr_clear_mode, .set = NULL}                                              },
 };
 
 // Grand Central's interrupt block and NVRAM bank port, with its PCI header;
@@ -444,13 +448,8 @@ const class_desc_t tnt_gc_class = {
     .n_members = sizeof(gc_members) / sizeof(gc_members[0]),
 };
 
-// The store behind Grand Central (machine.board.pci_bridge[0].gc.nvram, an
-// nvram8k), as Control's depth attribute reaches it from its own node.
-static uint8_t *nvram_store(struct object *self) {
-    return ((tnt_control_t *)object_data(self))->gc->nvram;
-}
-
-// depth: the built-in Control video's saved depth, in bits per pixel.  The
+// control_depth: the built-in Control video's saved depth, in bits per
+// pixel, in the store behind Grand Central (its nvram).  The
 // driver keeps one Name Registry record, 'gprf', whose data is {0, display
 // mode, depth index 0/1/2 = 8/16/32 bpp, monitor code, 0...}; it reads it
 // at boot and rewrites it when the depth changes.  0 = no record yet.
@@ -458,10 +457,10 @@ static uint8_t *gprf_data(uint8_t *nv) {
     return of_nvram_nr_find(nv, "gprf");
 }
 
-// Control's saved depth in the store (machine.board.display_bridge.display.depth).
-DEF_GETTER(tnt_control_attr_depth) {
-    uint8_t *nv = nvram_store(self);
-    uint8_t *d = nv ? gprf_data(nv) : NULL;
+// Control's saved depth in the store (machine.board.pci_bridge[0].gc.control_depth).
+DEF_GETTER(tnt_gc_attr_control_depth) {
+    tnt_gc_t *gc = object_data(self);
+    uint8_t *d = gc && gc->nvram ? gprf_data(gc->nvram) : NULL;
     return val_uint(1, (d && d[2] <= 2) ? (8u << d[2]) : 0);
 }
 
@@ -492,17 +491,17 @@ static void gprf_mode_for_sense(uint8_t sense, uint8_t *mode, uint8_t *code) {
     }
 }
 
-DEF_SETTER(tnt_control_attr_depth_set) {
-    tnt_control_t *c = object_data(self);
-    tnt_gc_t *gc = c->gc;
+DEF_SETTER(tnt_gc_attr_control_depth_set) {
+    tnt_gc_t *gc = object_data(self);
+    tnt_control_t *c = gc->control;
     bool ok = true;
     uint64_t bpp = val_as_u64(&in, &ok);
     value_free(&in);
     if (gc->desc->kind != TNT_BOARD_MAC)
-        return val_err("depth: this board has no built-in Control video");
+        return val_err("control_depth: this board has no built-in Control video");
     uint8_t idx = bpp == 8 ? 0 : bpp == 16 ? 1 : bpp == 32 ? 2 : 0xFF;
     if (!ok || idx == 0xFF)
-        return val_err("depth: 8, 16 or 32");
+        return val_err("control_depth: 8, 16 or 32");
     uint8_t *d = gprf_data(gc->nvram);
     if (d) {
         d[2] = idx;
@@ -516,7 +515,7 @@ DEF_SETTER(tnt_control_attr_depth_set) {
     gprf_mode_for_sense((uint8_t)(~c->mon_grounded & 7u), &mode, &code);
     const uint8_t data[OF_NVRAM_NR_DATA] = {0, mode, idx, code, 0, 0, 0, 0};
     if (!of_nvram_nr_add(gc->nvram, control_location, "gprf", data))
-        return val_err("nvram.depth: the Name Registry area is full");
+        return val_err("control_depth: the Name Registry area is full");
     return val_none();
 }
 

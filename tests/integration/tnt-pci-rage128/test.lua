@@ -234,7 +234,7 @@ assert(gs.contains(p, "AAPL,slot-name          A1"), "socket A1")
 -- disk.  Every pixel on screen is the card's.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128"}
 machine.scheduler.run(600000000)
-assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "the fake Control stands down for a display card")
+assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "the fake Control stands down for a display card")
 assert(machine.screen.source.width == 640, "640 pixels across")
 assert(machine.screen.source.height == 480, "480 lines")
 assert(machine.screen.source.depth == 16, "the ndrv runs the desktop in thousands of colours")

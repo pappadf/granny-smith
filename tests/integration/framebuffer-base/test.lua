@@ -89,8 +89,8 @@ pin_scanned_bytes("SE/30", S, machine.nubus.slot[14].card.framebuffer.stride, ma
 machine.boot{model = "pm7500", ram = 32768, rom = F"${vars.TEST_DATA}/roms/pm7500-pm8500-pm9500-96cd923d.rom"}
 wait_screen("video", 0, 1000000000)
 local C = machine.video.framebuffer.base
-assert(C == machine.board.display_bridge.slot[4].card.config.bar[2].base + 0x800000 + 0x210, F"Control: base ${C:08x} is not the VRAM BAR's usable half + the scan start")
-assert(machine.board.display_bridge.slot[4].card.framebuffer.base == C, "Control: the PCI node and machine.video disagree")
+assert(C == machine.board.display_bridge.display.config.bar[2].base + 0x800000 + 0x210, F"Control: base ${C:08x} is not the VRAM BAR's usable half + the scan start")
+assert(machine.board.display_bridge.display.framebuffer.base == C, "Control: the PCI node and machine.video disagree")
 assert(machine.screen.source.base == C, "Control: screen.source is not Control's node")
 pin_scanned_bytes("Control", C, machine.video.framebuffer.stride, machine.video.framebuffer.depth)
 pin_by_poke("Control", C, machine.video.framebuffer.stride, machine.video.framebuffer.depth)

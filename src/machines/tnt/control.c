@@ -532,15 +532,10 @@ static const pci_config_decl_t control_decl = {
               },
 };
 
-// The device's own data: the chip it is the card of (tnt_control_start), and
-// the sense its built-in port reads (its seat's).
-typedef struct control_priv {
-    tnt_control_t *chip;
-    uint8_t sense;
-} control_priv_t;
-
+// The device's own data is the chip: Control is one object, its PCI header
+// and its registers, VRAM and RaDACal.
 static tnt_control_t *control_chip(const pci_device_t *dev) {
-    return ((const control_priv_t *)dev->priv)->chip;
+    return dev->priv;
 }
 
 static display_t *control_pci_display(pci_device_t *dev) {
@@ -581,25 +576,47 @@ static uint64_t control_pci_fb_base(pci_device_t *dev) {
     return tnt_control_fb_base(control_chip(dev));
 }
 
+static void control_pci_teardown(pci_device_t *dev, config_t *cfg) {
+    tnt_control_t *c = control_chip(dev);
+    scheduler_forget_source(cfg->scheduler, c);
+    tnt_control_free(c);
+}
+
+// PCI RST#: the chip's registers to power-on (VRAM survives).
+static void control_pci_reset(pci_device_t *dev, config_t *cfg) {
+    (void)cfg;
+    tnt_control_reset(control_chip(dev));
+}
+
+// The card's block after its header: the chip's registers and VRAM.
+static void control_pci_save(pci_device_t *dev, checkpoint_t *cp) {
+    tnt_control_save(control_chip(dev), cp);
+}
+static void control_pci_load(pci_device_t *dev, checkpoint_t *cp) {
+    tnt_control_load(control_chip(dev), cp);
+}
+
 static const pci_device_ops_t control_pci_ops = {
+    .teardown = control_pci_teardown,
+    .reset = control_pci_reset,
     .display = control_pci_display,
     .fb_base = control_pci_fb_base,
     .vram = control_pci_vram,
+    .checkpoint_save = control_pci_save,
+    .checkpoint_restore = control_pci_load,
     .name = control_pci_name,
 };
 
-// The card kind.  Control is soldered down, so it attaches BUILTIN and is
-// instantiable only where a machine's slot table names it — it can never
-// be offered on a socket (pci_card_fits_socket).
-// The device's registers and VRAM are the chip's (machine.board.
-// display_bridge.display), which the board starts on the card once both exist
-// (tnt_control_start); the card keeps the sense its seat gives the port.
+// The card kind.  Control is soldered down, so it attaches BUILTIN (the 9500's
+// stand-in BUILTIN_FALLBACK) and is instantiable only where a machine's slot
+// table names it — it can never be offered on a socket
+// (pci_card_fits_socket).  The slot table makes it the display bridge's
+// soldered function, machine.board.display_bridge.display: one object, its
+// PCI header the generic layer's and its registers, VRAM and RaDACal the
+// device's own data (tnt_control_t).
 static int control_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)rom;
-    (void)cfg;
-    control_priv_t *p = dev->priv;
-    p->sense = opts->sense;
-    return 0;
+    return tnt_control_start(dev->priv, dev, cfg, opts->sense);
 }
 
 // The monitors the built-in port can present, by the 3-bit passive sense
@@ -631,7 +648,7 @@ const pci_card_kind_t tnt_control_kind = {
     .monitors = control_monitors,
     .ops = &control_pci_ops,
     .decl = &control_decl,
-    .priv_size = sizeof(control_priv_t),
+    .priv_size = sizeof(tnt_control_t),
     .init = control_init,
 };
 
@@ -816,15 +833,15 @@ void tnt_control_init_chip(tnt_control_t *c, config_t *cfg) {
     c->fb.cpu_hz = cfg->machine->freq;
 }
 
-int tnt_control_start(tnt_control_t *c, pci_device_t *dev) {
+int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense) {
+    tnt_control_init_chip(c, cfg);
     c->dev = dev;
-    ((control_priv_t *)dev->priv)->chip = c;
     c->ev_vbl = scheduler_new_event_type(c->fb.sched, c, "vbl", control_vbl_event);
     // The built-in port's monitor: its slot entry's sense (the build's
     // built-in monitor).  The only place the strap is set: the chip's block
     // leaves it out (tnt_control_save).
-    c->mon_grounded = (uint8_t)(~((control_priv_t *)dev->priv)->sense & 7u);
-    if (tnt_fb_alloc(&c->fb, machine_build_config(), "Control") != 0) {
+    c->mon_grounded = (uint8_t)(~sense & 7u);
+    if (tnt_fb_alloc(&c->fb, cfg, "Control") != 0) {
         c->dev = NULL;
         return -1;
     }
@@ -853,7 +870,6 @@ int tnt_control_start(tnt_control_t *c, pci_device_t *dev) {
     tnt_control_update(c);
     c->fb.display.response_dirty = true;
     tnt_fb_attach_node(&c->fb, control_fb_resolve, control_fb_base, c, "Video (Control)");
-    tnt_control_reset(c);
     return 0;
 }
 
@@ -889,55 +905,6 @@ static void control_dac_write(void *chip, uint32_t offset, uint8_t value) {
     tnt_control_rad_write(chip, offset, value);
 }
 const tnt_dac_ops_t tnt_control_dac = {.read = control_dac_read, .peek = control_dac_peek, .write = control_dac_write};
-
-// ============================================================
-// The object (machine_build.h)
-// ============================================================
-
-// machine.board.display_bridge.display: the chip, its block its registers
-// and VRAM.
-static void control_life_save(void *self, checkpoint_t *cp) {
-    tnt_control_save(self, cp);
-}
-static void control_life_load(void *self, checkpoint_t *cp) {
-    tnt_control_load(self, cp);
-}
-static const object_life_t control_life = {.save = control_life_save, .load = control_life_load};
-
-// The chip at power-on with no card; the board starts it on the card the VCI
-// slot seats (tnt_control_start).
-static void *control_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    tnt_control_t *c = calloc(1, sizeof *c);
-    if (c)
-        tnt_control_init_chip(c, cfg);
-    return c;
-}
-static void control_destroy(void *state, config_t *cfg) {
-    tnt_control_t *c = state;
-    scheduler_forget_source(cfg->scheduler, c);
-    tnt_control_free(c);
-    free(c);
-}
-static const object_build_ops_t control_build = {.construct = control_construct, .destroy = control_destroy};
-
-static const member_t tnt_control_members[] = {
-    {.kind = MK_ATTR,
-     .name = "depth",
-     .doc = "The depth Control's driver saved in the NVRAM, in bpp (8/16/32; 0 = not saved yet), read at boot",
-     .attr = {.type = VK_UINT, .get = tnt_control_attr_depth, .set = tnt_control_attr_depth_set}},
-};
-
-const class_desc_t tnt_control_class = {
-    .build = &control_build,
-    .life = &control_life,
-    .name = "control",
-    .members = tnt_control_members,
-    .n_members = sizeof tnt_control_members / sizeof tnt_control_members[0],
-    .role = "display",
-    .doc = "Control, the on-board video, with its VRAM and the clock synthesiser on Cuda's I2C bus",
-};
 
 // The card the VCI slot seats as Control, or NULL (a Network Server, a 7200,
 // or a 9500 whose sockets supply the display).
