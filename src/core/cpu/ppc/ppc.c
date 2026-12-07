@@ -949,7 +949,6 @@ void ppc_delete(ppc_t *p) {
         return;
     memory_lines_drop_all(&p->dlines);
     // The decrementer event carries `p`; only the live re-arm path removed it.
-    // (No scheduler: the build engine destroyed it first, with its events.)
     if (p->scheduler)
         scheduler_forget_source(p->scheduler, p);
     object_destroy(&p->fpu_object);
@@ -1384,11 +1383,14 @@ static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_l
         .doc = class_doc,                                                                                              \
     }
 // Built by the engine (machine_build.h): the core, bound to the memory map's
-// CPU hooks, and the scheduler's view of it (cfg->main_cpu_if).  The board
-// binds its time base once the scheduler exists (ppc_bind_time).
+// CPU hooks, attached to the scheduler built before it, and its time base on
+// that scheduler at the tick its parameters give (ppc_bind_time registers the
+// decrementer's event type).
 static void *ppc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const ppc_params_t *pp = params;
+    if (!cfg->scheduler)
+        return NULL; // no scheduler was built before it
     ppc_t *p = ppc_init(pp->model);
     if (!p) {
         LOG(0, "Error: out of memory constructing the PowerPC core");
@@ -1401,7 +1403,9 @@ static void *ppc_build_construct(struct object *self, const void *params, struct
     cfg->ppc = p;
     memory_cpu_hooks_t hooks = ppc_memory_hooks(p);
     memory_map_set_cpu_hooks(cfg->memory_map, &hooks);
-    cfg->main_cpu_if = ppc_sched_if(p);
+    sched_cpu_if_t cif = ppc_sched_if(p);
+    scheduler_attach_cpu(cfg->scheduler, &cif);
+    ppc_bind_time(p, cfg->scheduler, cfg->machine->freq, pp->tb_hz);
     return p;
 }
 
@@ -1409,9 +1413,9 @@ static void ppc_build_destroy(void *state, struct config *cfg) {
     ppc_t *p = state;
     if (cfg->ppc == p)
         cfg->ppc = NULL;
-    // The scheduler was built after the core, so the engine destroyed it first
-    if (cfg->scheduler != p->scheduler)
-        p->scheduler = NULL;
+    // The scheduler was built before the core and outlives it
+    if (cfg->scheduler)
+        scheduler_attach_cpu(cfg->scheduler, NULL);
     ppc_delete(p);
 }
 

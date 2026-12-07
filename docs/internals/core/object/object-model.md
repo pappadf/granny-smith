@@ -349,7 +349,7 @@ object with that role in the same order (`machine_find_role_node` its
 node), skipping internal nodes.
 
 Every family builds the same core under `machine` before its own chips:
-`memory`, `cpu` (with its `mmu` where the CPU has one) and `scheduler`; the
+`memory`, `scheduler` and `cpu` (with its `mmu` where the CPU has one); the
 boards built on `m68k_board_core_children` then add `interrupt_router`,
 `rtc`, `serial`, `via1` / `via2`, `appletalk` and `printer`
 (`machine_serial_children`).  Most families put the board's own decode and
@@ -773,8 +773,10 @@ then its connect, once its whole subtree exists.  So no child's construct
 may reach its parent's state or a sibling; a sibling's wiring is their
 common ancestor's `connect`.  The engine records the objects in the order
 their nodes are made (a parent before its children).  The families emit the
-infrastructure first (`memory`, `cpu`, `scheduler`), so it exists for every
-later construct.
+infrastructure first (`memory`, `scheduler`, `cpu`), so it exists for every
+later construct.  The scheduler comes before the CPU: the CPU's construct
+attaches the core to it (`scheduler_attach_cpu`) and registers the core's
+own event types there (the PowerPC decrementer, `ppc_bind_time`).
 
 **The root step.**  The `machine` node exists already.  A build runs the
 family's operations (`machine_substrate_t.build`) on it with the machine's

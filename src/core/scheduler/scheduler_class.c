@@ -299,15 +299,13 @@ static void scheduler_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t scheduler_life = {.save = scheduler_life_save, .load = scheduler_life_load};
 
-// Built by the engine (machine_build.h): the scheduler over the machine's
-// main CPU (cfg->cpu, built before it), at the model's clock and CPI.  Its
-// construct sets cfg->scheduler, which every later construct reaches.
+// Built by the engine (machine_build.h): the scheduler, at the model's clock
+// and CPI, before the main CPU, which attaches itself to it.  Its construct
+// sets cfg->scheduler, which every later construct reaches.
 static void *scheduler_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const scheduler_params_t *p = params;
-    if (!cfg->main_cpu_if.run_sprint)
-        return NULL; // no CPU was built before it
-    struct scheduler *s = scheduler_init(&cfg->main_cpu_if);
+    struct scheduler *s = scheduler_init();
     if (!s)
         return NULL;
     // A saved event names its source by the path of the object it is an

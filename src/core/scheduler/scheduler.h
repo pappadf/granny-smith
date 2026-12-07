@@ -128,8 +128,8 @@ typedef struct scheduler scheduler_t;
 
 // What the scheduler needs from "the main CPU" — the four-entry seam that
 // lets a future main-CPU architecture replace the 68K without touching the
-// scheduler.  The struct is
-// copied at scheduler_init; the ctx outlives the scheduler.
+// scheduler.  The CPU attaches it (scheduler_attach_cpu), which copies it;
+// the ctx is detached before the core is freed.
 typedef struct sched_cpu_if {
     void *ctx; // the core instance
     void (*run_sprint)(void *ctx, uint32_t *instructions); // burn-down sprint
@@ -142,9 +142,15 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Create and initialize a scheduler, optionally restoring from checkpoint.
-// The interface struct is copied; every entry must be non-NULL.
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu);
+// Create a scheduler with an empty queue and no CPU.  A machine's scheduler is
+// built before its main CPU, whose construct attaches itself and registers
+// its event types (the PowerPC decrementer).
+struct scheduler *scheduler_init(void);
+
+// The main CPU the scheduler runs: `cpu` is copied, and every entry must be
+// non-NULL; NULL detaches it (the core is being destroyed).  Nothing runs
+// before a CPU is attached.
+void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu);
 
 // What a saved event names its source by: the path of the object whose state
 // `source` is, written into `buf` (false: none -- an event of a saved type
@@ -446,10 +452,9 @@ void cpu_reschedule(struct scheduler *s);
 struct object;
 struct object *scheduler_object(struct scheduler *s);
 
-// The scheduler as the build engine makes it (machine_build.h): over the
-// machine's main CPU (built before it; its construct publishes
-// cfg->main_cpu_if), at the model's clock and CPI (0: the default).  Its
-// construct sets cfg->scheduler.
+// The scheduler as the build engine makes it (machine_build.h): built before
+// the machine's main CPU, which attaches itself (scheduler_attach_cpu), at the
+// model's clock and CPI (0: the default).  Its construct sets cfg->scheduler.
 typedef struct scheduler_params {
     uint32_t frequency;
     uint32_t cpi;

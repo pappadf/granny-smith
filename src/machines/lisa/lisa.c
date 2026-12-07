@@ -1387,9 +1387,6 @@ static void lisa_children(const void *params, struct object_emit *e) {
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE,
                                          .rom = &p->opts->rom});
-    // The profile is the source of truth for the CPU model, as it is for the
-    // clock: both profiles behind this substrate declare a 68000.
-    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model), &(cpu_params_t){.model = m->cpu_model, .fpu = false});
     // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
     // (7.8336 MHz): the VIAs' timer clock is CPU/N, so the wrong CPU frequency
     // would skew every VIA-timer-derived rate -- including the ~250 Hz tick
@@ -1399,6 +1396,9 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // (docs/reference/machines/lisa/video.md §1.5), and the boot ROM's video
     // self-test (VIDCHK) needs the "about 5.6 us per loop" its source states.
     object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = LISA_CPI});
+    // The CPU after the scheduler, which it attaches itself to.  The profile is the source of truth for the CPU model,
+    // as it is for the clock: both Lisa profiles declare a 68000.
+    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model), &(cpu_params_t){.model = m->cpu_model, .fpu = false});
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     // freq_factor is the board's: 10 = 68000/10 ~ 509 kHz on the Lisa 2/5, 4 =
     // 68000/4 ~ 1.27 MHz on the Macintosh XL's Pepsi board

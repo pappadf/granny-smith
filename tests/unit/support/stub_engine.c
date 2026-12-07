@@ -65,4 +65,12 @@ __attribute__((weak)) void av_singer_set_psc(struct av_singer *s, struct av_psc 
 __attribute__((weak)) void av_singer_start_frames(struct av_singer *s) {
     (void)s;
 }
+
+// A CPU built by its class's construct attaches itself to the scheduler; a
+// suite that builds a CPU without one never runs that construct.
+struct scheduler;
+struct sched_cpu_if;
+__attribute__((weak)) void scheduler_attach_cpu(struct scheduler *s, const struct sched_cpu_if *cpu) {
+    (void)s, (void)cpu;
+}
 #endif

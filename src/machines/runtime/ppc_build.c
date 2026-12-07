@@ -42,11 +42,13 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE,
                                          .rom = &p->opts->rom});
+    // The scheduler before the CPU: the core attaches itself to it and
+    // registers its decrementer's event type in its construct
+    object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = o->cpi});
     object_emit_child(
         e, "cpu", ppc_class_for(m->cpu_model),
         &(ppc_params_t){
             .model = m->cpu_model, .set_identity = o->set_identity, .pvr = o->pvr, .hid1 = o->hid1, .tb_hz = o->tb_hz});
-    object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = o->cpi});
     object_emit_child_at(e, place, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
     object_emit_child_at(e, place, "serial", &scc_class,
                          &(scc_params_t){.pclk_hz = PPC_SCC_PCLK_HZ, .rtxc_hz = l->scc_rtxc_hz});
@@ -70,14 +72,6 @@ void ppc_core_cells(config_t *cfg, struct object *machine, ppc_core_t *out) {
                         .scc = machine_built_child(cfg, machine, "serial"),
                         .rtc = machine_built_child(cfg, machine, "rtc"),
                         .cuda = machine_built_child(cfg, machine, "cuda")};
-}
-
-void ppc_core_construct(config_t *cfg, struct object *machine, ppc_core_t *out) {
-    // The CPU's time base on the scheduler built after it, at the tick its
-    // parameters give
-    const ppc_params_t *pp = object_params(machine_built_node(cfg, machine, "cpu"));
-    ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, pp->tb_hz);
-    ppc_core_cells(cfg, machine, out);
 }
 
 void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *l, void *irq_rx) {

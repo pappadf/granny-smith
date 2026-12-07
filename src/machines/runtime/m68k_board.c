@@ -50,9 +50,6 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
                           .bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi},
                           .rom = &p->opts->rom
     });
-    object_emit_child(
-        e, "cpu", cpu_class_for(m->cpu_model),
-        &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m), .mmu851 = m->mmu_kind == MMU_68851});
     // CPI by CPU, both from Apple's "Macintosh Family: MIPS Ratings" (Tech
     // Info Library, Oct 1996) read as MHz / MIPS, which folds in the memory
     // system's wait states as this one constant must.  The 68030 machines sit
@@ -62,6 +59,10 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
     // integer.
     object_emit_child(e, "scheduler", &scheduler_class,
                       &(scheduler_params_t){.frequency = m->freq, .cpi = m->cpu_model == CPU_MODEL_68040 ? 1 : 4});
+    // The CPU after the scheduler, which it attaches itself to
+    object_emit_child(
+        e, "cpu", cpu_class_for(m->cpu_model),
+        &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m), .mmu851 = m->mmu_kind == MMU_68851});
     if (!(flags & M68K_CORE_NO_IRQ_ROUTER))
         object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});

@@ -185,7 +185,7 @@ static void gos_children(const void *params, struct object_emit *e) {
 // the chips whose cells they are.
 static void gos_setup(struct object *self, config_t *cfg) {
     ppc_core_t core;
-    ppc_core_construct(cfg, self, &core);
+    ppc_core_cells(cfg, self, &core);
 
     struct object *hr =
         machine_built_node(cfg, machine_built_node(cfg, machine_built_node(cfg, self, "board"), "grackle"), "heathrow");

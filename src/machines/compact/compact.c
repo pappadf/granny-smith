@@ -707,10 +707,6 @@ static void compact_children(const void *params, struct object_emit *e) {
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE, // no bus-error watchdog
                                          .rom = &p->opts->rom});
-    // The profile is the source of truth for the CPU model, as it is for the
-    // clock: every compact profile declares a 68000.
-    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
-                      &(cpu_params_t){.model = m->cpu_model, .fpu = cpu_has_fpu(m->cpu_model)});
     // Average CPI for the 7.8336 MHz 68000: the Plus retires ~783k
     // instructions per emulated second (~0.78 MIPS, slightly above the ~0.7
     // MIPS of real hardware).  Calibrated against MusicWorks 0.42: its
@@ -719,6 +715,10 @@ static void compact_children(const void *params, struct object_emit *e) {
     // buffer content glitches, at CPI <= 11 it locks cleanly.  CPI 10 rather
     // than the threshold-exact 11 buys margin for CPU-hungrier guests.
     object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = 10});
+    // The CPU after the scheduler, which it attaches itself to.  The profile is the source of truth for the CPU model,
+    // as it is for the clock: every compact profile declares a 68000.
+    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
+                      &(cpu_params_t){.model = m->cpu_model, .fpu = cpu_has_fpu(m->cpu_model)});
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
     // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz

@@ -57,9 +57,6 @@ struct config {
     machine_description_t description;
     // The debug-build consistency pass's lines and invariants (consistency.h)
     struct consistency *consistency;
-    // The main CPU's scheduling interface, which its construct publishes for
-    // the scheduler's (machine_build.h)
-    sched_cpu_if_t main_cpu_if;
     // The objects the build engine made, in construction order (machine_build.h)
     struct machine_built *built;
     int n_built, cap_built;

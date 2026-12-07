@@ -299,7 +299,7 @@ static void pdm_children(const void *params, struct object_emit *e) {
 // cells they are (Curio's ESCC, the pseudo-VIA1, Cuda and the RTC).
 static void pdm_setup(struct object *self, config_t *cfg) {
     ppc_core_t core;
-    ppc_core_construct(cfg, self, &core);
+    ppc_core_cells(cfg, self, &core);
     struct object *amic = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "amic");
     machine_node_move(via_object(core.via1), amic, NULL);
     machine_node_move(scc_object(core.scc), amic, NULL);

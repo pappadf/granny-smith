@@ -646,16 +646,22 @@ static bool scheduler_restore_saved_ok(const struct scheduler *s, checkpoint_t *
     return false;
 }
 
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
-    GS_ASSERT(cpu != NULL);
+void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu) {
+    GS_ASSERT(s != NULL);
+    if (!cpu) {
+        s->cpu = (sched_cpu_if_t){0};
+        return;
+    }
     GS_ASSERT(cpu->run_sprint != NULL && cpu->is_stopped != NULL && cpu->poll_interrupt != NULL);
+    s->cpu = *cpu;
+}
 
+struct scheduler *scheduler_init(void) {
     // Zero-initialize to avoid uninitialized padding bytes
     struct scheduler *s = (struct scheduler *)calloc(1, sizeof(struct scheduler));
     if (s == NULL)
         return NULL;
 
-    s->cpu = *cpu;
     s->cpu_events = NULL;
     s->running = false;
     s->previous_time = host_time_ms() / 1000.0; // seconds

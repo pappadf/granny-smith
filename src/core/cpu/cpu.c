@@ -1020,10 +1020,12 @@ static void cpu_mmu_child_visit(struct object *parent, struct object *child, voi
         *(void **)ud = object_data(child);
 }
 
-// Built by the engine (machine_build.h): the main 68k CPU, which the
-// scheduler's construct then reaches through cfg->cpu, with its MMU.
+// Built by the engine (machine_build.h): the main 68k CPU, with its MMU, run
+// by the scheduler built before it (it attaches itself).
 static void *cpu_build_construct(struct object *self, const void *params, struct config *cfg) {
     const cpu_params_t *p = params;
+    if (!cfg->scheduler)
+        return NULL; // no scheduler was built before it
     cpu_t *cpu = cpu_init_fpu(p->model, p->fpu);
     if (!cpu)
         return NULL;
@@ -1046,7 +1048,8 @@ static void *cpu_build_construct(struct object *self, const void *params, struct
         cpu->mmu = mmu;
     }
     cfg->cpu = cpu;
-    cfg->main_cpu_if = cpu_sched_if(cpu);
+    sched_cpu_if_t cif = cpu_sched_if(cpu);
+    scheduler_attach_cpu(cfg->scheduler, &cif);
     return cpu;
 }
 
@@ -1054,6 +1057,8 @@ static void cpu_build_destroy(void *state, struct config *cfg) {
     cpu_t *cpu = state;
     if (cfg->cpu == state)
         cfg->cpu = NULL;
+    if (cfg->scheduler)
+        scheduler_attach_cpu(cfg->scheduler, NULL); // the scheduler outlives the core
     if (cpu->cpu_model == CPU_MODEL_68040 && cfg->memory_map)
         memory_map_set_pmmu(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
     else

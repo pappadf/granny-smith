@@ -354,7 +354,7 @@ static void tnt_children(const void *params, struct object_emit *e) {
 // order.
 static void tnt_setup(struct object *self, config_t *cfg) {
     ppc_core_t core;
-    ppc_core_construct(cfg, self, &core);
+    ppc_core_cells(cfg, self, &core);
     tnt_board_t *b = machine_built_child(cfg, self, "board");
     struct object *gc = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "gc");
     machine_node_move(via_object(core.via1), gc, NULL);
