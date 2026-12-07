@@ -564,6 +564,10 @@ static void av_civic_life_save(void *self, checkpoint_t *cp) {
 static void av_civic_life_load(void *self, checkpoint_t *cp) {
     av_civic_load((av_civic_t *)self, cp);
 }
+static bool av_civic_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    return av_civic_check(cp, path);
+}
 
 // Power-on: VRAM lost and the first picture black (a restore loads real
 // pixels), the frame clock running.
@@ -594,6 +598,7 @@ static void av_civic_life_reset(void *self) {
 }
 static const object_life_t av_civic_life = {.save = av_civic_life_save,
                                             .load = av_civic_life_load,
+                                            .check = av_civic_life_check,
                                             .power_on = part_power_on_av_civic,
                                             .reset = av_civic_life_reset};
 // Its scanout as the machine's display (display_role_ops_t).

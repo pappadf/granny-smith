@@ -676,10 +676,18 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
         if (!seen && v->n_invariants < VALIDATE_INVARIANTS_MAX)
             v->invariants[v->n_invariants++] = inv;
     }
-    // An object whose block depends on what it holds, and one a construct
-    // makes (what it holds is its owner's to say), is checked as it loads
-    if (!life || !life->save || !life->load || life->has_block || made)
+    // An object whose block depends on what it holds (a writable medium's
+    // image) is checked when the file has its block; one a construct makes
+    // (what it holds is its owner's to say) as it loads
+    if (!life || !life->save || !life->load || made)
         return;
+    if (life->has_block) {
+        if (life->check && checkpoint_part_peek(v->cp, path) && !life->check(params, v->cp, path, v->facts)) {
+            LOG(0, "Error: the checkpoint's block '%s' cannot be read into a %s", path, cls->name);
+            v->ok = false;
+        }
+        return;
+    }
     if (!checkpoint_has_part(v->cp, path)) {
         LOG(0, "Error: the checkpoint has no block for '%s', which the machine it describes has", path);
         v->ok = false;

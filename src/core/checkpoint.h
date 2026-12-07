@@ -87,6 +87,11 @@ bool checkpoint_part_peek(checkpoint_t *checkpoint, const char *name);
 // checkpoint_part_peek.  False when the part has no record left.
 bool checkpoint_peek_record_size(checkpoint_t *checkpoint, uint64_t *size);
 
+// Reading, for a check: the next `n` records' sizes are `sizes` (0: any), each
+// skipped once seen.  False, logged with `path`, at the first that differs
+// or is missing.
+bool checkpoint_check_record_sizes(checkpoint_t *checkpoint, const char *path, const uint64_t *sizes, int n);
+
 // Reading: walk every record of every part -- size, tag, encoding, payload
 // -- and check that each lies inside its part and the last ends exactly at
 // the part's end.  A file whose framing is damaged anywhere is refused here,

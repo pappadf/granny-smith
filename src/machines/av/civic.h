@@ -36,6 +36,9 @@ typedef struct av_civic av_civic_t;
 av_civic_t *av_civic_init(config_t *cfg, uint8_t sense);
 // Load a saved CIVIC over one as built (av_civic_checkpoint's block).
 void av_civic_load(av_civic_t *cv, checkpoint_t *cp);
+// Pure, for a check: the block is the registers and the VRAM, each its size
+// in this build.
+bool av_civic_check(checkpoint_t *cp, const char *path);
 void av_civic_delete(av_civic_t *cv);
 void av_civic_checkpoint(av_civic_t *cv, checkpoint_t *cp);
 

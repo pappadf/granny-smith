@@ -1206,6 +1206,35 @@ static status_t storage_skip_snapshot(checkpoint_t *checkpoint, const storage_sn
     return STATUS_OK;
 }
 
+bool storage_check_snapshot(checkpoint_t *checkpoint, uint64_t block_count) {
+    uint64_t size = 0;
+    if (!checkpoint_peek_record_size(checkpoint, &size) || size != STORAGE_SNAPSHOT_HEADER_BYTES)
+        return false;
+    uint8_t h[STORAGE_SNAPSHOT_HEADER_BYTES];
+    system_read_checkpoint_data(checkpoint, h, sizeof(h));
+    if (checkpoint_has_error(checkpoint))
+        return false;
+    storage_snapshot_header_t header = {
+        .version = RD_LE32(h), .has_data = h[4], .block_count = RD_LE64(h + 8), .block_size = RD_LE32(h + 16)};
+    const char *bad = NULL;
+    bool consolidated = checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_CONSOLIDATED;
+    if (header.version != STORAGE_SNAPSHOT_VERSION)
+        bad = "its version is not this build's";
+    else if (header.block_size < STORAGE_BLOCK_SIZE || header.block_size > STORAGE_MAX_BLOCK_SIZE ||
+             header.block_size % 4 || header.block_count == 0 || header.block_count > UINT32_MAX)
+        bad = "its geometry is out of range";
+    else if (block_count && header.block_count != block_count)
+        bad = "its block count is not the medium's";
+    else if ((header.has_data != 0) != consolidated)
+        bad = consolidated ? "a consolidated checkpoint's disk carries no blocks"
+                           : "a quick checkpoint's disk carries blocks";
+    if (bad) {
+        LOG(0, "Error: the checkpoint's disk snapshot is unreadable (%s)", bad);
+        return false;
+    }
+    return true;
+}
+
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) {
     if (!checkpoint)
         return STATUS_E_INVAL;

@@ -674,7 +674,14 @@ static void plat_life_load(void *self, checkpoint_t *cp) {
 static void plat_power_on(void *self) {
     plat_vbl_arm(self);
 }
-static const object_life_t plat_life = {.save = plat_life_save, .load = plat_life_load, .power_on = plat_power_on};
+// The block: the registers, then the VRAM, each its size in this build
+static bool plat_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {offsetof(tnt_platinum_t, bank_size), TNT_VRAM_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+}
+static const object_life_t plat_life = {
+    .save = plat_life_save, .load = plat_life_load, .power_on = plat_power_on, .check = plat_check};
 
 // The DIMM inventory, the strap, the buffers, the register window, the empty
 // aperture, machine.video, the DRAM claim, and the power-on registers.

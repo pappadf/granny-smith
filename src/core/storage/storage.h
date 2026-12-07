@@ -142,6 +142,13 @@ status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint);
 // If storage is NULL, the serialized data is consumed and discarded.
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint);
 
+// Pure, for a check (object_life_t.check): whether the snapshot at the read
+// position is one storage_restore_from_checkpoint can read -- its version,
+// a geometry storage_new accepts, its payload the checkpoint's kind (every
+// block in a consolidated file, the commit generation in a quick one) and,
+// with `block_count` non-zero, that many blocks.
+bool storage_check_snapshot(checkpoint_t *checkpoint, uint64_t block_count);
+
 // The commit generation: how many commits the delta has had since it was
 // created (0 for a fresh one; a version-1 delta records none and reads 0).
 uint64_t storage_generation(const storage_t *storage);

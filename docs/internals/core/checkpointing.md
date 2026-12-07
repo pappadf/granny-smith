@@ -273,6 +273,9 @@ counts, ranges, everything its `load` would otherwise have to reject -- run
 before the running machine is touched. It reads the block through the same
 bounded readers `load` uses, from a reader positioned at it
 (`checkpoint_part_peek`), and touches no object.
+An object whose block depends on what it holds (`has_block`: a bay's image
+has one only for a writable medium) is checked when the file carries its
+block; validation then requires none.
 
 Some conditions span two blocks: a 53C8xx's "start pending" flag holds only
 if exactly one `script-start` event of that chip is in the scheduler's
@@ -287,6 +290,8 @@ is refused there, and a load never tidies. Today:
 | Check | Facts it emits |
 |---|---|
 | `memory` | (none: the RAM record is the size the description builds) |
+| `image` (`storage_check_snapshot`) | (none: the disk snapshot's version, a geometry the storage accepts, and its payload the file's kind -- every block in a consolidated file, the commit generation in a quick one) |
+| `platinum`, the AV's CIVIC (`checkpoint_check_record_sizes`) | (none: the registers' record and the VRAM's are each the size this build saves) |
 | `scheduler` (`scheduler_check_block`) | One per pending event, counted: (`<source path>`, `event:<name>`) |
 | a PCI card (`card_check`, then its device's `checkpoint_check`) | A 53C8xx: (`<card path>`, `53c8xx.start_pending`) and `53c8xx.select_timeout_armed` |
 

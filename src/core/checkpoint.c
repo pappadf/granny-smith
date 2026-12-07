@@ -399,6 +399,33 @@ bool checkpoint_peek_record_size(checkpoint_t *cp, uint64_t *size) {
     return cp_seek(cp, pos, end) && ok;
 }
 
+bool checkpoint_check_record_sizes(checkpoint_t *cp, const char *path, const uint64_t *sizes, int n) {
+    for (int i = 0; i < n; i++) {
+        uint64_t size = 0, comp = 0;
+        uint32_t tag = 0;
+        uint8_t enc = 0;
+        if (!cp || cp->is_writing || cp->error || cp->end - cp->pos < sizeof size || !cp_in(cp, &size, sizeof size) ||
+            !cp_in(cp, &tag, sizeof tag) || !cp_in(cp, &enc, 1)) {
+            LOG(0, "Error: the checkpoint's block '%s' ends at record %d of %d", path, i, n);
+            return false;
+        }
+        if (sizes[i] && size != sizes[i]) {
+            LOG(0, "Error: record %d of the checkpoint's block '%s' is %llu bytes; the machine it describes has %llu",
+                i, path, (unsigned long long)size, (unsigned long long)sizes[i]);
+            return false;
+        }
+        if (enc == CP_ENC_RAW)
+            cp_skip(cp, size);
+        else if (enc == CP_ENC_RLE && cp_in(cp, &comp, sizeof comp))
+            cp_skip(cp, comp);
+        else
+            return false;
+        if (cp->error)
+            return false;
+    }
+    return true;
+}
+
 bool checkpoint_validate_records(checkpoint_t *cp) {
     if (!cp || cp->is_writing || cp->error)
         return false;

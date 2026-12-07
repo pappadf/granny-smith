@@ -31,6 +31,7 @@ value_t io_leaf_export_image(struct image *img, const char *dest, const char *co
 // drive links no storage engine and saves no image node.
 void image_checkpoint_storage(const struct image *image, checkpoint_t *checkpoint) __attribute__((weak));
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) __attribute__((weak));
+bool storage_check_snapshot(checkpoint_t *checkpoint, uint64_t block_count) __attribute__((weak));
 
 // How the engine builds an image object, and what a run-time insert and
 // eject do to the description (image_build.c).  Weak for the same reason: a
@@ -221,8 +222,18 @@ static void image_life_load(void *self, checkpoint_t *cp) {
     }
 }
 
+// The block is the storage's snapshot: one the storage can read
+static bool image_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    if (storage_check_snapshot && !storage_check_snapshot(cp, 0)) {
+        out_printf("Error: the checkpoint's block '%s' is no disk snapshot this build reads\n", path);
+        return false;
+    }
+    return true;
+}
+
 static const object_life_t image_life = {
-    .save = image_life_save, .load = image_life_load, .has_block = image_life_has_block};
+    .save = image_life_save, .load = image_life_load, .has_block = image_life_has_block, .check = image_life_check};
 
 // The kind names, indexed by image_kind_t (image_kind_name spells them).
 static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = {
