@@ -1016,6 +1016,13 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// The block: the VRAM, the registers and the display head, each its size in
+// this build.
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {DISPLAY_CARD_24AC_VRAM_SIZE, display_card_24ac_priv_t_cp_prefix, sizeof(display_head_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 3);
+}
+
 static const nubus_card_ops_t display_card_24ac_ops = {
     .init = card_init,
     .regions = card_regions,
@@ -1027,6 +1034,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
     .vram = card_vram,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
 };
 
 // === Factory + kind descriptor ==============================================

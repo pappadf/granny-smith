@@ -385,7 +385,34 @@ static void v8_board_reset(void *self) {
     v8_apply_map_select(st); // RvDataB's reset value selects the map
 }
 
-static const object_life_t v8_board_life = {.save = part_save_v8, .load = part_load_v8, .reset = v8_board_reset};
+// The board's parameters: the model's board, for its block's check.
+typedef struct v8_board_params {
+    const v8_board_t *board;
+} v8_board_params_t;
+
+// The block part_save_v8 writes on this board: the four latches, the
+// soldered RAM's hidden half where the RAM fitted hides one (a size this
+// board alone gives), Sonora's own registers, then the video's records.
+static bool v8_board_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)facts;
+    const v8_board_t *b = ((const v8_board_params_t *)params)->board;
+    const uint64_t latches[] = {1, 1, 1, 2};
+    if (!checkpoint_check_record_sizes(cp, path, latches, 4))
+        return false;
+    uint64_t size = 0;
+    uint64_t hidden = b->pcb_ram + 8 * MB > V8_RAM_SPACE ? b->pcb_ram - (V8_RAM_SPACE - 8 * MB) : 0;
+    if (hidden && checkpoint_peek_record_size(cp, &size) && size == hidden &&
+        !checkpoint_check_record_sizes(cp, path, &hidden, 1))
+        return false;
+    const v8_chip_ops_t *ops = b->kind == V8_KIND_SONORA ? &sonora_chip_ops : &v8_chip_ops;
+    const uint64_t any = 0;
+    if (ops->checkpoint && !checkpoint_check_record_sizes(cp, path, &any, 1))
+        return false;
+    return v8_video_check(b, cp, path);
+}
+
+static const object_life_t v8_board_life = {
+    .save = part_save_v8, .load = part_load_v8, .reset = v8_board_reset, .check = v8_board_check};
 
 // The built-in video as the machine's display (display_role_ops_t): the
 // decoder's video is no slot device.
@@ -422,6 +449,7 @@ static const object_build_ops_t v8_board_build = {.construct = v8_board_construc
 
 static const class_desc_t v8_board_class = {
     .build = &v8_board_build,
+    .params_size = sizeof(v8_board_params_t),
     .name = "v8_board",
     .role = "display",
     .role_ops = &v8_display_role,
@@ -444,7 +472,7 @@ static void v8_children(const void *params, struct object_emit *e) {
                                       .via1_strap_low = {(uint8_t)(~b->id_strap & 0x56u), 0},
                                         .exact_clock = true
     });
-    object_emit_child(e, "board", &v8_board_class, NULL);
+    object_emit_child(e, "board", &v8_board_class, &(v8_board_params_t){.board = b});
     // ADB, the Combo's 5380, the sound block (an ASC subset), SWIM and the
     // Egret or Cuda companion, as the IIsi builds them; the pseudo-VIA2, its
     // MonP sense lines strapped with the monitor (a built-in CRT's own strap)

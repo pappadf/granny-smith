@@ -292,8 +292,11 @@ is refused there, and a load never tidies. Today:
 | `memory` | (none: the RAM record is the size the description builds) |
 | `image` (`storage_check_snapshot`) | (none: the disk snapshot's version, a geometry the storage accepts, and its payload the file's kind -- every block in a consolidated file, the commit generation in a quick one) |
 | `platinum`, the AV's CIVIC (`checkpoint_check_record_sizes`) | (none: the registers' record and the VRAM's are each the size this build saves) |
+| the V8 / Sonora board (`v8_board_check`, `v8_video_check`) | (none: the latches, the soldered RAM's hidden half where the board has one, Sonora's registers, then the video's registers, strap and VRAM, each the size this build saves, and nothing after them) |
+| the TNT board's clock synthesiser (`tnt_control_check`) | (none: Control's registers, and nothing after them) |
 | `scheduler` (`scheduler_check_block`) | One per pending event, counted: (`<source path>`, `event:<name>`) |
-| a PCI card (`card_check`, then its device's `checkpoint_check`) | A 53C8xx: (`<card path>`, `53c8xx.start_pending`) and `53c8xx.select_timeout_armed` |
+| a PCI card (`card_check`, then its device's `checkpoint_check`) | A 53C8xx: (`<card path>`, `53c8xx.start_pending`) and `53c8xx.select_timeout_armed`. Control: none (its registers and VRAM, and nothing after them) |
+| a NuBus card (`card_check`, then its card's `checkpoint_check`) | (none: the video cards' VRAM, registers and display head (the Macintosh II Video Card saves no head), the SE/30's and the RBV's built-in video included -- the RBV's VRAM only where the card owns its buffer -- and the 8\*24 GC's three memories, each the size this build saves) |
 
 | Invariant (class) | Holds when |
 |---|---|

@@ -596,6 +596,12 @@ static void control_pci_load(pci_device_t *dev, checkpoint_t *cp) {
     tnt_control_load(control_chip(dev), cp);
 }
 
+// The card's records after its header: the registers and the VRAM.
+static bool control_pci_check(checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)facts;
+    return tnt_control_check(cp, path, true);
+}
+
 static const pci_device_ops_t control_pci_ops = {
     .teardown = control_pci_teardown,
     .reset = control_pci_reset,
@@ -604,6 +610,7 @@ static const pci_device_ops_t control_pci_ops = {
     .vram = control_pci_vram,
     .checkpoint_save = control_pci_save,
     .checkpoint_restore = control_pci_load,
+    .checkpoint_check = control_pci_check,
     .name = control_pci_name,
 };
 
@@ -888,6 +895,18 @@ void tnt_control_load(tnt_control_t *c, checkpoint_t *cp) {
     if (c->fb.vram)
         system_read_checkpoint_data(cp, c->fb.vram, TNT_VRAM_SIZE);
     c->fb.stale = true;
+}
+
+bool tnt_control_check(checkpoint_t *cp, const char *path, bool vram) {
+    const uint64_t sizes[] = {offsetof(tnt_control_t, mon_grounded), TNT_VRAM_SIZE};
+    uint64_t left = 0;
+    if (!checkpoint_check_record_sizes(cp, path, sizes, vram ? 2 : 1))
+        return false;
+    if (checkpoint_peek_record_size(cp, &left)) {
+        LOG(0, "Error: the checkpoint's block '%s' runs past Control's records", path);
+        return false;
+    }
+    return true;
 }
 
 void tnt_control_free(tnt_control_t *c) {

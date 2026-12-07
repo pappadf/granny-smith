@@ -306,6 +306,15 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// The block: the card's own VRAM where it has one (a buffer in main RAM is
+// the RAM's), the registers and the display head, each its size in this build.
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {BUILTIN_RBV_VRAM_SIZE, rbv_video_priv_t_cp_prefix, sizeof(display_head_t)};
+    uint64_t first = 0;
+    bool vram = checkpoint_peek_record_size(cp, &first) && first == BUILTIN_RBV_VRAM_SIZE;
+    return checkpoint_check_record_sizes(cp, path, vram ? sizes : sizes + 1, vram ? 3 : 2);
+}
+
 static const nubus_card_ops_t builtin_rbv_video_ops = {
     .init = card_init,
     .teardown = card_teardown,
@@ -314,6 +323,7 @@ static const nubus_card_ops_t builtin_rbv_video_ops = {
     .fb_base = card_fb_base,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
 };
 
 // === The frame buffer in main RAM ==========================================

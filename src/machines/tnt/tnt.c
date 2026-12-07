@@ -329,8 +329,12 @@ static void board_synth_save(void *self, checkpoint_t *cp) {
 static void board_synth_load(void *self, checkpoint_t *cp) {
     tnt_control_load(&((tnt_board_t *)self)->synth, cp);
 }
+static bool board_synth_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    return tnt_control_check(cp, path, false);
+}
 static const object_life_t tnt_board_synth_life = {
-    .save = board_synth_save, .load = board_synth_load, .reset = tnt_board_reset};
+    .save = board_synth_save, .load = board_synth_load, .reset = tnt_board_reset, .check = board_synth_check};
 static const class_desc_t tnt_board_control_class = {
     .life = &tnt_board_synth_life,
     .name = "tnt_board_control",

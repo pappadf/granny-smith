@@ -125,6 +125,10 @@ typedef struct nubus_card_ops {
     // slot in canonical slot order.
     void (*checkpoint_save)(nubus_card_t *card, checkpoint_t *cp);
     void (*checkpoint_restore)(nubus_card_t *card, checkpoint_t *cp);
+    // Pure: whether what checkpoint_save wrote is one checkpoint_restore can
+    // read, without a card (object_life_t check) -- its records' sizes in this
+    // build.  NULL: the framing is all there is.
+    bool (*checkpoint_check)(checkpoint_t *cp, const char *path);
 } nubus_card_ops_t;
 
 // Concrete card instance.  Per-card private state hangs off `.private`;

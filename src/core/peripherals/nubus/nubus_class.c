@@ -296,7 +296,18 @@ static void card_reset(void *self) {
         card->ops->reset(card, card->cfg);
 }
 
-static const object_life_t nubus_card_life = {.save = card_save, .load = card_load, .reset = card_reset};
+// Pure: a card's block, of the kind its entry seats: what its own check reads.
+static bool card_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)facts;
+    const nubus_card_params_t *p = params;
+    const nubus_card_ops_t *ops = p && p->kind ? p->kind->ops : NULL;
+    if (ops && ops->checkpoint_check)
+        return ops->checkpoint_check(cp, path);
+    return !checkpoint_has_error(cp);
+}
+
+static const object_life_t nubus_card_life = {
+    .save = card_save, .load = card_load, .reset = card_reset, .check = card_check};
 
 static void *card_construct(struct object *self, const void *params, config_t *cfg) {
     const nubus_card_params_t *p = params;

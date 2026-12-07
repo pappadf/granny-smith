@@ -261,6 +261,18 @@ void v8_video_checkpoint(v8_state_t *st, checkpoint_t *cp) {
         system_write_checkpoint_data(cp, v->vram, b->vram_size);
 }
 
+bool v8_video_check(const v8_board_t *b, checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {v8_video_t_cp_prefix, 1, b->vram_size};
+    uint64_t left = 0;
+    if (!checkpoint_check_record_sizes(cp, path, sizes, b->fb_source == V8_FB_VRAM ? 3 : 2))
+        return false;
+    if (checkpoint_peek_record_size(cp, &left)) {
+        LOG(0, "Error: the checkpoint's block '%s' runs past the video's records", path);
+        return false;
+    }
+    return true;
+}
+
 void v8_video_restore(v8_state_t *st, checkpoint_t *cp) {
     config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);

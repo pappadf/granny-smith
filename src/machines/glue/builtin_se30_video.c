@@ -201,11 +201,19 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     nubus_region_host(rs, "VROM", card->declrom, base + SE30_VROM_OFFSET, SE30_VROM_SIZE, /*writable*/ false);
 }
 
+// The block: the VRAM, the registers and the display head, each its size in
+// this build.
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {SE30_VRAM_SIZE, se30_priv_t_cp_prefix, sizeof(display_head_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 3);
+}
+
 static const nubus_card_ops_t builtin_se30_video_ops = {
     .init = card_init,
     .regions = card_regions,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
     .teardown = card_teardown,
     // No per-card VBL hook: the SE/30's built-in video has no slot
     // interrupt logic of its own.  The machine raises its pseudo-slot $E

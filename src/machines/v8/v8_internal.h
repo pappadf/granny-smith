@@ -172,5 +172,9 @@ void v8_video_set_mode(v8_state_t *st, uint8_t mode_code);
 // Checkpoint the video's plain-data prefix.
 void v8_video_checkpoint(v8_state_t *st, checkpoint_t *cp);
 void v8_video_restore(v8_state_t *st, checkpoint_t *cp);
+// Pure, for the board's check: the video's records at the read position are
+// the ones v8_video_checkpoint writes on board `b`, its VRAM at this build's
+// size, and they end the block.
+bool v8_video_check(const v8_board_t *b, checkpoint_t *cp, const char *path);
 
 #endif // GS_MACHINES_V8_V8_INTERNAL_H

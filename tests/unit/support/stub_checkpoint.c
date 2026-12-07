@@ -68,6 +68,12 @@ bool checkpoint_peek_record_size(checkpoint_t *checkpoint, uint64_t *size) {
     return false;
 }
 
+// A card's restore check reads its records' sizes: no file here, so none.
+bool checkpoint_check_record_sizes(checkpoint_t *checkpoint, const char *path, const uint64_t *sizes, int n) {
+    (void)checkpoint, (void)path, (void)sizes;
+    return n == 0;
+}
+
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return CHECKPOINT_KIND_QUICK;

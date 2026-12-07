@@ -795,6 +795,10 @@ bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int le
 // has a card -- also what the board saves for its synthesiser instance.
 void tnt_control_save(tnt_control_t *c, checkpoint_t *cp);
 void tnt_control_load(tnt_control_t *c, checkpoint_t *cp);
+// Pure: the records at the read position are the ones tnt_control_save
+// writes -- the registers, and the VRAM where the chip has a card (`vram`) --
+// each its size in this build, and they end the block.
+bool tnt_control_check(checkpoint_t *cp, const char *path, bool vram);
 // The chip's teardown: its VRAM and display buffers, and machine.video.
 void tnt_control_free(tnt_control_t *c);
 

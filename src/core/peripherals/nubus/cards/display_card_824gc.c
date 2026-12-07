@@ -1198,11 +1198,21 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// The block's fixed records: the registers, the display head and the three
+// memories, each its size in this build (the sparse register window and the
+// caches after them are as long as what they hold).
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {display_card_824gc_priv_t_cp_prefix, sizeof(display_head_t), GC824_VRAM_SIZE,
+                              GC824_SRAM_SIZE, GC824_DRAM_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 5);
+}
+
 static const nubus_card_ops_t display_card_824gc_ops = {
     .init = card_init,
     .regions = card_regions,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
     .teardown = card_teardown,
     .reset = card_reset,
     .on_vbl = card_on_vbl,

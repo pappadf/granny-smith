@@ -422,6 +422,12 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     t->display.response_dirty = true;
 }
 
+// The block: the VRAM and the registers, each its size in this build.
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {TOBY_VRAM_SIZE, toby_t_cp_prefix};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+}
+
 static const nubus_card_ops_t mac_ii_video_card_ops = {
     .init = card_init,
     .regions = card_regions,
@@ -433,6 +439,7 @@ static const nubus_card_ops_t mac_ii_video_card_ops = {
     .fb_base = card_fb_base,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
 };
 
 // === Kind descriptor ========================================================
