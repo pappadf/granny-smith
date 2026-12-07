@@ -101,7 +101,7 @@ Defined by every skin (`skins/<id>/tokens.css`). A token with a default (derived
 | `--gs-log-high-fg` | color | `--gs-danger-fg` | level 0–1 (the loudest) |
 | `--gs-log-mid-fg` | color | `--gs-warning-fg` | level 2–3 |
 | `--gs-log-low-fg` | color | `--gs-log-fg` | level 4 and up |
-| `--gs-log-meta-fg` | color | `--gs-text-muted` | the category and level columns |
+| `--gs-log-meta-fg` | color | `--gs-text-muted` | the source and level columns |
 | `--gs-console-bg` | color | (the skin) | the console surface |
 | `--gs-console-fg` | color | (the skin) | console text |
 | `--gs-console-cursor` | color | (the skin) | the input's caret |
