@@ -114,7 +114,7 @@ export async function exportLogs(format: LogExportFormat, streams: number[]): Pr
   const look = lookupFromMeta(meta);
   const stamp = compactLocalStamp();
   let text: string;
-  let type = 'text/plain';
+  let type: string;
   let name: string;
   if (format === 'csv') {
     text = toCsv(rows, look);

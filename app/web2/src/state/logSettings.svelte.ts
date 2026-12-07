@@ -73,6 +73,8 @@ async function logSet(args: Record<string, unknown>): Promise<boolean> {
 export function roleLevels(
   rows: readonly GateRow[],
 ): { role: string; level: number; gates: number }[] {
+  // A tally built and dropped within the call, not reactive state
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const by = new Map<string, { level: number; gates: number }>();
   for (const g of rows) {
     if (!g.role) continue;

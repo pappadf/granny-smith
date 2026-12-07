@@ -1,0 +1,1007 @@
+// The Timeline's lanes, as pure functions over the store's meta, the loaded
+// profile's timeline rules and the answers of the window queries.
+//
+// planLanes() decides, from the meta alone, which lane each stream draws on
+// and how: one lane per source object (grouped by its tree path), each
+// stream drawn by its event's declared kind (instants as ticks, begin/end
+// as spans, states as spans until the next change, counters as a line),
+// which a rule may re-kind, split by a field, name, colour or hide.
+// buildTimeline() turns a window's rows, spans and rollup bins into the
+// marks of those lanes; laneRows() orders the lanes into rows (groups,
+// split sub-lanes, lanes nested under the lane of their parent spans), and
+// rangeTotals() sums a selected time range per lane.
+
+import {
+  displayName,
+  matches,
+  type ContainRule,
+  type LaneRule,
+  type Match,
+  type MarkerRule,
+  type Profile,
+} from './profile';
+import { formatValue } from './render';
+import type { SpanQuery, SpanRow, StreamWindow, WindowQuery } from './store';
+import type { Binned } from './rollup';
+import {
+  isCategoryField,
+  KIND_BEGIN,
+  KIND_COUNTER,
+  KIND_END,
+  KIND_STATE,
+  KIND_TEXT,
+  type FieldInfo,
+  type Row,
+  type SiteInfo,
+  type SourceInfo,
+  type StoreMeta,
+} from './types';
+
+// How a stream's records are drawn
+export type LaneDraw = 'instant' | 'span' | 'state' | 'counter' | 'end' | 'frames';
+
+// One stream as the timeline draws it
+export interface LaneStream {
+  stream: number;
+  site: SiteInfo;
+  source: SourceInfo | undefined;
+  draw: LaneDraw;
+  rule: LaneRule | null;
+  lane: string; // the key of its (base) lane
+  value: number; // state / counter: the value field's index, -1 for none
+  duration: number; // instant: the duration field's index, -1 for none
+  split: number; // the split field's index, -1 for none
+}
+
+// A base lane: the streams drawn on one row (or on its split sub-rows)
+export interface Lane {
+  key: string;
+  label: string;
+  group: string;
+  order: number; // first source id, for a stable order
+  draw: LaneDraw; // its main kind; a source lane may add instants to spans
+  streams: number[];
+  split: string | null; // the field it splits by
+}
+
+// A marker rule with its streams
+export interface MarkerPlan {
+  rule: MarkerRule;
+  streams: number[];
+  // A default marker draws only some of its records (a button going down)
+  where: ((site: SiteInfo, values: readonly (number | string | null)[]) => boolean) | null;
+}
+
+// What planLanes decides from the meta
+export interface LanePlan {
+  streams: Map<number, LaneStream>;
+  lanes: Map<string, Lane>;
+  markers: MarkerPlan[];
+  frames: number[]; // the screen's frame streams
+  showFrames: boolean;
+  contain: ContainRule[];
+  profile: Profile | null;
+  sites: Map<number, SiteInfo>; // every stream's site, hidden ones included
+}
+
+// The key of the frame lane
+export const FRAME_LANE = 'frames';
+
+// The default markers: a mouse button or a key going down
+export const DEFAULT_MARKERS: MarkerRule[] = [
+  { match: { cls: 'host_mouse', event: 'mouse' }, label: 'click' },
+  { match: { cls: 'host_keyboard', event: 'key' }, label: 'key {code}' },
+];
+
+// The default markers' record filter: only a button or key going down
+function defaultWhere(site: SiteInfo, values: readonly (number | string | null)[]): boolean {
+  const i = site.fields.findIndex((f) => f.name === 'action' || f.name === 'down');
+  if (i < 0) return true;
+  const f = site.fields[i];
+  return f.name === 'down' ? !!values[i] : formatValue(f, values[i]) === 'down';
+}
+
+// The index of a field by name, -1 when absent or not given
+function fieldIndex(site: SiteInfo, name: string | undefined): number {
+  return name ? site.fields.findIndex((f) => f.name === name) : -1;
+}
+
+// The group of a source: its tree path without the last part
+export function groupOf(path: string, cls: string): string {
+  if (!path) return cls;
+  const i = path.lastIndexOf('.');
+  return i > 0 ? path.slice(0, i) : path;
+}
+
+// A source's own label: its display name, else its path's last part
+function sourceLabel(p: Profile | null, source: SourceInfo | undefined, site: SiteInfo): string {
+  if (!source || !source.path) return site.cls;
+  const named = displayName(p, 'source', source.path);
+  if (named !== source.path) return named;
+  // A logpoint is best known by the event it declares
+  if (source.cls === 'logpoint' && site.event) return site.event;
+  const i = source.path.lastIndexOf('.');
+  return i >= 0 ? source.path.slice(i + 1) : source.path;
+}
+
+// The first rule matching a stream, or null
+function ruleFor(
+  rules: readonly LaneRule[],
+  site: SiteInfo,
+  source: SourceInfo | undefined,
+): LaneRule | null {
+  return rules.find((r) => matches(r.match, site, source)) ?? null;
+}
+
+// How a site draws by its declared kind, or as a rule re-kinds it
+function drawOf(site: SiteInfo, rule: LaneRule | null): LaneDraw {
+  const k = rule?.kind;
+  if (k === 'state' || k === 'counter' || k === 'instant') return k;
+  if (k === 'span' && site.kind === KIND_BEGIN) return 'span';
+  switch (site.kind) {
+    case KIND_BEGIN:
+      return 'span';
+    case KIND_END:
+      return 'end';
+    case KIND_STATE:
+      return 'state';
+    case KIND_COUNTER:
+      return 'counter';
+    default:
+      return 'instant';
+  }
+}
+
+// Whether a site is the screen's frame event
+function isFrameSite(site: SiteInfo): boolean {
+  return site.cls === 'screen' && site.event === 'frame';
+}
+
+// Decides each stream's lane and drawing from the meta and the profile
+export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
+  const rules = profile?.timeline?.lanes ?? [];
+  const siteById = new Map(meta.sites.map((s) => [s.id, s]));
+  const sourceById = new Map(meta.sources.map((s) => [s.id, s]));
+  const plan: LanePlan = {
+    streams: new Map(),
+    lanes: new Map(),
+    markers: [],
+    frames: [],
+    showFrames: !!profile?.timeline?.frames,
+    contain: profile?.timeline?.contain ?? [],
+    profile,
+    sites: new Map(),
+  };
+  const ends: LaneStream[] = [];
+  for (const st of meta.streams) {
+    const site = siteById.get(st.site);
+    if (!site) continue;
+    const source = sourceById.get(st.source);
+    plan.sites.set(st.id, site);
+    if (isFrameSite(site)) {
+      plan.frames.push(st.id);
+      if (st.emitted > 0) plan.showFrames = true;
+      continue;
+    }
+    const rule = ruleFor(rules, site, source);
+    if (rule?.hidden) continue;
+    const draw = drawOf(site, rule);
+    const value =
+      draw === 'state' || draw === 'counter'
+        ? fieldIndex(site, rule?.field || site.value || site.fields[0]?.name)
+        : -1;
+    const split = fieldIndex(site, rule?.split);
+    const ls: LaneStream = {
+      stream: st.id,
+      site,
+      source,
+      draw,
+      rule,
+      lane: '',
+      value,
+      duration: draw === 'instant' ? fieldIndex(site, site.duration) : -1,
+      split,
+    };
+    plan.streams.set(st.id, ls);
+    if (draw === 'end') {
+      ends.push(ls);
+      continue;
+    }
+    // The lane's key: a named lane collects its streams from any source;
+    // a state, a counter or a split stream has a lane of its own; the rest
+    // share their source's lane
+    let key: string;
+    if (rule?.lane) key = `lane:${rule.lane}`;
+    else if (draw === 'state' || draw === 'counter' || split >= 0)
+      key = `src:${st.source}:${site.event || site.id}`;
+    else key = `src:${st.source}`;
+    ls.lane = key;
+    addToLane(plan, key, ls, profile);
+  }
+  // An END stream closes spans on the lane of its source's BEGIN stream
+  for (const e of ends) {
+    const begins = [...plan.streams.values()].filter(
+      (s) => s.draw === 'span' && s.source?.id === e.source?.id,
+    );
+    const begin =
+      begins.find((s) => s.site.event === e.site.event) ??
+      begins.find((s) => s.site.cls === e.site.cls) ??
+      begins[0];
+    e.lane = begin ? begin.lane : `src:${e.source?.id ?? 0}`;
+    if (begin) e.rule = begin.rule;
+    if (!plan.lanes.has(e.lane)) addToLane(plan, e.lane, e, profile);
+    else plan.lanes.get(e.lane)!.streams.push(e.stream);
+  }
+  // Markers: the profile's, or a click or a key going down
+  const markerRules = profile?.timeline?.markers;
+  for (const rule of markerRules ?? DEFAULT_MARKERS) {
+    const streams = meta.streams
+      .filter((st) => {
+        const site = siteById.get(st.site);
+        return site ? matches(rule.match, site, sourceById.get(st.source)) : false;
+      })
+      .map((st) => st.id);
+    if (streams.length)
+      plan.markers.push({ rule, streams, where: markerRules ? null : defaultWhere });
+  }
+  return plan;
+}
+
+// Adds a stream to a lane, making the lane on its first stream
+function addToLane(plan: LanePlan, key: string, ls: LaneStream, profile: Profile | null): void {
+  let lane = plan.lanes.get(key);
+  if (!lane) {
+    const base = sourceLabel(profile, ls.source, ls.site);
+    const own = key.split(':').length > 2 && ls.source?.cls !== 'logpoint' && ls.site.event;
+    lane = {
+      key,
+      label: ls.rule?.lane || (own ? `${base} ${ls.site.event}` : base),
+      group: groupOf(ls.source?.path ?? '', ls.site.cls),
+      order: ls.source?.id ?? 0,
+      draw: ls.draw === 'end' ? 'span' : ls.draw,
+      streams: [],
+      split: ls.split >= 0 ? ls.site.fields[ls.split].name : null,
+    };
+    plan.lanes.set(key, lane);
+  } else if (lane.draw === 'instant' && ls.draw === 'span') lane.draw = 'span';
+  lane.streams.push(ls.stream);
+}
+
+// The streams a window query asks for: every planned one, the markers' and
+// the frames'
+export function queryStreams(plan: LanePlan): number[] {
+  const out = new Set<number>(plan.streams.keys());
+  for (const m of plan.markers) for (const s of m.streams) out.add(s);
+  for (const s of plan.frames) out.add(s);
+  return [...out].sort((a, b) => a - b);
+}
+
+// --- Marks -------------------------------------------------------------------
+
+// A mark on a lane
+export interface TItem {
+  lane: string; // the row's key (a split sub-lane's own key)
+  type: 'bar' | 'tick' | 'density';
+  t0: number;
+  t1: number;
+  color: string; // a colour key (see colorKey); '' for the lane's colour
+  label?: string;
+  open?: 'left' | 'right' | 'both'; // a span whose begin or end is not held
+  level: number; // nesting inside its lane
+  stream: number;
+  seq: number; // the record it stands for (a span's begin), -1 for density
+  time: number; // that record's time
+  values: (number | string | null)[] | null;
+  span: number;
+  parent: number; // the span it nests under (from the core or a contain rule)
+  value?: string; // a state's value, for range totals
+  frac?: number; // density: the bar's height as a fraction of the lane
+  base?: number; // density: where it starts, as a fraction from the bottom
+  count?: number; // density: records it stands for
+}
+
+// A counter's line
+export interface CounterLine {
+  lane: string;
+  stream: number;
+  points: { t: number; v: number }[];
+  min: number;
+  max: number;
+}
+
+// A marker line across the lanes
+export interface TMarker {
+  t: number;
+  label: string;
+  color?: string;
+  stream: number;
+  seq: number;
+}
+
+// The marks of a window
+export interface TimelineModel {
+  items: TItem[];
+  counters: CounterLine[];
+  markers: TMarker[];
+  frames: number[]; // guest times of frame records (or bins)
+  // Values seen per split lane, and lanes seen nested under another
+  splitValues: Map<string, Set<string>>;
+  nest: Map<string, string>;
+  legend: Map<string, string>; // colour key -> legend label
+}
+
+// What a window's queries answered
+export interface TimelineInput {
+  t0: number;
+  t1: number;
+  now: number; // the newest record's time: where an open span or state ends
+  windows: StreamWindow[];
+  spans: SpanRow[];
+}
+
+// The colour key of a field's value: a field and its value, so two fields'
+// values never share a colour by accident
+export function colorKey(field: string, value: string): string {
+  return `${field}\u0001${value}`;
+}
+
+// A field's value as text, its display name applied
+function shown(p: Profile | null, f: FieldInfo, v: number | string | null | undefined): string {
+  return displayName(p, f.name, formatValue(f, v));
+}
+
+// A label template ("{op} {lba}") filled in from a record's values
+export function fillTemplate(
+  tmpl: string,
+  site: SiteInfo,
+  values: readonly (number | string | null)[] | null | undefined,
+  p: Profile | null,
+): string {
+  return tmpl.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name: string) => {
+    const i = site.fields.findIndex((f) => f.name === name);
+    if (i < 0 || !values) return m;
+    return shown(p, site.fields[i], values[i]);
+  });
+}
+
+// The row key of a stream's record: its lane, or the split sub-lane of its value
+export function subLane(lane: string, value: string): string {
+  return `${lane}=${value}`;
+}
+
+// Builds the marks of a window from the queries' answers
+export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineModel {
+  const p = plan.profile;
+  const model: TimelineModel = {
+    items: [],
+    counters: [],
+    markers: [],
+    frames: [],
+    splitValues: new Map(),
+    nest: new Map(),
+    legend: new Map(),
+  };
+  const { t0, t1 } = input;
+  const end = Math.min(t1, Number.isFinite(input.now) ? input.now : t1);
+
+  // The row of a record, noting a split value when its lane splits
+  const rowOf = (ls: LaneStream, values: readonly (number | string | null)[] | null): string => {
+    if (ls.split < 0 || !values) return ls.lane;
+    const v = shown(p, ls.site.fields[ls.split], values[ls.split]);
+    let set = model.splitValues.get(ls.lane);
+    if (!set) model.splitValues.set(ls.lane, (set = new Set()));
+    set.add(v);
+    return subLane(ls.lane, v);
+  };
+  // The colour key of a record by its rule's colorBy, '' when it has none
+  const colorOf = (
+    site: SiteInfo | undefined,
+    field: string | undefined,
+    values: readonly (number | string | null)[] | null | undefined,
+  ): string => {
+    if (!site || !field || !values) return '';
+    const i = site.fields.findIndex((f) => f.name === field);
+    if (i < 0) return '';
+    const v = shown(p, site.fields[i], values[i]);
+    const key = colorKey(field, v);
+    model.legend.set(key, `${field}: ${v}`);
+    return key;
+  };
+  const labelOf = (
+    ls: LaneStream,
+    site: SiteInfo,
+    values: readonly (number | string | null)[] | null | undefined,
+  ): string | undefined =>
+    ls.rule?.label ? fillTemplate(ls.rule.label, site, values, p) : undefined;
+
+  const siteOfStream = (id: number): SiteInfo | undefined => plan.streams.get(id)?.site;
+  const spanLane = new Map<number, string>(); // span id -> row key
+  const spanItems = new Map<number, TItem>();
+  const ended = new Set<number>(); // spans the span table answered
+
+  // Spans from the span table
+  for (const sp of input.spans) {
+    const ls = plan.streams.get(sp.beginStream);
+    if (!ls || ls.draw !== 'span') continue;
+    const values = sp.begin ?? null;
+    const open = Number.isNaN(sp.t1);
+    const rule = ls.rule;
+    const endSite = sp.endStream >= 0 ? siteOfStream(sp.endStream) : undefined;
+    const color =
+      rule?.colorFrom === 'end'
+        ? colorOf(endSite, rule.colorBy, sp.end)
+        : colorOf(ls.site, rule?.colorBy, values);
+    const item: TItem = {
+      lane: rowOf(ls, values),
+      type: 'bar',
+      t0: sp.t0,
+      t1: open ? Math.max(sp.t0, end) : sp.t1,
+      color,
+      label: labelOf(ls, ls.site, values),
+      open: open ? 'right' : undefined,
+      level: 0,
+      stream: sp.beginStream,
+      seq: sp.beginSeq,
+      time: sp.t0,
+      values,
+      span: sp.span,
+      parent: sp.parent,
+    };
+    model.items.push(item);
+    spanLane.set(sp.span, item.lane);
+    spanItems.set(sp.span, item);
+    ended.add(sp.span);
+  }
+
+  for (const w of input.windows) {
+    const ls = plan.streams.get(w.stream);
+    const frame = plan.frames.includes(w.stream);
+    // Markers first: a marker's stream may also have a lane
+    for (const m of plan.markers) {
+      if (!m.streams.includes(w.stream) || !w.rows) continue;
+      const s = plan.sites.get(w.stream) ?? null;
+      for (const r of w.rows) {
+        if (s && m.where && !m.where(s, r.values)) continue;
+        model.markers.push({
+          t: r.time,
+          label: s && m.rule.label ? fillTemplate(m.rule.label, s, r.values, p) : '',
+          color: m.rule.color,
+          stream: r.stream,
+          seq: r.seq,
+        });
+      }
+    }
+    if (frame) {
+      if (w.rows) for (const r of w.rows) model.frames.push(r.time);
+      else if (w.bins) binTimes(w.bins).forEach((t) => model.frames.push(t));
+      continue;
+    }
+    if (!ls) continue;
+    if (!w.rows) {
+      if (w.bins) densityOf(plan, ls, w.bins, model, rowOf);
+      continue;
+    }
+    switch (ls.draw) {
+      case 'span':
+        break; // from the span table
+      case 'end':
+        // An END whose BEGIN the store does not hold: open to the left
+        if (!plan.lanes.has(ls.lane)) break;
+        for (const r of w.rows) {
+          if ((r.span && ended.has(r.span)) || r.time < t0) continue;
+          model.items.push({
+            lane: ls.lane,
+            type: 'bar',
+            t0,
+            t1: r.time,
+            color: ls.rule?.colorFrom === 'end' ? colorOf(ls.site, ls.rule.colorBy, r.values) : '',
+            open: 'left',
+            level: 0,
+            stream: r.stream,
+            seq: r.seq,
+            time: r.time,
+            values: r.values,
+            span: r.span,
+            parent: r.parent,
+          });
+        }
+        break;
+      case 'state':
+        stateBars(ls, w.prior, w.rows, t0, end, model, rowOf, colorOf, labelOf, p);
+        break;
+      case 'counter': {
+        const pts: { t: number; v: number }[] = [];
+        const all = w.prior ? [w.prior, ...w.rows] : w.rows;
+        for (const r of all) {
+          const v = r.values[ls.value];
+          if (typeof v === 'number') pts.push({ t: Math.max(r.time, t0), v });
+        }
+        pushCounter(model, ls, pts);
+        break;
+      }
+      default:
+        for (const r of w.rows) {
+          const dur = ls.duration >= 0 ? Number(r.values[ls.duration]) : NaN;
+          const bar = Number.isFinite(dur) && dur > 0;
+          model.items.push({
+            lane: rowOf(ls, r.values),
+            type: bar ? 'bar' : 'tick',
+            t0: r.time,
+            t1: bar ? r.time + dur : r.time,
+            color: colorOf(ls.site, ls.rule?.colorBy, r.values),
+            label: labelOf(ls, ls.site, r.values),
+            level: 0,
+            stream: r.stream,
+            seq: r.seq,
+            time: r.time,
+            values: r.values,
+            span: r.span,
+            parent: r.parent,
+          });
+        }
+    }
+  }
+
+  // Contain rules: a span with no parent nests under the smallest span of
+  // the outer streams that contains it in time
+  if (plan.contain.length) applyContain(plan, model.items, spanItems);
+
+  // Nesting: a lane whose marks' parent spans sit on another lane goes
+  // under that lane; inside one lane a child span is drawn a level in
+  for (const it of model.items) {
+    if (!it.parent) continue;
+    const parentRow = spanLane.get(it.parent);
+    if (parentRow === undefined) continue;
+    if (parentRow === it.lane) {
+      let lvl = 0;
+      for (let q = spanItems.get(it.parent); q && lvl < 8; q = spanItems.get(q.parent)) {
+        if (q.lane !== it.lane) break;
+        lvl++;
+      }
+      it.level = lvl;
+      continue;
+    }
+    const child = baseOf(it.lane);
+    const parent = baseOf(parentRow);
+    if (child === parent || model.nest.has(child)) continue;
+    // Refuse a cycle
+    let cyc = false;
+    for (let q: string | undefined = parent; q; q = model.nest.get(q)) if (q === child) cyc = true;
+    if (!cyc) model.nest.set(child, parent);
+  }
+  model.items.sort((a, b) => a.t0 - b.t0);
+  return model;
+}
+
+// A row key's base lane (a split sub-lane's lane)
+export function baseOf(row: string): string {
+  const i = row.indexOf('=');
+  return i < 0 ? row : row.slice(0, i);
+}
+
+// The start of each non-empty bin
+function binTimes(b: Binned): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < b.counts.length; i++) if (b.counts[i] > 0) out.push(b.start + i * b.width);
+  return out;
+}
+
+// A counter line, with its range
+function pushCounter(model: TimelineModel, ls: LaneStream, pts: { t: number; v: number }[]): void {
+  if (!pts.length) return;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const q of pts) {
+    min = Math.min(min, q.v);
+    max = Math.max(max, q.v);
+  }
+  model.counters.push({ lane: ls.lane, stream: ls.stream, points: pts, min, max });
+}
+
+// A state stream's bars: each value from its record to the next change
+function stateBars(
+  ls: LaneStream,
+  prior: Row | null,
+  rows: Row[],
+  t0: number,
+  end: number,
+  model: TimelineModel,
+  rowOf: (ls: LaneStream, values: readonly (number | string | null)[] | null) => string,
+  colorOf: (
+    site: SiteInfo | undefined,
+    field: string | undefined,
+    values: readonly (number | string | null)[] | null | undefined,
+  ) => string,
+  labelOf: (
+    ls: LaneStream,
+    site: SiteInfo,
+    values: readonly (number | string | null)[] | null | undefined,
+  ) => string | undefined,
+  p: Profile | null,
+): void {
+  const all = prior ? [prior, ...rows] : rows;
+  const vf = ls.site.fields[ls.value];
+  const rule = ls.rule;
+  for (let i = 0; i < all.length; i++) {
+    const r = all[i];
+    const next = all[i + 1];
+    const a = Math.max(r.time, t0);
+    const b = next ? next.time : Math.max(a, end);
+    if (b < a) continue;
+    const value = vf ? shown(p, vf, r.values[ls.value]) : '';
+    // Coloured by the value, by a field of this record, or of the record
+    // that ended the run (how a task's run ended)
+    let color: string;
+    if (rule?.colorBy)
+      color =
+        rule.colorFrom === 'end'
+          ? next
+            ? colorOf(ls.site, rule.colorBy, next.values)
+            : ''
+          : colorOf(ls.site, rule.colorBy, r.values);
+    else if (vf) {
+      color = colorKey(vf.name, value);
+      model.legend.set(color, `${vf.name}: ${value}`);
+    } else color = '';
+    model.items.push({
+      lane: rowOf(ls, r.values),
+      type: 'bar',
+      t0: a,
+      t1: b,
+      color,
+      label: labelOf(ls, ls.site, r.values) ?? value,
+      open: next ? undefined : 'right',
+      level: 0,
+      stream: r.stream,
+      seq: r.seq,
+      time: r.time,
+      values: r.values,
+      span: r.span,
+      parent: r.parent,
+      value,
+    });
+  }
+}
+
+// Density bars (and a counter's mean line) from a stream's rollup bins
+function densityOf(
+  plan: LanePlan,
+  ls: LaneStream,
+  b: Binned,
+  model: TimelineModel,
+  rowOf: (ls: LaneStream, values: readonly (number | string | null)[] | null) => string,
+): void {
+  const p = plan.profile;
+  const n = b.counts.length;
+  if (ls.draw === 'counter') {
+    const name = ls.site.fields[ls.value]?.name;
+    const sums = name ? b.sums.get(name) : undefined;
+    const pts: { t: number; v: number }[] = [];
+    if (sums)
+      for (let i = 0; i < n; i++)
+        if (b.counts[i] > 0)
+          pts.push({ t: b.start + (i + 0.5) * b.width, v: sums[i] / b.counts[i] });
+    pushCounter(model, ls, pts);
+    return;
+  }
+  const cats = ls.site.kind === KIND_TEXT ? [] : ls.site.fields.filter(isCategoryField);
+  const catIdx = (fi: number): number =>
+    fi < 0 ? -1 : cats.findIndex((f) => f === ls.site.fields[fi]);
+  const splitAt = catIdx(ls.split);
+  const valueAt = ls.draw === 'state' ? catIdx(ls.value) : -1;
+  const vf = ls.draw === 'state' ? ls.site.fields[ls.value] : undefined;
+  // Rows of the bins: per split value when the split field is a category
+  const groups = new Map<string, { counts: Float64Array; held: Float64Array; value: string }[]>();
+  for (const e of b.byTuple.values()) {
+    let row = ls.lane;
+    if (splitAt >= 0) {
+      const vals: (number | string | null)[] = ls.site.fields.map(() => null);
+      vals[ls.split] = e.values[splitAt] ?? null;
+      row = rowOf(ls, vals);
+    }
+    const value = valueAt >= 0 && vf ? shown(p, vf, e.values[valueAt] ?? null) : '';
+    let g = groups.get(row);
+    if (!g) groups.set(row, (g = []));
+    g.push({ counts: e.counts, held: e.held, value });
+  }
+  for (const [row, parts] of groups) {
+    if (ls.draw === 'state' && vf) {
+      // Each bin stacked by the share of time each value held
+      for (let i = 0; i < n; i++) {
+        let base = 0;
+        for (const q of parts) {
+          const frac = Math.min(1, q.held[i] / b.width);
+          if (frac <= 0) continue;
+          const key = colorKey(vf.name, q.value);
+          model.legend.set(key, `${vf.name}: ${q.value}`);
+          model.items.push(densityItem(row, ls, b, i, key, frac, base, q.counts[i], q.value));
+          base += frac;
+        }
+      }
+      continue;
+    }
+    // Counts: height by the bin's share of the busiest bin
+    const counts = new Float64Array(n);
+    for (const q of parts) for (let i = 0; i < n; i++) counts[i] += q.counts[i];
+    let max = 0;
+    for (let i = 0; i < n; i++) max = Math.max(max, counts[i]);
+    if (max <= 0) continue;
+    for (let i = 0; i < n; i++)
+      if (counts[i] > 0)
+        model.items.push(
+          densityItem(row, ls, b, i, '', Math.max(0.15, counts[i] / max), 0, counts[i]),
+        );
+  }
+}
+
+// One density bar
+function densityItem(
+  lane: string,
+  ls: LaneStream,
+  b: Binned,
+  i: number,
+  color: string,
+  frac: number,
+  base: number,
+  count: number,
+  value?: string,
+): TItem {
+  return {
+    lane,
+    type: 'density',
+    t0: b.start + i * b.width,
+    t1: b.start + (i + 1) * b.width,
+    color,
+    level: 0,
+    stream: ls.stream,
+    seq: -1,
+    time: b.start + i * b.width,
+    values: null,
+    span: 0,
+    parent: 0,
+    value,
+    frac,
+    base,
+    count,
+  };
+}
+
+// Sets the parent of spans a contain rule places inside another source's span
+function applyContain(plan: LanePlan, items: TItem[], spans: Map<number, TItem>): void {
+  const m = (match: Match, stream: number): boolean => {
+    const ls = plan.streams.get(stream);
+    return !!ls && matches(match, ls.site, ls.source);
+  };
+  for (const rule of plan.contain) {
+    const outer = [...spans.values()].filter((it) => m(rule.outer, it.stream));
+    if (!outer.length) continue;
+    for (const it of items) {
+      if (it.parent || it.type === 'density' || !m(rule.inner, it.stream)) continue;
+      let best: TItem | null = null;
+      for (const o of outer)
+        if (
+          o !== it &&
+          o.t0 <= it.t0 &&
+          o.t1 >= it.t1 &&
+          (!best || o.t1 - o.t0 < best.t1 - best.t0)
+        )
+          best = o;
+      if (best) it.parent = best.span;
+    }
+  }
+}
+
+// --- Rows --------------------------------------------------------------------
+
+// One row of the timeline: a group's heading, a lane, a split sub-lane or
+// the frame lane
+export interface LaneRow {
+  kind: 'group' | 'lane' | 'frames';
+  key: string;
+  label: string;
+  depth: number; // indent
+  draw: LaneDraw;
+  group: string;
+  collapsed?: boolean; // a group's heading: its lanes are hidden
+}
+
+// What the rows depend on besides the plan
+export interface RowOptions {
+  splitValues: Map<string, Set<string>>;
+  nest: Map<string, string>;
+  collapsed: Set<string>;
+}
+
+// Compares split values: numbers by value, the rest as text
+function byValue(a: string, b: string): number {
+  const na = Number(a);
+  const nb = Number(b);
+  if (a !== '' && b !== '' && Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+  return a.localeCompare(b);
+}
+
+// The rows: groups in tree order, each lane under its group or under the
+// lane of its parent spans, split lanes with a sub-row per value
+export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
+  const rows: LaneRow[] = [];
+  if (plan.showFrames)
+    rows.push({
+      kind: 'frames',
+      key: FRAME_LANE,
+      label: 'Screen',
+      depth: 0,
+      draw: 'frames',
+      group: '',
+    });
+  const lanes = [...plan.lanes.values()].sort(
+    (a, b) => a.group.localeCompare(b.group) || a.order - b.order || a.key.localeCompare(b.key),
+  );
+  // Children by parent lane, refusing parents that are not lanes
+  const children = new Map<string, Lane[]>();
+  const top: Lane[] = [];
+  for (const l of lanes) {
+    const parent = o.nest.get(l.key);
+    if (parent && plan.lanes.has(parent) && parent !== l.key) {
+      let c = children.get(parent);
+      if (!c) children.set(parent, (c = []));
+      c.push(l);
+    } else top.push(l);
+  }
+  const placed = new Set<string>();
+  const emit = (l: Lane, depth: number, group: string): void => {
+    if (placed.has(l.key)) return;
+    placed.add(l.key);
+    rows.push({ kind: 'lane', key: l.key, label: l.label, depth, draw: l.draw, group });
+    if (l.split) {
+      const values = [...(o.splitValues.get(l.key) ?? [])].sort(byValue);
+      for (const v of values)
+        rows.push({
+          kind: 'lane',
+          key: subLane(l.key, v),
+          label: v,
+          depth: depth + 1,
+          draw: l.draw,
+          group,
+        });
+    }
+    for (const c of children.get(l.key) ?? []) emit(c, depth + 1, group);
+  };
+  let group: string | null = null;
+  for (const l of top) {
+    if (l.group !== group) {
+      group = l.group;
+      const collapsed = o.collapsed.has(group);
+      rows.push({
+        kind: 'group',
+        key: `group:${group}`,
+        label: group,
+        depth: 0,
+        draw: l.draw,
+        group,
+        collapsed,
+      });
+    }
+    if (o.collapsed.has(l.group)) {
+      placed.add(l.key);
+      continue;
+    }
+    emit(l, 1, l.group);
+  }
+  // A lane nested under a lane of a collapsed group (or in a cycle) shows
+  // at the top of its own group
+  for (const l of lanes) if (!placed.has(l.key) && !o.collapsed.has(l.group)) emit(l, 1, l.group);
+  return rows;
+}
+
+// --- Range totals --------------------------------------------------------------
+
+// What a selected range holds on one row
+export interface RangeTotal {
+  key: string;
+  label: string;
+  count: number; // records (ticks, bars started, density counts)
+  spans: number; // spans overlapping the range
+  meanSpan: number; // their mean length (ns), NaN when none
+  states: { value: string; time: number; share: number }[]; // time per state value
+}
+
+// Totals per row over [a, b]
+export function rangeTotals(
+  model: TimelineModel,
+  rows: LaneRow[],
+  a: number,
+  b: number,
+): RangeTotal[] {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const len = hi - lo;
+  const byRow = new Map<string, RangeTotal & { spanLen: number; held: Map<string, number> }>();
+  const get = (r: LaneRow) => {
+    let t = byRow.get(r.key);
+    if (!t)
+      byRow.set(
+        r.key,
+        (t = {
+          key: r.key,
+          label: r.label,
+          count: 0,
+          spans: 0,
+          meanSpan: NaN,
+          states: [],
+          spanLen: 0,
+          held: new Map(),
+        }),
+      );
+    return t;
+  };
+  const rowByKey = new Map(rows.map((r) => [r.key, r]));
+  for (const it of model.items) {
+    const r = rowByKey.get(it.lane);
+    if (!r || it.t1 < lo || it.t0 > hi) continue;
+    const t = get(r);
+    const overlap = Math.max(0, Math.min(hi, it.t1) - Math.max(lo, it.t0));
+    if (it.type === 'density') {
+      const w = it.t1 - it.t0;
+      const share = w > 0 ? overlap / w : 1;
+      if (it.value !== undefined && r.draw === 'state') {
+        const held = (it.frac ?? 0) * overlap;
+        t.held.set(it.value, (t.held.get(it.value) ?? 0) + held);
+      } else t.count += (it.count ?? 0) * share;
+      continue;
+    }
+    if (it.t0 >= lo && it.t0 <= hi) t.count++;
+    if (it.value !== undefined && r.draw === 'state')
+      t.held.set(it.value, (t.held.get(it.value) ?? 0) + overlap);
+    else if (it.type === 'bar') {
+      t.spans++;
+      t.spanLen += it.t1 - it.t0;
+    }
+  }
+  const out: RangeTotal[] = [];
+  for (const r of rows) {
+    const t = byRow.get(r.key);
+    if (!t) continue;
+    t.count = Math.round(t.count);
+    t.meanSpan = t.spans ? t.spanLen / t.spans : NaN;
+    t.states = [...t.held]
+      .map(([value, time]) => ({ value, time, share: len > 0 ? time / len : 0 }))
+      .sort((x, y) => y.time - x.time);
+    const { key, label, count, spans, meanSpan, states } = t;
+    out.push({ key, label, count, spans, meanSpan, states });
+  }
+  return out;
+}
+
+// --- Fetching --------------------------------------------------------------------
+
+// The queries the timeline makes (the store's, or the worker client's)
+export interface TimelineQueries {
+  window(q: WindowQuery): Promise<StreamWindow[]>;
+  spansIn(q: SpanQuery): Promise<SpanRow[]>;
+}
+
+// Asks the store for a window: each stream's rows (or its rollup past
+// `limit`), and the spans of the span streams that answered with rows
+export async function fetchTimeline(
+  q: TimelineQueries,
+  plan: LanePlan,
+  t0: number,
+  t1: number,
+  now: number,
+  o: { limit: number; binWidth: number; spanLimit: number },
+): Promise<TimelineInput> {
+  const windows = await q.window({
+    t0,
+    t1,
+    streams: queryStreams(plan),
+    limit: o.limit,
+    binWidth: Math.max(1, o.binWidth),
+  });
+  const begins = windows
+    .filter((w) => w.rows && plan.streams.get(w.stream)?.draw === 'span')
+    .map((w) => w.stream);
+  const spans = begins.length
+    ? await q.spansIn({ t0, t1, streams: begins, limit: o.spanLimit, withValues: true })
+    : [];
+  return { t0, t1, now, windows, spans };
+}

@@ -31,7 +31,10 @@ export interface TableRow {
 
 // The streams the class, source and event filters let through
 export function filteredStreams(meta: StoreMeta): number[] {
+  // A lookup built and dropped within the call, not reactive state
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const sites = new Map(meta.sites.map((s) => [s.id, s]));
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const sources = new Map(meta.sources.map((s) => [s.id, s]));
   const out: number[] = [];
   for (const st of meta.streams) {

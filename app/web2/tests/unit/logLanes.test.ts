@@ -1,0 +1,334 @@
+// The Timeline's lanes: the plan from the meta and a profile's rules, the
+// marks of a window (spans, states, instants with a duration, counters,
+// density from the rollups, markers), nesting by parent span and by a
+// contain rule, the rows and the range totals; driven by the real store.
+
+import { describe, expect, it } from 'vitest';
+import { LogStore } from '@/logstore/store';
+import { WireWriter } from '@/logstore/wire';
+import { demoMessages } from '@/logstore/demo';
+import {
+  buildTimeline,
+  colorKey,
+  fetchTimeline,
+  fillTemplate,
+  laneRows,
+  planLanes,
+  rangeTotals,
+  subLane,
+  type LanePlan,
+  type TimelineModel,
+} from '@/logstore/lanes';
+import type { Profile } from '@/logstore/profile';
+import {
+  FT_U32,
+  KIND_BEGIN,
+  KIND_END,
+  type FieldInfo,
+  type SiteInfo,
+  type StoreMeta,
+} from '@/logstore/types';
+
+// A store holding the demo run
+function demoStore(seconds = 1): LogStore {
+  const s = new LogStore();
+  for (const m of demoMessages(seconds)) s.ingest(m);
+  return s;
+}
+
+// The plan and the marks of [t0, t1]
+async function timeline(
+  store: LogStore,
+  profile: Profile | null,
+  t0: number,
+  t1: number,
+  limit = 100000,
+): Promise<{ meta: StoreMeta; plan: LanePlan; model: TimelineModel }> {
+  const meta = store.meta();
+  const plan = planLanes(meta, profile);
+  const input = await fetchTimeline(store, plan, t0, t1, meta.tmax, {
+    limit,
+    binWidth: 1e6,
+    spanLimit: 100000,
+  });
+  return { meta, plan, model: buildTimeline(plan, input) };
+}
+
+// The stream id of (class, event)
+function streamOf(meta: StoreMeta, cls: string, event: string): number {
+  const site = meta.sites.find((s) => s.cls === cls && s.event === event)!;
+  return meta.streams.find((st) => st.site === site.id)!.id;
+}
+
+describe('timeline lanes: plan', () => {
+  it('gives each source a lane, grouped by its path, drawn by the declared kind', () => {
+    const meta = demoStore().meta();
+    const plan = planLanes(meta, null);
+    const cmd = plan.streams.get(streamOf(meta, 'scsi_bus', 'cmd'))!;
+    const done = plan.streams.get(streamOf(meta, 'scsi_bus', 'done'))!;
+    const select = plan.streams.get(streamOf(meta, 'scsi_bus', 'select'))!;
+    expect(cmd.draw).toBe('span');
+    expect(done.draw).toBe('end');
+    // The begin, its end and the source's instants share the source's lane
+    expect(done.lane).toBe(cmd.lane);
+    expect(select.lane).toBe(cmd.lane);
+    expect(plan.lanes.get(cmd.lane)!.group).toBe('machine.scsi');
+    expect(plan.streams.get(streamOf(meta, 'logpoint', 'task'))!.draw).toBe('state');
+    expect(plan.streams.get(streamOf(meta, 'scc', 'queued'))!.draw).toBe('counter');
+    const llap = plan.streams.get(streamOf(meta, 'atalk_llap', 'frame'))!;
+    expect(llap.draw).toBe('instant');
+    expect(llap.site.fields[llap.duration].name).toBe('wire');
+    // The screen's frames are the frame lane, not a lane of ticks
+    expect(plan.showFrames).toBe(true);
+    expect(plan.streams.has(streamOf(meta, 'screen', 'frame'))).toBe(false);
+    // A click is a marker by default
+    expect(plan.markers.map((m) => m.rule.match.cls)).toContain('host_mouse');
+  });
+
+  it('applies the rules: re-kind, name, hide, split', () => {
+    const meta = demoStore().meta();
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      timeline: {
+        lanes: [
+          { match: { cls: 'scc' }, kind: 'instant' },
+          { match: { cls: 'atalk_llap' }, lane: 'LocalTalk medium' },
+          { match: { cls: 'via6522' }, hidden: true },
+          { match: { cls: 'scsi_bus', event: 'cmd' }, split: 'target' },
+        ],
+      },
+    };
+    const plan = planLanes(meta, profile);
+    expect(plan.streams.get(streamOf(meta, 'scc', 'queued'))!.draw).toBe('instant');
+    const llap = plan.streams.get(streamOf(meta, 'atalk_llap', 'frame'))!;
+    expect(plan.lanes.get(llap.lane)!.label).toBe('LocalTalk medium');
+    expect([...plan.streams.values()].some((s) => s.site.cls === 'via6522')).toBe(false);
+    const cmd = plan.streams.get(streamOf(meta, 'scsi_bus', 'cmd'))!;
+    expect(plan.lanes.get(cmd.lane)!.split).toBe('target');
+    // The split lane's end closes its spans; the source's instants keep its lane
+    expect(plan.streams.get(streamOf(meta, 'scsi_bus', 'done'))!.lane).toBe(cmd.lane);
+    expect(plan.streams.get(streamOf(meta, 'scsi_bus', 'select'))!.lane).not.toBe(cmd.lane);
+  });
+});
+
+describe('timeline lanes: marks', () => {
+  it('draws spans from begin to end, under their parent span', async () => {
+    const { meta, plan, model } = await timeline(demoStore(), null, 0, 1e9);
+    const cmdStream = streamOf(meta, 'scsi_bus', 'cmd');
+    const cmds = model.items.filter((i) => i.stream === cmdStream);
+    expect(cmds.length).toBeGreaterThan(5);
+    for (const c of cmds) {
+      expect(c.type).toBe('bar');
+      expect(c.t1).toBeGreaterThan(c.t0);
+      expect(c.parent).toBeGreaterThan(0);
+    }
+    // The bus lane nests under the lane of the guest calls it runs inside
+    const callLane = plan.streams.get(streamOf(meta, 'logpoint', 'scsi_call'))!.lane;
+    expect(model.nest.get(plan.streams.get(cmdStream)!.lane)).toBe(callLane);
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(),
+    });
+    const ci = rows.findIndex((r) => r.key === callLane);
+    const bi = rows.findIndex((r) => r.key === plan.streams.get(cmdStream)!.lane);
+    expect(bi).toBeGreaterThan(ci);
+    expect(rows[bi].depth).toBe(rows[ci].depth + 1);
+  });
+
+  it('draws an instant with a duration as a bar of that length (the medium lane)', async () => {
+    const { meta, plan, model } = await timeline(demoStore(), null, 0, 1e9);
+    const llap = streamOf(meta, 'atalk_llap', 'frame');
+    const frames = model.items.filter((i) => i.stream === llap);
+    expect(frames.length).toBeGreaterThan(0);
+    for (const f of frames) {
+      expect(f.type).toBe('bar');
+      expect(f.t1 - f.t0).toBe(Number(f.values![4]));
+    }
+    // Frames never overlap on the wire
+    const sorted = [...frames].sort((a, b) => a.t0 - b.t0);
+    for (let i = 1; i < sorted.length; i++)
+      expect(sorted[i].t0).toBeGreaterThanOrEqual(sorted[i - 1].t1);
+    // ... and nest under the transactions that carry them
+    const atpLane = plan.streams.get(streamOf(meta, 'atalk_atp', 'treq'))!.lane;
+    expect(model.nest.get(plan.streams.get(llap)!.lane)).toBe(atpLane);
+  });
+
+  it('draws a state until the next change, and colours a run by how it ended', async () => {
+    const store = demoStore();
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      timeline: {
+        lanes: [
+          {
+            match: { cls: 'logpoint', event: 'task' },
+            split: 'task',
+            colorBy: 'reason',
+            colorFrom: 'end',
+          },
+        ],
+      },
+    };
+    const t0 = 2e8;
+    const t1 = 6e8;
+    const { meta, plan, model } = await timeline(store, profile, t0, t1);
+    const task = streamOf(meta, 'logpoint', 'task');
+    const runs = model.items.filter((i) => i.stream === task).sort((a, b) => a.t0 - b.t0);
+    // The first run is the value held at t0 (the prior record)
+    expect(runs[0].t0).toBe(t0);
+    for (let i = 1; i < runs.length; i++) expect(runs[i].t0).toBe(runs[i - 1].t1);
+    // Each run's colour is the reason of the record that ended it
+    for (let i = 0; i < runs.length - 1; i++) {
+      const reason = runs[i + 1].values![1] === 0 ? 'blocked' : 'preempted';
+      expect(runs[i].color).toBe(colorKey('reason', reason));
+    }
+    expect([...model.legend.values()].sort()).toEqual(['reason: blocked', 'reason: preempted']);
+    // One sub-lane per task, each run on its task's row
+    const lane = plan.streams.get(task)!.lane;
+    expect(model.splitValues.get(lane)!.size).toBeGreaterThan(2);
+    for (const r of runs) expect(r.lane).toBe(subLane(lane, r.value!));
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(),
+    });
+    expect(rows.filter((r) => r.key.startsWith(lane + '=')).length).toBe(
+      model.splitValues.get(lane)!.size,
+    );
+    // Range totals: the time per value covers the range
+    const totals = rangeTotals(model, rows, t0, t1);
+    const held = totals
+      .filter((t) => t.key.startsWith(lane + '='))
+      .reduce((n, t) => n + t.states.reduce((m, s) => m + s.time, 0), 0);
+    expect(held).toBeCloseTo(t1 - t0, -3);
+  });
+
+  it('places markers at the clicks, a counter line, and frame times', async () => {
+    const { model } = await timeline(demoStore(), null, 0, 1e9);
+    expect(model.markers.map((m) => m.t)).toEqual([3e8, 7e8]);
+    expect(model.markers[0].label).toBe('click');
+    expect(model.counters.length).toBe(1);
+    expect(model.counters[0].points.length).toBeGreaterThan(100);
+    expect(model.frames.length).toBe(61); // 60 a second, both ends included
+  });
+
+  it('answers a busy window with density bars from the rollup', async () => {
+    const { meta, model } = await timeline(demoStore(), null, 0, 1e9, 10);
+    const task = streamOf(meta, 'logpoint', 'task');
+    const dens = model.items.filter((i) => i.stream === task);
+    expect(dens.length).toBeGreaterThan(0);
+    expect(dens.every((d) => d.type === 'density')).toBe(true);
+    const via = model.items.filter((i) => i.stream === streamOf(meta, 'via6522', ''));
+    expect(via.every((d) => d.type === 'density' && d.frac! > 0 && d.frac! <= 1)).toBe(true);
+  });
+
+  it('counts records and spans in a range', async () => {
+    const { meta, plan, model } = await timeline(demoStore(), null, 0, 1e9);
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(),
+    });
+    const lane = plan.streams.get(streamOf(meta, 'scsi_bus', 'cmd'))!.lane;
+    const t = rangeTotals(model, rows, 0, 1e9).find((x) => x.key === lane)!;
+    expect(t.spans).toBeGreaterThan(5);
+    expect(t.meanSpan).toBeGreaterThan(3e5);
+    expect(t.count).toBeGreaterThan(t.spans); // selections are counted too
+  });
+
+  it('hides the lanes of a collapsed group', async () => {
+    const { plan, model } = await timeline(demoStore(), null, 0, 1e9);
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(['appletalk']),
+    });
+    const g = rows.find((r) => r.key === 'group:appletalk')!;
+    expect(g.collapsed).toBe(true);
+    expect(rows.some((r) => r.kind === 'lane' && r.group === 'appletalk')).toBe(false);
+  });
+});
+
+describe('timeline lanes: contain rules', () => {
+  const f = (name: string): FieldInfo => ({ name, type: FT_U32, flags: 0, width: 4, names: [] });
+  const base = { file: 'x.c', line: 1, value: '', duration: '', from: '', to: '', level: 2 };
+  const CALL_B: SiteInfo = {
+    ...base,
+    id: 1,
+    kind: KIND_BEGIN,
+    cls: 'logpoint',
+    event: 'call',
+    tmpl: '',
+    fields: [f('sel')],
+  };
+  const CALL_E: SiteInfo = {
+    ...base,
+    id: 2,
+    kind: KIND_END,
+    cls: 'logpoint',
+    event: 'call',
+    tmpl: '',
+    fields: [],
+  };
+  const CMD_B: SiteInfo = {
+    ...base,
+    id: 3,
+    kind: KIND_BEGIN,
+    cls: 'bus',
+    event: 'cmd',
+    tmpl: '',
+    fields: [f('op')],
+  };
+  const CMD_E: SiteInfo = {
+    ...base,
+    id: 4,
+    kind: KIND_END,
+    cls: 'bus',
+    event: 'done',
+    tmpl: '',
+    fields: [],
+  };
+
+  it('nests a span with no parent under the span of another source containing it', async () => {
+    const w = new WireWriter();
+    const store = new LogStore();
+    const sites = [CALL_B, CALL_E, CMD_B, CMD_E];
+    for (const s of sites) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.debug.logpoints.entries[0]', cls: 'logpoint' }));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    const rec = (site: SiteInfo, source: number, span: number, time: number, values: number[]) =>
+      store.ingest(
+        w.record(
+          { site: site.id, source, span, parent: 0, level: 2, pc: 0, instr: time, time, values },
+          site.fields,
+        ),
+      );
+    rec(CALL_B, 1, 1, 100, [5]);
+    rec(CMD_B, 2, 2, 200, [0]);
+    rec(CMD_E, 2, 2, 300, []);
+    rec(CALL_E, 1, 1, 400, []);
+    rec(CMD_B, 2, 3, 500, [1]); // outside every call
+    rec(CMD_E, 2, 3, 600, []);
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      timeline: { contain: [{ inner: { cls: 'bus' }, outer: { cls: 'logpoint', event: 'call' } }] },
+    };
+    const { plan, model } = await timeline(store, profile, 0, 1000);
+    const cmds = model.items
+      .filter((i) => i.stream === 1 || i.stream === 2)
+      .filter((i) => i.span === 2 || i.span === 3);
+    expect(cmds.find((i) => i.span === 2)!.parent).toBe(1);
+    expect(cmds.find((i) => i.span === 3)!.parent).toBe(0);
+    const busLane = [...plan.lanes.values()].find((l) => l.group === 'machine')!.key;
+    expect(model.nest.get(busLane)).toBe('src:1');
+  });
+
+  it('fills a label template with display names', () => {
+    const site: SiteInfo = { ...CALL_B, fields: [f('sel'), f('target')] };
+    const p: Profile = { v: 1, name: 't', names: { target: { '7': 'Mac' } } };
+    expect(fillTemplate('{sel} to {target} {nope}', site, [3, 7], p)).toBe('3 to Mac {nope}');
+  });
+});

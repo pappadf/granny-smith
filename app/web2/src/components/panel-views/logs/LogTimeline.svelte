@@ -1,5 +1,826 @@
-<script lang="ts">
-  import Hint from '@/components/ui/Hint.svelte';
+<script lang="ts" module>
+  import { startFrameCapture } from '@/state/logFrames.svelte';
+  // Thumbnails are taken from the moment the Logs panel's code loads, so
+  // the frame lane has them for times before the Timeline was opened
+  startFrameCapture();
 </script>
 
-<Hint inset="view">The Timeline view is not built yet.</Hint>
+<script lang="ts">
+  // The Timeline: the store's records on lanes over guest time (lanes.ts
+  // decides the lanes and their marks, timelineDraw.ts draws them through
+  // app/draw).  Live it follows the newest records; any zoom or pan sets
+  // the shared window (paused).  Wheel zooms, drag or the arrow keys pan,
+  // shift-drag selects a range for its totals, click selects a mark
+  // (linked with the other views), hover shows the record and the screen
+  // at that time.
+  import {
+    darkTheme,
+    downloadBlob,
+    exportPng,
+    exportSvg,
+    hitTest,
+    lightTheme,
+    surfaceForCanvas,
+    svgBlob,
+    type Theme,
+  } from '@granny-smith/draw';
+  import Button from '@/components/ui/Button.svelte';
+  import Hint from '@/components/ui/Hint.svelte';
+  import { openContextMenu } from '@/components/common/ContextMenu.svelte';
+  import { logStore, logQuery } from '@/state/logStore.svelte';
+  import {
+    activeProfile,
+    logViews,
+    selectRecord,
+    selectSpan,
+    setLogWindow,
+  } from '@/state/logViews.svelte';
+  import { logFrames, frameAt } from '@/state/logFrames.svelte';
+  import { resolved } from '@/state/appearance.svelte';
+  import { readToken } from '@/lib/tokens';
+  import {
+    buildTimeline,
+    fetchTimeline,
+    laneRows,
+    planLanes,
+    rangeTotals,
+    type LaneRow,
+    type TimelineModel,
+  } from '@/logstore/lanes';
+  import { formatTime, renderText } from '@/logstore/render';
+  import { formatGap } from '@/logstore/sequence';
+  import {
+    drawTimeline,
+    exportHeight,
+    type HitDatum,
+    type TimelineGeom,
+    type TimelineScene,
+  } from './timelineDraw';
+
+  // The window shown live, until the user zooms
+  let liveSpan = $state(2e9);
+  // The narrowest window (ns)
+  const MIN_SPAN = 1e3;
+
+  const meta = $derived(logStore.meta);
+  const profile = $derived(activeProfile());
+  const plan = $derived(meta ? planLanes(meta, profile) : null);
+
+  // The window: the shared one, or the newest liveSpan of records
+  const win = $derived.by((): { t0: number; t1: number } | null => {
+    if (logViews.window) return logViews.window;
+    if (!meta || !Number.isFinite(meta.tmax)) return null;
+    let t1 = meta.tmax;
+    let t0 = t1 - liveSpan;
+    if (t0 < meta.tmin) {
+      t0 = meta.tmin;
+      t1 = t0 + liveSpan;
+    }
+    return { t0, t1 };
+  });
+
+  // Split values and lane nesting seen so far: kept, so lanes do not jump
+  // as the window moves (not reactive: lanesVersion says when they grew)
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- see above
+  let splitValues = new Map<string, Set<string>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- see above
+  let nest = new Map<string, string>();
+  let lanesVersion = $state(0);
+  let collapsed = $state(new Set<string>());
+  let seenEpoch = -1;
+
+  const rows = $derived.by((): LaneRow[] => {
+    void lanesVersion;
+    return plan ? laneRows(plan, { splitValues, nest, collapsed }) : [];
+  });
+
+  let model = $state<TimelineModel | null>(null);
+  let modelWin = $state<{ t0: number; t1: number }>({ t0: 0, t1: 1 });
+  let width = $state(600);
+  let height = $state(300);
+  let scrollY = $state(0);
+  let range = $state<[number, number] | null>(null);
+  let geom = $state<TimelineGeom | null>(null);
+
+  // --- Queries ---------------------------------------------------------------
+
+  let querying = false;
+  let again = false;
+  let lastQuery = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => {
+    void meta?.generation;
+    void win;
+    void plan;
+    void width;
+    schedule();
+  });
+
+  // Coalesces queries: at most one every 100 ms while records stream in
+  function schedule(): void {
+    if (timer !== null) return;
+    const wait = Math.max(0, 100 - (Date.now() - lastQuery));
+    timer = setTimeout(() => {
+      timer = null;
+      void refresh();
+    }, wait);
+  }
+
+  // Runs the window's queries, one at a time, the last change winning
+  async function refresh(): Promise<void> {
+    if (querying) {
+      again = true;
+      return;
+    }
+    querying = true;
+    try {
+      do {
+        again = false;
+        lastQuery = Date.now();
+        const m = meta;
+        const p = plan;
+        const w = win;
+        if (!m || !p || !w) {
+          model = null;
+          continue;
+        }
+        if (m.epoch !== seenEpoch) {
+          seenEpoch = m.epoch;
+          splitValues = new Map();
+          nest = new Map();
+          lanesVersion++;
+        }
+        const plotW = Math.max(100, width - 160);
+        const input = await fetchTimeline(logQuery, p, w.t0, w.t1, m.tmax, {
+          limit: Math.min(20000, Math.max(2000, plotW * 3)),
+          binWidth: ((w.t1 - w.t0) / plotW) * 2,
+          spanLimit: 20000,
+        });
+        const next = buildTimeline(p, input);
+        let changed = false;
+        for (const [lane, vs] of next.splitValues) {
+          let set = splitValues.get(lane);
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- see splitValues
+          if (!set) splitValues.set(lane, (set = new Set()));
+          for (const v of vs)
+            if (!set.has(v)) {
+              set.add(v);
+              changed = true;
+            }
+        }
+        for (const [c, par] of next.nest)
+          if (!nest.has(c)) {
+            nest.set(c, par);
+            changed = true;
+          }
+        if (changed) lanesVersion++;
+        model = next;
+        modelWin = w;
+      } while (again);
+    } finally {
+      querying = false;
+    }
+  }
+
+  // --- Drawing ----------------------------------------------------------------
+
+  let canvas = $state<HTMLCanvasElement | null>(null);
+  let body = $state<HTMLDivElement | null>(null);
+  const colors = new Map<string, number>();
+
+  // The live view's colours: the skin's, over the light or dark chart theme
+  function liveTheme(): Theme {
+    void resolved.version;
+    const base = readToken('--gs-color-scheme') === 'dark' ? darkTheme : lightTheme;
+    const t = (name: `--gs-${string}`, fallback: string) => readToken(name) || fallback;
+    return {
+      ...base,
+      background: t('--gs-surface-app', base.background),
+      foreground: t('--gs-text', base.foreground),
+      muted: t('--gs-text-muted', base.muted),
+      axis: t('--gs-border', base.axis),
+      grid: t('--gs-border-subtle', base.grid),
+      marker: t('--gs-danger-fg', base.marker),
+    };
+  }
+  const theme = $derived(liveTheme());
+  const accent = $derived.by(() => {
+    void resolved.version;
+    return readToken('--gs-accent') || undefined;
+  });
+
+  // What the next drawing shows
+  function scene(): TimelineScene {
+    return {
+      rows,
+      model: model!,
+      t0: modelWin.t0,
+      t1: modelWin.t1,
+      colors,
+      selection: { span: logViews.selection.span, seq: logViews.selection.seq },
+      range,
+      scrollY,
+      accent,
+    };
+  }
+
+  let frame = 0;
+  $effect(() => {
+    void model;
+    void rows;
+    void logViews.selection;
+    void range;
+    void width;
+    void height;
+    void scrollY;
+    void theme;
+    if (frame) cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      draw();
+    });
+  });
+
+  // Draws the canvas from the last answers
+  function draw(): void {
+    if (!canvas || !model || width < 10 || height < 10) {
+      geom = null;
+      return;
+    }
+    const s = surfaceForCanvas(canvas, width, height);
+    s.clear(theme.background);
+    geom = drawTimeline(s, scene(), { theme, legend: true, full: false });
+  }
+
+  $effect(() => {
+    if (!body || typeof ResizeObserver === 'undefined') return;
+    const el = body;
+    const ro = new ResizeObserver(() => {
+      width = el.clientWidth;
+      height = el.clientHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  // Rows scrolled: the content below the plot's height
+  const overflow = $derived(geom ? Math.max(0, geom.contentHeight - geom.plot.h) : 0);
+  $effect(() => {
+    if (scrollY > overflow) scrollY = overflow;
+  });
+
+  // --- Window -----------------------------------------------------------------
+
+  function setWin(t0: number, t1: number): void {
+    if (t1 - t0 < MIN_SPAN) {
+      const c = (t0 + t1) / 2;
+      t0 = c - MIN_SPAN / 2;
+      t1 = c + MIN_SPAN / 2;
+    }
+    liveSpan = t1 - t0;
+    setLogWindow(t0, t1);
+  }
+
+  // Zooms by a factor about a time (the middle when not given)
+  function zoom(factor: number, at?: number): void {
+    const w = win;
+    if (!w) return;
+    const c = at ?? (w.t0 + w.t1) / 2;
+    setWin(c - (c - w.t0) * factor, c + (w.t1 - c) * factor);
+  }
+
+  // Moves the window by a fraction of its width
+  function pan(frac: number): void {
+    const w = win;
+    if (!w) return;
+    const d = (w.t1 - w.t0) * frac;
+    setWin(w.t0 + d, w.t1 + d);
+  }
+
+  // Shows every record the store holds
+  function fitAll(): void {
+    if (meta && Number.isFinite(meta.tmin) && meta.tmax > meta.tmin) setWin(meta.tmin, meta.tmax);
+  }
+
+  // --- Pointer ----------------------------------------------------------------
+
+  let drag: {
+    x: number;
+    y: number;
+    t0: number;
+    t1: number;
+    range: boolean;
+    moved: boolean;
+  } | null = null;
+  let hover = $state<{ x: number; y: number; datum: HitDatum | null; time: number } | null>(null);
+
+  // An event's position on the canvas
+  function local(ev: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
+    const r = canvas!.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  // Whether a point is over the lanes or the axis
+  function inPlot(x: number, y: number): boolean {
+    const p = geom?.plot;
+    return !!p && x >= p.x && x <= p.x + p.w && y >= p.y - 22 && y <= p.y + p.h;
+  }
+
+  // Wheel: zoom about the pointer, pan sideways; over the labels, scroll the rows
+  function onWheel(ev: WheelEvent): void {
+    if (!geom || !win) return;
+    const { x, y } = local(ev);
+    if (!inPlot(x, y)) {
+      // Over the labels the wheel scrolls the rows
+      scrollY = Math.max(0, Math.min(overflow, scrollY + ev.deltaY));
+      ev.preventDefault();
+      return;
+    }
+    ev.preventDefault();
+    if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || ev.shiftKey) {
+      pan((ev.shiftKey ? ev.deltaY : ev.deltaX) / geom.plot.w);
+      return;
+    }
+    zoom(Math.exp(ev.deltaY * 0.002), geom.x.invert(x));
+  }
+
+  // Starts a pan, or a range with shift; a group's heading folds
+  function onDown(ev: PointerEvent): void {
+    if (!geom || !win || ev.button !== 0) return;
+    canvas?.focus();
+    const { x, y } = local(ev);
+    // A group's heading folds its lanes
+    if (x < geom.plot.x) {
+      const g = geom.rows.find((r) => y >= r.y && y < r.y + r.h && r.y >= geom!.plot.y);
+      if (g?.row.kind === 'group') {
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced whole, not mutated in place
+        const next = new Set(collapsed);
+        if (next.has(g.row.group)) next.delete(g.row.group);
+        else next.add(g.row.group);
+        collapsed = next;
+      }
+      return;
+    }
+    if (!inPlot(x, y)) return;
+    (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+    drag = { x, y, t0: win.t0, t1: win.t1, range: ev.shiftKey, moved: false };
+    if (ev.shiftKey) {
+      const t = geom.x.invert(x);
+      range = [t, t];
+    }
+  }
+
+  // Pans, grows the range, or updates the hover
+  function onMove(ev: PointerEvent): void {
+    if (!geom) return;
+    const { x, y } = local(ev);
+    if (drag) {
+      if (Math.abs(x - drag.x) > 3) drag.moved = true;
+      if (drag.range && range) range = [range[0], geom.x.invert(x)];
+      else if (drag.moved) {
+        const dt = ((x - drag.x) / geom.plot.w) * (drag.t1 - drag.t0);
+        setWin(drag.t0 - dt, drag.t1 - dt);
+      }
+      hover = null;
+      return;
+    }
+    if (!inPlot(x, y) || y < geom.plot.y) {
+      hover = null;
+      return;
+    }
+    const m = hitTest(geom.marks, x, y);
+    hover = { x, y, datum: m?.datum ?? null, time: geom.x.invert(x) };
+  }
+
+  // Ends a drag; a click without moving selects what is under it
+  function onUp(ev: PointerEvent): void {
+    const d = drag;
+    drag = null;
+    if (!d || !geom) return;
+    if (d.range) {
+      if (range && Math.abs(geom.x.map(range[1]) - geom.x.map(range[0])) < 3) range = null;
+      return;
+    }
+    if (d.moved) return;
+    const { x, y } = local(ev);
+    const m = hitTest(geom.marks, x, y);
+    pick(m?.datum ?? null);
+  }
+
+  // Selects a mark (linked with the other views), or clears the selection
+  function pick(d: HitDatum | null): void {
+    if (!d) {
+      selectRecord(null);
+      return;
+    }
+    if (d.kind === 'marker') selectRecord(d.marker.seq, d.marker.stream);
+    else if (d.kind === 'item') {
+      const it = d.item;
+      if (it.type === 'density') return;
+      if (it.type === 'bar' && it.span && !it.value) selectSpan(it.span, it.stream);
+      else selectRecord(it.seq, it.stream, it.span || null);
+    }
+  }
+
+  // Keys: arrows pan, + and - zoom, Escape clears the range
+  function onKey(ev: KeyboardEvent): void {
+    switch (ev.key) {
+      case 'ArrowLeft':
+        pan(-0.1);
+        break;
+      case 'ArrowRight':
+        pan(0.1);
+        break;
+      case '+':
+      case '=':
+        zoom(0.5);
+        break;
+      case '-':
+      case '_':
+        zoom(2);
+        break;
+      case 'Escape':
+        range = null;
+        break;
+      default:
+        return;
+    }
+    ev.preventDefault();
+  }
+
+  // --- Tooltip -----------------------------------------------------------------
+
+  const tip = $derived.by(() => {
+    if (!hover || !meta || !plan) return null;
+    const d = hover.datum;
+    const lines: string[] = [];
+    let title = `${formatTime(hover.time)} s`;
+    if (d?.kind === 'item') {
+      const it = d.item;
+      const site = plan.sites.get(it.stream);
+      const st = meta.streams[it.stream];
+      const src = meta.sources.find((s) => s.id === st?.source);
+      title = `${formatTime(it.t0)} s`;
+      if (it.type !== 'tick') title += ` · ${formatGap(it.t1 - it.t0).slice(1)}`;
+      lines.push(`${src?.path || site?.cls || ''} · ${site?.event || 'text'}`);
+      if (it.type === 'density')
+        lines.push(
+          it.value !== undefined && it.value !== ''
+            ? `${it.value}: ${Math.round((it.frac ?? 0) * 100)}% of the time`
+            : `${Math.round(it.count ?? 0)} records`,
+        );
+      else if (site && it.values) lines.push(renderText(site, it.values));
+      if (it.open === 'right') lines.push('still open');
+      if (it.open === 'left') lines.push('began before the records held');
+    } else if (d?.kind === 'marker') {
+      title = `${formatTime(d.marker.t)} s`;
+      lines.push(d.marker.label || 'marker');
+    } else if (d?.kind === 'counter') {
+      const p = d.line.points[d.index];
+      title = `${formatTime(p.t)} s`;
+      lines.push(`${plan.sites.get(d.line.stream)?.event ?? ''} = ${p.v}`);
+    }
+    const f = logFrames.thumbs.length ? frameAt(hover.time) : null;
+    return { title, lines, frame: f?.url ?? null };
+  });
+
+  // Thumbnails over the frame lane, one per thumbnail width
+  const thumbs = $derived.by(() => {
+    const g = geom;
+    if (!g || !logFrames.thumbs.length || !model) return [];
+    const row = g.rows.find((r) => r.row.kind === 'frames');
+    if (!row || row.y < g.plot.y || row.y > g.plot.y + g.plot.h) return [];
+    const out: { left: number; top: number; url: string; key: string }[] = [];
+    const tw = 56;
+    for (let px = g.plot.x; px + tw <= g.plot.x + g.plot.w; px += tw + 2) {
+      const t = g.x.invert(px + tw / 2);
+      const f = frameAt(t);
+      if (!f || f.time > modelWin.t1 || f.time < modelWin.t0 - (modelWin.t1 - modelWin.t0))
+        continue;
+      out.push({ left: px, top: row.y + 2, url: f.url, key: `${px}` });
+    }
+    return out;
+  });
+
+  // --- Range totals ------------------------------------------------------------
+
+  const totals = $derived(
+    range && model && Math.abs(range[1] - range[0]) > 0
+      ? rangeTotals(model, rows, range[0], range[1]).filter(
+          (t) => t.count || t.spans || t.states.length,
+        )
+      : [],
+  );
+
+  // --- Export ------------------------------------------------------------------
+
+  let exportDark = $state(false);
+  let exportTransparent = $state(false);
+  let exportGuides = $state(true);
+
+  // The scene an export draws: every row, no range or selection
+  function exportScene(): TimelineScene {
+    return { ...scene(), scrollY: 0, range: null, selection: { span: null, seq: null } };
+  }
+
+  // An export's title: the profile and the window
+  function exportTitle(): string {
+    const p = profile ? `${profile.name}: ` : '';
+    return `${p}${formatTime(modelWin.t0)} – ${formatTime(modelWin.t1)} s of guest time`;
+  }
+
+  // Saves the drawing as SVG or PNG
+  async function save(kind: 'svg' | 'png'): Promise<void> {
+    if (!model) return;
+    const sc = exportScene();
+    const t = exportDark ? darkTheme : lightTheme;
+    const w = Math.max(800, width);
+    const title = exportGuides ? exportTitle() : undefined;
+    const opts = {
+      width: w,
+      height: exportHeight(sc, { theme: t, title, legend: exportGuides, width: w }),
+      theme: t,
+      transparent: exportTransparent,
+      title,
+      legend: exportGuides,
+    };
+    const fn = (
+      s: Parameters<typeof drawTimeline>[0],
+      ctx: { theme: Theme; title?: string; legend: boolean },
+    ) =>
+      void drawTimeline(s, sc, {
+        theme: ctx.theme,
+        title: ctx.title,
+        legend: ctx.legend,
+        full: true,
+      });
+    const name = `timeline-${Math.round(modelWin.t0 / 1e6)}ms`;
+    if (kind === 'svg') downloadBlob(svgBlob(exportSvg(fn, opts)), `${name}.svg`);
+    else downloadBlob(await exportPng(fn, opts, 2), `${name}.png`);
+  }
+
+  // The image menu: the formats and the export options
+  function exportMenu(ev: MouseEvent): void {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    openContextMenu(
+      [
+        { label: 'SVG', icon: 'download', action: () => void save('svg') },
+        { label: 'PNG', icon: 'download', action: () => void save('png') },
+        { sep: true },
+        { label: 'Dark', checked: exportDark, action: () => (exportDark = !exportDark) },
+        {
+          label: 'Transparent background',
+          checked: exportTransparent,
+          action: () => (exportTransparent = !exportTransparent),
+        },
+        {
+          label: 'Title and legend',
+          checked: exportGuides,
+          action: () => (exportGuides = !exportGuides),
+        },
+      ],
+      r.left,
+      r.bottom,
+    );
+  }
+
+  const spanText = $derived(win ? formatGap(win.t1 - win.t0).slice(1) : '');
+</script>
+
+<div class="log-timeline">
+  <div class="tl-bar" role="toolbar" aria-label="Timeline">
+    <Button size="sm" onclick={() => zoom(0.5)} title="Zoom in (+)">+</Button>
+    <Button size="sm" onclick={() => zoom(2)} title="Zoom out (−)">−</Button>
+    <Button size="sm" onclick={fitAll} title="Show every record held">Fit</Button>
+    <span class="tl-status">
+      {#if win}
+        {formatTime(win.t0)} – {formatTime(win.t1)} s ({spanText}){logViews.window ? '' : ' · live'}
+      {/if}
+    </span>
+    <span class="grow"></span>
+    <span class="tl-help">wheel zoom · drag pan · shift-drag range</span>
+    <Button
+      size="sm"
+      onclick={exportMenu}
+      aria-haspopup="menu"
+      title="Save the visible window as an image"
+    >
+      Image ▾
+    </Button>
+  </div>
+  <div class="tl-body" bind:this={body}>
+    {#if !meta || meta.records === 0 || !win}
+      <Hint inset="view">
+        No records yet. Raise a class's level in <strong>Levels</strong>, or load a profile.
+      </Hint>
+    {:else}
+      <canvas
+        class="plot-surface"
+        bind:this={canvas}
+        tabindex="0"
+        aria-label="Timeline of log records"
+        onwheel={onWheel}
+        onpointerdown={onDown}
+        onpointermove={onMove}
+        onpointerup={onUp}
+        onpointerleave={() => (hover = null)}
+        onkeydown={onKey}
+      ></canvas>
+      {#each thumbs as t (t.key)}
+        <img class="tl-thumb" src={t.url} alt="" style="left: {t.left}px; top: {t.top}px" />
+      {/each}
+      {#if geom && overflow > 0}
+        <!-- The rows' scrollbar: the canvas draws the rows scrolled by it -->
+        <div
+          class="tl-scroll"
+          style="top: {geom.plot.y}px; height: {geom.plot.h}px"
+          onscroll={(e) => (scrollY = (e.currentTarget as HTMLDivElement).scrollTop)}
+          {@attach (el: HTMLDivElement) => {
+            if (Math.abs(el.scrollTop - scrollY) > 1) el.scrollTop = scrollY;
+          }}
+        >
+          <div style="height: {geom.contentHeight}px"></div>
+        </div>
+      {/if}
+      {#if hover && geom}
+        <div
+          class="tl-cursor"
+          style="left: {hover.x}px; top: {geom.plot.y}px; height: {geom.plot.h}px"
+        ></div>
+      {/if}
+      {#if tip && hover}
+        <div
+          class="tl-tip"
+          role="tooltip"
+          style="left: {Math.min(hover.x + 12, width - 260)}px; top: {hover.y + 14}px"
+        >
+          <div class="tip-time">{tip.title}</div>
+          {#each tip.lines as l, i (i)}<div>{l}</div>{/each}
+          {#if tip.frame}<img
+              class="tip-frame"
+              src={tip.frame}
+              alt="The screen at this time"
+            />{/if}
+        </div>
+      {/if}
+    {/if}
+  </div>
+  {#if totals.length && range}
+    <div class="tl-totals">
+      <div class="totals-head">
+        <span>
+          {formatTime(Math.min(...range))} – {formatTime(Math.max(...range))} s ({formatGap(
+            Math.abs(range[1] - range[0]),
+          ).slice(1)})
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          onclick={() => (range = null)}
+          title="Clear the range (Esc)"
+        >
+          Clear
+        </Button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>lane</th><th>records</th><th>spans</th><th>mean span</th><th>time per value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each totals as t (t.key)}
+            <tr>
+              <td>{t.label}</td>
+              <td class="num">{t.count}</td>
+              <td class="num">{t.spans || ''}</td>
+              <td class="num">{t.spans ? formatGap(t.meanSpan).slice(1) : ''}</td>
+              <td>
+                {t.states
+                  .slice(0, 5)
+                  .map((s) => `${s.value} ${(s.share * 100).toFixed(1)}%`)
+                  .join(' · ')}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .log-timeline {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .tl-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--gs-space-1-5);
+    padding: var(--gs-space-1) var(--gs-space-2);
+    border-bottom: var(--gs-border-width) solid var(--gs-border);
+    font-size: var(--gs-font-size-xs);
+  }
+  .tl-status {
+    font-family: var(--gs-font-mono);
+    color: var(--gs-text-muted);
+  }
+  .tl-help {
+    color: var(--gs-text-subtle);
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .tl-body {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--gs-surface-app);
+  }
+  .plot-surface {
+    display: block;
+    touch-action: none;
+  }
+  .tl-thumb {
+    position: absolute;
+    width: 56px;
+    height: 40px;
+    object-fit: contain;
+    pointer-events: none;
+    border: var(--gs-border-width) solid var(--gs-border-subtle);
+  }
+  .tl-scroll {
+    position: absolute;
+    right: 0;
+    width: var(--gs-space-3);
+    overflow-y: auto;
+  }
+  .tl-cursor {
+    position: absolute;
+    width: var(--gs-border-width);
+    background: var(--gs-text-subtle);
+    pointer-events: none;
+  }
+  .tl-tip {
+    position: absolute;
+    z-index: var(--gs-z-popover);
+    max-width: 250px;
+    padding: var(--gs-space-1) var(--gs-space-1-5);
+    background: var(--gs-menu-bg);
+    color: var(--gs-menu-fg);
+    border: var(--gs-border-width) solid var(--gs-border);
+    border-radius: var(--gs-radius-sm);
+    box-shadow: var(--gs-shadow-popup);
+    font-size: var(--gs-font-size-xs);
+    pointer-events: none;
+    overflow-wrap: anywhere;
+  }
+  .tip-time {
+    font-family: var(--gs-font-mono);
+    color: var(--gs-text-muted);
+  }
+  .tip-frame {
+    display: block;
+    margin-top: var(--gs-space-1);
+    width: 192px;
+    image-rendering: pixelated;
+  }
+  .tl-totals {
+    flex: 0 0 auto;
+    max-height: 40%;
+    overflow: auto;
+    border-top: var(--gs-border-width) solid var(--gs-border);
+    font-size: var(--gs-font-size-xs);
+    padding: var(--gs-space-1) var(--gs-space-2);
+  }
+  .totals-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--gs-font-mono);
+    color: var(--gs-text-muted);
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  th {
+    text-align: left;
+    font-weight: normal;
+    color: var(--gs-text-muted);
+  }
+  th,
+  td {
+    padding: 0 var(--gs-space-2) 0 0;
+    white-space: nowrap;
+  }
+  td.num {
+    text-align: right;
+    font-family: var(--gs-font-mono);
+  }
+</style>

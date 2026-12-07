@@ -1,5 +1,438 @@
 <script lang="ts">
+  // The Sequence view: the messages of the Timeline's window as a ladder
+  // (sequence.ts builds it, sequenceDraw.ts draws it through app/draw).
+  // A depth control chooses how deep in the span nesting to draw; clicking
+  // an arrow selects it (linked with the Timeline) and expands or folds
+  // its children alone.  Time is to scale or compressed.  Past ARROW_LIMIT
+  // arrows it asks to narrow the window instead of drawing.
+  import {
+    darkTheme,
+    downloadBlob,
+    exportPng,
+    exportSvg,
+    hitTest,
+    lightTheme,
+    surfaceForCanvas,
+    svgBlob,
+    type Theme,
+  } from '@granny-smith/draw';
+  import Button from '@/components/ui/Button.svelte';
   import Hint from '@/components/ui/Hint.svelte';
+  import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
+  import { openContextMenu } from '@/components/common/ContextMenu.svelte';
+  import { logStore, logQuery } from '@/state/logStore.svelte';
+  import { activeProfile, logViews, selectRecord, selectSpan } from '@/state/logViews.svelte';
+  import { resolved } from '@/state/appearance.svelte';
+  import { readToken } from '@/lib/tokens';
+  import type { SequenceRow } from '@/logstore/store';
+  import { formatTime } from '@/logstore/render';
+  import { buildSequence, formatGap, type SeqItem } from '@/logstore/sequence';
+  import {
+    bodyHeight,
+    drawSequence,
+    exportSize,
+    liveHeight,
+    sequenceWidth,
+    type SequenceGeom,
+    type SequenceScene,
+  } from './sequenceDraw';
+
+  // The most arrows drawn
+  const ARROW_LIMIT = 400;
+  // The most records asked of the store
+  const ROW_LIMIT = 20000;
+  // Live: the newest this much of guest time
+  const LIVE_SPAN = 2.5e8;
+
+  const meta = $derived(logStore.meta);
+  const profile = $derived(activeProfile());
+
+  let depth = $state(0);
+  let mode = $state<'scaled' | 'compressed'>('compressed');
+  let expanded = $state(new Set<number>());
+  // A newly loaded profile sets the depth and the time mode
+  let profileName: string | null | undefined = undefined;
+  $effect(() => {
+    const name = profile?.name ?? null;
+    if (name === profileName) return;
+    profileName = name;
+    depth = profile?.sequence?.depth ?? 0;
+    mode = profile?.sequence?.time ?? 'compressed';
+    expanded = new Set();
+  });
+
+  const win = $derived.by((): { t0: number; t1: number } | null => {
+    if (logViews.window) return logViews.window;
+    if (!meta || !Number.isFinite(meta.tmax)) return null;
+    return { t0: Math.max(meta.tmin, meta.tmax - LIVE_SPAN), t1: meta.tmax };
+  });
+
+  let rows = $state<SequenceRow[]>([]);
+  let truncated = $state(false);
+  let querying = false;
+  let again = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastQuery = 0;
+
+  $effect(() => {
+    void meta?.generation;
+    void win;
+    if (timer !== null) return;
+    timer = setTimeout(
+      () => {
+        timer = null;
+        void refresh();
+      },
+      Math.max(0, 150 - (Date.now() - lastQuery)),
+    );
+  });
+
+  // Runs the window's queries, one at a time, the last change winning
+  async function refresh(): Promise<void> {
+    if (querying) {
+      again = true;
+      return;
+    }
+    querying = true;
+    try {
+      do {
+        again = false;
+        lastQuery = Date.now();
+        const w = win;
+        if (!w) {
+          rows = [];
+          continue;
+        }
+        const r = await logQuery.sequence({ t0: w.t0, t1: w.t1, limit: ROW_LIMIT });
+        rows = r.rows;
+        truncated = r.truncated;
+      } while (again);
+    } finally {
+      querying = false;
+    }
+  }
+
+  const model = $derived(
+    meta ? buildSequence(rows, meta, profile, { depth, expanded, limit: ARROW_LIMIT }) : null,
+  );
+
+  // --- Drawing ----------------------------------------------------------------
+
+  let canvas = $state<HTMLCanvasElement | null>(null);
+  let scroller = $state<HTMLDivElement | null>(null);
+  let viewW = $state(600);
+  let viewH = $state(300);
+  let geom = $state<SequenceGeom | null>(null);
+  const colors = new Map<string, number>();
+
+  // The live view's colours: the skin's, over the light or dark chart theme
+  function liveTheme(): Theme {
+    void resolved.version;
+    const base = readToken('--gs-color-scheme') === 'dark' ? darkTheme : lightTheme;
+    const t = (name: `--gs-${string}`, fallback: string) => readToken(name) || fallback;
+    return {
+      ...base,
+      background: t('--gs-surface-app', base.background),
+      foreground: t('--gs-text', base.foreground),
+      muted: t('--gs-text-muted', base.muted),
+      axis: t('--gs-border', base.axis),
+      grid: t('--gs-border-subtle', base.grid),
+    };
+  }
+  const theme = $derived(liveTheme());
+  const accent = $derived.by(() => {
+    void resolved.version;
+    return readToken('--gs-accent') || undefined;
+  });
+
+  const drawable = $derived(!!model && model.items.length > 0 && !model.tooMany);
+  const size = $derived.by(() => {
+    if (!model) return { w: 0, h: 0 };
+    const body = bodyHeight(model, mode, Math.max(100, viewH - liveHeight(0, 0)));
+    return { w: sequenceWidth(model, viewW), h: liveHeight(body, 0) };
+  });
+
+  // What the next drawing shows
+  function scene(): SequenceScene {
+    return {
+      model: model!,
+      mode,
+      colors,
+      selection: { span: logViews.selection.span, seq: logViews.selection.seq },
+      accent,
+    };
+  }
+
+  let frame = 0;
+  $effect(() => {
+    void model;
+    void mode;
+    void size;
+    void theme;
+    void logViews.selection;
+    void canvas;
+    if (frame) cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!canvas || !drawable) return;
+      const s = surfaceForCanvas(canvas, size.w, size.h);
+      s.clear(theme.background);
+      geom = drawSequence(s, scene(), { theme, legend: false });
+    });
+  });
+
+  $effect(() => {
+    if (!scroller || typeof ResizeObserver === 'undefined') return;
+    const el = scroller;
+    const ro = new ResizeObserver(() => {
+      viewW = el.clientWidth;
+      viewH = el.clientHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  // --- Pointer ----------------------------------------------------------------
+
+  let hover = $state<{ x: number; y: number; item: SeqItem } | null>(null);
+
+  // The item under the pointer
+  function at(ev: MouseEvent): SeqItem | null {
+    if (!geom || !canvas) return null;
+    const r = canvas.getBoundingClientRect();
+    return hitTest(geom.marks, ev.clientX - r.left, ev.clientY - r.top)?.datum ?? null;
+  }
+
+  // Pans, grows the range, or updates the hover
+  function onMove(ev: MouseEvent): void {
+    const it = at(ev);
+    const r = scroller!.getBoundingClientRect();
+    hover = it ? { x: ev.clientX - r.left, y: ev.clientY - r.top, item: it } : null;
+  }
+
+  // Selects an item and expands or folds its span's children
+  function onClick(ev: MouseEvent): void {
+    const it = at(ev);
+    if (!it) {
+      selectRecord(null);
+      return;
+    }
+    if (it.span && (it.begin || it.end)) selectSpan(it.span, it.stream);
+    else selectRecord(it.seq, it.stream, it.span || null);
+    // Expand or fold the children of this span alone
+    if (it.begin && (it.hidden || it.expanded)) {
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced whole, not mutated in place
+      const next = new Set(expanded);
+      if (next.has(it.span)) next.delete(it.span);
+      else next.add(it.span);
+      expanded = next;
+    }
+  }
+
+  // --- Export ------------------------------------------------------------------
+
+  let exportDark = $state(false);
+  let exportTransparent = $state(false);
+  let exportGuides = $state(true);
+
+  // Saves the drawing as SVG or PNG
+  async function save(kind: 'svg' | 'png'): Promise<void> {
+    if (!model || !drawable || !win) return;
+    const sc: SequenceScene = { ...scene(), selection: { span: null, seq: null } };
+    const t = exportDark ? darkTheme : lightTheme;
+    const p = profile ? `${profile.name}: ` : '';
+    const title = exportGuides
+      ? `${p}sequence, ${formatTime(win.t0)} – ${formatTime(win.t1)} s of guest time`
+      : undefined;
+    const sz = exportSize(sc, { theme: t, title, legend: exportGuides, width: 800 });
+    const opts = { ...sz, theme: t, transparent: exportTransparent, title, legend: exportGuides };
+    const fn = (
+      s: Parameters<typeof drawSequence>[0],
+      ctx: { theme: Theme; title?: string; legend: boolean },
+    ) => void drawSequence(s, sc, ctx);
+    const name = `sequence-${Math.round(win.t0 / 1e6)}ms`;
+    if (kind === 'svg') downloadBlob(svgBlob(exportSvg(fn, opts)), `${name}.svg`);
+    else downloadBlob(await exportPng(fn, opts, 2), `${name}.png`);
+  }
+
+  // The image menu: the formats and the export options
+  function exportMenu(ev: MouseEvent): void {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    openContextMenu(
+      [
+        { label: 'SVG', icon: 'download', disabled: !drawable, action: () => void save('svg') },
+        { label: 'PNG', icon: 'download', disabled: !drawable, action: () => void save('png') },
+        { sep: true },
+        { label: 'Dark', checked: exportDark, action: () => (exportDark = !exportDark) },
+        {
+          label: 'Transparent background',
+          checked: exportTransparent,
+          action: () => (exportTransparent = !exportTransparent),
+        },
+        {
+          label: 'Title and legend',
+          checked: exportGuides,
+          action: () => (exportGuides = !exportGuides),
+        },
+      ],
+      r.left,
+      r.bottom,
+    );
+  }
+
+  const TIME_MODES = [
+    { value: 'compressed' as const, label: 'Compressed' },
+    { value: 'scaled' as const, label: 'To scale' },
+  ];
 </script>
 
-<Hint inset="view">The Sequence view is not built yet.</Hint>
+<div class="log-sequence">
+  <div class="seq-bar" role="toolbar" aria-label="Sequence">
+    <span class="seq-label">depth</span>
+    <Button
+      size="sm"
+      onclick={() => {
+        depth = Math.max(0, (model?.depth ?? depth) - 1);
+        expanded = new Set();
+      }}
+      disabled={!model || model.depth <= model.minDepth}
+      title="Draw fewer nesting levels"
+    >
+      −
+    </Button>
+    <span class="seq-depth" aria-label="Nesting depth">{model?.depth ?? depth}</span>
+    <Button
+      size="sm"
+      onclick={() => {
+        depth = (model?.depth ?? depth) + 1;
+        expanded = new Set();
+      }}
+      disabled={!model || model.depth >= model.maxDepth}
+      title="Draw one nesting level more"
+    >
+      +
+    </Button>
+    <SegmentedControl
+      options={TIME_MODES}
+      value={mode}
+      onChange={(v: 'scaled' | 'compressed') => (mode = v)}
+      label="Time"
+      size="sm"
+    />
+    <span class="seq-status">
+      {#if win}
+        {formatTime(win.t0)} – {formatTime(win.t1)} s{logViews.window ? '' : ' · live'} · {model?.arrows ??
+          0} arrows{truncated ? ` · first ${ROW_LIMIT} records` : ''}
+      {/if}
+    </span>
+    <span class="grow"></span>
+    <Button size="sm" onclick={exportMenu} aria-haspopup="menu" title="Save the ladder as an image">
+      Image ▾
+    </Button>
+  </div>
+  <div class="seq-body" bind:this={scroller}>
+    {#if !meta || meta.records === 0}
+      <Hint inset="view">
+        No records yet. Messages are events that declare both ends (a SCSI command, an AppleTalk
+        frame); raise their class's level in <strong>Levels</strong>.
+      </Hint>
+    {:else if !model || model.items.length === 0}
+      <Hint inset="view">No messages in this window.</Hint>
+    {:else if model.tooMany}
+      <Hint inset="view">
+        {model.arrows} arrows in this window, more than {ARROW_LIMIT} can be read. Narrow the window on
+        the Timeline, or reduce the depth.
+      </Hint>
+    {:else}
+      <canvas
+        class="plot-surface"
+        bind:this={canvas}
+        aria-label="Sequence of messages"
+        onclick={onClick}
+        onmousemove={onMove}
+        onmouseleave={() => (hover = null)}
+      ></canvas>
+    {/if}
+    {#if hover}
+      <div
+        class="seq-tip"
+        role="tooltip"
+        style="left: {Math.min(
+          hover.x + 12 + (scroller?.scrollLeft ?? 0),
+          viewW - 260,
+        )}px; top: {hover.y + 14 + (scroller?.scrollTop ?? 0)}px"
+      >
+        <div class="tip-time">
+          {formatTime(hover.item.time)} s{hover.item.index > 0
+            ? ` (${formatGap(hover.item.gap)})`
+            : ''}
+        </div>
+        <div>{hover.item.event || 'text'} · depth {hover.item.depth}</div>
+        <div>{hover.item.text}</div>
+        {#if hover.item.hidden}<div class="tip-more">
+            click to expand {hover.item.hidden} below
+          </div>{/if}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .log-sequence {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .seq-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--gs-space-1-5);
+    padding: var(--gs-space-1) var(--gs-space-2);
+    border-bottom: var(--gs-border-width) solid var(--gs-border);
+    font-size: var(--gs-font-size-xs);
+  }
+  .seq-label,
+  .seq-status {
+    color: var(--gs-text-muted);
+  }
+  .seq-status,
+  .seq-depth {
+    font-family: var(--gs-font-mono);
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .seq-body {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    background: var(--gs-surface-app);
+  }
+  .plot-surface {
+    display: block;
+  }
+  .seq-tip {
+    position: absolute;
+    z-index: var(--gs-z-popover);
+    max-width: 250px;
+    padding: var(--gs-space-1) var(--gs-space-1-5);
+    background: var(--gs-menu-bg);
+    color: var(--gs-menu-fg);
+    border: var(--gs-border-width) solid var(--gs-border);
+    border-radius: var(--gs-radius-sm);
+    box-shadow: var(--gs-shadow-popup);
+    font-size: var(--gs-font-size-xs);
+    pointer-events: none;
+    overflow-wrap: anywhere;
+  }
+  .tip-time {
+    font-family: var(--gs-font-mono);
+    color: var(--gs-text-muted);
+  }
+  .tip-more {
+    color: var(--gs-text-subtle);
+  }
+</style>
