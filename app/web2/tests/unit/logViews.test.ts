@@ -31,6 +31,12 @@ describe('log views window', () => {
     expect(w.t1 - w.t0).toBe(DEFAULT_LIVE_SPAN);
   });
 
+  it('shows what the store holds when it holds less than the live span', () => {
+    followLive();
+    // 2 s of records under a 10 s span: no empty guest time after the newest
+    expect(shownWindow({ tmin: 0, tmax: 2e9 })).toEqual({ t0: 0, t1: 2e9 });
+  });
+
   it('goes back to Fit when Fit was on before the zoom', () => {
     fitLive();
     setLogWindow(1e9, 2e9);

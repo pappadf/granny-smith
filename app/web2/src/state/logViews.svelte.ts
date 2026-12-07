@@ -97,9 +97,11 @@ export function shownWindow(
     return { t0: meta.tmin, t1: meta.tmax };
   let t1 = meta.tmax;
   let t0 = t1 - logViews.liveSpan;
+  // The store holds less than the span: show what it holds, not empty
+  // guest time after its newest record
   if (t0 < meta.tmin) {
     t0 = meta.tmin;
-    t1 = t0 + logViews.liveSpan;
+    t1 = Math.max(meta.tmax, t0 + MIN_SPAN);
   }
   return { t0, t1 };
 }
