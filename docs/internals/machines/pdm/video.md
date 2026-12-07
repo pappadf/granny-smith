@@ -24,6 +24,11 @@ ariel.c lists the straps this model can present, and `machine.boot`'s
 `monitor=` picks one; the readback is wired-AND(drive, strap), which also
 answers the ROM's six-bit extended-sense walk correctly.
 
+The straps are `hires` (13" RGB, code 6, the default), `portrait` (15"
+monochrome Portrait, code 1), `portrait_color` (15" RGB Portrait, code 5:
+the ROM's `RGBFPc` row, 640×870 in colour), `rubik` (12" RGB, code 2) and
+`none`.
+
 `monitor=none` (code 7, grounding nothing) is the interesting one: the
 shipping ROM reads all-ones from the extended walk and turns built-in video
 off entirely — its PrimaryInit prunes every built-in video sResource, and
