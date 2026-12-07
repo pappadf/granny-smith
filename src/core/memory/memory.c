@@ -2711,8 +2711,6 @@ void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu) {
 
 // ============================================================================
 
-// Allocate and initialise a memory map// ============================================================================
-
 // Allocate and initialise a memory map for the given address space and RAM/ROM sizes.
 // The page table is allocated dynamically based on address_bits.
 // Machine-specific memory layout (page table population) is done by the machine's

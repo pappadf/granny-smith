@@ -1081,10 +1081,6 @@ static const class_desc_t av_audioin_capture_class = {
     .n_members = sizeof(ain_capture_members) / sizeof(ain_capture_members[0]),
 };
 
-// ============================================================
-// machine.sound — the object node
-// ============================================================
-
 // === machine.sound surface (sound_surface.h) =================================
 //
 // The Singer is the one engine that already modelled sound INPUT, which is why

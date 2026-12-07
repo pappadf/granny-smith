@@ -652,8 +652,8 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         // leaving offset > trk_len turned the write into an unbounded walk off
         // the end of the heap track buffer -- the equality could never fire
         // again.  offset is checkpointed plain data, so a corrupt checkpoint
-        // could supply one directly too; the restore path now resets an
-        // out-of-range offset.
+        // could supply one directly too; a load refuses an out-of-range
+        // one.
         size_t trk_len_w = floppy_track_len(drive, floppy->sel, drive->track);
         if (drive->offset < 0 || (size_t)drive->offset >= trk_len_w)
             drive->offset = 0;

@@ -86,7 +86,7 @@ const char *desc_str(const desc_node_t *n, const char *key, const char *def);
 
 // PARAM_BYTES: a byte array, written as lowercase hex.  PARAM_CSTR: a
 // `const char *` member naming a static string (written, and compared by
-// params_match, but never read back into the struct: params_get refuses it).
+// params_match, but never read back into the struct).
 typedef enum { PARAM_INT, PARAM_UINT, PARAM_BOOL, PARAM_STR, PARAM_BYTES, PARAM_CSTR } param_kind_t;
 
 typedef struct param_field {

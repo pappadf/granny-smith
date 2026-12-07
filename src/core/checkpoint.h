@@ -199,7 +199,8 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 //     #define DEV_CP_FIELDS(OP, cp, d) CP_FIELD(OP, cp, (d)->a); CP_FIELD(OP, cp, (d)->b)
 //     DEV_CP_FIELDS(system_write_checkpoint_data, cp, d);   // save
 //     DEV_CP_FIELDS(system_read_checkpoint_data, cp, d);    // restore
-// Restore-only fixups go after the list, never between its entries.
+// What a load derives from the fields read goes after the list, never between
+// its entries.
 #define CP_FIELD(OP, cp, lv) OP((cp), &(lv), sizeof(lv))
 #define CP_ARRAY(OP, cp, a)  OP((cp), (a), sizeof(a))
 

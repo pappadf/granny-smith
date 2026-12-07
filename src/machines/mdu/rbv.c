@@ -380,8 +380,6 @@ static void rbv_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t rbv_reg_port = {.read = rbv_port_read, .write = rbv_port_write};
 
-// === Lifecycle ==============================================================
-
 // === Object node: machine.rbv ===============================================
 //
 // The IIci and IIsi have no VIA2 -- the RBV replaces it -- so `machine.via2`

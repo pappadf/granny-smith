@@ -272,10 +272,9 @@ int scsi_data_in_copy(scsi_t *scsi, const void *src, int have, int alloc) {
 // jitter" as a misconception, and sprints are sized to stop AT the next event,
 // so one lands on its cycle give or take the instruction-atomicity overshoot.
 //
-// The reason is ownership.  A scheduler event means a registration belonging to
-// one process, which has to sit below the checkpoint line and be re-armed on
-// restore.  A deadline is plain data: it rides in the saved block, and a
-// checkpoint taken mid-settle comes back mid-settle with nothing to re-arm.
+// The reason is simplicity.  A deadline is plain data: it rides in the saved
+// block, and a checkpoint taken mid-settle comes back mid-settle, with no
+// event type to register and no queue entry to save.
 void scsi_bus_settle_poll(scsi_t *scsi) {
     if (!scsi || !scsi->bus.data_out_pending)
         return;

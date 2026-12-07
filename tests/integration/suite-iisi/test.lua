@@ -231,11 +231,11 @@ end
 -- past it: boot to the Finder, save, reboot at a different RAM size, load, and
 -- re-match the pre-save golden.
 --
--- Guards the restore order (machine_part_pmmu): VIA1 is re-driven while the
--- PMMU is still the fresh, disabled one.  Re-driving it after the PMMU restore
--- left the overlay's identity entries for the low pages in the SoA arrays, so
--- the restored guest's low-memory writes (Ticks, the cursor globals) landed in
--- the top of the screen -- the IIci had the fix, the IIsi did not.
+-- Guards the PMMU's restore: a load re-drives nothing, so the overlay's
+-- identity entries for the low pages must not survive in the SoA arrays.
+-- When they did, the restored guest's low-memory writes (Ticks, the cursor
+-- globals) landed in the top of the screen -- the IIci had the fix, the IIsi
+-- did not.
 local function row_iisi_checkpoint()
     machine.boot{model = "iisi", ram = 17408, rom = vars.ROM}
     machine.floppy.drive[0].insert(sys_701)

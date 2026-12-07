@@ -223,7 +223,8 @@ static void print_usage(const char *program) {
     printf("  --script-stdin  Read script commands from stdin instead of a file\n");
     printf("  --var NAME=VAL  Set a shell variable (can be repeated)\n");
     printf("  --no-prompt     Disable the prompt status line for all connections\n");
-    printf("  --checkpoint-dir=DIR  Directory to host writable image deltas (default: a scratch directory)\n");
+    printf("  --checkpoint-dir=DIR  Machine directory: writable image deltas and the quick checkpoint\n");
+    printf("                       (default: none; deltas in a scratch directory, no quick checkpoint)\n");
     printf("  --shared-dir=DIR     Publish DIR as the default AppleShare volume \"Shared\"\n");
     printf("                       (also settable with $GS_SHARED_DIR; created if missing)\n");
     printf("  --print-dir=DIR      Write each LaserWriter job's PDF as DIR/<job>-<title>.pdf\n");
@@ -1381,10 +1382,10 @@ int main(int argc, char *argv[]) {
         goto out;
     }
 
-    // machine_boot_apply swapped the new machine in: system_config() is it.
+    // machine_boot_apply built the new machine: system_config() is it.
 
-    // In daemon mode, stop the scheduler that se30_init/plus_init auto-started.
-    // The agent will explicitly send "run" or "s" commands to control execution.
+    // In daemon mode the scheduler stays stopped (a machine is built stopped):
+    // the agent sends "run" or "s" commands to control execution.
     if (daemon_mode) {
         scheduler_t *s = system_scheduler();
         if (s)

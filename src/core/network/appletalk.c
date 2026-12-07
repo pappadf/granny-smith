@@ -911,7 +911,7 @@ atalk_network_t *appletalk_network_init(void) {
         return NULL;
     }
     // The AppleTalk ImageWriter's PAP server: published by the printer, which
-    // each machine with AppleTalk builds (iw_printer_new_network)
+    // each machine with AppleTalk builds (machine.appletalk.printer)
     atalk_imagewriter_register();
     g_net.up = true;
     atalk_install_objects();
@@ -942,9 +942,9 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
 }
 
 // Register every timer the connection and the layers above use with its
-// machine's scheduler, while the machine is being built: before a checkpoint
-// restore replays the saved queue, and before the machine is plugged in
-// (atalk_timer_t).
+// machine's scheduler, while the machine is being built and before it is
+// plugged in (atalk_timer_t).  Each is an unsaved type: a checkpoint carries
+// none of them.
 static void atalk_conn_register_timers(atalk_conn_t *c) {
     if (!c->scheduler)
         return;
@@ -2286,9 +2286,9 @@ static bool atp_decode_event_data(uint64_t data, uint16_t *index, uint32_t *gene
     return true;
 }
 
-// Called when the connection is plugged in, never lazily at first arm: a
-// checkpoint taken with an ATP transaction in flight -- any AFP command, any
-// print job -- replays its events into the restored machine's scheduler.
+// Registered as the connection is built (atalk_conn_register_timers), never
+// lazily at first arm: an event type is registered in construct.  The timers
+// are host-side and never saved.
 static void atp_timers_init(atalk_conn_t *c) {
     atalk_timer_init(c, &c->atp_retry_timer, "atp.retry_timeout", &atp_retry_timeout_cb);
     atalk_timer_init(c, &c->atp_release_timer, "atp.xo_release", &atp_release_timeout_cb);

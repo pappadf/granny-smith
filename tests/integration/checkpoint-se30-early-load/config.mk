@@ -1,11 +1,10 @@
 # Integration test: an SE/30 checkpoint saved early in boot loads
-#.
 #
-# VIA1's restore re-drives its port B into the board's callback, which
-# withdraws the slot-$E vSync request by driving VIA2 -- not yet built at
-# that point of the restore.  A checkpoint saved about 10-12 M instructions
-# into the boot (when PB6 is high) crashed the emulator on load.  The save
-# points are swept across that window.
+# A checkpoint saved about 10-12 M instructions into the boot (when VIA1's
+# PB6 is high) once crashed the emulator on load: VIA1's restore drove its
+# port B into the board, which withdrew the slot-$E vSync request through
+# VIA2 before VIA2 existed.  A load now drives nothing; the save points are
+# swept across that window to keep it so.
 
 TEST_NAME := SE/30 early-boot checkpoint loads
 TEST_DESC := Save and load at 250 K-instruction steps from 10 M to 12.5 M instructions into an SE/30 boot

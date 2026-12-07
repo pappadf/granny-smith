@@ -279,8 +279,7 @@ struct scsi {
         // makes the %u the LOG lines already use correct rather than lucky.
         //
         // tl is 32 bits rather than the CDB's 16 so the same is true of it and
-        // so the assignments below do not narrow; scsi_get_cmd_tl() still
-        // returns uint16_t, which is the width the wire actually has.
+        // so the assignments below do not narrow.
         uint32_t lba; // logical block address
         uint32_t tl; // transfer length
     } cmd;

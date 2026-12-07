@@ -297,7 +297,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   `tnt.av` checkpoint layout moved), the depth code and the CLUT / DAC
   table it selects, the hardware-cursor composite, the retrace-period
   arithmetic and scan-line position, and the three host buffers plus the
-  `machine.video` node (`tnt_state_t.fb_node` / `video_node`).  Each chip
+  `machine.video` node (`tnt_fb_t.fb_node` / `video_node`).  Each chip
   keeps its CRTC, its clock, its register file, its VRAM decode and its
   VBL wiring.
 
@@ -594,12 +594,10 @@ disk and floppy on the 7600 under the 1995 ROM).  Hardware reference:
 Grand Central, but **Platinum** (`platinum.c`) at `$F8000000` as memory
 controller *and* video, the DACula RAMDAC in Grand Central's `+$1B000`
 cell, and the 53C94 as the only SCSI bus.  A board delta, not a family:
-the board names two chip-ops tables instead of setting a flag tnt.c tests
-— `tnt_board_desc_t.mc` (the memory controller at `$F8000000`:
-`tnt_platinum_mc`, where every other board takes the default
-`tnt_hammerhead_mc`) and `.video` (the on-board video with the RAMDAC at GC
-`+$1B000`: `tnt_platinum_video_ops` against `tnt_control_video`), resolved
-once into `tnt_state_t.mc` / `.video` — plus two plain board facts,
+`tnt_board_desc_t.platinum` makes the family emit Platinum
+(`machine.board.platinum`, memory controller and on-board video) where every
+other board has Hammerhead and Control, and the board's RAMDAC port at GC
+`+$1B000` is Platinum's DACula — plus two plain board facts,
 `has_chaos` (clear) and `has_mesh` (clear: a Macintosh board without MESH
 has the 53C94 on `machine.board.pci_bridge[0].gc.scsi[0]` and no `scsi[1]`), and `vram_kb`.  Everything
 else — the island decode, DBDMA, Cuda, the interrupt fabric, NVRAM — is

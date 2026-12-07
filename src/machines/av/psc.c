@@ -722,10 +722,6 @@ static void psc_reg_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t av_psc_reg_port = {.read = psc_reg_port_read, .write = psc_reg_port_write};
 
-// ============================================================
-// Lifecycle
-// ============================================================
-
 // === Object node: machine.psc ===============================================
 //
 // On the AV machines the PSC is both the VIA2 replacement and the level

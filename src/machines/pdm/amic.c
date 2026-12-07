@@ -933,10 +933,6 @@ static void icr_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
     pdm_amic_recompute(a);
 }
 
-// ============================================================
-// Island dispatch
-// ============================================================
-
 // === Object node: machine.board.amic ========================================
 //
 // A 6100/7100/8100 routes everything through the AMIC's six-bit ICR and its

@@ -1952,7 +1952,7 @@ int system_checkpoint_load(const char *filename) {
     // keeps a config pointer across this call.
     system_install(new_config, true, platform_pacing());
 
-    // The swap selected the memory map's supervisor view; a CPU saved in
+    // Installing the machine selected the memory map's supervisor view; a CPU saved in
     // user mode re-picks its own only when it next runs, so until then every
     // debugger read (debug.disasm, the memory views) went through the wrong
     // privilege -- on a Lisa, the wrong MMU context, reading $FFFF.
