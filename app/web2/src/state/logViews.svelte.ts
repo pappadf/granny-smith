@@ -30,7 +30,11 @@ interface LogViewsState {
   resumeFit: boolean;
   selection: LogSelection;
   loaded: LoadedProfile | null;
-  settingsOpen: boolean; // the Levels popover
+  settingsOpen: boolean; // the Levels drawer
+  // What the showing view holds, for the panel's status line: a count and
+  // what it counts ("records", "arrows", "bars"); null while unknown.  Each
+  // view sets it as its query answers.
+  inView: { count: number; what: string; truncated?: boolean } | null;
 }
 
 export const logViews: LogViewsState = $state({
@@ -43,7 +47,33 @@ export const logViews: LogViewsState = $state({
   selection: { span: null, seq: null, stream: null },
   loaded: null,
   settingsOpen: false,
+  inView: null,
 });
+
+// The stretches Live can follow, for the scope control's menu (ns; null:
+// every record held)
+export const LIVE_SCOPES: readonly { label: string; span: number | null }[] = [
+  { label: 'Last 1 s', span: 1e9 },
+  { label: 'Last 2 s', span: 2e9 },
+  { label: 'Last 10 s', span: 10e9 },
+  { label: 'Last minute', span: 60e9 },
+  { label: 'Everything', span: null },
+];
+
+// Follows the newest records over `span` of guest time, or every record
+// held (null)
+export function setLiveScope(span: number | null): void {
+  logViews.window = null;
+  logViews.live = true;
+  logViews.resumeFit = false;
+  logViews.liveFit = span === null;
+  if (span !== null) logViews.liveSpan = span;
+}
+
+// Sets what the showing view holds (the status line)
+export function setInView(count: number, what: string, truncated = false): void {
+  logViews.inView = { count, what, truncated };
+}
 
 // The narrowest window (ns)
 export const MIN_SPAN = 1e3;
