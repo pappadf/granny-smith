@@ -765,10 +765,12 @@ static cpu_t *cpu_from(struct object *self) {
     return cpu;
 }
 
-// The CPU as a debugger write finds it: a power-on's pending reset is taken
-// first, so a register written to a machine that has not yet run is not
-// then overwritten by the reset it was still owed.
-static cpu_t *cpu_for_write(struct object *self) {
+// The CPU as the debugger reads or writes it: a power-on's pending reset is
+// taken first, so a machine that has not yet run shows the registers its
+// first instruction will see, and a register written to it is not then
+// overwritten by the reset it was still owed.  Taking it early is invisible
+// to the guest: the reset comes before any instruction either way.
+static cpu_t *cpu_settled(struct object *self) {
     cpu_t *cpu = cpu_from(self);
     cpu_take_reset(cpu);
     return cpu;
@@ -777,55 +779,55 @@ static cpu_t *cpu_for_write(struct object *self) {
 // === CPU class ==============================================================
 
 static DEF_GETTER(attr_cpu_pc) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_pc(cpu));
 }
 
 static DEF_GETTER(attr_cpu_sr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(2, cpu_get_sr(cpu));
 }
 
 static DEF_GETTER(attr_cpu_ccr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(1, cpu_get_sr(cpu) & 0xFFu);
 }
 
 static DEF_GETTER(attr_cpu_ssp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_ssp(cpu));
 }
 
 static DEF_GETTER(attr_cpu_usp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_usp(cpu));
 }
 
 static DEF_GETTER(attr_cpu_msp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_msp(cpu));
 }
 
 static DEF_GETTER(attr_cpu_vbr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_vbr(cpu));
 }
 
 static DEF_GETTER(attr_cpu_sp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_an(cpu, 7));
 }
 
 // D0-D7 and A0-A7 share one getter/setter pair: the member's user_data holds
 // the register number, with A registers offset by 8 (see CPU_DREG_MEMBER).
 static DEF_GETTER(attr_cpu_reg) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     int n = (int)(uintptr_t)m->attr.user_data;
     return val_uint(4, n < 8 ? cpu_get_dn(cpu, n) : cpu_get_an(cpu, n - 8));
 }
 
 static DEF_SETTER(set_cpu_reg) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     int n = (int)(uintptr_t)m->attr.user_data;
     if (n < 8)
         cpu_set_dn(cpu, n, (uint32_t)in.u);
@@ -837,20 +839,20 @@ static DEF_SETTER(set_cpu_reg) {
 // === Setters for the named registers and CCR-bit attributes ===
 
 static DEF_SETTER(set_cpu_pc) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_pc(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 // The member's width (2) makes the object layer reject a value wider than SR.
 static DEF_SETTER(set_cpu_sr) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_sr(cpu, (uint16_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_ccr) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     uint16_t sr = cpu_get_sr(cpu);
     // Bits 5-7 of the CCR byte are unimplemented and read as zero
     sr = (sr & (uint16_t)~CPU_CCR_MASK) | (uint16_t)(in.u & CPU_CCR_MASK);
@@ -859,32 +861,32 @@ static DEF_SETTER(set_cpu_ccr) {
 }
 
 static DEF_SETTER(set_cpu_ssp) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_ssp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_usp) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_usp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_msp) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_msp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_vbr) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_vbr(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 // `cpu.sp` aliases A7 (the active stack pointer).
 static DEF_SETTER(set_cpu_sp) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_an(cpu, 7, (uint32_t)in.u);
     return val_none();
 }
@@ -921,7 +923,7 @@ static value_t set_cpu_predecode(struct object *self, const member_t *m, value_t
 // the contract every CPU-like object shares (debug_frame_build; debug.frame
 // is the same call).
 static DEF_METHOD(cpu_method_frame) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_debug_if_t dif = cpu_debug_if(cpu);
     return debug_frame_build(&dif, "machine.cpu.frame", argc, argv);
 }
@@ -931,11 +933,11 @@ static DEF_METHOD(cpu_method_frame) {
 // in typed form.  The member's user_data holds the bit's CPU_CCR_* mask.
 static DEF_GETTER(attr_cpu_cc_bit) {
     uint16_t mask = (uint16_t)(uintptr_t)m->attr.user_data;
-    return val_uint(1, (cpu_get_sr(cpu_from(self)) & mask) ? 1u : 0u);
+    return val_uint(1, (cpu_get_sr(cpu_settled(self)) & mask) ? 1u : 0u);
 }
 
 static DEF_SETTER(set_cpu_cc_bit) {
-    cpu_t *cpu = cpu_for_write(self);
+    cpu_t *cpu = cpu_settled(self);
     uint16_t mask = (uint16_t)(uintptr_t)m->attr.user_data;
     uint16_t sr = cpu_get_sr(cpu);
     if (in.u & 1u)

@@ -1225,6 +1225,8 @@ static DEF_GETTER(attr_ppc_get) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a machine not yet run shows the registers it will start with
     int id = (int)(uintptr_t)m->attr.user_data;
     uint32_t raw;
     // The time-derived SPRs read live, exactly as mfspr/mftb do; on the
@@ -1658,6 +1660,8 @@ static DEF_GETTER(attr_fpr_get) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a machine not yet run shows the registers it will start with
     int idx = (int)(uintptr_t)m->attr.user_data;
     value_t v = (idx == 32) ? val_uint(4, p->fpscr) : val_uint(8, p->fpr[idx]);
     v.flags |= VFLAG_HEX;

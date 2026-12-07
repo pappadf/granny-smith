@@ -39,9 +39,10 @@ end
 local function levels(model, ram_kb, rom, budget, check_ticks)
     machine.boot{model = model, ram = ram_kb, rom = F"../../data/roms/${rom}"}
     -- A new machine's CPU takes its reset when it first runs: power_on
-    -- leaves it pending (machine.cpu.reset_pending) and fetches nothing
-    local pc0 = reset_vector()
+    -- leaves it pending (machine.cpu.reset_pending) and fetches nothing.
+    -- (Asked first: reading a register settles a pending reset.)
     assert(machine.cpu.reset_pending, F"${model}: a new machine's CPU has no reset pending")
+    local pc0 = reset_vector()
     local pram_fresh = pram()
     local nv_fresh = nvram()
     machine.scheduler.run(budget)

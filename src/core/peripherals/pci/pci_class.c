@@ -466,12 +466,14 @@ static const object_build_ops_t pci_card_build = {
     .children = card_children, .construct = card_construct, .connect = card_connect, .destroy = card_destroy};
 
 // The class every card's is named after (card_slot_class_named).
-static const class_desc_t pci_card_class = {.name = "pci_card",
-                                            .members = card_members,
-                                            .n_members = sizeof(card_members) / sizeof(card_members[0]),
-                                            .life = &pci_card_life,
-                                            .build = &pci_card_build,
-                                            .params_size = sizeof(pci_card_params_t)};
+static const class_desc_t pci_card_class = {
+    .name = "pci_card",
+    .doc = "A PCI device: its configuration header, BARs and the function behind them",
+    .members = card_members,
+    .n_members = sizeof(card_members) / sizeof(card_members[0]),
+    .life = &pci_card_life,
+    .build = &pci_card_build,
+    .params_size = sizeof(pci_card_params_t)};
 
 // === slot node ==============================================================
 
