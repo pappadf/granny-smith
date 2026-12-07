@@ -899,6 +899,44 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
 // Operations
 // ============================================================================
 
+bool scheduler_check_block(checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)path;
+    struct scheduler_saved saved;
+    system_read_checkpoint_data(cp, &saved, sizeof(saved));
+    unsigned int num_events = 0;
+    system_read_checkpoint_data(cp, &num_events, sizeof(num_events));
+    if (checkpoint_has_error(cp))
+        return false;
+    const char *bad = NULL;
+    if (saved.cpi == 0 || saved.cpi > MAX_SANE_CPI)
+        bad = "cycles-per-instruction out of range";
+    else if (saved.cpu_cycles >= MAX_SANE_CPU_CYCLES)
+        bad = "cycle counter out of range";
+    else if (num_events > MAX_SANE_EVENTS)
+        bad = "too many pending events";
+    if (bad) {
+        LOG(0, "Error: corrupt scheduler state in checkpoint (%s)", bad);
+        return false;
+    }
+    if (num_events == 0)
+        return true;
+    event_as_checkpoint_t *all = (event_as_checkpoint_t *)malloc((size_t)num_events * sizeof(event_as_checkpoint_t));
+    if (!all)
+        return false;
+    system_read_checkpoint_data(cp, all, (size_t)num_events * sizeof(event_as_checkpoint_t));
+    // Each pending event is a fact about its source: "event:<name>", counted
+    // per source object (the invariants of the sources' classes read them)
+    for (unsigned int i = 0; i < num_events && !checkpoint_has_error(cp); i++) {
+        all[i].source_name[sizeof(all[i].source_name) - 1] = '\0';
+        all[i].event_name[sizeof(all[i].event_name) - 1] = '\0';
+        char name[sizeof all[i].event_name + 8];
+        snprintf(name, sizeof name, "event:%s", all[i].event_name);
+        check_fact_add(facts, all[i].source_name, name, 1);
+    }
+    free(all);
+    return !checkpoint_has_error(cp);
+}
+
 // Restore the event queue saved by scheduler_checkpoint_events.  The caller
 // reads it after constructing the whole machine, so every event source has
 // registered its types: each saved event binds as it is read.

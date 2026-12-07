@@ -171,6 +171,12 @@ void scheduler_set_source_object(struct scheduler *s, const void *source, struct
 // (false, buf "": none).
 bool scheduler_event_source(struct scheduler *s, sched_event_t ev, char *buf, size_t size);
 // Load a saved scheduler over one as built (scheduler_checkpoint's block).
+// Whether a saved scheduler block is one scheduler_load can read (object_life_t
+// check): its counters in range and its queue's length bounded.  Each
+// pending event is the fact ("<source path>", "event:<name>") counted, for
+// the invariants of the sources' classes.
+bool scheduler_check_block(checkpoint_t *cp, const char *path, check_facts_t *facts);
+
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 
 // Free all resources associated with a scheduler instance

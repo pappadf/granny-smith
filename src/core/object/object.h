@@ -275,6 +275,41 @@ typedef struct member {
 // not have.  An object whose class has `save` and `load` has a checkpoint
 // block keyed by its path (checkpoint_blocks.h).
 struct checkpoint;
+
+// --- Facts and invariants across blocks --------------------------------------
+//
+// A block's `check` sees one block.  Some conditions span two: a 53C8xx's
+// "start pending" flag holds only if exactly one script-start event of that
+// chip is in the scheduler's queue.  So a check may emit named facts about
+// what it read -- a number, keyed by an object's path and a name -- and a
+// class may list invariants: pure functions over every fact the checks of a
+// restore emitted, run after the per-block checks and before the running
+// machine is touched (machine_validate).  A file that violates one is
+// refused there; a load never tidies.
+typedef struct check_facts check_facts_t;
+
+// Add `delta` to the fact (`path`, `name`) (absent: 0), or set it.
+void check_fact_add(check_facts_t *f, const char *path, const char *name, int64_t delta);
+void check_fact_set(check_facts_t *f, const char *path, const char *name, int64_t value);
+// The fact's value (0: no check emitted it), and whether one did.
+int64_t check_fact_get(const check_facts_t *f, const char *path, const char *name);
+bool check_fact_has(const check_facts_t *f, const char *path, const char *name);
+// Every fact, in the order first emitted.
+int check_facts_count(const check_facts_t *f);
+const char *check_fact_path_at(const check_facts_t *f, int i);
+const char *check_fact_name_at(const check_facts_t *f, int i);
+int64_t check_fact_value_at(const check_facts_t *f, int i);
+// The store a validation fills (check_facts_new), and its end.
+check_facts_t *check_facts_new(void);
+void check_facts_free(check_facts_t *f);
+
+// An invariant across blocks: true when it holds over `facts`, else false
+// with the reason in `why`.
+typedef struct check_invariant {
+    const char *name;
+    bool (*holds)(const check_facts_t *facts, char *why, size_t why_size);
+} check_invariant_t;
+
 typedef struct object_life {
     void (*save)(void *self, struct checkpoint *cp); // write this object's block
     void (*load)(void *self, struct checkpoint *cp); // read it over the object as built
@@ -285,8 +320,14 @@ typedef struct object_life {
     // Pure: whether a saved block is one `load` can read, without an object
     // -- sizes, ranges, counts, everything load would otherwise reject.  The
     // reader is positioned at the block; `params` are the object's as the
-    // description builds it.  NULL: the block's framing is all there is.
-    bool (*check)(const void *params, struct checkpoint *cp);
+    // description builds it, `path` the block's.  It may emit facts about
+    // the block into `facts` for the invariants below.  NULL: the block's
+    // framing is all there is.
+    bool (*check)(const void *params, struct checkpoint *cp, const char *path, check_facts_t *facts);
+    // The invariants across blocks this class's objects take part in, ended
+    // by an entry whose `holds` is NULL (NULL: none).  Run once per restore
+    // however many objects of the class it builds.
+    const check_invariant_t *invariants;
     // Whether the object has a block now: one whose block depends on what it
     // holds (a bay's image node has one only for a writable medium).  Asked
     // on save and on load alike, so a restore that built what was saved

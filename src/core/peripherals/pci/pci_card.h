@@ -30,6 +30,7 @@
 #include "config_space.h"
 #include "machine_params.h" // slot_opts_t
 #include "memory.h" // memory_interface_t (a BAR's device-handler backing)
+#include "object.h" // check_facts_t
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -86,6 +87,10 @@ typedef struct pci_device_ops {
     uint64_t (*fb_base)(pci_device_t *dev);
     void (*checkpoint_save)(pci_device_t *dev, checkpoint_t *cp);
     void (*checkpoint_restore)(pci_device_t *dev, checkpoint_t *cp);
+    // Pure: whether what checkpoint_save wrote is one checkpoint_restore can
+    // read, without a device (object_life_t check); it may emit facts about
+    // the block, keyed by `path`.  NULL: the framing is all there is.
+    bool (*checkpoint_check)(checkpoint_t *cp, const char *path, check_facts_t *facts);
     const char *(*name)(const pci_device_t *dev);
 } pci_device_ops_t;
 

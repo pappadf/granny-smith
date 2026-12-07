@@ -348,7 +348,8 @@ static void memory_life_power_on(void *self) {
 
 // A block a memory map of `params` can load: its RAM record is the RAM the
 // description builds, byte for byte.
-static bool memory_life_check(const void *params, checkpoint_t *cp) {
+static bool memory_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)path, (void)facts;
     const memory_params_t *p = params;
     uint64_t size = 0;
     if (!checkpoint_peek_record_size(cp, &size) || size != p->ram_size) {

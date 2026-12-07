@@ -568,16 +568,30 @@ void machine_describe(const object_build_ops_t *family, const void *params, cons
 
 // --- Validation (machine_validate) ------------------------------------------
 
+#define VALIDATE_INVARIANTS_MAX 32
+
 struct validate {
     checkpoint_t *cp;
     bool ok;
+    check_facts_t *facts;
+    // The invariants of the classes the description builds, each once
+    const check_invariant_t *invariants[VALIDATE_INVARIANTS_MAX];
+    int n_invariants;
 };
 
 // One object a build would make: a class that saves a block must find its
-// block in the index, and the block must be one the class can read.
+// block in the index, and the block must be one the class can read (its
+// check, which may emit facts for the invariants across blocks).
 static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
                          const void *params) {
     struct validate *v = ud;
+    for (const check_invariant_t *inv = life ? life->invariants : NULL; inv && inv->holds; inv++) {
+        bool seen = false;
+        for (int i = 0; i < v->n_invariants && !seen; i++)
+            seen = v->invariants[i] == inv;
+        if (!seen && v->n_invariants < VALIDATE_INVARIANTS_MAX)
+            v->invariants[v->n_invariants++] = inv;
+    }
     // An object whose block depends on what it holds is checked as it loads
     if (!life || !life->save || !life->load || life->has_block)
         return;
@@ -586,7 +600,7 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
         v->ok = false;
         return;
     }
-    if (life->check && (!checkpoint_part_peek(v->cp, path) || !life->check(params, v->cp))) {
+    if (life->check && (!checkpoint_part_peek(v->cp, path) || !life->check(params, v->cp, path, v->facts))) {
         LOG(0, "Error: the checkpoint's block '%s' cannot be read into a %s", path, cls->name);
         v->ok = false;
     }
@@ -594,8 +608,19 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
 
 bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const void *params,
                       const machine_desc_t *desc) {
-    struct validate v = {.cp = cp, .ok = true};
+    struct validate v = {.cp = cp, .ok = true, .facts = check_facts_new()};
+    if (!v.facts)
+        return false;
     machine_describe(family, params, desc, validate_one, &v);
+    // Every invariant across blocks, over the facts the checks emitted
+    for (int i = 0; v.ok && i < v.n_invariants; i++) {
+        char why[256] = "";
+        if (!v.invariants[i]->holds(v.facts, why, sizeof why)) {
+            LOG(0, "Error: the checkpoint breaks the invariant '%s': %s", v.invariants[i]->name, why);
+            v.ok = false;
+        }
+    }
+    check_facts_free(v.facts);
     return v.ok && !checkpoint_has_error(cp);
 }
 

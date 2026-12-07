@@ -1418,6 +1418,41 @@ void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, s, sym53c8xx_t);
 }
 
+bool sym53c8xx_checkpoint_check(checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    uint64_t size = 0;
+    if (!checkpoint_peek_record_size(cp, &size) || size != (uint64_t)sym53c8xx_t_cp_prefix)
+        return false;
+    sym53c8xx_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return false;
+    checkpoint_load_prefix(cp, s, sym53c8xx_t);
+    bool ok = !checkpoint_has_error(cp);
+    check_fact_set(facts, path, "53c8xx.start_pending", s->start_pending ? 1 : 0);
+    check_fact_set(facts, path, "53c8xx.select_timeout_armed", s->select_timeout_armed ? 1 : 0);
+    free(s);
+    return ok;
+}
+
+bool sym53c8xx_queue_invariant(const check_facts_t *facts, char *why, size_t why_size) {
+    for (int i = 0; i < check_facts_count(facts); i++) {
+        const char *name = check_fact_name_at(facts, i);
+        const char *path = check_fact_path_at(facts, i);
+        const char *event = strcmp(name, "53c8xx.start_pending") == 0          ? "event:script-start"
+                            : strcmp(name, "53c8xx.select_timeout_armed") == 0 ? "event:select-timeout"
+                                                                               : NULL;
+        if (!event)
+            continue;
+        int64_t want = check_fact_value_at(facts, i);
+        int64_t have = check_fact_get(facts, path, event);
+        if (have != want) {
+            snprintf(why, why_size, "%s: %s %lld with %lld %s event(s) queued", path, name + 7, (long long)want,
+                     (long long)have, event + 6);
+            return false;
+        }
+    }
+    return true;
+}
+
 // Read the block, nothing else: a start pending and a select time-out armed
 // come back with their events, which the scheduler's block restores.
 void sym53c8xx_checkpoint_restore(sym53c8xx_t *s, checkpoint_t *cp) {

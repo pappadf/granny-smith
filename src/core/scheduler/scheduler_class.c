@@ -297,7 +297,12 @@ static void scheduler_life_save(void *self, checkpoint_t *cp) {
 static void scheduler_life_load(void *self, checkpoint_t *cp) {
     scheduler_load((struct scheduler *)self, cp);
 }
-static const object_life_t scheduler_life = {.save = scheduler_life_save, .load = scheduler_life_load};
+static bool scheduler_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params;
+    return scheduler_check_block(cp, path, facts);
+}
+static const object_life_t scheduler_life = {
+    .save = scheduler_life_save, .load = scheduler_life_load, .check = scheduler_life_check};
 
 // Built by the engine (machine_build.h): the scheduler, at the model's clock
 // and CPI, before the main CPU, which attaches itself to it.  Its construct

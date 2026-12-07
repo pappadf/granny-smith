@@ -32,6 +32,7 @@
 #include "object.h"
 #include "pci.h"
 #include "scsi.h"
+#include "sym53c8xx.h" // the 53C8xx invariant
 #include "system_internal.h"
 #include "value.h"
 
@@ -322,7 +323,29 @@ static void card_reset(void *self) {
         c->dev->ops->reset(c->dev, c->cfg);
 }
 
-static const object_life_t pci_card_life = {.save = card_save, .load = card_load, .reset = card_reset};
+// Pure: the card's header record, then what its device's own check reads.
+static bool card_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    const pci_card_params_t *p = params;
+    uint64_t size = 0;
+    if (!checkpoint_peek_record_size(cp, &size) || size != sizeof(pci_cfg_state_t))
+        return false;
+    pci_cfg_state_t hdr;
+    system_read_checkpoint_data(cp, &hdr, sizeof hdr, "pci.cfg");
+    const pci_card_kind_t *base = p ? pci_card_base(p->kind) : NULL;
+    const pci_device_ops_t *ops = base ? base->ops : NULL;
+    if (ops && ops->checkpoint_check)
+        return ops->checkpoint_check(cp, path, facts);
+    return !checkpoint_has_error(cp);
+}
+
+// The invariants across blocks the cards take part in (pci_card.h).
+static const check_invariant_t pci_card_invariants[] = {
+    {.name = "53C8xx start and select time-out vs the queue", .holds = sym53c8xx_queue_invariant},
+    {0},
+};
+
+static const object_life_t pci_card_life = {
+    .save = card_save, .load = card_load, .reset = card_reset, .check = card_check, .invariants = pci_card_invariants};
 
 // The role a card kind's node carries, from its UI group: a display, a SCSI
 // controller, an Ethernet controller, or none.

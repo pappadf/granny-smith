@@ -34,6 +34,7 @@
 
 #include "checkpoint.h"
 #include "memory.h" // memory_interface_t (the BAR backings)
+#include "object.h" // check_facts_t
 #include "scsi_msgsession.h"
 
 #include <stdbool.h>
@@ -244,6 +245,16 @@ void sym53c8xx_bus_reset(sym53c8xx_t *s);
 void sym53c8xx_abort(sym53c8xx_t *s);
 void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp);
 void sym53c8xx_checkpoint_restore(sym53c8xx_t *s, checkpoint_t *cp);
+
+// Pure: whether a saved block is one sym53c8xx_checkpoint_restore reads, and
+// two facts about it, keyed by `path` (the chip's events are its card's):
+// "53c8xx.start_pending" and "53c8xx.select_timeout_armed".
+bool sym53c8xx_checkpoint_check(checkpoint_t *cp, const char *path, check_facts_t *facts);
+
+// The invariant across blocks those facts take part in: a start pending (a
+// select time-out armed) is exactly one script-start (select-timeout) event
+// of that chip in the scheduler's saved queue.
+bool sym53c8xx_queue_invariant(const check_facts_t *facts, char *why, size_t why_size);
 
 // Attach the SCSI bus this channel drives (the machine's connect does this;
 // a unit suite leaves it NULL and drives the engine against a mock).

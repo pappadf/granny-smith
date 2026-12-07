@@ -160,6 +160,17 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     s_cp_r += size;
 }
 
+// The block's one record, as a check reads it: what was written and not read
+bool checkpoint_has_error(checkpoint_t *cp) {
+    (void)cp;
+    return false;
+}
+bool checkpoint_peek_record_size(checkpoint_t *cp, uint64_t *size) {
+    (void)cp;
+    *size = s_cp_w - s_cp_r;
+    return true;
+}
+
 // ============================================================================
 // Mock PCI interrupt pin
 // ============================================================================
@@ -1492,7 +1503,31 @@ TEST(test_checkpoint_keeps_a_start_and_a_selection_in_flight) {
     ASSERT_EQ_INT((int)reg32(SYM825_DSP), 0x00001000); // DSP intact
 }
 
+// A saved block's check emits the chip's pending start, and the invariant
+// across blocks holds it against the scheduler's saved queue: a start pending
+// with no script-start event queued is a file a restore refuses.
+TEST(test_check_facts_and_queue_invariant) {
+    setup();
+    s_cp_w = s_cp_r = 0;
+    s_c->start_pending = true;
+    sym53c8xx_checkpoint_save(s_c, (checkpoint_t *)1);
+    check_facts_t *f = check_facts_new();
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(sym53c8xx_checkpoint_check((checkpoint_t *)1, "machine.card", f));
+    ASSERT_EQ_INT(check_fact_get(f, "machine.card", "53c8xx.start_pending"), 1);
+    ASSERT_EQ_INT(check_fact_get(f, "machine.card", "53c8xx.select_timeout_armed"), 0);
+    char why[160];
+    ASSERT_TRUE(!sym53c8xx_queue_invariant(f, why, sizeof why)); // no script-start event queued
+    check_fact_add(f, "machine.card", "event:script-start", 1);
+    ASSERT_TRUE(sym53c8xx_queue_invariant(f, why, sizeof why));
+    check_fact_add(f, "machine.card", "event:script-start", 1); // two: still not one
+    ASSERT_TRUE(!sym53c8xx_queue_invariant(f, why, sizeof why));
+    check_facts_free(f);
+    s_c->start_pending = false;
+}
+
 int main(void) {
+    RUN(test_check_facts_and_queue_invariant);
     RUN(test_block_move_full_command);
     RUN(test_io_wait_disconnect_is_not_unexpected);
     RUN(test_block_move_sfbr);

@@ -582,6 +582,7 @@ static const pci_device_ops_t sym825_ops = {
     .teardown = sym825_teardown,
     .checkpoint_save = sym825_checkpoint_save,
     .checkpoint_restore = sym825_checkpoint_restore,
+    .checkpoint_check = sym53c8xx_checkpoint_check,
     .name = sym825_name,
 };
 
