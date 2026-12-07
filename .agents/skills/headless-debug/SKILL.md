@@ -323,7 +323,7 @@ machine.ram                                 # KB
 machine.nubus.slot[9].card.id               # what a slot seats (also .card.declrom.path / .crc)
 catalog.profile "se30"                      # static model description
 machine.rom.identify "tests/data/roms/plus-v3-4d1f8172.rom"
-machine.floppy.create "/tmp/blank.dsk"      # 800K blank, into a free drive; won't overwrite
+files.create "/tmp/blank.dsk" floppy 800k  # a blank image file (inserts nothing)
 machine.floppy.drive[1].eject
 machine.floppy.drive[1].insert "/tmp/blank.dsk"
 machine.scsi.bus.attach_hd "disk.img" 0
