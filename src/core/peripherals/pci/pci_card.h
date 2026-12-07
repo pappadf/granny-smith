@@ -218,6 +218,9 @@ typedef struct pci_card_option {
 typedef struct pci_card_kind {
     const char *id; // "spinnaker"
     const char *class_name; // its card node's class (NULL: the id)
+    // The event types its device registers, each with its saved bit (the
+    // class's event table, object.h; NULL: none, or its base card's).
+    const event_decl_t *events;
     const char *display_name; // "Apple Accelerated PCI Graphics Card"
     pci_attach_t attach; // drives socket matching (pci_card_fits_socket)
     bool requires_prom; // needs a real FCode expansion-ROM image

@@ -99,9 +99,11 @@ void card_slot_drive_irq(struct config *cfg, int number, bool level);
 void card_slots_connect_irq(struct config *cfg, void (*fn)(void *rx, int slot, bool level), void *rx);
 
 // The class of a card node: `base` (the bus's card members, lifecycle and
-// build operations) named `name` with role `role`, one per name for the life
-// of the process.
-const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role);
+// build operations) named `name` with role `role` and the event types
+// `events` its device registers (NULL: none), one per name for the life of
+// the process.
+const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role,
+                                          const event_decl_t *events);
 
 // The slot node's `number` and `empty` attributes, for each bus's slot class.
 value_t card_slot_attr_number(struct object *self, const struct member *m);

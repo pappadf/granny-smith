@@ -273,6 +273,12 @@ int scheduler_pending_events(const struct scheduler *s);
 bool scheduler_queue_idle(const struct scheduler *s, const char *when);
 int scheduler_pending_device_events(const struct scheduler *s);
 int scheduler_event_type_count(const struct scheduler *s);
+// The registered type `i` (0 .. scheduler_event_type_count - 1), its name and
+// its saved bit: what the build's consistency pass checks each type's class
+// table against.
+sched_event_t scheduler_event_type_at(const struct scheduler *s, int i);
+const char *scheduler_event_type_name(sched_event_t ev);
+bool scheduler_event_type_saved(sched_event_t ev);
 
 // Cancel every pending event of type `ev`
 void remove_event(struct scheduler *restrict s, sched_event_t ev);

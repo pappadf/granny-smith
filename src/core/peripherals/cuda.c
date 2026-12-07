@@ -1215,7 +1215,20 @@ static void cuda_life_power_on(void *self) {
 }
 static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load, .power_on = cuda_life_power_on};
 
+// The microcontroller's timers (each saved)
+static const event_decl_t cuda_events[] = {
+    {"adb_talk", true },
+    {"push",     true },
+    {"resend",   true },
+    {"reset",    true },
+    {"sendto",   true },
+    {"tick",     true },
+    {"treqrel",  true },
+    {NULL,       false}
+};
+
 const class_desc_t cuda_object_class = {
+    .events = cuda_events,
     .name = "cuda",
     .doc = "Cuda: ADB, the clock, PRAM, soft power and on some boards an I2C bus, over VIA1's shift register",
     .life = &cuda_life,

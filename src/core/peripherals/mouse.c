@@ -315,7 +315,15 @@ static void mouse_build_destroy(void *state, struct config *cfg) {
 }
 static const object_build_ops_t mouse_build = {.construct = mouse_build_construct, .destroy = mouse_build_destroy};
 
+// The button's edge and the quadrature pulse train (each saved)
+static const event_decl_t mouse_events[] = {
+    {"button", true },
+    {"train",  true },
+    {NULL,     false}
+};
+
 const class_desc_t mouse_object_class = {
+    .events = mouse_events,
     .build = &mouse_build,
     .name = "quadrature_mouse",
     .role = "mouse",

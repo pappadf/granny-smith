@@ -629,7 +629,15 @@ static void keyboard_build_destroy(void *state, struct config *cfg) {
 static const object_build_ops_t keyboard_build = {.construct = keyboard_build_construct,
                                                   .destroy = keyboard_build_destroy};
 
+// The keyboard's reply and its time-out (each saved)
+static const event_decl_t keyboard_events[] = {
+    {"timeout", true },
+    {"tx",      true },
+    {NULL,      false}
+};
+
 const class_desc_t keyboard_object_class = {
+    .events = keyboard_events,
     .build = &keyboard_build,
     .name = "m0110_keyboard",
     .role = "keyboard",

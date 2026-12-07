@@ -2888,7 +2888,14 @@ const class_desc_t atalk_link_class = {
     .life = &atalk_link_life,
 };
 
+// The protocols' timers, named by their callers: host-side, none saved
+static const event_decl_t atalk_peer_events[] = {
+    {"*",  false},
+    {NULL, false}
+};
+
 static const class_desc_t atalk_peer_class = {
+    .events = atalk_peer_events,
     .name = "atalk_peer",
     .doc = "The network's end of this machine's cable: external, never saved (a restore is a server restart)",
 };

@@ -90,6 +90,7 @@ static void fdc_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t fdc_build = {.construct = fdc_construct, .destroy = fdc_destroy};
 const class_desc_t tnt_fdc_class = {
+    .events = swim3_events,
     .build = &fdc_build,
     .life = &fdc_life,
     .name = "grand_central_swim3",

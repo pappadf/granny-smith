@@ -664,7 +664,15 @@ static void sym825_connect_scsi_bus(pci_device_t *dev, struct scsi *bus, config_
 // bays.  Both are BUILTIN: soldered down, instantiable only where a
 // machine's slot table names them, never offered on a socket.
 
+// The SCRIPTS processor's start and the selection time-out (each saved)
+static const event_decl_t sym825_events[] = {
+    {"script-start",   true },
+    {"select-timeout", true },
+    {NULL,             false}
+};
+
 const pci_card_kind_t sym53c825_ch0_kind = {
+    .events = sym825_events,
     .id = "sym53c825_0",
     .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 0)",
@@ -678,6 +686,7 @@ const pci_card_kind_t sym53c825_ch0_kind = {
 };
 
 const pci_card_kind_t sym53c825_ch1_kind = {
+    .events = sym825_events,
     .id = "sym53c825_1",
     .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 1)",
@@ -702,6 +711,7 @@ static int sym825_socket_init(pci_device_t *dev, config_t *cfg, const rom_image_
 }
 
 const pci_card_kind_t sym53c825_kind = {
+    .events = sym825_events,
     .id = "sym53c825",
     .display_name = "Symbios 53C825A SCSI card",
     .attach = PCI_ATTACH_PCI,

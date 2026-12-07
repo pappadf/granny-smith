@@ -336,12 +336,14 @@ before anything is built.
    and, from the dry run of the build (`machine_describe`, which lists the
    media the description carries with the rest, and the objects a
    construct makes itself -- a SCSI bus and its `device[n]` bays, a floppy
-   controller's `drive[n]`, an ADB bus node, the G3's ATAPI back end --
-   from each build's `made` hook), `machine_validate`: a block for every
+   controller's `drive[n]`, an ADB bus node, the G3's ATAPI back end, the
+   ASC's register view, the AV's audio input -- from each build's `made`
+   hook), `machine_validate`: a block for every
    object the description builds that has one, each accepted by its
    class's `check`; each entry holding the parameters the dry run gives
    its object; each pending event one its source's class declares saved
-   (`class_desc_t.events`); every part the index names is exactly one of the dry
+   (`class_desc_t.events`, which every class whose objects register an
+   event type has); every part the index names is exactly one of the dry
    run's paths (a block of no object the description makes is a file of
    another machine, or a damaged one); and every invariant across blocks
    over the facts the checks emitted. A failure here leaves the running machine as it was.

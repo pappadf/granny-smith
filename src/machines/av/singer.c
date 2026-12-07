@@ -980,7 +980,14 @@ static const member_t av_audioin_members[] = {
             "speakers (browser) so an audience hears what the guest was fed", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_inject}},
 };
 
+// The capture frame (saved)
+static const event_decl_t av_audioin_events[] = {
+    {"frame", true },
+    {NULL,    false}
+};
+
 static const class_desc_t av_audioin_class = {
+    .events = av_audioin_events,
     .name = "av_audio_in",
     .role = "audio_in",
     .doc = "The audio input: a WAV source, gain, level and injection into the guest",
@@ -1279,5 +1286,14 @@ void av_singer_start_frames(av_singer_t *s) {
         scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
 }
 
-const object_build_ops_t av_singer_build_ops = {
-    .construct = singer_build_construct, .destroy = singer_build_destroy, .life = &singer_life};
+// The audio input the construct makes under the sound node: the source of
+// the capture frame's events
+static void singer_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "audioin", &av_audioin_class, NULL);
+}
+
+const object_build_ops_t av_singer_build_ops = {.construct = singer_build_construct,
+                                                .destroy = singer_build_destroy,
+                                                .made = singer_build_made,
+                                                .life = &singer_life};

@@ -45,7 +45,15 @@ static void mace_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t mace_life = {.save = mace_life_save, .load = mace_life_load};
 
+// The receive and transmit engines, where the board paces them (each saved)
+static const event_decl_t mace_events[] = {
+    {"rx", true },
+    {"tx", true },
+    {NULL, false}
+};
+
 const class_desc_t mace_class = {
+    .events = mace_events,
     .life = &mace_life,
     .name = "mace",
     .role = "ethernet",

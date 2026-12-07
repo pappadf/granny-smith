@@ -1392,8 +1392,14 @@ static void ppc_life_power_on(void *self) {
 static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load, .power_on = ppc_life_power_on};
 
 // One class per processor over the same members.
+// The core's event: the decrementer's underflow (saved)
+static const event_decl_t ppc_events[] = {
+    {"dec", true },
+    {NULL,  false}
+};
 #define PPC_CLASS(var, class_name, class_doc)                                                                          \
     static const class_desc_t var = {                                                                                  \
+        .events = ppc_events,                                                                                          \
         .build = &ppc_build,                                                                                           \
         .params_size = sizeof(ppc_params_t),                                                                           \
         .life = &ppc_life,                                                                                             \

@@ -341,6 +341,16 @@ void machine_destroy_child(config_t *cfg, struct object *node) {
         return;
     }
 }
+
+// The declaration of event `name` in class `cls`'s table (event_decl_t), or
+// NULL: the class has no table, or its table does not name the event.
+static const event_decl_t *class_event_decl(const class_desc_t *cls, const char *name) {
+    for (const event_decl_t *d = cls ? cls->events : NULL; d && d->name; d++)
+        if (strcmp(d->name, "*") == 0 || strcmp(d->name, name) == 0)
+            return d;
+    return NULL;
+}
+
 #ifndef GS_FAST
 // The debug consistency pass: the dry run lists exactly the objects the
 // build made -- the same count, in the same order, each with the same class
@@ -372,9 +382,73 @@ static void consistency_one(void *ud, const char *path, const class_desc_t *cls,
         c->ok = false;
     }
 }
+// Every object the dry run lists, made ones included, with its class: what
+// a restore's validation finds an event's source by.
+struct described_classes {
+    char (*paths)[BUILD_PATH_MAX];
+    const class_desc_t **classes;
+    int n, cap;
+};
+static void described_class_one(void *ud, const char *path, const class_desc_t *cls, const object_build_ops_t *ops,
+                                const object_life_t *life, const void *params, bool made) {
+    (void)ops, (void)life, (void)params, (void)made;
+    struct described_classes *d = ud;
+    if (d->n == d->cap) {
+        int cap = d->cap ? d->cap * 2 : 256;
+        char(*p)[BUILD_PATH_MAX] = realloc(d->paths, (size_t)cap * sizeof *p);
+        if (p)
+            d->paths = p;
+        const class_desc_t **c = realloc(d->classes, (size_t)cap * sizeof *c);
+        if (c)
+            d->classes = c;
+        if (!p || !c)
+            return;
+        d->cap = cap;
+    }
+    d->classes[d->n] = cls;
+    snprintf(d->paths[d->n++], BUILD_PATH_MAX, "%s", path);
+}
+
+// Every event type the build registered is one its source's class declares,
+// with the same saved bit, and a saved type's source is an object the dry run
+// lists: a saved event a restore's validation could not check (no table, an
+// undeclared name) is caught here, on every build.
+static void consistency_events(config_t *cfg, const object_build_ops_t *family, const void *params) {
+    struct described_classes d = {0};
+    machine_describe(family, params, cfg->desc, described_class_one, &d);
+    for (int i = 0; i < scheduler_event_type_count(cfg->scheduler); i++) {
+        sched_event_t ev = scheduler_event_type_at(cfg->scheduler, i);
+        const char *name = scheduler_event_type_name(ev);
+        char path[BUILD_PATH_MAX];
+        if (!scheduler_event_source(cfg->scheduler, ev, path, sizeof path)) {
+            GS_ASSERTF(!scheduler_event_type_saved(ev), "build: the saved event type '%s' has no object as its source",
+                       name);
+            continue;
+        }
+        const class_desc_t *cls = NULL;
+        for (int k = 0; k < d.n && !cls; k++)
+            if (strcmp(d.paths[k], path) == 0)
+                cls = d.classes[k];
+        const event_decl_t *decl = class_event_decl(cls, name);
+        // An unsaved type's source may be an object the machine makes for
+        // itself (the AppleTalk peer): no checkpoint names it
+        if (!cls && !scheduler_event_type_saved(ev))
+            continue;
+        GS_ASSERTF(cls, "build: the event '%s.%s' is of an object the dry run does not list", path, name);
+        GS_ASSERTF(!cls || decl, "build: the event '%s.%s' is not in class %s's event table", path, name,
+                   cls ? cls->name : "?");
+        GS_ASSERTF(!decl || decl->saved == scheduler_event_type_saved(ev),
+                   "build: the event '%s.%s' is registered %s, its class's table says %s", path, name,
+                   scheduler_event_type_saved(ev) ? "saved" : "unsaved", decl && decl->saved ? "saved" : "unsaved");
+    }
+    free(d.paths);
+    free(d.classes);
+}
+
 static void consistency_pass(config_t *cfg, const object_build_ops_t *family, const void *params) {
     struct consistency c = {.cfg = cfg, .ok = true};
     machine_describe(family, params, cfg->desc, consistency_one, &c);
+    consistency_events(cfg, family, params);
     GS_ASSERTF(!c.ok || c.at == cfg->n_built, "build: the build made %d objects the dry run does not list",
                cfg->n_built - c.at);
 }
@@ -628,9 +702,9 @@ static void validate_note_path(struct validate *v, const char *path, const class
 }
 
 // The pending events the scheduler's check found ("event:<name>" facts, by
-// source path) against their sources' classes' tables: one a class
-// declares unsaved, or one a class with a table does not declare, is a
-// file no save writes.
+// source path) against their sources' classes' tables: one whose source is
+// no object of the machine, one its class does not declare, or one its
+// class declares unsaved is a file no save writes.
 static void validate_events(struct validate *v) {
     for (int i = 0; i < check_facts_count(v->facts); i++) {
         const char *name = check_fact_name_at(v->facts, i);
@@ -642,14 +716,12 @@ static void validate_events(struct validate *v) {
         for (int k = 0; k < v->n_paths && !cls; k++)
             if (strcmp(v->paths[k], src) == 0)
                 cls = v->classes[k];
-        if (!cls || !cls->events)
-            continue; // bound as the queue loads
-        const event_decl_t *d = cls->events;
-        while (d->name && strcmp(d->name, "*") != 0 && strcmp(d->name, name) != 0)
-            d++;
-        if (!d->name || !d->saved) {
+        const event_decl_t *d = class_event_decl(cls, name);
+        if (!d || !d->saved) {
             LOG(0, "Error: the checkpoint holds a pending '%s.%s' event, %s", src, name,
-                d->name ? "a type no checkpoint carries" : "which its object never posts");
+                !cls ? "of no object of the machine it describes"
+                : d  ? "a type no checkpoint carries"
+                     : "which its object never posts");
             v->ok = false;
         }
     }

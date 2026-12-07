@@ -204,6 +204,12 @@ static void drive_strobe(swim3_t *sw) {
     LOG(3, "strobe addr %u (motor=%u mfm=%u)", addr, sw->motor_on, sw->mfm_mode);
 }
 
+const event_decl_t swim3_events[] = {
+    {"engine", true },
+    {"timer",  true },
+    {NULL,     false}
+};
+
 // === Interrupts (§7.9) ======================================================
 
 void swim3_update_irq(swim3_t *sw) {

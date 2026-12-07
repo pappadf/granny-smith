@@ -646,8 +646,15 @@ static const nubus_monitor_t control_monitors[] = {
     {0},
 };
 
+// The retrace clock (saved)
+static const event_decl_t control_events[] = {
+    {"vbl", true },
+    {NULL,  false}
+};
+
 const pci_card_kind_t tnt_control_kind = {
     .id = "tnt_control",
+    .events = control_events,
     .class_name = "control",
     .display_name = "Built-in video",
     .attach = PCI_ATTACH_BUILTIN,

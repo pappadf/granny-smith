@@ -548,7 +548,14 @@ static void vdc_build_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t vdc_build = {.construct = vdc_build_construct, .destroy = vdc_build_destroy};
 
+// The field clock (saved)
+static const event_decl_t av_videoin_events[] = {
+    {"field", true },
+    {NULL,    false}
+};
+
 const class_desc_t av_videoin_class = {
+    .events = av_videoin_events,
     .build = &vdc_build,
     .life = &vdc_life,
     .name = "av_digitizer",

@@ -230,6 +230,11 @@ static void asc_life_power_on(void *self) {
     asc_power_on((asc_t *)self);
 }
 static const object_life_t asc_life = {.save = asc_life_save, .load = asc_life_load, .power_on = asc_life_power_on};
+// The register view the construct makes under the sound node (asc_made)
+static void asc_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    asc_made(e);
+}
 // The sound chip's entry
 static const param_field_t asc_fields[] = {
     PARAM_FIELD(asc_params_t, mix, PARAM_INT, "mix"),
@@ -240,6 +245,7 @@ const object_build_ops_t machine_asc_build_ops = {.fields = asc_fields,
                                                   .n_fields = sizeof asc_fields / sizeof asc_fields[0],
                                                   .construct = asc_build_construct,
                                                   .destroy = asc_build_destroy,
+                                                  .made = asc_build_made,
                                                   .life = &asc_life};
 
 // Built by the engine (machine_build.h): the companion, with the ADB bus it

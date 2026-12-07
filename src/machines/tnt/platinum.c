@@ -760,7 +760,14 @@ static display_t *plat_role_display(void *self) {
 }
 static const display_role_ops_t plat_display_role = {.display = plat_role_display};
 
+// The retrace clock (saved)
+static const event_decl_t plat_events[] = {
+    {"vbl", true },
+    {NULL,  false}
+};
+
 const class_desc_t tnt_platinum_class = {
+    .events = plat_events,
     .build = &plat_build,
     .life = &plat_life,
     .name = "platinum",

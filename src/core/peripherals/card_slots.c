@@ -70,7 +70,8 @@ void card_views_attach(struct object *card_node, const card_view_t *views, void 
 static class_desc_t g_card_classes[CARD_CLASSES_MAX];
 static int g_n_card_classes;
 
-const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role) {
+const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role,
+                                          const event_decl_t *events) {
     if (!name)
         return base;
     for (int i = 0; i < g_n_card_classes; i++)
@@ -82,6 +83,7 @@ const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *
     *c = *base;
     c->name = name;
     c->role = role;
+    c->events = events;
     return c;
 }
 

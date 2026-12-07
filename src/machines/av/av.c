@@ -618,7 +618,14 @@ static void av_civic_destroy(void *state, config_t *cfg) {
     av_civic_delete(state);
 }
 static const object_build_ops_t av_civic_build = {.construct = av_civic_construct, .destroy = av_civic_destroy};
+// The frame clock (saved)
+static const event_decl_t av_civic_events[] = {
+    {"frame", true },
+    {NULL,    false}
+};
+
 static const class_desc_t av_civic_class = {
+    .events = av_civic_events,
     .build = &av_civic_build,
     .life = &av_civic_life,
     .name = "civic",
@@ -727,7 +734,14 @@ static void av_board_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t av_board_build = {.construct = av_board_construct, .destroy = av_board_destroy};
 
+// The SCSI DMA pump (saved)
+static const event_decl_t av_board_events[] = {
+    {"scsi_pump", true },
+    {NULL,        false}
+};
+
 static const class_desc_t av_board_class = {
+    .events = av_board_events,
     .build = &av_board_build,
     .name = "av_board",
     .doc = "The AV Quadras' decoder (YMCA, MUNI): the RAM decode, the ROM overlay and the CPU-ID page",

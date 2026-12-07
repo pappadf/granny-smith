@@ -45,6 +45,10 @@ void asc_load(asc_t *asc, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an ASC instance
 void asc_delete(asc_t *asc);
+// For a dry run (object_build_ops_t.made): the register view, `asc`, that
+// asc_init makes under the sound node -- the source of the chip's events.
+struct object_emit;
+void asc_made(struct object_emit *e);
 
 // Power On Clear: the chip state asc_init constructs, keeping the wiring and
 // the board's speaker mix.  A power cycle's half (POC* is the chip's power-on

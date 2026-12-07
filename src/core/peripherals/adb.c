@@ -1783,13 +1783,23 @@ static void adb_life_power_on(void *self) {
 }
 static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
 
+// The bus's events: a reply's delivery, the idle auto-poll and a byte's shift (each saved)
+static const event_decl_t adb_events[] = {
+    {"deliver",    true },
+    {"idle_talk",  true },
+    {"shift_done", true },
+    {NULL,         false}
+};
+
 const class_desc_t adb_transceiver_class = {
+    .events = adb_events,
     .name = "adb_transceiver",
     .doc = "The discrete ADB transceiver, driven through VIA1's shift register and port B",
 };
 
 // The bus carries the block: its devices' state and the transaction in flight.
 static const class_desc_t adb_bus_class = {
+    .events = adb_events,
     .name = "adb_bus",
     .role = "adb",
     .doc = "The Apple Desktop Bus and the devices on it",

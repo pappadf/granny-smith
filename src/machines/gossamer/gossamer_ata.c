@@ -596,7 +596,14 @@ static const class_desc_t ata_channel_devices_class = {
     .n_members = 1,
 };
 
+// The channel's DMA pump (saved)
+static const event_decl_t ata_channel_events[] = {
+    {"dma_pump", true },
+    {NULL,       false}
+};
+
 static const class_desc_t ata_channel_class = {
+    .events = ata_channel_events,
     .name = "ata_channel",
     .doc = "One ATA cell: a channel with two units",
 };

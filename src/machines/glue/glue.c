@@ -201,7 +201,14 @@ static void glue_board_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t glue_board_build = {
     .children = glue_board_children, .construct = glue_board_construct, .destroy = glue_board_destroy};
 
+// The built-in video's slot VBL release, on the boards that have one (saved)
+static const event_decl_t glue_board_events[] = {
+    {"vbl_slot_deassert", true },
+    {NULL,                false}
+};
+
 static const class_desc_t glue_board_class = {
+    .events = glue_board_events,
     .build = &glue_board_build,
     .params_size = sizeof(const hw_profile_t *),
     .name = "glue_board",

@@ -918,7 +918,18 @@ static const member_t asc_detail_members[] = {
      .attr = {.type = VK_BOOL, .get = asc_attr_fifo_armed_b, .set = NULL}   },
 };
 
+// The FIFOs' drain (saved)
+static const event_decl_t asc_events[] = {
+    {"fifo_drain", true },
+    {NULL,         false}
+};
+
+void asc_made(struct object_emit *e) {
+    object_emit_child(e, "asc", &asc_detail_class, NULL);
+}
+
 static const class_desc_t asc_detail_class = {
+    .events = asc_events,
     .name = "asc_registers",
     .members = asc_detail_members,
     .n_members = sizeof asc_detail_members / sizeof asc_detail_members[0],

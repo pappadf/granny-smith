@@ -669,7 +669,17 @@ static void egret_life_power_on(void *self) {
 static const object_life_t egret_life = {
     .save = egret_life_save, .load = egret_life_load, .power_on = egret_life_power_on};
 
+// The microcontroller's timers (each saved)
+static const event_decl_t egret_events[] = {
+    {"adb_talk", true },
+    {"resend",   true },
+    {"sendto",   true },
+    {"tick",     true },
+    {NULL,       false}
+};
+
 const class_desc_t egret_object_class = {
+    .events = egret_events,
     .name = "egret",
     .doc = "Egret (and the towers' Caboose): ADB, the clock, PRAM and soft power over VIA1's shift register",
     .life = &egret_life,

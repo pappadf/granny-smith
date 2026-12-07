@@ -465,7 +465,17 @@ const class_desc_t iop_scc_class = {
     .life = &iop_life,
 };
 
+// The SWIM IOP's firmware timers (each saved)
+static const event_decl_t iop_swim_events[] = {
+    {"adb_response", true },
+    {"adb_talk",     true },
+    {"drive_poll",   true },
+    {"main_loop",    true },
+    {NULL,           false}
+};
+
 const class_desc_t iop_swim_class = {
+    .events = iop_swim_events,
     .name = "iop_swim",
     .doc = "The SWIM IOP: a 6502 with its own RAM in front of the floppy controller, and the ADB master",
     .life = &iop_life,

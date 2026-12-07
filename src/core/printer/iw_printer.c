@@ -1611,7 +1611,16 @@ static const object_build_ops_t iw_printer_build = {.fields = iw_printer_fields,
                                                     .construct = iw_printer_build_construct,
                                                     .destroy = iw_printer_build_destroy};
 
+// The printer's timers (each saved)
+static const event_decl_t iw_printer_events[] = {
+    {"idle",    true },
+    {"process", true },
+    {"reply",   true },
+    {NULL,      false}
+};
+
 const class_desc_t iw_printer_class = {
+    .events = iw_printer_events,
     .build = &iw_printer_build,
     .params_size = sizeof(iw_printer_params_t),
     .life = &iw_printer_class_life,

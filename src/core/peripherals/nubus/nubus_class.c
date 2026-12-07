@@ -463,7 +463,8 @@ static void slot_children(const void *params, struct object_emit *e) {
         return;
     nubus_card_params_t card = {.kind = kind, .decl = p->plan.decl, .seat = p->plan.seat, .rom = p->rom};
     object_emit_child(
-        e, "card", card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id, "display"),
+        e, "card",
+        card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id, "display", NULL),
         &card);
 }
 

@@ -164,7 +164,14 @@ static display_t *dafb_role_display(void *self) {
 }
 static const display_role_ops_t dafb_display_role = {.display = dafb_role_display};
 
+// The frame clock (saved)
+static const event_decl_t dafb_events[] = {
+    {"swatch_frame", true },
+    {NULL,           false}
+};
+
 static const class_desc_t dafb_node_class = {
+    .events = dafb_events,
     .build = &dafb_build,
     .params_size = sizeof(dafb_params_t),
     .name = "dafb",

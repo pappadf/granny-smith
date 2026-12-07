@@ -566,7 +566,14 @@ static void dsp_build_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t dsp_build = {.construct = dsp_build_construct, .destroy = dsp_build_destroy};
 
+// The DSP's run burst (saved)
+static const event_decl_t av_dsp_events[] = {
+    {"burst", true },
+    {NULL,    false}
+};
+
 const class_desc_t av_dsp_class = {
+    .events = av_dsp_events,
     .build = &dsp_build,
     .life = &dsp_life,
     .name = "dsp3210",

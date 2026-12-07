@@ -1042,8 +1042,15 @@ static const card_view_t qd3d_views[] = {
     {0},
 };
 
+// The card's event: the end of a frame's rendering (saved)
+static const event_decl_t qd3d_events[] = {
+    {"frame-done", true },
+    {NULL,         false}
+};
+
 const pci_card_kind_t qd3d_kind = {
     .id = "qd3d",
+    .events = qd3d_events,
     .display_name = "Apple QuickDraw 3D Accelerator Card",
     .attach = PCI_ATTACH_PCI,
     .card_class = "other",

@@ -2235,7 +2235,18 @@ static void scsi_class_life_reset(void *self) {
 static const object_life_t scsi_class_life = {
     .save = scsi_class_life_save, .load = scsi_class_life_load, .reset = scsi_class_life_reset};
 
+// The controller's DRQ service, status interrupt and DMA pump, and the
+// selection time-out of the bus a single-bus controller is (each saved)
+static const event_decl_t scsi_events[] = {
+    {"dma_pump",       true },
+    {"drq_service",    true },
+    {"select_timeout", true },
+    {"status_irq",     true },
+    {NULL,             false}
+};
+
 const class_desc_t scsi_class = {
+    .events = scsi_events,
     .life = &scsi_class_life,
     .name = "scsi",
     .members = scsi_members,
@@ -2289,7 +2300,14 @@ static const object_life_t scsi_bus_life = {.save = scsi_class_life_save,
                                             .reset = scsi_bus_life_reset,
                                             .has_block = scsi_bus_life_has_block};
 
+// The selection time-out (saved)
+static const event_decl_t scsi_bus_events[] = {
+    {"select_timeout", true },
+    {NULL,             false}
+};
+
 const class_desc_t scsi_bus_class = {
+    .events = scsi_bus_events,
     .name = "scsi_bus",
     .role = "scsi_bus",
     .doc = "A SCSI bus: its signals and the targets on it, by ID",

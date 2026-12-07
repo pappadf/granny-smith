@@ -1418,8 +1418,30 @@ static bool floppy_role_present(void *self, int drive) {
 }
 static const floppy_role_ops_t floppy_role_ops = {.insert = floppy_role_insert, .present = floppy_role_present};
 
-#define FLOPPY_CLASS(var, class_name, class_doc)                                                                       \
+// The drives' timers, per controller type (each saved): the SWIM's ISM
+// service, the motor spin-up where the controller times it, the head's step
+// and the speed change.
+static const event_decl_t floppy_iwm_events[] = {
+    {"motor_spinup", true },
+    {"speed_settle", true },
+    {"step_settle",  true },
+    {NULL,           false}
+};
+static const event_decl_t floppy_swim_events[] = {
+    {"ism_service",  true },
+    {"motor_spinup", true },
+    {"speed_settle", true },
+    {"step_settle",  true },
+    {NULL,           false}
+};
+static const event_decl_t floppy_drive_events[] = {
+    {"speed_settle", true },
+    {"step_settle",  true },
+    {NULL,           false}
+};
+#define FLOPPY_CLASS(var, class_name, class_events, class_doc)                                                         \
     static const class_desc_t var = {                                                                                  \
+        .events = class_events,                                                                                        \
         .life = &floppy_class_life,                                                                                    \
         .build = &floppy_build,                                                                                        \
         .params_size = sizeof(floppy_params_t),                                                                        \
@@ -1430,10 +1452,11 @@ static const floppy_role_ops_t floppy_role_ops = {.insert = floppy_role_insert, 
         .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),                                               \
         .doc = class_doc,                                                                                              \
     }
-FLOPPY_CLASS(floppy_iwm_class, "iwm", "The IWM floppy controller and its drives");
-FLOPPY_CLASS(floppy_swim_class, "swim", "The SWIM floppy controller (IWM and ISM modes) and its drives");
-FLOPPY_CLASS(floppy_swim3_class, "swim3", "The SWIM III floppy controller cell and its drive");
-FLOPPY_CLASS(floppy_new_age_class, "new_age", "The New Age floppy controller and its drive");
+FLOPPY_CLASS(floppy_iwm_class, "iwm", floppy_iwm_events, "The IWM floppy controller and its drives");
+FLOPPY_CLASS(floppy_swim_class, "swim", floppy_swim_events,
+             "The SWIM floppy controller (IWM and ISM modes) and its drives");
+FLOPPY_CLASS(floppy_swim3_class, "swim3", floppy_drive_events, "The SWIM III floppy controller cell and its drive");
+FLOPPY_CLASS(floppy_new_age_class, "new_age", floppy_drive_events, "The New Age floppy controller and its drive");
 
 // The class of a controller of `type`.
 floppy_t *floppy_from_object(struct object *o) {

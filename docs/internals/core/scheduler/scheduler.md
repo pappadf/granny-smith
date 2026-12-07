@@ -1096,15 +1096,24 @@ and AppleTalk's timers (the network is host-side; a restore is a server
 restart, with no transaction in flight).
 
 A class also declares its event types statically, with their saved bits
-(`class_desc_t.events`, an `event_decl_t` table): the scheduler (`run_stop`,
-unsaved), the host input (`typed`, saved; `trace`, unsaved), the VIA, the
-RTC and the SCC.  The scheduler's `check` turns each pending event of a file
-into a fact `event:<name>` on its source's path, and a restore's validation
-(`machine_validate`) finds the source's class in the dry run: an event its
-class declares unsaved, or one a class with a table does not declare, is
-refused there, before the running machine is touched.  A class without a
-table has its events bound as the queue loads, where an unsaved or unknown
-type is refused too, though only after the running machine is gone.
+(`class_desc_t.events`, an `event_decl_t` table): every class whose objects
+register an event type has one (the scheduler's `run_stop` and the host
+input's `trace` unsaved; the AppleTalk peer's `"*"`, every name unsaved; the
+devices' saved).  A class shared by several devices takes its table from what
+builds it: the floppy controllers' per type, the PowerPC cores', the sound
+cells' (`SOUND_CLASS`), a PCI card kind's (`pci_card_kind_t.events`, given to
+the class `card_slot_class_named` makes for it) and the SWIM III cells'
+(`swim3_events`, the core's).  The scheduler's `check` turns each pending
+event of a file into a fact `event:<name>` on its source's path, and a
+restore's validation (`machine_validate`) finds the source's class in the dry
+run: an event whose source is no object of the machine, one its class does
+not declare (a class without a table declares none), or one its class
+declares unsaved is refused there, before the running machine is touched.
+A debug build checks the tables against the registrations on every build
+(`consistency_events`, beside the dry run's own consistency pass): each type
+is in its source's class's table with the same saved bit, and a saved type's
+source is an object the dry run lists -- a construct's own nodes through its
+build's `made` hook (the ASC's register view, the AV's audio input).
 
 ### 11.2 Restore
 

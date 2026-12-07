@@ -934,6 +934,7 @@ static void fdc_build_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t fdc_build = {.construct = fdc_build_construct, .destroy = fdc_build_destroy};
 static const class_desc_t gos_fdc_class = {
+    .events = swim3_events,
     .build = &fdc_build,
     .life = &fdc_life,
     .name = "heathrow_swim3",

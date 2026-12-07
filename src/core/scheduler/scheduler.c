@@ -1256,6 +1256,18 @@ int scheduler_event_type_count(const struct scheduler *s) {
     return s->num_event_types;
 }
 
+sched_event_t scheduler_event_type_at(const struct scheduler *s, int i) {
+    return s && i >= 0 && i < s->num_event_types ? s->event_types[i] : NULL;
+}
+
+const char *scheduler_event_type_name(sched_event_t ev) {
+    return ev ? ev->event_name : NULL;
+}
+
+bool scheduler_event_type_saved(sched_event_t ev) {
+    return ev && ev->saved;
+}
+
 // Whether an event of type `ev` is pending
 bool has_event(struct scheduler *restrict s, sched_event_t ev) {
     GS_ASSERT(s != NULL);

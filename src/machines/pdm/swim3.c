@@ -92,6 +92,7 @@ static void swim3_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t swim3_build = {.construct = swim3_construct, .destroy = swim3_destroy};
 const class_desc_t pdm_swim3_class = {
+    .events = swim3_events,
     .build = &swim3_build,
     .life = &swim3_life,
     .name = "amic_swim3",

@@ -451,8 +451,9 @@ typedef struct class_desc {
     size_t params_size;
     // The event types the class's objects register, each with its saved bit
     // (event_decl_t).  A restore refuses a pending event its source's class
-    // declares unsaved, or, where the class has a table, does not declare.
-    // NULL: the class's events are bound as the queue loads.
+    // declares unsaved or does not declare (NULL: a class whose objects
+    // register no event type); a debug build asserts that every type it
+    // registers is in its source's table, saved bit included.
     const event_decl_t *events;
 } class_desc_t;
 

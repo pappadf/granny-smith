@@ -1268,7 +1268,20 @@ static const object_build_ops_t amic_build = {.children = amic_children,
                                               .connect = amic_build_connect,
                                               .destroy = amic_build_destroy};
 
+// The DMA engines' pumps, the sound output and the VBL clock (each saved)
+static const event_decl_t pdm_amic_events[] = {
+    {"scc_rx_a",  true },
+    {"scc_rx_b",  true },
+    {"scc_tx_a",  true },
+    {"scc_tx_b",  true },
+    {"scsi_pump", true },
+    {"sndout",    true },
+    {"vbl",       true },
+    {NULL,        false}
+};
+
 const class_desc_t pdm_amic_class = {
+    .events = pdm_amic_events,
     .build = &amic_build,
     .life = &amic_life,
     .name = "amic",

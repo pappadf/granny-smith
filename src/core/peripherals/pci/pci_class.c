@@ -633,15 +633,24 @@ static const card_slot_ops_t pci_slot_ops = {
     .power_cycle = slot_power_cycle,
 };
 
+// The class of a card node of `kind`: named by its class name (else its id),
+// with its role and the event types its device registers (its own, else its
+// base card's).
+static const class_desc_t *pci_card_class_of(const pci_card_kind_t *kind) {
+    const char *name = kind->class_name ? kind->class_name : kind->id;
+    const pci_card_kind_t *base = pci_card_base(kind);
+    const event_decl_t *events = kind->events ? kind->events : base ? base->events : NULL;
+    return card_slot_class_named(&pci_card_class, name, pci_card_role(kind), events);
+}
+
 // The card the slot's plan seats, as its `card` child.
 static void slot_children(const void *params, struct object_emit *e) {
     const pci_slot_params_t *p = params;
     const pci_slot_plan_t *plan = &p->plan;
     if (!plan->kind)
         return;
-    const char *name = plan->kind->class_name ? plan->kind->class_name : plan->kind->id;
     pci_card_params_t card = {.kind = plan->kind, .decl = plan->decl, .seat = plan->seat, .rom = p->rom};
-    object_emit_child(e, "card", card_slot_class_named(&pci_card_class, name, pci_card_role(plan->kind)), &card);
+    object_emit_child(e, "card", pci_card_class_of(plan->kind), &card);
 }
 
 static void *slot_construct(struct object *self, const void *params, config_t *cfg) {
@@ -799,8 +808,7 @@ void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, con
             // A soldered function: the card itself, by its role's name
             if (!plan[i].kind)
                 continue;
-            const char *name = plan[i].kind->class_name ? plan[i].kind->class_name : plan[i].kind->id;
-            const class_desc_t *cls = card_slot_class_named(&pci_card_class, name, pci_card_role(plan[i].kind));
+            const class_desc_t *cls = pci_card_class_of(plan[i].kind);
             if (d->function_index < 0)
                 object_emit_with_at(e, place, d->function, cls, &pci_function_build, sizeof sp, &sp);
             else

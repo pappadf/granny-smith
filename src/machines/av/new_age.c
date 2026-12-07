@@ -168,7 +168,15 @@ static void fdc_build_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t fdc_build = {.construct = fdc_build_construct, .destroy = fdc_build_destroy};
 
+// The transfer engine and the drive poll (each saved)
+static const event_decl_t av_new_age_events[] = {
+    {"engine", true },
+    {"poll",   true },
+    {NULL,     false}
+};
+
 const class_desc_t av_new_age_class = {
+    .events = av_new_age_events,
     .build = &fdc_build,
     .life = &fdc_life,
     .name = "new_age_fdc",

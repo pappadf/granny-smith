@@ -906,7 +906,14 @@ static bool lisa_fd_role_present(void *self, int drive) {
 }
 static const floppy_role_ops_t lisa_fd_role_ops = {.insert = lisa_fd_role_insert, .present = lisa_fd_role_present};
 
-static const class_desc_t lisa_fd_class = {.build = &lisa_fd_build,
+// A command's completion (saved)
+static const event_decl_t lisa_fd_events[] = {
+    {"complete", true },
+    {NULL,       false}
+};
+
+static const class_desc_t lisa_fd_class = {.events = lisa_fd_events,
+                                           .build = &lisa_fd_build,
                                            .params_size = sizeof(lisa_fd_params_t),
                                            .life = &lisa_fd_life,
                                            .name = "lisa_fdc",
@@ -1210,7 +1217,14 @@ static void lisa_hd_build_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t lisa_hd_build = {.construct = lisa_hd_build_construct,
                                                  .destroy = lisa_hd_build_destroy};
 
-static const class_desc_t lisa_hd_class = {.build = &lisa_hd_build,
+// A command's completion (saved)
+static const event_decl_t lisa_hd_events[] = {
+    {"complete", true },
+    {NULL,       false}
+};
+
+static const class_desc_t lisa_hd_class = {.events = lisa_hd_events,
+                                           .build = &lisa_hd_build,
                                            .life = &lisa_hd_life,
                                            .name = "lisa_profile",
                                            .role = "disk",
@@ -1358,7 +1372,15 @@ static void lisa_board_build_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t lisa_board_build = {.construct = lisa_board_build_construct,
                                                     .destroy = lisa_board_build_destroy};
 
+// The ends of the NMI and VBL pulses (each saved)
+static const event_decl_t lisa_board_events[] = {
+    {"nmi_off", true },
+    {"vbl_off", true },
+    {NULL,      false}
+};
+
 static const class_desc_t lisa_board_class = {
+    .events = lisa_board_events,
     .build = &lisa_board_build,
     .name = "lisa_board",
     .doc = "The Lisa's board logic: the MMU that decodes every access, and the video",
@@ -1408,7 +1430,16 @@ static void lisa_cops_build_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t lisa_cops_build = {
     .children = lisa_cops_build_children, .construct = lisa_cops_build_construct, .destroy = lisa_cops_build_destroy};
 
+// The COPS's CRDY toggle, mouse report and FIFO pump (each saved)
+static const event_decl_t lisa_cops_events[] = {
+    {"crdy",  true },
+    {"mouse", true },
+    {"pump",  true },
+    {NULL,    false}
+};
+
 static const class_desc_t lisa_cops_class = {
+    .events = lisa_cops_events,
     .build = &lisa_cops_build,
     .life = &lisa_cops_life,
     .name = "cops",
