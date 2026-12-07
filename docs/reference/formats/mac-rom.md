@@ -320,7 +320,9 @@ the running machine is touched, the file — or, in the two-chip Lisa form
 `rom_table`, must boot at least one emulated model, must list the
 requested model as compatible, and must be exactly the model's ROM size;
 anything else rejects the boot (`boot_rom_read`, `src/machines/machine.c`).
-The bytes travel in `machine_build_opts_t.rom`, `memory_map_init` creates
+The machine's description names the ROM by its content (`rom-<size>-<crc64>`,
+with the file as a hint); the bytes travel beside it
+(`machine_resources_t.rom`), `memory_map_init` creates
 the ROM region filled, and the CPU starts from its reset vector by the
 same path every reset takes. A damaged ROM (not `intact`) still boots,
 with a warning naming the part that does not verify: research on damaged

@@ -204,7 +204,8 @@ void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 // The two halves of image_checkpoint, for a writer that keeps them apart (a
 // machine's description lists every medium's parameters, probed before a
 // restore, and each writable image's storage is its bay's image object's
-// block): the parameters (image_medium_encode, as one blob) and the storage.
+// block): the parameters (image_medium_value, as one JSON blob) and the
+// storage.  image_checkpoint and its header are image_medium.c's.
 void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint);
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint);
 

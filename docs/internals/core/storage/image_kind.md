@@ -275,13 +275,16 @@ written in either case.
 
 ### 2.6 Ownership, eject, delta placement
 
-- **One owner.** As landed, each bay's `image` node holds the medium in it
-  (`image_node_hold`, `image_class.h`), the ProFile's included; there is no
-  machine-wide media table. Devices borrow the pointer.
+- **One owner.** As landed, each bay's `image` object holds the medium in
+  it (`image_class.h`), the ProFile's included: a child of the bay, built
+  from its description entry `<bay>.image` (at a restore, and at an insert:
+  `image_mounted`); there is no machine-wide media table. Devices borrow
+  the pointer.
 - **One eject.** Every eject — host or guest, on every device, the Lisa
   diskette included — drops the device's pointer and hands the image to
-  `ejected_release` (`media_ejected.h`): a writable disk with writes in its
-  delta is closed cleanly and listed on the machine (`machine.ejected`), so
+  `ejected_release` (`media_ejected.h`), which takes the bay's `image`
+  object and its entry away: a writable disk with writes in its
+  delta is closed cleanly and listed in the description (`machine.ejected`), so
   inserting the same file again continues from its state; any other image
   is closed. (The design's `config_release_image` and the Lisa FDC's
   reinsert cache are gone.) A SCSI CD keeps
@@ -296,9 +299,10 @@ written in either case.
 
 *As landed* (this section's original design had an images part and image
 refs by position; [checkpointing.md](../checkpointing.md) "Media" is the
-model as it is): the checkpoint's description lists each medium, with the
-path of the bay's image node that holds it, and the medium's storage is
-that node's block.  The design's per-entry fields were:
+model as it is): each medium is its bay's `image` object, whose entry in
+the checkpoint's description holds the medium's parameters, and the
+medium's storage is that object's block.  The design's per-entry fields
+were:
 
 `source (string, "" = blank) · kind (u8) · flags (writable, wrapped) ·
 sectors (u64) · tag_bytes (u32) · instance (string) · source key (string) ·
@@ -309,10 +313,11 @@ storage blob · DiskCopy identity (name field, format byte)`
   goes away, and so does the ProFile's private restore
   (`lisa_profile_init` `:471`, `lisa_profile_checkpoint` `:511`).
 - The design had device parts store the image's position in a saved image
-  list.  As landed there is no list and no position: a medium's entry names
-  the path of the bay's image node, which also resolves a blank image and
-  two entries of the same file, and the restore hands each medium to that
-  node before any block loads (`media_restore_hold`).
+  list.  As landed there is no list and no position: a medium's entry is
+  at the path of the bay's image object, which also resolves a blank image
+  and two entries of the same file, and the restore's build makes each
+  image object from its entry, handing the medium to its bay, before any
+  block loads.
 - The format changes, which `checkpoint_validate_build_id` already handles.
   No migration code is needed (owner rule).
 

@@ -1,8 +1,9 @@
 # Checkpointing
 
 A checkpoint is the running machine written to one file: what the machine
-**is** (its description) and the **state** of each of its objects (one block
-per object, found by the object's path). A restore builds the machine the
+**is** (its description: every object's construction parameters, keyed by
+the object's path) and the **state** of each of its objects (one block per
+object, found by the object's path). A restore builds the machine the
 description names, exactly as a boot builds one, and then each object reads
 its own block over itself.
 
@@ -11,10 +12,14 @@ its own block over itself.
 | `src/core/checkpoint.[ch]` | The file format: header, description, files, blocks, index; block I/O and the bounded readers |
 | `src/core/checkpoint_class.c` | The `checkpoint` object: `save`, `load`, `snapshot`, `probe`, `clear`, `auto` |
 | `src/core/checkpoint_blocks.[ch]` | The walk that saves and loads one block per object, by path |
+| `src/core/description.[ch]` | The description: a tree of (name, class, parameters), its JSON form, parameter field tables |
+| `src/core/machine_params.[ch]` | Typed views of the description: the root's parameters, a slot's seat, a bay, the startup device, the resources it names by content |
+| `src/machines/machine_config.c` | The resolver of a boot: a boot document to a description |
 | `src/machines/runtime/machine_build.[ch]` | The build engine; `machine_save_blocks` / `machine_load_blocks`; the dry run (`machine_describe`) and `machine_validate` |
-| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_load` (validate, destroy, build, load), the description, quick checkpoints |
-| `src/core/storage/checkpoint_images.[ch]` | The media: the description's media list, handing each medium to its bay, the ejected media's files, the image probe |
-| `src/core/storage/media_ejected.[ch]` | The machine's list of ejected writable media |
+| `src/core/system.c` | `system_checkpoint` (save), `system_checkpoint_load` (validate, destroy, build, load), the resolver of a restore (`read_description`), quick checkpoints |
+| `src/core/storage/image_class.[ch]`, `image_build.c` | A bay's medium as its `image` object: built from its description entry, at a restore and at a run-time insert |
+| `src/core/storage/checkpoint_images.[ch]` | The media in a checkpoint: their entries at a save, the ejected media's files, the image probe |
+| `src/core/storage/media_ejected.[ch]` | The description's list of ejected writable media |
 | `src/core/storage/checkpoint_machine.[ch]` | The per-machine directory (`/opfs/checkpoints/<id>-<created>/`, or `--checkpoint-dir`) |
 
 ## Two kinds: quick and consolidated
@@ -27,25 +32,25 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 | Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint` | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
 | Main ROM | Named by its path when that path is under `/opfs/` (it persists); carried otherwise | Always carried |
-| A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, at that commit, at restore | Every block of the disk, its image node's block |
+| A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, at that commit, at restore | Every block of the disk, its image object's block |
 | A read-only disk | Nothing: its base is named | Every block of the disk, once, as a file of the checkpoint (`medium.<id>`) |
 
 Card ROMs are always carried. A quick save commits every writable disk's
 delta (`storage_clear_rollback`) and records the delta's new **commit
 generation** (`storage_generation`, kept in the delta's header) in the
-description and in the disk's block: the checkpoint's disk is the delta at
-that commit. A quick restore rolls the delta back to its last commit and
-refuses it unless that commit is the recorded generation, so a checkpoint
-whose delta has been committed since (a later quick save), or never reached
-it (a save whose file was not published), is refused, before the running
-machine is touched (the probe reads the generation from the delta's
-header). A consolidated save touches no storage.
+disk's description entry: the checkpoint's disk is the delta at that
+commit. A quick restore rolls the delta back to its last commit and refuses
+it unless that commit is the recorded generation, so a checkpoint whose
+delta has been committed since (a later quick save), or never reached it (a
+save whose file was not published), is refused, before the running machine
+is touched (the probe reads the generation from the delta's header). A
+consolidated save touches no storage.
 
 ## The file
 
 ```
 header        "GSCHKPT4", build id, kind, offset and size of each section
-description   what to build: the machine's description and its media list
+description   the machine's description, as one JSON document
 files         files the checkpoint carries, by id (ROMs, read-only and ejected disks)
 blocks        one part per object, each a contiguous run of records
 index         one entry per part: name (an object path), offset, size, flags
@@ -58,13 +63,22 @@ index         one entry per part: name (an object path), offset, size, flags
   and size, index offset), the index entry count (u32) and four reserved
   bytes. A new format is a new digit; the web app recognises a checkpoint by
   the magic.
-- The **index is a trailer** written last, so both writers stream; the
-  header is laid down at close (quick) or rewritten over its placeholder
-  (consolidated). Before any part is read, the reader checks that the
-  sections are in order and inside the file, that the index fills the tail
-  exactly, and that every part lies in the blocks section with a terminated,
-  unique name and no unknown flag. At most 4096 parts; a part name is at
-  most 63 bytes (`CHECKPOINT_PART_NAME_MAX`).
+- **The index is a trailer**, written last, after the blocks. A layout with
+  the index ahead of the blocks would have to know every block's offset and
+  size before the first block is written; but a block's size is known only
+  once it is written (a consolidated block is RLE-encoded as it streams, a
+  disk's block is as long as the disk's written blocks), so a writer would
+  have to reserve the index and seek back to fill it, or write every block
+  twice. With the index last both writers make one pass: the quick writer
+  appends to its memory buffer, the consolidated one streams to its file,
+  and the header -- the only thing that points forward -- is laid down at
+  close (quick) or rewritten over its placeholder (consolidated). A reader
+  loses nothing: it reads the header, then the index from where the header
+  says, before any part. Before any part is read, the reader checks that
+  the sections are in order and inside the file, that the index fills the
+  tail exactly, and that every part lies in the blocks section with a
+  terminated, unique name and no unknown flag. At most 4096 parts; a part
+  name is at most 63 bytes (`CHECKPOINT_PART_NAME_MAX`).
 - Every record is `size u64, tag u32, encoding u8` and a payload: encoding 0
   is raw, 1 is RLE (`compressed size u64` and the codec library's GSRLE
   chunks). A large block is encoded and decoded 4 MB of raw data at a time,
@@ -89,28 +103,82 @@ index         one entry per part: name (an object path), offset, size, flags
 
 ## The description
 
-The description section is the media list (below), then
-`machine_description_t` (`src/core/machine_build_opts.h`): the model, RAM
-size, floppy drive count, the option values, the storage configuration (the
-bays) as it is at the save, the built-in video port's sense, monitor and
-whether it is the connected display, every declared slot's seat and each
-seated card's ROM by size, CRC-64 and source path, and the main ROM by size,
-CRC-64, checksum id and the path(s) it was booted from.
+The description (`machine_desc_t`, `src/core/description.h`) is what the
+machine **is**: a tree of entries nested as the machine's objects are, each
+entry an object's class and its **construction parameters** (a map of plain
+values: numbers, strings, booleans, lists and maps of them; never a host
+pointer, never a block's state). An entry is found by the object's
+canonical path (`machine`, `machine.scsi.bus.device[3]`,
+`machine.scsi.bus.device[3].image`).  It is the one authoritative copy of
+what a machine is built with:
 
-It is the build options as the build resolved them, kept in
-`cfg->description` when the build options are cleared after construction;
-the storage list and the ROMs' content are filled in at each save
-(`write_description` in `system.c`). The ROM is saved from the bytes in the
-machine's memory, never re-read from its file.
+- **The resolver produces it.** A boot's resolver (`machine_config_resolve`,
+  with `system_describe_rom`) turns the boot document into the root's
+  parameters and an entry for each bay; a restore's resolver
+  (`read_description`) reads the checkpoint's and checks it as a boot checks
+  a document. Defaults, the offer registries and the host's clock are
+  consulted by the resolvers, never by a constructor -- with one exception,
+  below.
+- **The build reads it.** The root entry is the `machine` node's parameters
+  (`machine_build_params_t` carries the description and the typed reads
+  every family makes: its RAM, floppy drives, slot table, and the ROM bytes
+  the resolver found for the content id it names); a bus reads the slots, a
+  SCSI bus its bays, a bay's medium is built from its entry.
+- **It follows the machine.** Once built, each object the build made is an
+  entry with its class (`machine_build_describe`), and the slot table holds
+  the seats the buses made; a run-time attach or eject edits it. So what a
+  checkpoint writes is the machine as it is at that moment.
+- **The objects show it.** An object's parameters read back as its
+  attributes -- `machine.ram_kb`, `machine.floppies`,
+  `<bay>.image.writable` -- wherever the class has no member of that name
+  (`object_set_params_provider`), and all of them as `<object>.meta.params`.
+  `machine.config` is the whole tree.
 
-A restore reads it before anything exists (`read_description`) and checks it
-as a boot checks a document: a model this build has, a RAM size and floppy
-count the model offers, counts in range, the model's ROM size. The ROM comes
-from the files section, else from the path hint if its size and CRC-64
-match; otherwise the restore is refused, naming the ROM. Each card ROM must
-be carried. The result is a set of build options (`slots_definite`, each
-card's ROM bytes), so the machine is built from what the saved one was built
-from, never from a default or an offer registry.
+What the root entry (`machine`) holds (`machine_params.h`):
+
+| Parameter | What it is |
+|---|---|
+| `model` | The profile id |
+| `ram_kb` | RAM in KB |
+| `rom` | The ROM by content: `{id, size, crc64, checksum, path, path2}`, the id `rom-<size>-<crc64>`, the paths a hint |
+| `floppies` | How many floppy drives the machine has |
+| `options` | Every declared option's value, by option id |
+| `startup` | The startup device: `{none, bay, type, partition}` |
+| `nvram` | Open Firmware variables, in the order set |
+| `clock` | The clock's power-on value (Mac seconds): the host's local time when the boot's resolver read the document |
+| `builtin_sense`, `builtin_monitor`, `builtin_connected`, `builtin_startup` | The built-in video port's strap: the code its sense lines read, its monitor row, whether its display is the one shown, its startup mode's slot record |
+| `slots` | Each declared slot's seat as the machine was built (card, monitor, sense, ROM choice, options, or empty), and each card's ROM by content (`rom_content`, `rom_hint`) |
+| `slot_requests` | A boot document's slot entries, before the build seats them (replaced by `slots` once the machine is built) |
+| `ejected` | The writable media ejected with their writes (below) |
+
+A **bay** (a SCSI or ATA device, the Lisa's ProFile) is the entry at its
+canonical path, `{type, label, model}`: `type` is `hd` or `cd`, `model` a
+CD-ROM drive's model. There are no bus ids. A bay's **medium** is the
+entry `<bay>.image`, class `image`, with the medium's parameters (below).
+
+The built-in video port's strap is the root's, not the display chip's:
+the sense lines are the logic board's connector, and the chip that reads
+them differs per board (DAFB, V8, CIVIC, Platinum, an RBV, a PCI function
+seated as a built-in slot), so the resolver names the port once and each
+board hands the strap to whichever device it builds there.
+
+The exception is the slot table of a boot: it is the document's requests
+(`slot_requests`), and the bus seats each slot from its entry, its
+declaration and the offered ROMs as it builds; the description then holds
+the definite seats and each card's ROM by content (`slots`). A restore's
+slot table is definite: the buses take the seats as they stand and the
+cards their ROM bytes from the checkpoint's files.
+
+The description is written as one JSON document (`desc_encode`): each entry
+`{"class": …, "params": {…}, "children": {name: entry, …}}`, the root's at
+the top. A restore parses it before anything exists (`desc_decode`); a
+malformed one is refused. The ROM comes from the files section, else from
+the path hint if its size and CRC-64 match; otherwise the restore is
+refused, naming the ROM. Each card ROM must be carried. The result is the
+description and the bytes it names (`machine_resources_t`), so the machine
+is built from what the saved one was built from, never from a default or
+an offer registry. The ROM is saved from the bytes in the machine's memory,
+never re-read from its file.
 
 ## Blocks, by object path
 
@@ -171,19 +239,51 @@ So the order of the loads does not matter and nothing runs after them: the
 restore is exact, with no fix-up pass.
 
 Construction facts are never in a block: they are the description, so
-nothing a block holds can change what an object was built as. An object's
-`check` (`object_life_t.check`) is a pure test of a saved block against the
-object's parameters (sizes, counts, ranges), run before anything is built.
+nothing a block holds can change what an object was built as.
+
+### `check`: the block before anything is built
+
+An object's `check` (`object_life_t.check(params, cp, path, facts)`) is a
+pure test of a saved block against the object's parameters -- sizes,
+counts, ranges, everything its `load` would otherwise have to reject -- run
+before the running machine is touched. It reads the block through the same
+bounded readers `load` uses, from a reader positioned at it
+(`checkpoint_part_peek`), and touches no object.
+
+Some conditions span two blocks: a 53C8xx's "start pending" flag holds only
+if exactly one `script-start` event of that chip is in the scheduler's
+queue. A check cannot see the other block, so it **emits facts** about its
+own -- named numbers keyed by an object's path (`check_fact_set`,
+`check_fact_add`) -- and a class lists **invariants**
+(`object_life_t.invariants`): pure functions over every fact the checks of
+one restore emitted. Validation runs each invariant of each class the
+description builds once, after every block's check; a file that violates one
+is refused there, and a load never tidies. Today:
+
+| Check | Facts it emits |
+|---|---|
+| `memory` | (none: the RAM record is the size the description builds) |
+| `scheduler` (`scheduler_check_block`) | One per pending event, counted: (`<source path>`, `event:<name>`) |
+| a PCI card (`card_check`, then its device's `checkpoint_check`) | A 53C8xx: (`<card path>`, `53c8xx.start_pending`) and `53c8xx.select_timeout_armed` |
+
+| Invariant (class) | Holds when |
+|---|---|
+| 53C8xx start and select time-out vs the queue (`pci_card`) | Each 53C8xx's `start_pending` equals its `event:script-start` count, and `select_timeout_armed` its `event:select-timeout` count |
+
+The debug consistency pass checks the same relation over the live queue
+after a load and after a power-on; the invariant is what refuses a file
+before anything is built.
 
 ## Save
 
 `system_checkpoint(path, kind)`:
 
 1. Open for writing (`checkpoint_open_write`).
-2. Write the description (a quick save commits every writable disk first, so
-   the media list records each one's commit generation), the card ROMs, the
-   main ROM when this kind carries it, and the files a consolidated
-   checkpoint carries disks in (`write_description`).
+2. Bring the media up to the moment (`media_save_begin`: a quick save
+   commits every writable disk, attached or ejected, and records each one's
+   commit generation in its entry), then write the description as JSON, the
+   card ROMs, the main ROM when this kind carries it, and the files a
+   consolidated checkpoint carries disks in (`write_description`).
 3. Write every object's block (`machine_save_blocks`).
 4. Close: append the index, lay down the header, and publish (a quick
    checkpoint through the I/O worker, a consolidated one by renaming
@@ -194,33 +294,38 @@ object's parameters (sizes, counts, ranges), run before anything is built.
 `system_checkpoint_load(path)` validates, then destroys, then builds:
 
 1. **Validate, with the running machine untouched.** The header, build id
-   and index (`checkpoint_open_read`); the description and its ROMs
-   (`read_description`); the framing of every record of every part
-   (`checkpoint_validate_records`); every medium the media list names
-   (`mac_checkpoint_probe_images`: a quick checkpoint's base must open
-   read-only, be the same source and have the same capture fingerprint, and
-   a reused delta's `.delta` and `.journal` must exist, the delta at the
-   commit generation the checkpoint recorded); and, from the dry
-   run of the build (`machine_describe`), a block for every object the
-   description builds that has one, each accepted by its class's `check`
-   (`machine_validate`). A failure here leaves the running machine as it
-   was.
+   and index (`checkpoint_open_read`); the description, the ROM and each
+   card ROM it names by content (`read_description`); the framing of every
+   record of every part (`checkpoint_validate_records`); every medium the
+   description names (`media_probe`: each must be well formed; a quick
+   checkpoint's base must open read-only, be the same source and have the
+   same capture fingerprint, and a reused delta's `.delta` and `.journal`
+   must exist, the delta at the commit generation the checkpoint recorded);
+   and, from the dry run of the build (`machine_describe`, which lists the
+   media the description carries with the rest), `machine_validate`: a
+   block for every object the description builds that has one, each
+   accepted by its class's `check`; no block outside the objects it builds
+   (a part must be an object's, or under one: a bay's block is under its
+   controller); and every invariant across blocks over the facts the checks
+   emitted. A failure here leaves the running machine as it was.
 2. **Destroy** the running machine (`system_replace_begin`: emits
    `machine_replacing`, waits for a quick publish in flight, closes its
-   disks).
-3. **Build** the saved one (`system_create(profile, opts, checkpoint)`):
+   disks), then bring each ejected medium the description lists to the
+   checkpoint's state (`media_restore_ejected`): the one resource the
+   restore prepares itself, because no object holds it.
+3. **Build** the saved one (`system_create(profile, desc, resources,
+   checkpoint)`):
    - the build engine builds the whole tree, `children`, `construct` and
-     `connect`, as for a boot, but runs no `power_on`;
+     `connect`, as for a boot, but runs no `power_on`; then each medium
+     the description carries, in its bay (an `image` object, whose
+     construct opens the medium from its entry and hands it to the bay);
    - the parameter-memory records the description implies are set by the
      stores' constructs and replaced by their loads, and the CPU's
      `reset_pending` flag is in its block (a CPU saved before its first
      instruction takes its reset when it next runs);
    - the RAM is built uncleared and read into place by the memory's load;
-   - then the deferred steps, once the whole machine exists: the queue is
-     frozen, each attached medium is built and handed to its bay and each
-     ejected medium restored onto the ejected list (`media_restore_hold`),
-     every block is loaded (`machine_load_blocks`), the queue unfrozen, and
-     the consistency pass run.
+   - then, the queue frozen, every block is loaded (`machine_load_blocks`),
+     the queue unfrozen, and the consistency pass run.
 4. A part nothing read fails the load. **Install** the machine
    (`system_install`: `machine_booted` with `"restored": true`).
 
@@ -235,32 +340,49 @@ breakpoints and logpoints do not survive a load.
 
 ## Media
 
-A medium is not an object's construction fact: the description's **media
-list** names them (`checkpoint_images.h`), ahead of the fixed description,
-each as its **parameters** (`image_medium_t`, `image.h`): its source (the
-base's source key and the path it was opened from, as a hint; none for a
-medium with no base), kind, whether it is writable, its **geometry**
-(sectors, tag bytes, whether the base holds whole tagged blocks), the
-**wrapper's parameters** the attach found (`image_wrap_params_t`), its delta
-instance, the delta's commit generation and the capture CRC:
+A medium is a child of its bay, with parameters: the bay's `image` object
+(`image_class.h`), whose description entry `<bay>.image` holds the
+medium's **parameters** (`image_medium_t`, `image.h`, as
+`image_medium_value` writes them): its source (the base's source key, and
+the path it was opened from as a hint; none for a medium with no base),
+kind, whether it is writable, its **geometry** (sectors, tag bytes, whether
+the base holds whole tagged blocks), the **wrapper's parameters** the attach
+found (`image_wrap_params_t`), its delta instance, the delta's commit
+generation and the capture CRC.
 
-- each attached image, with the path of the **bay's image node** that holds
-  it (`machine.floppy.drive[0].image`, a SCSI or ATA device's `image`);
-- each ejected medium, with no node.
+- **A bay exists because the description configures it**, whether or not a
+  medium is in it; its medium is its `image` child, there exactly while it
+  holds one. A bay's `insert` opens the medium and takes it, and the image
+  object follows (`image_mounted`): its entry is added and the engine
+  builds the object (`machine_build_child`), adopting the image the bay
+  opened rather than opening it twice. Every eject -- a bay's `eject`, and
+  the guest's own eject commands -- ends in `ejected_release`, which takes
+  the object and its entry away (`image_unmounted`,
+  `machine_destroy_child`). So `machine.config` and every checkpoint
+  describe the media in the bays as they are.
+- **A restore builds each medium in the build itself**, from its entry: the
+  image object's construct opens it (`media_restore_image`) and hands it to
+  its bay silently (the bay's `hold`), before any block loads, so a bay
+  holds an image when its block loads exactly when it held one at the save.
+- **A bus's run-time `attach_hd` / `attach_cdrom`** adds the bay to the
+  description (`system_storage_add_bay`: its entry at its canonical path),
+  and the medium it attaches is the bay's `image` child as above. The bays
+  themselves are their controller's entries (`device[n]` of a SCSI bus,
+  `drive[n]` of a floppy controller), objects for as long as the
+  controller is: a bay's state (a target's device record, a drive's
+  mechanism) is its controller's block, which the guest addresses by unit,
+  so a run-time bay is the controller's entry declared from its description
+  entry, not a separately built object.
 
-A writable attached image's storage is the block of its image node
+A writable attached image's storage is the block of its image object
 (`image_class.c`): `image_checkpoint_storage` on save,
 `storage_restore_from_checkpoint` on load. A read-only one has no block
 (`object_life_t.has_block`): a quick checkpoint names its base, and a
 consolidated one carries its disk once, as the file `medium.<id>`, however
 many bays hold it. An empty bay has no block either.
 
-On a restore, `media_restore_hold` builds each attached medium from its
-parameters (`image_medium_open`) and hands it to the bay whose image node its
-entry names (`image_node_hold`), so a bay holds an image when its block loads
-exactly when it held one at the save. A volume attached through the wrapper
-is wrapped again from the recorded parameters, without reading the disk
-(`image_wrap_apply`; see
+A volume attached through the wrapper is wrapped again from the recorded
+parameters, without reading the disk (`image_wrap_apply`; see
 [bare-volume-wrapper.md](storage/bare-volume-wrapper.md)). How the image is
 built:
 
@@ -278,9 +400,9 @@ built:
 ### Ejected media
 
 A writable disk ejected with writes in its delta is closed cleanly and
-listed on the machine as its parameters (`ejected_release`,
-`media_ejected.h`). A bay's insert (`media_insert_open`) consults the
-machine's list: a writable insert of the same source as the same kind
+listed in the description's root `ejected` list, as its parameters
+(`ejected_release`, `media_ejected.h`). A bay's insert (`media_insert_open`)
+consults the list: a writable insert of the same source as the same kind
 continues the newest such disk from its state, in any bay that takes the
 kind, and drops the entry. `machine.ejected` lists them and
 `machine.export_ejected` writes one out.
@@ -307,7 +429,8 @@ that commit (refusing another generation) and closes it cleanly again. A
 consolidated save carries each entry's disk as the file `ejected.<i>` and
 commits nothing; its restore builds each afresh (over its base, or over none
 from its geometry), fills it from the file, closes it cleanly and records the
-new instance in the entry. Either way the entry is listed on the new machine.
+new instance in the entry. Either way this happens after the destroy and
+before the build, and the entry is on the new machine's list.
 
 ## The browser: OPFS
 

@@ -734,6 +734,46 @@ A class says how its objects are built in `class_desc_t.build`
 (`object_params`).  A class with no `build` (a view, a namespace, an object
 its owner makes) is not built by the engine.
 
+### Parameters and the description
+
+What an object is built as -- its **construction parameters** -- is its
+entry in the machine's **description** (`machine_desc_t`,
+`src/core/description.h`): a tree of (name, class, parameters) nested as
+the objects are, an entry found by the object's canonical path, its
+parameters a map of plain values.  The description is the one
+authoritative copy: a resolver produces it (from a boot document,
+`machine_config_resolve`, or from a checkpoint, `read_description`), the
+build reads it, a run-time attach or eject edits it, a checkpoint writes it
+([checkpointing.md](../checkpointing.md#the-description)).
+
+- **The root's parameters** are the machine's: the model, RAM, the ROM by
+  content id, the floppy count, the options, the startup device, the
+  built-in video port's strap, the slot table, the ejected media
+  (`machine_params.h`).  A family reads them through
+  `machine_build_params_t` (the description, and the typed reads every
+  family makes).  Where a parent cannot know a child's shape (a slot's
+  card) the child's parameters are carried in the parent's as a nested
+  value and passed through by `children()`.
+- **A described child** is one whose class and parameters only the
+  description knows: a bay's medium, the entry `<bay>.image`.  The engine
+  builds it from its entry once the bays exist, after the rest of the tree,
+  and the dry run lists it as the build makes it (`machine_describe` takes
+  the description).
+- **Parameters are attributes.**  An object's parameters read back as
+  read-only attributes of the object -- `machine.ram_kb`,
+  `machine.floppies`, `<bay>.image.source` -- where its class has no member
+  or child of that name (the path resolver's last resort,
+  `object_set_params_provider`), and all of them, shadowed or not, as
+  `<object>.meta.params`.  `machine.config` is the whole description.
+- **Field tables.**  A class whose parameters are a plain C struct
+  describes them once (`param_field_t`, `PARAM_FIELD`), and
+  `params_put` / `params_get` move them between the struct and its entry:
+  a slot's seat (`slot_opts_t`), a bay (`machine_storage_dev_t`), the
+  startup device.
+- **Once built**, every object the build made is an entry with its class
+  (`machine_build_describe`), so the description shows the tree a restore
+  of it will build.
+
 - `children(params, emit)` is **pure**: it names the objects an object has
   for its parameters, in build order -- `object_emit_child`,
   `object_emit_entry` for an entry of an indexed collection (`scsi[0]`,
@@ -764,6 +804,12 @@ its owner makes) is not built by the engine.
 - `destroy(state, cfg)` frees what construct made and cancels the object's
   own events.  A device's delete also frees the node it claimed; the engine
   deletes every other node.
+- **At run time** the same engine builds and destroys a child
+  (`machine_build_child`, `machine_destroy_child`): a bay's medium at an
+  insert and an eject, the one kind of object that comes and goes while a
+  machine runs.  The description entry is made first and the child built
+  from it, so `children()`'s rule -- an object exists because the
+  description says so -- holds while the machine runs.
 - `life` (optional) is the lifecycle of an object whose class several
   devices share and so does not carry one: called with what the construct
   returned.
@@ -781,8 +827,9 @@ own event types there (the PowerPC decrementer, `ppc_bind_time`).
 
 **The root step.**  The `machine` node exists already.  A build runs the
 family's operations (`hw_profile_t.family`) on it with the machine's
-description as parameters (`machine_build_params_t`: the profile and the
-build options), exactly as for any other object, except that a family root
+description as parameters (`machine_build_params_t`: the profile, the
+description, and the typed reads of its root entry), exactly as for any
+other object, except that a family root
 keeps no state: it has children and a connect, no construct and no
 destroy.  A family emits the objects every board of its kind has
 (`m68k_board_core_children`, `ppc_core_children`, `quadra040_children`) and
@@ -793,8 +840,8 @@ Once the engine reaches that step every object below the root is built and
 connected; among the wiring is each slot's interrupt line, which a card
 drives and the board or bridge that aggregates the slots receives
 (`card_slots_connect_irq`).  `config_t` holds the machine's infrastructure
-(memory map, CPU, scheduler, the 68k board's interrupt router), its
-description, its bays and its ejected media, and no device: core code finds
+(memory map, CPU, scheduler, the 68k board's interrupt router) and its
+description (bays and ejected media included), and no device: core code finds
 a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).
 
 **Teardown** (`machine_teardown_bracket` in `system.c`): the scheduler
@@ -810,9 +857,11 @@ paths, classes, parameters and lifecycles.  Two things use that list:
 
 - **Validation before destroy.**  `checkpoint.load` checks, before it
   touches the running machine, that the checkpoint has a block for every
-  listed object that has one, and that each is one its class can read
-  (`object_life_t.check`, a pure check of the block against the object's
-  parameters): `machine_validate`.
+  listed object that has one and none outside them, that each is one its
+  class can read (`object_life_t.check`, a pure check of the block against
+  the object's parameters, which may emit facts about it), and that every
+  invariant across blocks its classes list holds over those facts:
+  `machine_validate`.
 - **The consistency pass.**  A debug build checks after every build that
   the list is exactly what was built -- the same objects, in the same
   order, of the classes emitted, at the paths named -- so a `children` that
@@ -830,7 +879,8 @@ it does not have:
 | `power_on(self)` | A new machine: once the whole machine is built and connected, over every built object in construction order (`machine_build`), never on a restore.  A power cycle (`machine.restart`): over the tree (`object_power_on_tree`).  It sets the object's volatile state -- what a power-up initialises and /RESET does not reach included (the Lisa MMU's START latch, the ASC's Power On Clear, Cuda's host handshake) --, writes only its own state and drives no line, so the order does not matter. |
 | `reset(self)` | The board's /RESET net: `object_reset_tree` over the machine's tree (`system_reset_devices`).  Each object on the net resets itself; a board object resets the decode state it holds (the ROM overlay) and the chips whose reset it fans out, a card its bus's RST#. |
 | `save(self, cp)` / `load(self, cp)` | The object's checkpoint block, keyed by its path: saved by a walk of the tree, loaded over the object as built once the whole machine exists ([checkpointing.md](../checkpointing.md)). |
-| `check(params, cp)` | Pure: whether a saved block is one `load` can read, before anything is built. |
+| `check(params, cp, path, facts)` | Pure: whether a saved block is one `load` can read, before anything is built.  It may emit named facts about the block (`check_fact_set`), keyed by an object's path. |
+| `invariants` | Conditions across blocks, each a pure function over every fact the checks of a restore emitted (a 53C8xx's pending start and the scheduler's queue): run once per restore, after the checks; a file that violates one is refused ([checkpointing.md](../checkpointing.md#check-the-block-before-anything-is-built)). |
 
 Every walk calls an object's build operations' life where they carry one
 (`object_build_ops_t.life`, a class several devices share, called with what
@@ -1134,9 +1184,10 @@ fact is read from the object that holds it -- `machine.id`, `machine.ram`,
 `machine.rom.path` / `.id`, each NuBus card's `id` and its
 `declrom.path` / `.crc` (the declaration ROM the card resolved), each PCI
 card's `id` (`find role=nubus_slot` / `role=pci_slot` lists the slots).  The
-machine keeps one summary of what it was built as, its description
-(`cfg->description`, `machine_description_t`), which nothing reads while it
-runs; a checkpoint writes it, and `checkpoint.load` builds from it before
+machine's description (`cfg->desc`, [above](#parameters-and-the-description))
+is what it was built with and what it has become since -- every object's
+parameters, the bays and their media, the ejected media: `machine.config`
+shows it, a checkpoint writes it, and `checkpoint.load` builds from it before
 each object loads its own block ([checkpointing.md](../checkpointing.md)).
 
 **Headless command line.** The CLI arguments fill the same document and

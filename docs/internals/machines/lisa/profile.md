@@ -53,9 +53,10 @@ for the device-info block), with
   saves the disk), plus the `pram_init`/`pram_save`/`pram_load`
   PRAM snapshot methods)
   inserts an image (a blank 5 MB disk if no path).  The image is the
-  `hd.image` node's like every bay's: the checkpoint's media list names it
-  (a blank disk included) and its storage is that node's block; `hd.eject`
-  releases it (`ejected_release`).
+  `hd.image` object's like every bay's: the description's entry
+  `machine.disk.image` names it (a blank disk included), a restore builds
+  it from that entry, and its storage is that object's block; `hd.eject`
+  releases it (`ejected_release`), and the object and its entry go.
 - **VIA cycles are E-synchronized** (`lisa_board_desc_t.via_esync`, Lisa 2/5
   board only).  Every CPU access to either VIA charges
   `memory_io_esync_penalty()` against the 68000's E (CPU/10,

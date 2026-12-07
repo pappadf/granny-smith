@@ -138,8 +138,11 @@ connected to (`card_slots_display`).
 is touched — the card fits (`pci_card_fits_socket`), the kind accepts each
 option (`pci_card_accepts_option`), the entry's monitor is one of the card's
 (`card_monitor_check`), the PROM identifies as the card's — and puts the
-result in `cfg->build_opts`. `pci_plan_slots` seats each socket from its
-entry, else its `default_card`, and the card is built from its slot's entry.
+result in the machine's description (its root's `slot_requests`).
+`pci_plan_slots` seats each socket from its entry, else its `default_card`,
+and the card is built from its slot's entry; once built, the description's
+`slots` holds each definite seat and its card's ROM by content, which a
+restore takes as it stands.
 
 ### The monitor
 
@@ -160,7 +163,7 @@ first row when the entry names none). A card reads its row with
 The built-in video of a PCI machine (Control, the beige G3's Rage Pro, the
 Network Server's 54M30) takes its monitors from its kind's rows the same
 way (`builtin_video_desc_t.slot_monitors`): the build resolves the
-document's monitor to a row (`machine_build_opts_t.builtin_monitor`, with
+document's monitor to a row (the description's `builtin_monitor`, with
 its `builtin_sense`) and the bus copies both into the built-in slot's entry.
 A `BUILTIN_FALLBACK` stand-in that seats (the 9500's Control) takes its own
 row for the monitor of the card it stands in for.

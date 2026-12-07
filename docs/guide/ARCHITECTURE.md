@@ -238,9 +238,11 @@ interactions are handled cleanly.
 - **Lifecycle management:**
   - `system_init()`: Performs one-time, machine-independent setup — log
     category and process-singleton class registration — run once at startup.
-  - `system_create(const hw_profile_t *profile, const machine_build_opts_t
-    *opts, checkpoint_t *)`: Allocates the `config_t`, wires the selected
-    machine descriptor, and builds it with the build engine
+  - `system_create(const hw_profile_t *profile, machine_desc_t *desc,
+    const machine_resources_t *res, checkpoint_t *)`: Allocates the
+    `config_t`, keeps the machine's description (each object's construction
+    parameters, keyed by its path; `src/core/description.h`), wires the
+    selected machine descriptor, and builds it with the build engine
     (`machine_build`, `src/machines/runtime/machine_build.h`): the family's
     build operations (`hw_profile_t.family`) emit the machine's objects, each built
     with its class's construct, then the family's own construct and
