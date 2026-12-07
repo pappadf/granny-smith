@@ -5,7 +5,8 @@
 // Where the page has a loaded profile, its display names (`names`: per
 // field, per value) replace the values they name; the page registers where
 // they come from (setDisplayNames).  The worker registers none, so its text
-// (the search) is the core's.
+// is the core's; the text filter (textMatches) takes the names with the
+// query and matches either text.
 
 import { FF_HEX, FT_BOOL, FT_ENUM, KIND_TEXT, type FieldInfo, type SiteInfo } from './types';
 
@@ -70,6 +71,22 @@ function compile(site: SiteInfo): (string | number)[] {
   return parts;
 }
 
+// The record's text with each value as `text` gives it
+function fill(
+  site: SiteInfo,
+  values: readonly (number | string | null)[],
+  text: (f: FieldInfo, v: number | string | null | undefined) => string,
+): string {
+  if (site.kind === KIND_TEXT) return String(values[0] ?? '');
+  if (!site.tmpl) {
+    const kv = site.fields.map((f, i) => `${f.name}=${text(f, values[i])}`);
+    return [site.event, ...kv].join(' ');
+  }
+  let out = '';
+  for (const p of compile(site)) out += typeof p === 'number' ? text(site.fields[p], values[p]) : p;
+  return out;
+}
+
 // The record's text: a free-text record's own, an event's template filled
 // in (or `name field=value ...` when it has none); `raw` keeps the core's
 // own value text instead of the profile's display names (the exports)
@@ -78,15 +95,31 @@ export function renderText(
   values: readonly (number | string | null)[],
   raw = false,
 ): string {
-  if (site.kind === KIND_TEXT) return String(values[0] ?? '');
-  if (!site.tmpl) {
-    const kv = site.fields.map((f, i) => `${f.name}=${formatValue(f, values[i], raw)}`);
-    return [site.event, ...kv].join(' ');
-  }
-  let out = '';
-  for (const p of compile(site))
-    out += typeof p === 'number' ? formatValue(site.fields[p], values[p], raw) : p;
-  return out;
+  return fill(site, values, (f, v) => formatValue(f, v, raw));
+}
+
+// Whether the record's text holds `needle` (lower case): its text as the
+// core renders it, or as shown with `names` (a profile's display names),
+// so the text filter finds what the Table shows and what the core wrote
+// alike, in every view and in the worker's queries
+export function textMatches(
+  site: SiteInfo,
+  values: readonly (number | string | null)[],
+  needle: string,
+  names?: DisplayNames | null,
+): boolean {
+  if (!needle) return true;
+  // The core's own text
+  const raw = (f: FieldInfo, v: number | string | null | undefined): string =>
+    v === null || v === undefined ? '' : rawValue(f, v);
+  if (fill(site, values, raw).toLowerCase().includes(needle)) return true;
+  if (!names || site.kind === KIND_TEXT) return false;
+  // The text with the display names in place of the values they name
+  const named = (f: FieldInfo, v: number | string | null | undefined): string => {
+    const t = raw(f, v);
+    return names[f.name]?.[t] ?? t;
+  };
+  return fill(site, values, named).toLowerCase().includes(needle);
 }
 
 // The record's fields as name=value pairs, for a table cell or a tooltip

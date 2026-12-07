@@ -910,6 +910,61 @@ describe('timeline lanes: filters, names and the state held until now', () => {
     }
   });
 
+  it('draws no density under a level or text filter, only the matching records, capped', async () => {
+    const store = bus();
+    const meta = store.meta();
+    const plan = planLanes(meta, null);
+    // A limit of 10 rows: unfiltered, the phase answers from its rollup
+    const opts = { limit: 10, binWidth: 1e6, spanLimit: 1e5, total: 10 };
+    const plain = buildTimeline(plan, await fetchTimeline(store, plan, 0, 1000, meta.tmax, opts));
+    expect(plain.items.some((i) => i.type === 'density')).toBe(true);
+    // At level 3 or below (the phase is level 4): the commands alone, no density
+    const level = buildTimeline(
+      plan,
+      await fetchTimeline(store, plan, 0, 1000, meta.tmax, { ...opts, match: { maxLevel: 3 } }),
+    );
+    expect(level.items.some((i) => i.type === 'density')).toBe(false);
+    expect(level.items.every((i) => i.stream === 1)).toBe(true);
+    expect(drawnRecords(level, 0, 1000)).toBe(2);
+    expect(level.capped).toBeFalsy();
+    // A text filter matching more than the rows asked for: the earliest, capped
+    const many = buildTimeline(
+      plan,
+      await fetchTimeline(store, plan, 0, 1000, meta.tmax, {
+        ...opts,
+        limit: 3,
+        total: 3,
+        match: { text: 'command' },
+      }),
+    );
+    expect(many.items.some((i) => i.type === 'density')).toBe(false);
+    expect(many.capped).toBe(true);
+  });
+
+  it("matches the text as shown with the profile's names, or as the core wrote it", async () => {
+    const store = bus();
+    const meta = store.meta();
+    const plan = planLanes(meta, null);
+    const opts = { limit: 1e5, binWidth: 1, spanLimit: 1e5 };
+    const names = { lba: { '2869': 'Boot blocks' } };
+    const shown = buildTimeline(
+      plan,
+      await fetchTimeline(store, plan, 0, 1000, meta.tmax, {
+        ...opts,
+        match: { text: 'boot blocks', names },
+      }),
+    );
+    expect(shown.items.map((i) => i.label)).toEqual(['cmd READ']);
+    const raw = buildTimeline(
+      plan,
+      await fetchTimeline(store, plan, 0, 1000, meta.tmax, {
+        ...opts,
+        match: { text: '2869', names },
+      }),
+    );
+    expect(raw.items.map((i) => i.label)).toEqual(['cmd READ']);
+  });
+
   it('holds the newest state until now when the state answers from its rollup', async () => {
     const store = bus();
     const meta = store.meta();

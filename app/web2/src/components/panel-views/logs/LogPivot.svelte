@@ -1,8 +1,8 @@
 <script lang="ts">
   // The Logs panel's Pivot view: the records of the profile's streams (else
   // every stream) that the panel's filters let through -- class, source
-  // and event by stream, level and text by record -- in the Timeline's
-  // window (the whole store when it follows live), as a pivot table or
+  // and event by stream, level and text by record -- in the window every
+  // view shows (live, the newest stretch the scope control follows), as a pivot table or
   // chart (@granny-smith/pivot), with the as-of joined states (the task
   // running) as attributes and a time bin whose width is picked here, shown
   // while the time bin is on the rows or columns.  Time-binned counts come
@@ -20,7 +20,7 @@
   import { openContextMenu } from '@/components/common/ContextMenu.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
   import { logQuery, logStore } from '@/state/logStore.svelte';
-  import { activeProfile, logViews, setInView } from '@/state/logViews.svelte';
+  import { activeProfile, setInView, shownWindow } from '@/state/logViews.svelte';
   import { resolved } from '@/state/appearance.svelte';
   import {
     asOfSpecs,
@@ -77,7 +77,7 @@
       logStore.meta?.generation,
       streams,
       match,
-      logViews.window,
+      shownWindow(logStore.meta),
       width,
       profile?.name ?? null,
     ]),
@@ -115,7 +115,8 @@
     lastStart = performance.now();
     const ids = streams;
     const f = match;
-    const win = logViews.window;
+    // The window every view shows, live included
+    const win = shownWindow(meta);
     const p = $state.snapshot(profile) as typeof profile;
     const w = width;
     try {
@@ -166,7 +167,7 @@
 
   // The status line: the records read, as each answer lands
   $effect(() => {
-    if (source) setInView(source.length, 'records');
+    if (source) setInView(source.length, source.length === 1 ? 'record' : 'records');
   });
 
   // The time bin's width matters only while the bin is on the rows or columns
@@ -243,7 +244,9 @@
 <div class="log-pivot">
   <div class="pivot-body">
     {#if !logStore.meta || logStore.meta.records === 0}
-      <Hint inset="view">No records yet.</Hint>
+      <Hint inset="view">
+        No records yet. Raise a class's level in <strong>Levels</strong>, or load a profile.
+      </Hint>
     {:else if error}
       <Hint inset="view" tone="error">{error}</Hint>
     {:else if !source}
@@ -313,5 +316,6 @@
     min-height: 0;
     overflow: auto;
     position: relative;
+    background: var(--gs-surface-app);
   }
 </style>

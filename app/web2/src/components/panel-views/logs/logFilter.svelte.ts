@@ -9,6 +9,8 @@ import {
   type StoreMeta,
 } from '@/logstore/types';
 import type { RowQuery } from '@/logstore/store';
+import type { DisplayNames } from '@/logstore/render';
+import { activeProfile } from '@/state/logViews.svelte';
 
 interface LogFilterState {
   cls: string; // '' all
@@ -56,9 +58,18 @@ export function filteredStreams(meta: StoreMeta): number[] {
 }
 
 // The level and text filters as a rows query takes them (the Table's
-// query and the exports, which must select the same records)
-export function rowFilter(): Pick<RowQuery, 'maxLevel' | 'text'> {
-  return { maxLevel: logFilter.maxLevel ?? undefined, text: logFilter.text || undefined };
+// query and the exports, which must select the same records).  The text
+// matches a record's text as the core wrote it or as shown with the loaded
+// profile's display names (`names`, a plain copy the worker can take), so
+// every view and export finds the same records
+export function rowFilter(): Pick<RowQuery, 'maxLevel' | 'text' | 'names'> {
+  const text = logFilter.text || undefined;
+  const names = text ? activeProfile()?.names : undefined;
+  return {
+    maxLevel: logFilter.maxLevel ?? undefined,
+    text,
+    ...(names ? { names: $state.snapshot(names) as DisplayNames } : {}),
+  };
 }
 
 // What the class, source and event pickers offer: what the store holds,

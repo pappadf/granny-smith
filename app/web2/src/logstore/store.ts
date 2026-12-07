@@ -14,7 +14,7 @@
 
 import { HotChunk, SealedChunk, colValue, type ChunkData } from './chunk';
 import { binRollups, pickResolution, StreamRollup, type Binned } from './rollup';
-import { renderText } from './render';
+import { textMatches, type DisplayNames } from './render';
 import {
   DEFAULT_SETTINGS,
   FT_ENUM,
@@ -177,6 +177,7 @@ export interface RowQuery {
   streams?: number[]; // all when absent
   maxLevel?: number;
   text?: string; // a substring of the rendered text, case-insensitive
+  names?: DisplayNames; // display names the text also matches with (textMatches)
   limit: number;
   anchor: 'start' | 'end'; // the earliest or the latest `limit` rows
   // Only rows after this one (by time, then arrival): the next page
@@ -196,6 +197,21 @@ export interface WindowQuery {
   total?: number;
   // The streams whose value at t0 (`prior`) is wanted; all when absent
   prior?: number[];
+  // The level and text filters (the Timeline under a filter): every stream
+  // answers with its matching raw records, never from its rollup (whose
+  // counts cannot be filtered), at most `limit` each and `total` in all,
+  // the earliest first (`capped` past them); the `runs` streams (a
+  // state's, whose next change ends a matching value's run) answer with the
+  // record after each match too
+  match?: WindowMatch;
+  runs?: number[];
+}
+
+// The level and text filters of a window query
+export interface WindowMatch {
+  maxLevel?: number;
+  text?: string; // a substring of the rendered text, case-insensitive
+  names?: DisplayNames; // display names the text also matches with (textMatches)
 }
 
 // One stream's part of a window
@@ -205,6 +221,7 @@ export interface StreamWindow {
   prior: Row | null; // the last row before t0 (a state stream's value at t0)
   bins: Binned | null;
   partial: boolean; // raw rows do not reach back to t0 (dropped under the budget)
+  capped?: boolean; // filtered: more records matched than it answered with
 }
 
 export interface SpanQuery {
@@ -221,6 +238,7 @@ export interface ColumnsQuery {
   t1?: number;
   maxLevel?: number;
   text?: string; // a substring of the rendered text, case-insensitive
+  names?: DisplayNames; // display names the text also matches with (textMatches)
 }
 
 // Columns for the pivot: every record of the streams, one entry per column
@@ -248,6 +266,7 @@ export interface SequenceQuery {
   streams?: number[];
   maxLevel?: number;
   text?: string; // a substring of the rendered text, case-insensitive
+  names?: DisplayNames; // display names the text also matches with (textMatches)
   // The earliest (default) or the newest `limit` records
   anchor?: 'start' | 'end';
 }
@@ -693,7 +712,7 @@ export class LogStore {
         if (q.maxLevel !== undefined && d.level[i] > q.maxLevel) continue;
         if (after && d.time[i] === after.time && d.seq[i] <= after.seq) continue;
         const row = this.row(ref.s.info.id, d, i);
-        if (needle && !renderText(ref.s.site, row.values).toLowerCase().includes(needle)) continue;
+        if (needle && !textMatches(ref.s.site, row.values, needle, q.names)) continue;
         out.push(row);
         if (out.length >= 2 * q.limit) trim();
       }
@@ -741,6 +760,8 @@ export class LogStore {
   // Each stream's records in a window, or its rollup when there are more
   // than `limit`; a state stream also answers its value at t0
   async window(q: WindowQuery): Promise<StreamWindow[]> {
+    const m = q.match;
+    if (m && (m.maxLevel !== undefined || m.text)) return this.filteredWindow(q, m);
     const wantPrior = q.prior ? new Set(q.prior) : null;
     // Each stream's chunks in the window and how many records they hold at
     // most (a sealed chunk's count without decoding it)
@@ -793,6 +814,58 @@ export class LogStore {
       }
       if (rows.length > q.limit) out.push(bins());
       else out.push({ stream: id, rows, prior, bins: null, partial });
+    }
+    return out;
+  }
+
+  // A window under the level and text filters: each stream's matching raw
+  // records (a `runs` stream's with the record after each match, which
+  // ends its run), the earliest first, within `limit` each and `total` in
+  // all; no rollups
+  private async filteredWindow(q: WindowQuery, m: WindowMatch): Promise<StreamWindow[]> {
+    const wantPrior = q.prior ? new Set(q.prior) : null;
+    const runs = new Set(q.runs ?? []);
+    const needle = m.text?.toLowerCase() || '';
+    // Whether a record passes the filters
+    const pass = (site: SiteInfo, row: Row): boolean =>
+      (m.maxLevel === undefined || row.level <= m.maxLevel) &&
+      (!needle || textMatches(site, row.values, needle, m.names));
+    let budget = q.total ?? Infinity;
+    const out: StreamWindow[] = [];
+    for (const id of q.streams) {
+      const s = this.streams[id];
+      if (!s) continue;
+      const partial = !(s.info.rawFrom <= q.t0) && s.info.dropped + s.info.counted > 0;
+      const wantsPrior = !wantPrior || wantPrior.has(id);
+      const prior = wantsPrior || runs.has(id) ? await this.priorRow(s, q.t0) : null;
+      const rows: Row[] = [];
+      let capped = false;
+      // A stream kept as counts only has no records to match
+      if (!s.info.countOnly) {
+        const cap = Math.min(q.limit, budget);
+        // Whether the record before matched: the next one ends its run
+        let after = runs.has(id) && !!prior && pass(s.site, prior);
+        scan: for (const c of this.chunksIn(s, q.t0, q.t1)) {
+          const d = await this.data(c);
+          for (let i = LogStore.lowerBound(d.time, d.n, q.t0); i < d.n && d.time[i] <= q.t1; i++) {
+            // The level first: no record is built for one it leaves out
+            if (!after && m.maxLevel !== undefined && d.level[i] > m.maxLevel) continue;
+            const row = this.row(id, d, i);
+            const ok = pass(s.site, row);
+            const keep = ok || after;
+            after = runs.has(id) && ok;
+            if (!keep) continue;
+            // One more than fits: the stream is capped
+            if (rows.length >= cap) {
+              capped = true;
+              break scan;
+            }
+            rows.push(row);
+          }
+        }
+      }
+      budget -= rows.length;
+      out.push({ stream: id, rows, prior: wantsPrior ? prior : null, bins: null, partial, capped });
     }
     return out;
   }
@@ -895,6 +968,7 @@ export class LogStore {
       streams: ids,
       maxLevel: q.maxLevel,
       text: q.text,
+      names: q.names,
       limit: q.limit + 1,
       anchor: fromEnd ? 'end' : 'start',
     });
@@ -945,13 +1019,7 @@ export class LogStore {
         const pick: number[] = [];
         for (let i = lo; i < hi; i++) {
           if (q.maxLevel !== undefined && d.level[i] > q.maxLevel) continue;
-          if (
-            needle &&
-            !renderText(s.site, this.row(id, d, i).values)
-              .toLowerCase()
-              .includes(needle)
-          )
-            continue;
+          if (needle && !textMatches(s.site, this.row(id, d, i).values, needle, q.names)) continue;
           pick.push(i);
         }
         if (pick.length) {
@@ -1092,6 +1160,7 @@ export class LogStore {
         t1,
         maxLevel: q.maxLevel,
         text: q.text,
+        names: q.names,
         limit: want + 1, // one more says whether there are more
         anchor: 'start',
         after,

@@ -86,8 +86,19 @@
   // The view's width, and the drawer's state once chosen (null: by width).
   let viewWidth = $state(0);
   let fieldsChoice = $state<boolean | null>(null);
-  let fieldsOpen = $derived(fieldsChoice ?? !(viewWidth > 0 && viewWidth < NARROW));
+  let narrow = $derived(viewWidth > 0 && viewWidth < NARROW);
+  let fieldsOpen = $derived(fieldsChoice ?? !narrow);
   let root = $state<HTMLDivElement>();
+
+  // Crossing the narrow width forgets the drawer's choice: it folds as the
+  // new width wants (a choice made in a wide view never leaves a narrow one
+  // with the drawer open).
+  let lastNarrow: boolean | null = null;
+  $effect(() => {
+    const n = narrow;
+    if (lastNarrow !== null && n !== lastNarrow) fieldsChoice = null;
+    lastNarrow = n;
+  });
 
   // Track the view's width (where it can be observed).
   $effect(() => {
@@ -513,7 +524,7 @@
   </div>
 {/snippet}
 
-<div class="pvt" class:pvt-dark={theme === 'dark'} bind:this={root}>
+<div class="pvt" class:pvt-dark={theme === 'dark'} class:pvt-narrow={narrow} bind:this={root}>
   <div class="pvt-toolbar" role="toolbar" aria-label="Pivot">
     <label>
       Show
@@ -824,6 +835,20 @@
     gap: var(--pvt-gap);
     flex: 1;
     min-height: 0;
+    /* Narrower than the table needs, the area scrolls sideways. */
+    overflow-x: auto;
+  }
+  /* Narrow, the fields drawer sits above the table, not beside it. */
+  .pvt-narrow .pvt-body {
+    flex-direction: column;
+  }
+  .pvt-narrow .pvt-side {
+    width: auto;
+    max-height: 40%;
+  }
+  .pvt-narrow .pvt-unused {
+    flex-direction: row;
+    flex-wrap: wrap;
   }
   .pvt-side {
     width: 200px;
@@ -835,18 +860,20 @@
   }
   .pvt-main {
     flex: 1;
-    min-width: 0;
+    min-width: 240px;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
   .pvt-zone-wrap {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     align-items: flex-start;
   }
   .pvt-zone-head {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     align-items: center;
     min-width: 150px;
@@ -869,6 +896,8 @@
     gap: 4px;
     border: 1px dashed var(--pvt-border);
     border-radius: var(--pvt-radius);
+    /* Narrow, the shelf wraps under its heading. */
+    min-width: 140px;
   }
   .pvt-unused {
     flex-direction: column;

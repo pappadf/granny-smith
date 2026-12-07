@@ -7,11 +7,13 @@
   // arrows it draws the newest ARROW_LIMIT and says how many it left out.
   // Guest calls (logpoint call spans, a contain rule's outer spans) are
   // messages on a column of their own, with the commands they contain
-  // nested under them.  Live, a window holding no message widens to the
-  // newest LIVE_MESSAGES.  The panel's filters apply: arrows only for the
-  // streams they let through and the records their level and text match.
-  // The arrows show in the panel's status line, the window in its scope
-  // control.
+  // nested under them; a call directly followed by its return is one row
+  // with its duration.  It covers the window every view shows (live, the
+  // newest stretch of the scope control); live, a window holding no
+  // message nor call widens to the newest LIVE_MESSAGES, said so above the
+  // ladder.  The panel's filters apply: arrows only for the streams they
+  // let through and the records their level and text match.  The arrows
+  // drawn show in the panel's status line, the window in its scope control.
   import {
     darkTheme,
     downloadBlob,
@@ -141,15 +143,31 @@
           widened = null;
           continue;
         }
-        let span = w;
+        const allowed = new Set(only);
+        const calls = callStreams(m, profile).filter((id) => allowed.has(id));
         // The newest records when the window holds more than asked for
         const ask = (t0: number, t1: number) =>
           logQuery.sequence({ t0, t1, limit: ROW_LIMIT, streams: only, ...f, anchor: 'end' });
+        // The guest's calls in a stretch, as messages of their own (the
+        // filters apply to a call by its stream, its level and the text of
+        // its begin)
+        const callsIn = async (t0: number, t1: number) => {
+          const spans = calls.length
+            ? await logQuery.spansIn({ t0, t1, streams: calls, limit: ROW_LIMIT, withValues: true })
+            : [];
+          return spans.filter((sp) => {
+            const st = m.streams[sp.beginStream];
+            const site = st ? m.sites.find((x) => x.id === st.site) : undefined;
+            return !!site && rowMatches(f, site, site.level, sp.begin);
+          });
+        };
+        let span = w;
         let r = await ask(w.t0, w.t1);
+        let kept = await callsIn(w.t0, w.t1);
         let wide: { t0: number; t1: number } | null = null;
-        // Live, a short window often holds no message: the newest ones instead
-        if (!r.rows.length && !logViews.window) {
-          const allowed = new Set(only);
+        // Live, a short window often holds no message (nor call): the
+        // newest ones instead, said so above the ladder
+        if (!r.rows.length && !kept.length && !logViews.window) {
           const ids = m.streams
             .filter((st) => {
               const site = m.sites.find((x) => x.id === st.site);
@@ -164,27 +182,9 @@
             wide = { t0: Math.min(...times), t1: Math.max(w.t1, ...times) };
             span = wide;
             r = await ask(wide.t0, wide.t1);
+            kept = await callsIn(wide.t0, wide.t1);
           }
         }
-        // The guest's calls in the same stretch, as messages of their own
-        // (the filters apply to a call by its stream, its level and the
-        // text of its begin)
-        const allowed = new Set(only);
-        const calls = callStreams(m, profile).filter((id) => allowed.has(id));
-        const spans = calls.length
-          ? await logQuery.spansIn({
-              t0: span.t0,
-              t1: span.t1,
-              streams: calls,
-              limit: ROW_LIMIT,
-              withValues: true,
-            })
-          : [];
-        const kept = spans.filter((sp) => {
-          const st = m.streams[sp.beginStream];
-          const site = st ? m.sites.find((x) => x.id === st.site) : undefined;
-          return !!site && rowMatches(f, site, site.level, sp.begin);
-        });
         rows = kept.length ? mergeRows(r.rows, callRows(kept, span.t1)) : r.rows;
         truncated = r.truncated;
         widened = wide;
@@ -198,10 +198,18 @@
     meta ? buildSequence(rows, meta, profile, { depth, expanded, limit: ARROW_LIMIT }) : null,
   );
 
-  // The status line: the arrows the window holds (more when the store held
-  // more records than asked for)
+  // The status line: the arrows drawn, of how many the window holds when
+  // only the newest are drawn ("400 of 791 arrows"; `+` when the store
+  // held more records than asked for)
   $effect(() => {
-    if (model) setInView(model.arrows, 'arrows', truncated);
+    if (!model) return;
+    const n = model.tooMany ? model.arrows : model.drawn;
+    setInView(
+      model.drawn,
+      n === 1 ? 'arrow' : 'arrows',
+      truncated,
+      model.tooMany ? model.arrows : undefined,
+    );
   });
 
   // --- Drawing ----------------------------------------------------------------
@@ -423,12 +431,19 @@
   </div>
   {#if model && model.items.length && (model.tooMany || widened)}
     <div class="seq-note" role="status">
+      {#if widened}
+        <div>
+          None in the live window: the newest {LIVE_MESSAGES} messages, {formatTime(widened.t0)} –
+          {formatTime(widened.t1)} s
+        </div>
+      {/if}
       {#if model.tooMany}
-        {formatCount(model.drawn)} of {formatCount(model.arrows)}{truncated ? '+' : ''} · earlier ↑ —
-        narrow the window to see more{model.depth > model.minDepth ? ', or reduce the depth' : ''}
-      {:else if widened}
-        The newest {LIVE_MESSAGES} messages, {formatTime(widened.t0)} – {formatTime(widened.t1)} s: none
-        in the live window
+        <div>
+          {formatCount(model.drawn)} of {formatCount(model.arrows)}{truncated ? '+' : ''} · earlier ↑
+          — narrow the window to see more{model.depth > model.minDepth
+            ? ', or reduce the depth'
+            : ''}
+        </div>
       {/if}
     </div>
   {/if}
@@ -466,6 +481,7 @@
         </div>
         <div>{hover.item.event || 'text'} · depth {hover.item.depth}</div>
         <div>{hover.item.text}</div>
+        {#if hover.item.endText}<div>{hover.item.endText}</div>{/if}
         {#if hover.item.hidden}<div class="tip-more">
             Click to expand {hover.item.hidden} below
           </div>{/if}

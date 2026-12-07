@@ -23,7 +23,7 @@ import {
   recordClass,
 } from './types';
 import type { SpanRow } from './store';
-import { formatValue, renderText } from './render';
+import { formatValue, renderText, type DisplayNames } from './render';
 
 // How a stream's site and source are found
 export interface StreamLookup {
@@ -426,6 +426,7 @@ export interface ExportQuery {
   t1?: number;
   maxLevel?: number;
   text?: string;
+  names?: DisplayNames; // the profile's display names, which the text also matches
   limit: number;
   page?: number; // rows read at a time (the store's default when absent)
 }

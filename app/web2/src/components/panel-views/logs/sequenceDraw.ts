@@ -1,7 +1,8 @@
 // The Sequence view drawn through the drawing surface (app/draw), live on a
 // canvas and exported as SVG or PNG: participants as columns, time
-// downward, an arrow per message, activation bars for spans, other records
-// as notes on their column.  Returns the marks it drew for hover and click.
+// downward, an arrow per message (a call and its return as one self-message
+// with its duration), activation bars for spans, other records as notes on
+// their column.  Returns the marks it drew for hover and click.
 
 import {
   drawFrame,
@@ -189,7 +190,7 @@ export function drawSequence(
     const y = ys[i];
     const selected =
       (sel.span !== null && sel.span !== 0 && it.span === sel.span) ||
-      (sel.seq !== null && it.seq === sel.seq);
+      (sel.seq !== null && (it.seq === sel.seq || it.endSeq === sel.seq));
     const color = selected ? accent : colorOf(it.event || 'text');
     const lw = selected ? 2.5 : 1.25;
     const badge = it.hidden ? ` [+${it.hidden}]` : it.expanded ? ' [−]' : '';
@@ -229,6 +230,12 @@ export function drawSequence(
         ],
         { stroke: color, lineWidth: lw, dash: it.end ? [5, 3] : undefined },
       );
+      // The arrowhead back on the lifeline: a call with its return drawn
+      // as one row shows where it came back
+      if (it.duration !== undefined)
+        s.path([['M', x + 2, y + 4], ['L', x + 8, y + 1], ['L', x + 8, y + 7], ['Z']], {
+          fill: color,
+        });
     } else s.rect(x - 3, y - 3, 6, 6, { fill: color });
     const text = fit(s, it.text + badge, colW - 34, style);
     s.text(x + (it.arrow ? 28 : 7), y, text, {

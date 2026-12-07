@@ -80,6 +80,11 @@ export interface SeqItem {
   hidden: number; // children not drawn at this depth (expand to draw them)
   expanded: boolean;
   gap: number; // ns since the item above (NaN for the first)
+  // A call and its return drawn as one self-message: the time between
+  // them, and the return's text (else undefined)
+  duration?: number;
+  endText?: string;
+  endSeq?: number;
 }
 
 // A span drawn as an activation bar on the column of its receiver
@@ -96,7 +101,7 @@ export interface SequenceModel {
   participants: SeqParticipant[];
   items: SeqItem[];
   activations: SeqActivation[];
-  arrows: number; // arrows the window holds at this depth
+  arrows: number; // arrows the window holds at this depth (a call with its return as one)
   drawn: number; // of them drawn: the newest `limit` when there are more
   tooMany: boolean; // more than the limit: the newest drawn, the earlier left out
   minDepth: number;
@@ -425,6 +430,46 @@ export function buildSequence(
     prevTime = r.row.time;
   }
 
+  // A message to itself directly followed by its own end (a guest call and
+  // its return, nothing drawn between them) is one row: the call, with the
+  // time it took
+  {
+    const merged: SeqItem[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const b = items[i];
+      const e = items[i + 1];
+      if (
+        e &&
+        b.begin &&
+        e.end &&
+        b.span === e.span &&
+        b.arrow &&
+        e.arrow &&
+        b.from === b.to &&
+        e.from === b.from &&
+        e.to === b.to
+      ) {
+        const duration = e.time - b.time;
+        merged.push({
+          ...b,
+          text: `${b.text} · ${formatDuration(duration)}`,
+          duration,
+          endText: e.text,
+          endSeq: e.seq,
+        });
+        arrows--;
+        i++;
+        continue;
+      }
+      merged.push(b);
+    }
+    items = merged.map((it, i) => ({
+      ...it,
+      index: i,
+      gap: i === 0 ? NaN : it.time - merged[i - 1].time,
+    }));
+  }
+
   // Past the limit only the newest `limit` arrows are drawn (the records
   // from the first of them on): the earlier ones are left out
   let drawn = arrows;
@@ -438,23 +483,35 @@ export function buildSequence(
       gap: i === 0 ? NaN : it.gap,
     }));
     drawn = o.limit;
-    // Only the columns the drawn records use, in their order
+  }
+
+  // Only the columns an arrow drawn uses, in their order: a participant
+  // with nothing but notes (an idle target) takes no width, its notes left
+  // out (unless no arrow is drawn at all)
+  {
     const keep = participants.map(() => -1);
-    for (const it of items) for (const p of [it.from, it.to]) if (p >= 0) keep[p] = 0;
+    const anyArrow = items.some((it) => it.arrow);
+    for (const it of items)
+      if (it.arrow || !anyArrow) for (const p of [it.from, it.to]) if (p >= 0) keep[p] = 0;
     const order = [...keep.keys()].filter((p) => keep[p] >= 0);
     order.forEach((p, i) => (keep[p] = i));
     participants = order.map((p) => participants[p]);
-    for (const it of items) {
-      it.from = it.from >= 0 ? keep[it.from] : -1;
-      it.to = it.to >= 0 ? keep[it.to] : -1;
-    }
+    const shown = items.filter((it) => [it.from, it.to].some((p) => p >= 0 && keep[p] >= 0));
+    items = shown.map((it, i) => ({
+      ...it,
+      index: i,
+      from: it.from >= 0 ? keep[it.from] : -1,
+      to: it.to >= 0 ? keep[it.to] : -1,
+      gap: i === 0 ? NaN : it.time - shown[i - 1].time,
+    }));
   }
 
-  // Activations: a span's begin to its end, on the receiver's column
+  // Activations: a span's begin to its end, on the receiver's column (a
+  // call drawn with its return as one row has none)
   const activations: SeqActivation[] = [];
   const open = new Map<number, SeqItem>();
   for (const it of items) {
-    if (it.begin) open.set(it.span, it);
+    if (it.begin && it.duration === undefined) open.set(it.span, it);
     else if (it.end && open.has(it.span)) {
       const b = open.get(it.span)!;
       open.delete(it.span);
@@ -468,12 +525,34 @@ export function buildSequence(
       });
     }
   }
+  // A span whose end is not drawn (still open, past the window, or left
+  // out by a filter) lasts until the next row on its column that is not
+  // nested in it, else to the last row: activations whose ends were
+  // filtered out never stack up
+  const spanParentOf = new Map<number, number>();
+  for (const it of items) if (it.begin) spanParentOf.set(it.span, it.parent);
+  // Whether a span is `outer` or nests (at any depth) in it
+  const under = (span: number, outer: number): boolean => {
+    for (let p = span, guard = 0; p && guard < 64; guard++) {
+      if (p === outer) return true;
+      p = spanParentOf.get(p) ?? 0;
+    }
+    return false;
+  };
   for (const b of open.values()) {
     const col = b.to >= 0 ? b.to : b.from;
+    let last = items.length - 1;
+    for (let k = b.index + 1; k < items.length; k++) {
+      const q = items[k];
+      if (q.from !== col && q.to !== col) continue;
+      if (q.span === b.span || under(q.parent, b.span)) continue;
+      last = k - 1;
+      break;
+    }
     activations.push({
       participant: col,
       first: b.index,
-      last: Math.max(b.index, items.length - 1),
+      last: Math.max(b.index, last),
       span: b.span,
       level: 0,
     });
@@ -503,6 +582,11 @@ export function buildSequence(
     t1: items.length ? items[items.length - 1].time : NaN,
     events: [...new Set(['text', ...meta.sites.map((s) => s.event || 'text')])].sort(),
   };
+}
+
+// A duration in guest time as short text ("17 µs")
+export function formatDuration(ns: number): string {
+  return formatGap(ns).slice(1);
 }
 
 // A gap in guest time as short text ("+1.2 ms")

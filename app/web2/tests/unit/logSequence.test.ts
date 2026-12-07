@@ -291,4 +291,124 @@ describe('sequence: guest calls and contain rules', () => {
     // Every declared event is in the colours' domain
     expect(deep.events).toEqual(expect.arrayContaining(['scsi_call', 'cmd', 'done', 'select']));
   });
+  // A store of the given records (site, source, span, time, values)
+  function storeOf(recs: [SiteInfo, number, number, number, (number | string)[]][]): LogStore {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [CALL_B, CALL_E, SEL, CMD_B, CMD_E, NOTE]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.debug.logpoints.entries[0]', cls: 'logpoint' }));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    for (const [site, source, span, time, values] of recs)
+      store.ingest(
+        w.record(
+          { site: site.id, source, span, parent: 0, level: 2, pc: 0, instr: time, time, values },
+          site.fields,
+        ),
+      );
+    return store;
+  }
+  // A record on a target alone (no sender): a note on its column
+  const NOTE: SiteInfo = {
+    ...SEL,
+    id: 6,
+    event: 'phase',
+    tmpl: 'phase',
+    from: '',
+    to: 'target',
+    fields: [f('target')],
+  };
+
+  it('draws a call directly followed by its return as one row with its duration', async () => {
+    const store = storeOf([
+      [CALL_B, 1, 1, 100, ['5']],
+      [CALL_E, 1, 1, 117, ['5']],
+      [CALL_B, 1, 2, 1000, ['5']],
+      [CALL_E, 1, 2, 1017, ['5']],
+    ]);
+    const meta = store.meta();
+    const spans = await store.spansIn({
+      t0: 0,
+      t1: 2000,
+      streams: callStreams(meta, profile),
+      limit: 100,
+      withValues: true,
+    });
+    const m = buildSequence(callRows(spans, 2000), meta, profile, {
+      depth: 0,
+      expanded: new Set(),
+      limit: 400,
+    });
+    expect(m.items).toHaveLength(2);
+    expect(m.items[0].text).toBe('scsi_call SCSIRead · 17 ns');
+    expect(m.items[0].duration).toBe(17);
+    expect(m.items[0].endText).toBe('return');
+    expect(m.items[1].gap).toBe(900);
+    expect(m.arrows).toBe(2);
+    expect(m.activations).toHaveLength(0);
+  });
+
+  it('closes a span whose end was filtered out at the next row on its column', async () => {
+    const store = storeOf([
+      [CMD_B, 2, 1, 100, [7, 0]],
+      [CMD_E, 2, 1, 150, [7, 0]],
+      [CMD_B, 2, 2, 200, [7, 0]],
+      [CMD_E, 2, 2, 250, [7, 0]],
+      [CMD_B, 2, 3, 300, [7, 0]],
+      [CMD_E, 2, 3, 350, [7, 0]],
+    ]);
+    const meta = store.meta();
+    const cmd = meta.streams.find((st) => st.site === CMD_B.id)!.id;
+    // The commands alone, as the event filter asks
+    const { rows } = await store.sequence({ t0: 0, t1: 1000, limit: 100, streams: [cmd] });
+    const m = buildSequence(rows, meta, null, { depth: 0, expanded: new Set(), limit: 400 });
+    expect(m.items).toHaveLength(3);
+    // No activation stacks on another: each ends where the next begins
+    expect(m.activations.map((a) => [a.first, a.last, a.level])).toEqual([
+      [0, 0, 0],
+      [1, 1, 0],
+      [2, 2, 0],
+    ]);
+  });
+
+  it('leaves out a participant with no arrow drawn', async () => {
+    const store = storeOf([
+      [CMD_B, 2, 1, 100, [7, 0]],
+      [CMD_E, 2, 1, 150, [7, 0]],
+      [NOTE, 2, 0, 200, [3]],
+    ]);
+    const meta = store.meta();
+    const { rows } = await store.sequence({ t0: 0, t1: 1000, limit: 100 });
+    const m = buildSequence(rows, meta, null, { depth: 0, expanded: new Set(), limit: 400 });
+    expect(m.participants.map((p) => p.label)).toEqual(['Mac (ID 7)', 'target 0']);
+    expect(m.items.some((i) => i.event === 'phase')).toBe(false);
+  });
+
+  it("matches the text filter on the record's text as shown or as written", async () => {
+    const store = storeOf([
+      [CALL_B, 1, 1, 100, ['5']],
+      [CALL_E, 1, 1, 117, ['5']],
+    ]);
+    const shown = await store.rows({
+      text: 'scsiread',
+      names: profile.names,
+      limit: 10,
+      anchor: 'start',
+    });
+    expect(shown.map((r) => r.time)).toEqual([100]);
+    const none = await store.rows({ text: 'scsiread', limit: 10, anchor: 'start' });
+    expect(none).toHaveLength(0);
+    const raw = await store.rows({
+      text: 'pc 5',
+      names: profile.names,
+      limit: 10,
+      anchor: 'start',
+    });
+    expect(raw.map((r) => r.time)).toEqual([100]);
+    const cols = await store.columns({
+      streams: store.meta().streams.map((st) => st.id),
+      text: 'scsiread',
+      names: profile.names,
+    });
+    expect(cols.length).toBe(1);
+  });
 });

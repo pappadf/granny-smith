@@ -72,6 +72,8 @@
   $effect(() => {
     void streamKey;
     void logFilter.text;
+    // A profile's display names change what the text filter matches
+    void logViews.loaded;
     void logFilter.maxLevel;
     void logViews.window;
     void logViews.live;

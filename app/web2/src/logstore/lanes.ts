@@ -25,7 +25,7 @@ import {
   type MarkerRule,
   type Profile,
 } from './profile';
-import { formatValue, renderText } from './render';
+import { formatValue, textMatches, type DisplayNames } from './render';
 import type { SpanQuery, SpanRow, StreamWindow, WindowQuery } from './store';
 import { tupleFields, type Binned } from './rollup';
 import {
@@ -487,6 +487,9 @@ export interface TimelineModel {
   nest: Map<string, string>;
   legend: Map<string, string>; // colour key -> legend label
   domain: ColorDomain; // what the colours are chosen against
+  // Under a level or text filter, more records matched than were asked
+  // for: the earliest are drawn
+  capped?: boolean;
 }
 
 // What a window's queries answered
@@ -501,14 +504,23 @@ export interface TimelineInput {
   // which the rollup cannot know (it adds a value's time at the next change)
   last?: Row[];
   // Which raw records are drawn (the panel's level and text filters);
-  // density from the rollups cannot be filtered so
+  // under them no stream answers from its rollup (fetchTimeline)
   match?: RowMatch;
+  // Under a filter, more records matched than the queries answered with
+  capped?: boolean;
 }
 
 // The level and text filters as the Timeline applies them to raw records
 export interface RowMatch {
   maxLevel?: number;
   text?: string; // a substring of the record's text, case-insensitive
+  names?: DisplayNames; // display names the text also matches with (textMatches)
+}
+
+// Whether the level or text filter is set: the rollups' counts cannot
+// honour it, so only raw records are drawn
+export function filtering(m: RowMatch | undefined): boolean {
+  return !!m && (m.maxLevel !== undefined || !!m.text);
 }
 
 // Whether a record passes the level and text filters
@@ -521,9 +533,7 @@ export function rowMatches(
   if (!m) return true;
   if (m.maxLevel !== undefined && level > m.maxLevel) return false;
   if (!m.text) return true;
-  return renderText(site, values ?? [])
-    .toLowerCase()
-    .includes(m.text.toLowerCase());
+  return textMatches(site, values ?? [], m.text.toLowerCase(), m.names);
 }
 
 // A bar's label without a template: its event and its main field's value
@@ -588,6 +598,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     nest: new Map(),
     legend: new Map(),
     domain: plan.colors,
+    capped: input.capped,
   };
   const { t0, t1 } = input;
   const end = Math.min(t1, Number.isFinite(input.now) ? input.now : t1);
@@ -1303,8 +1314,11 @@ export interface TimelineQueries {
 
 // Asks the store for a window: each stream's rows (or its rollup past
 // `limit`), the spans of the span streams that answered with rows, and the
-// newest record of each state stream that answered from its rollup; `match`
-// (the level and text filters) is handed on to buildTimeline
+// newest record of each state stream that answered from its rollup.  Under
+// a level or text filter (`match`) every stream answers with its matching
+// raw records only (a state's with the record after each: a change the
+// filters leave out still ends a run), capped at `limit` each and `total` in all, as the
+// rollups cannot be filtered; `match` is handed on to buildTimeline
 export async function fetchTimeline(
   q: TimelineQueries,
   plan: LanePlan,
@@ -1315,17 +1329,34 @@ export async function fetchTimeline(
 ): Promise<TimelineInput> {
   // Only a state's or a counter's value at t0 is drawn
   const prior: number[] = [];
-  for (const [id, ls] of plan.streams)
+  const states: number[] = [];
+  for (const [id, ls] of plan.streams) {
     if (ls.draw === 'state' || ls.draw === 'counter') prior.push(id);
-  const windows = await q.window({
+    if (ls.draw === 'state') states.push(id);
+  }
+  const filtered = filtering(o.match);
+  const all = queryStreams(plan);
+  const base = {
     t0,
     t1,
-    streams: queryStreams(plan),
     limit: o.limit,
     binWidth: Math.max(1, o.binWidth),
     total: o.total,
     prior,
-  });
+  };
+  // Under a filter the lanes' streams answer with their matching records
+  // alone; the markers and the frames are landmarks, never filtered, and
+  // asked for apart so they never take the lanes' share of the rows
+  const lanes = all.filter((id) => plan.streams.has(id));
+  const landmarks = all.filter((id) => !plan.streams.has(id));
+  const windows = !filtered
+    ? await q.window({ ...base, streams: all })
+    : [
+        ...(lanes.length
+          ? await q.window({ ...base, streams: lanes, match: o.match, runs: states })
+          : []),
+        ...(landmarks.length ? await q.window({ ...base, streams: landmarks }) : []),
+      ];
   const begins = windows
     .filter((w) => w.rows && plan.streams.get(w.stream)?.draw === 'span')
     .map((w) => w.stream);
@@ -1352,7 +1383,9 @@ export async function fetchTimeline(
         .map((w) => w.prior)
         .filter((r): r is Row => !!r)
     : [];
-  return { t0, t1, now, windows, spans, last, match: o.match };
+  const capped =
+    filtered && (windows.some((w) => w.capped) || spans.length >= o.spanLimit) ? true : undefined;
+  return { t0, t1, now, windows, spans, last, match: o.match, capped };
 }
 
 // The records a window draws: its raw records (a state's runs, a counter's

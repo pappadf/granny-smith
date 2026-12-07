@@ -12,14 +12,17 @@
   // them all, still following); any zoom or pan sets the shared window
   // (paused).  Wheel zooms, drag or the arrow keys pan, shift-drag selects
   // a range for its totals, click selects a mark (linked with the other
-  // views), hover shows the record and the screen at that time.  Lanes
-  // with nothing in the window (idle) are hidden unless asked for.  A drag
-  // never selects the page's text.  The panel's filters apply: lanes only
-  // for the streams the class, source and event filters let through, raw
-  // records only where they match the level and text filters (density
-  // from the rollups follows the streams alone).  The window's time shows
-  // in the panel's scope control and the records drawn in its status line;
-  // the legend folds into Legend ▾.
+  // views), hover shows the record and the screen at that time over a
+  // mark, and the time on the axis anywhere.  Lanes with nothing in the
+  // window (idle) are hidden unless asked for.  A drag never selects the
+  // page's text.  The panel's filters apply: lanes only for the streams
+  // the class, source and event filters let through, and under a level or
+  // text filter only the matching raw records (never density from the
+  // rollups, which cannot be filtered; past the rows asked for, the
+  // earliest, with a note).  The window's time shows in the panel's scope
+  // control and the records drawn in its status line; the legend folds
+  // into Legend ▾, and in a narrow panel the idle lanes' toggle and the
+  // image menu into ⋯.
   import {
     darkTheme,
     downloadBlob,
@@ -34,8 +37,9 @@
   import Button from '@/components/ui/Button.svelte';
   import Checkbox from '@/components/ui/Checkbox.svelte';
   import Hint from '@/components/ui/Hint.svelte';
+  import IconButton from '@/components/ui/IconButton.svelte';
   import Modal from '@/components/common/Modal.svelte';
-  import { openContextMenu } from '@/components/common/ContextMenu.svelte';
+  import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
   import {
     activeProfile,
@@ -49,7 +53,7 @@
     setLogWindow,
     shownWindow,
   } from '@/state/logViews.svelte';
-  import { filteredStreams, rowFilter } from './logFilter.svelte';
+  import { filteredStreams, formatCount, rowFilter } from './logFilter.svelte';
   import { logFrames, frameAt } from '@/state/logFrames.svelte';
   import { resolved } from '@/state/appearance.svelte';
   import { readToken } from '@/lib/tokens';
@@ -292,10 +296,19 @@
     geom = drawTimeline(s, scene(), { theme, legend: legendOpen, full: false });
   }
 
+  // The records drawn in the window: under a level or text filter only
+  // matching ones (no density is drawn then)
+  const drawnCount = $derived(model ? drawnRecords(model, modelWin.t0, modelWin.t1) : 0);
+
   // The status line: the records drawn in the window, as each answer lands
+  // (`+` when a filter matched more than were asked for)
   $effect(() => {
-    if (model) setInView(drawnRecords(model, modelWin.t0, modelWin.t1), 'records');
+    if (model) setInView(drawnCount, drawnCount === 1 ? 'record' : 'records', !!model.capped);
   });
+
+  // A narrow panel: the idle lanes' toggle and the image menu fold into ⋯
+  const COMPACT_WIDTH = 460;
+  const compact = $derived(width > 0 && width < COMPACT_WIDTH);
 
   // --- Legend -------------------------------------------------------------------
 
@@ -516,8 +529,9 @@
 
   // --- Tooltip -----------------------------------------------------------------
 
+  // The hover's record (nothing over empty space: the axis shows the time)
   const tip = $derived.by(() => {
-    if (!hover || !meta || !plan) return null;
+    if (!hover || !meta || !plan || !hover.datum) return null;
     const d = hover.datum;
     const lines: string[] = [];
     let title = `${formatTime(hover.time)} s`;
@@ -625,29 +639,51 @@
     else downloadBlob(await exportPng(fn, opts, 2), `${name}.png`);
   }
 
+  // The image menu's items: the formats (named in full when `full`, in
+  // the ⋯ menu) and the export options
+  function imageItems(full = false): ContextMenuItem[] {
+    return [
+      {
+        label: full ? 'Save image as SVG' : 'SVG',
+        icon: 'download',
+        action: () => void save('svg'),
+      },
+      {
+        label: full ? 'Save image as PNG' : 'PNG',
+        icon: 'download',
+        action: () => void save('png'),
+      },
+      { sep: true },
+      { label: 'Dark', checked: exportDark, action: () => (exportDark = !exportDark) },
+      {
+        label: 'Transparent background',
+        checked: exportTransparent,
+        action: () => (exportTransparent = !exportTransparent),
+      },
+      {
+        label: 'Title and legend',
+        checked: exportGuides,
+        action: () => (exportGuides = !exportGuides),
+      },
+    ];
+  }
+
   // The image menu: the formats and the export options
   function exportMenu(ev: MouseEvent): void {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(
-      [
-        { label: 'SVG', icon: 'download', action: () => void save('svg') },
-        { label: 'PNG', icon: 'download', action: () => void save('png') },
-        { sep: true },
-        { label: 'Dark', checked: exportDark, action: () => (exportDark = !exportDark) },
-        {
-          label: 'Transparent background',
-          checked: exportTransparent,
-          action: () => (exportTransparent = !exportTransparent),
-        },
-        {
-          label: 'Title and legend',
-          checked: exportGuides,
-          action: () => (exportGuides = !exportGuides),
-        },
-      ],
-      r.left,
-      r.bottom,
-    );
+    openContextMenu(imageItems(), r.left, r.bottom);
+  }
+
+  // The ⋯ menu of a narrow panel: the idle lanes' toggle and the image menu
+  function moreMenu(ev: MouseEvent): void {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const idleItems: ContextMenuItem[] = idle.size
+      ? [
+          { label: 'Show idle lanes', checked: showIdle, action: () => (showIdle = !showIdle) },
+          { sep: true },
+        ]
+      : [];
+    openContextMenu([...idleItems, ...imageItems(true)], r.left, r.bottom);
   }
 
   // The help popover, anchored under its button: what the pointer and the keys do
@@ -667,9 +703,23 @@
 
 <div class="log-timeline">
   <div class="tl-bar" role="toolbar" aria-label="Timeline">
-    <Button size="sm" onclick={() => zoom(0.5)} aria-label="Zoom in" title="Zoom in (+)">+</Button>
-    <Button size="sm" onclick={() => zoom(2)} aria-label="Zoom out" title="Zoom out (−)">−</Button>
-    <Button size="sm" onclick={fitAll} aria-label="Fit all" title="Show every record held">
+    <Button
+      size="sm"
+      onclick={() => zoom(0.5)}
+      aria-label="Zoom the timeline in"
+      title="Zoom the timeline in (+)"
+    >
+      +
+    </Button>
+    <Button
+      size="sm"
+      onclick={() => zoom(2)}
+      aria-label="Zoom the timeline out"
+      title="Zoom the timeline out (−)"
+    >
+      −
+    </Button>
+    <Button size="sm" onclick={fitAll} aria-label="Fit the timeline" title="Show every record held">
       Fit
     </Button>
     <span class="grow"></span>
@@ -684,7 +734,7 @@
         Legend&nbsp;<span aria-hidden="true">{legendOpen ? '▴' : '▾'}</span>
       </Button>
     {/if}
-    {#if idle.size}
+    {#if idle.size && !compact}
       <Checkbox
         size="sm"
         bind:checked={showIdle}
@@ -705,15 +755,32 @@
     >
       ?
     </Button>
-    <Button
-      size="sm"
-      onclick={exportMenu}
-      aria-haspopup="menu"
-      title="Save the visible window as an image"
-    >
-      Image&nbsp;<span aria-hidden="true">▾</span>
-    </Button>
+    {#if compact}
+      <IconButton
+        size="sm"
+        tone="panel"
+        icon="ellipsis"
+        label="More timeline actions"
+        title="Show idle lanes, save the window as an image"
+        aria-haspopup="menu"
+        onclick={moreMenu}
+      />
+    {:else}
+      <Button
+        size="sm"
+        onclick={exportMenu}
+        aria-haspopup="menu"
+        title="Save the visible window as an image"
+      >
+        Image&nbsp;<span aria-hidden="true">▾</span>
+      </Button>
+    {/if}
   </div>
+  {#if model?.capped}
+    <div class="tl-note" role="status">
+      Showing the first {formatCount(drawnCount)} matching records — narrow the window to see the rest
+    </div>
+  {/if}
   <Modal
     open={helpOpen}
     variant="popover"
@@ -776,6 +843,16 @@
           class="tl-cursor"
           style="left: {hover.x}px; top: {geom.plot.y}px; height: {geom.plot.h}px"
         ></div>
+        <!-- The pointer's time, on the axis -->
+        <div
+          class="tl-cursor-time"
+          style="left: {Math.max(
+            geom.plot.x,
+            Math.min(hover.x, geom.plot.x + geom.plot.w),
+          )}px; top: {geom.plot.y}px"
+        >
+          {formatTime(hover.time)} s
+        </div>
       {/if}
       {#if tip && hover}
         <div
@@ -913,6 +990,25 @@
     right: 0;
     width: var(--gs-space-3);
     overflow-y: auto;
+  }
+  .tl-note {
+    padding: var(--gs-space-0-5) var(--gs-space-2);
+    border-bottom: var(--gs-border-width) solid var(--gs-border-subtle);
+    color: var(--gs-text-muted);
+    font-size: var(--gs-font-size-xs);
+  }
+  .tl-cursor-time {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    padding: 0 var(--gs-space-1);
+    background: var(--gs-surface-app);
+    border: var(--gs-border-width) solid var(--gs-border-subtle);
+    border-radius: var(--gs-radius-sm);
+    color: var(--gs-text-muted);
+    font-family: var(--gs-font-mono);
+    font-size: var(--gs-font-size-xs);
+    white-space: nowrap;
+    pointer-events: none;
   }
   .tl-cursor {
     position: absolute;

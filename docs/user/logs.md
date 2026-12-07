@@ -71,23 +71,27 @@ checkpoint keep them, and a restart keeps the records collected so far.
 Open the **Logs** tab in the bottom panel. The panel has four parts.
 
 **In the panel's tab strip**, beside the tabs, the actions that hold for
-every view (in a narrow panel they fold into the strip's **⋯** menu):
+every view. In a narrow panel **Export** moves into **⋯** first, then the
+time control shortens (**● Live**, or a held range such as
+`21.5–23.4 s` with its **✕**); it never folds away, since it says what
+every view covers.
 
 | Control | What it does |
 |---|---|
-| **● Live · last 2 s** ▾, or a time range | Which stretch of guest time every view shows. While the views follow the newest records it reads **● Live** and how much they follow (**last 2 s**, **everything**); its menu offers **Last 1 s**, **Last 2 s**, **Last 10 s**, **Last minute** and **Everything**. Once you zoom or pan the Timeline it shows the window held instead, in seconds with its length: `215.04 – 241.10 s (26.1 s)`; hover it for the exact times. Its **✕**, or **Back to live** in its menu, follows the newest records again |
-| **Export** ▾ | Saves the records the filters select, over the stretch of time shown, as CSV, JSON lines or a Perfetto trace (section 11) |
-| **⋯** | **Storage…** (how much is kept, section 9) and **Clear records…** |
+| **● Live · last 10 s** ▾, or a time range | Which stretch of guest time every view (the Table, the Timeline, the Sequence view and the Pivot) and every export covers. While the views follow the newest records it reads **● Live** and how much they follow (**last 10 s** at first, or **everything**); its menu offers **Last 1 s**, **Last 2 s**, **Last 10 s**, **Last minute** and **Everything** (every record held). Once you zoom or pan the Timeline it shows the window held instead, in seconds with its length: `215.04 – 241.10 s (26.1 s)`; hover it for the exact times. Its **✕**, **Back to live** in its menu, or **Back to live** in the status line follows the newest records again |
+| **Export** ▾ | Saves the records the filters select, over the time shown, as CSV, JSON lines or a Perfetto trace (section 11) |
+| **⋯** | **Storage…** (how much is kept, section 9) and **Clear records…** (and, in a narrow panel, the export formats) |
 
-**Along the top of the panel:**
+**Along the top of the panel** (in a wide panel the filters share this
+row; otherwise they are on the row under it):
 
 | Control | What it does |
 |---|---|
 | **Table**, **Timeline**, **Sequence**, **Pivot** | The four views of the same records (a list to choose from in a narrow panel) |
 | **Profile:** *name* ▾ | Loads a ready-made set of levels, logpoints and view rules for one question; shows the loaded profile, or *none* |
-| **Levels…** | Opens and closes the Levels drawer on the right (section 3.1); the number beside it counts the classes of this machine set above 0 |
+| **Levels…** | Opens and closes the Levels drawer on the right (section 3.1); the number in the badge beside it counts the classes of this machine set above 0 |
 
-**The filters**, under it, hold for every view and for the exports:
+**The filters** hold for every view and for the exports:
 
 | Control | What it does |
 |---|---|
@@ -96,16 +100,21 @@ every view (in a narrow panel they fold into the strip's **⋯** menu):
 | **Any level** | Only records at or below a level (**≤ 3 · Commands**) |
 | **Clear** | Shown while any filter is set: clears them all |
 
+The controls shrink rather than wrap onto a second line.
+
 A filter that is set is drawn in the accent colour. In a narrow panel the
 text field stays and the four lists move behind a **Filter** ▾ button
 (with the number set beside it).
 
 **The status line**, at the foot of every view, says how much the view
-shows (`117 records in window`, or `2,394 records shown` while live; the
-Sequence view counts arrows, the Timeline bars and ticks; a `+` means the
-view holds no more), how many records the store holds (`11,876 held`),
-how much memory they take (`0.8 MB`), and anything the view adds (the
-Table *holding still*). **Storage** opens the Storage dialog.
+shows over the time it covers (`1,234 records in the last 10 s` while
+live, `652 records in window` with a window held, `… in all` under
+**Everything**; the Sequence view counts arrows, `400 of 546 arrows` when
+it draws only some, the Timeline the records it draws; a `+` means the view
+holds no more), how many records the store holds (`22,576 held`), how
+much memory they take (`0.8 MB`), and anything the view adds (the Table
+*holding still*). While a window is held it also offers **Back to
+live**. **Storage** opens the Storage dialog.
 
 The fastest way to see something:
 
@@ -131,7 +140,10 @@ part is a row with the part's own level, and under it the number of its
 classes and how many of them have a level of their own; click the part's
 name to open or close it. Its classes are listed under it, indented, each
 with its level and a **Terminal** tick. Classes that belong to no part are
-under **Other**. Parts with a level above 0 come first and start open.
+under **Other**. Parts with a level above 0 come first and start open. A
+part whose only class has the part's name (**scsi_bus**) is one row, the
+class's, whose **⋯** menu also clears the part's level. Long names wrap
+rather than being cut.
 
 The list shows what the running machine has (before a machine is booted it
 is empty); tick **All models** to list every class the emulator knows. The
@@ -256,11 +268,18 @@ bottom again).
   focus. The selection is shared with the Timeline and the Sequence view.
   While live, a selected row holds the table still, so it stays in view;
   **Jump to newest** follows the newest records again.
-- The table shows up to 20,000 records at a time: the newest, or, when
-  the scope control shows a time range instead of **● Live**, that
-  range's. The status line says how many are shown (counts are written
-  `2,394`), and *holding still* while a selected row or a scroll keeps
-  the table where it is.
+- The table covers the time the scope control shows, like every view:
+  while live, the newest stretch it follows (**last 10 s** at first, or
+  every record held under **Everything**); with a time range held, that
+  range. It shows up to 20,000 records of it at a time (the newest while
+  live, the earliest of a held range). The status line says how many are
+  shown (counts are written `2,394`), and *holding still* while a
+  selected row or a scroll keeps the table where it is.
+- When nothing shows in the time covered, the table says why: *Nothing
+  was recorded in this stretch*, *No records match the filters*, or, when
+  the store dropped records of that time to stay within its budget
+  (section 9), that they were dropped. **Back to live** (with a range
+  held) and **Fit** (every record held) are offered beside it.
 
 ## 5. The Timeline
 
@@ -290,16 +309,22 @@ The colours' key is under **Legend** ▾, open when it has eight entries or
 fewer.
 
 Zoomed out, a lane that has too many records to draw one by one shows
-their density instead, from counts the store keeps for the whole run.
+their density instead, from counts the store keeps for the whole run
+(not while a level or text filter is set: see **Filters** below).
 Lanes with nothing in the stretch shown are hidden; tick **Show idle
 lanes** to see them all.
 
 **Filters.** The panel's filters apply here too: only the sources and
 events the class, source and event filters let through have lanes, and
-only the records matching the level and text filters are drawn. Density
-counts every record of its lane, as the store's counts cannot be searched
-by text or level. Clicks, key presses and the Screen lane stay, as
-landmarks.
+only the records matching the level and text filters are drawn. The text
+filter finds a record by its text as the core wrote it or as the Table
+shows it, with the loaded profile's names (`SCSIRead` and `5` alike).
+While a level or text filter is set, no lane shows density (the store's
+counts cannot be searched by text or level): every lane draws its
+matching records one by one, a state's runs included, the earliest first.
+When more match than the Timeline draws at once, a note says so above
+the lanes (`Showing the first 4,812 matching records`): zoom in to see
+the rest. Clicks, key presses and the Screen lane stay, as landmarks.
 
 To move around:
 
@@ -315,20 +340,28 @@ To move around:
 of time and the scope control in the panel's tab strip shows it
 instead of **● Live**. The other
 views use it too: the Table shows that stretch's records, and the
-Sequence view and the Pivot cover the same time. The line under the
-lanes counts the records drawn.
+Sequence view and the Pivot cover the same time. The status line counts
+the records drawn: each bar, tick, state run and counter point once, and
+the records a density bin stands for (never more than the filters let
+through).
 
-Hover a bar or tick to see its record; click it to select it.
-**Image** ▾ saves the visible window as SVG or PNG.
+Hover a bar or tick to see its record (and the screen at that time);
+anywhere over the lanes, the time under the pointer shows on the axis.
+Click a mark to select it. **Image** ▾ saves the visible window as SVG or
+PNG. In a narrow panel **Show idle lanes** and **Image** move into the
+toolbar's **⋯** menu.
 
 ## 6. The Sequence view
 
 The Sequence view draws who sent what to whom, as a ladder: a column per
 participant (a SCSI initiator and its targets, the AppleTalk nodes on the
-cable) and an arrow per message, top to bottom in time. It covers the same
-stretch of time as the Timeline, and the panel's filters apply: arrows only
-for the events they let through, and only the records matching the level
-and text filters. The line under the ladder counts the arrows.
+cable) and an arrow per message, top to bottom in time. It covers the
+same stretch of time as the other views (while live, the stretch the
+scope control follows: **Last 2 s** shows the last two seconds), and the
+panel's filters apply: arrows only for the events they let through, and
+only the records matching the level and text filters. Only the
+participants with an arrow in the stretch get a column. The status line
+counts the arrows drawn (`57 arrows`, `400 of 3,211 arrows`).
 
 - Messages nest: an AppleTalk AFP call contains the ASP command that
   carries it, which contains ATP transactions, which contain LocalTalk
@@ -337,13 +370,19 @@ and text filters. The line under the ladder counts the arrows.
   to expand or fold the arrows inside it alone, and to select it.
 - A reply (the end of a span, such as a SCSI command's `done`) is a
   dashed arrow back; arrows are coloured by their event, not by success.
+  A bar on the receiver's line runs from a span's beginning to its end;
+  when the end is not drawn (a filter left it out), the bar stops at the
+  next arrow on that line.
 - **Time** can be **To scale** (gaps between arrows show real time) or
   **Compressed** (arrows evenly spaced).
 - A profile's guest calls (scsi-stack's `_SCSIDispatch`) appear on a
   **Guest calls** column as self-messages, with the bus commands each call
-  caused nested under it.
-- While live, if the stretch shown holds no messages, the view shows the
-  newest 100 instead and says so.
+  caused nested under it. A call whose return comes next, with nothing
+  drawn between, is one row with the time it took (`scsi_call SCSIRead ·
+  17 µs`); hover it for the return.
+- While live, if the stretch shown holds no messages and no guest calls,
+  the view shows the newest 100 messages instead and says so above the
+  ladder.
 - If the stretch holds more than 400 arrows, the view draws the newest 400
   and says so above the ladder (`400 of 3,211 · earlier ↑`): zoom the
   Timeline in, or reduce the depth, to see the earlier ones.
@@ -353,13 +392,17 @@ and text filters. The line under the ladder counts the arrows.
 
 The Pivot counts, sums and averages records, as a table or a chart. It
 reads the loaded profile's records (without a profile, every record) that
-the panel's filters let through, in the Timeline's stretch of time (the
-whole store while live). The line under it counts the records it read.
+the panel's filters let through, over the stretch of time the other views
+show (while live, the stretch the scope control follows; **Everything**
+for the whole store). The status line counts the records it read.
 
 - It opens counting the records by event (rows) and class (columns).
 - **Fields** lists the attributes (the time, class, source, event, level,
-  and every field); in a narrow panel it starts folded, and its button
-  unfolds it. Drag fields to **Columns** and **Rows** (or use their
+  and every field). In a panel narrower than 700 pixels it folds, each
+  time the panel becomes that narrow, and sits above the table when
+  unfolded; its button unfolds and folds it. A table wider than the panel
+  scrolls sideways, and **Columns** and **Rows** wrap their fields under
+  their headings. Drag fields to **Columns** and **Rows** (or use their
   **Add…** pickers), and choose what to show and of what (**Count**, a sum
   or average of a numeric field). The sort button beside each (A→Z, 9→1…)
   says in its tooltip how it sorts.
@@ -446,7 +489,9 @@ behind the Timeline's density and the Pivot's time bins cover the whole
 run even after the records themselves are gone.
 
 **Storage** also lists each stream (one source's records of one event; a
-free-text stream is named by the place in the emulator that logged it)
+free-text stream is marked *(text)* and named by the place in the
+emulator's source that logged it, `(text) scsi_bus.c:123`, a long path
+cut in its middle; hover it for the whole place)
 with how many records it sent, how many are held, how many were dropped
 to stay within the budget. Tick **Keep counts only** on a stream you only
 want counted (the video frames, say): its records are not kept, only
@@ -492,10 +537,12 @@ See [Debugger](debugger.md) for logpoints in general.
 
 ## 11. Exporting
 
-**Export** ▾, in the panel's tab strip, saves the records the panel's
-filters select (the menu says *(filtered)* when some are set), over the
-time range the scope control shows (or everything the store holds while
-live):
+**Export** ▾, in the panel's tab strip (under **⋯** in a narrow panel),
+saves the records the panel's filters select (the menu says *(filtered)*
+when some are set), over the time the scope control shows, as every view
+does: while live, the newest stretch it follows (**last 10 s** at first),
+up to the moment you export; under **Everything**, every record the store
+holds; with a range held, that range:
 
 - **CSV**: one line per record: the instruction count, the time in
   seconds, the class, the source, the event, its kind, the level, the pc,
