@@ -4,10 +4,12 @@
 // click and range selection are computed from what is on screen.
 
 import {
+  CATEGORICAL,
   CATEGORICAL_WIDE,
   contrastText,
   drawAxis,
   drawFrame,
+  mixColor,
   SvgSurface,
   tickStyle,
   timeScale,
@@ -129,9 +131,45 @@ export function assignSlots(keys: Iterable<string>, n: number): Map<string, numb
 }
 
 // The colours of one drawing: a value's from its field and the value alone,
-// a lane's (marks without a value) from its key alone
+// a lane's (marks without a value) from its key alone.  A state's value
+// keeps off the palette's red, which reads as an error, unless its name
+// (the profile's, when it names it) says it is one
 interface Colors {
-  of(key: string, lane: string): string;
+  of(key: string, lane: string, state?: boolean): string;
+}
+
+// The palette's red: an error's colour, kept for values named like one
+const ERROR_RED = CATEGORICAL[2];
+
+// Whether a value's name reads as an error ("error", "timeout", "failed")
+export function errorLike(value: string): boolean {
+  return /\b(err(or)?s?|fail(ed|ure)?|fault|abort(ed)?|time[ -]?out|timed out|reject(ed)?|bad|invalid|panic)\b/i.test(
+    value,
+  );
+}
+
+// A state value's palette slot: its own, moved off the red to the next
+// slot its field's other values do not hold when it is not an error, onto
+// the red when it is
+export function stateSlot(domain: ColorDomain, key: string, pal: readonly string[]): number {
+  const n = pal.length;
+  const red = pal.indexOf(ERROR_RED);
+  const slot = valueSlot(domain, key, n);
+  if (red < 0) return slot;
+  const i = key.indexOf('\u0001');
+  const value = i < 0 ? key : key.slice(i + 1);
+  if (errorLike(value)) return red;
+  if (slot !== red) return slot;
+  const used = new Set(
+    domainSlots(domain, n)
+      .values.get(i < 0 ? '' : key.slice(0, i))
+      ?.values(),
+  );
+  for (let k = 1; k < n; k++) {
+    const c = (red + k) % n;
+    if (!used.has(c)) return c;
+  }
+  return (red + 1) % n;
 }
 
 // Slots per colour domain and palette size, made once per plan
@@ -179,7 +217,8 @@ function colorsOf(scene: TimelineScene, theme: Theme): Colors {
   const domain = scene.model.domain;
   const lanes = domainSlots(domain, n).lanes;
   return {
-    of(key, lane) {
+    of(key, lane, state) {
+      if (key && state) return pal[stateSlot(domain, key, pal)];
       if (key) return pal[valueSlot(domain, key, n)];
       const base = baseOf(lane);
       return pal[lanes.get(base) ?? stableHash(`lane\u0001${base}`) % n];
@@ -190,12 +229,49 @@ function colorsOf(scene: TimelineScene, theme: Theme): Colors {
 // The legend: the colour keys the window's marks use
 export function legendOf(scene: TimelineScene, theme: Theme, colors?: Colors): LegendItem[] {
   const c = colors ?? colorsOf(scene, theme);
-  const used = new Set(scene.model.items.map((i) => i.color).filter(Boolean));
+  const used = new Map<string, boolean>(); // key -> a state's value
+  for (const it of scene.model.items)
+    if (it.color) used.set(it.color, (used.get(it.color) ?? false) || isStateMark(it));
   return [...scene.model.legend]
     .filter(([k]) => used.has(k))
     .sort((a, b) => a[1].localeCompare(b[1]))
-    .map(([k, label]) => ({ label, color: c.of(k, '') }));
+    .map(([k, label]) => ({ label, color: c.of(k, '', used.get(k)) }));
 }
+
+// Whether a mark is a run (or a density share) of a state's value
+function isStateMark(it: TItem): boolean {
+  return it.value !== undefined && it.type !== 'tick';
+}
+
+// A state's fill: its colour mixed toward the background, so runs of
+// ordinary values stay quiet beside the bars and ticks of events
+export function softFill(color: string, background: string): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+  if (!hex.test(color) || !hex.test(background)) return color;
+  return mixColor(color, background, 0.45);
+}
+
+// Text cut to a width, ending in an ellipsis; '' when not even one
+// character and the ellipsis fit
+export function fitLabel(
+  s: Pick<Surface, 'measureText'>,
+  text: string,
+  width: number,
+  style: Parameters<Surface['measureText']>[1],
+): string {
+  if (s.measureText(text, style) <= width) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (s.measureText(text.slice(0, mid) + '…', style) <= width) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo > 0 ? text.slice(0, lo).trimEnd() + '…' : '';
+}
+
+// Bars at least this wide carry their label (cut to fit)
+export const LABEL_MIN_W = 40;
 
 // Draws the timeline; `full` draws every row (an export), else the rows
 // below scene.scrollY that fit
@@ -292,7 +368,10 @@ export function drawTimeline(
     if (!g || it.t1 < t0 || it.t0 > t1 || g.y + g.h < plot.y || g.y > bottom) continue;
     const xa = x.map(Math.max(it.t0, t0));
     const xb = x.map(Math.min(it.t1, t1));
-    const fill = colors.of(it.color, it.lane);
+    const state = isStateMark(it);
+    const own = colors.of(it.color, it.lane, state);
+    const fill =
+      state && theme.background !== 'transparent' ? softFill(own, theme.background) : own;
     const selected =
       it.type !== 'density' &&
       ((sel.span !== null && sel.span !== 0 && it.span === sel.span) ||
@@ -322,10 +401,10 @@ export function drawTimeline(
     if (selected)
       s.rect(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2, { stroke: accent, lineWidth: 2 });
     marks.push({ ...bar, datum: { kind: 'item', item: it } });
-    if (it.label && bar.h >= theme.fontSize && bar.w > 24) {
-      const tw = s.measureText(it.label, style);
-      if (tw + 6 <= bar.w)
-        s.text(bar.x + 3, bar.y + bar.h / 2, it.label, {
+    if (it.label && bar.h >= theme.fontSize && bar.w >= LABEL_MIN_W) {
+      const text = fitLabel(s, it.label, bar.w - 6, style);
+      if (text)
+        s.text(bar.x + 3, bar.y + bar.h / 2, text, {
           ...style,
           color: contrastText(fill),
           baseline: 'middle',

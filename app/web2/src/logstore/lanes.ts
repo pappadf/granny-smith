@@ -5,7 +5,12 @@
 // and how: one lane per source object (grouped by its tree path), each
 // stream drawn by its event's declared kind (instants as ticks, begin/end
 // as spans, states as spans until the next change, counters as a line),
-// which a rule may re-kind, split by a field, name, colour or hide.
+// which a rule may re-kind, split by a field, name, colour or hide.  A
+// source with spans draws its one-off events on a lane of their own beside
+// them; a lane a source shares with others of its own is named by its
+// events ("device[0] · cmd", "device[0] · data, select", "bus · phase").
+// Only the streams the panel's filters let through get lanes, and the
+// level and text filters (RowMatch) choose which raw records are drawn.
 // buildTimeline() turns a window's rows, spans and rollup bins into the
 // marks of those lanes; laneRows() orders the lanes into rows (groups,
 // split sub-lanes, lanes nested under the lane of their parent spans), and
@@ -20,7 +25,7 @@ import {
   type MarkerRule,
   type Profile,
 } from './profile';
-import { formatValue } from './render';
+import { formatValue, renderText } from './render';
 import type { SpanQuery, SpanRow, StreamWindow, WindowQuery } from './store';
 import { tupleFields, type Binned } from './rollup';
 import {
@@ -101,6 +106,9 @@ export interface LanePlan {
 // The key of the frame lane
 export const FRAME_LANE = 'frames';
 
+// The suffix of the key of a source's lane of instants beside its spans
+const EVENTS = '~events';
+
 // The default markers: a mouse button or a key going down
 export const DEFAULT_MARKERS: MarkerRule[] = [
   { match: { cls: 'host_mouse', event: 'mouse' }, label: 'click' },
@@ -171,8 +179,15 @@ function isFrameSite(site: SiteInfo): boolean {
   return site.cls === 'screen' && site.event === 'frame';
 }
 
-// Decides each stream's lane and drawing from the meta and the profile
-export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
+// Decides each stream's lane and drawing from the meta and the profile;
+// `only`, when given, the streams that may have lanes (the panel's class,
+// source and event filters); markers and the screen's frames stay
+export function planLanes(
+  meta: StoreMeta,
+  profile: Profile | null,
+  only?: readonly number[] | null,
+): LanePlan {
+  const allowed = only ? new Set(only) : null;
   const rules = profile?.timeline?.lanes ?? [];
   const siteById = new Map(meta.sites.map((s) => [s.id, s]));
   const sourceById = new Map(meta.sources.map((s) => [s.id, s]));
@@ -189,6 +204,15 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
     colors: { values: new Map(), lanes: [] },
   };
   const ends: LaneStream[] = [];
+  // The sources with spans on their own lane: their instants draw beside
+  const spanSources = new Set<number>();
+  for (const st of meta.streams) {
+    const site = siteById.get(st.site);
+    if (!site || (allowed && !allowed.has(st.id))) continue;
+    const rule = ruleFor(rules, site, sourceById.get(st.source));
+    if (!rule?.hidden && !rule?.lane && !rule?.split && drawOf(site, rule) === 'span')
+      spanSources.add(st.source);
+  }
   for (const st of meta.streams) {
     const site = siteById.get(st.site);
     if (!site) continue;
@@ -199,6 +223,7 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
       if (st.emitted > 0) plan.showFrames = true;
       continue;
     }
+    if (allowed && !allowed.has(st.id)) continue;
     const rule = ruleFor(rules, site, source);
     if (rule?.hidden) continue;
     const draw = drawOf(site, rule);
@@ -224,12 +249,14 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
       continue;
     }
     // The lane's key: a named lane collects its streams from any source;
-    // a state, a counter or a split stream has a lane of its own; the rest
-    // share their source's lane
+    // a state, a counter or a split stream has a lane of its own; a
+    // source's instants share a lane beside its spans' when it has spans,
+    // else the source's lane
     let key: string;
     if (rule?.lane) key = `lane:${rule.lane}`;
     else if (draw === 'state' || draw === 'counter' || split >= 0)
       key = `src:${st.source}:${site.event || site.id}`;
+    else if (draw === 'instant' && spanSources.has(st.source)) key = `src:${st.source}${EVENTS}`;
     else key = `src:${st.source}`;
     ls.lane = key;
     addToLane(plan, key, ls, profile);
@@ -249,6 +276,7 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
     else plan.lanes.get(e.lane)!.streams.push(e.stream);
   }
   containNest(plan);
+  nameLanes(plan);
   uniqueLabels(plan);
   plan.colors = colorDomain(meta, profile, plan);
   // Markers: the profile's, or a click or a key going down
@@ -298,6 +326,30 @@ function laneEvents(plan: LanePlan, lane: Lane): string[] {
   return [...out].sort();
 }
 
+// Names a source's lanes by their events when it has more than one, or
+// when the lane is a stream's own (a state, a counter, a split stream):
+// "device[0] · cmd" beside "device[0] · data, select", "bus · phase".  A
+// lane a rule names, and a logpoint's (named by its event), keep theirs
+function nameLanes(plan: LanePlan): void {
+  const bySource = new Map<number, Lane[]>();
+  for (const l of plan.lanes.values()) {
+    if (!l.key.startsWith('src:')) continue;
+    const id = Number.parseInt(l.key.slice(4), 10);
+    let list = bySource.get(id);
+    if (!list) bySource.set(id, (list = []));
+    list.push(l);
+  }
+  for (const lanes of bySource.values())
+    for (const l of lanes) {
+      const ls = plan.streams.get(l.streams[0]);
+      if (!ls || ls.site.cls === 'logpoint') continue;
+      const own = l.key.split(':').length > 2;
+      if (!own && lanes.length < 2) continue;
+      const ev = laneEvents(plan, l);
+      if (ev.length) l.label = `${l.label} · ${ev.join(', ')}`;
+    }
+}
+
 // Makes lane labels unique: a lane named as another (or as its own group's
 // last part) adds the events it draws ("appletalk · ddp"), then its source's
 // path, then a number
@@ -310,7 +362,8 @@ function uniqueLabels(plan: LanePlan): void {
   for (const l of lanes) {
     if (count(l.label) < 2 && l.label !== tail(l.group)) continue;
     const ev = laneEvents(plan, l);
-    if (ev.length) l.label = `${l.label} · ${ev.join(', ')}`;
+    const suffix = ` · ${ev.join(', ')}`;
+    if (ev.length && !l.label.endsWith(suffix)) l.label += suffix;
   }
   for (const l of lanes) {
     if (count(l.label) < 2) continue;
@@ -357,11 +410,9 @@ function nestCycle(nest: Map<string, string>, child: string, parent: string): bo
 function addToLane(plan: LanePlan, key: string, ls: LaneStream, profile: Profile | null): void {
   let lane = plan.lanes.get(key);
   if (!lane) {
-    const base = sourceLabel(profile, ls.source, ls.site);
-    const own = key.split(':').length > 2 && ls.site.cls !== 'logpoint' && ls.site.event;
     lane = {
       key,
-      label: ls.rule?.lane || (own ? `${base} ${ls.site.event}` : base),
+      label: ls.rule?.lane || sourceLabel(profile, ls.source, ls.site),
       group: groupOf(ls.source?.path ?? '', ls.site.cls),
       order: ls.source?.id ?? 0,
       draw: ls.draw === 'end' ? 'span' : ls.draw,
@@ -445,6 +496,54 @@ export interface TimelineInput {
   now: number; // the newest record's time: where an open span or state ends
   windows: StreamWindow[];
   spans: SpanRow[];
+  // The newest record at or before the window's end of each state stream
+  // that answered from its rollup: the value held from it until `now`,
+  // which the rollup cannot know (it adds a value's time at the next change)
+  last?: Row[];
+  // Which raw records are drawn (the panel's level and text filters);
+  // density from the rollups cannot be filtered so
+  match?: RowMatch;
+}
+
+// The level and text filters as the Timeline applies them to raw records
+export interface RowMatch {
+  maxLevel?: number;
+  text?: string; // a substring of the record's text, case-insensitive
+}
+
+// Whether a record passes the level and text filters
+export function rowMatches(
+  m: RowMatch | undefined,
+  site: SiteInfo,
+  level: number,
+  values: readonly (number | string | null)[] | null | undefined,
+): boolean {
+  if (!m) return true;
+  if (m.maxLevel !== undefined && level > m.maxLevel) return false;
+  if (!m.text) return true;
+  return renderText(site, values ?? [])
+    .toLowerCase()
+    .includes(m.text.toLowerCase());
+}
+
+// A bar's label without a template: its event and its main field's value
+// (the declared value field, else the first named-value field that is not
+// one of its ends), "cmd READ"; undefined for free text
+export function defaultLabel(
+  site: SiteInfo,
+  values: readonly (number | string | null)[] | null | undefined,
+  p: Profile | null,
+): string | undefined {
+  if (!site.event || site.kind === KIND_TEXT) return undefined;
+  let i = fieldIndex(site, site.value);
+  if (i < 0)
+    i = site.fields.findIndex(
+      (f) => f.type === FT_ENUM && f.name !== site.from && f.name !== site.to,
+    );
+  const v = i >= 0 && values ? values[i] : null;
+  return v === null || v === undefined
+    ? site.event
+    : `${site.event} ${shown(p, site.fields[i], v)}`;
 }
 
 // The colour key of a field's value: a field and its value, so two fields'
@@ -522,6 +621,12 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     values: readonly (number | string | null)[] | null | undefined,
   ): string | undefined =>
     ls.rule?.label ? fillTemplate(ls.rule.label, site, values, p) : undefined;
+  // A bar's label: the rule's template, else its event and main field
+  const barLabel = (
+    ls: LaneStream,
+    values: readonly (number | string | null)[] | null | undefined,
+  ): string | undefined => labelOf(ls, ls.site, values) ?? defaultLabel(ls.site, values, p);
+  const match = input.match;
 
   const siteOfStream = (id: number): SiteInfo | undefined => plan.streams.get(id)?.site;
   const spanLane = new Map<number, string>(); // span id -> row key
@@ -533,6 +638,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     const ls = plan.streams.get(sp.beginStream);
     if (!ls || ls.draw !== 'span') continue;
     const values = sp.begin ?? null;
+    if (!rowMatches(match, ls.site, ls.site.level, values)) continue;
     const open = Number.isNaN(sp.t1);
     const rule = ls.rule;
     const endSite = sp.endStream >= 0 ? siteOfStream(sp.endStream) : undefined;
@@ -546,7 +652,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
       t0: sp.t0,
       t1: open ? Math.max(sp.t0, end) : sp.t1,
       color,
-      label: labelOf(ls, ls.site, values),
+      label: barLabel(ls, values),
       open: open ? 'right' : undefined,
       level: 0,
       stream: sp.beginStream,
@@ -588,6 +694,11 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     if (!ls) continue;
     if (!w.rows) {
       if (w.bins) densityOf(plan, ls, w.bins, model, rowOf);
+      // A state holds its newest value until now: the rollup has its time
+      // only up to the newest change
+      const last = ls.draw === 'state' ? input.last?.find((r) => r.stream === w.stream) : undefined;
+      if (last && rowMatches(match, ls.site, last.level, last.values))
+        stateBars(ls, last, [], t0, end, model, rowOf, colorOf, labelOf, p, match);
       continue;
     }
     switch (ls.draw) {
@@ -598,6 +709,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
         if (!plan.lanes.has(ls.lane)) break;
         for (const r of w.rows) {
           if ((r.span && ended.has(r.span)) || r.time < t0) continue;
+          if (!rowMatches(match, ls.site, r.level, r.values)) continue;
           model.items.push({
             lane: ls.lane,
             type: 'bar',
@@ -616,12 +728,13 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
         }
         break;
       case 'state':
-        stateBars(ls, w.prior, w.rows, t0, end, model, rowOf, colorOf, labelOf, p);
+        stateBars(ls, w.prior, w.rows, t0, end, model, rowOf, colorOf, labelOf, p, match);
         break;
       case 'counter': {
         const pts: { t: number; v: number }[] = [];
         const all = w.prior ? [w.prior, ...w.rows] : w.rows;
         for (const r of all) {
+          if (!rowMatches(match, ls.site, r.level, r.values)) continue;
           const v = r.values[ls.value];
           if (typeof v === 'number') pts.push({ t: Math.max(r.time, t0), v });
         }
@@ -630,6 +743,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
       }
       default:
         for (const r of w.rows) {
+          if (!rowMatches(match, ls.site, r.level, r.values)) continue;
           const dur = ls.duration >= 0 ? Number(r.values[ls.duration]) : NaN;
           const bar = Number.isFinite(dur) && dur > 0;
           model.items.push({
@@ -639,7 +753,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
             t0: r.time,
             t1: bar ? r.time + dur : r.time,
             color: colorOf(ls.site, ls.rule?.colorBy, r.values),
-            label: labelOf(ls, ls.site, r.values),
+            label: bar ? barLabel(ls, r.values) : undefined,
             level: 0,
             stream: r.stream,
             seq: r.seq,
@@ -742,6 +856,7 @@ function stateBars(
     values: readonly (number | string | null)[] | null | undefined,
   ) => string | undefined,
   p: Profile | null,
+  match?: RowMatch,
 ): void {
   const all = prior ? [prior, ...rows] : rows;
   const vf = ls.site.fields[ls.value];
@@ -751,7 +866,8 @@ function stateBars(
     const next = all[i + 1];
     const a = Math.max(r.time, t0);
     const b = next ? next.time : Math.max(a, end);
-    if (b < a) continue;
+    // A run the filters leave out still ends the run before it
+    if (b < a || !rowMatches(match, ls.site, r.level, r.values)) continue;
     const value = vf ? shown(p, vf, r.values[ls.value]) : '';
     // Coloured by the value, by a field of this record, or of the record
     // that ended the run (how a task's run ended)
@@ -1186,14 +1302,16 @@ export interface TimelineQueries {
 }
 
 // Asks the store for a window: each stream's rows (or its rollup past
-// `limit`), and the spans of the span streams that answered with rows
+// `limit`), the spans of the span streams that answered with rows, and the
+// newest record of each state stream that answered from its rollup; `match`
+// (the level and text filters) is handed on to buildTimeline
 export async function fetchTimeline(
   q: TimelineQueries,
   plan: LanePlan,
   t0: number,
   t1: number,
   now: number,
-  o: { limit: number; binWidth: number; spanLimit: number; total?: number },
+  o: { limit: number; binWidth: number; spanLimit: number; total?: number; match?: RowMatch },
 ): Promise<TimelineInput> {
   // Only a state's or a counter's value at t0 is drawn
   const prior: number[] = [];
@@ -1214,5 +1332,37 @@ export async function fetchTimeline(
   const spans = begins.length
     ? await q.spansIn({ t0, t1, streams: begins, limit: o.spanLimit, withValues: true })
     : [];
-  return { t0, t1, now, windows, spans };
+  // The value each binned state holds at the window's end: the record
+  // before a point just past it (the `prior` of a window starting there)
+  const binnedStates = windows
+    .filter((w) => !w.rows && plan.streams.get(w.stream)?.draw === 'state')
+    .map((w) => w.stream);
+  const end = Math.min(t1, Number.isFinite(now) ? now : t1) + 1;
+  const last = binnedStates.length
+    ? (
+        await q.window({
+          t0: end,
+          t1: end,
+          streams: binnedStates,
+          limit: 1e6,
+          binWidth: 1,
+          prior: binnedStates,
+        })
+      )
+        .map((w) => w.prior)
+        .filter((r): r is Row => !!r)
+    : [];
+  return { t0, t1, now, windows, spans, last, match: o.match };
+}
+
+// The records a window draws: its raw records (a state's runs, a counter's
+// points; a span once) within [t0, t1], and the records its density bins
+// stand for
+export function drawnRecords(model: TimelineModel, t0: number, t1: number): number {
+  let n = 0;
+  for (const it of model.items)
+    if (it.type === 'density') n += it.count ?? 0;
+    else if (it.time >= t0 && it.time <= t1) n++;
+  for (const c of model.counters) for (const p of c.points) if (p.t > t0 && p.t <= t1) n++;
+  return Math.round(n);
 }

@@ -10,6 +10,10 @@ import {
   timeTicks,
   valuePalette,
   valueSlot,
+  errorLike,
+  fitLabel,
+  softFill,
+  stateSlot,
 } from '@/components/panel-views/logs/timelineDraw';
 import { timeScale } from '@granny-smith/draw';
 import { colorKey, type ColorDomain } from '@/logstore/lanes';
@@ -175,5 +179,44 @@ describe('sequence to scale', () => {
     expect(ys[ys.length - 1]).toBeLessThanOrEqual(400);
     // The long gaps take the room the crowded rows leave
     expect(ys[5] - ys[4]).toBeGreaterThan(ys[1] - ys[0]);
+  });
+});
+
+describe('timeline: state colours and bar labels', () => {
+  const pal = valuePalette(lightTheme);
+  const red = pal.indexOf('#e15759');
+  const domain = (values: string[]): ColorDomain => ({
+    values: new Map([['phase', values]]),
+    lanes: [],
+  });
+
+  it('keeps ordinary state values off the red, and puts errors on it', () => {
+    expect(errorLike('timeout')).toBe(true);
+    expect(errorLike('check failed')).toBe(true);
+    expect(errorLike('bus_free')).toBe(false);
+    expect(errorLike('status')).toBe(false);
+    // Many values, so one would land on the red by its hash alone
+    const values = Array.from({ length: 19 }, (_, i) => `v${i}`);
+    const d = domain(values);
+    const slots = values.map((v) => stateSlot(d, colorKey('phase', v), pal));
+    expect(slots).not.toContain(red);
+    expect(new Set(slots).size).toBe(values.length);
+    expect(stateSlot(d, colorKey('phase', 'error'), pal)).toBe(red);
+  });
+
+  it('softens a state fill toward the background', () => {
+    expect(softFill('#ff0000', '#ffffff')).not.toBe('#ff0000');
+    expect(softFill('rgb(1,2,3)', '#ffffff')).toBe('rgb(1,2,3)');
+  });
+
+  it('cuts a label to fit, with an ellipsis', () => {
+    const s = new SvgSurface({ width: 100, height: 100 });
+    const style = { family: lightTheme.font, size: lightTheme.fontSize };
+    const full = 'READ 2869 blocks=1';
+    expect(fitLabel(s, full, 1000, style)).toBe(full);
+    const cut = fitLabel(s, full, 40, style);
+    expect(cut.endsWith('…')).toBe(true);
+    expect(s.measureText(cut, style)).toBeLessThanOrEqual(40);
+    expect(fitLabel(s, full, 2, style)).toBe('');
   });
 });

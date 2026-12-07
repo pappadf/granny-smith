@@ -2,9 +2,10 @@
   SPDX-License-Identifier: MIT
   Copyright (c) pappadf
 
-  The pivot view: attribute list, rows and columns (drag and drop or
-  pickers), aggregator and renderer pickers, value filters, sorting,
-  derived attributes and export, over a table or a chart of the result.
+  The pivot view: a drawer of fields (the attributes, folded by default in
+  a narrow view), rows and columns (drag and drop or pickers), aggregator
+  and renderer pickers, value filters, sorting, derived fields and export,
+  over a table or a chart of the result.
 -->
 <script lang="ts">
   import {
@@ -62,6 +63,9 @@
     toolbar?: PivotToolbarSnippet;
     // Extra toolbar content at the toolbar's end.
     toolbarEnd?: PivotToolbarSnippet;
+    // Show the line under the output counting the records (a host with a
+    // status line of its own hides it).
+    status?: boolean;
   }
 
   let {
@@ -74,7 +78,24 @@
     exports = true,
     toolbar,
     toolbarEnd,
+    status = true,
   }: Props = $props();
+
+  // Narrower than this, the fields drawer starts folded (px).
+  const NARROW = 700;
+  // The view's width, and the drawer's state once chosen (null: by width).
+  let viewWidth = $state(0);
+  let fieldsChoice = $state<boolean | null>(null);
+  let fieldsOpen = $derived(fieldsChoice ?? !(viewWidth > 0 && viewWidth < NARROW));
+  let root = $state<HTMLDivElement>();
+
+  // Track the view's width (where it can be observed).
+  $effect(() => {
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => (viewWidth = entry.contentRect.width));
+    ro.observe(root);
+    return () => ro.disconnect();
+  });
 
   // Labels of renderers and sort orders.
   const RENDERER_LABELS: Record<RendererName, string> = {
@@ -379,6 +400,14 @@
   });
 </script>
 
+{#snippet chevron()}
+  <svg class="pvt-chevron" viewBox="0 0 16 16" aria-hidden="true">
+    <path
+      d="M3.15 5.85l4.5 4.5a.5.5 0 0 0 .7 0l4.5-4.5a.5.5 0 0 0-.7-.7L8 9.29 3.85 5.15a.5.5 0 0 0-.7.7z"
+    />
+  </svg>
+{/snippet}
+
 {#snippet chip(a: AttrInfo, zone: 'rows' | 'cols' | 'unused', index: number)}
   <li
     class="pvt-chip"
@@ -415,7 +444,7 @@
       <button
         type="button"
         class="pvt-icon"
-        title="Delete derived attribute"
+        title="Delete this field"
         aria-label={`Delete ${a.name}`}
         onclick={() => removeDerived(a.name)}
       >
@@ -447,19 +476,21 @@
       >
         {SORT_LABELS[config.sort[zone]]}
       </button>
-      <select
-        class="pvt-add"
-        aria-label={`Add attribute to ${zone}`}
-        value=""
-        onchange={(e) => {
-          const v = e.currentTarget.value;
-          e.currentTarget.value = '';
-          if (v) place(v, zone);
-        }}
-      >
-        <option value="">Add…</option>
-        {#each unused as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-      </select>
+      <span class="pvt-select">
+        <select
+          class="pvt-add"
+          aria-label={`Add attribute to ${zone}`}
+          value=""
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            e.currentTarget.value = '';
+            if (v) place(v, zone);
+          }}
+        >
+          <option value="">Add…</option>
+          {#each unused as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
+        </select>{@render chevron()}
+      </span>
     </div>
     <ul
       class="pvt-zone"
@@ -482,37 +513,43 @@
   </div>
 {/snippet}
 
-<div class="pvt" class:pvt-dark={theme === 'dark'}>
+<div class="pvt" class:pvt-dark={theme === 'dark'} bind:this={root}>
   <div class="pvt-toolbar" role="toolbar" aria-label="Pivot">
     <label>
       Show
-      <select
-        aria-label="Renderer"
-        value={config.renderer}
-        onchange={(e) => update({ renderer: e.currentTarget.value as RendererName })}
-      >
-        {#each RENDERERS as r (r)}<option value={r}>{RENDERER_LABELS[r]}</option>{/each}
-      </select>
+      <span class="pvt-select">
+        <select
+          aria-label="Renderer"
+          value={config.renderer}
+          onchange={(e) => update({ renderer: e.currentTarget.value as RendererName })}
+        >
+          {#each RENDERERS as r (r)}<option value={r}>{RENDERER_LABELS[r]}</option>{/each}
+        </select>{@render chevron()}
+      </span>
     </label>
     <label>
       of
-      <select
-        aria-label="Aggregator"
-        value={config.aggregator.name}
-        onchange={(e) => setAggregator(e.currentTarget.value)}
-      >
-        {#each aggregators as a (a.name)}<option value={a.name}>{a.label}</option>{/each}
-      </select>
+      <span class="pvt-select">
+        <select
+          aria-label="Aggregator"
+          value={config.aggregator.name}
+          onchange={(e) => setAggregator(e.currentTarget.value)}
+        >
+          {#each aggregators as a (a.name)}<option value={a.name}>{a.label}</option>{/each}
+        </select>{@render chevron()}
+      </span>
     </label>
     {#if agg && agg.input !== 'none'}
-      <select
-        aria-label="Aggregated attribute"
-        value={config.aggregator.attr ?? ''}
-        onchange={(e) =>
-          update({ aggregator: { name: config.aggregator.name, attr: e.currentTarget.value } })}
-      >
-        {#each aggAttrs as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-      </select>
+      <span class="pvt-select">
+        <select
+          aria-label="Aggregated attribute"
+          value={config.aggregator.attr ?? ''}
+          onchange={(e) =>
+            update({ aggregator: { name: config.aggregator.name, attr: e.currentTarget.value } })}
+        >
+          {#each aggAttrs as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
+        </select>{@render chevron()}
+      </span>
     {/if}
     {@render toolbarStart?.(actions)}
     <span class="pvt-spacer"></span>
@@ -531,20 +568,32 @@
   </div>
 
   <div class="pvt-body">
-    <div class="pvt-side">
+    <div class="pvt-side" class:pvt-folded={!fieldsOpen}>
       <div class="pvt-zone-head">
-        <span>Attributes</span>
         <button
           type="button"
-          class="pvt-btn"
-          aria-label="Add a derived attribute"
-          aria-expanded={deriveOpen}
-          onclick={() => (deriveOpen = !deriveOpen)}
+          class="pvt-btn pvt-drawer"
+          aria-label="Fields"
+          aria-expanded={fieldsOpen}
+          aria-controls="pvt-fields"
+          title={fieldsOpen ? 'Hide the fields' : 'Show the fields to place on rows and columns'}
+          onclick={() => (fieldsChoice = !fieldsOpen)}
         >
-          <span aria-hidden="true">+</span> derived
+          Fields <span aria-hidden="true">{fieldsOpen ? '▾' : '▸'}</span>
         </button>
+        {#if fieldsOpen}
+          <button
+            type="button"
+            class="pvt-btn"
+            aria-expanded={deriveOpen}
+            title="Add a field computed from another (a time bin, a mapping of values)"
+            onclick={() => (deriveOpen = !deriveOpen)}
+          >
+            Add field…
+          </button>
+        {/if}
       </div>
-      {#if deriveOpen}
+      {#if fieldsOpen && deriveOpen}
         <form
           class="pvt-derive"
           onsubmit={(e) => {
@@ -552,14 +601,18 @@
             addDerived();
           }}
         >
-          <select aria-label="Derived function" bind:value={deriveFn}>
-            {#each listDerived() as f (f)}<option value={f}>
-                {getDerived(f)?.label ?? f}
-              </option>{/each}
-          </select>
-          <select aria-label="Derived input" bind:value={deriveAttr}>
-            {#each deriveInputs as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-          </select>
+          <span class="pvt-select">
+            <select aria-label="Derived function" bind:value={deriveFn}>
+              {#each listDerived() as f (f)}<option value={f}>
+                  {getDerived(f)?.label ?? f}
+                </option>{/each}
+            </select>{@render chevron()}
+          </span>
+          <span class="pvt-select">
+            <select aria-label="Derived input" bind:value={deriveAttr}>
+              {#each deriveInputs as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
+            </select>{@render chevron()}
+          </span>
           {#each deriveFnInfo?.params ?? [] as p (p.name)}
             <input
               aria-label={p.label ?? p.name}
@@ -572,10 +625,12 @@
         </form>
       {/if}
       <ul
+        id="pvt-fields"
         class="pvt-zone pvt-unused"
         class:pvt-over={dropZone === 'unused'}
+        hidden={!fieldsOpen}
         data-zone="unused"
-        aria-label="Unused attributes"
+        aria-label="Unused fields"
         ondragover={(e) => dragOver(e, 'unused')}
         ondragleave={() => (dropZone = null)}
         ondrop={(e) => drop(e, 'unused')}
@@ -611,7 +666,7 @@
         {:else}
           <div class="pvt-table-host" bind:this={tableHost}></div>
         {/if}
-        {#if outcome.result}
+        {#if outcome.result && status}
           <div class="pvt-status">
             {outcome.result.records.toLocaleString('en-US')} records
             {#if outcome.result.binned}· pre-binned{/if}
@@ -650,6 +705,7 @@
     --pvt-control-font-size: var(--pivot-control-font-size, inherit);
     --pvt-radius: var(--pivot-radius, 6px);
     --pvt-gap: var(--pivot-gap, 8px);
+    --pvt-arrow-size: var(--pivot-select-arrow-size, 12px);
     --pvt-font: var(--pivot-font, system-ui, sans-serif);
     color-scheme: light;
     box-sizing: border-box;
@@ -711,18 +767,25 @@
   }
   .pvt select {
     appearance: none;
-    padding-right: 22px;
-    /* A chevron drawn in the muted colour, so it follows the theme. */
-    background-image:
-      linear-gradient(45deg, transparent 50%, var(--pvt-muted) 50%),
-      linear-gradient(135deg, var(--pvt-muted) 50%, transparent 50%);
-    background-position:
-      right 12px center,
-      right 8px center;
-    background-size: 4px 4px;
-    background-repeat: no-repeat;
+    width: 100%;
+    padding-right: calc(var(--pvt-arrow-size) + 12px);
     text-overflow: ellipsis;
     cursor: pointer;
+  }
+  /* A select with its chevron drawn over it, in the muted colour. */
+  .pvt-select {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .pvt-chevron {
+    position: absolute;
+    right: 6px;
+    width: var(--pvt-arrow-size);
+    height: var(--pvt-arrow-size);
+    fill: var(--pvt-muted);
+    pointer-events: none;
   }
   .pvt-btn {
     display: inline-flex;
@@ -790,7 +853,7 @@
     min-height: calc(var(--pvt-control-height) + 10px);
     color: var(--pvt-muted);
   }
-  .pvt-zone-head span {
+  .pvt-zone-head > span:first-child {
     flex: 1;
   }
   .pvt-zone {
@@ -866,8 +929,23 @@
     padding: 0 6px;
     font-variant-numeric: tabular-nums;
   }
-  .pvt-add {
+  .pvt-zone-head .pvt-select {
     max-width: 96px;
+  }
+  .pvt-side.pvt-folded {
+    width: auto;
+  }
+  .pvt-folded .pvt-zone-head {
+    min-width: 0;
+  }
+  .pvt-drawer {
+    margin-right: auto;
+    border-color: transparent;
+    padding: 0 4px;
+    color: var(--pvt-muted);
+  }
+  .pvt-unused[hidden] {
+    display: none;
   }
   .pvt-derive {
     display: flex;

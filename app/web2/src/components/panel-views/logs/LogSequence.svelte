@@ -4,10 +4,14 @@
   // A depth control chooses how deep in the span nesting to draw; clicking
   // an arrow selects it (linked with the Timeline) and expands or folds
   // its children alone.  Time is to scale or compressed.  Past ARROW_LIMIT
-  // arrows it asks to narrow the window instead of drawing.  Guest calls
-  // (logpoint call spans, a contain rule's outer spans) are messages on a
-  // column of their own, with the commands they contain nested under them.
-  // Live, a window holding no message widens to the newest LIVE_MESSAGES.
+  // arrows it draws the newest ARROW_LIMIT and says how many it left out.
+  // Guest calls (logpoint call spans, a contain rule's outer spans) are
+  // messages on a column of their own, with the commands they contain
+  // nested under them.  Live, a window holding no message widens to the
+  // newest LIVE_MESSAGES.  The panel's filters apply: arrows only for the
+  // streams they let through and the records their level and text match.
+  // The arrows show in the panel's status line, the window in its scope
+  // control.
   import {
     darkTheme,
     downloadBlob,
@@ -31,8 +35,11 @@
     selectSpan,
     sequenceSettings as settings,
     noteStoreMeta,
+    setInView,
     shownWindow,
   } from '@/state/logViews.svelte';
+  import { filteredStreams, formatCount, rowFilter } from './logFilter.svelte';
+  import { rowMatches } from '@/logstore/lanes';
   import { resolved } from '@/state/appearance.svelte';
   import { readToken } from '@/lib/tokens';
   import type { SequenceRow } from '@/logstore/store';
@@ -64,6 +71,9 @@
 
   const meta = $derived(logStore.meta);
   const profile = $derived(activeProfile());
+  // The panel's filters: the streams they let through, the level and text
+  const streams = $derived(meta ? filteredStreams(meta) : []);
+  const match = $derived(rowFilter());
 
   // The depth, time mode and expanded spans live in logViews' sequence
   // settings, so a switch to another view and back keeps them; a newly
@@ -99,6 +109,8 @@
     void meta?.generation;
     void win;
     void profile;
+    void streams;
+    void match;
     if (timer !== null) return;
     timer = setTimeout(
       () => {
@@ -122,34 +134,43 @@
         lastQuery = Date.now();
         const w = win;
         const m = meta;
+        const only = streams;
+        const f = match;
         if (!w || !m) {
           rows = [];
           widened = null;
           continue;
         }
         let span = w;
-        let r = await logQuery.sequence({ t0: w.t0, t1: w.t1, limit: ROW_LIMIT });
+        // The newest records when the window holds more than asked for
+        const ask = (t0: number, t1: number) =>
+          logQuery.sequence({ t0, t1, limit: ROW_LIMIT, streams: only, ...f, anchor: 'end' });
+        let r = await ask(w.t0, w.t1);
         let wide: { t0: number; t1: number } | null = null;
         // Live, a short window often holds no message: the newest ones instead
         if (!r.rows.length && !logViews.window) {
+          const allowed = new Set(only);
           const ids = m.streams
             .filter((st) => {
               const site = m.sites.find((x) => x.id === st.site);
-              return !!site && !!(site.from || site.to);
+              return !!site && !!(site.from || site.to) && allowed.has(st.id);
             })
             .map((st) => st.id);
           const last = ids.length
-            ? await logQuery.rows({ streams: ids, limit: LIVE_MESSAGES, anchor: 'end' })
+            ? await logQuery.rows({ streams: ids, ...f, limit: LIVE_MESSAGES, anchor: 'end' })
             : [];
           if (last.length) {
             const times = last.map((x) => x.time);
             wide = { t0: Math.min(...times), t1: Math.max(w.t1, ...times) };
             span = wide;
-            r = await logQuery.sequence({ t0: wide.t0, t1: wide.t1, limit: ROW_LIMIT });
+            r = await ask(wide.t0, wide.t1);
           }
         }
         // The guest's calls in the same stretch, as messages of their own
-        const calls = callStreams(m, profile);
+        // (the filters apply to a call by its stream, its level and the
+        // text of its begin)
+        const allowed = new Set(only);
+        const calls = callStreams(m, profile).filter((id) => allowed.has(id));
         const spans = calls.length
           ? await logQuery.spansIn({
               t0: span.t0,
@@ -159,7 +180,12 @@
               withValues: true,
             })
           : [];
-        rows = spans.length ? mergeRows(r.rows, callRows(spans, span.t1)) : r.rows;
+        const kept = spans.filter((sp) => {
+          const st = m.streams[sp.beginStream];
+          const site = st ? m.sites.find((x) => x.id === st.site) : undefined;
+          return !!site && rowMatches(f, site, site.level, sp.begin);
+        });
+        rows = kept.length ? mergeRows(r.rows, callRows(kept, span.t1)) : r.rows;
         truncated = r.truncated;
         widened = wide;
       } while (again);
@@ -171,6 +197,12 @@
   const model = $derived(
     meta ? buildSequence(rows, meta, profile, { depth, expanded, limit: ARROW_LIMIT }) : null,
   );
+
+  // The status line: the arrows the window holds (more when the store held
+  // more records than asked for)
+  $effect(() => {
+    if (model) setInView(model.arrows, 'arrows', truncated);
+  });
 
   // --- Drawing ----------------------------------------------------------------
 
@@ -200,7 +232,7 @@
     return readToken('--gs-accent') || undefined;
   });
 
-  const drawable = $derived(!!model && model.items.length > 0 && !model.tooMany);
+  const drawable = $derived(!!model && model.items.length > 0);
   const size = $derived.by(() => {
     if (!model) return { w: 0, h: 0 };
     const body = bodyHeight(model, mode, Math.max(100, viewH - liveHeight(0, 0)));
@@ -384,21 +416,22 @@
       label="Time"
       size="sm"
     />
-    <span class="seq-status">
-      {#if widened}
-        last {LIVE_MESSAGES} messages, {formatTime(widened.t0)} – {formatTime(widened.t1)} s (none in
-        the live window) · {model?.arrows ?? 0} arrows
-      {:else if win}
-        {formatTime(win.t0)} – {formatTime(win.t1)} s · {model?.arrows ?? 0} arrows{truncated
-          ? ` · first ${ROW_LIMIT} records`
-          : ''}
-      {/if}
-    </span>
     <span class="grow"></span>
     <Button size="sm" onclick={exportMenu} aria-haspopup="menu" title="Save the ladder as an image">
       Image&nbsp;<span aria-hidden="true">▾</span>
     </Button>
   </div>
+  {#if model && model.items.length && (model.tooMany || widened)}
+    <div class="seq-note" role="status">
+      {#if model.tooMany}
+        {formatCount(model.drawn)} of {formatCount(model.arrows)}{truncated ? '+' : ''} · earlier ↑ —
+        narrow the window to see more{model.depth > model.minDepth ? ', or reduce the depth' : ''}
+      {:else if widened}
+        The newest {LIVE_MESSAGES} messages, {formatTime(widened.t0)} – {formatTime(widened.t1)} s: none
+        in the live window
+      {/if}
+    </div>
+  {/if}
   <div class="seq-body" bind:this={scroller}>
     {#if !meta || meta.records === 0}
       <Hint inset="view">
@@ -407,11 +440,6 @@
       </Hint>
     {:else if !model || model.items.length === 0}
       <Hint inset="view">No messages in this window.</Hint>
-    {:else if model.tooMany}
-      <Hint inset="view">
-        {model.arrows} arrows in this window, more than {ARROW_LIMIT} can be read. Narrow the window on
-        the Timeline{model.depth > model.minDepth ? ', or reduce the depth' : ''}.
-      </Hint>
     {:else}
       <canvas
         class="plot-surface"
@@ -462,13 +490,17 @@
     border-bottom: var(--gs-border-width) solid var(--gs-border);
     font-size: var(--gs-font-size-xs);
   }
-  .seq-label,
-  .seq-status {
+  .seq-label {
     color: var(--gs-text-muted);
   }
-  .seq-status,
   .seq-depth {
     font-family: var(--gs-font-mono);
+  }
+  .seq-note {
+    padding: var(--gs-space-0-5) var(--gs-space-2);
+    border-bottom: var(--gs-border-width) solid var(--gs-border-subtle);
+    color: var(--gs-text-muted);
+    font-size: var(--gs-font-size-xs);
   }
   .grow {
     flex: 1 1 auto;

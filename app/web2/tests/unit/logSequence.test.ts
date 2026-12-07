@@ -118,11 +118,48 @@ describe('sequence model', () => {
     expect(formatGap(2.5e6)).toBe('+2.50 ms');
   });
 
-  it('asks to narrow past the arrow limit', async () => {
+  it('draws the newest arrows past the arrow limit', async () => {
     const { meta, rows } = await rowsOf(0, 1e9);
+    const all = buildSequence(rows, meta, profile, { depth: 9, expanded: new Set(), limit: 1e6 });
     const m = buildSequence(rows, meta, profile, { depth: 9, expanded: new Set(), limit: 10 });
+    expect(m.arrows).toBe(all.arrows);
     expect(m.arrows).toBeGreaterThan(10);
     expect(m.tooMany).toBe(true);
+    expect(m.drawn).toBe(10);
+    const arrows = m.items.filter((i) => i.arrow);
+    expect(arrows).toHaveLength(10);
+    // The newest ten, in order, indexed from the top again
+    const newest = all.items.filter((i) => i.arrow).slice(-10);
+    expect(arrows.map((i) => i.seq)).toEqual(newest.map((i) => i.seq));
+    m.items.forEach((it, i) => expect(it.index).toBe(i));
+    expect(Number.isNaN(m.items[0].gap)).toBe(true);
+    // Only the columns the drawn arrows use
+    const used = new Set(m.items.flatMap((i) => [i.from, i.to]).filter((p) => p >= 0));
+    expect(used.size).toBe(m.participants.length);
+    expect(all.drawn).toBe(all.arrows);
+    expect(all.tooMany).toBe(false);
+  });
+
+  it('asks the store for the streams and records the filters let through', async () => {
+    const store = new LogStore();
+    for (const m of demoMessages(1)) store.ingest(m);
+    const meta = store.meta();
+    const cmd = meta.streams.find(
+      (st) => meta.sites.find((x) => x.id === st.site)?.event === 'cmd',
+    )!.id;
+    const only = await store.sequence({ t0: 0, t1: 1e9, limit: 1e5, streams: [cmd] });
+    expect(only.rows.length).toBeGreaterThan(0);
+    expect(only.rows.every((r) => r.row.stream === cmd)).toBe(true);
+    const all = await store.sequence({ t0: 0, t1: 1e9, limit: 1e5 });
+    const text = await store.sequence({ t0: 0, t1: 1e9, limit: 1e5, text: 'read' });
+    expect(text.rows.length).toBeGreaterThan(0);
+    expect(text.rows.length).toBeLessThan(all.rows.length);
+    const level = await store.sequence({ t0: 0, t1: 1e9, limit: 1e5, maxLevel: 0 });
+    expect(level.rows).toHaveLength(0);
+    // The newest records when the window holds more than asked for
+    const newest = await store.sequence({ t0: 0, t1: 1e9, limit: 5, anchor: 'end' });
+    expect(newest.truncated).toBe(true);
+    expect(newest.rows.map((r) => r.row.seq)).toEqual(all.rows.slice(-5).map((r) => r.row.seq));
   });
 });
 

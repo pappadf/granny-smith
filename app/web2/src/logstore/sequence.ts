@@ -96,8 +96,9 @@ export interface SequenceModel {
   participants: SeqParticipant[];
   items: SeqItem[];
   activations: SeqActivation[];
-  arrows: number; // arrows that would be drawn
-  tooMany: boolean; // more than the limit: the view asks to narrow
+  arrows: number; // arrows the window holds at this depth
+  drawn: number; // of them drawn: the newest `limit` when there are more
+  tooMany: boolean; // more than the limit: the newest drawn, the earlier left out
   minDepth: number;
   maxDepth: number;
   depth: number; // the depth in effect (never above the shallowest record)
@@ -351,7 +352,7 @@ export function buildSequence(
     if (site.from === 'initiator' && r.from) initiators.add(r.from);
     if (site.to === 'initiator' && r.to) initiators.add(r.to);
   }
-  const participants: SeqParticipant[] = [];
+  let participants: SeqParticipant[] = [];
   const pIndex = new Map<string, number>();
   // The column of the guest's calls
   const callColumn = (): number => {
@@ -388,7 +389,7 @@ export function buildSequence(
     return i;
   };
 
-  const items: SeqItem[] = [];
+  let items: SeqItem[] = [];
   let arrows = 0;
   let prevTime = NaN;
   for (const r of rows) {
@@ -422,6 +423,31 @@ export function buildSequence(
       gap: r.row.time - prevTime,
     });
     prevTime = r.row.time;
+  }
+
+  // Past the limit only the newest `limit` arrows are drawn (the records
+  // from the first of them on): the earlier ones are left out
+  let drawn = arrows;
+  if (arrows > o.limit) {
+    let seen = 0;
+    let from = items.length;
+    while (from > 0 && seen < o.limit) if (items[--from].arrow) seen++;
+    items = items.slice(from).map((it, i) => ({
+      ...it,
+      index: i,
+      gap: i === 0 ? NaN : it.gap,
+    }));
+    drawn = o.limit;
+    // Only the columns the drawn records use, in their order
+    const keep = participants.map(() => -1);
+    for (const it of items) for (const p of [it.from, it.to]) if (p >= 0) keep[p] = 0;
+    const order = [...keep.keys()].filter((p) => keep[p] >= 0);
+    order.forEach((p, i) => (keep[p] = i));
+    participants = order.map((p) => participants[p]);
+    for (const it of items) {
+      it.from = it.from >= 0 ? keep[it.from] : -1;
+      it.to = it.to >= 0 ? keep[it.to] : -1;
+    }
   }
 
   // Activations: a span's begin to its end, on the receiver's column
@@ -468,6 +494,7 @@ export function buildSequence(
     items,
     activations,
     arrows,
+    drawn,
     tooMany: arrows > o.limit,
     minDepth,
     maxDepth,

@@ -219,6 +219,8 @@ export interface ColumnsQuery {
   streams: number[];
   t0?: number;
   t1?: number;
+  maxLevel?: number;
+  text?: string; // a substring of the rendered text, case-insensitive
 }
 
 // Columns for the pivot: every record of the streams, one entry per column
@@ -242,6 +244,12 @@ export interface SequenceQuery {
   t0: number;
   t1: number;
   limit: number;
+  // The message streams asked for (of those with ends); all when absent
+  streams?: number[];
+  maxLevel?: number;
+  text?: string; // a substring of the rendered text, case-insensitive
+  // The earliest (default) or the newest `limit` records
+  anchor?: 'start' | 'end';
 }
 
 // A message (an event with both ends declared) or another record on a
@@ -876,16 +884,25 @@ export class LogStore {
 
   // The messages and other records on participants in a window
   async sequence(q: SequenceQuery): Promise<{ rows: SequenceRow[]; truncated: boolean }> {
-    const ids = this.streams.filter((s) => s.site.from || s.site.to).map((s) => s.info.id);
+    const want = q.streams ? new Set(q.streams) : null;
+    const ids = this.streams
+      .filter((s) => (s.site.from || s.site.to) && (!want || want.has(s.info.id)))
+      .map((s) => s.info.id);
+    const fromEnd = q.anchor === 'end';
     const rows = await this.rows({
       t0: q.t0,
       t1: q.t1,
       streams: ids,
+      maxLevel: q.maxLevel,
+      text: q.text,
       limit: q.limit + 1,
-      anchor: 'start',
+      anchor: fromEnd ? 'end' : 'start',
     });
     const truncated = rows.length > q.limit;
-    if (truncated) rows.length = q.limit;
+    if (truncated) {
+      if (fromEnd) rows.splice(0, rows.length - q.limit);
+      else rows.length = q.limit;
+    }
     const out: SequenceRow[] = rows.map((row) => {
       const s = this.streams[row.stream];
       const fi = (name: string): number =>
@@ -906,7 +923,10 @@ export class LogStore {
   async columns(q: ColumnsQuery): Promise<Columns> {
     const t0 = q.t0 ?? -Infinity;
     const t1 = q.t1 ?? Infinity;
-    const parts: { stream: number; d: ChunkData; lo: number; hi: number }[] = [];
+    const needle = q.text?.toLowerCase() || '';
+    const filtered = q.maxLevel !== undefined || !!needle;
+    // Each chunk's range of rows, or (filtered) the rows of it that match
+    const parts: { stream: number; d: ChunkData; lo: number; hi: number; pick?: number[] }[] = [];
     let n = 0;
     for (const id of q.streams) {
       const s = this.streams[id];
@@ -916,9 +936,27 @@ export class LogStore {
         const lo = LogStore.lowerBound(d.time, d.n, t0);
         let hi = d.n;
         if (t1 !== Infinity) hi = LogStore.upperBound(d.time, d.n, t1);
-        if (hi > lo) {
+        if (!(hi > lo)) continue;
+        if (!filtered) {
           parts.push({ stream: id, d, lo, hi });
           n += hi - lo;
+          continue;
+        }
+        const pick: number[] = [];
+        for (let i = lo; i < hi; i++) {
+          if (q.maxLevel !== undefined && d.level[i] > q.maxLevel) continue;
+          if (
+            needle &&
+            !renderText(s.site, this.row(id, d, i).values)
+              .toLowerCase()
+              .includes(needle)
+          )
+            continue;
+          pick.push(i);
+        }
+        if (pick.length) {
+          parts.push({ stream: id, d, lo, hi, pick });
+          n += pick.length;
         }
       }
     }
@@ -963,7 +1001,10 @@ export class LogStore {
         site.kind === KIND_TEXT
           ? []
           : site.fields.map((f, k) => ({ f, k, col: cols.fields[f.name] }));
-      for (let i = p.lo; i < p.hi; i++, w++) {
+      const at = p.pick ?? null;
+      const count = at ? at.length : p.hi - p.lo;
+      for (let j = 0; j < count; j++, w++) {
+        const i = at ? at[j] : p.lo + j;
         cols.time[w] = p.d.time[i];
         cols.seq[w] = p.d.seq[i];
         cols.level[w] = p.d.level[i];

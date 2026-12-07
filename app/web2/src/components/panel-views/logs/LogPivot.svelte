@@ -1,13 +1,17 @@
 <script lang="ts">
   // The Logs panel's Pivot view: the records of the profile's streams (else
-  // the table's class, source and event filter, else every stream) in the
-  // Timeline's window (the whole store when it follows live), as a pivot
-  // table or chart (@granny-smith/pivot), with the as-of joined states
-  // (the task running) as attributes and a time bin whose width is picked
-  // here.  Time-binned counts come from the rollups where they can, so they
-  // cover the whole run.  Re-queries as the store changes, throttled.  The
-  // time bin and the export menu sit in the pivot's own toolbar row, and
-  // the pivot's --pivot-* styling surface is mapped to the skin's tokens.
+  // every stream) that the panel's filters let through -- class, source
+  // and event by stream, level and text by record -- in the Timeline's
+  // window (the whole store when it follows live), as a pivot table or
+  // chart (@granny-smith/pivot), with the as-of joined states (the task
+  // running) as attributes and a time bin whose width is picked here, shown
+  // while the time bin is on the rows or columns.  Time-binned counts come
+  // from the rollups where they can (not under a level or text filter,
+  // which the rollups cannot apply), so they cover the whole run.
+  // Re-queries as the store changes, throttled.  The time bin and the
+  // export menu sit in the pivot's own toolbar row, the records read show
+  // in the panel's status line, and the pivot's --pivot-* styling surface
+  // is mapped to the skin's tokens.
   import { onDestroy, untrack } from 'svelte';
   import { PivotTable, type PivotActions } from '@granny-smith/pivot/svelte';
   import type { PivotConfig } from '@granny-smith/pivot';
@@ -16,7 +20,7 @@
   import { openContextMenu } from '@/components/common/ContextMenu.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
   import { logQuery, logStore } from '@/state/logStore.svelte';
-  import { activeProfile, logViews } from '@/state/logViews.svelte';
+  import { activeProfile, logViews, setInView } from '@/state/logViews.svelte';
   import { resolved } from '@/state/appearance.svelte';
   import {
     asOfSpecs,
@@ -26,13 +30,14 @@
     matchingStreams,
     pivotStreams,
     TIME_UNIT_NS,
+    timeBinPlaced,
     timeBinWidth,
     withTimeBin,
     type AsOfInput,
     type LogPivotSource,
     type StreamBins,
   } from '@/logstore/pivotSource';
-  import { logFilter, filteredStreams } from './logFilter.svelte';
+  import { filteredStreams, rowFilter } from './logFilter.svelte';
 
   // The shortest time between two queries, ms
   const MIN_INTERVAL = 500;
@@ -53,13 +58,15 @@
     config = initialConfig($state.snapshot(p) as typeof p);
   });
 
-  // The streams read: the profile's, else the table's filter, else all
+  // The streams read: the profile's, else all, of them those the panel's
+  // class, source and event filters let through
   let streams = $derived.by(() => {
     const meta = logStore.meta;
     if (!meta) return [];
-    const narrowed = !!(logFilter.cls || logFilter.source || logFilter.event);
-    return pivotStreams(meta, profile, narrowed ? filteredStreams(meta) : undefined);
+    return pivotStreams(meta, profile, filteredStreams(meta));
   });
+  // The level and text filters, applied to each record read
+  let match = $derived(rowFilter());
 
   let width = $derived(timeBinWidth(config));
 
@@ -69,6 +76,7 @@
       logStore.meta?.epoch,
       logStore.meta?.generation,
       streams,
+      match,
       logViews.window,
       width,
       profile?.name ?? null,
@@ -106,6 +114,7 @@
     loading = true;
     lastStart = performance.now();
     const ids = streams;
+    const f = match;
     const win = logViews.window;
     const p = $state.snapshot(profile) as typeof profile;
     const w = width;
@@ -113,7 +122,7 @@
       const t0 = win ? win.t0 : meta.tmin;
       const t1 = win ? win.t1 : meta.tmax + 1;
       const columns = await logQuery.columns(
-        win ? { streams: ids, t0: win.t0, t1: win.t1 } : { streams: ids },
+        win ? { streams: ids, t0: win.t0, t1: win.t1, ...f } : { streams: ids, ...f },
       );
       const asOf: AsOfInput[] = [];
       for (const spec of asOfSpecs(meta, p)) {
@@ -124,8 +133,11 @@
         );
         asOf.push({ name: spec.name, field: spec.field, states });
       }
+      // The rollups count every record: under a level or text filter the
+      // raw records answer alone
+      const filtered = f.maxLevel !== undefined || !!f.text;
       let bins: StreamBins | null = null;
-      if (w && ids.length && Number.isFinite(t0) && Number.isFinite(t1)) {
+      if (w && !filtered && ids.length && Number.isFinite(t0) && Number.isFinite(t1)) {
         const wns = w * TIME_UNIT_NS;
         bins = {
           width: wns,
@@ -151,6 +163,14 @@
     void key;
     untrack(schedule);
   });
+
+  // The status line: the records read, as each answer lands
+  $effect(() => {
+    if (source) setInView(source.length, 'records');
+  });
+
+  // The time bin's width matters only while the bin is on the rows or columns
+  let binShown = $derived(timeBinPlaced(config));
 
   onDestroy(() => {
     if (timer !== null) clearTimeout(timer);
@@ -191,9 +211,6 @@
       { returnFocus: ev.currentTarget as HTMLElement },
     );
   }
-
-  // A guest-ns time as seconds
-  const secs = (ns: number) => `${(ns / 1e9).toFixed(3)} s`;
 </script>
 
 {#snippet timeBin()}
@@ -239,23 +256,12 @@
         {title}
         filename="log-pivot"
         exports={false}
-        toolbar={timeBin}
+        toolbar={binShown ? timeBin : undefined}
         toolbarEnd={exportsMenu}
+        status={false}
       />
     {/if}
   </div>
-  {#if source}
-    <Hint inset="statusline">
-      {source.length.toLocaleString()} records of {streams.length}
-      {streams.length === 1 ? 'stream' : 'streams'}
-      {#if logViews.window}
-        · {secs(logViews.window.t0)} – {secs(logViews.window.t1)}
-      {:else}
-        · whole store
-      {/if}
-      {#if profile?.pivot?.streams}· {profile.name}{/if}
-    </Hint>
-  {/if}
 </div>
 
 <style>
@@ -285,6 +291,7 @@
     --pivot-control-hover: var(--gs-button-secondary-bg-hover);
     --pivot-control-height: var(--gs-input-height);
     --pivot-control-radius: var(--gs-input-radius);
+    --pivot-select-arrow-size: var(--gs-select-arrow-size);
     --pivot-control-font-size: var(--gs-input-font-size);
     --pivot-radius: var(--gs-radius-sm);
     --pivot-font: var(--gs-font-ui);

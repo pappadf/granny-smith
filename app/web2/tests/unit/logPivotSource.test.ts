@@ -17,6 +17,7 @@ import {
   matchingStreams,
   pivotStreams,
   TIME_BIN_ATTR,
+  timeBinPlaced,
   timeBinWidth,
   withTimeBin,
   type AsOfInput,
@@ -176,6 +177,34 @@ describe('the pivot source over a store', () => {
     s.ingest(rec(FAULT, 2, 260 * MS, [0x4000, 'r']));
     return s;
   }
+
+  it("reads the profile's streams that the filters let through", () => {
+    const meta = faultStore().meta();
+    const fault = meta.streams.find((st) => st.site === FAULT.id)!.id;
+    const task = meta.streams.find((st) => st.site === TASK.id)!.id;
+    expect(pivotStreams(meta, PROFILE)).toEqual([fault]);
+    expect(pivotStreams(meta, PROFILE, [fault, task])).toEqual([fault]);
+    // A class filter that leaves out the profile's streams leaves nothing
+    expect(pivotStreams(meta, PROFILE, [task])).toEqual([]);
+    expect(pivotStreams(meta, null, [task])).toEqual([task]);
+    expect(pivotStreams(meta, null).sort()).toEqual([fault, task].sort());
+  });
+
+  it('reads only the records the level and text filters match', async () => {
+    const s = faultStore();
+    const meta = s.meta();
+    const fault = meta.streams.find((st) => st.site === FAULT.id)!.id;
+    const all = await s.columns({ streams: [fault] });
+    expect(all.length).toBe(8);
+    // The text is the address ({addr}): 0x3000 is 12288
+    const text = await s.columns({ streams: [fault], text: '12288' });
+    expect(text.length).toBe(4);
+    expect([...text.time]).toEqual([150, 160, 170, 180].map((t) => t * MS));
+    const level = await s.columns({ streams: meta.streams.map((x) => x.id), maxLevel: 2 });
+    expect(level.length).toBe(3); // the task changes alone
+    const src = logPivotSource({ columns: text, meta });
+    expect(src.length).toBe(4);
+  });
 
   it('counts page faults per 100 ms by the task running', async () => {
     const src = await sourceOf(faultStore(), PROFILE);
@@ -375,6 +404,13 @@ describe('configuration helpers', () => {
     });
     expect(p.rows).toEqual(['op']);
     expect(timeBinWidth(p)).toBe(100);
+  });
+
+  it('knows when the time bin is on the rows or columns', () => {
+    const c = initialConfig(null);
+    expect(timeBinPlaced(c)).toBe(false);
+    expect(timeBinPlaced({ ...c, rows: [TIME_BIN_ATTR] })).toBe(true);
+    expect(timeBinPlaced({ ...c, cols: ['event', TIME_BIN_ATTR] })).toBe(true);
   });
 });
 

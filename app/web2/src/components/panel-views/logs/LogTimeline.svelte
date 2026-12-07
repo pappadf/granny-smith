@@ -14,7 +14,12 @@
   // a range for its totals, click selects a mark (linked with the other
   // views), hover shows the record and the screen at that time.  Lanes
   // with nothing in the window (idle) are hidden unless asked for.  A drag
-  // never selects the page's text.
+  // never selects the page's text.  The panel's filters apply: lanes only
+  // for the streams the class, source and event filters let through, raw
+  // records only where they match the level and text filters (density
+  // from the rollups follows the streams alone).  The window's time shows
+  // in the panel's scope control and the records drawn in its status line;
+  // the legend folds into Legend ▾.
   import {
     darkTheme,
     downloadBlob,
@@ -40,14 +45,17 @@
     noteStoreMeta,
     selectRecord,
     selectSpan,
+    setInView,
     setLogWindow,
     shownWindow,
   } from '@/state/logViews.svelte';
+  import { filteredStreams, rowFilter } from './logFilter.svelte';
   import { logFrames, frameAt } from '@/state/logFrames.svelte';
   import { resolved } from '@/state/appearance.svelte';
   import { readToken } from '@/lib/tokens';
   import {
     buildTimeline,
+    drawnRecords,
     fetchTimeline,
     idleLanes,
     laneRows,
@@ -61,6 +69,7 @@
   import {
     drawTimeline,
     exportHeight,
+    legendOf,
     type HitDatum,
     type TimelineGeom,
     type TimelineScene,
@@ -68,7 +77,10 @@
 
   const meta = $derived(logStore.meta);
   const profile = $derived(activeProfile());
-  const plan = $derived(meta ? planLanes(meta, profile) : null);
+  // Lanes for the streams the panel's class, source and event filters let
+  // through; the level and text filters choose the raw records drawn
+  const plan = $derived(meta ? planLanes(meta, profile, filteredStreams(meta)) : null);
+  const match = $derived(rowFilter());
 
   // The window: the shared one, every record held (Fit while live), or the
   // newest liveSpan of records (logViews.shownWindow, which the Sequence
@@ -116,6 +128,7 @@
     void meta?.generation;
     void win;
     void plan;
+    void match;
     void width;
     schedule();
   });
@@ -149,6 +162,7 @@
         const m = meta;
         const p = plan;
         const w = win;
+        const f = match;
         if (!m || !p || !w || !(w.t1 > w.t0)) {
           model = null;
           continue;
@@ -160,6 +174,7 @@
             binWidth: ((w.t1 - w.t0) / plotW) * 2,
             spanLimit: 20000,
             total: TOTAL_ROWS,
+            match: f,
           });
           model = buildTimeline(p, input);
         } catch (e) {
@@ -240,6 +255,7 @@
     void scrollY;
     void theme;
     void canvas;
+    void legendOpen;
     requestDraw();
   });
 
@@ -273,8 +289,22 @@
     }
     const s = surfaceForCanvas(canvas, width, height);
     s.clear(theme.background);
-    geom = drawTimeline(s, scene(), { theme, legend: true, full: false });
+    geom = drawTimeline(s, scene(), { theme, legend: legendOpen, full: false });
   }
+
+  // The status line: the records drawn in the window, as each answer lands
+  $effect(() => {
+    if (model) setInView(drawnRecords(model, modelWin.t0, modelWin.t1), 'records');
+  });
+
+  // --- Legend -------------------------------------------------------------------
+
+  // The legend's entries: the colour keys the window's marks use
+  const legendCount = $derived(model ? legendOf({ ...scene(), model }, theme).length : 0);
+  // Folded when it has more entries than read at a glance, until chosen
+  const LEGEND_OPEN_MAX = 8;
+  let legendChoice = $state<boolean | null>(null);
+  const legendOpen = $derived(legendChoice ?? legendCount <= LEGEND_OPEN_MAX);
 
   $effect(() => {
     if (!body || typeof ResizeObserver === 'undefined') return;
@@ -633,8 +663,6 @@
     { keys: 'Wheel over the labels', does: 'Scroll the lanes' },
     { keys: 'Fit', does: 'Show every record held (live, it keeps following)' },
   ];
-
-  const spanText = $derived(win ? formatGap(win.t1 - win.t0).slice(1) : '');
 </script>
 
 <div class="log-timeline">
@@ -644,12 +672,18 @@
     <Button size="sm" onclick={fitAll} aria-label="Fit all" title="Show every record held">
       Fit
     </Button>
-    <span class="tl-status">
-      {#if win}
-        {formatTime(win.t0)} – {formatTime(win.t1)} s ({spanText})
-      {/if}
-    </span>
     <span class="grow"></span>
+    {#if legendCount}
+      <Button
+        size="sm"
+        variant="ghost"
+        onclick={() => (legendChoice = !legendOpen)}
+        aria-expanded={legendOpen}
+        title={legendOpen ? 'Hide the legend' : `Show the legend (${legendCount} colours)`}
+      >
+        Legend&nbsp;<span aria-hidden="true">{legendOpen ? '▴' : '▾'}</span>
+      </Button>
+    {/if}
     {#if idle.size}
       <Checkbox
         size="sm"
@@ -823,10 +857,6 @@
     padding: var(--gs-space-1) var(--gs-space-2);
     border-bottom: var(--gs-border-width) solid var(--gs-border);
     font-size: var(--gs-font-size-xs);
-  }
-  .tl-status {
-    font-family: var(--gs-font-mono);
-    color: var(--gs-text-muted);
   }
   .tl-keys {
     display: grid;

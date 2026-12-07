@@ -50,7 +50,8 @@ describe('PivotTable toolbar', () => {
 
   it('has accessible names without glyphs', () => {
     render(PivotTable, { props: { source: fromObjects(rows), config: cfg({ rows: ['task'] }) } });
-    expect(screen.getByRole('button', { name: 'Add a derived attribute' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add field…' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fields' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sort rows' })).toBeTruthy();
     for (const b of screen.getAllByRole('button')) {
       const name = b.getAttribute('aria-label') ?? b.textContent ?? '';

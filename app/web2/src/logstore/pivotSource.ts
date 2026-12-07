@@ -114,17 +114,18 @@ export function matchingStreams(meta: PivotMeta, rules: readonly Match[]): numbe
   return out;
 }
 
-// The streams the pivot reads: the profile's, else the table's filter (when
-// it narrows anything), else every stream
+// The streams the pivot reads: the profile's (else every stream), of them
+// those the panel's class, source and event filters let through
 export function pivotStreams(
   meta: PivotMeta,
   profile: Profile | null | undefined,
   filtered?: readonly number[],
 ): number[] {
   const rules = profile?.pivot?.streams;
-  if (rules?.length) return matchingStreams(meta, rules);
-  if (filtered && filtered.length < meta.streams.length) return [...filtered];
-  return meta.streams.map((s) => s.id);
+  const base = rules?.length ? matchingStreams(meta, rules) : meta.streams.map((s) => s.id);
+  if (!filtered) return base;
+  const allowed = new Set(filtered);
+  return base.filter((id) => allowed.has(id));
 }
 
 // The as-of attributes: the profile's, else one per state event in the store
@@ -568,6 +569,15 @@ export function timeBinWidth(config: PivotConfig): number | undefined {
   const d = config.derived.find((x) => x.fn === 'timeBin' && x.attr === TIME_ATTR);
   const w = Number(d?.width);
   return w > 0 ? w : undefined;
+}
+
+// Whether the configuration's time bin is on its rows or columns: the
+// bin width matters (and is offered) only then
+export function timeBinPlaced(config: PivotConfig): boolean {
+  const names = config.derived
+    .filter((x) => x.fn === 'timeBin' && x.attr === TIME_ATTR)
+    .map((x) => x.name);
+  return [...config.rows, ...config.cols].some((a) => names.includes(a));
 }
 
 // How a time bin of `ms` is labelled: its start in guest seconds, with as

@@ -284,12 +284,16 @@ interface PivotActions {
 }
 ```
 
-UI: an attribute list; Rows and Columns zones (HTML5 drag and drop between
-the list and the zones, or the `Add…` pickers; `×` removes); a value filter
-per attribute (`▾`); a sort toggle per axis (A→Z, Z→A, 1→9, 9→1); renderer
-and aggregator pickers; a form to add derived attributes; CSV, SVG and PNG
-export (tables export their image as a heatmap chart). Charts show a tooltip
-computed from the drawn layout.
+UI: a **Fields** drawer listing the attributes (folded at first when the
+view is narrower than 700 px; its button unfolds it); Rows and Columns
+zones (HTML5 drag and drop between the list and the zones, or the `Add…`
+pickers; `×` removes); a value filter per attribute (`▾`); a sort toggle
+per axis (A→Z, Z→A, 1→9, 9→1, named in words in its tooltip); renderer and
+aggregator pickers; **Add field…**, a form to add derived attributes; CSV,
+SVG and PNG export (tables export their image as a heatmap chart); a line
+counting the records under the output (`status={false}` hides it, for a
+host with a status line of its own). Charts show a tooltip computed from
+the drawn layout.
 
 ## Theming
 
@@ -326,6 +330,7 @@ Type and shape:
 | `--pivot-control-font-size` | text size in controls                   | inherited               |
 | `--pivot-control-height`    | selects, inputs, buttons, chips         | `24px`                  |
 | `--pivot-control-radius`    | controls and chips                      | `4px`                   |
+| `--pivot-select-arrow-size` | the select chevron                      | `12px`                  |
 | `--pivot-radius`            | drop zones, the table and chart frames  | `6px`                   |
 | `--pivot-gap`               | space between the toolbar and the panes | `8px`                   |
 | `--pivot-padding`           | the view's inner padding                | `8px`                   |

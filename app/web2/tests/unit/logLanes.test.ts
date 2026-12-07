@@ -9,6 +9,7 @@ import { WireWriter } from '@/logstore/wire';
 import { demoMessages } from '@/logstore/demo';
 import {
   buildTimeline,
+  drawnRecords,
   colorKey,
   idleLanes,
   fetchTimeline,
@@ -28,6 +29,7 @@ import {
   KIND_BEGIN,
   KIND_END,
   KIND_INSTANT,
+  KIND_STATE,
   KIND_TEXT,
   type FieldInfo,
   type SiteInfo,
@@ -74,10 +76,17 @@ describe('timeline lanes: plan', () => {
     const select = plan.streams.get(streamOf(meta, 'scsi_bus', 'select'))!;
     expect(cmd.draw).toBe('span');
     expect(done.draw).toBe('end');
-    // The begin, its end and the source's instants share the source's lane
+    // The begin and its end share the source's lane; its instants draw on
+    // a lane of their own beside it, each named by its events
     expect(done.lane).toBe(cmd.lane);
-    expect(select.lane).toBe(cmd.lane);
+    expect(select.lane).not.toBe(cmd.lane);
     expect(plan.lanes.get(cmd.lane)!.group).toBe('machine.scsi');
+    expect(plan.lanes.get(select.lane)!.group).toBe('machine.scsi');
+    const tail = plan.lanes.get(cmd.lane)!.label.split(' · ')[0];
+    expect(plan.lanes.get(cmd.lane)!.label).toBe(`${tail} · cmd`);
+    const selLabel = plan.lanes.get(select.lane)!.label;
+    expect(selLabel.startsWith(`${tail} · `)).toBe(true);
+    expect(selLabel).toContain('select');
     expect(plan.streams.get(streamOf(meta, 'logpoint', 'task'))!.draw).toBe('state');
     expect(plan.streams.get(streamOf(meta, 'scc', 'queued'))!.draw).toBe('counter');
     const llap = plan.streams.get(streamOf(meta, 'atalk_llap', 'frame'))!;
@@ -224,7 +233,12 @@ describe('timeline lanes: marks', () => {
     const task = streamOf(meta, 'logpoint', 'task');
     const dens = model.items.filter((i) => i.stream === task);
     expect(dens.length).toBeGreaterThan(0);
-    expect(dens.every((d) => d.type === 'density')).toBe(true);
+    // ... but for the value held since the newest change, which the rollup
+    // cannot know: a run from it to the window's end
+    const runs = dens.filter((d) => d.type !== 'density');
+    expect(runs.length).toBe(1);
+    expect(runs[0].t1).toBe(Math.min(1e9, meta.tmax));
+    expect(runs[0].open).toBe('right');
     const via = model.items.filter((i) => i.stream === streamOf(meta, 'via6522', ''));
     expect(via.every((d) => d.type === 'density' && d.frac! > 0 && d.frac! <= 1)).toBe(true);
   });
@@ -240,7 +254,11 @@ describe('timeline lanes: marks', () => {
     const t = rangeTotals(model, rows, 0, 1e9).find((x) => x.key === lane)!;
     expect(t.spans).toBeGreaterThan(5);
     expect(t.meanSpan).toBeGreaterThan(3e5);
-    expect(t.count).toBeGreaterThan(t.spans); // selections are counted too
+    // The selections, on the lane beside, are records, not spans
+    const sel = plan.streams.get(streamOf(meta, 'scsi_bus', 'select'))!.lane;
+    const s = rangeTotals(model, rows, 0, 1e9).find((x) => x.key === sel)!;
+    expect(s.count).toBeGreaterThan(0);
+    expect(s.spans).toBe(0);
   });
 
   it('counts an instant with a duration as a record, never a span', async () => {
@@ -723,4 +741,190 @@ describe('timeline lanes: one hot lane', () => {
     });
     expect(rows.filter((r) => r.kind === 'lane').length).toBe(1);
   }, 60000);
+});
+
+describe('timeline lanes: filters, names and the state held until now', () => {
+  const f = (name: string, names: string[] = []): FieldInfo => ({
+    name,
+    type: names.length ? FT_ENUM : FT_U32,
+    flags: 0,
+    width: 4,
+    names,
+  });
+  const base = { file: 'x.c', line: 1, value: '', duration: '', from: '', to: '', tmpl: '' };
+  const PHASE: SiteInfo = {
+    ...base,
+    id: 1,
+    level: 4,
+    kind: KIND_STATE,
+    cls: 'bus',
+    event: 'phase',
+    value: 'phase',
+    tmpl: '{phase}',
+    fields: [f('phase', ['free', 'command', 'data'])],
+  };
+  const CMD: SiteInfo = {
+    ...base,
+    id: 2,
+    level: 3,
+    kind: KIND_BEGIN,
+    cls: 'bus',
+    event: 'cmd',
+    tmpl: '{op} lba={lba}',
+    fields: [f('op', ['READ', 'WRITE']), f('lba')],
+  };
+  const DONE: SiteInfo = {
+    ...base,
+    id: 3,
+    level: 3,
+    kind: KIND_END,
+    cls: 'bus',
+    event: 'done',
+    fields: [],
+  };
+  const DATA: SiteInfo = {
+    ...base,
+    id: 4,
+    level: 4,
+    kind: KIND_INSTANT,
+    cls: 'bus',
+    event: 'data',
+    tmpl: 'data {bytes}',
+    fields: [f('bytes')],
+  };
+
+  // A bus with a phase state and, on device[0], commands and data
+  function bus(): LogStore {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [PHASE, CMD, DONE, DATA]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.scsi.bus', cls: 'bus' }));
+    store.ingest(w.source({ id: 2, path: 'machine.scsi.bus.device[0]', cls: 'bus' }));
+    const rec = (
+      site: SiteInfo,
+      source: number,
+      span: number,
+      parent: number,
+      time: number,
+      values: number[],
+    ) =>
+      store.ingest(
+        w.record(
+          {
+            site: site.id,
+            source,
+            span,
+            parent,
+            level: site.level,
+            pc: 0,
+            instr: time,
+            time,
+            values,
+          },
+          site.fields,
+        ),
+      );
+    // Phases every 10 ns up to 500, then free until the newest record (1000)
+    for (let t = 0; t < 500; t += 10) rec(PHASE, 1, 0, 0, t, [(t / 10) % 3]);
+    rec(PHASE, 1, 0, 0, 500, [0]);
+    rec(CMD, 2, 1, 0, 600, [0, 2869]);
+    rec(DATA, 2, 0, 1, 650, [512]);
+    rec(DONE, 2, 1, 0, 700, []);
+    rec(CMD, 2, 2, 0, 800, [1, 17]);
+    rec(DATA, 2, 0, 2, 850, [1024]);
+    rec(DONE, 2, 2, 0, 1000, []);
+    return store;
+  }
+
+  it("names a source's lanes by their events, its instants beside its spans", () => {
+    const plan = planLanes(bus().meta(), null);
+    const labels = [...plan.lanes.values()].map((l) => l.label).sort();
+    expect(labels).toEqual(['bus · phase', 'device[0] · cmd', 'device[0] · data']);
+  });
+
+  it('nests the instants lane under the spans they ran inside', async () => {
+    const { plan, model } = await timeline(bus(), null, 0, 1000);
+    const cmd = plan.streams.get(1)!.lane;
+    const data = plan.streams.get(2)!.lane;
+    expect(model.nest.get(data)).toBe(cmd);
+  });
+
+  it('labels a bar with its event and main field without a template', async () => {
+    const { model } = await timeline(bus(), null, 0, 1000);
+    const cmds = model.items.filter((i) => i.stream === 1);
+    expect(cmds.map((i) => i.label)).toEqual(['cmd READ', 'cmd WRITE']);
+    const p: Profile = {
+      v: 1,
+      name: 't',
+      timeline: { lanes: [{ match: { cls: 'bus', event: 'cmd' }, label: '{op} {lba}' }] },
+    };
+    const named = await timeline(bus(), p, 0, 1000);
+    expect(named.model.items.filter((i) => i.stream === 1).map((i) => i.label)).toEqual([
+      'READ 2869',
+      'WRITE 17',
+    ]);
+  });
+
+  it('gives lanes only to the streams the filters let through', () => {
+    const meta = bus().meta();
+    const plan = planLanes(meta, null, [0]); // the phase stream alone
+    expect([...plan.lanes.values()].map((l) => l.label)).toEqual(['bus · phase']);
+    expect([...plan.streams.keys()]).toEqual([0]);
+  });
+
+  it('draws only the raw records the level and text filters match', async () => {
+    const store = bus();
+    const meta = store.meta();
+    const plan = planLanes(meta, null);
+    const opts = { limit: 1e5, binWidth: 1, spanLimit: 1e5 };
+    const text = buildTimeline(
+      plan,
+      await fetchTimeline(store, plan, 0, 1000, meta.tmax, { ...opts, match: { text: 'read' } }),
+    );
+    // The READ command alone (by its text); no phase run or data says "read"
+    expect(text.items.map((i) => i.label)).toEqual(['cmd READ']);
+    const level = buildTimeline(
+      plan,
+      await fetchTimeline(store, plan, 0, 1000, meta.tmax, { ...opts, match: { maxLevel: 3 } }),
+    );
+    expect(level.items.every((i) => i.stream === 1)).toBe(true);
+    expect(level.items.length).toBe(2);
+    expect(drawnRecords(level, 0, 1000)).toBe(2);
+  });
+
+  it('ends a filtered state run at the next change, not at the next match', async () => {
+    const store = bus();
+    const meta = store.meta();
+    const plan = planLanes(meta, null, [0]);
+    const input = await fetchTimeline(store, plan, 0, 1000, meta.tmax, {
+      limit: 1e5,
+      binWidth: 1,
+      spanLimit: 1e5,
+      match: { text: 'command' },
+    });
+    const runs = buildTimeline(plan, input).items;
+    expect(runs.length).toBeGreaterThan(0);
+    for (const r of runs) {
+      expect(r.value).toBe('command');
+      expect(r.t1 - r.t0).toBe(10);
+    }
+  });
+
+  it('holds the newest state until now when the state answers from its rollup', async () => {
+    const store = bus();
+    const meta = store.meta();
+    const plan = planLanes(meta, null, [0]);
+    // A limit of 10 rows: the phase answers from its rollup
+    const input = await fetchTimeline(store, plan, 0, 1000, meta.tmax, {
+      limit: 10,
+      binWidth: 1e6,
+      spanLimit: 1e5,
+    });
+    expect(input.windows[0].rows).toBeNull();
+    const runs = buildTimeline(plan, input).items.filter((i) => i.type === 'bar');
+    expect(runs).toHaveLength(1);
+    expect(runs[0].t0).toBe(500);
+    expect(runs[0].t1).toBe(1000);
+    expect(runs[0].value).toBe('free');
+  });
 });
