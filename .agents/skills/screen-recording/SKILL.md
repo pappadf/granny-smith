@@ -86,7 +86,7 @@ see the `headless-debug` skill for the shell.
 | `inspect(path)` | Read a recording end to end; returns a map (see "Checking a recording"). |
 | `extract(path, out, [index], [count])` | `out.png`: decode one frame (`index`, negative counts from the end; default the last). `out.wav`: the sound, or `count` sample frames from `index`. |
 | `find(path, wav, [volume])` | The sample offset at which a WAV's samples appear exactly in the recording's sound (`volume` 0..7 is the guest volume the recording applied). |
-| `snapshot(png)` | Save the screen as a recording shows it: `screen.save`'s pixels through the monitor's response curve. |
+| `snapshot(png)` | Save the screen as a recording shows it: `machine.screen.save`'s pixels through the monitor's response curve. |
 
 ### Options (read/write)
 
@@ -243,15 +243,16 @@ every frame that is not dropped still decodes exactly.
 - **`.mkv` only.** Any other extension is refused.
 - **Headless does not pace.** `machine.scheduler.mode = "paced"` does not slow a
   headless run to real time; the recording is the same either way.
-- **`machine.scheduler.run(n)` is a cycle budget**, not an exact instruction
-  count; split runs by budget when comparing recordings.
+- **`machine.scheduler.run(n)` is an instruction budget**, not an exact
+  count (the guest in `STOP` retires fewer); split runs by budget when
+  comparing recordings.
 - **Quarter and half rate drop the tail.** The file ends at the last whole
   output frame, so up to three guest frames at the end are not in it.
 - **Sound placement.** Silence between sounds is held on the guest's
   timeline; the stream stays within two guest frames of emulated time and
   ends each segment on the exact sample count.
 - **The monitor's response is always applied**, so a decoded frame equals
-  `recorder.snapshot`, and equals `screen.save` only on monitors whose
+  `recorder.snapshot`, and equals `machine.screen.save` only on monitors whose
   response is the identity.
 - **Sizes to expect:** an unchanged frame costs 10 bytes; a 256 s Plus
   session is about 0.6 MB with sound, 134 s of 8-bit Marathon about
