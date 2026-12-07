@@ -1495,9 +1495,11 @@ bool image_medium_of(const image_t *image, image_medium_t *out) {
     bool ok = true;
     out->name = dup_or_null(image->filename, &ok);
     // The base's source: a restore that reuses it checks it is still the
-    // same bytes.  An image with no base (a blank, or one a consolidated
-    // restore rebuilt without its file) has none.
+    // same bytes.  A blank has none; one a consolidated restore rebuilt
+    // without its file keeps the key of the source it continues, its delta
+    // the whole disk.
     out->key = dup_or_null(image->source_key, &ok);
+    out->whole = image->whole_in_delta;
     out->kind = (uint8_t)image->kind;
     out->writable = image->writable;
     // The geometry: the storage's own (a wrapper's prefix is not stored), so

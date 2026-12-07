@@ -49,6 +49,9 @@ struct image {
     uint32_t file_tag_bytes;
     bool writable; // True when the caller requested write access
     bool ghost_instance; // True when delta+journal are ephemeral scratch (read-only mounts)
+    // Built with no base, its delta the whole disk, yet continuing the
+    // source `source_key` names (image_medium_t.whole)
+    bool whole_in_delta;
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 

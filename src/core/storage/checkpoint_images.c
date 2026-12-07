@@ -296,14 +296,12 @@ void media_restore_ejected(machine_desc_t *d, checkpoint_t *cp) {
             snprintf(id, sizeof id, "ejected.%d", i);
             fill_from_file(cp, img, id, e.name ? e.name : "(blank)");
             // The new instance and its generation.  A disk rebuilt without its
-            // base is no longer that file plus a delta: no insert matches it.
+            // base is its delta alone, still the continuation of its source:
+            // an insert of that file continues it.
             free(e.instance);
             e.instance = image_path(img) ? strdup(image_path(img)) : NULL;
             e.generation = storage_generation(image_get_storage(img));
-            if (!from_base) {
-                free(e.key);
-                e.key = NULL;
-            }
+            e.whole = e.whole || !from_base;
             if (!e.instance || !ejected_set(d, i, &e))
                 checkpoint_set_error(cp);
         }
@@ -328,7 +326,7 @@ static bool file_exists(const char *stem, const char *suffix) {
 // Probe one medium of a quick checkpoint
 static void probe_one(checkpoint_t *cp, const image_medium_t *e) {
     const char *what = e->name ? e->name : "a blank disk";
-    if (e->key && e->name) {
+    if (e->key && e->name && !e->whole) {
         // The disk is the base plus the saved delta: the base must be there
         // and be the same bytes.  Opened read-only, which touches no delta.
         image_t *img = image_open_kind(e->name, &(image_open_opts_t){.kind = (image_kind_t)e->kind}, NULL, 0);
@@ -347,7 +345,7 @@ static void probe_one(checkpoint_t *cp, const image_medium_t *e) {
         }
         image_close(img);
     }
-    bool reuses_delta = e->writable || !e->key;
+    bool reuses_delta = e->writable || !e->key || e->whole;
     if (checkpoint_has_error(cp) || !reuses_delta)
         return;
     if (!e->instance || !file_exists(e->instance, ".delta") || !file_exists(e->instance, ".journal")) {

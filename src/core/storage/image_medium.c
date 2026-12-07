@@ -26,7 +26,7 @@
 // === A medium's parameters as a value =======================================
 //
 // The map a description holds for an image (its entry's parameters) and for
-// an ejected medium: source, key, kind, writable, sectors, tag_bytes,
+// an ejected medium: source, key, whole, kind, writable, sectors, tag_bytes,
 // units_in_file, wrap {kind, base, volume_blocks, entry}, instance,
 // generation, capture_crc.  An absent string is "".
 
@@ -50,6 +50,7 @@ value_t image_medium_value(const image_medium_t *m) {
     value_map_builder_t *b = val_map_new();
     val_map_put(b, "source", str_or_empty(m->name));
     val_map_put(b, "key", str_or_empty(m->key));
+    val_map_put(b, "whole", val_bool(m->whole));
     val_map_put(b, "kind", val_str(image_kind_name((image_kind_t)m->kind)));
     val_map_put(b, "writable", val_bool(m->writable));
     val_map_put(b, "sectors", val_int((int64_t)m->sectors));
@@ -99,15 +100,16 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m) {
     const value_t *wrap = value_map_get(v, "wrap");
     const value_t *entry = value_map_get(wrap, "entry");
     int64_t sectors = 0, tags = 0, gen = 0, crc = 0, wk = 0, wbase = 0, wblocks = 0;
-    bool ok =
-        medium_str(v, "source", &m->name) && medium_str(v, "key", &m->key) && medium_str(v, "instance", &m->instance) &&
-        kind && kind->kind == VK_STRING && kind->s && medium_bool(v, "writable", &m->writable) &&
-        medium_bool(v, "units_in_file", &m->units_in_file) && medium_int(v, "sectors", 1, UINT32_MAX, &sectors) &&
-        medium_int(v, "tag_bytes", 0, STORAGE_MAX_BLOCK_SIZE - STORAGE_BLOCK_SIZE, &tags) && tags % 4 == 0 &&
-        medium_int(v, "generation", 0, INT64_MAX, &gen) && medium_int(v, "capture_crc", 0, UINT32_MAX, &crc) &&
-        medium_int(wrap, "kind", 0, IMAGE_WRAP_DRIVERLESS, &wk) && medium_int(wrap, "base", 0, INT64_MAX, &wbase) &&
-        medium_int(wrap, "volume_blocks", 0, INT64_MAX, &wblocks) && entry && entry->kind == VK_STRING && entry->s &&
-        (!*entry->s || strlen(entry->s) == 2 * sizeof m->wrap.hfs_entry);
+    bool ok = medium_str(v, "source", &m->name) && medium_str(v, "key", &m->key) &&
+              medium_str(v, "instance", &m->instance) && kind && kind->kind == VK_STRING && kind->s &&
+              medium_bool(v, "writable", &m->writable) && medium_bool(v, "units_in_file", &m->units_in_file) &&
+              medium_bool(v, "whole", &m->whole) && medium_int(v, "sectors", 1, UINT32_MAX, &sectors) &&
+              medium_int(v, "tag_bytes", 0, STORAGE_MAX_BLOCK_SIZE - STORAGE_BLOCK_SIZE, &tags) && tags % 4 == 0 &&
+              medium_int(v, "generation", 0, INT64_MAX, &gen) && medium_int(v, "capture_crc", 0, UINT32_MAX, &crc) &&
+              medium_int(wrap, "kind", 0, IMAGE_WRAP_DRIVERLESS, &wk) &&
+              medium_int(wrap, "base", 0, INT64_MAX, &wbase) &&
+              medium_int(wrap, "volume_blocks", 0, INT64_MAX, &wblocks) && entry && entry->kind == VK_STRING &&
+              entry->s && (!*entry->s || strlen(entry->s) == 2 * sizeof m->wrap.hfs_entry);
     if (ok) {
         m->kind = (uint8_t)image_kind_by_name(kind->s);
         ok = m->kind != IMAGE_KIND_NONE;

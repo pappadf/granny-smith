@@ -379,7 +379,7 @@ A medium is a child of its bay, with parameters: the bay's `image` object
 medium's **parameters** (`image_medium_t`, `image.h`, as
 `image_medium_value` writes them): its source (the base's source key, and
 the path it was opened from as a hint; none for a medium with no base),
-kind, whether it is writable, its **geometry** (sectors, tag bytes, whether
+whether its delta holds the whole disk (`whole`, below), kind, whether it is writable, its **geometry** (sectors, tag bytes, whether
 the base holds whole tagged blocks), the **wrapper's parameters** the attach
 found (`image_wrap_params_t`), its delta instance, the delta's commit
 generation and the capture CRC.
@@ -448,14 +448,15 @@ instance, so its probe finds the delta gone and refuses it before the
 running machine is touched -- as it refuses one whose delta has been
 committed again since (the commit generation).
 
-An entry a consolidated restore rebuilt without its base (the base file is
-gone) is a disk whose every block is in its delta, and today it is listed
-without its source key, so a later insert of the base, should it come back,
-opens afresh rather than continuing it.  Keeping the key needs the entry to
-say that its delta holds the whole disk, so that its open does not ask for
-the base: a field of `image_medium_t` honoured by `image_medium_open` and by
-the restore that rebuilds the entry (`checkpoint_images.c`), not something
-the list (`media_ejected.c`) can decide on its own.
+A disk a consolidated restore rebuilt without its base (the base file is
+gone, or is no longer those bytes) has every block in its delta, and its
+medium says so: `whole` (`image_medium_t.whole`).  It keeps its source key,
+so a later insert of the base, should it come back, continues it like any
+other ejected disk; `image_medium_open` opens a whole disk from its delta
+alone and never asks for the base, and a quick restore's probe checks its
+delta but not the base.  This holds for an attached medium as for an
+ejected one: an attached disk rebuilt that way and ejected later is listed
+with its key.
 
 A quick save reopens each entry's delta, commits it, closes it cleanly and
 records the new generation in the entry; its restore rolls the delta back to

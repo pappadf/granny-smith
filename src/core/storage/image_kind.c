@@ -200,6 +200,16 @@ static image_t *blank_of(const image_medium_t *m, const char *instance, const ch
         return NULL;
     img->units_in_file = m->units_in_file;
     img->writable = m->writable; // a blank is never on the open-writable list
+    // Rebuilt without its base, it continues that source: its delta is the
+    // whole disk (image_medium_t.whole)
+    if (m->key && *m->key) {
+        img->source_key = strdup(m->key);
+        if (!img->source_key) {
+            image_close(img);
+            return NULL;
+        }
+        img->whole_in_delta = true;
+    }
     if (m->name && *m->name) {
         img->filename = strdup(m->name);
         if (!img->filename) {
@@ -239,7 +249,8 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
         return NULL;
     }
     image_geometry_t geom = kind_desc((image_kind_t)m->kind)->geom;
-    bool has_base = m->key && *m->key && m->name && *m->name;
+    // A disk whose delta is all of it never asks for its base
+    bool has_base = m->key && *m->key && m->name && *m->name && !m->whole;
     image_t *img = NULL;
     if (how == IMAGE_MEDIUM_FRESH) {
         // The base when it is still the same source and geometry (its blocks

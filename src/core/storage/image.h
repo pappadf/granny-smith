@@ -142,7 +142,9 @@ typedef struct image_wrap_params {
 // image, and what a disk ejected with its writes is kept as
 // (media_ejected.h).  Enough to build the image again: its source (the
 // base's source key, and the path it was opened from as a hint; no key for
-// a medium with no base), the kind its drive presents it as, whether it is
+// a medium with no base), whether its delta holds the whole disk (so it
+// opens without its base, though the key still names the source it
+// continues), the kind its drive presents it as, whether it is
 // writable, its geometry (so it can be built with no base at all), the
 // wrapper's parameters, its delta instance and that delta's commit
 // generation (storage.h), and the fingerprint of a bit-level capture (0 for
@@ -150,6 +152,11 @@ typedef struct image_wrap_params {
 typedef struct image_medium {
     char *name; // the path it was opened from, a hint (NULL for a blank)
     char *key; // the base's source key (source.h); NULL: no base
+    // The delta holds every block: the disk opens from its delta alone, never
+    // from its base (a consolidated restore rebuilt it without the file).
+    // `key` still names the source it continues, so an insert of that file
+    // continues it.
+    bool whole;
     uint8_t kind; // image_kind_t
     bool writable;
     uint64_t sectors; // the storage's 512-byte sectors (a wrapper's prefix not counted)
