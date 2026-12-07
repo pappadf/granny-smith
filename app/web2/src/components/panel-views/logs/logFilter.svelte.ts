@@ -1,5 +1,5 @@
-// The Logs table's filters, shared with the exports (which save what the
-// table shows) and kept across tab switches.
+// The Logs table's filters, shared with the exports and the Pivot (which
+// read what the table selects) and kept across tab switches.
 
 import type { Row, SiteInfo, SourceInfo, StoreMeta } from '@/logstore/types';
 
@@ -9,7 +9,6 @@ interface LogFilterState {
   event: string; // '' all
   maxLevel: number | null;
   text: string;
-  paused: boolean;
 }
 
 export const logFilter: LogFilterState = $state({
@@ -18,7 +17,6 @@ export const logFilter: LogFilterState = $state({
   event: '',
   maxLevel: null,
   text: '',
-  paused: false,
 });
 
 // A table row: the record and what it was resolved to
@@ -57,5 +55,16 @@ export function resetLogFilter(): void {
   logFilter.event = '';
   logFilter.maxLevel = null;
   logFilter.text = '';
-  logFilter.paused = false;
+}
+
+// The filters set, each as "what value", for the chip the other views show
+// (the exports and the Pivot follow the Table's filters)
+export function filterParts(): string[] {
+  const out: string[] = [];
+  if (logFilter.cls) out.push(`class ${logFilter.cls}`);
+  if (logFilter.source) out.push(`source ${logFilter.source}`);
+  if (logFilter.event) out.push(`event ${logFilter.event}`);
+  if (logFilter.maxLevel !== null) out.push(`level ≤ ${logFilter.maxLevel}`);
+  if (logFilter.text) out.push(`text “${logFilter.text}”`);
+  return out;
 }

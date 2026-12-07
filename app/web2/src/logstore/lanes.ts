@@ -810,6 +810,47 @@ export interface RowOptions {
   splitValues: Map<string, Set<string>>;
   nest: Map<string, string>;
   collapsed: Set<string>;
+  hidden?: Set<string>; // lanes left out (see idleLanes)
+}
+
+// Compares two names with their runs of digits as numbers, so device[2]
+// comes before device[10]
+export function naturalCompare(a: string, b: string): number {
+  const re = /(\d+)|(\D+)/g;
+  const pa = a.match(re) ?? [];
+  const pb = b.match(re) ?? [];
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const x = pa[i];
+    const y = pb[i];
+    if (x === y) continue;
+    const dx = /^\d/.test(x);
+    const dy = /^\d/.test(y);
+    if (dx && dy) {
+      const d = Number(x) - Number(y);
+      if (d) return d;
+      continue;
+    }
+    const c = x.localeCompare(y, undefined, { sensitivity: 'base' });
+    if (c) return c;
+  }
+  // The same but for case (or a number's leading zeros): by case last
+  return pa.length - pb.length || a.localeCompare(b);
+}
+
+// The lanes idle in a window: nothing drawn on them (no bar, tick, density
+// bin or counter point), so hiding them never hides a record of the window
+export function idleLanes(plan: LanePlan, model: TimelineModel): Set<string> {
+  const busy = new Set<string>();
+  const mark = (stream: number, row: string): void => {
+    busy.add(row);
+    const ls = plan.streams.get(stream);
+    if (ls) busy.add(ls.lane);
+  };
+  for (const it of model.items) mark(it.stream, it.lane);
+  for (const c of model.counters) mark(c.stream, c.lane);
+  const out = new Set<string>();
+  for (const key of plan.lanes.keys()) if (!busy.has(key)) out.add(key);
+  return out;
 }
 
 // Compares split values: numbers by value, the rest as text
@@ -821,7 +862,8 @@ function byValue(a: string, b: string): number {
 }
 
 // The rows: groups in tree order, each lane under its group or under the
-// lane of its parent spans, split lanes with a sub-row per value
+// lane of its parent spans, split lanes with a sub-row per value; siblings
+// in natural order, hidden lanes left out
 export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
   const rows: LaneRow[] = [];
   if (plan.showFrames)
@@ -833,9 +875,16 @@ export function laneRows(plan: LanePlan, o: RowOptions): LaneRow[] {
       draw: 'frames',
       group: '',
     });
-  const lanes = [...plan.lanes.values()].sort(
-    (a, b) => a.group.localeCompare(b.group) || a.order - b.order || a.key.localeCompare(b.key),
-  );
+  // Siblings in natural order (device[2] before device[10]), by group first
+  const lanes = [...plan.lanes.values()]
+    .filter((l) => !o.hidden?.has(l.key))
+    .sort(
+      (a, b) =>
+        naturalCompare(a.group, b.group) ||
+        naturalCompare(a.label, b.label) ||
+        a.order - b.order ||
+        a.key.localeCompare(b.key),
+    );
   // Children by parent lane, refusing parents that are not lanes
   const children = new Map<string, Lane[]>();
   const top: Lane[] = [];

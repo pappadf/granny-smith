@@ -48,18 +48,18 @@ export function formatValue(v: number): string {
 
 // The stylesheet of the table renderer; themed through CSS custom properties.
 export const TABLE_CSS = `
-.pvt-scroll{overflow:auto;height:100%;max-height:100%;position:relative;font:12px/1.4 var(--pvt-font,system-ui,sans-serif);color:var(--pvt-fg,#1f2328);background:var(--pvt-bg,#fff)}
+.pvt-scroll{overflow:auto;height:100%;max-height:100%;position:relative;font-family:var(--pvt-font,var(--pivot-font,system-ui,sans-serif));font-size:var(--pivot-font-size,12px);line-height:1.4;color:var(--pvt-fg,var(--pivot-fg,#1f2328));background:var(--pvt-bg,var(--pivot-bg,#fff))}
 .pvt-table{border-collapse:separate;border-spacing:0;min-width:100%}
-.pvt-table th,.pvt-table td{padding:0 8px;white-space:nowrap;border-right:1px solid var(--pvt-border,#e6e8eb);border-bottom:1px solid var(--pvt-border,#e6e8eb);box-sizing:border-box}
-.pvt-table thead th{position:sticky;background:var(--pvt-head-bg,#f6f8fa);z-index:2;text-align:left;font-weight:600}
-.pvt-table tfoot td,.pvt-table tfoot th{position:sticky;bottom:0;background:var(--pvt-head-bg,#f6f8fa);z-index:2;font-weight:600}
-.pvt-table th.pvt-axis{color:var(--pvt-muted,#57606a);font-weight:500;text-align:right}
-.pvt-table th.pvt-row{background:var(--pvt-bg,#fff);font-weight:500;text-align:left}
+.pvt-table th,.pvt-table td{padding:0 8px;white-space:nowrap;border-right:1px solid var(--pvt-border,var(--pivot-border,#e6e8eb));border-bottom:1px solid var(--pvt-border,var(--pivot-border,#e6e8eb));box-sizing:border-box}
+.pvt-table thead th{position:sticky;background:var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa));z-index:2;text-align:left;font-weight:600}
+.pvt-table tfoot td,.pvt-table tfoot th{position:sticky;bottom:0;background:var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa));z-index:2;font-weight:600}
+.pvt-table th.pvt-axis{color:var(--pvt-muted,var(--pivot-muted,#57606a));font-weight:500;text-align:right}
+.pvt-table th.pvt-row{background:var(--pvt-bg,var(--pivot-bg,#fff));font-weight:500;text-align:left}
 .pvt-table td.pvt-val{text-align:right;font-variant-numeric:tabular-nums}
-.pvt-table td.pvt-total{font-weight:600;background:var(--pvt-head-bg,#f6f8fa)}
+.pvt-table td.pvt-total{font-weight:600;background:var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa))}
 .pvt-table td.pvt-val[data-row]{cursor:pointer}
 .pvt-table tr.pvt-spacer td{padding:0;border:0}
-.pvt-empty{padding:16px;color:var(--pvt-muted,#57606a)}
+.pvt-empty{padding:16px;color:var(--pvt-muted,var(--pivot-muted,#57606a))}
 `;
 
 // Add the stylesheet to a document once.

@@ -8,11 +8,12 @@
 <script lang="ts">
   // The Timeline: the store's records on lanes over guest time (lanes.ts
   // decides the lanes and their marks, timelineDraw.ts draws them through
-  // app/draw).  Live it follows the newest records; any zoom or pan sets
-  // the shared window (paused).  Wheel zooms, drag or the arrow keys pan,
-  // shift-drag selects a range for its totals, click selects a mark
-  // (linked with the other views), hover shows the record and the screen
-  // at that time.
+  // app/draw).  Live it follows the newest records (Fit while live shows
+  // them all, still following); any zoom or pan sets the shared window
+  // (paused).  Wheel zooms, drag or the arrow keys pan, shift-drag selects
+  // a range for its totals, click selects a mark (linked with the other
+  // views), hover shows the record and the screen at that time.  Lanes
+  // with nothing in the window (idle) are hidden unless asked for.
   import {
     darkTheme,
     downloadBlob,
@@ -25,11 +26,14 @@
     type Theme,
   } from '@granny-smith/draw';
   import Button from '@/components/ui/Button.svelte';
+  import Checkbox from '@/components/ui/Checkbox.svelte';
   import Hint from '@/components/ui/Hint.svelte';
+  import Modal from '@/components/common/Modal.svelte';
   import { openContextMenu } from '@/components/common/ContextMenu.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
   import {
     activeProfile,
+    fitLive,
     logViews,
     selectRecord,
     selectSpan,
@@ -41,6 +45,7 @@
   import {
     buildTimeline,
     fetchTimeline,
+    idleLanes,
     laneRows,
     planLanes,
     rangeTotals,
@@ -66,10 +71,13 @@
   const profile = $derived(activeProfile());
   const plan = $derived(meta ? planLanes(meta, profile) : null);
 
-  // The window: the shared one, or the newest liveSpan of records
+  // The window: the shared one, every record held (Fit while live), or the
+  // newest liveSpan of records
   const win = $derived.by((): { t0: number; t1: number } | null => {
     if (logViews.window) return logViews.window;
     if (!meta || !Number.isFinite(meta.tmax)) return null;
+    if (logViews.liveFit && meta.tmax - meta.tmin >= MIN_SPAN)
+      return { t0: meta.tmin, t1: meta.tmax };
     let t1 = meta.tmax;
     let t0 = t1 - liveSpan;
     if (t0 < meta.tmin) {
@@ -88,13 +96,18 @@
   let lanesVersion = $state(0);
   let collapsed = $state(new Set<string>());
   let seenEpoch = -1;
+  // The marks of the last window queried
+  let model = $state<TimelineModel | null>(null);
+  // Lanes with nothing in the window show only when asked for
+  let showIdle = $state(false);
+  const idle = $derived(plan && model ? idleLanes(plan, model) : new Set<string>());
 
   const rows = $derived.by((): LaneRow[] => {
     void lanesVersion;
-    return plan ? laneRows(plan, { splitValues, nest, collapsed }) : [];
+    if (!plan) return [];
+    return laneRows(plan, { splitValues, nest, collapsed, hidden: showIdle ? undefined : idle });
   });
 
-  let model = $state<TimelineModel | null>(null);
   let modelWin = $state<{ t0: number; t1: number }>({ t0: 0, t1: 1 });
   let width = $state(600);
   let height = $state(300);
@@ -298,9 +311,11 @@
     setWin(w.t0 + d, w.t1 + d);
   }
 
-  // Shows every record the store holds
+  // Shows every record the store holds: live, still following new ones
   function fitAll(): void {
-    if (meta && Number.isFinite(meta.tmin) && meta.tmax > meta.tmin) setWin(meta.tmin, meta.tmax);
+    if (!meta || !Number.isFinite(meta.tmin) || !(meta.tmax > meta.tmin)) return;
+    if (logViews.window) setWin(meta.tmin, meta.tmax);
+    else fitLive();
   }
 
   // --- Pointer ----------------------------------------------------------------
@@ -313,7 +328,18 @@
     range: boolean;
     moved: boolean;
   } | null = null;
-  let hover = $state<{ x: number; y: number; datum: HitDatum | null; time: number } | null>(null);
+  // The pointer over the plot; what is under it is worked out from the
+  // last drawing, so it follows a zoom or pan (and new records) at once
+  let pointer = $state<{ x: number; y: number } | null>(null);
+  const hover = $derived.by(
+    (): { x: number; y: number; datum: HitDatum | null; time: number } | null => {
+      const g = geom;
+      const p = pointer;
+      if (!g || !p || !inPlot(p.x, p.y) || p.y < g.plot.y) return null;
+      const m = hitTest(g.marks, p.x, p.y);
+      return { x: p.x, y: p.y, datum: m?.datum ?? null, time: g.x.invert(p.x) };
+    },
+  );
 
   // An event's position on the canvas
   function local(ev: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
@@ -382,15 +408,10 @@
         const dt = ((x - drag.x) / geom.plot.w) * (drag.t1 - drag.t0);
         setWin(drag.t0 - dt, drag.t1 - dt);
       }
-      hover = null;
+      pointer = null;
       return;
     }
-    if (!inPlot(x, y) || y < geom.plot.y) {
-      hover = null;
-      return;
-    }
-    const m = hitTest(geom.marks, x, y);
-    hover = { x, y, datum: m?.datum ?? null, time: geom.x.invert(x) };
+    pointer = { x, y };
   }
 
   // Ends a drag; a click without moving selects what is under it
@@ -585,30 +606,77 @@
     );
   }
 
+  // The help popover: what the pointer and the keys do
+  let helpOpen = $state(false);
+  const HELP = [
+    { keys: 'Wheel, + / −', does: 'Zoom in or out (the wheel about the pointer)' },
+    { keys: 'Drag, ← / →, sideways scroll', does: 'Pan' },
+    { keys: 'Shift-drag', does: 'Measure a range: its totals per lane show below' },
+    { keys: 'Esc', does: 'Clear the range' },
+    { keys: 'Click', does: 'Select a mark (in every view)' },
+    { keys: 'Click a group', does: 'Fold or unfold its lanes' },
+    { keys: 'Wheel over the labels', does: 'Scroll the lanes' },
+    { keys: 'Fit', does: 'Show every record held (live, it keeps following)' },
+  ];
+
   const spanText = $derived(win ? formatGap(win.t1 - win.t0).slice(1) : '');
 </script>
 
 <div class="log-timeline">
   <div class="tl-bar" role="toolbar" aria-label="Timeline">
-    <Button size="sm" onclick={() => zoom(0.5)} title="Zoom in (+)">+</Button>
-    <Button size="sm" onclick={() => zoom(2)} title="Zoom out (−)">−</Button>
-    <Button size="sm" onclick={fitAll} title="Show every record held">Fit</Button>
+    <Button size="sm" onclick={() => zoom(0.5)} aria-label="Zoom in" title="Zoom in (+)">+</Button>
+    <Button size="sm" onclick={() => zoom(2)} aria-label="Zoom out" title="Zoom out (−)">−</Button>
+    <Button size="sm" onclick={fitAll} aria-label="Fit all" title="Show every record held">
+      Fit
+    </Button>
     <span class="tl-status">
       {#if win}
-        {formatTime(win.t0)} – {formatTime(win.t1)} s ({spanText}){logViews.window ? '' : ' · live'}
+        {formatTime(win.t0)} – {formatTime(win.t1)} s ({spanText})
       {/if}
     </span>
     <span class="grow"></span>
-    <span class="tl-help">wheel zoom · drag pan · shift-drag range</span>
+    {#if idle.size}
+      <Checkbox
+        size="sm"
+        bind:checked={showIdle}
+        label="Show idle lanes"
+        title={idle.size === 1
+          ? 'Show the lane with no records in this window'
+          : `Show the ${idle.size} lanes with no records in this window`}
+      />
+    {/if}
+    <Button
+      size="sm"
+      onclick={() => (helpOpen = true)}
+      aria-label="Timeline controls"
+      aria-haspopup="dialog"
+      title="Mouse and keyboard controls"
+    >
+      ?
+    </Button>
     <Button
       size="sm"
       onclick={exportMenu}
       aria-haspopup="menu"
       title="Save the visible window as an image"
     >
-      Image ▾
+      Image <span aria-hidden="true">▾</span>
     </Button>
   </div>
+  <Modal
+    open={helpOpen}
+    variant="popover"
+    title="Timeline controls"
+    closeButton
+    onClose={() => (helpOpen = false)}
+  >
+    <dl class="tl-keys">
+      {#each HELP as h (h.keys)}
+        <dt>{h.keys}</dt>
+        <dd>{h.does}</dd>
+      {/each}
+    </dl>
+  </Modal>
   <div class="tl-body" bind:this={body}>
     {#if !meta || meta.records === 0 || !win}
       <Hint inset="view">
@@ -624,7 +692,7 @@
         onpointerdown={onDown}
         onpointermove={onMove}
         onpointerup={onUp}
-        onpointerleave={() => (hover = null)}
+        onpointerleave={() => (pointer = null)}
         onkeydown={onKey}
       ></canvas>
       {#each thumbs as t (t.key)}
@@ -683,20 +751,24 @@
           Clear
         </Button>
       </div>
-      <table>
+      <table class="totals">
         <thead>
           <tr>
-            <th>lane</th><th>records</th><th>spans</th><th>mean span</th><th>time per value</th>
+            <th scope="col">Lane</th>
+            <th scope="col" class="num">Records</th>
+            <th scope="col" class="num">Spans</th>
+            <th scope="col" class="num">Mean span</th>
+            <th scope="col">Time per value</th>
           </tr>
         </thead>
         <tbody>
           {#each totals as t (t.key)}
             <tr>
-              <td>{t.label}</td>
+              <th scope="row">{t.label}</th>
               <td class="num">{t.count}</td>
               <td class="num">{t.spans || ''}</td>
               <td class="num">{t.spans ? formatGap(t.meanSpan).slice(1) : ''}</td>
-              <td>
+              <td class="values">
                 {t.states
                   .slice(0, 5)
                   .map((s) => `${s.value} ${(s.share * 100).toFixed(1)}%`)
@@ -719,6 +791,7 @@
   }
   .tl-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--gs-space-1-5);
     padding: var(--gs-space-1) var(--gs-space-2);
@@ -729,8 +802,20 @@
     font-family: var(--gs-font-mono);
     color: var(--gs-text-muted);
   }
-  .tl-help {
-    color: var(--gs-text-subtle);
+  .tl-keys {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--gs-space-1) var(--gs-space-3);
+    margin: 0;
+    font-size: var(--gs-font-size-xs);
+  }
+  .tl-keys dt {
+    font-family: var(--gs-font-mono);
+    color: var(--gs-text-muted);
+    white-space: nowrap;
+  }
+  .tl-keys dd {
+    margin: 0;
   }
   .grow {
     flex: 1 1 auto;
@@ -805,22 +890,34 @@
     font-family: var(--gs-font-mono);
     color: var(--gs-text-muted);
   }
-  table {
+  .totals {
     border-collapse: collapse;
     width: 100%;
+    margin-top: var(--gs-space-1);
   }
-  th {
+  .totals th,
+  .totals td {
+    padding: var(--gs-space-0-5) var(--gs-space-3) var(--gs-space-0-5) 0;
     text-align: left;
-    font-weight: normal;
-    color: var(--gs-text-muted);
-  }
-  th,
-  td {
-    padding: 0 var(--gs-space-2) 0 0;
+    vertical-align: baseline;
     white-space: nowrap;
   }
-  td.num {
+  .totals thead th {
+    font-weight: normal;
+    color: var(--gs-text-muted);
+    border-bottom: var(--gs-border-width) solid var(--gs-border-subtle);
+  }
+  .totals tbody th {
+    font-weight: normal;
+  }
+  .totals .num {
     text-align: right;
     font-family: var(--gs-font-mono);
+    font-variant-numeric: var(--gs-numeric);
+  }
+  .totals td.values {
+    width: 100%;
+    padding-right: 0;
+    white-space: normal;
   }
 </style>

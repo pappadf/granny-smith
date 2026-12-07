@@ -5,10 +5,14 @@
   // are drawn only where the list is scrolled to (fixed height), so a
   // query of many thousands of records stays cheap to show.
   //
-  // Live, it holds the newest LIMIT records and follows them; paused, or
-  // when the Timeline has a window, it holds that window's.
+  // Live, it holds the newest LIMIT records and follows them while it is
+  // scrolled to the bottom; scrolled up, it holds still and offers to jump
+  // to the newest.  When the Timeline has a window it holds that window's.
+  // ↑/↓ (Home, End, Page Up/Down) move the selection.
   import { untrack } from 'svelte';
   import Hint from '@/components/ui/Hint.svelte';
+  import Button from '@/components/ui/Button.svelte';
+  import { logSettings, levelLabel } from '@/state/logSettings.svelte';
   import Select from '@/components/ui/Select.svelte';
   import TextInput from '@/components/ui/TextInput.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
@@ -16,6 +20,12 @@
   import { logFilter, filteredStreams, type TableRow } from './logFilter.svelte';
   import { formatValue, renderText, formatTime } from '@/logstore/render';
   import { kindName, type Row, type SiteInfo, type SourceInfo } from '@/logstore/types';
+
+  interface Props {
+    // Opens the Storage dialog (the footer's "held" figure)
+    onstorage?: () => void;
+  }
+  let { onstorage }: Props = $props();
 
   // The most records the table holds at once
   const LIMIT = 20000;
@@ -72,25 +82,41 @@
   // new store generation rebuilds the streams array, not its contents)
   const streamKey = $derived(streams.join(','));
 
-  // Re-queries when the filters or the window change, paused or not: the
-  // table always shows what they select, also when it first opens
+  // Re-queries when the filters or the window change: the table always
+  // shows what they select, also when it first opens
   $effect(() => {
     void streamKey;
     void logFilter.text;
     void logFilter.maxLevel;
     void logViews.window;
     void logViews.live;
-    void logFilter.paused;
     void refresh();
   });
 
-  // Follows new records unless paused; one query at a time, the last
+  // Follows new records while scrolled to the bottom; scrolled up, it holds
+  // still and counts what arrived meanwhile.  One query at a time, the last
   // change winning
+  let heldAt = $state<number | null>(null);
   $effect(() => {
     void meta?.generation;
-    if (untrack(() => logFilter.paused)) return;
+    const following = untrack(() => pinned || !!logViews.window);
+    if (!following) {
+      if (heldAt === null) heldAt = untrack(() => meta?.records ?? 0);
+      return;
+    }
+    heldAt = null;
     void refresh();
   });
+  const newSince = $derived(heldAt === null ? 0 : Math.max(0, (meta?.records ?? 0) - heldAt));
+
+  // Back to the bottom, and following again
+  function jumpToNewest(): void {
+    pinned = true;
+    heldAt = null;
+    void refresh().then(() => {
+      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    });
+  }
 
   async function refresh(): Promise<void> {
     if (querying) {
@@ -145,7 +171,10 @@
   function onScroll(): void {
     if (!scrollEl) return;
     scrollTop = scrollEl.scrollTop;
+    const was = pinned;
     pinned = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - ROW_H;
+    // Scrolled back down by hand: catch up
+    if (pinned && !was && heldAt !== null) jumpToNewest();
   }
 
   // Following the newest: kept at the bottom while live and pinned
@@ -176,20 +205,62 @@
   }
 
   const selectedSeq = $derived(logViews.selection.seq);
+
+  // ↑/↓, Page Up/Down, Home and End move the selection, keeping it in view
+  function onKey(ev: KeyboardEvent): void {
+    if (!rows.length || !scrollEl) return;
+    const page = Math.max(1, Math.floor(viewH / ROW_H) - 1);
+    const at = rows.findIndex((r) => r.row.seq === selectedSeq);
+    const steps: Record<string, number> = {
+      ArrowUp: -1,
+      ArrowDown: 1,
+      PageUp: -page,
+      PageDown: page,
+    };
+    let to: number;
+    if (ev.key in steps) to = at < 0 ? rows.length - 1 : at + steps[ev.key];
+    else if (ev.key === 'Home') to = 0;
+    else if (ev.key === 'End') to = rows.length - 1;
+    else return;
+    ev.preventDefault();
+    to = Math.max(0, Math.min(rows.length - 1, to));
+    pick(rows[to]);
+    const y = to * ROW_H;
+    if (y < scrollEl.scrollTop) scrollEl.scrollTop = y;
+    else if (y + ROW_H > scrollEl.scrollTop + scrollEl.clientHeight)
+      scrollEl.scrollTop = y + ROW_H - scrollEl.clientHeight;
+  }
+
+  // A long object path shortened in the middle, so its distinguishing end
+  // (device[3]) stays visible
+  function shortPath(p: string, max = 26): string {
+    if (p.length <= max) return p;
+    const parts = p.split('.');
+    const tail = parts.slice(-2).join('.');
+    if (tail.length + 2 >= max) return `…${p.slice(-(max - 1))}`;
+    const head = parts[0];
+    return head.length + tail.length + 1 <= max ? `${head}…${tail}` : `…${tail}`;
+  }
+
+  // Records the store holds now, over every stream
+  const held = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
+
+  // The classes of the running machine set above 0, for the waiting hint
+  const raisedGates = $derived(logSettings.gates.filter((g) => g.present && g.level > 0));
 </script>
 
 <div class="log-table">
   <div class="filters" role="toolbar" aria-label="Log filters">
     <Select size="inline" bind:value={logFilter.cls} aria-label="Class">
-      <option value="">all classes</option>
+      <option value="">All classes</option>
       {#each classes as c (c)}<option value={c}>{c}</option>{/each}
     </Select>
     <Select size="inline" bind:value={logFilter.source} aria-label="Source">
-      <option value="">all sources</option>
+      <option value="">All sources</option>
       {#each sources as s (s)}<option value={s}>{s}</option>{/each}
     </Select>
     <Select size="inline" bind:value={logFilter.event} aria-label="Event">
-      <option value="">all events</option>
+      <option value="">All events</option>
       {#each events as e (e)}<option value={e}>{e}</option>{/each}
     </Select>
     <Select
@@ -202,7 +273,7 @@
       aria-label="Show levels up to"
     >
       {#each LEVELS as l (l)}<option value={l}>
-          {l === 'all' ? 'all levels' : `≤ ${l}`}
+          {l === 'all' ? 'All levels' : `Up to ${levelLabel(Number(l))}`}
         </option>{/each}
     </Select>
     <TextInput
@@ -215,14 +286,14 @@
   </div>
 
   <div class="head" role="row">
-    <span class="c-time">time (s)</span>
-    <span class="c-src">source</span>
-    <span class="c-lvl">lvl</span>
+    <span class="c-time">Time (s)</span>
+    <span class="c-src">Source</span>
+    <span class="c-lvl" title="Level">Lvl</span>
     {#if columnSite}
       {#each columnSite.fields as f (f.name)}<span class="c-field">{f.name}</span>{/each}
     {:else}
-      <span class="c-event">event</span>
-      <span class="c-text">message</span>
+      <span class="c-event">Event</span>
+      <span class="c-text">Message</span>
     {/if}
   </div>
 
@@ -230,14 +301,22 @@
     class="scroll"
     bind:this={scrollEl}
     onscroll={onScroll}
-    role="table"
+    onkeydown={onKey}
+    tabindex="0"
+    role="grid"
     aria-label="Log records"
+    aria-rowcount={rows.length}
   >
     {#if rows.length === 0}
       <Hint class="logs-empty" inset="view">
-        {#if !meta || meta.records === 0}
-          No records yet. Boot a machine and raise a class's or a role's level in
-          <strong>Levels</strong>, or type <code>log.set(class="scsi_bus", level=3)</code> in the terminal.
+        {#if (!meta || meta.records === 0) && raisedGates.length}
+          {raisedGates
+            .slice(0, 3)
+            .map((g) => `${g.classes[0] ?? g.gate} at level ${g.level}`)
+            .join(', ')}{raisedGates.length > 3 ? ', …' : ''}: waiting for its first records.
+        {:else if !meta || meta.records === 0}
+          No records yet. Boot a machine and raise a part's level in <strong>Levels…</strong>, or
+          type <code>log.set class=scsi_bus level=3</code> in the Terminal.
         {:else}
           No records match the filters.
         {/if}
@@ -248,8 +327,10 @@
           <div
             class="row"
             role="row"
+            aria-selected={selectedSeq === r.row.seq}
+            aria-rowindex={first + i + 1}
             tabindex="-1"
-            data-band={r.row.level <= 1 ? 'high' : r.row.level <= 3 ? 'mid' : 'low'}
+            data-band={r.row.level === 0 ? 'error' : r.row.level === 1 ? 'warning' : 'normal'}
             class:selected={selectedSeq === r.row.seq}
             style="top: {(first + i) * ROW_H}px"
             onclick={() => pick(r)}
@@ -259,7 +340,9 @@
               : ''}
           >
             <span class="c-time">{formatTime(r.row.time)}</span>
-            <span class="c-src">{r.source?.path || r.source?.cls || r.site?.cls || ''}</span>
+            <span class="c-src" title={r.source?.path || ''}>
+              {shortPath(r.source?.path || r.source?.cls || r.site?.cls || '')}
+            </span>
             <span class="c-lvl">{r.row.level}</span>
             {#if columnSite}
               {#each columnSite.fields as f, fi (f.name)}<span class="c-field">
@@ -275,12 +358,22 @@
     {/if}
   </div>
 
+  {#if newSince > 0}
+    <div class="jump">
+      <Button size="sm" onclick={jumpToNewest}>
+        <span aria-hidden="true">↓</span>
+        {newSince} new · Jump to newest
+      </Button>
+    </div>
+  {/if}
+
   <Hint as="div" inset="statusline" class="logs-status">
-    {rows.length}{truncated ? '+' : ''} shown · {meta?.records ?? 0} received · {(
-      (meta?.rawBytes ?? 0) / 1048576
-    ).toFixed(1)} MB held{logViews.window ? ' · timeline window' : ''}{logFilter.paused
-      ? ' · paused'
-      : ''}
+    {rows.length}{truncated ? '+' : ''} shown{logViews.window ? ' in the window' : ''} of {held}
+    held ·
+    <button type="button" class="link" onclick={() => onstorage?.()} title="Storage…">
+      {((meta?.rawBytes ?? 0) / 1048576).toFixed(1)} MB
+    </button>
+    {#if heldAt !== null}· holding still while scrolled up{/if}
   </Hint>
 </div>
 
@@ -338,21 +431,50 @@
     background: var(--gs-row-alt);
   }
   .row {
-    color: var(--gs-log-low-fg);
-  }
-  .row[data-band='high'] {
-    color: var(--gs-log-high-fg);
-  }
-  .row[data-band='mid'] {
-    color: var(--gs-log-mid-fg);
-  }
-  .row.selected {
-    background: var(--gs-row-selected);
-    color: var(--gs-row-selected-fg);
+    color: var(--gs-log-fg);
   }
   .c-src,
   .c-lvl {
     color: var(--gs-log-meta-fg);
+  }
+  .row[data-band='error'] .c-lvl,
+  .row[data-band='error'] .c-text {
+    color: var(--gs-log-high-fg);
+  }
+  .row[data-band='warning'] .c-lvl {
+    color: var(--gs-log-mid-fg);
+  }
+  .row.selected,
+  .row.selected .c-src,
+  .row.selected .c-lvl,
+  .row.selected .c-text {
+    background: var(--gs-row-selected);
+    color: var(--gs-row-selected-fg);
+  }
+  .scroll:focus-visible {
+    outline: var(--gs-focus-width) solid var(--gs-focus-ring);
+    outline-offset: -2px;
+  }
+  .log-table {
+    position: relative;
+  }
+  .jump {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--gs-space-6) + var(--gs-space-2));
+    transform: translateX(-50%);
+    z-index: 1;
+    box-shadow: var(--gs-shadow-modal);
+    border-radius: var(--gs-radius-pill);
+  }
+  .link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
   .c-time {
     flex: 0 0 7.5em;

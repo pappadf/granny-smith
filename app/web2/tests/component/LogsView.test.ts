@@ -73,10 +73,35 @@ describe('LogsView (table)', () => {
     });
   });
 
-  it('opens the settings from Levels', async () => {
+  it('opens the Levels popover from its button', async () => {
     const { getByRole } = render(LogsView);
     getByRole('button', { name: 'Levels' }).click();
     await waitFor(() => expect(logViews.settingsOpen).toBe(true));
+    await waitFor(() => expect(getByRole('dialog', { name: 'Levels' })).toBeTruthy());
     logViews.settingsOpen = false;
+  });
+
+  it('says Live while following, and the window with a way back when not', async () => {
+    const { container, getByRole } = render(LogsView);
+    expect(container.querySelector('.chip.live')?.textContent).toContain('Live');
+    logViews.window = { t0: 1e9, t1: 2e9 };
+    logViews.live = false;
+    await waitFor(() => expect(container.textContent).toMatch(/1\.0+–2\.0+ s/));
+    getByRole('button', { name: 'Follow the newest records' }).click();
+    await waitFor(() => expect(logViews.window).toBeNull());
+  });
+
+  it('shows the Table’s filters in the other views, with a way to clear them', async () => {
+    const { container, getByRole } = render(LogsView);
+    logFilter.cls = 'scsi_bus';
+    logViews.view = 'sequence';
+    await waitFor(() => expect(container.textContent).toContain('Filtered: class scsi_bus'));
+    getByRole('button', { name: 'Clear the filters' }).click();
+    await waitFor(() => expect(logFilter.cls).toBe(''));
+  });
+
+  it('names the loaded profile on its button', () => {
+    const { getByRole } = render(LogsView);
+    expect(getByRole('button', { name: 'Profile: none' })).toBeTruthy();
   });
 });

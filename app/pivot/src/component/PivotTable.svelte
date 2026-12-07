@@ -40,7 +40,9 @@
     type PivotChartKind,
     type PivotMark,
   } from '../render/chart.js';
+  import type { Snippet } from 'svelte';
   import FilterPopup from './FilterPopup.svelte';
+  import type { PivotActions, PivotToolbarSnippet } from './actions.js';
 
   // Props of the pivot view.
   interface Props {
@@ -53,6 +55,13 @@
     title?: string;
     // Base name of exported files.
     filename?: string;
+    // Show the built-in CSV, SVG and PNG buttons (a host with its own export
+    // menu hides them and calls the actions its toolbar snippets receive).
+    exports?: boolean;
+    // Extra toolbar content after the renderer and aggregator pickers.
+    toolbar?: PivotToolbarSnippet;
+    // Extra toolbar content at the toolbar's end.
+    toolbarEnd?: PivotToolbarSnippet;
   }
 
   let {
@@ -62,6 +71,9 @@
     theme = 'light',
     title = '',
     filename = 'pivot',
+    exports = true,
+    toolbar,
+    toolbarEnd,
   }: Props = $props();
 
   // Labels of renderers and sort orders.
@@ -78,6 +90,13 @@
     'key-desc': 'Z→A',
     'value-asc': '1→9',
     'value-desc': '9→1',
+  };
+  // The sort orders in words, for titles.
+  const SORT_WORDS: Record<SortOrder, string> = {
+    'key-asc': 'by name, A to Z',
+    'key-desc': 'by name, Z to A',
+    'value-asc': 'by value, smallest first',
+    'value-desc': 'by value, largest first',
   };
 
   // An attribute as the UI lists it.
@@ -346,6 +365,18 @@
     );
     downloadBlob(blob, `${filename}.png`);
   }
+
+  // The toolbar snippets, as the Snippets they are.
+  let toolbarStart = $derived(toolbar as Snippet<[PivotActions]> | undefined);
+  let toolbarTail = $derived(toolbarEnd as Snippet<[PivotActions]> | undefined);
+
+  // The export actions handed to the toolbar snippets.
+  let actions = $derived<PivotActions>({
+    canExport: !!outcome.result,
+    exportCsv,
+    exportSvg: exportSvgFile,
+    exportPng: exportPngFile,
+  });
 </script>
 
 {#snippet chip(a: AttrInfo, zone: 'rows' | 'cols' | 'unused', index: number)}
@@ -409,8 +440,8 @@
       <span>{label}</span>
       <button
         type="button"
-        class="pvt-sort"
-        title="Sort order"
+        class="pvt-btn pvt-sort"
+        title={`Sort ${SORT_WORDS[config.sort[zone]]}; click to change`}
         aria-label={`Sort ${zone}`}
         onclick={() => cycleSort(zone)}
       >
@@ -426,7 +457,7 @@
           if (v) place(v, zone);
         }}
       >
-        <option value="">+ add</option>
+        <option value="">Add…</option>
         {#each unused as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
       </select>
     </div>
@@ -452,7 +483,7 @@
 {/snippet}
 
 <div class="pvt" class:pvt-dark={theme === 'dark'}>
-  <div class="pvt-toolbar">
+  <div class="pvt-toolbar" role="toolbar" aria-label="Pivot">
     <label>
       Show
       <select
@@ -483,18 +514,34 @@
         {#each aggAttrs as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
       </select>
     {/if}
+    {@render toolbarStart?.(actions)}
     <span class="pvt-spacer"></span>
-    <button type="button" onclick={exportCsv} disabled={!outcome.result}>CSV</button>
-    <button type="button" onclick={exportSvgFile} disabled={!outcome.result}>SVG</button>
-    <button type="button" onclick={exportPngFile} disabled={!outcome.result}>PNG</button>
+    {#if exports}
+      <button type="button" class="pvt-btn" onclick={exportCsv} disabled={!outcome.result}>
+        CSV
+      </button>
+      <button type="button" class="pvt-btn" onclick={exportSvgFile} disabled={!outcome.result}>
+        SVG
+      </button>
+      <button type="button" class="pvt-btn" onclick={exportPngFile} disabled={!outcome.result}>
+        PNG
+      </button>
+    {/if}
+    {@render toolbarTail?.(actions)}
   </div>
 
   <div class="pvt-body">
     <div class="pvt-side">
       <div class="pvt-zone-head">
         <span>Attributes</span>
-        <button type="button" class="pvt-sort" onclick={() => (deriveOpen = !deriveOpen)}>
-          + derived
+        <button
+          type="button"
+          class="pvt-btn"
+          aria-label="Add a derived attribute"
+          aria-expanded={deriveOpen}
+          onclick={() => (deriveOpen = !deriveOpen)}
+        >
+          <span aria-hidden="true">+</span> derived
         </button>
       </div>
       {#if deriveOpen}
@@ -521,7 +568,7 @@
               oninput={(e) => (deriveParams = { ...deriveParams, [p.name]: e.currentTarget.value })}
             />
           {/each}
-          <button type="submit">Add</button>
+          <button type="submit" class="pvt-btn pvt-primary">Add</button>
         </form>
       {/if}
       <ul
@@ -549,6 +596,7 @@
           <div class="pvt-chart" bind:this={chartHost}>
             <canvas
               bind:this={canvas}
+              aria-label={title || 'Pivot chart'}
               style:width={`${chartWidth}px`}
               style:height={`${chartHeight}px`}
               onmousemove={onChartMove}
@@ -575,46 +623,142 @@
 </div>
 
 <style>
+  /* Theming: the host sets the public --pivot-* custom properties (see the
+     README); each falls back to a neutral light or dark default.  The
+     private --pvt-* names carry the resolved values to the table renderer
+     and the filter popup. */
   .pvt {
-    --pvt-bg: #ffffff;
-    --pvt-fg: #1f2328;
-    --pvt-muted: #57606a;
-    --pvt-border: #d0d7de;
-    --pvt-head-bg: #f6f8fa;
-    --pvt-chip: #eef2f6;
-    --pvt-accent: #4e79a7;
+    --pvt-bg: var(--pivot-bg, #ffffff);
+    --pvt-fg: var(--pivot-fg, #1f2328);
+    --pvt-muted: var(--pivot-muted, #57606a);
+    --pvt-border: var(--pivot-border, #d0d7de);
+    --pvt-head-bg: var(--pivot-head-bg, #f6f8fa);
+    --pvt-chip: var(--pivot-chip-bg, #eef2f6);
+    --pvt-accent: var(--pivot-accent, #0969da);
+    --pvt-accent-fg: var(--pivot-accent-fg, #ffffff);
+    --pvt-hover: var(--pivot-hover, rgba(31, 35, 40, 0.06));
+    --pvt-focus: var(--pivot-focus, var(--pvt-accent));
+    --pvt-danger: var(--pivot-danger, #cf222e);
+    --pvt-shadow: var(--pivot-shadow, 0 6px 20px rgba(0, 0, 0, 0.18));
+    --pvt-popup-bg: var(--pivot-popup-bg, var(--pvt-bg));
+    --pvt-control-bg: var(--pivot-control-bg, #ffffff);
+    --pvt-control-fg: var(--pivot-control-fg, var(--pvt-fg));
+    --pvt-control-border: var(--pivot-control-border, var(--pvt-border));
+    --pvt-control-hover: var(--pivot-control-hover, var(--pvt-hover));
+    --pvt-control-height: var(--pivot-control-height, 24px);
+    --pvt-control-radius: var(--pivot-control-radius, 4px);
+    --pvt-control-font-size: var(--pivot-control-font-size, inherit);
+    --pvt-radius: var(--pivot-radius, 6px);
+    --pvt-gap: var(--pivot-gap, 8px);
+    --pvt-font: var(--pivot-font, system-ui, sans-serif);
+    color-scheme: light;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--pvt-gap);
     height: 100%;
     min-height: 320px;
-    font:
-      12px/1.4 system-ui,
-      sans-serif;
+    padding: var(--pivot-padding, 8px);
+    font-family: var(--pvt-font);
+    font-size: var(--pivot-font-size, 12px);
+    line-height: 1.4;
     color: var(--pvt-fg);
     background: var(--pvt-bg);
   }
   .pvt.pvt-dark {
-    --pvt-bg: #16191d;
-    --pvt-fg: #e6edf3;
-    --pvt-muted: #9da7b3;
-    --pvt-border: #30363d;
-    --pvt-head-bg: #1f242b;
-    --pvt-chip: #262c34;
-    --pvt-accent: #79b8ff;
+    --pvt-bg: var(--pivot-bg, #16191d);
+    --pvt-fg: var(--pivot-fg, #e6edf3);
+    --pvt-muted: var(--pivot-muted, #9da7b3);
+    --pvt-border: var(--pivot-border, #30363d);
+    --pvt-head-bg: var(--pivot-head-bg, #1f242b);
+    --pvt-chip: var(--pivot-chip-bg, #262c34);
+    --pvt-accent: var(--pivot-accent, #4493f8);
+    --pvt-accent-fg: var(--pivot-accent-fg, #ffffff);
+    --pvt-hover: var(--pivot-hover, rgba(230, 237, 243, 0.08));
+    --pvt-danger: var(--pivot-danger, #f85149);
+    --pvt-control-bg: var(--pivot-control-bg, #0d1117);
+    color-scheme: dark;
   }
   .pvt-toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--pvt-gap);
     align-items: center;
+  }
+  .pvt-toolbar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--pvt-muted);
   }
   .pvt-spacer {
     flex: 1;
   }
+
+  /* Controls: selects, inputs and buttons share one look. */
+  .pvt select,
+  .pvt input:not([type='checkbox']),
+  .pvt-btn {
+    box-sizing: border-box;
+    height: var(--pvt-control-height);
+    padding: 0 8px;
+    border: 1px solid var(--pvt-control-border);
+    border-radius: var(--pvt-control-radius);
+    background-color: var(--pvt-control-bg);
+    color: var(--pvt-control-fg);
+    font: inherit;
+    font-size: var(--pvt-control-font-size);
+  }
+  .pvt select {
+    appearance: none;
+    padding-right: 22px;
+    /* A chevron drawn in the muted colour, so it follows the theme. */
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--pvt-muted) 50%),
+      linear-gradient(135deg, var(--pvt-muted) 50%, transparent 50%);
+    background-position:
+      right 12px center,
+      right 8px center;
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .pvt-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    background-color: transparent;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .pvt-btn:hover:not(:disabled) {
+    background-color: var(--pvt-control-hover);
+  }
+  .pvt select:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--pvt-control-bg), var(--pvt-fg) 6%);
+  }
+  .pvt-btn:disabled,
+  .pvt select:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .pvt-btn.pvt-primary {
+    background-color: var(--pvt-accent);
+    border-color: transparent;
+    color: var(--pvt-accent-fg);
+  }
+  .pvt select:focus-visible,
+  .pvt input:focus-visible,
+  .pvt button:focus-visible {
+    outline: 2px solid var(--pvt-focus);
+    outline-offset: 1px;
+  }
+
   .pvt-body {
     display: flex;
-    gap: 8px;
+    gap: var(--pvt-gap);
     flex: 1;
     min-height: 0;
   }
@@ -624,6 +768,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-height: 0;
   }
   .pvt-main {
     flex: 1;
@@ -642,22 +787,25 @@
     gap: 4px;
     align-items: center;
     min-width: 150px;
+    min-height: calc(var(--pvt-control-height) + 10px);
     color: var(--pvt-muted);
   }
   .pvt-zone-head span {
     flex: 1;
   }
   .pvt-zone {
+    box-sizing: border-box;
     list-style: none;
     margin: 0;
     padding: 4px;
-    min-height: 28px;
+    min-height: calc(var(--pvt-control-height) + 10px);
     flex: 1;
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
     gap: 4px;
     border: 1px dashed var(--pvt-border);
-    border-radius: 6px;
+    border-radius: var(--pvt-radius);
   }
   .pvt-unused {
     flex-direction: column;
@@ -665,19 +813,26 @@
     overflow: auto;
   }
   .pvt-zone.pvt-over {
+    border-style: solid;
     border-color: var(--pvt-accent);
     background: color-mix(in srgb, var(--pvt-accent) 10%, transparent);
   }
   .pvt-chip {
     position: relative;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 2px 4px 2px 8px;
-    border-radius: 12px;
+    min-height: var(--pvt-control-height);
+    padding: 0 4px 0 8px;
+    border: 1px solid var(--pvt-border);
+    border-radius: var(--pvt-control-radius);
     background: var(--pvt-chip);
     cursor: grab;
     user-select: none;
+  }
+  .pvt-chip:hover {
+    border-color: var(--pvt-muted);
   }
   .pvt-chip.pvt-derived {
     font-style: italic;
@@ -687,26 +842,32 @@
     color: var(--pvt-accent);
   }
   .pvt-chip-name {
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 160px;
   }
-  .pvt-icon,
-  .pvt-sort {
+  .pvt-icon {
     border: 0;
+    border-radius: var(--pvt-control-radius);
     background: none;
-    color: inherit;
+    color: var(--pvt-muted);
     cursor: pointer;
-    padding: 0 3px;
+    padding: 0 4px;
+    font: inherit;
+    line-height: 1.4;
+  }
+  .pvt-icon:hover {
+    background: var(--pvt-control-hover);
+    color: var(--pvt-fg);
   }
   .pvt-sort {
+    padding: 0 6px;
     font-variant-numeric: tabular-nums;
-    border: 1px solid var(--pvt-border);
-    border-radius: 4px;
   }
   .pvt-add {
-    max-width: 90px;
+    max-width: 96px;
   }
   .pvt-derive {
     display: flex;
@@ -727,7 +888,7 @@
     min-height: 0;
     overflow: hidden;
     border: 1px solid var(--pvt-border);
-    border-radius: 6px;
+    border-radius: var(--pvt-radius);
   }
   .pvt-table-host {
     --pvt-font: inherit;
@@ -743,7 +904,7 @@
     position: absolute;
     pointer-events: none;
     padding: 3px 6px;
-    border-radius: 4px;
+    border-radius: var(--pvt-control-radius);
     background: var(--pvt-fg);
     color: var(--pvt-bg);
     white-space: nowrap;
@@ -753,7 +914,7 @@
     padding-top: 2px;
   }
   .pvt-error {
-    color: #cf222e;
+    color: var(--pvt-danger);
     padding: 12px;
   }
 </style>

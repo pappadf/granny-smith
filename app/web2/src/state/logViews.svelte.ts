@@ -19,15 +19,19 @@ interface LogViewsState {
   // records (live)
   window: { t0: number; t1: number } | null;
   live: boolean;
+  // Live, the Timeline shows every record held (Fit) rather than the newest
+  // stretch, still following new ones; a zoom or pan, or followLive, ends it
+  liveFit: boolean;
   selection: LogSelection;
   loaded: LoadedProfile | null;
-  settingsOpen: boolean; // the Levels dialog
+  settingsOpen: boolean; // the Levels popover
 }
 
 export const logViews: LogViewsState = $state({
   view: 'table',
   window: null,
   live: true,
+  liveFit: false,
   selection: { span: null, seq: null, stream: null },
   loaded: null,
   settingsOpen: false,
@@ -53,9 +57,18 @@ export function selectRecord(
 export function setLogWindow(t0: number, t1: number): void {
   logViews.window = { t0, t1 };
   logViews.live = false;
+  logViews.liveFit = false;
 }
 
 export function followLive(): void {
   logViews.window = null;
   logViews.live = true;
+  logViews.liveFit = false;
+}
+
+// Live, shows every record held while still following new ones
+export function fitLive(): void {
+  logViews.window = null;
+  logViews.live = true;
+  logViews.liveFit = true;
 }

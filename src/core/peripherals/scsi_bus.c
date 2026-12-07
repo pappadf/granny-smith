@@ -924,7 +924,7 @@ void run_cmd(scsi_t *scsi) {
     switch (scsi->cmd.opcode) {
 
     case CMD_TEST_UNIT_READY:
-        LOG(1, "command: TEST UNIT READY");
+        LOG(4, "command: TEST UNIT READY");
         // The whole point of the command is to report readiness, so it is not
         // in scsi_cmd_needs_medium (a drive with no medium must still ANSWER)
         // and carries its own check.  X3.131-1994 S9.1.3: a direct-access
@@ -939,7 +939,7 @@ void run_cmd(scsi_t *scsi) {
         break;
 
     case CMD_REZERO_UNIT:
-        LOG(1, "command: REZERO UNIT");
+        LOG(4, "command: REZERO UNIT");
         // Seek to block 0 — no-op in emulation
         phase_status(scsi, STATUS_GOOD);
         break;
@@ -953,7 +953,7 @@ void run_cmd(scsi_t *scsi) {
         // LUN, then FmtData (bit 4), CmpLst (bit 3) and the defect list format
         // (bits 2-0).
         bool fmtdata = (scsi->buf.data[1] & 0x10) != 0;
-        LOG(1, "command: FORMAT UNIT target=%d fmtdata=%d byte1=%02X", target, fmtdata, scsi->buf.data[1]);
+        LOG(4, "command: FORMAT UNIT target=%d fmtdata=%d byte1=%02X", target, fmtdata, scsi->buf.data[1]);
 
         // Reject FORMAT on read-only devices
         if (scsi->devices[target].read_only) {
@@ -1008,7 +1008,7 @@ void run_cmd(scsi_t *scsi) {
 
         uint16_t blk_sz = scsi->devices[target].block_size;
 
-        LOG(1, "SCSI %s target=%d lba=%u tl=%u blk_sz=%u raw_size=%llu",
+        LOG(4, "SCSI %s target=%d lba=%u tl=%u blk_sz=%u raw_size=%llu",
             scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
             scsi->device_images[target] ? (unsigned long long)image_get_raw_size(scsi->device_images[target]) : 0);
 
@@ -1046,7 +1046,7 @@ void run_cmd(scsi_t *scsi) {
 
         uint16_t blk_sz = scsi->devices[target].block_size;
 
-        LOG(1, "SCSI %s(10) target=%d lba=%u tl=%u blk_sz=%u", scsi->cmd.opcode == CMD_WRITE_10 ? "WRITE" : "READ",
+        LOG(4, "SCSI %s(10) target=%d lba=%u tl=%u blk_sz=%u", scsi->cmd.opcode == CMD_WRITE_10 ? "WRITE" : "READ",
             target, scsi->cmd.lba, scsi->cmd.tl, blk_sz);
 
         // Reject writes on read-only devices
@@ -1096,7 +1096,7 @@ void run_cmd(scsi_t *scsi) {
             lba = RD_BE32(scsi->buf.data + 2);
         scsi->cmd.lba = lba;
 
-        LOG(1, "command: SEEK(%d) target=%d lba=%u", scsi->cmd.opcode == CMD_SEEK_6 ? 6 : 10, target, lba);
+        LOG(4, "command: SEEK(%d) target=%d lba=%u", scsi->cmd.opcode == CMD_SEEK_6 ? 6 : 10, target, lba);
 
         if (!scsi_seek_lba_ok(scsi, target, lba)) {
             LOG(1, "SCSI SEEK out of range: target=%d lba=%u raw_size=%llu", target, lba,
@@ -1278,7 +1278,7 @@ void run_cmd(scsi_t *scsi) {
         // this against every target disk as its "preliminary diagnostic
         // test" and refuses to install to a drive that fails it.
         int param_len = RD_BE16(scsi->buf.data + 3);
-        LOG(1, "command: SEND DIAGNOSTIC (len=%d)", param_len);
+        LOG(4, "command: SEND DIAGNOSTIC (len=%d)", param_len);
         if (param_len == 0)
             phase_status(scsi, STATUS_GOOD);
         else
@@ -1529,7 +1529,7 @@ void run_cmd(scsi_t *scsi) {
         bool bytchk = (scsi->buf.data[1] & 0x02) != 0; // byte 1 bit 1, in both ANSI texts
         uint16_t blk_sz = scsi->devices[target].block_size;
 
-        LOG(1, "command: VERIFY target=%d lba=%u len=%u bytchk=%d", target, scsi->cmd.lba, scsi->cmd.tl, bytchk);
+        LOG(4, "command: VERIFY target=%d lba=%u len=%u bytchk=%d", target, scsi->cmd.lba, scsi->cmd.tl, bytchk);
 
         if (scsi->cmd.tl == 0) {
             // "A transfer length of zero indicates that no logical blocks
@@ -1593,7 +1593,7 @@ void run_cmd(scsi_t *scsi) {
         // scdisk reserves the disk in its open path and fails the open —
         // errno EINVAL, an unusable hdisk — when the reservation does not
         // take.
-        LOG(1, "command: %s", scsi->cmd.opcode == CMD_RESERVE ? "RESERVE" : "RELEASE");
+        LOG(4, "command: %s", scsi->cmd.opcode == CMD_RESERVE ? "RESERVE" : "RELEASE");
         phase_status(scsi, STATUS_GOOD);
         break;
 

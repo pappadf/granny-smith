@@ -233,9 +233,8 @@ export const TOKENS: readonly TokenSpec[] = [
   der('--gs-code-banner-rule', '--gs-focus-ring', "the disassembly banner's left rule"),
   // --- Logs -------------------------------------------------------------------
   der('--gs-log-fg', '--gs-text', 'log lines'),
-  der('--gs-log-high-fg', '--gs-danger-fg', 'level 0–1 (the loudest)'),
-  der('--gs-log-mid-fg', '--gs-warning-fg', 'level 2–3'),
-  der('--gs-log-low-fg', '--gs-log-fg', 'level 4 and up'),
+  der('--gs-log-high-fg', '--gs-danger-fg', 'an error record (level 0)'),
+  der('--gs-log-mid-fg', '--gs-warning-fg', 'the level of a warning record (1)'),
   der('--gs-log-meta-fg', '--gs-text-muted', 'the source and level columns'),
   // --- Console ----------------------------------------------------------------
   sem('--gs-console-bg', 'color', 'the console surface'),

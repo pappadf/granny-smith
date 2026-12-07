@@ -13,15 +13,45 @@ export interface GateRow {
   stdout: boolean;
   file: string;
   filtered: boolean;
+  present: boolean; // the running machine has an object of its class
+}
+
+// A role's own setting (log.set role=), apart from its classes' levels
+export interface RoleSetting {
+  role: string;
+  level: number | null;
+  stdout: boolean | null;
 }
 
 interface LogSettingsState {
   gates: GateRow[];
+  roles: RoleSetting[];
   filters: string[];
   loaded: boolean;
 }
 
-export const logSettings: LogSettingsState = $state({ gates: [], filters: [], loaded: false });
+export const logSettings: LogSettingsState = $state({
+  gates: [],
+  roles: [],
+  filters: [],
+  loaded: false,
+});
+
+// The levels' names, as docs/user/logs.md gives the scale
+export const LEVEL_NAMES: readonly string[] = [
+  'Errors only',
+  'Warnings',
+  'State changes',
+  'Commands',
+  'Detail',
+  'Full detail',
+];
+
+// A level as the UI shows it: "3 · Commands", or the number past the names
+export function levelLabel(level: number): string {
+  const name = LEVEL_NAMES[level];
+  return name ? `${level} · ${name}` : String(level);
+}
 
 // What a setting names: a class, a role, or every class under a path
 export type LogTarget = { class: string } | { role: string } | { path: string };
@@ -30,7 +60,11 @@ export type LogTarget = { class: string } | { role: string } | { path: string };
 export async function refreshLogSettings(): Promise<void> {
   const { gsEval, isModuleReady } = await import('@/bus/emulator');
   if (!isModuleReady()) return;
-  const r = (await gsEval('log.levels', [true])) as { gates?: unknown; filters?: unknown } | null;
+  const r = (await gsEval('log.levels', [true])) as {
+    gates?: unknown;
+    roles?: unknown;
+    filters?: unknown;
+  } | null;
   if (!r || typeof r !== 'object' || !Array.isArray(r.gates)) return;
   const rows: GateRow[] = [];
   for (const g of r.gates as Record<string, unknown>[]) {
@@ -43,10 +77,18 @@ export async function refreshLogSettings(): Promise<void> {
       stdout: !!g.stdout,
       file: String(g.file ?? 'off'),
       filtered: !!g.filtered,
+      present: g.present === undefined ? true : !!g.present,
     });
   }
   rows.sort((a, b) => a.gate.localeCompare(b.gate));
   logSettings.gates = rows;
+  logSettings.roles = Array.isArray(r.roles)
+    ? (r.roles as Record<string, unknown>[]).map((x) => ({
+        role: String(x.role ?? ''),
+        level: typeof x.level === 'number' ? x.level : null,
+        stdout: typeof x.stdout === 'boolean' ? x.stdout : null,
+      }))
+    : [];
   logSettings.filters = Array.isArray(r.filters) ? r.filters.map(String) : [];
   logSettings.loaded = true;
 }
@@ -69,21 +111,28 @@ async function logSet(args: Record<string, unknown>): Promise<boolean> {
   return ok;
 }
 
-// The roles the gates carry, sorted, with the highest level among them
+// The roles the gates carry, sorted: each with its own level (null: none
+// set, its classes at the default), how many classes carry it (on the
+// running machine when `presentOnly`), and how many of them differ from the
+// role's level (a class level of their own)
 export function roleLevels(
   rows: readonly GateRow[],
-): { role: string; level: number; gates: number }[] {
+  settings: readonly RoleSetting[] = [],
+  presentOnly = false,
+): { role: string; level: number | null; gates: number; differ: number }[] {
   // A tally built and dropped within the call, not reactive state
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
-  const by = new Map<string, { level: number; gates: number }>();
+  const by = new Map<string, { gates: number; differ: number }>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const own = new Map(settings.map((s) => [s.role, s.level]));
   for (const g of rows) {
-    if (!g.role) continue;
-    const e = by.get(g.role) ?? { level: 0, gates: 0 };
-    e.level = Math.max(e.level, g.level);
+    if (!g.role || (presentOnly && !g.present)) continue;
+    const e = by.get(g.role) ?? { gates: 0, differ: 0 };
     e.gates++;
+    if (g.from === 'class') e.differ++;
     by.set(g.role, e);
   }
   return [...by.entries()]
-    .map(([role, e]) => ({ role, ...e }))
+    .map(([role, e]) => ({ role, level: own.get(role) ?? null, ...e }))
     .sort((a, b) => a.role.localeCompare(b.role));
 }

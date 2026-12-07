@@ -267,10 +267,39 @@ static value_t gate_classes(const log_gate_t *g) {
     return val_list(items, n);
 }
 
+// The class names of the objects in the tree now, for a gate's `present`
+#define LIVE_CLASSES_MAX 512
+typedef struct {
+    const char *names[LIVE_CLASSES_MAX];
+    int n;
+} live_classes_t;
+
+// object_walk callback: notes the class of each object, once
+static bool live_class_cb(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
+    (void)via;
+    (void)path;
+    (void)basic;
+    live_classes_t *lc = ud;
+    const class_desc_t *c = object_class(o);
+    if (first && c && c->name && lc->n < LIVE_CLASSES_MAX)
+        lc->names[lc->n++] = c->name;
+    return true;
+}
+
+// True when an object of one of the gate's classes is in the tree
+static bool gate_present(const log_gate_t *g, const live_classes_t *lc) {
+    for (int i = 0; i < LOG_GATE_MAX_CLASSES && g->classes[i]; i++)
+        for (int j = 0; j < lc->n; j++)
+            if (strcmp(g->classes[i], lc->names[j]) == 0)
+                return true;
+    return false;
+}
+
 typedef struct {
     value_t *items;
     size_t n, cap;
     bool all;
+    const live_classes_t *live;
 } levels_acc_t;
 
 // log_foreach_gate callback: one map per gate worth listing
@@ -291,19 +320,44 @@ static void levels_cb(log_gate_t *g, void *ud) {
     val_map_put(b, "ts", val_bool(g->timestamp));
     val_map_put(b, "pc", val_bool(g->show_pc));
     val_map_put(b, "filtered", val_bool(g->filtered));
+    val_map_put(b, "present", val_bool(gate_present(g, a->live)));
     val_list_push(&a->items, &a->n, &a->cap, val_map_finish(b));
 }
 
-// `log.levels([all])` -- {gates: [...], filters: [...]}
+typedef struct {
+    value_t *items;
+    size_t n, cap;
+} roles_acc_t;
+
+// log_foreach_setting callback: one {role, level} per role setting
+static void role_setting_cb(const log_setting_view_t *s, void *ud) {
+    roles_acc_t *a = ud;
+    if (!s->is_role)
+        return;
+    value_map_builder_t *b = val_map_new();
+    val_map_put(b, "role", val_str(s->key));
+    val_map_put(b, "level", s->level < 0 ? val_none() : val_uint(4, (uint64_t)s->level));
+    val_map_put(b, "stdout", s->to_stdout < 0 ? val_none() : val_bool(s->to_stdout != 0));
+    val_list_push(&a->items, &a->n, &a->cap, val_map_finish(b));
+}
+
+// `log.levels([all])` -- {gates: [...], roles: [...], filters: [...]}
 static DEF_METHOD(log_method_levels) {
-    levels_acc_t a = {.all = argc > 0 && argv[0].kind == VK_BOOL && argv[0].b};
+    static live_classes_t live;
+    live.n = 0;
+    object_visitor_t v = {.object = live_class_cb};
+    object_walk(object_root(), &v, &live);
+    levels_acc_t a = {.all = argc > 0 && argv[0].kind == VK_BOOL && argv[0].b, .live = &live};
     log_foreach_gate(levels_cb, &a);
+    roles_acc_t ra = {0};
+    log_foreach_setting(role_setting_cb, &ra);
     value_t *fl = NULL;
     size_t fn = 0, fc = 0;
     for (int i = 0; i < log_filter_count(); i++)
         val_list_push(&fl, &fn, &fc, val_str(log_filter_path(i)));
     value_map_builder_t *b = val_map_new();
     val_map_put(b, "gates", val_list(a.items, a.n));
+    val_map_put(b, "roles", val_list(ra.items, ra.n));
     val_map_put(b, "filters", val_list(fl, fn));
     return val_map_finish(b);
 }
@@ -482,8 +536,8 @@ static const member_t log_members[] = {
             "log.filter's work undone)",                                                                            .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_reset}      },
     {.kind = MK_METHOD,
      .name = "levels",
-     .doc = "The gates with a setting or a level above 0 (all=true: every gate), and the active filters",
-     .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}                                                                                                                                 },
+     .doc = "The gates with a setting or a level above 0 (all=true: every gate; present: the running machine has one), "
+            "the role settings, and the active filters",                                                            .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}                  },
     {.kind = MK_ATTR,
      .name = "events",
      .doc = "Every declared log event type: class, name, level, kind, template and typed fields",

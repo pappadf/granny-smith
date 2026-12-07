@@ -220,9 +220,10 @@ table.update(nextResult, nextOptions);
 table.destroy();
 ```
 
-The table is themed with CSS custom properties (`--pvt-bg`, `--pvt-fg`,
-`--pvt-muted`, `--pvt-border`, `--pvt-head-bg`, `--pvt-font`); its stylesheet
-(`TABLE_CSS`) is injected once per document.
+The table is themed with the `--pivot-*` custom properties below (`--pivot-bg`,
+`--pivot-fg`, `--pivot-muted`, `--pivot-border`, `--pivot-head-bg`,
+`--pivot-font`, `--pivot-font-size`); its stylesheet (`TABLE_CSS`) is
+injected once per document.
 
 ```ts
 const layout = drawPivotChart(
@@ -258,14 +259,80 @@ keys) view used by the bar and line charts.
 
 Props: `source: PivotSource`, `config?: PivotConfig` (bindable),
 `onchange?: (config) => void`, `theme?: 'light' | 'dark'`, `title?: string`
-(chart exports), `filename?: string` (export file base name).
+(chart exports), `filename?: string` (export file base name),
+`exports?: boolean` (show the built-in CSV, SVG and PNG buttons; default
+`true`), and two snippets for host content in the component's own toolbar
+row: `toolbar` (after the renderer and aggregator pickers) and `toolbarEnd`
+(at the row's end). Both receive the export actions, so a host can hide the
+built-in buttons and present exports its own way, as a menu for example:
+
+```svelte
+<PivotTable {source} bind:config exports={false}>
+  {#snippet toolbar()}<MyBinPicker />{/snippet}
+  {#snippet toolbarEnd(a)}
+    <MyMenu disabled={!a.canExport} csv={a.exportCsv} svg={a.exportSvg} png={a.exportPng} />
+  {/snippet}
+</PivotTable>
+```
+
+```ts
+interface PivotActions {
+  canExport: boolean; // there is a result
+  exportCsv(): void;
+  exportSvg(): void; // tables export as a heatmap chart
+  exportPng(): Promise<void>; // at twice the size
+}
+```
 
 UI: an attribute list; Rows and Columns zones (HTML5 drag and drop between
-the list and the zones, or the `+ add` pickers; `×` removes); a value filter
+the list and the zones, or the `Add…` pickers; `×` removes); a value filter
 per attribute (`▾`); a sort toggle per axis (A→Z, Z→A, 1→9, 9→1); renderer
 and aggregator pickers; a form to add derived attributes; CSV, SVG and PNG
 export (tables export their image as a heatmap chart). Charts show a tooltip
 computed from the drawn layout.
+
+## Theming
+
+The component and the table renderer read these CSS custom properties; set
+them on any ancestor. Each has a neutral default, light or dark after the
+`theme` prop. Colours:
+
+| Property                 | Styles                                           | Default (light / dark)       |
+| ------------------------ | ------------------------------------------------ | ---------------------------- |
+| `--pivot-bg`             | the view and the table body                      | `#ffffff` / `#16191d`        |
+| `--pivot-fg`             | text                                             | `#1f2328` / `#e6edf3`        |
+| `--pivot-muted`          | labels, axis names, the select chevron           | `#57606a` / `#9da7b3`        |
+| `--pivot-border`         | drop zones, chips, the table's rules             | `#d0d7de` / `#30363d`        |
+| `--pivot-head-bg`        | table headers and totals                         | `#f6f8fa` / `#1f242b`        |
+| `--pivot-chip-bg`        | attribute chips                                  | `#eef2f6` / `#262c34`        |
+| `--pivot-accent`         | primary buttons, the drop target, filtered chips | `#0969da` / `#4493f8`        |
+| `--pivot-accent-fg`      | text on the accent                               | `#ffffff`                    |
+| `--pivot-hover`          | hovered buttons and icons                        | translucent fg               |
+| `--pivot-focus`          | the keyboard focus ring                          | `--pivot-accent`             |
+| `--pivot-danger`         | errors                                           | `#cf222e` / `#f85149`        |
+| `--pivot-popup-bg`       | the filter popup                                 | `--pivot-bg`                 |
+| `--pivot-shadow`         | the filter popup's shadow                        | `0 6px 20px rgba(0,0,0,.18)` |
+| `--pivot-control-bg`     | selects and inputs (buttons are transparent)     | `#ffffff` / `#0d1117`        |
+| `--pivot-control-fg`     | text in controls                                 | `--pivot-fg`                 |
+| `--pivot-control-border` | control outlines                                 | `--pivot-border`             |
+| `--pivot-control-hover`  | hovered buttons                                  | `--pivot-hover`              |
+
+Type and shape:
+
+| Property                    | Styles                                  | Default                 |
+| --------------------------- | --------------------------------------- | ----------------------- |
+| `--pivot-font`              | font family                             | `system-ui, sans-serif` |
+| `--pivot-font-size`         | text size (the view and the table)      | `12px`                  |
+| `--pivot-control-font-size` | text size in controls                   | inherited               |
+| `--pivot-control-height`    | selects, inputs, buttons, chips         | `24px`                  |
+| `--pivot-control-radius`    | controls and chips                      | `4px`                   |
+| `--pivot-radius`            | drop zones, the table and chart frames  | `6px`                   |
+| `--pivot-gap`               | space between the toolbar and the panes | `8px`                   |
+| `--pivot-padding`           | the view's inner padding                | `8px`                   |
+
+Charts are drawn on a canvas with the `@granny-smith/draw` light or dark
+theme, after the `theme` prop. Inside the component the resolved values
+live in private `--pvt-*` properties; set the public ones, not those.
 
 ## Custom element
 

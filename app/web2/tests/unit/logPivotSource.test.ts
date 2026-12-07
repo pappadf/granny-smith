@@ -287,6 +287,47 @@ describe('configuration helpers', () => {
   });
 });
 
+describe('the default layout', () => {
+  it('counts each event per class when no profile gives a layout', async () => {
+    const c = initialConfig(null);
+    expect(c.rows).toEqual(['event']);
+    expect(c.cols).toEqual(['class']);
+    expect(c.aggregator).toEqual({ name: 'count' });
+    // A profile's own layout wins
+    const p = initialConfig({ v: 1, name: 'x', pivot: { config: defaultConfig() } });
+    expect(p.rows).toEqual([]);
+    expect(p.cols).toEqual([]);
+
+    // scsi_bus-like records: one source, five events
+    const s = new LogStore({});
+    const events = ['select', 'cmd', 'phase', 'data', 'done'];
+    const sites: SiteInfo[] = events.map((event, i) => ({
+      ...base,
+      id: 10 + i,
+      level: 3,
+      kind: KIND_INSTANT,
+      cls: 'scsi_bus',
+      event,
+      tmpl: '',
+      fields: [],
+    }));
+    for (const site of sites) s.ingest(w.site(site));
+    s.ingest(w.source({ id: 7, path: 'machine.scsi.bus', cls: 'scsi_bus' }));
+    const counts = [1, 1, 4, 2, 1];
+    let t = 0;
+    sites.forEach((site, i) => {
+      for (let k = 0; k < counts[i]; k++) s.ingest(rec(site, 7, ++t * MS, []));
+    });
+    const r = computePivot(await sourceOf(s, null), c);
+    expect(r.colKeys).toHaveLength(1);
+    const got = table(r);
+    expect(Object.keys(got).sort()).toEqual([...events].sort());
+    const col = r.colKeys[0].join('/');
+    events.forEach((e, i) => expect(got[e][col]).toBe(counts[i]));
+    expect(r.grandTotal).toBe(9);
+  });
+});
+
 describe('performance', () => {
   it('builds and pivots a million records by time bin and as-of task', () => {
     const n = 1_000_000;

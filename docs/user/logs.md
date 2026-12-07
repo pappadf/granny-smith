@@ -68,45 +68,54 @@ Open the **Logs** tab in the bottom panel. The bar along its top holds:
 | Control | What it does |
 |---|---|
 | **Table**, **Timeline**, **Sequence**, **Pivot** | The four views of the same records |
-| **Levels** | Opens the log settings: levels by class, role and path, and the record store |
-| **Profile** ▾ | Loads a ready-made set of levels, logpoints and view rules for one question; shows the loaded profile's name |
-| **Live** | Shown when the Timeline is looking at a fixed stretch of time; returns every view to following the newest records |
-| **pause** | Holds the Table still while records go on collecting |
+| **Profile:** *name* ▾ | Loads a ready-made set of levels, logpoints and view rules for one question; shows the loaded profile, or *none* |
+| **Levels…** | Opens the levels, under the button, while the records stay in view; the number beside it counts the classes of this machine set above 0 |
+| **● Live**, or a time range | Which stretch of guest time every view shows: **● Live** while they follow the newest records, or the Timeline's window (`31.51–32.85 s`) once you zoom or pan; its **✕** goes back to Live |
+| **Filtered: …** | Shown outside the Table when its filters are set: the exports and the Pivot follow them too. **✕** clears them |
 | **Export** ▾ | Saves the records as CSV, JSON lines or a Perfetto trace |
-| **Clear** | Empties the record store |
+| **⋯** | **Storage…** (how much is kept, section 9) and **Clear records…** |
 
 The fastest way to see something:
 
 1. Boot a machine.
-2. Click **Levels**, find `scsi_bus` under **Classes**, and set its level
-   to 3. (Or type `log.set class=scsi_bus level=3` in the Terminal.)
+2. Click **Levels…**, find **scsi_controller** or **scsi_bus** under
+   **Parts**, and choose **3 · Commands**. (Or type
+   `log.set class=scsi_bus level=3` in the Terminal.)
 3. Watch the **Table**: every selection and every SCSI command the Mac
    issues appears as it happens.
 
 ## 3. Setting levels
 
-### 3.1 The Levels dialog
+### 3.1 The Levels popover
 
-**Levels** opens a dialog with four tabs.
+**Levels…** opens the levels just under the button. The panel stays
+usable while it is open, so you can watch records arrive as you change a
+level. Click outside it or press **Esc** to close it. Each level is
+chosen by name: **0 · Errors only**, **1 · Warnings**, **2 · State
+changes**, **3 · Commands**, **4 · Detail**, **5 · Full detail**, and the
+numbers above.
 
+It has three tabs. **Parts** and **Classes** list what the running machine
+has; tick **All models** to list every class the emulator knows. Rows with
+a level above 0 come first, and the search field narrows the list.
+
+- **Parts** lists the roles (section 1). A part's level holds for each of
+  its classes that has no level of its own; the row says how many classes
+  the part has and how many of them have their own level. **Default (0)**
+  removes the part's setting.
 - **Classes** lists every class, one row each (classes that share one
-  setting share a row). The row shows the class's level, where that level
-  comes from (`default`, `role`, or `class` for one set on the class
-  itself) and a **Terminal** box. Type in the search field to find a
-  class. Change the number to set the level; the **×** beside a class's
-  own level clears it, so the class follows its role again.
-- **Roles** lists every role with the highest level among its classes.
-  Setting a role's level sets it on every class with that role that has no
-  level of its own.
-- **Path** sets a level on everything under an object path: type the path
-  (`machine.scsi`), the level, and click **Set**. The classes found under
-  it each get that level as their own.
-- **Store** sets how much the page keeps (see section 9) and lists each
-  stream of records with how many it was sent, holds and dropped.
+  setting share a row), with the part it belongs to. A level set on the
+  class is marked *own*; one that comes from its part, *from its part*.
+  The row's **⋯** menu holds **Print in the Terminal** and **Follow its
+  part again** (which clears the class's own level).
+- **Path** sets a level on everything under a place in the machine: type
+  the path (`machine.scsi`; the field suggests the places seen so far),
+  choose the level and click **Set**. Every class with an object under it
+  gets that level as its own.
 
-**Terminal** (ticked by default) also prints a class's records in the
-Terminal, as text lines. Untick it to keep the Terminal for commands while
-the Logs panel still collects everything.
+**Print in the Terminal** (on by default) also prints a class's records
+in the Terminal as text lines. Turn it off to keep the Terminal for
+commands; the Logs panel still collects everything.
 
 ### 3.2 From the Terminal
 
@@ -173,8 +182,15 @@ with the instruction count and the guest pc.
 
 The Table lists the records, oldest at the top and newest at the bottom,
 with the guest time in seconds, the source, the level, the event and the
-record's text. It follows the newest records as they arrive, as long as
-it is scrolled to the bottom. Scroll up and it stays where you are.
+record's text. Errors show in red and warnings have their level marked;
+everything else is plain. A long source is shortened in the middle, so
+its end (`device[3]`) stays visible; hover it for the whole path.
+
+The Table follows the newest records as they arrive while it is scrolled
+to the bottom. Scroll up and it holds still where you are, while the
+records go on collecting: a **↓ *n* new · Jump to newest** button counts
+what arrived meanwhile, and takes you back (as does scrolling to the
+bottom again).
 
 - **Filters** above the table: the class, the source (an object path),
   the event, a highest level, and text (matched against the record's
@@ -182,16 +198,13 @@ it is scrolled to the bottom. Scroll up and it stays where you are.
   holds.
 - **Choose one event** (for example `cmd`) and the table shows that
   event's fields as columns instead of a text column.
-- **Click a row** to select it. The selection is shared with the Timeline
-  and the Sequence view.
-- **pause** holds the table still while records keep arriving in the
-  store. Changing a filter while paused still updates the table. Untick
-  **pause** to catch up.
-- The table shows up to 20,000 records at a time: the newest, or, when the
-  Timeline is looking at a fixed stretch of time, that stretch's. The line
-  at its foot says how many are shown, how many arrived and how much the
-  store holds, and whether the table is following a timeline window or is
-  paused.
+- **Click a row** to select it, or use **↑**/**↓**, **Page Up**/**Page
+  Down**, **Home** and **End** once the table has the focus. The selection
+  is shared with the Timeline and the Sequence view.
+- The table shows up to 20,000 records at a time: the newest, or, when
+  the bar shows a time range instead of **● Live**, that range's. The line
+  at its foot says how many are shown, how many the store holds and how
+  much memory they take (click it for **Storage**).
 
 ## 5. The Timeline
 
@@ -209,6 +222,8 @@ grouped by where the sources sit in the machine:
 
 Zoomed out, a lane that has too many records to draw one by one shows
 their density instead, from counts the store keeps for the whole run.
+Lanes with nothing in the stretch shown are hidden; tick **Show idle
+lanes** to see them all.
 
 To move around:
 
@@ -216,15 +231,14 @@ To move around:
 |---|---|
 | Zoom | The mouse wheel, **+** and **−** (buttons or keys) |
 | Pan | Drag, the arrow keys, or a sideways scroll |
-| Show everything held | **Fit** |
-| Measure a range | Shift-drag; the range shows its length. **Esc** clears it |
-| Follow the newest again | **Live** in the panel's bar |
+| Show everything held | **Fit** (while live, it goes on following) |
+| Measure a range | Shift-drag; a table under the lanes totals each lane's records and time. **Esc** clears it |
+| Follow the newest again | **✕** on the time range in the panel's bar |
 
-Once you zoom or pan, the Timeline holds that stretch of time, and the
-other views use it too: the Table shows that stretch's records, and the
-Sequence view and the Pivot cover the same time. The window's start, end
-and length are shown above the lanes; `live` after them means the view is
-following the newest records.
+**?** lists these. Once you zoom or pan, the Timeline holds that stretch
+of time and the bar shows it instead of **● Live**. The other views use it
+too: the Table shows that stretch's records, and the Sequence view and the
+Pivot cover the same time.
 
 Hover a bar or tick to see its record; click it to select it.
 **Image** ▾ saves the visible window as SVG or PNG.
@@ -324,18 +338,20 @@ A profile is a JSON object:
 ## 9. How much is kept
 
 The page keeps the records in a store of its own, up to a budget: 256 MB
-of records and 32 MB of counts by default. Change them under **Levels** →
-**Store**. When the store is full it drops the oldest records (or, if you
+of records and 32 MB of counts by default. Change them under **⋯** →
+**Storage…** (or click the size at the foot of the Table). When the store is full it drops the oldest records (or, if you
 choose, keeps the oldest and drops new ones), fairly across the streams
 so one busy part cannot push out the rest. The counts behind the
 Timeline's density and the Pivot's time bins cover the whole run even
 after the records themselves are gone.
 
-In **Levels** → **Store**, tick **count only** on a stream you only
-want counted (the video frames, say): its records are not kept, only
-their counts.
+**Storage** also lists each stream (a source's records of one event) with
+how many records it sent, how many are held and how many were dropped.
+Tick **Count only** on a stream you only want counted (the video frames,
+say): its records are not kept, only their counts.
 
-**Clear** empties the store. Booting another machine clears it too.
+**⋯** → **Clear records…** empties the store, once you confirm. Booting
+another machine clears it too.
 
 ## 10. Logpoints
 
@@ -362,8 +378,9 @@ See [Debugger](debugger.md) for logpoints in general.
 
 ## 11. Exporting
 
-**Export** ▾ saves the records the Table's filters select, over the
-Timeline's stretch of time (or everything the store holds while live):
+**Export** ▾ saves the records the Table's filters select (the menu says
+*(filtered)* when some are set), over the stretch of time the bar shows
+(or everything the store holds while live):
 
 - **CSV**: one line per record: the instruction count, the time in
   seconds, the class, the source, the event, its kind, the level, the pc,
@@ -412,8 +429,8 @@ Every other class logs free text at the levels in section 1.
 - Start low. Level 3 on one class is usually enough. Raise one class at a
   time and watch the Table's count.
 - Use roles to repeat an investigation on another model unchanged.
-- Untick **Terminal** for busy classes; the Terminal is slower than the
-  Logs panel.
+- Turn off **Print in the Terminal** for busy classes; the Terminal is
+  slower than the Logs panel.
 - Use **count only** for a stream you need only as a rate (frames,
   interrupts).
 - To compare runs, export JSON lines from each and compare them with

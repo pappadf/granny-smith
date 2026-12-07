@@ -87,13 +87,21 @@
 <div class="pvt-popup" role="dialog" aria-label={`Filter ${attr}`} tabindex="-1" {onkeydown}>
   <div class="pvt-popup-head">
     <strong>{attr}</strong>
-    <button type="button" class="pvt-x" aria-label="Close" onclick={onclose}>×</button>
+    <button type="button" class="pvt-x" aria-label="Close" onclick={onclose}>
+      <span aria-hidden="true">×</span>
+    </button>
   </div>
   {#if values}
-    <input class="pvt-search" type="search" placeholder="Search values" bind:value={search} />
+    <input
+      class="pvt-search pvt-field"
+      type="search"
+      placeholder="Search values"
+      aria-label="Search values"
+      bind:value={search}
+    />
     <div class="pvt-popup-actions">
-      <button type="button" onclick={() => setAll(true)}>All</button>
-      <button type="button" onclick={() => setAll(false)}>None</button>
+      <button type="button" class="pvt-pbtn" onclick={() => setAll(true)}>All</button>
+      <button type="button" class="pvt-pbtn" onclick={() => setAll(false)}>None</button>
       <span class="pvt-count">{values.length - excluded.size} of {values.length}</span>
     </div>
     <ul class="pvt-values">
@@ -110,12 +118,12 @@
       {/if}
     </ul>
   {:else}
-    <label class="pvt-range">Min <input type="number" bind:value={min} /></label>
-    <label class="pvt-range">Max <input type="number" bind:value={max} /></label>
+    <label class="pvt-range">Min <input class="pvt-field" type="number" bind:value={min} /></label>
+    <label class="pvt-range">Max <input class="pvt-field" type="number" bind:value={max} /></label>
   {/if}
   <div class="pvt-popup-foot">
-    <button type="button" onclick={() => onapply(undefined)}>Clear</button>
-    <button type="button" class="pvt-primary" onclick={apply}>Apply</button>
+    <button type="button" class="pvt-pbtn" onclick={() => onapply(undefined)}>Clear</button>
+    <button type="button" class="pvt-pbtn pvt-primary" onclick={apply}>Apply</button>
   </div>
 </div>
 
@@ -125,13 +133,42 @@
     z-index: 20;
     min-width: 220px;
     max-width: 320px;
-    background: var(--pvt-bg);
-    color: var(--pvt-fg);
-    border: 1px solid var(--pvt-border);
-    border-radius: 6px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    background: var(--pvt-popup-bg, var(--pvt-bg, #ffffff));
+    color: var(--pvt-fg, #1f2328);
+    border: 1px solid var(--pvt-border, #d0d7de);
+    border-radius: var(--pvt-radius, 6px);
+    box-shadow: var(--pvt-shadow, 0 6px 20px rgba(0, 0, 0, 0.18));
     padding: 8px;
-    font-size: 12px;
+    font-size: inherit;
+    font-style: normal;
+    cursor: default;
+  }
+  .pvt-field,
+  .pvt-pbtn {
+    box-sizing: border-box;
+    height: var(--pvt-control-height, 24px);
+    padding: 0 8px;
+    border: 1px solid var(--pvt-control-border, #d0d7de);
+    border-radius: var(--pvt-control-radius, 4px);
+    background: var(--pvt-control-bg, #ffffff);
+    color: var(--pvt-control-fg, inherit);
+    font: inherit;
+  }
+  .pvt-pbtn {
+    background: transparent;
+    cursor: pointer;
+  }
+  .pvt-pbtn:hover {
+    background: var(--pvt-control-hover, rgba(31, 35, 40, 0.06));
+  }
+  .pvt-field:focus-visible,
+  .pvt-pbtn:focus-visible,
+  .pvt-x:focus-visible {
+    outline: 2px solid var(--pvt-focus, #0969da);
+    outline-offset: 1px;
+  }
+  .pvt-values input[type='checkbox'] {
+    accent-color: var(--pvt-accent, #0969da);
   }
   .pvt-popup-head,
   .pvt-popup-actions,
@@ -177,6 +214,7 @@
   .pvt-range {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
     margin-bottom: 6px;
   }
@@ -189,5 +227,11 @@
   }
   .pvt-primary {
     font-weight: 600;
+    border-color: transparent;
+    background: var(--pvt-accent, #0969da);
+    color: var(--pvt-accent-fg, #ffffff);
+  }
+  .pvt-primary:hover {
+    background: color-mix(in srgb, var(--pvt-accent, #0969da), #000000 10%);
   }
 </style>

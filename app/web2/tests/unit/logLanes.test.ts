@@ -10,9 +10,11 @@ import { demoMessages } from '@/logstore/demo';
 import {
   buildTimeline,
   colorKey,
+  idleLanes,
   fetchTimeline,
   fillTemplate,
   laneRows,
+  naturalCompare,
   planLanes,
   rangeTotals,
   subLane,
@@ -24,6 +26,7 @@ import {
   FT_U32,
   KIND_BEGIN,
   KIND_END,
+  KIND_INSTANT,
   type FieldInfo,
   type SiteInfo,
   type StoreMeta,
@@ -330,5 +333,101 @@ describe('timeline lanes: contain rules', () => {
     const site: SiteInfo = { ...CALL_B, fields: [f('sel'), f('target')] };
     const p: Profile = { v: 1, name: 't', names: { target: { '7': 'Mac' } } };
     expect(fillTemplate('{sel} to {target} {nope}', site, [3, 7], p)).toBe('3 to Mac {nope}');
+  });
+});
+
+describe('timeline lanes: order and empty lanes', () => {
+  const SEL: SiteInfo = {
+    id: 1,
+    level: 2,
+    kind: KIND_INSTANT,
+    line: 1,
+    file: 'x.c',
+    cls: 'bus_device',
+    event: 'select',
+    tmpl: '',
+    value: '',
+    duration: '',
+    from: '',
+    to: '',
+    fields: [{ name: 'target', type: FT_U32, flags: 0, width: 4, names: [] }],
+  };
+
+  // A store with one record on each of device[n] for the given n, in that order
+  function devices(ns: number[]): LogStore {
+    const w = new WireWriter();
+    const store = new LogStore();
+    store.ingest(w.site(SEL));
+    ns.forEach((n, i) => {
+      store.ingest(
+        w.source({ id: i + 1, path: `machine.scsi.bus.device[${n}]`, cls: 'bus_device' }),
+      );
+      store.ingest(
+        w.record(
+          {
+            site: SEL.id,
+            source: i + 1,
+            span: 0,
+            parent: 0,
+            level: 2,
+            pc: 0,
+            instr: i,
+            time: 100 * (i + 1),
+            values: [n],
+          },
+          SEL.fields,
+        ),
+      );
+    });
+    return store;
+  }
+
+  const rowsOf = (plan: LanePlan, hidden?: Set<string>) =>
+    laneRows(plan, { splitValues: new Map(), nest: new Map(), collapsed: new Set(), hidden });
+
+  it('compares names with their numbers by value', () => {
+    const names = ['device[10]', 'device[2]', 'device[1]', 'bus', 'device[02]', 'Device[3]'];
+    expect([...names].sort(naturalCompare)).toEqual([
+      'bus',
+      'device[1]',
+      'device[02]',
+      'device[2]',
+      'Device[3]',
+      'device[10]',
+    ]);
+    expect(naturalCompare('machine.scsi', 'machine.scsi.bus')).toBeLessThan(0);
+  });
+
+  it('orders sibling lanes naturally, within their group', () => {
+    const plan = planLanes(devices([10, 2, 0, 1]).meta(), null);
+    const rows = rowsOf(plan);
+    expect(rows.filter((r) => r.kind === 'group').map((r) => r.label)).toEqual([
+      'machine.scsi.bus',
+    ]);
+    expect(rows.filter((r) => r.kind === 'lane').map((r) => r.label)).toEqual([
+      'device[0]',
+      'device[1]',
+      'device[2]',
+      'device[10]',
+    ]);
+  });
+
+  it('finds the lanes idle in a window, and leaves hidden lanes out of the rows', async () => {
+    // device[0], [1], [2] have one record each, at 100, 200 and 300 ns
+    const store = devices([0, 1, 2]);
+    const { plan, model } = await timeline(store, null, 150, 250);
+    const idle = idleLanes(plan, model);
+    const labels = (keys: Iterable<string>) =>
+      [...keys].map((k) => plan.lanes.get(k)!.label).sort();
+    expect(labels(idle)).toEqual(['device[0]', 'device[2]']);
+    expect(
+      rowsOf(plan, idle)
+        .filter((r) => r.kind === 'lane')
+        .map((r) => r.label),
+    ).toEqual(['device[1]']);
+    expect(rowsOf(plan).filter((r) => r.kind === 'lane').length).toBe(3);
+    // A window holding every record leaves no lane idle
+    const all = await timeline(store, null, 0, 400);
+    expect(idleLanes(all.plan, all.model).size).toBe(0);
   });
 });

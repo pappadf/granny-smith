@@ -288,7 +288,7 @@
 
 <div class="log-sequence">
   <div class="seq-bar" role="toolbar" aria-label="Sequence">
-    <span class="seq-label">depth</span>
+    <span class="seq-label">Depth</span>
     <Button
       size="sm"
       onclick={() => {
@@ -296,6 +296,7 @@
         expanded = new Set();
       }}
       disabled={!model || model.depth <= model.minDepth}
+      aria-label="Fewer levels"
       title="Draw fewer nesting levels"
     >
       −
@@ -308,6 +309,7 @@
         expanded = new Set();
       }}
       disabled={!model || model.depth >= model.maxDepth}
+      aria-label="More levels"
       title="Draw one nesting level more"
     >
       +
@@ -321,13 +323,14 @@
     />
     <span class="seq-status">
       {#if win}
-        {formatTime(win.t0)} – {formatTime(win.t1)} s{logViews.window ? '' : ' · live'} · {model?.arrows ??
-          0} arrows{truncated ? ` · first ${ROW_LIMIT} records` : ''}
+        {formatTime(win.t0)} – {formatTime(win.t1)} s · {model?.arrows ?? 0} arrows{truncated
+          ? ` · first ${ROW_LIMIT} records`
+          : ''}
       {/if}
     </span>
     <span class="grow"></span>
     <Button size="sm" onclick={exportMenu} aria-haspopup="menu" title="Save the ladder as an image">
-      Image ▾
+      Image <span aria-hidden="true">▾</span>
     </Button>
   </div>
   <div class="seq-body" bind:this={scroller}>
@@ -370,7 +373,7 @@
         <div>{hover.item.event || 'text'} · depth {hover.item.depth}</div>
         <div>{hover.item.text}</div>
         {#if hover.item.hidden}<div class="tip-more">
-            click to expand {hover.item.hidden} below
+            Click to expand {hover.item.hidden} below
           </div>{/if}
       </div>
     {/if}

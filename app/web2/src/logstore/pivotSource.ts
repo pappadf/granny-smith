@@ -571,10 +571,16 @@ export function withTimeBin(config: PivotConfig, ms: number): PivotConfig {
   return { ...config, derived };
 }
 
-// The starting configuration: the profile's, else the package default,
-// with a time bin to pick (100 ms when the profile names none)
+// The layout without a profile's: a count of each event (rows) per class
+// (columns), so scsi_bus shows select, cmd, done, phase and data at once
+export function defaultLayout(): PivotConfig {
+  return { ...defaultConfig(), rows: ['event'], cols: ['class'] };
+}
+
+// The starting configuration: the profile's, else the default layout, with
+// a time bin to pick (100 ms when the profile names none)
 export function initialConfig(profile: Profile | null | undefined): PivotConfig {
-  let base = defaultConfig();
+  let base = defaultLayout();
   if (profile?.pivot?.config) {
     const r = validateConfig(JSON.parse(JSON.stringify(profile.pivot.config)));
     if (r.ok) base = r.config;
