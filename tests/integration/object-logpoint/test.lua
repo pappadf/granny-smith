@@ -34,5 +34,17 @@ assert(lpe.message == "built 2", "an expression message was not evaluated")
 
 machine.scheduler.run(5000000)
 
+-- The template helpers read guest structures: a Pascal string, a C string,
+-- a four-character code, a word
+for i, b in ipairs({3, 0x41, 0x42, 0x43, 0}) do
+    machine.memory.poke.b(0x1000 + i - 1, b)
+end
+assert(gs.fourcc(0x54455854) == "TEXT", "gs.fourcc")
+assert(gs.fourcc(0x41000142) == "A..B", "gs.fourcc keeps four characters")
+assert(gs.pstr(0x1000) == "ABC", "gs.pstr")
+assert(gs.pstr(0x1000, 2) == "AB", "gs.pstr with a cap")
+assert(gs.cstr(0x1001) == "ABC", "gs.cstr")
+assert(gs.mem(0x1000, 4) == 0x03414243 and gs.mem(0x1001, 2) == 0x4142 and gs.mem(0x1000, 1) == 3, "gs.mem")
+
 echo(F"${#machine.debug.logpoints.entries} logpoints")
 quit()

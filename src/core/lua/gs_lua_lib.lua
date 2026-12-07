@@ -216,6 +216,63 @@ function gs.contains(haystack, needle)
   return string.find(haystack, needle, 1, true) ~= nil
 end
 
+-- --- Guest structures: helpers for logpoint templates ------------------------
+--
+-- What a guest structure holds, read in one call from a template:
+-- `${gs.fourcc(value)}`, `${gs.pstr(machine.cpu.a0)}`.  Reads go through the
+-- running machine's memory, so they see what the CPU sees.
+
+-- The byte at `addr`
+local function peek_b(addr)
+  return machine.memory.peek.b(addr)
+end
+
+-- gs.fourcc(v): a 32-bit value as its four-character code ('TEXT'); a
+-- byte outside printable ASCII reads as '.'.
+function gs.fourcc(v)
+  local out = {}
+  for shift = 24, 0, -8 do
+    local c = (v >> shift) & 0xFF
+    out[#out + 1] = (c >= 0x20 and c < 0x7F) and string.char(c) or "."
+  end
+  return table.concat(out)
+end
+
+-- gs.pstr(addr [, max]): the Pascal string at `addr` (a length byte, then
+-- the characters), at most `max` (255) of them.
+function gs.pstr(addr, max)
+  local n = peek_b(addr)
+  if max and n > max then n = max end
+  local out = {}
+  for i = 1, n do
+    out[i] = string.char(peek_b(addr + i))
+  end
+  return table.concat(out)
+end
+
+-- gs.cstr(addr [, max]): the NUL-terminated string at `addr`, at most
+-- `max` (256) bytes.
+function gs.cstr(addr, max)
+  local out = {}
+  for i = 0, (max or 256) - 1 do
+    local c = peek_b(addr + i)
+    if c == 0 then break end
+    out[#out + 1] = string.char(c)
+  end
+  return table.concat(out)
+end
+
+-- gs.mem(addr [, width]): the big-endian value of `width` bytes (1, 2 or
+-- 4; default 4) at `addr`.
+function gs.mem(addr, width)
+  local w = width or 4
+  local peek = machine.memory.peek
+  if w == 1 then return peek.b(addr) end
+  if w == 2 then return peek.w(addr) end
+  if w == 4 then return peek.l(addr) end
+  error("gs.mem: width is 1, 2 or 4", 2)
+end
+
 -- gs.is_none(v): true for nil and for the gs.none a list carries in place
 -- of a VK_NONE item.
 function gs.is_none(v)
