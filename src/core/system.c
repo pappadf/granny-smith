@@ -1410,7 +1410,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
 
 // Add a SCSI hard disk to the configuration, on a NAMED bus.  Every
 // Macintosh has exactly one SCSI bus a guest can see, so nearly every caller
-// passes `config->scsi`.  The Apple Network Servers are the first machines
+// passes the machine's `scsi` bus.  The Apple Network Servers are the first machines
 // with more than one:
 // two fast/wide 53C825A channels carrying the backplane's bays between
 // them, `machine.board.pci_bridge[0].scsi[0].bus` and `scsi[1].bus`.  Passing

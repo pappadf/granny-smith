@@ -2,8 +2,9 @@
 // Copyright (c) pappadf
 
 // object_order.h
-// The display-order weights (object_set_order) of the root's children and
-// of the machine node's children, in one table.
+// The order weights (object_set_order) of the root's children and of the
+// machine node's children, in one table.  The SYSTEM tab lists them in this
+// order, and power-on and reset visit them in it.
 //
 // Siblings sort by (order, attach sequence), so two siblings that share a
 // weight fall to whichever was attached first -- an order that a checkpoint
@@ -23,14 +24,12 @@
 // Children of the root (object_root()), in display order
 enum {
     OBJ_ORDER_MACHINE = 0, // the machine sorts first
-    OBJ_ORDER_SCHEDULER = 10,
     OBJ_ORDER_CHECKPOINT = 20,
     OBJ_ORDER_PACING = 21,
     OBJ_ORDER_PREDECODE = 22,
     OBJ_ORDER_JIT = 23,
     OBJ_ORDER_RECORDER = 24,
     OBJ_ORDER_FILES = 30,
-    OBJ_ORDER_DEBUG = 40,
     OBJ_ORDER_LOG = 50,
     OBJ_ORDER_SHELL = 60,
     OBJ_ORDER_CATALOG = 70,
@@ -42,11 +41,13 @@ enum {
 // family's node of a given role (its I/O controller, its floppy) takes the
 // role's weight: no machine has two.
 enum {
+    OBJ_ORDER_SCHEDULER = 9, // machine.scheduler, just before the CPU
     OBJ_ORDER_CPU = 10,
     OBJ_ORDER_DSP = 15, // the AV boards' DSP3210
     OBJ_ORDER_MEMORY = 20,
     OBJ_ORDER_ROM = 30,
     OBJ_ORDER_VIA = 40, // via1 and via2 share it: the same node kind, attached in index order
+    OBJ_ORDER_DEBUG = 41, // machine.debug
     OBJ_ORDER_HOST_BRIDGE = 44, // grackle
     OBJ_ORDER_IO_CONTROLLER = 45, // rbv, oss, gc, amic, heathrow, psc
     OBJ_ORDER_NVRAM = 46,

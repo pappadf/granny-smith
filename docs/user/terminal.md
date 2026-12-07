@@ -34,8 +34,9 @@ Right-click the output for **Copy**, **Copy output**, **Copy as commands**,
 ## 2. Finding your way
 
 Everything is a path of names separated by dots, rooted at a few objects:
-`machine` (the emulated computer), `files`, `checkpoint`, `recorder`,
-`pacing`, `scheduler`, `debug`, `log`, `appletalk`, `catalog`, `shell`.
+`machine` (the emulated computer, with its `machine.scheduler`,
+`machine.debug`, `machine.input` and `machine.screen`), `files`,
+`checkpoint`, `recorder`, `pacing`, `log`, `appletalk`, `catalog`, `shell`.
 
 ```
 help                         what is at the top level
@@ -89,9 +90,9 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 |---|---|
 | `machine.floppy.drive[0].insert "<image>"` | Insert a floppy into drive 0 (`[1]` for the second) |
 | `machine.floppy.drive[0].eject` | Eject it |
-| `machine.attach_hd "<image>" [n]` | Attach a hard disk to the machine's n-th hard-disk position (0 is the startup disk) |
+| `<bay>.insert "<image>"`, `<bay>.eject` | Put a medium into a bay, or take it out. A bay is a drive's place in the machine, named by its path: `machine.scsi.bus.device[0]` (the SCSI disk at ID 0 on most 68K Macs), `machine.floppy.drive[0]`; `find role=scsi_device` (or `floppy_drive`, `ata_device`, `disk`) lists the bays of the running machine |
+| `machine.attach_hd "<image>" [n]` | Attach a hard disk to the machine's n-th hard-disk position (0 is the startup disk), wherever the model has it |
 | `machine.attach_cdrom "<image>"` | Put a CD into the CD-ROM drive |
-| `<bay>.eject` | Take a medium out of a bay, e.g. `machine.scsi.bus.device[3].eject` or `machine.floppy.drive[0].eject`; `find role=scsi_device` (or `floppy_drive`, `ata_device`, `disk`) lists the bays |
 | `machine.ejected` | The writable disks ejected with their writes: inserting the same file again continues it |
 | `machine.export_ejected <source> <dest>` | Save an ejected disk to a file, as it was ejected |
 

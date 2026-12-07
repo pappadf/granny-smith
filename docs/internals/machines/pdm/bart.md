@@ -53,7 +53,7 @@ for the registers, §3.1 and §3.4 for the decode and the windows.)
 
 | Offset | Name | Behavior |
 |---|---|---|
-| `$00` | reset | write `$80` = pulse NuBus `/RESET`; the model fans it out to every seated card (`nubus_reset`).  A *read* is the presence probe — that it completes at all is the whole signal. |
+| `$00` | reset | write `$80` = pulse NuBus `/RESET`; the model fans it out to every seated card (`nubus_reset_cards`).  A *read* is the presence probe — that it completes at all is the whole signal. |
 | `$01` | slow | wait-state bit; a latch (the shipping ROM never writes it) |
 | `$08` | ID | longword read.  First-revision silicon returns `$43184000`, which is the trigger for a prototype-only interrupt-line swap — so this model deliberately returns something else. |
 | `$11` | slot `$E` disable | write `$80` = BART's slot-`$E` decode and its interrupt output off.  A latch here: slot `$E` belongs to the PDS on these boards. |

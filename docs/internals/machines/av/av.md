@@ -42,8 +42,8 @@ this, family level.)
   on the very first instruction fetch, before any RAM is touched. (Overlay
   hardware: [av.md](../../../reference/machines/av/av.md) §3.5.)
 - **No VIA2, no ASC, no SWIM, no SONIC, no IOPs.** The PSC replaces all of
-  them. `config_t.via2` stays NULL and the IPL-2 path is the PSC's 3-register
-  pseudo-VIA2 window. VIA1 itself is the generic 6522
+  them. The machine has no VIA2 object (no `machine.via2`), and the IPL-2
+  path is the PSC's 3-register pseudo-VIA2 window. VIA1 itself is the generic 6522
   (`src/core/peripherals/via.c`) at island offset 0.
 - **CPU-ID register** at `$5FFFFFFC` reads `$A55A2830` and must **not** be
   writable — `GetCPUIDReg` write-probes it, so writes are dropped and the
@@ -170,7 +170,7 @@ beyond the emulator's AppleTalk network (no host network bridge: the cable carri
 built-in AppleTalk servers only), and NuBus cards in the AV slots.  The DSP3210 **is** modelled — a live core
 executing Apple's RTM kernel out of the ROM ([dsp.md](dsp.md)) — as is the
 Singer sound datapath in both directions ([singer.md](singer.md):
-`machine.sound` with the golden-WAV capture sink, and `machine.board.psc.sound.audioin`,
+`machine.board.psc.sound` with the golden-WAV capture sink, and `machine.board.psc.sound.audioin`,
 the emulator's first microphone surface).  Video *input* is modelled — the
 digitizer, its capture path and the browser webcam feed are
 [vdc.md](vdc.md); capture is no longer mute: the boot chime and Singer

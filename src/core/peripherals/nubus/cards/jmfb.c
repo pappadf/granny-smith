@@ -6,8 +6,8 @@
 // for the contract.
 //
 // Implementation status (minimum-viable):
-//   * Card factory loads `mdc-8-24-revb-d1629664.vrom` and registers VRAM,
-//     declrom, and the register window on the bus.
+//   * The bus seats `mdc-8-24-revb-d1629664.vrom`; the card registers VRAM,
+//     and the register window on the bus.
 //   * I/O dispatcher in this file handles all four register blocks at
 //     a single switch.  Modelled handlers cover the registers the
 //     Monitors-control-panel boot path depends on; everything else is
@@ -587,7 +587,7 @@ static uint64_t card_fb_base(nubus_card_t *card) {
     return p ? display_guest_addr(&p->display, p->vram, JMFB_VRAM_SIZE, p->slot_base) : 0;
 }
 
-// The VRAM a power cycle loses (the bus default, nubus_power_on).
+// The VRAM a power cycle loses (the bus default, the NuBus slot's power_cycle).
 static size_t card_vram(nubus_card_t *card, uint8_t **base) {
     jmfb_priv_t *p = card->priv;
     *base = p ? p->vram : NULL;

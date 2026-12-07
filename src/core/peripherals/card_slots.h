@@ -93,6 +93,10 @@ card_slot_t *card_slot_find(struct config *cfg, int number);
 // it each time, as it latches the hardware's level.  Unconnected, nothing.
 void card_slot_drive_irq(struct config *cfg, int number, bool level);
 
+// A load puts the request's level back without telling the receiver, which
+// restores its own latch.
+void card_slot_restore_irq(struct config *cfg, int number, bool level);
+
 // Join every slot's interrupt request to the board or bridge that aggregates
 // them: `fn(rx, slot, level)` on each drive.  For the family's connect; a
 // NULL `fn` disconnects them (a machine being destroyed).

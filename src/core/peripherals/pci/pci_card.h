@@ -62,7 +62,7 @@ typedef struct pci_device_ops {
 
     // A power cycle (machine.restart), ahead of the RST# that follows: the
     // device loses what losing power loses.  NULL takes the bus default
-    // (pci_power_on): reset, zero the VRAM `vram` reports, blank the raster.
+    // (the PCI slot's power_cycle): reset, zero the VRAM `vram` reports, blank the raster.
     // A device overrides it only for state beyond that.
     void (*power_on)(pci_device_t *dev, config_t *cfg);
     // The device's own VRAM, for that default: its size, with the buffer in

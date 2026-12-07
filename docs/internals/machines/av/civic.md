@@ -39,7 +39,9 @@ Computed slots, where a plain latch would be wrong:
 
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §3.4.)
 
-A static Hi-Res 640×480 monitor (indexed code 6) is attached. A sense line
+A static monitor is attached: the code strapped on the sense lines is the
+description's `builtin_sense`, the built-in port's monitor (the Hi-Res
+640×480, indexed code 6). A sense line
 reads low when the monitor ties it low or the host drives it (`SenseN` = 1),
 which reproduces the documented drive patterns — `CivicResetSenseLines`,
 `CivicDriveA/B/C` — and yields the indexed code directly from an idle read.
@@ -88,11 +90,12 @@ path.
 (Reference: [civic.md](../../../reference/machines/av/civic.md) §2.5; family
 doc §2.10 for the VRAM.)
 
-2 MB at `$50100000`, installed both as direct page-table entries (so CPU
-accesses are fast) and as a bus-resolver host region (so the 040 table walker
-and any DMA reach it by physical address). The `'Nano'` probe at
+2 MB at `$50100000`, a host claim of direct writable pages
+(`av_civic_install_memory`), which the page table caches for the CPU and
+which the 040 table walker and any DMA reach by physical address too. The `'Nano'` probe at
 `base + 2 MB − 8` sizes it. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
-geometry is the Hi-Res mode's 640×480 with the depth from PCBR.
+geometry is the strapped monitor's raster (`display_timing_for_sense`; the
+Hi-Res 640×480) with the depth from PCBR.
 
 A /RESET (`av_civic_reset`, the civic class's reset) keeps the registers
 and VRAM but holds the scanout **blanked** — a black 1 bpp raster served from

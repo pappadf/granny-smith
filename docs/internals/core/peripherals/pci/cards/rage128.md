@@ -73,9 +73,10 @@ it:
   AGP command and power-state latches, VRAM, the palette and its two
   auto-incrementing indices, the monitor, the EDID block and the DDC slave,
   and the scanout state.
-- `r128_monitor_t` — a cable: whether it loops VSYNC back (Apple sense),
-  whether an EDID EEPROM answers on it, and its sense straps in the Mach64
-  card's three-step extended model.
+- the monitor — one of the kind's rows (`r128_monitors`, `nubus_monitor_t`):
+  a cable, whether it loops VSYNC back (Apple sense), whether an EDID
+  EEPROM answers on it, and its sense straps in the Mach64 card's
+  three-step extended model.
 - `r128_ddc_t` — the bit-banged I²C slave.
 - `r128_cce_t` — the CCE: the microcode RAM and its two address counters,
   and two packet streams being gathered (`main` for the ring and the PIO

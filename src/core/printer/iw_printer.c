@@ -1028,8 +1028,9 @@ static DEF_SETTER(attr_connection_set) {
     if (p->network && conn != IW_CONN_LOCALTALK)
         return val_err("connection: the AppleTalk ImageWriter is always on LocalTalk");
     if (!p->network && conn == IW_CONN_LOCALTALK)
-        return val_err("connection: the printer on AppleTalk is appletalk.imagewriter; this one takes none, serial-a "
-                       "or serial-b");
+        return val_err(
+            "connection: the printer on AppleTalk is machine.appletalk.printer; this one takes none, serial-a "
+            "or serial-b");
     if (!set_connection(p, (iw_connection_t)conn))
         return val_err("connection: the LocalTalk Option card fits only the ImageWriter II");
     update_status(p);
@@ -1407,8 +1408,8 @@ static const member_t iw_printer_members[] = {
      .attr = {.type = VK_STRING, .get = attr_model, .set = attr_model_set}},
     {.kind = MK_ATTR,
      .name = "connection",
-     .doc = "Where it is plugged in: none, serial-a or serial-b (machine.imagewriter); always localtalk, the "
-            "LocalTalk Option card, for appletalk.imagewriter", .examples = EXAMPLES("machine.imagewriter.connection = \"serial-b\""),
+     .doc = "Where it is plugged in: none, serial-a or serial-b (machine.printer); always localtalk, the "
+            "LocalTalk Option card, for machine.appletalk.printer", .examples = EXAMPLES("machine.printer.connection = \"serial-b\""),
      .attr = {.type = VK_STRING, .get = attr_connection, .set = attr_connection_set}},
     {.kind = MK_ATTR,
      .name = "localtalk_name",

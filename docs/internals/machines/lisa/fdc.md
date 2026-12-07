@@ -28,10 +28,11 @@ bytes of the 68000 bus; the ROM accesses it with `MOVEP`). Command block:
 | 512-1023 | 512-byte data sector (`DSKDATA`) |
 
 `(track, side, sector)` maps to an image byte offset via the Sony 5-zone
-geometry helpers (`iwm_disk_image_offset` / `iwm_sectors_per_track`), and the
-data is served with `disk_read_data` / `disk_write_data`. The per-machine
-`hw_profile_t.fd_insert` / `fd_present` hooks route floppy insertion here
-instead of the IWM/SWIM `the floppy object`.
+geometry helpers (`floppy_geometry.h`, `floppy_zone_image_offset`), and the
+data is served with `disk_read_data` / `disk_write_data`. The controller's
+class has the `floppy_controller` role, and its role operations
+(`floppy_role_ops_t`: `insert`, `present`) route floppy insertion here
+instead of to an IWM/SWIM floppy object.
 
 ### Completion — interrupt-driven (IPL 1) and deferred
 
@@ -138,7 +139,7 @@ to detect the machine and choose the **Twiggy vs Sony floppy driver** (see
 `docs/reference/machines/lisa/lisa.md` §16.2 for the full byte→model table). It is **not** a command-block
 field. A `calloc`-zeroed value reads as a Lisa 1 ⇒ the OS installs the Twiggy
 driver on our Sony hardware and OS startup strands. `machine_lisa` therefore sets
-it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's parameter (`lisa_fd_params_t`);
+it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's `diskrom` parameter (`lisa_fd_params_t`);
 `machine_macxl` leaves it `0` (MacWorks XL's loader-eject only matches SYSTYPE 0).
 Parameter memory (boot volume, contrast, etc.) also lives in this shared RAM at
 `$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; `docs/reference/machines/lisa/lisa.md` §13.4).
@@ -190,7 +191,7 @@ drive (`lisa_fdc_insert`). This is exactly the MacWorks XL boot flow: the loader
 disk is read, then unclamped/ejected; the Mac ROM sits on its "?" disk; and when
 a system disk is inserted the insertion interrupt prompts it to read the new
 disk and boot. There is **no swap queue or auto-feed** — a disk is inserted the
-normal way (`machine.floppy.drive[0].insert`, routing through `sys_fd_insert`), which
+normal way (`machine.floppy.drive[0].insert`, routing through `system_fd_insert`), which
 the Lisa machine exposes as a small object tree over its one Sony drive. The
 `xl-boot` row of `tests/integration/suite-lisa/` drives this: run to the eject point, insert the
 system disk, and verify the Finder desktop renders (608×431, §8).

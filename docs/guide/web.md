@@ -324,11 +324,12 @@ callbacks is emitted at its source too; the page routes each in
 | `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing) | `{model, restored}` |
 | `state:machine_shut_down` | `system_shut_down` (`machine.shutdown`), or a replace whose build failed (`system_replace_failed`): the machine is gone and none replaces it | `{}` |
 | `state:recorder` | the screen recorder (`record.c`): a recording `started`, at most once a host second while `recording`, a new file (`segment`), the file closed while the page is hidden (`suspended`), an `error` (then `stopped`), `stopped`; `state/recorder.svelte.ts` keeps the page's copy (see "Screen recording" below) | `{state, path, segment, frames, seconds, bytes, dropped, external}`, `message` with `error` |
-| `notify:floppy` | the floppy controller, on insert, eject (guest or host) and restore | `{drive, present}` |
-| `notify:media` | the SCSI bus, when a device's medium is inserted or ejected (guest or host) | `{bus, id, present}` |
+| `notify:floppy` | the floppy controller, on insert, eject (guest or host) and restore | `{drive, present, path}`, `path` the controller's object path, wherever the model puts it |
+| `notify:media` | the SCSI bus, when a device's medium is inserted or ejected (guest or host) | `{bus, id, present, path}`, `path` the bus's object path |
+| `notify:checkpoint_failed` | `system_quick_checkpoint`, when a background checkpoint could not be written | `{error}` |
 | `notify:drive_activity` | the tick, on a light's edge; a machine change turns lit lights off and re-bases | `{kind, state}` |
 | `notify:checkpoint_saved` | `system_quick_checkpoint` | `{elapsed_ms}` |
-| `notify:printer_status` | the PAP layer, when the LaserWriter's status string changes | `{status}` |
+| `notify:printer_status` | the PAP layer, when the LaserWriter's status string changes; an ImageWriter, when its status changes (`printer_sink_status`) | `{status}`; an ImageWriter's adds `printer` |
 | `notify:download_chunk` | the download job, per 4 MB chunk | `{id, handle, ptr, len, last, name}`; a printed document adds `kind: "document", printer, job, pages, title` |
 | `notify:afp_remote_request` | a remote AFP volume, when a command needs a folder's listing or a file's data (docs/internals/core/network/afp_remote.md §3); `bus/remoteAfp.ts` answers with `appletalk.remote.complete` | `{id, op, uri, dest}`, `op` `list` or `fetch` |
 | `log:log` | the log sink, every line | `{line}` |
@@ -1047,12 +1048,14 @@ view; errors still toast.
   that configuration's instead (its hard-disk bays, its startup device
   first, each attached with the bay's `insert`), so a link that moves the
   disk to another bus — a G3's ATA, not its default SCSI ID 0 — gets it
-  there.  `hd0` is also named the startup device, as
-  the New Machine dialog and Restart do (`bus/boot.ts::setStartupDisk`): on
-  SCSI, PRAM's default device; on a Lisa's ProFile, `BootVol = 2` with the
-  parameter-memory checksum left invalid (`machine.disk.pram_init(2, false)`),
-  so the boot ROM goes to the ProFile instead of its startup-device screen and
-  the OS restores its device table from the disk's own snapshot.  A bare HFS volume
+  there.  The startup device is the configuration's
+  (`startup`; the model's default names its boot bay), which the core writes
+  into the non-volatile store as it builds the machine
+  (`src/machines/runtime/config_seed.c`, the Lisa's in `lisa.c`): on SCSI, PRAM's default device; on
+  a Lisa's ProFile, `BootVol = 2` with the parameter-memory checksum left
+  invalid, so the boot ROM goes to the ProFile instead of its startup-device
+  screen and the OS restores its device table from the disk's own snapshot.
+  The page records no startup device of its own.  A bare HFS volume
   (no partition map — the shape of most of the archive.org Macintosh
   library), or a partitioned
   disk with no driver (the Disk Copy 4.2 image shape), is attached

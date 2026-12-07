@@ -388,9 +388,9 @@ typedef struct hw_profile {
     // (logical slot, kind, label, bus/device/interrupt line, builtin or
     // default card).  Topology only: which cards FIT a socket is computed
     // from the card registry (pci_card_fits_socket), not listed here.  The
-    // machine's `init` hands this same pointer to pci_init(), so the
-    // catalog.profile view and the runtime view are identical by
-    // construction.  NULL for non-PCI machines.
+    // machine's PCI slots are emitted from this same pointer
+    // (pci_emit_slots), so the catalog.profile view and the runtime view
+    // are identical by construction.  NULL for non-PCI machines.
     const struct pci_slot_decl *pci_slots;
     // The object that decodes each PCI bus, by the slot declarations' bus
     // index: a path under the machine node ("board.pci_bridge[0]"), where

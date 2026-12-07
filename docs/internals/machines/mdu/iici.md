@@ -23,9 +23,9 @@ the IIcx dispatcher with three changes.
 | VDAC | (on the card) | Bt450 @ `$50F24000` |
 | CPU clock | 15.6672 MHz | 25.0 MHz |
 | ROM base | `$40000000` (256 KB universal) | `$40800000` (512 KB dedicated, checksum `0x368CADFE`); the image repeats through the whole `$40000000`-`$4FFFFFFF` ROM space, and A/UX reads the ROM header at `$40000040` |
-| SCSI IRQ | via VIA2 | via the RBV (`scsi_set_irq_callback` → `RvSCSIRQ`) |
+| SCSI IRQ | via VIA2 | via the RBV (the 5380's IRQ line, `ncr5380_irq_line` → `RvSCSIRQ`) |
 | Soft power-off | VIA2 PB2 | RBV `RvPowerOff` (`RvDataB` bit 2) |
-| `via_count` | 2 | 1 |
+| VIAs | 2 | 1 |
 
 Everything else (SCSI pseudo-DMA, ASC, SWIM, SCC, ADB/RTC on VIA1, the
 Mode-24 NuBus slot aliasing) matches the IIcx.
@@ -62,7 +62,7 @@ declaration ROM: the boot ROM drives the video from the hard-coded
   level-A descriptor `$00050019` starts logical 0 at physical `$50000`) and
   its tables map the screen base `$FBB08000`, and `$00B08000` in 24-bit
   mode, to physical 0. A/UX builds its own tables to the same layout. The
-  card is pointed at Bank A (`builtin_rbv_video_set_framebuffer`), so every
+  card is pointed at Bank A when it is built (the slot's `fb_in_ram`), so every
   path to the screen lands where the renderer reads — the same model as the
   IIsi. There is no private VRAM and no host region at `$FBB00000`.
 - The machine does not preset TT1. Reset leaves TT0/TT1 disabled and this
@@ -127,4 +127,4 @@ for the V8 family's Sonora island.
 ## See also
 
 - [docs/internals/machines/mdu/rbv.md](rbv.md) — the RBV chip.
-- [src/machines/iicx.c](../../../../src/machines/glue/iicx.c) — the closest template.
+- [src/machines/glue/iicx.c](../../../../src/machines/glue/iicx.c) — the closest template.

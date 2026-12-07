@@ -107,8 +107,9 @@ The same three-party split NuBus uses:
 
 - **Machines declare topology** — `hw_profile_t.pci_slots`, a
   sentinel-terminated `pci_slot_decl_t[]` naming each socket's bus, IDSEL
-  and interrupt line. One pointer feeds both `catalog.profile` and
-  `pci_init`, so the configuration view and the runtime cannot drift.
+  and interrupt line. One pointer feeds both `catalog.profile` and the
+  build (`pci_emit_slots`), so the configuration view and the runtime
+  cannot drift.
 - **Cards declare attachment** — `PCI_ATTACH_PCI` for a real card,
   `PCI_ATTACH_BUILTIN` (the conservative zero default) for a soldered-down
   device only a `BUILTIN` slot entry can name.
@@ -180,8 +181,7 @@ allocated; the bus drops the device. On teardown the bus frees the `priv`
 it allocated (`pci_device_free`), so a card's `teardown` releases only its
 own buffers. A kind whose state the bus does not allocate (Control, whose
 state is the machine's; the 53C825A, whose engine allocates its own) leaves
-`priv_size` 0 and sets `priv` in `init`. The older `factory` form is still
-honoured for a kind with no `init`.
+`priv_size` 0 and sets `priv` in `init`.
 
 Card-specific views are declared by the kind (`views`, `card_view.h`), and
 unadvertised options go through `accepts_option()`, so the generic layer never
@@ -189,16 +189,16 @@ learns a card's identity — the two places `nubus.c` had to include card
 headers.
 
 Each seated card names its kind (`<slot>.card.id` -- a slot is under the bridge that decodes it --, and
-a NuBus slot's on the other bus), and the root's part of a
-checkpoint carries the slot entries it seated, which a checkpoint restore
-builds the slots from. (`machine.restart` builds nothing: the cards it
-power-cycles are the ones already seated.)
+a NuBus slot's on the other bus), and the machine's description carries the
+slot entries it seated, which a checkpoint restore -- a build from the saved
+description -- builds the slots from. (`machine.restart` builds nothing: the
+cards it power-cycles are the ones already seated.)
 
-A power cycle (`pci_power_on`, from `system_machine_power_cycle`) runs each
-device's `power_on`, or, for a device without one, the bus default over its
-`vram` hook (`pci_card.h`): reset, zero the VRAM, blank the raster, so a card
-does not keep showing the last session's frame -- the NuBus default's twin
-(`nubus_power_on`).
+A power cycle (`system_machine_power_cycle` → `card_slots_power_cycle`, each
+slot's `power_cycle` op) runs each device's `power_on`, or, for a device
+without one, the bus default over its `vram` hook (`pci_card.h`): reset, zero
+the VRAM, blank the raster, so a card does not keep showing the last
+session's frame -- the NuBus default's twin.
 
 ## Interrupts
 

@@ -138,15 +138,16 @@ addresses beyond the original 20 bytes (see §7).
 Nothing family-specific: `machine.floppy`, `machine.scsi` (absent on the
 128K/512K/512Ke), `machine.input` (keyboard and mouse on every model — the
 PAL boards' quadrature mouse and M0110 keyboard sit behind the same
-`machine.input.mouse`/`.keyboard` input surface), `machine.via1`,
-`machine.sound`, `machine.screen`.
+`machine.input.mouse`/`.keyboard` input surface), `machine.via1`, the
+board's own `machine.board.sound` and `machine.board.display`, and
+`machine.screen`.
 
 ## 5. Checkpointing
 
 Each object the build makes has its own block, keyed by its path
 ([checkpointing.md](../../core/checkpointing.md)); the board's block holds
-the BBU's overlay flag. The PAL overlay, the BBU drive-enable steering and
-the PWM spindle speed are not saved.
+the overlay's armed flag (both generations) and the drive-select level
+it latched from PA4. The PWM spindle speed is not saved.
 
 ## 6. Testing
 
@@ -165,11 +166,6 @@ power-on. The Plus keeps `suite-plus`.
 - The SE/SE FDHD external floppy port and a third (external) drive are
   not modelled; the floppy controller has two drive positions.
 - vSync (SE PA3, the modem's receive clock) is ignored.
-- A wide access to the floppy window logs differently per chip (the IWM
-  window names the bus address, the SWIM window the register index), and
-  a wide debugger peek reads $FF.. from the IWM's but is composed from
-  byte peeks of the SWIM's. Neither is guest-visible beyond open bus;
-  kept as they were when the window moved into `floppy.c`.
 - The SE, SE FDHD and Classic take the Plus's power-up SysParam; their own
   PRAMInit values were not measured.
 

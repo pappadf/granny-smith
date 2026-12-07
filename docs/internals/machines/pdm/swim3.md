@@ -118,8 +118,9 @@ the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
 
 ## Machine seams
 
-The family's build creates the drive with `floppy_init(FLOPPY_TYPE_SWIM3, …)`,
-cabling the profile's one drive — it maps nothing: PDM decodes SWIM3 through the AMIC
+The AMIC's build makes the floppy object (`machine.board.amic.floppy`, of
+`floppy_class_for(FLOPPY_TYPE_SWIM3)`), cabling the profile's one drive — it
+maps nothing: PDM decodes SWIM3 through the AMIC
 island, not through a memory-mapped floppy region, so the shared module
 carries only the drive and the media.  The floppy controller's role
 operations (`floppy_role_ops_t`, asked by `system.c`, bounded by the
@@ -127,8 +128,8 @@ profile's floppy slots) forward to it for drive 0 and refuse drive 1, which
 does not exist on this family.
 
 The chip is its own object, `machine.board.amic.floppy.fdc` (`pdm_swim3_class`
-in `pdm.c`), whose checkpoint block is the chip's plain-data prefix
-(`swim3_checkpoint` / `swim3_restore`).  The board's connect binds it to the
+in `swim3.c`), whose checkpoint block is the chip's plain-data prefix
+(`swim3_checkpoint` / `swim3_restore`).  The AMIC's connect binds it to the
 drive, the scheduler and the AMIC's floppy DMA once (`pdm_swim3_bind`); a
 restore loads the block over the chip as built and binds nothing.  The
 disk in the drive is the drive's image node's block ([checkpointing.md](../../core/checkpointing.md)).

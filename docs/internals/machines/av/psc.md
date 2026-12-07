@@ -69,16 +69,17 @@ cosmetic: the ROM's serial HAL writes `$8800` (SENSE|SWRESET) and then
 compares the whole word against `$C400`, so a model that drops the bit spins
 there forever.
 
-Transfers run through guest-physical memory hooks (the `sonic_set_memory_hooks`
-pattern — the CPU MMU is deliberately not in the path). Devices drive
+Transfers run through a guest-physical memory port (the shared
+`dma_mem_port_t`, `av_psc_mem` — the CPU MMU is deliberately not in the path). Devices drive
 `av_psc_dma_device_in/out`; `av_psc_dma_dir` reports the armed direction so a
 device pump can probe without touching its FIFO, and `av_psc_dma_remaining`
 the active set's count — the New Age reads it to see terminal count on the
 byte that ends a set, which is what ends its command (the second set may
 already be armed for the next one).
 
-**The SCC channels (4, 5, 6).** Writes to their registers call a second
-hook (`av_psc_set_scc_touch_hook`), and av.c moves a transmit set (channel 5
+**The SCC channels (4, 5, 6).** Writes to their registers pulse a second
+output (`av_psc_scc_touch`; the first, `av_psc_scsi_touch`, wakes the SCSI
+pump), and av.c moves a transmit set (channel 5
 for SCC B, 6 for SCC A) that is ready memory → device into the SCC's data
 register at once, where the bytes join the SDLC frame as CPU writes would.
 At once, because the ROM's LocalTalk driver (.MPP, `$40985070`–`$409851A0`)
@@ -89,13 +90,13 @@ only lapENQ and lapRTS by hand. Without this the AV Quadras sent no DDP
 frame at all, and the Chooser listed nothing. Receive DMA (channel 4, port A
 only) is not modelled: the port B LocalTalk driver reads by hand.
 
-**The Ethernet channels (1, 2).** Writes to their registers call a third
-hook (`av_psc_set_enet_touch_hook`), which wakes the Ethernet pump in
+**The Ethernet channels (1, 2).** Writes to their registers pulse a third
+output (`av_psc_enet_touch`), which wakes the Ethernet pump in
 [enet.c](enet.md). Channel 2 (ENetWr) is an ordinary byte channel: one
 frame per set, Cnt in bytes, the set's terminal count being the frame's
 EOF into the MACE. Channel 1 (ENetRd) runs in **chain mode**
 (`av_psc_dma_chain_in`), the receive model Apple's AV Ethernet driver
-programs (`Mace.a` `InitRecv`/`PSCInterrupt`/`MaceRecv`; reference
+programs (`InitRecv`/`PSCInterrupt`/`MaceRecv`; reference
 [psc.md](../../../reference/machines/av/psc.md) §4.6):
 
 - Addr is the physical base of a chain of 2048-byte buffers and **Cnt the
@@ -139,8 +140,8 @@ DSP3210 sits behind the reset latch ([dsp.md](dsp.md)).
   spins for offset 0 and then chains the next double buffer, chained twice
   in that pass, skipping chime audio and ending it early.
 - **`dspOverRun` (`$50F3121C`)** is a sense-bit latch over
-  pdspReset/pdspResetEn/pdspFrameOvr; writes are surfaced to the DSP glue
-  (`av_psc_set_dsp_hook`) — a bit-0 clear write is the RTM's release, and on
+  pdspReset/pdspResetEn/pdspFrameOvr; writes are pulsed to the DSP glue
+  (`av_psc_dsp`) — a bit-0 clear write is the RTM's release, and on
   a healthy boot the kernel handshake succeeds with no `$81` timeout.  L5
   bit 1 (FRMOVRN) is a level view of the sticky `pdspFrameOvr` bit.
 - The `$200`–`$21B` latches read back and feed the frame engine
@@ -156,8 +157,8 @@ The PSC saves an explicit field list (`AV_PSC_CP_FIELDS` /
 `AV_PSC_CHAN_CP_FIELDS`, checkpoint.h "Field lists"): the VIA2 window and
 L3–L6 files, the sound/DSP latches, and per channel both sets' Addr, Cnt
 and CmdStat, the active set and the PAUSE/CIE/BERR/SENSE bits. Host
-pointers (hooks, the memory port, the object node) are rebound at
-construction, never saved.
+pointers (the connections, the memory port, the object node) are made when
+the machine is built, never saved.
 
 ## Testing
 
@@ -168,5 +169,5 @@ shipping drivers issue: the SCSI HAL's
 automatic set switch, the Ethernet driver's chain-mode receive
 (`InitRecv`, `PSCInterrupt`'s IF/IE handling, the chain-full switch) and
 double-buffered transmit (`PrimeXmitRS`) — plus the direction gate, the
-≥`$40000000` restriction, the Ethernet touch hook and a checkpoint round
+≥`$40000000` restriction, the Ethernet touch pulse and a checkpoint round
 trip of the field list.

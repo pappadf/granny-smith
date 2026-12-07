@@ -4,7 +4,7 @@
 // image_class.h
 // The object-model node of a medium: `image`, the same class in every bay
 // -- machine.floppy.drive[N].image, a SCSI or ATAPI device's,
-// machine.ata.device[U].image, the Lisa's machine.disk.image -- and nothing
+// machine.board.grackle.heathrow.ata.channel[C].device[U].image, the Lisa's machine.disk.image -- and nothing
 // else: there is no list of open images (docs/internals/core/storage/image_kind.md §3).
 //
 // A medium is a child of its bay, with parameters: its entry in the

@@ -62,10 +62,14 @@ entry of type `cd` on a SCSI bus may name another by id:
 
 **Where the model lives.** `scsi_add_cd_drive` seats the drive and records its
 descriptor per target (`scsi_t.cd_drive[]`, outside the saved block, since it is
-a pointer). A disc inserted later goes into the drive that is there, so it keeps
-the drive's identity. A restore re-derives the descriptor from the saved INQUIRY
-identity (`scsi_cd_drive_by_identity`). A CD-ROM target whose identity matches
-no descriptor answers as the SONY SCSI-1 family.
+a pointer). The build seats every CD bay the description configures on the bus,
+disc or no disc (`machine_scsi_bus_init`, the model the bay's entry names or the
+profile's default), so a restore's drive is the model the description built; the
+load re-derives nothing. A disc inserted later goes into the drive that is
+there, so it keeps the drive's identity. A drive added at run time by its
+INQUIRY identity (`scsi_add_device`) takes the descriptor that identity names
+(`scsi_cd_drive_by_identity`); a CD-ROM target whose identity matches no
+descriptor answers as the SONY SCSI-1 family.
 
 ### 1.2 SCSI INQUIRY Response
 
@@ -1004,7 +1008,7 @@ The real CDU-8002 does **not** support Photo CD, CD-ROM XA, multisession, or CD-
 
 ### 8.5 Read-Only Enforcement
 
-CD-ROM images are always opened read-only (`writable = false` in `image_open()`). The storage engine creates delta and journal file paths but never writes to them. SCSI WRITE commands to the CD-ROM device return CHECK CONDITION with DATA PROTECT sense key.
+CD-ROM images are always opened read-only (`image_open_kind` with `IMAGE_KIND_CD` ignores a writable request). The storage engine creates delta and journal file paths but never writes to them. SCSI WRITE commands to the CD-ROM device return CHECK CONDITION with DATA PROTECT sense key.
 
 ---
 
@@ -1122,5 +1126,5 @@ type, image size, current block size, and SCSI ID.
 | `src/core/peripherals/scsi.c` | NCR 5380 controller |
 | `src/core/peripherals/scsi_bus.c` | The shared bus: phase machine, target/device models, command dispatch, HD handling |
 | `src/core/peripherals/scsi_cdrom.c` | CD-ROM device: INQUIRY, MODE pages, READ TOC, sense, Apple quirks |
-| `src/core/system.c` | Typed attach helper (`system_attach_scsi_cdrom`) behind `machine.attach_cdrom` / `machine.scsi.bus.attach_cdrom` |
-| `src/core/storage/image.h` | Image types including `image_cdrom` |
+| `src/core/system.c` | Typed attach helper (`system_attach_scsi_cdrom`) behind `machine.scsi.bus.attach_cdrom`; the bay insert (`system_bay_insert`) behind `machine.attach_cdrom` |
+| `src/core/storage/image_kind.h` | Medium kinds, including `IMAGE_KIND_CD` (always read-only) |

@@ -115,8 +115,9 @@ display to resize it.
 ![The System panel](images/panel-system.png)
 
 - **MACHINE** lists the running machine's components (processor, memory,
-  screen, drives, serial ports, …); **EMULATOR** the emulator's own
-  settings (scheduler, checkpoints, files, logs, AppleTalk, …).
+  scheduler, screen, drives, serial ports, …); **EMULATOR** the emulator's
+  own settings (speed, checkpoints, recorder, files, logs, …); **NETWORK**
+  the simulated AppleTalk network.
 - Expand a row with its arrow (or the arrow keys); press **Enter** or
   **F2** to edit or toggle the selected value. Read-only values cannot be
   edited.

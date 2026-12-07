@@ -83,7 +83,8 @@ Every debugger read goes through `lisa_resolve_traced`, which takes a
 `force_ctx` beside the privilege: −1 (`LISA_CTX_CPU`) is the hardware's
 choice above, 0–3 reads that context's descriptors whatever the privilege.
 The CPU paths always pass −1 (a constant, so the inlined resolver loses
-nothing). `machine.cpu.mmu.translate/walk/map/peek` take a trailing
+nothing). The Lisa's MMU is board logic, so its inspector is the board's
+`machine.board.mmu` (no `machine.cpu.mmu`); its `translate/walk/map/peek` take a trailing
 `context` argument and pass it here
 ([debug_mmu.md](../../core/debug/debug_mmu.md) §3.1), so one stop answers
 "where does `$20000` lead?" for all four contexts.
@@ -175,7 +176,7 @@ Decoded by `phys & 0x1E`:
 
 ## Bring-up status
 
-The Lisa machine (`src/machines/lisa.c`: 68000 + RAM + 16 KB ROM + this MMU +
+The Lisa machine (`src/machines/lisa/lisa.c`: 68000 + RAM + 16 KB ROM + this MMU +
 the two 6522 VIAs) boots the rev-H boot ROM headlessly through: ROM checksum →
 MMU register R/W + address + context tests → `SETMMU` default map (RAM
 contiguous from 0, segment 126 → I/O, segment 127 → special-I/O) → START→map-land

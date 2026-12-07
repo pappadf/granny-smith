@@ -51,11 +51,11 @@ its window (`(frame+1) & 1`):
 `pValidData` — [singer.md](../../../reference/machines/av/singer.md) §2.4).  `singerCtl` is a PSC latch; the engine reads the
 attenuation/mute fields live.
 
-## `machine.sound`
+## `machine.board.psc.sound`
 
 `sample_rate`, `out_enabled`, `in_enabled`, `frames`, `overruns`,
 `match(reference)`, plus the shared `capture` node
-(`machine.sound.capture.start/stop`, `frames`, `peak`) — the same
+(`machine.board.psc.sound.capture.start/stop`, `frames`, `peak`) — the same
 golden-WAV machinery as the ASC machines (`check_sound()` in
 tests/integration/lib/mac.lua).
 
@@ -242,7 +242,7 @@ contributes its own, and a live microphone brings a room with it.
 Two surfaces exist for the case that is otherwise unanswerable from outside
 — someone speaks, the level meter waves, and the recognizer never matches.
 
-`machine.board.psc.sound.audioin.capture` is the mirror of `machine.sound.capture`: it
+`machine.board.psc.sound.audioin.capture` is the mirror of `machine.board.psc.sound.capture`: it
 records what the SOURCE delivered, ahead of the codec's A/D gain, and writes
 a WAV that goes straight back in through `machine.board.psc.sound.audioin.load`.  That turns
 an unreproducible live session into a file, and the round trip is exact

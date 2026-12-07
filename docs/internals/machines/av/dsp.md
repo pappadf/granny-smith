@@ -37,7 +37,8 @@ reset and the interrupt wiring.)
   pointer that should fault (see
   the DSP3210 errata E10 for the bug that once made it
   look like a sound-FIFO window).
-- **Reset lifecycle** — the PSC `dspOverRun` ($21C) hook: a bit-0 CLEAR
+- **Reset lifecycle** — the PSC's `dspOverRun` ($21C) pulse (`av_psc_dsp`,
+  which the family's connect joins to the DSP glue): a bit-0 CLEAR
   write releases the DSP (the power-on release finds the latch already
   reading 0 — hardware reset held the chip until then) and starts
   execution at external physical 0, where the RTM's 7-word bootstrap

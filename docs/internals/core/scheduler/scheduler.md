@@ -12,8 +12,8 @@ governor (§2.3) is its own module,
 feeds; the host's pacing setting (§10) and the root `pacing` node are
 [pacing.c](../../../../src/core/scheduler/pacing.c); the private state shared with
 those and the object-model glue
-([scheduler_class.c](../../../../src/core/scheduler/scheduler_class.c): the `scheduler`
-node) is in
+([scheduler_class.c](../../../../src/core/scheduler/scheduler_class.c): the
+`machine.scheduler` node) is in
 [scheduler_internal.h](../../../../src/core/scheduler/scheduler_internal.h).
 
 ---
@@ -70,7 +70,7 @@ These are myths that repeatedly show up in discussions of the scheduler. Every o
   (`while (*instructions > 0)`) exits at the next instruction boundary, the sprint
   finalizes, and the next iteration of the sprint loop calls `cpu_run_sprint` again —
   whose prologue runs `cpu_check_interrupt` and takes the exception
-  ([cpu_68000.c:66](../../../../src/core/cpu/cpu_68000.c#L66)). End-to-end IRQ latency from line
+  (`m68k_sprint_enter`, [cpu_sprint.h](../../../../src/core/cpu/cpu_sprint.h)). End-to-end IRQ latency from line
   assertion to exception vector entry is therefore at most one instruction plus the
   sprint-boundary overhead. Sprints are *not* uninterruptible time quanta — any IRQ
   line change cuts the current sprint short.
@@ -133,14 +133,18 @@ the emulator models "average" CPI, not per-opcode cycle timings.
 
 ### 2.1 Cycles-per-instruction (CPI)
 
-CPI is **one constant per machine**, set at init via `scheduler_set_cpi(s, cpi)` and
-independent of the pacing mode:
+CPI is **one constant per machine**, a construction parameter of the scheduler
+(`scheduler_params_t.cpi`, which the family's `children()` gives it and its
+construct sets with `scheduler_set_cpi`), independent of the pacing mode:
 
 | Machine family | CPI | Notes                                                        |
 |----------------|-----|--------------------------------------------------------------|
 | Plus (68000)   | 10  | Calibrated average for the 7.8336 MHz 68000 (real hardware ~0.7 MIPS; measured against MusicWorks 0.42, whose VBL-locked synthesis keeps up at CPI ≤ 11) |
-| 030 machines (IIcx/SE30/IIx/IIci/IIsi/IIfx) | 4 | 4-clock bus cycle, 1-wait-state RAM |
-| Lisa / Mac XL  | 4   | Historical effective value (every Lisa budget derives from it) |
+| 020/030 machines (II/IIx/IIcx/SE30/IIci/IIsi/IIfx, …) | 4 | 4-clock bus cycle, 1-wait-state RAM (`m68k_board_core_children`) |
+| 68040 machines | 1 | Nearest integer to the 040's ~1.3 clocks per instruction |
+| Lisa / Mac XL  | 10  | The real machine's pace: video fetch owns every other memory slot, so each instruction takes whole 800 ns bus cycles (`LISA_CPI`) |
+| PDM (601), Gossamer (750) | 1 | One instruction per clock |
+| TNT / ANS (601/604) | 2 | A 601/604 under Mac OS sustains well under one instruction per clock (`TNT_CPI`) |
 
 The default (no `scheduler_set_cpi` call) is 12
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)). The `machine.scheduler.cpi` attribute is
@@ -341,16 +345,24 @@ they work in detail.
 
 ### 3.2 Events
 
-An event is a callback scheduled to fire at an absolute cycle timestamp
-([scheduler.c:43-49](../../../../src/core/scheduler/scheduler.c#L43)):
+An event is a pending firing of an event type at an absolute cycle timestamp
+([scheduler_internal.h](../../../../src/core/scheduler/scheduler_internal.h)):
 
 ```c
 struct event {
     event_t *next;                   // Linked-list pointer (singly linked)
     uint64_t timestamp;              // Absolute cycle count when event should fire
-    event_callback_t callback;       // void (*)(void *source, uint64_t data)
-    void *source;                    // Opaque owner pointer (e.g. the VIA)
+    struct event_type *type;         // dispatched as type->callback(type->source, data)
     uint64_t data;                   // Opaque payload passed to callback
+    uint64_t interval_cycles;        // A periodic's interval (§5.2)
+    bool periodic;
+};
+
+struct event_type {                  // what scheduler_new_event_type registers (§5)
+    void *source;                    // Opaque owner pointer (e.g. the VIA)
+    char event_name[64];
+    event_callback_t callback;       // void (*)(void *source, uint64_t data)
+    bool saved;                      // a checkpoint carries its pending events (§11.1)
 };
 ```
 
@@ -382,7 +394,7 @@ emulator asks for the current cycle or instruction count, the scheduler computes
 answer on the fly:
 
 ```c
-// scheduler.c:180
+// scheduler.c
 static uint64_t current_cpu_cycles(struct scheduler *s) {
     uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // instr executed so far in this sprint
     return s->cpu_cycles + in_sprint * avg_cycles_per_instr(s);
@@ -390,7 +402,7 @@ static uint64_t current_cpu_cycles(struct scheduler *s) {
 ```
 
 ```c
-// scheduler.c:826
+// scheduler.c
 uint64_t cpu_instr_count(void) {
     return s->total_instructions + s->sprint_total - s->sprint_burndown;
 }
@@ -411,7 +423,7 @@ reacting to an IRQ line change), the scheduler **reconciles** without actually e
 the sprint:
 
 ```c
-// scheduler.c:208
+// scheduler.c
 static void reconcile_sprint(struct scheduler *s) {
     uint32_t executed = s->sprint_total - s->sprint_burndown;
     s->sprint_total = executed;      // shrink the plan to what's already done
@@ -503,7 +515,7 @@ in its state.  Posting, cancelling and asking whether an event is pending all
 take the handle, so none of them searches the type table.  Exactly one of `cycles` or `ns` must be non-zero
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)); a delay in `ns` is converted to
 cycles at the machine frequency (§2), a sub-cycle delay rounding up to one cycle. The pipeline
-([scheduler.c:749-764](../../../../src/core/scheduler/scheduler.c#L749)):
+([scheduler.c](../../../../src/core/scheduler/scheduler.c), `scheduler_new_cpu_event_ex`):
 
 1. **Invariant check** (`CHECK_INVARIANTS(s)`) and queue integrity check
    (`validate_cpu_events`).
@@ -514,7 +526,7 @@ cycles at the machine frequency (§2), a sub-cycle delay rounding up to one cycl
    - `event->timestamp = now + cycles`
    - `insert_event_queue` — walk the list, insert at the first position where the next
      node has a strictly greater timestamp. New events tie-break *after* existing events
-     with the same timestamp (see the loop at [scheduler.c:262](../../../../src/core/scheduler/scheduler.c#L262)).
+     with the same timestamp (see the loop in `insert_event_queue`).
 4. **Invariant check** again.
 
 Because `now` is computed *after* `reconcile_sprint`, the new event is always placed
@@ -550,7 +562,7 @@ A checkpoint carries the interval and the flag, so a restored periodic keeps fir
 ## 6. Running the CPU: the sprint loop
 
 The main execution path is
-[scheduler_run_instructions](../../../../src/core/scheduler/scheduler.c#L891). At a high level:
+`scheduler_run_instructions` ([scheduler.c](../../../../src/core/scheduler/scheduler.c)). At a high level:
 
 ```c
 while (remaining_cycles > 0) {
@@ -644,7 +656,7 @@ IRQ lines are raised by devices at arbitrary points (VIA timer expiry, SCC RX re
 etc.), usually from inside an event callback. The code path is:
 
 ```
-device raises IRQ -> machine_update_ipl() -> cpu_set_ipl(cpu, level) -> cpu_reschedule()
+device raises IRQ -> machine_irq_update() -> cpu_set_ipl(cpu, level), cpu_reschedule()
 ```
 
 `cpu_reschedule(scheduler)` is just `reconcile_sprint()` on the machine's scheduler
@@ -654,7 +666,7 @@ outside a sprint. It sets
 `cpu_instr_count`) intact. That has two effects:
 
 1. **The sprint ends at the next instruction boundary.** The CPU decoder's inner loop
-   `while (*instructions > 0)` in [cpu_68000.c:67](../../../../src/core/cpu/cpu_68000.c#L67)
+   `while (*instructions > 0)` in [cpu_68000.c](../../../../src/core/cpu/cpu_68000.c)
    sees 0 and returns.
 2. **Any events that the IRQ handler itself scheduled get accurate "now" timestamps**,
    because the reconcile happened before `add_event_internal` reads
@@ -662,7 +674,7 @@ outside a sprint. It sets
 
 After the sprint returns, the sprint loop finalizes counters, drains due events via
 `process_event_queue`, and iterates. The next call to `cpu_run_sprint` runs
-`cpu_check_interrupt` in its prologue ([cpu_68000.c:66](../../../../src/core/cpu/cpu_68000.c#L66))
+`cpu_check_interrupt` in its prologue (`m68k_sprint_enter`, [cpu_sprint.h](../../../../src/core/cpu/cpu_sprint.h))
 and enters the exception handler.
 
 End-to-end latency from `cpu_reschedule()` to exception-vector entry is therefore at
@@ -714,11 +726,11 @@ After sprint finalization, `process_event_queue(&queue, cpu_cycles)` drains ever
 with `timestamp <= cpu_cycles`:
 
 ```c
-// scheduler.c:302
+// scheduler.c
 while (*queue != NULL && (*queue)->timestamp <= current_time) {
     event_t *e = *queue;
     *queue = e->next;
-    (e->callback)(e->source, e->data);     // callback may schedule more events
+    e->type->callback(e->type->source, e->data);  // callback may schedule more events
     free(e);
 }
 ```
@@ -751,7 +763,7 @@ Consider an event scheduled at timestamp `T` while `cpu_cycles = T - N`:
 - If `N >= CPI`: `cycles_to_instructions(N)` returns `floor(N / CPI)`, and the sprint
   consumes at most `N` cycles, stopping at or before `T`.
 - If `0 < N < CPI`: we still need to execute at least one instruction to make progress,
-  so `cycles_to_instructions` rounds up to 1 ([scheduler.c:199](../../../../src/core/scheduler/scheduler.c#L199)).
+  so `cycles_to_instructions` rounds up to 1.
   The sprint consumes `CPI` cycles, overshooting the event by `CPI - N` cycles.
 
 Worked example with `CPI = 12` (the scheduler default):
@@ -821,10 +833,9 @@ The authoritative quantity is still `cpu_cycles`. If you need elapsed emulated t
 use cycles (or `scheduler_time_ns`); instruction counts are a derived, display-level
 view.
 
-**Checkpoint restore:** the restore path rebuilds `total_instructions` as
-`cpu_cycles / cpi` ([scheduler.c](../../../../src/core/scheduler/scheduler.c)). With a constant
-CPI this reconstruction is exact for a timeline that never ran accelerated
-(accelerated time makes it an underestimate — acceptable for a display-only counter).
+**Checkpoint restore:** `total_instructions` is in the scheduler's saved block
+(§11), so a restore carries the machine's own count rather than estimating it from
+`cpu_cycles / cpi`, which time spent accelerated would skew.
 
 ---
 
@@ -840,10 +851,13 @@ frame-unit*. They differ only in **pacing**: how fast the run loop issues frame-
 
 ### 10.1 The VBL frame-unit
 
-`scheduler_run_frame(s, config)`
-([scheduler.c](../../../../src/core/scheduler/scheduler.c)) is the atomic step:
+`scheduler_run_frame(s, pacing)`
+([scheduler.c](../../../../src/core/scheduler/scheduler.c)) is the atomic step, run under
+the host's pacing it is handed (`scheduler_apply_pacing`):
 
-1. `pulse_fire(&s->frame)` — the frame tick the board connected (`scheduler_frame`): the machine's VBL line (VIA CA1, `image_tick_all`, …).
+1. `pulse_fire(&s->frame)` — the frame tick the board connected (`scheduler_frame`) in
+   its family's connect: the machine's VBL (VIA CA1, the cards' VBLs, …). It opens a
+   frame-unit only when none is in progress (`frame_cycles_left == 0`).
 2. `scheduler_run_instructions` for one VBL period's worth of instructions — exactly one VBL
    period of emulated time.
 
@@ -882,7 +896,7 @@ No `host_time_ms()` value ever feeds guest execution on the headless path.
 
 ### 10.3 WASM: host-clock-driven, two pacing modes
 
-`scheduler_main_loop(config, now_msecs)` is called once per `requestAnimationFrame`
+`scheduler_main_loop(config, now_msecs, pacing)` is called once per `requestAnimationFrame`
 ([em_main.c](../../../../src/platform/wasm/em_main.c)). It maps the elapsed host time onto a
 whole number of frame-units and runs that many via `scheduler_run_frame()`:
 
@@ -1083,15 +1097,16 @@ Two parts are written:
    checkpoint-format change.
 2. **Event queue** — each event is converted to a checkpoint-friendly form
    (`event_as_checkpoint_t`) with `source_name` and `event_name` strings instead of
-   raw pointers. The strings come from the event's type, which device code
-   registered with `scheduler_new_event_type`: an event cannot be posted
+   raw pointers: `source_name` is the path of the object whose state the source is
+   (`machine_source_key`, set with `scheduler_set_source_key`), `event_name` the name
+   the owner registered with `scheduler_new_event_type`: an event cannot be posted
    without a type, so every device scheduling events declares them by name.
 
 Each type carries a **saved** bit, fixed at registration.  A type registered
 with `scheduler_new_unsaved_event_type` is never in a checkpoint: its pending
 events are left out of a save (they stay queued in the running machine), and a
 checkpoint that holds one is refused.  The unsaved types are the ones that are
-not the guest's: the scheduler's own `run_stop`, the debugger's mouse trace,
+not the guest's: the scheduler's own `run_stop`, the host input's mouse trace,
 and AppleTalk's timers (the network is host-side; a restore is a server
 restart, with no transaction in flight).
 
@@ -1125,7 +1140,7 @@ machine exists, in any order with the other blocks:
 
 - Plain-data fields are read back into the struct, `total_instructions` and
   `frame_cycles_left` included.  The CPI the block carries is the current one
-  (a `scheduler.cpi` override included); the model's CPI is only the power-on
+  (a `machine.scheduler.cpi` override included); the model's CPI is only the power-on
   value the build sets.
 - Whether the scheduler was running is not machine state and not in the
   block: a restored machine is stopped, as a built one is, and the caller of
@@ -1181,7 +1196,7 @@ Enforced by `scheduler_check_invariants` at every API entry/exit:
 - `cpu_cycles < 2^60` (sanity bound — ~4.7 million years at 7.8 MHz).
 
 **Event queue:**
-- Non-null callbacks on every event.
+- Every event has a type with a non-null callback.
 - Non-decreasing timestamps along the list.
 - First event's timestamp satisfies the relaxed past bound: `timestamp + CPI >=
   cpu_cycles` (§8.2).
@@ -1208,7 +1223,7 @@ function, and context. There are no `printf`-based error reports in the schedule
 
 ## 13. Shell surface
 
-The scheduler is an object-model citizen (`scheduler.*` paths in the typed shell):
+The scheduler is an object-model citizen (`machine.scheduler.*` paths in the typed shell):
 
 | Path                        | Description                                                |
 |-----------------------------|------------------------------------------------------------|
@@ -1222,7 +1237,7 @@ The scheduler is an object-model citizen (`scheduler.*` paths in the typed shell
 | `machine.scheduler.max_speed`       | Cap on the accelerated multiplier (1.0 .. 8.0, default 8): the governor's ceiling, and pinned speeds clamp to it. The host's setting (`pacing.max_speed`). |
 | `machine.scheduler.running`         | True while executing (useful for scripts).                 |
 | `machine.scheduler.cycles` / `.instr_count` | Cycle / instruction counters.                      |
-| `events`                    | Dump the pending event queue with Δcycles and Δµs.         |
+| `machine.scheduler.events`  | The pending event queue: `{source, event, when, delta, data}` per entry. |
 
 The pacing setting itself is the host's, not the machine's: `pacing.mode`,
 `pacing.speed` (0 = auto), `pacing.min_speed` and `pacing.max_speed` are there with
@@ -1232,6 +1247,7 @@ checkpoint: a machine is built at the default pacing and runs under the host's
 from the moment it becomes the active one (`system_install`), a restored one
 included.
 
-The `events` command is the quickest way to diagnose a timing issue — it shows each
-event's absolute timestamp, delta from `cpu_cycles`, delta in microseconds, its
-`source_name.event_name` (via the event-type registry), and its `data` payload.
+`machine.scheduler.events` is the quickest way to diagnose a timing issue — it lists each
+event's source (the path of the object whose event it is), its name (via the event-type
+registry), its absolute timestamp (`when`), its delta from `cpu_cycles` and its `data`
+payload.

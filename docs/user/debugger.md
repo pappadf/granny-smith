@@ -36,6 +36,7 @@ The left side has collapsible sections:
 | **Breakpoints** | Stop when the processor reaches an address. Click **+** to add one, optionally with a condition — an expression such as `machine.cpu.d0 == 0`, so it stops only when that is true. A condition that is not a valid expression is refused, with the reason |
 | **Watchpoints** | Stop when memory at an address is read or written. Click **+** to add one |
 | **Call stack** | The chain of subroutine calls leading to the current instruction |
+| **DSP** | On the Quadra 840AV and Centris 660AV, the DSP3210 signal processor beside the main processor: its state, registers and disassembly |
 
 ## 3. From the terminal
 
@@ -48,7 +49,7 @@ disasm                    disassemble from the current instruction
 run                       continue
 ```
 
-`help debug` lists breakpoints, logpoints (print a message when an address
+`help machine.debug` lists breakpoints, logpoints (print a message when an address
 is reached, without stopping), watchpoints and memory search.
 
 ## 4. The Logs panel

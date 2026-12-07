@@ -18,7 +18,13 @@ layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
 written against, `main` at 9b4766c; line numbers there refer to that
 commit). It is implemented step by step (§5); the step list says which
 steps have landed, and §2 onwards describes the model as it is once all
-have. The owner's decisions are recorded in §6.
+have. The owner's decisions are recorded in §6. All steps have landed;
+since then every bay -- a floppy drive, a SCSI or ATA device, the Lisa's
+`machine.disk` -- has become an object of the machine's tree whether or not
+a medium is in it, its medium is its `image` child built from the
+description entry `<bay>.image`, and the `files.images` list and
+`machine.storage` the plan still names are gone
+([checkpointing.md](../checkpointing.md), "Media").
 
 Contents: §1 Starting state · §2 Target model · §3 Object model ·
 §4 Identify · §5 Migration plan · §6 Decisions.
@@ -346,7 +352,7 @@ others.
   the logical block size, MODE SELECT, PREVENT, unit attention.
 - ATA: task-file state and the IDENTIFY data.
 - ProFile: the handshake, the synthesised device-info block, PRAM (which
-  stays on `machine.hd`).
+  stays on the ProFile's node, `machine.disk`).
 
 ## 3. Object model
 
@@ -389,7 +395,7 @@ medium records its own write protection -- plus its own state:
 | `machine.floppy.drive[N]` (Mac and Lisa alike) | `index`, `track`, `side`, `motor_on`, `format` (`gcr400`/`gcr800`/`mfm720`/`mfm1440`, current); the Mac's also `track_data(track, [side])`: a GCR track's disk bytes as the head sees them (the drive's buffer, or what it would build now) |
 | `machine.<scsi bus>.device[N]` | `id`, `type`, `vendor`, `product`, `revision`, `block_size`, `read_only`, `info()`; `medium_present` → `present` |
 | `machine.board.grackle.heathrow.ata.channel[c].device[d]` (new, U = cell·2 + device; only a unit the description configures) | `type` (`hd`/`cd`) |
-| `machine.hd` (Lisa ProFile) | `pram_init/pram_save/pram_load`; `attach` → `insert`, `detach` → `eject`; `save` → `image.export` |
+| `machine.disk` (Lisa ProFile) | `pram_init/pram_save/pram_load`; `attach` → `insert`, `detach` → `eject`; `save` → `image.export` |
 
 Every device the configuration declares is a bay with a node, empty or
 not, so its `insert` is the attach.  Bus-addressed attach verbs stay for

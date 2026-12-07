@@ -159,7 +159,7 @@ window per its `byteLanes` byte — and the card names it path-lessly, as
 in `.crc`). Generation is deterministic within one emulator build, so a
 checkpoint carries no image for it: the card's block holds Apple's chip, or
 nothing for the substitute, which a restore regenerates from the seat the
-bus's part carries (card, mode, custom geometry); the CRC is informational,
+saved description carries (card, mode, custom geometry); the CRC is informational,
 since it varies with the mode set and with the binutils version that
 assembled the fragments.
 

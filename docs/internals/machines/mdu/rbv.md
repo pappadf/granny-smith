@@ -60,14 +60,16 @@ IIci kernel spun in its handler on the built-in video's VBL (`RvIRQ0`).
    and the OS VBL manager runs off it. `RvSInt` reads clear the `RvIRQ0`
    bit (clear-on-read VBL flag — one pulse per frame); NuBus slot bits
    (0-5) are level and not cleared on read.
-3. **Soft power-off.** Writing 0 to `RvPowerOff` (`RvDataB` bit 2) fires
-   the machine's power-off callback (the IIci stops the scheduler). An
+3. **Soft power-off.** Writing 0 to `RvPowerOff` (`RvDataB` bit 2) pulses
+   `rbv_power_off`, which the board connects to the machine's power-off
+   (the IIci stops the scheduler). An
    IIcx-style arm/debounce ignores the bit-low state the ROM leaves
    before the OS first drives it.
-4. **Depth changes.** Writing the `RvMonP` depth field (bits 0-2) fires
-   a mode callback so the video card reshapes `display_t`.
-5. **Monitor sense.** The strap `rbv_init` latches into `RvMonP` bits 3-5
-   is the code the bus seats the video card with, and the card's raster
+4. **Depth changes.** Writing the `RvMonP` depth field (bits 0-2) pulses
+   `rbv_mode` so the video card reshapes `display_t`.
+5. **Monitor sense.** The strap (the `rbv` node's `sense` parameter) that
+   `rbv_init` latches into `RvMonP` bits 3-5 is the code the video card is
+   built with, and the card's raster
    follows it (see "Monitor sense" below).
 
 ## Monitor sense
@@ -92,7 +94,7 @@ lists the first two rows, `builtin_rbv_iisi_video` (IIsi) all three, and a code
 with no row there halts video. The geometry comes from
 `display_timing_for_sense` (`display_timing.h`); stride is width × depth.
 The raster is a power-up strap, fixed for the life of the machine (a
-checkpoint restore re-seats the same code). A halted RBV presents a black
+checkpoint restore rebuilds with the same code). A halted RBV presents a black
 640×480 stub (`display_set_scanout` with no buffer) and raises no `RvIRQ0`
 VBL, since it drives no sync. Measured: the IIci ROM drives the Portrait
 at 640×870 (`ScreenRow` 80 at 1 bpp) and the IIsi ROM the 12" RGB at
@@ -111,17 +113,24 @@ accept-and-log in v1.
 
 ```c
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3); // RBV_VARIANT_IICI; sense3: the monitor strap (6 = 13" RGB, 7 = none)
+extern const struct class_desc rbv_class;          // the engine's `rbv` node; parameters `variant`, `sense`
 void rbv_load(rbv_t *rbv, checkpoint_t *cp);      // a saved RBV over one as built
 extern const reg_port8_t rbv_reg_port; // registers by their offsets; the island decodes the window
-void rbv_set_irq_callback(rbv_t *rbv, void (*cb)(void *, bool), void *ctx);   // -> IPL 2
-void rbv_set_power_off_callback(rbv_t *rbv, void (*cb)(void *), void *ctx);
-void rbv_set_blank_callback(rbv_t *rbv, void (*cb)(void *, bool video_off), void *ctx); // RvVIDOff, on change
-void rbv_set_mode_callback(rbv_t *rbv, void (*cb)(void *, int depth), void *ctx);
+line_t *rbv_irq(rbv_t *rbv);          // the combined interrupt -> IPL 2
+pulse_t *rbv_power_off(rbv_t *rbv);   // RvPowerOff's 1 -> 0 edge
+line_t *rbv_blank(rbv_t *rbv);        // RvVIDOff, on change
+pulse_t *rbv_mode(rbv_t *rbv);        // the depth field, on change
+pulse_t *rbv_exp_written(rbv_t *rbv);   // RvExp writes (the V8 family's bank sizes)
+pulse_t *rbv_datab_written(rbv_t *rbv); // RvDataB writes (the LC's address-map bit)
 void rbv_assert_slot_irq(rbv_t *rbv, int slot);  // slot 0 = built-in video
 void rbv_clear_slot_irq(rbv_t *rbv, int slot);
 void rbv_set_scsi_irq(rbv_t *rbv, bool active);  // RvSCSIRQ
 void rbv_set_scsi_drq(rbv_t *rbv, bool active);  // RvSCSIDRQ
+void rbv_set_snd_irq(rbv_t *rbv, bool active);   // RvSndIRQ
 ```
+
+The outputs are connections (`line_t`, `pulse_t`) the board connects in
+its family's connect (`rbv_board_connect`, `mdu_connect`).
 
 The `RBV_VARIANT_V8_IISI` superset (register file identical in size and
 layout; a few bit names and the companion VDAC — Bt450 vs Bt478 — differ)
