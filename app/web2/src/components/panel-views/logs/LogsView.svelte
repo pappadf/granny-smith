@@ -19,11 +19,11 @@
   import { askConfirm } from '@/state/dialogs.svelte';
   import {
     dropProfile,
-    exportLogs,
     saveProfile,
     useBuiltinProfile,
     useProfileFile,
   } from '@/state/logProfiles.svelte';
+  import { exportLogs } from '@/state/logExport.svelte';
   import { builtinProfiles } from '@/logstore/profile';
   import { formatTime } from '@/logstore/render';
   import { filteredStreams, filterParts, resetLogFilter } from './logFilter.svelte';

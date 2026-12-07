@@ -1,7 +1,7 @@
 // Loading and unloading the Logs panel's profile (logstore/profile.ts) from
-// the UI: an in-tree one by name, or a JSON file the user picks; and the
-// panel's exports of records (CSV, JSON lines, Perfetto).  One profile is
-// loaded at a time; loading another unloads the first.
+// the UI: an in-tree one by name, or a JSON file the user picks.  One
+// profile is loaded at a time; loading another unloads the first.  The
+// exports are in logExport.svelte.ts.
 
 import {
   builtinProfiles,
@@ -11,12 +11,9 @@ import {
   type Profile,
   type ProfileHost,
 } from '@/logstore/profile';
-import { lookupFromMeta, toCsv, toJsonLines, toPerfetto } from '@/logstore/export';
 import { logViews } from './logViews.svelte';
-import { logStore, logQuery } from './logStore.svelte';
 import { showNotification } from './toasts.svelte';
 import { saveBlob } from '@/lib/saveBlob';
-import { compactLocalStamp } from '@/lib/time';
 
 // The emulator, as the loader sees it
 async function host(): Promise<ProfileHost> {
@@ -86,62 +83,4 @@ export function saveProfile(): void {
   if (!p) return;
   const blob = new Blob([JSON.stringify(p, null, 2) + '\n'], { type: 'application/json' });
   saveBlob(blob, `${p.name.replace(/[^A-Za-z0-9_-]+/g, '-')}.json`);
-}
-
-// --- Exports ------------------------------------------------------------
-
-export type LogExportFormat = 'csv' | 'jsonl' | 'perfetto';
-
-// The most records an export writes
-const EXPORT_LIMIT = 2_000_000;
-
-// Saves the records of `streams` (the table's filters) over the timeline's
-// window (or all the store holds)
-export async function exportLogs(format: LogExportFormat, streams: number[]): Promise<void> {
-  const meta = logStore.meta;
-  if (!meta || !streams.length) {
-    showNotification('No records to export', 'error');
-    return;
-  }
-  const w = logViews.window;
-  const rows = await logQuery.rows({
-    streams,
-    t0: w?.t0,
-    t1: w?.t1,
-    limit: EXPORT_LIMIT,
-    anchor: 'start',
-  });
-  const look = lookupFromMeta(meta);
-  const stamp = compactLocalStamp();
-  let text: string;
-  let type: string;
-  let name: string;
-  if (format === 'csv') {
-    text = toCsv(rows, look);
-    type = 'text/csv';
-    name = `logs-${stamp}.csv`;
-  } else if (format === 'jsonl') {
-    text = toJsonLines(rows, look);
-    type = 'application/x-ndjson';
-    name = `logs-${stamp}.jsonl`;
-  } else {
-    const t0 = w?.t0 ?? meta.tmin;
-    const t1 = w?.t1 ?? meta.tmax;
-    const spans = await logQuery.spansIn({
-      t0,
-      t1,
-      streams,
-      limit: EXPORT_LIMIT,
-      withValues: true,
-    });
-    text = toPerfetto(rows, spans, look, t1);
-    type = 'application/json';
-    name = `logs-${stamp}.perfetto.json`;
-  }
-  saveBlob(new Blob([text], { type }), name);
-  if (rows.length >= EXPORT_LIMIT)
-    showNotification(
-      `Exported the first ${EXPORT_LIMIT} records; narrow the window for the rest`,
-      'warning',
-    );
 }
