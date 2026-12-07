@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.svelte-kit/
+package-lock.json
+dist-demo/

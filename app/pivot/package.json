@@ -1,0 +1,80 @@
+{
+  "name": "@granny-smith/pivot",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A pivot table over columnar data: a framework-free engine, table and chart renderers, and a Svelte 5 component (also a <pivot-table> custom element).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.9"
+  },
+  "sideEffects": [
+    "./dist/element/*",
+    "**/*.svelte",
+    "./dist/core/aggregators.js",
+    "./dist/core/derived.js"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./svelte": {
+      "types": "./dist/component/index.d.ts",
+      "svelte": "./dist/component/index.js",
+      "import": "./dist/component/index.js"
+    },
+    "./element": {
+      "types": "./dist/element/pivot-table.d.ts",
+      "import": "./dist/element/pivot-table.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "npm run check && svelte-package -i src -o dist && vite build && cp element/pivot-table.d.ts dist/element/",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings --compiler-warnings options_missing_custom_element:ignore",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "demo": "vite --config vite.demo.config.ts"
+  },
+  "dependencies": {
+    "@granny-smith/draw": "file:../draw"
+  },
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "svelte": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@sveltejs/package": "^2.5.8",
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@testing-library/svelte": "^5.4.2",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.15.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "globals": "^17.14.0",
+    "jsdom": "^31.0.1",
+    "prettier": "^3.10.1",
+    "prettier-plugin-svelte": "^4.2.0",
+    "svelte": "^5.59.2",
+    "svelte-check": "^4.7.8",
+    "svelte-eslint-parser": "^1.12.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
