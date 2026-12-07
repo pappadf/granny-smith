@@ -36,8 +36,9 @@ per-test media mapping if you need to know which test needs what.
 Machine ROMs. Filenames are readable labels and nothing parses them: what
 a file is comes from the emulator's own identification. `rom-catalog`
 (unit tier) checks that every file is recognised and that every CPU ROM's
-own checksum verifies and boots an emulated model, so a damaged or unknown
-dump is caught rather than silently booted.
+own checksum verifies, so a damaged or unknown dump is caught rather than
+silently booted. A ROM no emulated model uses yet is listed as not yet
+emulated: the data may carry a ROM ahead of its model.
 
 | File | Machines |
 |---|---|
