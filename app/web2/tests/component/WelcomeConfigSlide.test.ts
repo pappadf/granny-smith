@@ -288,8 +288,10 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(labels($(c, '#cfg-opt-keyswitch'))).toEqual(['Unlocked', 'Service', 'Locked']);
     expect(c.textContent).toContain('Internal SCSI bus 0');
     expect(c.textContent).toContain('Internal SCSI bus 1');
-    choose($(c, '#cfg-media-machine-scsi-bus-device-2')!, 'hd1.img');
-    await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('machine.scsi.bus.device[2]'));
+    choose($(c, '#cfg-media-machine-board-pci-bridge-0-scsi-0-bus-device-2')!, 'hd1.img');
+    await waitFor(() =>
+      expect($(c, '#cfg-startup')!.value).toBe('machine.board.pci_bridge[0].scsi[0].bus.device[2]'),
+    );
   });
 
   it('the Lisa: one ProFile, no SCSI', async () => {
