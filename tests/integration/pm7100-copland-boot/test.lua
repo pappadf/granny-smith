@@ -32,7 +32,7 @@ local plain_75 = "../../data/systems/system_7_5_0_77mb_mode32_24ac.img"
 -- One boot recipe; the only thing that varies is the volume and whether Caps
 -- Lock is latched before the machine is let go.  Anything else differing
 -- between the runs would make the comparison worthless.
-local function boot_image(image, latch)
+local function boot_image(image, latch, monitor)
     -- Seed the RTC AFTER the volume's install dates (~0xE0100000, the
     -- install-os8 base). Copland's FileManager rejects a boot-volume catalog
     -- whose entries are newer than "now" — the ValidCatalogEntry check behind
@@ -41,7 +41,7 @@ local function boot_image(image, latch)
     -- with its clock later than its files; 0xE0800000 models that, and now
     -- that rtc.time survives machine.boot on the PDM it is the deterministic
     -- simulated-time seed for the whole run.
-    machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
+    machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM, monitor = monitor}
     machine.board.amic.rtc.time = 0xE0800000
     machine.board.amic.scsi[0].bus.attach_hd(image, 0)
     if latch then
@@ -138,6 +138,18 @@ local function row_copland_desktop()
     mac.report_perf("pm7100-copland-boot/copland-desktop", machine.scheduler.instr_count)
 end
 
+-- The same boot on a 15" colour Portrait (640x870, sense code $5): the PDM
+-- ROM's built-in video drives the tall raster in colour and Copland's
+-- Finder fills it.  (A NuBus card as the only screen does not get Copland
+-- this far, so the built-in port is the way to a colour portrait.)
+local function row_copland_portrait_color()
+    boot_image(img, true, "portrait_color")
+    mac.reach("copland-portrait-color.png", 2500000000, 900000000, 100000000)
+    assert(machine.screen.source.width == 640 and machine.screen.source.height == 870,
+           F"colour Portrait: 640x870 (got ${machine.screen.source.width}x${machine.screen.source.height})")
+    mac.check("copland-portrait-color.png")
+end
+
 if mac.have_media(img) then
     mac.row("control-75", row_control_75)
     mac.row("keymap-latch", row_keymap_latch)
@@ -145,6 +157,7 @@ if mac.have_media(img) then
     mac.row("plain-75-latch", row_plain_75_with_latch)
     mac.row("copland-logo", row_copland_logo)
     mac.row("copland-desktop", row_copland_desktop)
+    mac.row("copland-portrait-color", row_copland_portrait_color)
     mac.suite_done()
 else
     mac.skip_test("pm7100-copland-boot (Copland media not present)")

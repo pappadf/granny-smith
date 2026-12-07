@@ -49,11 +49,12 @@ LOG_USE_CATEGORY_NAME("video");
 // on purpose: the monitors Apple distinguished with the EXTENDED sense walk
 // (VGA, GoldFish) need per-line strapping this model does not carry.
 const pdm_monitor_kind_t pdm_monitors[] = {
-    {"hires",    "13in_rgb",      0x6u          },
-    {"portrait", "15in_portrait", 0x1u          },
-    {"rubik",    "12in_rgb",      0x2u          },
-    {"none",     "none",          PDM_SENSE_NONE},
-    {NULL,       NULL,            0             },
+    {"hires",          "13in_rgb",            0x6u          },
+    {"portrait",       "15in_portrait",       0x1u          },
+    {"portrait_color", "15in_portrait_color", 0x5u          },
+    {"rubik",          "12in_rgb",            0x2u          },
+    {"none",           "none",                PDM_SENSE_NONE},
+    {NULL,             NULL,                  0             },
 };
 
 // hw_profile_t.builtin_video (machine_profile.h).  Two thin adapters over
