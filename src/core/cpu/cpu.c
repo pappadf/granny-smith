@@ -572,7 +572,7 @@ void cpu_checkpoint(cpu_t *restrict cpu, checkpoint_t *checkpoint) {
     // non-deterministic.  offsetof ends the blob at the first of them.
     checkpoint_save_prefix(checkpoint, cpu, cpu_t);
     // 68040: the on-chip MMU register file follows the cpu_t blob (the 030
-    // PMMU is machine-owned and checkpointed by the machine instead).  Its
+    // PMMU is the CPU's `mmu` child and saves a block of its own).  Its
     // prefix, not sizeof: the struct ends in the host-side bus backlink,
     // which made every Quadra/AV checkpoint differ run to run.
     if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu)

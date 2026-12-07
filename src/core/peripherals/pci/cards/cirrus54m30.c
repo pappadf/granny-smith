@@ -1293,7 +1293,7 @@ static uint64_t c54m30_fb_base(pci_device_t *dev) {
     return (uint64_t)pci_cfg_bar_base(dev, C54M30_BAR_FB) + c->scan_start;
 }
 
-// The display memory a power cycle loses (the bus default, pci_power_on).
+// The display memory a power cycle loses (the bus default, the PCI slot's power_cycle).
 static size_t c54m30_vram(pci_device_t *dev, uint8_t **base) {
     c54m30_t *c = (c54m30_t *)dev->priv;
     *base = c ? c->vram : NULL;

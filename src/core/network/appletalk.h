@@ -346,8 +346,7 @@ void atalk_nbp_lookup_cancel(void);
 // print job runs on from one machine into the next (the nodes keep their
 // configuration: shares, names, settings).  Deleting
 // a connection unplugs it only if it is the one on the cable, so a machine
-// whose build failed -- never plugged in -- leaves the running one's sessions
-// alone.
+// whose build failed was never plugged in and leaves nothing to unplug.
 typedef struct atalk_network atalk_network_t;
 typedef struct atalk_conn atalk_conn_t;
 

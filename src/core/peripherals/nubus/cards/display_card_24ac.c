@@ -968,7 +968,7 @@ static uint64_t card_fb_base(nubus_card_t *card) {
     return p ? display_guest_addr(&p->display, p->vram, DISPLAY_CARD_24AC_VRAM_SIZE, p->slot_base) : 0;
 }
 
-// The VRAM a power cycle loses (the bus default, nubus_power_on).
+// The VRAM a power cycle loses (the bus default, the NuBus slot's power_cycle).
 static size_t card_vram(nubus_card_t *card, uint8_t **base) {
     display_card_24ac_priv_t *p = card->priv;
     *base = p ? p->vram : NULL;
