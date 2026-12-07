@@ -181,7 +181,7 @@ says the emulator thread was blocked that long. The headless build does
 not poll the watch, so script output is unchanged there.
 
 
-## Settings: `log.set`, `log.filter`, `log.levels`
+## Settings: `log.set`, `log.filter`, `log.levels`, `log.reset`
 
 ```
 log.set class=scsi_bus level=3
@@ -207,6 +207,9 @@ From Lua: `log.set{class = "scsi_bus", level = 3}`.
 - Settings belong to the process, not to a machine: made before any
   machine exists they take effect on the first boot, and they are
   unchanged by `checkpoint.load`, `machine.boot` and `machine.shutdown`.
+  **`log.reset()`** returns every class and role to its default and clears
+  the filters; the web UI calls it when the user shuts the machine down
+  (`bus/boot.ts`), so the next machine starts quiet.
 - **`log.filter(path)`** limits every class with an object under the path
   to records whose source is under it (repeatable); with no path it clears
   every filter. Each machine replacement clears it.
