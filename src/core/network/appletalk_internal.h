@@ -166,6 +166,7 @@ typedef struct {
     uint8_t user[4];
     const uint8_t *data; // borrowed, see above
     int data_len;
+    uint32_t span; // a request's: its transaction's log span (log.h), 0 if not logged
 } atp_packet_t;
 
 // `atp` without its data: the copy to keep when only the header (TID, user
@@ -183,6 +184,25 @@ typedef struct {
     uint8_t node;
     uint8_t socket;
 } atalk_socket_addr_t;
+
+// Log context (appletalk.c).  Every frame in or out has a packet number, a
+// counter of the network, which the events of every layer that handles it
+// carry as `pkt`; atalk_log_pkt is the one being handled.  The parent span
+// is the innermost transaction open around the code running now (an ASP
+// command, an AFP call): ATP requests started under it record it as their
+// parent.  atalk_log_set_parent returns the previous one, to restore.
+uint32_t atalk_log_pkt(void);
+uint32_t atalk_log_parent(void);
+uint32_t atalk_log_set_parent(uint32_t span);
+
+// The capture (appletalk_capture.c): the plugged cable's frames to a pcapng
+// file.  start replaces a capture already running; epoch starts a new
+// section (a machine took or left the cable: the guest clock restarts).
+bool atalk_capture_start(const char *path, char *err, size_t err_cap);
+void atalk_capture_stop(void);
+bool atalk_capture_active(void);
+void atalk_capture_frame(int port, const uint8_t *buf, size_t len, double time_ns);
+void atalk_capture_epoch(const char *why);
 
 // ATP public API (implemented in appletalk.c)
 typedef enum { ATP_TRANSACTION_ALO = 0, ATP_TRANSACTION_XO = 1 } atp_transaction_mode_t;

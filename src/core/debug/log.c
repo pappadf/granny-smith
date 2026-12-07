@@ -1003,9 +1003,10 @@ uint32_t log_event_emitv(log_event_t *ev, struct object *src, uint32_t span, uin
                          const log_fval_t *vals) {
     if (!ev || filtered_out(ev->gate, src))
         return span;
-    // A begin takes a new span id; an end closes the one it was given
+    // A begin takes a new span id unless it repeats one (a retransmission);
+    // an end closes the one it was given
     uint32_t own = span;
-    if (ev->kind == LOG_BEGIN)
+    if (ev->kind == LOG_BEGIN && !span)
         own = log_span_new();
     log_record_t r = {.gate = ev->gate,
                       .src = src,

@@ -38,6 +38,12 @@
 
 LOG_CLASS(imagewriter, .role = "printer");
 
+// A job is a span (log.h), from its first byte to its end
+LOG_EVENT_EX(iw_ev_job_begin, imagewriter, 3, "job_begin", LOG_BEGIN, (.doc = "A print job started"),
+             "job {job} '{title}' started", F_U32(job), F_STR(title))
+LOG_EVENT_EX(iw_ev_job_end, imagewriter, 3, "job_end", LOG_END, (.doc = "A print job ended: pages and bytes"),
+             "job {job} ended: {pages} pages, {bytes} bytes", F_U32(job), F_U32(pages), F_U64(bytes))
+
 // Input waiting for the interpreter: far more than any serial stream
 // accumulates in a millisecond, bounded so a runaway guest cannot exhaust
 // memory
@@ -150,6 +156,10 @@ struct iw_printer {
     iw_title_fn title_fn; // the machine's title source, or NULL
     bool network; // the AppleTalk ImageWriter: always on LocalTalk, never serial
     struct object *object;
+    // The job's log span, and the input count at its start (not saved: a
+    // restore starts no span)
+    uint32_t log_span;
+    uint64_t log_bytes0;
 };
 
 // The printer on LocalTalk: the AppleTalk ImageWriter
@@ -285,14 +295,14 @@ static void on_page_done(void *ctx, const iw_page_t *page) {
     if (!p->pdf) {
         p->pdf = pdf_writer_new(p->job.title[0] ? p->job.title : "Print", "Granny Smith");
         if (!p->pdf) {
-            LOG(1, "out of memory starting job %u's document", (unsigned)p->job.job_id);
+            LOG_OBJ(p->object, 0, "out of memory starting job %u's document", (unsigned)p->job.job_id);
             return;
         }
     }
     uint8_t palette[16][3];
     iw_page_palette(p->set.inks, palette);
     if (!iw_page_emit(page, p->pdf, palette))
-        LOG(1, "job %u: page could not be added to the document", (unsigned)p->job.job_id);
+        LOG_OBJ(p->object, 0, "job %u: page could not be added to the document", (unsigned)p->job.job_id);
     update_status(p);
 }
 
@@ -338,7 +348,9 @@ static void job_begin(iw_printer_t *p) {
         snprintf(j->title, sizeof(j->title), "%s", "Print");
     byteq_clear(&p->capture);
     iw_interp_begin_job(&p->interp);
-    LOG(2, "job %u started ('%s')", (unsigned)j->job_id, j->title);
+    LOG_OBJ(p->object, 2, "job %u started ('%s')", (unsigned)j->job_id, j->title);
+    p->log_bytes0 = j->bytes;
+    p->log_span = log_event(&iw_ev_job_begin, p->object, (unsigned)j->job_id, (const char *)j->title);
     update_status(p);
 }
 
@@ -366,9 +378,12 @@ static void job_end(iw_printer_t *p) {
     byteq_clear(&p->capture);
 
     uint32_t pages = p->pdf ? pdf_writer_pages(p->pdf) : 0;
+    log_event_end(&iw_ev_job_end, p->object, p->log_span, (unsigned)j->job_id, (unsigned)pages,
+                  (unsigned long long)(j->bytes - p->log_bytes0));
+    p->log_span = 0;
     if (!pages) {
         // Nothing reached paper (a status query, settings only): no document
-        LOG(2, "job %u ended with nothing printed", (unsigned)j->job_id);
+        LOG_OBJ(p->object, 2, "job %u ended with nothing printed", (unsigned)j->job_id);
         // Its number goes to the next job: documents are numbered in order
         j->job_id--;
         pdf_writer_free(p->pdf);
@@ -383,7 +398,7 @@ static void job_end(iw_printer_t *p) {
     p->pdf = NULL;
     if (!ok) {
         snprintf(j->last_outcome, sizeof(j->last_outcome), "failed: out of memory");
-        LOG(1, "job %u: the document could not be written", (unsigned)j->job_id);
+        LOG_OBJ(p->object, 0, "job %u: the document could not be written", (unsigned)j->job_id);
         update_status(p);
         return;
     }
@@ -404,7 +419,7 @@ static void job_end(iw_printer_t *p) {
                               .pages = pages,
                               .ok = true,
                               .detail = ""};
-    LOG(2, "job %u: %u page(s), %zu bytes", (unsigned)j->job_id, (unsigned)pages, pdf_len);
+    LOG_OBJ(p->object, 2, "job %u: %u page(s), %zu bytes", (unsigned)j->job_id, (unsigned)pages, pdf_len);
     printer_sink_document(&doc);
     free(pdf);
     update_status(p);
@@ -437,7 +452,7 @@ static void interpret(iw_printer_t *p, const uint8_t *data, size_t len) {
         job_begin(p);
     j->bytes += len;
     if (p->set.capture && !byteq_append(&p->capture, data, len, IW_CAPTURE_MAX))
-        LOG(1, "job %u: capture full, input no longer captured", (unsigned)j->job_id);
+        LOG_OBJ(p->object, 1, "job %u: capture full, input no longer captured", (unsigned)j->job_id);
     size_t start = 0;
     for (size_t i = 0; i < len; i++) {
         bool normal = p->interp.st.ps == IW_PS_NORMAL;
@@ -519,7 +534,7 @@ static void check_buffer(iw_printer_t *p) {
     bool full = size && free_bytes < limit;
     if (full != p->job.buffer_full) {
         p->job.buffer_full = full;
-        LOG(3, "buffer %s (%zu of %u bytes)", full ? "full" : "has room", used, (unsigned)size);
+        LOG_OBJ(p->object, 3, "buffer %s (%zu of %u bytes)", full ? "full" : "has room", used, (unsigned)size);
         if (full)
             p->job.buffer_waits++;
         update_ready(p);
@@ -639,7 +654,7 @@ static void port_tx_byte(void *ctx, unsigned int ch, uint8_t byte) {
     // A host that ignores the busy line overruns a simulated buffer
     if (!byteq_append(&p->input, &byte, 1, buffer_size(p) ? buffer_size(p) : IW_INPUT_MAX)) {
         if (!p->job.dropped++)
-            LOG(1, "input buffer full: byte dropped (the host ignored the busy line)");
+            LOG_OBJ(p->object, 0, "input buffer full: byte dropped (the host ignored the busy line)");
         return;
     }
     if (byteq_len(&p->input) > p->job.buffer_peak)
@@ -721,7 +736,7 @@ static void port_attach(iw_printer_t *p, bool attach) {
         if (attach) {
             g_localtalk = p;
             if (atalk_imagewriter_publish(true) != 0)
-                LOG(1, "the LocalTalk Option card could not publish its name");
+                LOG_OBJ(p->object, 0, "the LocalTalk Option card could not publish its name");
         } else if (g_localtalk == p) {
             atalk_imagewriter_publish(false);
             g_localtalk = NULL;
@@ -890,8 +905,8 @@ void iw_printer_load(iw_printer_t *p, checkpoint_t *cp) {
     restore(p, cp);
     if (p->network ? (p->set.icfg.model != IW_MODEL_IW2 || p->set.connection != IW_CONN_LOCALTALK)
                    : p->set.connection == IW_CONN_LOCALTALK) {
-        LOG(0, "ImageWriter restore: connection %u, model %u is not this printer's", p->set.connection,
-            p->set.icfg.model);
+        LOG_OBJ(p->object, 0, "ImageWriter restore: connection %u, model %u is not this printer's", p->set.connection,
+                p->set.icfg.model);
         checkpoint_set_error(cp);
     }
     uint8_t lines[4] = {0};

@@ -13,6 +13,7 @@
 
 #include "byteq.h"
 
+#include "appletalk.h"
 #include "appletalk_internal.h"
 #include "laserwriter_transport.h"
 #include "log.h"
@@ -25,6 +26,14 @@
 #if GS_PLATEN
 
 LOG_USE_CLASS(atalk_printer);
+
+// A print job is a span (log.h), from its start to its end however it ends
+LOG_EVENT_EX(lw_ev_job_begin, atalk_printer, 3, "job_begin", LOG_BEGIN, (.doc = "A print job started"),
+             "job {job} started", F_U32(job))
+LOG_EVENT_EX(lw_ev_job_end, atalk_printer, 3, "job_end", LOG_END,
+             (.doc = "A print job ended: pages shown, bytes fed, and how it went"),
+             "job {job} '{title}' ended: {pages} pages, {bytes} bytes ({outcome})", F_U32(job), F_U32(pages),
+             F_U64(bytes), F_STR(title), F_STR(outcome))
 
 #include "laserwriter_prelude.h"
 
@@ -76,6 +85,8 @@ typedef struct {
     job_state_t state;
     uint32_t job_id;
     uint32_t pages; // as of the last acknowledgement
+    uint64_t bytes; // fed so far
+    uint32_t span; // the job's log span (lw_ev_job_begin)
     bool ended_early; // a feed reported the job ended before its data did
     double open_deadline_ns; // scheduler time by which OPENED must arrive
     char title[LASERWRITER_TITLE_MAX + 1];
@@ -229,6 +240,10 @@ static void lw_scan_title(const uint8_t *data, size_t len) {
 
 // Forgets the job's per-job fields; output stays readable.
 static void lw_release(void) {
+    log_event_end(&lw_ev_job_end, atalk_printer_object(), g_lw.span, (unsigned)g_lw.job_id, (unsigned)g_lw.pages,
+                  (unsigned long long)g_lw.bytes, (const char *)g_lw.title, (const char *)g_lw.last_outcome);
+    g_lw.span = 0;
+    g_lw.bytes = 0;
     lw_poll_disarm();
     g_lw.state = JOB_IDLE;
     g_lw.pages = 0;
@@ -292,6 +307,8 @@ static void lw_on_opened(uint32_t job_id, bool printer_restarted, void *ctx) {
     }
     g_lw.printer_jobs++;
     g_lw.state = JOB_READY;
+    g_lw.bytes = 0;
+    g_lw.span = log_event(&lw_ev_job_begin, atalk_printer_object(), (unsigned)job_id);
     LOG(2, "laserwriter: job %u started on printer %u (%s)", (unsigned)job_id, (unsigned)g_lw.printer_id,
         laserwriter_transport_name());
     lw_notify(LASERWRITER_EVENT_OPENED, NULL);
@@ -476,6 +493,7 @@ bool laserwriter_job_feed(uint32_t sequence, const uint8_t *data, size_t len) {
     }
     if (data && len)
         lw_scan_title(data, len);
+    g_lw.bytes += len;
     if (!laserwriter_transport_feed(g_lw.job_id, sequence, data, len)) {
         lw_fail("the transport refused the feed");
         return false;
@@ -512,6 +530,7 @@ void laserwriter_job_abort(void) {
     if (g_lw.state == JOB_IDLE)
         return;
     LOG(2, "laserwriter: job %u '%s' abandoned mid-job", (unsigned)g_lw.job_id, g_lw.title);
+    snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "abandoned");
     laserwriter_transport_abandon(g_lw.job_id);
     lw_release();
     // Output of an abandoned job has no reader

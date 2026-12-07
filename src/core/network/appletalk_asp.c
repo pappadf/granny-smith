@@ -44,6 +44,35 @@ LOG_CLASS(atalk_asp);
 #define ASP_WRITE_CONTINUE 7
 #define ASP_ATTENTION      8
 
+// Events (log.h): one per ASP function a session sees.  A command (or
+// write) is a span from cmd to its reply, inside the ATP transaction that
+// carried it; the AFP call it runs is inside it.
+static const char *const s_asp_funcs[] = {"0",      "close_sess", "command",        "get_stat",  "open_sess",
+                                          "tickle", "write",      "write_continue", "attention", NULL};
+static const char *const s_asp_dirs[] = {"in", "out", NULL};
+#define ASP_EV(var, name, kind, doc_, tmpl)                                                                            \
+    LOG_EVENT_EX(var, atalk_asp, 3, name, kind, (.from = "src", .to = "dst", .doc = doc_), tmpl, F_U32(pkt),           \
+                 F_ENUM(dir, s_asp_dirs), F_U8(src), F_U8(dst), F_U8(sess), F_U16(seq), F_ENUM(func, s_asp_funcs),     \
+                 F_X32(result))
+ASP_EV(asp_ev_open, "open", LOG_INSTANT, "A session opened, or refused (result: the error)",
+       "open sess={sess} result={result}")
+ASP_EV(asp_ev_close, "close", LOG_INSTANT, "A session closed: by the workstation, or expired (result 1)",
+       "close sess={sess}")
+ASP_EV(asp_ev_cmd, "cmd", LOG_BEGIN, "A command or write; ends with its reply", "{func} sess={sess} seq={seq}")
+ASP_EV(asp_ev_reply, "reply", LOG_END, "A command's reply and its result",
+       "reply sess={sess} seq={seq} result={result}")
+ASP_EV(asp_ev_tickle, "tickle", LOG_INSTANT, "A keepalive, either way", "tickle {dir} sess={sess}")
+ASP_EV(asp_ev_attention, "attention", LOG_INSTANT, "An attention to the workstation (result: the code)",
+       "attention sess={sess} code={result}")
+
+// Logs an ASP event of session `s` (or `sess` on `node` when it has none)
+static uint32_t asp_log(log_event_t *ev, uint32_t span, uint32_t parent, int dir, uint8_t func, uint8_t sess,
+                        uint8_t node, unsigned seq, uint32_t result) {
+    unsigned src = dir == 0 ? node : ATALK_HOST_NODE, dst = dir == 0 ? ATALK_HOST_NODE : node;
+    return log_event_span(ev, atalk_asp_object(), span, parent, (unsigned)atalk_log_pkt(), (unsigned)dir, src, dst,
+                          (unsigned)sess, seq, (unsigned)func, (unsigned)result);
+}
+
 // The one ASP version (OpenSess user bytes 2-3)
 #define ASP_VERSION 0x0100
 
@@ -82,6 +111,7 @@ typedef struct {
     int afp_params_len;
     uint8_t write_buf[ASP_WRITE_QUANTUM];
     int write_len;
+    uint32_t span; // the write's log span (asp_ev_cmd)
 } asp_write_t;
 
 struct asp_session {
@@ -110,6 +140,7 @@ typedef struct {
     ddp_header_t ddp;
     atp_packet_t atp;
     uint8_t data[ATP_MAX_ATP_PAYLOAD];
+    uint32_t span; // the command's log span (asp_ev_cmd)
 } asp_deferred_t;
 
 struct asp_link {
@@ -159,12 +190,14 @@ void asp_set_client(const asp_client_t *client, void *ctx) {
 }
 
 static uint32_t asp_client_command(asp_service_t *svc, uint16_t session_ref, uint8_t opcode, const uint8_t *in,
-                                   int in_len, uint8_t *out, int out_max, int *out_len) {
+                                   int in_len, uint8_t *out, int out_max, int *out_len, uint32_t span) {
     *out_len = 0;
     if (!svc->client || !svc->client->on_command)
         return AFPERR_CallNotSupported; // nothing serves commands
     g_asp_running++;
+    uint32_t prev = atalk_log_set_parent(span); // the AFP call runs inside the command
     uint32_t r = svc->client->on_command(svc->client_ctx, session_ref, opcode, in, in_len, out, out_max, out_len);
+    atalk_log_set_parent(prev);
     g_asp_running--;
     return r;
 }
@@ -220,6 +253,7 @@ static void asp_session_release(asp_session_t *s) {
         return;
     uint16_t ref = s->sess_ref;
     asp_write_t *w = s->write;
+    asp_log(&asp_ev_close, 0, 0, 1, ASP_CLOSE_SESS, s->sess_id, s->client_node, 0, 0);
     s->write = NULL;
     s->in_use = false;
     if (w) {
@@ -305,8 +339,10 @@ int atalk_asp_send_attention(uint16_t session_ref, uint16_t code) {
     if (!s)
         return -1;
     const uint8_t user[4] = {ASP_ATTENTION, s->sess_id, (uint8_t)(code >> 8), (uint8_t)code};
-    LOG(3, "ASP Attention: session=0x%02X code=0x%04X → node=%u socket=%u", s->sess_id, code, s->client_node, s->wss);
-    return asp_send_to_workstation(s, user, 2);
+    LOG(4, "ASP Attention: session=0x%02X code=0x%04X → node=%u socket=%u", s->sess_id, code, s->client_node, s->wss);
+    int rc = asp_send_to_workstation(s, user, 2);
+    asp_log(&asp_ev_attention, 0, 0, 1, ASP_ATTENTION, s->sess_id, s->client_node, 0, code);
+    return rc;
 }
 
 void atalk_asp_broadcast_attention(uint16_t code) {
@@ -382,6 +418,7 @@ static void asp_tickle_sessions(void) {
         const uint8_t user[4] = {ASP_TICKLE, s->sess_id, 0, 0};
         LOG(6, "ASP Tickle: session=0x%02X → node=%u socket=%u", s->sess_id, s->client_node, s->wss);
         asp_send_to_workstation(s, user, 0);
+        asp_log(&asp_ev_tickle, 0, 0, 1, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
         s->last_tickle_ns = now;
     }
 }
@@ -513,7 +550,7 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
             memcpy(combined, w->afp_params, (size_t)w->afp_params_len);
             memcpy(combined + w->afp_params_len, w->write_buf, (size_t)w->write_len);
             afp_result = asp_client_command(s->service, s->sess_ref, w->afp_opcode, combined, (int)combined_len,
-                                            afp_out, (int)sizeof(afp_out), &afp_len);
+                                            afp_out, (int)sizeof(afp_out), &afp_len, w->span);
             free(combined);
             // A write is not replayed (its data is gone): one the client cannot
             // finish now fails.
@@ -524,6 +561,8 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
     LOG(6, "ASP Write complete: opcode=0x%02X result=0x%08X replyLen=%d dataLen=%d", w->afp_opcode, afp_result, afp_len,
         w->write_len);
     asp_reply_result(&w->orig_ddp, &w->orig_atp, afp_result, afp_out, afp_len);
+    asp_log(&asp_ev_reply, w->span, 0, 1, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&w->orig_atp.user[2]),
+            afp_result);
     free(w);
     if (g_asp_retry_wanted && !g_asp_running)
         asp_retry_deferred();
@@ -543,6 +582,8 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     const uint8_t *cmd = atp->data;
     int cmd_len = atp->data_len;
     uint8_t opcode = (cmd_len > 0) ? cmd[0] : 0;
+    uint32_t span =
+        asp_log(&asp_ev_cmd, 0, atp->span, 0, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), 0);
     LOG(6, "ASP Write: session=0x%02X seq=0x%04X opcode=0x%02X len=%d", s->sess_id, (unsigned)RD_BE16(&atp->user[2]),
         opcode, cmd_len);
     if (s->write) {
@@ -556,6 +597,7 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
         return;
     }
     w->owner = s;
+    w->span = span;
     w->orig_ddp = *ddp;
     w->orig_atp = *atp;
     // The ATP data points into the receive buffer; keep a copy.
@@ -589,7 +631,9 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
     };
     LOG(6, "ASP WriteContinue: node=%u wss=%u bufSize=%u", s->client_node, s->wss, ASP_WRITE_QUANTUM);
     s->write = w;
+    uint32_t prev = atalk_log_set_parent(span); // the WriteContinue is the write's
     w->request = atp_request_submit(&wc_params, &g_asp_wc_callbacks, w);
+    atalk_log_set_parent(prev);
     if (!w->request) {
         LOG(2, "ASP WriteContinue: failed to submit ATP request");
         s->write = NULL;
@@ -662,24 +706,26 @@ static void asp_open_session(asp_service_t *svc, const ddp_header_t *ddp, const 
         asp_arm_session_sweep();
         user[0] = svc->socket; // the session's server socket (SSS)
         user[1] = s->sess_id;
-        LOG(3, "ASP OpenSess: id=0x%02X ref=0x%04X node=%u wss=%u", s->sess_id, s->sess_ref, s->client_node, wss);
+        LOG(4, "ASP OpenSess: id=0x%02X ref=0x%04X node=%u wss=%u", s->sess_id, s->sess_ref, s->client_node, wss);
     } else {
         WR_BE16(&user[2], err);
         LOG(1, "ASP OpenSess from node %u refused: %s", ddp->llap.src,
             err == ASP_ERR_BAD_VERS_NUM ? "unknown ASP version" : "server busy");
     }
     atp_responder_send_simple(ddp, atp, user, NULL, 0, false);
+    asp_log(&asp_ev_open, 0, atp->span, 1, ASP_OPEN_SESS, s ? s->sess_id : 0, ddp->llap.src, 0, err);
 }
 
 // Keep a command its client deferred, to be run again by asp_retry_deferred.
 // False when the table is full.
-static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp) {
+static bool asp_defer(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, uint32_t span) {
     for (int i = 0; i < ASP_MAX_DEFERRED; i++) {
         asp_deferred_t *d = &g_asp->deferred[i];
         if (d->in_use)
             continue;
         d->in_use = true;
         d->sess_ref = s->sess_ref;
+        d->span = span;
         d->ddp = *ddp;
         d->atp = *atp;
         int len = atp->data_len > (int)sizeof(d->data) ? (int)sizeof(d->data) : atp->data_len;
@@ -708,7 +754,8 @@ static bool asp_is_deferred(const ddp_header_t *ddp, const atp_packet_t *atp) {
 // Run one command and answer it -- or keep it, if its client defers it.  A
 // replay (the request is already kept) that defers again sends nothing and
 // returns false; true once the command is answered.
-static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, bool replay) {
+static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp, bool replay,
+                            uint32_t span) {
     const uint8_t *cmd = atp->data;
     int cmd_len = atp->data_len;
     uint8_t opcode = (cmd_len > 0) ? cmd[0] : 0;
@@ -717,14 +764,14 @@ static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp
     // commands run one at a time, to completion, on the worker thread.
     uint8_t *afp_out = g_asp->reply_buf;
     int afp_len = 0;
-    uint32_t result =
-        asp_client_command(s->service, s->sess_ref, opcode, (cmd_len > 0) ? (cmd + 1) : NULL,
-                           (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out, max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len);
+    uint32_t result = asp_client_command(s->service, s->sess_ref, opcode, (cmd_len > 0) ? (cmd + 1) : NULL,
+                                         (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out, max_packets * ATP_MAX_ATP_PAYLOAD,
+                                         &afp_len, span);
     LOG(6, "ASP Command result: opcode=0x%02X result=0x%08X replyLen=%d", opcode, result, afp_len);
     if (result == ASP_RESULT_DEFERRED) {
         if (replay)
             return false; // still waiting; the caller keeps the entry
-        if (asp_defer(s, ddp, atp)) {
+        if (asp_defer(s, ddp, atp, span)) {
             LOG(3, "ASP Command deferred: session=0x%02X opcode=0x%02X", s->sess_id, opcode);
             return false;
         }
@@ -733,6 +780,7 @@ static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp
         afp_len = 0;
     }
     asp_reply_result(ddp, atp, result, afp_out, afp_len);
+    asp_log(&asp_ev_reply, span, 0, 1, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), result);
     return true;
 }
 
@@ -758,7 +806,7 @@ void asp_retry_deferred(void) {
             // clears the entry.
             asp_deferred_t copy = *d;
             copy.atp.data = copy.data;
-            if (asp_run_command(s, &copy.ddp, &copy.atp, true))
+            if (asp_run_command(s, &copy.ddp, &copy.atp, true, copy.span))
                 d->in_use = false;
         }
     } while (g_asp_retry_wanted); // more data arrived during the replay
@@ -802,6 +850,7 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
     case ASP_TICKLE:
         // One-way keepalive (no response).  It is what keeps a session
         // alive; a client that stops tickling is expired by the sweep.
+        asp_log(&asp_ev_tickle, 0, atp->span, 0, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
         return;
     case ASP_CLOSE_SESS:
         // The session is in user byte 1, and CloseSess carries no data
@@ -810,7 +859,7 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
         // unmount left the session held until the two-minute sweep, and with
         // four slots a fifth mount inside that window was refused.  The
         // reply's user bytes are zero, and it carries no data.
-        LOG(3, "ASP CloseSess: session=0x%02X", s->sess_id);
+        LOG(4, "ASP CloseSess: session=0x%02X", s->sess_id);
         asp_session_release(s);
         atp_responder_send_simple(ddp, atp, zero, NULL, 0, false);
         return;
@@ -821,7 +870,9 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
             (unsigned)RD_BE16(&atp->user[2]), atp->data_len > 0 ? atp->data[0] : 0, atp->data_len);
         if (asp_is_deferred(ddp, atp))
             return; // a retransmission of one still waiting for its data
-        asp_run_command(s, ddp, atp, false);
+        uint32_t span =
+            asp_log(&asp_ev_cmd, 0, atp->span, 0, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), 0);
+        asp_run_command(s, ddp, atp, false, span);
         if (g_asp_retry_wanted)
             asp_retry_deferred();
         return;

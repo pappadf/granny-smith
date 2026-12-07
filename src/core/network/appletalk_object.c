@@ -60,6 +60,8 @@ struct object *atalk_object(void) {
 // The protocol objects that log (log.h): process-level like nbp and afp,
 // holding no state of their own -- what they log is the plugged connection's
 static struct object *g_llap_object, *g_atp_object, *g_asp_object;
+// The objects whose classes log: the name binding, the file server, the printer
+static struct object *g_nbp_object, *g_afp_object, *g_printer_object;
 
 static const class_desc_t atalk_llap_class = {
     .name = "atalk_llap",
@@ -84,6 +86,18 @@ struct object *atalk_atp_object(void) {
 
 struct object *atalk_asp_object(void) {
     return g_asp_object;
+}
+
+struct object *atalk_nbp_object(void) {
+    return g_nbp_object;
+}
+
+struct object *atalk_afp_object(void) {
+    return g_afp_object;
+}
+
+struct object *atalk_printer_object(void) {
+    return g_printer_object;
 }
 
 // Makes one of the protocol objects under `atalk`
@@ -117,11 +131,13 @@ void atalk_install_objects(void) {
         object_set_category(nbp, M_CAT_ADVANCED);
         object_attach(atalk, nbp);
     }
+    g_nbp_object = nbp;
     g_llap_object = install_protocol(atalk, &atalk_llap_class, "llap", "Link (LLAP/ELAP)");
     g_atp_object = install_protocol(atalk, &atalk_atp_class, "atp", "Transactions (ATP)");
     g_asp_object = install_protocol(atalk, &atalk_asp_class, "asp", "Sessions (ASP)");
     struct object *volumes = NULL, *sessions = NULL;
     struct object *afp = object_new(&atalk_afp_class, NULL, "afp");
+    g_afp_object = afp;
     if (afp) {
         object_set_label(afp, "File Server");
         object_attach(atalk, afp);
@@ -140,6 +156,7 @@ void atalk_install_objects(void) {
         }
     }
     struct object *printer = object_new(&atalk_printer_class, NULL, "printer");
+    g_printer_object = printer;
     if (printer) {
         object_attach(atalk, printer);
         struct object *printer_stats =
@@ -827,7 +844,44 @@ static DEF_GETTER(atalk_attr_node_id) {
     return val_uint(1, atalk_node_id());
 }
 
+// capture(path): the cable's frames to a pcapng file; capture() stops
+static DEF_METHOD(atalk_method_capture) {
+    const char *path = argc > 0 ? argv[0].s : NULL;
+    if (!path || !path[0]) {
+        atalk_capture_stop();
+        return val_none();
+    }
+    char err[192];
+    if (!atalk_capture_start(path, err, sizeof err))
+        return atalk_err("cannot start the capture", err);
+    return val_none();
+}
+
+static const arg_decl_t atalk_capture_args[] = {
+    {.name = "path",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "pcapng file to write (Wireshark reads it); omit to stop"},
+};
+
+static DEF_GETTER(atalk_attr_capturing) {
+    return val_bool(atalk_capture_active());
+}
+
 static const member_t atalk_members[] = {
+    {.kind = MK_METHOD,
+     .name = "capture",
+     .doc = "Write the cable's frames (LocalTalk, EtherTalk) to a pcapng file, guest-timed; no path stops",
+     .method = {.args = atalk_capture_args,
+                .nargs = 1,
+                .result = VK_NONE,
+                .fn = atalk_method_capture,
+                .ui_flags = MM_MUTATE}                                                  },
+    {.kind = MK_ATTR,
+     .name = "capturing",
+     .doc = "A capture file is being written",
+     .attr = {.type = VK_BOOL, .get = atalk_attr_capturing}                             },
     {.kind = MK_ATTR,
      .name = "enabled",
      .doc = "Attach the AppleTalk stack to the SCC link",

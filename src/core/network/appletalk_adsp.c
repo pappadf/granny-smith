@@ -39,6 +39,42 @@
 
 LOG_CLASS(adsp);
 
+// Events (log.h), decoded from every packet in and out: the open dialog, the
+// close, data and the acknowledgements (and the other control packets)
+static const char *const s_adsp_dirs[] = {"in", "out", NULL};
+static const char *const s_adsp_codes[] = {"probe_or_ack",      "open_req", "open_ack",  "open_req_ack",
+                                           "open_deny",         "close",    "fwd_reset", "fwd_reset_ack",
+                                           "retransmit_advice", NULL};
+#define ADSP_EV(var, name, doc_, tmpl)                                                                                 \
+    LOG_EVENT_EX(var, adsp, 3, name, LOG_INSTANT, (.from = "src", .to = "dst", .doc = doc_), tmpl, F_U32(pkt),         \
+                 F_ENUM(dir, s_adsp_dirs), F_U8(src), F_U8(dst), F_X16(cid), F_U32(seq), F_U32(next), F_U16(window),   \
+                 F_ENUM(code, s_adsp_codes), F_U32(len), F_BOOL(eom), F_BOOL(ack_req))
+ADSP_EV(adsp_ev_open, "open", "The open dialog: request, acknowledgement or denial",
+        "{code} {dir} cid={cid} window={window}")
+ADSP_EV(adsp_ev_close, "close", "A close advice", "close {dir} cid={cid}")
+ADSP_EV(adsp_ev_data, "data", "Data (or an attention): its sequence number and length",
+        "data {dir} cid={cid} seq={seq} len={len} eom={eom}")
+ADSP_EV(adsp_ev_ack, "ack", "An acknowledgement or other control packet: what it acknowledges, the window it grants",
+        "{code} {dir} cid={cid} next={next} window={window}")
+
+// Logs an ADSP packet (header and body) between this host and `node`
+static void adsp_log_packet(int dir, unsigned node, const uint8_t *p, int len) {
+    if (len < ADSP_HEADER_SIZE)
+        return;
+    uint8_t desc = p[12];
+    unsigned code = desc & ADSP_DESC_CODE_MASK;
+    log_event_t *ev = &adsp_ev_data;
+    if (desc & ADSP_DESC_CONTROL)
+        ev = code >= 1 && code <= 4 ? &adsp_ev_open : code == 5 ? &adsp_ev_close : &adsp_ev_ack;
+    if (!log_event_on(ev))
+        return;
+    unsigned src = dir ? ATALK_HOST_NODE : node, dst = dir ? node : ATALK_HOST_NODE;
+    log_event_in(ev, NULL, atalk_log_parent(), (unsigned)atalk_log_pkt(), (unsigned)dir, src, dst,
+                 (unsigned)RD_BE16(&p[0]), (unsigned)RD_BE32(&p[2]), (unsigned)RD_BE32(&p[6]),
+                 (unsigned)RD_BE16(&p[10]), code, (unsigned)(len - ADSP_HEADER_SIZE),
+                 (int)((desc & ADSP_DESC_EOM) != 0), (int)((desc & ADSP_DESC_ACK_REQ) != 0));
+}
+
 #ifndef ARRAY_LEN
 #define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #endif
@@ -196,7 +232,9 @@ static int adsp_emit(adsp_stack_t *s, const atalk_socket_addr_t *dest, uint8_t s
         (unsigned)next_seq, (unsigned)wdw, body_len);
     if (!s->cfg.send)
         return -1;
-    return s->cfg.send(s->cfg.ctx, dest, src_socket, pkt, total);
+    int rc = s->cfg.send(s->cfg.ctx, dest, src_socket, pkt, total);
+    adsp_log_packet(1, dest->node, pkt, total);
+    return rc;
 }
 
 // Send a control packet on an established (or opening) connection end.
@@ -1225,6 +1263,7 @@ void atalk_adsp_ddp_in(const ddp_header_t *ddp, const uint8_t *buf, int len) {
     if (!g_adsp || !ddp)
         return;
     atalk_socket_addr_t from = {.net = ddp->src_net, .node = ddp->llap.src, .socket = ddp->src_socket};
+    adsp_log_packet(0, ddp->llap.src, buf, len);
     adsp_input(g_adsp, &from, ddp->dst_socket, buf, len);
 }
 

@@ -253,7 +253,8 @@ void log_foreach_event(void (*fn)(const log_event_t *ev, void *ud), void *ud);
     LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, (.doc = NULL), tmpl_, __VA_ARGS__)
 
 // Emits an event (not gated: the macros below gate).  `span` is the span an
-// END closes; `parent` the span this one runs inside.  The field values
+// END closes, or the one a BEGIN repeats (a retransmission keeps its id; 0
+// takes a new one); `parent` the span this one runs inside.  The field values
 // follow in declaration order (a BYTES field takes a pointer and a size_t).
 // Returns the new span id of a BEGIN, else `span`.
 uint32_t log_event_emit(log_event_t *ev, struct object *src, uint32_t span, uint32_t parent, ...);
@@ -271,6 +272,10 @@ uint32_t log_event_emitv(log_event_t *ev, struct object *src, uint32_t span, uin
     (log_event_on(ev) ? log_event_emit((ev), (src), 0, (parent), ##__VA_ARGS__) : 0u)
 #define log_event_end(ev, src, span, ...)                                                                              \
     (log_event_on(ev) ? log_event_emit((ev), (src), (span), 0, ##__VA_ARGS__) : 0u)
+// Both: a BEGIN that repeats `span` (when not 0) inside `parent`, an END
+// with a parent, an INSTANT inside a span.  Returns `span` when disabled.
+#define log_event_span(ev, src, span, parent, ...)                                                                     \
+    (log_event_on(ev) ? log_event_emit((ev), (src), (span), (parent), ##__VA_ARGS__) : (span))
 
 // A fresh span id (never 0), for code that opens a span itself.
 uint32_t log_span_new(void);
