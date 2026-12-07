@@ -24,8 +24,7 @@
 //   builtin_monitor  its monitor row ("" where the port has none)
 //   builtin_connected  whether its display is the one shown
 //   builtin_startup  {slot, record}: its startup video mode's slot record
-//   slots            each declared slot's seat, as the machine was built
-//   slot_requests    a boot document's slot entries, before the build seats them
+//   slots            each declared slot's seat, and each card's ROM by content
 //   ejected          the writable media ejected with their writes
 //
 // A bay (a SCSI or ATA device, the Lisa's ProFile) is the entry at its
@@ -105,6 +104,10 @@ typedef struct slot_opts {
 // false for a value that is not one (a field missing, of another kind, too
 // long for its buffer, an option count out of range).
 value_t slot_opts_value(const slot_opts_t *e);
+// A definite seat as the root's `slots` lists it: its parameters and, when
+// its card runs a ROM file, that ROM by content (`rom_content`) and the file
+// it came from (`rom_hint`).
+value_t machine_slot_seat_value(const slot_opts_t *e, const rom_image_t *rom);
 bool slot_opts_from_value(const value_t *v, slot_opts_t *e);
 
 // Make a seat safe to read and say whether its fixed facts hold: the slot it
@@ -135,10 +138,11 @@ static inline const char *slot_opts_option(const slot_opts_t *e, const char *key
     return NULL;
 }
 
-// The expansion slots as a bus builds them: the root's `slots` (definite
-// seats, each card's ROM bytes beside it), else a boot document's
-// `slot_requests` (which the bus completes from each slot's declaration and
-// the offered ROMs), and the built-in video port's strap.
+// The expansion slots: as a bus builds them, the root's `slots` (definite
+// seats, each card's ROM bytes beside it) and the built-in video port's
+// strap; in the resolver, before machine_slots_settle, the document's
+// entries (not definite: the plan completes them from each slot's
+// declaration).
 typedef struct machine_slots {
     bool slots_definite;
     int n_slots;

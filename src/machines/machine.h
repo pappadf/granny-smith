@@ -78,4 +78,10 @@ value_t machine_boot_apply(const boot_config_t *doc);
 // the running machine is touched; VK_ERROR names the slot on a rejection.
 value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_slots_t *out);
 
+// The resolver's last step for the slots: what each declared slot seats, as
+// the bus will build it, and the ROM each card runs, read now into `res`
+// (by content id) and each slot's `slot_rom`.  `st` becomes the definite
+// table (slots_definite); the build seats nothing and reads no file.
+value_t machine_slots_settle(const hw_profile_t *profile, machine_slots_t *st, machine_resources_t *res);
+
 #endif // MACHINE_H

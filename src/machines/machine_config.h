@@ -38,11 +38,13 @@ value_t machine_config_defaults(const hw_profile_t *p);
 // floppies, storage, the startup device, the expansion cards and the display
 // devices -- from the configuration document `config` (a VK_MAP, or NULL when
 // the caller gave none) and the named arguments in `legacy`, into the
-// description `desc` (its root's parameters, and an entry for each bay).
+// description `desc` (its root's parameters, and an entry for each bay):
+// total, every slot's seat definite and each card's ROM read into `res`,
+// which names it by content (the caller frees the card ROMs).
 // Every check runs here, before the running machine is touched; VK_ERROR
 // names the node on a rejection.
 value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, const boot_config_t *legacy,
-                               machine_desc_t *desc);
+                               machine_desc_t *desc, machine_resources_t *res);
 
 // === Storage bays ===
 //

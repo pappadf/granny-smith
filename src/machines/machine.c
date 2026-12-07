@@ -582,6 +582,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
         return cerr;
     value_t result = val_none();
     machine_desc_t *desc = NULL;
+    machine_resources_t res = {0};
 
     // 1. Validation — all of it before anything is built.  The document is
     // the whole specification: nothing is filled in from the previous
@@ -622,7 +623,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
         result = val_err("machine.boot: out of memory");
         goto out;
     }
-    result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, desc);
+    result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, desc, &res);
     if (val_is_error(&result))
         goto out;
     // The clock's power-on value: the host's, read here and nowhere in the
@@ -641,7 +642,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     // The description names the ROM by its content; the build reads the
     // bytes the resolver read (machine_resources_t)
     system_describe_rom(desc, &build_rom);
-    machine_resources_t res = {.rom = build_rom};
+    res.rom = build_rom;
 
     // 2. Destroy the running machine, 3. build the new one from the document
     // alone.  Everything that can be checked without a machine was checked
@@ -663,6 +664,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, memory_ram_size(cfg->memory_map) / 1024u);
 out:
     desc_free(desc);
+    machine_resources_free_cards(&res); // the cards copied theirs
     value_free(&config);
     return result;
 }

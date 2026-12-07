@@ -976,6 +976,50 @@ bool declrom_install_builtin(nubus_card_t *card, const char *card_id, const uint
     return true;
 }
 
+bool declrom_resolve_chip(const char *card_id, const char *rom, size_t bus_size, uint8_t **out_chip,
+                          size_t *out_chip_size, char **out_path) {
+    *out_chip = NULL;
+    *out_chip_size = 0;
+    *out_path = NULL;
+    uint8_t *scratch = card_id && bus_size ? malloc(bus_size) : NULL;
+    if (!scratch)
+        return false;
+    // The slot's own file, when the document names one: the only candidate
+    if (rom && *rom) {
+        vrom_id_t id;
+        uint8_t *chip = NULL;
+        bool ok = vrom_identify_card(rom, &id) && strcmp(id.card_id, card_id) == 0 &&
+                  load_chip_into_bus(rom, id.chip_size, scratch, bus_size, &chip);
+        free(scratch);
+        if (!ok)
+            return false;
+        *out_chip = chip;
+        *out_chip_size = id.chip_size;
+        *out_path = strdup(rom);
+        return true;
+    }
+    // Otherwise the offer registry's candidates for this card in pick order
+    // (catalog-preferred, then catalog order -- see vrom_offer_find); the
+    // first one that lays out cleanly wins
+    for (int n = 0;; n++) {
+        size_t chip_size = 0;
+        uint32_t crc = 0;
+        const char *path = vrom_offer_find(card_id, n, &chip_size, &crc);
+        if (!path)
+            break;
+        uint8_t *chip = NULL;
+        if (load_chip_into_bus(path, chip_size, scratch, bus_size, &chip)) {
+            free(scratch);
+            *out_chip = chip;
+            *out_chip_size = chip_size;
+            *out_path = strdup(path);
+            return true;
+        }
+    }
+    free(scratch);
+    return false;
+}
+
 bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const char *rom, const rom_image_t *restored,
                             uint8_t *bus_buf, size_t bus_size, char **out_path) {
     if (out_path)
@@ -1010,43 +1054,9 @@ bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const char 
         return true;
     }
 
-    // The slot's own file, when the document names one: the only candidate
-    // (machine_boot_apply checked that it provides this card).
-    if (rom && *rom) {
-        vrom_id_t id;
-        if (!vrom_identify_card(rom, &id) || strcmp(id.card_id, card_id) != 0) {
-            LOG(0, "declrom_load_vrom_card: '%s' is not a declaration ROM for card '%s'", rom, card_id);
-            return false;
-        }
-        uint8_t *chip = NULL;
-        if (!load_chip_into_bus(rom, id.chip_size, bus_buf, bus_size, &chip))
-            return false;
-        note_card_rom(card, rom, id.crc, chip, id.chip_size);
-        if (out_path)
-            *out_path = strdup(rom);
-        return true;
-    }
-
-    // Otherwise the offer registry's candidates for this card in pick order
-    // (catalog-preferred, then catalog order -- see vrom_offer_find).  Every
-    // candidate was already content-identified at offer time; the first one
-    // that lays out cleanly wins.  Core never builds a path here -- the
-    // platform offered every one of these.
-    size_t chip_size = 0;
-    for (int n = 0;; n++) {
-        uint32_t crc = 0;
-        const char *path = vrom_offer_find(card_id, n, &chip_size, &crc);
-        if (!path)
-            break;
-        uint8_t *chip = NULL;
-        if (load_chip_into_bus(path, chip_size, bus_buf, bus_size, &chip)) {
-            // The winning pick: which revision this card actually runs.
-            note_card_rom(card, path, crc, chip, chip_size);
-            if (out_path)
-                *out_path = strdup(path);
-            return true;
-        }
-    }
+    // Nothing else: the resolver read the ROM the card runs (declrom_resolve_chip)
+    // and the description names it by content; the build reads no file
+    (void)rom;
     return false;
 }
 

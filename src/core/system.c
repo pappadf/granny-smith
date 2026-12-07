@@ -973,12 +973,9 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
-// The description follows the machine once it is built.  Each object the
-// build made is its entry, by its path, with its class; and the slots are
-// the seats the buses made -- each declared slot's card, monitor, ROM
-// choice and options, or empty, and the content of each card's ROM -- in
-// place of a boot document's requests.  So the description a checkpoint
-// writes is total: a restore builds from it what this build made.
+// The description follows the machine once it is built: each object the
+// build made is its entry, by its path, with its class and parameters, and
+// each bay's entry names the class of the object it is.
 static bool describe_built(config_t *cfg) {
     if (!machine_build_describe(cfg))
         return false;
@@ -997,31 +994,6 @@ static bool describe_built(config_t *cfg) {
         if (cls && cls->name)
             desc_set_class(desc_find(cfg->desc, bays[i].bay), cls->name);
     }
-    desc_node_t *root = desc_root(cfg->desc);
-    slot_opts_t seats[MACHINE_SLOTS_MAX];
-    int n = card_slots_seats(cfg, seats, MACHINE_SLOTS_MAX);
-    value_t *items = n ? calloc((size_t)n, sizeof *items) : NULL;
-    if (n && !items)
-        return false;
-    for (int i = 0; i < n; i++) {
-        items[i] = slot_opts_value(&seats[i]);
-        const uint8_t *data = NULL;
-        size_t size = 0;
-        const char *hint = NULL;
-        if (items[i].kind == VK_MAP && card_slots_rom(cfg, seats[i].slot, &data, &size, &hint)) {
-            char cid[ROM_CONTENT_ID_MAX];
-            rom_content_id(cid, sizeof cid, size, codec_crc64(0, data, size));
-            value_map_builder_t *b = val_map_new();
-            for (size_t k = 0; k < items[i].map.len; k++)
-                val_map_put(b, items[i].map.entries[k].key, value_dup(&items[i].map.entries[k].val));
-            val_map_put(b, "rom_content", val_str(cid));
-            val_map_put(b, "rom_hint", val_str(hint ? hint : ""));
-            value_free(&items[i]);
-            items[i] = val_map_finish(b);
-        }
-    }
-    desc_unset(root, "slot_requests");
-    desc_set(root, "slots", val_list(items, (size_t)n));
     return true;
 }
 

@@ -6,6 +6,8 @@
 
 #include "machine_params.h"
 
+#include "codec.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +58,21 @@ value_t slot_opts_value(const slot_opts_t *e) {
     return v;
 }
 
+value_t machine_slot_seat_value(const slot_opts_t *e, const rom_image_t *rom) {
+    value_t v = slot_opts_value(e);
+    if (v.kind != VK_MAP || !rom || !rom->data || !rom->size)
+        return v;
+    char cid[ROM_CONTENT_ID_MAX];
+    rom_content_id(cid, sizeof cid, rom->size, codec_crc64(0, rom->data, rom->size));
+    value_map_builder_t *b = val_map_new();
+    for (size_t k = 0; k < v.map.len; k++)
+        val_map_put(b, v.map.entries[k].key, value_dup(&v.map.entries[k].val));
+    val_map_put(b, "rom_content", val_str(cid));
+    val_map_put(b, "rom_hint", val_str(rom->path ? rom->path : ""));
+    value_free(&v);
+    return val_map_finish(b);
+}
+
 bool slot_opts_from_value(const value_t *v, slot_opts_t *e) {
     memset(e, 0, sizeof *e);
     if (!params_from_value(v, k_slot_fields, N_SLOT_FIELDS, e))
@@ -83,13 +100,11 @@ bool machine_desc_slots(const machine_desc_t *d, const machine_resources_t *res,
     snprintf(out->builtin_monitor, sizeof out->builtin_monitor, "%s", desc_str(root, "builtin_monitor", ""));
     if (out->builtin_sense > 14)
         return false;
+    // The resolver made every seat definite: the build takes them as they
+    // stand
     const value_t *list = desc_get(root, "slots");
-    out->slots_definite = list != NULL;
-    if (!list)
-        list = desc_get(root, "slot_requests");
-    if (!list)
-        return true;
-    if (list->kind != VK_LIST || list->list.len > MACHINE_SLOTS_MAX)
+    out->slots_definite = true;
+    if (!list || list->kind != VK_LIST || list->list.len > MACHINE_SLOTS_MAX)
         return false;
     for (size_t i = 0; i < list->list.len; i++) {
         const value_t *x = &list->list.items[i];

@@ -828,13 +828,10 @@ bool pci_card_rom_resolve(const pci_card_kind_t *kind, const slot_opts_t *opts, 
         out->size = restored->size;
         return true;
     }
-    uint8_t *buf = NULL;
-    size_t size = 0;
-    if (!prom_load_card(pci_card_rom_id(kind), opts->rom[0] ? opts->rom : NULL, &buf, &size, NULL))
-        return false;
-    out->data = buf;
-    out->size = size;
-    return true;
+    // Nothing else: the resolver read the PROM (prom_load_card) and the
+    // description names it by content; the build reads no file
+    (void)kind, (void)opts;
+    return false;
 }
 
 // The bus's slot-entry check as a card_entry_check_fn.

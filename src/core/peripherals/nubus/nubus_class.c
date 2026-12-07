@@ -316,10 +316,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     // fewer modes and depths than Apple's (S1018-62)
     if (card->substitute)
         out_printf("NuBus slot $%X: %s runs Granny Smith's substitute declaration ROM%s\n", card->slot,
-                   kind->display_name ? kind->display_name : kind->id,
-                   o->seat.custom_mode[0]                                                ? " (custom mode)"
-                   : vrom_card_resolvable(kind->id, o->seat.rom[0] ? o->seat.rom : NULL) ? ""
-                                                                                         : " (Apple's ROM not loaded)");
+                   kind->display_name ? kind->display_name : kind->id, o->seat.custom_mode[0] ? " (custom mode)" : "");
     // The declaration ROM the card's init reads: on a restore, the one the
     // description carried
     int rc = -1;

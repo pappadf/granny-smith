@@ -167,23 +167,28 @@ void declrom_expand_lane3(const uint8_t *chip, size_t chip_size, uint8_t *bus_bu
 // Returns true on a recognised layout, false otherwise (caller logs).
 bool declrom_layout_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf, size_t bus_size, uint8_t byte_lanes);
 
-// Find the declaration-ROM chip image that provides the card `card_id` —
-// by CONTENT (the vrom.c Format-Block-CRC catalog), never by a filename —
-// read it, and lay it out into the TAIL of `bus_buf` (bus_size bytes) per
-// its byteLanes byte (see declrom_layout_chip; the Format Block always ends
-// at the slot top, so a smaller ROM revision occupies the top of a window
-// sized for the largest one).  Candidates come exclusively from the offer
-// registry the platform populated before boot (vrom.offer — see vrom.h),
-// tried in pick order (the catalog's preferred revision, then catalog order)
-// -- or, when `rom` is given (the slot's own file from the boot document),
-// that file alone; on a restore, `restored`, the ROM the checkpoint's
-// description carries (it must still be this card's).  Core never
-// fabricates a search path.
-// On success returns true, records the file and its Format-Block CRC on
-// `card` (machine.nubus.slot[N].card.declrom.path / .crc) and stores a
-// freshly-strdup'd copy of the path in *out_path (caller frees); on miss
-// returns false and leaves *out_path NULL.  Shared by every card with a real
-// ROM file (JMFB, 24AC, 8•24 GC, SE/30 built-in video).
+// The resolver's step: find the declaration-ROM chip image that provides
+// the card `card_id` -- by CONTENT (the vrom.c Format-Block-CRC catalog),
+// never by a filename -- and read it: when `rom` is given (the slot's own
+// file from the boot document), that file alone, else the offer registry the
+// platform populated before boot (vrom.offer -- see vrom.h), in pick order
+// (the catalog's preferred revision, then catalog order).  The chip must lay
+// out into a window of `bus_size` bytes.  On success the chip's bytes
+// (*out_chip, *out_chip_size) and the file (*out_path), both the caller's.
+bool declrom_resolve_chip(const char *card_id, const char *rom, size_t bus_size, uint8_t **out_chip,
+                          size_t *out_chip_size, char **out_path);
+
+// Lay the chip the description names, `restored` (the resolver's, or a
+// checkpoint's), out into the TAIL of `bus_buf` (bus_size bytes) per its
+// byteLanes byte (see declrom_layout_chip; the Format Block always ends at
+// the slot top, so a smaller ROM revision occupies the top of a window sized
+// for the largest one).  It must be card `card_id`'s.  The build reads no
+// file and asks no offer: `rom` is not consulted.  On success returns true,
+// records the file and its Format-Block CRC on `card`
+// (<slot>.card.declrom.path / .crc) and stores a freshly-strdup'd copy of the
+// path in *out_path (caller frees); else false, *out_path NULL.  Shared by
+// every card with a real ROM file (JMFB, 24AC, 8•24 GC, SE/30 built-in
+// video).
 struct nubus_card;
 bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, const rom_image_t *restored,
                             uint8_t *bus_buf, size_t bus_size, char **out_path);

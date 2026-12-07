@@ -270,9 +270,9 @@ bool pci_slot_entry_check(const pci_slot_decl_t *slots, const char *model, const
 void pci_tick_vbl(config_t *cfg);
 
 // For the card and slot classes (pci_class.c): the expansion ROM a
-// requires_prom kind runs, into *out (malloc'd, the caller's) -- the restored
-// image when the description carried one, else the slot's file or the offered
-// candidates, false when none resolves; the default face of a ROM BAR a device
+// requires_prom kind runs, into *out (malloc'd, the caller's) -- the image
+// the description names (the resolver read it), false when it names none;
+// the default face of a ROM BAR a device
 // backs with nothing of its own (dev->rom as big-endian bytes, $FF past it);
 // and whether a restore's seat holds (logged when it does not).
 bool pci_card_rom_resolve(const pci_card_kind_t *kind, const slot_opts_t *opts, const rom_image_t *restored,

@@ -138,11 +138,12 @@ connected to (`card_slots_display`).
 is touched — the card fits (`pci_card_fits_socket`), the kind accepts each
 option (`pci_card_accepts_option`), the entry's monitor is one of the card's
 (`card_monitor_check`), the PROM identifies as the card's — and puts the
-result in the machine's description (its root's `slot_requests`).
-`pci_plan_slots` seats each socket from its entry, else its `default_card`,
-and the card is built from its slot's entry; once built, the description's
-`slots` holds each definite seat and its card's ROM by content, which a
-restore takes as it stands.
+result in the machine's description. The resolver then settles each slot
+(`machine_slots_settle`): `pci_plan_slots` seats each socket from its
+entry, else its `default_card`, and a card that runs its own FCode has its
+PROM read now (`prom_load_card`); the description's `slots` holds each
+definite seat and its card's ROM by content, which the build -- of a boot
+as of a restore -- takes as it stands, reading no file.
 
 ### The monitor
 

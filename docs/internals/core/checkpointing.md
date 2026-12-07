@@ -117,8 +117,7 @@ what a machine is built with:
   parameters and an entry for each bay; a restore's resolver
   (`read_description`) reads the checkpoint's and checks it as a boot checks
   a document. Defaults, the offer registries and the host's clock are
-  consulted by the resolvers, never by a constructor -- with one exception,
-  below.
+  consulted by the resolvers, never by a constructor.
 - **The build reads it.** The root entry is the `machine` node's parameters
   (`machine_build_params_t` carries the description and the typed reads
   every family makes: its RAM, floppy drives, slot table, and the ROM bytes
@@ -147,8 +146,7 @@ What the root entry (`machine`) holds (`machine_params.h`):
 | `nvram` | Open Firmware variables, in the order set |
 | `clock` | The clock's power-on value (Mac seconds): the host's local time when the boot's resolver read the document |
 | `builtin_sense`, `builtin_monitor`, `builtin_connected`, `builtin_startup` | The built-in video port's strap: the code its sense lines read, its monitor row, whether its display is the one shown, its startup mode's slot record |
-| `slots` | Each declared slot's seat as the machine was built (card, monitor, sense, ROM choice, options, or empty), and each card's ROM by content (`rom_content`, `rom_hint`) |
-| `slot_requests` | A boot document's slot entries, before the build seats them (replaced by `slots` once the machine is built) |
+| `slots` | Each declared slot's definite seat (card, monitor, sense, ROM choice, options, or empty), and each card's ROM by content (`rom_content`, `rom_hint`) |
 | `ejected` | The writable media ejected with their writes (below) |
 
 A **bay** (a SCSI or ATA device, the Lisa's ProFile) is the entry at its
@@ -162,12 +160,16 @@ them differs per board (DAFB, V8, CIVIC, Platinum, an RBV, a PCI function
 seated as a built-in slot), so the resolver names the port once and each
 board hands the strap to whichever device it builds there.
 
-The exception is the slot table of a boot: it is the document's requests
-(`slot_requests`), and the bus seats each slot from its entry, its
-declaration and the offered ROMs as it builds; the description then holds
-the definite seats and each card's ROM by content (`slots`). A restore's
-slot table is definite: the buses take the seats as they stand and the
-cards their ROM bytes from the checkpoint's files.
+The slot table is total from the resolver on: a boot's resolver settles
+every declared slot's seat from the document's entry, the slot's
+declaration and the offered ROMs (`machine_slots_settle`: the card, its
+monitor and sense, whether it runs Apple's declaration ROM or the
+substitute, or empty), and reads each card's ROM -- a NuBus card's
+declaration ROM (`declrom_resolve_chip`), a PCI card's FCode
+(`prom_load_card`) -- into the resources the description names it from.
+The buses take the seats as they stand and the cards their ROM bytes, on a
+boot as on a restore (whose ROMs are the checkpoint's files): the build
+seats nothing and reads no ROM file.
 
 The description is written as one JSON document (`desc_encode`): each entry
 `{"class": …, "params": {…}, "children": {name: entry, …}}`, the root's at

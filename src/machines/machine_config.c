@@ -2318,10 +2318,10 @@ static value_t read_nvram(const hw_profile_t *p, const value_t *m, desc_node_t *
     }
     const char *name = "";
     const char *why = val_is_error(&err) ? NULL : p->of_nvram_check(n, packed, &name);
+    if (why) // `name` points into the packed variables
+        err = bad("nvram.%s: %s", name, why);
     free(packed);
     value_t list = val_map_finish(vars);
-    if (why)
-        err = bad("nvram.%s: %s", name, why);
     if (val_is_error(&err)) {
         value_free(&list);
         return err;
@@ -2354,15 +2354,13 @@ static value_t write_description(const hw_profile_t *p, const doc_t *d, int n_fl
         val_map_put(sb, "record", val_str(hex));
         desc_set(root, "builtin_startup", val_map_finish(sb));
     }
-    // The document's slot entries: the bus seats each slot from its entry
-    // and its declaration as it builds, and the description then holds the
-    // definite seats (system.c)
+    // Each slot's definite seat, and the ROM its card runs by content
     value_t *items = st->n_slots ? calloc((size_t)st->n_slots, sizeof *items) : NULL;
     if (st->n_slots && !items)
         return bad("out of memory");
     for (int i = 0; i < st->n_slots; i++)
-        items[i] = slot_opts_value(&st->slots[i]);
-    desc_set(root, "slot_requests", val_list(items, (size_t)st->n_slots));
+        items[i] = machine_slot_seat_value(&st->slots[i], &st->slot_rom[st->slots[i].slot]);
+    desc_set(root, "slots", val_list(items, (size_t)st->n_slots));
     // Each bay, at its canonical path
     for (int i = 0; i < d->n_storage; i++) {
         char label[64], position[112];
@@ -2374,7 +2372,7 @@ static value_t write_description(const hw_profile_t *p, const doc_t *d, int n_fl
 }
 
 value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, const boot_config_t *legacy,
-                               machine_desc_t *desc) {
+                               machine_desc_t *desc, machine_resources_t *res) {
     doc_t *d = calloc(1, sizeof *d);
     machine_slots_t *out = calloc(1, sizeof *out);
     if (!d || !out) {
@@ -2559,6 +2557,9 @@ value_t machine_config_resolve(const hw_profile_t *p, const value_t *config, con
 
     // The description: the root's parameters and each bay; then the Open
     // Firmware variables (V10)
+    // Every slot's seat, as the bus will build it, and each card's ROM
+    if ((err = machine_slots_settle(p, out, res), val_is_error(&err)))
+        goto done;
     if ((err = write_description(p, d, n_floppies, out, &startup, desc), val_is_error(&err)))
         goto done;
     if (v_nvram && (err = read_nvram(p, v_nvram, desc_root(desc)), val_is_error(&err)))

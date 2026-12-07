@@ -28,6 +28,8 @@
 
 #include "machine.h"
 
+#include "codec.h"
+#include "declrom.h"
 #include "machine_profile.h"
 #include "nubus.h"
 #include "out.h"
@@ -503,6 +505,88 @@ static value_t settle_nubus_seats(const hw_profile_t *p, machine_slots_t *out) {
         }
     }
     return val_none();
+}
+
+// A NuBus card's Apple declaration ROM or a PCI card's FCode PROM: read now,
+// into the resources the description names it from, and the slot's
+// `slot_rom`.  False when it cannot be read.
+static bool settle_rom(machine_resources_t *res, machine_slots_t *def, int slot, uint8_t *bytes, size_t size,
+                       char *path) {
+    char cid[ROM_CONTENT_ID_MAX];
+    rom_content_id(cid, sizeof cid, size, codec_crc64(0, bytes, size));
+    bool ok = machine_resources_add_card(res, cid, bytes, size, path); // takes the bytes
+    free(path);
+    const rom_image_t *img = ok ? machine_resources_card(res, cid) : NULL;
+    if (img)
+        def->slot_rom[slot] = *img;
+    return img != NULL;
+}
+
+value_t machine_slots_settle(const hw_profile_t *p, machine_slots_t *st, machine_resources_t *res) {
+    machine_slots_t *def = calloc(1, sizeof *def);
+    if (!def)
+        return val_err("machine.boot: out of memory");
+    machine_slots_init(def);
+    def->slots_definite = true;
+    def->builtin_sense = st->builtin_sense;
+    def->builtin_connected = st->builtin_connected;
+    memcpy(def->builtin_monitor, st->builtin_monitor, sizeof def->builtin_monitor);
+    value_t err = val_none();
+    if (p->pci_slots) {
+        pci_slot_plan_t plan[MACHINE_SLOTS_MAX];
+        int n = pci_plan_slots(p->pci_slots, st, plan, MACHINE_SLOTS_MAX);
+        for (int i = 0; i < n && !val_is_error(&err); i++) {
+            const pci_slot_plan_t *pl = &plan[i];
+            if (!pl->entry.slot || def->n_slots >= MACHINE_SLOTS_MAX)
+                continue; // a slot nothing describes builds from its declaration alone
+            def->slots[def->n_slots++] = pl->entry;
+            if (!pl->kind || !pl->kind->requires_prom)
+                continue;
+            uint8_t *buf = NULL;
+            size_t size = 0;
+            char *path = NULL;
+            if (!prom_load_card(pci_card_rom_id(pl->kind), pl->seat.rom[0] ? pl->seat.rom : NULL, &buf, &size, &path) ||
+                !settle_rom(res, def, pl->decl->slot, buf, size, path))
+                err = val_err("machine.boot: PCI slot %d: the %s's expansion ROM cannot be read", pl->decl->slot,
+                              pl->kind->display_name ? pl->kind->display_name : pl->kind->id);
+        }
+    } else {
+        nubus_slot_plan_t plan[MACHINE_SLOTS_MAX];
+        int n = nubus_plan_slots(p->nubus_slots, st, plan, MACHINE_SLOTS_MAX);
+        for (const nubus_slot_decl_t *d = p->nubus_slots; d && d->slot && !val_is_error(&err); d++) {
+            if (d->slot <= 0 || d->slot >= MACHINE_SLOTS_MAX || def->n_slots >= MACHINE_SLOTS_MAX)
+                continue;
+            const nubus_slot_plan_t *pl = NULL;
+            for (int i = 0; i < n && !pl; i++)
+                if (plan[i].decl == d)
+                    pl = &plan[i];
+            // A slot with no connector takes no card
+            slot_opts_t *seat = &def->slots[def->n_slots++];
+            *seat = pl ? pl->seat : (slot_opts_t){.slot = d->slot, .empty = true};
+            if (!pl || !pl->kind || !pl->kind->declrom_bus_size || seat->substitute)
+                continue;
+            uint8_t *chip = NULL;
+            size_t size = 0;
+            char *path = NULL;
+            if (declrom_resolve_chip(pl->kind->id, seat->rom[0] ? seat->rom : NULL, pl->kind->declrom_bus_size, &chip,
+                                     &size, &path) &&
+                settle_rom(res, def, d->slot, chip, size, path))
+                continue;
+            if (pl->kind->declrom_falls_back) {
+                out_printf("NuBus slot $%X: %s: the declaration ROM could not be loaded; running the substitute\n",
+                           d->slot, pl->kind->display_name ? pl->kind->display_name : pl->kind->id);
+                seat->substitute = true;
+            } else {
+                out_printf("NuBus slot $%X: %s: the declaration ROM could not be loaded, so the slot is left empty\n",
+                           d->slot, pl->kind->display_name ? pl->kind->display_name : pl->kind->id);
+                *seat = (slot_opts_t){.slot = d->slot, .empty = true};
+            }
+        }
+    }
+    if (!val_is_error(&err))
+        *st = *def;
+    free(def);
+    return err;
 }
 
 value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_slots_t *out) {
