@@ -22,9 +22,11 @@ both VIAs of a Macintosh II.
 
 **Roles.** Many classes do the same job on different models. A *role*
 names the job, so one setting works on any machine: `scsi_controller` is
-the 5380 on a Plus, the 53C96 on a Quadra and the MESH on a Power Mac;
-`floppy_controller`, `ethernet`, `serial`, `via` and `rtc` work the same
-way. A class's own setting wins over its role's.
+the 53C96 on a Quadra, the MESH on a Power Mac 7500 and the 53C825 on a
+Power Mac 9600; `floppy_controller`, `ethernet`, `serial`, `via` and `rtc`
+work the same way. A class's own setting wins over its role's. Not every
+machine has a class for every role: the 5380 of a Plus or an SE/30 is part
+of `scsi_bus`, so on those machines raise `scsi_bus` instead.
 
 **Paths.** Everything in the machine has a place in its object tree
 (`machine.scsi.bus`, `machine.via1`, `appletalk.atp`). Setting a level by
@@ -51,15 +53,17 @@ parts of the emulator log free text instead; their records show as a
 message with no fields. `log.events` in the Terminal lists every event,
 its class, level, kind and fields.
 
-**Sources.** Each record carries its *source*: the object that sent it
-(`machine.scsi.bus`, `machine.via2`). Two parts of the same class are
-told apart by their source.
+**Sources.** Each record carries its *source*: the object it is about
+(`machine.via2`; for a SCSI command, the bay of its target,
+`machine.scsi.bus.device[0]`). Two parts of the same class are told apart
+by their source.
 
 **Settings and machines.** Levels belong to the emulator, not to a
 machine. You can set them before booting, and they hold on the machine
-you boot. **Shut down** puts them all back to their defaults and unloads
-the profile, so the next machine starts quiet. Restarting the machine and
-loading a checkpoint keep them.
+you boot. **Shut down** puts them all back to their defaults (the
+**Print in the Terminal** choices included) and unloads the profile, so
+the next machine starts quiet. Restarting the machine and loading a
+checkpoint keep them, and a restart keeps the records collected so far.
 
 ## 2. The Logs panel at a glance
 
@@ -142,10 +146,13 @@ log.reset
 - `log.reset` puts every class and role back to its default and clears the
   filters.
 - `log.classes`, `log.roles` and `log.events` list what exists;
-  `log.epoch` counts the machines booted so far.
+  `log.epoch` counts the machines booted so far (a restart is the same
+  machine). The Terminal shows a list or a table as a tree: click a
+  line to open it.
 
-From a Lua script the same calls take a table:
-`log.set{class = "scsi_bus", level = 3}`.
+The Terminal takes the shell's `name=value` form above. A Lua script
+(run with `dofile` or the headless emulator's `script=`) calls the same
+methods with a table: `log.set{class = "scsi_bus", level = 3}`.
 
 ### 3.3 One part only: filters
 
@@ -165,18 +172,24 @@ machine clears them too.
 ### 3.4 Writing to a file
 
 ```
-log.set class=scsi_bus level=3 file=scsi.log
-log.set class=scsi_bus file=scsi.jsonl format=jsonl
+log.set class=scsi_bus level=3 file=/opfs/upload/scsi.log
+log.set class=scsi_bus file=/opfs/upload/scsi.jsonl format=jsonl
 log.set class=scsi_bus file=off
 ```
 
 A file receives the class's records as text lines, or with `format=jsonl`
-one JSON object per record with the time, the instruction count, the pc,
-the source, the class, the event and its fields. Several classes can
-write to one file. In the browser the file is in the emulator's own
-storage (use the **Filesystem** panel to download it). In the headless
-emulator it is a file on disk. `ts=true` and `pc=true` stamp text lines
-with the instruction count and the guest pc.
+one JSON object per record: `t` the guest time in nanoseconds, `i` the
+instruction count, `pc`, `src` the source, `cls` the class, `site` the
+place in the emulator's source that logged it, `ev` the event, `lv` the
+level, `span` and `parent` when it has them, and `f` its fields (`msg`
+for a free-text record). Several classes can write to one file. `format=`
+stays with the class until you change it. `ts=true` and `pc=true` stamp
+text lines with the instruction count and the guest pc.
+
+In the browser, give a path under `/opfs` (the browser's storage for the
+emulator) and download the file from the **Filesystem** panel; a path
+without a folder goes to the emulator's root, which the panel does not
+show. In the headless emulator the path is a file on disk.
 
 ## 4. The Table
 
@@ -268,15 +281,17 @@ reads the loaded profile's records (or, without a profile, the records
 the Table's filters select) in the Timeline's stretch of time (the whole
 store while live).
 
+- It opens counting the records by event (rows) and class (columns).
 - Drag attributes (the time, class, source, event, level, and every
   field) to **Columns** and **Rows**, and choose what to show and of
   what (**Count**, a sum or average of a numeric field).
-- **time bin** (1 ms, 10 ms, 100 ms, 1 s) chooses the width of a time
+- **Time bin** (1 ms, 10 ms, 100 ms, 1 s) chooses the width of a time
   bucket when time is a row or a column.
 - A profile can join a state to each record as an attribute ("the task
   that was running"), so you can count SCSI commands per application, for
   example.
-- **CSV**, **SVG** and **PNG** save the table or chart.
+- **Export** ▾ saves the table as CSV, or the table or chart as SVG or
+  PNG.
 
 ## 8. Profiles
 
@@ -386,13 +401,16 @@ See [Debugger](debugger.md) for logpoints in general.
   seconds, the class, the source, the event, its kind, the level, the pc,
   the span and its parent, the message, then one column per field of the
   events included;
-- **JSON lines**: one JSON object per record, as the file sink writes them;
+- **JSON lines**: one JSON object per record, in the same form a file
+  written with `format=jsonl` has (section 3.4; time in nanoseconds);
 - **Perfetto trace**: a trace to open in <https://ui.perfetto.dev>, with
-  bars, states, counters and instants on tracks per source.
+  bars, states, counters and instants on tracks per source (Perfetto
+  counts time in microseconds).
 
 Up to two million records are exported at a time; narrow the window for
-more. The Timeline, the Sequence view and the Pivot also save their
-pictures (**Image** ▾, SVG or PNG).
+more. The Timeline and the Sequence view also save their pictures
+(**Image** ▾, SVG or PNG), and the Pivot its table or chart (its own
+**Export** ▾: CSV, SVG or PNG).
 
 ## 12. In the headless emulator
 
