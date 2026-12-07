@@ -35,9 +35,11 @@
     activeProfile,
     fitLive,
     logViews,
+    MIN_SPAN,
     selectRecord,
     selectSpan,
     setLogWindow,
+    shownWindow,
   } from '@/state/logViews.svelte';
   import { logFrames, frameAt } from '@/state/logFrames.svelte';
   import { resolved } from '@/state/appearance.svelte';
@@ -62,50 +64,33 @@
     type TimelineScene,
   } from './timelineDraw';
 
-  // The window shown live, until the user zooms
-  let liveSpan = $state(2e9);
-  // The narrowest window (ns)
-  const MIN_SPAN = 1e3;
-
   const meta = $derived(logStore.meta);
   const profile = $derived(activeProfile());
   const plan = $derived(meta ? planLanes(meta, profile) : null);
 
   // The window: the shared one, every record held (Fit while live), or the
-  // newest liveSpan of records
-  const win = $derived.by((): { t0: number; t1: number } | null => {
-    if (logViews.window) return logViews.window;
-    if (!meta || !Number.isFinite(meta.tmax)) return null;
-    if (logViews.liveFit && meta.tmax - meta.tmin >= MIN_SPAN)
-      return { t0: meta.tmin, t1: meta.tmax };
-    let t1 = meta.tmax;
-    let t0 = t1 - liveSpan;
-    if (t0 < meta.tmin) {
-      t0 = meta.tmin;
-      t1 = t0 + liveSpan;
-    }
-    return { t0, t1 };
-  });
+  // newest liveSpan of records (logViews.shownWindow, which the Sequence
+  // view shares)
+  const win = $derived(shownWindow(meta));
 
-  // Split values and lane nesting seen so far: kept, so lanes do not jump
-  // as the window moves (not reactive: lanesVersion says when they grew)
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- see above
-  let splitValues = new Map<string, Set<string>>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- see above
-  let nest = new Map<string, string>();
-  let lanesVersion = $state(0);
   let collapsed = $state(new Set<string>());
-  let seenEpoch = -1;
   // The marks of the last window queried
   let model = $state<TimelineModel | null>(null);
   // Lanes with nothing in the window show only when asked for
   let showIdle = $state(false);
   const idle = $derived(plan && model ? idleLanes(plan, model) : new Set<string>());
 
+  // The rows from the plan and the window's marks alone (split values and
+  // nesting included), so the same store and window lay out the same
+  // whatever was shown before
   const rows = $derived.by((): LaneRow[] => {
-    void lanesVersion;
     if (!plan) return [];
-    return laneRows(plan, { splitValues, nest, collapsed, hidden: showIdle ? undefined : idle });
+    return laneRows(plan, {
+      splitValues: model?.splitValues ?? new Map(),
+      nest: model?.nest ?? plan.nest,
+      collapsed,
+      hidden: showIdle ? undefined : idle,
+    });
   });
 
   let modelWin = $state<{ t0: number; t1: number }>({ t0: 0, t1: 1 });
@@ -158,12 +143,6 @@
           model = null;
           continue;
         }
-        if (m.epoch !== seenEpoch) {
-          seenEpoch = m.epoch;
-          splitValues = new Map();
-          nest = new Map();
-          lanesVersion++;
-        }
         const plotW = Math.max(100, width - 160);
         const input = await fetchTimeline(logQuery, p, w.t0, w.t1, m.tmax, {
           limit: Math.min(20000, Math.max(2000, plotW * 3)),
@@ -171,23 +150,6 @@
           spanLimit: 20000,
         });
         const next = buildTimeline(p, input);
-        let changed = false;
-        for (const [lane, vs] of next.splitValues) {
-          let set = splitValues.get(lane);
-          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- see splitValues
-          if (!set) splitValues.set(lane, (set = new Set()));
-          for (const v of vs)
-            if (!set.has(v)) {
-              set.add(v);
-              changed = true;
-            }
-        }
-        for (const [c, par] of next.nest)
-          if (!nest.has(c)) {
-            nest.set(c, par);
-            changed = true;
-          }
-        if (changed) lanesVersion++;
         model = next;
         modelWin = w;
       } while (again);
@@ -200,7 +162,6 @@
 
   let canvas = $state<HTMLCanvasElement | null>(null);
   let body = $state<HTMLDivElement | null>(null);
-  const colors = new Map<string, number>();
 
   // The live view's colours: the skin's, over the light or dark chart theme
   function liveTheme(): Theme {
@@ -230,7 +191,6 @@
       model: model!,
       t0: modelWin.t0,
       t1: modelWin.t1,
-      colors,
       selection: { span: logViews.selection.span, seq: logViews.selection.seq },
       range,
       scrollY,
@@ -291,7 +251,6 @@
       t0 = c - MIN_SPAN / 2;
       t1 = c + MIN_SPAN / 2;
     }
-    liveSpan = t1 - t0;
     setLogWindow(t0, t1);
   }
 
@@ -439,7 +398,8 @@
     else if (d.kind === 'item') {
       const it = d.item;
       if (it.type === 'density') return;
-      if (it.type === 'bar' && it.span && !it.value) selectSpan(it.span, it.stream);
+      // A span with its begin record (an END without its BEGIN: the end's)
+      if (it.type === 'bar' && it.span && !it.value) selectSpan(it.span, it.stream, it.seq);
       else selectRecord(it.seq, it.stream, it.span || null);
     }
   }

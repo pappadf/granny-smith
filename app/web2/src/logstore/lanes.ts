@@ -22,14 +22,12 @@ import {
 } from './profile';
 import { formatValue } from './render';
 import type { SpanQuery, SpanRow, StreamWindow, WindowQuery } from './store';
-import type { Binned } from './rollup';
+import { tupleFields, type Binned } from './rollup';
 import {
-  isCategoryField,
   KIND_BEGIN,
   KIND_COUNTER,
   KIND_END,
   KIND_STATE,
-  KIND_TEXT,
   type FieldInfo,
   type Row,
   type SiteInfo,
@@ -80,6 +78,9 @@ export interface LanePlan {
   frames: number[]; // the screen's frame streams
   showFrames: boolean;
   contain: ContainRule[];
+  // Lanes a contain rule nests under another lane, whatever the window
+  // holds: the profile's layout, the same on every visit
+  nest: Map<string, string>;
   profile: Profile | null;
   sites: Map<number, SiteInfo>; // every stream's site, hidden ones included
 }
@@ -119,7 +120,7 @@ function sourceLabel(p: Profile | null, source: SourceInfo | undefined, site: Si
   const named = displayName(p, 'source', source.path);
   if (named !== source.path) return named;
   // A logpoint is best known by the event it declares
-  if (source.cls === 'logpoint' && site.event) return site.event;
+  if (site.cls === 'logpoint' && site.event) return site.event;
   const i = source.path.lastIndexOf('.');
   return i >= 0 ? source.path.slice(i + 1) : source.path;
 }
@@ -169,6 +170,7 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
     frames: [],
     showFrames: !!profile?.timeline?.frames,
     contain: profile?.timeline?.contain ?? [],
+    nest: new Map(),
     profile,
     sites: new Map(),
   };
@@ -232,6 +234,7 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
     if (!plan.lanes.has(e.lane)) addToLane(plan, e.lane, e, profile);
     else plan.lanes.get(e.lane)!.streams.push(e.stream);
   }
+  containNest(plan);
   // Markers: the profile's, or a click or a key going down
   const markerRules = profile?.timeline?.markers;
   for (const rule of markerRules ?? DEFAULT_MARKERS) {
@@ -247,12 +250,40 @@ export function planLanes(meta: StoreMeta, profile: Profile | null): LanePlan {
   return plan;
 }
 
+// The lane nesting the contain rules ask for: each lane of a rule's inner
+// streams under the first (in key order) lane of its outer span streams; the
+// first rule placing a lane wins, a cycle is refused
+function containNest(plan: LanePlan): void {
+  const all = [...plan.streams.values()];
+  for (const rule of plan.contain) {
+    const outer = all
+      .filter((ls) => ls.draw === 'span' && matches(rule.outer, ls.site, ls.source))
+      .map((ls) => ls.lane)
+      .sort(naturalCompare);
+    if (!outer.length) continue;
+    const parent = outer[0];
+    const inner = new Set(
+      all.filter((ls) => matches(rule.inner, ls.site, ls.source)).map((ls) => ls.lane),
+    );
+    for (const child of [...inner].sort(naturalCompare)) {
+      if (child === parent || plan.nest.has(child) || outer.includes(child)) continue;
+      if (!nestCycle(plan.nest, child, parent)) plan.nest.set(child, parent);
+    }
+  }
+}
+
+// Whether nesting `child` under `parent` would make a cycle
+function nestCycle(nest: Map<string, string>, child: string, parent: string): boolean {
+  for (let q: string | undefined = parent; q; q = nest.get(q)) if (q === child) return true;
+  return false;
+}
+
 // Adds a stream to a lane, making the lane on its first stream
 function addToLane(plan: LanePlan, key: string, ls: LaneStream, profile: Profile | null): void {
   let lane = plan.lanes.get(key);
   if (!lane) {
     const base = sourceLabel(profile, ls.source, ls.site);
-    const own = key.split(':').length > 2 && ls.source?.cls !== 'logpoint' && ls.site.event;
+    const own = key.split(':').length > 2 && ls.site.cls !== 'logpoint' && ls.site.event;
     lane = {
       key,
       label: ls.rule?.lane || (own ? `${base} ${ls.site.event}` : base),
@@ -295,6 +326,7 @@ export interface TItem {
   span: number;
   parent: number; // the span it nests under (from the core or a contain rule)
   value?: string; // a state's value, for range totals
+  instant?: boolean; // a one-off record (a bar only by its duration field): no span
   frac?: number; // density: the bar's height as a fraction of the lane
   base?: number; // density: where it starts, as a fraction from the bottom
   count?: number; // density: records it stands for
@@ -524,6 +556,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
           const dur = ls.duration >= 0 ? Number(r.values[ls.duration]) : NaN;
           const bar = Number.isFinite(dur) && dur > 0;
           model.items.push({
+            instant: true,
             lane: rowOf(ls, r.values),
             type: bar ? 'bar' : 'tick',
             t0: r.time,
@@ -546,30 +579,44 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
   // the outer streams that contains it in time
   if (plan.contain.length) applyContain(plan, model.items, spanItems);
 
-  // Nesting: a lane whose marks' parent spans sit on another lane goes
-  // under that lane; inside one lane a child span is drawn a level in
+  // Inside one lane a child span is drawn a level in
   for (const it of model.items) {
     if (!it.parent) continue;
     const parentRow = spanLane.get(it.parent);
-    if (parentRow === undefined) continue;
-    if (parentRow === it.lane) {
-      let lvl = 0;
-      for (let q = spanItems.get(it.parent); q && lvl < 8; q = spanItems.get(q.parent)) {
-        if (q.lane !== it.lane) break;
-        lvl++;
-      }
-      it.level = lvl;
-      continue;
+    if (parentRow !== it.lane) continue;
+    let lvl = 0;
+    for (let q = spanItems.get(it.parent); q && lvl < 8; q = spanItems.get(q.parent)) {
+      if (q.lane !== it.lane) break;
+      lvl++;
     }
+    it.level = lvl;
+  }
+  // Lane nesting: the contain rules' first, then a lane whose marks' parent
+  // spans sit on another lane goes under the lane most of them sit on (ties
+  // by key), so the layout depends on the window's records, not on the
+  // order the queries answered in
+  for (const [c, par] of plan.nest) model.nest.set(c, par);
+  const votes = new Map<string, Map<string, number>>();
+  for (const it of model.items) {
+    if (!it.parent) continue;
+    const parentRow = spanLane.get(it.parent);
+    if (parentRow === undefined || parentRow === it.lane) continue;
     const child = baseOf(it.lane);
     const parent = baseOf(parentRow);
     if (child === parent || model.nest.has(child)) continue;
-    // Refuse a cycle
-    let cyc = false;
-    for (let q: string | undefined = parent; q; q = model.nest.get(q)) if (q === child) cyc = true;
-    if (!cyc) model.nest.set(child, parent);
+    let v = votes.get(child);
+    if (!v) votes.set(child, (v = new Map()));
+    v.set(parent, (v.get(parent) ?? 0) + 1);
   }
-  model.items.sort((a, b) => a.t0 - b.t0);
+  for (const child of [...votes.keys()].sort(naturalCompare)) {
+    const ranked = [...votes.get(child)!].sort((a, b) => b[1] - a[1] || naturalCompare(a[0], b[0]));
+    for (const [parent] of ranked)
+      if (!nestCycle(model.nest, child, parent)) {
+        model.nest.set(child, parent);
+        break;
+      }
+  }
+  model.items.sort((a, b) => a.t0 - b.t0 || a.seq - b.seq);
   return model;
 }
 
@@ -684,7 +731,7 @@ function densityOf(
     pushCounter(model, ls, pts);
     return;
   }
-  const cats = ls.site.kind === KIND_TEXT ? [] : ls.site.fields.filter(isCategoryField);
+  const cats = tupleFields(ls.site);
   const catIdx = (fi: number): number =>
     fi < 0 ? -1 : cats.findIndex((f) => f === ls.site.fields[fi]);
   const splitAt = catIdx(ls.split);
@@ -694,12 +741,14 @@ function densityOf(
   const groups = new Map<string, { counts: Float64Array; held: Float64Array; value: string }[]>();
   for (const e of b.byTuple.values()) {
     let row = ls.lane;
-    if (splitAt >= 0) {
+    // The OTHER tuple's values are unknown: its counts go to the lane itself
+    if (splitAt >= 0 && !e.other) {
       const vals: (number | string | null)[] = ls.site.fields.map(() => null);
       vals[ls.split] = e.values[splitAt] ?? null;
       row = rowOf(ls, vals);
     }
-    const value = valueAt >= 0 && vf ? shown(p, vf, e.values[valueAt] ?? null) : '';
+    const value =
+      valueAt >= 0 && vf ? (e.other ? 'other' : shown(p, vf, e.values[valueAt] ?? null)) : '';
     let g = groups.get(row);
     if (!g) groups.set(row, (g = []));
     g.push({ counts: e.counts, held: e.held, value });
@@ -778,12 +827,15 @@ function applyContain(plan: LanePlan, items: TItem[], spans: Map<number, TItem>)
     for (const it of items) {
       if (it.parent || it.type === 'density' || !m(rule.inner, it.stream)) continue;
       let best: TItem | null = null;
+      // The smallest containing span; of equal ones the lowest span id
       for (const o of outer)
         if (
           o !== it &&
           o.t0 <= it.t0 &&
           o.t1 >= it.t1 &&
-          (!best || o.t1 - o.t0 < best.t1 - best.t0)
+          (!best ||
+            o.t1 - o.t0 < best.t1 - best.t0 ||
+            (o.t1 - o.t0 === best.t1 - best.t0 && o.span < best.span))
         )
           best = o;
       if (best) it.parent = best.span;
@@ -949,7 +1001,7 @@ export interface RangeTotal {
   key: string;
   label: string;
   count: number; // records (ticks, bars started, density counts)
-  spans: number; // spans overlapping the range
+  spans: number; // spans overlapping the range (never an instant's)
   meanSpan: number; // their mean length (ns), NaN when none
   states: { value: string; time: number; share: number }[]; // time per state value
 }
@@ -1001,7 +1053,8 @@ export function rangeTotals(
     if (it.t0 >= lo && it.t0 <= hi) t.count++;
     if (it.value !== undefined && r.draw === 'state')
       t.held.set(it.value, (t.held.get(it.value) ?? 0) + overlap);
-    else if (it.type === 'bar') {
+    else if (it.type === 'bar' && !it.instant && r.draw !== 'instant') {
+      // Instants have no spans, only records (a duration bar included)
       t.spans++;
       t.spanLen += it.t1 - it.t0;
     }

@@ -4,11 +4,11 @@
 // click and range selection are computed from what is on screen.
 
 import {
+  CATEGORICAL_WIDE,
   contrastText,
   drawAxis,
   drawFrame,
   scaleTicks,
-  seriesColor,
   SvgSurface,
   tickStyle,
   timeScale,
@@ -40,9 +40,6 @@ export interface TimelineScene {
   model: TimelineModel;
   t0: number;
   t1: number;
-  // Colour keys and lanes to palette slots, kept across redraws so a
-  // value keeps its colour while the window moves
-  colors: Map<string, number>;
   selection: { span: number | null; seq: number | null };
   range: [number, number] | null;
   scrollY: number; // rows scrolled off the top (the live view)
@@ -72,24 +69,76 @@ export function rowHeight(r: LaneRow): number {
   return 20;
 }
 
-// The palette colour of a colour key (or a lane, for marks without one)
-function colorOf(scene: TimelineScene, theme: Theme, key: string, lane: string): string {
-  const k = key || `lane\u0001${baseOf(lane)}`;
-  let i = scene.colors.get(k);
-  if (i === undefined) {
-    i = scene.colors.size;
-    scene.colors.set(k, i);
+// A string's stable hash (FNV-1a, 32 bits), for palette slots keyed by value
+export function stableHash(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
   }
-  return seriesColor(theme, i);
+  return h >>> 0;
+}
+
+// The palette values are coloured from: the theme's series, widened with
+// the draw package's wide categorical set to twenty colours
+export function valuePalette(theme: Theme): readonly string[] {
+  if (theme.series.length >= CATEGORICAL_WIDE.length) return theme.series;
+  return [...theme.series, ...CATEGORICAL_WIDE.filter((c) => !theme.series.includes(c))];
+}
+
+// Palette slots for a set of keys: each key's slot from a hash of the key,
+// so a value keeps its colour whatever else is shown and whenever it was
+// first seen; a key whose slot another holds takes the next free one
+// (in a fixed order), so a set no larger than the palette repeats none
+export function assignSlots(keys: Iterable<string>, n: number): Map<string, number> {
+  const pref = (k: string) => stableHash(k) % n;
+  const sorted = [...new Set(keys)].sort(
+    (a, b) => pref(a) - pref(b) || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  const used = new Set<number>();
+  const out = new Map<string, number>();
+  for (const k of sorted) {
+    let i = pref(k);
+    if (used.size < n) while (used.has(i)) i = (i + 1) % n;
+    used.add(i);
+    out.set(k, i);
+  }
+  return out;
+}
+
+// The colours of one drawing: the legend's values distinct from each other,
+// the lanes' own colours (marks without a value) apart from them
+interface Colors {
+  of(key: string, lane: string): string;
+}
+
+// The colours of a scene's values and lanes
+function colorsOf(scene: TimelineScene, theme: Theme): Colors {
+  const pal = valuePalette(theme);
+  const values = new Set<string>();
+  const lanes = new Set<string>();
+  for (const it of scene.model.items)
+    if (it.color) values.add(it.color);
+    else lanes.add(`lane\u0001${baseOf(it.lane)}`);
+  for (const c of scene.model.counters) lanes.add(`lane\u0001${baseOf(c.lane)}`);
+  const vs = assignSlots(values, pal.length);
+  const ls = assignSlots(lanes, pal.length);
+  return {
+    of(key, lane) {
+      const i = key ? vs.get(key) : ls.get(`lane\u0001${baseOf(lane)}`);
+      return pal[(i ?? stableHash(key || lane) % pal.length) % pal.length];
+    },
+  };
 }
 
 // The legend: the colour keys the window's marks use
-export function legendOf(scene: TimelineScene, theme: Theme): LegendItem[] {
+export function legendOf(scene: TimelineScene, theme: Theme, colors?: Colors): LegendItem[] {
+  const c = colors ?? colorsOf(scene, theme);
   const used = new Set(scene.model.items.map((i) => i.color).filter(Boolean));
   return [...scene.model.legend]
     .filter(([k]) => used.has(k))
     .sort((a, b) => a[1].localeCompare(b[1]))
-    .map(([k, label]) => ({ label, color: colorOf(scene, theme, k, '') }));
+    .map(([k, label]) => ({ label, color: c.of(k, '') }));
 }
 
 // Draws the timeline; `full` draws every row (an export), else the rows
@@ -101,11 +150,12 @@ export function drawTimeline(
 ): TimelineGeom {
   const theme = o.theme;
   const style = tickStyle(theme);
+  const colors = colorsOf(scene, theme);
   const frame = drawFrame(s, {
     theme,
     title: o.title,
     legend: o.legend,
-    legendItems: o.legend ? legendOf(scene, theme) : [],
+    legendItems: o.legend ? legendOf(scene, theme, colors) : [],
   });
   const area = frame.area;
   let labelW = 60;
@@ -186,7 +236,7 @@ export function drawTimeline(
     if (!g || it.t1 < t0 || it.t0 > t1 || g.y + g.h < plot.y || g.y > bottom) continue;
     const xa = x.map(Math.max(it.t0, t0));
     const xb = x.map(Math.min(it.t1, t1));
-    const fill = colorOf(scene, theme, it.color, it.lane);
+    const fill = colors.of(it.color, it.lane);
     const selected =
       it.type !== 'density' &&
       ((sel.span !== null && sel.span !== 0 && it.span === sel.span) ||
@@ -242,7 +292,7 @@ export function drawTimeline(
       marks.push({ x: px - 2, y: g.y, w: 4, h: g.h, datum: { kind: 'counter', line, index: i } });
     });
     if (pts.length) pts.push({ x: plot.x + plot.w, y: pts[pts.length - 1].y });
-    s.path(pts, { stroke: colorOf(scene, theme, '', line.lane), lineWidth: 1.5 });
+    s.path(pts, { stroke: colors.of('', line.lane), lineWidth: 1.5 });
     s.text(plot.x + plot.w - 2, g.y + 1, `${line.min}–${line.max}`, {
       ...style,
       size: theme.fontSize - 2,
@@ -260,14 +310,21 @@ export function drawTimeline(
       s.line(fx, fr.y + fr.h - 6, fx, fr.y + fr.h - 2, { stroke: theme.axis });
     }
 
-  // Markers: dashed lines across the lanes, labelled at the foot
+  // Markers: dashed lines across the lanes, labelled at the foot; a label
+  // that would run into the one before it (in time) is left out, the line kept
   const lanesBottom = Math.min(bottom, y);
-  for (const m of scene.model.markers) {
-    if (m.t < t0 || m.t > t1) continue;
+  let labelEnd = -Infinity; // the right edge of the last label drawn
+  const shownMarkers = scene.model.markers
+    .filter((m) => m.t >= t0 && m.t <= t1)
+    .sort((a, b) => a.t - b.t);
+  for (const m of shownMarkers) {
     const mx = x.map(m.t);
     const color = m.color ?? theme.marker;
     s.line(mx, plot.y, mx, lanesBottom, { stroke: color, dash: [4, 3] });
-    if (m.label) s.text(mx + 3, lanesBottom - 2, m.label, { ...style, color, baseline: 'bottom' });
+    if (m.label && mx + 3 >= labelEnd + 4) {
+      s.text(mx + 3, lanesBottom - 2, m.label, { ...style, color, baseline: 'bottom' });
+      labelEnd = mx + 3 + s.measureText(m.label, style);
+    }
     marks.push({
       x: mx - 3,
       y: plot.y,

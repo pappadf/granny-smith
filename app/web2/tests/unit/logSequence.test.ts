@@ -41,6 +41,18 @@ describe('sequence model', () => {
     expect(m.arrows).toBe(m.items.filter((i) => i.arrow).length);
   });
 
+  it('names participants by node or SCSI role without a profile', async () => {
+    const { meta, rows } = await rowsOf(0, 1e9);
+    const m = buildSequence(rows, meta, null, { depth: 9, expanded: new Set(), limit: 4000 });
+    const labels = m.participants.map((p) => p.label);
+    expect(labels).toContain('Mac (ID 7)');
+    expect(labels).toContain('target 0');
+    expect(labels.some((l) => /^node \d+$/.test(l))).toBe(true);
+    expect(labels.some((l) => /^(src|dst|initiator) /.test(l))).toBe(false);
+    // A SCSI id and a node of the same number are different columns
+    expect(new Set(m.participants.map((p) => p.key)).size).toBe(m.participants.length);
+  });
+
   it('draws only the records at the chosen depth, and expands one span alone', async () => {
     const { meta, rows } = await rowsOf(0, 1e9);
     const top = buildSequence(rows, meta, profile, { depth: 0, expanded: new Set(), limit: 400 });

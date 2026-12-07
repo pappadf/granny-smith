@@ -21,7 +21,14 @@
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
   import { openContextMenu } from '@/components/common/ContextMenu.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
-  import { activeProfile, logViews, selectRecord, selectSpan } from '@/state/logViews.svelte';
+  import {
+    activeProfile,
+    logViews,
+    selectRecord,
+    selectSpan,
+    sequenceSettings as settings,
+    shownWindow,
+  } from '@/state/logViews.svelte';
   import { resolved } from '@/state/appearance.svelte';
   import { readToken } from '@/lib/tokens';
   import type { SequenceRow } from '@/logstore/store';
@@ -41,31 +48,27 @@
   const ARROW_LIMIT = 400;
   // The most records asked of the store
   const ROW_LIMIT = 20000;
-  // Live: the newest this much of guest time
-  const LIVE_SPAN = 2.5e8;
 
   const meta = $derived(logStore.meta);
   const profile = $derived(activeProfile());
 
-  let depth = $state(0);
-  let mode = $state<'scaled' | 'compressed'>('compressed');
-  let expanded = $state(new Set<number>());
-  // A newly loaded profile sets the depth and the time mode
-  let profileName: string | null | undefined = undefined;
+  // The depth, time mode and expanded spans live in logViews' sequence
+  // settings, so a switch to another view and back keeps them; a newly
+  // loaded profile sets the depth and the time mode
   $effect(() => {
     const name = profile?.name ?? null;
-    if (name === profileName) return;
-    profileName = name;
-    depth = profile?.sequence?.depth ?? 0;
-    mode = profile?.sequence?.time ?? 'compressed';
-    expanded = new Set();
+    if (name === settings.profile) return;
+    settings.profile = name;
+    settings.depth = profile?.sequence?.depth ?? 0;
+    settings.mode = profile?.sequence?.time ?? 'compressed';
+    settings.expanded = new Set();
   });
+  const depth = $derived(settings.depth);
+  const mode = $derived(settings.mode);
+  const expanded = $derived(settings.expanded);
 
-  const win = $derived.by((): { t0: number; t1: number } | null => {
-    if (logViews.window) return logViews.window;
-    if (!meta || !Number.isFinite(meta.tmax)) return null;
-    return { t0: Math.max(meta.tmin, meta.tmax - LIVE_SPAN), t1: meta.tmax };
-  });
+  // The Timeline's window, live included (the same stretch of time)
+  const win = $derived(shownWindow(meta));
 
   let rows = $state<SequenceRow[]>([]);
   let truncated = $state(false);
@@ -123,7 +126,6 @@
   let viewW = $state(600);
   let viewH = $state(300);
   let geom = $state<SequenceGeom | null>(null);
-  const colors = new Map<string, number>();
 
   // The live view's colours: the skin's, over the light or dark chart theme
   function liveTheme(): Theme {
@@ -157,7 +159,6 @@
     return {
       model: model!,
       mode,
-      colors,
       selection: { span: logViews.selection.span, seq: logViews.selection.seq },
       accent,
     };
@@ -217,7 +218,13 @@
       selectRecord(null);
       return;
     }
-    if (it.span && (it.begin || it.end)) selectSpan(it.span, it.stream);
+    // A span with its begin record, when drawn (else the record clicked)
+    if (it.span && (it.begin || it.end))
+      selectSpan(
+        it.span,
+        it.stream,
+        model?.items.find((q) => q.begin && q.span === it.span)?.seq ?? it.seq,
+      );
     else selectRecord(it.seq, it.stream, it.span || null);
     // Expand or fold the children of this span alone
     if (it.begin && (it.hidden || it.expanded)) {
@@ -225,7 +232,7 @@
       const next = new Set(expanded);
       if (next.has(it.span)) next.delete(it.span);
       else next.add(it.span);
-      expanded = next;
+      settings.expanded = next;
     }
   }
 
@@ -292,8 +299,8 @@
     <Button
       size="sm"
       onclick={() => {
-        depth = Math.max(0, (model?.depth ?? depth) - 1);
-        expanded = new Set();
+        settings.depth = Math.max(0, (model?.depth ?? depth) - 1);
+        settings.expanded = new Set();
       }}
       disabled={!model || model.depth <= model.minDepth}
       aria-label="Fewer levels"
@@ -305,8 +312,8 @@
     <Button
       size="sm"
       onclick={() => {
-        depth = (model?.depth ?? depth) + 1;
-        expanded = new Set();
+        settings.depth = (model?.depth ?? depth) + 1;
+        settings.expanded = new Set();
       }}
       disabled={!model || model.depth >= model.maxDepth}
       aria-label="More levels"
@@ -317,7 +324,7 @@
     <SegmentedControl
       options={TIME_MODES}
       value={mode}
-      onChange={(v: 'scaled' | 'compressed') => (mode = v)}
+      onChange={(v: 'scaled' | 'compressed') => (settings.mode = v)}
       label="Time"
       size="sm"
     />

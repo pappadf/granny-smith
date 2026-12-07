@@ -11,7 +11,6 @@
       "addr": { "trap": "0xA815" },
       "name": "scsi_call",
       "call": true,
-      "level": 3,
       "fields": { "selector": "${gs.mem(machine.cpu.a7 + 4, 2)}" },
       "models": [
         "plus",
@@ -87,7 +86,7 @@
         "colorFrom": "end",
         "label": "{op} {lba}"
       },
-      { "match": { "cls": "scsi_bus", "event": "phase" }, "split": "target" },
+      { "match": { "cls": "scsi_bus", "event": "phase" }, "lane": "Bus phase" },
       { "match": { "cls": "scsi_bus", "event": "signal" }, "lane": "Bus signals" }
     ],
     "contain": [

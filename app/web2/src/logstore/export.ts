@@ -95,7 +95,8 @@ export function toCsv(rows: readonly Row[], look: StreamLookup): string {
     const site = look.site(r.stream);
     const src = look.source(r.stream);
     const byName = new Map<string, string>();
-    if (site?.event) site.fields.forEach((f, i) => byName.set(f.name, formatValue(f, r.values[i])));
+    if (site?.event)
+      site.fields.forEach((f, i) => byName.set(f.name, formatValue(f, r.values[i], true)));
     const out = [
       String(r.instr),
       (r.time / 1e9).toFixed(9),
@@ -107,7 +108,7 @@ export function toCsv(rows: readonly Row[], look: StreamLookup): string {
       r.pc ? '0x' + r.pc.toString(16).padStart(8, '0') : '',
       r.span ? String(r.span) : '',
       r.parent ? String(r.parent) : '',
-      site ? renderText(site, r.values) : '',
+      site ? renderText(site, r.values, true) : '',
       ...fields.map((f) => byName.get(f) ?? ''),
     ];
     lines.push(out.map(cell).join(','));
@@ -248,7 +249,7 @@ export function toPerfetto(
       const v = values[i];
       if (typeof v !== 'number') a[f.name] = v ?? null;
       else if (f.type === FT_BOOL) a[f.name] = !!v;
-      else if (f.type === FT_ENUM || f.flags & FF_HEX) a[f.name] = formatValue(f, v);
+      else if (f.type === FT_ENUM || f.flags & FF_HEX) a[f.name] = formatValue(f, v, true);
       else a[f.name] = v;
     });
     return a;

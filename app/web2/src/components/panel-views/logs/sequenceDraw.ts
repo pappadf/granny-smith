@@ -5,7 +5,6 @@
 
 import {
   drawFrame,
-  seriesColor,
   SvgSurface,
   tickStyle,
   type LegendItem,
@@ -15,12 +14,12 @@ import {
 } from '@granny-smith/draw';
 import { formatTime } from '@/logstore/render';
 import { formatGap, type SequenceModel, type SeqItem } from '@/logstore/sequence';
+import { assignSlots, valuePalette } from './timelineDraw';
 
 // Everything one drawing needs
 export interface SequenceScene {
   model: SequenceModel;
   mode: 'scaled' | 'compressed';
-  colors: Map<string, number>; // event -> palette slot, kept across redraws
   selection: { span: number | null; seq: number | null };
   accent?: string;
 }
@@ -39,7 +38,12 @@ const ROW = 22;
 // A column's narrowest
 export const MIN_COL = 120;
 
-// The height the rows take (below the header)
+// To scale: the least room between two rows, so labels never overprint
+const MIN_GAP = 18;
+
+// The height the rows take (below the header): compressed, a row each;
+// to scale, room for every row at MIN_GAP and as much again for the
+// time between them (at least the view's height, `min`)
 export function bodyHeight(
   model: SequenceModel,
   mode: 'scaled' | 'compressed',
@@ -47,7 +51,7 @@ export function bodyHeight(
 ): number {
   const n = model.items.length;
   if (mode === 'compressed') return (n + 1.5) * ROW;
-  return Math.max(min, n * 8 + ROW);
+  return Math.max(min, 2 * n * MIN_GAP + 2 * ROW);
 }
 
 // The width the columns need
@@ -55,33 +59,47 @@ export function sequenceWidth(model: SequenceModel, min: number): number {
   return Math.max(min, LEFT + 16 + model.participants.length * MIN_COL);
 }
 
-// The y of each item, top to bottom
-function rowYs(
+// The y of each item, top to bottom.  To scale, each step down is its
+// time since the row above at one scale, or MIN_GAP where that is less
+// (time expands locally where messages crowd); the scale is the one that
+// fills the height h whatever the gaps, so the last row is always drawn
+export function rowYs(
   model: SequenceModel,
   mode: 'scaled' | 'compressed',
   top: number,
   h: number,
 ): number[] {
   if (mode === 'compressed') return model.items.map((_, i) => top + ROW * (i + 1));
-  const t0 = model.t0;
-  const span = model.t1 - model.t0 || 1;
-  return model.items.map((it) => top + ROW + ((it.time - t0) / span) * (h - 1.5 * ROW));
+  const n = model.items.length;
+  const span = model.t1 - model.t0;
+  // sum(max(MIN_GAP, dt * k)) <= n * MIN_GAP + span * k = the room left
+  const room = Math.max(0, h - 1.5 * ROW - n * MIN_GAP);
+  const k = span > 0 ? room / span : 0;
+  const out: number[] = [];
+  let y = top + ROW;
+  model.items.forEach((it, i) => {
+    if (i > 0) y += Math.max(MIN_GAP, (it.time - model.items[i - 1].time) * k);
+    out.push(y);
+  });
+  return out;
 }
 
-// The palette colour of an event
-function colorOf(scene: SequenceScene, theme: Theme, event: string): string {
-  let i = scene.colors.get(event);
-  if (i === undefined) {
-    i = scene.colors.size;
-    scene.colors.set(event, i);
-  }
-  return seriesColor(theme, i);
+// The colours of a drawing's events: keyed by the event's name, distinct
+// within the drawing
+function eventColors(scene: SequenceScene, theme: Theme): (event: string) => string {
+  const pal = valuePalette(theme);
+  const slots = assignSlots(
+    scene.model.items.map((i) => i.event || 'text'),
+    pal.length,
+  );
+  return (event) => pal[(slots.get(event) ?? 0) % pal.length];
 }
 
 // The legend: one entry per event drawn
 export function sequenceLegend(scene: SequenceScene, theme: Theme): LegendItem[] {
+  const colorOf = eventColors(scene, theme);
   const events = [...new Set(scene.model.items.map((i) => i.event || 'text'))];
-  return events.map((e) => ({ label: e, color: colorOf(scene, theme, e) }));
+  return events.map((e) => ({ label: e, color: colorOf(e) }));
 }
 
 // Text cut to a width, with an ellipsis
@@ -106,6 +124,7 @@ export function drawSequence(
   const theme = o.theme;
   const style = tickStyle(theme);
   const m = scene.model;
+  const colorOf = eventColors(scene, theme);
   const frame = drawFrame(s, {
     theme,
     title: o.title,
@@ -170,7 +189,7 @@ export function drawSequence(
     const selected =
       (sel.span !== null && sel.span !== 0 && it.span === sel.span) ||
       (sel.seq !== null && it.seq === sel.seq);
-    const color = selected ? accent : colorOf(scene, theme, it.event || 'text');
+    const color = selected ? accent : colorOf(it.event || 'text');
     const lw = selected ? 2.5 : 1.25;
     const badge = it.hidden ? ` [+${it.hidden}]` : it.expanded ? ' [−]' : '';
     if (it.arrow && it.from !== it.to) {

@@ -14,8 +14,40 @@ import { KIND_BEGIN, KIND_END, type SiteInfo, type StoreMeta } from './types';
 
 // A column
 export interface SeqParticipant {
-  key: string; // the value of a from / to field
+  key: string; // its family and the value of a from / to field ("id:7")
   label: string;
+}
+
+// The kind of numbers an event's ends are: SCSI bus ids or network nodes
+type Family = 'id' | 'node';
+
+// The classes whose ends are bus ids: those with an event from or to an
+// initiator or a target (their other events' src/dst are bus ids too)
+function idClasses(sites: readonly SiteInfo[]): Set<string> {
+  const out = new Set<string>();
+  for (const s of sites)
+    if ([s.from, s.to].some((e) => e === 'initiator' || e === 'target')) out.add(s.cls);
+  return out;
+}
+
+// A participant's label: the profile's name for the value under its own
+// field or another end field of its family, else "Mac (ID 7)" for a SCSI
+// initiator, "target 0" for another SCSI id, "node 10" for a network node
+export function participantLabel(
+  profile: Profile | null,
+  family: Family,
+  field: string,
+  value: string,
+  siblings: readonly string[],
+  initiators: ReadonlySet<string>,
+): string {
+  for (const f of [field, ...siblings.filter((x) => x !== field)]) {
+    const named = displayName(profile, f, value);
+    if (named !== value) return named;
+  }
+  if (family === 'id')
+    return field === 'initiator' || initiators.has(value) ? `Mac (ID ${value})` : `target ${value}`;
+  return `node ${value}`;
 }
 
 // A drawn record: an arrow between two columns or a note on one
@@ -76,6 +108,7 @@ export function buildSequence(
   profile: Profile | null,
   o: SequenceOptions,
 ): SequenceModel {
+  const ids = idClasses(meta.sites);
   const siteById = new Map(meta.sites.map((s) => [s.id, s]));
   const siteOf = (stream: number): SiteInfo | undefined => {
     const st = meta.streams[stream];
@@ -149,19 +182,41 @@ export function buildSequence(
     if (p) hiddenUnder.set(p, (hiddenUnder.get(p) ?? 0) + 1);
   }
 
+  // Participants: a SCSI id and a network node of the same number are
+  // different columns; a column is named by the profile (under the field
+  // that names it, or any other end field of its family), else as a SCSI
+  // initiator ("Mac (ID 7)") or target, or a node
+  const endFields = new Map<Family, string[]>();
+  for (const site of meta.sites)
+    for (const f of [site.from, site.to]) {
+      if (!f) continue;
+      const fam: Family = ids.has(site.cls) ? 'id' : 'node';
+      const list = endFields.get(fam) ?? [];
+      if (!list.includes(f)) list.push(f);
+      endFields.set(fam, list.sort());
+    }
+  // The SCSI ids that act as initiator anywhere in the rows
+  const initiators = new Set<string>();
+  for (const r of rows) {
+    const site = siteOf(r.row.stream);
+    if (!site || !ids.has(site.cls)) continue;
+    if (site.from === 'initiator' && r.from) initiators.add(r.from);
+    if (site.to === 'initiator' && r.to) initiators.add(r.to);
+  }
   const participants: SeqParticipant[] = [];
   const pIndex = new Map<string, number>();
-  const participant = (field: string, value: string): number => {
+  const participant = (site: SiteInfo, field: string, value: string): number => {
     if (!value) return -1;
-    const named = displayName(profile, field, value);
-    let i = pIndex.get(value);
+    const fam: Family = ids.has(site.cls) ? 'id' : 'node';
+    const key = `${fam}:${value}`;
+    let i = pIndex.get(key);
     if (i === undefined) {
       i = participants.length;
-      pIndex.set(value, i);
-      participants.push({ key: value, label: named !== value ? named : `${field} ${value}` });
-    } else if (named !== value && participants[i].label !== named) {
-      // A display name from any field that names the value wins
-      if (participants[i].label.endsWith(` ${value}`)) participants[i].label = named;
+      pIndex.set(key, i);
+      participants.push({
+        key,
+        label: participantLabel(profile, fam, field, value, endFields.get(fam) ?? [], initiators),
+      });
     }
     return i;
   };
@@ -173,8 +228,8 @@ export function buildSequence(
     if (!visible(r)) continue;
     const site = siteOf(r.row.stream);
     if (!site) continue;
-    const from = participant(site.from, r.from);
-    const to = participant(site.to, r.to);
+    const from = participant(site, site.from, r.from);
+    const to = participant(site, site.to, r.to);
     if (from < 0 && to < 0) continue;
     const arrow = from >= 0 && to >= 0;
     if (arrow) arrows++;

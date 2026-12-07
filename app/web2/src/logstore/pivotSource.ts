@@ -17,11 +17,10 @@ import {
   type PivotSource,
 } from '@granny-smith/pivot';
 import { displayName, matches, type Match, type Profile } from './profile';
-import type { Binned } from './rollup';
+import { isTupleField, tupleFields, type Binned } from './rollup';
 import type { Columns } from './store';
 import {
   FT_ENUM,
-  isCategoryField,
   KIND_STATE,
   KIND_TEXT,
   type FieldInfo,
@@ -360,9 +359,9 @@ export class LogPivotSource implements PivotSource {
     return { type: 'number', values: c.values };
   }
 
-  // A stream's class: its source's, else its site's
+  // A stream's class: its site's (the event's), else its source's
   private classOf(k: number): string {
-    return this.sources[k]?.cls || this.sites[k]?.cls || NONE;
+    return this.sites[k]?.cls || this.sources[k]?.cls || NONE;
   }
 
   // A stream's event name; free text as "(text)"
@@ -412,11 +411,13 @@ export class LogPivotSource implements PivotSource {
     const out = new Set<string>();
     this.bins.streams.forEach((b, k) => {
       const site = this.sites[k];
-      if (!b || !site || site.kind === KIND_TEXT) return;
-      const j = site.fields.filter(isCategoryField).findIndex((f) => f.name === field);
+      if (!b || !site) return;
+      const tf = tupleFields(site);
+      const j = tf.findIndex((f) => f.name === field);
       if (j < 0) return;
-      const f = site.fields.filter(isCategoryField)[j];
+      const f = tf[j];
       for (const e of b.byTuple.values()) {
+        if (e.other) continue;
         const v = e.values[j];
         if (v !== undefined) out.add(tupleLabel(f, v));
       }
@@ -517,7 +518,9 @@ export class LogPivotSource implements PivotSource {
   }
 
   // Counts per (bin, label) of a category field from the rollup tuples, or
-  // undefined when some stream holds it as a number
+  // undefined when the tuples cannot say: some stream holds it as a number or
+  // as bytes (no tuple field), or records of the range fell under OTHER (past
+  // the tuple cap, values unknown) -- the raw path answers those
   private fieldBreakdown(attr: string, field: string, nb: number): BinnedBreakdown | undefined {
     const dict = this.dictionary(attr);
     const index = new Map(dict.map((l, i) => [l, i]));
@@ -529,7 +532,7 @@ export class LogPivotSource implements PivotSource {
       const site = this.sites[k];
       const fields = !site || site.kind === KIND_TEXT ? [] : site.fields;
       const f = fields.find((x) => x.name === field);
-      if (f && !isCategoryField(f)) return undefined;
+      if (f && !isTupleField(f)) return undefined;
       if (!f) {
         // Records without the field count as missing
         const none = index.get(NONE);
@@ -537,8 +540,12 @@ export class LogPivotSource implements PivotSource {
         for (let i = 0; i < nb; i++) out[i * nd + none] += b.counts[i];
         continue;
       }
-      const j = fields.filter(isCategoryField).indexOf(f);
+      const j = tupleFields(site!).indexOf(f);
       for (const e of b.byTuple.values()) {
+        if (e.other) {
+          if (e.counts.some((c) => c > 0)) return undefined;
+          continue;
+        }
         const v = e.values[j];
         const code = index.get(v === undefined ? NONE : this.shown(field, tupleLabel(f, v)));
         if (code === undefined) return undefined;
@@ -561,13 +568,27 @@ export function timeBinWidth(config: PivotConfig): number | undefined {
   return w > 0 ? w : undefined;
 }
 
-// The configuration with its time bin on the time attribute at `ms`, added
-// (named TIME_BIN_ATTR) when it has none
+// How a time bin of `ms` is labelled: its start in guest seconds, with as
+// many decimals as the width needs (1229.0 s, 1229.35 s, 1229.351 s)
+export function timeBinLabelling(ms: number): {
+  format: string;
+  scale: number;
+  digits: number;
+  suffix: string;
+} {
+  const digits = Math.max(1, Math.min(6, Math.ceil(-Math.log10(ms / 1000) - 1e-9)));
+  return { format: 'scaled', scale: 1 / 1000, digits, suffix: ' s' };
+}
+
+// The configuration with its time bin on the time attribute at `ms` (and
+// labelled in seconds), added (named TIME_BIN_ATTR) when it has none
 export function withTimeBin(config: PivotConfig, ms: number): PivotConfig {
   const i = config.derived.findIndex((x) => x.fn === 'timeBin' && x.attr === TIME_ATTR);
   const derived = [...config.derived];
-  if (i >= 0) derived[i] = { ...derived[i], width: ms };
-  else derived.unshift({ name: TIME_BIN_ATTR, fn: 'timeBin', attr: TIME_ATTR, width: ms });
+  const label = timeBinLabelling(ms);
+  if (i >= 0) derived[i] = { ...derived[i], width: ms, ...label };
+  else
+    derived.unshift({ name: TIME_BIN_ATTR, fn: 'timeBin', attr: TIME_ATTR, width: ms, ...label });
   return { ...config, derived };
 }
 
@@ -585,5 +606,5 @@ export function initialConfig(profile: Profile | null | undefined): PivotConfig 
     const r = validateConfig(JSON.parse(JSON.stringify(profile.pivot.config)));
     if (r.ok) base = r.config;
   }
-  return timeBinWidth(base) ? base : withTimeBin(base, 100);
+  return withTimeBin(base, timeBinWidth(base) ?? 100);
 }

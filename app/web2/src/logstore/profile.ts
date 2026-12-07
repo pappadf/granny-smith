@@ -174,10 +174,10 @@ function glob(pattern: string): RegExp {
   return re;
 }
 
-// Whether a stream's site and source match
+// Whether a stream's site and source match; a record's class is its
+// site's (event's), whatever the source object's class
 export function matches(m: Match, site: SiteInfo, source: SourceInfo | undefined): boolean {
-  const cls = source?.cls || site.cls;
-  if (m.cls && m.cls !== cls && m.cls !== site.cls) return false;
+  if (m.cls && m.cls !== site.cls) return false;
   if (m.event && m.event !== site.event) return false;
   if (m.source && !glob(m.source).test(source?.path ?? '')) return false;
   return true;
@@ -189,6 +189,14 @@ export function displayName(p: Profile | null | undefined, field: string, value:
 }
 
 // --- Load and unload -------------------------------------------------------
+//
+// Levels are the core's, kept across machines, so they are set at once (by
+// path only where the objects exist: else when a machine is up).
+// Logpoints belong to a machine: they are installed when one is up, and
+// again on each new one (a boot, a checkpoint load: a new log epoch).  A
+// trap's logpoint waits until the guest OS has its trap table
+// (machine.debug.mac.os) and the trap a handler; syncProfile installs what
+// can be installed now and is called again until nothing waits.
 
 // What the loader needs of the emulator (gsEval and its error test)
 export interface ProfileHost {
@@ -200,22 +208,51 @@ export interface ProfileHost {
 // A loaded profile and what loading it did
 export interface LoadedProfile {
   profile: Profile;
-  logpoints: number[]; // ids of the logpoints it installed
+  logpoints: number[]; // ids of the logpoints it installed on this machine
   levels: LevelSpec[]; // the settings it made
+  stdout: boolean[]; // per setting, its console copy before (restored on unload)
+  deferred: LevelSpec[]; // path settings waiting for a machine
+  epoch: number | null; // the log epoch (machine) its logpoints are on
+  todo: number[]; // indices of the logpoints still to install on it
   warnings: string[];
 }
 
+// What one sync did
+export interface SyncResult {
+  installed: number; // logpoints installed now
+  waiting: string[]; // logpoints waiting for their trap's handler
+  warnings: string[]; // logpoints (or deferred levels) that failed now
+  machine: boolean; // whether a machine is up
+}
+
+// A number as the core answers it: a number, hex or decimal text
+// ("0xcb84"), or a {value}
+export function toNumber(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'bigint') return Number(v);
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (/^0x[0-9a-f]+$/i.test(t)) return parseInt(t.slice(2), 16);
+    if (/^-?\d+$/.test(t)) return Number(t);
+    return null;
+  }
+  if (v && typeof v === 'object' && 'value' in v) return toNumber((v as { value: unknown }).value);
+  return null;
+}
+
 // The 68K toolbox trap table: $0C00 (512 entries) on the 128K-ROM
-// machines, $0E00 (1024 entries) from the SE and the II on
+// machines, $0E00 (1024 entries) from the SE and the II on (Inside
+// Macintosh IV-13, V)
 const SMALL_TRAP_TABLE = new Set(['plus', 'mac512ke']);
 
-// The handler a trap dispatches to now
+// The handler a trap dispatches to now, or null while it has none
 async function trapAddress(host: ProfileHost, trap: number, model: string): Promise<number | null> {
   const os = (trap & 0x0800) === 0;
-  const index = os ? trap & 0xff : trap & 0x3ff;
-  const base = os ? 0x0400 : SMALL_TRAP_TABLE.has(model) ? 0x0c00 : 0x0e00;
-  const v = await host.eval('machine.memory.peek.l', [base + 4 * index]);
-  return typeof v === 'number' && v !== 0 && v !== 0xffffffff ? v : null;
+  const small = SMALL_TRAP_TABLE.has(model);
+  const index = os ? trap & 0xff : trap & (small ? 0x1ff : 0x3ff);
+  const base = os ? 0x0400 : small ? 0x0c00 : 0x0e00;
+  const v = toNumber(await host.eval('machine.memory.peek.l', [base + 4 * index]));
+  return v !== null && v !== 0 && v !== 0xffffffff ? v >>> 0 : null;
 }
 
 // A trap's word: a number, or hex text ("0xA815")
@@ -227,57 +264,215 @@ function trapWord(t: number | string): number | null {
 // The ids of the logpoints installed now
 async function logpointIds(host: ProfileHost): Promise<number[]> {
   const ids = await host.eval('machine.debug.logpoints.meta.indices', ['entries']);
-  return Array.isArray(ids) ? ids.map(Number).filter((n) => Number.isFinite(n)) : [];
+  if (!Array.isArray(ids)) return [];
+  return ids.map(toNumber).filter((n): n is number => n !== null);
 }
 
-// Loads a profile: its levels, then its logpoints
+// A plain address: a number, or hex text with or without 0x
+function plainAddress(a: number | string): number | null {
+  if (typeof a === 'number') return a;
+  return /^(0x)?[0-9a-f]+$/i.test(a) ? parseInt(a.replace(/^0x/i, ''), 16) : null;
+}
+
+// The running machine's model (machine.id), or null when there is none
+async function machineModel(host: ProfileHost): Promise<string | null> {
+  const id = await host.eval('machine.id');
+  return host.ok(id) && typeof id === 'string' && id ? id : null;
+}
+
+// A logpoint's name for messages
+function logpointLabel(spec: LogpointSpec): string {
+  if (spec.name) return spec.name;
+  const a = spec.addr;
+  if (typeof a === 'object') return `trap ${String(a.trap)}`;
+  return typeof a === 'number' ? '0x' + a.toString(16) : a;
+}
+
+// The console copy (stdout) of each class's gate, and of each role setting
+async function stdoutNow(
+  host: ProfileHost,
+): Promise<{ classes: Map<string, boolean>; roles: Map<string, boolean> }> {
+  const classes = new Map<string, boolean>();
+  const roles = new Map<string, boolean>();
+  const r = await host.eval('log.levels', { all: true });
+  if (!isObj(r)) return { classes, roles };
+  for (const g of Array.isArray(r.gates) ? r.gates : []) {
+    if (!isObj(g) || typeof g.stdout !== 'boolean') continue;
+    for (const c of Array.isArray(g.classes) ? g.classes : [])
+      if (typeof c === 'string') classes.set(c, g.stdout);
+  }
+  for (const s of Array.isArray(r.roles) ? r.roles : [])
+    if (isObj(s) && typeof s.role === 'string' && typeof s.stdout === 'boolean')
+      roles.set(s.role, s.stdout);
+  return { classes, roles };
+}
+
+// The key of a level setting (class, role or path), as log.set takes it
+function levelKey(l: LevelSpec): Record<string, string> {
+  if (l.class) return { class: l.class };
+  if (l.role) return { role: l.role };
+  return { path: l.path ?? '' };
+}
+
+// Makes one level setting, without the console copy (the Logs panel
+// collects the records; a console copy of a busy class stalls the page)
+async function setLevel(host: ProfileHost, l: LevelSpec): Promise<unknown> {
+  return host.eval('log.set', { ...levelKey(l), level: l.level, stdout: false });
+}
+
+// Loads a profile: its levels at once, its logpoints if a machine is up
+// (else at syncProfile once one is)
 export async function loadProfile(host: ProfileHost, profile: Profile): Promise<LoadedProfile> {
-  const loaded: LoadedProfile = { profile, logpoints: [], levels: [], warnings: [] };
+  const loaded: LoadedProfile = {
+    profile,
+    logpoints: [],
+    levels: [],
+    stdout: [],
+    deferred: [],
+    epoch: null,
+    todo: [],
+    warnings: [],
+  };
+  const up = (await machineModel(host)) !== null;
+  const before = profile.levels?.length ? await stdoutNow(host) : null;
   for (const l of profile.levels ?? []) {
-    const r = await host.eval('log.set', { ...l });
-    if (host.ok(r)) loaded.levels.push(l);
+    const r = await setLevel(host, l);
+    if (host.ok(r)) {
+      loaded.levels.push(l);
+      // The default is on; a path's classes are not known here
+      const was = l.class
+        ? before?.classes.get(l.class)
+        : l.role
+          ? before?.roles.get(l.role)
+          : true;
+      loaded.stdout.push(was ?? true);
+    } else if (l.path && !up) loaded.deferred.push(l);
     else loaded.warnings.push(`level ${l.class ?? l.role ?? l.path}: ${host.errorText(r)}`);
   }
-  if (!profile.logpoints?.length) return loaded;
-  const model = String((await host.eval('machine.id')) ?? '');
-  for (const spec of profile.logpoints) {
-    if (spec.models && !spec.models.includes(model)) continue;
-    let addr: number | null;
-    if (typeof spec.addr === 'number') addr = spec.addr;
-    else if (typeof spec.addr === 'string') addr = parseInt(spec.addr, 16);
-    else {
-      const word = trapWord(spec.addr.trap);
-      addr = word === null ? null : await trapAddress(host, word, model);
-      if (addr === null) {
-        loaded.warnings.push(
-          `trap ${String(spec.addr.trap)}: no handler found on ${model || 'this machine'}`,
-        );
-        continue;
-      }
-    }
-    const args: Record<string, unknown> = { ...spec, addr };
-    delete args.models;
-    const before = new Set(await logpointIds(host));
-    const r = await host.eval('machine.debug.logpoints.add', args);
-    if (!host.ok(r)) {
-      loaded.warnings.push(
-        `logpoint ${spec.name ?? '0x' + addr.toString(16)}: ${host.errorText(r)}`,
-      );
-      continue;
-    }
-    for (const id of await logpointIds(host)) if (!before.has(id)) loaded.logpoints.push(id);
-  }
+  const r = await syncProfile(host, loaded);
+  loaded.warnings.push(...r.warnings);
   return loaded;
 }
 
-// Undoes what loading did: removes its logpoints, its levels inherit again
-export async function unloadProfile(host: ProfileHost, loaded: LoadedProfile): Promise<void> {
-  for (const id of loaded.logpoints)
-    await host.eval(`machine.debug.logpoints.entries[${id}].remove`);
-  for (const l of loaded.levels) {
-    const key = l.class ? { class: l.class } : l.role ? { role: l.role } : { path: l.path };
-    await host.eval('log.set', { ...key, level: 'inherit' });
+// Brings the profile onto the running machine: on a new one (another log
+// epoch) its deferred levels and all its logpoints for this model; the
+// logpoints still waiting for a trap's handler once it has one.  One that
+// fails is reported and not tried again on this machine.
+export async function syncProfile(host: ProfileHost, loaded: LoadedProfile): Promise<SyncResult> {
+  const result: SyncResult = { installed: 0, waiting: [], warnings: [], machine: false };
+  const model = await machineModel(host);
+  if (model === null) return result;
+  result.machine = true;
+  const epoch = toNumber(await host.eval('log.epoch'));
+  if (epoch === null || epoch !== loaded.epoch) {
+    loaded.epoch = epoch;
+    loaded.logpoints = [];
+    loaded.todo = [];
+    (loaded.profile.logpoints ?? []).forEach((spec, i) => {
+      if (!spec.models || spec.models.includes(model)) loaded.todo.push(i);
+    });
+    for (const l of loaded.deferred.splice(0)) {
+      const r = await setLevel(host, l);
+      if (host.ok(r)) {
+        loaded.levels.push(l);
+        loaded.stdout.push(true);
+      } else result.warnings.push(`level ${l.path}: ${host.errorText(r)}`);
+    }
   }
+  if (!loaded.todo.length) return result;
+  // Traps resolve only once the OS has its trap table (an error: not a
+  // Macintosh world, so the table is read all the same)
+  const osUp = (await host.eval('machine.debug.mac.os')) !== false;
+  const existing = await installedNow(host);
+  const specs = loaded.profile.logpoints ?? [];
+  const todo: number[] = [];
+  for (const i of loaded.todo) {
+    const spec = specs[i];
+    const label = logpointLabel(spec);
+    let addr: number | null;
+    if (typeof spec.addr === 'object') {
+      const word = trapWord(spec.addr.trap);
+      if (word === null) {
+        result.warnings.push(`logpoint ${label}: ${String(spec.addr.trap)} is not a trap word`);
+        continue;
+      }
+      addr = osUp ? await trapAddress(host, word, model) : null;
+      if (addr === null) {
+        todo.push(i);
+        result.waiting.push(label);
+        continue;
+      }
+    } else addr = plainAddress(spec.addr);
+    if (addr === null) {
+      result.warnings.push(`logpoint ${label}: bad address ${String(spec.addr)}`);
+      continue;
+    }
+    try {
+      const id = await installLogpoint(host, spec, addr, existing);
+      loaded.logpoints.push(...id);
+      result.installed++;
+    } catch (e) {
+      result.warnings.push(`logpoint ${label}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  loaded.todo = todo;
+  return result;
+}
+
+// The logpoints on the machine now, by name and address (so one already
+// there is not added twice)
+async function installedNow(host: ProfileHost): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const id of await logpointIds(host)) {
+    const name = await host.eval(`machine.debug.logpoints.entries[${id}].name`);
+    const addr = toNumber(await host.eval(`machine.debug.logpoints.entries[${id}].addr`));
+    if (typeof name === 'string' && addr !== null) out.set(`${name}@${addr}`, id);
+  }
+  return out;
+}
+
+// Installs one logpoint at `addr` (or finds it there already); its ids.
+// Throws the core's reason when it refuses.
+async function installLogpoint(
+  host: ProfileHost,
+  spec: LogpointSpec,
+  addr: number,
+  existing: Map<string, number>,
+): Promise<number[]> {
+  const have = existing.get(`${spec.name ?? 'logpoint'}@${addr}`);
+  if (have !== undefined) return [have];
+  // Named arguments; fields stays an object (a map argument)
+  const args: Record<string, unknown> = { ...spec, addr };
+  delete args.models;
+  if (spec.fields) args.fields = { ...spec.fields };
+  const before = new Set(await logpointIds(host));
+  const r = await host.eval('machine.debug.logpoints.add', args);
+  if (!host.ok(r)) throw new Error(host.errorText(r));
+  return (await logpointIds(host)).filter((id) => !before.has(id));
+}
+
+// The logpoints waiting for a machine (all of them, before the first) or
+// for their trap's handler, by name
+export function waitingLogpoints(loaded: LoadedProfile): string[] {
+  const specs = loaded.profile.logpoints ?? [];
+  if (loaded.epoch === null) return specs.map(logpointLabel);
+  return loaded.todo.map((i) => logpointLabel(specs[i]));
+}
+
+// Undoes what loading did: removes its logpoints (when it is on the machine
+// it installed them on), its levels inherit again and print as before
+export async function unloadProfile(host: ProfileHost, loaded: LoadedProfile): Promise<void> {
+  const epoch = loaded.logpoints.length ? toNumber(await host.eval('log.epoch')) : null;
+  if (epoch === loaded.epoch)
+    for (const id of loaded.logpoints)
+      await host.eval(`machine.debug.logpoints.entries[${id}].remove`);
+  loaded.logpoints = [];
+  for (const [i, l] of loaded.levels.entries())
+    await host.eval('log.set', {
+      ...levelKey(l),
+      level: 'inherit',
+      stdout: loaded.stdout[i] ?? true,
+    });
 }
 
 // --- In-tree profiles ---------------------------------------------------------

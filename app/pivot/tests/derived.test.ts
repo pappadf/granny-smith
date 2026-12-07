@@ -29,6 +29,23 @@ describe('derived attributes', () => {
     expect(d.dictionary('h')).toEqual(['2024-01-01T10:00:00.000Z']);
   });
 
+  it('labels time bins scaled, with fixed decimals and a unit', () => {
+    const s = fromObjects([{ at: 1229000.5 }, { at: 1230400 }]);
+    const d = applyDerived(s, [
+      {
+        name: 'b',
+        fn: 'timeBin',
+        attr: 'at',
+        width: 1000,
+        format: 'scaled',
+        scale: 0.001,
+        digits: 1,
+        suffix: ' s',
+      },
+    ]);
+    expect(d.dictionary('b')).toEqual(['1229.0 s', '1230.0 s']);
+  });
+
   it('bins numbers as ranges, with missing values apart', () => {
     const s = fromObjects([{ v: 1 }, { v: 12 }, { v: null }, { v: -3 }]);
     const d = applyDerived(s, [{ name: 'b', fn: 'numBin', attr: 'v', width: 5 }]);

@@ -1,49 +1,75 @@
 // Profiles: validation, matching, and loading against a stand-in emulator
 // (levels through log.set, logpoints at addresses and at the handler a
 // trap dispatches to, the model filter), and unloading what was loaded.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import { displayValue, formatValue, renderText, setDisplayNames } from '@/logstore/render';
 import {
   builtinProfiles,
   displayName,
   loadProfile,
   matches,
+  syncProfile,
+  toNumber,
   unloadProfile,
   validateProfile,
+  waitingLogpoints,
   type Profile,
   type ProfileHost,
 } from '@/logstore/profile';
 import type { SiteInfo } from '@/logstore/types';
 
-// A stand-in emulator: memory for the trap tables, a logpoint list, calls
-function fakeHost(model: string, mem: Record<number, number> = {}) {
+// A stand-in emulator: memory for the trap tables (peek.l answers hex text,
+// as the core does), a logpoint list, calls; `model` null is no machine
+function fakeHost(model: string | null, mem: Record<number, number> = {}) {
   const calls: { path: string; args: unknown }[] = [];
-  const lps: number[] = [];
-  let next = 0;
+  const lps = new Map<number, { name: string; addr: number }>();
+  const state = { model, epoch: 1, os: true, next: 0, refuse: '' };
   const host: ProfileHost = {
     async eval(path, args) {
       calls.push({ path, args });
-      if (path === 'machine.id') return model;
-      if (path === 'machine.memory.peek.l') return mem[(args as number[])[0]] ?? 0;
-      if (path === 'machine.debug.logpoints.meta.indices') return lps.slice();
+      if (path === 'machine.id') return state.model ?? { error: 'no machine' };
+      if (path === 'log.epoch') return state.epoch;
+      if (path === 'machine.debug.mac.os') return state.os;
+      if (path === 'log.levels')
+        return {
+          gates: [{ classes: ['ncr53c96'], stdout: false }],
+          roles: [{ role: 'scsi_bus', stdout: true }],
+        };
+      if (path === 'machine.memory.peek.l')
+        return '0x' + (mem[(args as number[])[0]] ?? 0).toString(16);
+      if (path === 'machine.debug.logpoints.meta.indices') return [...lps.keys()];
       if (path === 'machine.debug.logpoints.add') {
-        lps.push(next++);
+        const a = args as { name?: string; addr: number };
+        if (state.refuse && a.name === state.refuse) return { error: 'refused' };
+        lps.set(state.next++, { name: a.name ?? 'logpoint', addr: a.addr });
         return null;
       }
-      const m = /^machine\.debug\.logpoints\.entries\[(\d+)\]\.remove$/.exec(path);
-      if (m) {
-        lps.splice(lps.indexOf(Number(m[1])), 1);
-        return null;
+      const e = /^machine\.debug\.logpoints\.entries\[(\d+)\]\.(\w+)$/.exec(path);
+      if (e) {
+        const lp = lps.get(Number(e[1]));
+        if (e[2] === 'remove') return lps.delete(Number(e[1])) ? null : { error: 'gone' };
+        if (e[2] === 'name') return lp?.name;
+        if (e[2] === 'addr') return lp ? '0x' + lp.addr.toString(16) : undefined;
       }
       if (path === 'log.set') {
         const a = args as Record<string, unknown>;
-        return a.class === 'nope' ? { error: 'no such class' } : null;
+        if (a.class === 'nope') return { error: 'no such class' };
+        if (a.path && !state.model) return { error: 'path does not resolve' };
+        return null;
       }
       return null;
     },
     ok: (v) => !(v && typeof v === 'object' && 'error' in v),
     errorText: (v) => String((v as { error: string }).error),
   };
-  return { host, calls, lps };
+  return { host, calls, lps, state };
+}
+
+// The addresses logpoints.add was given
+function added(calls: { path: string; args: unknown }[]): number[] {
+  return calls
+    .filter((c) => c.path === 'machine.debug.logpoints.add')
+    .map((c) => (c.args as { addr: number }).addr);
 }
 
 describe('validateProfile', () => {
@@ -86,24 +112,36 @@ describe('matches and display names', () => {
   });
 });
 
+describe('toNumber', () => {
+  it('reads the forms the core answers numbers in', () => {
+    expect(toNumber(5)).toBe(5);
+    expect(toNumber('0xcb84')).toBe(0xcb84);
+    expect(toNumber('42')).toBe(42);
+    expect(toNumber({ value: '0x10' })).toBe(16);
+    expect(toNumber('cb84')).toBe(null);
+    expect(toNumber({ error: 'x' })).toBe(null);
+  });
+});
+
 describe('loadProfile and unloadProfile', () => {
   const profile: Profile = {
     v: 1,
     name: 'test',
     levels: [
       { role: 'scsi_bus', level: 4 },
+      { class: 'ncr53c96', level: 3 },
       { class: 'nope', level: 1 },
     ],
     logpoints: [
       { addr: 0x1234, name: 'plain' },
       { addr: '0x4000', name: 'hex' },
-      { addr: { trap: 0xa815 }, name: 'tool', call: true },
+      { addr: { trap: 0xa815 }, name: 'tool', call: true, fields: { sel: '${gs.mem(1, 2)}' } },
       { addr: { trap: '0xA002' }, name: 'os' },
       { addr: 0x10, name: 'other-model', models: ['iici'] },
     ],
   };
 
-  it('sets levels, resolves traps through the right table, honours models', async () => {
+  it('sets levels without stdout, resolves traps through the right table, honours models', async () => {
     // Toolbox trap $A815 (index $15) on a Plus: table at $0C00; OS trap
     // $A002 (index 2): table at $0400
     const { host, calls, lps } = fakeHost('plus', {
@@ -111,27 +149,106 @@ describe('loadProfile and unloadProfile', () => {
       [0x0400 + 4 * 2]: 0x401234,
     });
     const loaded = await loadProfile(host, profile);
-    expect(loaded.levels).toEqual([{ role: 'scsi_bus', level: 4 }]);
-    expect(loaded.warnings).toEqual(['level nope: no such class']);
-    const adds = calls.filter((c) => c.path === 'machine.debug.logpoints.add').map((c) => c.args);
-    expect(adds.map((a) => (a as { addr: number }).addr)).toEqual([
-      0x1234, 0x4000, 0x40a000, 0x401234,
+    expect(loaded.levels).toEqual([
+      { role: 'scsi_bus', level: 4 },
+      { class: 'ncr53c96', level: 3 },
     ]);
-    expect(adds[2]).toMatchObject({ name: 'tool', call: true });
+    expect(loaded.stdout).toEqual([true, false]);
+    expect(loaded.warnings).toEqual(['level nope: no such class']);
+    const sets = calls.filter((c) => c.path === 'log.set').map((c) => c.args);
+    expect(sets.every((a) => (a as { stdout: boolean }).stdout === false)).toBe(true);
+    expect(added(calls)).toEqual([0x1234, 0x4000, 0x40a000, 0x401234]);
+    const adds = calls.filter((c) => c.path === 'machine.debug.logpoints.add').map((c) => c.args);
+    expect(adds[2]).toMatchObject({ name: 'tool', call: true, fields: { sel: '${gs.mem(1, 2)}' } });
     expect(adds.every((a) => !('models' in (a as object)))).toBe(true);
     expect(loaded.logpoints).toEqual([0, 1, 2, 3]);
+    expect(waitingLogpoints(loaded)).toEqual([]);
 
     await unloadProfile(host, loaded);
-    expect(lps).toEqual([]);
-    expect(calls.at(-1)).toEqual({ path: 'log.set', args: { role: 'scsi_bus', level: 'inherit' } });
+    expect(lps.size).toBe(0);
+    expect(calls.at(-1)).toEqual({
+      path: 'log.set',
+      args: { class: 'ncr53c96', level: 'inherit', stdout: false },
+    });
   });
 
-  it('uses the $0E00 table on later models and warns of a trap with no handler', async () => {
-    const { host, calls } = fakeHost('iici', { [0x0e00 + 4 * 0x15]: 0x40c000 });
+  it('reports a refused logpoint and installs the others', async () => {
+    const { host, calls, state } = fakeHost('plus', { [0x0c00 + 4 * 0x15]: 0x40a000 });
+    state.refuse = 'hex';
     const loaded = await loadProfile(host, profile);
-    const adds = calls.filter((c) => c.path === 'machine.debug.logpoints.add').map((c) => c.args);
-    expect(adds.map((a) => (a as { addr: number }).addr)).toContain(0x40c000);
-    expect(adds.map((a) => (a as { addr: number }).addr)).toContain(0x10);
-    expect(loaded.warnings.some((w) => w.startsWith('trap 0xA002'))).toBe(true);
+    expect(loaded.warnings).toContain('logpoint hex: refused');
+    expect(added(calls)).toEqual(expect.arrayContaining([0x1234, 0x40a000]));
+    expect(loaded.logpoints.length).toBe(2);
+  });
+
+  it('uses the $0E00 table on later models; a trap with no handler waits', async () => {
+    const mem: Record<number, number> = { [0x0e00 + 4 * 0x15]: 0x40c000 };
+    const { host, calls } = fakeHost('iici', mem);
+    const loaded = await loadProfile(host, profile);
+    expect(added(calls)).toContain(0x40c000);
+    expect(added(calls)).toContain(0x10);
+    expect(loaded.warnings).toEqual(['level nope: no such class']);
+    expect(waitingLogpoints(loaded)).toEqual(['os']);
+    // The OS fills its entry: the next sync installs it
+    mem[0x0400 + 4 * 2] = 0x40d000;
+    const r = await syncProfile(host, loaded);
+    expect(r.installed).toBe(1);
+    expect(added(calls).at(-1)).toBe(0x40d000);
+    expect(waitingLogpoints(loaded)).toEqual([]);
+  });
+
+  it('waits for the OS before reading trap tables', async () => {
+    const { host, calls, state } = fakeHost('plus', { [0x0c00 + 4 * 0x15]: 0x40a000 });
+    state.os = false;
+    const loaded = await loadProfile(host, profile);
+    expect(added(calls)).toEqual([0x1234, 0x4000]);
+    expect(waitingLogpoints(loaded)).toEqual(['tool', 'os']);
+    state.os = true;
+    const r = await syncProfile(host, loaded);
+    expect(r.installed).toBe(1);
+    expect(r.waiting).toEqual(['os']);
+  });
+
+  it('keeps a profile loaded before boot and installs it on each new machine', async () => {
+    const withPath: Profile = { ...profile, levels: [{ path: 'appletalk', level: 3 }] };
+    const { host, calls, state, lps } = fakeHost(null, {
+      [0x0c00 + 4 * 0x15]: 0x40a000,
+      [0x0400 + 4 * 2]: 0x401234,
+    });
+    const loaded = await loadProfile(host, withPath);
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.deferred).toEqual([{ path: 'appletalk', level: 3 }]);
+    expect(waitingLogpoints(loaded).length).toBe(5);
+    expect(added(calls)).toEqual([]);
+
+    state.model = 'plus';
+    await syncProfile(host, loaded);
+    expect(loaded.levels).toEqual([{ path: 'appletalk', level: 3 }]);
+    expect(lps.size).toBe(4);
+    // Nothing new on the same machine: nothing added twice
+    await syncProfile(host, loaded);
+    expect(lps.size).toBe(4);
+
+    // A checkpoint load: a new machine (epoch), its logpoints gone
+    state.epoch = 2;
+    lps.clear();
+    await syncProfile(host, loaded);
+    expect(lps.size).toBe(4);
+    expect(loaded.logpoints).toEqual([4, 5, 6, 7]);
+  });
+});
+
+describe('display names in the text', () => {
+  const field = { name: 'selector', type: 0, flags: 0, width: 4, names: [] };
+  afterEach(() => setDisplayNames(null));
+  it('names values from the registered profile', () => {
+    expect(formatValue(field, 3)).toBe('3');
+    setDisplayNames(() => ({ selector: { '3': 'SCSICmd' } }));
+    expect(formatValue(field, 3)).toBe('SCSICmd');
+    expect(formatValue(field, 3, true)).toBe('3');
+    expect(displayValue('selector', '3')).toBe('SCSICmd');
+    expect(displayValue('selector', 4)).toBe('4');
+    const site = { kind: 0, tmpl: 'call {selector}', fields: [field] } as unknown as SiteInfo;
+    expect(renderText(site, [3])).toBe('call SCSICmd');
   });
 });

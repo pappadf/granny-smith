@@ -46,6 +46,23 @@ export const CATEGORICAL: readonly string[] = [
   '#bab0ac',
 ];
 
+// Twenty categorical colours: the ten above, then ten more distinct from
+// them (lighter and darker hues of the Tableau 20 set, and a cyan), for
+// views that colour more values at once than ten
+export const CATEGORICAL_WIDE: readonly string[] = [
+  ...CATEGORICAL,
+  '#a0cbe8',
+  '#ffbe7d',
+  '#8cd17d',
+  '#b6992d',
+  '#499894',
+  '#d37295',
+  '#17becf',
+  '#79706e',
+  '#d4a6c8',
+  '#fabfd2',
+];
+
 // The light theme.
 export const lightTheme: Theme = {
   name: 'light',

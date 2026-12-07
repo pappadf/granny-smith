@@ -72,9 +72,18 @@ export function formatBinValue(v: number): string {
   return String(Number(v.toPrecision(10)));
 }
 
-// Label of a time bin starting at `start`.
+// Label of a time bin starting at `start`: a number, an ISO date, or
+// (format 'scaled') start * scale with `digits` decimals and a `suffix`,
+// so a host counting in ms can label its bins as seconds
 export function timeBinLabel(start: number, spec: DerivedSpec): string {
-  return spec.format === 'iso' ? new Date(start).toISOString() : formatBinValue(start);
+  if (spec.format === 'iso') return new Date(start).toISOString();
+  if (spec.format === 'scaled') {
+    const scale = Number(spec.scale ?? 1);
+    const digits = Math.min(20, Math.max(0, Math.floor(Number(spec.digits ?? 0)) || 0));
+    const v = start * (Number.isFinite(scale) ? scale : 1);
+    return `${v.toFixed(digits)}${typeof spec.suffix === 'string' ? spec.suffix : ''}`;
+  }
+  return formatBinValue(start);
 }
 
 // Label of a numeric bin [start, start + width).
@@ -134,7 +143,15 @@ export const timeBin: DerivedFunction = {
   accepts: ['time', 'number'],
   params: [
     { name: 'width', type: 'number', label: 'Bin width', required: true },
-    { name: 'format', type: 'string', label: 'Label format (number | iso)', default: 'number' },
+    {
+      name: 'format',
+      type: 'string',
+      label: 'Label format (number | iso | scaled)',
+      default: 'number',
+    },
+    { name: 'scale', type: 'number', label: 'Scaled: factor on the bin start', default: 1 },
+    { name: 'digits', type: 'number', label: 'Scaled: decimals', default: 0 },
+    { name: 'suffix', type: 'string', label: 'Scaled: unit suffix', default: '' },
   ],
   compute(source, spec) {
     const width = widthOf(spec);

@@ -1,17 +1,51 @@
 // Turns a record's values into text: each field as the core's text sink
 // renders it (hex, enum names, booleans), and the event's template filled
 // in.  Shared by the Logs table, the text search and the exports.
+//
+// Where the page has a loaded profile, its display names (`names`: per
+// field, per value) replace the values they name; the page registers where
+// they come from (setDisplayNames).  The worker registers none, so its text
+// (the search) is the core's.
 
 import { FF_HEX, FT_BOOL, FT_ENUM, KIND_TEXT, type FieldInfo, type SiteInfo } from './types';
 
-// One value as text
-export function formatValue(f: FieldInfo, v: number | string | null | undefined): string {
-  if (v === null || v === undefined) return '';
+// Display names: per field, per value as text
+export type DisplayNames = Record<string, Record<string, string>>;
+
+// Where the display names come from now (the loaded profile's), if anywhere
+let namesSource: (() => DisplayNames | null | undefined) | null = null;
+
+// Registers where the display names come from (null: none)
+export function setDisplayNames(source: (() => DisplayNames | null | undefined) | null): void {
+  namesSource = source;
+}
+
+// The display name of a value of `field` as text: the loaded profile's
+// name for it, else the value itself (the Pivot's and the Table's labels)
+export function displayValue(field: string, value: number | string | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  return namesSource?.()?.[field]?.[text] ?? text;
+}
+
+// The value as the core renders it, without display names
+function rawValue(f: FieldInfo, v: number | string): string {
   if (typeof v === 'string') return v;
   if (f.type === FT_ENUM) return f.names[v] ?? String(v);
   if (f.type === FT_BOOL) return v ? 'true' : 'false';
   if (f.flags & FF_HEX) return '0x' + v.toString(16).padStart(Math.max(1, f.width) * 2, '0');
   return String(v);
+}
+
+// One value as text: its display name, unless `raw` asks for the core's text
+export function formatValue(
+  f: FieldInfo,
+  v: number | string | null | undefined,
+  raw = false,
+): string {
+  if (v === null || v === undefined) return '';
+  const text = rawValue(f, v);
+  return raw ? text : displayValue(f.name, text);
 }
 
 // The template `{name}` references, compiled once per site
@@ -37,16 +71,21 @@ function compile(site: SiteInfo): (string | number)[] {
 }
 
 // The record's text: a free-text record's own, an event's template filled
-// in (or `name field=value ...` when it has none)
-export function renderText(site: SiteInfo, values: readonly (number | string | null)[]): string {
+// in (or `name field=value ...` when it has none); `raw` keeps the core's
+// own value text instead of the profile's display names (the exports)
+export function renderText(
+  site: SiteInfo,
+  values: readonly (number | string | null)[],
+  raw = false,
+): string {
   if (site.kind === KIND_TEXT) return String(values[0] ?? '');
   if (!site.tmpl) {
-    const kv = site.fields.map((f, i) => `${f.name}=${formatValue(f, values[i])}`);
+    const kv = site.fields.map((f, i) => `${f.name}=${formatValue(f, values[i], raw)}`);
     return [site.event, ...kv].join(' ');
   }
   let out = '';
   for (const p of compile(site))
-    out += typeof p === 'number' ? formatValue(site.fields[p], values[p]) : p;
+    out += typeof p === 'number' ? formatValue(site.fields[p], values[p], raw) : p;
   return out;
 }
 

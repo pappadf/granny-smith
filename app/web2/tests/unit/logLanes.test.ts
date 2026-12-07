@@ -241,6 +241,21 @@ describe('timeline lanes: marks', () => {
     expect(t.count).toBeGreaterThan(t.spans); // selections are counted too
   });
 
+  it('counts an instant with a duration as a record, never a span', async () => {
+    const { meta, plan, model } = await timeline(demoStore(), null, 0, 1e9);
+    const llap = plan.streams.get(streamOf(meta, 'atalk_llap', 'frame'))!;
+    const bars = model.items.filter((i) => i.stream === llap.stream && i.type === 'bar');
+    expect(bars.length).toBeGreaterThan(0);
+    const rows = laneRows(plan, {
+      splitValues: model.splitValues,
+      nest: model.nest,
+      collapsed: new Set(),
+    });
+    const t = rangeTotals(model, rows, 0, 1e9).find((x) => x.key === llap.lane)!;
+    expect(t.count).toBeGreaterThanOrEqual(bars.length);
+    expect(t.spans).toBe(0);
+  });
+
   it('hides the lanes of a collapsed group', async () => {
     const { plan, model } = await timeline(demoStore(), null, 0, 1e9);
     const rows = laneRows(plan, {
@@ -327,6 +342,53 @@ describe('timeline lanes: contain rules', () => {
     expect(cmds.find((i) => i.span === 3)!.parent).toBe(0);
     const busLane = [...plan.lanes.values()].find((l) => l.group === 'machine')!.key;
     expect(model.nest.get(busLane)).toBe('src:1');
+  });
+
+  it('lays out the same whatever order the spans arrive in, the contain rule first', async () => {
+    const w = new WireWriter();
+    const store = new LogStore();
+    const CTL_B: SiteInfo = { ...CALL_B, id: 5, cls: 'ctl', event: 'op' };
+    const CTL_E: SiteInfo = { ...CALL_E, id: 6, cls: 'ctl', event: 'op' };
+    for (const s of [CALL_B, CALL_E, CMD_B, CMD_E, CTL_B, CTL_E]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.debug.logpoints.entries[0]', cls: 'logpoint' }));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    store.ingest(w.source({ id: 3, path: 'machine.ctl', cls: 'ctl' }));
+    const rec = (site: SiteInfo, source: number, span: number, parent: number, time: number) =>
+      store.ingest(
+        w.record(
+          { site: site.id, source, span, parent, level: 2, pc: 0, instr: time, time, values: [0] },
+          site.fields,
+        ),
+      );
+    // A command with a core parent on the controller, inside a guest call
+    rec(CALL_B, 1, 1, 0, 100);
+    rec(CTL_B, 3, 9, 0, 150);
+    rec(CMD_B, 2, 2, 9, 200);
+    rec(CMD_E, 2, 2, 0, 300);
+    rec(CTL_E, 3, 9, 0, 350);
+    rec(CALL_E, 1, 1, 0, 400);
+    const profile: Profile = {
+      v: 1,
+      name: 't',
+      timeline: { contain: [{ inner: { cls: 'bus' }, outer: { cls: 'logpoint', event: 'call' } }] },
+    };
+    const meta = store.meta();
+    const plan = planLanes(meta, profile);
+    const input = await fetchTimeline(store, plan, 0, 1000, meta.tmax, {
+      limit: 1000,
+      binWidth: 1,
+      spanLimit: 1000,
+    });
+    const a = buildTimeline(plan, input);
+    const b = buildTimeline(plan, {
+      ...input,
+      spans: [...input.spans].reverse(),
+      windows: [...input.windows].reverse(),
+    });
+    expect(plan.nest.get('src:2')).toBe('src:1');
+    expect([...a.nest]).toEqual([...b.nest]);
+    expect(a.nest.get('src:2')).toBe('src:1');
+    expect(a.items.map((i) => i.seq)).toEqual(b.items.map((i) => i.seq));
   });
 
   it('fills a label template with display names', () => {

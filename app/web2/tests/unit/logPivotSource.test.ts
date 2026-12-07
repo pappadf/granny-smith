@@ -23,6 +23,8 @@ import {
   type StreamBins,
 } from '@/logstore/pivotSource';
 import {
+  FT_BYTES,
+  FT_ENUM,
   FT_STR,
   FT_U32,
   KIND_INSTANT,
@@ -181,9 +183,9 @@ describe('the pivot source over a store', () => {
     const r = computePivot(src, byBin(100, ['task']));
     expect(r.binned).toBe(false);
     expect(table(r)).toEqual({
-      '0': { '(none)': 1, Alpha: 2 },
-      '100': { B: 4 },
-      '200': { Alpha: 1 },
+      '0.0 s': { '(none)': 1, Alpha: 2 },
+      '0.1 s': { B: 4 },
+      '0.2 s': { Alpha: 1 },
     });
     expect(r.grandTotal).toBe(8);
   });
@@ -192,14 +194,14 @@ describe('the pivot source over a store', () => {
     const src = await sourceOf(faultStore(), PROFILE);
     const r10 = computePivot(src, byBin(10, []));
     expect(r10.rowKeys.map((k) => k[0])).toEqual([
-      '0',
-      '10',
-      '20',
-      '150',
-      '160',
-      '170',
-      '180',
-      '260',
+      '0.00 s',
+      '0.01 s',
+      '0.02 s',
+      '0.15 s',
+      '0.16 s',
+      '0.17 s',
+      '0.18 s',
+      '0.26 s',
     ]);
     const byKind = computePivot(src, { ...defaultConfig(), rows: ['kind'], cols: ['event'] });
     expect(table(byKind)).toEqual({ r: { page_fault: 4 }, w: { page_fault: 4 } });
@@ -217,10 +219,10 @@ describe('the pivot source over a store', () => {
     expect(r.binned).toBe(true);
     expect(r.grandTotal).toBe(400);
     expect(table(r)).toEqual({
-      '0': { r: 75, w: 25 },
-      '100': { r: 75, w: 25 },
-      '200': { r: 75, w: 25 },
-      '300': { r: 75, w: 25 },
+      '0.0 s': { r: 75, w: 25 },
+      '0.1 s': { r: 75, w: 25 },
+      '0.2 s': { r: 75, w: 25 },
+      '0.3 s': { r: 75, w: 25 },
     });
     // A width the bins were not fetched for reads the raw records
     const raw = computePivot(src, byBin(10, []));
@@ -268,6 +270,95 @@ describe('the pivot source over a store', () => {
         if (!Number.isNaN(cellValue(both, i, j))) expect(ck[0]).toBe(rk[0]);
       }),
     );
+  });
+});
+
+describe('time-binned counts by category', () => {
+  // A SCSI-like command: an enum op, a target and a CDB of bytes
+  const CMD: SiteInfo = {
+    ...base,
+    id: 3,
+    level: 3,
+    kind: KIND_INSTANT,
+    cls: 'scsi_bus',
+    event: 'cmd',
+    tmpl: '{op}',
+    fields: [
+      { ...f('op', FT_ENUM), names: ['READ(6)', 'WRITE(6)', 'REQUEST_SENSE'] },
+      f('target', FT_U32),
+      f('cdb', FT_BYTES),
+    ],
+  };
+  const CMD_PROFILE: Profile = { v: 1, name: 'cmd', pivot: { streams: [{ event: 'cmd' }] } };
+
+  // Per 1 s bin: READ(6) / WRITE(6) / REQUEST_SENSE counts that differ per bin
+  const PLAN = [
+    [300, 0, 10],
+    [200, 2, 0],
+    [149, 1, 20],
+  ];
+
+  // A store with the plan's commands, every CDB distinct (past the tuple cap)
+  function cmdStore(settings = {}): LogStore {
+    const s = new LogStore(settings);
+    s.ingest(w.site(CMD));
+    s.ingest(w.source({ id: 3, path: 'machine.scsi.bus', cls: 'scsi_bus' }));
+    let n = 0;
+    PLAN.forEach((counts, bin) => {
+      const ops = counts.flatMap((c, op) => Array<number>(c).fill(op));
+      ops.forEach((op, k) => {
+        const t = bin * 1000 * MS + k * MS;
+        s.ingest(rec(CMD, 3, t, [op, 0, `08 00 ${(n++).toString(16)} 00 01 00`]));
+      });
+    });
+    return s;
+  }
+
+  // The plan as the pivot's table
+  function expected(): Record<string, Record<string, number>> {
+    const names = ['READ(6)', 'WRITE(6)', 'REQUEST_SENSE'];
+    const out: Record<string, Record<string, number>> = {};
+    PLAN.forEach((counts, bin) => {
+      const row: Record<string, number> = {};
+      counts.forEach((c, op) => {
+        if (c) row[names[op]] = c;
+      });
+      out[`${bin}.0 s`] = row;
+    });
+    return out;
+  }
+
+  it('attributes each op to its own bin from the rollups', async () => {
+    const src = await sourceOf(cmdStore(), CMD_PROFILE, 1000);
+    const r = computePivot(src, byBin(1000, ['op']));
+    expect(r.binned).toBe(true);
+    expect(table(r)).toEqual(expected());
+    expect(src.dictionary('op')).not.toContain('other');
+  });
+
+  it('agrees with the raw records, and past dropped raw records', async () => {
+    const raw = computePivot(await sourceOf(cmdStore(), CMD_PROFILE), byBin(1000, ['op']));
+    expect(raw.binned).toBe(false);
+    expect(table(raw)).toEqual(expected());
+    const s = cmdStore({ chunkRows: 16, rawBudget: 8000 });
+    const src = await sourceOf(s, CMD_PROFILE, 1000);
+    expect(src.length).toBeLessThan(682);
+    const r = computePivot(src, byBin(1000, ['op']));
+    expect(r.binned).toBe(true);
+    expect(table(r)).toEqual(expected());
+  });
+
+  it('reads the raw records for a breakdown the tuples cannot answer', async () => {
+    // Bytes are no tuple field; past the tuple cap the values are unknown
+    const src = await sourceOf(cmdStore(), CMD_PROFILE, 1000);
+    expect(computePivot(src, byBin(1000, ['cdb'])).binned).toBe(false);
+    const s = freshStore();
+    for (let i = 0; i < 600; i++) s.ingest(rec(FAULT, 2, i * MS, [i, `k${i % 300}`]));
+    const many = await sourceOf(s, PROFILE, 100);
+    const r = computePivot(many, byBin(100, ['kind']));
+    expect(r.binned).toBe(false);
+    expect(r.grandTotal).toBe(600);
+    expect(many.dictionary('kind')).not.toContain('other');
   });
 });
 
