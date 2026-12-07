@@ -21,7 +21,12 @@
     "allowSyntheticDefaultImports": true,
     "types": ["svelte", "vite/client", "vitest/globals", "@webgpu/types", "node"],
     "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] },
+    "paths": {
+      "@/*": ["src/*"],
+      "@granny-smith/draw": ["../draw/src/index.ts"],
+      "@granny-smith/pivot": ["../pivot/src/index.ts"],
+      "@granny-smith/pivot/svelte": ["../pivot/src/component/index.ts"]
+    },
     "noEmit": true
   },
   "include": ["src/**/*.ts", "src/**/*.svelte", "tests/**/*.ts"],

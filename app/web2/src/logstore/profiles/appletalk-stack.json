@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "name": "appletalk-stack",
+  "doc": "AppleTalk layer by layer: LocalTalk frames with their wire time, datagrams, ATP transactions, ASP commands and AFP calls, nested by parent span.",
+  "levels": [{ "path": "appletalk", "level": 3 }],
+  "names": {
+    "dst": { "255": "broadcast" }
+  },
+  "timeline": {
+    "lanes": [
+      {
+        "match": { "cls": "atalk_llap", "event": "frame" },
+        "lane": "LocalTalk medium",
+        "colorBy": "type"
+      },
+      { "match": { "cls": "atalk_atp", "event": "treq" }, "split": "src", "label": "tid {tid}" },
+      { "match": { "cls": "atalk_asp", "event": "cmd" }, "label": "{func}" },
+      {
+        "match": { "cls": "atalk_afp", "event": "call" },
+        "colorBy": "result",
+        "colorFrom": "end",
+        "label": "{cmd}"
+      }
+    ]
+  },
+  "pivot": {
+    "streams": [{ "cls": "atalk_afp", "event": "call" }],
+    "config": {
+      "v": 1,
+      "rows": ["cmd"],
+      "cols": [],
+      "aggregator": { "name": "count" },
+      "derived": [],
+      "filters": {},
+      "sort": { "rows": "value-desc", "cols": "key-asc" },
+      "renderer": "bars-stacked"
+    }
+  },
+  "sequence": { "depth": 0, "time": "compressed" }
+}
