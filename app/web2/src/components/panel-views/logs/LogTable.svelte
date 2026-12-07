@@ -5,24 +5,35 @@
   // record shows as its rendered text.  Rows are drawn only where the list is scrolled to (fixed height), so a
   // query of many thousands of records stays cheap to show.
   //
-  // Live, it holds the newest LIMIT records and follows them while it is
-  // scrolled to the bottom; scrolled up, it holds still and offers to jump
-  // to the newest.  When the Timeline has a window it holds that window's.
+  // It covers the time every view shows (the scope: shownWindow).  Live, it
+  // holds the newest LIMIT records of that stretch and follows them while
+  // it is scrolled to the bottom; scrolled up, it holds still and offers to
+  // jump to the newest.  With a window held it holds that window's.
   // ↑/↓ (Home, End, Page Up/Down) move the selection.
   import { untrack } from 'svelte';
   import Hint from '@/components/ui/Hint.svelte';
   import Button from '@/components/ui/Button.svelte';
+  import Link from '@/components/ui/Link.svelte';
   import { logSettings } from '@/state/logSettings.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
-  import { logViews, selectRecord, setInView } from '@/state/logViews.svelte';
+  import {
+    logViews,
+    followLive,
+    scopeBounds,
+    selectRecord,
+    setInView,
+    setLiveScope,
+    shownWindow,
+  } from '@/state/logViews.svelte';
   import {
     logFilter,
     filteredStreams,
+    filterParts,
     rowFilter,
     formatCount,
     type TableRow,
   } from './logFilter.svelte';
-  import { logPanel } from './logPanel.svelte';
+  import { liveScopeText, logPanel } from './logPanel.svelte';
   import { formatValue, renderText, formatTime } from '@/logstore/render';
   import { kindName, type Row, type SiteInfo, type SourceInfo } from '@/logstore/types';
 
@@ -64,6 +75,8 @@
     void logFilter.maxLevel;
     void logViews.window;
     void logViews.live;
+    void logViews.liveFit;
+    void logViews.liveSpan;
     // untracked: the query reads the store's meta, which must not make
     // every new record re-run this effect (the next one decides that)
     untrack(() => {
@@ -121,14 +134,12 @@
           truncated = false;
           continue;
         }
-        const w = logViews.window;
         const got: Row[] = await logQuery.rows({
           streams,
-          t0: w?.t0,
-          t1: w?.t1,
+          ...scopeBounds(meta),
           ...rowFilter(),
           limit: LIMIT,
-          anchor: w ? 'start' : 'end',
+          anchor: logViews.window ? 'start' : 'end',
         });
         if (!alive) return;
         rows = got.map((r) => decorate(r));
@@ -291,6 +302,33 @@
     logPanel.note = '';
   });
 
+  // Whether the store dropped records of the listed streams in the time
+  // shown (roughly: a stream that dropped some and holds none from before
+  // the window's start, or keeps the oldest and so drops the newest)
+  const droppedHere = $derived.by(() => {
+    if (!meta) return false;
+    const w = shownWindow(meta);
+    return streams.some((id) => {
+      const st = meta.streams[id];
+      if (!st || st.dropped <= 0) return false;
+      return meta.settings.keep === 'oldest' || !w || !(st.rawFrom <= w.t0);
+    });
+  });
+  // The time shown, in words, for the empty hint
+  const stretch = $derived(logViews.window ? 'this stretch' : `the ${liveScopeText()}`);
+
+  // Follows the newest records again (the Link's own href is not followed)
+  function backToLive(ev: Event): void {
+    ev.preventDefault();
+    followLive();
+  }
+
+  // Shows every record held, still following new ones
+  function fit(ev: Event): void {
+    ev.preventDefault();
+    setLiveScope(null);
+  }
+
   // The classes of the running machine set above 0, for the waiting hint
   const raisedGates = $derived(
     logSettings.gates.filter((g) => g.present && g.level > 0 && g.from !== 'default'),
@@ -335,11 +373,35 @@
             type <code>log.set class=scsi_bus level=3</code> in the Terminal.
           {:else if !answered}
             Loading…
-          {:else if logViews.window}
-            No records match the filters in this stretch of time. Its records may have been dropped
-            to stay within the store's budget; <strong>✕</strong> on the time range goes back to Live.
-          {:else}
+          {:else if !logViews.window && logViews.liveFit}
             No records match the filters.
+          {:else}
+            {#if droppedHere}
+              No records are held for {stretch}: the store dropped records here to stay within its
+              budget.
+            {:else if filterParts().length}
+              No records match the filters in {stretch}.
+            {:else}
+              Nothing was recorded in {stretch}.
+            {/if}
+            {#if logViews.window}<Link
+                class="hint-link"
+                role="button"
+                onclick={backToLive}
+                onkeydown={(e: KeyboardEvent) => e.key === ' ' && backToLive(e)}
+                title="Follow the newest records again"
+              >
+                Back to live
+              </Link>{/if}
+            <Link
+              class="hint-link"
+              role="button"
+              onclick={fit}
+              onkeydown={(e: KeyboardEvent) => e.key === ' ' && fit(e)}
+              title="Show every record held, following new ones"
+            >
+              Fit
+            </Link>
           {/if}
         </Hint>
       {:else}
@@ -475,11 +537,14 @@
   .row[data-band='warning'] .c-lvl {
     color: var(--gs-log-mid-fg);
   }
-  .row.selected,
-  .row.selected .c-src,
-  .row.selected .c-lvl,
-  .row.selected .c-text {
+  /* Every cell of the selected row in the selection's own colour, so none
+     is dimmed against it */
+  .row.selected {
     background: var(--gs-row-selected);
+  }
+  .row.selected,
+  .row.selected > span,
+  .row.selected[data-band] > span {
     color: var(--gs-row-selected-fg);
   }
   .scroll:focus-visible {

@@ -21,6 +21,16 @@
 
   const meta = $derived(logStore.meta);
   const MB = 1048576;
+  // The most characters of a free-text stream's place shown; past it the
+  // middle is cut, keeping the file's name and line
+  const PLACE_MAX = 26;
+
+  // A long text cut in its middle: "src/core/…/scsi_bus.c:123"
+  function cutMiddle(text: string, max: number): string {
+    if (text.length <= max) return text;
+    const head = Math.ceil((max - 1) / 3);
+    return `${text.slice(0, head)}…${text.slice(text.length - (max - 1 - head))}`;
+  }
   const streamRows = $derived.by(() => {
     if (!meta) return [];
     const sites = new Map(meta.sites.map((s) => [s.id, s]));
@@ -32,13 +42,19 @@
         return {
           st,
           source: src?.path || site?.cls || '?',
-          // A free-text stream is named by its LOG call's place in the source
-          // A span's end has its begin's name: mark it apart
+          // A free-text stream is named by its LOG call's place in the
+          // source, marked as text; a span's end has its begin's name: mark
+          // it apart
           event: site?.event
             ? `${site.event}${site.kind === KIND_END ? ' (end)' : ''}`
             : site
-              ? `${site.file}:${site.line}`
+              ? `(text) ${cutMiddle(`${site.file}:${site.line}`, PLACE_MAX)}`
               : '?',
+          eventTitle: site?.event
+            ? site.event
+            : site
+              ? `Free text, logged at ${site.file}:${site.line}`
+              : '',
           key: site ? LogStore.streamKey(site, src?.path ?? '') : '',
         };
       })
@@ -125,7 +141,7 @@
               {#each streamRows as s (s.st.id)}
                 <tr>
                   <td class="st-name st-src" title={s.source}><bdi>{s.source}</bdi></td>
-                  <td class="st-name" title={s.event}>{s.event}</td>
+                  <td class="st-name" title={s.eventTitle}>{s.event}</td>
                   <td>{formatCount(s.st.emitted)}</td>
                   <td>{formatCount(s.st.stored)}</td>
                   <td>{formatCount(s.st.dropped)}</td>
@@ -223,7 +239,7 @@
   }
   .st-name {
     font-family: var(--gs-font-mono);
-    max-width: 14em;
+    max-width: 20em;
     overflow: hidden;
     text-overflow: ellipsis;
   }

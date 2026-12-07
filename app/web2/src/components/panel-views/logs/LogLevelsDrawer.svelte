@@ -4,7 +4,8 @@
   // panel) while levels change.  One list grouped by part (a role: the same
   // job on every model), each part with its own level and its classes
   // under it, each with its level and its Terminal copy; classes of no part
-  // under Other.  The running machine's only unless All models is ticked.
+  // under Other; a part whose one class has its name is one row, the
+  // class's.  The running machine's only unless All models is ticked.
   // A search, a Raised filter, Reset all, and Path (every class under a
   // place in the machine) at the foot.  Everything through `log.set`.
   import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
@@ -71,6 +72,10 @@
 
   // The name a gate shows: the classes that share it
   const nameOf = (g: GateRow) => g.classes.join(', ') || g.gate;
+  // A name in pieces, each ending after a `_` or `.`, so a long one wraps
+  // there first
+  const pieces = (name: string): string[] => name.match(/[^_.,]*[_.,]?\s*/g)!.filter(Boolean);
+
   // The class a gate's settings go to
   const target = (g: GateRow): LogTarget => ({ class: g.classes[0] ?? g.gate });
 
@@ -135,6 +140,14 @@
     );
   });
 
+  // The class a part is alone with, when it has the part's name: one row
+  // shows both
+  function soleClass(g: Group): GateRow | null {
+    if (g.role === OTHER || g.count !== 1 || g.classes.length !== 1) return null;
+    const c = g.classes[0];
+    return nameOf(c) === g.role ? c : null;
+  }
+
   // Whether a group shows its classes: as the user left it, else open when
   // raised or while searching or filtering
   function isOpen(g: Group): boolean {
@@ -165,9 +178,20 @@
     ]);
   }
 
-  // A class's other settings
-  function classMenu(ev: MouseEvent, g: GateRow): void {
+  // A class's other settings, and its part's too when one row shows both
+  function classMenu(ev: MouseEvent, g: GateRow, part: Group | null = null): void {
+    const partItems: ContextMenuItem[] = part
+      ? [
+          {
+            label: 'Clear the part’s level',
+            disabled: part.level === null,
+            title: 'Clear the part’s level: the class follows its own level, or the default (0)',
+            action: () => void setLogLevel({ role: part.role }, 'inherit'),
+          },
+        ]
+      : [];
     menuAt(ev, [
+      ...partItems,
       {
         label: g.role ? 'Follow its part again' : 'Back to default (0)',
         disabled: g.from !== 'class',
@@ -236,6 +260,50 @@
   }
 </script>
 
+{#snippet classRow(c: GateRow, part: Group | null)}
+  {@const name = nameOf(c)}
+  <div
+    class="lv-row lv-class"
+    class:lv-sole={!!part}
+    data-raised={isRaised(c) || (part?.raised ?? false) || undefined}
+  >
+    <span class="lv-key" title={name}>
+      {#each pieces(name) as p, i (i)}{#if i}<wbr />{/if}{p}{/each}
+    </span>
+    <span class="lv-sub">
+      <span class="lv-meta">
+        {part ? 'part and class · ' : ''}{c.from === 'class'
+          ? 'own level'
+          : c.from === 'role'
+            ? 'from its part'
+            : 'default'}
+      </span>
+      <Checkbox
+        size="sm"
+        checked={c.stdout}
+        title="Also print its records in the Terminal"
+        onchange={(on) => void setLogStdout(target(c), on)}
+      >
+        Terminal<span class="gs-visually-hidden">: {name}</span>
+      </Checkbox>
+    </span>
+    <LevelPicker
+      level={c.level}
+      inherited={c.from !== 'class'}
+      label={`Level for ${name}`}
+      onChange={(l) => void setLogLevel(target(c), l)}
+    />
+    <IconButton
+      size="sm"
+      tone="panel"
+      icon="ellipsis"
+      label={`More for ${name}`}
+      aria-haspopup="menu"
+      onclick={(e: MouseEvent) => classMenu(e, c, part)}
+    />
+  </div>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="lv-drawer" class:overlay aria-label="Levels" onkeydown={onKey}>
   <div class="lv-head">
@@ -276,73 +344,44 @@
         {@const meta = `${g.count === 1 ? '1 class' : `${g.count.toLocaleString()} classes`}${
           g.differ ? ` · ${g.differ.toLocaleString()} with its own level` : ''
         }`}
+        {@const sole = soleClass(g)}
         <div class="lv-group" role="listitem">
-          <div class="lv-row lv-part" data-raised={g.raised || undefined}>
-            <button
-              type="button"
-              class="lv-toggle"
-              aria-expanded={open}
-              onclick={() => toggle(g)}
-              title={g.role === OTHER ? 'Classes that belong to no part' : `${g.role}: ${meta}`}
-            >
-              <Disclosure {open} />
-              <span class="lv-key" class:plain={g.role === OTHER}>{g.role}</span>
-            </button>
-            {#if g.role !== OTHER}
-              <LevelPicker
-                level={g.level}
-                label={`Level for part ${g.role}`}
-                onChange={(l) => void setLogLevel({ role: g.role }, l)}
-              />
-              <IconButton
-                size="sm"
-                tone="panel"
-                icon="ellipsis"
-                label={`More for part ${g.role}`}
-                aria-haspopup="menu"
-                onclick={(e: MouseEvent) => partMenu(e, g)}
-              />
-            {/if}
-            <span class="lv-sub lv-meta">{meta}</span>
-          </div>
-          {#if open}
-            {#each g.classes as c (c.gate)}
-              {@const name = nameOf(c)}
-              <div class="lv-row lv-class" data-raised={isRaised(c) || undefined}>
-                <span class="lv-key" title={name}>{name}</span>
-                <span class="lv-sub">
-                  <span class="lv-meta">
-                    {c.from === 'class'
-                      ? 'own level'
-                      : c.from === 'role'
-                        ? 'from its part'
-                        : 'default'}
-                  </span>
-                  <Checkbox
-                    size="sm"
-                    checked={c.stdout}
-                    title="Also print its records in the Terminal"
-                    onchange={(on) => void setLogStdout(target(c), on)}
-                  >
-                    Terminal<span class="gs-visually-hidden">: {name}</span>
-                  </Checkbox>
+          {#if sole}
+            {@render classRow(sole, g)}
+          {:else}
+            <div class="lv-row lv-part" data-raised={g.raised || undefined}>
+              <button
+                type="button"
+                class="lv-toggle"
+                aria-expanded={open}
+                onclick={() => toggle(g)}
+                title={g.role === OTHER ? 'Classes that belong to no part' : `${g.role}: ${meta}`}
+              >
+                <Disclosure {open} />
+                <span class="lv-key" class:plain={g.role === OTHER}>
+                  {#each pieces(g.role) as p, i (i)}{#if i}<wbr />{/if}{p}{/each}
                 </span>
+              </button>
+              {#if g.role !== OTHER}
                 <LevelPicker
-                  level={c.level}
-                  inherited={c.from !== 'class'}
-                  label={`Level for ${name}`}
-                  onChange={(l) => void setLogLevel(target(c), l)}
+                  level={g.level}
+                  label={`Level for part ${g.role}`}
+                  onChange={(l) => void setLogLevel({ role: g.role }, l)}
                 />
                 <IconButton
                   size="sm"
                   tone="panel"
                   icon="ellipsis"
-                  label={`More for ${name}`}
+                  label={`More for part ${g.role}`}
                   aria-haspopup="menu"
-                  onclick={(e: MouseEvent) => classMenu(e, c)}
+                  onclick={(e: MouseEvent) => partMenu(e, g)}
                 />
-              </div>
-            {/each}
+              {/if}
+              <span class="lv-sub lv-meta">{meta}</span>
+            </div>
+            {#if open}
+              {#each g.classes as c (c.gate)}{@render classRow(c, null)}{/each}
+            {/if}
           {/if}
         </div>
       {:else}
@@ -393,8 +432,9 @@
 
 <style>
   .lv-drawer {
-    flex: 0 0 auto;
-    width: min(340px, 100%);
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
     height: 100%;
     min-height: 0;
     display: flex;
@@ -435,6 +475,11 @@
   .grow {
     flex: 1 1 auto;
   }
+  /* Raised (n) reads as a toggle that can be pressed, not a faded one */
+  .lv-toggles :global(.gs-chip:not([aria-pressed='true'])) {
+    opacity: 1;
+    box-shadow: inset 0 0 0 var(--gs-border-width) var(--gs-border);
+  }
   .lv-list {
     flex: 1 1 auto;
     min-height: 0;
@@ -453,6 +498,14 @@
   .lv-class {
     padding-left: calc(var(--gs-space-2) + var(--gs-space-5));
   }
+  /* A part alone with its namesake class: at the parts' indent, past where
+     their disclosure triangle sits */
+  .lv-class.lv-sole {
+    padding-left: calc(var(--gs-space-2) + var(--gs-space-4));
+  }
+  .lv-sole .lv-key {
+    font-weight: var(--gs-font-weight-semibold);
+  }
   .lv-toggle {
     flex: 1 1 auto;
     min-width: 0;
@@ -470,11 +523,11 @@
   .lv-toggle:focus-visible {
     outline: var(--gs-focus-width) solid var(--gs-focus-ring);
   }
+  /* A long name wraps (at its underscores if it must) rather than being cut */
   .lv-key {
+    min-width: 0;
     font-family: var(--gs-font-mono);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .lv-part .lv-sub {
     padding-left: var(--gs-space-4);

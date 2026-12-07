@@ -1,7 +1,7 @@
 // The Logs panel's global actions in the panel's tab strip: the scope
 // control (Live and what it follows, or the held window with a way back),
 // Export and ⋯; and the same actions in the header's folded ⋯ menu.
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import LogsHeaderActions from '@/components/panel-views/logs/LogsHeaderActions.svelte';
 import {
@@ -16,8 +16,8 @@ beforeEach(() => followLive());
 describe('LogsHeaderActions', () => {
   it('says Live and what it follows', async () => {
     const { getByRole } = render(LogsHeaderActions);
-    const scope = getByRole('button', { name: 'Live, last 2 s' });
-    expect(scope.textContent).toContain('Live · last 2 s');
+    const scope = getByRole('button', { name: 'Live, last 10 s' });
+    expect(scope.textContent).toContain('Live · last 10 s');
     setLiveScope(null);
     await waitFor(() => expect(getByRole('button', { name: 'Live, everything' })).toBeTruthy());
   });
@@ -29,6 +29,44 @@ describe('LogsHeaderActions', () => {
     await waitFor(() => expect(container.textContent).toContain('215.04 – 241.10 s (26.1 s)'));
     getByRole('button', { name: 'Back to live' }).click();
     await waitFor(() => expect(logViews.window).toBeNull());
+  });
+
+  it('keeps the scope when narrow: Export goes into More, then the scope shortens', async () => {
+    // jsdom lays nothing out: each part 100 px wide, measured as it shows
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.matches('.logs-scope, .act') ? 100 : 0;
+      },
+    });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private cb: () => void) {}
+        observe() {
+          this.cb();
+        }
+        disconnect() {}
+      },
+    );
+    logViews.window = { t0: 21.5e9, t1: 23.4e9 };
+    logViews.live = false;
+    const { getByRole, queryByRole, container, rerender } = render(LogsHeaderActions, {
+      room: 1000,
+    });
+    onTestFinished(() => {
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
+      vi.unstubAllGlobals();
+    });
+    expect(queryByRole('button', { name: 'Export' })).toBeTruthy();
+    await rerender({ room: 220 });
+    await waitFor(() => expect(queryByRole('button', { name: 'Export' })).toBeNull());
+    expect(container.textContent).toContain('21.500 – 23.400 s (1.90 s)');
+    await rerender({ room: 50 });
+    await waitFor(() => expect(container.textContent).toContain('21.5–23.4 s'));
+    expect(getByRole('button', { name: 'Back to live' })).toBeTruthy();
+    expect(getByRole('button', { name: 'More log actions' })).toBeTruthy();
   });
 
   it('offers Export and More', () => {
@@ -46,7 +84,7 @@ describe('the scope and the folded menu', () => {
   it('lists the live presets, the current one checked, and Back to live when held', () => {
     const items = scopeItems();
     const on = items.filter((i) => 'checked' in i && i.checked).map((i) => 'label' in i && i.label);
-    expect(on).toEqual(['Last 2 s']);
+    expect(on).toEqual(['Last 10 s']);
     expect(items.some((i) => 'label' in i && i.label === 'Back to live')).toBe(false);
     logViews.window = { t0: 0, t1: 1e9 };
     expect(scopeItems().some((i) => 'label' in i && i.label === 'Back to live')).toBe(true);
@@ -55,7 +93,7 @@ describe('the scope and the folded menu', () => {
   it('holds every action for the panel header’s ⋯', () => {
     const labels = logsActionItems().flatMap((i) => ('label' in i ? [i.label] : []));
     expect(labels).toEqual(
-      expect.arrayContaining(['Live: last 2 s', 'Export CSV', 'Storage…', 'Clear records…']),
+      expect.arrayContaining(['Live: last 10 s', 'Export CSV', 'Storage…', 'Clear records…']),
     );
   });
 });

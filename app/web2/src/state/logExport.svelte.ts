@@ -1,13 +1,14 @@
 // The Logs panel's exports of records: CSV, JSON lines and a Perfetto
 // trace of the records the Table's filters select (class, source, event,
-// level and text, as the Table's own query applies them), over the
-// Timeline's window (or all the store holds).
+// level and text, as the Table's own query applies them), over the time
+// every view shows (shownWindow: the held window, or live the newest
+// stretch the scope follows, or everything held under Everything).
 //
 // The store builds the file (LogStore.exportBlob, in the worker), a page of
 // records at a time into a Blob, so a large export neither holds every row
 // on this page nor blocks it; past a moment a toast shows its progress.
 
-import { logViews } from './logViews.svelte';
+import { scopeBounds } from './logViews.svelte';
 import { logStore, logQuery } from './logStore.svelte';
 import { dismissToast, showNotification, toasts } from './toasts.svelte';
 import { saveBlob } from '@/lib/saveBlob';
@@ -28,8 +29,7 @@ const SUFFIX: Record<LogExportFormat, string> = {
 };
 
 // Saves the records the table's filters select of `streams` (by default
-// the streams those filters select) over the timeline's window (or all the
-// store holds)
+// the streams those filters select) over the time the views show
 export async function exportLogs(format: LogExportFormat, streams?: number[]): Promise<void> {
   const meta = logStore.meta;
   if (meta && !streams) streams = filteredStreams(meta);
@@ -37,7 +37,7 @@ export async function exportLogs(format: LogExportFormat, streams?: number[]): P
     showNotification('No records to export', 'error');
     return;
   }
-  const w = logViews.window;
+  const bounds = scopeBounds(meta);
   const started = performance.now();
   let toast = 0;
   // The toast's text, kept current while the export runs
@@ -61,8 +61,7 @@ export async function exportLogs(format: LogExportFormat, streams?: number[]): P
       {
         format,
         streams,
-        t0: w?.t0,
-        t1: w?.t1,
+        ...bounds,
         ...rowFilter(),
         limit: EXPORT_LIMIT,
       },

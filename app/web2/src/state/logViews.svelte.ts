@@ -33,8 +33,9 @@ interface LogViewsState {
   settingsOpen: boolean; // the Levels drawer
   // What the showing view holds, for the panel's status line: a count and
   // what it counts ("records", "arrows", "bars"); null while unknown.  Each
-  // view sets it as its query answers.
-  inView: { count: number; what: string; truncated?: boolean } | null;
+  // view sets it as its query answers.  `total`, when given, is how many
+  // there were before the view cut them ("400 of 546 arrows").
+  inView: { count: number; what: string; truncated?: boolean; total?: number } | null;
 }
 
 export const logViews: LogViewsState = $state({
@@ -42,7 +43,7 @@ export const logViews: LogViewsState = $state({
   window: null,
   live: true,
   liveFit: false,
-  liveSpan: 2e9,
+  liveSpan: 10e9,
   resumeFit: false,
   selection: { span: null, seq: null, stream: null },
   loaded: null,
@@ -70,16 +71,19 @@ export function setLiveScope(span: number | null): void {
   if (span !== null) logViews.liveSpan = span;
 }
 
-// Sets what the showing view holds (the status line)
-export function setInView(count: number, what: string, truncated = false): void {
-  logViews.inView = { count, what, truncated };
+// Sets what the showing view holds (the status line); `total`, when the
+// view drew only some, is how many there were
+export function setInView(count: number, what: string, truncated = false, total?: number): void {
+  logViews.inView =
+    total === undefined ? { count, what, truncated } : { count, what, truncated, total };
 }
 
 // The narrowest window (ns)
 export const MIN_SPAN = 1e3;
 
-// The stretch of newest guest time Live shows (ns)
-export const DEFAULT_LIVE_SPAN = 2e9;
+// The stretch of newest guest time Live shows (ns): every view and the
+// exports cover it (shownWindow)
+export const DEFAULT_LIVE_SPAN = 10e9;
 
 // The window every view shows: the shared one, else (live) every record
 // held under Fit, or the newest liveSpan of records -- the Timeline's, so
@@ -98,6 +102,19 @@ export function shownWindow(
     t1 = t0 + logViews.liveSpan;
   }
   return { t0, t1 };
+}
+
+// The bounds a query of the shown window takes: both ends of a held
+// window; live, its start only (so records newer than the meta count too),
+// or none under Fit (every record held)
+export function scopeBounds(meta: Pick<StoreMeta, 'tmin' | 'tmax'> | null): {
+  t0?: number;
+  t1?: number;
+} {
+  if (logViews.window) return { t0: logViews.window.t0, t1: logViews.window.t1 };
+  if (logViews.liveFit) return {};
+  const w = shownWindow(meta);
+  return w ? { t0: w.t0 } : {};
 }
 
 // The Sequence view's own settings, kept across view switches until

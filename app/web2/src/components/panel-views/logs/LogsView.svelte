@@ -1,12 +1,13 @@
 <script lang="ts">
   // The Logs panel's body: one record store (state/logStore) and four views
   // of it (the Table, the Timeline, the Sequence view and the Pivot).  On
-  // top, the view switcher, the loaded profile and Levels…; under it the
-  // filters every view follows (LogFilterBar); the view; and the status
-  // line (LogStatusLine).  The Levels drawer docks on the right.  The
-  // panel-wide actions (the scope, Export, ⋯) are in the panel's tab strip
-  // (LogsHeaderActions).  Narrow, the switcher becomes a select, the
-  // pickers go behind Filter ▾ and the drawer covers the views.
+  // top, the view switcher, the loaded profile and Levels…, and the
+  // filters every view follows (LogFilterBar): one row in a wide panel,
+  // two otherwise; the view; and the status line (LogStatusLine).  The
+  // Levels drawer docks on the right.  The panel-wide actions (the scope,
+  // Export, ⋯) are in the panel's tab strip (LogsHeaderActions).  Narrow,
+  // the switcher becomes a select, the pickers go behind Filter ▾ and the
+  // drawer covers the views.
   import Button from '@/components/ui/Button.svelte';
   import Badge from '@/components/ui/Badge.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
@@ -41,7 +42,10 @@
   ];
   // Below this width (px) of the views' column, the switcher is a select
   // and the pickers go behind Filter ▾
-  const COMPACT_BELOW = 520;
+  const COMPACT_BELOW = 560;
+  // From this width (px) of the views' column, the top row and the filters
+  // share one row
+  const ONE_ROW_FROM = 1100;
   // Below this width (px) of the body, the drawer covers the views
   const OVERLAY_BELOW = 700;
 
@@ -53,6 +57,7 @@
   let mainW = $state(Infinity);
   const overlay = $derived(bodyW < OVERLAY_BELOW);
   const compact = $derived(mainW < COMPACT_BELOW);
+  const oneRow = $derived(mainW >= ONE_ROW_FROM);
 
   // The body's and the views' column's widths
   $effect(() => {
@@ -134,56 +139,60 @@
 
 <div class="logs-view" bind:this={bodyEl}>
   <div class="logs-main" bind:this={mainEl}>
-    <Toolbar label="Logs" variant="inline" class="logs-bar">
-      {#if compact}
-        <Select
-          size="sm"
-          value={logViews.view}
-          onchange={(e) => setView((e.currentTarget as HTMLSelectElement).value as LogViewName)}
-          aria-label="Logs view"
-        >
-          {#each VIEWS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
-        </Select>
-      {:else}
-        <SegmentedControl
-          options={VIEWS}
-          value={logViews.view}
-          onChange={setView}
-          label="Logs view"
-          size="sm"
-        />
-      {/if}
-      <Button
-        size="sm"
-        onclick={profileMenu}
-        aria-haspopup="menu"
-        aria-label={`Profile: ${profileName ?? 'none'}`}
-        title="Load a ready-made setup for one question: levels, logpoints and view rules"
-      >
-        Profile: {profileName ?? 'none'}<span class="caret" aria-hidden="true">▾</span>
-      </Button>
-      <span class="anchor" bind:this={levelsBtn}>
+    <div class="logs-head" class:one-row={oneRow}>
+      <Toolbar label="Logs" variant="inline" class="logs-bar">
+        {#if compact}
+          <Select
+            size="sm"
+            value={logViews.view}
+            onchange={(e) => setView((e.currentTarget as HTMLSelectElement).value as LogViewName)}
+            aria-label="Logs view"
+          >
+            {#each VIEWS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+          </Select>
+        {:else}
+          <SegmentedControl
+            options={VIEWS}
+            value={logViews.view}
+            onChange={setView}
+            label="Logs view"
+            size="sm"
+          />
+        {/if}
         <Button
           size="sm"
-          class={logViews.settingsOpen ? 'on' : ''}
-          onclick={() => (logViews.settingsOpen = !logViews.settingsOpen)}
-          aria-expanded={logViews.settingsOpen}
-          aria-controls="logs-levels"
-          aria-label={raised ? `Levels, ${raised} raised` : 'Levels'}
-          title="How much each part of the machine records"
+          onclick={profileMenu}
+          aria-haspopup="menu"
+          aria-label={`Profile: ${profileName ?? 'none'}`}
+          title="Load a ready-made setup for one question: levels, logpoints and view rules"
         >
-          Levels…{#if raised}<Badge variant="count" intent="info">{raised}</Badge>{/if}
+          Profile: {profileName ?? 'none'}<span class="caret" aria-hidden="true">▾</span>
         </Button>
-      </span>
-      <input
-        type="file"
-        accept=".json,application/json"
-        hidden
-        bind:this={fileInput}
-        onchange={onFile}
-      />
-    </Toolbar>
-    <LogFilterBar {compact} />
+        <span class="anchor" bind:this={levelsBtn}>
+          <Button
+            size="sm"
+            class={logViews.settingsOpen ? 'on' : ''}
+            onclick={() => (logViews.settingsOpen = !logViews.settingsOpen)}
+            aria-expanded={logViews.settingsOpen}
+            aria-controls="logs-levels"
+            aria-label={raised ? `Levels, ${raised} raised` : 'Levels'}
+            title="How much each part of the machine records"
+          >
+            Levels…{#if raised}<Badge variant="pill" intent="info" class="levels-count">
+                {raised}
+              </Badge>{/if}
+          </Button>
+        </span>
+        <input
+          type="file"
+          accept=".json,application/json"
+          hidden
+          bind:this={fileInput}
+          onchange={onFile}
+        />
+      </Toolbar>
+      <LogFilterBar {compact} />
+    </div>
     <div class="logs-body">
       {#if logViews.view === 'table'}<LogTable />
       {:else if logViews.view === 'timeline'}<LogTimeline />
@@ -217,8 +226,10 @@
     flex-direction: column;
     min-height: 0;
   }
+  /* Exactly the drawer's width, so no strip of the slot shows beside it */
   .drawer-slot {
     flex: 0 0 auto;
+    width: min(340px, 100%);
     display: flex;
     min-height: 0;
   }
@@ -240,8 +251,25 @@
   .anchor {
     display: inline-flex;
   }
-  .anchor :global(.gs-badge) {
-    margin-left: var(--gs-space-1);
+  .anchor :global(.levels-count) {
+    margin-left: var(--gs-space-1-5);
+  }
+  /* Wide: the top row and the filters side by side, one border under both */
+  .logs-head.one-row {
+    display: flex;
+    align-items: stretch;
+    border-bottom: var(--gs-border-width) solid var(--gs-border);
+  }
+  .logs-head.one-row :global(.logs-bar) {
+    flex: none;
+    flex-wrap: nowrap;
+    border-bottom: none;
+  }
+  .logs-head.one-row :global(.log-filters) {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-bottom: none;
+    border-left: var(--gs-border-width) solid var(--gs-border);
   }
   .anchor :global(button.on) {
     color: var(--gs-accent);

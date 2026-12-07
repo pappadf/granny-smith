@@ -55,8 +55,8 @@
   let popOpen = $state(false);
   let filterBtn = $state<HTMLElement | null>(null);
 
-  // Clears every filter (the Clear link)
-  function clear(ev: MouseEvent): void {
+  // Clears every filter (the Clear button, drawn as a link)
+  function clear(ev: Event): void {
     ev.preventDefault();
     resetLogFilter();
   }
@@ -136,7 +136,15 @@
     {@render pickers()}
   {/if}
   {#if anySet}
-    <Link class="clear" onclick={clear} title="Clear every filter">Clear</Link>
+    <Link
+      class="clear"
+      role="button"
+      onclick={clear}
+      onkeydown={(e: KeyboardEvent) => e.key === ' ' && clear(e)}
+      title="Clear every filter"
+    >
+      Clear
+    </Link>
   {/if}
 </div>
 
@@ -154,9 +162,11 @@
 {/if}
 
 <style>
+  /* One row: the controls shrink rather than wrap one of them onto a line
+     of its own (below COMPACT_BELOW the pickers go behind Filter ▾) */
   .log-filters {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--gs-space-1-5);
     padding: var(--gs-space-1) var(--gs-space-2);
@@ -167,13 +177,14 @@
     flex: 0 1 16em;
     min-width: 8em;
   }
-  /* The pickers give way before they wrap: a long source path is cut */
+  /* The pickers give way first: a long source path is cut */
   .log-filters > :global(.gs-select) {
     flex: 0 1 auto;
-    max-width: 14em;
+    min-width: 5em;
+    max-width: 10em;
   }
-  .log-filters.compact {
-    flex-wrap: nowrap;
+  .log-filters :global(.clear) {
+    flex: none;
   }
   .log-filters.compact :global(.text-filter) {
     flex: 1 1 auto;

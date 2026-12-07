@@ -9,6 +9,8 @@ import {
   followLive,
   logViews,
   noteStoreMeta,
+  scopeBounds,
+  setLiveScope,
   setLogWindow,
   shownWindow,
 } from '@/state/logViews.svelte';
@@ -51,5 +53,14 @@ describe('log views window', () => {
     noteStoreMeta({ records: 0 }); // Clear
     expect(logViews.window).toBeNull();
     expect(logViews.live).toBe(true);
+  });
+
+  it('gives queries the bounds of the time shown: live from its start, held both ends', () => {
+    const meta = { tmin: 0, tmax: 30e9 };
+    expect(scopeBounds(meta)).toEqual({ t0: 30e9 - DEFAULT_LIVE_SPAN });
+    setLiveScope(null);
+    expect(scopeBounds(meta)).toEqual({});
+    setLogWindow(1e9, 2e9);
+    expect(scopeBounds(meta)).toEqual({ t0: 1e9, t1: 2e9 });
   });
 });

@@ -44,9 +44,18 @@
       layout.activeTab === 'debug' ||
       layout.activeTab === 'logs',
   );
+  // The header's own side padding and the actions' (learnt with them)
+  let headerPad = $state(0);
+  let actionsPad = $state(0);
+  // The Logs actions never fold whole: their scope control says what every
+  // view covers.  They are told the room they have and fold their own
+  // Export into their ⋯, then shorten the scope (LogsHeaderActions).
+  const logsRoom = $derived(
+    Math.max(0, (ownRow ? headerWidth - headerPad : headerWidth - overhead - tabsMin) - actionsPad),
+  );
   const folded = $derived.by(() => {
     const w = actionWidths[layout.activeTab];
-    if (!hasActions || w === undefined) return false;
+    if (!hasActions || w === undefined || layout.activeTab === 'logs') return false;
     return ownRow ? w > headerWidth : headerWidth - w - overhead < tabsMin;
   });
 
@@ -69,9 +78,14 @@
         !!strip &&
         (el.offsetTop >= strip.offsetTop + strip.offsetHeight ||
           strip.offsetTop >= el.offsetTop + el.offsetHeight);
-      if (strip && !ownRow && headerEl) {
+      const as = getComputedStyle(el);
+      actionsPad = (parseFloat(as.paddingLeft) || 0) + (parseFloat(as.paddingRight) || 0);
+      if (headerEl) {
         const cs = getComputedStyle(headerEl);
-        const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        headerPad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      }
+      if (strip && !ownRow && headerEl) {
+        const pad = headerPad;
         const ms = getComputedStyle(strip);
         overhead = pad + (parseFloat(ms.marginLeft) || 0) + (parseFloat(ms.marginRight) || 0);
       }
@@ -142,7 +156,7 @@
       {:else if layout.activeTab === 'debug'}
         <DebugToolbar />
       {:else if layout.activeTab === 'logs'}
-        <LogsHeaderActions />
+        <LogsHeaderActions room={Number.isFinite(headerWidth) ? logsRoom : Infinity} />
       {/if}
     </div>
   {/if}

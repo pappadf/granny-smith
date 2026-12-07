@@ -56,11 +56,27 @@ export function liveScopeText(): string {
   return `last ${+(logViews.liveSpan / 1e9).toPrecision(3)} s`;
 }
 
-// The scope control's text, accessible name and tooltip
-export function scopeText(): { text: string; label: string; title: string } {
+// A window in few figures, for a narrow tab strip: "21.5–23.4 s"
+export function formatWindowShort(t0: number, t1: number): string {
+  const d = Math.max(0, digitsFor(t1 - t0) - 2);
+  return `${secs(t0, d)}–${secs(t1, d)} s`;
+}
+
+// What the views cover, as the status line says it after a count: "in
+// window", "in the last 10 s", "in all" (Everything)
+export function scopePhrase(): string {
+  if (logViews.window) return 'in window';
+  if (logViews.liveFit) return 'in all';
+  return `in the ${liveScopeText()}`;
+}
+
+// The scope control's text (and its short form, for a narrow strip),
+// accessible name and tooltip
+export function scopeText(): { text: string; short: string; label: string; title: string } {
   const w = logViews.window;
   if (w)
     return {
+      short: formatWindowShort(w.t0, w.t1),
       text: formatWindow(w.t0, w.t1),
       label: `Time window ${formatWindow(w.t0, w.t1).replace('–', 'to')}`,
       title: `Every view shows ${formatWindowPrecise(w.t0, w.t1)}`,
@@ -68,6 +84,7 @@ export function scopeText(): { text: string; label: string; title: string } {
   const live = liveScopeText();
   const shown = shownWindow(logStore.meta);
   return {
+    short: 'Live',
     text: `Live · ${live}`,
     label: `Live, ${live}`,
     title: shown
@@ -106,9 +123,11 @@ export function exportItems(prefix = ''): ContextMenuItem[] {
   ];
 }
 
-// The ⋯ menu: storage and clearing
-export function moreItems(): ContextMenuItem[] {
+// The ⋯ menu: storage and clearing, and Export's formats when the strip
+// is too narrow for the Export button (withExport)
+export function moreItems(withExport = false): ContextMenuItem[] {
   return [
+    ...(withExport ? [...exportItems('Export '), { sep: true as const }] : []),
     { label: 'Storage…', action: () => (logPanel.storageOpen = true) },
     { sep: true },
     { label: 'Clear records…', action: () => void clearRecords() },

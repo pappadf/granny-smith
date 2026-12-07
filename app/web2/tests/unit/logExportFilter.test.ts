@@ -21,6 +21,7 @@ import {
   rowFilter,
 } from '@/components/panel-views/logs/logFilter.svelte';
 import { demoMessages } from '@/logstore/demo';
+import { followLive, setLiveScope, setLogWindow } from '@/state/logViews.svelte';
 
 // Feeds the demo run to the page's store and waits for its meta
 async function feed(): Promise<void> {
@@ -33,6 +34,7 @@ describe('exportLogs', () => {
   afterEach(() => {
     resetLogFilter();
     resetLogStoreForTests();
+    followLive();
     saved.length = 0;
   });
 
@@ -64,5 +66,38 @@ describe('exportLogs', () => {
       .map((l) => JSON.parse(l));
     expect(objs.length).toBeGreaterThan(0);
     expect(objs.every((o) => o.cls === 'scsi_bus')).toBe(true);
+  });
+
+  it('covers the time the views show, live or held', async () => {
+    await feed();
+    const meta = logStore.meta!;
+    const streams = filteredStreams(meta);
+    // Live, the newest 0.1 s
+    setLiveScope(0.1e9);
+    const newest = await logQuery.rows({
+      streams,
+      t0: meta.tmax - 0.1e9,
+      limit: 1e6,
+      anchor: 'start',
+    });
+    const all = await logQuery.rows({ streams, limit: 1e6, anchor: 'start' });
+    expect(newest.length).toBeGreaterThan(0);
+    expect(newest.length).toBeLessThan(all.length);
+    await exportLogs('csv', streams);
+    await vi.waitFor(() => expect(saved.length).toBe(1));
+    expect(saved[0].text.trimEnd().split('\n').length - 1).toBe(newest.length);
+    // A held window
+    const t0 = meta.tmin;
+    const t1 = meta.tmin + 0.05e9;
+    setLogWindow(t0, t1);
+    const held = await logQuery.rows({ streams, t0, t1, limit: 1e6, anchor: 'start' });
+    await exportLogs('csv', streams);
+    await vi.waitFor(() => expect(saved.length).toBe(2));
+    expect(saved[1].text.trimEnd().split('\n').length - 1).toBe(held.length);
+    // Everything
+    setLiveScope(null);
+    await exportLogs('csv', streams);
+    await vi.waitFor(() => expect(saved.length).toBe(3));
+    expect(saved[2].text.trimEnd().split('\n').length - 1).toBe(all.length);
   });
 });
