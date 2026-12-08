@@ -250,7 +250,8 @@ The board model is the chipset skeleton plus the DMA architecture:
   registers on `$10` centres (the controlfb map), 4 MB VRAM as two 2 MB
   banks with the mode-dependent aperture views the sizing probe expects
   (bank 2 shows through at `+$600000`; the framebuffer lives in the
-  `+$800000` half with pixel 0 at +16), the RaDACal byte cells at GC
+  `+$800000` half with pixel 0 at +16 as the Mac OS modes program it --
+  see "Control's pixel 0" below), the RaDACal byte cells at GC
   `+$1B000` (index/cursor/misc/CLUT on `$10` centres; misc `$20` bits 3:2
   = 8/16/32 bpp; misc indices with no modelled function hold what is
   written — MacTest Pro walks a bit through `$22`; in the direct-colour modes the table stays in the DAC
@@ -840,6 +841,39 @@ previously-quiet address space into recoverable transfer errors on a
 boot-critical bridge is not a change to make without a Macintosh ROM ladder
 run to prove it.
 
+### Control's pixel 0, and the 8500's Open Firmware on its own screen
+
+Pixel 0 does not sit at a fixed place after Control's start address.  The
+fetch runs ahead of the display by the pipe delay (register 8, `piped`),
+and controlfb programs it as `heblank - D` with a per-depth, per-mode `D`
+(`piped_diff`: 8 bpp mode 2/3 -> 9/13, 16 bpp mode 1/2 -> 3/5, 32 bpp mode
+0/1 -> 1); with that `D` every mode puts pixel 0 `CTRLFB_OFF` = 16 bytes in,
+behind the 16-byte RaDACal cursor plane of each row.  A smaller gap starts
+the fetch later by the difference in 2-pixel units, and
+`control_pixel0_off` (control.c) models exactly that: 16 bytes, less
+`(D - (heblank - piped)) x 2 px` -- any pair controlfb does not use keeps 16.
+
+The two drivers on this machine show both ends of it.  The Mac OS ROM
+driver's 32 bpp boot mode (mode 0, `piped $48` against `heblank $49`, a gap
+of 1 = `D`) keeps pixel 0 at +16, with a 32-byte row margin in its pitch.
+Open Firmware 1.0.5's own console mode -- 8 bpp, mode 2, pitch 640 (no
+margin), start address 0, the same `piped $48`/`heblank $49` -- has a gap
+of 1 where controlfb has 9: eight units, 16 bytes later, so its pixel 0 is
+the start address itself, which is where the firmware draws.  A model that
+always added 16 showed the firmware's console shifted 16 pixels left, every
+line's first glyph wrapped to the right-hand edge.
+
+**Putting the 8500's Open Firmware on its screen.**  Open Firmware 1.0.5 on
+the 8500 has no `screen` alias, so the factory `output-device screen` does
+not open and `(install-console)` falls back to `ttya` (below) -- the
+firmware's prompt is on the serial port out of the box.  The Control
+display package is there, at `/chaos/control` (`open`, `write`,
+`draw-logo`, `fill-rectangle`, ...), and naming it works:
+`output-device /chaos/control` with `input-device kbd` puts the console on
+the 8500's own display and keyboard.  The firmware never erases the whole
+screen, so the area its text has not reached keeps what VRAM held at power
+on.  `pm8500-of-screen` boots that way and pins pixel 0.
+
 ### The console is the screen
 
 Open Firmware's own `(install-console)` opens whatever `input-device` and
@@ -1090,6 +1124,7 @@ boots twice.
 | `ans-nt-install` | extended, fixture-gated | Windows NT 4.0 PowerPC installed end to end on the 2.26NT ROM from the [powermac-nt-hal](https://github.com/pappadf/powermac-nt-hal) boot floppy — `boot.of` (no NVRAM setting: the floppy switches the machine to little-endian itself), text-mode Setup, NT's restart through Cuda, `bootdisk.of`, GUI Setup — to the installed system's logon screen (rungs N1-N12; without a `product-id.txt` fixture it stops at GUI Setup's Registration page, N10). `NT_EXPORT=<path>` keeps the installed disk |
 | `ans-nt-installed-boot` | extended, gs-test-data | the disk `ans-nt-install` produces (gs-test-data `systems/winnt_4_0_ppc_ans_512mb.img`), cold-booted on the 2.26NT ROM through the boot floppy's `bootdisk.of` to the logon screen, then Ctrl+Alt+Del and a logon as Administrator from the ADB keyboard to the desktop (rungs B1-B5). Needs gs-test-data 9b20396 or later and skips before it |
 | `ans-nt-stock-boot` | extended, gs-test-data | the same boot on the **production 1.1.22 ROM**, the one every Network Server shipped with: since powermac-nt-hal 1741579 (6 November 2026) the floppy's firmware is an XCOFF the ROM's own `xcoff-loader` starts, walks FAT and ISO 9660 itself and reads the disk raw, so the 2.26NT ROM is no longer required. Rungs B1-B5 as above (shared in `lib/nt.lua`), 6.9 G instructions to the desktop against 8.3 G on 2.26NT. Needs gs-test-data 30b6b8e or later |
+| `pm8500-of-screen` | matrix | the 8500's Open Firmware 1.0.5 on its own display and ADB keyboard (`output-device /chaos/control`, `input-device kbd`): the console on Control, pixel 0 at the start address (Control's pipe-delay rule), and a typed `1 2 + .` against a golden |
 | `pm8500-nt-install` | extended, fixture-gated | Windows NT 4.0 PowerPC installed end to end on a **stock Power Macintosh 8500** — the disk at ID 0 and the CD-ROM at ID 3 on MESH, the display its built-in Control, no cards — from the powermac-nt-hal v1.3 floppy, which carries a MESH miniport (`mesh.sys`) and a Control video miniport (`pmctrl.sys`): `boot.of` at Open Firmware 1.0.5, text-mode Setup on Control ("Disk 0 at Id 0 on bus 0 on mesh"), NT's restart through Cuda, `bootdisk.of`, GUI Setup with the display detected as "pmctrl compatible display adapter", and the installed system's logon screen (rungs N1-N12; without a `product-id.txt` fixture it stops at Registration, N10). Shares `ans-nt-install`'s fixture folder. `NT_EXPORT=<path>` keeps the installed disk |
 | `pm8500-nt-installed-boot` | extended, gs-test-data | the disk `pm8500-nt-install` produces (gs-test-data `systems/winnt_4_0_ppc_pm8500_512mb.img`) on a stock 8500, cold-booted through the v1.3 floppy's `bootdisk.of` (`systems/ans_nt_boot_floppy_cf3aa44.img`) off MESH to the logon screen on Control, then Ctrl+Alt+Del and a logon as Administrator from the ADB keyboard to the desktop (rungs B1-B5) |
 | `tnt-pci-scsi-card` | matrix | a Power Macintosh 8500 with a Symbios 53C825A SCSI card in A1 (and its own SCSI bus, `….slot[1].card.bus`) and a Cirrus 54M30 in B1: System 7.6 boots from MESH to a desktop identical to the plain 8500's, the card bus takes drives and survives a checkpoint, a device on that bus without the card is refused, and Open Firmware builds `/bandit/pci1000,3` and `/bandit/pci1013,a0` for the two |

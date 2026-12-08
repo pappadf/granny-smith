@@ -13,6 +13,7 @@
     "ans-nt-installed-boot": 120,
     "pm8500-nt-install": 0,
     "pm8500-nt-installed-boot": 60,
+    "pm8500-of-screen": 20,
     "ans-pci-slots": 0,
     "ans-rom-catalog": 190,
     "ans-rom-ladder": 18,

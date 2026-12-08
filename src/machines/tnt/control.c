@@ -73,6 +73,7 @@ LOG_USE_CATEGORY_NAME("video");
 #define CR_VSBLANK    2 // vertical start blank (end of active, half-lines)
 #define CR_VEBLANK    3 // vertical end blank (display start, half-lines)
 #define CR_VPERIOD    7 // vertical period (half-lines)
+#define CR_PIPED      8 // pipe delay (hardware cursor): where the fetch starts, 2-px units
 #define CR_HPERIOD    9 // horizontal period - 2 (2-px units)
 #define CR_HSBLANK    10 // horizontal start blank (end of active, 2-px units)
 #define CR_HEBLANK    11 // horizontal end blank (display start, 2-px units)
@@ -162,14 +163,49 @@ static void control_refresh_clut(tnt_control_t *c) {
     tnt_fb_refresh_clut(&c->fb, &c->pal, c->rad_ctrl);
 }
 
+// Where pixel 0 sits after the start address: CONTROL_FB_OFF (16) bytes when
+// the pipe delay is programmed as controlfb programs it, less where it is not.
+//
+// The fetch runs ahead of the display by the pipe delay: piped is set to
+// heblank - D, with D a per-depth, per-mode constant (controlfb's piped_diff:
+// 8 bpp mode 2/3 -> 9/13, 16 bpp mode 1/2 -> 3/5, 32 bpp mode 0/1 -> 1), and
+// with that D every mode shows pixel 0 CTRLFB_OFF = 16 bytes in -- the 16
+// bytes ahead of each row that hold the RaDACal cursor plane.  A smaller gap
+// starts the fetch later by the difference, in 2-pixel units: Open Firmware
+// 1.0.5's own console mode (8 bpp, mode 2, pitch 640) programs piped $48
+// against heblank $49, a gap of 1 where controlfb has 9, i.e. 8 units = 16
+// bytes later, and draws its pixel 0 at the start address itself (its
+// rows fill the 640-byte pitch, with no room for a cursor plane).  The Mac OS
+// driver's 32 bpp mode (mode 0, gap 1) keeps the 16.  A depth/mode pair
+// controlfb does not use, or an unprogrammed pipe, keeps the 16.
+static uint32_t control_pixel0_off(const tnt_control_t *c) {
+    uint32_t bpp = depth_bpp(c), mode = c->reg[CR_MODE], d;
+    if (bpp == 8 && (mode == 2 || mode == 3))
+        d = (mode == 2) ? 9u : 13u;
+    else if (bpp == 16 && (mode == 1 || mode == 2))
+        d = (mode == 1) ? 3u : 5u;
+    else if (bpp == 32 && (mode == 0 || mode == 1))
+        d = 1u;
+    else
+        return CONTROL_FB_OFF;
+    uint32_t heblank = c->reg[CR_HEBLANK], piped = c->reg[CR_PIPED];
+    if (piped == 0 || piped >= heblank)
+        return CONTROL_FB_OFF;
+    uint32_t gap = heblank - piped;
+    if (gap >= d)
+        return CONTROL_FB_OFF; // as programmed by controlfb (or more lead: the plane only grows)
+    uint32_t later = (d - gap) * 2u * (bpp / 8u); // bytes the fetch starts later
+    return later >= CONTROL_FB_OFF ? 0u : CONTROL_FB_OFF - later;
+}
+
 // Scan base inside the 4 MB store: the bank the attribute selects (the 2 MB
 // modes; the $40 bit marks the 4 MB interleaved layout at 0), plus the
-// programmed start address and the 16-byte pixel-0 offset.  update() and
+// programmed start address and where pixel 0 sits after it.  update() and
 // compose() must agree on this or the cursor composites over the wrong page.
 static uint32_t control_scan_base(const tnt_control_t *c) {
     uint32_t attr = c->reg[CR_VRAM_ATTR];
     uint32_t base = (!(attr & 0x40u) && (attr & 0x08u)) ? 0x200000u : 0u;
-    return base + c->reg[CR_START_ADDR] + CONTROL_FB_OFF;
+    return base + c->reg[CR_START_ADDR] + control_pixel0_off(c);
 }
 
 // Re-derive the whole descriptor from the register file.  Called on init,
@@ -429,6 +465,7 @@ static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value)
     case CR_VEBLANK:
     case CR_HSBLANK:
     case CR_HEBLANK:
+    case CR_PIPED:
         tnt_control_update(c);
         break;
     case CR_VPERIOD:
