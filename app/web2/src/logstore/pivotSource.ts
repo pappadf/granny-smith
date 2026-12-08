@@ -17,6 +17,7 @@ import {
   type PivotSource,
 } from '@granny-smith/pivot';
 import { displayName, matches, type Match, type Profile } from './profile';
+import { visibleText } from './render';
 import { isTupleField, tupleFields, type Binned } from './rollup';
 import type { Columns } from './store';
 import {
@@ -280,7 +281,9 @@ export class LogPivotSource implements PivotSource {
 
   // A value's display name for a field (or 'source'); missing values as NONE
   private shown(field: string, raw: string): string {
-    return raw === '' ? NONE : displayName(this.profile, field, raw);
+    if (raw === '') return NONE;
+    const named = displayName(this.profile, field, raw);
+    return named === raw ? visibleText(raw) : named;
   }
 
   // The column of an attribute, built once

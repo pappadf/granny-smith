@@ -17,7 +17,13 @@ import {
 } from '@/components/panel-views/logs/timelineDraw';
 import { timeScale } from '@granny-smith/draw';
 import { colorKey, type ColorDomain } from '@/logstore/lanes';
-import { rowYs } from '@/components/panel-views/logs/sequenceDraw';
+import {
+  gutterWidth,
+  MIN_COL,
+  rowYs,
+  sequenceWidth,
+  visibleColumns,
+} from '@/components/panel-views/logs/sequenceDraw';
 import type { TimelineModel } from '@/logstore/lanes';
 import type { SequenceModel, SeqItem } from '@/logstore/sequence';
 
@@ -230,5 +236,110 @@ describe('timeline: state colours and bar labels', () => {
     expect(cut.endsWith('…')).toBe(true);
     expect(s.measureText(cut, style)).toBeLessThanOrEqual(40);
     expect(fitLabel(s, full, 2, style)).toBe('');
+  });
+});
+
+describe('timeline bar labels', () => {
+  // One lane holding bars at the given [t0, t1] with a label each
+  const drawBars = (bars: [number, number, string][], labelW?: string): string => {
+    const model: TimelineModel = {
+      items: bars.map(([t0, t1, label], i) => ({
+        lane: 'a',
+        type: 'bar',
+        t0,
+        t1,
+        color: '',
+        label,
+        level: 0,
+        stream: 1,
+        seq: i,
+        time: t0,
+        values: null,
+        span: i + 1,
+        parent: 0,
+      })),
+      counters: [],
+      markers: [],
+      frames: [],
+      splitValues: new Map(),
+      nest: new Map(),
+      legend: new Map(),
+      domain: { values: new Map(), lanes: [] },
+    };
+    const s = new SvgSurface({ width: 800, height: 200 });
+    drawTimeline(
+      s,
+      {
+        rows: [
+          { kind: 'lane', key: 'a', label: labelW ?? 'a', depth: 1, draw: 'span', group: 'g' },
+        ],
+        model,
+        t0: 0,
+        t1: 1000,
+        selection: { span: null, seq: null },
+        range: null,
+        scrollY: 0,
+      },
+      { theme: lightTheme, legend: false, full: true },
+    );
+    return s.toString();
+  };
+
+  it("stops a bar's label where the next bar on its row starts", () => {
+    // Two long bars, the second starting just after the first: the first's
+    // label has no room left and is left out, never drawn under the second
+    const svg = drawBars([
+      [100, 900, 'treq in'],
+      [110, 900, 'treq out'],
+    ]);
+    expect(svg).toContain('>treq out<');
+    expect(svg).not.toContain('>treq in<');
+    expect(svg).not.toMatch(/>treq[^<]*…</);
+  });
+
+  it('ends a lane label too long for its column in an ellipsis', () => {
+    const svg = drawBars(
+      [[100, 200, 'x']],
+      'machine.scsi.bus.device[0] · cmd · a very long lane name',
+    );
+    expect(svg).toMatch(/>machine[^<]*…</);
+  });
+});
+
+describe('sequence columns', () => {
+  // A model of arrows between the participants given per row
+  const model = (rows: [number, number][]): SequenceModel =>
+    ({
+      participants: [0, 1, 2, 3].map((i) => ({ key: `p${i}`, label: `p${i}` })),
+      items: rows.map(
+        ([from, to], index) => ({ index, from, to, arrow: true, time: index }) as SeqItem,
+      ),
+      activations: [],
+      t0: 0,
+      t1: rows.length,
+    }) as unknown as SequenceModel;
+
+  it('gives columns only to the participants of the arrows in sight', () => {
+    const m = model([
+      [0, 1],
+      [0, 1],
+      [2, 3],
+      [2, 3],
+    ]);
+    const ys = rowYs(m, 'compressed', 0, 0); // 22 apart
+    expect(visibleColumns(m, ys, 0, ys[1] - 10)).toEqual([0, 1]);
+    expect(visibleColumns(m, ys, ys[2] + 25, ys[3] + 10)).toEqual([2, 3]);
+    expect(visibleColumns(m, ys, 0, 100)).toEqual([0, 1, 2, 3]);
+    // Nothing in sight: every column
+    expect(visibleColumns(m, ys, 500, 600)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('sizes the columns to the view, a narrow view with a narrow time column', () => {
+    expect(gutterWidth(340)).toBeLessThan(gutterWidth(900));
+    // Two columns fit 340 px: no wider than the view
+    expect(sequenceWidth(2, 340, gutterWidth(340))).toBe(340);
+    // Many columns past the view: the narrowest each, scrolled sideways
+    expect(sequenceWidth(6, 340, gutterWidth(340))).toBe(gutterWidth(340) + 16 + 6 * MIN_COL);
+    expect(MIN_COL).toBeLessThanOrEqual(90);
   });
 });

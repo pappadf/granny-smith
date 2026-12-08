@@ -309,11 +309,20 @@ export function fitLabel(
 export const LABEL_MIN_W = 40;
 
 // Draws the timeline; `full` draws every row (an export), else the rows
-// below scene.scrollY that fit
+// below scene.scrollY that fit; `minLabelW` keeps the label column at least
+// that wide and `minPlotY` the lanes' top at least that low (the live
+// view's floating toolbar sits in the corner they leave)
 export function drawTimeline(
   s: Surface,
   scene: TimelineScene,
-  o: { theme: Theme; title?: string; legend: boolean; full: boolean },
+  o: {
+    theme: Theme;
+    title?: string;
+    legend: boolean;
+    full: boolean;
+    minLabelW?: number;
+    minPlotY?: number;
+  },
 ): TimelineGeom {
   const theme = o.theme;
   const style = tickStyle(theme);
@@ -334,11 +343,13 @@ export function drawTimeline(
     labelW = Math.max(labelW, w);
   }
   labelW = Math.min(labelW, MAX_LABEL_W, area.w / 3);
+  if (o.minLabelW) labelW = Math.min(Math.max(labelW, o.minLabelW), area.w / 2);
+  const plotY = Math.max(area.y + AXIS_H, o.minPlotY ?? 0);
   const plot: Rect = {
     x: area.x + labelW,
-    y: area.y + AXIS_H,
+    y: plotY,
     w: Math.max(1, area.w - labelW - 16), // room for the last tick label
-    h: Math.max(0, area.h - AXIS_H),
+    h: Math.max(0, area.y + area.h - plotY),
   };
   const x = timeScale([scene.t0, scene.t1], [plot.x, plot.x + plot.w], { unit: 1e-9 });
   const ticks = timeTicks(x, Math.max(2, Math.floor(plot.w / 110)));
@@ -374,7 +385,16 @@ export function drawTimeline(
     const r = g.row;
     if (r.kind === 'group') {
       s.line(area.x, g.y + 0.5, plot.x + plot.w, g.y + 0.5, { stroke: theme.grid });
-      s.text(area.x + 2, g.y + g.h / 2, `${r.collapsed ? '▸' : '▾'} ${r.label}`, {
+      const head = fitLabel(
+        s,
+        `${r.collapsed ? '▸' : '▾'} ${r.label}`,
+        plot.x + plot.w - area.x - 4,
+        {
+          ...style,
+          weight: 'bold',
+        },
+      );
+      s.text(area.x + 2, g.y + g.h / 2, head, {
         ...style,
         weight: 'bold',
         color: theme.foreground,
@@ -383,8 +403,11 @@ export function drawTimeline(
       return;
     }
     if (i % 2 === 1) s.rect(plot.x, g.y, plot.w, g.h, { fill: theme.grid, opacity: 0.35 });
+    // A label too long for the column ends in an ellipsis
+    const lx = area.x + 4 + r.depth * 10;
+    const text = fitLabel(s, r.label, area.x + labelW - 6 - lx, style);
     s.pushClip(area.x, g.y, labelW - 4, g.h);
-    s.text(area.x + 4 + r.depth * 10, g.y + g.h / 2, r.label, {
+    s.text(lx, g.y + g.h / 2, text, {
       ...style,
       color: r.kind === 'frames' || r.idle ? theme.muted : theme.foreground,
       baseline: 'middle',
@@ -398,6 +421,17 @@ export function drawTimeline(
   const [t0, t1] = [scene.t0, scene.t1];
   const sel = scene.selection;
   const accent = scene.accent ?? theme.marker;
+  // Bars' labels, drawn after every bar so a later bar never covers one;
+  // each stops where the next bar on its row starts
+  const barLabels: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    band: string;
+    text: string;
+    color: string;
+  }[] = [];
   for (const it of scene.model.items) {
     const g = byKey.get(it.lane);
     if (!g || it.t1 < t0 || it.t0 > t1 || g.y + g.h < plot.y || g.y > bottom) continue;
@@ -432,19 +466,49 @@ export function drawTimeline(
       w: Math.max(1, xb - xa),
       h: Math.max(2, g.h - 4 - 2 * inset),
     };
-    s.rect(bar.x, bar.y, bar.w, bar.h, { fill, opacity: it.open ? 0.6 : 1 });
+    s.rect(bar.x, bar.y, bar.w, bar.h, {
+      fill,
+      opacity: it.lost ? 0.35 : it.open ? 0.6 : 1,
+      ...(it.lost ? { stroke: own, dash: [3, 2] } : {}),
+    });
     if (selected)
       s.rect(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2, { stroke: accent, lineWidth: 2 });
     marks.push({ ...bar, datum: { kind: 'item', item: it } });
-    if (it.label && bar.h >= theme.fontSize && bar.w >= LABEL_MIN_W) {
-      const text = fitLabel(s, it.label, bar.w - 6, style);
+    barLabels.push({
+      ...bar,
+      band: `${it.lane}\u0001${bar.y}`,
+      text: it.label && bar.h >= theme.fontSize ? it.label : '',
+      color: it.lost ? theme.foreground : contrastText(fill),
+    });
+  }
+  // A label fits between its bar's start and the end of its bar or the
+  // start of the next bar on the same row, whichever comes first
+  const bands = new Map<string, typeof barLabels>();
+  for (const l of barLabels) {
+    const list = bands.get(l.band);
+    if (list) list.push(l);
+    else bands.set(l.band, [l]);
+  }
+  for (const list of bands.values()) {
+    list.sort((p, q) => p.x - q.x);
+    list.forEach((l, i) => {
+      // A bar drawn over this one from the same start hides its label
+      if (!l.text || (i + 1 < list.length && list[i + 1].x === l.x)) return;
+      let room = l.w;
+      for (let k = i + 1; k < list.length; k++)
+        if (list[k].x > l.x) {
+          room = Math.min(room, list[k].x - l.x);
+          break;
+        }
+      if (room < LABEL_MIN_W) return;
+      const text = fitLabel(s, l.text, room - 6, style);
       if (text)
-        s.text(bar.x + 3, bar.y + bar.h / 2, text, {
+        s.text(l.x + 3, l.y + l.h / 2, text, {
           ...style,
-          color: contrastText(fill),
+          color: l.color,
           baseline: 'middle',
         });
-    }
+    });
   }
 
   // Counters: a step line scaled to the lane

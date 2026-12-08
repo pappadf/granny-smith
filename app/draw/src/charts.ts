@@ -35,6 +35,22 @@ export interface ChartOptions {
   background?: boolean;
   // Value label format for axes and cells.
   valueFormat?: (v: number) => string;
+  // The values are whole numbers (counts): the value axis ticks only at
+  // whole numbers.
+  integer?: boolean;
+}
+
+// The value axis's ticks: whole numbers only for integer values (a count
+// of 1 ticks at 0 and 1, not 0.2 apart).
+function valueTicks(scale: Scale, count: number, o: ChartOptions): AxisTick[] {
+  if (!o.integer) return scaleTicks(scale, count);
+  return scale
+    .ticks(count)
+    .filter((v) => Number.isInteger(v))
+    .map((v) => ({
+      pos: scale.map(v),
+      label: o.valueFormat ? o.valueFormat(v) : formatNumber(v, 1),
+    }));
 }
 
 // A named series of values, one per category or x position.
@@ -133,7 +149,7 @@ export function drawBarChart(
   const plot = plotArea(
     s,
     frame.area,
-    scaleTicks(probe, 5),
+    valueTicks(probe, 5, o),
     bandTicks(probeBand, data.categories),
     theme,
     o,
@@ -145,7 +161,7 @@ export function drawBarChart(
     x: plot.x,
     y: plot.y,
     length: plot.h,
-    ticks: scaleTicks(y, 5),
+    ticks: valueTicks(y, 5, o),
     theme,
     grid: plot.w,
     label: o.yLabel,
@@ -260,7 +276,7 @@ export function drawLineChart(
   const labels = categorical ? (data.x as readonly string[]) : [];
   const probeY = linearScale([lo, hi], [frame.area.h, 0], { nice: true, format: o.valueFormat });
   const probeX = categorical ? bandTicks(band, labels) : scaleTicks(makeX([0, frame.area.w]), 6);
-  const plot = plotArea(s, frame.area, scaleTicks(probeY, 5), probeX, theme, o);
+  const plot = plotArea(s, frame.area, valueTicks(probeY, 5, o), probeX, theme, o);
   const y = linearScale(probeY.domain, [plot.y + plot.h, plot.y], { format: o.valueFormat });
   const pband = bandScale(n, [plot.x, plot.x + plot.w], { paddingInner: 0, paddingOuter: 0.5 });
   const xs2 = categorical ? undefined : makeX([plot.x, plot.x + plot.w]);
@@ -271,7 +287,7 @@ export function drawLineChart(
     x: plot.x,
     y: plot.y,
     length: plot.h,
-    ticks: scaleTicks(y, 5),
+    ticks: valueTicks(y, 5, o),
     theme,
     grid: plot.w,
     label: o.yLabel,

@@ -288,4 +288,13 @@ describe('display names in the text', () => {
     const site = { kind: 0, tmpl: 'call {selector}', fields: [field] } as unknown as SiteInfo;
     expect(renderText(site, [3])).toBe('call SCSICmd');
   });
+
+  it('shows the control characters a value carries as escapes, the raw text kept', () => {
+    const app = { name: 'app', type: 0, flags: 0, width: 0, names: [] };
+    expect(displayValue('app', 'Sinder\u0001')).toBe('Sinder\\x01');
+    expect(formatValue(app, 'a\tb\u007f')).toBe('a\\x09b\\x7f');
+    // The exports keep the core's own text
+    expect(formatValue(app, 'Sinder\u0001', true)).toBe('Sinder\u0001');
+    expect(displayValue('app', 'Finder')).toBe('Finder');
+  });
 });

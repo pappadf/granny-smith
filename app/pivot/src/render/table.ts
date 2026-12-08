@@ -47,16 +47,19 @@ export function formatValue(v: number): string {
 }
 
 // The stylesheet of the table renderer; themed through CSS custom properties.
+// The sticky header, footer and totals lay their colour over the view's
+// background, so the rows scrolled under them never show through a
+// translucent (or transparent) header colour.
 export const TABLE_CSS = `
 .pvt-scroll{overflow:auto;height:100%;max-height:100%;position:relative;font-family:var(--pvt-font,var(--pivot-font,system-ui,sans-serif));font-size:var(--pivot-font-size,12px);line-height:1.4;color:var(--pvt-fg,var(--pivot-fg,#1f2328));background:var(--pvt-bg,var(--pivot-bg,#fff))}
 .pvt-table{border-collapse:separate;border-spacing:0;min-width:100%}
 .pvt-table th,.pvt-table td{padding:0 8px;white-space:nowrap;border-right:1px solid var(--pvt-border,var(--pivot-border,#e6e8eb));border-bottom:1px solid var(--pvt-border,var(--pivot-border,#e6e8eb));box-sizing:border-box}
-.pvt-table thead th{position:sticky;background:var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa));z-index:2;text-align:left;font-weight:600}
-.pvt-table tfoot td,.pvt-table tfoot th{position:sticky;bottom:0;background:var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa));z-index:2;font-weight:600}
+.pvt-table thead th{position:sticky;background-color:var(--pvt-bg,var(--pivot-bg,#fff));background-image:linear-gradient(var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa)),var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa)));z-index:2;text-align:left;font-weight:600}
+.pvt-table tfoot td,.pvt-table tfoot th{position:sticky;bottom:0;background-color:var(--pvt-bg,var(--pivot-bg,#fff));background-image:linear-gradient(var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa)),var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa)));z-index:2;font-weight:600}
 .pvt-table th.pvt-axis{color:var(--pvt-muted,var(--pivot-muted,#57606a));font-weight:500;text-align:right}
 .pvt-table th.pvt-row{background:var(--pvt-bg,var(--pivot-bg,#fff));font-weight:500;text-align:left}
 .pvt-table td.pvt-val{text-align:right;font-variant-numeric:tabular-nums}
-.pvt-table td.pvt-total{font-weight:600;background:var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa))}
+.pvt-table td.pvt-total{font-weight:600;background-color:var(--pvt-bg,var(--pivot-bg,#fff));background-image:linear-gradient(var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa)),var(--pvt-head-bg,var(--pivot-head-bg,#f6f8fa)))}
 .pvt-table td.pvt-val[data-row]{cursor:pointer}
 .pvt-table tr.pvt-spacer td{padding:0;border:0}
 .pvt-empty{padding:16px;color:var(--pvt-muted,var(--pivot-muted,#57606a))}

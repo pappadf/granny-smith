@@ -5,7 +5,10 @@
   The pivot view: a drawer of fields (the attributes, folded by default in
   a narrow view), rows and columns (drag and drop or pickers), aggregator
   and renderer pickers, value filters, sorting, derived fields and export,
-  over a table or a chart of the result.
+  over a table or a chart of the result.  In a short view the fields,
+  columns and rows fold behind a Layout disclosure in the toolbar.  A host
+  can give its controls its own part classes and attributes (`parts`), so
+  its skin styles them as its own.
 -->
 <script lang="ts">
   import {
@@ -43,7 +46,7 @@
   } from '../render/chart.js';
   import type { Snippet } from 'svelte';
   import FilterPopup from './FilterPopup.svelte';
-  import type { PivotActions, PivotToolbarSnippet } from './actions.js';
+  import type { PivotActions, PivotParts, PivotToolbarSnippet } from './actions.js';
 
   // Props of the pivot view.
   interface Props {
@@ -66,6 +69,8 @@
     // Show the line under the output counting the records (a host with a
     // status line of its own hides it).
     status?: boolean;
+    // The host's classes and attributes for the controls (see PivotParts).
+    parts?: PivotParts;
   }
 
   let {
@@ -79,10 +84,38 @@
     toolbar,
     toolbarEnd,
     status = true,
+    parts = {},
   }: Props = $props();
+
+  // A part's class names, and its other attributes
+  function partClass(part: Record<string, string> | undefined): string {
+    return part?.class ?? '';
+  }
+  function partAttrs(part: Record<string, string> | undefined): Record<string, string> {
+    if (!part) return {};
+    const { class: _cls, ...rest } = part;
+    void _cls;
+    return rest;
+  }
+  let btnClass = $derived(partClass(parts.button));
+  let btnAttrs = $derived(partAttrs(parts.button));
+  let selClass = $derived(partClass(parts.select));
+  let selAttrs = $derived(partAttrs(parts.select));
+  let wrapClass = $derived(partClass(parts.selectWrap));
+  let wrapAttrs = $derived(partAttrs(parts.selectWrap));
+  let inputClass = $derived(partClass(parts.input));
+  let inputAttrs = $derived(partAttrs(parts.input));
+  let chevronClass = $derived(partClass(parts.chevron));
 
   // Narrower than this, the fields drawer starts folded (px).
   const NARROW = 700;
+  // Shorter than this, the fields, columns and rows fold behind Layout (px):
+  // above the view's least height (320), with room for the table
+  const SHORT = 360;
+  let viewHeight = $state(0);
+  let layoutChoice = $state<boolean | null>(null);
+  let short = $derived(viewHeight > 0 && viewHeight < SHORT);
+  let layoutOpen = $derived(layoutChoice ?? !short);
   // The view's width, and the drawer's state once chosen (null: by width).
   let viewWidth = $state(0);
   let fieldsChoice = $state<boolean | null>(null);
@@ -99,13 +132,33 @@
     if (lastNarrow !== null && n !== lastNarrow) fieldsChoice = null;
     lastNarrow = n;
   });
+  // Likewise crossing the short height forgets the layout's choice.
+  let lastShort: boolean | null = null;
+  $effect(() => {
+    const sh = short;
+    if (lastShort !== null && sh !== lastShort) layoutChoice = null;
+    lastShort = sh;
+  });
+
+  // What the folded layout places: "op × target".
+  let layoutSummary = $derived(
+    [config.rows.join(', '), config.cols.join(', ')].filter(Boolean).join(' × '),
+  );
 
   // Track the view's width (where it can be observed).
   $effect(() => {
     if (!root || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(([entry]) => (viewWidth = entry.contentRect.width));
     ro.observe(root);
-    return () => ro.disconnect();
+    // The height is the room the host gives (the view's own is at least
+    // its minimum height, unless short)
+    const host = root.parentElement;
+    const rh = host ? new ResizeObserver(() => (viewHeight = host.clientHeight)) : null;
+    if (host) rh?.observe(host);
+    return () => {
+      ro.disconnect();
+      rh?.disconnect();
+    };
   });
 
   // Labels of renderers and sort orders.
@@ -412,7 +465,7 @@
 </script>
 
 {#snippet chevron()}
-  <svg class="pvt-chevron" viewBox="0 0 16 16" aria-hidden="true">
+  <svg class="pvt-chevron {chevronClass}" viewBox="0 0 16 16" aria-hidden="true">
     <path
       d="M3.15 5.85l4.5 4.5a.5.5 0 0 0 .7 0l4.5-4.5a.5.5 0 0 0-.7-.7L8 9.29 3.85 5.15a.5.5 0 0 0-.7.7z"
     />
@@ -480,16 +533,18 @@
       <span>{label}</span>
       <button
         type="button"
-        class="pvt-btn pvt-sort"
+        class="pvt-btn pvt-sort {btnClass}"
+        {...btnAttrs}
         title={`Sort ${SORT_WORDS[config.sort[zone]]}; click to change`}
         aria-label={`Sort ${zone}`}
         onclick={() => cycleSort(zone)}
       >
         {SORT_LABELS[config.sort[zone]]}
       </button>
-      <span class="pvt-select">
+      <span class="pvt-select {wrapClass}" {...wrapAttrs}>
         <select
-          class="pvt-add"
+          class="pvt-add {selClass}"
+          {...selAttrs}
           aria-label={`Add attribute to ${zone}`}
           value=""
           onchange={(e) => {
@@ -524,12 +579,20 @@
   </div>
 {/snippet}
 
-<div class="pvt" class:pvt-dark={theme === 'dark'} class:pvt-narrow={narrow} bind:this={root}>
+<div
+  class="pvt"
+  class:pvt-dark={theme === 'dark'}
+  class:pvt-narrow={narrow}
+  class:pvt-short={short}
+  bind:this={root}
+>
   <div class="pvt-toolbar" role="toolbar" aria-label="Pivot">
     <label>
       Show
-      <span class="pvt-select">
+      <span class="pvt-select {wrapClass}" {...wrapAttrs}>
         <select
+          class={selClass}
+          {...selAttrs}
           aria-label="Renderer"
           value={config.renderer}
           onchange={(e) => update({ renderer: e.currentTarget.value as RendererName })}
@@ -540,8 +603,10 @@
     </label>
     <label>
       of
-      <span class="pvt-select">
+      <span class="pvt-select {wrapClass}" {...wrapAttrs}>
         <select
+          class={selClass}
+          {...selAttrs}
           aria-label="Aggregator"
           value={config.aggregator.name}
           onchange={(e) => setAggregator(e.currentTarget.value)}
@@ -551,8 +616,10 @@
       </span>
     </label>
     {#if agg && agg.input !== 'none'}
-      <span class="pvt-select">
+      <span class="pvt-select {wrapClass}" {...wrapAttrs}>
         <select
+          class={selClass}
+          {...selAttrs}
           aria-label="Aggregated attribute"
           value={config.aggregator.attr ?? ''}
           onchange={(e) =>
@@ -563,27 +630,64 @@
       </span>
     {/if}
     {@render toolbarStart?.(actions)}
+    {#if short}
+      <button
+        type="button"
+        class="pvt-btn pvt-layout {btnClass}"
+        {...btnAttrs}
+        aria-expanded={layoutOpen}
+        aria-controls="pvt-layout"
+        title={layoutOpen
+          ? 'Hide the fields, columns and rows'
+          : 'Show the fields, columns and rows to rearrange the table'}
+        onclick={() => (layoutChoice = !layoutOpen)}
+      >
+        <span class="pvt-layout-sum">
+          {layoutSummary && !layoutOpen ? `Layout: ${layoutSummary}` : 'Layout'}
+        </span>
+        <span aria-hidden="true">{layoutOpen ? '▴' : '▾'}</span>
+      </button>
+    {/if}
     <span class="pvt-spacer"></span>
     {#if exports}
-      <button type="button" class="pvt-btn" onclick={exportCsv} disabled={!outcome.result}>
+      <button
+        type="button"
+        class="pvt-btn {btnClass}"
+        {...btnAttrs}
+        onclick={exportCsv}
+        disabled={!outcome.result}
+      >
         CSV
       </button>
-      <button type="button" class="pvt-btn" onclick={exportSvgFile} disabled={!outcome.result}>
+      <button
+        type="button"
+        class="pvt-btn {btnClass}"
+        {...btnAttrs}
+        onclick={exportSvgFile}
+        disabled={!outcome.result}
+      >
         SVG
       </button>
-      <button type="button" class="pvt-btn" onclick={exportPngFile} disabled={!outcome.result}>
+      <button
+        type="button"
+        class="pvt-btn {btnClass}"
+        {...btnAttrs}
+        onclick={exportPngFile}
+        disabled={!outcome.result}
+      >
         PNG
       </button>
     {/if}
     {@render toolbarTail?.(actions)}
   </div>
 
-  <div class="pvt-body">
-    <div class="pvt-side" class:pvt-folded={!fieldsOpen}>
+  <div class="pvt-body" class:pvt-layout-closed={!layoutOpen}>
+    <div class="pvt-side" class:pvt-folded={!fieldsOpen} id="pvt-layout">
       <div class="pvt-zone-head">
         <button
           type="button"
-          class="pvt-btn pvt-drawer"
+          class="pvt-btn pvt-drawer {btnClass}"
+          {...btnAttrs}
           aria-label="Fields"
           aria-expanded={fieldsOpen}
           aria-controls="pvt-fields"
@@ -595,7 +699,8 @@
         {#if fieldsOpen}
           <button
             type="button"
-            class="pvt-btn"
+            class="pvt-btn {btnClass}"
+            {...btnAttrs}
             aria-expanded={deriveOpen}
             title="Add a field computed from another (a time bin, a mapping of values)"
             onclick={() => (deriveOpen = !deriveOpen)}
@@ -612,27 +717,46 @@
             addDerived();
           }}
         >
-          <span class="pvt-select">
-            <select aria-label="Derived function" bind:value={deriveFn}>
+          <span class="pvt-select {wrapClass}" {...wrapAttrs}>
+            <select
+              class={selClass}
+              {...selAttrs}
+              aria-label="Derived function"
+              bind:value={deriveFn}
+            >
               {#each listDerived() as f (f)}<option value={f}>
                   {getDerived(f)?.label ?? f}
                 </option>{/each}
             </select>{@render chevron()}
           </span>
-          <span class="pvt-select">
-            <select aria-label="Derived input" bind:value={deriveAttr}>
+          <span class="pvt-select {wrapClass}" {...wrapAttrs}>
+            <select
+              class={selClass}
+              {...selAttrs}
+              aria-label="Derived input"
+              bind:value={deriveAttr}
+            >
               {#each deriveInputs as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
             </select>{@render chevron()}
           </span>
           {#each deriveFnInfo?.params ?? [] as p (p.name)}
             <input
+              class={inputClass}
+              {...inputAttrs}
               aria-label={p.label ?? p.name}
               placeholder={`${p.label ?? p.name}${p.type === 'map' ? ' (JSON)' : ''}`}
               value={deriveParams[p.name] ?? (p.default !== undefined ? String(p.default) : '')}
               oninput={(e) => (deriveParams = { ...deriveParams, [p.name]: e.currentTarget.value })}
             />
           {/each}
-          <button type="submit" class="pvt-btn pvt-primary">Add</button>
+          <button
+            type="submit"
+            class="pvt-btn pvt-primary {btnClass}"
+            {...btnAttrs}
+            data-variant="primary"
+          >
+            Add
+          </button>
         </form>
       {/if}
       <ul
@@ -653,8 +777,10 @@
     </div>
 
     <div class="pvt-main">
-      {@render axisZone('cols', 'Columns')}
-      {@render axisZone('rows', 'Rows')}
+      {#if layoutOpen}
+        {@render axisZone('cols', 'Columns')}
+        {@render axisZone('rows', 'Rows')}
+      {/if}
       <div class="pvt-output">
         {#if outcome.error}
           <div class="pvt-error" role="alert">{outcome.error}</div>
@@ -760,6 +886,36 @@
   }
   .pvt-spacer {
     flex: 1;
+  }
+  /* Short: no room kept for what is folded, the layout drawn above the
+     output when opened, the output taking what is left. */
+  .pvt.pvt-short {
+    min-height: 0;
+  }
+  .pvt-short .pvt-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .pvt-short .pvt-side {
+    width: auto;
+  }
+  .pvt-short .pvt-unused {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .pvt-short .pvt-output {
+    min-height: 0;
+  }
+  .pvt-short .pvt-body:not(.pvt-layout-closed) .pvt-output {
+    min-height: 120px;
+  }
+  .pvt-layout-closed .pvt-side {
+    display: none;
+  }
+  .pvt-layout-sum {
+    max-width: 20em;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* Controls: selects, inputs and buttons share one look. */
