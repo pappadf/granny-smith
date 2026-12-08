@@ -20,15 +20,28 @@ Logging is set by **class** (the object model's class: `scsi_bus`,
 
 | Term | Meaning |
 |---|---|
-| **gate** | a small struct, defined beside the class it logs for: the level every site of the class compares against, and its sink settings. Code serving several classes (the floppy controller for `iwm`, `swim`, `swim3` and `new_age`) has one *shared* gate carrying all their names. |
-| **class** | the object-model class a gate logs for. A record's class is a class of the gate it passed, one `log.set class=` takes: its source's class when that is one of the gate's classes (a `ppc604` on the shared `ppc601`/`ppc604`/`ppc750` gate), else the gate's first. The source's own class never names a record: the bus logs `select`, `cmd` and `done` on the SCSI target's bay (class `scsi_device`), and the records are `scsi_bus`'s |
-| **role** | a tag on a gate naming what the class is on any machine (`scsi_controller` for the 5380, the 53C96 and the MESH) |
+| **gate** | a small struct beside the class it logs for: the level its sites compare against, and its sinks |
+| **class** | the object-model class a gate logs for; one `log.set class=` takes |
+| **role** | a tag on a gate naming what the class is on any machine (`scsi_controller`) |
 | **site** | one `LOG(...)` call, or one declared event; numbered per epoch the first time it emits |
 | **source** | the object a record was emitted on (`LOG_OBJ`, `log_event(..., obj, ...)`); numbered per epoch |
 | **event** | a declared record type: a name, a kind, typed fields and a text template (`LOG_EVENT`) |
-| **kind** | what an event is, so a view can draw it without knowing it: `instant`, `begin`/`end` (a span), `state` (holds until the next change), `counter` |
+| **kind** | how a view draws an event: `instant`, `begin`/`end` (a span), `state`, `counter` |
 | **span** | the id a `begin` takes and its `end` repeats; any record may name a **parent** span it runs inside |
-| **epoch** | one machine's life: a new one starts at start-up and at each machine replacement (`system_replace_begin`): a boot, and a `checkpoint.load` too, which builds the saved machine in place of the running one; ids restart, the web UI clears its store |
+| **epoch** | one machine's life, from start-up or a machine replacement to the next |
+
+- **Shared gates.** Code serving several classes (the floppy controller for `iwm`, `swim`, `swim3` and
+  `new_age`) has one *shared* gate carrying all their names.
+- **A record's class** is a class of the gate it passed: its source's class when that is one of the
+  gate's classes (a `ppc604` on the shared `ppc601`/`ppc604`/`ppc750` gate), else the gate's first. The
+  source's own class never names a record: the bus logs `select`, `cmd` and `done` on the SCSI target's
+  bay (class `scsi_device`), and the records are `scsi_bus`'s.
+- **Roles.** `scsi_controller` is carried by the 53C96 (`ncr53c96`), the MESH (`mesh`) and the 53C825
+  (`sym53c825`). The 5380 has no gate of its own: `scsi.c` logs as `scsi_bus` (`LOG_USE_CLASS(scsi_bus)`).
+- **Epochs.** A new epoch starts at start-up and at each machine replacement (`system_replace_begin`):
+  a boot, and a `checkpoint.load` too, which builds the saved machine in place of the running one. A
+  restart is not a replacement. Site and source ids restart with each epoch, and the web UI clears its
+  store.
 
 
 ## Declaring a class's gate
@@ -95,10 +108,13 @@ log_event_end(&scsi_ev_done, bus_obj, span, target, initiator, status, key, asc,
   a NULL-terminated name table), `F_STR`, `F_BYTES` (a pointer then a
   `size_t` length). Values follow in declaration order.
 - **Options** (`LOG_EVENT_EX`): `.value` — the field a `state` or
-  `counter` holds; `.duration` — a field holding a duration in guest ns
-  (an `instant` with one is drawn as a bar: a LocalTalk frame's time on the
-  wire); `.from`/`.to` — the fields naming the sender and receiver of a
-  message, which the Sequence view draws as an arrow; `.doc`.
+  `counter` holds; `.duration` — a field holding a duration in ns, which
+  the Timeline draws as a bar from the record's time; `.from`/`.to` — the
+  fields naming the sender and receiver of a message, which the Sequence
+  view draws as an arrow; `.doc`. Two events have a `.duration` today:
+  `atalk_llap frame`'s `wire_ns` is guest time (the frame's time on the
+  wire), but `scsi_bus data`'s `host_ns` is *host* time spent in storage,
+  so its bar is host time laid on the guest-time axis.
 - **Emitting:** `log_event(ev, src, ...)` (a `begin` returns its new span
   id); `log_event_in(ev, src, parent, ...)` inside a parent span;
   `log_event_end(ev, src, span, ...)`; `log_event_span(ev, src, span,
@@ -127,28 +143,38 @@ text.
   READ that fails in storage reports 0; an initiator that stops early, as
   the Plus ROM does after 256 bytes of block 0, fewer), while a `data`
   record is what the target staged from or to storage.
-- AppleTalk: AFP `call` and `done` carry `src`/`dst` (the workstation's
-  node and the server's, as ASP's do). Spans nest from the top: an AFP
-  `call` is the outermost; the ASP `cmd` carrying it names it as parent;
-  the ATP transactions carrying the command (its request's `treq`, a
-  write's WriteContinue) name the `cmd`; the frames and datagrams of a
-  transaction, both ways, name the `treq`. A lower layer's record comes
-  first on the wire, so its parent's id is taken before the upper span
-  opens: an inbound frame takes its new request's span when the frame is
-  logged; before the `treq` is written ATP asks the socket's handler
-  (`atp_socket_handler_t.log_parent`), and ASP takes the `cmd`'s id for a
-  Command or Write; when ASP opens the `cmd` its client (AFP) gives the
-  `call`'s id (`asp_client_t.call_span`), and AFP opens its call with it
-  (`asp_command_call_span`), a refused one included. A child can thus
-  precede its parent in the stream; consumers match by id. A deferred
-  command's replays repeat its call's id. A lapRTS and its lapCTS name the
-  transaction of the frame they clear: ours, the queued frame's; a node's
-  RTS to us, the one its frame will carry, decided when the RTS arrives
-  (a request of ours to that node awaiting its response, a response of
-  ours whose release it owes, else a span reserved for the request the
-  frame opens). A frame that turns out to be none of those (an ADSP
-  datagram, a retransmission) leaves its RTS and CTS naming a span that
-  never opens, as does a write whose data never came (its call never
+- AppleTalk, the fields: AFP `call` and `done` carry `src`/`dst` (the
+  workstation's node and the server's, as ASP's do).
+- AppleTalk, the nesting. Spans nest from the top: an AFP `call` is the
+  outermost; the ASP `cmd` carrying it names it as parent; the ATP
+  transactions carrying the command (its request's `treq`, a write's
+  WriteContinue) name the `cmd`; the frames and datagrams of a
+  transaction, both ways, name the `treq`.
+- AppleTalk, the durations. An ATP, ASP or AFP span begins when its
+  request goes out and ends when its response completes, so the Timeline
+  draws it with its real length and the frames of the exchange fall inside
+  it.
+- AppleTalk, the ids. A lower layer's record comes first on the wire, so
+  its parent's id is taken before the upper span opens:
+  - an inbound frame takes its new request's span when the frame is
+    logged;
+  - before the `treq` is written, ATP asks the socket's handler
+    (`atp_socket_handler_t.log_parent`), and ASP takes the `cmd`'s id for
+    a Command or Write;
+  - when ASP opens the `cmd`, its client (AFP) gives the `call`'s id
+    (`asp_client_t.call_span`), and AFP opens its call with it
+    (`asp_command_call_span`), a refused one included.
+
+  A child can thus precede its parent in the stream; consumers match by
+  id. A deferred command's replays repeat its call's id.
+- AppleTalk, RTS and CTS. A lapRTS and its lapCTS name the transaction of
+  the frame they clear. For ours, that is the queued frame's. For a node's
+  RTS to us, it is the one its frame will carry, decided when the RTS
+  arrives: a request of ours to that node awaiting its response, a
+  response of ours whose release it owes, else a span reserved for the
+  request the frame opens. A frame that turns out to be none of those (an
+  ADSP datagram, a retransmission) leaves its RTS and CTS naming a span
+  that never opens, as does a write whose data never came (its call never
   runs).
 - `host_mouse`: `mouse` is a button (`down`/`up`, level 2) at the
   pointer's position: the guest's cursor (`MTemp`) while Mac OS runs,
@@ -252,7 +278,10 @@ string: the terminal shows it as a command's result, and a caller through
 
 - **One of `class=`, `role=` or `path=`.** A class setting overrides its
   role's. A path is expanded when set into class settings for every class
-  with a gate under it. An unknown class or role is an error.
+  with a gate under it; it may index a collection
+  (`machine.scsi.bus.device[0]`). An unknown class or role is an error.
+- **All or nothing.** A `log.set` that fails (a bad argument, a file that
+  cannot be opened) changes nothing.
 - **Options:** `level=` (a non-negative integer, or `inherit` to remove
   the setting's level), `stdout=` (print to the console; on by default),
   `file=` (append to a path; `off` closes it), `format=text|jsonl` (the
@@ -265,14 +294,20 @@ string: the terminal shows it as a command's result, and a caller through
   the filters; the web UI calls it when the user shuts the machine down
   (`bus/boot.ts`), so the next machine starts quiet.
 - **`log.filter(path)`** limits every class with an object under the path
-  to records whose source is under it (repeatable); with no path it clears
-  every filter. Each machine replacement clears it.
-- **`log.levels([all])`** returns `{gates, filters}`: each gate's name,
-  classes, role, level, where the level came from (`default`, `role` or
-  `class`), its sinks and whether a filter applies. Without `all` only the
-  gates with a setting or a level above 0.
+  to records whose source is under it (repeatable); the path may index a
+  collection (`machine.scsi.bus.device[0]`). With no path it clears every
+  filter. Each machine replacement clears it.
+- **`log.levels([all])`** returns `{gates, roles, filters}`. Each gate has
+  `gate` (its name), `classes`, `role`, `level`, `from` (where the level
+  came from: `default`, `role` or `class`), its sinks (`stdout`, `file`,
+  `format`, `ts`, `pc`), `filtered` (whether a filter applies) and
+  `present` (whether the running machine has an object of its classes).
+  `roles` lists the role settings, `filters` the `log.filter` paths.
+  Without `all`, only the gates with a setting or a level above 0.
 - `log.classes`, `log.roles` and `log.epoch` list the classes with a gate,
-  the roles, and the current epoch.
+  the roles, and the current epoch: 1 before the first machine, one more
+  at each machine replacement (a boot, a `checkpoint.load`), unchanged by
+  a restart.
 
 
 ## Sinks
@@ -281,13 +316,23 @@ A record that passes its gate goes to:
 
 1. **The console** (when `stdout`): a text line
    `[class path] level [@instr] [PC=...] text`, e.g.
-   `[scsi_bus machine.scsi.bus] 3 READ lba=0x00001234 len=8`. In the browser
-   the line travels on the event ring (`log:print`) to the Terminal.
+   `[scsi_bus machine.scsi.bus.device[0]] 3 READ(10) target=0 lun=0 lba=1372 blocks=62`.
+   In the browser the line travels on the event ring (`log:print`) to the
+   Terminal.
 2. **A file** (`file=`): the same text line, or one JSON object per
-   record with `format=jsonl`:
-   `{"t":…,"i":…,"pc":"0x…","src":"machine.scsi.bus","cls":"scsi_bus","site":"core/peripherals/scsi_bus.c:812","ev":"cmd","lv":3,"span":7,"f":{"op":"READ",…}}`;
-   a free-text record has `"msg"` instead of `"f"`. Each new epoch writes
-   `{"epoch":n}` to every JSON-lines file.
+   record with `format=jsonl`. A `cmd` is logged on the target's bay, so
+   its `src` is `device[n]`:
+
+   ```json
+   {"t":44672658803.1,"i":34750649,"pc":"0x00417394","src":"machine.scsi.bus.device[0]","cls":"scsi_bus",
+    "site":"core/peripherals/scsi_bus.c:127","ev":"cmd","lv":3,"span":788,
+    "f":{"initiator":7,"target":0,"lun":0,"op":"READ(10)","lba":271,"blocks":1,"cdb":"28000000010f00000100"}}
+   ```
+
+   (one line in the file). A free-text record has `"msg"` in place of
+   `"ev"` and `"f"`. Each new epoch writes `{"epoch":n}` to every
+   JSON-lines file. Writes are buffered: a file is flushed periodically,
+   and when its sink closes (`file=off`) or the machine stops.
 3. **The record sink** (`log_set_record_sink`): in the browser,
    `log_wire.c` encodes each record as flat binary messages on the mailbox's
    event ring, defining each site and source once per epoch before their
@@ -302,9 +347,17 @@ its bytes padded to 4 (`log_wire.h`):
 | Message | Layout |
 |---|---|
 | EPOCH | `{type=1, epoch}` |
-| SITE | `{type=2, id, level, kind, nfields, line}` + file, class, event, template, value, duration, from, to; then per field `{type, flags \| width << 8, nnames}` + name + the enum names; then `{nclasses}` + the gate's class names. A free-text site has kind 255 and no fields. Its class is the gate's first class. |
-| SOURCE | `{type=3, id}` + path, class. Its class is the source object's own (`scsi_device` for a target's bay), which may differ from the class of the records emitted on it; it describes the object, not the records. |
-| RECORD | `{type=4, site, source, span, parent, level, pc, instr lo, instr hi, time_ns (f64)}` + a free-text record's text, or one value per field: numbers 8 bytes, STR and BYTES as strings |
+| SITE | `{type=2, id, level, kind, nfields, line}` + strings, fields and classes (below) |
+| SOURCE | `{type=3, id}` + path, class |
+| RECORD | `{type=4, site, source, span, parent, level, pc, instr lo, instr hi, time_ns (f64)}` + values |
+
+- **SITE** strings: file, class, event, template, value, duration, from, to. Then per field
+  `{type, flags | width << 8, nnames}` + name + the enum names; then `{nclasses}` + the gate's class
+  names. A free-text site has kind 255 and no fields. Its class is the gate's first class.
+- **SOURCE**: its class is the source object's own (`scsi_device` for a target's bay), which may differ
+  from the class of the records emitted on it; it describes the object, not the records.
+- **RECORD** values: a free-text record's text, or one value per field: numbers 8 bytes, STR and BYTES as
+  strings.
 
 A record's class, as the text and JSON-lines sinks give it and as the
 page computes it: the SOURCE's class when it is one of the SITE's
@@ -315,21 +368,31 @@ exceptions are `ppc604`'s and the bus's records on a target's bay are
 
 ## Logpoints
 
-A logpoint is an object (`machine.debug.logpoints.entries[id]`) of class
-`logpoint`, and each one is its own source. Its records are events whose
-name is the logpoint's `name` (default `logpoint`):
+A logpoint is an object of class `logpoint`, addressed as
+`machine.debug.logpoints.entries[id]`, and each one is its own source; as a
+source its path is `machine.debug.logpoints[id]` (the same id), which is
+what records, the panel's Sources filter and exports show. Its records are
+events whose name is the logpoint's `name` (default `logpoint`):
 
 ```
-machine.debug.logpoints.add addr=0x40a2c8 name=scsi_call call=true fields={selector="${gs.mem(machine.cpu.a7 + 4, 2)}"}
-machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state field=task message="${gs.fourcc($value)}"
+machine.debug.logpoints.add 0x40a2c8 name=scsi_call call=true fields={selector="${gs.mem(machine.cpu.a7 + 4, 2)}"}
+machine.debug.logpoints.add 0x910 mode=write width=l name=task kind=state field=task fields={task="${gs.fourcc(value)}"}
 ```
 
 - Fields: `access`, `addr`, `value`, `size`, `pc`, `message`, then the
   user's `fields=` (each a template, evaluated at the hit).
-- `kind=instant|state|counter` (with `field=` naming the value);
-  `level=` (0..99, recorded on each record); `sample=n` emits every n-th hit; `call=true` makes a pc
+- `kind=instant|state|counter`, with `field=` naming the field that holds
+  the value: one of the `fields=` names, or an intrinsic one (`value`,
+  `addr`, `size`, `pc`); anything else is refused with `field='x' is not
+  one of the logpoint's fields`. `level=` (0..99, recorded on each
+  record); `sample=n` emits every n-th hit; `call=true` makes a pc
   logpoint a `begin` and adds an `end` ("return {addr}") at the return
-  address, so a guest call becomes a span.
+  address, so a guest call becomes a span. The watch options are
+  `mode=pc|read|write|rw`, `width=b|w|l`, `end=` (an inclusive range),
+  `value=` (memory modes: only that value) and `space=logical|physical`.
+- Entries are listed by `machine.debug.logpoints.entries`, removed by
+  `entries[id].remove` or `machine.debug.logpoints.clear`. They belong to
+  the machine: a new epoch starts with none.
 - **Logpoints record by default.** Adding one is itself the request to
   record, so the `logpoint` gate's default level is `LOG_LEVEL_ALL` (99),
   above every logpoint's own `level=`: no `log.set` is needed.
@@ -345,16 +408,17 @@ machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state 
   hit's own. `add` compiles each template (`gs_lua_template_check`) and
   refuses one that does not compile (`logpoints.add: field 'a' does not
   compile: ...`); what fails only when it runs (a nil index) reads as
-  `error: <why>` in that field of the record. `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest
-  structures (`docs/internals/core/lua/lua.md`).
+  `error: <why>` in that field of the record. `${value:08x}` formats
+  (`${$value:08x}` reads the same). `gs.fourcc`, `gs.pstr`, `gs.cstr` and
+  `gs.mem` read guest structures (`docs/internals/core/lua/lua.md`).
 - `machine.debug.exceptions` keeps the CPU's exception ring; with
   the CPU's class at level 3 (`log.set class=m68030 level=3`; the classes
   are `m68000` ... `m68040`, and `ppc601`, `ppc604` and `ppc750`, which
   share the `ppc_cpu` gate: setting any of them sets all three) every
   exception is also an `exception` event, and every change of the
-  interrupt level an `irq` state. A 68K exception's text names the frame
-  format, the access and the fault address only for a bus or address
-  error (`fault`); the `fmt`, `rw` and `addr` fields are always there.
+  interrupt level an `irq` state. A 68K exception's fault fields (the
+  frame format, the access and the fault address) are filled in, and
+  named in its text, only for a bus or address error.
 
 
 ## The web UI
@@ -382,9 +446,22 @@ drawn by kind; density from rollups when zoomed out; markers; a frame
 lane), a **Sequence** view (participants from `from`/`to`, nesting by
 parent span) and a **Pivot**. **Profiles** (JSON, in
 `app/web2/src/logstore/profiles/`) carry the levels, logpoints, display
-names and view rules a question needs; loading one sets them up,
-unloading removes them. Exports: CSV, JSON lines, Perfetto trace JSON,
-and SVG/PNG of any chart.
+names and view rules a question needs (`profile.ts`,
+`state/logProfiles.svelte.ts`):
+
+- Loading sets the levels at once with `stdout=false` (and the `logpoint`
+  class's too when the profile has logpoints), and installs the logpoints
+  for the running model; on each new epoch they are installed again.
+- A `{trap}` logpoint waits until `machine.debug.mac.os` is true and the
+  trap has a handler, then goes on the handler; a later patch of the trap
+  moves it. A sync every 2 s catches both.
+- Unloading removes the logpoints it installed (on the epoch it installed
+  them on) and gives each level setting back its earlier own level (or
+  `inherit`) and its earlier `stdout`.
+- Loads, waits and failures are reported as toasts.
+
+Exports: CSV, JSON lines, Perfetto trace JSON, and SVG/PNG of any chart.
+The panel's own filters are cleared at each new epoch.
 
 
 ## Implementation

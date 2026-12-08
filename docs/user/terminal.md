@@ -15,8 +15,9 @@ things, and the only way to do some.
   and setting as a tree, with a one-line description. Click an entry to
   see its usage.
 - Results print below the command. A command that only does something,
-  such as `echo`, `ls`, `mkdir` or `log.set`, prints nothing more when it
-  succeeds; when it fails, the reason is printed.
+  such as `echo`, `ls` or `mkdir`, prints nothing more when it succeeds;
+  `log.set` prints a summary line for each class it changed. When a command
+  fails, the reason is printed.
 
 | Keys | Does |
 |---|---|
@@ -119,7 +120,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `machine.input.mouse.move x y "global"`, `machine.input.mouse.click true` | Move the Mac's pointer, press the button |
 | `machine.printer.connection = "serial-b"` | Connect the ImageWriter ([Printing](printing.md)) |
 | `appletalk.afp.volumes.add "<name>" "<folder>"` | Share another folder with the Mac as an AppleShare volume |
-| `log.set <category> <level>` | Turn up logging for one area, shown in the Logs panel ([Debugger and logs](debugger.md)) |
+| `log.set class=scsi_bus level=3` | Raise a class's log level (or a role's, or a path's) ([Logs](logs.md) §5.2) |
 
 ## 4. Saving a screenshot to your computer
 

@@ -108,7 +108,7 @@ display to resize it.
 | **Images** | Your stored ROMs and disk images by kind; insert, eject, rename, download, delete | [Disks and images](disks-and-images.md) §4 |
 | **Checkpoints** | Saved machines: create, load, rename, delete | [Saving and resuming](saving-and-resuming.md) |
 | **Debug** | Pause, step, breakpoints, registers, memory | [Debugger and logs](debugger.md) |
-| **Logs** | Emulator log messages by category | [Debugger and logs](debugger.md) §4 |
+| **Logs** | See what each part of the machine does: table, timeline, sequence, pivot | [Logs](logs.md) |
 
 ### 7.1 System
 

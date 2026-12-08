@@ -49,17 +49,19 @@ disasm                    disassemble from the current instruction
 run                       continue
 ```
 
-`help machine.debug` lists breakpoints, logpoints (print a message when an address
-is reached, without stopping), watchpoints and memory search.
+`help machine.debug` lists breakpoints, logpoints (make a record when an address
+is reached or accessed, without stopping: [Logs](logs.md) §12), watchpoints and
+memory search.
 
 ## 4. The Logs panel
 
 The emulator can report in detail what each part of the emulated hardware
 is doing: the SCSI bus, the floppy controller, the network, and so on.
-Each part is quiet until you raise its level (**Levels** in the Logs
+Each part is quiet until you raise its level (**Levels…** in the Logs
 panel, or `log.set class=scsi_bus level=3` in the Terminal). The records
 collect in the **Logs** panel, which shows them as a table, a timeline, a
 sequence ladder and a pivot table, and exports them.
 
-[Logs](logs.md) describes all of it: classes, roles and levels, the four
-views, profiles, logpoints as records, exports and the store.
+[Logs](logs.md) describes all of it: step-by-step tasks, classes, roles
+and levels, the four views, profiles, logpoints, exports, the store, alerts
+and troubleshooting.
