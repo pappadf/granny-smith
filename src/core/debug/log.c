@@ -628,6 +628,42 @@ static void lb_appendf(line_buf_t *b, const char *fmt, ...) {
     va_end(ap);
 }
 
+// Appends `v` in decimal (the per-record fields: no printf on the hot path)
+static void lb_u64(line_buf_t *b, uint64_t v) {
+    char tmp[20];
+    size_t n = 0;
+    do {
+        tmp[sizeof tmp - 1 - n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    lb_append(b, tmp + sizeof tmp - n, n);
+}
+
+// Appends `v` in decimal, signed
+static void lb_i64(line_buf_t *b, int64_t v) {
+    if (v < 0) {
+        lb_append(b, "-", 1);
+        lb_u64(b, (uint64_t)0 - (uint64_t)v);
+    } else
+        lb_u64(b, (uint64_t)v);
+}
+
+// Appends "0x" and `v` in lowercase hex, at least `digits` digits
+static void lb_hex(line_buf_t *b, uint64_t v, int digits) {
+    static const char hex[] = "0123456789abcdef";
+    char tmp[2 + 16];
+    int n = 0;
+    while ((v || n < digits) && n < 16) {
+        tmp[sizeof tmp - 1 - n++] = hex[v & 15];
+        v >>= 4;
+    }
+    if (n == 0)
+        tmp[sizeof tmp - 1 - n++] = '0';
+    tmp[sizeof tmp - 1 - n++] = 'x';
+    tmp[sizeof tmp - 1 - n++] = '0';
+    lb_append(b, tmp + sizeof tmp - n, (size_t)n);
+}
+
 static void lb_free(line_buf_t *b) {
     if (b->heap)
         free(b->p);
@@ -711,15 +747,16 @@ static void lb_field(line_buf_t *b, const log_field_t *f, const log_fval_t *v, b
     case LOG_FT_U64:
         if (f->flags & LOG_FF_HEX) {
             if (json)
-                lb_appendf(b, "\"0x%0*llx\"", f->width * 2, (unsigned long long)v->u);
-            else
-                lb_appendf(b, "0x%0*llx", f->width * 2, (unsigned long long)v->u);
+                lb_append(b, "\"", 1);
+            lb_hex(b, v->u, f->width * 2);
+            if (json)
+                lb_append(b, "\"", 1);
         } else
-            lb_appendf(b, "%llu", (unsigned long long)v->u);
+            lb_u64(b, v->u);
         break;
     case LOG_FT_I32:
     case LOG_FT_I64:
-        lb_appendf(b, "%lld", (long long)v->i);
+        lb_i64(b, v->i);
         break;
     case LOG_FT_F64:
         lb_appendf(b, "%.17g", v->f);
@@ -741,7 +778,7 @@ static void lb_field(line_buf_t *b, const log_field_t *f, const log_fval_t *v, b
         else if (name)
             lb_puts(b, name);
         else
-            lb_appendf(b, "%llu", (unsigned long long)v->u);
+            lb_u64(b, v->u);
         break;
     }
     case LOG_FT_STR:
@@ -818,51 +855,68 @@ const char *log_site_file(const log_site_t *site) {
     return s ? s + 4 : f;
 }
 
+// Appends the record's JSON-lines object (no newline) to `b`
+static void lb_record_jsonl(line_buf_t *b, const log_record_t *r) {
+    lb_appendf(b, "{\"t\":%.1f,\"i\":", r->time_ns);
+    lb_u64(b, r->instr);
+    if (r->pc) {
+        lb_puts(b, ",\"pc\":\"");
+        lb_hex(b, r->pc, 8);
+        lb_append(b, "\"", 1);
+    }
+    if (r->src && s_hooks && s_hooks->source_path) {
+        char path[256];
+        s_hooks->source_path(r->src, path, sizeof path);
+        lb_puts(b, ",\"src\":");
+        lb_json_str(b, path, strlen(path));
+    }
+    const char *cls = record_class(r);
+    lb_puts(b, ",\"cls\":");
+    lb_json_str(b, cls, strlen(cls));
+    if (r->site) {
+        lb_puts(b, ",\"site\":\"");
+        lb_puts(b, log_site_file(r->site));
+        lb_append(b, ":", 1);
+        lb_i64(b, r->site->line);
+        lb_append(b, "\"", 1);
+    }
+    if (r->event) {
+        lb_puts(b, ",\"ev\":");
+        lb_json_str(b, r->event->name, strlen(r->event->name));
+    }
+    lb_puts(b, ",\"lv\":");
+    lb_i64(b, r->level);
+    if (r->span) {
+        lb_puts(b, ",\"span\":");
+        lb_u64(b, r->span);
+    }
+    if (r->parent) {
+        lb_puts(b, ",\"parent\":");
+        lb_u64(b, r->parent);
+    }
+    if (r->event && r->event->nfields) {
+        lb_puts(b, ",\"f\":{");
+        for (int i = 0; i < r->event->nfields; i++) {
+            if (i)
+                lb_append(b, ",", 1);
+            lb_json_str(b, r->event->fields[i].name, strlen(r->event->fields[i].name));
+            lb_append(b, ":", 1);
+            lb_field(b, &r->event->fields[i], &r->fields[i], true);
+        }
+        lb_append(b, "}", 1);
+    } else if (r->text) {
+        lb_puts(b, ",\"msg\":");
+        lb_json_str(b, r->text, r->text_len);
+    }
+    lb_append(b, "}", 1);
+}
+
 char *log_record_jsonl(const log_record_t *r) {
     char stack[512];
     line_buf_t b = LB_INIT(stack);
     stack[0] = '\0';
-    lb_appendf(&b, "{\"t\":%.1f,\"i\":%llu", r->time_ns, (unsigned long long)r->instr);
-    if (r->pc)
-        lb_appendf(&b, ",\"pc\":\"0x%08x\"", (unsigned)r->pc);
-    if (r->src && s_hooks && s_hooks->source_path) {
-        char path[256];
-        s_hooks->source_path(r->src, path, sizeof path);
-        lb_puts(&b, ",\"src\":");
-        lb_json_str(&b, path, strlen(path));
-    }
-    const char *cls = record_class(r);
-    lb_puts(&b, ",\"cls\":");
-    lb_json_str(&b, cls, strlen(cls));
-    if (r->site) {
-        lb_appendf(&b, ",\"site\":\"%s:%d\"", log_site_file(r->site), r->site->line);
-    }
-    if (r->event) {
-        lb_puts(&b, ",\"ev\":");
-        lb_json_str(&b, r->event->name, strlen(r->event->name));
-    }
-    lb_appendf(&b, ",\"lv\":%d", r->level);
-    if (r->span)
-        lb_appendf(&b, ",\"span\":%u", (unsigned)r->span);
-    if (r->parent)
-        lb_appendf(&b, ",\"parent\":%u", (unsigned)r->parent);
-    if (r->event && r->event->nfields) {
-        lb_puts(&b, ",\"f\":{");
-        for (int i = 0; i < r->event->nfields; i++) {
-            if (i)
-                lb_append(&b, ",", 1);
-            lb_json_str(&b, r->event->fields[i].name, strlen(r->event->fields[i].name));
-            lb_append(&b, ":", 1);
-            lb_field(&b, &r->event->fields[i], &r->fields[i], true);
-        }
-        lb_append(&b, "}", 1);
-    } else if (r->text) {
-        lb_puts(&b, ",\"msg\":");
-        lb_json_str(&b, r->text, r->text_len);
-    }
-    lb_append(&b, "}", 1);
-    char *out = b.heap ? b.p : strdup(b.p);
-    return out;
+    lb_record_jsonl(&b, r);
+    return b.heap ? b.p : strdup(b.p);
 }
 
 // Renders the console line: "[class path] level [@count] [PC=...] <indent>text\n"
@@ -965,13 +1019,13 @@ static void dispatch(log_record_t *r) {
         lb_free(&b);
     }
     if (g->file_fp && g->jsonl) {
-        char *j = log_record_jsonl(r);
-        if (j) {
-            size_t n = strlen(j);
-            j[n] = '\n'; // the terminator becomes the line's end
-            file_write(g->file_fp, j, n + 1);
-            free(j);
-        }
+        char stack[768];
+        line_buf_t b = LB_INIT(stack);
+        stack[0] = '\0';
+        lb_record_jsonl(&b, r);
+        lb_append(&b, "\n", 1);
+        file_write(g->file_fp, b.p, b.len);
+        lb_free(&b);
     }
     if (s_rec_sink && s_rec_sink->record) {
         uint32_t sid = site_id(r);
