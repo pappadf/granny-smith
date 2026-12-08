@@ -289,3 +289,31 @@ function nt_installed_boot_rungs(nt_rom, nt_disk, nt_floppy, row, g_logon, g_inf
 
     echo(F"${row}: an installed Windows NT 4.0 cold-boots through the powermac-nt-hal floppy's bootdisk.of to its logon screen, and Administrator logs on from the ADB keyboard (rung B5)")
 end
+
+-- --- The Power Macintosh 8500 ------------------------------------------------
+--
+-- powermac-nt-hal v1.3 (PRs #10 and #11) also installs and boots NT on a
+-- Power Macintosh 7500/8500 as it shipped: its own MESH SCSI driver
+-- (mesh.sys) and Control video driver (pmctrl.sys) are on the floppy, and
+-- the floppy's scripts find the internal bus themselves when no Network
+-- Server controller or Symbios card is there.  The disk goes at ID 0 and
+-- the CD-ROM at ID 3 on MESH (machine.board.pci_bridge[0].gc.scsi[1]).
+
+-- Open Firmware 1.0.5's banner, which it prints at the prompt and after
+-- every reset (NT's restart included).
+function nt_pm8500_banner(out)
+    return gs.contains(out, "Open Firmware, 1.0.5")
+end
+
+-- A stock 8500 with 64 MB (boot.of reads the floppy into RAM at 59 MB), its
+-- Open Firmware console on ttya and auto-boot? off, so it stops at `0 >`
+-- instead of starting the Mac OS: the NVRAM settings Apple's own
+-- documentation gives for a serial console, seeded by the machine
+-- document.  Returns what the firmware printed up to the prompt.
+function nt_power_on_pm8500(rom)
+    assert(machine.boot{model = "pm8500", rom = rom, config = "{\"model\":\"pm8500\",\"options\":{\"memory\":\"65536\"},\"nvram\":{\"auto-boot?\":\"false\",\"input-device\":\"ttya\",\"output-device\":\"ttya\"}}"}, "the 8500 did not build")
+    assert(machine.ram == 65536, F"the 8500 has ${machine.ram} KB, not 64 MB")
+    local fw = nt_prompt(5000000000)
+    assert(nt_pm8500_banner(fw), F"N1: no Open Firmware 1.0.5 banner on ttya: ${fw}")
+    return fw
+end
