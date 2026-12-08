@@ -405,6 +405,7 @@ bool hl_pump_once(void) {
         platform_quit();
     }
     bool did = hl_run_frame();
+    log_files_poll(); // a log file's buffer reaches the file, running or not
     if (mailbox_drain(&g_mbx, 0, NULL) > 0)
         did = true;
     if (job_layer_has_work())

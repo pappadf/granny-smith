@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "log.h"
 
@@ -75,15 +76,68 @@ bool log_role_known(const char *role) {
 
 // === Files ======================================================================
 
-// One open log file, shared by every gate that names its path
+// One open log file, shared by every gate that names its path.  Writes are
+// buffered (LOG_FILE_BUF bytes): a write per record through the browser's
+// OPFS costs a round trip to its I/O thread and slowed the machine a
+// hundredfold.  The buffer goes out when it fills, from log_files_poll every
+// LOG_FILE_FLUSH_MS, at every log.set, at an epoch, and when the file closes
+// (or the process exits).
 typedef struct log_file {
     char *path;
     FILE *fp;
+    char *buf; // the stream's buffer (setvbuf), freed after fclose
+    bool dirty; // written since the last flush
     int users; // gates writing to it
     struct log_file *next;
 } log_file_t;
 
+#define LOG_FILE_BUF      (1024 * 1024)
+#define LOG_FILE_FLUSH_MS 500.0
+
 static log_file_t *s_files = NULL;
+
+// Writes out every file's buffer
+void log_files_flush(void) {
+    for (log_file_t *f = s_files; f; f = f->next)
+        if (f->dirty) {
+            fflush(f->fp);
+            f->dirty = false;
+        }
+}
+
+// The host's monotonic clock in ms
+static double host_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+void log_files_poll(void) {
+    static double s_last_ms;
+    if (!s_files)
+        return;
+    double now = host_now_ms();
+    if (now - s_last_ms < LOG_FILE_FLUSH_MS)
+        return;
+    s_last_ms = now;
+    log_files_flush();
+}
+
+// The file whose stream is `fp`, or NULL
+static log_file_t *file_of(FILE *fp) {
+    for (log_file_t *f = s_files; f; f = f->next)
+        if (f->fp == fp)
+            return f;
+    return NULL;
+}
+
+// Appends `n` bytes to the log file `fp` (buffered)
+static void file_write(FILE *fp, const char *p, size_t n) {
+    fwrite(p, 1, n, fp);
+    log_file_t *f = file_of(fp);
+    if (f)
+        f->dirty = true;
+}
 
 // The open file for `path`, opened (append) on first use; NULL with errno set
 static log_file_t *file_acquire(const char *path) {
@@ -95,6 +149,11 @@ static log_file_t *file_acquire(const char *path) {
     FILE *fp = fopen(path, "a");
     if (!fp)
         return NULL;
+    static bool s_exit_hooked;
+    if (!s_exit_hooked) {
+        s_exit_hooked = true;
+        atexit(log_files_flush); // quit with a sink open: nothing lost
+    }
     log_file_t *f = calloc(1, sizeof *f);
     char *p = strdup(path);
     if (!f || !p) {
@@ -104,6 +163,10 @@ static log_file_t *file_acquire(const char *path) {
         errno = ENOMEM;
         return NULL;
     }
+    // A buffer of our own: some C libraries ignore a size without one
+    f->buf = malloc(LOG_FILE_BUF);
+    if (f->buf)
+        setvbuf(fp, f->buf, _IOFBF, LOG_FILE_BUF);
     f->path = p;
     f->fp = fp;
     f->users = 1;
@@ -124,6 +187,7 @@ static void file_release(const char *path) {
             return;
         *pp = f->next;
         fclose(f->fp);
+        free(f->buf);
         free(f->path);
         free(f);
         return;
@@ -249,8 +313,27 @@ static int gate_resolve(log_gate_t *g) {
     return 0;
 }
 
-// Copies the given fields of `in` into the stored setting `s`
+// Copies the given fields of `in` into the stored setting `s`: all of them,
+// or (a file that cannot be opened, no memory) none
 static int setting_apply(setting_t *s, const log_setting_t *in) {
+    // The file first, so a bad path is an error at log.set that changes nothing
+    char *file = NULL;
+    bool file_given = in->file != NULL;
+    if (file_given && strcmp(in->file, "off") != 0 && *in->file) {
+        log_file_t *f = file_acquire(in->file);
+        if (!f)
+            return -1;
+        file = strdup(in->file);
+        file_release(in->file); // the gates take their own reference
+        if (!file) {
+            errno = ENOMEM;
+            return -1;
+        }
+    }
+    if (file_given) {
+        free(s->file);
+        s->file = file;
+    }
     if (in->level == LOG_LEVEL_INHERIT)
         s->level = -1;
     else if (in->level >= 0)
@@ -263,27 +346,13 @@ static int setting_apply(setting_t *s, const log_setting_t *in) {
         s->show_pc = in->show_pc;
     if (in->jsonl >= 0)
         s->jsonl = in->jsonl;
-    if (in->file) {
-        free(s->file);
-        s->file = NULL;
-        if (strcmp(in->file, "off") != 0 && *in->file) {
-            // Open it now, so a bad path is an error at log.set
-            log_file_t *f = file_acquire(in->file);
-            if (!f)
-                return -1;
-            s->file = strdup(in->file);
-            file_release(in->file); // the gates take their own reference
-            if (!s->file) {
-                errno = ENOMEM;
-                return -1;
-            }
-        }
-    }
     return 0;
 }
 
-// Resolves every gate; -1 when a file could not be opened
+// Resolves every gate; -1 when a file could not be opened.  What the files
+// hold so far goes out first: a log.set is a point a reader may look.
 static int gates_resolve_all(void) {
+    log_files_flush();
     int rc = 0;
     for (log_gate_t *g = s_gates; g; g = g->next)
         if (gate_resolve(g) != 0)
@@ -302,8 +371,12 @@ int log_set_class(const char *name, const log_setting_t *in) {
         errno = ENOMEM;
         return -1;
     }
-    if (setting_apply(s, in) != 0)
+    if (setting_apply(s, in) != 0) {
+        int err = errno;
+        settings_prune(); // a setting made for this call and left empty
+        errno = err;
         return -1;
+    }
     return gates_resolve_all();
 }
 
@@ -317,8 +390,12 @@ int log_set_role(const char *role, const log_setting_t *in) {
         errno = ENOMEM;
         return -1;
     }
-    if (setting_apply(s, in) != 0)
+    if (setting_apply(s, in) != 0) {
+        int err = errno;
+        settings_prune(); // a setting made for this call and left empty
+        errno = err;
         return -1;
+    }
     return gates_resolve_all();
 }
 
@@ -424,6 +501,7 @@ static void jsonl_broadcast(const char *line) {
             fputs(line, f->fp);
             fputc('\n', f->fp);
             fflush(f->fp);
+            f->dirty = false;
         }
     }
 }
@@ -438,6 +516,7 @@ void log_epoch_begin(void) {
     char line[48];
     snprintf(line, sizeof line, "{\"epoch\":%u}", (unsigned)s_epoch);
     jsonl_broadcast(line);
+    log_files_flush(); // the text files too: the old machine's lines are complete
 }
 
 // Spans: ids from one counter, never 0
@@ -879,10 +958,8 @@ static void dispatch(log_record_t *r) {
                 fflush(stdout);
             }
         }
-        if (g->file_fp && !g->jsonl) {
-            fputs(b.p, g->file_fp);
-            fflush(g->file_fp);
-        }
+        if (g->file_fp && !g->jsonl)
+            file_write(g->file_fp, b.p, b.len);
         if (s_hooks && s_hooks->observing && s_hooks->observing() && s_hooks->observe_line)
             s_hooks->observe_line(b.p);
         lb_free(&b);
@@ -890,9 +967,9 @@ static void dispatch(log_record_t *r) {
     if (g->file_fp && g->jsonl) {
         char *j = log_record_jsonl(r);
         if (j) {
-            fputs(j, g->file_fp);
-            fputc('\n', g->file_fp);
-            fflush(g->file_fp);
+            size_t n = strlen(j);
+            j[n] = '\n'; // the terminator becomes the line's end
+            file_write(g->file_fp, j, n + 1);
             free(j);
         }
     }
@@ -960,14 +1037,8 @@ void log_foreach_event(void (*fn)(const log_event_t *ev, void *ud), void *ud) {
         fn(e, ud);
 }
 
-uint32_t log_event_emit(log_event_t *ev, struct object *src, uint32_t span, uint32_t parent, ...) {
-    if (!ev || filtered_out(ev->gate, src))
-        return span;
-    // Collect the field values in declaration order
-    log_fval_t vals[LOG_EVENT_MAX_FIELDS];
-    memset(vals, 0, sizeof vals);
-    va_list ap;
-    va_start(ap, parent);
+void log_event_vcollect(const log_event_t *ev, log_fval_t *vals, va_list ap) {
+    memset(vals, 0, sizeof(log_fval_t) * LOG_EVENT_MAX_FIELDS);
     for (int i = 0; i < ev->nfields; i++) {
         switch (ev->fields[i].type) {
         case LOG_FT_U32:
@@ -1001,6 +1072,16 @@ uint32_t log_event_emit(log_event_t *ev, struct object *src, uint32_t span, uint
             break;
         }
     }
+}
+
+uint32_t log_event_emit(log_event_t *ev, struct object *src, uint32_t span, uint32_t parent, ...) {
+    if (!ev || filtered_out(ev->gate, src))
+        return span;
+    // Collect the field values in declaration order
+    log_fval_t vals[LOG_EVENT_MAX_FIELDS];
+    va_list ap;
+    va_start(ap, parent);
+    log_event_vcollect(ev, vals, ap);
     va_end(ap);
     return log_event_emitv(ev, src, span, parent, -1, vals);
 }

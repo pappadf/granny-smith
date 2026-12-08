@@ -495,6 +495,7 @@ static void detect(config_t *m, double now_ms) {
 }
 
 void watch_poll(double now_ms) {
+    log_files_poll(); // a log file's buffer reaches the file, running or not
     config_t *m = system_running();
     if (!g_watch.primed || m != g_watch.machine) {
         prime(m, now_ms);
