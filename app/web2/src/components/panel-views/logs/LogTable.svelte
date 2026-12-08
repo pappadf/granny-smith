@@ -372,7 +372,10 @@
             {raisedGates
               .slice(0, 3)
               .map((g) => `${g.classes[0] ?? g.gate} at level ${g.level}`)
-              .join(', ')}{raisedGates.length > 3 ? ', …' : ''}: waiting for its first records.
+              .join(', ')}{raisedGates.length > 3 ? ', …' : ''}: waiting for {raisedGates.length ===
+            1
+              ? 'its'
+              : 'their'} first records.
           {:else if !meta || meta.records === 0}
             No records yet. Boot a machine and raise a part's level in <strong>Levels…</strong>, or
             type <code>log.set class=scsi_bus level=3</code> in the Terminal.
