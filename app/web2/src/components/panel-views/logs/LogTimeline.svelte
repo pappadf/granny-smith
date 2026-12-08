@@ -36,7 +36,7 @@
   } from '@granny-smith/draw';
   import Button from '@/components/ui/Button.svelte';
   import Checkbox from '@/components/ui/Checkbox.svelte';
-  import Hint from '@/components/ui/Hint.svelte';
+  import LogEmpty from './LogEmpty.svelte';
   import IconButton from '@/components/ui/IconButton.svelte';
   import Modal from '@/components/common/Modal.svelte';
   import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
@@ -798,9 +798,7 @@
   </Modal>
   <div class="tl-body" bind:this={body}>
     {#if !meta || meta.records === 0 || !win}
-      <Hint inset="view">
-        No records yet. Raise a class's level in <strong>Levels</strong>, or load a profile.
-      </Hint>
+      <LogEmpty />
     {:else}
       <canvas
         class="plot-surface"
@@ -815,12 +813,8 @@
         onmousedown={(e) => e.preventDefault()}
         onkeydown={onKey}
       ></canvas>
-      {#if model && logViews.window && !model.items.length && !model.counters.length && !model.markers.length}
-        <div class="tl-empty">
-          <Hint>
-            No records in this window; <strong>✕</strong> on the time range goes back to Live.
-          </Hint>
-        </div>
+      {#if model && !model.items.length && !model.counters.length && !model.markers.length}
+        <LogEmpty boxed />
       {/if}
       {#each thumbs as t (t.key)}
         <img class="tl-thumb" src={t.url} alt="" style="left: {t.left}px; top: {t.top}px" />
@@ -965,17 +959,6 @@
     display: block;
     touch-action: none;
     user-select: none;
-  }
-  .tl-empty {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    padding: var(--gs-space-1) var(--gs-space-2);
-    background: var(--gs-surface-app);
-    border: var(--gs-border-width) solid var(--gs-border-subtle);
-    border-radius: var(--gs-radius-sm);
-    pointer-events: none;
   }
   .tl-thumb {
     position: absolute;

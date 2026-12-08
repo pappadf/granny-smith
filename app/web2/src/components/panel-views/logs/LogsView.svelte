@@ -7,13 +7,15 @@
   // Levels drawer docks on the right.  The panel-wide actions (the scope,
   // Export, ⋯) are in the panel's tab strip (LogsHeaderActions).  Narrow,
   // the switcher becomes a select, the pickers go behind Filter ▾ and the
-  // drawer covers the views.
+  // drawer covers the views (over a scrim; the whole width below
+  // FULL_BELOW).
   import Button from '@/components/ui/Button.svelte';
   import Badge from '@/components/ui/Badge.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
   import Select from '@/components/ui/Select.svelte';
   import Toolbar from '@/components/ui/Toolbar.svelte';
-  import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
+  import Icon from '@/components/common/Icon.svelte';
+  import type { ContextMenuItem } from '@/components/common/ContextMenu.svelte';
   import { logSettings, refreshLogSettings } from '@/state/logSettings.svelte';
   import { machine } from '@/state/machine.svelte';
   import { logViews, type LogViewName } from '@/state/logViews.svelte';
@@ -32,7 +34,7 @@
   import LogStatusLine from './LogStatusLine.svelte';
   import LogLevelsDrawer from './LogLevelsDrawer.svelte';
   import LogStorageDialog from './LogStorageDialog.svelte';
-  import { logPanel } from './logPanel.svelte';
+  import { closeStorage, logPanel, menuAt } from './logPanel.svelte';
 
   const VIEWS = [
     { value: 'table' as const, label: 'Table' },
@@ -45,9 +47,11 @@
   const COMPACT_BELOW = 560;
   // From this width (px) of the views' column, the top row and the filters
   // share one row
-  const ONE_ROW_FROM = 1100;
+  const ONE_ROW_FROM = 960;
   // Below this width (px) of the body, the drawer covers the views
   const OVERLAY_BELOW = 700;
+  // Below this width (px) of the body, the covering drawer takes it whole
+  const FULL_BELOW = 520;
 
   let fileInput = $state<HTMLInputElement | null>(null);
   let levelsBtn = $state<HTMLElement | null>(null);
@@ -56,6 +60,7 @@
   let bodyW = $state(Infinity);
   let mainW = $state(Infinity);
   const overlay = $derived(bodyW < OVERLAY_BELOW);
+  const fullWidth = $derived(bodyW < FULL_BELOW);
   const compact = $derived(mainW < COMPACT_BELOW);
   const oneRow = $derived(mainW >= ONE_ROW_FROM);
 
@@ -85,10 +90,13 @@
     return () => clearInterval(timer);
   });
 
-  // Classes of the running machine raised by a setting (the logpoint class
-  // records by default, which is not a raise)
+  // Classes of the running machine raised by a setting, their own or their
+  // part's (the logpoint class records by default, which is not a raise);
+  // a gate several classes share counts each of them
   const raised = $derived(
-    logSettings.gates.filter((g) => g.present && g.level > 0 && g.from !== 'default').length,
+    logSettings.gates
+      .filter((g) => g.present && g.level > 0 && g.from !== 'default')
+      .reduce((n, g) => n + Math.max(1, g.classes.length), 0),
   );
   const profileName = $derived(logViews.loaded?.profile.name ?? null);
 
@@ -97,12 +105,6 @@
     if (v === logViews.view) return;
     logViews.inView = null;
     logViews.view = v;
-  }
-
-  // Opens a menu under the button that was clicked
-  function menuAt(ev: MouseEvent, items: ContextMenuItem[]): void {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(items, r.left, r.bottom);
   }
 
   // The Profile menu: the built-in profiles, a file, save and unload
@@ -157,6 +159,7 @@
             onChange={setView}
             label="Logs view"
             size="sm"
+            roving
           />
         {/if}
         <Button
@@ -166,12 +169,15 @@
           aria-label={`Profile: ${profileName ?? 'none'}`}
           title="Load a ready-made setup for one question: levels, logpoints and view rules"
         >
-          Profile: {profileName ?? 'none'}<span class="caret" aria-hidden="true">▾</span>
+          {compact ? (profileName ?? 'Profile') : `Profile: ${profileName ?? 'none'}`}<Icon
+            name="chevron"
+            size="xs"
+            class="caret"
+          />
         </Button>
-        <span class="anchor" bind:this={levelsBtn}>
+        <span class="anchor" class:on={logViews.settingsOpen} bind:this={levelsBtn}>
           <Button
             size="sm"
-            class={logViews.settingsOpen ? 'on' : ''}
             onclick={() => (logViews.settingsOpen = !logViews.settingsOpen)}
             aria-expanded={logViews.settingsOpen}
             aria-controls="logs-levels"
@@ -203,13 +209,17 @@
     <LogStatusLine />
   </div>
   {#if logViews.settingsOpen}
-    <div id="logs-levels" class="drawer-slot" class:overlay>
+    {#if overlay && !fullWidth}
+      <!-- The scrim: a click beside the covering drawer closes it -->
+      <div class="scrim" aria-hidden="true" onclick={closeLevels}></div>
+    {/if}
+    <div id="logs-levels" class="drawer-slot" class:overlay class:full={fullWidth}>
       <LogLevelsDrawer {overlay} onClose={closeLevels} />
     </div>
   {/if}
 </div>
 
-<LogStorageDialog open={logPanel.storageOpen} onClose={() => (logPanel.storageOpen = false)} />
+<LogStorageDialog open={logPanel.storageOpen} onClose={() => void closeStorage()} />
 
 <style>
   .logs-view {
@@ -238,6 +248,15 @@
     inset: 0 0 0 auto;
     max-width: 100%;
     z-index: 2;
+  }
+  .drawer-slot.overlay.full {
+    width: 100%;
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: var(--gs-backdrop);
   }
   .logs-main :global(.logs-bar) {
     display: flex;
@@ -271,11 +290,23 @@
     border-bottom: none;
     border-left: var(--gs-border-width) solid var(--gs-border);
   }
-  .anchor :global(button.on) {
-    color: var(--gs-accent);
-    border-color: var(--gs-accent);
+  /* The drawer open: an accent bar under Levels… (its text keeps the
+     text colour) */
+  .anchor {
+    position: relative;
   }
-  .caret {
+  .anchor.on::after {
+    content: '';
+    position: absolute;
+    left: var(--gs-space-1);
+    right: var(--gs-space-1);
+    bottom: -3px;
+    height: 2px;
+    border-radius: var(--gs-radius-xs);
+    background: var(--gs-link-fg);
+    pointer-events: none;
+  }
+  .logs-main :global(.caret) {
     margin-left: var(--gs-space-1);
   }
   .logs-body {

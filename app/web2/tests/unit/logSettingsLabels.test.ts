@@ -24,8 +24,8 @@ describe('levelLabel', () => {
   it('names the scale, and the levels past it', () => {
     expect(levelLabel(3)).toBe('3 · Commands');
     expect(levelLabel(5)).toBe('5 · Full detail');
-    expect(levelLabel(6)).toBe('6 · Full detail+');
-    expect(levelLabel(42)).toBe('42 · Full detail+');
+    expect(levelLabel(6)).toBe('6 · Full detail +1');
+    expect(levelLabel(42)).toBe('42 · Full detail +37');
   });
 });
 

@@ -3,11 +3,14 @@
   // and a highest level, with Clear while any is set.  Every view follows
   // them, and so do the exports.  `compact` (a narrow panel) keeps the text
   // field and puts the pickers behind a Filter ▾ button, in a popover.
+  // Every control is one size (sm).  A control that narrows the records
+  // keeps its text colour and carries an accent dot at its corner, apart
+  // from the focus ring.
   import { untrack } from 'svelte';
   import Modal from '@/components/common/Modal.svelte';
+  import Icon from '@/components/common/Icon.svelte';
   import Button from '@/components/ui/Button.svelte';
   import Badge from '@/components/ui/Badge.svelte';
-  import Link from '@/components/ui/Link.svelte';
   import Select from '@/components/ui/Select.svelte';
   import TextInput from '@/components/ui/TextInput.svelte';
   import { logStore } from '@/state/logStore.svelte';
@@ -18,8 +21,8 @@
     filterParts,
     followEpoch,
     pruneLogFilter,
-    resetLogFilter,
   } from './logFilter.svelte';
+  import { clearFilters } from './logPanel.svelte';
 
   interface Props {
     compact?: boolean;
@@ -54,17 +57,11 @@
 
   let popOpen = $state(false);
   let filterBtn = $state<HTMLElement | null>(null);
-
-  // Clears every filter (the Clear button, drawn as a link)
-  function clear(ev: Event): void {
-    ev.preventDefault();
-    resetLogFilter();
-  }
 </script>
 
 {#snippet pickers()}
   <Select
-    size="inline"
+    size="sm"
     class={logFilter.cls ? 'active' : ''}
     bind:value={logFilter.cls}
     aria-label="Class"
@@ -73,8 +70,8 @@
     {#each choices.classes as c (c)}<option value={c}>{c}</option>{/each}
   </Select>
   <Select
-    size="inline"
-    class={logFilter.source ? 'active' : ''}
+    size="sm"
+    class="pick-source{logFilter.source ? ' active' : ''}"
     bind:value={logFilter.source}
     aria-label="Source"
   >
@@ -82,7 +79,7 @@
     {#each choices.sources as s (s)}<option value={s}>{s}</option>{/each}
   </Select>
   <Select
-    size="inline"
+    size="sm"
     class={logFilter.event ? 'active' : ''}
     bind:value={logFilter.event}
     aria-label="Event"
@@ -91,7 +88,7 @@
     {#each choices.events as e (e)}<option value={e}>{e}</option>{/each}
   </Select>
   <Select
-    size="inline"
+    size="sm"
     class={logFilter.maxLevel !== null ? 'active' : ''}
     value={logFilter.maxLevel === null ? 'all' : String(logFilter.maxLevel)}
     onchange={(e) => {
@@ -107,44 +104,44 @@
 {/snippet}
 
 <div class="log-filters" class:compact role="toolbar" aria-label="Log filters">
-  <TextInput
-    size="sm"
-    class="text-filter{logFilter.text ? ' active' : ''}"
-    placeholder="Filter…"
-    aria-label="Filter by text"
-    bind:value={logFilter.text}
-  />
+  <span class="text-wrap" class:active={!!logFilter.text}>
+    <TextInput
+      size="sm"
+      class="text-filter"
+      placeholder="Filter…"
+      aria-label="Filter by text"
+      bind:value={logFilter.text}
+    />
+  </span>
   {#if compact}
-    <span class="anchor" bind:this={filterBtn}>
+    <span class="anchor" class:active={pickersSet > 0} bind:this={filterBtn}>
       <Button
         size="sm"
-        class={pickersSet ? 'active' : ''}
         onclick={() => (popOpen = !popOpen)}
         aria-haspopup="dialog"
         aria-expanded={popOpen}
         aria-label={pickersSet ? `Filter, ${pickersSet} set` : 'Filter'}
       >
-        Filter{#if pickersSet}<Badge variant="count" intent="info">{pickersSet}</Badge>{/if}<span
+        Filter{#if pickersSet}<Badge variant="count" intent="info">{pickersSet}</Badge>{/if}<Icon
+          name="chevron"
+          size="xs"
           class="caret"
-          aria-hidden="true"
-        >
-          ▾
-        </span>
+        />
       </Button>
     </span>
   {:else}
     {@render pickers()}
   {/if}
   {#if anySet}
-    <Link
+    <Button
+      size="sm"
+      variant="ghost"
       class="clear"
-      role="button"
-      onclick={clear}
-      onkeydown={(e: KeyboardEvent) => e.key === ' ' && clear(e)}
+      onclick={clearFilters}
       title="Clear every filter"
     >
       Clear
-    </Link>
+    </Button>
   {/if}
 </div>
 
@@ -173,31 +170,55 @@
     border-bottom: var(--gs-border-width) solid var(--gs-border);
     font-size: var(--gs-font-size-xs);
   }
-  .log-filters :global(.text-filter) {
+  .text-wrap {
+    position: relative;
+    display: inline-flex;
     flex: 0 1 16em;
     min-width: 8em;
   }
-  /* The pickers give way first: a long source path is cut */
+  .text-wrap :global(.text-filter) {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+  }
+  /* The pickers give way first (a long source path is cut) and take no
+     more than their text needs; Source up to 16em */
   .log-filters > :global(.gs-select) {
     flex: 0 1 auto;
     min-width: 5em;
-    max-width: 10em;
+  }
+  .log-filters > :global(.gs-select.pick-source) {
+    max-width: 16em;
   }
   .log-filters :global(.clear) {
     flex: none;
   }
-  .log-filters.compact :global(.text-filter) {
+  .log-filters.compact .text-wrap {
     flex: 1 1 auto;
   }
-  /* The pickers that narrow the records are drawn in the accent */
-  .log-filters :global(.active .gs-select__control),
-  .pop-pickers :global(.active .gs-select__control),
-  .log-filters :global(input.active) {
-    border-color: var(--gs-accent);
-    color: var(--gs-accent);
+  /* A control that narrows the records: an accent dot on its corner (its
+     text stays in the text colour; focus keeps its own ring) */
+  .log-filters :global(.gs-select.active),
+  .pop-pickers :global(.gs-select.active),
+  .text-wrap.active,
+  .anchor.active {
+    position: relative;
   }
-  .log-filters :global(button.active) {
-    color: var(--gs-accent);
+  .log-filters :global(.gs-select.active)::after,
+  .pop-pickers :global(.gs-select.active)::after,
+  .text-wrap.active::after,
+  .anchor.active::after {
+    content: '';
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--gs-radius-round);
+    background: var(--gs-link-fg);
+    box-shadow: 0 0 0 calc(1.5 * var(--gs-border-width)) var(--gs-surface-app);
+    pointer-events: none;
+    z-index: 1;
   }
   .anchor {
     display: inline-flex;
@@ -205,11 +226,8 @@
   .anchor :global(.gs-badge) {
     margin-left: var(--gs-space-1);
   }
-  .caret {
+  .anchor :global(.caret) {
     margin-left: var(--gs-space-1);
-  }
-  .log-filters :global(.clear) {
-    font-size: var(--gs-font-size-sm);
   }
   .pop-pickers {
     display: flex;

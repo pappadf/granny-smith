@@ -3,18 +3,18 @@
   // holds over the time it covers (logViews.inView, set by the view: "1,234
   // records in the last 10 s", "400 of 546 arrows in window"), how many
   // records the store holds and their memory, the view's own note (the
-  // Table holding still), Back to live while a window is held, and a
-  // Storage link.
+  // Table holding still), and Back to live while a window is held and
+  // Storage, as small buttons.  The figures are a polite status region.
+  import Button from '@/components/ui/Button.svelte';
   import Hint from '@/components/ui/Hint.svelte';
-  import Link from '@/components/ui/Link.svelte';
   import { logStore } from '@/state/logStore.svelte';
-  import { logViews, followLive } from '@/state/logViews.svelte';
+  import { logViews } from '@/state/logViews.svelte';
   import { formatCount } from './logFilter.svelte';
-  import { logPanel, scopePhrase } from './logPanel.svelte';
+  import { backToLive, heldRecords, logPanel, scopePhrase } from './logPanel.svelte';
 
   const meta = $derived(logStore.meta);
   // Records the store holds now, over every stream
-  const held = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
+  const held = $derived(meta ? heldRecords() : 0);
   const mb = $derived(((meta?.rawBytes ?? 0) / 1048576).toFixed(1));
   // The line's figures: "117 records in window · 11,876 held · 0.8 MB"
   const text = $derived.by(() => {
@@ -31,36 +31,30 @@
     if (logPanel.note) parts.push(logPanel.note);
     return parts.join(' · ');
   });
-
-  // Opens the Storage dialog (the Link's own href is not followed)
-  function storage(ev: MouseEvent): void {
-    ev.preventDefault();
-    logPanel.storageOpen = true;
-  }
-
-  // Follows the newest records again (the Link's own href is not followed)
-  function backToLive(ev: Event): void {
-    ev.preventDefault();
-    followLive();
-  }
 </script>
 
 <Hint as="div" inset="statusline" class="logs-status">
-  <span class="figures">{text}</span>
+  <span class="figures" role="status" aria-live="polite">{text}</span>
   {#if logViews.window}
-    <Link
+    <Button
+      size="sm"
+      variant="ghost"
       class="back-live"
-      role="button"
       onclick={backToLive}
-      onkeydown={(e: KeyboardEvent) => e.key === ' ' && backToLive(e)}
       title="Follow the newest records again"
     >
       Back to live
-    </Link>
+    </Button>
   {/if}
-  <Link class="storage" onclick={storage} title="How much is kept, and what is dropped">
-    Storage
-  </Link>
+  <Button
+    size="sm"
+    variant="ghost"
+    class="storage"
+    onclick={() => (logPanel.storageOpen = true)}
+    title="How much is kept, and what is dropped"
+  >
+    Storage…
+  </Button>
 </Hint>
 
 <style>
@@ -70,8 +64,14 @@
     gap: var(--gs-space-2);
     font-variant-numeric: tabular-nums;
   }
-  :global(.logs-status .gs-link) {
+  /* Small buttons that keep the line its height */
+  :global(.logs-status .gs-button) {
     flex: none;
+    height: auto;
+    min-height: 0;
+    padding-block: 0;
+    line-height: inherit;
+    font-size: inherit;
   }
   .figures {
     flex: 1 1 auto;

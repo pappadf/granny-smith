@@ -120,10 +120,11 @@
     }
   }
 
-  // Opens the folded actions under the "⋯" button
+  // Opens the folded actions under the "⋯" button (Esc returns to it)
   function openActions(ev: MouseEvent) {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(actionItems(), r.left, r.bottom);
+    const btn = ev.currentTarget as HTMLElement;
+    const r = btn.getBoundingClientRect();
+    openContextMenu(actionItems(), r.left, r.bottom, { returnFocus: btn });
   }
 </script>
 

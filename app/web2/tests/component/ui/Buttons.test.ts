@@ -90,6 +90,46 @@ describe('SegmentedControl', () => {
     await fireEvent.click(opts[0]);
     expect(onChange).toHaveBeenCalledWith('a');
   });
+
+  it('is one tab stop when roving, the arrow keys moving between options', async () => {
+    const { container } = render(SegmentedControl, {
+      label: 'View',
+      value: 'b',
+      onChange: () => {},
+      roving: true,
+      options: [
+        { value: 'a', label: 'A' },
+        { value: 'b', label: 'B' },
+        { value: 'c', label: 'C', popup: true },
+      ],
+    });
+    const opts = [...container.querySelectorAll('button')];
+    expect(opts.map((o) => o.tabIndex)).toEqual([-1, 0, -1]);
+    expect(opts[2].getAttribute('aria-haspopup')).toBe('menu');
+    opts[1].focus();
+    await fireEvent.keyDown(opts[1], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(opts[2]);
+    await fireEvent.keyDown(opts[2], { key: 'Home' });
+    expect(document.activeElement).toBe(opts[0]);
+  });
+
+  it('shows an implied value as not pressed, with its note', () => {
+    const { container } = render(SegmentedControl, {
+      label: 'Level',
+      value: '0',
+      onChange: () => {},
+      implied: true,
+      impliedNote: ', from its part',
+      options: [
+        { value: '0', label: '0' },
+        { value: '1', label: '1' },
+      ],
+    });
+    const opts = container.querySelectorAll('button');
+    expect(opts[0].getAttribute('aria-pressed')).toBe('false');
+    expect(opts[0].hasAttribute('data-implied')).toBe(true);
+    expect(opts[0].textContent).toBe('0, from its part');
+  });
 });
 
 describe('ToggleChip', () => {

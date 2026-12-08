@@ -266,6 +266,10 @@
     background: var(--gs-ref-gel-blue);
     text-shadow: 0 1px 0 rgba(0, 40, 120, 0.4);
   }
+  /* A value taken from elsewhere (an inherited level): muted, not pressed */
+  :root[data-skin='aqua'] .gs-segmented__option[data-implied] {
+    color: var(--gs-text-muted);
+  }
   :root[data-skin='aqua'] .gs-segmented__option:disabled {
     opacity: 0.55;
   }
@@ -355,8 +359,10 @@
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
     pointer-events: none;
   }
-  /* The tab capsule, centred, across the box's top edge; under it, inside
-     the box, the view's buttons at the right. */
+  /* The tab capsule, centred, across the box's top edge; the view's
+     buttons on the same line at the right, so they take no row of their
+     own (on a row under it, inside the box, only when the line is too
+     short for both). */
   :root[data-skin='aqua'] .gs-panel-header {
     position: relative;
     z-index: 2;
@@ -370,7 +376,9 @@
     background: transparent;
   }
   :root[data-skin='aqua'] .gs-tabs--panel {
-    flex: 1 0 100%;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline: auto;
     justify-content: safe center;
     padding: 2px 3px 3px;
   }
