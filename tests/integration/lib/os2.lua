@@ -21,17 +21,27 @@ local mac = dofile("mac.lua") -- NOTE: no direct mac.lua include (this file is i
 -- and the floppy's stage0, an ordinary big-endian Open Firmware client,
 -- switches the 604 and Bandit to little-endian itself (nothing is stored in
 -- NVRAM), then its shim drives MESH and the on-board Control and hands over
--- to IBM's Microkernel bootloader.  Neither the patched CD nor an installed
--- disk may be redistributed (both are IBM's code), so the rows take them
--- from $GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500/ and skip without them:
+-- to IBM's Microkernel bootloader.
 --
---   os2-ppc-mac.iso     build/os2-ppc-mac.iso from `make ISO=...`
---   os2shim.img         build/os2shim.img, the boot floppy from the same build
---   os2-installed.img   (installed-boot only) the disk pm8500-os2-install
---                       leaves behind: make test-pm8500-os2-install
+-- MEDIA.  From the test data (gs-test-data):
+--
+--   roms/pm7500-pm8500-pm9500-96cd923d.rom
+--   systems/os2_ppc_boot_floppy_8e5739e.img
+--                       build/os2shim.img of powermac-os2 commit 8e5739e:
+--                       stage0, the shim and os2boot.of, nothing of IBM's
+--   systems/os2_warp_ppc_pm8500_1gb.img
+--                       (installed-boot) the disk pm8500-os2-install leaves
+--                       behind, never booted: make test-pm8500-os2-install
 --                       TEST_VARS="OS2_EXPORT=<path>"
+--
+-- and, for the install only, from $GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500/:
+--
+--   os2-ppc-mac.iso     build/os2-ppc-mac.iso from `make ISO=<IBM's CD>`
+--                       in powermac-os2 (IBM's CD, patched)
 
 OS2_ROM = "../../data/roms/pm7500-pm8500-pm9500-96cd923d.rom"
+OS2_FLOPPY = "../../data/systems/os2_ppc_boot_floppy_8e5739e.img"
+OS2_DISK = "../../data/systems/os2_warp_ppc_pm8500_1gb.img"
 
 function os2_media(name)
     return vars.EXTRA_MEDIA .. "/os2-ppc-pm8500/" .. name
@@ -46,6 +56,11 @@ function os2_power_on(cd_bay)
     machine.boot{model = "pm8500", rom = OS2_ROM, config = F"{\"model\":\"pm8500\",\"options\":{\"memory\":\"65536\"},\"storage\":[{\"bay\":\"machine.board.pci_bridge[0].gc.scsi[1].bus.device[0]\",\"type\":\"hd\"},{\"bay\":\"${cd_bay}\",\"type\":\"cd\"}],\"nvram\":{\"auto-boot?\":\"false\",\"input-device\":\"ttya\",\"output-device\":\"ttya\"}}"}
     local fw = mac.run_until_sent("a", "0 > ", 250000, 8000000000)
     assert(gs.contains(fw, "0 > "), F"the 8500's Open Firmware never reached its prompt on ttya: ${fw}")
+    -- A fixed clock, as the NT rows have: the RTC is seeded from the host,
+    -- and OS/2 stamps every file it writes (the install, the first boot's
+    -- registry and desktop) with it.  The gs-test-data disk was installed
+    -- with this clock.
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-09-28T09:00:00"
     return fw
 end
 

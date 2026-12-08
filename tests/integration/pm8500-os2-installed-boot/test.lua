@@ -26,20 +26,20 @@
 --   B4  no General Protection Fault on ttya, through 20 G instructions
 --       more of the running system
 --
--- MEDIA.  From the test data: the 8500's ROM.  Not redistributable, from
--- $GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500/: os2shim.img (powermac-os2's boot
--- floppy) and os2-installed.img (`make test-pm8500-os2-install
--- TEST_VARS="OS2_EXPORT=<path>"` makes it).  The row SKIPS without them.
--- The disk is attached, not copied: OS/2's writes land in the row's
--- private delta under WORK_DIR, and the image on disk stays as installed.
+-- MEDIA.  All from the test data (gs-test-data, lib/os2.lua lists them):
+-- the 8500's ROM, powermac-os2's boot floppy, and the installed disk
+-- (`make test-pm8500-os2-install TEST_VARS="OS2_EXPORT=<path>"` makes it).
+-- The row SKIPS on a data revision without them.  The disk is attached,
+-- not copied: OS/2's writes land in the row's private delta under
+-- WORK_DIR, and the image on disk stays as installed.
 
 local mac = dofile("../lib/mac.lua")
 dofile("../lib/ans.lua")
 dofile("../lib/nt.lua")
 dofile("../lib/os2.lua")
 
-local os2_floppy = os2_media("os2shim.img")
-local os2_disk = os2_media("os2-installed.img")
+local os2_floppy = OS2_FLOPPY
+local os2_disk = OS2_DISK
 
 local function os2_installed_boot()
     -- B1
@@ -79,7 +79,7 @@ if mac.have_media(OS2_ROM) and mac.have_media(os2_floppy) and mac.have_media(os2
     os2_installed_boot()
     echo("pm8500-os2-installed-boot: an installed OS/2 Warp (PowerPC Edition) cold-boots on a stock 8500 to its desktop (rung B4)")
 else
-    mac.skip_test("pm8500-os2-installed-boot (the powermac-os2 boot floppy or the installed OS/2 disk is not under GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500 -- see lib/os2.lua)")
+    mac.skip_test("pm8500-os2-installed-boot (the powermac-os2 boot floppy or the installed OS/2 disk is not in tests/data -- run scripts/fetch-test-data.sh)")
 end
 
 quit()

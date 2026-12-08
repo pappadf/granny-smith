@@ -31,11 +31,11 @@
 --       "Installation Complete, remove the CD-ROM and restart the PowerPC."
 --   O7  no General Protection Fault on ttya at any point
 --
--- MEDIA.  From the test data: the 8500's ROM.  Not redistributable (IBM's
--- code), from $GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500/ (lib/os2.lua lists them):
--- os2-ppc-mac.iso and os2shim.img, both from one `make ISO=...` in
--- powermac-os2.  The row SKIPS where either is absent.  The blank 1 GB disk
--- is made by TEST_SETUP in WORK_DIR.
+-- MEDIA.  From the test data: the 8500's ROM and powermac-os2's boot
+-- floppy.  The patched CD is IBM's and never in the test data: it comes
+-- from $GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500/os2-ppc-mac.iso (lib/os2.lua),
+-- and the row SKIPS without it.  The blank 1 GB disk is made by TEST_SETUP
+-- in WORK_DIR.
 --
 -- OS2_EXPORT=<path> (TEST_VARS) keeps the installed disk, which is what
 -- pm8500-os2-installed-boot boots.
@@ -48,7 +48,7 @@ dofile("../lib/nt.lua")
 dofile("../lib/os2.lua")
 
 local os2_cd = os2_media("os2-ppc-mac.iso")
-local os2_floppy = os2_media("os2shim.img")
+local os2_floppy = OS2_FLOPPY
 local os2_disk = F"${vars.WORK_DIR}/os2-hd.img"
 local os2_export = (vars.OS2_EXPORT or "")
 
@@ -103,7 +103,7 @@ if mac.have_media(OS2_ROM) and mac.have_media(os2_cd) and mac.have_media(os2_flo
     os2_install()
     echo("pm8500-os2-install: OS/2 Warp (PowerPC Edition) installed on a stock 8500 over MESH, on Control (rung O7)")
 else
-    mac.skip_test("pm8500-os2-install (the patched OS/2 CD or the powermac-os2 boot floppy is not under GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500 -- see lib/os2.lua)")
+    mac.skip_test("pm8500-os2-install (the patched OS/2 CD is not under GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500, or the boot floppy is not in tests/data -- see lib/os2.lua)")
 end
 
 quit()
