@@ -22,7 +22,9 @@
   // earliest, with a note).  The window's time shows in the panel's scope
   // control and the records drawn in its status line; the legend folds
   // into Legend ▾, and in a narrow panel the idle lanes' toggle and the
-  // image menu into ⋯.
+  // image menu into ⋯; in a short one the toolbar floats over the label
+  // column's corner, everything but the zoom in ⋯.  ↑/↓ select the marks
+  // in time from the keyboard.
   import {
     darkTheme,
     downloadBlob,
@@ -67,6 +69,7 @@
     rangeTotals,
     type LaneRow,
     type TimelineModel,
+    type TItem,
   } from '@/logstore/lanes';
   import { formatTime, renderText } from '@/logstore/render';
   import { formatGap } from '@/logstore/sequence';
@@ -260,6 +263,9 @@
     void theme;
     void canvas;
     void legendOpen;
+    void short;
+    void barW;
+    void barH;
     requestDraw();
   });
 
@@ -293,7 +299,13 @@
     }
     const s = surfaceForCanvas(canvas, width, height);
     s.clear(theme.background);
-    geom = drawTimeline(s, scene(), { theme, legend: legendOpen, full: false });
+    geom = drawTimeline(s, scene(), {
+      theme,
+      legend: legendOpen,
+      full: false,
+      minLabelW: short ? barW + 4 : undefined,
+      minPlotY: short ? barH + 2 : undefined,
+    });
   }
 
   // The records drawn in the window: under a level or text filter only
@@ -304,11 +316,30 @@
   // (`+` when a filter matched more than were asked for)
   $effect(() => {
     if (model) setInView(drawnCount, drawnCount === 1 ? 'record' : 'records', !!model.capped);
+    // Nothing to query (the records cleared, paused): no count to keep
+    else if (!meta || meta.records === 0 || !win) setInView(0, 'records');
   });
 
   // A narrow panel: the idle lanes' toggle and the image menu fold into ⋯
   const COMPACT_WIDTH = 460;
   const compact = $derived(width > 0 && width < COMPACT_WIDTH);
+  // A short panel (the default bottom panel's height): the toolbar floats
+  // over the label column's corner, all but the zoom in ⋯
+  const SHORT_HEIGHT = 250;
+  let rootH = $state(400);
+  let root = $state<HTMLDivElement | null>(null);
+  let barW = $state(0);
+  let barH = $state(0);
+  // (not in a narrow one, whose label column cannot spare the room: there
+  // the toolbar keeps its row, the idle lanes and the image in ⋯)
+  const short = $derived(rootH > 0 && rootH < SHORT_HEIGHT && width >= 520);
+  $effect(() => {
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const el = root;
+    const ro = new ResizeObserver(() => (rootH = el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   // --- Legend -------------------------------------------------------------------
 
@@ -501,9 +532,53 @@
     }
   }
 
-  // Keys: arrows pan, + and - zoom, Escape clears the range
+  // The marks the keyboard steps through, in time: bars, ticks and
+  // markers on the rows in sight (density stands for no one record)
+  function steppable(): HitDatum[] {
+    const g = geom;
+    if (!g) return [];
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, not state
+    const seen = new Set<TItem>();
+    const out: { t: number; d: HitDatum }[] = [];
+    for (const m of g.marks) {
+      const d = m.datum;
+      if (d.kind === 'item' && d.item.type !== 'density' && !seen.has(d.item)) {
+        seen.add(d.item);
+        out.push({ t: Math.max(d.item.t0, modelWin.t0), d });
+      } else if (d.kind === 'marker') out.push({ t: d.marker.t, d });
+    }
+    return out.sort((a, b) => a.t - b.t).map((x) => x.d);
+  }
+
+  // Whether a mark is the one selected
+  function isSelected(d: HitDatum): boolean {
+    const sel = logViews.selection;
+    if (d.kind === 'marker') return sel.seq === d.marker.seq;
+    if (d.kind !== 'item') return false;
+    if (sel.seq !== null && d.item.seq === sel.seq) return true;
+    return sel.seq === null && !!sel.span && d.item.span === sel.span;
+  }
+
+  // Moves the selection to the next (or previous) mark in time
+  function step(dir: 1 | -1): void {
+    const list = steppable();
+    if (!list.length) return;
+    const i = list.findIndex(isSelected);
+    const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : i + dir;
+    if (next < 0 || next >= list.length) return;
+    pick(list[next]);
+  }
+
+  // Keys: arrows pan, ↑/↓ select the marks in turn, + and - zoom, Escape
+  // clears the range (else the selection)
   function onKey(ev: KeyboardEvent): void {
     switch (ev.key) {
+      case 'ArrowDown':
+        step(1);
+        break;
+      case 'ArrowUp':
+        step(-1);
+        break;
       case 'ArrowLeft':
         pan(-0.1);
         break;
@@ -519,7 +594,10 @@
         zoom(2);
         break;
       case 'Escape':
-        range = null;
+        if (range) range = null;
+        else if (logViews.selection.seq !== null || logViews.selection.span !== null)
+          selectRecord(null);
+        else return;
         break;
       default:
         return;
@@ -550,7 +628,8 @@
             : `${Math.round(it.count ?? 0)} records`,
         );
       else if (site && it.values) lines.push(renderText(site, it.values));
-      if (it.open === 'right') lines.push('still open');
+      if (it.lost) lines.push('no end recorded: a later one has ended since');
+      else if (it.open === 'right') lines.push('still open');
       if (it.open === 'left') lines.push('began before the records held');
     } else if (d?.kind === 'marker') {
       title = `${formatTime(d.marker.t)} s`;
@@ -580,6 +659,40 @@
       out.push({ left: px, top: row.y + 2, url: f.url, key: `${px}` });
     }
     return out;
+  });
+
+  // --- Assistive technology ------------------------------------------------------
+
+  // What the canvas says: its lanes, its window and the records drawn
+  const summary = $derived.by(() => {
+    const lanes = rows.filter((r) => r.kind !== 'group').length;
+    const w = model ? modelWin : win;
+    const span = w ? `, ${(w.t0 / 1e9).toFixed(1)}–${(w.t1 / 1e9).toFixed(1)} s` : '';
+    const n = model ? drawnCount : 0;
+    return (
+      `Timeline: ${lanes} ${lanes === 1 ? 'lane' : 'lanes'}${span}, ` +
+      `${formatCount(n)} ${n === 1 ? 'record' : 'records'}. ` +
+      'Up and down arrows select the marks in time, left and right pan, plus and minus zoom.'
+    );
+  });
+
+  // The selected mark, read out as it changes
+  const announce = $derived.by(() => {
+    const sel = logViews.selection;
+    if (!model || !plan || (sel.seq === null && !sel.span)) return '';
+    const it = model.items.find(
+      (q) =>
+        q.type !== 'density' &&
+        ((sel.seq !== null && q.seq === sel.seq) || (sel.seq === null && q.span === sel.span)),
+    );
+    if (it) {
+      const site = plan.sites.get(it.stream);
+      const text = it.label || (site && it.values ? renderText(site, it.values) : '');
+      const lane = rows.find((r) => r.key === it.lane)?.label ?? '';
+      return `${lane}: ${text}, ${formatTime(it.t0)} s`;
+    }
+    const mk = model.markers.find((q) => q.seq === sel.seq);
+    return mk ? `Marker ${mk.label}, ${formatTime(mk.t)} s` : '';
   });
 
   // --- Range totals ------------------------------------------------------------
@@ -670,39 +783,61 @@
 
   // The image menu: the formats and the export options
   function exportMenu(ev: MouseEvent): void {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(imageItems(), r.left, r.bottom);
+    const el = ev.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    openContextMenu(imageItems(), r.left, r.bottom, { returnFocus: el });
   }
 
-  // The ⋯ menu of a narrow panel: the idle lanes' toggle and the image menu
+  // The ⋯ menu of a narrow or short panel: the idle lanes' toggle and the
+  // image menu (short, the legend and the controls' help too)
   function moreMenu(ev: MouseEvent): void {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const el = ev.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
     const idleItems: ContextMenuItem[] = idle.size
       ? [
           { label: 'Show idle lanes', checked: showIdle, action: () => (showIdle = !showIdle) },
           { sep: true },
         ]
       : [];
-    openContextMenu([...idleItems, ...imageItems(true)], r.left, r.bottom);
+    const shortItems: ContextMenuItem[] = short
+      ? [
+          ...(legendCount
+            ? [{ label: 'Legend', checked: legendOpen, action: () => (legendChoice = !legendOpen) }]
+            : []),
+          { label: 'Mouse and keyboard controls…', action: () => (helpOpen = true) },
+          { sep: true },
+        ]
+      : [];
+    openContextMenu([...shortItems, ...idleItems, ...imageItems(true)], r.left, r.bottom, {
+      returnFocus: el,
+    });
   }
 
   // The help popover, anchored under its button: what the pointer and the keys do
   let helpOpen = $state(false);
   let helpBtn = $state<HTMLElement | null>(null);
+  let moreBtn = $state<HTMLButtonElement | null>(null);
   const HELP = [
     { keys: 'Wheel, + / −', does: 'Zoom in or out (the wheel about the pointer)' },
     { keys: 'Drag, ← / →, sideways scroll', does: 'Pan' },
     { keys: 'Shift-drag', does: 'Measure a range: its totals per lane show below' },
-    { keys: 'Esc', does: 'Clear the range' },
-    { keys: 'Click', does: 'Select a mark (in every view)' },
+    { keys: 'Esc', does: 'Clear the range, else the selection' },
+    { keys: 'Click, ↑ / ↓', does: 'Select a mark (in every view); the arrows step in time' },
     { keys: 'Click a group', does: 'Fold or unfold its lanes' },
     { keys: 'Wheel over the labels', does: 'Scroll the lanes' },
     { keys: 'Fit', does: 'Show every record held (live, it keeps following)' },
   ];
 </script>
 
-<div class="log-timeline">
-  <div class="tl-bar" role="toolbar" aria-label="Timeline">
+<div class="log-timeline" bind:this={root}>
+  <div
+    class="tl-bar"
+    class:short
+    role="toolbar"
+    aria-label="Timeline"
+    bind:clientWidth={barW}
+    bind:clientHeight={barH}
+  >
     <Button
       size="sm"
       onclick={() => zoom(0.5)}
@@ -722,47 +857,56 @@
     <Button size="sm" onclick={fitAll} aria-label="Fit the timeline" title="Show every record held">
       Fit
     </Button>
-    <span class="grow"></span>
-    {#if legendCount}
+    {#if !short}
+      <span class="grow"></span>
+      {#if legendCount}
+        <Button
+          size="sm"
+          variant="ghost"
+          onclick={() => (legendChoice = !legendOpen)}
+          aria-expanded={legendOpen}
+          title={legendOpen ? 'Hide the legend' : `Show the legend (${legendCount} colours)`}
+        >
+          Legend&nbsp;<span aria-hidden="true">{legendOpen ? '▴' : '▾'}</span>
+        </Button>
+      {/if}
+      {#if !compact}
+        <!-- Always there, so its coming and going never moves the toolbar -->
+        <Checkbox
+          size="sm"
+          bind:checked={showIdle}
+          disabled={!idle.size}
+          label="Show idle lanes"
+          title={!idle.size
+            ? 'Every lane has records in this window'
+            : idle.size === 1
+              ? 'Show the lane with no records in this window'
+              : `Show the ${idle.size} lanes with no records in this window`}
+        />
+      {/if}
       <Button
         size="sm"
-        variant="ghost"
-        onclick={() => (legendChoice = !legendOpen)}
-        aria-expanded={legendOpen}
-        title={legendOpen ? 'Hide the legend' : `Show the legend (${legendCount} colours)`}
+        bind:ref={helpBtn}
+        onclick={() => (helpOpen = !helpOpen)}
+        aria-label="Timeline controls"
+        aria-haspopup="dialog"
+        aria-expanded={helpOpen}
+        title="Mouse and keyboard controls"
       >
-        Legend&nbsp;<span aria-hidden="true">{legendOpen ? '▴' : '▾'}</span>
+        ?
       </Button>
     {/if}
-    {#if idle.size && !compact}
-      <Checkbox
-        size="sm"
-        bind:checked={showIdle}
-        label="Show idle lanes"
-        title={idle.size === 1
-          ? 'Show the lane with no records in this window'
-          : `Show the ${idle.size} lanes with no records in this window`}
-      />
-    {/if}
-    <Button
-      size="sm"
-      bind:ref={helpBtn}
-      onclick={() => (helpOpen = !helpOpen)}
-      aria-label="Timeline controls"
-      aria-haspopup="dialog"
-      aria-expanded={helpOpen}
-      title="Mouse and keyboard controls"
-    >
-      ?
-    </Button>
-    {#if compact}
+    {#if compact || short}
       <IconButton
         size="sm"
         tone="panel"
         icon="ellipsis"
         label="More timeline actions"
-        title="Show idle lanes, save the window as an image"
+        title={short
+          ? 'Legend, controls, idle lanes, save the window as an image'
+          : 'Show idle lanes, save the window as an image'}
         aria-haspopup="menu"
+        bind:ref={moreBtn}
         onclick={moreMenu}
       />
     {:else}
@@ -784,7 +928,7 @@
   <Modal
     open={helpOpen}
     variant="popover"
-    anchor={helpBtn}
+    anchor={short ? moreBtn : helpBtn}
     title="Timeline controls"
     closeButton
     onClose={() => (helpOpen = false)}
@@ -802,11 +946,17 @@
         No records yet. Raise a class's level in <strong>Levels</strong>, or load a profile.
       </Hint>
     {:else}
+      <!-- role="application": a focusable drawing that takes the arrow keys
+           (selecting its marks) itself, named by a summary of what it
+           shows; the selection is read out from a live region. -->
+      <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
       <canvas
         class="plot-surface"
         bind:this={canvas}
         tabindex="0"
-        aria-label="Timeline of log records"
+        role="application"
+        aria-roledescription="timeline"
+        aria-label={summary}
         onwheel={onWheel}
         onpointerdown={onDown}
         onpointermove={onMove}
@@ -822,6 +972,7 @@
           </Hint>
         </div>
       {/if}
+      <div class="gs-visually-hidden" aria-live="polite">{announce}</div>
       {#each thumbs as t (t.key)}
         <img class="tl-thumb" src={t.url} alt="" style="left: {t.left}px; top: {t.top}px" />
       {/each}
@@ -888,39 +1039,47 @@
           Clear
         </Button>
       </div>
-      <table class="totals">
-        <thead>
-          <tr>
-            <th scope="col">Lane</th>
-            <th scope="col" class="num">Records</th>
-            <th scope="col" class="num">Spans</th>
-            <th scope="col" class="num">Mean span</th>
-            <th scope="col">Time per value</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each totals as t (t.key)}
+      <div class="totals-scroll">
+        <table class="totals">
+          <thead>
             <tr>
-              <th scope="row">{t.label}</th>
-              <td class="num">{t.count}</td>
-              <td class="num">{t.spans || ''}</td>
-              <td class="num">{t.spans ? formatGap(t.meanSpan).slice(1) : ''}</td>
-              <td class="values">
-                {t.states
-                  .slice(0, 5)
-                  .map((s) => `${s.value} ${(s.share * 100).toFixed(1)}%`)
-                  .join(' · ')}
-              </td>
+              <th scope="col" class="lane">Lane</th>
+              <th scope="col" class="num">Records</th>
+              <th scope="col" class="num">Spans</th>
+              <th scope="col" class="num">Mean span</th>
+              <th scope="col">Time per value</th>
             </tr>
-          {/each}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {#each totals as t (t.key)}
+              <tr>
+                <th scope="row" title={t.label}>{t.label}</th>
+                <td class="num">{t.count}</td>
+                <td class="num">{t.spans || ''}</td>
+                <td class="num">{t.spans ? formatGap(t.meanSpan).slice(1) : ''}</td>
+                <td
+                  class="values"
+                  title={t.states
+                    .map((s) => `${s.value} ${(s.share * 100).toFixed(1)}%`)
+                    .join(' · ')}
+                >
+                  {t.states
+                    .slice(0, 5)
+                    .map((s) => `${s.value} ${(s.share * 100).toFixed(1)}%`)
+                    .join(' · ')}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     </div>
   {/if}
 </div>
 
 <style>
   .log-timeline {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -1040,49 +1199,82 @@
     width: 192px;
     image-rendering: pixelated;
   }
+  /* The range's totals: one font, at most five rows in sight, the rest
+     scrolled under a fixed heading */
   .tl-totals {
     flex: 0 0 auto;
-    max-height: 40%;
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    max-height: 45%;
+    min-height: 0;
     border-top: var(--gs-border-width) solid var(--gs-border);
     font-size: var(--gs-font-size-xs);
-    padding: var(--gs-space-1) var(--gs-space-2);
+    font-variant-numeric: var(--gs-numeric);
+    padding: var(--gs-space-0-5) var(--gs-space-2) var(--gs-space-1);
   }
   .totals-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-family: var(--gs-font-mono);
     color: var(--gs-text-muted);
+  }
+  .totals-scroll {
+    --row-h: 20px;
+    min-height: 0;
+    max-height: calc(6 * var(--row-h) + 2px);
+    overflow: auto;
   }
   .totals {
     border-collapse: collapse;
     width: 100%;
-    margin-top: var(--gs-space-1);
   }
   .totals th,
   .totals td {
-    padding: var(--gs-space-0-5) var(--gs-space-3) var(--gs-space-0-5) 0;
+    height: var(--row-h);
+    box-sizing: border-box;
+    padding: 0 var(--gs-space-3) 0 0;
     text-align: left;
-    vertical-align: baseline;
+    vertical-align: middle;
     white-space: nowrap;
   }
   .totals thead th {
+    position: sticky;
+    top: 0;
     font-weight: normal;
     color: var(--gs-text-muted);
+    background: var(--gs-surface-app);
     border-bottom: var(--gs-border-width) solid var(--gs-border-subtle);
   }
   .totals tbody th {
     font-weight: normal;
+    max-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .totals .num {
     text-align: right;
-    font-family: var(--gs-font-mono);
-    font-variant-numeric: var(--gs-numeric);
   }
   .totals td.values {
     width: 100%;
+    max-width: 0;
     padding-right: 0;
-    white-space: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A short panel: the toolbar floats over the label column's corner */
+  .tl-bar.short {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    flex-wrap: nowrap;
+    gap: var(--gs-space-1);
+    padding: var(--gs-space-0-5) var(--gs-space-1-5);
+    border-bottom: 0;
+    background: var(--gs-surface-app);
+  }
+  .plot-surface:focus-visible {
+    outline: 2px solid var(--gs-focus-ring);
+    outline-offset: -2px;
   }
 </style>

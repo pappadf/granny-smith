@@ -11,9 +11,10 @@
   // Re-queries as the store changes, throttled.  The time bin and the
   // export menu sit in the pivot's own toolbar row, the records read show
   // in the panel's status line, and the pivot's --pivot-* styling surface
-  // is mapped to the skin's tokens.
+  // is mapped to the skin's tokens and its controls carry the skin's part
+  // classes (a button's bevel in Platinum and Aqua).
   import { onDestroy, untrack } from 'svelte';
-  import { PivotTable, type PivotActions } from '@granny-smith/pivot/svelte';
+  import { PivotTable, type PivotActions, type PivotParts } from '@granny-smith/pivot/svelte';
   import type { PivotConfig } from '@granny-smith/pivot';
   import Button from '@/components/ui/Button.svelte';
   import Hint from '@/components/ui/Hint.svelte';
@@ -194,6 +195,15 @@
     return `${head}${what}${by.length ? ' by ' + by.join(', ') : ''}`;
   });
 
+  // The pivot's controls as the app's own: the skins' part classes
+  const PARTS: PivotParts = {
+    button: { class: 'gs-button', 'data-variant': 'secondary', 'data-size': 'sm' },
+    select: { class: 'gs-select__control' },
+    selectWrap: { class: 'gs-select', 'data-size': 'sm' },
+    chevron: { class: 'gs-select__arrow' },
+    input: { class: 'gs-input' },
+  };
+
   // The bin widths as segmented-control options
   const WIDTHS = BIN_WIDTHS.map((b) => ({ value: String(b.ms), label: b.label }));
 
@@ -262,6 +272,7 @@
         toolbar={binShown ? timeBin : undefined}
         toolbarEnd={exportsMenu}
         status={false}
+        parts={PARTS}
       />
     {/if}
   </div>
@@ -301,6 +312,11 @@
     --pivot-font-size: var(--gs-font-size-xs);
     --pivot-gap: var(--gs-space-2);
     --pivot-padding: var(--gs-space-2);
+  }
+  /* The pivot's text buttons are shaped as the skin's buttons (a pill in
+     Aqua), its selects as its fields */
+  .log-pivot :global(.pvt-btn.gs-button) {
+    border-radius: var(--gs-button-radius);
   }
   .pivot-bin {
     display: inline-flex;
