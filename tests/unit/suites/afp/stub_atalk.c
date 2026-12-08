@@ -11,6 +11,7 @@
 
 #include "appletalk.h"
 #include "appletalk_asp.h"
+#include "appletalk_internal.h"
 #include "macroman.h"
 
 #include <stdio.h>
@@ -18,6 +19,17 @@
 #include <string.h>
 
 static int g_attentions;
+
+// The AFP object and the held end records: nothing is logged here
+struct object *atalk_afp_object(void) {
+    return NULL;
+}
+void atalk_log_end(struct log_event *ev, struct object *src, uint32_t span, uint32_t parent, ...) {
+    (void)ev;
+    (void)src;
+    (void)span;
+    (void)parent;
+}
 
 int stub_attention_count(void) {
     return g_attentions;

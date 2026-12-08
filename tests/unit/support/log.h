@@ -44,9 +44,17 @@ typedef struct log_fval {
     };
     size_t len;
 } log_fval_t;
+#define LOG_EVENT_MAX_FIELDS 16
+#define LOG_FT_STR           7
+#define LOG_FT_BYTES         8
+typedef struct log_field {
+    uint8_t type;
+} log_field_t;
 typedef struct log_event {
     log_gate_t *gate;
     int level;
+    uint8_t nfields;
+    log_field_t fields[LOG_EVENT_MAX_FIELDS];
 } log_event_t;
 #define LOG_INSTANT 0
 #define LOG_BEGIN   1
@@ -103,6 +111,22 @@ static inline int log_event_on_stub_(const void *ev) {
 #define log_event_span(ev, src, span, parent, ...) LOG_EVENT_STUB_((ev), (src), (span), (parent), ##__VA_ARGS__)
 static inline uint32_t log_span_new(void) {
     return 0;
+}
+/* Kept records (a layer holding its end for later): nothing is collected,
+   and nothing emitted */
+static inline void log_event_vcollect(const log_event_t *ev, log_fval_t *vals, va_list ap) {
+    (void)ev;
+    (void)vals;
+    (void)ap;
+}
+static inline uint32_t log_event_emitv(log_event_t *ev, struct object *src, uint32_t span, uint32_t parent, int level,
+                                       const log_fval_t *vals) {
+    (void)ev;
+    (void)src;
+    (void)parent;
+    (void)level;
+    (void)vals;
+    return span;
 }
 
 /* Sink type placeholder */
