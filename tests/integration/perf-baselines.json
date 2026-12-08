@@ -240,6 +240,10 @@
       "instr": 9091033600,
       "tolerance": 0.2
     },
+    "pm8500-os2-installed-boot/desktop": {
+      "instr": 28788100000,
+      "tolerance": 0.2
+    },
     "q950-debian-bookworm/desktop": {
       "instr": 20779565525,
       "tolerance": 0.2

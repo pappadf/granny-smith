@@ -24,6 +24,9 @@
 #if defined(_WIN32)
 #include <direct.h>
 #endif
+#if defined(__APPLE__)
+#include <sys/random.h> // getentropy: unistd.h hides it under _POSIX_C_SOURCE
+#endif
 
 char *gs_strdup(const char *s) {
     if (!s)
