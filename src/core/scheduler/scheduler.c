@@ -987,7 +987,7 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
     // Everything below comes off disk, so it is checked, not asserted: a
     // release build compiles GS_ASSERT out.  A saved event whose type nothing
     // registered -- a checkpoint from a different build -- or whose time is
-    // already past fails the load, and the machine that was running stays.
+    // already past fails the load, and with it the restore.
     if (num_events == 0)
         return;
     event_as_checkpoint_t *all = (event_as_checkpoint_t *)malloc((size_t)num_events * sizeof(event_as_checkpoint_t));

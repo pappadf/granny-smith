@@ -1,8 +1,9 @@
 # Granny Smith Architecture
 
-Granny Smith is a Motorola 68000 Macintosh Plus–style emulator. Its primary
-target is the browser, where it is compiled to WebAssembly using Emscripten. The
-project currently supports two host variants:
+Granny Smith is an emulator of the Apple Lisa and of the Macintosh, from the
+68000 compact Macs to the beige PowerPC G3. Its primary target is the
+browser, where it is compiled to WebAssembly using Emscripten. The project
+currently supports two host variants:
 
 1. **wasm-emscripten** — Browser target (WebAssembly via Emscripten)
 2. **native-headless** — Native, headless build for testing (no UI;
@@ -16,10 +17,12 @@ flow of execution, and the repository layout of the project.
 Granny Smith is built around two core design goals: simplicity and preservation.
 
 **Simplicity** guides both implementation and user experience. The emulator
-architecture is intentionally straightforward—CPU emulation is a pure
-interpreter, with instruction decoding handled by a simple switch statement.
-There are no advanced JITs or meta-tools; instead, we rely on modern compilers
-and hardware performance to deliver a usable experience. For users, simplicity
+architecture is intentionally straightforward—CPU emulation is an
+interpreter: switch-statement cores, with a predecoded executor in front of
+them (`predecode`), and for the PowerPC in the browser a tier that
+translates hot code to WebAssembly (`jit`). There are no meta-tools; we rely
+on modern compilers and hardware performance to deliver a usable
+experience. For users, simplicity
 means instant access: Granny Smith runs directly in the browser, with no
 installation required. State is automatically checkpointed and preserved across
 browser sessions, and the emulator natively supports classic Macintosh file
@@ -126,10 +129,26 @@ consistent pattern to maximize encapsulation, maintainability, and testability:
     - `struct cpu; typedef struct cpu cpu_t;`
 
 - **Explicit construction and destruction:**
-  - Modules provide a constructor named `<module>_init(...)` and a destructor
-    `<module>_delete(...)`.
-  - Constructors may accept dependencies (such as pointers to other modules)
-    and, if supported, a `checkpoint_t` for state restoration.
+  - Modules provide a constructor (`<module>_init(...)`) and a destructor
+    (`<module>_delete(...)`). Constructors receive their dependencies
+    (such as pointers to other modules) as parameters.
+
+- **Every device is an engine object:**
+  - A machine is a tree of objects built from its **description** — each
+    object's construction parameters, keyed by its path — by the build
+    engine (`src/machines/runtime/machine_build.h`). A device's class
+    (`class_desc_t`) says how it is built (`build`: `children` names the
+    objects it has, `construct` makes its state, `connect` wires its
+    descendants, `destroy` frees it) and what it does over its life
+    (`life`: `power_on`, `reset`, `save` / `load` of its checkpoint block,
+    and `check`, a pure test of a saved block before anything is built).
+    The constructor claims the node the engine made (`object_claim`).
+  - Core code finds a device by its role (`machine_find_role`), and a
+    class may carry the operations asked of it in that role
+    (`class_desc_t.role_ops`: a display's raster, a floppy controller's
+    drives, the Lisa's input controller).
+  - See [`docs/internals/core/object/object-model.md`](../internals/core/object/object-model.md),
+    "Building a machine", for the whole contract.
 
 - **Object-model class registration:**
   - Module-specific operations are exposed through a `class_desc_t`
@@ -137,12 +156,12 @@ consistent pattern to maximize encapsulation, maintainability, and testability:
     path segment (`cpu`, `floppy`, `scsi`, …) and lists its members:
     typed attributes (`MK_ATTR`), methods (`MK_METHOD`), and child
     objects (`MK_CHILD`, named or indexed).
-  - The class is attached to the object root by the module's `_init`
-    function (cfg-scoped subsystems) or by a dedicated
-    `<module>_class_register` called from `core_init` (`src/core/core_init.c`)
-    (process-singletons that don't need per-machine state).
-  - Built-in `$reg` aliases that the module owns are registered in the
-    same `_init` (`alias_register_builtin`).
+  - A device's object is the one the build engine made for it; a
+    process-singleton (`checkpoint`, `files`, `log`, `catalog`, …) is
+    attached to the root by its module's init (`checkpoint_init`,
+    `files_init`, …) called from `core_init` (`src/core/core_init.c`).
+  - Built-in `$reg` aliases that the module owns are registered by the
+    module (`alias_register_builtin`).
   - The shell, the JavaScript / WASM bridge, scripts, tab completion,
     and the inspector UI all walk the same tree, so a new class is
     visible everywhere as soon as it's attached. There is no separate
@@ -151,32 +170,32 @@ consistent pattern to maximize encapsulation, maintainability, and testability:
     and the conventions modules follow when adding a class.
 
 - **Checkpointing (optional):**
-  - Modules that support state serialization implement
-    `<module>_checkpoint(<type> *self, checkpoint_t cp)`.
+  - A device that has state to keep saves and loads its own block, keyed
+    by its object path (its class's `life.save` / `life.load`, usually a
+    module's `<module>_checkpoint` / `<module>_load`).
   - Checkpointing routines use `system_read_checkpoint_data` and
     `system_write_checkpoint_data` to efficiently load and save contiguous POD
     (plain old data) regions, serializing any dynamic buffers separately.
-  -
 
 ### Object model and shell
 
 Every emulator subsystem is exposed through a single typed tree rooted
 at `emu`. Emulated hardware nests under `machine` (`machine.cpu`,
-`machine.memory`, `machine.scsi`, `machine.floppy`, `machine.screen`, …);
-the root's other children are, in a fixed order, `scheduler`,
-`checkpoint`, `recorder`, `files`, `debug`, `log`, `shell`, `catalog` and
-`appletalk` (docs/internals/core/object/object-model.md, "The root"). Each
-subsystem's class lives next to its other code and self-registers via
-`<module>_init`.
+`machine.memory`, `machine.scheduler`, `machine.debug`, `machine.input`,
+`machine.screen`, and every chip at the path where it sits); the root's
+other children are, in a fixed order, `checkpoint`, `pacing`, `predecode`,
+`jit`, `recorder`, `files`, `log`, `shell`, `catalog` and `appletalk`
+(docs/internals/core/object/object-model.md, "The root"). Each
+subsystem's class lives next to its other code.
 
 Four caller surfaces walk that tree:
 
-- **Interactive shell** (terminal): `src/core/shell/` tokenises the
-  line and translates the path forms (`path` / `path = value` /
-  `path arg` / `path(args)`) to `node_get` / `node_set` / `node_call`.
-- **Headless scripts**: same dispatcher, reading from a script file
-  instead of the terminal. Integration tests in `tests/integration/`
-  are scripts.
+- **Interactive shell** (terminal): a line is a command line (a path, a
+  command word or `$alias`, then `= value` or argument words) or Lua
+  (`gs.shell_line`, `src/core/lua/`); either way it ends in `node_get` /
+  `node_set` / `node_call`.
+- **Headless scripts**: Lua files (`script=`) run the same way.
+  Integration tests in `tests/integration/` are `test.lua` scripts.
 - **JavaScript / WASM bridge**: `object_eval(path, args_json, out, size)`
   resolves the same path, JSON-encodes the result, and returns to JS.
   The web frontend reaches it through the mailbox — a control block and
@@ -254,26 +273,27 @@ interactions are handled cleanly.
     has validated everything it can without a machine, it announces
     `machine_replacing` and destroys the running machine; if the build then
     fails, `system_replace_failed()` leaves no machine (`machine_shut_down`).
-  - `system_install(config_t *, bool restored)`: makes a built machine the
-    active one (global, object root, memory-map selection, label,
-    `machine_booted`).
-  - `system_destroy(config_t *)`: Deletes the NuBus cards, then stops the
-    scheduler and destroys what the engine built, each object's destroy in
-    the reverse of the order it was built (`machine_teardown_bracket`),
-    closes images, and frees the configuration.
+  - `system_install(config_t *, bool restored, const struct host_pacing *)`:
+    announces the machine `system_create` built in place (the machine
+    label, the subsystems' per-machine nodes, the AppleTalk cable,
+    `machine_booted`), running under the host's pacing from its first frame.
+  - `system_destroy(config_t *)`: Deletes the machine's keyboard-and-mouse
+    and screen objects, then stops the scheduler and destroys what the
+    engine built, each object's destroy in the reverse of the order it was
+    built (`machine_teardown_bracket`), closes images, and frees the
+    configuration.
 
-- **Module interconnection via callbacks:**
-  - Peripherals use function pointer callbacks for hardware signal routing,
-    enabling multi-machine support without global functions. For example:
-    - VIA accepts `via_output_fn`, `via_shift_out_fn`, and `via_irq_fn`
-      callbacks during construction, used to control floppy drive selection,
-      video buffer switching, sound lines, and interrupt routing.
-    - SCC accepts a `scc_irq_fn` callback for interrupt routing.
-  - These signal callbacks live in the owning machine or family file under
-    `src/machines/` (e.g. `plus_via_output`/`plus_scc_irq`, or a GLUE family's
-    shared `m68k_board_via1_irq`) — not in `system.c` — and are passed to
-    peripherals at construction, so machines route signals differently without
-    changing peripheral code.
+- **Module interconnection via connections** (`src/core/peripherals/line.h`):
+  - A device exposes the ends of its signals — a `line_t` (one bit, one
+    driver: an interrupt output, a handshake pin), a `port8_t` (a VIA
+    port), a `pulse_t` (an event with no held level: a shifted-out byte, a
+    VBL tick) or an interface slot — through accessors such as `via_port`,
+    `via_irq` and `scc_irq`. No constructor parameter carries a connection.
+  - The lowest common ancestor of the two ends joins them in its `connect`
+    step: for a machine's board chips, the family's connect in its file
+    under `src/machines/` (e.g. the 68k board's `m68k_board_via1_irq`) — not
+    `system.c` — so machines route signals differently without changing
+    peripheral code. An unconnected end is a no-op.
   - Machine *behavior* is the objects': the family's build operations (the
     profile's `.family`) make them, and every per-machine action is an
     operation of one of them -- a lifecycle operation (power-on, the /RESET
@@ -366,12 +386,21 @@ See `docs/internals/core/scheduler/scheduler.md` §10 for the full design.
 
 Checkpointing enables the emulator to save its complete state to persistent
 storage and later restore it, ensuring seamless continuity across sessions or
-devices. Each subsystem that maintains state requiring preservation must
-implement a `<subsystem>_checkpoint(...)` function to serialize its internal
-state to a binary stream. Conversely, the `<subsystem>_init(...)` function is
-responsible for restoring state from such a stream. The orchestration of
-checkpointing—coordinating all modules and managing the overall process—is
-handled by the "system" subsystem.
+devices. A checkpoint (format `GSCHKPT4`) carries the machine's
+description — each object's construction parameters, keyed by its path —
+and one block per object that has state, keyed by the same path: every
+object's `save` writes its block, and a restore builds the described
+machine and runs each object's `load` over it as built. Before anything is
+built or the running machine touched, a restore checks the file: its
+version, its description, its ROM and images, and every block (each
+class's `check`); a checkpoint that fails is refused with a message and
+the running machine is left intact, and one written by another version of
+the emulator is refused the same way. The header also records whether the
+machine was running (`checkpoint.was_running`): a restored machine is
+stopped, and its caller (the web app) runs it again only if it was. The
+orchestration — the walk of the tree, the description, the validation —
+is the "system" subsystem's (`src/core/system.c`,
+`docs/internals/core/checkpointing.md`).
 
 There are two primary types of checkpoints, each serving a distinct purpose:
 
@@ -444,29 +473,44 @@ The repository is organized as follows:
       type, path resolver, alias table)
     - **vfs/** — Read-only browsing inside disk images (partition maps,
       HFS/HFS+ and A/UX UFS volumes)
-    - **shell/** — Command framework (types, parser, symbol resolver, I/O
-      capture, completion, JSON bridge, dispatcher)
+    - **shell/** — The terminal's services: command words, completion,
+      highlighting, error reports
+    - **lua/** — The Lua runtime scripts and terminal lines run in (the
+      tree as globals, the `gs` library, the terminal's command lines)
+    - **job/**, **mailbox/**, **event/**, **io/** — Script jobs, the
+      request and event rings every client uses, the core's events, the I/O
+      worker
   - **machines/** — Machine profiles, families, and chipset families
     (machine *implementations* — the platform-agnostic core must not include
     these; the public types live in `core/machine_profile.h`)
     - _machine.c_ — Static `const` profile registry + the `machine.*` object surface
-    - _runtime/_ — Family-agnostic helpers (image + MMU checkpoint, host I/O),
-      the table-driven I/O dispatch engine every family shares (`board_io`),
-      and the 68k II/Quadra board runtime (`m68k_board*`: lifecycle spine,
-      descriptor face of the I/O engine, ROM overlay, IRQ routing)
-    - _glue/_ — GLUE chipset family (se30, iicx, iix: `glue.c`, `glue_io.c`) +
-      built-in SE/30 video
+    - _runtime/_ — Family-agnostic helpers: the build engine
+      (`machine_build`), the shared connection and checkpoint recipes
+      (`machine_checkpoint`), the table-driven I/O dispatch engine every
+      family shares (`board_io`), and the 68k II/Quadra board runtime
+      (`m68k_board*`: the board object, descriptor face of the I/O engine,
+      ROM overlay, IRQ routing)
+    - _glue/_ — GLUE chipset family (macii, iix, iicx, se30: `glue.c`,
+      `glue_io.c`) + amu, built-in SE/30 video
     - _mdu/_ — MDU+RBV chipset family (iici, iisi) + rbv, built-in RBV video
     - _oss/_ — OSS+FMC chipset family (iifx) + oss
+    - _v8/_ — V8 and Sonora chipset families (lc, lcii, classicii,
+      colorclassic; lciii, lciiip, lc520, lc550, colorclassicii)
     - _mcu/_ — MCU+DAFB chipset family (q700, q900, q950) + dafb
+    - _memc/_ — MEMC and MEMCjr chipset family (c610, c650, q610, q650,
+      q800; lc475, lc575, q605) + iosb
     - _av/_ — YMCA+PSC "AV" chipset family (q840av, q660av) + psc, civic,
       dsp, mace, new_age, vdc, singer
-    - _compact/_ — Compact-68000 family (plus; Mac SE assumed next)
+    - _compact/_ — Compact-68000 family (mac128k, mac512k, mac512ke, plus,
+      se, sefdhd, classic)
     - _lisa/_ — Lisa segment-MMU family (lisa, macxl) + cops, lisa_fdc, lisa_profile
-    - _pdm/_ — Power Macintosh PDM family (pm6100, pm7100, pm8100) +
-      hmc, amic, bart, awacs
-    - _tnt/_ — Power Macintosh TNT family (pm7500, pm8500, pm9500,
-      ans500, ans700) + bandit, awacs
+    - _pdm/_ — Power Macintosh PDM family (pm6100, pm7100, pm8100,
+      wgs9150) + hmc, amic, bart, awacs
+    - _tnt/_ — Power Macintosh TNT family (pm7200, pm7300, pm7500, pm7600,
+      pm8500, pm8600, pm9500, pm9600, ans500, ans700) + bandit, hammerhead,
+      platinum, grand_central, awacs
+    - _gossamer/_ — Power Macintosh G3 family (pmg3dt, pmg3mt) + grackle,
+      heathrow
   - **platform/** — Platform abstraction layer (PAL)
     - **wasm/** — Emscripten/WebAssembly-specific implementation (browser
       target)
@@ -488,8 +532,9 @@ The repository is organized as follows:
   - **data/** — Shared test data (ROMs, disk images, etc.)
 
 - **third-party/** — External dependencies (git submodules: the
-  single-step-tests (68k) and powerpc-test (601) CPU instruction-test
-  corpora)
+  single-step-tests (68000), m68k-test (68000–68040) and powerpc-test (601)
+  CPU instruction-test corpora) and the Lua interpreter, vendored in
+  `third-party/lua/`
 
 - **docs/** — Documentation, split by content class
   ([README.md](../README.md)): `guide/` (dev/process), `internals/`
@@ -502,11 +547,10 @@ The repository is organized as follows:
 
 ### Multi-machine support
 
-The emulator runs twenty-four models — `plus`, `se30`, `iicx`, `iix`, `iifx`,
-`iici`, `iisi`, `q700`, `q900`, `q950`, `q840av`, `q660av`, `pm6100`,
-`pm7100`, `pm8100`, `pm7500`, `pm8500`, `pm9500`, `ans500`, `ans700`,
-`pmg3dt`, `pmg3mt`, `lisa`, and `macxl` (the registry is `builtin_machines[]` in
-`src/machines/machine.c`) — on one shared core. Hardware is
+The emulator runs fifty-seven machine profiles, from the `lisa` and the
+`mac128k` to the `pmg3dt` (the registry is `builtin_machines[]` in
+`src/machines/machine.c`; `catalog.models` lists them) — on one shared
+core. Hardware is
 shared **by subsystem**, not by cloning a file per machine, across three
 layers. (The precedent is the NuBus card subsystem: a static descriptor that
 advertises its own capabilities, a vtable of NULL-safe hooks, and an explicit
@@ -517,23 +561,27 @@ registry.)
   NCR-5380 SCSI, sound, the NuBus subtree, and the chips several families
   share (Egret, Cuda and the IOP). Single-machine chips do **not** live
   here.
-- **Tier 2 — families** (`src/machines/<family>/`): a family owns a
-  machine's lifecycle. Six exist: **`m68k_board`** (the Macintosh II/Quadra
-  board runtime in `runtime/` — lifecycle spine, the descriptor face of the
-  table-driven `$50Fxxxxx` I/O dispatch engine `board_io`, the ROM overlay,
-  and the 68030 MMU builder), **`compact`** (the compact
-  68000 Macs — Plus today, Mac SE assumed next), **`lisa`** (the Lisa
-  segment-MMU machines), and the three PowerPC families, **`pdm`**
-  (pm6100/pm7100/pm8100), **`tnt`** (pm7500/pm8500/pm9500 and the Network
+- **Tier 2 — families** (`src/machines/<family>/`): a family builds a
+  machine (its `*_family` build operations). Beside the shared
+  **`m68k_board`** (the Macintosh II/Quadra board runtime in `runtime/` —
+  the board object's lifecycle, the descriptor face of the table-driven
+  `$50Fxxxxx` I/O dispatch engine `board_io`, the ROM overlay, and the
+  68030 MMU builder), the families are **`compact`** (the compact 68000
+  Macs, 128K to Classic), **`lisa`** (the Lisa segment-MMU machines), and
+  the three PowerPC families, **`pdm`** (pm6100/pm7100/pm8100 and the
+  Workgroup Server 9150), **`tnt`** (pm7200 to pm9600 and the Network
   Servers) and **`gossamer`** (the beige G3: pmg3dt/pmg3mt).
 - **Tier 3 — chipset families** compose `m68k_board` as *siblings* (not as
-  descendants of any one chipset): **GLUE** (`glue/` — se30/iicx/iix), **MDU+RBV**
-  (`mdu/` — iici/iisi), **OSS+FMC** (`oss/` — iifx), **MCU+DAFB** (`mcu/` —
-  q700/q900/q950, the first 68040 generation) and **YMCA+PSC** (`av/` —
+  descendants of any one chipset): **GLUE** (`glue/` — macii/iix/iicx/se30),
+  **MDU+RBV** (`mdu/` — iici/iisi), **OSS+FMC** (`oss/` — iifx), **V8** and
+  **Sonora** (`v8/` — the LC, LC II, Classic II and Color Classic; the
+  LC III family), **MCU+DAFB** (`mcu/` — q700/q900/q950, the first 68040
+  generation), **MEMC** (`memc/` — the Centris/Quadra 610/650/800 and the
+  MEMCjr LC 475/575 and Quadra 605) and **YMCA+PSC** (`av/` —
   q840av/q660av, the Cyclone/Tempest "AV" generation). Each family supplies
   its own I/O window table, IRQ routing, and the few code hooks a data table
-  can't express; the shared `board_io` engine drives all five (and the PowerPC
-  I/O islands). The 68040
+  can't express; the shared `board_io` engine drives them all (and the
+  PowerPC I/O islands). The 68040
   families reuse the spine for its lifecycle, I/O engine and IRQ resolver,
   and bring their own MMU (`mmu040`) and interrupt map — the AV family
   notably has **no VIA2 chip at all**, so its 68k core has no `via2` and the

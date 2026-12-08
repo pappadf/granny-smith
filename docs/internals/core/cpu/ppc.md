@@ -85,9 +85,9 @@ stay free: every mode transition is a pointer swap, not an invalidation.  An
 access the logical arrays cannot serve (a device page, a watched page, a
 store that still owes the PTE's C bit, a refused code page) goes through a
 small translation TLB and is handed back physical, with the colliding entry
-at that physical page index cleared first (`user_phys_fallback`,
-`sv_phys_fallback` -- the logical arrays are indexed by the physical page
-number on that path).  A code-page mark strips the supervisor-translated
+at that physical page index cleared first (`soa_phys_fallback`, over the
+user or the supervisor-translated set -- the logical arrays are indexed by
+the physical page number on that path).  A code-page mark strips the supervisor-translated
 write entries through `g_mem_extra_write` (memory.h), like the SoA arrays'.
 Supervisor-translated accesses were the out-of-line path for every access
 before the third pair: about 19 % of Mac OS X 10.1's instructions, and its

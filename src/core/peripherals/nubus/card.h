@@ -83,7 +83,7 @@ typedef struct nubus_card_ops {
     void (*teardown)(nubus_card_t *card, config_t *cfg);
 
     // Called when the CPU asserts the bus /RESET line (the 68k RESET
-    // instruction; see nubus_reset / system_reset_devices).  The card
+    // instruction; see nubus_reset_cards / system_reset_devices).  The card
     // returns its externally-visible registers to their power-on state,
     // exactly as the /RESET pin does in silicon.  VRAM / declaration-ROM
     // contents and the host memory-map regions persist (they are NOT
@@ -93,7 +93,7 @@ typedef struct nubus_card_ops {
     // Called on a power cycle (machine.restart), before the /RESET that
     // follows it: the card loses what losing power loses -- VRAM -- and
     // comes up showing what a cold card shows.  A warm /RESET (above) keeps
-    // VRAM.  NULL takes the bus default (nubus_power_on): /RESET, zero the
+    // VRAM.  NULL takes the bus default (the NuBus slot's power_cycle): /RESET, zero the
     // VRAM `vram` reports, and blank the raster -- a card overrides it only
     // for state beyond that.
     void (*power_on)(nubus_card_t *card, config_t *cfg);

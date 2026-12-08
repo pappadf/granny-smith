@@ -30,8 +30,8 @@ correspondence fonts; colour jobs print in colour.
 
 ### 1.3 Printer settings
 
-The ImageWriter's settings are under **System → machine → imagewriter**,
-or in the terminal (right-click the printer in the status bar for a
+The ImageWriter's settings are under **ImageWriter** in the System panel's
+**MACHINE** section (`machine.printer`), or in the terminal (right-click the printer in the status bar for a
 shortcut):
 
 ```
@@ -45,9 +45,10 @@ machine.printer.connection = "serial-b"      "serial-a" (modem port), "serial-b"
 Like the LaserWriter, an ImageWriter II with the LocalTalk Option card is
 on the AppleTalk network with no setup, whatever is on the serial ports. In
 the Chooser, select **AppleTalk ImageWriter**, then **Virtual
-ImageWriter**. Its settings are under **System → appletalk → imagewriter**
-(`appletalk.imagewriter`, the same settings as §1.3 except the model and
-connection; `localtalk_name` renames it).
+ImageWriter**. Its settings are under **AppleTalk ImageWriter** in the
+System panel's **MACHINE** section (`machine.appletalk.printer`, the same
+settings as §1.3 except the model and connection; `localtalk_name` renames
+it).
 
 ## 2. The LaserWriter
 

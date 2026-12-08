@@ -168,18 +168,27 @@ They are `common.h`'s `RD_BE*`/`WR_BE*` under a guest-memory name (a
 
 ## Page Table Population
 
+Nothing writes a page-table entry directly: every entry is what the claims
+resolve the page to (above), filled the first time the page is looked up.
+
 ### RAM and ROM
 
-During initialization, `memory_map_init()` allocates the flat RAM buffer and
-page table, then `populate_ram_rom_pages()` fills entries for:
+`memory_map_init()` allocates the flat RAM+ROM image (RAM uncleared: a new
+machine's `power_on` clears it and a restore's load reads it into place), the
+page table and the SoA arrays, all of them empty.  A board with the plain
+layout declares it with `memory_populate_pages()`, as claims
+(`memory_claim_host`):
 
 - **RAM pages:** both host sides point into the RAM buffer
 - **ROM pages:** the read side points into the ROM area (mirrored), no write side
 
+A board with its own decode claims its RAM and ROM windows itself.
+
 ### Device Regions
 
-When a device registers itself via `memory_map_add()`, the corresponding page
-table entries are populated with:
+`memory_map_add()` registers a level-1 claim of the pages a device covers
+(the `mapping_t` it keeps is the claim's owner, and what `memory_map_print`
+lists).  Each page it resolves to has:
 
 - no host sides (not direct-mapped)
 - `dev` = pointer to the device's `memory_interface_t` (read/write callbacks)
@@ -322,11 +331,12 @@ maps live at once — that nothing needs.  Each map owns its arrays and the
 globals alias the selected one (`memory_map_select`).
 
 Each `memory_map_t` instance stores its own `page_table` and `page_count`.
-The global `g_page_table` pointer is set to the active instance's table during
-initialization. During checkpoint restore, when a new memory map replaces the
-old one, `memory_map_delete()` only clears the globals if the instance being
-destroyed owns the currently active page table. This prevents use-after-free
-during the teardown/rebuild sequence.
+There is one machine at a time, so there is one map: a boot or a restore
+destroys the running machine, map included, before it builds the new one.
+`memory_map_init()` selects the map it makes, so the machine under
+construction builds into its own; `system_install` selects it again when the
+machine is installed, and `memory_map_delete()` deselects a map only if it is
+the selected one.
 
 ## MMU Integration (IIcx / 68030)
 

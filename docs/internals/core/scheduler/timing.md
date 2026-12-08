@@ -26,8 +26,9 @@ the RAM/ROM fast path.
 
 ## Cycles-Per-Instruction (CPI)
 
-Each machine configures **one** CPI constant at initialization via
-`scheduler_set_cpi(s, cpi)`; `avg_cycles_per_instr(s)` returns it unchanged in
+Each machine configures **one** CPI constant, a construction parameter of its
+scheduler (`scheduler_params_t.cpi`, set by the scheduler's construct with
+`scheduler_set_cpi`); `avg_cycles_per_instr(s)` returns it unchanged in
 every pacing mode. Because CPI never varies at runtime (short of the
 `machine.scheduler.cpi` debug override), the relationship
 `total_instructions * CPI == cpu_cycles` holds globally and the guest's
@@ -38,14 +39,15 @@ Current values: the Plus uses 10 (calibrated against its 7.8336 MHz 68000 —
 real hardware sustains ~0.7 MIPS); the 68030 machines use 4 and the 68040
 machines 1 (Apple's MIPS ratings read as MHz / MIPS give about 4.0 for every
 68030 Mac and 1.14 for the 68040 Quadras; the shared core in
-`m68k_board_build_core` picks by CPU model; the AV Quadras also price reads of
+`m68k_board_core_children` picks by CPU model; the AV Quadras also price reads of
 cache-inhibited RAM at their DRAM read time, `g_uncached_read_cycles`, which
 the ROM's DSP handshake needs, see [dsp.md](../../machines/av/dsp.md)); the
 Lisa/Mac XL uses 10 (its video fetch owns every other 400 ns memory slot, so
 each instruction takes whole 800 ns bus cycles: the boot ROM's calibrated
 "about 5.6 µs" self-test loop is 9.3 cycles an instruction, and at the old 4
 its ~20 ms retrace wait lasted under one frame — CPU error 42; see `lisa.c`);
-the 601 PDM machines use 1 and the TNT and Gossamer machines 2 (see `tnt.c`).
+the 601 PDM machines and the Gossamer G3s use 1 and the TNT machines 2 (see
+`tnt.c`).
 
 ### Effective CPI (the speed governor and accelerated mode)
 
@@ -138,15 +140,18 @@ so on.
 
 ### Event Structure
 
-Each event carries an absolute cycle timestamp:
+Each event carries an absolute cycle timestamp and its **event type**, which
+its owner registered once (`scheduler_new_event_type`: source, name, callback)
+and keeps as a handle:
 
 ```c
 struct event {
     event_t *next;              // linked-list pointer (sorted queue)
     uint64_t timestamp;         // absolute cycle count when event fires
-    event_callback_t callback;  // function to call
-    void *source;               // device that owns this event
+    struct event_type *type;    // its source, name and callback
     uint64_t data;              // opaque payload
+    uint64_t interval_cycles;   // a periodic's interval
+    bool periodic;
 };
 ```
 
@@ -172,13 +177,16 @@ At the end of each sprint, the scheduler processes all due events:
 ```c
 while (first_event->timestamp <= cpu_cycles) {
     remove event from queue
-    call event->callback(source, data)
+    call event->type->callback(event->type->source, data)
     // callback may schedule new events
 }
 ```
 
-Events are one-shot. Periodic behaviour (e.g., VIA Timer 1 auto-reload) is
-implemented by the callback scheduling a new event before returning.
+An event is one-shot unless it was armed periodic (`scheduler_new_cpu_event`'s
+optional sixth argument): a periodic re-arms itself inside the scheduler at its
+scheduled time plus its interval, before its callback runs, so it never drifts
+(scheduler.md §5.2). Other repeating behaviour is the callback scheduling a new
+event before returning.
 
 ## I/O Bus Cycle Penalties
 
@@ -286,11 +294,13 @@ accounts for a RAM-speed bus cycle). For example:
 
 ```c
 // Extra clocks per byte: total device clocks minus RAM baseline
-#define MACHINE_VIA_IO_PENALTY   16   // VIA: ~20 avg - 4 RAM baseline
-#define MACHINE_SCC_IO_PENALTY    2   // SCC: ~6 - 4
+#define GLUE_VIA_IO_PENALTY  16   // VIA: ~20 avg - 4 RAM baseline
+#define GLUE_SCC_IO_PENALTY  2    // SCC: ~6 - 4
 ```
 
-These are passed to `memory_io_penalty()` in the machine's I/O dispatcher. The
+These go in the board's I/O window table (`src/machines/glue/glue_io.c`), and
+the I/O-island dispatch engine (`board_io.c`) passes each window's penalty to
+`memory_io_penalty()`. The
 16-bit and 32-bit I/O dispatch paths typically delegate to the 8-bit path, so
 wider accesses automatically accumulate per-byte penalties (matching real
 hardware's dynamic bus sizing for 8-bit devices). For coalesced paths (e.g.,
@@ -373,7 +383,8 @@ See `docs/internals/core/scheduler/scheduler.md` §10 for the full design.
 
 ## Clock Frequencies
 
-Each machine sets its CPU clock frequency via `scheduler_set_frequency()`:
+Each machine's CPU clock frequency is its profile's (`hw_profile_t.freq`), a
+construction parameter of its scheduler (`scheduler_params_t.frequency`):
 
 | Machine | CPU | Frequency | CPI |
 |---------|-----|-----------|-----|
@@ -389,7 +400,7 @@ Each machine sets its CPU clock frequency via `scheduler_set_frequency()`:
 | Power Mac 6100, 7100, 8100 | 601 @ 60, 66, 80 MHz | profile | 1 |
 | Power Mac 7500 | 601 @ 100 MHz | 100,000,000 Hz | 2 |
 | Power Mac 8500, 9500; ANS 500, 700 | 604 @ 120, 132, 132, 150 MHz | profile | 2 |
-| Power Mac G3 Desktop, Minitower | 750 @ 267.28, 300.69 MHz | profile | 2 |
+| Power Mac G3 Desktop, Minitower | 750 @ 267.28, 300.69 MHz | profile | 1 |
 
 The frequency is used to convert between cycles and wall-clock time (for
 nanosecond-based event scheduling and the `scheduler_time_ns()` query).
@@ -415,7 +426,7 @@ The scheduler enforces these invariants at key transition points:
 
 ### Event Queue
 
-1. Every event has a non-NULL callback
+1. Every event has a type with a non-NULL callback
 2. Queue length is bounded (sanity-checked at 10,000)
 
 ## Checkpoint Interaction

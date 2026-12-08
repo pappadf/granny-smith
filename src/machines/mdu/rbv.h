@@ -50,9 +50,8 @@ typedef enum rbv_variant {
 // === Lifecycle ==============================================================
 
 // Create an RBV instance with `sense3` strapped on its monitor-sense lines
-// (RvMonP bits 3-5: 6 = Macintosh II 13" RGB, 7 = nothing connected),
-// optionally restoring plain-data state -- the strap with it -- from a
-// checkpoint.  Does not register itself in the memory map — the machine's
+// (RvMonP bits 3-5: 6 = Macintosh II 13" RGB, 7 = nothing connected).
+// Does not register itself in the memory map — the machine's
 // I/O island decodes the $50F26000 window and calls rbv_reg_port.
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3);
 
@@ -122,8 +121,8 @@ void rbv_clear_slot_irq(rbv_t *rbv, int slot);
 void rbv_set_scsi_irq(rbv_t *rbv, bool active);
 void rbv_set_scsi_drq(rbv_t *rbv, bool active);
 
-// Apple Sound Chip IRQ (RvSndIRQ) level input.  Unwired on the IIci in v1
-// (matches the IIfx, whose ASC has no IRQ callback), kept for completeness.
+// Apple Sound Chip IRQ (RvSndIRQ) level input: the board connects the ASC's
+// IRQ line to it (rbv_board.c).
 void rbv_set_snd_irq(rbv_t *rbv, bool active);
 
 #endif // RBV_H

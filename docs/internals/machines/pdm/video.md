@@ -32,8 +32,9 @@ the ROM's `RGBFPc` row, 640×870 in colour), `rubik` (12" RGB, code 2) and
 `monitor=none` (code 7, grounding nothing) is the interesting one: the
 shipping ROM reads all-ones from the extended walk and turns built-in video
 off entirely — its PrimaryInit prunes every built-in video sResource, and
-the Start Manager skips carving the framebuffer out of DRAM.  The family
-display hook returns NULL to match; the configuration connects the monitor
+the Start Manager skips carving the framebuffer out of DRAM.  The video
+class's display operation (`pdm_video_class`, `display_role_ops_t`) returns
+NULL to match; the configuration connects the monitor
 to a seated card instead, and `system_display()` shows that card.
 Verified against the ROM's own arithmetic: MemTop is 618,496 bytes (604 KB)
 higher with the port unconnected — exactly the framebuffer that was never

@@ -32,22 +32,29 @@ shell with `gh` available).
 
 | File | Name | Auto-trigger | Manual (`workflow_dispatch`) | Purpose |
 |------|------|--------------|------------------------------|---------|
-| [.github/workflows/tests.yml](../../../.github/workflows/tests.yml) | `CI` | `push` / `pull_request` to `main` | **Yes** | Build, unit, integration, Playwright E2E |
-| [.github/workflows/clang-format.yml](../../../.github/workflows/clang-format.yml) | formatting check | `push` / `pull_request` to `main` | **No** | clang-format verification |
+| [.github/workflows/tests.yml](../../../.github/workflows/tests.yml) | `CI` | `push` / `pull_request` to `main` (not for changes to docs or `*.md` alone) | **Yes** | Headless build and static checks, unit tests, integration tests (4 shards), web2 checks and builds, UI gallery, web2 E2E (3 shards) |
+| [.github/workflows/hygiene.yml](../../../.github/workflows/hygiene.yml) | `Hygiene` | `push` / `pull_request` to `main` | **Yes** | Static checks over the tracked tree, docs included |
+| [.github/workflows/clang-format.yml](../../../.github/workflows/clang-format.yml) | `Clang-Format Check` | `push` / `pull_request` to `main` (not for changes to docs alone) | **No** | clang-format verification |
+| [.github/workflows/bench.yml](../../../.github/workflows/bench.yml) | `Bench` | `pull_request` to `main` (path-filtered; also on labelling), nightly schedule | **Yes** | CPU performance benchmarks (`docs/guide/BENCHMARKS.md`) |
+| [.github/workflows/nightly.yml](../../../.github/workflows/nightly.yml) | `Nightly` | schedule | **Yes** | The extended integration tier (a dispatch picks the tier), Valgrind |
+| [.github/workflows/udif-interop.yml](../../../.github/workflows/udif-interop.yml) | `UDIF interop` | `push` / `pull_request` to `main` (path-filtered) | **Yes** | UDIF images against hdiutil, 7-Zip and dmg2img |
 | [.github/workflows/build-dev-image.yml](../../../.github/workflows/build-dev-image.yml) | dev image build | `push` to `main` (path-filtered) | **Yes** | Rebuild `ghcr.io/pappadf/granny-smith-dev` |
+| [.github/workflows/copilot-setup-steps.yml](../../../.github/workflows/copilot-setup-steps.yml) | Copilot setup | changes to that file | **Yes** | The Copilot coding agent's environment |
+| [.github/workflows/publish-staging.yml](../../../.github/workflows/publish-staging.yml) | publish staging | — | **Yes** | Deploy an untagged build to the hidden staging slot |
 | [.github/workflows/publish.yml](../../../.github/workflows/publish.yml) | publish | `release: published` | **No** | Publish on GitHub release |
 
 Key fact: **non-main branches do not auto-run CI on push** — only PRs against
 `main` trigger it. To verify CI on a feature branch without opening a PR, use
-`workflow_dispatch` (only `tests.yml` and `build-dev-image.yml` support this).
-`clang-format.yml` can only be exercised via a PR.
+`workflow_dispatch` (`tests.yml` supports it). `clang-format.yml` can only be
+exercised via a PR.
 
 ## 2. Codespaces context (read this before triggering CI)
 
 ### Installing `gh`
 
-Not preinstalled in this repo's dev container or in vanilla Codespaces base
-images. Check with `which gh`; if missing:
+Preinstalled in this repo's dev container image (`.devcontainer/Dockerfile`),
+not necessarily in vanilla Codespaces base images. Check with `which gh`; if
+missing:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y gh
@@ -166,19 +173,23 @@ gh run list --workflow=tests.yml --branch "$BRANCH" --limit 5
 
 ## 5. Watching / polling status
 
-**Expect a full `tests.yml` run to take ~20–25 minutes** end-to-end (build +
-unit + integration + Playwright E2E in the dev container). Plan around that:
-do not poll aggressively, do not block in the foreground, and do not declare
-"CI is stuck" before ~30 minutes.
+**Expect a full `tests.yml` run to take most of an hour** end-to-end: its
+jobs run in parallel, and the longest are the integration shards (timeout
+60 min) and the web2 E2E shards (timeout 45 min). Plan around that: do not
+poll aggressively, do not block in the foreground, and do not declare "CI is
+stuck" before those timeouts have passed.
+
+`gh pr checks <n>` lists every check on a PR with its state — the quickest
+summary once a PR is open.
 
 Three patterns, in order of preference for an agent:
 
 ### a) Background + scheduled wakeup (best for long waits)
 
 Trigger the run, then use the harness's scheduled wakeup so the agent isn't
-sitting in a hot loop. Example cadence: first check at ~15 min, then every
-3–5 min until conclusion. The 20–25 min total means polling more than once
-every couple of minutes is wasted effort.
+sitting in a hot loop. Example cadence: first check at ~20 min, then every
+5–10 min until conclusion. With runs this long, polling more than once every
+few minutes is wasted effort.
 
 ### b) Blocking wait with `gh run watch`
 
@@ -191,7 +202,7 @@ Use only when you genuinely need to block on the result and have nothing else
 to do. Pair with `timeout` so a stuck runner doesn't hang forever:
 
 ```bash
-timeout 35m gh run watch "$RUN_ID" --exit-status --interval 30
+timeout 70m gh run watch "$RUN_ID" --exit-status --interval 30
 ```
 
 ### c) Manual poll (one-shot status check)
@@ -215,8 +226,8 @@ empty until status is `completed`, then one of `success`, `failure`,
 
 ## 6. Reading logs (cheaply)
 
-A successful `tests.yml` run produces **~3,000 lines** of step output (build,
-emcc verbose output, unit test runner, integration tests, Playwright reporter).
+A `tests.yml` run produces many thousands of lines of step output (builds,
+unit test runners, four integration shards, Playwright reporters).
 Failures push it higher. Pulling the full log into agent context wastes a large
 chunk of the window and buries the actual signal under build noise.
 
@@ -239,16 +250,17 @@ gh run view "$RUN_ID" --log-failed | grep -E "FAIL|Error|✗|error:" -B 2 -A 10
 
 ## 7. Artifacts produced by `tests.yml`
 
-The CI job uploads two artifacts on Playwright runs (only when proprietary test
-data is available — see §9):
+| Artifact | Job | When | Contents |
+|----------|-----|------|----------|
+| `integration-shard-<k>` | `integration` | Always (with test data, §9) | The shard's log (`it-shard.log`) and `durations.jsonl` |
+| `integration-results-shard-<k>` | `integration` | On failure | `tests/integration/test-results/` |
+| `web2-e2e-report-shard-<k>` | `ui-e2e` | Always (with test data) | JSON reports with per-test durations (`tests/e2e/e2e-report/`) |
+| `web2-e2e-traces-shard-<k>` | `ui-e2e` | On failure | Per-test traces and screenshots from `tests/e2e/test-results/` |
+| `ui-gallery-traces` | `ui-gallery` | On failure | `tests/e2e/test-results/` |
+| `app-web2-dist` | `ui` | On failure | The Vite build (`app/web2/dist`) |
 
-| Artifact | When | Contents |
-|----------|------|----------|
-| `playwright-report` | Always (if test data available) | HTML report (`playwright-report/`) |
-| `playwright-traces-videos` | On failure only | Per-test `.zip` traces, `.webm`/`.mp4` videos, screenshots from `tests/e2e/test-results/` |
-
-There is **no JUnit/JSON structured artifact** at present — failed tests must be
-read either from `--log-failed` or by opening a Playwright trace.
+There is no HTML Playwright report artifact — failed tests are read from
+`--log-failed` first, then from a trace.
 
 ### Downloading
 
@@ -257,10 +269,10 @@ read either from `--log-failed` or by opening a Playwright trace.
 gh run download "$RUN_ID" --dir artifacts/
 
 # Just one artifact
-gh run download "$RUN_ID" --name playwright-report --dir artifacts/
+gh run download "$RUN_ID" --name web2-e2e-traces-shard-1 --dir artifacts/
 
-# Latest run on a branch (no ID needed)
-gh run download --branch feature/object-model --name playwright-report
+# Every shard's traces
+gh run download "$RUN_ID" --pattern 'web2-e2e-traces-shard-*' --dir artifacts/
 ```
 
 ### Inspecting a Playwright trace
@@ -270,11 +282,10 @@ useful payload is usually `trace.zip → test-results/<name>/` plus the
 console/network logs inside. Quickest read:
 
 ```bash
-unzip -p artifacts/playwright-traces-videos/<test>/trace.zip trace.trace | head -200
+unzip -p artifacts/<test-dir>/trace.zip trace.trace | head -200
 ```
 
-The HTML report is for humans — agents should grep the raw test output via
-`--log-failed` first.
+Agents should grep the raw test output via `--log-failed` first.
 
 ## 8. Re-running
 
@@ -288,19 +299,20 @@ gh run rerun "$RUN_ID" --job=<job_id>    # one specific job
 
 ## 9. Test data gating (important)
 
-`tests.yml` checks for the `GS_TEST_DATA_TOKEN` secret in the **first step**
-(`Fetch test data`) and sets `has_test_data=true|false`. Downstream steps gate
-on this output:
+The `integration` and `ui-e2e` jobs fetch the proprietary test data with the
+`GS_TEST_DATA_TOKEN` secret (`.github/actions/gs-setup`, in the steps "Verify
+the tools, fetch test data" and "Verify m68k binutils, fetch test data"),
+which set `has_test_data=true|false`. Their later steps gate on it:
 
 - **`has_test_data=true`** (internal pushes & PRs from branches with secret
-  access): unit + integration + Playwright E2E all run; both artifacts upload.
+  access): everything runs and the artifacts in §7 upload.
 - **`has_test_data=false`** (external fork PRs, or any context where secrets
-  are unavailable): only **CPU unit tests** run; Playwright steps are skipped;
-  **no Playwright artifacts are produced**.
+  are unavailable): the integration tests and the web2 E2E specs are
+  skipped and the `contracts` job notes it and passes; the `static`, `unit`,
+  `ui` and `ui-gallery` jobs need no data and still run.
 
-If you trigger a run and the artifact list is empty, this is the most likely
-reason — check the run's `Fetch test data` step output or the `Summary for
-builds without test data` step. It's not a CI bug.
+If you trigger a run and the shard artifacts are missing, this is the most
+likely reason — check the fetch step's output. It's not a CI bug.
 
 ## 10. Common one-liners
 
@@ -313,15 +325,15 @@ RUN=$(gh run list --workflow=tests.yml --branch "$(git branch --show-current)" \
        --limit 1 --json databaseId -q '.[0].databaseId')
 gh run view "$RUN" --log-failed
 
-# "Trigger CI and wait for the result" (full run is ~20-25 min)
+# "Trigger CI and wait for the result" (a full run takes most of an hour)
 gh workflow run tests.yml --ref "$(git branch --show-current)"
 sleep 4
 RUN=$(gh run list --workflow=tests.yml --branch "$(git branch --show-current)" \
        --event workflow_dispatch --limit 1 --json databaseId -q '.[0].databaseId')
-timeout 35m gh run watch "$RUN" --exit-status --interval 30
+timeout 70m gh run watch "$RUN" --exit-status --interval 30
 
-# "Grab Playwright traces from the most recent failed run on this branch"
-gh run download --branch "$(git branch --show-current)" --name playwright-traces-videos
+# "Grab the E2E traces of a failed run"
+gh run download "$RUN" --pattern 'web2-e2e-traces-shard-*' --dir artifacts/
 ```
 
 ## 11. Pitfalls

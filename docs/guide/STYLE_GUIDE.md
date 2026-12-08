@@ -247,6 +247,14 @@ comment on `scheduler_forget_source` in
 [`src/core/scheduler/scheduler.h`](../../src/core/scheduler/scheduler.h) carries
 the warning that guards it.
 
+A device registers its event types in its construct
+(`scheduler_new_event_type`, `scheduler_new_unsaved_event_type` for one a
+checkpoint never carries) and declares every one on its class
+(`class_desc_t.events`, an `event_decl_t` table with each type's saved
+bit): a saved event names its source by the object's path, a restore
+refuses a pending event its source's class does not declare saved, and a
+debug build asserts that every type registered is in the table.
+
 Deliberately not converted, and not a defect: modules whose events are
 sourced on `cfg` rather than on the device (`pdm/awacs.c`, `tnt/awacs.c`,
 `tnt/control.c`, `av.c`, `se30.c`, `lisa.c`). `cfg` outlives the scheduler, so
@@ -272,11 +280,13 @@ A node attached under the root or the machine node takes its display weight
 from `src/core/object/object_order.h` (`OBJ_ORDER_*`), never a literal, and
 no two nodes that can be siblings share one: siblings of equal weight fall to
 attach order, which a checkpoint load need not repeat.  Children inside one
-device keep local small numbers.  `object_attach_new(parent, cls, data, name,
-label, order)` is the constructor's one call for new + label + order +
-attach.  A process-wide facade (a node that exists with or without a
-machine) is a `<module>_class_register()` called from `core_init`, declared
-in `src/core/core_singletons.h`.
+device keep local small numbers.  A device's own node is the one the build
+engine made for it, which its constructor claims (`object_claim`); a node a
+device makes itself takes `object_attach_new(parent, cls, data, name, label,
+order)`, one call for new + label + order + attach.  A process-wide facade
+(a node that exists with or without a machine) is attached by its module's
+`<module>_init()` (`files_init`, `catalog_init`, …) called from `core_init`,
+declared in `src/core/core_singletons.h`.
 
 ---
 

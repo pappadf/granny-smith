@@ -20,11 +20,11 @@ the inherited cells — and are cited from there, not restated.
 
 | File | What it models |
 |---|---|
-| `gossamer.c` | The family: construction order, bus reset, teardown, the checkpoint stream, the VIA/Cuda, SCC, MESH and SWIM3 glue, the PCI slot table (three slots plus the on-board ATI as slot "F1"). |
-| `grackle.c` | The MPC106: its configuration registers behind the little-endian `CONFIG_ADDR`/`CONFIG_DATA` ports, the memory bank registers the RAM decode is rebuilt from, the PCI windows, the board-register page at `$FF000000`, and `machine.grackle`. |
-| `heathrow.c` | The I/O controller: its PCI header (`$106B:0010`, BAR0 512 KB), the two-bank interrupt controller, the feature-control and control-block registers, the NVRAM window, the cell decode (a byte range table, `hr_io_ranges`, on the shared I/O engine `machines/runtime/board_io.c`; the little-endian 16/32-bit faces keep their own paths), `machine.heathrow` and `machine.board.grackle.heathrow.nvram`. |
+| `gossamer.c` | The family: its build (`gos_children`, `gos_connect`), the board object (`machine.board`) with its board-register window and bus reset, the frame tick, the storage declarations, the NVRAM seeding (`gos_nvram_seed`) and the PCI slot table (three slots plus the on-board ATI as slot "F1"). |
+| `grackle.c` | The MPC106: its configuration registers behind the little-endian `CONFIG_ADDR`/`CONFIG_DATA` ports, the memory bank registers the RAM decode is rebuilt from, the PCI windows, the board-register page at `$FF000000`, and `machine.board.grackle`. |
+| `heathrow.c` | The I/O controller: its PCI header (`$106B:0010`, BAR0 512 KB), the two-bank interrupt controller, the feature-control and control-block registers, the NVRAM window, the cell decode (a byte range table, `hr_io_ranges`, on the shared I/O engine `machines/runtime/board_io.c`; the little-endian 16/32-bit faces keep their own paths), its children (the DBDMA engine, the NVRAM, the Cuda's I2C bus, SWIM3, MESH, the Screamer, ATA and BMAC) and the VIA/Cuda, SCC, MESH and SWIM3 glue, `machine.board.grackle.heathrow`. |
 | `gossamer_i2c.c` | The Cuda's I2C bus: the DIMMs' SPD EEPROMs (built from the RAM size), the personality card's ID EEPROM, and the TDA7433 audio processor the sound path's volume goes through (below). |
-| `gossamer_ata.c` | Heathrow's two ATA cells on the core channel model ([ata.md](../../core/peripherals/ata.md)), the ATAPI back end, `machine.ata`. |
+| `gossamer_ata.c` | Heathrow's two ATA cells on the core channel model ([ata.md](../../core/peripherals/ata.md)), the ATAPI back end, `machine.board.grackle.heathrow.ata`. |
 | `gossamer_bmac.c` | The Ethernet cell on the core BMAC model ([bmac.md](../../core/peripherals/bmac.md)): the 16-bit bus edge, the FCR enable and reset, `machine.board.grackle.heathrow.ethernet`. |
 | `pmg3dt.c`, `pmg3mt.c` | The profiles: CPU clock, PVR and HID1 straps, the board-register value, RAM options, the ATI identity, the personality card. |
 
@@ -115,7 +115,7 @@ BMAC's on bank-2 sources 32/33 (`gos_dbdma_source`).
 - **LocalTalk under Open Transport** (Mac OS 9's native driver on ESCC
   channel B, frames by DBDMA 6/7) needs four things of the ESCC:
   - each channel interrupts on its own source, ch-a `$0F` and ch-b `$10`
-    (`gos_scc_irq`, `scc_irq_channels`).  The driver's handler is bound to
+    (`gos_heathrow_scc_irq`, `scc_irq_channels`).  The driver's handler is bound to
     ch-b alone; with both sources raised, the 68k SCC dispatcher took the
     channel B event first and reset the External/Status latch;
   - only `+$00`–`+$3F` of the `+$13000` aperture reach the cell.  The
@@ -135,21 +135,23 @@ BMAC's on bank-2 sources 32/33 (`gos_dbdma_source`).
 
 ## 2. Object-model surface
 
-`machine.grackle` (the bridge's registers), `machine.heathrow` (the
+`machine.board.grackle` (the bridge's registers), `machine.board.grackle.heathrow` (the
 interrupt controller, FCR, MBCR), `machine.board.grackle.heathrow.nvram` (peek/poke/dump/
 snapshot/restore/clear on the 8 KB store), `machine.board`,
 `machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and its ATAPI back end `machine.board.grackle.heathrow.ata.atapi`
 ([ata.md](../../core/peripherals/ata.md) §4), `machine.board.grackle.heathrow.ethernet`
-([bmac.md](../../core/peripherals/bmac.md)), plus the PCI slots under `machine.board.grackle`,
+([bmac.md](../../core/peripherals/bmac.md)), the on-board ATI at
+`machine.board.grackle.display`, plus the PCI slots under `machine.board.grackle`,
 `machine.cpu`, `machine.input`, `machine.screen`.
 
 ## 3. Checkpointing
 
 Each object has its own block, keyed by its path ([checkpointing.md](../../core/checkpointing.md)):
-Grackle's configuration and address latch, the Heathrow block, the I2C
-state, the Screamer registers, the PCI bus, the MESH bus and chip, SWIM3,
-the ATAPI bus, the two ATA channels and BMAC among them; the disks are
-their bays' image nodes' blocks.  The NVRAM is part of the Heathrow block; it survives `machine.reset` and
+Grackle's configuration and address latch, the Heathrow block, the NVRAM,
+the I2C state, the Screamer registers, the PCI slots' cards, the MESH bus
+and chip, SWIM3, the ATAPI bus, the two ATA channels and BMAC among them;
+the disks are their bays' image nodes' blocks.  The NVRAM
+(`machine.board.grackle.heathrow.nvram`) survives `machine.reset` and
 `machine.restart` because neither destroys the machine (the board
 battery), and a new machine (`machine.boot`) gets a new
 part. The new part holds what the board's own firmware formats
@@ -163,8 +165,8 @@ store. `machine.board.grackle.heathrow.nvram` also has `getenv` / `setenv` and `
 because Mac OS 9 re-applies the depth from its Display Preferences file
 shortly after boot.
 
-The seeding step (`gossamer_seed`, a new machine only) writes the
-configuration into that store: the sysparam and the XPRAM startup device
+The seeding step (`gos_nvram_seed`, at every build; a restore's load then
+replaces the store) writes the configuration into it: the sysparam and the XPRAM startup device
 for a SCSI startup disk, then, on the Rev C ROM, Apple's Mac OS X patch
 (`use-nvramrc? true`, `load-base 600000`, the Gossamer `nvramrc`,
 `boot-command 0 bootr`; g3.md §2.8), and for a startup device on an ATA

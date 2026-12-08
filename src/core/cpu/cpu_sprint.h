@@ -40,7 +40,7 @@ static __attribute__((noinline, cold)) void m68k_hw_reset(cpu_t *restrict cpu) {
 }
 
 // Sprint entry: reset a halted CPU, select the SoA pair for the current mode
-// (a checkpoint restore or a swapped-in machine arrives with the supervisor
+// (a checkpoint restore or a newly built machine arrives with the supervisor
 // pair whatever its SR says, and the Lisa MMU picks its context from it),
 // let the memory slow paths end the sprint (a deferred data fault zeroes the
 // counter through g_bus_error_instr_ptr, so it is delivered at the faulting

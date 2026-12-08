@@ -1885,19 +1885,19 @@ static DEF_METHOD(scsi_dev_method_eject) {
     unsigned slot = 0;
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     if (!scsi)
-        return val_err("scsi.devices.N.eject: scsi controller not available");
+        return val_err("device[N].eject: scsi controller not available");
     int rc = scsi_eject_device(scsi, (int)slot);
     if (rc == -1)
-        return val_err("scsi.devices.N.eject: invalid SCSI ID %u", slot);
+        return val_err("device[N].eject: invalid SCSI ID %u", slot);
     // The guest has locked the door.  A real eject button would not work
     // either, so neither does this one -- say so rather than lying about
     // having ejected.
     if (rc == -2)
-        return val_err("scsi.devices[%u].eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)", slot);
+        return val_err("device[%u].eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)", slot);
     if (rc == 0)
-        out_printf("scsi.devices[%u].eject: no medium present\n", slot);
+        out_printf("device[%u].eject: no medium present\n", slot);
     else
-        out_printf("scsi.devices[%u].eject: ejected\n", slot);
+        out_printf("device[%u].eject: ejected\n", slot);
     return val_bool(rc != 0);
 }
 
@@ -1917,16 +1917,16 @@ static DEF_METHOD(scsi_dev_method_insert) {
     unsigned slot = 0;
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     if (!scsi)
-        return val_err("scsi.devices.N.insert: scsi controller not available");
+        return val_err("device[N].insert: scsi controller not available");
     config_t *cfg = system_config();
     if (!cfg)
-        return val_err("scsi.devices.N.insert: emulator not initialised");
+        return val_err("device[N].insert: emulator not initialised");
     // Slot 7 is the initiator and scsi_add_device asserts against it.  No node
     // for it can exist today -- scsi_devices_get hands out an entry only for a
     // slot that is present, and nothing can populate 7 -- so this is a guard
     // against a future path, not a reachable one, and it costs a comparison.
     if (slot > 6)
-        return val_err("scsi.devices[%u].insert: %u is the initiator slot, expected 0..6", slot, slot);
+        return val_err("device[%u].insert: %u is the initiator slot, expected 0..6", slot, slot);
 
     // The attach's own result (it used to answer true whatever happened).
     if (scsi_device_type(scsi, slot) == scsi_dev_cdrom)
@@ -1939,20 +1939,20 @@ static DEF_METHOD(scsi_dev_method_info) {
     unsigned slot = 0;
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     if (!scsi)
-        return val_err("scsi.devices.N.info: scsi controller not available");
+        return val_err("device[N].info: scsi controller not available");
     if (!scsi_device_present(scsi, slot)) {
-        out_printf("scsi.devices[%u]: no device present\n", slot);
+        out_printf("device[%u]: no device present\n", slot);
         return val_bool(false);
     }
     image_t *img = scsi_device_image(scsi, slot);
     if (!img) {
-        out_printf("scsi.devices[%u]: device present, no medium\n", slot);
+        out_printf("device[%u]: device present, no medium\n", slot);
         return val_bool(true);
     }
     const char *fname = image_get_filename(img);
     uint64_t sz = disk_size(img);
     double size_mb = (double)sz / (1024.0 * 1024.0);
-    out_printf("scsi.devices[%u]: %.1f MB — %s\n", slot, size_mb, fname ? fname : "(unknown)");
+    out_printf("device[%u]: %.1f MB — %s\n", slot, size_mb, fname ? fname : "(unknown)");
     return val_bool(true);
 }
 

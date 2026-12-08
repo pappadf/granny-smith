@@ -201,7 +201,7 @@ static void print_usage(const char *program) {
     printf("                  (e.g. slots='$A=824gc,mode=gc_640x480_8bpp;$B=mdc_8_24,rom=substitute')\n");
     printf("  monitor=<id>    monitor on the built-in video port ('none' = unconnected,\n");
     printf("                  which hands the screen to a NuBus card)\n");
-    printf("  script=<file>   Shell script file to execute at startup (optional)\n");
+    printf("  script=<file>   Lua script file to run at startup (optional)\n");
     printf("\n");
     printf("  Startup order: script= first, then --script-stdin, then the daemon or the\n");
     printf("  interactive prompt.  A `quit` in a script, or a script= that fails, ends the\n");
@@ -211,7 +211,7 @@ static void print_usage(const char *program) {
     printf("  --help, -h      Display this help message\n");
     printf("  --speed=MODE    Pacing mode: paced, accelerated, turbo (default: paced). Headless\n");
     printf("                  runs are budget-driven; only 'accelerated' changes execution\n");
-    printf("                  (more instructions per frame-unit, scheduler.speed multiplier).\n");
+    printf("                  (more instructions per frame-unit, machine.scheduler.speed multiplier).\n");
     printf("  --cycles=N      Run for N CPU cycles then exit (for testing)\n");
     printf("  --quiet, -q     Suppress startup messages\n");
     printf("  --daemon        Start in daemon mode (TCP socket interface for AI agents).\n");
@@ -240,7 +240,7 @@ static void print_usage(const char *program) {
     printf("Examples:\n");
     printf("  %s rom=plus.rom\n", program);
     printf("  %s rom=plus.rom hd=disk.img\n", program);
-    printf("  %s rom=plus.rom fd=system.dsk script=boot.sh\n", program);
+    printf("  %s rom=plus.rom fd=system.dsk script=boot.lua\n", program);
     printf("  %s --daemon rom=iix-iicx-se30-97221136.rom\n", program);
     printf("  %s --daemon --port=7000 rom=iix-iicx-se30-97221136.rom hd=disk.img\n", program);
 }
@@ -1395,7 +1395,7 @@ int main(int argc, char *argv[]) {
     // Hard disks, one per hd=, into the model's hard-disk bays in attach
     // order -- the boot bay first, then the rest as declared -- on whatever
     // bus each bay is on (a SCSI bus, an ATA channel, or the Lisa's ProFile).
-    // The web frontend attaches through the same bays (machine.attach_hd), so
+    // The web frontend attaches through the same bays (each bay's insert), so
     // the two front ends put a disk in the same place.  This used to put hd=N
     // at SCSI id N on the first bus whatever the model: on a Lisa that handed
     // a NULL bus to the SCSI layer and crashed, on a Network Server it put the

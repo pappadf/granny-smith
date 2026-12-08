@@ -14,7 +14,7 @@ this page is how the emulator models it.  The Address Management Unit is
 |---|---|
 | `src/machines/glue/iix.c` | the IIx and the three Macintosh II profiles (`GLUE_II_PROFILE_COMMON`, the six-slot table `GLUE_SIX_SLOTS`), the `macii_board` / `maciifdhd_board` hooks: VIA2 PB3 to the AMU, the PA6 strap, the memory-layout tail |
 | `src/machines/glue/amu.h`, `amu.c` | the AMU: its 24-bit translation (`amu_translate24`), its claim of the 24-bit window and its `cpu_decode` |
-| `src/machines/glue/glue.c` | the GLUE family every member builds through; it picks the floppy chip from `glue_board_t.iwm`, builds the AMU on a 68020 board with no PMMU, and arms TT1 only on a 68030 PMMU |
+| `src/machines/glue/glue.c` | the GLUE family every member builds through; it picks the floppy chip from `glue_board_t.iwm`, gives the board its AMU child (`machine.board.amu`, class `glue_amu`) on a 68020 board with no 851, and arms TT1 only on a 68030 PMMU |
 | `src/core/memory/memory.c` | claims and `decode_claim_t.cpu_decode`, the run-time address mask and bus-error window |
 | `src/core/peripherals/nubus/nubus.c` | the slots' decode, and the Mode-24 slot window the AMU answers in 32-bit mode |
 
@@ -49,9 +49,9 @@ model is what the checkpoint's description names.
 
 ### 3.1 The mode line
 
-`macii_via2_output` reads VIA2 PB3: an output at 0 is 24-bit mode; an
+`macii_via2_pb` reads VIA2 PB3: an output at 0 is 24-bit mode; an
 output at 1, or the pin left an input (power-on, and every 851 board, whose
-state has no AMU), is 32-bit mode.  The level goes to `amu_set_line`, which
+board has no AMU), is 32-bit mode.  The level goes to `amu_set_line`, which
 does nothing while it is unchanged — the hook also runs for every PB7 timer
 edge.
 
@@ -109,8 +109,9 @@ each mode switch at level 2 of the `board` category.
 
 ## 5. Checkpointing
 
-Nothing of its own (§3.2): the AMU's mode is re-derived from VIA2, and the
-851's registers are the CPU's.  `suite-macii`'s `macii-checkpoint` row
+The AMU's block (`machine.board.amu`, §3.2) holds the level of its mode
+line; nothing re-derives it from VIA2.  The 851's registers are the CPU's
+(`machine.cpu.mmu`).  `suite-macii`'s `macii-checkpoint` row
 round-trips a 24-bit-mode machine through a different model.
 
 ## 6. Testing

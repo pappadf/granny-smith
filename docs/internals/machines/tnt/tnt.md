@@ -295,7 +295,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   register port at `+$20`), the palette they serve (`tnt_dac_pal_t`, the
   CLUT plus the eight-entry cursor palette, embedded byte-for-byte where
   both chips' state always carried those fields, so neither chip's
-  `tnt.av` checkpoint layout moved), the depth code and the CLUT / DAC
+  checkpoint block layout moved), the depth code and the CLUT / DAC
   table it selects, the hardware-cursor composite, the retrace-period
   arithmetic and scan-line position, and the three host buffers plus the
   `machine.video` node (`tnt_fb_t.fb_node` / `video_node`).  Each chip
@@ -371,7 +371,7 @@ lists in
 [pm9500.md](../../../reference/machines/tnt/pm9500.md) §4.)
 
 Each model names a `pci_slot_decl_t` table that the profile encoder and
-`pci_init` share, so `catalog.profile`'s `pci_slots` block and the runtime
+the build's slot planning (`pci_plan_slots`, `pci_emit_slots`) share, so `catalog.profile`'s `pci_slots` block and the runtime
 cannot drift.  The tables more than one model uses live in `tnt.c`
 (`tnt_pci_slots_1bandit`, `tnt_pci_slots_9500`, `ans_pci_slots`); every
 Power Macintosh table opens with Bandit 1's three sockets
@@ -606,18 +606,18 @@ shared unchanged.
 
 | Where | Hammerhead boards | Catalyst board |
 |---|---|---|
-| `$F8000000` window (`tnt.c` `hh_read8`/`hh_write8` → `mc->read`/`write`) | `hammerhead.c` | `platinum.c` |
-| DRAM decode (`mc->map`, `mc->board_restored`) | `tnt_hh_remap` (26 bank pairs, interleave) | `tnt_plat_remap` (8 bank bases, linear) |
+| `$F8000000` window (the controller object's own) | `hammerhead.c` (`hh_read8`/`hh_write8`) | `platinum.c` (`tnt_plat_read`/`tnt_plat_write`) |
+| DRAM decode (the controller's RAM claim) | `hh_resolve` (26 bank pairs, interleave) | `plat_resolve`, `tnt_plat_remap` (8 bank bases, linear) |
 | `$F0000000` / `$F1000000` (`bandit.c`, `tnt.c`; `has_chaos`) | the Chaos bridge and its window | no Chaos; `$F1000000` is Platinum's VRAM aperture |
-| GC `+$1B000` (`grand_central.c` → `video->dac_*`) | RaDACal (`control.c`) | DACula (`platinum.c`) |
+| GC `+$1B000` (`grand_central.c` → `tnt_gc_t.dac`, `tnt_dac_ops_t`) | RaDACal (`control.c`, `tnt_control_dac`) | DACula (`platinum.c`, `tnt_platinum_dac`) |
 | SCSI (`tnt.c`; `has_mesh`) | 53C94 on `gc.scsi[0]`, MESH on `gc.scsi[1]` | 53C94 on `gc.scsi[0]`; no `scsi[1]` |
-| Display (`video->display`) | Control, a PCI card on the Chaos bus | the platinum class's display (`display_role_ops_t`) → `tnt_plat_display` |
+| Display | Control, a PCI card on the Chaos bus | the platinum class's display (`display_role_ops_t`) → `tnt_plat_display` |
 
-Hammerhead's register file is powered on (`tnt_hh_init`) on every board,
-the Catalyst board included: it is in the memory controller's checkpoint
-block (`machine.board.hammerhead`, or `machine.board.platinum`) whatever
-the controller.  The Hammerhead hot path is one indirect call
-through the resolved table, with no per-access board test.
+The memory controller is one object or the other, each with its own block:
+`machine.board.hammerhead` (`tnt_hammerhead_class`) on the Hammerhead
+boards, `machine.board.platinum` (`tnt_platinum_class`) on the Catalyst
+board.  The board builds the one it has, so the `$F8000000` hot path and
+the DRAM decode carry no per-access board test.
 
 The model's facts, each from the ROM's own behaviour
 ([platinum.md](../../../reference/machines/tnt/platinum.md)):
@@ -629,7 +629,7 @@ The model's facts, each from the ROM's own behaviour
 - **The sense read is inverted** — the first boot came up in 640×870
   portrait on a 13" strap until it was.
 - **The soldered 1 MB is a half bank.**  Under register 20's 64-bit
-  organisation the VRAM pages route through `plat_vhalf_if`, which drops
+  organisation the VRAM pages route through the half-bank view (`vhalf_if`), which drops
   the odd longword of every doubleword; the ROM driver's probe then reads
   "1 MB" and programs the linear 32-bit organisation, which maps the VRAM
   straight onto the page table again (`plat_vram_map`, rerun on every
@@ -646,13 +646,11 @@ The model's facts, each from the ROM's own behaviour
 - **Width needs a unit.**  The horizontal timing registers count one, two
   or four dots by mode; `plat_hunit` takes the largest that fits the pitch.
 
-Platinum's chip state (`tnt_platinum_t` up to its construction data, the
-DIMM inventory and the strap) follows Hammerhead's register file in the
-memory controller's block, only on a Platinum board
-(`tnt_video_ops_t.save`/`load`), so the Hammerhead boards' blocks are
-unchanged.  Its load re-decodes the banks and the VRAM view from the
-registers just read (`tnt_plat_remap`: the pages are marked unresolved) and
-marks the display descriptor stale.
+Platinum's block (`machine.board.platinum`, `plat_life_save`) is its chip
+state (`tnt_platinum_t` up to its construction data, the DIMM inventory and
+the strap) and its VRAM.  Its load re-decodes the banks and the VRAM view
+from the registers just read (`tnt_plat_remap`: the pages are marked
+unresolved) and marks the display descriptor stale.
 
 Verification: `suite-pm7200` — System 7.5.3 (with a checkpoint round trip),
 System 7.6 and Mac OS 8.1 from the 53C94 disk to the Finder and About box,
@@ -953,7 +951,8 @@ the same bytes the firmware or Mac OS would: `getenv(name)` /
 `setenv(name, value)` for the Open Firmware variables (strings repacked,
 partition re-checksummed); `startup_disk`, Mac OS's default startup
 device as a SCSI ID (XPRAM `$78`–`$7B`, `-1` = none), which the web UI
-sets after `machine.boot`; and `depth` (8/16/32), Control's saved depth --
+sets after `machine.boot`; and, on Grand Central itself,
+`machine.board.pci_bridge[0].gc.control_depth` (8/16/32), Control's saved depth --
 with no `'gprf'` record yet it writes the one the driver's first save
 would for the monitor on the port, so a fresh 7500 comes up in 256
 colours on its first boot. The store the object edits is the live chip, so a poke followed by `machine.restart` is what
@@ -1041,7 +1040,8 @@ IRQ pin on Grand Central interrupt 19, and the data path on **DBDMA
 channel 1**.  The engine and the DMA engine meet in the middle — the
 SWIM3 engine *pushes* decoded bytes as a sector passes under the head,
 a DBDMA INPUT command *pulls* up to N bytes from the device port — so a
-4 KB byte ring (`swim3_dbdma_ring_t`, checkpointed with the board) sits
+4 KB byte ring (`swim3_dbdma_ring_t`, saved in the floppy controller's
+block, `….gc.floppy.fdc`) sits
 between them: reads fill the ring and kick the channel, writes drain it.
 The ring and the DBDMA device port over it are shared with Gossamer's
 Heathrow, which feeds its SWIM3 the same way:
@@ -1128,6 +1128,8 @@ boots twice.
 | `pm8500-nt-install` | extended, fixture-gated | Windows NT 4.0 PowerPC installed end to end on a **stock Power Macintosh 8500** — the disk at ID 0 and the CD-ROM at ID 3 on MESH, the display its built-in Control, no cards — from the powermac-nt-hal v1.3 floppy, which carries a MESH miniport (`mesh.sys`) and a Control video miniport (`pmctrl.sys`): `boot.of` at Open Firmware 1.0.5, text-mode Setup on Control ("Disk 0 at Id 0 on bus 0 on mesh"), NT's restart through Cuda, `bootdisk.of`, GUI Setup with the display detected as "pmctrl compatible display adapter", and the installed system's logon screen (rungs N1-N12; without a `product-id.txt` fixture it stops at Registration, N10). Shares `ans-nt-install`'s fixture folder. `NT_EXPORT=<path>` keeps the installed disk |
 | `pm8500-nt-installed-boot` | extended, gs-test-data | the disk `pm8500-nt-install` produces (gs-test-data `systems/winnt_4_0_ppc_pm8500_512mb.img`) on a stock 8500, cold-booted through the v1.3 floppy's `bootdisk.of` (`systems/ans_nt_boot_floppy_cf3aa44.img`) off MESH to the logon screen on Control, then Ctrl+Alt+Del and a logon as Administrator from the ADB keyboard to the desktop (rungs B1-B5) |
 | `tnt-pci-scsi-card` | matrix | a Power Macintosh 8500 with a Symbios 53C825A SCSI card in A1 (and its own SCSI bus, `….slot[1].card.bus`) and a Cirrus 54M30 in B1: System 7.6 boots from MESH to a desktop identical to the plain 8500's, the card bus takes drives and survives a checkpoint, a device on that bus without the card is refused, and Open Firmware builds `/bandit/pci1000,3` and `/bandit/pci1013,a0` for the two |
+| `pm8500-os2-install` | extended, media-gated | OS/2 Warp (PowerPC Edition) installed on a **stock** 8500 from the [powermac-os2](https://github.com/pappadf/powermac-os2) patched CD and boot floppy (`os2boot.of`, nothing in NVRAM): the disk and the CD on MESH (`gc.scsi[1]`, IDs 0 and 3), the installer on the on-board Control, Easy Installation to "Installation Complete", with no General Protection Fault (rungs O1-O7). The floppy is gs-test-data `systems/os2_ppc_boot_floppy_8e5739e.img`; the patched CD is IBM's and comes from `$GS_EXTRA_MEDIA_DIR/os2-ppc-pm8500/`. `OS2_EXPORT=<path>` keeps the installed disk |
+| `pm8500-os2-installed-boot` | extended, gs-test-data | the disk `pm8500-os2-install` produces (gs-test-data `systems/os2_warp_ppc_pm8500_1gb.img`, never booted), its first boot from the same floppy, over MESH and on Control, to the desktop with Introducing OS/2, and 20 G instructions more with no General Protection Fault (rungs B1-B4) |
 
 Note the probe words: this machine has `probe-scsi0`, `probe-scsi1` and
 `probe-scsi2`, one per controller. `probe-scsi` and `probe-scsi-all` do not

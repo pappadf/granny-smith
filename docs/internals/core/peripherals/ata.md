@@ -125,18 +125,22 @@ capabilities page `$2A`, which the disc's own driver asks for
 ## 4. Object-model / shell surface
 
 The channel has no object of its own; the owning machine publishes one.
-On the G3 that is `machine.ata` (`devices`, `attach_hd(path, unit)`,
-`attach_cdrom(path, unit)`, unit = cell × 2 + device) and the back end's
-`machine.board.grackle.heathrow.ata.atapi` (the standard `scsi` class, the controller's child).  The `ata` log category
-traces commands at level 3 and packet contents and completions at level 4.
+On the G3 that is `machine.board.grackle.heathrow.ata` (`attach_hd(path,
+unit)`, `attach_cdrom(path, unit)`, unit = cell × 2 + device; each unit a
+bay, `channel[c].device[d]`, with its medium as its `image` child) and the
+back end's `machine.board.grackle.heathrow.ata.atapi` (the standard `scsi`
+class, the controller's child, its bus `atapi.bus`).  The `ata` log
+category traces commands at level 3 and packet contents and completions at
+level 4.
 
 ## 5. Checkpointing
 
 `ata_checkpoint_save` writes the plain-data block, the 128 KB staging
-buffer, the ATAPI response (its length is in the block) and INTRQ's level;
+buffer, the ATAPI response (a length-prefixed blob) and INTRQ's level;
 `ata_checkpoint_restore` reads them back over the channel as built.  Each
 device's disk is not in this block: it is the block of the device's image
-node, and the restore hands the image to the unit before the blocks load.
+node, and the restore's build hands the image to the unit
+(`image_node_ops_t.hold`) before the blocks load.
 INTRQ is restored silently (`line_restore`), not re-driven: the owner's
 interrupt controller restores its own source levels.  A transfer interrupted by a
 checkpoint resumes mid-block.

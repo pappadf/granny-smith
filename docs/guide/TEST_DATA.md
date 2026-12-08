@@ -36,8 +36,9 @@ per-test media mapping if you need to know which test needs what.
 Machine ROMs. Filenames are readable labels and nothing parses them: what
 a file is comes from the emulator's own identification. `rom-catalog`
 (unit tier) checks that every file is recognised and that every CPU ROM's
-own checksum verifies and boots an emulated model, so a damaged or unknown
-dump is caught rather than silently booted.
+own checksum verifies, so a damaged or unknown dump is caught rather than
+silently booted. A ROM no emulated model uses yet is listed as not yet
+emulated: the data may carry a ROM ahead of its model.
 
 | File | Machines |
 |---|---|
@@ -125,13 +126,15 @@ happens to be. Adopting newer media is deliberate: `--update` rewrites
 `tests/data-version`, so it arrives as a reviewable one-line diff next to
 whatever goldens had to be recaptured for it.
 
-`make integration-test` refuses to run against a mismatched revision, and the
-run header prints `test data: <rev> (pinned)` — so if media does drift, the log
-says so instead of presenting it as a pile of golden regressions.
+`make integration-test` prints the revision in its run header: `test data:
+<rev> (pinned)`, or, against a mismatched revision, `!! test data: <rev> but
+tests/data-version pins <rev> -- goldens may not match this media` — so if
+media does drift, the log says so instead of presenting it as a pile of
+golden regressions.
 
-If you supply your own media, none of this applies: with no pin, or data
-predating the marker's `Commit:` line, the check verifies nothing and fails
-nothing.
+If you supply your own media, none of this applies: data without the
+marker's `Commit:` line gets no header line, and with no pin the header only
+notes `(no pin recorded)`. Nothing fails either way.
 
 The 7.5 and 7.6 images are consumed by rows that **skip gracefully** when
 they are absent, so a checkout without them still runs green — the

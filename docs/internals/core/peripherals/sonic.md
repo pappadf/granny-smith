@@ -27,17 +27,18 @@ emulator's model.
 ## Bus mastering
 
 SONIC DMAs descriptors and packet data to/from **guest-physical** memory
-(no IOMMU on this family — the CPU MMU is not in the path). Machines
-install memory hooks that resolve through the page table
-(`memory_phys_read*` / `memory_phys_write*`); unit tests install mock
-hooks over a flat buffer.
+(no IOMMU on this family — the CPU MMU is not in the path). The board
+gives it a DMA memory port (`sonic_set_memory_port`) — the shared
+`dma_mem_port_physical`, which resolves through the page table
+(`memory_phys_read*` / `memory_phys_write*`); unit tests install a mock
+port over a flat buffer.
 
 ## Machine wiring (Quadras)
 
 - Register window in the I/O island at `$A000`: the 16-bit register
   value rides the **low half of each 4-byte slot**; byte writes commit on
-  byte 3 (the substrate latches the high byte — that latch checkpoints
-  with the machine).
+  byte 3 (the board latches the high byte — that latch checkpoints
+  with the board).
 - INT (active-high from the chip) wires active-low to VIA2 PA0 through
   the family /SLOTIRQ aggregate. The A/UX level-3 interrupt remap is not
   modeled.

@@ -41,21 +41,22 @@ for the device-info block), with
   in use" scavenge prompt. A blank attach (no path) is an all-zero ephemeral
   image (`image_create_blank`); `machine.disk.image.export` consolidates base+delta into a new
   single-file image via `image_export_to`. See `docs/internals/core/storage/image.md`.
-- **`via.c` port-A hooks** — `via_set_porta_hooks()` adds a read/write callback on
-  the ORA/IRA (handshaked, CA2/PSTRB-strobed) and ORA-no-handshake registers, the
-  one infrastructure gap. NULL on every other VIA, so no other machine changes.
+- **`via.c` strobed port** — `via_strobed_port()` is port A as a strobed
+  parallel port (`via_strobed_port_t`): a read/write interface on the ORA/IRA
+  (handshaked, CA2/PSTRB-strobed) and ORA-no-handshake registers, the one
+  infrastructure gap. Unconnected on every other VIA, so no other machine changes.
 - **`lisa.c` wiring** — VIA2 port-B output → CMD//DRW (computed from the true line
   levels, so an undriven open-collector CMD/ reads high, not a spurious assert);
-  port-A hooks → the device; BSY → PB1 + CA1; OCD/ (PB0) driven low when a disk is
-  attached; VIA1 PB7 (CRES/) falling edge → controller reset. A `machine.hd`
-  node (class `profile`: `hd.insert [path] [writable]` / `hd.eject` /
-  `hd.present` and the `hd.image` node (`image_class.c`, whose `export`
+  the strobed port → the device; BSY → PB1 + CA1; OCD/ (PB0) driven low when a disk is
+  attached; VIA1 PB7 (CRES/) falling edge → controller reset. A `machine.disk`
+  node (class `lisa_profile`, labelled "ProFile": `disk.insert [path] [writable]` /
+  `disk.eject` / `disk.present` and the `disk.image` node (`image_class.c`, whose `export`
   saves the disk), plus the `pram_init`/`pram_save`/`pram_load`
   PRAM snapshot methods)
   inserts an image (a blank 5 MB disk if no path).  The image is the
-  `hd.image` object's like every bay's: the description's entry
+  `disk.image` object's like every bay's: the description's entry
   `machine.disk.image` names it (a blank disk included), a restore builds
-  it from that entry, and its storage is that object's block; `hd.eject`
+  it from that entry, and its storage is that object's block; `disk.eject`
   releases it (`ejected_release`), and the object and its entry go.
 - **VIA cycles are E-synchronized** (`lisa_board_desc_t.via_esync`, Lisa 2/5
   board only).  Every CPU access to either VIA charges
@@ -264,13 +265,13 @@ two-line stub; the real work is the read/write **handshake + block I/O**.
 PB7 (CRES/) low (`DOCRES`). **Block size**: 512 data + tag (532–536 on the wire);
 back the image with 512+tag per block (BLU-style) since the Lisa FS is tag-bearing.
 
-## The one infrastructure gap (since resolved: `via_set_porta_hooks`)
+## The one infrastructure gap (since resolved: `via_strobed_port`)
 
 `via.c`'s `ORA_IRA` (reg 1) read has **no device callback** — so the ProFile can't
-advance to the next byte on each data-read. Add a read hook (e.g. a
-`via_porta_read_fn` invoked from the `ORA_IRA` case, or a CA2-pulse callback) so the
-device supplies bytes during the read data-phase. The command/response/write phases
-already work through the existing `output_cb` (fires on port-A/B writes).
+advance to the next byte on each data-read. Add a read hook (now the
+VIA's strobed port, `via_strobed_port`, whose read the `ORA_IRA` case calls) so the
+device supplies bytes during the read data-phase. The command/response phases
+work through the port-B output and the port-A writes.
 
 ## Implementation steps (all landed)
 

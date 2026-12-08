@@ -3,7 +3,7 @@
 `machine.printer` is a dot-matrix printer per machine: an ImageWriter or
 ImageWriter II that the guest's own printer driver prints to over a serial
 port. Independent of it, every machine with AppleTalk has a second one, the
-AppleTalk ImageWriter `appletalk.imagewriter`: an ImageWriter II with the
+AppleTalk ImageWriter `machine.appletalk.printer`: an ImageWriter II with the
 LocalTalk Option card, always on the network beside the LaserWriter (#345).
 Both are the same model (`iw_printer.c`); only the front end differs.
 Each job becomes a PDF that the platform keeps: headless writes it to
@@ -230,11 +230,12 @@ keeps the checkpoint's printer instead; the object can change it at any
 time. The option never touches the AppleTalk ImageWriter, which every
 machine with AppleTalk builds.
 
-`appletalk.imagewriter` has the same members; its `connection` is always
-`localtalk` and its `model` always `imagewriter2`. It is a part of the
-machine (rebuilt on each boot, saved in the checkpoint) attached under the
-process-lifetime `appletalk` node; the old machine's goes with it when a
-boot or load destroys it, and the new machine's takes the card over.
+`machine.appletalk.printer` has the same members; its `connection` is
+always `localtalk` and its `model` always `imagewriter2`. It is a part of
+the machine (rebuilt on each boot, saved in the checkpoint), a child of the
+machine's AppleTalk link (`atalk_link_children`); the old machine's goes
+with it when a boot or load destroys it, and the new machine's takes the
+card over.
 
 `machine.printer` (every machine with an SCC): `model`
 (`imagewriter` / `imagewriter2`), `connection`, `localtalk_name`, `status`,
@@ -258,8 +259,9 @@ The printer is an object the build engine makes (`machine.printer`, emitted by
 `machine_serial_children`), and its checkpoint block is: its settings and job state, the interpreter state as one block,
 the sheet in progress (planes deflated), the document so far (the PDF
 writer's buffer), the input queue and the capture. Its scheduler events
-(`imagewriter.process`, `.idle`, `.reply`) are registered at construction so
-a restore re-arms them. The connection is configuration: a restore plugs the
+(`process`, `idle`, `reply`, whose source is the printer's path) are
+registered at construction, so the scheduler's saved queue binds to them on
+a restore. The connection is configuration: a restore plugs the
 printer back into its port or re-publishes the card. The AppleTalk
 ImageWriter is its own object with its own block, and its events are keyed
 by its own path.

@@ -35,7 +35,7 @@ The CPU unit tests do not require proprietary test data:
 make -C tests/unit run
 ```
 
-These tests use the open source [ProcessorTests](https://github.com/SingleStepTests/ProcessorTests) from `third-party/single-step-tests/`.
+These tests use the open source [ProcessorTests](https://github.com/SingleStepTests/ProcessorTests) from `third-party/single-step-tests/`, and the `third-party/m68k-test/` and `third-party/powerpc-test/` corpora (all git submodules: `git submodule update --init`).
 
 ### Option 2: Provide Your Own Test Data
 

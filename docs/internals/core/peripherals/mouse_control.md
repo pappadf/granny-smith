@@ -593,6 +593,9 @@ drive the bus, and the host's poll times out.  `adb.c` models exactly that:
 
 ## 11. The mouse object surface
 
+The mouse is `machine.input.mouse` (`mouse_class.c`); the sections below
+name its members by their short form, `mouse.<member>`.
+
 > **Rewritten 2026-09-21.** This section documented `set-mouse` and
 > `mouse-button`, which **do not exist** — no such commands are registered
 > anywhere in `src/core/shell/`. They were replaced by the object model, and
@@ -905,8 +908,9 @@ never fires, yet the OS tracks cursor position correctly.
   left when the bus goes idle), no sooner than a poll period after the last
   Talk, and completes after the Talk's bus time (`adb_talk_ns`).  A device
   answers only with new data (§10).  Egret and Cuda run the same Talks in
-  `egret_adb_service` / `cuda_adb_service`, told of new data through
-  `adb_set_data_hook()` (reference: adb.md, "Emulator Auto-Poll").
+  `egret_adb_service` / `cuda_adb_service`, told of new data through the
+  ADB's `adb_data` pulse, which the board connects when the machine is
+  built (reference: adb.md, "Emulator Auto-Poll").
 - **Mouse reply:** `prepare_mouse_reply()` clamps deltas to +-63 (7-bit
   range), encodes into `reply_buf[0..1]`.  Large deltas split across
   consecutive polls via `remain_dx`/`remain_dy`.  In handler `$04` (the
@@ -1006,7 +1010,7 @@ latency.
 ### Place cursor at exact coordinates
 
 ```
-mouse.move X Y "global"
+machine.input.mouse.move X Y "global"
 machine.cpu.step 5000000   # allow VBL to update cursor image on screen
 ```
 
@@ -1017,11 +1021,11 @@ ROM's cursor initialisation rewrites the globals (§9).
 ### Click a button
 
 ```
-mouse.move X Y "global"
+machine.input.mouse.move X Y "global"
 machine.cpu.step 20000000   # settle + cursor redraw
-mouse.click true           # posts mouseDown event via ADB
+machine.input.mouse.click true    # posts mouseDown event via ADB
 machine.cpu.step 2000000   # app processes click
-mouse.click false          # posts mouseUp event via ADB
+machine.input.mouse.click false   # posts mouseUp event via ADB
 machine.cpu.step 20000000  # app responds
 ```
 
