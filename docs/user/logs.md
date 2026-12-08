@@ -159,8 +159,8 @@ From the panel (records already collected):
 1. Choose the stretch of time with the scope control (**Everything** for every record held), or zoom the
    Timeline to the part you want.
 2. Set filters if you want only some records (§4.3).
-3. Click **Export** ▾ and choose **CSV**, **JSON lines** or **Perfetto trace** (§13.1). The browser downloads
-   the file.
+3. Click **Export** (the download icon) and choose **CSV**, **JSON lines** or **Perfetto trace** (§13.1). The
+   browser downloads the file.
 
 As they happen, into a file (§13.2):
 
@@ -191,7 +191,7 @@ not the chip.
 The store collects records whether or not the Logs panel is shown.
 
 1. Set the levels, or load a profile. Raise `screen` to 3 if you want screen pictures in the Timeline.
-2. Untick **Terminal** for busy classes (§5.1), so the Terminal stays usable. A profile does this for you.
+2. Turn off **>_** (Terminal) for busy classes (§5.1), so the Terminal stays usable. A profile does this for you.
 3. Switch to another panel, or close the panel, and use the Mac.
 4. Come back to the **Logs** tab and choose **Everything** in the scope control to see the whole run.
 
@@ -235,7 +235,7 @@ Beside the panel's tabs are the actions that hold for every view:
 | Control | What it does |
 |---|---|
 | Scope control | Which stretch of guest time every view and every export covers |
-| **Export** ▾ | Saves the records the filters select, over that stretch (§13.1) |
+| **Export** (download icon) | Saves the records the filters select, over that stretch (§13.1) |
 | **⋯** | **Storage…** (§11) and **Clear records…** |
 
 The scope control:
@@ -321,32 +321,34 @@ How the list is laid out:
 
 - It is grouped by part (the roles of §1.2). Each part is a row with the part's own level; under it, the
   number of its classes and how many have a level of their own. Click the part's name to open or close it.
-- Its classes are listed under it, indented, each with its level and a **Terminal** tick.
+- Its classes are listed under it, indented, one line each: the name, a **>_** toggle (print in the
+  Terminal) and its level. Classes set above 0 come first.
 - Classes that belong to no part are under **Other**. Parts with a level above 0 come first and start open.
 - A part whose only class has the part's name (**scsi_bus**) is one row, the class's. Its **⋯** menu also
   clears the part's level.
-- The list shows what the running machine has, and is empty before a machine boots. Tick **All models** to
-  list every class the emulator knows.
+- The list shows what the running machine has, and is empty before a machine boots. Choose **All models**
+  in the drawer's **⋯** menu to list every class the emulator knows.
 - Hover a level for its name: **0 · Errors only**, **1 · Warnings**, **2 · State changes**,
-  **3 · Commands**, **4 · Detail**, **5 · Full detail**, and above that **6 · Full detail+** and so on.
+  **3 · Commands**, **4 · Detail**, **5 · Full detail**, and above that **6 · Full detail +1** and so on.
 
 What the settings do:
 
 - A **part**'s level holds for each of its classes that has no level of its own. A part with no level of
   its own has no level chosen, and its classes are at the default, 0. Its **⋯** menu has **Back to default
   (0)**, which removes the part's setting.
-- A **class**'s own level is marked *own level*. One that comes from its part is marked *from its part* and
-  is drawn outlined rather than filled. The class's **⋯** menu has **Follow its part again**, which clears
-  its own level (**Back to default (0)** for a class of no part).
-- **Terminal** (on by default) also prints the class's records in the Terminal as text lines. Untick it to
-  keep the Terminal for commands; the Logs panel still collects everything.
-- **Reset all** puts every class and part back to its default level, turns **Terminal** back on everywhere
-  and clears the `log.filter` paths (`log.reset`), once you confirm.
-- **Path**, at the foot, sets a level on everything under a place in the machine. Type the path
-  (`machine.scsi`, or one part such as `machine.scsi.bus.device[0]`; the field suggests the places seen so
-  far), choose the level and click **Set**. Every class with an object under it gets that level as its own.
-  If the path names nothing that logs, or no machine is running, a note under the field says so.
-- While `log.filter` paths are set, a note above **Path** lists them.
+- A **class**'s own level is drawn bold and underlined (hover: *own level*). One that comes from its part
+  (*from its part*) or the default is drawn muted, with a dotted underline. The class's **⋯** menu has
+  **Follow its part again**, which clears its own level (**Back to default (0)** for a class of no part).
+- **>_** (Terminal, on by default) also prints the class's records in the Terminal as text lines. Turn it
+  off to keep the Terminal for commands; the Logs panel still collects everything.
+- **Reset all…**, in the drawer's **⋯** menu, puts every class and part back to its default level, turns
+  **Terminal** back on everywhere and clears the `log.filter` paths (`log.reset`), once you confirm.
+- **Set by path**, at the foot (click it to open), sets a level on everything under a place in the
+  machine. Type the path (`machine.scsi`, or one part such as `machine.scsi.bus.device[0]`; the field
+  suggests the places seen so far), choose the level and click **Set**. Every class with an object under
+  it gets that level as its own. If the path names nothing that logs, or no machine is running, a note
+  under the field says so.
+- While `log.filter` paths are set, a note above **Set by path** lists them.
 
 ### 5.2 From the Terminal
 
@@ -876,9 +878,9 @@ See [Debugger](debugger.md) for the Debug panel.
 
 ### 13.1 Export
 
-**Export** ▾, in the panel's tab strip (under **⋯** in a narrow panel), saves the records the panel's
-filters select, over the stretch of time the scope control shows. The menu says *(filtered)* when filters
-are set. While live, that is the newest stretch it follows up to the moment you export; under
+**Export** (the download icon), in the panel's tab strip (under **⋯** in a narrow panel), saves the
+records the panel's filters select, over the stretch of time the scope control shows. The menu says
+*(filtered)* when filters are set. While live, that is the newest stretch it follows up to the moment you export; under
 **Everything**, every record the store holds; with a window held, that window.
 
 - **CSV**: one line per record: the instruction count, the time in seconds, the class, the source, the
@@ -1019,15 +1021,15 @@ for a hung guest.
 
 1. Check that a machine is running and the badge beside **Levels…** shows a raised class.
 2. If filters are set, click **Clear**. If the scope control shows a time range, click its **✕**.
-3. The class may not exist on this model. Raise the role instead, or tick **All models** to see the names
-   (a Plus's 5380 is `scsi_bus`).
+3. The class may not exist on this model. Raise the role instead, or choose **All models** under the drawer's
+   **⋯** to see the names (a Plus's 5380 is `scsi_bus`).
 4. For a logpoint, check `machine.debug.logpoints.entries`: its hits should rise. If they do and nothing is
    recorded, an earlier `log.set class=logpoint level=…` silences it; `log.set class=logpoint level=inherit`
    undoes that.
 
 **The Terminal is flooded with lines.**
 
-1. Untick **Terminal** for the busy class in the Levels drawer, or type `log.set class=<class> stdout=false`.
+1. Turn off **>_** (Terminal) for the busy class in the Levels drawer, or type `log.set class=<class> stdout=false`.
 2. Press **Ctrl-L** to clear the Terminal.
 
 Loading a profile turns Terminal printing off for its levels.
@@ -1051,7 +1053,7 @@ itself. If it never does, the profile's `models` may leave this model out.
 **The emulator is slow while logging.**
 
 1. Lower the levels of busy classes (the processor, memory), or set them back to 0.
-2. Untick **Terminal** for them: printing is slower than collecting.
+2. Turn off **>_** (Terminal) for them: printing is slower than collecting.
 3. When writing to a file, write fewer classes, or collect in the Logs panel and export instead (§3.4).
 
 **A file written with `file=` looks incomplete.** It is written in batches. Close it with `file=off` before
