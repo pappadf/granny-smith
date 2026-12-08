@@ -68,5 +68,56 @@ assert(gate_of("logpoint").level == 99, "inherit restores the logpoint default")
 
 log.set{class = "scsi_bus", file = "off"}
 log.set{class = "logpoint", file = "off"}
+
+-- Indexed paths, as records name their sources: a SCSI bay logs through its
+-- bus, so the bus's class is what a path to the bay sets and filters
+local function pcall_msg(f, ...)
+    local ok, err = pcall(f, ...)
+    return ok, tostring(err)
+end
+local ok, why = pcall_msg(log.filter, "machine.scsi.bus.device[0]")
+assert(ok, "log.filter of a bay: " .. why)
+assert(gate_of("scsi_bus").filtered, "a bay's filter limits its bus's class")
+log.filter()
+ok, why = pcall_msg(log.set, {path = "machine.scsi.bus.device[0]", level = 2})
+assert(ok and gs.contains(why, "scsi_bus role=scsi_bus level=2"), "log.set path= of a bay: " .. why)
+local lp = machine.debug.logpoints.add{addr = 0x16A, mode = "write", width = "l", name = "pathcheck"}
+ok, why = pcall_msg(log.filter, tostring(lp))
+assert(ok, "log.filter of a logpoint entry " .. tostring(lp) .. ": " .. why)
+log.filter()
+lp.remove()
+
+-- A log.set that fails changes nothing
+local before = gate_of("scsi_bus")
+ok, why = pcall_msg(log.set, {class = "scsi_bus", level = 5, stdout = true, file = F"${vars.WORK_DIR}/no/such/dir/x.jsonl",
+                    format = "text", ts = true})
+assert(not ok and gs.contains(why, "cannot set log file"), "a bad file is refused: " .. why)
+local after = gate_of("scsi_bus")
+assert(after.level == before.level and after.stdout == before.stdout and after.format == before.format and
+       after.ts == before.ts, "the refused log.set applied part of itself")
+log.set{class = "scsi_bus", level = "inherit"}
+
+-- log.events lists a shared gate's events under each of its classes, and
+-- the SCSI data event draws no host time as a duration
+local listed = {}
+for _, e in ipairs(log.events) do
+    listed[e.class .. "." .. e.name] = e
+end
+for _, c in ipairs({"ppc601", "ppc604", "ppc750"}) do
+    assert(listed[c .. ".exception"], "log.events has no " .. c .. ".exception")
+end
+assert(listed["scsi_bus.data"] and listed["scsi_bus.data"].duration == nil, "scsi data has a duration")
+assert(listed["m68000.exception"] and listed["m68000.fault"], "the 68K exception and fault events")
+
+-- The 68000's exceptions: named, with no fault fields unless a bus error
+log.set{class = "m68000", level = 3, stdout = false, file = F"${vars.WORK_DIR}/cpu.jsonl", format = "jsonl"}
+machine.scheduler.run(2000000)
+log.set{class = "m68000", level = "inherit", file = "off"}
+
+-- A state logpoint whose value is its message
+ok, why = pcall_msg(shell.run, 'machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state ' ..
+                    'field=message message="${gs.fourcc($value)}"')
+assert(ok, "kind=state field=message: " .. why)
+machine.debug.logpoints.clear()
 print("log-records: done")
 quit()

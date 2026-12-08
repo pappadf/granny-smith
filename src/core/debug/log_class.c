@@ -46,12 +46,21 @@ static int arg_tri(const value_t *v) {
     return v->kind == VK_BOOL ? (v->b ? 1 : 0) : -1;
 }
 
-// Resolves `path` to an object of the live tree, or NULL
+// Resolves `path` to an object of the live tree, or NULL.  An indexed path
+// (machine.scsi.bus.device[0], machine.debug.logpoints[0]) resolves to a
+// collection member: its value is the entry object.
 static struct object *resolve_object(const char *path) {
     node_t n = object_resolve(object_root(), path);
-    if (!node_valid(n) || n.member)
+    if (!node_valid(n))
         return NULL;
-    return n.obj;
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind == MK_METHOD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
 }
 
 // The classes with a gate under a subtree, collected by object_walk
@@ -72,6 +81,29 @@ static bool collect_class(struct object *o, const member_t *via, const char *pat
     if (set->n < (int)(sizeof set->names / sizeof set->names[0]))
         set->names[set->n++] = c->name;
     return true;
+}
+
+// The object above `o` in its path: its parent, or the logical parent of a
+// collection entry (machine.scsi.bus for machine.scsi.bus.device[0])
+static struct object *path_parent(struct object *o) {
+    struct object *p = object_parent(o);
+    return p ? p : object_logical_parent(o);
+}
+
+// The object logging on behalf of `o` when o's own class has no gate: the
+// nearest one above it whose class has (the SCSI bus for the bays under it,
+// machine.scsi.bus.device[n], whose records name the bay as their source).
+// NULL when o logs for itself, or nothing above it does.
+static struct object *logging_ancestor(struct object *o) {
+    const class_desc_t *own = o ? object_class(o) : NULL;
+    if (!o || (own && own->name && log_gate_for_class(own->name)))
+        return NULL;
+    for (o = path_parent(o); o; o = path_parent(o)) {
+        const class_desc_t *c = object_class(o);
+        if (c && c->name && log_gate_for_class(c->name))
+            return o;
+    }
+    return NULL;
 }
 
 // === log.set ===================================================================
@@ -222,6 +254,11 @@ static DEF_METHOD(log_method_set) {
     class_set_t set = {.n = 0};
     const object_visitor_t v = {.object = collect_class};
     object_walk(start, &v, &set);
+    // A part that logs through the object above it (a SCSI bay, whose records
+    // are its bus's): that object's class
+    struct object *up = logging_ancestor(start);
+    if (up)
+        collect_class(up, NULL, NULL, false, true, &set);
     if (set.n == 0)
         return val_err("log.set: no class under '%s' logs", path);
     value_t r = apply_classes(&set, &s);
@@ -286,8 +323,9 @@ static bool unmark_visit(struct object *o, const member_t *via, const char *path
     return true;
 }
 
-// `log.filter(path)` -- limit the classes with an object under `path` to
-// records whose source is under it; repeatable; no path clears every filter
+// `log.filter(path)` -- limit the classes with an object under `path`, and
+// the class logging for it from above (a bay's bus), to records whose source
+// is under it; repeatable; no path clears every filter
 static DEF_METHOD(log_method_filter) {
     const char *path = argc > 0 ? arg_str(&argv[0]) : NULL;
     if (!path) {
@@ -302,6 +340,13 @@ static DEF_METHOD(log_method_filter) {
         return val_err("log.filter: path '%s' does not resolve", path);
     const object_visitor_t v = {.object = mark_visit};
     object_walk(start, &v, NULL);
+    // An object with no class of its own that logs (a SCSI bay): the class
+    // logging on its behalf from above (its bus) is limited to it, as its
+    // records name the bay as their source
+    struct object *up = logging_ancestor(start);
+    const class_desc_t *uc = up ? object_class(up) : NULL;
+    if (uc)
+        log_filter_add_gate(log_gate_for_class(uc->name));
     log_filter_add_path(path);
     return val_none();
 }
@@ -441,11 +486,14 @@ typedef struct {
     size_t n, cap;
 } list_acc_t;
 
-// log_foreach_event callback: one map per declared event
-static void events_cb(const log_event_t *ev, void *ud) {
-    list_acc_t *a = ud;
+// One map for event `ev` as class `cls` declares it
+static value_t event_map(const log_event_t *ev, const char *cls) {
     value_map_builder_t *b = val_map_new();
-    val_map_put(b, "class", val_str(log_gate_class(ev->gate)));
+    val_map_put(b, "class", val_str(cls));
+    // A shared gate's classes are set together (log.set class= sets them all)
+    val_map_put(b, "gate", val_str(ev->gate->name));
+    if (ev->gate->classes[0] && ev->gate->classes[1])
+        val_map_put(b, "shared", gate_classes(ev->gate));
     val_map_put(b, "name", val_str(ev->name));
     val_map_put(b, "level", val_uint(4, (uint64_t)ev->level));
     val_map_put(b, "kind", val_str(kind_name(ev->kind)));
@@ -479,7 +527,21 @@ static void events_cb(const log_event_t *ev, void *ud) {
         val_list_push(&fields, &fn, &fc, val_map_finish(fb));
     }
     val_map_put(b, "fields", val_list(fields, fn));
-    val_list_push(&a->items, &a->n, &a->cap, val_map_finish(b));
+    return val_map_finish(b);
+}
+
+// log_foreach_event callback: one map per declared event and class -- an
+// event of a shared gate (the PowerPC's ppc601/ppc604/ppc750) is listed
+// under each class, as its records name the class of their source
+static void events_cb(const log_event_t *ev, void *ud) {
+    list_acc_t *a = ud;
+    const log_gate_t *g = ev->gate;
+    if (!g->classes[0]) {
+        val_list_push(&a->items, &a->n, &a->cap, event_map(ev, log_gate_class(g)));
+        return;
+    }
+    for (int i = 0; i < LOG_GATE_MAX_CLASSES && g->classes[i]; i++)
+        val_list_push(&a->items, &a->n, &a->cap, event_map(ev, g->classes[i]));
 }
 
 // `log.events` -- every declared event type, with its class, kind and fields
@@ -580,53 +642,56 @@ static DEF_METHOD(log_method_reset) {
 static const member_t log_members[] = {
     {.kind = MK_METHOD,
      .name = "set",
+     .examples = EXAMPLES("log.set class=scsi_bus level=3", "log.set path=machine.scsi level=4 stdout=false",
+     "log.set role=scsi_controller level=3 file=/opfs/upload/scsi.jsonl format=jsonl", "log.set class=scsi_bus level=inherit file=off"),
      .doc = "Set the level and sinks of a class, a role, or every class under a path: log.set(class=|role=|path=, "
-            "level=, stdout=, file=, format=, ts=, pc=)",                                                           .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 9, .result = VK_STRING, .fn = log_method_set}},
+            "level=, stdout=, file=, format=, ts=, pc=)", .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 9, .result = VK_STRING, .fn = log_method_set}},
     {.kind = MK_METHOD,
      .name = "filter",
+     .examples = EXAMPLES("log.filter machine.scsi.bus.device[0]", "log.filter"),
      .doc = "Limit the classes under a path to records from that subtree (repeatable); no path clears",
      .method =
-         {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}                                                                                                                 },
+         {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}},
     {.kind = MK_METHOD,
      .name = "reset",
      .doc = "Every class and role back to its default level and sinks, and the filters cleared (log.set's and "
-            "log.filter's work undone)",                                                                            .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_reset}        },
+            "log.filter's work undone)", .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_reset}},
     {.kind = MK_METHOD,
      .name = "levels",
      .doc = "The gates with a setting or a level above 0 (all=true: every gate; present: the running machine has one), "
-            "the role settings, and the active filters",                                                            .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}                    },
+            "the role settings, and the active filters", .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}},
     {.kind = MK_ATTR,
      .name = "events",
      .doc = "Every declared log event type: class, name, level, kind, template and typed fields",
-     .attr = {.type = VK_LIST, .get = log_attr_events}                                                                                                                                                                            },
+     .attr = {.type = VK_LIST, .get = log_attr_events}},
     {.kind = MK_ATTR,
      .name = "classes",
      .doc = "Every class that logs (has a gate), by name",
-     .attr = {.type = VK_LIST, .get = log_attr_classes}                                                                                                                                                                           },
+     .attr = {.type = VK_LIST, .get = log_attr_classes}},
     {.kind = MK_ATTR,
      .name = "roles",
      .doc = "Every role tag a logging class carries",
-     .attr = {.type = VK_LIST, .get = log_attr_roles}                                                                                                                                                                             },
+     .attr = {.type = VK_LIST, .get = log_attr_roles}},
     {.kind = MK_ATTR,
      .name = "epoch",
      .doc = "The record epoch: 1 at start, one more at each machine replacement",
-     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_epoch}                                                                                                                                                                 },
+     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_epoch}},
     {.kind = MK_ATTR,
      .name = "status_every",
      .doc = "Seconds between two status lines on the console (what the machine is doing); 0 (default): off",
-     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_status_every_get, .set = log_attr_status_every_set}                                                                                                                    },
+     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_status_every_get, .set = log_attr_status_every_set}},
     {.kind = MK_ATTR,
      .name = "perf_every",
      .doc = "Seconds between two perf lines on the console (MIPS, ticks, scheduler, JIT, GPU waits); 0: off",
-     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_perf_every_get, .set = log_attr_perf_every_set}                                                                                                                        },
+     .attr = {.type = VK_UINT, .width = 4, .get = log_attr_perf_every_get, .set = log_attr_perf_every_set}},
     {.kind = MK_ATTR,
      .name = "alerts",
      .doc = "Alerts raised since start (disk errors, failed checkpoints, a hung guest...)",
-     .attr = {.type = VK_UINT, .width = 8, .get = log_attr_alerts}                                                                                                                                                                },
+     .attr = {.type = VK_UINT, .width = 8, .get = log_attr_alerts}},
     {.kind = MK_METHOD,
      .name = "status",
      .doc = "Print the status line now: run state, PC, MIPS, disk traffic, the Mac OS's Ticks and app, the screen",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_status}                                                                                                                                             },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = log_method_status}},
 };
 
 static const class_desc_t log_class = {

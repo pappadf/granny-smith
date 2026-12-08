@@ -128,8 +128,9 @@ LOG_EVENT_EX(scsi_ev_cmd, scsi_bus, 3, "cmd", LOG_BEGIN,
 LOG_EVENT_EX(scsi_ev_phase, scsi_bus, 4, "phase", LOG_STATE, (.value = "phase", .doc = "The bus phase changed"),
              "{phase}", F_ENUM(phase, s_phase_names))
 LOG_EVENT_EX(scsi_ev_data, scsi_bus, 4, "data", LOG_INSTANT,
-             (.from = "src", .to = "dst", .duration = "host_ns",
-              .doc = "A data phase: direction, bytes, and host time spent in storage"),
+             (.from = "src", .to = "dst",
+              .doc = "A data phase's transfer: direction, bytes, and host_ns, the host time the storage took (host "
+                     "time, not the phase's guest time: the phase records time that)"),
              "data {dir} {bytes} bytes", F_ENUM(dir, s_dirs), F_U32(bytes), F_U64(host_ns), F_U8(src), F_U8(dst))
 LOG_EVENT_EX(scsi_ev_done, scsi_bus, 3, "done", LOG_END,
              (.from = "target", .to = "initiator", .doc = "The command ended with its status"),

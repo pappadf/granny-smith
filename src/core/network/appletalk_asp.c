@@ -68,6 +68,13 @@ ASP_EV(asp_ev_tickle, "tickle", LOG_INSTANT, "A keepalive, either way", "tickle 
 ASP_EV(asp_ev_attention, "attention", LOG_INSTANT, "An attention to the workstation (result: the code)",
        "attention sess={sess} code={result}")
 
+// Logs a command's reply, held until the frames that carry it are through
+// (atalk_log_end): the command's span ends with its answer on the wire
+static void asp_log_reply(uint32_t span, uint8_t func, uint8_t sess, uint8_t node, unsigned seq, uint32_t result) {
+    atalk_log_end(&asp_ev_reply, atalk_asp_object(), span, 0, (unsigned)atalk_log_pkt(), 1u, (unsigned)ATALK_HOST_NODE,
+                  (unsigned)node, (unsigned)sess, seq, (unsigned)func, (unsigned)result);
+}
+
 // Logs an ASP event of session `s` (or `sess` on `node` when it has none)
 static uint32_t asp_log(log_event_t *ev, uint32_t span, uint32_t parent, int dir, uint8_t func, uint8_t sess,
                         uint8_t node, unsigned seq, uint32_t result) {
@@ -356,7 +363,7 @@ bool atalk_asp_session_info(int index, atalk_session_info_t *out) {
 
 // A server-originated request to a session's workstation session socket,
 // with no data: an Attention or a Tickle (Inside AppleTalk ch. 11).
-static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int retry_limit) {
+static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int retry_limit, bool one_way) {
     if (!s->client_node || !s->wss)
         return -1;
     atp_request_params_t params = {
@@ -370,6 +377,7 @@ static int asp_send_to_workstation(asp_session_t *s, const uint8_t user[4], int 
         .payload_len = 0,
         .retry_timeout_ms = 2000,
         .retry_limit = retry_limit,
+        .one_way = one_way,
     };
     return atp_request_submit(&params, NULL, NULL) ? 0 : -1;
 }
@@ -382,7 +390,7 @@ int atalk_asp_send_attention(uint16_t session_ref, uint16_t code) {
         return -1;
     const uint8_t user[4] = {ASP_ATTENTION, s->sess_id, (uint8_t)(code >> 8), (uint8_t)code};
     LOG(4, "ASP Attention: session=0x%02X code=0x%04X → node=%u socket=%u", s->sess_id, code, s->client_node, s->wss);
-    int rc = asp_send_to_workstation(s, user, 2);
+    int rc = asp_send_to_workstation(s, user, 2, false);
     asp_log(&asp_ev_attention, 0, 0, 1, ASP_ATTENTION, s->sess_id, s->client_node, 0, code);
     return rc;
 }
@@ -459,7 +467,7 @@ static void asp_tickle_sessions(void) {
             continue;
         const uint8_t user[4] = {ASP_TICKLE, s->sess_id, 0, 0};
         LOG(6, "ASP Tickle: session=0x%02X → node=%u socket=%u", s->sess_id, s->client_node, s->wss);
-        asp_send_to_workstation(s, user, 0);
+        asp_send_to_workstation(s, user, 0, true); // nothing answers a Tickle
         asp_log(&asp_ev_tickle, 0, 0, 1, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
         s->last_tickle_ns = now;
     }
@@ -573,6 +581,8 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         return;
     }
     s->write = NULL;
+    // The write's call and reply end when the answer to the Write is through
+    uint32_t answering = atalk_log_answering(w->orig_atp.span);
 
     uint32_t afp_result;
     uint8_t afp_out[ATP_MAX_ATP_PAYLOAD];
@@ -604,8 +614,8 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
     LOG(6, "ASP Write complete: opcode=0x%02X result=0x%08X replyLen=%d dataLen=%d", w->afp_opcode, afp_result, afp_len,
         w->write_len);
     asp_reply_result(&w->orig_ddp, &w->orig_atp, afp_result, afp_out, afp_len);
-    asp_log(&asp_ev_reply, w->span, 0, 1, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&w->orig_atp.user[2]),
-            afp_result);
+    asp_log_reply(w->span, ASP_WRITE, s->sess_id, s->client_node, RD_BE16(&w->orig_atp.user[2]), afp_result);
+    atalk_log_answered(answering);
     free(w);
     if (g_asp_retry_wanted && !g_asp_running)
         asp_retry_deferred();
@@ -810,23 +820,29 @@ static bool asp_run_command(asp_session_t *s, const ddp_header_t *ddp, const atp
     // commands run one at a time, to completion, on the worker thread.
     uint8_t *afp_out = g_asp->reply_buf;
     int afp_len = 0;
+    // The call and the reply end when the answer is through (a replay runs
+    // outside the request's own dispatch)
+    uint32_t answering = atalk_log_answering(atp->span);
     uint32_t result = asp_client_command(s->service, s->sess_ref, s->client_node, opcode,
                                          (cmd_len > 0) ? (cmd + 1) : NULL, (cmd_len > 0) ? (cmd_len - 1) : 0, afp_out,
                                          max_packets * ATP_MAX_ATP_PAYLOAD, &afp_len, span, call);
     LOG(6, "ASP Command result: opcode=0x%02X result=0x%08X replyLen=%d", opcode, result, afp_len);
     if (result == ASP_RESULT_DEFERRED) {
+        atalk_log_answered(answering);
         if (replay)
             return false; // still waiting; the caller keeps the entry
         if (asp_defer(s, ddp, atp, span, call)) {
             LOG(3, "ASP Command deferred: session=0x%02X opcode=0x%02X", s->sess_id, opcode);
             return false;
         }
+        answering = atalk_log_answering(atp->span);
         LOG(1, "ASP: no room to defer command 0x%02X", opcode);
         result = AFPERR_MiscErr;
         afp_len = 0;
     }
     asp_reply_result(ddp, atp, result, afp_out, afp_len);
-    asp_log(&asp_ev_reply, span, 0, 1, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), result);
+    asp_log_reply(span, ASP_COMMAND, s->sess_id, s->client_node, RD_BE16(&atp->user[2]), result);
+    atalk_log_answered(answering);
     return true;
 }
 
@@ -887,7 +903,9 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
             atp_responder_send_simple(ddp, atp, zero, NULL, 0, false); // already closed
             return;
         default:
-            return; // a stray Tickle
+            if (func == ASP_TICKLE)
+                atp_log_one_way(ddp, atp); // a stray Tickle: nothing answers it
+            return;
         }
     }
     s->last_activity_ns = atalk_now_ns(); // any traffic is liveness
@@ -897,6 +915,7 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
         // One-way keepalive (no response).  It is what keeps a session
         // alive; a client that stops tickling is expired by the sweep.
         asp_log(&asp_ev_tickle, 0, atp->span, 0, ASP_TICKLE, s->sess_id, s->client_node, 0, 0);
+        atp_log_one_way(ddp, atp);
         return;
     case ASP_CLOSE_SESS:
         // The session is in user byte 1, and CloseSess carries no data

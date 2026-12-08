@@ -9,14 +9,18 @@
 # records; the logpoints recorded with their fields filled in at the hit (a
 # template that does not compile is refused at add, one failing at run time
 # reads as "error: ..."); and host input records name the click's position,
-# the move's target and delta, and the key.
+# the move's target and delta, and the key.  Then the configuration: an
+# indexed path (a SCSI bay, a logpoint entry) filters and sets, a log.set
+# that fails changes nothing, log.events lists the PowerPC's shared events
+# under each class, and the 68000's exception records carry a name and no
+# fault fields.
 
 TEST_NAME := Log record class and logpoints
 TEST_DESC := SCSI records are scsi_bus's in JSONL, select timeouts, done byte counts, logpoints record by default, fields={...} from the terminal, broken templates refused, host input records
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
-TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_TMPDIR)/hd.img" && rm -f "$(WORK_DIR)/scsi.jsonl" "$(WORK_DIR)/lp.jsonl" "$(WORK_DIR)/input.jsonl"
+TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_TMPDIR)/hd.img" && rm -f "$(WORK_DIR)/scsi.jsonl" "$(WORK_DIR)/lp.jsonl" "$(WORK_DIR)/input.jsonl" "$(WORK_DIR)/cpu.jsonl"
 
 TEST_RUNNER := run.sh
 

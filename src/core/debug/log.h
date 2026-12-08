@@ -266,6 +266,11 @@ uint32_t log_event_emit(log_event_t *ev, struct object *src, uint32_t span, uint
 uint32_t log_event_emitv(log_event_t *ev, struct object *src, uint32_t span, uint32_t parent, int level,
                          const struct log_fval *vals);
 
+// Collects an event's field values, passed as to log_event_emit, into `vals`
+// (LOG_EVENT_MAX_FIELDS of them): for code that keeps a record to emit later
+// with log_event_emitv.  STR and BYTES values point at the caller's data.
+void log_event_vcollect(const log_event_t *ev, struct log_fval *vals, va_list ap);
+
 // Gated forms: a disabled event costs one load and one compare and returns 0.
 #define log_event_on(ev)        (__builtin_expect((ev)->level <= (ev)->gate->level, 0))
 #define log_event(ev, src, ...) (log_event_on(ev) ? log_event_emit((ev), (src), 0, 0, ##__VA_ARGS__) : 0u)
@@ -394,6 +399,12 @@ int log_set_class(const char *name, const log_setting_t *s);
 int log_set_role(const char *role, const log_setting_t *s);
 // True when some gate carries the role
 bool log_role_known(const char *role);
+
+// Log files are written through a buffer.  log_files_flush writes every
+// file's buffer out now; log_files_poll does so when some time has passed
+// since it last did (the platform's loop calls it, running or paused).
+void log_files_flush(void);
+void log_files_poll(void);
 
 // The stored settings, for listing: visits each, class settings first
 typedef struct log_setting_view {

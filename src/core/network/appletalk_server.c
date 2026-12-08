@@ -2737,7 +2737,8 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
     uint32_t result = afp_run_command(session_id, opcode, in, in_len, out, out_max, &reply_len);
     if (out_len)
         *out_len = reply_len;
-    log_event_end(&afp_ev_done, atalk_afp_object(), span, (unsigned)session_id, (unsigned)opcode,
+    // Held, when the call answers a request, until the answer is through
+    atalk_log_end(&afp_ev_done, atalk_afp_object(), span, 0, (unsigned)session_id, (unsigned)opcode,
                   afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
     return result;
 }

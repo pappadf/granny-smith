@@ -2,7 +2,8 @@
 """Judges test.lua's JSON-lines files: SCSI records of class scsi_bus, select
 timeouts, done byte counts, logpoint records with their fields (a field
 failing at run time reads as a short error), and the host input's records
-(a click at the pointer, moves with where to and by how much, keys by name)."""
+(a click at the pointer, moves with where to and by how much, keys by name),
+and the 68000's exceptions (named; the fault fields only on a fault)."""
 import collections
 import json
 import sys
@@ -26,7 +27,7 @@ def load(path):
     return [r for r in recs if "epoch" not in r]
 
 
-def main(scsi_path, lp_path, input_path):
+def main(scsi_path, lp_path, input_path, cpu_path):
     scsi = load(scsi_path)
     evs = collections.Counter(r.get("ev", "(text)") for r in scsi)
     print("scsi records:", dict(evs))
@@ -103,10 +104,29 @@ def main(scsi_path, lp_path, input_path):
     check(all(r["lv"] == 2 for r in buttons + keys) and all(r["lv"] == 3 for r in moves),
           f"levels: buttons and keys 2, moves 3")
 
+    # The CPU's exceptions: a name for every vector (an A-trap's, an
+    # autovector's level), and the access fields only on a bus or address
+    # error, which is a `fault`
+    cpu = load(cpu_path)
+    excs = [r for r in cpu if r.get("ev") == "exception"]
+    print("cpu records:", dict(collections.Counter(r.get("ev", "(text)") for r in cpu)))
+    check(len(excs) > 0, "no exception records")
+    for r in excs:
+        f = r["f"]
+        if not f.get("name") or {"fmt", "rw", "addr"} & set(f):
+            check(False, f"exception record {f}")
+            break
+    autovec = [r for r in excs if r["f"]["vector"] == "0x0064"]
+    check(all(r["f"]["name"] == "Level 1 autovector" for r in autovec), "autovector names")
+    for r in cpu:
+        if r.get("ev") == "fault" and not {"fmt", "rw", "addr"} <= set(r["f"]):
+            check(False, f"fault record without its access: {r['f']}")
+            break
+
     for f in failures:
         print("FAIL:", f)
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3]))
+    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]))

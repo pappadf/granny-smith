@@ -5,7 +5,10 @@ Each layer logs its own events; the events of one frame share `pkt`; requests
 are spans (ATP treq, ASP cmd, AFP call) their replies end; and spans nest from
 the top: an AFP call contains the ASP command carrying it, which contains the
 ATP transaction carrying that, which contains its frames both ways (the
-lapRTS/lapCTS handshakes included).
+lapRTS/lapCTS handshakes of the frames inside it included).  They nest in time
+too: a transaction begins with its request's first frame and ends when the
+frame that answers it has finished on the wire, and the spans above it end no
+earlier; a Tickle, which nothing answers, ends once its frame is through.
 """
 import collections
 import json
@@ -147,8 +150,9 @@ def main(jsonl_path, pcap_path):
     check(not stray, f"{len(stray)} treqs inside something other than an ASP command: {stray[:5]}")
 
     # The handshakes: a lapRTS and the lapCTS answering it are inside the
-    # transaction of the frame they clear -- the guest's request (its RTS in,
-    # our CTS out) and our response (our RTS out, its CTS in)
+    # transaction of the frame they clear when it is open already -- our
+    # response (our RTS out, its CTS in).  The guest's new request opens its
+    # transaction with its datagram, so the handshake before it is in none.
     in_treq_span = {r["f"]["pkt"]: r["span"] for r in in_reqs if not r["f"].get("retry")}
     out_resp_span = {r["f"]["pkt"]: r["span"] for r in out_resps}
     checked_in = checked_out = 0
@@ -167,7 +171,8 @@ def main(jsonl_path, pcap_path):
                     and p["f"]["dst"] == f["src"]), None)
         if rts is None or cts is None:
             continue
-        if rts.get("parent") != want or cts.get("parent") != want:
+        expect = want if f["dir"] == "out" else None
+        if rts.get("parent") != expect or cts.get("parent") != expect:
             check(False, f"{f['dir']} ddp pkt {f['pkt']} (span {want}): its RTS parent {rts.get('parent')}, "
                   f"CTS parent {cts.get('parent')}")
             break
@@ -178,6 +183,43 @@ def main(jsonl_path, pcap_path):
     check(checked_in > 0, "no inbound request's handshake to check")
     check(checked_out > 0, "no outbound response's handshake to check")
     print(f"handshakes checked: {checked_in} in, {checked_out} out")
+
+    # Time: every span runs from its begin to its last end, and what names it
+    # as parent happens inside it -- a frame for its whole wire time
+    begin_t, end_t, kids = {}, {}, collections.defaultdict(list)
+    begin_kinds = {("atalk_atp", "treq"), ("atalk_asp", "cmd"), ("atalk_afp", "call")}
+    end_kinds = {("atalk_atp", "tresp"), ("atalk_atp", "trel"), ("atalk_atp", "tclose"), ("atalk_asp", "reply"),
+                 ("atalk_afp", "done")}
+    for r in recs:
+        k = (r.get("cls"), r.get("ev"))
+        if k in begin_kinds and "span" in r:
+            begin_t.setdefault(r["span"], r["t"])
+        elif k in end_kinds and r.get("span"):
+            end_t[r["span"]] = r["t"]
+    last_t = max(r["t"] for r in recs if "t" in r)
+    eps = 1.0  # ns
+    outside = []
+    for r in recs:
+        p = r.get("parent")
+        if not p or p not in begin_t:
+            continue
+        t0 = r["t"]
+        t1 = t0 + (r["f"].get("wire_ns", 0.0) if r.get("ev") == "frame" else 0.0)
+        if r.get("span") in end_t and (r.get("cls"), r.get("ev")) in begin_kinds:
+            t1 = end_t[r["span"]]  # a child span: all of it
+        if t0 + eps < begin_t[p] or (p in end_t and t1 > end_t[p] + eps):
+            outside.append((r.get("cls"), r.get("ev"), r.get("f", {}).get("pkt"), p))
+    check(not outside, f"{len(outside)} records outside their parent span in time: {outside[:5]}")
+    # Every span ends -- a Tickle too -- unless it was still open when the
+    # file closed (the last seconds)
+    open_spans = [s for s, t in begin_t.items() if s not in end_t and t < last_t - 3e9]
+    check(not open_spans, f"{len(open_spans)} spans never ended: {open_spans[:5]}")
+    # ... and lasts as long as its frames: every transaction, command and call
+    # that ended takes time
+    flat = [s for s, t in begin_t.items() if s in end_t and end_t[s] <= t]
+    check(not flat, f"{len(flat)} spans of zero duration: {flat[:5]}")
+    closes = collections.Counter(r["f"]["reason"] for r in by_ev[("atalk_atp", "tclose")])
+    print(f"tclose: {dict(closes)}")
 
     # AFP calls go from the workstation's node to the server's, done back:
     # the same pair as the ASP command they run in
