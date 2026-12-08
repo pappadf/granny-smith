@@ -70,6 +70,14 @@ export function valueTitle(result: PivotResult): string {
     : result.aggregator.label;
 }
 
+// Whether every value of a result is a whole number (counts, sums of
+// counts): its value axis then ticks at whole numbers only
+export function wholeValues(result: PivotResult): boolean {
+  if (getAggregator(result.aggregator.name)?.share) return false;
+  for (const v of result.cells) if (Number.isFinite(v) && !Number.isInteger(v)) return false;
+  return true;
+}
+
 // What a pivot-chart mark stands for: a cell by row and column index.
 export interface PivotMark {
   row: number;
@@ -88,6 +96,7 @@ export function drawPivotChart(
     valueFormat: valueFormatOf(result),
     xLabel: result.rowAttrs.join(' / ') || undefined,
     yLabel: kind === 'heatmap' ? undefined : valueTitle(result),
+    integer: wholeValues(result),
     ...opts,
   };
   if (kind === 'heatmap') {

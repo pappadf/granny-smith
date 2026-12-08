@@ -209,6 +209,7 @@ to not break this rule in the first place.
 - `tools/disasm/disasm` — standalone 68K disassembler for ROM images and binaries (see `.agents/skills/disasm-tool/`)
 - `build/headless/gs-headless` — headless emulator with TCP shell for interactive debugging (see `.agents/skills/headless-debug/`)
 - `recorder` — records the screen and sound to a lossless video file, headless (`--record=<path>.mkv`) or in the browser (see `.agents/skills/screen-recording/`)
+- `log.set` / the Logs panel — structured records (SCSI, AppleTalk, exceptions, logpoints) to JSON-lines files headless, or drawn as Timeline, Sequence and Pivot in the browser (see `.agents/skills/logging/`)
 
 - Core code prints through the output sink (`out_printf` / `out_puts` / `out_write`, `src/core/out.h`), never `printf`: the text reaches the client whose request it is (a terminal line's output records, a page leaf's answer). `LOG(...)` lines and text printed outside any request land in the **Terminal console** (browser terminal panel), not the JS console
 - In E2E tests, artifacts (traces, screenshots) land in `tests/e2e/test-results/<test-name>-<project>/`
@@ -226,14 +227,16 @@ to not break this rule in the first place.
 **Logpoints (`src/core/debug/debug.c`):**
 - A logpoint emits a record of class `logpoint` (an event named by its `name=`, default `logpoint`) when the CPU executes an address or range, or on a memory access, without stopping; each logpoint is its own source
 - `machine.debug.logpoints.add addr=<addr> [mode=pc|read|write|rw] [width=b|w|l] [message="…"] [name=…] [level=<n>] [kind=instant|state|counter field=…] [fields={k="template"}] [sample=n] [call=true]`; a logpoint records as soon as it is added (`log.set class=logpoint level=N` lowers the class to silence the higher ones)
-- `message=` and `fields=` are fire-time templates (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `$value`, `$addr`, `$size` are per-fire bindings; `gs.fourcc`, `gs.pstr`, `gs.cstr`, `gs.mem` read guest structures
+- `message=` and `fields=` are fire-time templates (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `value`, `addr`, `size` (or `$value`, `$addr`, `$size`) are per-fire bindings; `gs.fourcc`, `gs.pstr`, `gs.cstr`, `gs.mem` read guest structures
 - `call=true` on a pc logpoint makes the call a span (a `begin` at the address, an `end` at the return)
 - Entries are addressed by id: `machine.debug.logpoints.entries[<id>].remove`, ids from `machine.debug.logpoints.meta.indices('entries')`
 - A breakpoint condition (`machine.debug.breakpoints.add addr condition='…'`) is a Lua expression; `$pc`, `&&`, `||`, `!=` are accepted too
 - Memory logpoints are implemented without slowing the fast path: covered pages are zeroed in the
   SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
 - Bus-error / exception trace ring is always on; dump with `machine.debug.exceptions [filter]`,
-  stream live as `exception` events with `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc601`, `ppc604`, `ppc750`)
+  stream live as `exception` events (a 68K bus or address error as a `fault` event, with the access) with
+  `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc601`, `ppc604`, `ppc750`; the three PowerPC
+  classes share one gate)
 
 **Watchpoints (`machine.debug.watchpoints`):** a memory logpoint that **stops** the machine
 after the instruction that makes the access, instead of logging:

@@ -877,21 +877,25 @@ static exc_trace_entry_t s_exc_trace_ring[EXC_TRACE_RING_SIZE];
 static uint32_t s_exc_trace_head = 0; // next write slot
 static uint64_t s_exc_trace_count = 0; // total events ever recorded
 
-// The exception events (log.h): one per CPU class, the same fields, so a
-// record is the CPU's and `log.set class=m68030 level=3` turns them on.  The
-// 68K form carries the A-trap's name for a line-1010 exception, the
-// PowerPC's its SRR0, DAR and MSR.  The text names the frame format, the
-// access and the fault address only for a bus or address error, whose frame
-// carries them (`fault`, empty otherwise); the fields are always there.
-#define EXC_68K_EVENT(var, gate)                                                                                       \
-    LOG_EVENT(var, gate, 3, "exception", LOG_INSTANT,                                                                  \
-              "vec={vector} {name}{fault} pc={pc} saved_pc={saved_pc} sr={sr} vbr={vbr}", F_X16(vector), F_STR(name),  \
-              F_X8(fmt), F_STR(rw), F_X32(addr), F_X32(pc), F_X32(saved_pc), F_X16(sr), F_X32(vbr),                    \
-              F_BOOL(double_fault), F_STR(fault))
-EXC_68K_EVENT(exc_ev_68000, m68000)
-EXC_68K_EVENT(exc_ev_68020, m68020)
-EXC_68K_EVENT(exc_ev_68030, m68030)
-EXC_68K_EVENT(exc_ev_68040, m68040)
+// The exception events (log.h): one per CPU class, so a record is the CPU's
+// and `log.set class=m68030 level=3` turns them on.  A 68K `exception` names
+// its vector (the A-trap's name for a line-1010 exception); a bus or address
+// error is a `fault`, whose frame also records the format, the access and
+// the fault address.  The PowerPC's carries its SRR0, DAR and MSR.
+#define EXC_68K_EVENT(var, fvar, gate)                                                                                 \
+    LOG_EVENT_EX(var, gate, 3, "exception", LOG_INSTANT,                                                               \
+                 (.doc = "An exception or interrupt taken: its vector and name (an A-trap's name for line 1010)"),     \
+                 "vec={vector} {name} pc={pc} saved_pc={saved_pc} sr={sr} vbr={vbr}", F_X16(vector), F_STR(name),      \
+                 F_X32(pc), F_X32(saved_pc), F_X16(sr), F_X32(vbr), F_BOOL(double_fault))                              \
+    LOG_EVENT_EX(fvar, gate, 3, "fault", LOG_INSTANT,                                                                  \
+                 (.doc = "A bus or address error: the exception, with the frame format and the access that faulted"),  \
+                 "vec={vector} {name} fmt={fmt} rw={rw} addr={addr} pc={pc} saved_pc={saved_pc} sr={sr} vbr={vbr}",    \
+                 F_X16(vector), F_STR(name), F_X8(fmt), F_STR(rw), F_X32(addr), F_X32(pc), F_X32(saved_pc), F_X16(sr), \
+                 F_X32(vbr), F_BOOL(double_fault))
+EXC_68K_EVENT(exc_ev_68000, fault_ev_68000, m68000)
+EXC_68K_EVENT(exc_ev_68020, fault_ev_68020, m68020)
+EXC_68K_EVENT(exc_ev_68030, fault_ev_68030, m68030)
+EXC_68K_EVENT(exc_ev_68040, fault_ev_68040, m68040)
 // The interrupt level the CPU sees, as a state: 0-7 on a 68K, the external
 // interrupt line (0 or 1) on a PowerPC
 #define IRQ_EVENT(var, gate)                                                                                           \
@@ -911,14 +915,64 @@ static struct object *exc_cpu_object(void) {
     return node_valid(n) && !n.member ? n.obj : NULL;
 }
 
-// The 68K exception event of the running CPU's class (NULL: none matches)
-static log_event_t *exc_event_68k(struct object *cpu) {
+// The 68K exception event of the running CPU's class, its fault event when
+// `fault` (NULL: none matches)
+static log_event_t *exc_event_68k(struct object *cpu, bool fault) {
     const class_desc_t *c = cpu ? object_class(cpu) : NULL;
     log_event_t *evs[] = {&exc_ev_68000, &exc_ev_68020, &exc_ev_68030, &exc_ev_68040};
+    log_event_t *faults[] = {&fault_ev_68000, &fault_ev_68020, &fault_ev_68030, &fault_ev_68040};
     for (int i = 0; c && i < 4; i++)
         if (strcmp(log_gate_class(evs[i]->gate), c->name) == 0)
-            return evs[i];
+            return fault ? faults[i] : evs[i];
     return NULL;
+}
+
+// The name of 68K exception vector `vector` (its offset in the table), in
+// `buf` when it needs composing
+static const char *exc_68k_vector_name(uint32_t vector, char *buf, size_t cap) {
+    static const char *const fixed[] = {
+        [0x08 / 4] = "Bus error",
+        [0x0C / 4] = "Address error",
+        [0x10 / 4] = "Illegal instruction",
+        [0x14 / 4] = "Zero divide",
+        [0x18 / 4] = "CHK",
+        [0x1C / 4] = "TRAPV",
+        [0x20 / 4] = "Privilege violation",
+        [0x24 / 4] = "Trace",
+        [0x28 / 4] = "Line 1010",
+        [0x2C / 4] = "Line 1111",
+        [0x34 / 4] = "Coprocessor protocol violation",
+        [0x38 / 4] = "Format error",
+        [0x3C / 4] = "Uninitialized interrupt",
+        [0x60 / 4] = "Spurious interrupt",
+        [0xC0 / 4] = "FP branch on unordered",
+        [0xC4 / 4] = "FP inexact result",
+        [0xC8 / 4] = "FP divide by zero",
+        [0xCC / 4] = "FP underflow",
+        [0xD0 / 4] = "FP operand error",
+        [0xD4 / 4] = "FP overflow",
+        [0xD8 / 4] = "FP signaling NaN",
+        [0xDC / 4] = "FP unimplemented data type",
+        [0xE0 / 4] = "MMU configuration error",
+        [0xE4 / 4] = "MMU illegal operation",
+        [0xE8 / 4] = "MMU access level violation",
+    };
+    if (vector >= 0x64 && vector <= 0x7C) {
+        snprintf(buf, cap, "Level %u autovector", (unsigned)((vector - 0x60) / 4));
+        return buf;
+    }
+    if (vector >= 0x80 && vector <= 0xBC) {
+        snprintf(buf, cap, "TRAP #%u", (unsigned)((vector - 0x80) / 4));
+        return buf;
+    }
+    if (vector >= 0x100) {
+        snprintf(buf, cap, "User interrupt %u", (unsigned)(vector / 4));
+        return buf;
+    }
+    if (vector / 4 < sizeof fixed / sizeof fixed[0] && fixed[vector / 4])
+        return fixed[vector / 4];
+    snprintf(buf, cap, "Vector %u", (unsigned)(vector / 4));
+    return buf;
 }
 
 // True when any 68K exception event is on (one compare each)
@@ -957,24 +1011,27 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
     if (!exc_68k_on())
         return;
     struct object *cpu = exc_cpu_object();
-    log_event_t *ev = exc_event_68k(cpu);
+    // Bus error ($008) and address error ($00C) frames carry the access
+    bool fault = vector == 0x008 || vector == 0x00C;
+    log_event_t *ev = exc_event_68k(cpu, fault);
     if (!ev || !log_event_on(ev))
         return;
     // Line 1010 ($028) is the OS call interface, so decode the trap word at the
     // faulting PC: the stream then reads as a Toolbox/OS call trace instead of
     // a wall of identical vector numbers.
-    const char *trap_name = "";
-    char trap_buf[8];
+    char name_buf[32];
+    const char *name = NULL;
     if (vector == 0x028 && debug_mac_naming_active())
-        trap_name = debug_mac_atrap_name(memory_debug_read_uint16(faulting_pc), trap_buf, sizeof(trap_buf));
-    // Bus error ($008) and address error ($00C) frames carry the access
-    char fault[64] = "";
-    if (vector == 0x008 || vector == 0x00C)
-        snprintf(fault, sizeof fault, " fmt=$%X rw=%s addr=$%08X", (unsigned)format_frame, rw ? "R" : "W",
-                 (unsigned)fault_addr);
-    log_event_emit(ev, cpu, 0, 0, (unsigned)vector, trap_name, (unsigned)format_frame, rw ? "R" : "W",
-                   (unsigned)fault_addr, (unsigned)faulting_pc, (unsigned)saved_pc, (unsigned)sr, (unsigned)vbr,
-                   double_fault_kind != 0, fault);
+        name = debug_mac_atrap_name(memory_debug_read_uint16(faulting_pc), name_buf, sizeof(name_buf));
+    if (!name || !*name)
+        name = exc_68k_vector_name(vector, name_buf, sizeof(name_buf));
+    if (fault)
+        log_event_emit(ev, cpu, 0, 0, (unsigned)vector, name, (unsigned)format_frame, rw ? "R" : "W",
+                       (unsigned)fault_addr, (unsigned)faulting_pc, (unsigned)saved_pc, (unsigned)sr, (unsigned)vbr,
+                       double_fault_kind != 0);
+    else
+        log_event_emit(ev, cpu, 0, 0, (unsigned)vector, name, (unsigned)faulting_pc, (unsigned)saved_pc, (unsigned)sr,
+                       (unsigned)vbr, double_fault_kind != 0);
 }
 
 void debug_irq_level(uint32_t level) {
@@ -2992,10 +3049,11 @@ static DEF_METHOD(lp_method_add) {
             return r;
         }
     }
-    // field= names one of the record's fields: an intrinsic one or one of fields=
+    // field= names one of the record's fields: an intrinsic one (the message,
+    // when there is one: kind=state field=message), or one of fields=
     if (value_field) {
         static const char *const intrinsic[] = {"addr", "value", "size", "pc"};
-        bool found = false;
+        bool found = message && strcmp(value_field, "message") == 0;
         for (size_t r = 0; r < sizeof intrinsic / sizeof intrinsic[0] && !found; r++)
             found = strcmp(value_field, intrinsic[r]) == 0;
         for (size_t i = 0; fields && i < fields->map.len && !found; i++)
@@ -3084,7 +3142,7 @@ static const arg_decl_t lp_add_args[] = {
      .kind = VK_INT,
      .validation_flags = OBJ_ARG_OPTIONAL,
      .default_value = &lp_def_level,
-     .doc = "the level of its records (default 3)"},
+     .doc = "the level of its records"},
     {.name = "name",
      .kind = VK_STRING,
      .validation_flags = OBJ_ARG_OPTIONAL,
@@ -3110,7 +3168,8 @@ static const arg_decl_t lp_add_args[] = {
     {.name = "field",
      .kind = VK_STRING,
      .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "kind=state/counter: the field holding the value (a fields= name, or value)"},
+     .doc = "kind=state/counter: the field holding the value (a fields= name, value, or message when message= "
+            "is given)"},
     {.name = "fields",
      .kind = VK_MAP,
      .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_TEMPLATE,
@@ -3166,8 +3225,8 @@ static const member_t lp_collection_members[] = {
      .name = "add",
      .examples = EXAMPLES("machine.debug.logpoints.add 0x40800000 message=\"reached\"",
      "machine.debug.logpoints.add 0x16a mode=write width=l message=\"Ticks=${$value:08x}\""),
-     .doc = "Install a logpoint: log a message when the PC reaches addr, or when memory in [addr, end] is accessed; "
-            "message is a template filled in at each fire", .method = {.result_doc = "the logpoint entry",
+     .doc = "Install a logpoint: emit a record (class logpoint) when the PC reaches addr, or when memory in [addr, "
+            "end] is accessed, without stopping; message and fields are templates filled in at each fire", .method = {.result_doc = "the logpoint entry",
                 .args = lp_add_args,
                 .nargs = 14,
                 .result = VK_OBJECT,
@@ -3183,7 +3242,8 @@ static const member_t lp_collection_members[] = {
 
 static const class_desc_t lp_collection_class = {
     .name = "logpoints",
-    .doc = "Logpoints: messages printed when the PC reaches an address, without stopping",
+    .doc = "Logpoints: records (class logpoint) emitted when the PC reaches an address or memory is accessed, "
+           "without stopping",
     .members = lp_collection_members,
     .n_members = sizeof(lp_collection_members) / sizeof(lp_collection_members[0]),
 };

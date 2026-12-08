@@ -3,8 +3,13 @@
   // (sequence.ts builds it, sequenceDraw.ts draws it through app/draw).
   // A depth control chooses how deep in the span nesting to draw; clicking
   // an arrow selects it (linked with the Timeline) and expands or folds
-  // its children alone.  Time is to scale or compressed.  Past ARROW_LIMIT
-  // arrows it draws the newest ARROW_LIMIT and says how many it left out.
+  // its children alone (↑/↓ and Enter do the same from the keyboard).  Time
+  // is to scale or compressed.  Past ARROW_LIMIT arrows it draws the newest
+  // ARROW_LIMIT, the status line saying how many it left out.  Only the rows
+  // in sight are drawn, under a fixed header, with columns only for the
+  // participants of the arrows in sight, sized to the view's width; live it
+  // keeps the newest rows in sight unless scrolled away from them.  In a
+  // short panel its toolbar floats over the time column's corner.
   // Guest calls (logpoint call spans, a contain rule's outer spans) are
   // messages on a column of their own, with the commands they contain
   // nested under them; a call directly followed by its return is one row
@@ -26,9 +31,10 @@
     type Theme,
   } from '@granny-smith/draw';
   import Button from '@/components/ui/Button.svelte';
-  import Hint from '@/components/ui/Hint.svelte';
+  import IconButton from '@/components/ui/IconButton.svelte';
+  import LogEmpty from './LogEmpty.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
-  import { openContextMenu } from '@/components/common/ContextMenu.svelte';
+  import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
   import {
     activeProfile,
@@ -58,11 +64,19 @@
     bodyHeight,
     drawSequence,
     exportSize,
+    gutterWidth,
+    HEAD,
     liveHeight,
+    rowYs,
     sequenceWidth,
+    visibleColumns,
     type SequenceGeom,
     type SequenceScene,
   } from './sequenceDraw';
+
+  // What a message is, for the empty view
+  const MESSAGES_HINT =
+    'Messages are events that declare both ends (a SCSI command, an AppleTalk frame).';
 
   // The most arrows drawn
   const ARROW_LIMIT = 400;
@@ -216,9 +230,21 @@
 
   let canvas = $state<HTMLCanvasElement | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
+  let root = $state<HTMLDivElement | null>(null);
   let viewW = $state(600);
   let viewH = $state(300);
+  let rootH = $state(400);
+  let scrollY = $state(0);
   let geom = $state<SequenceGeom | null>(null);
+
+  // A short panel (the default bottom panel's height): the toolbar floats
+  // over the time column's corner instead of taking a row
+  const COMPACT_HEIGHT = 250;
+  // A narrow panel: the image menu folds into ⋯
+  const NARROW_WIDTH = 440;
+  const narrow = $derived(viewW > 0 && viewW < NARROW_WIDTH);
+  // (not in a narrow one, whose time column cannot spare the room)
+  const compact = $derived(rootH > 0 && rootH < COMPACT_HEIGHT && viewW >= 520);
 
   // The live view's colours: the skin's, over the light or dark chart theme
   function liveTheme(): Theme {
@@ -241,10 +267,22 @@
   });
 
   const drawable = $derived(!!model && model.items.length > 0);
-  const size = $derived.by(() => {
-    if (!model) return { w: 0, h: 0 };
-    const body = bodyHeight(model, mode, Math.max(100, viewH - liveHeight(0, 0)));
-    return { w: sequenceWidth(model, viewW), h: liveHeight(body, 0) };
+  // The time column: narrow in a narrow view, and wide enough for the
+  // floating toolbar in a short one
+  const gutter = $derived(Math.max(gutterWidth(viewW), compact ? 118 : 0));
+  // The rows' height together (below the header)
+  const body = $derived(
+    model ? bodyHeight(model, mode, Math.max(100, viewH - liveHeight(0, 0))) : 0,
+  );
+  // Each row's y in the whole ladder (unscrolled, below the frame's padding)
+  const rowsAt = $derived(model ? rowYs(model, mode, 8 + HEAD, body) : []);
+  // The columns of the arrows in sight, and the width they need
+  const columns = $derived(
+    model ? visibleColumns(model, rowsAt, 8 + HEAD + scrollY, scrollY + viewH - 8).length : 0,
+  );
+  const size = $derived({
+    w: model ? sequenceWidth(columns, viewW, gutter) : 0,
+    h: model ? liveHeight(body, 0) : 0,
   });
 
   // What the next drawing shows
@@ -265,15 +303,23 @@
     void theme;
     void logViews.selection;
     void canvas;
+    void scrollY;
+    void viewH;
+    void gutter;
     // One drawing per frame, of the state then: a pending one is never
     // put off again, so changes faster than frames cannot starve it
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (!canvas || !drawable) return;
-      const s = surfaceForCanvas(canvas, size.w, size.h);
+      // The canvas is the view's height, its rows drawn scrolled
+      const s = surfaceForCanvas(canvas, size.w, Math.max(10, Math.min(size.h, viewH)));
       s.clear(theme.background);
-      geom = drawSequence(s, scene(), { theme, legend: false });
+      geom = drawSequence(s, scene(), {
+        theme,
+        legend: false,
+        view: { scrollY, bodyH: body, gutter },
+      });
     });
   });
 
@@ -288,6 +334,44 @@
     return () => ro.disconnect();
   });
 
+  $effect(() => {
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const el = root;
+    const ro = new ResizeObserver(() => (rootH = el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  // --- Following the newest rows ------------------------------------------------
+
+  // Live, the newest rows stay in sight while the view is scrolled to its
+  // end (as it starts); scrolled up, it stays where it was until scrolled
+  // back down
+  let follow = true;
+  const live = $derived(!logViews.window);
+  $effect(() => {
+    if (live) follow = true;
+  });
+
+  // Notes the scroll, and whether the view is at its end
+  function onScroll(): void {
+    if (!scroller) return;
+    scrollY = scroller.scrollTop;
+    follow = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
+  }
+
+  $effect(() => {
+    void size.h;
+    void model;
+    const el = scroller;
+    if (!el || !live || !follow) return;
+    // After the content's height is laid out
+    queueMicrotask(() => {
+      el.scrollTop = el.scrollHeight;
+      scrollY = el.scrollTop;
+    });
+  });
+
   // --- Pointer ----------------------------------------------------------------
 
   let hover = $state<{ x: number; y: number; item: SeqItem } | null>(null);
@@ -299,21 +383,20 @@
     return hitTest(geom.marks, ev.clientX - r.left, ev.clientY - r.top)?.datum ?? null;
   }
 
-  // Pans, grows the range, or updates the hover
+  // Updates the hover
   function onMove(ev: MouseEvent): void {
     const it = at(ev);
     const r = scroller!.getBoundingClientRect();
     hover = it ? { x: ev.clientX - r.left, y: ev.clientY - r.top, item: it } : null;
   }
 
-  // Selects an item and expands or folds its span's children
-  function onClick(ev: MouseEvent): void {
-    const it = at(ev);
+  // Selects an item (linked with the other views)
+  function select(it: SeqItem | null): void {
     if (!it) {
       selectRecord(null);
       return;
     }
-    // A span with its begin record, when drawn (else the record clicked)
+    // A span with its begin record, when drawn (else the record chosen)
     if (it.span && (it.begin || it.end))
       selectSpan(
         it.span,
@@ -321,15 +404,114 @@
         model?.items.find((q) => q.begin && q.span === it.span)?.seq ?? it.seq,
       );
     else selectRecord(it.seq, it.stream, it.span || null);
-    // Expand or fold the children of this span alone
-    if (it.begin && (it.hidden || it.expanded)) {
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced whole, not mutated in place
-      const next = new Set(expanded);
-      if (next.has(it.span)) next.delete(it.span);
-      else next.add(it.span);
-      settings.expanded = next;
-    }
   }
+
+  // Expands or folds the children of an item's span alone
+  function toggle(it: SeqItem): void {
+    if (!it.begin || !(it.hidden || it.expanded)) return;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced whole, not mutated in place
+    const next = new Set(expanded);
+    if (next.has(it.span)) next.delete(it.span);
+    else next.add(it.span);
+    settings.expanded = next;
+  }
+
+  // Selects an item and expands or folds its span's children
+  function onClick(ev: MouseEvent): void {
+    canvas?.focus();
+    const it = at(ev);
+    select(it);
+    if (it) toggle(it);
+  }
+
+  // --- Keyboard -----------------------------------------------------------------
+
+  // The index of the selected item among those drawn, -1 for none
+  const selectedIndex = $derived.by(() => {
+    const sel = logViews.selection;
+    if (!model) return -1;
+    return model.items.findIndex(
+      (it) =>
+        (sel.seq !== null && (it.seq === sel.seq || it.endSeq === sel.seq)) ||
+        (sel.seq === null && sel.span !== null && sel.span !== 0 && it.span === sel.span),
+    );
+  });
+
+  // Scrolls item i into sight
+  function reveal(i: number): void {
+    const el = scroller;
+    if (!el || i < 0 || i >= rowsAt.length) return;
+    const y = rowsAt[i];
+    const top = el.scrollTop + 8 + HEAD + 4;
+    const bottom = el.scrollTop + el.clientHeight - 12;
+    if (y < top) el.scrollTop = Math.max(0, y - 8 - HEAD - 12);
+    else if (y > bottom) el.scrollTop = y - el.clientHeight + 24;
+    onScroll();
+  }
+
+  // ↑/↓ move the selection (Home/End to the first or last row), Enter
+  // expands or folds the selected span's children, Esc clears it
+  function onKey(ev: KeyboardEvent): void {
+    if (!model || !model.items.length) return;
+    const n = model.items.length;
+    const i = selectedIndex;
+    let next: number;
+    switch (ev.key) {
+      case 'ArrowDown':
+        next = i < 0 ? 0 : Math.min(n - 1, i + 1);
+        break;
+      case 'ArrowUp':
+        next = i < 0 ? n - 1 : Math.max(0, i - 1);
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = n - 1;
+        break;
+      case 'Enter':
+      case ' ':
+        if (i >= 0) toggle(model.items[i]);
+        ev.preventDefault();
+        return;
+      case 'Escape':
+        if (i < 0) return;
+        select(null);
+        ev.preventDefault();
+        return;
+      default:
+        return;
+    }
+    ev.preventDefault();
+    select(model.items[next]);
+    reveal(next);
+  }
+
+  // What the canvas says to assistive technology: the messages, their
+  // participants and their time
+  const summary = $derived.by(() => {
+    if (!model || !model.items.length) return 'Sequence of messages';
+    const names = model.participants.map((p) => p.label);
+    const who =
+      names.length <= 1
+        ? (names[0] ?? '')
+        : names.length === 2
+          ? `${names[0]} and ${names[1]}`
+          : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const n = model.drawn;
+    const span = `${(model.t0 / 1e9).toFixed(1)}–${(model.t1 / 1e9).toFixed(1)} s`;
+    const where = names.length <= 1 ? `on ${who}` : `between ${who}`;
+    return `Sequence: ${formatCount(n)} ${n === 1 ? 'message' : 'messages'} ${where}, ${span}. Up and down arrows select a message, Enter expands it.`;
+  });
+
+  // The selected row, read out as it changes
+  const announce = $derived.by(() => {
+    const i = selectedIndex;
+    if (!model || i < 0) return '';
+    const it = model.items[i];
+    const more = it.hidden ? `, ${it.hidden} more below, Enter to expand` : '';
+    return `${i + 1} of ${model.items.length}: ${it.text}, ${formatTime(it.time)} s${more}`;
+  });
 
   // --- Export ------------------------------------------------------------------
 
@@ -358,28 +540,66 @@
     else downloadBlob(await exportPng(fn, opts, 2), `${name}.png`);
   }
 
+  // The image menu's items: the formats (named in full when `full`, in the
+  // ⋯ menu) and the export options
+  function imageItems(full = false): ContextMenuItem[] {
+    return [
+      {
+        label: full ? 'Save image as SVG' : 'SVG',
+        icon: 'download',
+        disabled: !drawable,
+        action: () => void save('svg'),
+      },
+      {
+        label: full ? 'Save image as PNG' : 'PNG',
+        icon: 'download',
+        disabled: !drawable,
+        action: () => void save('png'),
+      },
+      { sep: true },
+      { label: 'Dark', checked: exportDark, action: () => (exportDark = !exportDark) },
+      {
+        label: 'Transparent background',
+        checked: exportTransparent,
+        action: () => (exportTransparent = !exportTransparent),
+      },
+      {
+        label: 'Title and legend',
+        checked: exportGuides,
+        action: () => (exportGuides = !exportGuides),
+      },
+    ];
+  }
+
   // The image menu: the formats and the export options
   function exportMenu(ev: MouseEvent): void {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const el = ev.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    openContextMenu(imageItems(), r.left, r.bottom, { returnFocus: el });
+  }
+
+  // The ⋯ menu of a short or narrow panel: the image menu (short, the
+  // time mode too)
+  function moreMenu(ev: MouseEvent): void {
+    const el = ev.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
     openContextMenu(
       [
-        { label: 'SVG', icon: 'download', disabled: !drawable, action: () => void save('svg') },
-        { label: 'PNG', icon: 'download', disabled: !drawable, action: () => void save('png') },
-        { sep: true },
-        { label: 'Dark', checked: exportDark, action: () => (exportDark = !exportDark) },
-        {
-          label: 'Transparent background',
-          checked: exportTransparent,
-          action: () => (exportTransparent = !exportTransparent),
-        },
-        {
-          label: 'Title and legend',
-          checked: exportGuides,
-          action: () => (exportGuides = !exportGuides),
-        },
+        ...(compact
+          ? [
+              ...TIME_MODES.map((t): ContextMenuItem => ({
+                label: t.value === 'scaled' ? 'Time to scale' : 'Time compressed',
+                checked: mode === t.value,
+                action: () => (settings.mode = t.value),
+              })),
+              { sep: true } as const,
+            ]
+          : []),
+        ...imageItems(true),
       ],
       r.left,
       r.bottom,
+      { returnFocus: el },
     );
   }
 
@@ -389,81 +609,109 @@
   ];
 </script>
 
-<div class="log-sequence">
-  <div class="seq-bar" role="toolbar" aria-label="Sequence">
-    <span class="seq-label">Depth</span>
-    <Button
-      size="sm"
-      onclick={() => {
-        settings.depth = Math.max(0, (model?.depth ?? depth) - 1);
-        settings.expanded = new Set();
-      }}
-      disabled={!model || model.depth <= model.minDepth}
-      aria-label="Fewer levels"
-      title="Draw fewer nesting levels"
-    >
-      −
-    </Button>
-    <span class="seq-depth" aria-label="Nesting depth">{model?.depth ?? depth}</span>
-    <Button
-      size="sm"
-      onclick={() => {
-        settings.depth = (model?.depth ?? depth) + 1;
-        settings.expanded = new Set();
-      }}
-      disabled={!model || model.depth >= model.maxDepth}
-      aria-label="More levels"
-      title="Draw one nesting level more"
-    >
-      +
-    </Button>
-    <SegmentedControl
-      options={TIME_MODES}
-      value={mode}
-      onChange={(v: 'scaled' | 'compressed') => (settings.mode = v)}
-      label="Time"
-      size="sm"
-    />
-    <span class="grow"></span>
-    <Button size="sm" onclick={exportMenu} aria-haspopup="menu" title="Save the ladder as an image">
-      Image&nbsp;<span aria-hidden="true">▾</span>
-    </Button>
+<div class="log-sequence" bind:this={root}>
+  <div class="seq-bar" class:compact role="toolbar" aria-label="Sequence">
+    <span class="seq-depth-group" role="group" aria-labelledby="seq-depth-label">
+      <span id="seq-depth-label" class="seq-label" class:gs-visually-hidden={compact}>Depth</span>
+      <Button
+        size="sm"
+        onclick={() => {
+          settings.depth = Math.max(0, (model?.depth ?? depth) - 1);
+          settings.expanded = new Set();
+        }}
+        disabled={!model || model.depth <= model.minDepth}
+        aria-label="Fewer levels"
+        title="Draw fewer nesting levels"
+      >
+        −
+      </Button>
+      <output class="seq-depth" aria-labelledby="seq-depth-label" title="Nesting depth drawn">
+        {model?.depth ?? depth}
+      </output>
+      <Button
+        size="sm"
+        onclick={() => {
+          settings.depth = (model?.depth ?? depth) + 1;
+          settings.expanded = new Set();
+        }}
+        disabled={!model || model.depth >= model.maxDepth}
+        aria-label="More levels"
+        title="Draw one nesting level more"
+      >
+        +
+      </Button>
+    </span>
+    {#if !compact}
+      <SegmentedControl
+        options={TIME_MODES}
+        value={mode}
+        onChange={(v: 'scaled' | 'compressed') => (settings.mode = v)}
+        label="Time"
+        size="sm"
+      />
+      <span class="grow"></span>
+    {/if}
+    {#if compact || narrow}
+      <IconButton
+        size="sm"
+        tone="panel"
+        icon="ellipsis"
+        label="More sequence actions"
+        title={compact
+          ? 'Time to scale or compressed, save the ladder as an image'
+          : 'Save the ladder as an image'}
+        aria-haspopup="menu"
+        onclick={moreMenu}
+      />
+    {:else}
+      <Button
+        size="sm"
+        onclick={exportMenu}
+        aria-haspopup="menu"
+        title="Save the ladder as an image"
+      >
+        Image&nbsp;<span aria-hidden="true">▾</span>
+      </Button>
+    {/if}
   </div>
-  {#if model && model.items.length && (model.tooMany || widened)}
+  {#if model && model.items.length && widened}
     <div class="seq-note" role="status">
-      {#if widened}
-        <div>
-          None in the live window: the newest {LIVE_MESSAGES} messages, {formatTime(widened.t0)} –
-          {formatTime(widened.t1)} s
-        </div>
-      {/if}
-      {#if model.tooMany}
-        <div>
-          {formatCount(model.drawn)} of {formatCount(model.arrows)}{truncated ? '+' : ''} · earlier ↑
-          — narrow the window to see more{model.depth > model.minDepth
-            ? ', or reduce the depth'
-            : ''}
-        </div>
-      {/if}
+      None in the live window: the newest {LIVE_MESSAGES} messages, {formatTime(widened.t0)} –
+      {formatTime(widened.t1)} s
     </div>
   {/if}
-  <div class="seq-body" bind:this={scroller}>
+  <div class="seq-body" bind:this={scroller} onscroll={onScroll}>
     {#if !meta || meta.records === 0}
-      <Hint inset="view">
-        No records yet. Messages are events that declare both ends (a SCSI command, an AppleTalk
-        frame); raise their class's level in <strong>Levels</strong>.
-      </Hint>
+      <LogEmpty storeHint={MESSAGES_HINT} />
     {:else if !model || model.items.length === 0}
-      <Hint inset="view">No messages in this window.</Hint>
+      <!-- Live, the view looks back past the live window: none held at all -->
+      <LogEmpty
+        noun="messages"
+        storeHint={MESSAGES_HINT}
+        scope={logViews.window ? undefined : 'among the records held'}
+      />
     {:else}
-      <canvas
-        class="plot-surface"
-        bind:this={canvas}
-        aria-label="Sequence of messages"
-        onclick={onClick}
-        onmousemove={onMove}
-        onmouseleave={() => (hover = null)}
-      ></canvas>
+      <!-- The whole ladder's size, for the scrollbars; the canvas stays in
+           sight and draws the rows scrolled -->
+      <div class="seq-content" style="width: {size.w}px; height: {size.h}px">
+        <!-- role="application": a focusable drawing that takes the arrow keys
+             (selecting its marks) itself, named by a summary of what it
+             shows; the selection is read out from a live region. -->
+        <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+        <canvas
+          class="plot-surface"
+          bind:this={canvas}
+          tabindex="0"
+          role="application"
+          aria-roledescription="sequence diagram"
+          aria-label={summary}
+          onclick={onClick}
+          onkeydown={onKey}
+          onmousemove={onMove}
+          onmouseleave={() => (hover = null)}
+        ></canvas>
+      </div>
+      <div class="gs-visually-hidden" aria-live="polite">{announce}</div>
     {/if}
     {#if hover}
       <div
@@ -471,7 +719,7 @@
         role="tooltip"
         style="left: {Math.min(
           hover.x + 12 + (scroller?.scrollLeft ?? 0),
-          viewW - 260,
+          (scroller?.scrollLeft ?? 0) + viewW - 260,
         )}px; top: {hover.y + 14 + (scroller?.scrollTop ?? 0)}px"
       >
         <div class="tip-time">
@@ -492,10 +740,42 @@
 
 <style>
   .log-sequence {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
+  }
+  /* A short panel: the toolbar floats over the time column's corner */
+  .seq-bar.compact {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    flex-wrap: nowrap;
+    gap: var(--gs-space-1);
+    padding: var(--gs-space-1) var(--gs-space-1-5);
+    border-bottom: 0;
+    background: var(--gs-surface-app);
+  }
+  .seq-depth-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--gs-space-1-5);
+  }
+  .compact .seq-depth-group {
+    gap: var(--gs-space-1);
+  }
+  .seq-content {
+    position: relative;
+  }
+  .seq-content .plot-surface {
+    position: sticky;
+    top: 0;
+  }
+  .plot-surface:focus-visible {
+    outline: 2px solid var(--gs-focus-ring);
+    outline-offset: -2px;
   }
   .seq-bar {
     display: flex;
@@ -510,6 +790,8 @@
     color: var(--gs-text-muted);
   }
   .seq-depth {
+    min-width: 1ch;
+    text-align: center;
     font-family: var(--gs-font-mono);
   }
   .seq-note {

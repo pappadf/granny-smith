@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct log_event;
+struct object;
+
 // The scheduler of the machine plugged into the network (NULL while none is),
 // for guest-time timers in the protocol modules.
 struct scheduler *atalk_scheduler(void);
@@ -198,6 +201,19 @@ uint32_t atalk_log_pkt(void);
 uint32_t atalk_log_parent(void);
 uint32_t atalk_log_set_parent(uint32_t span);
 
+// Spans end on the wire's time: an ATP transaction when the frame that
+// answers it has finished, and the spans of the layers above (an ASP
+// command, an AFP call) no earlier.  Code producing the answer to inbound
+// request `atp_span` runs between atalk_log_answering (which returns the
+// previous one) and atalk_log_answered(previous); an END record it emits
+// with atalk_log_end (fields as log_event_emit takes them) is held until
+// that answer's frames are through.  Outside such code, or when a field is
+// a string, it is emitted at once.  atp_in does this around a request's
+// handler.
+uint32_t atalk_log_answering(uint32_t atp_span);
+void atalk_log_answered(uint32_t prev);
+void atalk_log_end(struct log_event *ev, struct object *src, uint32_t span, uint32_t parent, ...);
+
 // The capture (appletalk_capture.c): the plugged cable's frames to a pcapng
 // file.  start replaces a capture already running; epoch starts a new
 // section (a machine took or left the cable: the guest clock restarts).
@@ -241,6 +257,7 @@ typedef struct {
     int payload_len;
     uint32_t retry_timeout_ms;
     int retry_limit; // < 0 => infinite retries
+    bool one_way; // no response comes (a tickle): its log span ends once the request is through
 } atp_request_params_t;
 
 atp_request_handle_t *atp_request_submit(const atp_request_params_t *params, const atp_request_callbacks_t *callbacks,
@@ -284,6 +301,10 @@ int atp_responder_send_simple(const ddp_header_t *request_ddp, const atp_packet_
 // response still being prepared and dropped until the release timer.  An
 // entry whose response was already sent is kept.  No-op for an ALO request.
 void atp_xo_forget(const ddp_header_t *request_ddp, const atp_packet_t *request_atp);
+
+// A handler took `request` as one-way (an ASP Tickle, which nothing answers):
+// its transaction's span ends once the request's frame is through.
+void atp_log_one_way(const ddp_header_t *ddp, const atp_packet_t *request);
 
 // Send one datagram to a remote AppleTalk socket.  The DDP/LLAP headers are
 // built here; `data` is the protocol payload (for ADSP, its 13-byte header

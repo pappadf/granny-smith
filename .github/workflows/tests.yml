@@ -134,9 +134,13 @@ jobs:
   # only in a bridge build (without it they detect the missing interpreter,
   # log a skip and pass).  KEEP_GOING=1 so one red row does not truncate a
   # suite's report — the shard still fails at the end.
+  #
+  # 75 minutes: one test, g3-rage128-quake3-demo-jit, takes about 54 of them
+  # on its own, so whichever shard holds it runs 56-58 minutes; 60 left no
+  # room for a slow runner.
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

@@ -5,8 +5,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { exportSvg, hitTest, SvgSurface } from '@granny-smith/draw';
 import { computePivot } from '../src/core/engine';
 import { fromObjects } from '../src/core/source';
-import { drawPivotChart, isChartRenderer, pivotChartData, pivotDrawFn } from '../src/render/chart';
-import { formatValue, renderTable } from '../src/render/table';
+import {
+  drawPivotChart,
+  isChartRenderer,
+  pivotChartData,
+  pivotDrawFn,
+  wholeValues,
+} from '../src/render/chart';
+import { formatValue, renderTable, TABLE_CSS } from '../src/render/table';
 import { cfg, rows } from './fixtures';
 
 const src = fromObjects(rows);
@@ -112,5 +118,54 @@ describe('chart renderers', () => {
       legend: false,
     });
     expect(noLegend).not.toContain('>write</text>');
+  });
+});
+
+describe('chart value axis', () => {
+  it('ticks whole counts at whole numbers only', () => {
+    // Every task once: counts of 1, which a plain axis ticks 0.2 apart
+    const once = computePivot(
+      fromObjects([{ task: 'a' }, { task: 'b' }, { task: 'c' }]),
+      cfg({ rows: ['task'] }),
+    );
+    expect(wholeValues(once)).toBe(true);
+    for (const kind of ['bars-stacked', 'line'] as const) {
+      const s = new SvgSurface({ width: 400, height: 300 });
+      drawPivotChart(s, once, kind);
+      const svg = s.toString();
+      expect(svg).toContain('>1</text>');
+      expect(svg).not.toMatch(/>0\.[2468]<\/text>/);
+      // (without it the axis ticks 0.2 apart)
+      const plain = new SvgSurface({ width: 400, height: 300 });
+      drawPivotChart(plain, once, kind, { integer: false });
+      expect(plain.toString()).toMatch(/>0\.[2468]<\/text>/);
+    }
+  });
+
+  it('keeps fractional ticks for averages and shares', () => {
+    const avg = computePivot(
+      src,
+      cfg({ rows: ['task'], aggregator: { name: 'average', attr: 'size' } }),
+    );
+    expect(wholeValues(avg)).toBe(false);
+    const share = computePivot(
+      src,
+      cfg({ rows: ['task'], aggregator: { name: 'countShareTotal' } }),
+    );
+    expect(wholeValues(share)).toBe(false);
+  });
+});
+
+describe('table sticky rows', () => {
+  it('lays the header colour over the background, so rows never show through', () => {
+    for (const sel of [
+      '.pvt-table thead th{',
+      '.pvt-table tfoot td,.pvt-table tfoot th{',
+      'td.pvt-total{',
+    ]) {
+      const rule = TABLE_CSS.slice(TABLE_CSS.indexOf(sel)).split('}')[0];
+      expect(rule).toContain('background-color:var(--pvt-bg');
+      expect(rule).toContain('background-image:linear-gradient(');
+    }
   });
 });

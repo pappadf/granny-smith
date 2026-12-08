@@ -226,6 +226,29 @@ describe('timeline lanes: marks', () => {
     expect(model.counters.length).toBe(1);
     expect(model.counters[0].points.length).toBeGreaterThan(100);
     expect(model.frames.length).toBe(61); // 60 a second, both ends included
+    // The frames count among the window's records, as the Table counts them
+    expect(model.frameRecords).toBe(61);
+  });
+
+  it('counts the frames among the records drawn, unless the filters leave them out', async () => {
+    const store = demoStore();
+    const meta = store.meta();
+    const frame = streamOf(meta, 'screen', 'frame');
+    const opts = { limit: 100000, binWidth: 1e6, spanLimit: 100000 };
+    const all = planLanes(meta, null);
+    const withFrames = buildTimeline(all, await fetchTimeline(store, all, 0, 1e9, meta.tmax, opts));
+    const others = meta.streams.map((s) => s.id).filter((id) => id !== frame);
+    const only = planLanes(meta, null, others);
+    const without = buildTimeline(only, await fetchTimeline(store, only, 0, 1e9, meta.tmax, opts));
+    expect(drawnRecords(withFrames, 0, 1e9) - drawnRecords(without, 0, 1e9)).toBe(61);
+    // Binned (past the rows asked for), the frames count from the bins
+    const binned = buildTimeline(
+      all,
+      await fetchTimeline(store, all, 0, 1e9, meta.tmax, { ...opts, limit: 10 }),
+    );
+    // (the bins cover [t0, t1): the frame at t1 falls past them)
+    expect(binned.frameRecords).toBeGreaterThanOrEqual(60);
+    expect(binned.frameRecords).toBeLessThanOrEqual(61);
   });
 
   it('answers a busy window with density bars from the rollup', async () => {
@@ -362,6 +385,76 @@ describe('timeline lanes: contain rules', () => {
     expect(cmds.find((i) => i.span === 3)!.parent).toBe(0);
     const busLane = [...plan.lanes.values()].find((l) => l.group === 'machine')!.key;
     expect(model.nest.get(busLane)).toBe('src:1');
+  });
+
+  it('ends an open span whose stream moved on where it did, not at now', async () => {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [CALL_B, CALL_E, CMD_B, CMD_E]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    const rec = (site: SiteInfo, span: number, parent: number, time: number) =>
+      store.ingest(
+        w.record(
+          {
+            site: site.id,
+            source: 2,
+            span,
+            parent,
+            level: 2,
+            pc: 0,
+            instr: time,
+            time,
+            values: [0],
+          },
+          site.fields,
+        ),
+      );
+    rec(CMD_B, 1, 0, 100); // never ends
+    rec(CMD_B, 2, 1, 150); // nested in it: no sign it was lost
+    rec(CMD_E, 2, 0, 180);
+    rec(CMD_B, 3, 0, 300); // a later one that ends: span 1 was lost
+    rec(CMD_E, 3, 0, 400);
+    rec(CMD_B, 4, 0, 500); // the newest, still open
+    rec(CMD_B, 5, 0, 900);
+    rec(CMD_E, 5, 0, 950);
+    const { model } = await timeline(store, null, 0, 1000);
+    const bar = (span: number) => model.items.find((i) => i.span === span)!;
+    expect(bar(1).lost).toBe(true);
+    expect(bar(1).t1).toBe(300);
+    expect(bar(4).lost).toBe(true);
+    expect(bar(4).t1).toBe(900);
+    expect(bar(3).lost).toBeUndefined();
+  });
+
+  it('keeps a span open to now while nothing later of its stream has ended', async () => {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [CALL_B, CALL_E, CMD_B, CMD_E]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 2, path: 'machine.bus', cls: 'bus' }));
+    const rec = (site: SiteInfo, span: number, time: number) =>
+      store.ingest(
+        w.record(
+          {
+            site: site.id,
+            source: 2,
+            span,
+            parent: 0,
+            level: 2,
+            pc: 0,
+            instr: time,
+            time,
+            values: [0],
+          },
+          site.fields,
+        ),
+      );
+    rec(CMD_B, 1, 100);
+    rec(CMD_E, 1, 200);
+    rec(CMD_B, 2, 300);
+    rec(CMD_B, 3, 400);
+    const { model } = await timeline(store, null, 0, 1000);
+    const open = model.items.filter((i) => i.span === 2 || i.span === 3);
+    expect(open.every((i) => i.open === 'right' && !i.lost && i.t1 === 400)).toBe(true);
   });
 
   it('lays out the same whatever order the spans arrive in, the contain rule first', async () => {

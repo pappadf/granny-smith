@@ -10,6 +10,7 @@ import {
   scopeItems,
 } from '@/components/panel-views/logs/logPanel.svelte';
 import { logViews, setLiveScope, followLive } from '@/state/logViews.svelte';
+import { machine } from '@/state/machine.svelte';
 
 beforeEach(() => followLive());
 
@@ -20,6 +21,16 @@ describe('LogsHeaderActions', () => {
     expect(scope.textContent).toContain('Live · last 10 s');
     setLiveScope(null);
     await waitFor(() => expect(getByRole('button', { name: 'Live, everything' })).toBeTruthy());
+  });
+
+  it('says Paused while the machine is paused', async () => {
+    machine.status = 'paused';
+    onTestFinished(() => {
+      machine.status = 'no-machine';
+    });
+    const { getByRole } = render(LogsHeaderActions);
+    const scope = getByRole('button', { name: 'Live, last 10 s, machine paused' });
+    expect(scope.textContent).toContain('Paused · last 10 s');
   });
 
   it('shows a held window in seconds, with a way back to Live', async () => {

@@ -28,19 +28,28 @@ export interface SequenceScene {
 // The layout a drawing returns
 export interface SequenceGeom {
   marks: Mark<SeqItem>[];
+  ys: number[]; // each row's y as drawn (scrolled)
 }
 
-// The time column's width
+// The time column's width, and its width in a narrow view
 const LEFT = 96;
+const LEFT_NARROW = 64;
+// Narrower than this (px), the view takes the narrow time column
+const NARROW = 520;
 // The participants' header
-const HEAD = 26;
+export const HEAD = 26;
 // A row's height when compressed
 const ROW = 22;
 // A column's narrowest
-export const MIN_COL = 120;
+export const MIN_COL = 84;
 
 // To scale: the least room between two rows, so labels never overprint
 const MIN_GAP = 18;
+
+// The time column's width for a view `width` px wide
+export function gutterWidth(width: number): number {
+  return width > 0 && width < NARROW ? LEFT_NARROW : LEFT;
+}
 
 // The height the rows take (below the header): compressed, a row each;
 // to scale, room for every row at MIN_GAP and as much again for the
@@ -51,13 +60,42 @@ export function bodyHeight(
   min: number,
 ): number {
   const n = model.items.length;
-  if (mode === 'compressed') return (n + 1.5) * ROW;
+  if (mode === 'compressed') return Math.max(1, n) * ROW;
   return Math.max(min, 2 * n * MIN_GAP + 2 * ROW);
 }
 
-// The width the columns need
-export function sequenceWidth(model: SequenceModel, min: number): number {
-  return Math.max(min, LEFT + 16 + model.participants.length * MIN_COL);
+// The width `columns` columns need beside a time column `gutter` wide (at
+// least `min`, the view's width: the columns share what is left)
+export function sequenceWidth(columns: number, min: number, gutter = LEFT): number {
+  return Math.max(min, gutter + 16 + Math.max(1, columns) * MIN_COL);
+}
+
+// The columns drawn for the rows between y0 and y1 (ys from rowYs): the
+// participants of the arrows there (of every record there when none is an
+// arrow), in the model's order; every participant when the stretch holds
+// nothing
+export function visibleColumns(
+  model: SequenceModel,
+  ys: readonly number[],
+  y0: number,
+  y1: number,
+): number[] {
+  const use = new Set<number>();
+  let first = -1;
+  let last = -1;
+  model.items.forEach((_, i) => {
+    if (ys[i] < y0 - ROW || ys[i] > y1 + ROW) return;
+    if (first < 0) first = i;
+    last = i;
+  });
+  if (first >= 0) {
+    const shown = model.items.slice(first, last + 1);
+    const anyArrow = shown.some((it) => it.arrow);
+    for (const it of shown)
+      if (it.arrow || !anyArrow) for (const p of [it.from, it.to]) if (p >= 0) use.add(p);
+  }
+  if (!use.size) return model.participants.map((_, i) => i);
+  return [...use].sort((a, b) => a - b);
 }
 
 // The y of each item, top to bottom.  To scale, each step down is its
@@ -70,7 +108,8 @@ export function rowYs(
   top: number,
   h: number,
 ): number[] {
-  if (mode === 'compressed') return model.items.map((_, i) => top + ROW * (i + 1));
+  // Compressed, the first row leaves its label room under the header
+  if (mode === 'compressed') return model.items.map((_, i) => top + ROW * (i + 0.8));
   const n = model.items.length;
   const span = model.t1 - model.t0;
   // sum(max(MIN_GAP, dt * k)) <= n * MIN_GAP + span * k = the room left
@@ -117,11 +156,21 @@ function fit(s: Surface, text: string, w: number, style: Parameters<Surface['tex
   return lo > 0 ? text.slice(0, lo) + '…' : '';
 }
 
-// Draws the ladder
+// The live view's scroll: the rows scrolled off the top, the height of
+// every row together and the time column's width (an export draws every
+// row and every column)
+export interface SequenceView {
+  scrollY: number;
+  bodyH: number;
+  gutter: number;
+}
+
+// Draws the ladder: live (`view`), the rows in sight under a fixed header,
+// with columns only for the participants of the arrows in sight
 export function drawSequence(
   s: Surface,
   scene: SequenceScene,
-  o: { theme: Theme; title?: string; legend: boolean },
+  o: { theme: Theme; title?: string; legend: boolean; view?: SequenceView },
 ): SequenceGeom {
   const theme = o.theme;
   const style = tickStyle(theme);
@@ -134,35 +183,35 @@ export function drawSequence(
     legendItems: o.legend ? sequenceLegend(scene, theme) : [],
   });
   const a = frame.area;
-  const n = Math.max(1, m.participants.length);
-  const colW = (a.w - LEFT) / n;
-  const colX = (i: number) => a.x + LEFT + colW * (i + 0.5);
+  const gutter = o.view?.gutter ?? LEFT;
   const top = a.y + HEAD;
-  const h = Math.max(0, a.y + a.h - top);
-  const ys = rowYs(m, scene.mode, top, h);
   const bottom = a.y + a.h;
+  const h = o.view ? o.view.bodyH : Math.max(0, bottom - top);
+  const scroll = o.view?.scrollY ?? 0;
+  const ys = rowYs(m, scene.mode, top, h).map((y) => y - scroll);
+  // The columns drawn, and each one's place among them
+  const cols = o.view ? visibleColumns(m, ys, top, bottom) : m.participants.map((_, i) => i);
+  const slot = new Map(cols.map((p, i) => [p, i]));
+  const colW = (a.w - gutter) / Math.max(1, cols.length);
+  const colX = (p: number) => a.x + gutter + colW * ((slot.get(p) ?? 0) + 0.5);
+  const drawn = (p: number) => p < 0 || slot.has(p);
+  // Whether row i is in sight
+  const inSight = (i: number) => ys[i] >= top - ROW && ys[i] <= bottom + ROW;
 
-  // Participants and their lifelines
-  m.participants.forEach((p, i) => {
-    const x = colX(i);
-    const label = fit(s, p.label, colW - 8, { ...style, weight: 'bold' });
-    s.text(x, a.y + HEAD / 2, label, {
-      ...style,
-      weight: 'bold',
-      color: theme.foreground,
-      align: 'middle',
-      baseline: 'middle',
-    });
-    s.line(x, top, x, bottom, { stroke: theme.axis, dash: [3, 3] });
-  });
+  // Participants' lifelines (their names last, over the rows)
+  for (const p of cols) s.line(colX(p), top, colX(p), bottom, { stroke: theme.axis, dash: [3, 3] });
   s.line(a.x, top, a.x + a.w, top, { stroke: theme.grid });
+
+  // The rows, clipped below the header
+  s.pushClip(a.x - 8, top, a.w + 16, Math.max(0, bottom - top));
 
   // Activations: a span from its begin to its end on the receiver
   for (const act of m.activations) {
-    if (act.participant < 0) continue;
+    if (act.participant < 0 || !slot.has(act.participant)) continue;
     const x = colX(act.participant) - 4 + act.level * 4;
     const y0 = ys[act.first];
     const y1 = ys[act.last];
+    if (y1 < top || y0 > bottom) continue;
     s.rect(x, y0, 8, Math.max(2, y1 - y0), { fill: theme.grid, stroke: theme.axis });
   }
 
@@ -170,11 +219,11 @@ export function drawSequence(
   let lastLabel = -Infinity;
   m.items.forEach((it, i) => {
     const y = ys[i];
-    if (y - lastLabel < 12) return;
+    if (!inSight(i) || y - lastLabel < 12) return;
     lastLabel = y;
     const text =
       scene.mode === 'compressed' && i > 0 ? formatGap(it.gap) : `${formatTime(it.time)}`;
-    s.text(a.x + LEFT - 8, y, text, {
+    s.text(a.x + gutter - 8, y, text, {
       ...style,
       size: theme.fontSize - 1,
       align: 'end',
@@ -188,6 +237,7 @@ export function drawSequence(
   const accent = scene.accent ?? theme.marker;
   m.items.forEach((it, i) => {
     const y = ys[i];
+    if (!inSight(i) || !drawn(it.from) || !drawn(it.to)) return;
     const selected =
       (sel.span !== null && sel.span !== 0 && it.span === sel.span) ||
       (sel.seq !== null && (it.seq === sel.seq || it.endSeq === sel.seq));
@@ -245,7 +295,20 @@ export function drawSequence(
     });
     marks.push({ x: x - 4, y: y - 8, w: colW / 2, h: 16, datum: it });
   });
-  return { marks };
+  s.popClip();
+
+  // The participants' names, over the rows scrolled under them
+  for (const p of cols) {
+    const label = fit(s, m.participants[p].label, colW - 8, { ...style, weight: 'bold' });
+    s.text(colX(p), a.y + HEAD / 2, label, {
+      ...style,
+      weight: 'bold',
+      color: theme.foreground,
+      align: 'middle',
+      baseline: 'middle',
+    });
+  }
+  return { marks, ys };
 }
 
 // The size an export needs
@@ -253,7 +316,7 @@ export function exportSize(
   scene: SequenceScene,
   o: { theme: Theme; title?: string; legend: boolean; width: number },
 ): { width: number; height: number } {
-  const width = sequenceWidth(scene.model, o.width);
+  const width = sequenceWidth(scene.model.participants.length, o.width);
   const probe = new SvgSurface({ width, height: 10000 });
   const frame = drawFrame(probe, {
     theme: o.theme,

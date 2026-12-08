@@ -21,12 +21,24 @@ export function setDisplayNames(source: (() => DisplayNames | null | undefined) 
   namesSource = source;
 }
 
+// Control characters (C0, DEL, C1) a value may carry from guest memory (a
+// Pascal string read past its end)
+// eslint-disable-next-line no-control-regex -- matching them is the point
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+
+// Text with its control characters shown as escapes ("Sinder\x01"), so
+// they neither vanish nor draw as boxes
+export function visibleText(text: string): string {
+  return text.replace(CONTROL, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+}
+
 // The display name of a value of `field` as text: the loaded profile's
-// name for it, else the value itself (the Pivot's and the Table's labels)
+// name for it, else the value itself, its control characters escaped (the
+// Pivot's, the Table's and the Timeline's labels)
 export function displayValue(field: string, value: number | string | null | undefined): string {
   if (value === null || value === undefined) return '';
   const text = String(value);
-  return namesSource?.()?.[field]?.[text] ?? text;
+  return namesSource?.()?.[field]?.[text] ?? visibleText(text);
 }
 
 // The value as the core renders it, without display names

@@ -204,6 +204,10 @@
       inset 1px 1px 0 #7a7a7a,
       inset -1px -1px 0 #d6d6d6;
   }
+  /* A value taken from elsewhere (an inherited level): muted, not pressed */
+  :root[data-skin='platinum'] .gs-segmented__option[data-implied] {
+    color: var(--gs-text-muted);
+  }
   :root[data-skin='platinum'] .gs-segmented__option:disabled {
     color: #6a6a6a;
   }

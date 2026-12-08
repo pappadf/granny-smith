@@ -77,3 +77,29 @@ describe('PivotTable component', () => {
     expect((onchange.mock.calls.at(-1)![0] as PivotConfig).rows).toEqual(['kind']);
   });
 });
+
+describe('PivotTable host parts', () => {
+  it("gives the controls the host's classes and attributes", () => {
+    const { container } = render(PivotTable, {
+      props: {
+        source: fromObjects(rows),
+        config: cfg({ rows: ['task'] }),
+        parts: {
+          button: { class: 'host-btn', 'data-variant': 'secondary' },
+          select: { class: 'host-sel' },
+          selectWrap: { class: 'host-wrap', 'data-size': 'sm' },
+        },
+      },
+    });
+    const sort = screen.getByLabelText('Sort rows');
+    expect(sort.classList.contains('pvt-btn')).toBe(true);
+    expect(sort.classList.contains('host-btn')).toBe(true);
+    expect(sort.getAttribute('data-variant')).toBe('secondary');
+    const renderer = screen.getByLabelText('Renderer');
+    expect(renderer.classList.contains('host-sel')).toBe(true);
+    const wrap = renderer.closest('.pvt-select')!;
+    expect(wrap.classList.contains('host-wrap')).toBe(true);
+    expect(wrap.getAttribute('data-size')).toBe('sm');
+    expect(container.querySelectorAll('select.host-sel').length).toBeGreaterThan(1);
+  });
+});

@@ -93,6 +93,9 @@ export interface LanePlan {
   lanes: Map<string, Lane>;
   markers: MarkerPlan[];
   frames: number[]; // the screen's frame streams
+  // Of them, those the panel's class, source and event filters let through:
+  // their records count as the window's (all when absent)
+  countedFrames?: Set<number>;
   showFrames: boolean;
   contain: ContainRule[];
   // Lanes a contain rule nests under another lane, whatever the window
@@ -196,6 +199,7 @@ export function planLanes(
     lanes: new Map(),
     markers: [],
     frames: [],
+    countedFrames: new Set(),
     showFrames: !!profile?.timeline?.frames,
     contain: profile?.timeline?.contain ?? [],
     nest: new Map(),
@@ -220,6 +224,7 @@ export function planLanes(
     plan.sites.set(st.id, site);
     if (isFrameSite(site)) {
       plan.frames.push(st.id);
+      if (!allowed || allowed.has(st.id)) plan.countedFrames?.add(st.id);
       if (st.emitted > 0) plan.showFrames = true;
       continue;
     }
@@ -444,6 +449,10 @@ export interface TItem {
   color: string; // a colour key (see colorKey); '' for the lane's colour
   label?: string;
   open?: 'left' | 'right' | 'both'; // a span whose begin or end is not held
+  // An open span whose end will not come: a later span of its stream (not
+  // one nested in it) has begun and ended since, so it is drawn only until
+  // that one began, not on to now
+  lost?: boolean;
   level: number; // nesting inside its lane
   stream: number;
   seq: number; // the record it stands for (a span's begin), -1 for density
@@ -482,6 +491,7 @@ export interface TimelineModel {
   counters: CounterLine[];
   markers: TMarker[];
   frames: number[]; // guest times of frame records (or bins)
+  frameRecords?: number; // the frame records the window holds
   // Values seen per split lane, and lanes seen nested under another
   splitValues: Map<string, Set<string>>;
   nest: Map<string, string>;
@@ -644,6 +654,30 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
   const spanItems = new Map<number, TItem>();
   const ended = new Set<number>(); // spans the span table answered
 
+  // Where each open span's stream moved on: the earliest span of the same
+  // stream that began after it and has ended, unless nested in it
+  const parentOf = new Map(input.spans.map((sp) => [sp.span, sp.parent]));
+  const nestedIn = (span: number, outer: number): boolean => {
+    for (let p = parentOf.get(span) ?? 0, guard = 0; p && guard < 64; guard++) {
+      if (p === outer) return true;
+      p = parentOf.get(p) ?? 0;
+    }
+    return false;
+  };
+  const endedByStream = new Map<number, SpanRow[]>();
+  for (const sp of input.spans) {
+    if (Number.isNaN(sp.t1)) continue;
+    let list = endedByStream.get(sp.beginStream);
+    if (!list) endedByStream.set(sp.beginStream, (list = []));
+    list.push(sp);
+  }
+  for (const list of endedByStream.values()) list.sort((a, b) => a.t0 - b.t0);
+  const movedOn = (sp: SpanRow): number | undefined => {
+    for (const q of endedByStream.get(sp.beginStream) ?? [])
+      if (q.t0 > sp.t0 && !nestedIn(q.span, sp.span)) return q.t0;
+    return undefined;
+  };
+
   // Spans from the span table
   for (const sp of input.spans) {
     const ls = plan.streams.get(sp.beginStream);
@@ -651,6 +685,7 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     const values = sp.begin ?? null;
     if (!rowMatches(match, ls.site, ls.site.level, values)) continue;
     const open = Number.isNaN(sp.t1);
+    const lostAt = open ? movedOn(sp) : undefined;
     const rule = ls.rule;
     const endSite = sp.endStream >= 0 ? siteOfStream(sp.endStream) : undefined;
     const color =
@@ -661,10 +696,11 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
       lane: rowOf(ls, values),
       type: 'bar',
       t0: sp.t0,
-      t1: open ? Math.max(sp.t0, end) : sp.t1,
+      t1: open ? Math.max(sp.t0, lostAt ?? end) : sp.t1,
       color,
       label: barLabel(ls, values),
       open: open ? 'right' : undefined,
+      ...(lostAt !== undefined ? { lost: true } : {}),
       level: 0,
       stream: sp.beginStream,
       seq: sp.beginSeq,
@@ -700,6 +736,20 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
     if (frame) {
       if (w.rows) for (const r of w.rows) model.frames.push(r.time);
       else if (w.bins) binTimes(w.bins).forEach((t) => model.frames.push(t));
+      // The frames count as records, as the Table counts them; under a
+      // level or text filter only those it lets through
+      const fs = plan.sites.get(w.stream);
+      const counted = !plan.countedFrames || plan.countedFrames.has(w.stream);
+      if (!counted) continue;
+      if (w.rows)
+        model.frameRecords =
+          (model.frameRecords ?? 0) +
+          w.rows.filter(
+            (r) =>
+              r.time >= t0 && r.time <= t1 && (!fs || rowMatches(match, fs, r.level, r.values)),
+          ).length;
+      else if (w.bins && !filtering(match))
+        model.frameRecords = (model.frameRecords ?? 0) + sumBins(w.bins);
       continue;
     }
     if (!ls) continue;
@@ -826,6 +876,13 @@ export function buildTimeline(plan: LanePlan, input: TimelineInput): TimelineMod
 export function baseOf(row: string): string {
   const i = row.indexOf('=');
   return i < 0 ? row : row.slice(0, i);
+}
+
+// The records a stream's bins count
+function sumBins(b: Binned): number {
+  let n = 0;
+  for (let i = 0; i < b.counts.length; i++) n += b.counts[i];
+  return n;
 }
 
 // The start of each non-empty bin
@@ -1397,10 +1454,10 @@ export async function fetchTimeline(
 }
 
 // The records a window draws: its raw records (a state's runs, a counter's
-// points; a span once) within [t0, t1], and the records its density bins
-// stand for
+// points; a span once) within [t0, t1], the records its density bins stand
+// for, and its screen frames
 export function drawnRecords(model: TimelineModel, t0: number, t1: number): number {
-  let n = 0;
+  let n = model.frameRecords ?? 0;
   for (const it of model.items)
     if (it.type === 'density') n += it.count ?? 0;
     else if (it.time >= t0 && it.time <= t1) n++;
