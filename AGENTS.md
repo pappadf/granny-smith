@@ -233,7 +233,9 @@ to not break this rule in the first place.
 - Memory logpoints are implemented without slowing the fast path: covered pages are zeroed in the
   SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
 - Bus-error / exception trace ring is always on; dump with `machine.debug.exceptions [filter]`,
-  stream live as `exception` events with `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc601`, `ppc604`, `ppc750`)
+  stream live as `exception` events (a 68K bus or address error as a `fault` event, with the access) with
+  `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc601`, `ppc604`, `ppc750`; the three PowerPC
+  classes share one gate)
 
 **Watchpoints (`machine.debug.watchpoints`):** a memory logpoint that **stops** the machine
 after the instruction that makes the access, instead of logging:
