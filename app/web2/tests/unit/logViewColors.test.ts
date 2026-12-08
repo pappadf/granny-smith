@@ -54,12 +54,21 @@ describe('stable value colours', () => {
     // A dictionary's values never share a slot, and keep it
     const phases = domain.values.get('phase')!.map((v) => slot('phase', v));
     expect(new Set(phases).size).toBe(phases.length);
+    // A field of up to ten values takes the palette's first, most distinct ten
+    const dict = domain.values.get('phase')!;
     expect(slot('phase', 'command')).toBe(
-      assignSlots(domain.values.get('phase')!, 20).get('command'),
+      assignSlots(dict, dict.length <= 10 ? 10 : 20).get('command'),
     );
+    if (dict.length <= 10) expect(phases.every((p) => p < 10)).toBe(true);
     // A number outside any dictionary: by its value, neighbours apart
     expect(slot('status', '0x00')).not.toBe(slot('status', '0x02'));
     expect(slot('status', '0x00')).toBe(slot('status', '0x00'));
+    // Text outside any dictionary: a free slot on first sight, kept after
+    const names = ['FileMgr', 'Finder', 'Idle', 'Server', 'SlideShow'];
+    const first = names.map((v) => slot('task', v));
+    expect(new Set(first).size).toBe(names.length);
+    expect(first.every((s) => s < 10)).toBe(true);
+    expect(names.map((v) => slot('task', v))).toEqual(first);
   });
 
   it('draws the same value in the same colour in two windows', () => {

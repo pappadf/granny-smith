@@ -189,7 +189,9 @@ function domainSlots(
   let out = byN.get(n);
   if (!out) {
     const values = new Map<string, Map<string, number>>();
-    for (const [field, dict] of domain.values) values.set(field, assignSlots(dict, n));
+    // A field of few values takes the palette's first, most distinct, ten
+    for (const [field, dict] of domain.values)
+      values.set(field, assignSlots(dict, dict.length <= BASE_SLOTS ? Math.min(n, BASE_SLOTS) : n));
     out = { values, lanes: assignSlots(domain.lanes, n) };
     byN.set(n, out);
   }
@@ -203,11 +205,39 @@ export function valueSlot(domain: ColorDomain, key: string, n: number): number {
   const i = key.indexOf('\u0001');
   const field = i < 0 ? '' : key.slice(0, i);
   const value = i < 0 ? key : key.slice(i + 1);
-  const hit = domainSlots(domain, n).values.get(field)?.get(value);
+  const known = domainSlots(domain, n).values.get(field);
+  const hit = known?.get(value);
   if (hit !== undefined) return hit;
   const num = value.trim() === '' ? NaN : Number(value);
   if (Number.isInteger(num)) return (((num + stableHash(field)) % n) + n) % n;
-  return stableHash(key) % n;
+  return seenSlot(field, value, known, n);
+}
+
+// The palette's first slots, the most distinct of its colours
+const BASE_SLOTS = 10;
+
+// Slots given to a field's text values outside its dictionary (a
+// logpoint's task names): each the next free one, most distinct first, on
+// first sight, kept for the session so a value's colour never changes
+const seenSlots = new Map<string, Map<string, number>>();
+
+// A text value's slot outside its field's dictionary
+function seenSlot(
+  field: string,
+  value: string,
+  known: Map<string, number> | undefined,
+  n: number,
+): number {
+  let mine = seenSlots.get(field);
+  if (!mine) seenSlots.set(field, (mine = new Map()));
+  const had = mine.get(value);
+  if (had !== undefined && had < n) return had;
+  const used = new Set([...(known?.values() ?? []), ...mine.values()]);
+  let slot = -1;
+  for (let i = 0; i < n && slot < 0; i++) if (!used.has(i)) slot = i;
+  if (slot < 0) slot = stableHash(`${field}\u0001${value}`) % n;
+  mine.set(value, slot);
+  return slot;
 }
 
 // The colours of a scene's values and lanes
