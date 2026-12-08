@@ -12,7 +12,7 @@
 #include "system.h"
 #include "system_internal.h"
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(machine);
 
 // Base of the ROM image inside the RAM+ROM allocation.
 static uint8_t *overlay_rom_data(const m68k_board_overlay_t *ov) {
@@ -106,7 +106,7 @@ static uint32_t overlay_read32(void *ctx, uint32_t offset) {
 static void overlay_write8(void *ctx, uint32_t offset, uint8_t value) {
     (void)value;
     m68k_board_overlay_drop((m68k_board_overlay_t *)ctx); // a write also triggers the switch
-    LOG(2, "ROM aperture write $%X ignored", offset);
+    LOG(1, "ROM aperture write $%X ignored", offset);
 }
 
 static void overlay_write16(void *ctx, uint32_t offset, uint16_t value) {

@@ -43,7 +43,7 @@ static const class_desc_t floppy_controller_class;
 #include "image_capture.h"
 #include "media_ejected.h"
 
-LOG_USE_CATEGORY_NAME("floppy");
+LOG_SHARED(floppy, .role = "floppy_controller", .classes = {"iwm", "swim", "swim3", "new_age"});
 
 // ============================================================================
 // Shared IWM Core Functions (used by both IWM and SWIM code paths)
@@ -55,13 +55,13 @@ static void floppy_step_settle_callback(void *source, uint64_t data) {
     int drive_index = (int)data;
 
     if (drive_index < 0 || drive_index >= NUM_DRIVES) {
-        LOG(1, "Drive %d: Invalid drive in step settle callback", drive_index);
+        LOG_OBJ(floppy->object, 0, "Drive %d: Invalid drive in step settle callback", drive_index);
         return;
     }
 
     // /STEP now returns 1 (settled)
     floppy->drives[drive_index].step_settle_count = 0;
-    LOG(5, "Drive %d: Step settle complete", drive_index);
+    LOG_OBJ(floppy->object, 5, "Drive %d: Step settle complete", drive_index);
 }
 
 // Callback invoked when motor speed settle period completes after a zone change
@@ -73,7 +73,7 @@ static void floppy_speed_settle_callback(void *source, uint64_t data) {
         return;
 
     floppy->drives[drive_index].speed_settling = false;
-    LOG(5, "Drive %d: Speed settle complete", drive_index);
+    LOG_OBJ(floppy->object, 5, "Drive %d: Speed settle complete", drive_index);
 }
 
 // The drive the IWM SELECT line selects, or NULL when it reaches no drive
@@ -145,7 +145,7 @@ static void floppy_drive_seek(floppy_t *floppy, unsigned drv, bool outward, int 
     drive->write_hdr_start = -1; // a seek abandons any sector mid-write
 
     if (!model_settle) {
-        LOG(4, "Drive %u: seek %s %d -> track %d", drv, outward ? "out" : "in", count, track);
+        LOG_OBJ(floppy->object, 4, "Drive %u: seek %s %d -> track %d", drv, outward ? "out" : "in", count, track);
         return;
     }
 
@@ -158,10 +158,10 @@ static void floppy_drive_seek(floppy_t *floppy, unsigned drv, bool outward, int 
         drive->speed_settling = true;
         remove_event_by_data(floppy->scheduler, floppy->ev_speed_settle, (uint64_t)drv);
         scheduler_new_cpu_event(floppy->scheduler, floppy->ev_speed_settle, (uint64_t)drv, 0, SPEED_SETTLE_TIME_NS);
-        LOG(1, "Drive %u: Step track %d ZONE CHANGE (%d->%d RPM), speed_settling=1", drv, drive->track, old_rpm,
-            iwm_track_rpm(drive->track));
+        LOG_OBJ(floppy->object, 2, "Drive %u: Step track %d ZONE CHANGE (%d->%d RPM), speed_settling=1", drv,
+                drive->track, old_rpm, iwm_track_rpm(drive->track));
     }
-    LOG(3, "Drive %u: Step to track %d (%s)", drv, drive->track, outward ? "outward" : "inward");
+    LOG_OBJ(floppy->object, 3, "Drive %u: Step to track %d (%s)", drv, drive->track, outward ? "outward" : "inward");
 }
 
 // Sets a drive's motor, for every controller.
@@ -181,7 +181,7 @@ static void floppy_drive_motor(floppy_t *floppy, unsigned drv, bool on, bool mod
 
     if (!model_spinup) {
         if (was_off == on) // i.e. the latch actually changed
-            LOG(4, "Drive %u: motor %s", drv, on ? "on" : "off");
+            LOG_OBJ(floppy->object, 2, "Drive %u: motor %s", drv, on ? "on" : "off");
         return;
     }
 
@@ -196,13 +196,13 @@ static void floppy_drive_motor(floppy_t *floppy, unsigned drv, bool on, bool mod
         // run.
         remove_event_by_data(floppy->scheduler, spinup, (uint64_t)drv);
         scheduler_new_cpu_event(floppy->scheduler, spinup, (uint64_t)drv, 0, MOTOR_SPINUP_TIME_NS);
-        LOG(2, "Drive %u: Motor ON (spinning up)", drv);
+        LOG_OBJ(floppy->object, 2, "Drive %u: Motor ON (spinning up)", drv);
     } else if (!was_off && !on) {
         drive->motor_spinning_up = false;
         remove_event_by_data(floppy->scheduler, spinup, (uint64_t)drv);
-        LOG(2, "Drive %u: Motor OFF", drv);
+        LOG_OBJ(floppy->object, 2, "Drive %u: Motor OFF", drv);
     } else {
-        LOG(4, "Drive %u: Motor %s (no change)", drv, drive->motoron ? "off" : "on");
+        LOG_OBJ(floppy->object, 4, "Drive %u: Motor %s (no change)", drv, drive->motoron ? "off" : "on");
     }
 }
 
@@ -333,8 +333,8 @@ int floppy_disk_status_at(floppy_t *floppy, int drv, uint8_t lines, bool peek) {
             ret = iwm_tach_signal(floppy->scheduler, drive, floppy->pwm_rpm, &tach_reason);
             desc = "/TACH";
         }
-        LOG(6, "Drive %d: Reading %s = %d (ism=%d ism_mode=0x%02X in_ism=%d track=%d)", drv, desc, ret, ism_index,
-            floppy->ism_mode, floppy->in_ism_mode, drive->track);
+        LOG_OBJ(floppy->object, 6, "Drive %d: Reading %s = %d (ism=%d ism_mode=0x%02X in_ism=%d track=%d)", drv, desc,
+                ret, ism_index, floppy->ism_mode, floppy->in_ism_mode, drive->track);
         return ret;
     }
     case 0x0C: // RDDATA: data from side 1
@@ -366,9 +366,9 @@ int floppy_disk_status_at(floppy_t *floppy, int drv, uint8_t lines, bool peek) {
         break;
     }
 
-    LOG(6, "Drive %d: Reading %s = %d", drv, desc, ret);
-    LOG(8, "  detail: key=0x%02X ca0=%d ca1=%d ca2=%d sel=%d dirtn=%d motoron=%d track=%d", key, ca0, ca1, ca2,
-        floppy->sel, drive->dirtn ? 1 : 0, drive->motoron ? 1 : 0, drive->track);
+    LOG_OBJ(floppy->object, 6, "Drive %d: Reading %s = %d", drv, desc, ret);
+    LOG_OBJ(floppy->object, 8, "  detail: key=0x%02X ca0=%d ca1=%d ca2=%d sel=%d dirtn=%d motoron=%d track=%d", key,
+            ca0, ca1, ca2, floppy->sel, drive->dirtn ? 1 : 0, drive->motoron ? 1 : 0, drive->track);
 
     return ret;
 }
@@ -400,9 +400,9 @@ void floppy_disk_control(floppy_t *floppy) {
         if (IWM_CA1(floppy)) {
             // EJECT (CA0=1, CA1=1, CA2=1)
             if (IWM_CA2(floppy)) {
-                LOG(1, "Drive %d: Eject requested", drv);
+                LOG_OBJ(floppy->object, 2, "Drive %d: Eject requested", drv);
                 floppy_drive_eject(floppy, (unsigned)drv);
-                LOG(1, "Drive %d: Ejected", drv);
+                LOG_OBJ(floppy->object, 2, "Drive %d: Ejected", drv);
             }
         } else {
             // STEP (CA0=1, CA1=0, CA2=0)
@@ -417,7 +417,7 @@ void floppy_disk_control(floppy_t *floppy) {
         } else {
             // DIRTN (CA0=0, CA1=0): CA2 sets direction
             drive->dirtn = IWM_CA2(floppy);
-            LOG(4, "Drive %d: Direction = %s", drv, drive->dirtn ? "outward" : "inward");
+            LOG_OBJ(floppy->object, 4, "Drive %d: Direction = %s", drv, drive->dirtn ? "outward" : "inward");
         }
     }
 }
@@ -428,12 +428,12 @@ void floppy_motor_spinup_callback(void *source, uint64_t data) {
     int drive_index = (int)data;
 
     if (drive_index < 0 || drive_index >= NUM_DRIVES) {
-        LOG(1, "Drive %d: Invalid drive in spin-up callback", drive_index);
+        LOG_OBJ(floppy->object, 0, "Drive %d: Invalid drive in spin-up callback", drive_index);
         return;
     }
 
     floppy->drives[drive_index].motor_spinning_up = false;
-    LOG(3, "Drive %d: Motor spin-up complete, now ready", drive_index);
+    LOG_OBJ(floppy->object, 2, "Drive %d: Motor spin-up complete, now ready", drive_index);
 }
 
 // The IWM state lines an access at `offset` leaves (even=clear, odd=set)
@@ -450,7 +450,7 @@ void floppy_update_iwm_lines(floppy_t *floppy, int offset) {
     uint8_t prev = floppy->iwm_lines;
     floppy->iwm_lines = iwm_lines_after(prev, offset);
 
-    LOG(7, "IWM line: offset=%d prev=0x%02X now=0x%02X", offset, prev, floppy->iwm_lines);
+    LOG_OBJ(floppy->object, 7, "IWM line: offset=%d prev=0x%02X now=0x%02X", offset, prev, floppy->iwm_lines);
 
     // Fire disk control only on LSTRB rising edge (0→1 transition).
     // On real IWM hardware, commands are latched on the LSTRB strobe,
@@ -498,7 +498,7 @@ static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
     // the scheduler and continues, which turns a wrong guest instruction into
     // an emulator hang.
     if (q6 && q7 && !peek)
-        LOG(2, "IWM: read of the write-only mode register (Q6=Q7=1)");
+        LOG_OBJ(floppy->object, 1, "IWM: read of the write-only mode register (Q6=Q7=1)");
 
     // Read status register: Q6=1, Q7=0
     if (q6 && !q7) {
@@ -507,21 +507,22 @@ static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
             status |= IWM_STATUS_ENABLE;
         if (floppy_disk_status_at(floppy, drv, lines, peek))
             status |= IWM_STATUS_SENSE;
-        LOG(8, "  status=0x%02X (enable=%d mode=0x%02X)", status, enable ? 1 : 0, floppy->mode & IWM_STATUS_MODE);
+        LOG_OBJ(floppy->object, 8, "  status=0x%02X (enable=%d mode=0x%02X)", status, enable ? 1 : 0,
+                floppy->mode & IWM_STATUS_MODE);
         return status;
     }
 
     // Read handshake register: Q6=0, Q7=1
     if (!q6 && q7) {
         uint8_t hdshk = IWM_HDSHK_RES | IWM_HDSHK_WRITE | IWM_HDSHK_WB_EMTPY;
-        LOG(6, "Drive %d: Reading handshake = 0x%02X", drv, hdshk);
+        LOG_OBJ(floppy->object, 6, "Drive %d: Reading handshake = 0x%02X", drv, hdshk);
         return hdshk;
     }
 
     // Read data register: Q6=0, Q7=0
     if (!q6 && !q7) {
         if (!(floppy->mode & IWM_MODE_ASYNC)) {
-            LOG(6, "Drive %d: Sync read mode not implemented = 0x00", drv);
+            LOG_OBJ(floppy->object, 6, "Drive %d: Sync read mode not implemented = 0x00", drv);
             return 0;
         }
 
@@ -533,16 +534,16 @@ static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
                 uint8_t val = floppy->iwm_latch_valid ? floppy->iwm_write_latch : 0xFF;
                 if (!peek)
                     floppy->iwm_latch_valid = false;
-                LOG(6, "Drive %d: Reading data (disabled) echo = 0x%02X", drv, val);
+                LOG_OBJ(floppy->object, 6, "Drive %d: Reading data (disabled) echo = 0x%02X", drv, val);
                 return val;
             }
-            LOG(6, "Drive %d: Reading data (disabled) = 0xFF", drv);
+            LOG_OBJ(floppy->object, 6, "Drive %d: Reading data (disabled) = 0xFF", drv);
             return 0xFF;
         }
 
         image_t *disk = floppy_cabled_disk(floppy, drv);
         if (!disk) {
-            LOG(6, "Drive %d: Reading data (no disk) = 0x00", drv);
+            LOG_OBJ(floppy->object, 6, "Drive %d: Reading data (no disk) = 0x00", drv);
             return 0x00;
         }
 
@@ -557,7 +558,7 @@ static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
             // these should differ at all is an open question -- preserved
             // per-variant rather than guessed.
             uint8_t no_data = (floppy->type == FLOPPY_TYPE_SWIM) ? 0x00 : 0xFF;
-            LOG(5, "Drive %d: No GCR track data (MFM disk or alloc failure)", drv);
+            LOG_OBJ(floppy->object, 5, "Drive %d: No GCR track data (MFM disk or alloc failure)", drv);
             return no_data;
         }
 
@@ -585,13 +586,14 @@ static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
                 if (drive->offset >= (int)trk_len)
                     data = iwm_read_index(floppy, drive, disk, &trk_len);
                 if (byte & 0x80) {
-                    LOG(8, "Drive %d: Reading data track=%d side=%d offset=%d = 0x%02X", drv, drive->track, floppy->sel,
-                        drive->offset, byte);
+                    LOG_OBJ(floppy->object, 8, "Drive %d: Reading data track=%d side=%d offset=%d = 0x%02X", drv,
+                            drive->track, floppy->sel, drive->offset, byte);
                     return byte;
                 }
-                LOG(9, "Drive %d: Skipping MSB=0 byte 0x%02X at offset %d", drv, byte, drive->offset - 1);
+                LOG_OBJ(floppy->object, 9, "Drive %d: Skipping MSB=0 byte 0x%02X at offset %d", drv, byte,
+                        drive->offset - 1);
             }
-            LOG(6, "Drive %d: No valid GCR byte found on track", drv);
+            LOG_OBJ(floppy->object, 6, "Drive %d: No valid GCR byte found on track", drv);
             return 0x00;
         }
 
@@ -599,15 +601,15 @@ static uint8_t iwm_reg_read(floppy_t *floppy, uint32_t offset, bool peek) {
         uint8_t ret = data[drive->offset++];
         if (drive->offset >= (int)trk_len)
             iwm_read_index(floppy, drive, disk, &trk_len);
-        LOG(8, "Drive %d: Reading data track=%d side=%d offset=%d = 0x%02X", drv, drive->track, floppy->sel,
-            drive->offset, ret);
+        LOG_OBJ(floppy->object, 8, "Drive %d: Reading data track=%d side=%d offset=%d = 0x%02X", drv, drive->track,
+                floppy->sel, drive->offset, ret);
         return ret;
     }
 
     // Every Q6/Q7 combination is handled above; this is unreachable.  Open bus
     // rather than an assert, for the same reason as the cases above.
     if (!peek)
-        LOG(2, "IWM: unhandled register read (lines=0x%02X)", lines);
+        LOG_OBJ(floppy->object, 1, "IWM: unhandled register read (lines=0x%02X)", lines);
     return 0xFF;
 }
 
@@ -643,7 +645,7 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
 
         uint8_t *data = iwm_track_data(drive, floppy->disk[drv], floppy->sel, floppy->scheduler);
         if (!data) {
-            LOG(1, "Drive %d: Write failed - no track data", drv);
+            LOG_OBJ(floppy->object, 0, "Drive %d: Write failed - no track data", drv);
             return;
         }
 
@@ -662,21 +664,21 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         // head.  Storing it here put raw nibbles into the cache (and the
         // checkpoint's residue) of a disk the guest cannot write.
         if (!image_is_writable(floppy->disk[drv])) {
-            LOG(5, "Drive %d: write to a write-protected disk dropped (track=%d offset=%d)", drv, drive->track,
-                drive->offset);
+            LOG_OBJ(floppy->object, 5, "Drive %d: write to a write-protected disk dropped (track=%d offset=%d)", drv,
+                    drive->track, drive->offset);
             if ((size_t)++drive->offset >= trk_len_w)
                 drive->offset = 0;
             return;
         }
         data[drive->offset++] = byte;
-        LOG(8, "Drive %d: Writing data track=%d side=%d offset=%d = 0x%02X", drv, drive->track, floppy->sel,
-            drive->offset - 1, byte);
+        LOG_OBJ(floppy->object, 8, "Drive %d: Writing data track=%d side=%d offset=%d = 0x%02X", drv, drive->track,
+                floppy->sel, drive->offset - 1, byte);
 
         floppy_track_t *trk = &drive->tracks[floppy->sel][drive->track];
         trk->weak = false; // written into: its last draw stays, with the guest's bytes
         if (!trk->modified) {
             trk->modified = true;
-            LOG(5, "Drive %d: Track %d side %d marked dirty", drv, drive->track, floppy->sel);
+            LOG_OBJ(floppy->object, 3, "Drive %d: Track %d side %d marked dirty", drv, drive->track, floppy->sel);
         }
 
         // Per-sector write-through: the byte just written may have completed
@@ -693,7 +695,7 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         if (floppy->type == FLOPPY_TYPE_SWIM && floppy_swim_mode_write_hook(floppy, byte))
             return;
         floppy->mode = byte;
-        LOG(4, "IWM: Mode register = 0x%02X", byte);
+        LOG_OBJ(floppy->object, 4, "IWM: Mode register = 0x%02X", byte);
     }
 }
 
@@ -715,23 +717,24 @@ void floppy_set_pwm_rpm(floppy_t *floppy, double rpm) {
 // Sets the VIA-driven SEL signal for head selection
 void floppy_set_sel_signal(floppy_t *floppy, bool sel) {
     if (!floppy) {
-        LOG(4, "SEL signal -> %s (deferred, no floppy)", sel ? "high" : "low");
+        LOG_OBJ(NULL, 4, "SEL signal -> %s (deferred, no floppy)", sel ? "high" : "low");
         return;
     }
 
     if (floppy->type == FLOPPY_TYPE_SWIM) {
         // SWIM has additional logging and side-latching behavior
         if (sel != floppy->sel)
-            LOG(3, "SEL signal changed: %s -> %s (ISM=%d Setup=0x%02X Mode=0x%02X)", floppy->sel ? "high" : "low",
-                sel ? "high" : "low", floppy->in_ism_mode, floppy->ism_setup, floppy->ism_mode);
+            LOG_OBJ(floppy->object, 4, "SEL signal changed: %s -> %s (ISM=%d Setup=0x%02X Mode=0x%02X)",
+                    floppy->sel ? "high" : "low", sel ? "high" : "low", floppy->in_ism_mode, floppy->ism_setup,
+                    floppy->ism_mode);
         else
-            LOG(6, "SEL signal: %s (no change)", sel ? "high" : "low");
+            LOG_OBJ(floppy->object, 6, "SEL signal: %s (no change)", sel ? "high" : "low");
         floppy->sel = sel;
         // Only update the current drive's data side when not actively reading/writing
         if (!IWM_ENABLE(floppy) && selected_drive(floppy))
             floppy_drive_latch_side(floppy, (unsigned)DRIVE_INDEX(floppy), sel);
     } else {
-        LOG(6, "SEL signal: %s -> %s", floppy->sel ? "high" : "low", sel ? "high" : "low");
+        LOG_OBJ(floppy->object, 6, "SEL signal: %s -> %s", floppy->sel ? "high" : "low", sel ? "high" : "low");
         floppy->sel = sel;
     }
 }
@@ -757,7 +760,7 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
         return -1;
 
     if (floppy->disk[drive] != NULL) {
-        LOG(2, "Drive %d: Insert failed - disk already present", drive);
+        LOG_OBJ(floppy->object, 1, "Drive %d: Insert failed - disk already present", drive);
         return -1;
     }
 
@@ -766,8 +769,8 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     // floppy images by size: 400K, 800K, 720K and 1440K).
     floppy_media_t media;
     if (disk && !floppy_media_from_image(disk, &media)) {
-        LOG(1, "Drive %d: Insert refused - '%s' is not a floppy-sized image", drive,
-            image_get_filename(disk) ? image_get_filename(disk) : "<unnamed>");
+        LOG_OBJ(floppy->object, 1, "Drive %d: Insert refused - '%s' is not a floppy-sized image", drive,
+                image_get_filename(disk) ? image_get_filename(disk) : "<unnamed>");
         return -1;
     }
 
@@ -785,8 +788,8 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     // something writes a format.
     floppy->drives[drive].cur_format_known = false;
     const char *name = disk ? image_get_filename(disk) : NULL;
-    LOG(1, "Drive %d: Inserted disk '%s' (writable=%d)", drive, name ? name : "<unnamed>",
-        disk ? image_is_writable(disk) : 0);
+    LOG_OBJ(floppy->object, 2, "Drive %d: Inserted disk '%s' (writable=%d)", drive, name ? name : "<unnamed>",
+            disk ? image_is_writable(disk) : 0);
 
     return 0;
 }
@@ -830,7 +833,7 @@ void floppy_media_set_format(floppy_t *floppy, unsigned drive, floppy_format_t f
     floppy_drive_t *d = &floppy->drives[drive];
     if (d->cur_format_known && d->cur_format == (int)format)
         return;
-    LOG(3, "Drive %u: medium now carries format %d", drive, (int)format);
+    LOG_OBJ(floppy->object, 2, "Drive %u: medium now carries format %d", drive, (int)format);
     d->cur_format = (int)format;
     d->cur_format_known = true;
     // The GCR cache holds nibbles of the OLD format.
@@ -969,14 +972,14 @@ static size_t floppy_residue_max(image_t *img, int t, bool other_capture) {
 // controller is rejected too.
 static bool floppy_restored_state_valid(const floppy_t *floppy, floppy_type_t built_type) {
     if (floppy->type != built_type) {
-        LOG(0, "Floppy restore: the block is a type %d controller's, this one is type %d", (int)floppy->type,
-            (int)built_type);
+        LOG_OBJ(floppy->object, 0, "Floppy restore: the block is a type %d controller's, this one is type %d",
+                (int)floppy->type, (int)built_type);
         return false;
     }
     if (floppy->ism_fifo_count > ISM_FIFO_SIZE || floppy->mfm_buf_len > MFM_SECTOR_BUF_SIZE ||
         floppy->mfm_buf_pos > floppy->mfm_buf_len) {
-        LOG(0, "Floppy restore: SWIM FIFO %u or sector buffer %u/%u is not valid", floppy->ism_fifo_count,
-            floppy->mfm_buf_pos, floppy->mfm_buf_len);
+        LOG_OBJ(floppy->object, 0, "Floppy restore: SWIM FIFO %u or sector buffer %u/%u is not valid",
+                floppy->ism_fifo_count, floppy->mfm_buf_pos, floppy->mfm_buf_len);
         return false;
     }
     // ism_write_pos and ism_param_idx need no check: every use of the first
@@ -986,7 +989,7 @@ static bool floppy_restored_state_valid(const floppy_t *floppy, floppy_type_t bu
 }
 
 // The same for a drive's block: its head state.
-static bool floppy_drive_restored_state_valid(const floppy_drive_t *drv, int d) {
+static bool floppy_drive_restored_state_valid(const floppy_t *floppy, const floppy_drive_t *drv, int d) {
     // Signed on purpose: iwm_track_data's GS_ASSERT checks only the upper
     // bound, and an out-of-range index into tracks[] yields a
     // floppy_track_t-shaped view of adjacent memory whose `data` is then read
@@ -997,8 +1000,9 @@ static bool floppy_drive_restored_state_valid(const floppy_drive_t *drv, int d) 
     if (drv->track < 0 || drv->track >= NUM_TRACKS || drv->offset < 0 || drv->offset > FLOPPY_TRACK_BYTES_MAX ||
         (drv->data_side != 0 && drv->data_side != 1) || drv->write_hdr_start < -1 ||
         drv->write_hdr_start > FLOPPY_TRACK_BYTES_MAX) {
-        LOG(0, "Floppy restore: drive %d head state (track %d offset %d side %d header %d) is not valid", d, drv->track,
-            drv->offset, (int)drv->data_side, drv->write_hdr_start);
+        LOG_OBJ(floppy->object, 0,
+                "Floppy restore: drive %d head state (track %d offset %d side %d header %d) is not valid", d,
+                drv->track, drv->offset, (int)drv->data_side, drv->write_hdr_start);
         return false;
     }
     return true;
@@ -1045,7 +1049,7 @@ const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_p
 floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives) {
     floppy_t *floppy = malloc(sizeof(floppy_t));
     if (!floppy) {
-        LOG(1, "Floppy: Allocation failed");
+        LOG_OBJ(NULL, 0, "Floppy: Allocation failed");
         return NULL;
     }
 
@@ -1055,7 +1059,7 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         floppy->drives[d].write_hdr_start = -1;
     floppy->type = type;
     static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
-    LOG(2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
+    LOG_OBJ(NULL, 2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
 
     floppy->scheduler = scheduler;
 
@@ -1170,7 +1174,7 @@ static void floppy_drive_load(floppy_t *floppy, int d, checkpoint_t *checkpoint)
     floppy_drive_t *drive = &floppy->drives[d];
     floppy_drive_drop_tracks(floppy, (unsigned)d);
     checkpoint_load_prefix(checkpoint, drive, floppy_drive_t);
-    if (!floppy_drive_restored_state_valid(drive, d))
+    if (!floppy_drive_restored_state_valid(floppy, drive, d))
         checkpoint_set_error(checkpoint);
 
     // A drive that held a disk has it again (the restore handed it to the
@@ -1198,10 +1202,10 @@ static void floppy_drive_load(floppy_t *floppy, int d, checkpoint_t *checkpoint)
     uint32_t now = floppy_capture_fingerprint(floppy->disk[d]);
     if (saved != now) {
         capture_changed = true;
-        LOG(0,
-            "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
-            "(CRC %08X, now %08X); %s",
-            d, saved, now, consolidated ? "its tracks come from the restored sectors" : "refusing the restore");
+        LOG_OBJ(floppy->object, 0,
+                "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
+                "(CRC %08X, now %08X); %s",
+                d, saved, now, consolidated ? "its tracks come from the restored sectors" : "refusing the restore");
         if (!consolidated)
             checkpoint_set_error(checkpoint);
     }
@@ -1226,7 +1230,8 @@ static void floppy_drive_load(floppy_t *floppy, int d, checkpoint_t *checkpoint)
             system_read_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
             size_t max = floppy_residue_max(floppy->disk[d], t, capture_changed);
             if (size == 0 || size > max) {
-                LOG(1, "Drive %d: restored track %d side %d size %u, at most %zu", d, t, s, size, max);
+                LOG_OBJ(floppy->object, 0, "Drive %d: restored track %d side %d size %u, at most %zu", d, t, s, size,
+                        max);
                 checkpoint_set_error(checkpoint);
                 break;
             }
@@ -1281,7 +1286,7 @@ void floppy_reset(floppy_t *floppy) {
         floppy_swim_bus_reset(floppy);
     }
 
-    LOG(1, "floppy_reset: controller registers cleared (media, head and VIA-driven lines kept)");
+    LOG_OBJ(floppy->object, 2, "floppy_reset: controller registers cleared (media, head and VIA-driven lines kept)");
 }
 
 void floppy_delete(floppy_t *floppy) {
@@ -1290,7 +1295,7 @@ void floppy_delete(floppy_t *floppy) {
     // Drop everything the scheduler still holds for this object before any
     // of it is torn down, so no queued event can fire into freed memory.
     scheduler_forget_source(floppy->scheduler, floppy);
-    LOG(2, "Floppy: Deleting controller");
+    LOG_OBJ(floppy->object, 2, "Floppy: Deleting controller");
 
     // Tear down per-drive entry objects (never attached), then the
     // drives collection, then the top-level node.
@@ -1477,7 +1482,7 @@ const class_desc_t *floppy_class_for(int type) {
 // --- Controller node: the live register file, per variant -------------------
 //
 // Without this the object model exposed nothing variant-specific at all, so a
-// floppy problem could only be inspected by raising a log category and reading
+// floppy problem could only be inspected by raising a class's log level and reading
 // a trace -- while AGENTS.md positions the object tree as THE debugging surface
 // and the headless shell as the primary tool.  The register files are plain
 // data and trivially exposable.

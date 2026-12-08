@@ -1,5 +1,5 @@
 // Object-model paths as the shell writes them (`machine.scsi.bus.device[3]`,
-// `log.category["scsi"]`).
+// `aevt.events["version"]`).
 
 // The path prefixes a node's path passes through, outermost first:
 // `machine.scsi.bus.device[3].image` → machine, machine.scsi, machine.scsi.bus,

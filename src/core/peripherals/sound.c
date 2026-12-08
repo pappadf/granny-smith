@@ -18,7 +18,7 @@
 #include "system_internal.h"
 #include "value.h"
 
-LOG_USE_CATEGORY_NAME("sound");
+LOG_CLASS(pwm_sound, .role = "sound");
 
 // Forward declaration — class descriptor is at the bottom of the file but
 // sound_init / sound_delete reference it.
@@ -135,13 +135,13 @@ void sound_volume(sound_t *sound, unsigned int volume) {
 // Enables or disables the sound output
 void sound_enable(sound_t *sound, bool enabled) {
     if (sound->enabled && !enabled) {
-        LOG(2, "sound disabled");
+        LOG_OBJ(sound->object, 2, "sound disabled");
         sound->enabled = false;
         sound_flush(sound); // deliver any tail frames before going quiet
         return;
     }
     if (!sound->enabled && enabled)
-        LOG(2, "sound enabled");
+        LOG_OBJ(sound->object, 2, "sound enabled");
 
     sound->enabled = enabled;
 }

@@ -48,7 +48,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("scripts");
+LOG_USE_CLASS(sym53c825);
+
+// A SCRIPTS run, from the start to the interrupt that halts it (yields in
+// between are part of it): the parent of the bus commands it starts
+LOG_EVENT_EX(sym_ev_run, sym53c825, 3, "run", LOG_BEGIN, (.doc = "SCRIPTS run from its start until it halts"),
+             "SCRIPTS run ch{channel} from DSP={dsp}", F_U8(channel), F_X32(dsp))
+LOG_EVENT_EX(sym_ev_halt, sym53c825, 3, "halt", LOG_END, (.doc = "The interrupt that halted a SCRIPTS run"),
+             "halt dstat={dstat} sist0={sist0} sist1={sist1} DSP={dsp}", F_X8(dstat), F_X8(sist0), F_X8(sist1),
+             F_X32(dsp))
+
+// Closes the SCRIPTS run's span when the engine has halted
+static void log_run_halted(sym53c8xx_t *s);
 
 // ============================================================
 // Host-memory access as a bus master
@@ -168,6 +179,7 @@ void sym53c8xx_raise_dma(sym53c8xx_t *s, uint8_t dstat_bits) {
     // single-step path stops the engine itself before raising SSI, so this
     // covers the rest.
     s->running = false;
+    log_run_halted(s);
     sym53c8xx_update_irq(s);
 }
 
@@ -180,6 +192,8 @@ void sym53c8xx_raise_scsi(sym53c8xx_t *s, uint8_t sist0_bits, uint8_t sist1_bits
     // interrupts are nonfatal."  Everything else stops SCRIPTS.
     if ((sist0_bits & (uint8_t)~SYM825_SIST0_NONFATAL) || (sist1_bits & (uint8_t)~SYM825_SIST1_NONFATAL))
         s->running = false;
+    if (!s->running)
+        log_run_halted(s);
     sym53c8xx_update_irq(s);
 }
 
@@ -269,14 +283,15 @@ static void msgout_complete(sym53c8xx_t *s) {
     if (r.sdtr) {
         s->sync_period = r.period;
         s->sync_offset = r.offset;
-        LOG(3, "ch%d: SDTR agreed, period=%u offset=%u", s->channel, s->sync_period, s->sync_offset);
+        LOG_OBJ(s->dev->object, 2, "ch%d: SDTR agreed, period=%u offset=%u", s->channel, s->sync_period,
+                s->sync_offset);
     }
     if (r.wdtr) {
         s->wide = r.wide ? 1u : 0u;
-        LOG(3, "ch%d: WDTR agreed, %s transfers", s->channel, s->wide ? "16-bit" : "8-bit");
+        LOG_OBJ(s->dev->object, 2, "ch%d: WDTR agreed, %s transfers", s->channel, s->wide ? "16-bit" : "8-bit");
     }
     if (r.rejected)
-        LOG(3, "ch%d: MESSAGE REJECT from initiator", s->channel);
+        LOG_OBJ(s->dev->object, 3, "ch%d: MESSAGE REJECT from initiator", s->channel);
     s->msgout_pending = 0;
 }
 
@@ -398,7 +413,7 @@ static uint32_t block_move_bytes(sym53c8xx_t *s, uint8_t phase, uint32_t addr, u
             sym53c8xx_read_block(s, addr + moved, buf, chunk);
             for (uint32_t i = 0; i < chunk; i++) {
                 if (!scsi_msg_collect(&s->msg, buf[i]))
-                    LOG(2, "ch%d: message-out overflow (byte $%02X dropped)", s->channel, buf[i]);
+                    LOG_OBJ(s->dev->object, 1, "ch%d: message-out overflow (byte $%02X dropped)", s->channel, buf[i]);
             }
             moved += chunk;
             break;
@@ -503,7 +518,7 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     }
 
     if (!s->connected || !s->bus) {
-        LOG(1, "ch%d: Block Move with no connection", s->channel);
+        LOG_OBJ(s->dev->object, 1, "ch%d: Block Move with no connection", s->channel);
         sym53c8xx_raise_dma(s, SYM825_DSTAT_IID);
         return;
     }
@@ -516,7 +531,8 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         set_dbc(s, count);
         set_reg32(s, SYM825_DNAD, addr);
         set_reg32(s, SYM825_DSP, reg32(s, SYM825_DSP) - 8u);
-        LOG(3, "ch%d: phase mismatch — script wants %u, target presents %u", s->channel, want, s->phase);
+        LOG_OBJ(s->dev->object, 4, "ch%d: phase mismatch — script wants %u, target presents %u", s->channel, want,
+                s->phase);
         sym53c8xx_raise_scsi(s, SYM825_SIST0_MA, 0);
         return;
     }
@@ -539,14 +555,14 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
             s->start_pending = true;
             scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_YIELD_NS);
         }
-        LOG(4, "ch%d: DATA OUT armed but target not yet asking — waiting for REQ", s->channel);
+        LOG_OBJ(s->dev->object, 4, "ch%d: DATA OUT armed but target not yet asking — waiting for REQ", s->channel);
         return;
     }
 
     // Level 2 names the host memory each transfer touches.  A bus master that
     // delivers a payload to the wrong page corrupts whatever else lives there,
     // and the only way to see that is to have the address of every move.
-    LOG(2, "ch%d: move phase %u addr $%08X count %u", s->channel, want, addr, count);
+    LOG_OBJ(s->dev->object, 4, "ch%d: move phase %u addr $%08X count %u", s->channel, want, addr, count);
 
     bool sfbr_set = false;
     uint32_t moved = block_move_bytes(s, want, addr, count, &sfbr_set);
@@ -562,7 +578,8 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     publish_phase(s);
 
     if (moved != count) {
-        LOG(3, "ch%d: short Block Move (%u of %u bytes in phase %u)", s->channel, moved, count, want);
+        LOG_OBJ(s->dev->object, 4, "ch%d: short Block Move (%u of %u bytes in phase %u)", s->channel, moved, count,
+                want);
         sym53c8xx_raise_scsi(s, SYM825_SIST0_MA, 0);
     }
 }
@@ -587,7 +604,7 @@ static void select_timeout_event(void *source, uint64_t data) {
     if (!s->select_timeout_armed)
         return;
     s->select_timeout_armed = false;
-    LOG(3, "ch%d: select timed out (target %u)", s->channel, s->reg[SYM825_SDID] & 0x0Fu);
+    LOG_OBJ(s->dev->object, 4, "ch%d: select timed out (target %u)", s->channel, s->reg[SYM825_SDID] & 0x0Fu);
     s->connected = false;
     publish_phase(s);
     s->running = false;
@@ -681,7 +698,7 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
             // left every absent target's slot armed, so each later doorbell
             // re-selected a dead target ahead of the real command, and the
             // boot deadlocked waiting for a read that was never sent.
-            LOG(3, "ch%d: select %d — arbitrating, no answer yet", s->channel, target);
+            LOG_OBJ(s->dev->object, 4, "ch%d: select %d — arbitrating, no answer yet", s->channel, target);
             s->select_timeout_armed = true;
             sym53c8xx_arm_select_timeout(s);
             return;
@@ -693,7 +710,8 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         // chip presents a virtual MESSAGE OUT until the script delivers it.
         s->msgout_pending = (insn & (1u << 24)) ? 1u : 0u;
         publish_phase(s);
-        LOG(3, "ch%d: selected target %d%s", s->channel, target, s->msgout_pending ? " with ATN" : "");
+        LOG_OBJ(s->dev->object, 4, "ch%d: selected target %d%s", s->channel, target,
+                s->msgout_pending ? " with ATN" : "");
         return;
     }
     case 1: // Wait Disconnect
@@ -725,7 +743,7 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         // engine that takes the alternate address unconditionally runs that
         // ring at the speed of the host until the watchdog stops it, and the
         // driver waiting on the interrupt never gets one.
-        LOG(4, "ch%d: Wait Reselect — parked (no SIGP)", s->channel);
+        LOG_OBJ(s->dev->object, 4, "ch%d: Wait Reselect — parked (no SIGP)", s->channel);
         set_reg32(s, SYM825_DSP, reg32(s, SYM825_DSP) - 8u);
         s->waiting_reselect = true;
         s->running = false;
@@ -751,7 +769,7 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         return;
     }
     default:
-        LOG(1, "ch%d: unimplemented I/O opcode %u", s->channel, opc);
+        LOG_OBJ(s->dev->object, 1, "ch%d: unimplemented I/O opcode %u", s->channel, opc);
         sym53c8xx_raise_dma(s, SYM825_DSTAT_IID);
         return;
     }
@@ -891,10 +909,10 @@ static void exec_transfer(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
             // its own ISTAT bit and execution continues.
             s->reg[SYM825_ISTAT] |= SYM825_ISTAT_INTF;
             sym53c8xx_update_irq(s);
-            LOG(3, "ch%d: INTFLY vector $%08X", s->channel, dsps);
+            LOG_OBJ(s->dev->object, 4, "ch%d: INTFLY vector $%08X", s->channel, dsps);
             return;
         }
-        LOG(3, "ch%d: INT vector $%08X", s->channel, dsps);
+        LOG_OBJ(s->dev->object, 4, "ch%d: INT vector $%08X", s->channel, dsps);
         sym53c8xx_raise_dma(s, SYM825_DSTAT_SIR);
         return;
     }
@@ -934,7 +952,7 @@ static void io_read_block(sym53c8xx_t *s, uint32_t addr, uint8_t *buf, uint32_t 
     for (uint32_t i = 0; i < len; i++) {
         int r = own_io_register(s, addr + i);
         if (r < 0) {
-            LOG(1, "ch%d: Memory Move from unclaimed I/O $%08X", s->channel, addr + i);
+            LOG_OBJ(s->dev->object, 1, "ch%d: Memory Move from unclaimed I/O $%08X", s->channel, addr + i);
             buf[i] = 0xFF;
         } else {
             buf[i] = sym53c8xx_reg_read(s, (uint32_t)r);
@@ -946,7 +964,7 @@ static void io_write_block(sym53c8xx_t *s, uint32_t addr, const uint8_t *buf, ui
     for (uint32_t i = 0; i < len; i++) {
         int r = own_io_register(s, addr + i);
         if (r < 0)
-            LOG(1, "ch%d: Memory Move to unclaimed I/O $%08X", s->channel, addr + i);
+            LOG_OBJ(s->dev->object, 1, "ch%d: Memory Move to unclaimed I/O $%08X", s->channel, addr + i);
         else
             sym53c8xx_reg_write(s, (uint32_t)r, buf[i], true);
     }
@@ -958,7 +976,7 @@ static void exec_memory_move(sym53c8xx_t *s, uint32_t insn, uint32_t src, uint32
     // address alignment A[1:0].  If the source and destination are not
     // aligned, then an illegal instruction interrupt occurs."
     if ((src & 3u) != (dst & 3u)) {
-        LOG(1, "ch%d: Memory Move alignment mismatch ($%08X -> $%08X)", s->channel, src, dst);
+        LOG_OBJ(s->dev->object, 1, "ch%d: Memory Move alignment mismatch ($%08X -> $%08X)", s->channel, src, dst);
         sym53c8xx_raise_dma(s, SYM825_DSTAT_IID);
         return;
     }
@@ -994,7 +1012,8 @@ static void exec_load_store(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     // address must have the same byte alignment, and the count set such
     // that it does not cross Dword boundaries."
     if (n == 0 || n > 4 || ra + n > SYM825_REGS || (ra & 3u) != (addr & 3u)) {
-        LOG(1, "ch%d: illegal Load/Store (reg $%02X, addr $%08X, %u bytes)", s->channel, ra, addr, n);
+        LOG_OBJ(s->dev->object, 1, "ch%d: illegal Load/Store (reg $%02X, addr $%08X, %u bytes)", s->channel, ra, addr,
+                n);
         sym53c8xx_raise_dma(s, SYM825_DSTAT_IID);
         return;
     }
@@ -1055,13 +1074,13 @@ static bool step(sym53c8xx_t *s) {
     uint32_t third = (type3 == 6) ? fetch32(s, pc + 8) : 0;
     set_reg32(s, SYM825_DSP, pc + ((type3 == 6) ? 12u : 8u));
     s->insn_count++;
-    LOG(5, "ch%d: $%08X: %08X %08X", s->channel, pc, insn, dsps);
+    LOG_OBJ(s->dev->object, 5, "ch%d: $%08X: %08X %08X", s->channel, pc, insn, dsps);
 
     // A selection nobody has answered yet: this instruction waits for the
     // target, so the engine waits here -- fetched, DSP past it, as the part
     // leaves it -- until the time-out reports.
     if (s->select_timeout_armed && needs_target(insn)) {
-        LOG(4, "ch%d: waiting on the selection at $%08X", s->channel, pc);
+        LOG_OBJ(s->dev->object, 4, "ch%d: waiting on the selection at $%08X", s->channel, pc);
         s->running = false;
         return false;
     }
@@ -1110,9 +1129,24 @@ static bool step(sym53c8xx_t *s) {
 // Run the engine until the script stops it.  Called from the scheduler a
 // short time after the driver asks for it — never inside the store that
 // asked (see sym53c8xx_start).
+static void log_run_halted(sym53c8xx_t *s) {
+    if (!s->op_span)
+        return;
+    log_event_end(&sym_ev_halt, s->dev ? s->dev->object : NULL, s->op_span, (unsigned)s->reg[SYM825_DSTAT],
+                  (unsigned)s->reg[SYM825_SIST0], (unsigned)s->reg[SYM825_SIST1],
+                  (unsigned)RD_LE32(&s->reg[SYM825_DSP]));
+    s->op_span = 0;
+    scsi_bus_set_op_span(s->bus, 0);
+}
+
 static void sym53c8xx_run(sym53c8xx_t *s) {
     if (!s)
         return;
+    if (!s->op_span && log_event_on(&sym_ev_run)) {
+        s->op_span = log_event(&sym_ev_run, s->dev ? s->dev->object : NULL, (unsigned)s->channel,
+                               (unsigned)RD_LE32(&s->reg[SYM825_DSP]));
+        scsi_bus_set_op_span(s->bus, s->op_span);
+    }
     s->running = true;
     s->waiting_reselect = false;
     uint32_t budget = SYM825_INSN_BUDGET;
@@ -1138,8 +1172,8 @@ static void sym53c8xx_run(sym53c8xx_t *s) {
             // passes.  Yield and resume from the same DSP a little later;
             // the start_pending guard coalesces this with any DSP write
             // the driver makes meanwhile, and an ABRT cancels it.
-            LOG(4, "ch%d: SCRIPTS yielding after %u instructions (DSP $%08X)", s->channel, SYM825_INSN_BUDGET,
-                reg32(s, SYM825_DSP));
+            LOG_OBJ(s->dev->object, 4, "ch%d: SCRIPTS yielding after %u instructions (DSP $%08X)", s->channel,
+                    SYM825_INSN_BUDGET, reg32(s, SYM825_DSP));
             s->running = false;
             if (!s->start_pending) {
                 s->start_pending = true;
@@ -1151,8 +1185,8 @@ static void sym53c8xx_run(sym53c8xx_t *s) {
         // directly), so there is no time to yield into: a program that
         // never stops gets the chip's own watchdog cause — far better than
         // taking the emulator down with the guest.
-        LOG(0, "ch%d: SCRIPTS ran %u instructions without halting; stopping (DSP $%08X)", s->channel,
-            SYM825_INSN_BUDGET, reg32(s, SYM825_DSP));
+        LOG_OBJ(s->dev->object, 0, "ch%d: SCRIPTS ran %u instructions without halting; stopping (DSP $%08X)",
+                s->channel, SYM825_INSN_BUDGET, reg32(s, SYM825_DSP));
         s->running = false;
         sym53c8xx_raise_dma(s, SYM825_DSTAT_WTD);
     }
@@ -1225,8 +1259,8 @@ void sym53c8xx_start(sym53c8xx_t *s) {
     // script_start_event directly, because a yield is the same execution
     // continuing rather than the driver restarting after an interrupt.
     if (fatal_cause_latched(s)) {
-        LOG(3, "ch%d: start ignored -- DSTAT $%02X SIST0 $%02X SIST1 $%02X not serviced yet", s->channel,
-            s->reg[SYM825_DSTAT], s->reg[SYM825_SIST0], s->reg[SYM825_SIST1]);
+        LOG_OBJ(s->dev->object, 4, "ch%d: start ignored -- DSTAT $%02X SIST0 $%02X SIST1 $%02X not serviced yet",
+                s->channel, s->reg[SYM825_DSTAT], s->reg[SYM825_SIST0], s->reg[SYM825_SIST1]);
         return;
     }
     if (!sched) {
@@ -1276,7 +1310,7 @@ void sym53c8xx_bus_reset(sym53c8xx_t *s) {
             scsi_external_release(s->bus);
         // Was scsi_reset_pin(), which reset a 5380 register file -- on a
         // machine that has no 5380.  The wire is all this card can reset.
-        scsi_bus_reset(s->bus);
+        scsi_bus_reset(s->bus, "sym53c825 SCRST");
     }
     s->connected = false;
     s->disconnect_pending = 0;

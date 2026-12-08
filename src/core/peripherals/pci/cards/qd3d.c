@@ -91,7 +91,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("qd3d");
+LOG_CLASS(qd3d);
 
 // === PCI identity ==========================================================
 #define QD3D_VENDOR_ID 0x106Bu // Apple
@@ -253,7 +253,8 @@ static bool dma_load(qd3d_t *q) {
         // Zero-length descriptors move nothing; a long run of them is a
         // list the channel has run off the end of.
         if (empty >= QD3D_MAX_EMPTY_DESCS) {
-            LOG(1, "%u empty output descriptors in a row at $%08X: channel stopped", empty, d->next);
+            LOG_OBJ(q->dev->object, 1, "%u empty output descriptors in a row at $%08X: channel stopped", empty,
+                    d->next);
             d->stopped = 1;
             break;
         }
@@ -269,12 +270,13 @@ static bool dma_load(qd3d_t *q) {
             break;
         }
         if (d->cmd != DESC_WRITE && d->cmd != DESC_SKIP) {
-            LOG(1, "bad output descriptor $%08X at $%08X: channel stopped", w0, d->next - 16);
+            LOG_OBJ(q->dev->object, 1, "bad output descriptor $%08X at $%08X: channel stopped", w0, d->next - 16);
             d->stopped = 1;
             break;
         }
         d->loaded = d->remaining != 0;
-        LOG(5, "descriptor $%08X: cmd %u, %u bytes at $%08X", d->next - 16, d->cmd, d->remaining, d->addr);
+        LOG_OBJ(q->dev->object, 5, "descriptor $%08X: cmd %u, %u bytes at $%08X", d->next - 16, d->cmd, d->remaining,
+                d->addr);
     }
     return !d->stopped;
 }
@@ -380,11 +382,11 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
     pci_dma_read(q->dev, w, rec, sizeof(rec));
     memset(o, 0, sizeof(*o));
     o->header = header;
-    if (log_would_log(log_local_category(), 6)) {
+    if (LOG_ENABLED(6)) {
         char hex[68 * 3 + 1];
         for (int i = 0; i < 68; i += 4)
             snprintf(hex + i * 2 + i / 4, 10, "%08X ", RD_BE32(rec + i));
-        LOG(6, "record at $%08X: %s", w, hex);
+        LOG_OBJ(q->dev->object, 6, "record at $%08X: %s", w, hex);
     }
     if (header & HDR_BITMAP) {
         // A 32 x 12 one-bit tile: depth, left/top, colour (twice), 12 rows
@@ -406,8 +408,8 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
         o->x13[i] = (uint16_t)(xy >> 16);
         o->y13[i] = (uint16_t)xy;
     }
-    LOG(5, "triangle $%08X: (%u,%u) (%u,%u) (%u,%u) in 13.3", header, o->x13[0], o->y13[0], o->x13[1], o->y13[1],
-        o->x13[2], o->y13[2]);
+    LOG_OBJ(q->dev->object, 5, "triangle $%08X: (%u,%u) (%u,%u) (%u,%u) in 13.3", header, o->x13[0], o->y13[0],
+            o->x13[1], o->y13[1], o->x13[2], o->y13[2]);
     if (!obj_tri_range(o))
         return false;
     float v[3][Q3_A_NATTR];
@@ -419,7 +421,7 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
         // mip footprint; v and u's top 16 bits; grey kd (1.7) and ks (0.8).
         o->kind = Q3_OBJ_TEXTURED;
         if (!tex_resolve(q, (header >> 4) & 0xFu, &o->tex_slot, &o->tex_size)) {
-            LOG(2, "textured object on unloaded page %u: dropped", (header >> 4) & 0xFu);
+            LOG_OBJ(q->dev->object, 1, "textured object on unloaded page %u: dropped", (header >> 4) & 0xFu);
             return false;
         }
         o->tex_levels = o->tex_size == 256 ? 9 : 8;
@@ -488,7 +490,7 @@ static void control_block(qd3d_t *q, uint32_t w, uint32_t *width, uint32_t *cur)
         if (op == 0)
             continue; // an empty slot
         if (op != 1) {
-            LOG(2, "control block $%08X word %d: opcode %u ($%08X) ignored", w, i, op, cmd);
+            LOG_OBJ(q->dev->object, 1, "control block $%08X word %d: opcode %u ($%08X) ignored", w, i, op, cmd);
             continue;
         }
         uint32_t rr = cmd & 0xFFu;
@@ -535,7 +537,7 @@ static void frame_walk(qd3d_t *q) {
     q3_raster_submit(q->raster, &c);
     for (uint32_t rec = q->reg[REG_GO >> 2]; rec; records++) {
         if (records >= QD3D_MAX_RECORDS) {
-            LOG(1, "control program runs past %u records: frame abandoned", QD3D_MAX_RECORDS);
+            LOG_OBJ(q->dev->object, 1, "control program runs past %u records: frame abandoned", QD3D_MAX_RECORDS);
             break;
         }
         uint32_t next = dma_word(q, rec + 4u * me);
@@ -566,17 +568,18 @@ static void frame_output(qd3d_t *q) {
     q3_raster_sync(q->raster);
     q3_target_t *t = &q->tgt;
     if (t->out_failed)
-        LOG(1, "frame %u: no memory for its output: its last scanlines are lost", q->frames);
+        LOG_OBJ(q->dev->object, 0, "frame %u: no memory for its output: its last scanlines are lost", q->frames);
     dma_begin(q, q->frame_cmdptr);
     dma_stream(q, t->out, t->out_len);
     // The list should be at its STOP now.
     if (dma_load(q))
-        LOG(1, "frame %u: control program ended with output descriptors left ($%08X)", q->frames, q->dma.next - 16);
-    if (log_would_log(log_local_category(), 3)) {
+        LOG_OBJ(q->dev->object, 1, "frame %u: control program ended with output descriptors left ($%08X)", q->frames,
+                q->dma.next - 16);
+    if (LOG_ENABLED(3)) {
         // FNV-1a over the frame's pixels: a cheap identity for comparisons
         uint32_t hash = fnv1a32(FNV1A32_INIT, t->out, t->out_len);
-        LOG(3, "frame %u: %u records, %llu objects, %llu pixels, hash %08X", q->frames, q->frame_records,
-            (unsigned long long)q->frame_objects, (unsigned long long)q->frame_pixels, hash);
+        LOG_OBJ(q->dev->object, 3, "frame %u: %u records, %llu objects, %llu pixels, hash %08X", q->frames,
+                q->frame_records, (unsigned long long)q->frame_objects, (unsigned long long)q->frame_pixels, hash);
     }
     t->out_len = 0;
 }
@@ -608,7 +611,7 @@ static void frame_cut_short(qd3d_t *q) {
 static void frame_start(qd3d_t *q) {
     frame_cut_short(q);
     if (!(q->dmactl & DMACTL_RUN))
-        LOG(2, "frame started with the output channel not running (DMACONTROL $%04X)", q->dmactl);
+        LOG_OBJ(q->dev->object, 1, "frame started with the output channel not running (DMACONTROL $%04X)", q->dmactl);
     q->frame_cmdptr = q->cmdptr;
     frame_walk(q);
     uint64_t ns = 20000 + q->frame_pixels * 50 + q->frame_objects * 100;
@@ -624,7 +627,7 @@ static void frame_start(qd3d_t *q) {
 static void internal_write(qd3d_t *q, uint32_t addr, uint32_t value) {
     if (addr < QD3D_NREGS * 4u) {
         reg_write(q, addr, value);
-        LOG(4, "reg $%02X = $%08X", addr, value);
+        LOG_OBJ(q->dev->object, 4, "reg $%02X = $%08X", addr, value);
         if (addr == REG_GO)
             frame_start(q);
     } else if (addr >= QD3D_OCACHE_BASE && addr < QD3D_OCACHE_BASE + QD3D_OCACHE_SIZE) {
@@ -637,7 +640,7 @@ static void internal_write(qd3d_t *q, uint32_t addr, uint32_t value) {
         q3_raster_sync(q->raster); // the renderer may still be reading the SRAM
         q->tex[(addr - QD3D_TEX_BASE) >> 2] = texel_store(value);
     } else {
-        LOG(2, "write to unmapped internal address $%06X = $%08X", addr, value);
+        LOG_OBJ(q->dev->object, 1, "write to unmapped internal address $%06X = $%08X", addr, value);
     }
 }
 
@@ -655,7 +658,7 @@ static void port_write(qd3d_t *q, uint32_t w) {
             q->port_addr = addr;
             q->port_state = PORT_COUNT;
         } else if (w != 0) {
-            LOG(2, "port: unexpected header $%08X ignored", w);
+            LOG_OBJ(q->dev->object, 1, "port: unexpected header $%08X ignored", w);
         }
         return;
     }
@@ -715,14 +718,14 @@ static void bar_write32(void *ctx, uint32_t off, uint32_t v) {
         port_write(q, v);
         return;
     case QD3D_DMACONTROL:
-        LOG(4, "DMACONTROL = $%04X", v);
+        LOG_OBJ(q->dev->object, 4, "DMACONTROL = $%04X", v);
         dmactl_write(q, v);
         return;
     case QD3D_DMACMDPTR:
         q->cmdptr = v;
         return;
     default:
-        LOG(2, "write to unused BAR offset +$%02X = $%08X ignored", off, v);
+        LOG_OBJ(q->dev->object, 1, "write to unused BAR offset +$%02X = $%08X ignored", off, v);
         return;
     }
 }
@@ -738,12 +741,12 @@ static uint16_t bar_read16(void *ctx, uint32_t off) {
 }
 
 static void bar_write8(void *ctx, uint32_t off, uint8_t v) {
-    LOG(2, "byte write to BAR +$%02X = $%02X ignored", off, v);
+    LOG(1, "byte write to BAR +$%02X = $%02X ignored", off, v);
     (void)ctx;
 }
 
 static void bar_write16(void *ctx, uint32_t off, uint16_t v) {
-    LOG(2, "halfword write to BAR +$%02X = $%04X ignored", off, v);
+    LOG(1, "halfword write to BAR +$%02X = $%04X ignored", off, v);
     (void)ctx;
 }
 
@@ -764,7 +767,7 @@ static bool qd3d_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, uint8
     qd3d_t *q = (qd3d_t *)dev->priv;
     if (reg == QD3D_CFG_POSITION) {
         le_lane8_set(&q->cfg_position, byte, value);
-        LOG(3, "position register = $%08X", q->cfg_position);
+        LOG_OBJ(dev->object, 4, "position register = $%08X", q->cfg_position);
         return true;
     }
     return false;
@@ -923,7 +926,7 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     q->ev_frame_done = scheduler_new_event_type(cfg->scheduler, q, "frame-done", frame_done_event);
     q->port_state = PORT_HEADER;
-    LOG(1, "seated in slot %d (revision %u, %u texels), raster backend %s", dev->slot_index, QD3D_REVISION,
+    LOG(2, "seated in slot %d (revision %u, %u texels), raster backend %s", dev->slot_index, QD3D_REVISION,
         QD3D_TEX_TEXELS, q3_raster_name(q->raster));
     return 0;
 }

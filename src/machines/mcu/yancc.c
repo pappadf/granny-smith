@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(yancc);
 
 static bool err_level(void *drv) {
     return yancc_err_irq(drv);
@@ -42,7 +42,7 @@ uint8_t yancc_read(yancc_t *y, uint32_t off, bool peek, uint32_t pc) {
     // the ROM only reads would log on every read.
     if (!peek && !(y->touched & (1ull << idx))) {
         y->touched |= 1ull << idx;
-        LOG(2, "%s read  $%04X -> $%08X (pc=%08X)", y->name, off, v, pc);
+        LOG(4, "%s read  $%04X -> $%08X (pc=%08X)", y->name, off, v, pc);
     }
     return be_lane8(v, off & 3u);
 }
@@ -51,7 +51,7 @@ void yancc_write(yancc_t *y, uint32_t off, uint8_t value, uint32_t pc) {
     uint32_t idx = (off >> 2) % YANCC_REG_COUNT;
     bool was = yancc_err_irq(y);
     be_lane8_set(&y->regs[idx], off & 3u, value);
-    LOG(2, "%s write $%04X = $%08X (pc=%08X)", y->name, off, y->regs[idx], pc);
+    LOG(4, "%s write $%04X = $%08X (pc=%08X)", y->name, off, y->regs[idx], pc);
     y->touched |= 1ull << idx;
     bool now = yancc_err_irq(y);
     // The level-7 request follows the AND of the flag and its enable.

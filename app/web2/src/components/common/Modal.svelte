@@ -16,6 +16,10 @@
     closeButton?: boolean;
     /** The accessible name when it should differ from the title. */
     label?: string;
+    /** A popover anchored under this element, without a backdrop: the page
+     *  stays usable around it (no focus trap), and a click outside it or on
+     *  the anchor closes it.  Only with `variant="popover"`. */
+    anchor?: HTMLElement | null;
     children?: Snippet;
     actions?: Snippet;
   }
@@ -27,15 +31,74 @@
     variant = 'dialog',
     closeButton = false,
     label,
+    anchor = null,
     children,
     actions,
   }: Props = $props();
+
+  // Anchored: placed under the anchor (or above it when there is more room
+  // there), kept inside the window
+  const anchored = $derived(variant === 'popover' && !!anchor);
+  let pos = $state({ top: 0, left: 0 });
+  // The gap to the anchor and to the window's edges
+  const GAP = 4;
+  const EDGE = 8;
+
+  // Where the anchored card goes: under the anchor's left edge when it fits
+  // there, otherwise on the side with more room, its height capped to that
+  // room (its body scrolls)
+  function place(): void {
+    if (!anchor || !card) return;
+    const r = anchor.getBoundingClientRect();
+    // Its natural height, uncapped
+    card.style.maxHeight = 'none';
+    const h = card.offsetHeight;
+    const w = card.offsetWidth;
+    const below = window.innerHeight - r.bottom - GAP - EDGE;
+    const above = r.top - GAP - EDGE;
+    const under = h <= below || below >= above;
+    const room = Math.max(0, under ? below : above);
+    const shown = Math.min(h, room);
+    card.style.maxHeight = `${Math.floor(room)}px`;
+    pos = {
+      top: Math.round(under ? r.bottom + GAP : r.top - GAP - shown),
+      left: Math.round(Math.max(EDGE, Math.min(r.left, window.innerWidth - w - EDGE))),
+    };
+  }
+
+  $effect(() => {
+    if (!open || !anchored) return;
+    void tick().then(place);
+    const onResize = () => place();
+    // A press outside the card (the anchor's own click toggles it) closes it
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (!t || card?.contains(t) || anchor?.contains(t)) return;
+      // A menu opened from inside the card (a row's ⋯) is part of it
+      if (t instanceof Element && t.closest('.context-menu')) return;
+      if (dismissible) onClose?.();
+    };
+    // New content (another tab, a longer list) is placed again
+    let ro: ResizeObserver | null = null;
+    if (card && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => place());
+      ro.observe(card);
+    }
+    window.addEventListener('resize', onResize);
+    document.addEventListener('pointerdown', onDown, true);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  });
 
   let card = $state<HTMLElement | null>(null);
 
   const FOCUSABLE =
     'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
+  // A click on the backdrop itself (not the card) dismisses it
   function handleBackdropClick(e: MouseEvent) {
     if (e.target === e.currentTarget && dismissible) onClose?.();
   }
@@ -43,6 +106,11 @@
   $effect(() => {
     if (!open || !dismissible) return;
     const onKey = (e: KeyboardEvent) => {
+      // Esc in a menu opened from inside the card (a row's ⋯, a select's
+      // list) closes only the menu: the menu handles it first (and may be
+      // gone already), marking it handled
+      if (e.key === 'Escape' && (e.defaultPrevented || document.querySelector('.context-menu')))
+        return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose?.();
@@ -61,12 +129,15 @@
   });
 
   // Focus moves into the card when it opens (unless a field inside took
-  // it already) and back to where it was when it closes.
+  // it already): to its field marked data-autofocus (a popover's search),
+  // else the card; and back to where it was when it closes.
   $effect(() => {
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
     void tick().then(() => {
-      if (card && !card.contains(document.activeElement)) card.focus();
+      if (!card || card.contains(document.activeElement)) return;
+      const field = card.querySelector<HTMLElement>('[data-autofocus]');
+      (field ?? card).focus();
     });
     return () => {
       // Only when nothing else took focus meanwhile.
@@ -99,7 +170,49 @@
   }
 </script>
 
-{#if open}
+{#snippet cardBody()}
+  {#if title || closeButton}
+    <div class="gs-modal__header">
+      {#if title}
+        <h2 class="gs-modal__title modal-title">{title}</h2>
+      {/if}
+      {#if closeButton}
+        <IconButton
+          class="gs-modal__close close-btn"
+          icon="close"
+          label="Close"
+          tone="panel"
+          onclick={() => onClose?.()}
+        />
+      {/if}
+    </div>
+  {/if}
+  <div class="gs-modal__body modal-body">
+    {@render children?.()}
+  </div>
+  {#if actions}
+    <div class="gs-modal__actions modal-actions">
+      {@render actions()}
+    </div>
+  {/if}
+{/snippet}
+
+{#if open && anchored}
+  <div
+    bind:this={card}
+    class="gs-modal gs-modal--anchored modal-card"
+    data-variant={variant}
+    role="dialog"
+    aria-modal="false"
+    aria-label={label ?? title}
+    tabindex="-1"
+    style:top="{pos.top}px"
+    style:left="{pos.left}px"
+    onkeydown={trapTab}
+  >
+    {@render cardBody()}
+  </div>
+{:else if open}
   <!-- Legacy hooks: modal-backdrop, modal-card, wide, modal-title,
        modal-body, modal-actions. -->
   <div
@@ -119,30 +232,7 @@
       tabindex="-1"
       onkeydown={trapTab}
     >
-      {#if title || closeButton}
-        <div class="gs-modal__header">
-          {#if title}
-            <h2 class="gs-modal__title modal-title">{title}</h2>
-          {/if}
-          {#if closeButton}
-            <IconButton
-              class="gs-modal__close close-btn"
-              icon="close"
-              label="Close"
-              tone="panel"
-              onclick={() => onClose?.()}
-            />
-          {/if}
-        </div>
-      {/if}
-      <div class="gs-modal__body modal-body">
-        {@render children?.()}
-      </div>
-      {#if actions}
-        <div class="gs-modal__actions modal-actions">
-          {@render actions()}
-        </div>
-      {/if}
+      {@render cardBody()}
     </div>
   </div>
 {/if}
@@ -198,6 +288,23 @@
     overflow: auto;
     padding: var(--gs-popover-padding);
     gap: var(--gs-space-2);
+  }
+  .gs-modal--anchored {
+    position: fixed;
+    z-index: var(--gs-z-popover);
+  }
+  /* Capped to the room beside its anchor: the body takes what is left after
+     the title, and a list in it scrolls (or the body itself) */
+  .gs-modal--anchored[data-variant='popover'] {
+    max-height: none;
+    overflow: hidden;
+  }
+  .gs-modal--anchored .gs-modal__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
   }
   .gs-modal__header {
     display: flex;

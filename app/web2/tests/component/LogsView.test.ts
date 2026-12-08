@@ -1,127 +1,202 @@
+// The Logs panel's table over the record store: records arrive as core
+// log messages, show newest last, and filter by class, event and text;
+// one event chosen makes its fields the columns.
+import { describe, it, expect, beforeEach, onTestFinished } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
-import { describe, it, expect, beforeEach } from 'vitest';
 import LogsView from '@/components/panel-views/logs/LogsView.svelte';
-import { logs, appendLog, clearLogs, setLogsPaused } from '@/state/logs.svelte';
+import {
+  pushLogRecord,
+  flushLogRecords,
+  resetLogStoreForTests,
+  logStore,
+} from '@/state/logStore.svelte';
+import { logViews, followLive, setInView } from '@/state/logViews.svelte';
+import { logFilter, resetLogFilter } from '@/components/panel-views/logs/logFilter.svelte';
+import { demoMessages } from '@/logstore/demo';
+import { logSettings, type GateRow } from '@/state/logSettings.svelte';
+import { machine } from '@/state/machine.svelte';
+
+// Feeds the demo run and waits for the store's meta
+async function feed(): Promise<void> {
+  for (const m of demoMessages(0.3)) pushLogRecord(m);
+  flushLogRecords();
+  await waitFor(() => expect(logStore.meta?.records).toBeGreaterThan(0));
+}
 
 beforeEach(() => {
-  clearLogs();
-  setLogsPaused(false);
-  logs.autoscroll = true;
-  logs.catLevels = {};
-  logs.maxLevel = null;
-  logs.hidden = {};
+  resetLogStoreForTests();
+  resetLogFilter();
+  logViews.view = 'table';
+  followLive();
 });
 
-describe('LogsView', () => {
-  it('shows the empty hint when no log lines exist', () => {
+describe('LogsView (table)', () => {
+  it('says how to get records when the store is empty', () => {
     const { container } = render(LogsView);
-    expect(container.querySelector('.logs-empty')).not.toBeNull();
+    expect(container.textContent).toContain('No records yet');
   });
 
-  it('renders one row per entry after appendLog', async () => {
+  it('shows records with their source and rendered text', async () => {
     const { container } = render(LogsView);
-    appendLog({ ts: 1, cat: 'cpu', level: 3, msg: 'A-trap' });
-    appendLog({ ts: 2, cat: 'scsi', level: 1, msg: 'reset' });
+    await feed();
+    await waitFor(() => expect(container.querySelectorAll('.row').length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toMatch(
+        /\d+ records in the last 10 s/,
+      ),
+    );
+    // The rows are drawn only where the list is scrolled to, so look for a
+    // source the first rows hold
+    const text = container.textContent ?? '';
+    expect(text).toMatch(/machine\.(scc|screen|via1|debug|scsi)/);
+  });
+
+  it('filters by class and shows an event’s fields as columns', async () => {
+    const { container } = render(LogsView);
+    await feed();
+    logFilter.cls = 'scsi_bus';
+    logFilter.event = 'cmd';
     await waitFor(() => {
-      const rows = container.querySelectorAll('.log-line');
-      expect(rows.length).toBe(2);
+      const heads = [...container.querySelectorAll('.head .c-field')].map((e) => e.textContent);
+      expect(heads).toEqual(['op', 'lba', 'len', 'initiator', 'target']);
     });
-    const txt = container.textContent ?? '';
-    expect(txt).toContain('[cpu]');
-    expect(txt).toContain('A-trap');
-    expect(txt).toContain('[scsi]');
-    expect(txt).toContain('reset');
-  });
-
-  it('clearLogs empties the view back to the hint', async () => {
-    appendLog({ ts: 1, cat: 'cpu', level: 3, msg: 'A-trap' });
-    const { container } = render(LogsView);
     await waitFor(() => {
-      expect(container.querySelectorAll('.log-line').length).toBe(1);
+      const rows = [...container.querySelectorAll('.row')];
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((r) => r.textContent?.includes('machine.scsi.bus'))).toBe(true);
     });
-    clearLogs();
+  });
+
+  it('filters by text', async () => {
+    const { container } = render(LogsView);
+    await feed();
+    logFilter.text = 'IFR write';
     await waitFor(() => {
-      expect(container.querySelectorAll('.log-line').length).toBe(0);
-      expect(container.querySelector('.logs-empty')).not.toBeNull();
+      const rows = [...container.querySelectorAll('.row')];
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((r) => r.textContent?.includes('IFR write'))).toBe(true);
     });
   });
 
-  it('scrolling up with autoscroll on unpins the list (S1018-35)', async () => {
+  it('opens the Levels drawer from its button, and closes it with Esc', async () => {
+    const { getByRole, queryByRole } = render(LogsView);
+    getByRole('button', { name: 'Levels' }).click();
+    await waitFor(() => expect(logViews.settingsOpen).toBe(true));
+    const drawer = await waitFor(() => getByRole('complementary', { name: 'Levels' }));
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await waitFor(() => expect(logViews.settingsOpen).toBe(false));
+    expect(queryByRole('complementary', { name: 'Levels' })).toBeNull();
+  });
+
+  it('shows the filters above every view, with Clear while one is set', async () => {
+    const { container, getByLabelText, getByText } = render(LogsView);
+    logViews.view = 'sequence';
+    expect(getByLabelText('Filter by text')).toBeTruthy();
+    expect(container.textContent).not.toContain('Clear');
+    logFilter.cls = 'scsi_bus';
+    await waitFor(() => expect(getByText('Clear')).toBeTruthy());
+    getByText('Clear').click();
+    await waitFor(() => expect(logFilter.cls).toBe(''));
+    expect(container.textContent).not.toContain('Exports & Pivot');
+  });
+
+  it('puts what the view holds and what the store holds in the status line', async () => {
     const { container } = render(LogsView);
-    const el = container.querySelector('.logs-scroll') as HTMLElement;
-    // jsdom has no layout: a scroll box whose height grows with the rows.
-    let top = 0;
-    const height = () => 20 * container.querySelectorAll('.log-line').length;
-    Object.defineProperty(el, 'scrollHeight', { get: height, configurable: true });
-    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
-    Object.defineProperty(el, 'scrollTop', {
-      get: () => top,
-      set: (v: number) => (top = Math.max(0, Math.min(v, height() - 100))),
-      configurable: true,
+    await feed();
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toMatch(
+        /[\d,]+ records in the last 10 s · [\d,]+ held · [\d.]+ MB/,
+      ),
+    );
+    expect(container.querySelector('.logs-status')?.textContent).not.toContain('Back to live');
+    logViews.window = { t0: 0, t1: 1e9 };
+    logViews.live = false;
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toMatch(
+        /[\d,]+ records in window/,
+      ),
+    );
+    const back = [...container.querySelectorAll('.logs-status [role="button"]')].find(
+      (e) => e.textContent?.trim() === 'Back to live',
+    ) as HTMLElement;
+    back.click();
+    await waitFor(() => expect(logViews.window).toBeNull());
+  });
+
+  it('counts what a view drew of how many, when it drew only some', async () => {
+    const { container } = render(LogsView);
+    setInView(400, 'arrows', true, 546);
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toContain(
+        '400 of 546 arrows in the last 10 s',
+      ),
+    );
+    setInView(12, 'bars');
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toContain(
+        '12 bars in the last 10 s',
+      ),
+    );
+  });
+
+  it('says a quiet stretch was quiet, and offers Back to live and Fit', async () => {
+    const { container, getByRole } = render(LogsView);
+    await feed();
+    await waitFor(() => expect(container.querySelectorAll('.row').length).toBeGreaterThan(0));
+    // A stretch long after the run's records
+    logViews.window = { t0: 500e9, t1: 501e9 };
+    logViews.live = false;
+    await waitFor(() =>
+      expect(container.querySelector('.logs-empty')?.textContent).toContain(
+        'Nothing was recorded in this stretch.',
+      ),
+    );
+    expect(container.textContent).not.toContain('dropped');
+    getByRole('button', { name: 'Fit' }).click();
+    await waitFor(() => expect(logViews.window).toBeNull());
+    expect(logViews.liveFit).toBe(true);
+  });
+
+  it('shows a part alone with its namesake class as one row, and a long name whole', async () => {
+    const gate = (cls: string, role: string, level: number): GateRow => ({
+      gate: cls,
+      classes: [cls],
+      role,
+      level,
+      from: 'class',
+      stdout: true,
+      file: 'off',
+      filtered: false,
+      present: true,
     });
-    for (let i = 0; i < 20; i++) appendLog({ ts: i, cat: 'via', level: 9, msg: `line ${i}` });
-    await waitFor(() => expect(top).toBe(300));
-    // The user scrolls up: new lines leave the list where it is.
-    el.scrollTop = 40;
-    el.dispatchEvent(new Event('scroll'));
-    for (let i = 20; i < 30; i++) appendLog({ ts: i, cat: 'via', level: 9, msg: `line ${i}` });
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(30));
-    await new Promise((r) => setTimeout(r, 50));
-    expect(top).toBe(40);
-    // Back at the bottom: pinned again.
-    el.scrollTop = 500;
-    el.dispatchEvent(new Event('scroll'));
-    appendLog({ ts: 99, cat: 'via', level: 9, msg: 'last' });
-    await waitFor(() => expect(top).toBe(520));
-  });
-
-  it('the status strip reflects line + category counts and autoscroll', async () => {
-    appendLog({ ts: 1, cat: 'cpu', level: 3, msg: 'one' });
-    appendLog({ ts: 2, cat: 'cpu', level: 3, msg: 'two' });
-    appendLog({ ts: 3, cat: 'scsi', level: 1, msg: 'three' });
-    const { container } = render(LogsView);
-    await waitFor(() => {
-      const status = container.querySelector('.logs-status')?.textContent ?? '';
-      expect(status).toContain('3 lines');
-      expect(status).toContain('2 categories');
-      expect(status).toContain('autoscroll: on');
+    logSettings.gates = [
+      gate('scsi_bus', 'scsi_bus', 3),
+      gate('floppy', 'floppy_controller', 2),
+      gate('iwm', 'floppy_controller', 0),
+    ];
+    logSettings.roles = [];
+    logSettings.loaded = true;
+    machine.status = 'running';
+    logViews.settingsOpen = true;
+    const { getByRole, queryByRole, getByText } = render(LogsView);
+    onTestFinished(() => {
+      logViews.settingsOpen = false;
+      logSettings.gates = [];
+      logSettings.loaded = false;
+      machine.status = 'no-machine';
     });
+    await waitFor(() => expect(getByRole('group', { name: 'Level for scsi_bus' })).toBeTruthy());
+    expect(queryByRole('group', { name: 'Level for part scsi_bus' })).toBeNull();
+    expect(getByRole('group', { name: 'Level for part floppy_controller' })).toBeTruthy();
+    expect(getByText('floppy_controller').textContent).toBe('floppy_controller');
+    // The Levels button counts the raised classes in a pill
+    expect(
+      getByRole('button', { name: 'Levels, 2 raised' }).querySelector('.gs-badge'),
+    ).toBeTruthy();
   });
 
-  // A logpoint's message leads; where it fired follows, muted.
-  it('shows a logpoint line as its message, the PC after it', async () => {
-    const { container } = render(LogsView);
-    appendLog({ ts: 1, cat: 'logpoint', level: 0, msg: 'logpoint $002E005C: launch Desktop' });
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(1));
-    const row = container.querySelector('.log-line') as HTMLElement;
-    expect(row.querySelector('.msg')?.textContent).toBe('launch Desktop');
-    expect(row.querySelector('.where')?.textContent).toBe('$002E005C');
-    expect(row.textContent).not.toContain('logpoint $002E005C:');
-  });
-
-  it('filters the view by level and by category, keeping the buffer', async () => {
-    const { container } = render(LogsView);
-    appendLog({ ts: 1, cat: 'cpu', level: 1, msg: 'one' });
-    appendLog({ ts: 2, cat: 'scsi', level: 5, msg: 'five' });
-    appendLog({ ts: 3, cat: 'via', level: 2, msg: 'two' });
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(3));
-    logs.maxLevel = 2;
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(2));
-    logs.hidden = { via: true };
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(1));
-    expect(container.textContent).toContain('1 of 3 lines');
-    expect(logs.entries.length).toBe(3);
-  });
-
-  it('pause holds the view while the buffer goes on collecting', async () => {
-    const { container } = render(LogsView);
-    appendLog({ ts: 1, cat: 'cpu', level: 1, msg: 'before' });
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(1));
-    setLogsPaused(true);
-    appendLog({ ts: 2, cat: 'cpu', level: 1, msg: 'after' });
-    await waitFor(() => expect(logs.entries.length).toBe(2));
-    expect(container.querySelectorAll('.log-line').length).toBe(1);
-    setLogsPaused(false);
-    await waitFor(() => expect(container.querySelectorAll('.log-line').length).toBe(2));
+  it('names the loaded profile on its button', () => {
+    const { getByRole } = render(LogsView);
+    expect(getByRole('button', { name: 'Profile: none' })).toBeTruthy();
   });
 });

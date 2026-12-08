@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("ata");
+LOG_CLASS(ata_channel);
 
 #define SECTOR 512u
 
@@ -342,7 +342,7 @@ static bool stage_read(ata_channel_t *ch, uint32_t max_sectors) {
 // since the image names no finer address).  The range was checked at the
 // start, so this is never IDNF.
 static void read_failed(ata_channel_t *ch, ata_dev_t *d) {
-    LOG(1, "ch%d: read of LBA %llu failed in the image: UNC", ch->index, (unsigned long long)ch->lba);
+    LOG(0, "ch%d: read of LBA %llu failed in the image: UNC", ch->index, (unsigned long long)ch->lba);
     tf_store_lba(ch, d, ch->lba);
     finish_abort(ch, d, ATA_ER_UNC);
 }
@@ -404,7 +404,7 @@ static void atapi_complete(ata_channel_t *ch, ata_dev_t *d, int scsi_status) {
     uint8_t sense = 0;
     if (scsi_status == 2 && ch->atapi_bus) // CHECK CONDITION
         sense = scsi_device_sense_key(ch->atapi_bus, d->scsi_id);
-    LOG(4, "ch%d: PACKET done: status $%02X sense %u, %u bytes", ch->index, scsi_status, sense, ch->atapi_resp_len);
+    LOG(3, "ch%d: PACKET done: status $%02X sense %u, %u bytes", ch->index, scsi_status, sense, ch->atapi_resp_len);
     end_transfer(ch);
     d->nsect = IR_IO | IR_COD;
     if (scsi_status == 0) {
@@ -448,11 +448,11 @@ static void atapi_pio_chunk(ata_channel_t *ch, ata_dev_t *d) {
 static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
     scsi_t *bus = ch->atapi_bus;
     if (!bus || d->scsi_id < 0 || !scsi_external_select(bus, d->scsi_id)) {
-        LOG(2, "ch%d: PACKET $%02X: no device on the back end", ch->index, ch->buf[0]);
+        LOG(1, "ch%d: PACKET $%02X: no device on the back end", ch->index, ch->buf[0]);
         atapi_complete(ch, d, 2);
         return;
     }
-    LOG(4, "ch%d: PACKET $%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", ch->index, ch->buf[0], ch->buf[1],
+    LOG(3, "ch%d: PACKET $%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", ch->index, ch->buf[0], ch->buf[1],
         ch->buf[2], ch->buf[3], ch->buf[4], ch->buf[5], ch->buf[6], ch->buf[7], ch->buf[8], ch->buf[9]);
     for (int i = 0; i < 12 && scsi_get_bus_phase(bus) == scsi_command; i++)
         scsi_push_data_out_byte(bus, ch->buf[i]);
@@ -683,7 +683,7 @@ static void exec_command(ata_channel_t *ch, uint8_t cmd) {
             finish_ok(ch, d);
             return;
         }
-        LOG(2, "ch%d dev%d: command $%02X not supported — aborted", ch->index, unit, cmd);
+        LOG(1, "ch%d dev%d: command $%02X not supported — aborted", ch->index, unit, cmd);
         finish_abort(ch, d, ATA_ER_ABRT);
         return;
     }

@@ -11,7 +11,7 @@
 #include "memory.h"
 
 #include "log.h"
-LOG_USE_CATEGORY_NAME("fpu");
+LOG_CLASS(fpu);
 
 #include <stdlib.h>
 #include <string.h>

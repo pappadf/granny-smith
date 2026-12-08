@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mace");
+LOG_CLASS(mace, .role = "ethernet");
 
 // XMTFC
 #define XMTFC_APADXMT 0x01u
@@ -188,7 +188,7 @@ static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
     if (!(m->maccc & MACE_MACCC_ENRCV))
         return false;
     if (len < 14 || len + ETH_FCS > MACE_FRAME_MAX) {
-        LOG(2, "receive: %d-byte frame dropped", len);
+        LOG(1, "receive: %d-byte frame dropped", len);
         return false;
     }
     if (!address_match(m, frame)) {
@@ -198,7 +198,7 @@ static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
     }
     if (m->rx_count == MACE_RXQ_DEPTH) {
         count_missed(m); // the FIFO is full: a missed packet
-        LOG(2, "receive: FIFO full, frame missed (MPC %u)", m->mpc);
+        LOG(1, "receive: FIFO full, frame missed (MPC %u)", m->mpc);
         return false;
     }
     int slot = (m->rx_head + m->rx_count) % MACE_RXQ_DEPTH;
@@ -479,7 +479,7 @@ bool mace_tx_ready(const mace_t *m) {
 
 void mace_tx_write(mace_t *m, const uint8_t *buf, int len) {
     if (m->tx_held) {
-        LOG(2, "transmit: %d bytes written over a held frame, dropped", len);
+        LOG(1, "transmit: %d bytes written over a held frame, dropped", len);
         return;
     }
     int room = MACE_FRAME_MAX - m->tx_len;

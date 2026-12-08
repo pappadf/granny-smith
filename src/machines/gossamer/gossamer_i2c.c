@@ -38,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("i2c");
+LOG_CLASS(i2c_bus);
 
 #define SPD_ADDR0    0xA0u // 8-bit address of DIMM 0's SPD; DIMM k at +2k
 #define PERCH_ADDR   0xA6u
@@ -259,7 +259,7 @@ bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     // $FFF03334 — lands here and changes nothing.
     if (len >= 1)
         bus->ptr = data[0];
-    LOG(2, "write $%02X sub $%02X (%d data bytes ignored: write-protected)", addr8, len >= 1 ? data[0] : 0,
+    LOG(1, "write $%02X sub $%02X (%d data bytes ignored: write-protected)", addr8, len >= 1 ? data[0] : 0,
         len > 1 ? len - 1 : 0);
     return true;
 }

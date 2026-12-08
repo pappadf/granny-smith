@@ -1,7 +1,10 @@
 <script lang="ts">
   import LogsView from '@/components/panel-views/logs/LogsView.svelte';
-  import { logs } from '@/state/logs.svelte';
-  import { logsPanelHeader } from '@/components/panel-views/logs/logsHeader.svelte';
+  import { pushLogRecord, flushLogRecords } from '@/state/logStore.svelte';
+  import { logViews, type LogViewName } from '@/state/logViews.svelte';
+  import { logSettings, type GateRow } from '@/state/logSettings.svelte';
+  import { machine } from '@/state/machine.svelte';
+  import { demoMessages } from '@/logstore/demo';
   import type { StoryProps } from '../registry';
 
   let { variant }: StoryProps = $props();
@@ -9,16 +12,41 @@
   // svelte-ignore state_referenced_locally
   const v = variant;
   if (v !== 'empty') {
-    logs.entries = [
-      { ts: 0, cat: 'scsi', level: 1, msg: 'target 0: unit attention after reset' },
-      { ts: 0, cat: 'floppy', level: 2, msg: 'drive 0: disk inserted (800K GCR)' },
-      { ts: 0, cat: 'cpu', level: 3, msg: 'PC=$0040028E trap $A9F4 _ExitToShell' },
-      { ts: 0, cat: 'via1', level: 5, msg: 'IFR write $82 (CA2 cleared)' },
-      { ts: 0, cat: 'appletalk', level: 8, msg: 'NBP lookup "=:LaserWriter@*" -> 1 tuple' },
-    ];
+    for (const m of demoMessages(2)) pushLogRecord(m);
+    flushLogRecords();
   }
-  logs.catLevels = { cpu: 0, floppy: 2, scsi: 1, via1: 5, appletalk: 8 };
-  if (v === 'levels') logsPanelHeader.popoverOpen = true;
+  if (v === 'timeline' || v === 'sequence' || v === 'pivot') logViews.view = v as LogViewName;
+  else logViews.view = 'table';
+  logViews.settingsOpen = v === 'levels';
+  // The core's settings as log.levels would give them on a Plus
+  const gate = (
+    cls: string,
+    role: string | null,
+    level: number,
+    from: GateRow['from'],
+  ): GateRow => ({
+    gate: cls,
+    classes: [cls],
+    role,
+    level,
+    from,
+    stdout: true,
+    file: 'off',
+    filtered: false,
+    present: true,
+  });
+  logSettings.gates = [
+    gate('scsi_bus', 'scsi_bus', 3, 'class'),
+    gate('floppy', 'floppy_controller', 2, 'role'),
+    gate('via6522', 'via', 0, 'default'),
+    gate('z8530', 'serial', 0, 'default'),
+    gate('m68000', null, 0, 'default'),
+  ];
+  logSettings.roles = [{ role: 'floppy_controller', level: 2, stdout: null }];
+  logSettings.loaded = true;
+  // A machine running, as when records arrive (the Levels drawer lists
+  // the running machine's parts)
+  machine.status = 'running';
 </script>
 
 <LogsView />

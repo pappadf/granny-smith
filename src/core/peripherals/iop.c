@@ -28,7 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("iop");
+LOG_SHARED(iop, .classes = {"iop_scc", "iop_swim"});
 
 // ============================================================================
 //  IRQ plumbing
@@ -137,15 +137,16 @@ static uint32_t iop_fnv1a32(const uint8_t *data, size_t n) {
 static void iop_verify_firmware(iop_t *iop) {
     uint32_t got = iop_fnv1a32(iop->ram, IOP_RAM_SIZE);
     if (iop->behavior->expected_fnv1a == 0) {
-        LOG(1, "%s firmware loaded (fnv1a=$%08x — no expected hash configured)", iop->behavior->name, got);
+        LOG_OBJ(iop->object, 1, "%s firmware loaded (fnv1a=$%08x — no expected hash configured)", iop->behavior->name,
+                got);
         return;
     }
     if (got == iop->behavior->expected_fnv1a) {
-        LOG(2, "%s firmware verified ($%08x)", iop->behavior->name, got);
+        LOG_OBJ(iop->object, 2, "%s firmware verified ($%08x)", iop->behavior->name, got);
         return;
     }
-    LOG(2, "%s firmware stage hash $%08x (expected final $%08x) — intermediate load stage", iop->behavior->name, got,
-        iop->behavior->expected_fnv1a);
+    LOG_OBJ(iop->object, 2, "%s firmware stage hash $%08x (expected final $%08x) — intermediate load stage",
+            iop->behavior->name, got, iop->behavior->expected_fnv1a);
 }
 
 // ============================================================================
@@ -316,7 +317,8 @@ static void iop_reg_write(iop_t *iop, unsigned reg, uint8_t value) {
         // Useful for protocol-level debugging when wiring up new behaviour.
         if ((iop->ram_addr >= IOPXmtMsgBase && iop->ram_addr <= IOPXmtMsgBase + MaxIopMsgNum) ||
             (iop->ram_addr >= IOPRcvMsgBase && iop->ram_addr <= IOPRcvMsgBase + MaxIopMsgNum)) {
-            LOG(4, "%s ram[$%04x] := $%02x (mailbox state)", iop->behavior->name, iop->ram_addr, value);
+            LOG_OBJ(iop->object, 4, "%s ram[$%04x] := $%02x (mailbox state)", iop->behavior->name, iop->ram_addr,
+                    value);
         }
         iop->ram[iop->ram_addr] = value;
         if (iop->ram_addr >= 0x0400 && iop->ram_addr <= MaxIOPRamAddr) {

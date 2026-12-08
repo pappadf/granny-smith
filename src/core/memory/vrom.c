@@ -29,7 +29,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-LOG_USE_CATEGORY_NAME("vrom");
+LOG_CLASS(vrom);
 
 // ============================================================================
 // File-level helpers
@@ -223,7 +223,7 @@ static bool vrom_offer_identify(const char *path, uint64_t *out_key, size_t *out
     if (!vrom_identify_card(path, &id)) {
         // Not a recognised declaration ROM — drop it quietly (the platform
         // offers whole directories; strays are expected, not errors).
-        LOG(2, "vrom_offer: '%s' is not a recognised declaration ROM — ignored", path);
+        LOG(1, "vrom_offer: '%s' is not a recognised declaration ROM — ignored", path);
         return false;
     }
     *out_key = id.crc; // a declaration ROM's identity is its Format-Block CRC

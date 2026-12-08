@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_USE_CLASS(image);
 
 // ============================================================================
 // Layout
@@ -598,7 +598,7 @@ source_t *moof_source_open(source_t *file, int *err) {
         return NULL;
     }
     if (d.crc_mismatch)
-        LOG(0, "MOOF '%s': the header CRC does not match its contents; reading it anyway", source_key(file));
+        LOG(1, "MOOF '%s': the header CRC does not match its contents; reading it anyway", source_key(file));
     if (d.missing || d.bad_checksum)
         LOG(0, "MOOF '%s': %u of %u sectors missing (read as zeros), %u with a bad data checksum", source_key(file),
             d.missing, d.sectors, d.bad_checksum);

@@ -44,3 +44,13 @@ describe('PanelHeader', () => {
     expect(logsTab.getAttribute('aria-selected')).toBe('true');
   });
 });
+
+describe('PanelHeader (Logs)', () => {
+  it('shows the Logs actions while the Logs tab is active', () => {
+    setActiveTab('logs');
+    const { container } = render(PanelHeader);
+    const actions = container.querySelector('.panel-actions');
+    expect(actions?.textContent).toContain('Live');
+    expect(actions?.querySelector('button[aria-label="Export"]')).toBeTruthy();
+  });
+});

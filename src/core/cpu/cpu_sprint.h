@@ -29,7 +29,7 @@
 // on every model: the 68000 once just returned, resuming mid-instruction.
 static __attribute__((noinline, cold)) void m68k_hw_reset(cpu_t *restrict cpu) {
 #ifndef CPU_DECODER_IS_68000
-    LOG(1, "Hardware reset (double bus error → HALT → RESET)");
+    LOG(2, "Hardware reset (double bus error → HALT → RESET)");
 #endif
     system_reset_devices(); // the board's /RESET net; must precede the vector read
 #ifdef CPU_DECODER_IS_68040

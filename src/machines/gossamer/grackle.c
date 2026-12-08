@@ -59,7 +59,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("grackle");
+LOG_CLASS(mpc106);
 
 // Identity (MPC106UM Table 3-10; revision $40 = Rev 4.0, the lspci of a
 // real Rev A/B board).
@@ -154,7 +154,7 @@ static void grackle_resolve(void *owner, uint32_t page, decode_side_t *rd, decod
 
 static void gos_grackle_remap(gos_grackle_t *g) {
     if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO)) {
-        LOG(3, "remap: MEMGO clear, no RAM decoded (enables $%02X)", g->cfg[G_BANK_EN]);
+        LOG(2, "remap: MEMGO clear, no RAM decoded (enables $%02X)", g->cfg[G_BANK_EN]);
     } else {
         for (unsigned n = 0; n < GOS_MEM_BANKS; n++) {
             if (!(g->cfg[G_BANK_EN] & (1u << n)))
@@ -243,7 +243,7 @@ static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, ui
     gos_grackle_t *g = dev->priv;
     uint32_t at = (reg & 0xFCu) + (byte & 3u);
     if (byte_read_only(at)) {
-        LOG(3, "write to read-only config $%02X = $%02X ignored", at, value);
+        LOG(4, "write to read-only config $%02X = $%02X ignored", at, value);
         return true;
     }
     uint8_t old = g->cfg[at];
@@ -270,7 +270,7 @@ static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, ui
         // is never decoded — log if a guest ever asks for it.
         value = (uint8_t)((value & ~0x10u) | 0x10u);
         if (value & 0x01u)
-            LOG(0, "PICR1 selects address map A; only map B is modelled");
+            LOG(1, "PICR1 selects address map A; only map B is modelled");
         break;
     case G_MCCR1 + 2:
         value = (uint8_t)(value & ~(uint8_t)(MCCR1_8N64 >> 16)); // 8N64 = 0: a 64-bit ROM
@@ -288,7 +288,7 @@ static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, ui
             gos_grackle_remap(g);
         }
     } else if (at >= G_MCCR1 && at < G_MCCR4 + 4u && old != value) {
-        LOG(3, "MCCR%u = $%08X", 1u + ((at - G_MCCR1) >> 2), cfg32(g, at & 0xFCu));
+        LOG(2, "MCCR%u = $%08X", 1u + ((at - G_MCCR1) >> 2), cfg32(g, at & 0xFCu));
     }
     return true;
 }
@@ -350,7 +350,7 @@ static void data_write8(gos_grackle_t *g, uint32_t offset, uint8_t value) {
     uint32_t fn, reg;
     if (!cfg_decode(g, &dev, &fn, &reg))
         return;
-    LOG(3, "config write dev $%02X reg $%02X+%u = $%02X", dev, reg, offset & 3u, value);
+    LOG(4, "config write dev $%02X reg $%02X+%u = $%02X", dev, reg, offset & 3u, value);
     pci_bus_cfg_write(g->bus, dev, fn, reg, offset & 3u, value);
 }
 
@@ -382,7 +382,7 @@ static void addr_write32(void *ctx, uint32_t offset, uint32_t value) {
     (void)offset;
     gos_grackle_t *g = ctx;
     g->cfg_addr = GOS_LE32(value);
-    LOG(4, "CONFIG_ADDR = $%08X", g->cfg_addr);
+    LOG(5, "CONFIG_ADDR = $%08X", g->cfg_addr);
 }
 
 // CONFIG_DATA: byte n of the port is configuration byte (reg + n).
@@ -424,7 +424,7 @@ static void cdata_write32(void *ctx, uint32_t offset, uint32_t value) {
 // cycle that nothing reports with the reset error enables.
 static uint8_t ia_read8(void *ctx, uint32_t o) {
     (void)ctx;
-    LOG(2, "interrupt-acknowledge read +$%X", o);
+    LOG(1, "interrupt-acknowledge read +$%X", o);
     return 0xFF;
 }
 static uint16_t ia_read16(void *ctx, uint32_t o) {
@@ -436,7 +436,7 @@ static uint32_t ia_read32(void *ctx, uint32_t o) {
 }
 static void ia_write8(void *ctx, uint32_t o, uint8_t v) {
     (void)ctx;
-    LOG(2, "interrupt-acknowledge write +$%X = $%02X dropped", o, v);
+    LOG(1, "interrupt-acknowledge write +$%X = $%02X dropped", o, v);
 }
 static void ia_write16(void *ctx, uint32_t o, uint16_t v) {
     ia_write8(ctx, o, (uint8_t)v);

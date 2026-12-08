@@ -31,7 +31,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("recorder");
+LOG_CLASS(recorder);
 
 // The pixel formats record_pixels.c numbers are display.h's
 _Static_assert(PIXEL_1BPP_MSB == REC_PIX_1BPP && PIXEL_8BPP == REC_PIX_8BPP && PIXEL_16BPP_555 == REC_PIX_16BPP555 &&
@@ -265,7 +265,7 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
     // The next frame is sent whole, with everything that goes with it
     R.resync = true;
     R.have_mode = false;
-    LOG(1, "segment %u: %s, %ux%u class %u, audio %u Hz x %d", (unsigned)R.seg_index, path, (unsigned)R.cw,
+    LOG(2, "segment %u: %s, %ux%u class %u, audio %u Hz x %d", (unsigned)R.seg_index, path, (unsigned)R.cw,
         (unsigned)R.ch, (unsigned)R.cls, (unsigned)R.arate, R.arate ? R.ach : 0);
     return 0;
 }
@@ -303,7 +303,7 @@ static int finish(char *msg, size_t msg_cap) {
     if (R.npaths)
         snprintf(s_last_path, sizeof s_last_path, "%s", R.paths[R.npaths - 1]);
     teardown();
-    LOG(1, "stopped: %llu frames, %llu bytes, %llu dropped", (unsigned long long)R.frames, (unsigned long long)s.bytes,
+    LOG(2, "stopped: %llu frames, %llu bytes, %llu dropped", (unsigned long long)R.frames, (unsigned long long)s.bytes,
         (unsigned long long)R.dropped);
     return s.err;
 }
@@ -633,7 +633,7 @@ int recorder_start(const char *path, char *err, size_t err_len) {
     R.last_event_ms = host_time_ms();
     scheduler_set_frame_hook(frame_hook);
     audio_out_set_record_sink(audio_hook);
-    LOG(1, "recording to %s (rate 1/%u, %s, %s)", file, (unsigned)R.div, s_set.threaded ? "threaded" : "inline",
+    LOG(2, "recording to %s (rate 1/%u, %s, %s)", file, (unsigned)R.div, s_set.threaded ? "threaded" : "inline",
         s_set.block ? "blocking" : "dropping");
     rec_event("started", NULL);
     return 0;
@@ -696,7 +696,7 @@ int recorder_suspend(char *err, size_t err_len) {
     }
     R.suspended = true;
     R.have_mode = false;
-    LOG(1, "suspended: %s closed after %llu frames", R.npaths ? R.paths[R.npaths - 1] : "",
+    LOG(2, "suspended: %s closed after %llu frames", R.npaths ? R.paths[R.npaths - 1] : "",
         (unsigned long long)R.frames);
     rec_event("suspended", NULL);
     return 0;

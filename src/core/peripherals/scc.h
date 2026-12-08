@@ -211,7 +211,7 @@ unsigned scc_channel_line_in_pending(const scc_t *scc, unsigned int ch);
 
 // Host-side transmit capture (the mirror of `receive`): every byte the guest
 // transmits is held until a driving script drains it, so an emulated serial
-// console can be asserted on instead of read out of the `scc` log category.
+// console can be asserted on instead of read out of the `z8530` class's log.
 size_t scc_channel_sent_pending(const scc_t *scc, unsigned int ch);
 uint64_t scc_channel_sent_dropped(const scc_t *scc, unsigned int ch);
 size_t scc_channel_take_sent(scc_t *scc, unsigned int ch, uint8_t *out, size_t max);

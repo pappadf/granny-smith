@@ -76,7 +76,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_SHARED(mach64, .role = "display", .classes = {"mach64_gx", "ati_rage_pro"});
 
 // The card's little-endian register domain.  The ONE sanctioned swap point
 // in this file; see the endianness note above.
@@ -751,7 +751,8 @@ static uint32_t mach64_reg_read(mach64_t *m, int dw, bool peek) {
         // straight-line code that senses nothing.  A plausible value is
         // strapped and every read of the field is logged, so the first run
         // says whether anything actually cares.
-        LOG(4, "Mach64: CONFIG_STAT0 read (CFG_INIT_DAC_TYPE = %u)", (m->reg[DW_CONFIG_STAT0] >> 9) & 7u);
+        LOG_OBJ(m->dev->object, 5, "Mach64: CONFIG_STAT0 read (CFG_INIT_DAC_TYPE = %u)",
+                (m->reg[DW_CONFIG_STAT0] >> 9) & 7u);
         return m->reg[DW_CONFIG_STAT0];
 
     case DW_DAC_CNTL: {
@@ -798,7 +799,7 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
         // Read-only straps.  The card's own init table DOES write
         // CONFIG_STAT0 (value 0 on a GX, 9 on a CT), so this is a normal
         // event, not a guest bug — accept it and discard it.
-        LOG(3, "Mach64: write to read-only register (dword $%02X) = $%08X — ignored", dw, value);
+        LOG_OBJ(m->dev->object, 1, "Mach64: write to read-only register (dword $%02X) = $%08X — ignored", dw, value);
         return;
 
     case DW_CONFIG_CNTL: {
@@ -829,7 +830,7 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
     case DW_CRTC_V_TOTAL_DISP:
     case DW_CRTC_OFF_PITCH:
     case DW_CRTC_GEN_CNTL:
-        LOG(3, "Mach64: CRTC dword $%02X = $%08X", dw, value);
+        LOG_OBJ(m->dev->object, 4, "Mach64: CRTC dword $%02X = $%08X", dw, value);
         m->reg[dw] = value;
         mach64_update(m);
         return;
@@ -854,8 +855,8 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
         // own init table writes 2 (= 2 MB) on a GX; a 4 MB card is the
         // expansion module.  Keep OUR size authoritative and say so.
         if ((value & 7u) != mach64_mem_size_code(m)) {
-            LOG(1, "Mach64: MEM_CNTL wrote MEM_SIZE=%u but this card has %u MB — keeping %u", value & 7u,
-                m->vram_size >> 20, mach64_mem_size_code(m));
+            LOG_OBJ(m->dev->object, 1, "Mach64: MEM_CNTL wrote MEM_SIZE=%u but this card has %u MB — keeping %u",
+                    value & 7u, m->vram_size >> 20, mach64_mem_size_code(m));
         }
         m->reg[DW_MEM_CNTL] = (value & ~7u) | mach64_mem_size_code(m);
         return;
@@ -866,7 +867,7 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
         if (dw >= DW_DRAW_ENGINE_FIRST) {
             // An engine register with no behaviour of its own: pattern,
             // colour-compare, context.  Stored and read back.
-            LOG(4, "Mach64: draw-engine register dword $%02X = $%08X (store only)", dw, value);
+            LOG_OBJ(m->dev->object, 5, "Mach64: draw-engine register dword $%02X = $%08X (store only)", dw, value);
         }
         m->reg[dw] = value;
         return;
@@ -908,7 +909,7 @@ static uint8_t mach64_mon_id_state_dir(const mach64_t *m, uint8_t dir) {
         // Two or three pins driven at once is reserved (RRG p. 3-31).  Real
         // silicon would report whatever the drivers won; say "all high" and
         // log, so a driver doing something we have not seen announces itself.
-        LOG(1, "Mach64: reserved DAC_MON_ID_DIR value %u — reporting all pins high", dir);
+        LOG_OBJ(m->dev->object, 1, "Mach64: reserved DAC_MON_ID_DIR value %u — reporting all pins high", dir);
         return 7u;
     }
 }
@@ -949,8 +950,8 @@ static void mach64_sense_step(mach64_t *m) {
             break;
         }
     }
-    LOG(3, "Mach64: sense: dir=%u -> state=%u (monitor '%s': primary=%u extended=$%02X)", m->mon_id_dir, state,
-        m->mon ? m->mon->id : MONITOR_NONE, m->sense_primary, m->sense_ext);
+    LOG_OBJ(m->dev->object, 4, "Mach64: sense: dir=%u -> state=%u (monitor '%s': primary=%u extended=$%02X)",
+            m->mon_id_dir, state, m->mon ? m->mon->id : MONITOR_NONE, m->sense_primary, m->sense_ext);
 }
 
 // ============================================================
@@ -984,7 +985,7 @@ static uint32_t mach64_dac_rs(const mach64_t *m, uint32_t lane) {
 static uint8_t mach64_dac_indexed_read(mach64_t *m) {
     uint16_t idx = m->dac_index;
     if (idx >= sizeof(m->dac_indexed)) {
-        LOG(1, "Mach64: RGB514 indexed read past the file: $%04X", idx);
+        LOG_OBJ(m->dev->object, 1, "Mach64: RGB514 indexed read past the file: $%04X", idx);
         return 0;
     }
     switch (idx) {
@@ -996,7 +997,7 @@ static uint8_t mach64_dac_indexed_read(mach64_t *m) {
         // DAC Sense: a genuine read-only comparator.  The monitor detection
         // that matters here runs through the mach64's own pins (above), not
         // this, so return a stable value and log anyone who looks.
-        LOG(2, "Mach64: RGB514 DAC Sense read");
+        LOG_OBJ(m->dev->object, 4, "Mach64: RGB514 DAC Sense read");
         return 0x00;
     default:
         return m->dac_indexed[idx];
@@ -1006,11 +1007,11 @@ static uint8_t mach64_dac_indexed_read(mach64_t *m) {
 static void mach64_dac_indexed_write(mach64_t *m, uint8_t value) {
     uint16_t idx = m->dac_index;
     if (idx >= sizeof(m->dac_indexed)) {
-        LOG(1, "Mach64: RGB514 indexed write past the file: $%04X = $%02X", idx, value);
+        LOG_OBJ(m->dev->object, 1, "Mach64: RGB514 indexed write past the file: $%04X = $%02X", idx, value);
         return;
     }
     m->dac_indexed[idx] = value;
-    LOG(3, "Mach64: RGB514[$%04X] = $%02X", idx, value);
+    LOG_OBJ(m->dev->object, 4, "Mach64: RGB514[$%04X] = $%02X", idx, value);
 }
 
 // DAC_REGS is one 32-bit register whose four BYTE lanes are separate DAC
@@ -1034,7 +1035,8 @@ static void dac_palette_data_write(mach64_t *m, uint8_t value) {
     if (!ramdac_seq_write(&m->pal, value, &idx))
         return;
     memcpy(m->clut[idx], m->pal.pending, 3);
-    LOG(4, "Mach64: CLUT[$%02X] = %02X %02X %02X", idx, m->clut[idx][0], m->clut[idx][1], m->clut[idx][2]);
+    LOG_OBJ(m->dev->object, 5, "Mach64: CLUT[$%02X] = %02X %02X %02X", idx, m->clut[idx][0], m->clut[idx][1],
+            m->clut[idx][2]);
     mach64_clut_changed(m);
 }
 
@@ -1065,7 +1067,7 @@ static void mach64_dac_write_lane(mach64_t *m, uint32_t lane, uint8_t value) {
         gp_dac_write_lane(m, lane, value);
         return;
     }
-    LOG(4, "Mach64: DAC cell RS=%u (lane %u) = $%02X", mach64_dac_rs(m, lane), lane, value);
+    LOG_OBJ(m->dev->object, 5, "Mach64: DAC cell RS=%u (lane %u) = $%02X", mach64_dac_rs(m, lane), lane, value);
     switch (mach64_dac_rs(m, lane)) {
     case 0:
     case 3:
@@ -1182,7 +1184,7 @@ static bool gp_reg_write(mach64_t *m, int dw, uint32_t value) {
     case DW_CONFIG_CHIP_ID:
     case DW_CONFIG_STAT0:
     case DW_CONFIG_CNTL_GP:
-        LOG(3, "Rage Pro: write to read-only register (dword $%02X) = $%08X — ignored", dw, value);
+        LOG_OBJ(m->dev->object, 1, "Rage Pro: write to read-only register (dword $%02X) = $%08X — ignored", dw, value);
         return true;
     case DW_DAC_CNTL:
         m->reg[DW_DAC_CNTL] = value;
@@ -1208,13 +1210,13 @@ static bool gp_reg_write(mach64_t *m, int dw, uint32_t value) {
         if (value & CLOCK_PLL_WR_EN) {
             uint32_t a = CLOCK_PLL_ADDR(value);
             m->pll[a] = (uint8_t)(value >> CLOCK_PLL_DATA_SHIFT);
-            LOG(3, "Rage Pro: PLL[%u] = $%02X", a, m->pll[a]);
+            LOG_OBJ(m->dev->object, 4, "Rage Pro: PLL[%u] = $%02X", a, m->pll[a]);
         }
         return true;
     case DW_MEM_CNTL:
         if ((value & 0xFu) != mach64_mem_size_code(m))
-            LOG(2, "Rage Pro: MEM_CNTL wrote MEM_SIZE=%u; this chip has %u MB — keeping %u", value & 0xFu,
-                m->vram_size >> 20, mach64_mem_size_code(m));
+            LOG_OBJ(m->dev->object, 1, "Rage Pro: MEM_CNTL wrote MEM_SIZE=%u; this chip has %u MB — keeping %u",
+                    value & 0xFu, m->vram_size >> 20, mach64_mem_size_code(m));
         m->reg[DW_MEM_CNTL] = (value & ~0xFu) | mach64_mem_size_code(m);
         return true;
     default:
@@ -1298,13 +1300,13 @@ static void mach64_aperture_changed(mach64_t *m) {
     uint32_t loc = ((m->reg[DW_CONFIG_CNTL] & CFG_MEM_AP_LOC) >> 4) * MACH64_APER_4MB;
     uint32_t bar0 = pci_cfg_bar_base(m->dev, MACH64_BAR_APER);
     if (size && bar0 && loc != bar0) {
-        LOG(0,
-            "CFG_MEM_AP_LOC places the aperture at $%08X but BAR0 is assigned at $%08X — "
-            "keeping the BAR-relative view; one of the two is wrong",
-            loc, bar0);
+        LOG_OBJ(m->dev->object, 0,
+                "CFG_MEM_AP_LOC places the aperture at $%08X but BAR0 is assigned at $%08X — "
+                "keeping the BAR-relative view; one of the two is wrong",
+                loc, bar0);
     }
-    LOG(2, "Mach64: aperture %s: %u MB at BAR0 base $%08X, register alias at +$%06X", size ? "enabled" : "DISABLED",
-        size >> 20, bar0, mach64_mmio_offset(m));
+    LOG_OBJ(m->dev->object, 2, "Mach64: aperture %s: %u MB at BAR0 base $%08X, register alias at +$%06X",
+            size ? "enabled" : "DISABLED", size >> 20, bar0, mach64_mmio_offset(m));
 }
 
 // ============================================================
@@ -1668,10 +1670,10 @@ static void mach64_engine_run(mach64_t *m) {
     memset(&m->tally, 0, sizeof m->tally);
     if ((op.frgd_mix > 0xFu && op.frgd_mix != DP_MIX_AVERAGE) && !m->mix_warned) {
         m->mix_warned = true;
-        LOG(0,
-            "draw engine: DP_MIX foreground function $%02X is not in ATI's table — treating it as "
-            "plain source, which will draw the wrong thing wherever it is used",
-            op.frgd_mix);
+        LOG_OBJ(m->dev->object, 0,
+                "draw engine: DP_MIX foreground function $%02X is not in ATI's table — treating it as "
+                "plain source, which will draw the wrong thing wherever it is used",
+                op.frgd_mix);
     }
 
     uint32_t dst_x = m->reg[DW_DST_X] & 0xFFFFu;
@@ -1687,7 +1689,7 @@ static void mach64_engine_run(mach64_t *m) {
         m->host_op.h = height;
         m->host_op.col = 0;
         m->host_op.row = 0;
-        LOG(4, "Mach64: host-data operation armed: %ux%u at (%u,%u)", width, height, dst_x, dst_y);
+        LOG_OBJ(m->dev->object, 3, "Mach64: host-data operation armed: %ux%u at (%u,%u)", width, height, dst_x, dst_y);
         return;
     }
 
@@ -1736,21 +1738,23 @@ static void mach64_engine_run(mach64_t *m) {
         }
     }
     if (!budget)
-        LOG(0, "Mach64: %ux%u operation overdraws VRAM past its pixel budget; the rest is dropped", width, height);
+        LOG_OBJ(m->dev->object, 0, "Mach64: %ux%u operation overdraws VRAM past its pixel budget; the rest is dropped",
+                width, height);
     m->blits++;
     m->display.fb_dirty = true;
     if (op.frgd_sel == DP_SRC_BLIT || op.bkgd_sel == DP_SRC_BLIT || op.mono_sel == DP_MONO_BLIT)
-        LOG(3,
-            "op #%llu %s %ux%u at (%u,%u) dst=$%X/%u BLIT src=(%u,%u) srcsurf=$%X/%u traj=%s "
-            "w1/h1=%ux%u rot=(%u,%u) w2/h2=%ux%u mono=%u frgd=%u/%X bkgd=%u/%X sc=[%u..%u,%u..%u] "
-            "wmask=$%08X cmp=%u/$%08X/$%08X %s",
-            (unsigned long long)m->blits, m->in_context ? "CTX" : "DIR", width, height, dst_x, dst_y, op.dst.base,
-            op.dst.pitch, op.sx_axis.start, op.sy_axis.start, op.src.base, op.src.pitch, mach64_traj_name(op.traj),
-            op.sx_axis.len1, op.sy_axis.len1, op.sx_axis.rot, op.sy_axis.rot, op.sx_axis.len2, op.sy_axis.len2,
-            op.mono_sel, op.frgd_sel, op.frgd_mix, op.bkgd_sel, op.bkgd_mix, op.sc_left, op.sc_right, op.sc_top,
-            op.sc_bottom, op.mask, op.cmp_fn, op.cmp_clr, op.cmp_msk, mach64_tally(m));
+        LOG_OBJ(m->dev->object, 3,
+                "op #%llu %s %ux%u at (%u,%u) dst=$%X/%u BLIT src=(%u,%u) srcsurf=$%X/%u traj=%s "
+                "w1/h1=%ux%u rot=(%u,%u) w2/h2=%ux%u mono=%u frgd=%u/%X bkgd=%u/%X sc=[%u..%u,%u..%u] "
+                "wmask=$%08X cmp=%u/$%08X/$%08X %s",
+                (unsigned long long)m->blits, m->in_context ? "CTX" : "DIR", width, height, dst_x, dst_y, op.dst.base,
+                op.dst.pitch, op.sx_axis.start, op.sy_axis.start, op.src.base, op.src.pitch, mach64_traj_name(op.traj),
+                op.sx_axis.len1, op.sy_axis.len1, op.sx_axis.rot, op.sy_axis.rot, op.sx_axis.len2, op.sy_axis.len2,
+                op.mono_sel, op.frgd_sel, op.frgd_mix, op.bkgd_sel, op.bkgd_mix, op.sc_left, op.sc_right, op.sc_top,
+                op.sc_bottom, op.mask, op.cmp_fn, op.cmp_clr, op.cmp_msk, mach64_tally(m));
     else
-        LOG(3,
+        LOG_OBJ(
+            m->dev->object, 3,
             "Mach64: op #%llu %s %ux%u at (%u,%u) dst=$%X/%u mono=%u frgd=%u/%X bkgd=%u/%X clr=$%08X/$%08X wmask=$%08X "
             "%s",
             (unsigned long long)m->blits, m->in_context ? "CTX" : "DIR", width, height, dst_x, dst_y, op.dst.base,
@@ -1778,7 +1782,8 @@ static void mach64_engine_run(mach64_t *m) {
 static void mach64_host_feed_colour(mach64_t *m, const mach64_op_t *op, uint32_t host_w, uint32_t value) {
     uint32_t bytes = host_w == 2u ? 1u : (host_w == 3u || host_w == 4u) ? 2u : host_w == 6u ? 4u : 0u;
     if (!bytes) {
-        LOG(2, "Mach64: colour host data at DP_HOST_PIX_WIDTH %u is not modelled — dropped", host_w);
+        LOG_OBJ(m->dev->object, 1, "Mach64: colour host data at DP_HOST_PIX_WIDTH %u is not modelled — dropped",
+                host_w);
         return;
     }
     if (m->reg[DW_HOST_CNTL] & HOST_CNTL_BIG_ENDIAN_EN) {
@@ -1800,8 +1805,9 @@ static void mach64_host_feed_colour(mach64_t *m, const mach64_op_t *op, uint32_t
                 m->host_op.active = false;
                 m->blits++;
                 m->display.fb_dirty = true;
-                LOG(3, "Mach64: op #%llu HOST colour %ux%u at (%u,%u) dst=$%X/%u", (unsigned long long)m->blits,
-                    m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0, op->dst.base, op->dst.pitch);
+                LOG_OBJ(m->dev->object, 3, "Mach64: op #%llu HOST colour %ux%u at (%u,%u) dst=$%X/%u",
+                        (unsigned long long)m->blits, m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0,
+                        op->dst.base, op->dst.pitch);
             }
         }
     }
@@ -1833,8 +1839,9 @@ static void mach64_host_feed_op(mach64_t *m, const mach64_op_t *op, uint32_t val
                 m->host_op.active = false;
                 m->blits++;
                 m->display.fb_dirty = true;
-                LOG(3, "Mach64: op #%llu HOST %ux%u at (%u,%u) dst=$%X/%u", (unsigned long long)m->blits, m->host_op.w,
-                    m->host_op.h, m->host_op.x0, m->host_op.y0, op->dst.base, op->dst.pitch);
+                LOG_OBJ(m->dev->object, 3, "Mach64: op #%llu HOST %ux%u at (%u,%u) dst=$%X/%u",
+                        (unsigned long long)m->blits, m->host_op.w, m->host_op.h, m->host_op.x0, m->host_op.y0,
+                        op->dst.base, op->dst.pitch);
                 return;
             }
             if (byte_align)
@@ -2035,8 +2042,9 @@ static void mach64_context_load(mach64_t *m, uint32_t value) {
                 continue; // the block's own mask inhibits this DWORD
             mach64_context_apply(m, i, mach64_context_dword(m, base, i));
         }
-        LOG(2, "Mach64: context load: ptr $%04X -> VRAM +$%06X mask $%08X cmd %u (DP_MIX $%08X DP_SRC $%08X)", ptr,
-            base, mask, cmd, m->reg[DW_DP_MIX], m->reg[DW_DP_SRC]);
+        LOG_OBJ(m->dev->object, 3,
+                "Mach64: context load: ptr $%04X -> VRAM +$%06X mask $%08X cmd %u (DP_MIX $%08X DP_SRC $%08X)", ptr,
+                base, mask, cmd, m->reg[DW_DP_MIX], m->reg[DW_DP_SRC]);
 
         // A context command only draws if the BLOCK supplies the operands
         // that draw needs — the trajectory for a fill, the Bresenham terms
@@ -2068,15 +2076,15 @@ static void mach64_context_load(mach64_t *m, uint32_t value) {
             m->in_context = false;
         } else if (cmd != CTX_CMD_LOAD && !m->bres_warned) {
             m->bres_warned = true;
-            LOG(1,
-                "context load: command %u asks for a draw but the block's mask $%08X supplies no "
-                "trajectory, so it is loaded without drawing",
-                cmd, mask);
+            LOG_OBJ(m->dev->object, 1,
+                    "context load: command %u asks for a draw but the block's mask $%08X supplies no "
+                    "trajectory, so it is loaded without drawing",
+                    cmd, mask);
         }
         // The CONTEXT_LOAD_CNTL entry continues or halts the chain.
         value = mach64_context_dword(m, base, 0x1C);
     }
-    LOG(1, "Mach64: context chain exceeded 64 hops — stopping");
+    LOG_OBJ(m->dev->object, 1, "Mach64: context chain exceeded 64 hops — stopping");
 }
 
 // ============================================================
@@ -2158,8 +2166,9 @@ static void mach64_engine_line(mach64_t *m) {
     m->reg[DW_DST_Y] = (uint32_t)(y & 0xFFFF);
     m->blits++;
     m->display.fb_dirty = true;
-    LOG(3, "Mach64: line #%llu %u px from (%d,%d) %s-major dir(%+d,%+d)", (unsigned long long)m->blits, lnth,
-        (int)(m->reg[DW_DST_X]), (int)(m->reg[DW_DST_Y]), y_major ? "Y" : "X", xstep, ystep);
+    LOG_OBJ(m->dev->object, 3, "Mach64: line #%llu %u px from (%d,%d) %s-major dir(%+d,%+d)",
+            (unsigned long long)m->blits, lnth, (int)(m->reg[DW_DST_X]), (int)(m->reg[DW_DST_Y]), y_major ? "Y" : "X",
+            xstep, ystep);
 }
 
 // The engine's register writes.  Returns true when the write was the
@@ -2234,8 +2243,9 @@ static void gp_set_gui_engine2(mach64_t *m, uint32_t v) {
     mach64_engine_write(m, DW_SRC_Y_X, 0);
     m->reg[DW_CLR_CMP_CNTL] = 0;
     m->reg[DW_DP_SET_GUI_ENGINE2] = v;
-    LOG(4, "Rage Pro: DP_SET_GUI_ENGINE2 $%08X -> DP_MIX $%08X DP_SRC $%08X DP_PIX_WIDTH $%08X DST_OFF_PITCH $%08X", v,
-        m->reg[DW_DP_MIX], m->reg[DW_DP_SRC], m->reg[DW_DP_PIX_WIDTH], m->reg[DW_DST_OFF_PITCH]);
+    LOG_OBJ(m->dev->object, 5,
+            "Rage Pro: DP_SET_GUI_ENGINE2 $%08X -> DP_MIX $%08X DP_SRC $%08X DP_PIX_WIDTH $%08X DST_OFF_PITCH $%08X", v,
+            m->reg[DW_DP_MIX], m->reg[DW_DP_SRC], m->reg[DW_DP_PIX_WIDTH], m->reg[DW_DST_OFF_PITCH]);
 }
 
 static bool mach64_engine_write(mach64_t *m, int dw, uint32_t value) {
@@ -2384,7 +2394,7 @@ static uint8_t io_rd8(void *ctx, uint32_t addr, bool peek) {
     mach64_t *m = (mach64_t *)ctx;
     int dw = io_dword_for_select(addr >> 10);
     if (dw < 0) {
-        LOG(1, "Mach64: I/O read of unassigned select $%02X (address $%04X)", addr >> 10, addr);
+        LOG_OBJ(m->dev->object, 1, "Mach64: I/O read of unassigned select $%02X (address $%04X)", addr >> 10, addr);
         return 0xFFu;
     }
     return mach64_reg_read_lane(m, dw, addr & 3u, peek);
@@ -2394,7 +2404,8 @@ static void io_write8(void *ctx, uint32_t addr, uint8_t value) {
     mach64_t *m = (mach64_t *)ctx;
     int dw = io_dword_for_select(addr >> 10);
     if (dw < 0) {
-        LOG(1, "Mach64: I/O write of unassigned select $%02X (address $%04X) = $%02X", addr >> 10, addr, value);
+        LOG_OBJ(m->dev->object, 1, "Mach64: I/O write of unassigned select $%02X (address $%04X) = $%02X", addr >> 10,
+                addr, value);
         return;
     }
     // Lane-wise, so byte and halfword pokes of a 32-bit register work —
@@ -2416,7 +2427,7 @@ static uint32_t io_rd32(void *ctx, uint32_t addr, bool peek) {
     mach64_t *m = (mach64_t *)ctx;
     int dw = io_dword_for_select(addr >> 10);
     if (dw < 0) {
-        LOG(1, "Mach64: I/O read of unassigned select $%02X (address $%04X)", addr >> 10, addr);
+        LOG_OBJ(m->dev->object, 1, "Mach64: I/O read of unassigned select $%02X (address $%04X)", addr >> 10, addr);
         return 0xFFFFFFFFu;
     }
     return MACH64_LE32(mach64_reg_read(m, dw, peek));
@@ -2427,7 +2438,8 @@ static void io_write32(void *ctx, uint32_t addr, uint32_t value) {
     mach64_t *m = (mach64_t *)ctx;
     int dw = io_dword_for_select(addr >> 10);
     if (dw < 0) {
-        LOG(1, "Mach64: I/O write of unassigned select $%02X (address $%04X) = $%08X", addr >> 10, addr, value);
+        LOG_OBJ(m->dev->object, 1, "Mach64: I/O write of unassigned select $%02X (address $%04X) = $%08X", addr >> 10,
+                addr, value);
         return;
     }
     mach64_reg_write(m, dw, MACH64_LE32(value));
@@ -2515,7 +2527,7 @@ static int64_t aper_map(mach64_t *m, uint32_t offset, bool peek) {
         // no aperture; the alias answers regardless, because that costs
         // nothing and a driver poking it would otherwise wedge.  Log it, so
         // we learn whether it ever matters.
-        LOG(2, "Mach64: aperture access at +$%06X with CFG_MEM_AP_SIZE = 0", offset);
+        LOG_OBJ(m->dev->object, 1, "Mach64: aperture access at +$%06X with CFG_MEM_AP_SIZE = 0", offset);
         if ((offset & ~(MACH64_MMIO_BLOCK_LEN - 1u)) == MACH64_MMIO_OFF_8MB)
             return MACH64_APER_REGS;
         return MACH64_APER_NONE;
@@ -2545,10 +2557,10 @@ static void aper_repeat_note(mach64_t *m, uint32_t offset, bool peek) {
     if (peek || m->aperture_warned)
         return;
     m->aperture_warned = true;
-    LOG(1,
-        "access at BAR0 +$%06X is past the %u MB aperture; serving it as the aperture repeated "
-        "through the 16 MB BAR (the driver puts its framebuffer in the upper half)",
-        offset, mach64_aperture_size(m) >> 20);
+    LOG_OBJ(m->dev->object, 1,
+            "access at BAR0 +$%06X is past the %u MB aperture; serving it as the aperture repeated "
+            "through the 16 MB BAR (the driver puts its framebuffer in the upper half)",
+            offset, mach64_aperture_size(m) >> 20);
 }
 
 static uint8_t aper_rd8(void *ctx, uint32_t offset, bool peek) {
@@ -2612,7 +2624,7 @@ static uint32_t aper_rd32(void *ctx, uint32_t offset, bool peek) {
     if (at == MACH64_APER_REGS)
         return MACH64_LE32(mach64_reg_read(m, (int)((offset & 0x3FFu) >> 2), peek));
     if (at == MACH64_APER_REGS1) {
-        LOG(4, "Rage Pro: block-1 dword $%02X read", (unsigned)((offset & 0x3FFu) >> 2));
+        LOG_OBJ(m->dev->object, 5, "Rage Pro: block-1 dword $%02X read", (unsigned)((offset & 0x3FFu) >> 2));
         return MACH64_LE32(m->reg1[(offset & 0x3FFu) >> 2]);
     }
     if (m->gp && offset < MACH64_APER_8MB)
@@ -2634,7 +2646,8 @@ static void aper_write32(void *ctx, uint32_t offset, uint32_t value) {
     }
     if (at == MACH64_APER_REGS1) {
         m->reg1[(offset & 0x3FFu) >> 2] = MACH64_LE32(value);
-        LOG(4, "Rage Pro: block-1 dword $%02X = $%08X", (unsigned)((offset & 0x3FFu) >> 2), MACH64_LE32(value));
+        LOG_OBJ(m->dev->object, 5, "Rage Pro: block-1 dword $%02X = $%08X", (unsigned)((offset & 0x3FFu) >> 2),
+                MACH64_LE32(value));
         return;
     }
     if (m->gp && offset < MACH64_APER_8MB) {
@@ -2695,7 +2708,7 @@ static uint32_t aux_rd32(void *ctx, uint32_t offset, bool peek) {
     mach64_t *m = (mach64_t *)ctx;
     offset &= RAGEPRO_BAR2_DECODE;
     if (offset < 0x400u) {
-        LOG(4, "Rage Pro: block-1 dword $%02X read (BAR2)", (unsigned)(offset >> 2));
+        LOG_OBJ(m->dev->object, 5, "Rage Pro: block-1 dword $%02X read (BAR2)", (unsigned)(offset >> 2));
         return MACH64_LE32(m->reg1[offset >> 2]);
     }
     return MACH64_LE32(mach64_reg_read(m, (int)((offset & 0x3FFu) >> 2), peek));
@@ -2707,7 +2720,8 @@ static void aux_write32(void *ctx, uint32_t offset, uint32_t value) {
     offset &= RAGEPRO_BAR2_DECODE;
     if (offset < 0x400u) {
         m->reg1[offset >> 2] = MACH64_LE32(value);
-        LOG(4, "Rage Pro: block-1 dword $%02X = $%08X (BAR2)", (unsigned)(offset >> 2), MACH64_LE32(value));
+        LOG_OBJ(m->dev->object, 5, "Rage Pro: block-1 dword $%02X = $%08X (BAR2)", (unsigned)(offset >> 2),
+                MACH64_LE32(value));
     } else {
         mach64_reg_write(m, (int)((offset & 0x3FFu) >> 2), MACH64_LE32(value));
     }
@@ -2977,8 +2991,8 @@ static void mach64_compose(mach64_t *m) {
     uint32_t oy = CUR_OFF_V(m->cur_latch[1]);
     uint32_t src = CUR_BASE(m->cur_latch[2]);
     if ((uint64_t)src + CUR_SIZE * CUR_LINE_BYTES > m->vram_size) {
-        LOG(1, "Mach64: hardware cursor definition at $%06X runs past %u MB of VRAM — not drawn", src,
-            m->vram_size >> 20);
+        LOG_OBJ(m->dev->object, 1, "Mach64: hardware cursor definition at $%06X runs past %u MB of VRAM — not drawn",
+                src, m->vram_size >> 20);
         return;
     }
 
@@ -3058,14 +3072,15 @@ static void mach64_update(mach64_t *m) {
         // 4 bpp, or a reserved encoding.  Same rule as 5,6,5 above.
         if (!m->pix_width_warned) {
             m->pix_width_warned = true;
-            LOG(0, "Mach64: CRTC_PIX_WIDTH = %u is not a depth this model renders — keeping the previous mode",
-                mach64_pix_width(m));
+            LOG_OBJ(m->dev->object, 1,
+                    "Mach64: CRTC_PIX_WIDTH = %u is not a depth this model renders — keeping the previous mode",
+                    mach64_pix_width(m));
         }
         return;
     }
 
     if (width == 0 || width > 2048u || height == 0 || height > 1536u) {
-        LOG(2, "Mach64: implausible CRTC geometry %ux%u — blanking", width, height);
+        LOG_OBJ(m->dev->object, 1, "Mach64: implausible CRTC geometry %ux%u — blanking", width, height);
         width = 640;
         height = 480;
         stride = 0;
@@ -3112,8 +3127,8 @@ static void mach64_update(mach64_t *m) {
     }
     m->display.shape_dirty = true;
     m->display.fb_dirty = true;
-    LOG(2, "Mach64: mode: %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u, m->display.stride, base,
-        blanked ? " BLANKED" : "");
+    LOG_OBJ(m->dev->object, 2, "Mach64: mode: %ux%u %u bpp stride=%u base=$%06X%s", width, height, bpp * 8u,
+            m->display.stride, base, blanked ? " BLANKED" : "");
 }
 
 static display_t *mach64_display(pci_device_t *dev) {
@@ -3378,7 +3393,8 @@ static void mach64_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     // from the description): a block from a card of another size is not this
     // card's, and the restore fails -- nothing is resized to fit it.
     if (c.vram_size != m->vram_size) {
-        LOG(0, "Mach64: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size, m->vram_size);
+        LOG_OBJ(m->dev->object, 0, "Mach64: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size,
+                m->vram_size);
         checkpoint_set_error(cp);
         return;
     }
@@ -3694,8 +3710,9 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     // addresses congruent to the strapped base modulo 1024 are ours.
     pci_device_add_fixed_region(dev, PCI_SPACE_IO, 0, MACH64_IO_SPAN, MACH64_IO_MATCH_MASK, m->io_base, &io_iface, m);
 
-    LOG(1, "Mach64: seated in slot %d: %u MB VRAM, monitor '%s' (primary sense %u), %zu-byte expansion ROM",
-        dev->slot_index, m->vram_size >> 20, m->mon ? m->mon->id : MONITOR_NONE, m->mon_primary, prom_size);
+    LOG_OBJ(dev->object, 2,
+            "Mach64: seated in slot %d: %u MB VRAM, monitor '%s' (primary sense %u), %zu-byte expansion ROM",
+            dev->slot_index, m->vram_size >> 20, m->mon ? m->mon->id : MONITOR_NONE, m->mon_primary, prom_size);
     return 0;
 }
 
@@ -3763,8 +3780,8 @@ static int ragepro_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom
     pci_bar_backing_iface(dev, RAGEPRO_BAR_IO, &bio_iface, m);
     pci_bar_backing_iface(dev, RAGEPRO_BAR_AUX, &aux_iface, m);
 
-    LOG(1, "Rage Pro: seated at slot %d: %u MB SGRAM, monitor '%s' (primary sense %u)", dev->slot_index,
-        m->vram_size >> 20, m->mon ? m->mon->id : MONITOR_NONE, m->mon_primary);
+    LOG_OBJ(dev->object, 2, "Rage Pro: seated at slot %d: %u MB SGRAM, monitor '%s' (primary sense %u)",
+            dev->slot_index, m->vram_size >> 20, m->mon ? m->mon->id : MONITOR_NONE, m->mon_primary);
     return 0;
 }
 

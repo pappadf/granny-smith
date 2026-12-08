@@ -1,12 +1,10 @@
 <script lang="ts">
   import { layout, PANEL_TABS, setActiveTab, type PanelTab } from '@/state/layout.svelte';
   import Tabs from '../ui/Tabs.svelte';
-  import { logs, clearLogs, downloadLogs, setAutoscroll } from '@/state/logs.svelte';
-  import { toggleLogsPopover } from '../panel-views/logs/logsHeader.svelte';
   import CreateCheckpointButton from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import DebugToolbar from '../panel-views/debug/DebugToolbar.svelte';
-  import Button from '../ui/Button.svelte';
-  import Checkbox from '../ui/Checkbox.svelte';
+  import LogsHeaderActions from '../panel-views/logs/LogsHeaderActions.svelte';
+  import { logsActionItems } from '../panel-views/logs/logPanel.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { createCheckpoint } from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import { openContextMenu, type ContextMenuItem } from '../common/ContextMenu.svelte';
@@ -42,13 +40,22 @@
   // gaps), learnt while the actions show inline.
   let overhead = $state(0);
   const hasActions = $derived(
-    layout.activeTab === 'logs' ||
-      layout.activeTab === 'checkpoints' ||
-      layout.activeTab === 'debug',
+    layout.activeTab === 'checkpoints' ||
+      layout.activeTab === 'debug' ||
+      layout.activeTab === 'logs',
+  );
+  // The header's own side padding and the actions' (learnt with them)
+  let headerPad = $state(0);
+  let actionsPad = $state(0);
+  // The Logs actions never fold whole: their scope control says what every
+  // view covers.  They are told the room they have and fold their own
+  // Export into their ⋯, then shorten the scope (LogsHeaderActions).
+  const logsRoom = $derived(
+    Math.max(0, (ownRow ? headerWidth - headerPad : headerWidth - overhead - tabsMin) - actionsPad),
   );
   const folded = $derived.by(() => {
     const w = actionWidths[layout.activeTab];
-    if (!hasActions || w === undefined) return false;
+    if (!hasActions || w === undefined || layout.activeTab === 'logs') return false;
     return ownRow ? w > headerWidth : headerWidth - w - overhead < tabsMin;
   });
 
@@ -71,9 +78,14 @@
         !!strip &&
         (el.offsetTop >= strip.offsetTop + strip.offsetHeight ||
           strip.offsetTop >= el.offsetTop + el.offsetHeight);
-      if (strip && !ownRow && headerEl) {
+      const as = getComputedStyle(el);
+      actionsPad = (parseFloat(as.paddingLeft) || 0) + (parseFloat(as.paddingRight) || 0);
+      if (headerEl) {
         const cs = getComputedStyle(headerEl);
-        const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        headerPad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      }
+      if (strip && !ownRow && headerEl) {
+        const pad = headerPad;
         const ms = getComputedStyle(strip);
         overhead = pad + (parseFloat(ms.marginLeft) || 0) + (parseFloat(ms.marginRight) || 0);
       }
@@ -82,20 +94,9 @@
     return () => ro.disconnect();
   });
 
+  // The active view's actions as menu items, for the folded "⋯" menu
   function actionItems(): ContextMenuItem[] {
     switch (layout.activeTab) {
-      case 'logs':
-        return [
-          { label: 'Levels…', action: () => toggleLogsPopover() },
-          {
-            label: 'Autoscroll',
-            checked: logs.autoscroll,
-            action: () => setAutoscroll(!logs.autoscroll),
-          },
-          { sep: true },
-          { label: 'Clear', action: () => clearLogs() },
-          { label: 'Save to computer…', icon: 'download', action: () => downloadLogs() },
-        ];
       case 'checkpoints':
         return [{ label: 'Create Checkpoint', action: () => void createCheckpoint() }];
       case 'debug':
@@ -112,11 +113,14 @@
           { label: 'Stop', icon: 'stop', action: () => void confirmThen('shutdown', stopMachine) },
           { label: 'Restart', icon: 'restart', action: () => void confirmThen('restart', restart) },
         ];
+      case 'logs':
+        return logsActionItems();
       default:
         return [];
     }
   }
 
+  // Opens the folded actions under the "⋯" button
   function openActions(ev: MouseEvent) {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     openContextMenu(actionItems(), r.left, r.bottom);
@@ -147,36 +151,12 @@
     </div>
   {:else}
     <div class="panel-actions" bind:this={actionsEl}>
-      {#if layout.activeTab === 'logs'}
-        <Button
-          class="action-btn"
-          onclick={() => toggleLogsPopover()}
-          title="Set per-category log levels"
-        >
-          Levels
-        </Button>
-        <Checkbox
-          size="sm"
-          class="action-toggle"
-          title="Scroll to newest line automatically"
-          checked={logs.autoscroll}
-          onchange={setAutoscroll}
-          label="autoscroll"
-        />
-        <Button class="action-btn" onclick={() => clearLogs()} title="Clear the log buffer">
-          Clear
-        </Button>
-        <Button
-          class="action-btn"
-          onclick={() => downloadLogs()}
-          title="Save the log buffer to your computer as text"
-        >
-          Download
-        </Button>
-      {:else if layout.activeTab === 'checkpoints'}
+      {#if layout.activeTab === 'checkpoints'}
         <CreateCheckpointButton />
       {:else if layout.activeTab === 'debug'}
         <DebugToolbar />
+      {:else if layout.activeTab === 'logs'}
+        <LogsHeaderActions room={Number.isFinite(headerWidth) ? logsRoom : Infinity} />
       {/if}
     </div>
   {/if}

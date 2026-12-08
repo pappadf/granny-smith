@@ -39,10 +39,9 @@ local dr = member_of(machine.floppy.meta.members(), "drive")
 assert(dr.collection == true, "drive is a collection container")
 assert(#dr.indices == 1, "one drive (the external position ships empty)")
 assert(dr.keys == nil, "drive is not keyed")
-local cat = member_of(log.meta.members(), "category")
-assert(cat.collection == true, "log.category is a collection container")
-assert(cat.indices == nil, "log.category is not indexed")
-assert(#cat.keys > 10, "log.category lists its keys")
+local lv = member_of(log.meta.members(), "levels")
+assert(lv.kind == "method", "log.levels is a method")
+assert(member_of(log.meta.members(), "category") == nil, "log.category is gone")
 
 -- Root children carry their domain.
 local mach = member_of(meta.members(), "machine")

@@ -45,7 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("egret");
+LOG_CLASS(egret);
 
 // === VIA1 port-B handshake pins (EgretEqu.h) ================================
 
@@ -250,10 +250,10 @@ static void egret_send_timeout_event(void *source, uint64_t data) {
     eg->state = EG_IDLE;
     egret_set_xcvr(eg, true);
     if (eg->tx_buf[1] == ADB_MCU_PKT_TICK) {
-        LOG(2, "tick unclaimed by host - transport reset to idle, tick dropped");
+        LOG_OBJ(eg->object, 1, "tick unclaimed by host - transport reset to idle, tick dropped");
         return;
     }
-    LOG(2, "response unclaimed by host - transport reset to idle, parked for re-presentation");
+    LOG_OBJ(eg->object, 1, "response unclaimed by host - transport reset to idle, parked for re-presentation");
     eg->resend_pending = true;
     remove_event(eg->sched, eg->ev_resend);
     scheduler_new_cpu_event(eg->sched, eg->ev_resend, 0, 0, (uint64_t)EGRET_RESEND_DELAY_NS);
@@ -274,7 +274,7 @@ static void egret_resend_event(void *source, uint64_t data) {
     // Cuda's, for the same reason.
     if (eg->state != EG_IDLE || eg->tx_len < 4)
         return; // the host moved on
-    LOG(2, "re-presenting the parked response (%d bytes)", eg->tx_len);
+    LOG_OBJ(eg->object, 2, "re-presenting the parked response (%d bytes)", eg->tx_len);
     egret_begin_send(eg);
     // No abandonment watchdog on a re-presented reply: the host is
     // mid-driver-install with interrupts masked -- which is WHY it missed
@@ -289,7 +289,7 @@ static void egret_process_adb(egret_t *eg) {
     bool replied;
     int out_len;
     eg->tx_len = adb_mcu_adb_reply(eg->adb, eg->rx_buf, eg->rx_len, eg->tx_buf, EG_TX_MAX, &replied, &out_len);
-    LOG(3, "ADB cmd $%02X -> %d bytes%s", eg->tx_buf[3], out_len, replied ? "" : " (no device)");
+    LOG_OBJ(eg->object, 3, "ADB cmd $%02X -> %d bytes%s", eg->tx_buf[3], out_len, replied ? "" : " (no device)");
     egret_begin_send(eg);
 }
 
@@ -364,7 +364,7 @@ static void egret_process_pseudo(egret_t *eg) {
     }
     case CMD_APOLL:
         eg->autopoll_enabled = (data_len >= 1) ? (data[0] != 0) : true;
-        LOG(2, "APoll -> autopoll %s", eg->autopoll_enabled ? "on" : "off");
+        LOG_OBJ(eg->object, 2, "APoll -> autopoll %s", eg->autopoll_enabled ? "on" : "off");
         egret_adb_service(eg); // data that arrived while it was off
         break;
     case CMD_SETAUTOP:
@@ -379,10 +379,10 @@ static void egret_process_pseudo(egret_t *eg) {
         break;
     case CMD_WR1SECMODE:
         eg->onesec_enabled = (data_len >= 1) ? (data[0] != 0) : true;
-        LOG(2, "Wr1SecMode -> 1-sec tick %s", eg->onesec_enabled ? "on" : "off");
+        LOG_OBJ(eg->object, 2, "Wr1SecMode -> 1-sec tick %s", eg->onesec_enabled ? "on" : "off");
         break;
     case CMD_PWRDOWN:
-        LOG(1, "Egret PwrDown");
+        LOG_OBJ(eg->object, 2, "Egret PwrDown");
         pulse_fire(&eg->power_off, 0);
         break;
     case CMD_EGRETDIAGS:
@@ -408,7 +408,7 @@ static void egret_process_pseudo(egret_t *eg) {
 static void egret_process_command(egret_t *eg) {
     eg->resend_pending = false; // a new command supersedes a stale reply
     uint8_t pkt_type = (eg->rx_len >= 1) ? eg->rx_buf[0] : ADB_MCU_PKT_PSEUDO;
-    LOG(4, "command pkt type=$%02X len=%d", pkt_type, eg->rx_len);
+    LOG_OBJ(eg->object, 3, "command pkt type=$%02X len=%d", pkt_type, eg->rx_len);
     switch (pkt_type) {
     case ADB_MCU_PKT_ADB:
         egret_process_adb(eg);
@@ -609,7 +609,7 @@ egret_t *egret_init(struct adb *adb, struct scheduler *sched) {
         // The self-re-arming tick runs from power-on (egret_life_power_on)
     }
 
-    LOG(1, "Egret init (firmware Egret8)");
+    LOG(2, "Egret init (firmware Egret8)");
     return eg;
 }
 

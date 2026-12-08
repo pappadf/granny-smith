@@ -34,7 +34,8 @@ struct class_desc;
 #define OBJ_ARG_REST        0x0002u // slurp all remaining arguments into a VK_LIST
 #define OBJ_ARG_NONEMPTY    0x0004u // VK_STRING value must be non-NULL and non-empty
 #define OBJ_ARG_STRICT_KIND 0x0008u // disable int↔uint, int→float, string→enum coercion
-// OBJ_ARG_TEMPLATE — deferred-eval string slot: the
+// OBJ_ARG_TEMPLATE — deferred-eval string slot (or a map of them: a {...}
+// map literal's values): the
 // command parser stores the raw, uninterpolated string body; the owning
 // subsystem evaluates it later (possibly repeatedly) with extra
 // bindings, e.g. logpoint messages with `$value`/`$addr`/`$size`.
@@ -594,6 +595,13 @@ struct object *object_logical_parent(struct object *o); // NULL when none
 const char *object_logical_name(struct object *o); // named-child segment, or NULL
 int object_logical_index(struct object *o); // entry index, or -1
 const char *object_logical_key(struct object *o); // entry key, or NULL
+
+// The logger's per-object state (log.h, log_context.c): two words, the
+// object's source id and the epoch it was given in; and the instance
+// filter's mark (log.filter).
+uint32_t *object_log_slot(struct object *o);
+bool object_log_marked(const struct object *o);
+void object_set_log_mark(struct object *o, bool on);
 
 // Room for any canonical path (object_compute_path truncates past it).
 #define OBJ_PATH_MAX 512

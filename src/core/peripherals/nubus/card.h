@@ -137,6 +137,7 @@ typedef struct nubus_card_ops {
 // expansion card) leaves them NULL/0.
 struct nubus_card {
     const nubus_card_ops_t *ops;
+    struct object *object; // the card's node (the source of its log records)
     int slot; // $9..$E
     config_t *cfg; // the machine it is in
     const struct nubus_card_kind *kind; // the kind it was built as

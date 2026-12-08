@@ -215,6 +215,15 @@ int atalk_imagewriter_publish(bool on);
 // The `appletalk` object at the root (NULL before the network is up): the
 // AppleTalk ImageWriter, a part of each machine, attaches under it.
 struct object *atalk_object(void);
+// The protocol objects records name as their source: appletalk.llap,
+// appletalk.atp, appletalk.asp, appletalk.nbp, appletalk.afp, appletalk.printer
+// (NULL before atalk_install_objects)
+struct object *atalk_llap_object(void);
+struct object *atalk_atp_object(void);
+struct object *atalk_asp_object(void);
+struct object *atalk_nbp_object(void);
+struct object *atalk_afp_object(void);
+struct object *atalk_printer_object(void);
 
 // The link as the build engine makes it (machine_build.h): `appletalk`, a
 // node of atalk_link_class, no parameters; its AppleTalk ImageWriter is its

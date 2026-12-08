@@ -48,7 +48,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_CLASS(rage128);
 
 #define R128GPU_MAX_SURF      8
 #define R128GPU_MAX_ROWS      2048
@@ -309,7 +309,8 @@ static bool wait_ack_inner(r128_gpu_t *g, uint32_t seq, double t0) {
         if ((int32_t)(ack - seq) >= 0) {
             double dt = host_time_ms() - t0;
             if (dt > 250.0)
-                LOG(1, "Rage 128 webgpu: the GPU worker took %.0f ms to acknowledge (seq %u)", dt, seq);
+                LOG_OBJ(g->r->dev->object, 1, "Rage 128 webgpu: the GPU worker took %.0f ms to acknowledge (seq %u)",
+                        dt, seq);
             // A wait of a second or more holds the whole emulator: say so on
             // the console (at most every 10 s, with what was folded)
             if (dt >= 1000.0) {
@@ -642,7 +643,7 @@ static void engage(r128_gpu_t *g) {
     g->cur_sent = false;
     g->idle_vbls = g->bands_frame = g->storm_frames = 0;
     g->n_engage++;
-    LOG(1, "Rage 128 webgpu: engaged");
+    LOG_OBJ(g->r->dev->object, 2, "Rage 128 webgpu: engaged");
 }
 
 void r128_gpu_disengage(r128_gpu_t *g, bool discard) {
@@ -664,7 +665,8 @@ void r128_gpu_disengage(r128_gpu_t *g, bool discard) {
     g->r->gpu_page_gen = NULL;
     recompute_bounds(g);
     g->n_disengage++;
-    LOG(1, "Rage 128 webgpu: disengaged (%s)", discard ? "discarding the GPU's pixels" : "read back into VRAM");
+    LOG_OBJ(g->r->dev->object, 2, "Rage 128 webgpu: disengaged (%s)",
+            discard ? "discarding the GPU's pixels" : "read back into VRAM");
 }
 
 void r128_gpu_sync_all(r128_gpu_t *g) {
@@ -1390,7 +1392,7 @@ bool r128_gpu_vblank(r128_gpu_t *g) {
     g->bands_frame = 0;
     if (g->storm_frames >= R128GPU_STORM_FRAMES) {
         g->n_storm++;
-        LOG(1, "Rage 128 webgpu: readback storm — back to the software rasteriser for a while");
+        LOG_OBJ(g->r->dev->object, 2, "Rage 128 webgpu: readback storm — back to the software rasteriser for a while");
         r128_gpu_disengage(g, false);
         g->cooldown = R128GPU_COOLDOWN_VBLS;
         return false;
@@ -1583,7 +1585,7 @@ r128_gpu_t *r128_gpu_create(rage128_t *r, int engage_policy) {
         platform_gpu_keepalive();
     }
     g->attached = true;
-    LOG(1, "Rage 128 raster=webgpu: GPU worker attached (op ring %u KB)", g->ring.size >> 10);
+    LOG(2, "Rage 128 raster=webgpu: GPU worker attached (op ring %u KB)", g->ring.size >> 10);
     return g;
 }
 

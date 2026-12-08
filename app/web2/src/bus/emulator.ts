@@ -8,6 +8,7 @@
 // races that state. Every JS→C call MUST route through the SAB-backed
 // bridge slot (`pending=1`, single in-flight). See docs/guide/web.md.
 
+import { logRecordHold, pushLogRecord } from '@/state/logStore.svelte';
 import { gsErrorText, gsOk, type GsError } from '@/lib/gsResult';
 import {
   machine,
@@ -59,13 +60,7 @@ import { onDownloadChunk } from './download';
 import gsAudioWorkletUrl from '@/audio/gsAudio.worklet.ts?worker&url';
 import { audioTargetLatencyFromQuery } from '@/audio/latency';
 import { getOrCreateMachine } from '@/lib/machineId';
-import {
-  routePrintLine,
-  routeErrorLine,
-  routeConsole,
-  routeLogEmit,
-  routeLogPrint,
-} from './logSink';
+import { routePrintLine, routeErrorLine, routeConsole, routeLogPrint } from './logSink';
 import { utf16ToUtf8, utf8ToUtf16 } from '@/lib/utf8';
 import { bridgeBusy } from '@/state/activity.svelte';
 import {
@@ -295,6 +290,9 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   );
   mailbox.setLostHandler((why) => markBridgeDead(why));
   mailbox.on(dispatchCoreEvent);
+  // The core's log records (src/core/debug/log_wire.h) go to the log store,
+  // which the Logs panel's views read.
+  mailbox.onRecord(pushLogRecord, logRecordHold);
   // Whether the Voodoo2 takeover has a WebGPU device is host state the
   // core reads when it offers the voodoo2_webgpu card kind and when a card
   // picks its raster backend, so it is written before the page reports
@@ -913,11 +911,8 @@ function routeCoreEvent(ev: CoreEvent): void {
           typeof d.printer === 'string' && d.printer ? d.printer : 'LaserWriter',
         );
       break;
-    case 'log:log':
-      if (typeof d.line === 'string') routeLogEmit(d.line);
-      break;
     case 'log:print':
-      // A log line of a stdout=on category: the console shows it.
+      // The text of a record of a class with stdout on: the console shows it.
       if (typeof d.line === 'string') routeLogPrint(d.line);
       break;
     case 'log:output':

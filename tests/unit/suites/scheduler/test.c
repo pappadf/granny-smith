@@ -155,6 +155,9 @@ int debug_break_and_trace(void) {
 }
 
 void debug_note_pc(void) {}
+
+// The screen's frame event: nothing to count here
+void screen_frame_done(void) {}
 const struct cpu_debug_if *system_cpu_debug_if(void) {
     return NULL;
 }

@@ -98,10 +98,9 @@ Defined by every skin (`skins/<id>/tokens.css`). A token with a default (derived
 | `--gs-code-invalid` | color | `--gs-danger-fg` | an invalid entry |
 | `--gs-code-banner-rule` | color | `--gs-focus-ring` | the disassembly banner's left rule |
 | `--gs-log-fg` | color | `--gs-text` | log lines |
-| `--gs-log-high-fg` | color | `--gs-danger-fg` | level 0–1 (the loudest) |
-| `--gs-log-mid-fg` | color | `--gs-warning-fg` | level 2–3 |
-| `--gs-log-low-fg` | color | `--gs-log-fg` | level 4 and up |
-| `--gs-log-meta-fg` | color | `--gs-text-muted` | the category and level columns |
+| `--gs-log-high-fg` | color | `--gs-danger-fg` | an error record (level 0) |
+| `--gs-log-mid-fg` | color | `--gs-warning-fg` | the level of a warning record (1) |
+| `--gs-log-meta-fg` | color | `--gs-text-muted` | the source and level columns |
 | `--gs-console-bg` | color | (the skin) | the console surface |
 | `--gs-console-fg` | color | (the skin) | console text |
 | `--gs-console-cursor` | color | (the skin) | the input's caret |

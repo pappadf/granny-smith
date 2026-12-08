@@ -19,7 +19,7 @@
 
 #include "log.h"
 #include "system.h"
-LOG_USE_CATEGORY_NAME("cpu");
+LOG_CLASS(m68030);
 
 // Operand/memory/flag/exception macros shared by all three 68K decoders
 #include "cpu_decoder_macros.h"

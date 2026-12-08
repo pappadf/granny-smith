@@ -113,6 +113,10 @@ uint32_t debug_mac_xlate(uint32_t addr);
 // watch's Mac OS detectors (watch.c) apply only then.
 bool debug_mac_os_running(void);
 
+// The guest's cursor (MTemp, h then v) while Mac OS runs: false, leaving
+// *x and *y alone, when it does not (debug_mac_os_running).
+bool debug_mac_cursor(int *x, int *y);
+
 struct breakpoint;
 typedef struct breakpoint breakpoint_t;
 
@@ -159,6 +163,10 @@ struct config;
 typedef struct screen screen_t;
 screen_t *screen_init(struct config *cfg);
 void screen_delete(screen_t *sc);
+
+// Counts a completed frame-unit and emits the screen's `frame` event
+// (scheduler_run_frame calls it, beside its frame hook)
+void screen_frame_done(void);
 
 // === Operations ===
 
@@ -213,7 +221,8 @@ void debug_set_prompt_default(bool enabled);
 // Records every CPU bus error / exception as a ring buffer entry.  The
 // 68K exception paths in cpu_internal.h call exc_trace_record(), the PPC
 // exception entry in ppc.c exc_trace_record_ppc().  Enable
-// streaming with `log.set exceptions 1`, dump the ring with `debug.exceptions`.
+// streaming with `log.set class=m68030 level=3` (the CPU class's `exception` event), dump the ring with
+// `debug.exceptions`.
 
 // Which architecture recorded a ring entry.  One shared ring for all main-CPU
 // architectures — the fields below are reused by role per arch: on PPC,
@@ -244,5 +253,10 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
 
 // Record one PowerPC exception (called from ppc.c's exception entry)
 void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr);
+
+// The CPU's `irq` event (a state): a 68K's interrupt level changed (cpu.c),
+// a PowerPC's external interrupt line (ppc.c, with its CPU object)
+void debug_irq_level(uint32_t level);
+void debug_irq_level_ppc(struct object *cpu, uint32_t level);
 
 #endif // DEBUG_H

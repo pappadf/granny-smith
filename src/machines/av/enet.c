@@ -46,7 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mace");
+LOG_USE_CLASS(mace);
 
 #define AV_ENET_TX_NS      20000u // arm-to-transfer delay of a transmit set
 #define AV_ENET_NS_PER_BYT 800u // 10 Mb/s
@@ -222,7 +222,7 @@ static uint8_t av_enet_prom_read(void *chip, unsigned off, bool peek) {
 
 static void av_enet_prom_write(void *chip, unsigned off, uint8_t value) {
     (void)chip;
-    LOG(2, "PROM write $%X = $%02X ignored (read-only)", off & 0xFFu, value);
+    LOG(1, "PROM write $%X = $%02X ignored (read-only)", off & 0xFFu, value);
 }
 
 const reg_port8_t av_enet_prom_port = {.read = av_enet_prom_read, .write = av_enet_prom_write};

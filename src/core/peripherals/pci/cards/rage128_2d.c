@@ -37,7 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_CLASS(rage128);
 
 // ============================================================
 // GUI register offsets (RRG chapter 7)
@@ -512,7 +512,7 @@ static void run_rect_body(rage128_t *r) {
     int32_t w = (int32_t)(REG(r, G_DST_WIDTH) & 0x1FFFu);
     int32_t h = (int32_t)(REG(r, G_DST_HEIGHT) & 0x1FFFu);
     if (!op.bpp) {
-        LOG(1, "Rage 128 2D: destination datatype %u is not drawn", DT_DST(REG(r, G_DP_DATATYPE)));
+        LOG_OBJ(r->dev->object, 1, "Rage 128 2D: destination datatype %u is not drawn", DT_DST(REG(r, G_DP_DATATYPE)));
         return;
     }
     uint32_t dpc = REG(r, G_DP_CNTL);
@@ -520,9 +520,10 @@ static void run_rect_body(rage128_t *r) {
     int32_t dx0 = s14(REG(r, G_DST_X)), dy0 = s14(REG(r, G_DST_Y));
     int32_t sx0 = s14(REG(r, G_SRC_X)), sy0 = s14(REG(r, G_SRC_Y));
     r->blits++;
-    LOG(3, "Rage 128 2D: rect %dx%d at (%d,%d) src (%d,%d) %s rop $%02X src %u/%u brush %u bpp %u dir %+d%+d", w, h,
-        dx0, dy0, sx0, sy0, op.src_source == SRC_SOURCE_MEMORY ? "vram" : "host", op.rop, op.src_source, op.src_type,
-        op.brush_type, op.bpp * 8u, xdir, ydir);
+    LOG_OBJ(r->dev->object, 3,
+            "Rage 128 2D: rect %dx%d at (%d,%d) src (%d,%d) %s rop $%02X src %u/%u brush %u bpp %u dir %+d%+d", w, h,
+            dx0, dy0, sx0, sy0, op.src_source == SRC_SOURCE_MEMORY ? "vram" : "host", op.rop, op.src_source,
+            op.src_type, op.brush_type, op.bpp * 8u, xdir, ydir);
     if (w <= 0 || h <= 0) {
         after_rect(r, h);
         return;
@@ -578,7 +579,7 @@ static void run_rect_body(rage128_t *r) {
 // One dword of host data into a pending host-data operation.
 static void host_feed(rage128_t *r, uint32_t v) {
     if (!r->host.active) {
-        LOG(2, "Rage 128 2D: HOST_DATA $%08X with no host-data operation pending — dropped", v);
+        LOG_OBJ(r->dev->object, 1, "Rage 128 2D: HOST_DATA $%08X with no host-data operation pending — dropped", v);
         return;
     }
     op_t op;
@@ -654,8 +655,8 @@ static void run_line_body(rage128_t *r, uint32_t len) {
     bool zero_negative = (dpc & DPC_BRES_SIGN) != 0;
     uint32_t n = len + ((dpc & DPC_LAST_PEL) ? 1u : 0u);
     r->blits++;
-    LOG(3, "Rage 128 2D: line %u px from (%d,%d) %s err %d inc %d dec %d rop $%02X", n, x, y,
-        ymajor ? "y-major" : "x-major", err, inc, dec, op.rop);
+    LOG_OBJ(r->dev->object, 3, "Rage 128 2D: line %u px from (%d,%d) %s err %d inc %d dec %d rop $%02X", n, x, y,
+            ymajor ? "y-major" : "x-major", err, inc, dec, op.rop);
     for (uint32_t i = 0; i < n; i++) {
         if (i < len || (dpc & DPC_LAST_PEL))
             pixel(r, &op, x, y, op.src_fg, true);
@@ -848,8 +849,9 @@ void r128_2d_write(rage128_t *r, uint32_t off, uint32_t v) {
     if (off >= G_HOST_DATA0 && off <= G_HOST_DATA_LAST) {
         host_feed(r, v);
         if (off == G_HOST_DATA_LAST && r->host.active) {
-            LOG(2, "Rage 128 2D: HOST_DATA_LAST with %u x %u pixels still owed — the operation ends short",
-                r->host.w - r->host.col, r->host.h - r->host.row);
+            LOG_OBJ(r->dev->object, 1,
+                    "Rage 128 2D: HOST_DATA_LAST with %u x %u pixels still owed — the operation ends short",
+                    r->host.w - r->host.col, r->host.h - r->host.row);
             r->host.active = false;
         }
     }

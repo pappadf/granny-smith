@@ -387,7 +387,26 @@ struct scsi {
     // Per-slot back-link used as instance_data on each device entry
     // object so accessors can recover (scsi, slot) cheaply.
     scsi_device_link_t device_links[8];
+
+    // Log state, after the saved prefix and never saved: a command in flight
+    // across a load ends with span 0
+    struct {
+        uint32_t cmd_span; // the command in flight (0: none)
+        uint32_t op_span; // the controller operation that started it (its parent)
+        int pending_select; // target of a selection nobody answered (-1: none)
+        bool in_rw; // a READ or WRITE logs its own data record, with host time
+        uint32_t bytes_in, bytes_out; // data moved by the command in flight
+        uint8_t signals; // the BSY/REQ levels last logged (0xFF: none yet)
+    } log;
 };
+
+// The controller operation running on `bus` (a 53C96 sequence command, a
+// MESH sequence, a SCRIPTS run, a DMA transfer), as the parent span of the
+// bus commands it starts; 0 when it ends
+void scsi_bus_set_op_span(scsi_t *bus, uint32_t span);
+
+// Logs a selection nobody answered (the 5380, whose driver times out itself)
+void scsi_bus_log_select_timeout(scsi_t *bus, int target);
 
 // ============================================================================
 // The NCR 5380

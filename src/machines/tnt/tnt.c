@@ -63,7 +63,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_SHARED(tnt_board, .classes = {"tnt_board", "tnt_board_control"});
 
 // ============================================================
 // Chaos window probe ($F0000000 / $F1000000, unclaimed space)
@@ -73,9 +73,9 @@ LOG_USE_CATEGORY_NAME("board");
 // (the R1 Hammerhead method).
 
 static uint32_t chaos_probe(void *ctx, uint32_t offset, bool write, unsigned width, uint32_t value) {
-    (void)ctx;
-    LOG(1, "Chaos window %s%u $%08X%s%s$%08X", write ? "write" : "read", width * 8, TNT_CHAOS_BASE + offset,
-        write ? " = " : "", write ? "" : " -> ", write ? value : 0);
+    const tnt_board_t *b = ctx;
+    LOG_OBJ(b->object, 1, "Chaos window %s%u $%08X%s%s$%08X", write ? "write" : "read", width * 8,
+            TNT_CHAOS_BASE + offset, write ? " = " : "", write ? "" : " -> ", write ? value : 0);
     return 0;
 }
 
@@ -121,10 +121,12 @@ static void bridge_life_load(void *obj, checkpoint_t *cp) {
 }
 static const object_life_t tnt_bridge_life = {.save = bridge_life_save, .load = bridge_life_load};
 static void *tnt_bridge_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     (void)cfg;
-    return calloc(1, sizeof(tnt_bandit_t));
+    tnt_bandit_t *b = calloc(1, sizeof(tnt_bandit_t));
+    if (b)
+        b->object = self;
+    return b;
 }
 // The bridge and the bus its board made for it
 static void tnt_bridge_destroy(void *state, config_t *cfg) {
@@ -197,6 +199,7 @@ static void *tnt_board_construct(struct object *self, const void *params, config
     tnt_board_t *b = calloc(1, sizeof *b);
     if (!b)
         return NULL;
+    b->object = self;
     const tnt_board_desc_t *bd = tnt_board(cfg);
     b->desc = bd;
     b->hh = machine_built_child(cfg, self, "hammerhead");
@@ -471,7 +474,7 @@ static void tnt_pci_slot_irq(void *rx, int slot, bool active) {
     config_t *cfg = rx;
     const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
     if (!d || d->int_line <= 0) {
-        LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
+        LOG_OBJ(tnt_board_of(cfg)->object, 1, "PCI slot %d asserted an interrupt but declares no line", slot);
         return;
     }
     tnt_gc_set_source(tnt_board_of(cfg)->gc, d->int_line, active);

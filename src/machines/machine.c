@@ -33,7 +33,7 @@
 #include "nubus/card.h"
 #include "pci/pci.h"
 
-LOG_USE_CATEGORY_NAME("system");
+LOG_CLASS(machine);
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -657,7 +657,7 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     // 4. The new machine becomes the active one.
     system_install(cfg, false, platform_pacing());
     // The RAM is ram_kb * 1024 bytes (the memory map's), so the division is exact.
-    LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, memory_ram_size(cfg->memory_map) / 1024u);
+    LOG(2, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, memory_ram_size(cfg->memory_map) / 1024u);
 out:
     desc_free(desc);
     machine_resources_free_cards(&res); // the cards copied theirs

@@ -64,7 +64,7 @@ checkpoint as POD, object class) with these core-specific requirements:
 | State | one POD struct, pointers last; checkpoint boundary before the first pointer; hook pointers re-planted on restore |
 | **Disassembler** | mandatory, dependency-free, raw words + pc in / text out — linkable standalone (`tools/disasm --arch <name>`) |
 | Object class | `machine.<name>` node with register attrs (hex), `instr_count`, `state` (`reset`/`running`/`idle`/`crashed`), methods `step(n)`, `disasm(addr, count)` (prints) and `frame(addr, count, before)` — the `debug_frame_build` map every CPU-like object answers, from a `cpu_debug_if_t` the glue fills in (`arch`, `get_pc`, `disasm`, `regs`, optionally `fpu`), so the web Debug view renders it with no per-core code.  **No `$` aliases** — those stay reserved for the main CPU |
-| Logging | own `LOG_USE_CATEGORY_NAME("<arch>")` (in the glue; the core itself stays I/O-free) |
+| Logging | its own class gate, `LOG_CLASS(<class>)` (in the glue; the core itself stays I/O-free) |
 | Tests | unit suite under `tests/unit/suites/<arch>/` against a mock bus |
 
 ### The interpreter loop has exactly one exit

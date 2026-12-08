@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(iosb);
 
 // The revision the chip reports in bits 7-5 of $300.  The ROM's own uses of
 // the field only distinguish revision 0 from later parts; a shipping board
@@ -46,7 +46,7 @@ uint8_t iosb_reg_read(iosb_t *iosb, uint32_t win_off) {
 void iosb_reg_write(iosb_t *iosb, uint32_t win_off, uint8_t value) {
     uint32_t reg = (win_off >> 8) & (IOSB_REG_COUNT - 1);
     iosb->regs[reg][win_off & 1u] = value;
-    LOG(2, "IOSB $%03X = $%02X", win_off & 0x7FFu, value);
+    LOG(4, "IOSB $%03X = $%02X", win_off & 0x7FFu, value);
 }
 
 uint8_t iosb_via2_ifr(const iosb_t *iosb, uint8_t ifr) {

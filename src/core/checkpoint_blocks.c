@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("ckpt");
+LOG_USE_CLASS(checkpoint);
 
 // One object of the walk: its node and its canonical path.
 typedef struct {

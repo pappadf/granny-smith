@@ -39,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("memory");
+LOG_CLASS(lisa_mmu);
 
 // Lisa video timing (docs/reference/machines/lisa/lisa.md §8): the state machine scans 379 lines of 720
 // pixels at the 5.09375 MHz CPU clock, ~60 Hz vertical.  The Status Register
@@ -442,7 +442,7 @@ static uint32_t lisa_io_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
     }
     // Unmapped I/O outside the slot decodes (empty slots fault in
     // lisa_resolve): the on-board range floats and reads all-ones.
-    LOG(3, "unclaimed I/O read $%04X size=%u", (unsigned)phys, size);
+    LOG(4, "unclaimed I/O read $%04X size=%u", (unsigned)phys, size);
     return 0xFFFFFFFFu >> ((4 - size) * 8);
 }
 
@@ -475,7 +475,7 @@ static void lisa_io_write(lisa_mmu_t *m, uint32_t phys, unsigned size, uint32_t 
         }
     }
     // Unmapped I/O write: dropped.
-    LOG(3, "unclaimed I/O write $%04X size=%u value=$%X", (unsigned)phys, size, (unsigned)value);
+    LOG(4, "unclaimed I/O write $%04X size=%u value=$%X", (unsigned)phys, size, (unsigned)value);
 }
 
 // === Serial-number PROM ($00FE8000, map-land reads) =========================

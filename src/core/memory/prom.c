@@ -32,7 +32,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-LOG_USE_CATEGORY_NAME("prom");
+LOG_CLASS(prom);
 
 // ============================================================================
 // Expansion-ROM structure
@@ -284,7 +284,7 @@ static bool prom_offer_identify(const char *path, uint64_t *out_key, size_t *out
         // rather than errors.
         switch (r) {
         case PROM_ID_NOT_OPEN_FIRMWARE:
-            LOG(0,
+            LOG(1,
                 "prom_offer: '%s' is a PCI expansion ROM but its code type is $%02X, not $01 "
                 "(Open Firmware) — a PC/x86 option ROM cannot drive a Macintosh card; ignored",
                 path, (unsigned)id.class_code);
@@ -302,10 +302,10 @@ static bool prom_offer_identify(const char *path, uint64_t *out_key, size_t *out
                 path, id.card_id, id.id);
             break;
         case PROM_ID_REFUSED:
-            LOG(0, "prom_offer: '%s' is %s (id %s); ignored", path, id.refused, id.id);
+            LOG(1, "prom_offer: '%s' is %s (id %s); ignored", path, id.refused, id.id);
             break;
         default:
-            LOG(2, "prom_offer: '%s' is not a recognised PCI expansion ROM — ignored", path);
+            LOG(1, "prom_offer: '%s' is not a recognised PCI expansion ROM — ignored", path);
             break;
         }
         return false;
@@ -367,7 +367,7 @@ bool prom_load_card(const char *card_id, const char *rom, uint8_t **out_buf, siz
         if (read_file(path, PROM_MAX_SIZE, &buf, &size) != 0 || size == 0) {
             free(buf);
             // The file was readable when it was offered and is not now.
-            LOG(0, "prom_load_card('%s'): '%s' can no longer be read; trying the next candidate", card_id, path);
+            LOG(1, "prom_load_card('%s'): '%s' can no longer be read; trying the next candidate", card_id, path);
             continue;
         }
         if (out_buf)
@@ -378,7 +378,7 @@ bool prom_load_card(const char *card_id, const char *rom, uint8_t **out_buf, siz
             *out_size = size;
         if (out_path)
             *out_path = strdup(path);
-        LOG(1, "card '%s' takes its expansion ROM from '%s' (%zu bytes)", card_id, path, size);
+        LOG(2, "card '%s' takes its expansion ROM from '%s' (%zu bytes)", card_id, path, size);
         return true;
     }
     LOG(0, "card '%s' needs a PCI expansion ROM but no offered .prom file provides it", card_id);

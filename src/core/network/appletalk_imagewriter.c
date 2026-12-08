@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("pap");
+LOG_USE_CLASS(imagewriter);
 
 #define IW_PAP_OBJECT_DEFAULT "Virtual ImageWriter"
 #define IW_PAP_TYPE           "ImageWriter"

@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(machine);
 
 // SysParam, the original 20-byte parameter RAM, as the extended RTC (and an
 // XPRAM image) holds it: logical bytes $00-$0F at $10-$1F, $10-$13 at

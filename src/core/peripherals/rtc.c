@@ -27,7 +27,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("rtc");
+LOG_CLASS(rtc, .role = "rtc");
 
 // Forward declaration — class descriptor is defined at the bottom of the
 // file but rtc_init / rtc_delete reference it.
@@ -140,12 +140,12 @@ static uint8_t read_cmd(rtc_t *rtc, uint8_t cmd) {
 
     case CMD_TEST:
         // Test register is write-only; reading it is unexpected but should return 0
-        LOG(2, "Unexpected read from write-only TEST register");
+        LOG_OBJ(rtc->object, 1, "Unexpected read from write-only TEST register");
         return 0x00;
 
     case CMD_WRITE_PROTECT:
         // Write-protect register is write-only
-        LOG(2, "Unexpected read from write-only WRITE_PROTECT register");
+        LOG_OBJ(rtc->object, 1, "Unexpected read from write-only WRITE_PROTECT register");
         return 0x00;
 
     default: {
@@ -157,7 +157,7 @@ static uint8_t read_cmd(rtc_t *rtc, uint8_t cmd) {
     }
     }
 
-    LOG(1, "Unknown read command: 0x%02X", cmd);
+    LOG_OBJ(rtc->object, 1, "Unknown read command: 0x%02X", cmd);
     return 0;
 }
 
@@ -169,7 +169,7 @@ static void write_cmd(rtc_t *rtc, uint8_t cmd, uint8_t pram) {
     if (cmd != CMD_WRITE_PROTECT) {
         if (rtc->read_only) {
             // Silently ignore write attempts when protected (real hardware behavior)
-            LOG(2, "Write attempt while write-protected: cmd=0x%02X data=0x%02X", cmd, pram);
+            LOG_OBJ(rtc->object, 1, "Write attempt while write-protected: cmd=0x%02X data=0x%02X", cmd, pram);
             return;
         }
     }
@@ -198,7 +198,7 @@ static void write_cmd(rtc_t *rtc, uint8_t cmd, uint8_t pram) {
 
     case CMD_TEST:
         // Test register is write-only and used to clear test mode during initialization
-        LOG(3, "Write to TEST register: value=0x%02X", pram);
+        LOG_OBJ(rtc->object, 3, "Write to TEST register: value=0x%02X", pram);
         // In real hardware, this clears test mode. In emulation, no action needed.
         return;
 
@@ -207,7 +207,7 @@ static void write_cmd(rtc_t *rtc, uint8_t cmd, uint8_t pram) {
         // 0x35 0x55 disables protection (bit 7 = 0)
         // 0x35 0xD5 enables protection (bit 7 = 1)
         rtc->read_only = (pram >> 7) & 1;
-        LOG(3, "Write protection %s", rtc->read_only ? "enabled" : "disabled");
+        LOG_OBJ(rtc->object, 3, "Write protection %s", rtc->read_only ? "enabled" : "disabled");
         return;
 
     default: {
@@ -217,7 +217,7 @@ static void write_cmd(rtc_t *rtc, uint8_t cmd, uint8_t pram) {
         if (wa >= 0)
             pram_store(rtc, (uint8_t)wa, pram);
         else
-            LOG(1, "Unknown write command: 0x%02X data=0x%02X", cmd, pram);
+            LOG_OBJ(rtc->object, 1, "Unknown write command: 0x%02X data=0x%02X", cmd, pram);
     }
     }
 
@@ -249,8 +249,8 @@ static void pram_store(rtc_t *rtc, uint8_t addr, uint8_t value) {
 static uint8_t read_ext(rtc_t *rtc, uint8_t cmd1, uint8_t cmd2) {
     uint8_t address = ext_addr(cmd1, cmd2);
 
-    LOG(3, "Extended read: cmd1=0x%02X cmd2=0x%02X addr=0x%02X", cmd1, cmd2, address);
-    LOG(3, "Extended PRAM read: addr=0x%02X value=0x%02X", address, rtc->pram[address]);
+    LOG_OBJ(rtc->object, 3, "Extended read: cmd1=0x%02X cmd2=0x%02X addr=0x%02X", cmd1, cmd2, address);
+    LOG_OBJ(rtc->object, 3, "Extended PRAM read: addr=0x%02X value=0x%02X", address, rtc->pram[address]);
     return rtc->pram[address];
 }
 
@@ -271,11 +271,13 @@ static void write_ext(rtc_t *rtc, uint8_t cmd1, uint8_t cmd2, uint8_t value) {
     // ROM's _WriteXPRam disables protection first, so no corpus guest reaches
     // this path; the fix is right by inspection, not by a failing test.
     if (rtc->read_only) {
-        LOG(1, "Extended write refused while write-protected: addr=0x%02X value=0x%02X", address, value);
+        LOG_OBJ(rtc->object, 1, "Extended write refused while write-protected: addr=0x%02X value=0x%02X", address,
+                value);
         return;
     }
 
-    LOG(3, "Extended write: cmd1=0x%02X cmd2=0x%02X addr=0x%02X value=0x%02X", cmd1, cmd2, address, value);
+    LOG_OBJ(rtc->object, 3, "Extended write: cmd1=0x%02X cmd2=0x%02X addr=0x%02X value=0x%02X", cmd1, cmd2, address,
+            value);
     pram_store(rtc, address, value);
 }
 
@@ -366,7 +368,7 @@ static void one_second_interrupt(void *source, uint64_t data) {
 
     rtc->seconds++;
 
-    LOG(1, "one_second_interrupt: seconds=%u", rtc->seconds);
+    LOG_OBJ(rtc->object, 3, "one_second_interrupt: seconds=%u", rtc->seconds);
 
     // The RTC crystal increments `seconds` independently every second.  Its
     // 1 Hz output pin drives VIA1 CA2 only on the classic transceiver-RTC
@@ -454,7 +456,7 @@ void rtc_set_seconds(rtc_t *restrict rtc, uint32_t mac_seconds) {
     if (!rtc)
         return;
     rtc->seconds = mac_seconds;
-    LOG(1, "rtc_set_seconds: seconds=%u", rtc->seconds);
+    LOG_OBJ(rtc->object, 2, "rtc_set_seconds: seconds=%u", rtc->seconds);
 }
 
 // === Object-model views =====================================================
@@ -479,7 +481,7 @@ bool rtc_pram_write(rtc_t *rtc, uint8_t addr, uint8_t value) {
     // never driven on those families, but it is the reason pram_store() exists
     // separately.  Anything that must not be gated calls pram_store() instead.
     if (rtc->read_only) {
-        LOG(1, "PRAM write refused while write-protected: addr=0x%02X value=0x%02X", addr, value);
+        LOG_OBJ(rtc->object, 1, "PRAM write refused while write-protected: addr=0x%02X value=0x%02X", addr, value);
         return false;
     }
     pram_store(rtc, addr, value);
@@ -492,7 +494,7 @@ void rtc_pram_reset(rtc_t *rtc) {
         return;
     memset(rtc->pram, 0, sizeof(rtc->pram)); // the store's construction state...
     pram_defaults_apply(rtc->pram, rtc->defaults); // ...plus the family's valid defaults
-    LOG(1, "PRAM reset to its defaults");
+    LOG_OBJ(rtc->object, 2, "PRAM reset to its defaults");
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -523,7 +525,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     // fired.  A load overwrites it with the saved mid-transaction state.
     rtc->rx_bits = 8;
 
-    LOG(1, "rtc_init: seconds=%u", rtc->seconds);
+    LOG(2, "rtc_init: seconds=%u", rtc->seconds);
 
     // Register event type for checkpointing; power_on arms it
     rtc->ev_one_second = scheduler_new_event_type(scheduler, rtc, "one_second", &one_second_interrupt);
@@ -551,7 +553,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
 // plain-data members of rtc_t (everything before the first pointer).
 void rtc_load(rtc_t *rtc, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, rtc, rtc_t);
-    LOG(1, "rtc_load: restored from checkpoint");
+    LOG_OBJ(rtc->object, 2, "rtc_load: restored from checkpoint");
 }
 
 void rtc_delete(rtc_t *rtc) {
@@ -560,7 +562,7 @@ void rtc_delete(rtc_t *rtc) {
     // Drop everything the scheduler still holds for this object before any
     // of it is torn down.
     scheduler_forget_source(rtc->scheduler, rtc);
-    LOG(1, "rtc_delete: freeing rtc seconds=%u", rtc->seconds);
+    LOG_OBJ(rtc->object, 2, "rtc_delete: freeing rtc seconds=%u", rtc->seconds);
     object_destroy(&rtc->pram_object);
     object_destroy(&rtc->object);
     free(rtc);

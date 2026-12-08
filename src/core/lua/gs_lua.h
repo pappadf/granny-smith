@@ -49,11 +49,14 @@ void gs_lua_set_reporter(gs_lua_reporter_fn fn);
 // compiled to Lua once and run non-yieldably.  A breakpoint condition is
 // checked when it is set (VK_NONE, or VK_ERROR "invalid breakpoint condition
 // '...': why") and evaluated at each hit (an error counts as true).  A
-// template (a logpoint's message) is expanded with `n` named bindings ahead
-// of the globals; a failing `${}` reads as its message.
+// template (a logpoint's message) is checked when it is set (VK_NONE, or
+// VK_ERROR with why it does not compile) and expanded with `n` named
+// bindings ahead of the globals; a `${}` failing at run time reads as
+// "error: " and its message.
 struct value;
 struct value gs_lua_condition_check(const char *text);
 bool gs_lua_condition_eval(const char *text);
+struct value gs_lua_template_check(const char *text);
 struct value gs_lua_expand(const char *text, int n, const char *const *names, const struct value *vals);
 
 // The terminal's two forms (gs_lua_lib.lua, gs.shell_line): whether `text`

@@ -18,7 +18,7 @@
 #include "log.h"
 #include "predecode.h"
 
-LOG_USE_CATEGORY_NAME("ppc");
+LOG_USE_SHARED(ppc_cpu);
 
 // 601 branch-folding flag for the sprint loop: the four branch handlers
 // (and, for bit-exactness, illegal branch forms) record here whether the
@@ -47,7 +47,7 @@ static inline void ppc_record_fold(ppc_t *p) {
 // 64-bit set (601UM §10.3 Tables 10-6/10-8) — and for invalid forms the
 // shared decode tree routes to OP_ILLEGAL).
 void ppc_illegal_op(ppc_t *p, uint32_t iw) {
-    LOG(5, "illegal instruction $%08X at $%08X", iw, p->instruction_pc);
+    LOG_OBJ(p->cpu_object, 5, "illegal instruction $%08X at $%08X", iw, p->instruction_pc);
     ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_ILLEGAL, p->instruction_pc);
     // Bit-exactness with the loop's former post-hoc opcode test: an illegal
     // FORM of a branch opcode (invalid BO) classified as folded there, so it
@@ -691,7 +691,8 @@ void ppc_run(ppc_t *restrict p, uint32_t *instructions) {
     if (__builtin_expect(g_bus_error_pending, 0)) {
         g_bus_error_pending = false;
         p->dar = g_bus_error_address;
-        LOG(3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address, p->instruction_pc, p->gpr[24]);
+        LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address,
+                p->instruction_pc, p->gpr[24]);
         if (ppc_is_604(p)) {
             // 604UM Table 4-8: SRR1[13] flags the TEA cause, SRR1[30] (the
             // RI copy) reads zero, and the exception clears MSR[ME].

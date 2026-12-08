@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_USE_CLASS(image);
 
 #define CM_SECTOR 512u
 
@@ -509,7 +509,7 @@ source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err) {
             } else if (udif_chunk_codec(c->type) >= 0) {
                 r.kind = RUN_UDIF;
                 if (r.out_len > max_chunk || c->length > NDIF_MAX_CHUNK_BYTES) {
-                    LOG(0, "UDIF '%s': a chunk decodes to %llu KB, more than the %zu KB read in place",
+                    LOG(1, "UDIF '%s': a chunk decodes to %llu KB, more than the %zu KB read in place",
                         source_key(data), (unsigned long long)(r.out_len >> 10), max_chunk >> 10);
                     rc = -EFBIG;
                 }
@@ -583,7 +583,7 @@ static int qcow2_map_l2(cm_src_t *m, const qcow2_header_t *h, const uint8_t *l2,
         uint64_t e = RD_BE64(l2 + i * (ext ? 16u : 8u));
         if (e & QCOW2_L2_COMPRESSED) {
             if (h->compression_type != QCOW2_COMPRESSION_DEFLATE) {
-                LOG(0, "QCOW2 '%s': zstd-compressed clusters are not supported", source_key(m->data));
+                LOG(1, "QCOW2 '%s': zstd-compressed clusters are not supported", source_key(m->data));
                 return -ENOTSUP;
             }
             uint64_t off, len;
@@ -652,7 +652,7 @@ source_t *qcow2_source_open(source_t *data, int *err) {
         return NULL;
     }
     if (h.incompat & QCOW2_INCOMPAT_CORRUPT)
-        LOG(0, "QCOW2 '%s' is marked corrupt; reading it anyway", source_key(data));
+        LOG(1, "QCOW2 '%s' is marked corrupt; reading it anyway", source_key(data));
     uint64_t cluster = (uint64_t)1 << h.cluster_bits;
     uint64_t l1n = qcow2_l1_needed(&h);
     if (l1n * 8u > QCOW2_MAX_L1 || h.l1_offset > dsize || l1n * 8u > dsize - h.l1_offset) {

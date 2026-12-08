@@ -5,10 +5,12 @@
 
 #include "host_input.h"
 
+#include "debug.h"
 #include "debug_mac.h"
 #include "host_keys.h"
 #include "log.h"
 #include "machine_profile.h"
+#include "mouse.h"
 #include "object.h"
 #include "object_order.h"
 #include "scheduler.h"
@@ -20,7 +22,30 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-LOG_USE_CATEGORY_NAME("keyboard");
+LOG_CLASS(host_input);
+LOG_GATE(host_keyboard)
+LOG_GATE(host_mouse)
+
+// Host input as markers on the timeline: what the user (or a script) did,
+// before the machine's controller turns it into wire traffic.  A key by its
+// name; a button where the pointer is (the guest's cursor under Mac OS, else
+// where the host's absolute moves put it); a move where it takes the pointer
+// and by how much.  `known` is false when the position could not be had:
+// x and y are then 0.
+static const char *const k_key_actions[] = {"up", "down", NULL};
+LOG_EVENT_EX(key_ev, host_keyboard, 2, "key", LOG_INSTANT, (.doc = "A host key went down or up"), "key {name} {action}",
+             F_X8(code), F_STR(name), F_ENUM(action, k_key_actions))
+static const char *const k_mouse_actions[] = {"move", "down", "up", NULL};
+static const char *const k_mouse_buttons[] = {"left", NULL};
+LOG_EVENT_EX(mouse_ev, host_mouse, 2, "mouse", LOG_INSTANT,
+             (.doc = "The host mouse's button went down or up, at the pointer's position"),
+             "mouse {action} at {x},{y} ({button})", F_ENUM(action, k_mouse_actions), F_ENUM(button, k_mouse_buttons),
+             F_I32(x), F_I32(y), F_BOOL(known), F_STR(mode))
+LOG_EVENT_EX(move_ev, host_mouse, 3, "move", LOG_INSTANT,
+             (.doc = "The host mouse moved: where to (an absolute move's target, or a relative one's start plus its "
+                     "delta, before the guest's acceleration) and by how much"),
+             "mouse move to {x},{y} by {dx},{dy} ({mode})", F_I32(x), F_I32(y), F_I32(dx), F_I32(dy), F_BOOL(known),
+             F_STR(mode))
 
 // Spacing between the key events keyboard.type() queues, in nanoseconds.
 // A real keyboard reports two key transitions in one Talk R0 only when both
@@ -47,6 +72,9 @@ struct host_input {
     sched_event_t ev_typed, ev_trace; // its event types (scheduler handles)
     int budget; // key-transition bytes this machine's queue holds
     struct object *node; // machine.input; its children keyboard and mouse
+    struct object *keyboard, *mouse; // the children, the input events' sources
+    int mouse_x, mouse_y; // the host pointer's position as the moves gave it, for button records
+    bool mouse_known; // whether mouse_x/mouse_y are a position (an absolute move gave one)
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB
@@ -237,7 +265,8 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
         }
         typed++;
     }
-    LOG(3, "keyboard.type: %llu character(s), paced to %llu ns", (unsigned long long)typed, (unsigned long long)at);
+    LOG_OBJ(hi->node, 3, "keyboard.type: %llu character(s), paced to %llu ns", (unsigned long long)typed,
+            (unsigned long long)at);
     return val_uint(8, typed);
 }
 
@@ -348,8 +377,8 @@ static void input_nodes_new(host_input_t *hi) {
     if (!hi->node)
         return;
     object_set_doc(hi->node, doc);
-    object_attach_new(hi->node, &keyboard_class, hi, "keyboard", "Keyboard", 10);
-    host_mouse_attach(hi->node, hi);
+    hi->keyboard = object_attach_new(hi->node, &keyboard_class, hi, "keyboard", "Keyboard", 10);
+    hi->mouse = host_mouse_attach(hi->node, hi);
 }
 
 // === Per-machine lifecycle ==================================================
@@ -382,7 +411,7 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // that is what makes the scheduler source above legitimate (a saved
     // event names it by the `input` node's path).
     input_nodes_new(hi);
-    LOG(2, "input object ready (queue budget %d bytes)", hi->budget);
+    LOG_OBJ(hi->node, 2, "input object ready (queue budget %d bytes)", hi->budget);
     return hi;
 }
 
@@ -398,4 +427,64 @@ void host_input_delete(host_input_t *hi) {
     if (hi->sched)
         scheduler_forget_source(hi->sched, hi);
     free(hi);
+}
+
+void host_input_log_key(host_input_t *hi, int adb_code, bool down) {
+    if (!hi || !log_event_on(&key_ev))
+        return;
+    char name[24];
+    log_event(&key_ev, hi->keyboard, (unsigned)adb_code, host_keymap_adb_to_name(adb_code, name, sizeof name),
+              (unsigned)down);
+}
+
+// Where the pointer is now: the guest's cursor under Mac OS, else where the
+// host's moves put it.  False when neither is known.
+static bool host_pointer(host_input_t *hi, int *x, int *y) {
+    if (debug_mac_cursor(x, y))
+        return true;
+    *x = hi->mouse_x;
+    *y = hi->mouse_y;
+    return hi->mouse_known;
+}
+
+void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char *mode, bool relative) {
+    if (!hi)
+        return;
+    const char *m = mode ? mode : "";
+    if (action != HOST_MOUSE_MOVE) {
+        // A button has no position of its own: it acts where the pointer is
+        if (!log_event_on(&mouse_ev))
+            return;
+        int px = 0, py = 0;
+        bool known = host_pointer(hi, &px, &py);
+        log_event(&mouse_ev, hi->mouse, (unsigned)action, 0u, known ? px : 0, known ? py : 0, (int)known, m);
+        return;
+    }
+    // The pointer before the move.  Read only when the record is wanted (the
+    // guest's cursor is memory reads); an absolute move sets the host's
+    // position whether or not
+    int from_x = 0, from_y = 0;
+    bool from_known = log_event_on(&move_ev) && host_pointer(hi, &from_x, &from_y);
+    int to_x, to_y, dx, dy;
+    bool known;
+    if (relative) {
+        // A relative move carries a delta: where it goes is known only from
+        // where it starts
+        dx = x;
+        dy = y;
+        known = from_known || hi->mouse_known;
+        to_x = (from_known ? from_x : hi->mouse_x) + dx;
+        to_y = (from_known ? from_y : hi->mouse_y) + dy;
+    } else {
+        // An absolute one carries the position
+        to_x = x;
+        to_y = y;
+        known = true;
+        dx = from_known ? x - from_x : 0;
+        dy = from_known ? y - from_y : 0;
+    }
+    hi->mouse_known = known;
+    hi->mouse_x = known ? to_x : 0;
+    hi->mouse_y = known ? to_y : 0;
+    log_event(&move_ev, hi->mouse, known ? to_x : 0, known ? to_y : 0, dx, dy, (int)known, m);
 }

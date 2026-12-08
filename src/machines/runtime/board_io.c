@@ -14,17 +14,7 @@
 
 #include <stdbool.h>
 
-LOG_USE_CATEGORY_NAME("system"); // the validation diagnostic is a setup-time check
-
-// The runtime decode-miss diagnostic belongs with the board, not with setup,
-// so it takes its own category through LOG_WITH.  Registered lazily on first
-// use; log_register_category is idempotent.
-static const log_category_t *io_board_category(void) {
-    static log_category_t *cat;
-    if (!cat)
-        cat = log_register_category("board");
-    return cat;
-}
+LOG_USE_CLASS(machine); // the validation diagnostic is a setup-time check
 
 // Log the first access to each unimplemented register, once per masked
 // offset, the way every hand-written ladder already does -- hammerhead.c:265,
@@ -48,11 +38,9 @@ static void io_log_miss_once(board_io_t *io, uint32_t offset, bool is_write, uin
         return;
     *seen |= bit;
     if (is_write)
-        LOG_WITH(io_board_category(), 2, "I/O island: write of unwired offset $%05X = $%02X (first touch in this 4K)",
-                 offset, value);
+        LOG(1, "I/O island: write of unwired offset $%05X = $%02X (first touch in this 4K)", offset, value);
     else
-        LOG_WITH(io_board_category(), 2, "I/O island: read of unwired offset $%05X -> $%02X (first touch in this 4K)",
-                 offset, io->unmapped_read);
+        LOG(1, "I/O island: read of unwired offset $%05X -> $%02X (first touch in this 4K)", offset, io->unmapped_read);
 }
 
 // ============================================================
@@ -506,8 +494,8 @@ static uint8_t row_read8(board_io_row_dev_t *d, uint32_t addr, bool peek) {
         else if (r->penalty)
             memory_io_penalty(r->penalty);
         if (r->xform == BOARD_IO_REG && !board_io_row_on_lane(r, addr))
-            LOG_WITH(io_board_category(), 3, "off-lane read at +$%05X: '%s' answers on one byte lane only", addr,
-                     r->debug_name ? r->debug_name : "(unnamed)");
+            LOG(1, "off-lane read at +$%05X: '%s' answers on one byte lane only", addr,
+                r->debug_name ? r->debug_name : "(unnamed)");
     }
     return board_io_port_read(r, d->port, d->chip, addr, peek, d->unmapped_read);
 }
@@ -522,8 +510,8 @@ static void row_write8(board_io_row_dev_t *d, uint32_t addr, uint8_t value) {
     else if (r->penalty)
         memory_io_penalty(r->penalty);
     if (r->xform == BOARD_IO_REG && !board_io_row_on_lane(r, addr))
-        LOG_WITH(io_board_category(), 3, "off-lane write at +$%05X = $%02X: '%s' answers on one byte lane only", addr,
-                 value, r->debug_name ? r->debug_name : "(unnamed)");
+        LOG(1, "off-lane write at +$%05X = $%02X: '%s' answers on one byte lane only", addr, value,
+            r->debug_name ? r->debug_name : "(unnamed)");
     board_io_port_write(r, d->port, d->chip, addr, value);
 }
 
@@ -534,8 +522,7 @@ static uint8_t row_iface_read8(void *ctx, uint32_t addr) {
 static uint16_t row_iface_read16(void *ctx, uint32_t addr) {
     board_io_row_dev_t *d = ctx;
     if (d->wide_open_bus) {
-        LOG_WITH(io_board_category(), 1, "%s: 16-bit read at +$%05X is not decoded; reading open bus", row_dev_name(d),
-                 addr);
+        LOG(1, "%s: 16-bit read at +$%05X is not decoded; reading open bus", row_dev_name(d), addr);
         return 0xFFFF;
     }
     return (uint16_t)((row_read8(d, addr, false) << 8) | row_read8(d, addr + 1, false));
@@ -543,8 +530,7 @@ static uint16_t row_iface_read16(void *ctx, uint32_t addr) {
 static uint32_t row_iface_read32(void *ctx, uint32_t addr) {
     board_io_row_dev_t *d = ctx;
     if (d->wide_open_bus) {
-        LOG_WITH(io_board_category(), 1, "%s: 32-bit read at +$%05X is not decoded; reading open bus", row_dev_name(d),
-                 addr);
+        LOG(1, "%s: 32-bit read at +$%05X is not decoded; reading open bus", row_dev_name(d), addr);
         return 0xFFFFFFFFu;
     }
     return ((uint32_t)row_iface_read16(ctx, addr) << 16) | row_iface_read16(ctx, addr + 2);
@@ -570,8 +556,7 @@ static void row_iface_write8(void *ctx, uint32_t addr, uint8_t value) {
 static void row_iface_write16(void *ctx, uint32_t addr, uint16_t value) {
     board_io_row_dev_t *d = ctx;
     if (d->wide_open_bus) {
-        LOG_WITH(io_board_category(), 1, "%s: 16-bit write at +$%05X = $%04X is not decoded; dropped", row_dev_name(d),
-                 addr, value);
+        LOG(1, "%s: 16-bit write at +$%05X = $%04X is not decoded; dropped", row_dev_name(d), addr, value);
         return;
     }
     row_write8(d, addr, (uint8_t)(value >> 8));
@@ -580,8 +565,7 @@ static void row_iface_write16(void *ctx, uint32_t addr, uint16_t value) {
 static void row_iface_write32(void *ctx, uint32_t addr, uint32_t value) {
     board_io_row_dev_t *d = ctx;
     if (d->wide_open_bus) {
-        LOG_WITH(io_board_category(), 1, "%s: 32-bit write at +$%05X = $%08X is not decoded; dropped", row_dev_name(d),
-                 addr, value);
+        LOG(1, "%s: 32-bit write at +$%05X = $%08X is not decoded; dropped", row_dev_name(d), addr, value);
         return;
     }
     row_iface_write16(ctx, addr, (uint16_t)(value >> 16));

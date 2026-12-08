@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("audio");
+LOG_CLASS(capture);
 
 // The 1.5 dB D/A attenuation ladder the codec engines share (audio_out.h).
 const uint32_t audio_atten_1p5db_x65536[16] = {
@@ -303,7 +303,7 @@ bool audio_out_capture_start(void) {
     s.cap_rate = s.rate;
     s.cap_channels = s.channels ? s.channels : 1;
     s.active = true;
-    LOG(1, "capture start: rate=%u Hz channels=%d", s.cap_rate, s.cap_channels);
+    LOG(2, "capture start: rate=%u Hz channels=%d", s.cap_rate, s.cap_channels);
     return true;
 }
 
@@ -313,7 +313,7 @@ int64_t audio_out_capture_stop(const char *wav_path) {
         return -1;
     s.active = false;
     s.have_capture = true;
-    LOG(1, "capture stop: %zu frames", s.nsamples / (size_t)s.cap_channels);
+    LOG(2, "capture stop: %zu frames", s.nsamples / (size_t)s.cap_channels);
     if (wav_path && *wav_path) {
         if (audio_wav_write(wav_path, s.samples, s.nsamples, s.cap_rate, s.cap_channels) < 0)
             return -1;

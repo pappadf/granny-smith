@@ -25,7 +25,7 @@
 #include "value.h"
 #include "event/event.h"
 
-LOG_USE_CATEGORY_NAME("scheduler");
+LOG_CLASS(scheduler);
 
 #include <math.h>
 #include <stddef.h>
@@ -311,7 +311,7 @@ static void scheduler_check_invariants(struct scheduler *s, const char *context)
     // Timing accumulator sanity (warning only, not a hard assert)
     if (!isnan(s->vbl_acc_error)) {
         if (s->vbl_acc_error > 10.0 || s->vbl_acc_error < -10.0) {
-            LOG(1, "[%s] vbl_acc_error out of bounds (%f)", context, s->vbl_acc_error);
+            LOG_OBJ(s->object, 1, "[%s] vbl_acc_error out of bounds (%f)", context, s->vbl_acc_error);
         }
     }
 
@@ -641,7 +641,7 @@ static bool scheduler_restore_saved_ok(const struct scheduler *s, checkpoint_t *
     if (!bad)
         return true;
 
-    LOG(0, "Error: corrupt scheduler state in checkpoint (%s); refusing the restore", bad);
+    LOG_OBJ(s->object, 0, "Error: corrupt scheduler state in checkpoint (%s); refusing the restore", bad);
     checkpoint_set_error(checkpoint);
     return false;
 }
@@ -859,7 +859,7 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
         // The write loop below indexed this unconditionally.  Flag the
         // checkpoint rather than writing through NULL; the count is already on
         // the stream, so the restore will refuse it as a short read.
-        LOG(0, "Error: out of memory saving %u scheduler events", num_events);
+        LOG_OBJ(s->object, 0, "Error: out of memory saving %u scheduler events", num_events);
         checkpoint_set_error(checkpoint);
         return;
     }
@@ -882,7 +882,8 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
             // A saved event names its source by the object's path: a source
             // that is no object's cannot be restored, so the save fails
             if (!event_source_key(s, t, events_to_save[i].source_name, sizeof(events_to_save[i].source_name))) {
-                LOG(0, "Error: a pending '%s' event's source is not an object of the machine", t->event_name);
+                LOG_OBJ(s->object, 0, "Error: a pending '%s' event's source is not an object of the machine",
+                        t->event_name);
                 checkpoint_set_error(checkpoint);
             }
             memcpy(events_to_save[i].event_name, t->event_name, sizeof(events_to_save[i].event_name));
@@ -953,7 +954,7 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
     else if (s->saved.frame_cycles_left > (uint64_t)(MAC_VBL_PERIOD * (double)s->frequency) + 2)
         bad = "VBL frame remainder out of range"; // at most one frame's cycles (scheduler_run_frame)
     if (bad) {
-        LOG(0, "Error: corrupt scheduler state in checkpoint (%s); refusing the restore", bad);
+        LOG_OBJ(s->object, 0, "Error: corrupt scheduler state in checkpoint (%s); refusing the restore", bad);
         checkpoint_set_error(checkpoint);
         s->saved.io_penalty_remainder = 0;
         s->saved.io_stall_slots = 0;
@@ -970,8 +971,8 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
     if (checkpoint_has_error(checkpoint))
         return;
     if (num_events > MAX_SANE_EVENTS) {
-        LOG(0, "Error: checkpoint claims %u pending events (cap %d); refusing the restore", num_events,
-            MAX_SANE_EVENTS);
+        LOG_OBJ(s->object, 0, "Error: checkpoint claims %u pending events (cap %d); refusing the restore", num_events,
+                MAX_SANE_EVENTS);
         checkpoint_set_error(checkpoint);
         return;
     }
@@ -992,7 +993,7 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         return;
     event_as_checkpoint_t *all = (event_as_checkpoint_t *)malloc((size_t)num_events * sizeof(event_as_checkpoint_t));
     if (!all) {
-        LOG(0, "Error: out of memory restoring %u scheduler events", num_events);
+        LOG_OBJ(s->object, 0, "Error: out of memory restoring %u scheduler events", num_events);
         checkpoint_set_error(checkpoint);
         return;
     }
@@ -1017,20 +1018,21 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
             }
         }
         if (matches > 1) {
-            LOG(0, "Error: checkpoint's pending '%s.%s' event names %d event types", saved.source_name,
-                saved.event_name, matches);
+            LOG_OBJ(s->object, 0, "Error: checkpoint's pending '%s.%s' event names %d event types", saved.source_name,
+                    saved.event_name, matches);
             checkpoint_set_error(checkpoint);
             break;
         }
         if (found < 0) {
-            LOG(0, "Error: checkpoint holds a pending '%s.%s' event, and no such event type is registered",
-                saved.source_name, saved.event_name);
+            LOG_OBJ(s->object, 0,
+                    "Error: checkpoint holds a pending '%s.%s' event, and no such event type is registered",
+                    saved.source_name, saved.event_name);
             checkpoint_set_error(checkpoint);
             break;
         }
         if (!s->event_types[found]->saved) {
-            LOG(0, "Error: checkpoint holds a pending '%s.%s' event, a type no checkpoint carries", saved.source_name,
-                saved.event_name);
+            LOG_OBJ(s->object, 0, "Error: checkpoint holds a pending '%s.%s' event, a type no checkpoint carries",
+                    saved.source_name, saved.event_name);
             checkpoint_set_error(checkpoint);
             break;
         }
@@ -1040,9 +1042,10 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         // measured at the largest effective CPI the saving machine could
         // have run at: its speed is host state the checkpoint does not carry.
         if (saved.timestamp + (cpi_eff_x256_max(avg_cycles_per_instr(s)) >> 8) < s->saved.cpu_cycles) {
-            LOG(0, "Error: checkpoint's '%s.%s' event is due at cycle %llu, before the saved clock (%llu)",
-                saved.source_name, saved.event_name, (unsigned long long)saved.timestamp,
-                (unsigned long long)s->saved.cpu_cycles);
+            LOG_OBJ(s->object, 0,
+                    "Error: checkpoint's '%s.%s' event is due at cycle %llu, before the saved clock (%llu)",
+                    saved.source_name, saved.event_name, (unsigned long long)saved.timestamp,
+                    (unsigned long long)s->saved.cpu_cycles);
             checkpoint_set_error(checkpoint);
             break;
         }
@@ -1225,7 +1228,7 @@ bool scheduler_queue_idle(const struct scheduler *s, const char *when) {
     if (!s || !s->cpu_events)
         return true;
     for (const event_t *e = s->cpu_events; e; e = e->next)
-        LOG(0, "Error: %s with a '%s' event pending (a build arms no event)", when, e->type->event_name);
+        LOG_OBJ(s->object, 0, "Error: %s with a '%s' event pending (a build arms no event)", when, e->type->event_name);
     GS_ASSERTF(false, "the event queue is not empty when %s", when);
     return false;
 }
@@ -1797,8 +1800,11 @@ void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *paci
     s->saved.frame_cycles_left = (advanced < s->saved.frame_cycles_left) ? s->saved.frame_cycles_left - advanced : 0;
     // The frame-unit's whole budget ran: the screen is the one just before
     // the next retrace (a frame cut short calls nothing until it completes)
-    if (s->saved.frame_cycles_left == 0 && s_frame_hook)
-        s_frame_hook();
+    if (s->saved.frame_cycles_left == 0) {
+        screen_frame_done();
+        if (s_frame_hook)
+            s_frame_hook();
+    }
     close_mode_if_stopped(s);
 }
 

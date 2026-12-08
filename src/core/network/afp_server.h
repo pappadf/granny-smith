@@ -18,6 +18,10 @@
 uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
                             int out_max, int *out_len);
 
+// A span id for the next command's call, 0 when calls are not logged
+// (asp_client_t's call_span: the ASP command names it as parent first).
+uint32_t afp_log_call_span(void);
+
 // A session opened (ASP's OpenSess): make its AFP record, not yet logged in.
 // False refuses it -- the server is disabled, or its table is full.
 bool afp_session_opened(uint16_t session_ref);

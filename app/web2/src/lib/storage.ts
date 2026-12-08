@@ -15,7 +15,7 @@ export const KEYS = {
   debugSectionsModel: 'gs-debug-sections-model',
   debugMemory: 'gs-debug-memory',
   debugMmu: 'gs-debug-mmu',
-  logsAutoscroll: 'gs-logs-autoscroll',
+  logsView: 'gs-logs-view',
   fsExpanded: 'gs-fs-expanded',
   imagesCollapsed: 'gs-images-collapsed',
   checkpointsSort: 'gs-checkpoints-sort',

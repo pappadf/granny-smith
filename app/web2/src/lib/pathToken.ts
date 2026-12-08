@@ -2,7 +2,7 @@
 // about it -- the pure half of the command browser ↔ console sync.
 //
 // A path token is a run of path characters: segment names, `.`, `[`, `]`,
-// `"` (keyed entries, `log.category["scsi"]`) and `$` (aliases).
+// `"` (keyed entries, `aevt.events["version"]`) and `$` (aliases).
 
 const PATH_CHAR = /[A-Za-z0-9_.$[\]"]/;
 
@@ -82,7 +82,7 @@ export function completionFocus(
   }
   const k = lastSeparator(token);
   // `machine.floppy.drive[0].ins` → machine.floppy.drive[0] + `ins`;
-  // `machine.floppy.drive[` / `log.category["sc` → the collection + key.
+  // `machine.floppy.drive[` / `aevt.events["ve` → the collection + key.
   const parent = k < 0 ? '' : token.slice(0, k);
   let head = k < 0 ? '' : token.slice(0, k + 1);
   let partial = token.slice(k + 1);

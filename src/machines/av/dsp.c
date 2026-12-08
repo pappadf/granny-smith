@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("dsp3210");
+LOG_CLASS(dsp3210);
 
 // Burst quantum in main-CPU cycles (~102 us at 40 MHz): three orders of
 // magnitude of margin against the tightest boot-protocol deadline.
@@ -106,7 +106,8 @@ static uint32_t av_dsp_bus_read(void *ctx, uint32_t addr, int size, int *fault) 
     } else if (addr >= 0x40000000u) {
         // ROM/NuBus space is not a DSP target — fault, and let the guest's
         // own 'xbus' handler report it (free negative-path fidelity).
-        LOG(1, "bus read FAULT addr=%08X size=%d pc=%08X", addr, size, d && d->core ? d->core->cur_insn : 0);
+        LOG_OBJ(d ? d->object : NULL, 1, "bus read FAULT addr=%08X size=%d pc=%08X", addr, size,
+                d && d->core ? d->core->cur_insn : 0);
         *fault = 1;
         return 0;
     }
@@ -123,8 +124,8 @@ static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, i
     if (dsp_io_alias(addr, &host)) {
         addr = host;
     } else if (addr >= 0x40000000u) {
-        LOG(1, "bus write FAULT addr=%08X val=%08X size=%d pc=%08X", addr, val, size,
-            d && d->core ? d->core->cur_insn : 0);
+        LOG_OBJ(d ? d->object : NULL, 1, "bus write FAULT addr=%08X val=%08X size=%d pc=%08X", addr, val, size,
+                d && d->core ? d->core->cur_insn : 0);
         *fault = 1;
         return;
     }
@@ -143,7 +144,7 @@ static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, i
 static void av_dsp_bio_transition(void *ctx, uint8_t old_pins, uint8_t new_pins) {
     av_dsp_t *d = (av_dsp_t *)ctx;
     if ((old_pins ^ new_pins) & 1) {
-        LOG(3, "BIO0 %d->%d: L5 bit 0 latched (doorbell)", old_pins & 1, new_pins & 1);
+        LOG_OBJ(d->object, 3, "BIO0 %d->%d: L5 bit 0 latched (doorbell)", old_pins & 1, new_pins & 1);
         av_psc_level_latch(d->psc, AV_PSC_L5, 0);
     }
 }
@@ -201,7 +202,7 @@ void av_dsp_overrun_write(av_dsp_t *d, uint8_t bits, uint8_t written) {
         if (!d->reset_held) {
             // $83/$81: hold in reset — state clears per the chip reset
             // spec; the burst event parks itself at its next firing.
-            LOG(1, "reset asserted (dspOverRun=$%02X)", bits);
+            LOG_OBJ(d->object, 2, "reset asserted (dspOverRun=$%02X)", bits);
             d->reset_held = 1;
             dsp3210_reset(d->core, 0);
         }
@@ -210,7 +211,7 @@ void av_dsp_overrun_write(av_dsp_t *d, uint8_t bits, uint8_t written) {
         // one releases the power-on hardware reset (the latch already
         // read 0); execution starts at external physical 0 — the 7-word
         // bootstrap.
-        LOG(1, "reset released — DSP running (bootstrap at physical 0)");
+        LOG_OBJ(d->object, 2, "reset released — DSP running (bootstrap at physical 0)");
         d->reset_held = 0;
         dsp3210_reset(d->core, 0); // processor mode (straps 0)
         d->started = 1;
@@ -612,7 +613,7 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
 
     d->object = object_attach_new(machine_object(), &av_dsp_class, d, "dsp", "DSP3210", OBJ_ORDER_DSP);
 
-    LOG(1, "DSP3210 init (%u Hz, ratio_x256=%u)", dsp_freq, d->ratio_x256);
+    LOG_OBJ(d->object, 2, "DSP3210 init (%u Hz, ratio_x256=%u)", dsp_freq, d->ratio_x256);
     return d;
 }
 

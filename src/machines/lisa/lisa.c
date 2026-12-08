@@ -58,7 +58,7 @@
 #include <string.h>
 #include <strings.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(lisa_board);
 
 // The two 6522 VIAs' decode: the Lisa wires RS3..RS0 to A4..A1 for VIA1
 // (stride 2) and A6..A3 for VIA2 (stride 8).  The board decodes the register
@@ -1265,7 +1265,7 @@ static void lisa_power_down(void *ctx, uint32_t word) {
     scheduler_stop(cfg->scheduler);
     event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"off\"}");
     out_printf("machine powered off (machine.cops.power.on starts it again)\n");
-    LOG(1, "power off: the machine is off");
+    LOG(2, "power off: the machine is off");
 }
 
 // `state`: "on", or "off" once the OS has switched the supply off.

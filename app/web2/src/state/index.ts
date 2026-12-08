@@ -37,16 +37,9 @@ export {
   type ToastSeverity,
 } from './toasts.svelte';
 export { loadPersistedState, startPersistEffects } from './persist.svelte';
-export {
-  logs,
-  appendLog,
-  clearLogs,
-  setAutoscroll,
-  downloadLogs,
-  refreshCatLevels,
-  setCatLevel,
-  type LogEntry,
-} from './logs.svelte';
+export { logStore, logQuery, clearLogStore, pushLogRecord } from './logStore.svelte';
+export { logViews, followLive, setLogWindow, selectSpan, selectRecord } from './logViews.svelte';
+export { logSettings, refreshLogSettings, setLogLevel, setLogStdout } from './logSettings.svelte';
 export {
   filesystem,
   toggleFsExpanded,

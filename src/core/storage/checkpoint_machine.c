@@ -27,11 +27,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// One category for the whole checkpoint path.  This file used "checkpoint"
-// while checkpoint.c uses "ckpt" and system.c reached for "ckpt" inline, so
-// `log.set checkpoint 2` turned up a third of the subsystem and the other
-// two thirds stayed silent.
-LOG_USE_CATEGORY_NAME("ckpt")
+// One class for the whole checkpoint path, so `log.set class=checkpoint
+// level=2` turns all of it up (it once logged under three names).
+LOG_USE_CLASS(checkpoint);
 
 static char *g_machine_id = NULL;
 static char *g_machine_created = NULL;
@@ -102,7 +100,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
     }
     // Ensure parent + machine dir exist.
     if (mkdir_p(machine_root()) != 0) {
-        LOG(1, "checkpoint_machine_set: cannot create root %s", machine_root());
+        LOG(0, "checkpoint_machine_set: cannot create root %s", machine_root());
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
@@ -112,7 +110,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
         return -1;
     }
     if (mkdir_p(g_machine_dir) != 0) {
-        LOG(1, "checkpoint_machine_set: cannot create machine dir %s", g_machine_dir);
+        LOG(0, "checkpoint_machine_set: cannot create machine dir %s", g_machine_dir);
         checkpoint_machine_forget_identity(prev_dir);
         return -1;
     }
@@ -247,6 +245,6 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     free(body);
     free(path);
     if (rc != 0)
-        LOG(1, "checkpoint_machine: failed to write manifest");
+        LOG(0, "checkpoint_machine: failed to write manifest");
     return rc;
 }

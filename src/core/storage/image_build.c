@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image");
+LOG_USE_CLASS(image);
 
 // A run-time insert: the image the bay already opened (to learn its
 // parameters) and took, which the construct adopts rather than opening the

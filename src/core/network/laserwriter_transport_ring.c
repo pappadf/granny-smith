@@ -46,7 +46,7 @@ _Static_assert(LWRING_PAD8(0) == MBX_PAD8(0) && LWRING_PAD8(1) == MBX_PAD8(1) &&
                    LWRING_PAD8(16) == MBX_PAD8(16),
                "LWRING_PAD8 is MBX_PAD8");
 
-LOG_USE_CATEGORY_NAME("laserwriter");
+LOG_USE_CLASS(atalk_printer);
 
 // ============================================================================
 // Constants and Macros

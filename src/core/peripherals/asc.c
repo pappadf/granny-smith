@@ -46,7 +46,7 @@ static const class_desc_t asc_detail_class;
 // Constants and Macros
 // ============================================================================
 
-LOG_USE_CATEGORY_NAME("asc");
+LOG_CLASS(asc, .role = "sound");
 
 // Total internal SRAM size (2 KB = four 512-byte banks)
 #define ASC_RAM_SIZE 2048
@@ -237,7 +237,7 @@ static void fifo_irq_latch(asc_t *asc, uint8_t bits) {
 }
 
 static void fifo_clear(asc_t *asc) {
-    LOG(2, "fifo_clear: resetting both FIFOs");
+    LOG_OBJ(asc->object, 2, "fifo_clear: resetting both FIFOs");
     for (int ch = 0; ch < 2; ch++) {
         asc->fifo_wptr[ch] = 0;
         asc->fifo_rptr[ch] = 0;
@@ -254,7 +254,7 @@ static void fifo_push(asc_t *asc, int ch, uint8_t byte) {
         // FIFO overflow: set the full/overflow bit in FIFO_IRQ (§6.3 in docs)
         uint8_t full_bit = (ch == 0) ? FIFO_IRQ_A_FULL : FIFO_IRQ_B_FULL;
         if (!(asc->fifo_irq_status & full_bit))
-            LOG(1, "fifo_push: channel %d overflow, setting full IRQ", ch);
+            LOG_OBJ(asc->object, 1, "fifo_push: channel %d overflow, setting full IRQ", ch);
         fifo_irq_latch(asc, full_bit);
         return;
     }
@@ -436,7 +436,7 @@ static uint8_t asc_reg_read(asc_t *asc, uint32_t addr, bool peek) {
     // SRAM region (0x000-0x7FF): direct read regardless of mode
     if (addr < ASC_RAM_SIZE) {
         if (!peek)
-            LOG(4, "read ram[0x%03X] = 0x%02X", addr, asc->ram[addr]);
+            LOG_OBJ(asc->object, 5, "read ram[0x%03X] = 0x%02X", addr, asc->ram[addr]);
         return asc->ram[addr];
     }
 
@@ -476,7 +476,7 @@ static uint8_t asc_reg_read(asc_t *asc, uint32_t addr, bool peek) {
             return flags;
         asc->fifo_irq_status = 0;
         asc_update_irq(asc); // deassert CB1 since flags are now cleared
-        LOG(3, "read fifo_irq_status = 0x%02X (cleared)", flags);
+        LOG_OBJ(asc->object, 4, "read fifo_irq_status = 0x%02X (cleared)", flags);
         return flags;
     }
 
@@ -517,7 +517,7 @@ static uint8_t asc_reg_read(asc_t *asc, uint32_t addr, bool peek) {
     }
 
     if (!peek)
-        LOG(2, "read unknown addr 0x%03X", addr);
+        LOG_OBJ(asc->object, 1, "read unknown addr 0x%03X", addr);
     return 0;
 }
 
@@ -532,11 +532,11 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
             // All writes to 0x000-0x3FF feed FIFO A; 0x400-0x7FF feed FIFO B.
             int ch = (addr < CH_B_BASE) ? 0 : 1;
             fifo_push(asc, ch, data);
-            LOG(4, "fifo push ch%d byte=0x%02X count=%d", ch, data, asc->fifo_count[ch]);
+            LOG_OBJ(asc->object, 5, "fifo push ch%d byte=0x%02X count=%d", ch, data, asc->fifo_count[ch]);
         } else {
             // In off or wavetable mode, writes go directly to SRAM
             asc->ram[addr] = data;
-            LOG(4, "write ram[0x%03X] = 0x%02X", addr, data);
+            LOG_OBJ(asc->object, 5, "write ram[0x%03X] = 0x%02X", addr, data);
         }
         return;
     }
@@ -545,12 +545,12 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     switch (addr) {
     case REG_VERSION:
         // Read-only register; ignore writes
-        LOG(3, "write to read-only VERSION register ignored");
+        LOG_OBJ(asc->object, 1, "write to read-only VERSION register ignored");
         break;
 
     case REG_MODE: {
         uint8_t old_mode = asc->mode;
-        LOG(2, "mode = %d", data);
+        LOG_OBJ(asc->object, 2, "mode = %d", data);
         if (asc->fifo_only)
             data = MODE_FIFO; // the block knows no other mode
         asc->mode = data;
@@ -568,7 +568,7 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     }
 
     case REG_CONTROL:
-        LOG(3, "control = 0x%02X (stereo=%d)", data, (data >> 1) & 1);
+        LOG_OBJ(asc->object, 4, "control = 0x%02X (stereo=%d)", data, (data >> 1) & 1);
         asc->control = data;
         break;
 
@@ -585,23 +585,23 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     case REG_FIFO_IRQ:
         // Writable for hardware diagnostics; the diagnostic ROM writes test
         // patterns and reads them back to verify register accessibility.
-        LOG(3, "write fifo_irq_status = 0x%02X", data);
+        LOG_OBJ(asc->object, 4, "write fifo_irq_status = 0x%02X", data);
         asc->fifo_irq_status = data;
         asc_update_irq(asc);
         break;
 
     case REG_WAVE_CONTROL:
-        LOG(3, "wave_control = 0x%02X", data);
+        LOG_OBJ(asc->object, 4, "wave_control = 0x%02X", data);
         asc->wave_control = data;
         break;
 
     case REG_VOLUME:
-        LOG(3, "volume = 0x%02X (level=%d)", data, (data >> 5) & 7);
+        LOG_OBJ(asc->object, 4, "volume = 0x%02X (level=%d)", data, (data >> 5) & 7);
         asc->volume = data;
         break;
 
     case REG_CLOCK_RATE:
-        LOG(3, "clock_rate = %d", data);
+        LOG_OBJ(asc->object, 4, "clock_rate = %d", data);
         if ((data & 3) != (asc->clock_rate & 3)) {
             // Rate switch: flush at the old rate, retime the producer event,
             // and restart the host stream at the new rate
@@ -618,12 +618,12 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
         break;
 
     case REG_PLAY_REC_A:
-        LOG(3, "play_rec_a = 0x%02X", data);
+        LOG_OBJ(asc->object, 4, "play_rec_a = 0x%02X", data);
         asc->play_rec_a = data;
         break;
 
     case REG_PLAY_REC_B:
-        LOG(3, "play_rec_b = 0x%02X", data);
+        LOG_OBJ(asc->object, 4, "play_rec_b = 0x%02X", data);
         asc->play_rec_b = data;
         break;
 
@@ -642,11 +642,11 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
             if (voice < WAVE_VOICE_COUNT) {
                 uint32_t *reg = is_incr ? &asc->wave_incr[voice] : &asc->wave_phase[voice];
                 write_wave_reg(reg, byte_pos, data);
-                LOG(3, "wave voice %d %s byte %d = 0x%02X (val=0x%06X)", voice, is_incr ? "incr" : "phase", byte_pos,
-                    data, *reg & PHASE_MASK);
+                LOG_OBJ(asc->object, 4, "wave voice %d %s byte %d = 0x%02X (val=0x%06X)", voice,
+                        is_incr ? "incr" : "phase", byte_pos, data, *reg & PHASE_MASK);
             }
         } else {
-            LOG(2, "write unknown addr 0x%03X = 0x%02X", addr, data);
+            LOG_OBJ(asc->object, 1, "write unknown addr 0x%03X = 0x%02X", addr, data);
         }
         break;
     }

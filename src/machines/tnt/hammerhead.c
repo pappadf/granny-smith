@@ -75,7 +75,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("hammerhead");
+LOG_CLASS(hammerhead);
 
 // Attested offsets (from the Hammerhead window base $F8000000)
 #define HH_REG_ID        0x00u // part identifier (32-bit)
@@ -253,7 +253,7 @@ void tnt_hh_reset(tnt_hammerhead_t *hh) {
 // beyond +3 of a centre read zero.
 static uint8_t tnt_hh_read(tnt_hammerhead_t *hh, uint32_t offset) {
     if (offset >= TNT_HH_REGS * 0x10u) {
-        LOG(2, "read beyond the register file: +$%03X", offset);
+        LOG(1, "read beyond the register file: +$%03X", offset);
         return 0;
     }
     uint32_t lane = offset & 0xFu;
@@ -261,18 +261,18 @@ static uint8_t tnt_hh_read(tnt_hammerhead_t *hh, uint32_t offset) {
     uint8_t b = (lane < 4) ? be_lane8(value, lane) : 0;
     // R1 instrumentation: every Hammerhead access is loggable so the T5
     // memory-sizing sequence can be recorded and the model fitted to it.
-    LOG(2, "read  +$%03X -> $%02X (reg $%08X) r24=$%08X", offset, b, value, ppc_get_gpr(hh->cpu, 24));
+    LOG(4, "read  +$%03X -> $%02X (reg $%08X) r24=$%08X", offset, b, value, ppc_get_gpr(hh->cpu, 24));
     return b;
 }
 
 static void tnt_hh_write(tnt_hammerhead_t *hh, uint32_t offset, uint8_t value) {
     if (offset >= TNT_HH_REGS * 0x10u) {
-        LOG(2, "write beyond the register file: +$%03X = $%02X", offset, value);
+        LOG(1, "write beyond the register file: +$%03X = $%02X", offset, value);
         return;
     }
     uint32_t lane = offset & 0xFu;
     if (lane >= 4) {
-        LOG(2, "write to dead lane +$%03X = $%02X", offset, value);
+        LOG(1, "write to dead lane +$%03X = $%02X", offset, value);
         return;
     }
     // +$E0's presence bit and size code are a STRAP — what the cache DIMM
@@ -287,7 +287,7 @@ static void tnt_hh_write(tnt_hammerhead_t *hh, uint32_t offset, uint8_t value) {
     }
     uint32_t *reg = &hh->reg[offset >> 4];
     be_lane8_set(reg, lane, value);
-    LOG(2, "write +$%03X = $%02X (reg now $%08X)", offset, value, *reg);
+    LOG(4, "write +$%03X = $%02X (reg now $%08X)", offset, value, *reg);
     // The identifier keeps its identity upper halfword whatever is
     // written (accept-and-readback everywhere else).
     if ((offset >> 4) == (HH_REG_ID >> 4))

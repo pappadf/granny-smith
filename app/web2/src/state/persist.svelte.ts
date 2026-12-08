@@ -13,7 +13,7 @@ import { appearance } from './appearance.svelte';
 import { DEFAULT_SKIN, getSkin } from '@/skins/registry';
 import { layout, type PanelPos } from './layout.svelte';
 import { debug, type MmuSubtab, type MemoryMode } from './debug.svelte';
-import { logs } from './logs.svelte';
+import { logViews, type LogViewName } from './logViews.svelte';
 import { filesystem } from './filesystem.svelte';
 import { images } from './images.svelte';
 import { checkpoints, type CheckpointSortColumn, type SortDirection } from './checkpoints.svelte';
@@ -99,8 +99,14 @@ export function loadPersistedState(): void {
     if (typeof mmu.supervisor === 'boolean') debug.mmuSupervisor = mmu.supervisor;
   }
 
-  const autoscroll = readEnvelope<boolean>(KEYS.logsAutoscroll);
-  if (typeof autoscroll === 'boolean') logs.autoscroll = autoscroll;
+  const logsView = readEnvelope<LogViewName>(KEYS.logsView);
+  if (
+    logsView === 'table' ||
+    logsView === 'timeline' ||
+    logsView === 'sequence' ||
+    logsView === 'pivot'
+  )
+    logViews.view = logsView;
 
   const fsExp = readEnvelope<Record<string, boolean>>(KEYS.fsExpanded);
   if (fsExp) {
@@ -175,7 +181,7 @@ export function startPersistEffects(): void {
   $effect(() =>
     writeEnvelope(KEYS.debugMmu, { subtab: debug.mmuSubtab, supervisor: debug.mmuSupervisor }),
   );
-  $effect(() => writeEnvelope(KEYS.logsAutoscroll, logs.autoscroll));
+  $effect(() => writeEnvelope(KEYS.logsView, logViews.view));
   $effect(() => writeEnvelope(KEYS.fsExpanded, { ...filesystem.expanded }));
   $effect(() => writeEnvelope(KEYS.imagesCollapsed, { ...images.collapsed }));
   $effect(() =>

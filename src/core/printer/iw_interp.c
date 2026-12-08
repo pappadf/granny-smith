@@ -10,7 +10,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("imagewriter");
+LOG_USE_CLASS(imagewriter);
 
 // Control characters
 #define BEL 0x07
@@ -113,7 +113,7 @@ static void sheet_sync(iw_interp_t *in, int64_t y) {
 static void paper_move(iw_interp_t *in, int64_t d) {
     in->st.y += d;
     if (in->st.y < in->st.page_top) {
-        LOG(2, "reverse feed clamped at the top of the sheet");
+        LOG(1, "reverse feed clamped at the top of the sheet");
         in->st.y = in->st.page_top;
     }
 }
@@ -184,7 +184,7 @@ static void commit_line(iw_interp_t *in) {
                 continue;
             int64_t y144 = st->y - st->page_top + m->yoff + (int64_t)w * m->step;
             if (!iw_page_dot(&in->page, px, y144 * dpi / 144, m->mask))
-                LOG(1, "out of memory for the sheet");
+                LOG(0, "out of memory for the sheet");
         }
     }
     st->n_marks = 0;
@@ -639,7 +639,7 @@ static uint32_t digits(const uint8_t *p, int n) {
     for (int i = 0; i < n; i++) {
         uint8_t d = (uint8_t)((p[i] - '0') & 0x0F);
         if (p[i] != ' ' && (p[i] < '0' || p[i] > '9'))
-            LOG(3, "non-digit 0x%02X in a numeric parameter", p[i]);
+            LOG(1, "non-digit 0x%02X in a numeric parameter", p[i]);
         v = v * 10 + (d > 9 ? 9 : d);
     }
     return v;
@@ -889,7 +889,7 @@ static void exec_esc(iw_interp_t *in) {
         send_id(in);
         break;
     default:
-        LOG(3, "unknown command ESC 0x%02X ignored", st->cmd);
+        LOG(1, "unknown command ESC 0x%02X ignored", st->cmd);
         break;
     }
     st->ps = IW_PS_NORMAL;
@@ -952,7 +952,7 @@ static void control(iw_interp_t *in, uint8_t b) {
         break;
     case GS:
         if (is_iw2(in)) {
-            LOG(3, "GS (vertical format) ignored");
+            LOG(1, "GS (vertical format) ignored");
         } else {
             st->ps = IW_PS_GS;
             st->evfu_lines = 0;
@@ -1006,7 +1006,7 @@ static void feed_byte(iw_interp_t *in, uint8_t b) {
         }
         uint8_t max = st->custom_wide ? 16 : 8;
         if (width == 0 || width > max) {
-            LOG(2, "bad custom character width code 0x%02X: loading abandoned", b);
+            LOG(1, "bad custom character width code 0x%02X: loading abandoned", b);
             st->ps = IW_PS_NORMAL;
             return;
         }

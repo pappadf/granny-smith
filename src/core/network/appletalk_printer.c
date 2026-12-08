@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("pap");
+LOG_CLASS(atalk_printer);
 
 #define PRINTER_STATUS_MAX       255
 #define PRINTER_DEFAULT_OBJECT   "Virtual LaserWriter"
@@ -461,7 +461,8 @@ static void pap_session_abort(const char *reason) {
 // Hand what was captured to the platform, and start the next job empty.
 static void pap_capture_deliver(pap_session_t *sess, uint32_t job_id, bool complete) {
     if (byteq_len(&sess->capture)) {
-        printer_capture_t cap = {.printer = "LaserWriter",
+        printer_capture_t cap = {.log_gate = &log_gate_atalk_printer,
+                                 .printer = "LaserWriter",
                                  .slug = NULL, // as the LaserWriter's documents: no prefix
                                  .job_id = job_id,
                                  .ext = "ps",
@@ -1026,7 +1027,7 @@ static void pap_handle_data_fragment(const atp_response_fragment_t *fragment, vo
     LOG(5, "pap: fragment seq=%u len=%d dup=%d eom=%d sts=%d bitmapRemaining=0x%02X", (unsigned)fragment->seq,
         fragment->data_len, fragment->duplicate ? 1 : 0, fragment->eom ? 1 : 0, fragment->sts ? 1 : 0,
         (unsigned)fragment->bitmap_remaining);
-    if (fragment->data && fragment->data_len > 0 && log_would_log(log_local_category(), 10)) {
+    if (fragment->data && fragment->data_len > 0 && LOG_ENABLED(10)) {
         // Show first 32 bytes of fragment content at level 10 (built only then)
         char preview[100];
         int plen = fragment->data_len > 32 ? 32 : fragment->data_len;
@@ -1349,7 +1350,7 @@ static void pap_socket_request_handler(const ddp_header_t *ddp, atp_packet_t *re
     }
 
     if (request->data_len > 0)
-        log_hex(log_local_category(), 10, "PAP <- Mac data", request->data, (size_t)request->data_len, 16);
+        log_hex(log_local_gate(), NULL, 10, "PAP <- Mac data", request->data, (size_t)request->data_len, 16);
 
     LOG_INDENT(4);
     switch (func) {

@@ -38,7 +38,7 @@
 #include <stdlib.h>
 
 // The machine-level category every family logs under (915a7ea).
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(mdu_board);
 
 static inline const mdu_board_t *mdu_board(config_t *cfg) {
     return (const mdu_board_t *)cfg->machine->board;
@@ -78,7 +78,7 @@ static void *mdu_board_construct(struct object *self, const void *params, config
     (void)params;
     mdu_state_t *st = calloc(1, sizeof *st);
     if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
+        LOG_OBJ(self, 0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
         return NULL;
     }
     st->board_object = self;

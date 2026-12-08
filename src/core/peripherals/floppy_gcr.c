@@ -22,7 +22,7 @@
 
 #include "image.h"
 
-LOG_USE_CATEGORY_NAME("floppy");
+LOG_USE_SHARED(floppy);
 
 // ============================================================================
 // Shared Utility Functions (parameterized, used by both IWM and SWIM paths)
@@ -433,12 +433,12 @@ static void track_sectors_read(image_t *img, const image_capture_t *cap, int num
     size_t disk_sz = (size_t)disk_size(img); // a floppy: far under 4 GB
     // Clamp to disk size for single-sided images
     if (track_offset + track_bytes > disk_sz) {
-        LOG(3, "floppy: track=%d side=%d offset=%zu exceeds disk_size=%zu, using side 0", track, side, track_offset,
-            disk_sz);
+        LOG_OBJ(NULL, 3, "floppy: track=%d side=%d offset=%zu exceeds disk_size=%zu, using side 0", track, side,
+                track_offset, disk_sz);
         track_offset = iwm_disk_image_offset(track, 0, num_sides);
     }
-    LOG(6, "floppy: track_data track=%d side=%d offset=%zu bytes=%zu disk_size=%zu", track, side, track_offset,
-        track_bytes, disk_sz);
+    LOG_OBJ(NULL, 6, "floppy: track_data track=%d side=%d offset=%zu bytes=%zu disk_size=%zu", track, side,
+            track_offset, track_bytes, disk_sz);
     ts->first_block = track_offset / 512u;
     // A track the image cannot read whole is read a sector at a time: the
     // sectors that still fail are laid down unreadable (a bad data
@@ -451,7 +451,7 @@ static void track_sectors_read(image_t *img, const image_capture_t *cap, int num
                 ts->unreadable |= 1u << s;
             }
         }
-        LOG(1, "floppy: track=%d side=%d: unreadable sectors mask $%03X", track, side, ts->unreadable);
+        LOG_OBJ(NULL, 1, "floppy: track=%d side=%d: unreadable sectors mask $%03X", track, side, ts->unreadable);
     }
     // The 12 GCR tag bytes carry the HFS/MFS scavenger metadata.  This path
     // once synthesised zeros, so a DiskCopy 4.2 image with tags lost them on
@@ -567,8 +567,8 @@ static bool track_splice(const uint8_t *nib, size_t n, const moof_sector_t *sec,
     while (pos < origin + n)
         buf[o++] = nib[pos++ % n];
     GS_ASSERT(o == out_len);
-    LOG(3, "floppy: track=%d side=%d: %d changed sector(s) spliced into the capture (%zu -> %zu bytes)", track, side,
-        nr, n, out_len);
+    LOG_OBJ(NULL, 3, "floppy: track=%d side=%d: %d changed sector(s) spliced into the capture (%zu -> %zu bytes)",
+            track, side, nr, n, out_len);
     *out = buf;
     *len = out_len;
     return true;
@@ -603,7 +603,7 @@ static int media_track_ruled(const floppy_media_t *m, int track, int side, uint8
                 memset(nib, 0xFF, n);
             } else if (captured)
                 *captured = true;
-            LOG(4, "floppy: track=%d side=%d: served from the capture (%zu bytes)", track, side, n);
+            LOG_OBJ(NULL, 4, "floppy: track=%d side=%d: served from the capture (%zu bytes)", track, side, n);
             *out = nib;
             *len = n;
             return 0;
@@ -613,8 +613,8 @@ static int media_track_ruled(const floppy_media_t *m, int track, int side, uint8
         free(nib);
         if (spliced)
             return 0;
-        LOG(3, "floppy: track=%d side=%d: sectors $%03X differ from the capture; laid down from the image", track, side,
-            diff);
+        LOG_OBJ(NULL, 3, "floppy: track=%d side=%d: sectors $%03X differ from the capture; laid down from the image",
+                track, side, diff);
     }
     return track_synthesise(track, side, &ts, out, len);
 }
@@ -661,7 +661,7 @@ uint8_t *iwm_track_data(floppy_drive_t *drive, image_t *img, int sel, struct sch
         size_t len = 0;
         bool captured = false;
         if (!floppy_media_from_image(img, &m) || media_track_ruled(&m, drive->track, sel, &buf, &len, &captured) != 0) {
-            LOG(1, "Track build failed track=%d side=%d", drive->track, sel);
+            LOG_OBJ(NULL, 0, "Track build failed track=%d side=%d", drive->track, sel);
             return NULL;
         }
         track->data = buf;
@@ -678,7 +678,8 @@ uint8_t *iwm_track_data(floppy_drive_t *drive, image_t *img, int sel, struct sch
             track->draw = drive->revolution;
         track->weak = weak && weak_redraw(track, img, drive->track, sel);
         if (track->weak)
-            LOG(4, "floppy: track=%d side=%d: weak, draw %u (%zu bytes)", drive->track, sel, track->draw, track->size);
+            LOG_OBJ(NULL, 4, "floppy: track=%d side=%d: weak, draw %u (%zu bytes)", drive->track, sel, track->draw,
+                    track->size);
     }
 
     // The head's position is the drive's and the length the track's: tracks
@@ -703,9 +704,9 @@ uint8_t *iwm_track_index(floppy_drive_t *drive, image_t *img, int sel) {
         drive->revolution++;
         track->draw = drive->revolution;
         if (!weak_redraw(track, img, drive->track, sel))
-            LOG(1, "floppy: track=%d side=%d: no memory for draw %u; the last one stays", drive->track, sel,
-                track->draw);
-        LOG(6, "floppy: track=%d side=%d: draw %u (%zu bytes)", drive->track, sel, track->draw, track->size);
+            LOG_OBJ(NULL, 1, "floppy: track=%d side=%d: no memory for draw %u; the last one stays", drive->track, sel,
+                    track->draw);
+        LOG_OBJ(NULL, 6, "floppy: track=%d side=%d: draw %u (%zu bytes)", drive->track, sel, track->draw, track->size);
     }
     return track->data;
 }
@@ -1018,8 +1019,9 @@ void iwm_write_through(floppy_drive_t *drive, image_t *img, int drive_index, int
     int num_sides = iwm_image_num_sides(img);
     if (hdr_track != drive->track || hdr_side != side || hdr_side >= num_sides || hdr_sector < 0 ||
         hdr_sector >= iwm_sectors_per_track(hdr_track)) {
-        LOG(4, "Drive %d: sector written on track %d side %d names track %d side %d sector %d: not written through",
-            drive_index, drive->track, side, hdr_track, hdr_side, hdr_sector);
+        LOG_OBJ(NULL, 4,
+                "Drive %d: sector written on track %d side %d names track %d side %d sector %d: not written through",
+                drive_index, drive->track, side, hdr_track, hdr_side, hdr_sector);
         return;
     }
     size_t off = iwm_disk_image_offset(hdr_track, hdr_side, num_sides) + (size_t)hdr_sector * 512u;
@@ -1029,13 +1031,14 @@ void iwm_write_through(floppy_drive_t *drive, image_t *img, int drive_index, int
     disk_write_data(img, off, buf, 512);
     disk_write_tag(img, off / 512u, tag, sizeof tag);
     t->modified = false; // this sector is in the image now (a later nibble write re-marks it)
-    LOG(5, "Drive %d: Wrote through track=%d side=%d sector=%d", drive_index, hdr_track, hdr_side, hdr_sector);
+    LOG_OBJ(NULL, 5, "Drive %d: Wrote through track=%d side=%d sector=%d", drive_index, hdr_track, hdr_side,
+            hdr_sector);
 }
 
 // Writes any modified GCR tracks back to the underlying disk image
 void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_index) {
     if (!img) {
-        LOG(12, "Drive %d: Flush skipped - no disk present", drive_index);
+        LOG_OBJ(NULL, 12, "Drive %d: Flush skipped - no disk present", drive_index);
         return;
     }
 
@@ -1047,14 +1050,14 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
             if (!t->data || !t->modified)
                 continue; // nothing to flush
             if (!any_flushed) {
-                LOG(3, "Drive %d: Flushing modified tracks", drive_index);
+                LOG_OBJ(NULL, 3, "Drive %d: Flushing modified tracks", drive_index);
                 any_flushed = true;
             }
-            LOG(4, "Drive %d: Flush track %d side %d (size=%zu)", drive_index, tr, side, t->size);
+            LOG_OBJ(NULL, 4, "Drive %d: Flush track %d side %d (size=%zu)", drive_index, tr, side, t->size);
 
             // Respect write-protect: do not modify underlying image
             if (!image_is_writable(img)) {
-                LOG(2, "Drive %d: Skip flush track %d side %d - write-protected", drive_index, tr, side);
+                LOG_OBJ(NULL, 1, "Drive %d: Skip flush track %d side %d - write-protected", drive_index, tr, side);
                 t->modified = false;
                 continue;
             }
@@ -1063,7 +1066,8 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
             // (a 400K disk's side 1: its blocks are side 0's).
             int num_sides = iwm_image_num_sides(img);
             if (side >= num_sides) {
-                LOG(4, "Drive %d: Skip flush track %d side %d - the disk has no side %d", drive_index, tr, side, side);
+                LOG_OBJ(NULL, 4, "Drive %d: Skip flush track %d side %d - the disk has no side %d", drive_index, tr,
+                        side, side);
                 t->modified = false;
                 continue;
             }
@@ -1084,7 +1088,8 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
             for (int k = 0; k < iwm_sectors_per_track(tr); k++) {
                 // The data field repeats the sector number.
                 if (sec[k].state != MOOF_SECTOR_OK || gcr_decode6[t->data[(sec[k].data_at + 3) % t->size]] != k) {
-                    LOG(4, "Drive %d: track %d side %d sector %d does not read; not written", drive_index, tr, side, k);
+                    LOG_OBJ(NULL, 4, "Drive %d: track %d side %d sector %d does not read; not written", drive_index, tr,
+                            side, k);
                     continue;
                 }
                 size_t off = first + (size_t)k * 512u;
@@ -1095,16 +1100,16 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
                 // round-trips them and this path used to decode them into a
                 // local and throw them away.
                 disk_write_tag(img, off / 512u, sec[k].tag, sizeof sec[k].tag);
-                LOG(5, "Drive %d: Write sector track=%d side=%d sector=%d", drive_index, tr, side, k);
+                LOG_OBJ(NULL, 5, "Drive %d: Write sector track=%d side=%d sector=%d", drive_index, tr, side, k);
             }
 
-            LOG(4, "Drive %d: Track %d side %d flush complete", drive_index, tr, side);
+            LOG_OBJ(NULL, 4, "Drive %d: Track %d side %d flush complete", drive_index, tr, side);
             // Track flushed
             t->modified = false;
         }
     }
 
     if (any_flushed) {
-        LOG(3, "Drive %d: Flush complete", drive_index);
+        LOG_OBJ(NULL, 3, "Drive %d: Flush complete", drive_index);
     }
 }

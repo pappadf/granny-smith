@@ -57,7 +57,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(v8_board, .role = "display");
 
 #define MB (1024u * 1024u)
 
@@ -220,7 +220,7 @@ static int v8_ram_layout(v8_state_t *st) {
     }
     st->simm_host = ram;
     st->pcb_host = ram + st->simm_size;
-    LOG(1, "%s RAM: %u KB SIMMs + %u KB soldered", v8_ops(cfg)->desc.chipset, st->simm_size / 1024,
+    LOG(2, "%s RAM: %u KB SIMMs + %u KB soldered", v8_ops(cfg)->desc.chipset, st->simm_size / 1024,
         st->pcb_size / 1024);
     return 0;
 }
@@ -428,7 +428,7 @@ static void *v8_board_construct(struct object *self, const void *params, config_
     (void)params;
     v8_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
-        LOG(0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
+        LOG_OBJ(self, 0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
         return NULL;
     }
     st->cfg = cfg;

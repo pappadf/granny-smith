@@ -75,7 +75,7 @@
 
 #include "log.h"
 
-LOG_USE_CATEGORY_NAME("ppcmmu");
+LOG_CLASS(ppc_mmu);
 
 // ============================================================
 // Cache state (file statics; see header comment for why)
@@ -859,8 +859,8 @@ static void soa_phys_fallback(const soa_set_t *s, uint32_t pa, bool store) {
 static void raise_dsi(ppc_t *p, uint32_t ea, uint32_t dsisr) {
     p->dar = ea;
     p->dsisr = dsisr;
-    LOG(4, "DSI: ea $%08X dsisr $%08X pc $%08X r14 $%08X r25 $%08X r28 $%08X r31 $%08X sr0 $%08X", ea, dsisr,
-        p->instruction_pc, p->gpr[14], p->gpr[25], p->gpr[28], p->gpr[31], p->sr[0]);
+    LOG_OBJ(p->mmu_object, 4, "DSI: ea $%08X dsisr $%08X pc $%08X r14 $%08X r25 $%08X r28 $%08X r31 $%08X sr0 $%08X",
+            ea, dsisr, p->instruction_pc, p->gpr[14], p->gpr[25], p->gpr[28], p->gpr[31], p->sr[0]);
     ppc_exception(p, PPC_VEC_DSI, 0, p->instruction_pc);
 }
 

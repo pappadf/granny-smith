@@ -25,18 +25,17 @@ local mac = dofile("../lib/mac.lua")
 
 machine.rtc.time = "2026-04-26T21:30:36"
 
--- Every layer of the stack has its own log category: a name the manifest
--- does not know is an error here.  Level 0 is the default, so this only
--- names them.  Program linking is `ppctoolbox`, not `ppc` -- that is the
--- PowerPC's, which PPC and Apple events used to log into.
-log.set("llap", 0)
-log.set("atp", 0)
-log.set("asp", 0)
-log.set("afp", 0)
-log.set("pap", 0)
-log.set("laserwriter", 0)
-log.set("ppctoolbox", 0)
-log.set("aevt", 0)
+-- Every layer of the stack logs as its own class: a class that does not
+-- log is an error here.  Level 0 is the default, so this only names them.
+-- Program linking is class `ppc` (the PPC Toolbox); the PowerPC CPUs are
+-- `ppc601`, `ppc604` and `ppc750`.
+log.set{class = "atalk_llap", level = 0}
+log.set{class = "atalk_atp", level = 0}
+log.set{class = "atalk_asp", level = 0}
+log.set{class = "atalk_afp", level = 0}
+log.set{class = "atalk_printer", level = 0}
+log.set{class = "ppc", level = 0}
+log.set{class = "aevt", level = 0}
 
 -- --- 1. Boot ---------------------------------------------------------------
 

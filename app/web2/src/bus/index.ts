@@ -21,7 +21,7 @@ export {
   type CompletionResult,
   type CompletionCandidate,
 } from './emulator';
-export { routeConsole, routePrintLine, routeLogEmit } from './logSink';
+export { routeConsole, routePrintLine } from './logSink';
 export { loadMembers, type MemberInfo, type TypeDescriptor, type ArgInfo } from './systemTree';
 export {
   writeRegister,

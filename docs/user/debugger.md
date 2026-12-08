@@ -55,31 +55,11 @@ is reached, without stopping), watchpoints and memory search.
 ## 4. The Logs panel
 
 The emulator can report in detail what each part of the emulated hardware
-is doing — the SCSI bus, the floppy controller, the video, the network,
-and so on. All categories are quiet until you turn one up.
+is doing: the SCSI bus, the floppy controller, the network, and so on.
+Each part is quiet until you raise its level (**Levels** in the Logs
+panel, or `log.set class=scsi_bus level=3` in the Terminal). The records
+collect in the **Logs** panel, which shows them as a table, a timeline, a
+sequence ladder and a pivot table, and exports them.
 
-1. Click **Levels** and set a level for the category you are interested in
-   (0 is off; higher numbers report more detail). Or type
-   `log.set <category> <level>` in the terminal, for example
-   `log.set scsi 2`.
-2. Messages appear in the panel as they happen, each with the time, its
-   category and level. The footer counts lines and categories. The panel
-   keeps the last 10,000 lines.
-3. **autoscroll** keeps the newest line in view; **Clear** empties the
-   panel; **Download** saves the log as a text file.
-4. The bar above the lines filters what is shown without discarding
-   anything: **Levels** shows only lines up to a level, **Categories**
-   shows or hides each category, **pause** holds the view still while
-   lines go on collecting, and **Copy** puts the lines shown on the
-   clipboard.
-5. Logpoint output appears here too: each line shows the logpoint's
-   message first and, muted after it, where it fired (the address, or the
-   memory access and its value).
-
-Every log line reaches this panel. A category's lines are also printed in
-the Terminal while its **Terminal** box in **Levels** is ticked (the
-default; the same as `log.set <category> stdout=on`); untick it — for
-example for the `logpoint` category — to keep the Terminal for commands.
-
-High levels on busy categories (the processor, memory) produce a great
-deal of output and slow the machine down; turn them off again with level 0.
+[Logs](logs.md) describes all of it: classes, roles and levels, the four
+views, profiles, logpoints as records, exports and the store.

@@ -22,7 +22,7 @@
 #include "sound_surface.h"
 #include "via.h"
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(rbv);
 
 // The 5380's IRQ/DRQ, routed through the RBV flags (RvSCSIRQ / RvSCSIDRQ)
 // rather than a VIA2.  Context: the RBV.
@@ -43,7 +43,7 @@ static void rbv_board_asc_irq(void *context, bool active) {
 void rbv_board_power_off(void *context, uint32_t word) {
     (void)word;
     config_t *cfg = (config_t *)context;
-    LOG(1, "%s soft power-off", cfg->machine->name);
+    LOG(2, "%s soft power-off", cfg->machine->name);
     scheduler_stop(cfg->scheduler);
 }
 

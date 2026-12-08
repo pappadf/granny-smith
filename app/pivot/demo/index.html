@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@granny-smith/pivot demo</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      section {
+        height: 560px;
+        margin-bottom: 32px;
+      }
+      h2 {
+        font-size: 15px;
+      }
+      pre {
+        max-height: 120px;
+        overflow: auto;
+        background: #f6f8fa;
+        padding: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>@granny-smith/pivot</h1>
+    <p>
+      A pivot over <code>fromObjects()</code> sample data, with no emulator. Drag attributes onto
+      Rows and Columns, or use the pickers.
+    </p>
+    <h2>Svelte component</h2>
+    <section id="component"></section>
+    <pre id="config"></pre>
+    <h2>Custom element <code>&lt;pivot-table&gt;</code></h2>
+    <section><pivot-table id="element" theme="dark"></pivot-table></section>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

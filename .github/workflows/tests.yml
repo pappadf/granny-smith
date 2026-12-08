@@ -310,6 +310,30 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The standalone drawing and pivot packages (app/draw, app/pivot): each
+  # installs, lints, tests and builds on its own, with no app/web2 and no
+  # core build, so that they can be published and reused outside the emulator.
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/pappadf/granny-smith-dev:ubuntu24-emsdk6.0.7-node22
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: app/draw (install, lint, test, build)
+        working-directory: app/draw
+        run: npm ci && npm run lint && npm test && npm run build
+
+      - name: app/pivot (install, lint, test, build)
+        working-directory: app/pivot
+        run: npm ci && npm run lint && npm test && npm run build
+
   # The web2 frontend (app/web2) is three kinds of job, run in parallel: the
   # static checks and fast tests (ui), the component-gallery screenshots
   # (ui-gallery), and the functional browser end-to-end suite, sharded across

@@ -23,7 +23,7 @@
 // Hardware", 2nd ed., and Apple, "Power Macintosh Computers" Developer
 // Note (1994), Table 3-7.  What the ROM's .Sony driver expects of the chip
 // was established by tracing the shipping driver's own register accesses
-// on this emulator (`log.set swim3 5`), not from its source.
+// on this emulator (`log.set class=swim3 level=4`), not from its source.
 
 #include "swim3.h"
 
@@ -32,13 +32,13 @@
 #include "log.h"
 #include "scheduler.h"
 
-// One log category for the whole subsystem -- drive mechanics AND every
-// controller.  `log.set swim 10` on an SE/30 used to turn on the ISM register
-// trace but NOT stepping, motor, /TKO, /TACH, GCR encode/flush or eject,
-// because those live in floppy.c under a different name; the same split hid the
-// DBDMA ring from `log.set swim3 10` on a 7500.  Level convention: 1-2 state
-// changes, 3-5 per-operation, 6+ per-register/per-byte.
-LOG_USE_CATEGORY_NAME("floppy");
+// One shared gate for the whole subsystem -- drive mechanics AND every
+// controller -- so `log.set role=floppy_controller level=4` turns on the
+// register trace, stepping, motor, /TKO, /TACH, GCR encode/flush, eject and
+// the SWIM3's DBDMA ring alike.  Each record is of its controller's class
+// (LOG_OBJ).  Levels: 2 state changes, 3 per operation, 4+ per register or
+// byte.
+LOG_USE_SHARED(floppy);
 
 // Register indices (offset >> 9)
 #define R_DATA    0
@@ -190,7 +190,7 @@ static void drive_strobe(swim3_t *sw) {
     case 7: // wEjectOn — the mechanism takes up to 1.5 s, which the driver
         // spends waiting for rNoDiskInPl to read 1; the media leaves now.
         if (fd && floppy_drive_eject(fd, FD))
-            LOG(1, "eject: media removed");
+            LOG_OBJ(floppy_object(sw->fd), 2, "eject: media removed");
         break;
     case 9: // wMFMModeOn
         sw->mfm_mode = 1;
@@ -201,7 +201,7 @@ static void drive_strobe(swim3_t *sw) {
     default: // wEjectOff / wDiskInPl / wNoDiskInPl: latch resets, inert here
         break;
     }
-    LOG(3, "strobe addr %u (motor=%u mfm=%u)", addr, sw->motor_on, sw->mfm_mode);
+    LOG_OBJ(floppy_object(sw->fd), 3, "strobe addr %u (motor=%u mfm=%u)", addr, sw->motor_on, sw->mfm_mode);
 }
 
 const event_decl_t swim3_events[] = {
@@ -219,7 +219,7 @@ void swim3_update_irq(swim3_t *sw) {
 
 void swim3_raise(swim3_t *sw, uint8_t bits) {
     sw->intr |= bits; // a source sets its flag regardless of the mask
-    LOG(4, "interrupt $%02X (intr=$%02X mask=$%02X)", bits, sw->intr, sw->intmask);
+    LOG_OBJ(floppy_object(sw->fd), 4, "interrupt $%02X (intr=$%02X mask=$%02X)", bits, sw->intr, sw->intmask);
     swim3_update_irq(sw);
 }
 
@@ -345,7 +345,7 @@ static uint8_t swim3_read_reg(swim3_t *sw, unsigned reg, bool peek) {
 
 uint8_t swim3_read(swim3_t *sw, unsigned reg) {
     uint8_t v = swim3_read_reg(sw, reg, false);
-    LOG(5, "rd reg %2u %-9s = $%02X", reg, REG_RD_NAMES[reg & 15], v);
+    LOG_OBJ(floppy_object(sw->fd), 5, "rd reg %2u %-9s = $%02X", reg, REG_RD_NAMES[reg & 15], v);
     return v;
 }
 
@@ -387,7 +387,7 @@ void swim3_reset(swim3_t *sw) {
 }
 
 void swim3_write(swim3_t *sw, unsigned reg, uint8_t value) {
-    LOG(5, "wr reg %2u %-9s = $%02X", reg, REG_WR_NAMES[reg & 15], value);
+    LOG_OBJ(floppy_object(sw->fd), 5, "wr reg %2u %-9s = $%02X", reg, REG_WR_NAMES[reg & 15], value);
     switch (reg) {
     case R_TIMER:
         swim3_timer_load(sw, value);
@@ -450,7 +450,7 @@ void swim3_write(swim3_t *sw, unsigned reg, uint8_t value) {
         swim3_update_irq(sw);
         break;
     default: // R_DATA / R_ERROR / R_INTR: not writable in this model
-        LOG(2, "write to reg %u = $%02X ignored", reg, value);
+        LOG_OBJ(floppy_object(sw->fd), 1, "write to reg %u = $%02X ignored", reg, value);
         break;
     }
 }

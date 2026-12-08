@@ -26,7 +26,7 @@
 #include "rom.h"
 
 // The category memory logpoints already use (AGENTS.md); log.set memory N.
-LOG_USE_CATEGORY_NAME("memory");
+LOG_CLASS(memory);
 
 // === Bus-error window ======================================================
 //
@@ -2546,29 +2546,32 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     // Overlap with another claim of the same level is memory_claim's
     // assertion.
     if (size == 0) {
-        LOG(0, "memory_map_add('%s'): zero size at $%08X claims no pages", name ? name : "?", addr);
+        LOG_OBJ(mem->memory_object, 0, "memory_map_add('%s'): zero size at $%08X claims no pages", name ? name : "?",
+                addr);
         return;
     }
     if (addr + size - 1 < addr) {
-        LOG(0, "memory_map_add('%s'): $%08X + $%08X wraps the address space; the region will claim no pages",
-            name ? name : "?", addr, size);
+        LOG_OBJ(mem->memory_object, 0,
+                "memory_map_add('%s'): $%08X + $%08X wraps the address space; the region will claim no pages",
+                name ? name : "?", addr, size);
         return;
     }
     // A card's sub-page register block (the JMFB's 1 KB window) is a region
     // its slot's claim resolves now, never a mapping here.
     if ((addr & (MEM_PAGE_SIZE - 1)) != 0 || (size & (MEM_PAGE_SIZE - 1)) != 0)
-        LOG(2,
-            "memory_map_add('%s'): $%08X+$%08X is not page-aligned; it claims whole pages and can collide with a "
-            "neighbour in the same page",
-            name ? name : "?", addr, size);
+        LOG_OBJ(mem->memory_object, 1,
+                "memory_map_add('%s'): $%08X+$%08X is not page-aligned; it claims whole pages and can collide with a "
+                "neighbour in the same page",
+                name ? name : "?", addr, size);
 
     uint32_t start_page = (addr & mem->address_mask) >> MEM_PAGE_SHIFT;
     uint32_t end_page = ((addr + size - 1) & mem->address_mask) >> MEM_PAGE_SHIFT;
     GS_ASSERTF(start_page < (uint32_t)mem->page_count, "memory_map_add('%s'): $%08X is beyond the page table",
                name ? name : "?", addr);
     if (end_page < start_page) {
-        LOG(0, "memory_map_add('%s'): page range $%X..$%X is inverted; the region claims no pages", name ? name : "?",
-            start_page, end_page);
+        LOG_OBJ(mem->memory_object, 0,
+                "memory_map_add('%s'): page range $%X..$%X is inverted; the region claims no pages", name ? name : "?",
+                start_page, end_page);
         return;
     }
     uint64_t span = ((uint64_t)end_page + 1 - start_page) << MEM_PAGE_SHIFT;

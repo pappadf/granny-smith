@@ -32,7 +32,7 @@
 #include "system_internal.h" // config_t: the machine a build constructs into
 #include "value.h"
 
-LOG_USE_CATEGORY_NAME("ppc");
+LOG_SHARED(ppc_cpu, .classes = {"ppc601", "ppc604", "ppc750"});
 
 // Forward declarations — the class descriptors are at the bottom of the file.
 // These must stay at file scope: a block-scope `static const class_desc_t x;`
@@ -124,8 +124,10 @@ bool ppc_ext_irq(const ppc_t *p) {
 
 void ppc_set_ext_irq(ppc_t *p, bool level) {
     uint32_t next = level ? 1u : 0u;
-    if (next != p->ext_irq) // temporary diagnostics for the 604 boot wall
-        LOG(3, "ext_irq %u->%u pc=$%08X msr=$%08X", p->ext_irq, next, p->pc, p->msr);
+    if (next != p->ext_irq) {
+        debug_irq_level_ppc(p->cpu_object, next);
+        LOG_OBJ(p->cpu_object, 4, "ext_irq %u->%u pc=$%08X msr=$%08X", p->ext_irq, next, p->pc, p->msr);
+    }
     p->ext_irq = next;
 }
 
@@ -305,7 +307,7 @@ static bool spr_undefined(ppc_t *p, uint32_t n, bool is_read) {
         ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_ILLEGAL, p->instruction_pc);
         return true;
     }
-    LOG(5, "%s %u: unimplemented SPR (no-op)", is_read ? "mfspr" : "mtspr", n);
+    LOG_OBJ(p->cpu_object, 5, "%s %u: unimplemented SPR (no-op)", is_read ? "mfspr" : "mtspr", n);
     return false;
 }
 
@@ -707,6 +709,10 @@ void ppc_set_identity(ppc_t *p, uint32_t pvr, uint32_t hid1) {
 
 uint32_t ppc_get_pc(ppc_t *restrict p) {
     return p->pc;
+}
+
+uint32_t ppc_get_lr(ppc_t *restrict p) {
+    return p->lr;
 }
 
 uint32_t ppc_get_gpr(ppc_t *restrict p, int n) {
@@ -1402,7 +1408,7 @@ static void *ppc_build_construct(struct object *self, const void *params, struct
         return NULL; // no scheduler was built before it
     ppc_t *p = ppc_init(pp->model);
     if (!p) {
-        LOG(0, "Error: out of memory constructing the PowerPC core");
+        LOG_OBJ(self, 0, "Error: out of memory constructing the PowerPC core");
         return NULL;
     }
     // The board's straps (a load reads the registers over them, and the

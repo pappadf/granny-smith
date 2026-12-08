@@ -46,7 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("awacs");
+LOG_CLASS(davbus, .role = "sound");
 
 // Register offsets inside the +$14000 block ($10 centres).
 #define AWACS_SOUND_CTRL 0x00u
@@ -268,7 +268,7 @@ uint32_t davbus_read32(davbus_host_t *h, uint32_t offset) {
     case AWACS_BYTE_SWAP:
         return w->byte_swap;
     default:
-        LOG(2, "read of unwired sound register +$%03X", offset);
+        LOG_OBJ(h->snd_object, 1, "read of unwired sound register +$%03X", offset);
         return 0;
     }
 }
@@ -277,7 +277,7 @@ void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
     davbus_t *w = h->regs;
     switch (offset & 0xFF0u) {
     case AWACS_SOUND_CTRL:
-        LOG(2, "sound control = $%08X (rate %u Hz)", value, awacs_rates[(value >> 8) & 7u]);
+        LOG_OBJ(h->snd_object, 2, "sound control = $%08X (rate %u Hz)", value, awacs_rates[(value >> 8) & 7u]);
         w->sound_ctrl = value;
         break;
     case AWACS_CODEC_CTRL: {
@@ -288,9 +288,9 @@ void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
         uint16_t data = (uint16_t)(value & 0xFFFu);
         if (reg < AWACS_CODEC_REGS) {
             w->codec[reg] = data;
-            LOG(2, "codec reg %u = $%03X", reg, data);
+            LOG_OBJ(h->snd_object, 2, "codec reg %u = $%03X", reg, data);
         } else {
-            LOG(1, "codec command to out-of-range address $%03X ignored", reg);
+            LOG_OBJ(h->snd_object, 1, "codec command to out-of-range address $%03X ignored", reg);
         }
         break;
     }
@@ -299,10 +299,10 @@ void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
         break;
     case AWACS_CODEC_STAT:
     case AWACS_CLIP_COUNT:
-        LOG(2, "write to read-only sound register +$%03X = $%08X", offset, value);
+        LOG_OBJ(h->snd_object, 1, "write to read-only sound register +$%03X = $%08X", offset, value);
         break;
     default:
-        LOG(2, "write of unwired sound register +$%03X = $%08X", offset, value);
+        LOG_OBJ(h->snd_object, 1, "write of unwired sound register +$%03X = $%08X", offset, value);
         break;
     }
 }

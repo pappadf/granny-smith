@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+*.tgz
+.svelte-kit/
+.vite/
+dist-demo/

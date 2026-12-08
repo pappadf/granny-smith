@@ -39,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("nubus");
+LOG_CLASS(nubus_slot, .role = "nubus_slot");
 
 #define NUBUS_OBJ_SLOTS 16 // slot index space ($0..$F); cards seat in $9..$E
 
@@ -318,6 +318,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     nubus_card_t *card = &o->card;
     o->seat = p->seat;
     o->node = self;
+    card->object = self;
     card->ops = kind->ops;
     card->cfg = cfg;
     card->kind = kind;

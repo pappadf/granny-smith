@@ -31,7 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(memc_board);
 
 // ============================================================
 // RAM banks
@@ -265,7 +265,7 @@ static void memc_reg_write(void *board, unsigned win_off, uint8_t value) {
     // complete when lane 3 lands, and the bank moves then.
     if ((win_off & 3u) != 3u)
         return;
-    LOG(2, "%s $%02X = $%08X (pc=%08X)", ops->name, idx << 2, st->memc_regs[idx], cpu_get_pc(st->q.cfg->cpu));
+    LOG(4, "%s $%02X = $%08X (pc=%08X)", ops->name, idx << 2, st->memc_regs[idx], cpu_get_pc(st->q.cfg->cpu));
     int bank = (int)idx - (int)(MEMC_REG_BANK0 >> 2);
     if (bank < 0 || bank >= ops->max_banks)
         return;
@@ -507,7 +507,7 @@ static void *memc_board_construct(struct object *self, const void *params, confi
     (void)params;
     memc_board_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
-        LOG(0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
+        LOG_OBJ(self, 0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
         return NULL;
     }
     const memc_board_desc_t *desc = (const memc_board_desc_t *)cfg->machine->board;

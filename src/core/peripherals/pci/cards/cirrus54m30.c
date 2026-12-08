@@ -62,7 +62,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(cirrus54m30, .role = "display");
 
 // === PCI identity (Alpine TRM §4.14-§4.17) ==================================
 #define C54M30_VENDOR_ID 0x1013u // Cirrus Logic
@@ -418,7 +418,7 @@ static bool c54m30_blt_next_line(c54m30_t *c) {
     if (++c->blt.y >= c->blt.p.height) {
         c->blt.active = false;
         c->gr[0x31] &= (uint8_t) ~(C54M30_BLT_START | C54M30_BLT_BUSY | C54M30_BLT_PROGRESS);
-        LOG(2, "BLT: system-to-screen transfer complete");
+        LOG(3, "BLT: system-to-screen transfer complete");
         return false;
     }
     c->blt.line += (uint32_t)c->blt.p.dpitch;
@@ -484,7 +484,7 @@ static void c54m30_blt_start(c54m30_t *c) {
         c->blt.active = false;
         return;
     }
-    LOG(1,
+    LOG(3,
         "BLT start: %u x %u bytes, mode $%02X (%s%s%s%s%s), rop $%02X, dst $%06X pitch %d, src $%06X pitch %d, clip %u",
         p.width, p.height, p.mode, (p.mode & C54M30_BLT_EXPAND) ? "expand " : "",
         (p.mode & C54M30_BLT_PATTERN) ? "pattern " : "", (p.mode & C54M30_BLT_TRANSP) ? "transparent " : "",
@@ -614,7 +614,7 @@ static uint8_t c54m30_mmio_read(const c54m30_t *c, uint8_t off) {
 static void c54m30_mmio_write(c54m30_t *c, uint8_t off, uint8_t value) {
     uint8_t index = c54m30_mmio_reg(off);
     if (index == C54M30_MMIO_NONE) {
-        LOG(3, "MMIO write to reserved offset +$%02X = $%02X", off, value);
+        LOG(1, "MMIO write to reserved offset +$%02X = $%02X", off, value);
         return;
     }
     c54m30_gr_write(c, index, value);
@@ -999,12 +999,12 @@ static uint8_t io_read8(void *ctx, uint32_t offset) {
 static void io_write8(void *ctx, uint32_t offset, uint8_t value) {
     c54m30_t *c = (c54m30_t *)ctx;
     uint32_t port = c54m30_port(offset & (C54M30_REGS - 1u));
-    LOG(5, "54M30: VGA I/O +$%03X = $%02X", port, value);
+    LOG(4, "54M30: VGA I/O +$%03X = $%02X", port, value);
     if (port == C54M30_DAC_MASK && c->pelmask_reads >= 4) {
         c->pelmask_reads = 0;
         c->hidden_dac = value;
         bool eight = (value & 0x02u) != 0;
-        LOG(1, "hidden DAC register = $%02X (%d-bit palette)", value, eight ? 8 : 6);
+        LOG(2, "hidden DAC register = $%02X (%d-bit palette)", value, eight ? 8 : 6);
         if (eight != c->dac_8bit) {
             c->dac_8bit = eight;
             for (unsigned i = 0; i < 256; i++)
@@ -1030,7 +1030,7 @@ static void io_write8(void *ctx, uint32_t offset, uint8_t value) {
         // anything else is worth reading.
         if ((c->seq_index & (C54M30_SEQ_REGS - 1u)) == 0x17u) {
             bool lin = c54m30_linear_enabled(c);
-            LOG(1, "SR17 = $%02X: memory-mapped BLT registers %s%s", value,
+            LOG(2, "SR17 = $%02X: memory-mapped BLT registers %s%s", value,
                 (value & 0x04u) ? ((value & 0x40u) && lin ? "at the top of the linear aperture" : "at $B8000")
                                 : "disabled",
                 ((value & 0x40u) && !lin) ? " (bit 6 set but linear addressing off: ignored)" : "");
@@ -1038,7 +1038,7 @@ static void io_write8(void *ctx, uint32_t offset, uint8_t value) {
         // SR07 is the other half of that decision (and the pixel depth), so it earns a line too:
         // the ORDER of SR07 and SR17 writes is what decides where a driver's registers land.
         if ((c->seq_index & (C54M30_SEQ_REGS - 1u)) == 0x07u)
-            LOG(1, "SR07 = $%02X: %s, linear addressing %s", value, (value & 0x01u) ? "packed pixel" : "VGA planar",
+            LOG(2, "SR07 = $%02X: %s, linear addressing %s", value, (value & 0x01u) ? "packed pixel" : "VGA planar",
                 (value & 0xF0u) ? "on" : "off");
         c->seq[c->seq_index & (C54M30_SEQ_REGS - 1u)] = value;
         c54m30_update(c);
@@ -1457,7 +1457,7 @@ static int c54m30_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     // card does not decode.
     pci_device_add_fixed_region(dev, PCI_SPACE_IO, C54M30_VGA_IO_BASE, C54M30_VGA_IO_SPAN, 0, 0, &vga_iface, c);
 
-    LOG(1, "54M30: seated in slot %d: %u KB display memory, no interrupt line", dev->slot_index, C54M30_VRAM >> 10);
+    LOG(2, "54M30: seated in slot %d: %u KB display memory, no interrupt line", dev->slot_index, C54M30_VRAM >> 10);
     return 0;
 }
 

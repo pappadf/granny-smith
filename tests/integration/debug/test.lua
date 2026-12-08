@@ -179,7 +179,7 @@ echo("step-matches-run-ok")
 
 -- A log file that cannot be opened reports fopen's own reason.  shell.run
 -- prints the error and fails without ending this script.
-local log_probe = gs.try(function() return shell.run("log.set cpu file=/nonexistent-gs-dir/cpu.log") end, false)
+local log_probe = gs.try(function() return shell.run("log.set class=m68000 file=/nonexistent-gs-dir/cpu.log") end, false)
 echo("log-file-probe-done")
 
 quit()

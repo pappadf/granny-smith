@@ -199,7 +199,8 @@ for (const skin of SKINS) {
         await page.locator(".toast .close-btn").first().click();
       await expect(page.locator(".toast")).toHaveCount(0);
       // The Logs tab behind the dialog: the console's greeting names the
-      // build, and its mask would be drawn over the dialog.
+      // build, and its mask would be drawn over the dialog; the Logs table
+      // holds nothing without a machine.
       await page.locator(`button.ptab[data-tab="logs"]`).click();
       // A printed document in the viewer; the browser's PDF viewer inside
       // the frame is not ours to pin, so it is masked.

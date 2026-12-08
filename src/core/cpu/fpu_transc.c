@@ -10,7 +10,7 @@
 #include "fpu.h"
 
 #include "log.h"
-LOG_USE_CATEGORY_NAME("fpu");
+LOG_USE_CLASS(fpu);
 
 // ============================================================================
 // Helpers for building fpu_unpacked_t constants from FPSP data

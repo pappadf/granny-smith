@@ -39,6 +39,7 @@ disk images.
 | [URL parameters](url-parameters.md) | Booting a machine straight from a link: every parameter, with examples |
 | [The terminal](terminal.md) | The built-in command shell for everyday tasks |
 | [Debugger and logs](debugger.md) | Pausing, stepping, breakpoints, memory, and the log panel |
+| [Logs](logs.md) | What each part of the machine is doing: levels, the Logs panel's table, timeline, sequence and pivot, profiles, exports |
 | [Troubleshooting](troubleshooting.md) | Symptom → fix, and current limitations |
 
 ## 4. About this documentation

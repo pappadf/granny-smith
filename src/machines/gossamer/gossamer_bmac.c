@@ -19,7 +19,7 @@
 
 #include <stdio.h>
 
-LOG_USE_CATEGORY_NAME("heathrow");
+LOG_USE_CLASS(bmac);
 
 // FCR bits 29-31 (Apple's kEnetEnabledBits / kResetEnetCell; Linux
 // HRW_BMAC_IO_ENABLE / HRW_BMAC_RESET).
@@ -84,7 +84,7 @@ uint8_t gos_bmac_read8(bmac_t *b, uint32_t off) {
 }
 
 void gos_bmac_write8(bmac_t *b, uint32_t off, uint8_t value) {
-    LOG(2, "byte write to BMAC +$%03X = $%02X", off & 0xFFFu, value);
+    LOG(4, "byte write to BMAC +$%03X = $%02X", off & 0xFFFu, value);
     bmac_write(b, off & ~1u, value);
 }
 

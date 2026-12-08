@@ -86,7 +86,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("53c825");
+LOG_CLASS(sym53c825, .role = "scsi_controller");
 
 // === PCI identity ===========================================================
 // Vendor/device are attested three ways: Apple's Software Developer Notes
@@ -209,7 +209,7 @@ static uint8_t dfifo_ctest1(const sym53c8xx_t *s) {
 static void dfifo_push(sym53c8xx_t *s, uint8_t value) {
     unsigned lane = dfifo_lane(s);
     if (s->dfifo_n[lane] >= SYM825_DFIFO_DEPTH) {
-        LOG(2, "ch%d: CTEST6 write $%02X with lane %u full -- dropped", s->channel, value, lane);
+        LOG_OBJ(s->dev->object, 1, "ch%d: CTEST6 write $%02X with lane %u full -- dropped", s->channel, value, lane);
         return;
     }
     s->dfifo[lane][(s->dfifo_rd[lane] + s->dfifo_n[lane]) % SYM825_DFIFO_DEPTH] = value;
@@ -222,7 +222,7 @@ static uint8_t dfifo_pop(sym53c8xx_t *s, bool peek) {
     unsigned lane = dfifo_lane(s);
     if (s->dfifo_n[lane] == 0) {
         if (!peek)
-            LOG(2, "ch%d: CTEST6 read with lane %u empty", s->channel, lane);
+            LOG_OBJ(s->dev->object, 1, "ch%d: CTEST6 read with lane %u empty", s->channel, lane);
         return 0;
     }
     uint8_t v = s->dfifo[lane][s->dfifo_rd[lane]];
@@ -323,10 +323,10 @@ static void sym825_scntl1_write(sym53c8xx_t *s, uint8_t value) {
     if (now == was)
         return;
     if (!now) {
-        LOG(2, "ch%d: SCSI RST/ released", s->channel);
+        LOG_OBJ(s->dev->object, 2, "ch%d: SCSI RST/ released", s->channel);
         return;
     }
-    LOG(2, "ch%d: SCSI RST/ asserted — resetting the bus", s->channel);
+    LOG_OBJ(s->dev->object, 2, "ch%d: SCSI RST/ asserted — resetting the bus", s->channel);
     sym53c8xx_bus_reset(s);
 }
 
@@ -336,7 +336,7 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
         // CLF (bit 2) empties the DMA FIFO; the bit is a strobe and reads
         // back clear.  The rest of the low nibble latches (FM, WRIE, ...).
         if (value & 0x04u) {
-            LOG(2, "ch%d: CTEST3 CLF -- DMA FIFO cleared", s->channel);
+            LOG_OBJ(s->dev->object, 4, "ch%d: CTEST3 CLF -- DMA FIFO cleared", s->channel);
             dfifo_clear(s);
         }
         s->reg[reg] = (uint8_t)(value & (uint8_t)~0x04u);
@@ -366,7 +366,7 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
         // A software reset clears the chip but not the PCI header (that is
         // RST#'s job) — SRST is self-clearing.
         if ((value & SYM825_ISTAT_SRST) && !from_script) {
-            LOG(2, "software reset (ISTAT SRST)");
+            LOG_OBJ(s->dev->object, 2, "software reset (ISTAT SRST)");
             sym53c8xx_chip_reset(s);
             return;
         }
@@ -378,7 +378,7 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
         // lands later, against a command the driver has already given up
         // on and freed.
         if ((value & SYM825_ISTAT_ABRT) && !from_script) {
-            LOG(2, "ch%d: ABRT — the driver is abandoning the current operation", s->channel);
+            LOG_OBJ(s->dev->object, 2, "ch%d: ABRT — the driver is abandoning the current operation", s->channel);
             sym53c8xx_abort(s);
             return;
         }
@@ -394,7 +394,7 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
     case SYM825_DSTAT:
     case SYM825_SIST0:
     case SYM825_SIST1:
-        LOG(3, "write to read-only status register $%02X = $%02X ignored", reg, value);
+        LOG_OBJ(s->dev->object, 1, "write to read-only status register $%02X = $%02X ignored", reg, value);
         return;
     case SYM825_DCNTL:
         s->reg[reg] = value;
@@ -435,22 +435,22 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
 static uint8_t regs_rd8(sym53c8xx_t *s, uint32_t offset, bool peek) {
     if (offset >= SYM825_REGS) {
         if (!peek)
-            LOG(3, "read above the implemented register file +$%02X -> 0", offset);
+            LOG_OBJ(s->dev->object, 1, "read above the implemented register file +$%02X -> 0", offset);
         return 0;
     }
     uint8_t v = reg_read(s, offset, peek);
     if (!peek)
-        LOG(5, "ch%d read +$%02X -> $%02X", s->channel, offset, v);
+        LOG_OBJ(s->dev->object, 4, "ch%d read +$%02X -> $%02X", s->channel, offset, v);
     return v;
 }
 
 static void regs_write8(void *ctx, uint32_t offset, uint8_t value) {
     sym53c8xx_t *s = (sym53c8xx_t *)ctx;
     if (offset >= SYM825_REGS) {
-        LOG(3, "write above the implemented register file +$%02X = $%02X ignored", offset, value);
+        LOG_OBJ(s->dev->object, 1, "write above the implemented register file +$%02X = $%02X ignored", offset, value);
         return;
     }
-    LOG(5, "ch%d write +$%02X = $%02X", s->channel, offset, value);
+    LOG_OBJ(s->dev->object, 4, "ch%d write +$%02X = $%02X", s->channel, offset, value);
     sym53c8xx_reg_write(s, offset, value, false);
 }
 
@@ -630,7 +630,7 @@ static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     pci_bar_backing_iface(dev, SYM825_BAR_MEM, &s->regs_if, s);
     pci_bar_backing_iface(dev, SYM825_BAR_RAM, &s->ram_if, s);
 
-    LOG(1, "seated in slot %d as fast/wide channel %d (revision $%02X, %s-endian strapping)", slot_index, channel,
+    LOG(2, "seated in slot %d as fast/wide channel %d (revision $%02X, %s-endian strapping)", slot_index, channel,
         SYM825_REVISION, s->big_endian ? "big" : "little");
     return 0;
 }

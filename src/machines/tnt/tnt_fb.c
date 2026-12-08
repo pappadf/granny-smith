@@ -35,7 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_SHARED(control);
 
 // ============================================================
 // The RAMDAC ports
@@ -255,14 +255,15 @@ bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, ui
 // The host buffers and machine.video
 // ============================================================
 
-int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip) {
+int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip, struct object *owner) {
     fb->sched = cfg->scheduler;
     fb->cpu_hz = cfg->machine->freq;
     fb->vram = calloc(1, TNT_VRAM_SIZE);
     fb->blank = calloc(1, TNT_VRAM_SIZE);
     fb->compose = calloc(1, TNT_VRAM_SIZE);
     if (!fb->vram || !fb->blank || !fb->compose) {
-        LOG(0, "Error: out of memory allocating %s's three %u-byte framebuffers", chip, (unsigned)TNT_VRAM_SIZE);
+        LOG_OBJ(owner, 0, "Error: out of memory allocating %s's three %u-byte framebuffers", chip,
+                (unsigned)TNT_VRAM_SIZE);
         tnt_fb_free(fb);
         return -1;
     }

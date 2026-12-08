@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noImplicitAny": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "useDefineForClassFields": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "types": ["svelte", "vite/client", "node"],
+    // The drawing package is read from its sources, so this package checks,
+    // tests and builds without ../draw being built first.  Emitted
+    // declarations keep the bare '@granny-smith/draw' specifier.
+    "paths": { "@granny-smith/draw": ["../draw/src/index.ts"] },
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "element/**/*.ts",
+    "element/**/*.svelte",
+    "tests/**/*.ts",
+    "demo/**/*.ts",
+    "vite.config.ts",
+    "vite.demo.config.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": ["element/pivot-table.d.ts"]
+}

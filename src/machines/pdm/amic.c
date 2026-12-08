@@ -38,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("amic");
+LOG_CLASS(amic, .role = "interrupt_router");
 
 // Island offsets (relative to $50F00000)
 #define OFF_VIA1  0x00000u // ..$01FFF: 6522 map, reg n at n*$200
@@ -569,21 +569,21 @@ static uint8_t *dma_host_ptr(uint32_t phys, bool write) {
 static uint8_t pdm_scsi_io_read(pdm_amic_t *a, int chip, uint32_t off, bool peek) {
     scsi_53c96_t *c = a->scsi96[chip];
     if (!c) {
-        LOG(2, "read of absent SCSI chip %d at +$%03X", chip, off);
+        LOG(1, "read of absent SCSI chip %d at +$%03X", chip, off);
         return 0;
     }
     if (off < 0x100u)
         return peek ? scsi_53c96_peek(c, (off & 0xFFu) >> 4) : scsi_53c96_read(c, (off & 0xFFu) >> 4);
     if (off < 0x200u)
         return peek ? scsi_53c96_pdma_peek8(c) : scsi_53c96_pdma_read8(c); // handshaked aperture
-    LOG(2, "read of undecoded SCSI space chip %d +$%03X", chip, off);
+    LOG(1, "read of undecoded SCSI space chip %d +$%03X", chip, off);
     return 0;
 }
 
 static void pdm_scsi_io_write(pdm_amic_t *a, int chip, uint32_t off, uint8_t value) {
     scsi_53c96_t *c = a->scsi96[chip];
     if (!c) {
-        LOG(2, "write of absent SCSI chip %d at +$%03X = $%02X", chip, off, value);
+        LOG(1, "write of absent SCSI chip %d at +$%03X = $%02X", chip, off, value);
         return;
     }
     if (off < 0x100u) {
@@ -595,7 +595,7 @@ static void pdm_scsi_io_write(pdm_amic_t *a, int chip, uint32_t off, uint8_t val
         scsi_53c96_pdma_write8(c, value);
         return;
     }
-    LOG(2, "write of undecoded SCSI space chip %d +$%03X", chip, off);
+    LOG(1, "write of undecoded SCSI space chip %d +$%03X", chip, off);
 }
 
 // Only move bytes while the bus is in an information-transfer phase the
@@ -928,7 +928,7 @@ static void icr_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         // Ack: clear the latch; still-asserted sources re-latch only on
         // their next assertion edge (see pdm_amic_recompute).
         a->icr_latch = 0;
-        LOG(3, "ICR ack (sources=$%02X)", a->icr_sources);
+        LOG(4, "ICR ack (sources=$%02X)", a->icr_sources);
     }
     pdm_amic_recompute(a);
 }
@@ -1110,7 +1110,7 @@ static uint8_t amic_empty_read(void *owner, uint32_t win_off, uint32_t addr) {
 // A write to a declared-but-empty block: nothing latches it.
 static void amic_empty_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)owner, (void)win_off;
-    LOG(2, "write of unwired island offset $%05X = $%02X", addr, value);
+    LOG(1, "write of unwired island offset $%05X = $%02X", addr, value);
 }
 
 // AMIC's island map.  No bus penalty on any row (the island is untimed).  The

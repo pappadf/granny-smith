@@ -53,6 +53,20 @@ struct event_type *host_input_trace_event(host_input_t *hi);
 struct object;
 struct object *host_mouse_attach(struct object *input, host_input_t *hi);
 
+// Host-input actions, for HOST_MOUSE_*
+#define HOST_MOUSE_MOVE 0
+#define HOST_MOUSE_DOWN 1
+#define HOST_MOUSE_UP   2
+
+// Emits the `key` event on machine.input.keyboard (hi may be NULL)
+void host_input_log_key(host_input_t *hi, int adb_code, bool down);
+
+// Emits a mouse event on machine.input.mouse (hi may be NULL): a button's
+// (HOST_MOUSE_DOWN/UP) `mouse` at the pointer's position, x and y ignored,
+// or a HOST_MOUSE_MOVE's `move`, whose x, y are a delta when `relative`,
+// else a position.  `mode` is the move's routing mode, recorded as given.
+void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char *mode, bool relative);
+
 // A keyboard-and-mouse controller that takes the host's input itself (the
 // Lisa's COPS): class_desc_t.role_ops of a class with the role
 // "input_controller", each operation called with the object's data and

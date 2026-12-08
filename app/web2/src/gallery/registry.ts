@@ -132,7 +132,6 @@ export const STORIES: readonly StoryDef[] = [
     variants: ['terminal', 'logs', 'checkpoints', 'debug'],
     width: 1000,
     height: 50,
-    hover: { logs: '.action-btn' },
     focus: { terminal: 'button.ptab[data-tab="machine"]' },
     load: () => import('./stories/PanelHeader.story.svelte'),
   },
@@ -217,7 +216,7 @@ export const STORIES: readonly StoryDef[] = [
   },
   {
     name: 'Logs',
-    variants: ['entries', 'empty', 'levels'],
+    variants: ['entries', 'empty', 'levels', 'timeline', 'sequence', 'pivot'],
     width: 800,
     height: 360,
     load: () => import('./stories/Logs.story.svelte'),

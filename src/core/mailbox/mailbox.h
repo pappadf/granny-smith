@@ -86,8 +86,9 @@
 //   1-8  js_bridge_t, the single-slot request block this replaced (its
 //        history is in git: src/platform/wasm/em.h, JS_BRIDGE_VERSION)
 //   9    the mailbox: control block + request and event rings
+//   10   EVT_LREC: flat binary log records (log_wire.h), which wait for room
 #define GS_MAILBOX_MAGIC   0x47534D42u // 'GSMB'
-#define GS_MAILBOX_VERSION 9u
+#define GS_MAILBOX_VERSION 10u
 
 #define GS_MBX_CTRL_WORDS 32
 #define GS_MBX_ALIGN      64u
@@ -147,6 +148,7 @@
 #define GS_MBX_EVT_STATE     18u // a core event (event.h): run state
 #define GS_MBX_EVT_NOTIFY    19u // a core event: something the UI shows
 #define GS_MBX_EVT_LOG       20u // a core event: a log line
+#define GS_MBX_EVT_LREC      21u // a log record message (log_wire.h): {len} + bytes
 
 // REQ_EVAL payload words.
 #define GS_MBX_EVAL_ID       0
@@ -271,6 +273,14 @@ bool mailbox_has_requests(const mailbox_t *m);
 // (STAT_DROPPED) -- an event never blocks the emulator thread.  A LOG event
 // is dropped already when it would leave less than half the ring free.
 bool mailbox_emit(mailbox_t *m, uint32_t kind, const char *json);
+
+// Writes and publishes one EVT_LREC: a log record message (log_wire.h).
+// Emulator thread only.  Unlike the other events it waits when the ring is
+// full, until the page has taken enough: records are never dropped in
+// transit; a heavily logged emulator runs slower instead.  False, and the
+// message dropped, only when no page is attached or the message is larger
+// than a record may be.
+bool mailbox_emit_record(mailbox_t *m, const void *msg, uint32_t len);
 
 // The client whose request is being served, 0 outside a drain.
 uint32_t mailbox_current_client(const mailbox_t *m);

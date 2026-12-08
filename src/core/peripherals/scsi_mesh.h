@@ -82,6 +82,7 @@ typedef struct mesh {
     // channel held by a WAIT on them must re-evaluate)
     pulse_t dbdma_kick;
     pulse_t dbdma_status_kick;
+    uint32_t op_span; // the sequence command running, for the log (0: none)
 } mesh_t;
 
 mesh_t *mesh_init(struct scheduler *sched);

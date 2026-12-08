@@ -3,7 +3,7 @@
 // out of emulator.ts, the bridge, because it is built on bus/profile.ts and
 // bus/media.ts, which are built on the bridge.
 
-import { CORE_MODE, gsEval, gsErrorText, gsOk, setRunStateMirror } from './emulator';
+import { CORE_MODE, gsEval, gsErrorText, gsOk, onCoreEvent, setRunStateMirror } from './emulator';
 import { getProfile } from './profile';
 import { attachMedia, insertFloppy, readMounts, type MediaResult } from './media';
 import type { MachineConfig } from './types';
@@ -21,6 +21,8 @@ import { reapplyCameraSource } from '@/state/camera.svelte';
 import { reapplyMicrophoneSource } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { debug, resetDebugSections } from '@/state/debug.svelte';
+import { logViews } from '@/state/logViews.svelte';
+import { refreshLogSettings } from '@/state/logSettings.svelte';
 import { formatRamKb } from '@/lib/machine';
 import { recentLabel } from '@/lib/recentMachines';
 import { addRecentMachine } from '@/state/recent.svelte';
@@ -266,6 +268,8 @@ export async function shutdownEmulator(): Promise<void> {
   // The autosave goes before the page forgets the machine, so a view that
   // re-reads the checkpoints on that (the Checkpoints tab) finds it gone.
   const cleared = await gsEval('checkpoint.clear');
+  // The log settings are reset on the core's machine_shut_down event
+  // (resetLogging below), as for a shut-down typed in the Terminal
   await forgetMachine();
   if (cleared === true) showNotification('Machine shut down', 'info');
   else
@@ -273,6 +277,30 @@ export async function shutdownEmulator(): Promise<void> {
       `Machine shut down, but its saved state could not be discarded: ${gsErrorText(cleared)}`,
       'warning',
     );
+}
+
+// The log settings go with the machine, as its other settings do: the next
+// machine starts at the defaults (a setting made before a first boot still
+// holds on it).  The core's settings go back to their defaults and the Logs
+// panel forgets the loaded profile (its logpoints went with the machine),
+// then re-reads its copy of the settings
+export async function resetLogging(): Promise<void> {
+  await gsEval('log.reset');
+  logViews.loaded = null;
+  await refreshLogSettings();
+}
+
+// Every way a machine goes (the toolbar's Shut down, machine.shutdown typed
+// in the Terminal or a script, a replacement that could not be built) ends
+// in the core's machine_shut_down event: the logging is reset there, once.
+// (A unit test's partial mock of the bridge may lack onCoreEvent: then
+// nothing is watched.)
+try {
+  onCoreEvent((ev) => {
+    if (ev.kind === 'state' && ev.event === 'machine_shut_down') void resetLogging();
+  });
+} catch {
+  // no core events to watch
 }
 
 // The page's copy of a machine that is gone: what reconcileUiWithMachine set,

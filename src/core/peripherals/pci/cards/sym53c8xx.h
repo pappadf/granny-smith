@@ -226,6 +226,7 @@ typedef struct sym53c8xx {
     char label[24]; // what the seated device is called ("53C825A #0", "53C825A (slot 1)")
     memory_interface_t regs_if; // BAR 0 (I/O) and BAR 1 (memory)
     memory_interface_t ram_if; // BAR 2 (SCRIPTS RAM)
+    uint32_t op_span; // the SCRIPTS run in progress, for the log (0: none)
 } sym53c8xx_t;
 
 // === Lifecycle ==============================================================

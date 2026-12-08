@@ -7,6 +7,7 @@
 #include "host_keys.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -249,6 +250,36 @@ int host_keymap_name_to_adb(const char *name) {
     if (name[1] == '\0')
         return host_keymap_ascii_to_adb(name[0], NULL);
     return -1;
+}
+
+const char *host_keymap_adb_to_name(int adb_code, char *buf, size_t size) {
+    if (!buf || size == 0)
+        return "";
+    // The first name of the key among the names above ("return", "esc", "left")
+    for (size_t i = 0; i < sizeof(k_key_aliases) / sizeof(k_key_aliases[0]); i++)
+        if (k_key_aliases[i].adb == adb_code) {
+            snprintf(buf, size, "%s", k_key_aliases[i].name);
+            return buf;
+        }
+    // The character it types ("a", "7", ";"), else its DOM code ("F8",
+    // "Numpad5"): whichever reads back as this key (a keypad "+" would read
+    // as the main keyboard's)
+    for (size_t i = 0; i < N_ADB_KEYS; i++) {
+        if (k_adb_keys[i].adb != adb_code)
+            continue;
+        char c = k_adb_keys[i].ascii;
+        if (c > ' ' && c < 0x7F) {
+            snprintf(buf, size, "%c", c);
+            if (host_keymap_name_to_adb(buf) == adb_code)
+                return buf;
+        }
+        snprintf(buf, size, "%s", k_adb_keys[i].dom);
+        if (host_keymap_name_to_adb(buf) == adb_code)
+            return buf;
+    }
+    // A code no host key sends: its hex form, which name_to_adb reads back
+    snprintf(buf, size, "0x%02x", (unsigned)adb_code & 0xFFu);
+    return buf;
 }
 
 bool host_keys_down(host_keys_t *k, int adb_code, host_key_sink_t sink) {

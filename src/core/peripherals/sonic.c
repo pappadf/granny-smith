@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("sonic");
+LOG_CLASS(sonic, .role = "ethernet");
 
 // === Register indices (RA5..RA0; datasheet Table 4-1 + SonicEqu.a) [D][A] ===
 #define R_CR    0x00 // command
@@ -237,7 +237,7 @@ static bool cmd_read_rra(sonic_t *s) {
     if (rrp >= s->reg[R_REA])
         rrp = s->reg[R_RSA];
     s->reg[R_RRP] = rrp;
-    LOG(2, "read RRA: buffer $%04X%04X words %u", s->reg[R_CRBA1], s->reg[R_CRBA0],
+    LOG(3, "read RRA: buffer $%04X%04X words %u", s->reg[R_CRBA1], s->reg[R_CRBA0],
         ((uint32_t)s->reg[R_RBWC1] << 16) | s->reg[R_RBWC0]);
     return true;
 }
@@ -389,7 +389,7 @@ static void cmd_transmit(sonic_t *s) {
         status = TCR_PTX | TCR_NCRS | TCR_CRSL;
         s->reg[R_TCR] = (uint16_t)((s->reg[R_TCR] & TCR_CTL) | status);
         field_write(s, tda, status);
-        LOG(2, "TX %u bytes (%u frags)%s", total, frag_count,
+        LOG(3, "TX %u bytes (%u frags)%s", total, frag_count,
             (s->reg[R_RCR] & RCR_LB_MASK) ? " -> loopback" : " -> void");
 
         // Loop the frame back when a loopback mode is programmed and the

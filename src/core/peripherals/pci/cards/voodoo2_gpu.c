@@ -51,7 +51,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("voodoo2");
+LOG_USE_CLASS(voodoo2);
 
 #define V2GPU_MAX_TARGETS     8
 #define V2GPU_MAX_TEX         1024
@@ -513,7 +513,7 @@ static void v2gpu_engage_ex(v2_gpu_t *g, const v2_draw_state_t *st, bool announc
         v2gpu_emit_mode(g, true, front->w, front->h);
     v2gpu_publish(g);
     g->n_engage++;
-    LOG(1, "webgpu: engaged (%ux%u, stride %u)", front->w, front->h, st->stride);
+    LOG(2, "webgpu: engaged (%ux%u, stride %u)", front->w, front->h, st->stride);
 }
 
 // Leave GPU mode: read every target back unless `discard`, then drop
@@ -552,7 +552,7 @@ static void v2gpu_disengage_ex(v2_gpu_t *g, bool discard, bool announce) {
         g->targets[i].id = 0;
     atomic_store(&g->engaged, 0);
     g->n_disengage++;
-    LOG(1, "webgpu: disengaged (%s)", discard ? "discarding the GPU's pixels" : "read back into the shadow");
+    LOG(2, "webgpu: disengaged (%s)", discard ? "discarding the GPU's pixels" : "read back into the shadow");
 }
 
 // The framebuffer geometry moved under an engaged GPU: read the old
@@ -1501,7 +1501,7 @@ static void v2gpu_readback_range(v2_gpu_t *g, uint32_t addr, uint32_t len, bool 
         // walker serves it better.  Come back after a quiet spell.
         g->n_storm++;
         g->quiet_frames = 0;
-        LOG(1, "webgpu: readback storm (%u bands this frame) — disengaging", g->bands_this_frame);
+        LOG(2, "webgpu: readback storm (%u bands this frame) — disengaging", g->bands_this_frame);
         v2gpu_disengage(g, false);
     }
 }
@@ -1667,7 +1667,7 @@ v2_gpu_t *v2_gpu_create(v2_target_t *tgt) {
         platform_gpu_keepalive(); // the page's stall watch: busy, not dead
     }
     g->attached = true;
-    LOG(1, "raster=webgpu: GPU worker attached (op ring %u KB)", g->ring.size >> 10);
+    LOG(2, "raster=webgpu: GPU worker attached (op ring %u KB)", g->ring.size >> 10);
     return g;
 }
 

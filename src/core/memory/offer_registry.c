@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("rom");
+LOG_CLASS(catalog);
 
 void offer_registry_add(offer_registry_t *r, const char *path) {
     if (!r || !r->identify || !path || !*path)

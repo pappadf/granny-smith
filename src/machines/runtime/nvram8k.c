@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("nvram");
+LOG_CLASS(nvram8k);
 
 void nvram8k_clear(nvram8k_t *nv) {
     if (nv->p.blank || !nv->p.defaults)
@@ -56,7 +56,7 @@ static DEF_METHOD(nvram_method_clear) {
     if (!nv)
         return val_err("nvram not available");
     nvram8k_clear(nv);
-    LOG(1, "NVRAM cleared (battery removed)");
+    LOG_OBJ(self, 2, "NVRAM cleared (battery removed)");
     return val_bool(true);
 }
 

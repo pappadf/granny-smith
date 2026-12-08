@@ -18,7 +18,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("nubus");
+LOG_USE_CLASS(nubus_declrom);
 
 // Per-personality fragment table, indexed by [personality][kind].
 static const struct {

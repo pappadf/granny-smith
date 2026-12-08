@@ -16,7 +16,7 @@
 #include <stddef.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mouse");
+LOG_CLASS(quadrature_mouse, .role = "mouse");
 
 // The Plus mouse is a ball turning two slotted wheels, one per axis; each
 // wheel's photo-interrupters give a quadrature pair, X1/X2 and Y1/Y2, and
@@ -134,7 +134,8 @@ static void mouse_train_start(mouse_t *m, int axis, double now_ns) {
     else
         m->gap_ns_y = gap;
     uint64_t first = axis == AXIS_X ? gap : gap / 2;
-    LOG(3, "train %s: %+d count(s), %llu ns apart", axis == AXIS_X ? "X" : "Y", pending, (unsigned long long)gap);
+    LOG_OBJ(m->object, 3, "train %s: %+d count(s), %llu ns apart", axis == AXIS_X ? "X" : "Y", pending,
+            (unsigned long long)gap);
     scheduler_new_cpu_event(m->scheduler, m->ev_train, (uint64_t)axis, 0, first);
 }
 

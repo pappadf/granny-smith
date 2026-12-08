@@ -82,9 +82,26 @@ export default defineConfig({
   base: './',
   plugins: [svelte(), serveBuildArtifacts()],
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    // The drawing and pivot packages (app/draw, app/pivot) are read from
+    // their sources, as app/pivot reads app/draw: no build of either first.
+    alias: [
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      {
+        find: /^@granny-smith\/pivot\/svelte$/,
+        replacement: fileURLToPath(new URL('../pivot/src/component/index.ts', import.meta.url)),
+      },
+      {
+        find: /^@granny-smith\/pivot$/,
+        replacement: fileURLToPath(new URL('../pivot/src/index.ts', import.meta.url)),
+      },
+      {
+        find: /^@granny-smith\/draw$/,
+        replacement: fileURLToPath(new URL('../draw/src/index.ts', import.meta.url)),
+      },
+    ],
+    // One Svelte runtime: the pivot component's sources import 'svelte'
+    // too, which must resolve here, not to app/pivot's own install
+    dedupe: ['svelte'],
   },
   build: {
     target: 'es2022',
@@ -92,6 +109,8 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    // app/draw and app/pivot are served from their sources
+    fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] },
     port: 5173,
     strictPort: false,
     headers: coiHeaders,

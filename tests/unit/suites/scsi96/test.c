@@ -96,6 +96,13 @@ static void mock_run_cdb(void) {
 
 // --- external-initiator API the chip calls (mock implementations) ---
 
+// The bus's record of the chip's operation in flight, for the log's parent
+// links; the mock bus has no log, so there is nothing to keep
+void scsi_bus_set_op_span(struct scsi *bus, uint32_t span) {
+    (void)bus;
+    (void)span;
+}
+
 bool scsi_external_select(struct scsi *bus, int target) {
     (void)bus;
     if (target < 0 || target > 7 || !mb.present[target])
@@ -192,7 +199,8 @@ void scsi_external_release(struct scsi *bus) {
 // there are no targets to return to a power-on state -- count the call, so a
 // test can assert the chip made it.
 int g_bus_resets;
-void scsi_bus_reset(struct scsi *bus) {
+void scsi_bus_reset(struct scsi *bus, const char *cause) {
+    (void)cause;
     (void)bus;
     g_bus_resets++;
 }

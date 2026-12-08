@@ -85,7 +85,7 @@
 #include <x86intrin.h>
 #endif
 
-LOG_USE_CATEGORY_NAME("voodoo2");
+LOG_CLASS(voodoo2);
 
 // The card's little-endian PCI domain.  The ONE sanctioned swap point in
 // this file; see the endianness note above.
@@ -1150,9 +1150,10 @@ static void v2_tex_write_words(voodoo2_t *v, uint32_t off, const uint32_t *words
 // shade it — is emitted HERE, on the producer, so the instrument reads
 // the same under every backend.
 static void v2_submit_triangle(voodoo2_t *v, const voodoo2_tri_t *T) {
-    LOG(5, "tri (%d,%d)(%d,%d)(%d,%d) fbzcp=%08X fbz=%08X alpha=%08X t0mode=%08X t0lod=%08X t0base=%08X", T->ax >> 4,
-        T->ay >> 4, T->bx >> 4, T->by >> 4, T->cx >> 4, T->cy >> 4, v->reg[R_FBZCOLORPATH], v->reg[R_FBZMODE],
-        v->reg[R_ALPHAMODE], v->tmu_reg[0][0], v->tmu_reg[0][1], v->tmu_reg[0][3]);
+    LOG_OBJ(v->dev->object, 5,
+            "tri (%d,%d)(%d,%d)(%d,%d) fbzcp=%08X fbz=%08X alpha=%08X t0mode=%08X t0lod=%08X t0base=%08X", T->ax >> 4,
+            T->ay >> 4, T->bx >> 4, T->by >> 4, T->cx >> 4, T->cy >> 4, v->reg[R_FBZCOLORPATH], v->reg[R_FBZMODE],
+            v->reg[R_ALPHAMODE], v->tmu_reg[0][0], v->tmu_reg[0][1], v->tmu_reg[0][3]);
     v2_cmd_t cmd;
     cmd.kind = V2_CMD_TRIANGLE;
     cmd.u.tri = *T;
@@ -1505,12 +1506,12 @@ static uint32_t v2_float_to_latch(int fixed_idx, uint32_t bits) {
 // and the 16-bit bltColor is replicated across the span [Glide-src
 // incsrc/cvgdefs.h SSTG_*; the V2 spec's 2D chapter is not in our
 // material].  The general blit commands stay unimplemented — nothing
-// we hold issues them; the LOG(2) records the gap if a client ever
+// we hold issues them; a level-1 warning records the gap if a client ever
 // does.  A memory fill, not the pixel pipeline: no stats counters.
 static void v2_blt_go(voodoo2_t *v) {
     uint32_t op = v->reg[R_BLT_COMMAND] & 7u;
     if (op != 3u) { // SSTG_FRECTFILL
-        LOG(2, "unimplemented 2D blit command %u ignored", op);
+        LOG_OBJ(v->dev->object, 1, "unimplemented 2D blit command %u ignored", op);
         return;
     }
     uint32_t rows = ((v->reg[R_BLT_SIZE] >> 16) & 0xFFFu) + 1u;
@@ -1519,7 +1520,8 @@ static void v2_blt_go(voodoo2_t *v) {
     uint32_t x0 = v->reg[R_BLT_DSTXY] & 0x1FFFu;
     uint32_t base = v->reg[R_BLT_DSTBASE] & (V2_FB_SIZE - 1u);
     uint16_t color = (uint16_t)v->reg[R_BLT_COLOR];
-    LOG(5, "sgram fill: %u page-rows at page %u, %u units from x %u, color %04X", rows, y0, units, x0, color);
+    LOG_OBJ(v->dev->object, 5, "sgram fill: %u page-rows at page %u, %u units from x %u, color %04X", rows, y0, units,
+            x0, color);
     v2_cmd_t cmd;
     cmd.kind = V2_CMD_BLT_FILL;
     cmd.u.blt.rows = rows;
@@ -1643,8 +1645,8 @@ static void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t val
         // The trace instrument at level 4 beside the init-block writes:
         // a gamma table the guest loads that never shows is either
         // dropped here or never arrives — this line tells which.
-        LOG(4, "clutData entry %u = %06X%s", (value >> 24) & 0x3Fu, value & 0xFFFFFFu,
-            (v->reg[R_FBIINIT1] & FBIINIT1_VIDEO_RESET) ? " (DROPPED: video unit in reset)" : "");
+        LOG_OBJ(v->dev->object, 4, "clutData entry %u = %06X%s", (value >> 24) & 0x3Fu, value & 0xFFFFFFu,
+                (v->reg[R_FBIINIT1] & FBIINIT1_VIDEO_RESET) ? " (DROPPED: video unit in reset)" : "");
         if (v->reg[R_FBIINIT1] & FBIINIT1_VIDEO_RESET)
             return;
         v->reg[R_CLUTDATA] = value;
@@ -1853,8 +1855,9 @@ static void v2_check_fifo_overlap(voodoo2_t *v) {
         }
     }
     if (overlap && !v->fifo_overlaps_buffers)
-        LOG(0, "cmdFifo pages [%06X,%06X) overlap a render buffer — every fifo write now fences the rasteriser",
-            v2_fifo_base_bytes(v), v2_fifo_end_bytes(v));
+        LOG_OBJ(v->dev->object, 1,
+                "cmdFifo pages [%06X,%06X) overlap a render buffer — every fifo write now fences the rasteriser",
+                v2_fifo_base_bytes(v), v2_fifo_end_bytes(v));
     v->fifo_overlaps_buffers = overlap;
 }
 
@@ -1869,7 +1872,7 @@ static uint32_t v2_fifo_read32(const voodoo2_t *v, uint32_t addr) {
 // really is "all writes" — the packet stream carries the entire render
 // path, and a trace blind to it reads as a card nobody is drawing on.
 static void v2_fifo_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t value) {
-    LOG(5, "fifo wr $%03X = %08X (chip %X)", idx * 4, value, chip_mask);
+    LOG_OBJ(v->dev->object, 5, "fifo wr $%03X = %08X (chip %X)", idx * 4, value, chip_mask);
     v2_reg_write(v, idx, chip_mask, value);
 }
 
@@ -1938,7 +1941,7 @@ static void v2_fifo_execute_body(voodoo2_t *v) {
             return; // unknown type or incomplete packet: wait
         uint32_t type = w0 & 7u;
         uint32_t p = rd + 4;
-        LOG(5, "fifo pkt @%06X type %u hdr %08X len %u", rd, type, w0, len);
+        LOG_OBJ(v->dev->object, 5, "fifo pkt @%06X type %u hdr %08X len %u", rd, type, w0, len);
         switch (type) {
         case 0: {
             uint32_t func = (w0 >> 3) & 7u;
@@ -2158,7 +2161,7 @@ static uint32_t v2_reg_face_read(voodoo2_t *v, uint32_t off, bool peek) {
     }
     uint32_t value = v2_reg_read(v, idx);
     if (!peek)
-        LOG(6, "rd $%03X -> %08X", idx * 4, value);
+        LOG_OBJ(v->dev->object, 6, "rd $%03X -> %08X", idx * 4, value);
     if ((off & (1u << 20)) && (v->reg[R_FBIINIT0] & FBIINIT0_SWIZZLE_EN))
         value = __builtin_bswap32(value);
     return value;
@@ -2177,15 +2180,15 @@ static void v2_reg_face_write(voodoo2_t *v, uint32_t off, uint32_t le_value) {
     // The trace instrument: writes to the non-FIFO'd init/video/DAC
     // block at level 4, everything else at level 5 (read the offsets
     // through scripts/voodoo2/voodoo2-regs.py for names).
-    LOG(idx >= R_CMDFIFO_BASE && idx < V2_TMU_REG_FIRST ? 4 : 5, "wr $%03X = %08X (chip %X)", idx * 4, le_value,
-        chip_mask);
+    LOG_OBJ(v->dev->object, idx >= R_CMDFIFO_BASE && idx < V2_TMU_REG_FIRST ? 4 : 5, "wr $%03X = %08X (chip %X)",
+            idx * 4, le_value, chip_mask);
     // With the CMDFIFO map enabled, direct writes outside the permitted
     // init/video/CMDFIFO set are accepted by the PCI slave and silently
     // dropped [V2 p.121].
     if ((v->reg[R_FBIINIT7] & FBIINIT7_CMDFIFO_EN) && idx < R_CMDFIFO_BASE && idx != R_INTRCTRL) {
         if (!v->warned_cmdfifo) {
             v->warned_cmdfifo = true;
-            LOG(2, "direct register write $%03X dropped while CMDFIFO mode is enabled", idx * 4);
+            LOG_OBJ(v->dev->object, 1, "direct register write $%03X dropped while CMDFIFO mode is enabled", idx * 4);
         }
         return;
     }
@@ -2209,14 +2212,14 @@ static void v2_note_narrow_reg(voodoo2_t *v, uint32_t off, bool peek) {
     if (peek || v->warned_narrow_reg)
         return;
     v->warned_narrow_reg = true;
-    LOG(3, "narrow access to the register face at +$%06X — registers are 32-bit only", off);
+    LOG_OBJ(v->dev->object, 1, "narrow access to the register face at +$%06X — registers are 32-bit only", off);
 }
 
 static void v2_note_tex_read(voodoo2_t *v, uint32_t off, bool peek) {
     if (peek || v->warned_tex_read)
         return;
     v->warned_tex_read = true;
-    LOG(3, "read from write-only texture aperture at +$%06X", off);
+    LOG_OBJ(v->dev->object, 1, "read from write-only texture aperture at +$%06X", off);
 }
 
 static uint32_t v2_bar_rd32(voodoo2_t *v, uint32_t off, bool peek) {
@@ -2250,7 +2253,7 @@ static uint32_t v2_bar_rd32(voodoo2_t *v, uint32_t off, bool peek) {
         }
         uint32_t le = (uint32_t)p0 | ((uint32_t)p1 << 16);
         if (!peek)
-            LOG(5, "lfb rd32 +%06X -> %08X", off, v2_lfb_read_transform(v, le));
+            LOG_OBJ(v->dev->object, 5, "lfb rd32 +%06X -> %08X", off, v2_lfb_read_transform(v, le));
         return VOODOO2_LE32(v2_lfb_read_transform(v, le));
     }
     // Texture memory is write-only; reads return undefined data
@@ -2268,7 +2271,7 @@ static void v2_lfb_write32(voodoo2_t *v, uint32_t off, uint32_t le) {
     uint32_t buffer, x, y;
     v2_lfb_locate(v, off - V2_OFF_LFB, true, &buffer, &x, &y);
     uint32_t t = v2_lfb_write_transform(v, le);
-    LOG(5, "lfb wr32 +%06X = %08X (lfbMode %05X buf %u x %u y %u)", off, le, mode, buffer, x, y);
+    LOG_OBJ(v->dev->object, 5, "lfb wr32 +%06X = %08X (lfbMode %05X buf %u x %u y %u)", off, le, mode, buffer, x, y);
     uint32_t r, g, b, a;
     switch (fmt) {
     case 0:
@@ -2378,7 +2381,7 @@ static uint16_t v2_bar_rd16(voodoo2_t *v, uint32_t off, bool peek) {
         if (buffer != 3u && (LFB_LANES(v->reg[R_LFBMODE]) & 1u))
             p = (uint16_t)(((p & 0x1Fu) << 11) | (p & 0x7E0u) | (p >> 11));
         if (!peek)
-            LOG(5, "lfb rd16 +%06X -> %04X (buf %u x %u y %u)", off, p, buffer, x, y);
+            LOG_OBJ(v->dev->object, 5, "lfb rd16 +%06X -> %04X (buf %u x %u y %u)", off, p, buffer, x, y);
         return VOODOO2_LE16(p);
     }
     v2_note_tex_read(v, off, peek);
@@ -2394,7 +2397,7 @@ static void v2_bar_write16(void *ctx, uint32_t off, uint16_t data) {
     if (off < V2_OFF_TEX) {
         // A single 16-bit datum; the Glide memory-sizing probes drive
         // exactly this path [3dfx-src fbiMemSize].
-        LOG(5, "lfb wr16 +%06X = %04X (lfbMode %05X)", off, data, v->reg[R_LFBMODE]);
+        LOG_OBJ(v->dev->object, 5, "lfb wr16 +%06X = %04X (lfbMode %05X)", off, data, v->reg[R_LFBMODE]);
         uint32_t mode = v->reg[R_LFBMODE];
         uint32_t fmt = LFB_FMT(mode);
         uint32_t buffer, x, y;
@@ -2544,7 +2547,7 @@ static bool v2_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, uint8_t
     default:
         if (reg >= 0x58u && !v->warned_cfg_unknown) {
             v->warned_cfg_unknown = true;
-            LOG(4, "write to reserved config offset $%02X ignored (sstfb pokes $C0/$E0)", reg);
+            LOG_OBJ(v->dev->object, 1, "write to reserved config offset $%02X ignored (sstfb pokes $C0/$E0)", reg);
         }
         return false; // generic behaviour: the write vanishes, no fault
     }
@@ -2955,7 +2958,8 @@ static void v2_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     // the description): a block from a board of another size is not this
     // board's, and the restore fails -- nothing is resized to fit it.
     if (c.tex_size != v->tex_size) {
-        LOG(0, "Voodoo2: restore: checkpoint texture RAM is %u bytes, this board has %u", c.tex_size, v->tex_size);
+        LOG_OBJ(v->dev->object, 0, "Voodoo2: restore: checkpoint texture RAM is %u bytes, this board has %u",
+                c.tex_size, v->tex_size);
         checkpoint_set_error(cp);
         return;
     }
@@ -3350,7 +3354,7 @@ static const class_desc_t v2_video_class = {
 // returns the entry, `entries` lists them by id, `clear` and each entry's
 // `remove` take them away.  While any is armed every colour-buffer store to
 // a watched pixel, the texels that shaded it and the pipe's stages are
-// logged under `voodoo2` at level 1 (V2_LOG_WATCH; `log.set voodoo2 1`).
+// logged under `voodoo2` at level 1 (V2_LOG_WATCH; `log.set class=voodoo2 level=1`).
 // The instrument runs inside the executor, so it needs the synchronous
 // walker: the first add swaps a thread backend for it at a fence (as
 // regs.raster does) and the last removal swaps the thread back; the WebGPU
@@ -3379,7 +3383,8 @@ static void v2_watch_changed(voodoo2_t *v) {
     object_cache_sweep(&v->watch.entries, v2_watch_entry_live, v);
     if (v->tgt.n_watch == 0 && v->watch.restore[0]) {
         if (!v2_swap_raster(v, v->watch.restore))
-            LOG(0, "watch: could not put the %s backend back -- staying on the synchronous walker", v->watch.restore);
+            LOG_OBJ(v->dev->object, 0, "watch: could not put the %s backend back -- staying on the synchronous walker",
+                    v->watch.restore);
         v->watch.restore[0] = '\0';
     }
 }
@@ -3614,7 +3619,7 @@ static int v2_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, con
     const char *xcheck = slot_opts_option(opts, "xcheck");
     v->tgt.xcheck = xcheck && strcmp(xcheck, "on") == 0;
     v->watch.entries = (object_cache_t)OBJECT_CACHE(&v2_watch_entry_class, NULL);
-    v->stats.on = log_would_log(log_local_category(), V2_LOG_STATS);
+    v->stats.on = LOG_ENABLED(V2_LOG_STATS);
     v->stats.run0 = v2_tsc();
     const char *raster = slot_opts_option(opts, "raster");
     v->raster = v2_raster_create(raster ? raster : V2_DEFAULT_RASTER, &v->tgt, v2_build_state, v);
@@ -3631,7 +3636,7 @@ static int v2_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, con
 
     pci_bar_backing_iface(dev, 0, &v2_bar_iface, v);
 
-    LOG(1, "seated in slot %d: 4 MB framebuffer + 2 x %u MB texture (%u MB board), raster backend %s", dev->slot_index,
+    LOG(2, "seated in slot %d: 4 MB framebuffer + 2 x %u MB texture (%u MB board), raster backend %s", dev->slot_index,
         v->tex_size >> 20, (V2_FB_SIZE + 2u * v->tex_size) >> 20, v2_raster_name(v->raster));
     return 0;
 }

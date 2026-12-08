@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_USE_CLASS(image);
 
 #define NUM_TRACKS 80
 
@@ -164,7 +164,7 @@ static image_capture_t *capture_build(source_t *src) {
     if (!rc)
         rc = moof_index(cap->file, cap->len, &cap->ix);
     if (rc) {
-        LOG(0, "capture '%s': cannot be read again (%s); serving its sectors only", source_key(src), strerror(-rc));
+        LOG(1, "capture '%s': cannot be read again (%s); serving its sectors only", source_key(src), strerror(-rc));
         capture_free(cap);
         return NULL;
     }

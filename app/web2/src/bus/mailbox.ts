@@ -26,7 +26,7 @@ import {
 } from './mailboxRing';
 
 export const MAGIC = 0x47534d42; // 'GSMB'
-export const VERSION = 9;
+export const VERSION = 10;
 
 // Control-block word indices (Int32Array view at the control base).
 export const C_MAGIC = 0;
@@ -65,6 +65,7 @@ export const EVT_PROGRESS = 17;
 export const EVT_STATE = 18;
 export const EVT_NOTIFY = 19;
 export const EVT_LOG = 20;
+export const EVT_LREC = 21; // a log record message (src/core/debug/log_wire.h): {len} + bytes
 
 // REQ_EVAL payload words: {id, client, deadline_ms, path_len, args_len} + path + args.
 // REQ_SCRIPT payload words: {id, client, deadline_ms, src_len} + src.
@@ -108,6 +109,18 @@ const READ_SLICE_MS = 8;
 
 // A core event as it comes off the ring: the record kind and its JSON text.
 export type EventListener = (kind: number, json: string) => void;
+// Takes one log record message (EVT_LREC; src/core/debug/log_wire.h): a
+// view of the ring, valid only during the call (copy what is kept)
+export type RecordListener = (msg: Uint8Array) => void;
+
+// Flow control for the log records: while `held()` the reader leaves the
+// next EVT_LREC (and everything after it) in the ring, so the core waits for
+// room (mailbox_emit_record) instead of the page queueing records faster
+// than they are stored; it reads on once `wait()` resolves
+export interface RecordHold {
+  held(): boolean;
+  wait(): Promise<void>;
+}
 
 // An I/O job's progress: `done` of `total` (bytes, files; 0 when unknown).
 export type ProgressListener = (done: number, total: number) => void;
@@ -162,6 +175,8 @@ export class Mailbox {
   private reading = false;
   private onLost: ((why: string) => void) | null = null;
   private readonly listeners = new Set<EventListener>();
+  private readonly recordListeners = new Set<RecordListener>();
+  private recordHold: RecordHold | null = null;
   private readonly liveHeap: HeapAccessor;
 
   // Binds to the control block at `ctrlPtr` in `heap`.  Throws on a MAGIC
@@ -236,6 +251,19 @@ export class Mailbox {
     void this.readLoop();
     return () => {
       this.listeners.delete(cb);
+    };
+  }
+
+  // Subscribes to the core's log records (EVT_LREC).  The core waits while
+  // the ring is full, so a record listener must keep up, or say through
+  // `hold` when it cannot; the loop runs for as long as anyone listens.
+  // Returns the unsubscribe.
+  onRecord(cb: RecordListener, hold?: RecordHold): () => void {
+    this.recordListeners.add(cb);
+    if (hold) this.recordHold = hold;
+    void this.readLoop();
+    return () => {
+      this.recordListeners.delete(cb);
     };
   }
 
@@ -416,13 +444,18 @@ export class Mailbox {
   // A core that refills the ring as fast as it is drained (verbose logging
   // at Max speed) would keep this loop from ever parking, so after
   // READ_SLICE_MS of draining it yields a task to the page; the ring fills
-  // meanwhile and the core drops its log events instead (S1018-04).
+  // meanwhile and the core drops its log events instead (S1018-04), and waits
+  // for room for its log records.  A record hold (onRecord) parks the loop
+  // at a log record until the record listener has caught up.
   private async readLoop(): Promise<void> {
     if (this.reading) return;
     this.reading = true;
     try {
       let sliceStart = performance.now();
-      while ((this.pending.size > 0 || this.listeners.size > 0) && !this.failed) {
+      while (
+        (this.pending.size > 0 || this.listeners.size > 0 || this.recordListeners.size > 0) &&
+        !this.failed
+      ) {
         const head = Atomics.load(this.ctrl, C_EVT_HEAD) >>> 0;
         if (head === this.rd) {
           if (Atomics.load(this.ctrl, C_STATUS) === STATUS_LOST) {
@@ -436,7 +469,22 @@ export class Mailbox {
           }
           continue;
         }
-        this.drainEvents(head);
+        if (!this.drainEvents(head) && this.recordHold) {
+          // Held at a log record: the core waits for room meanwhile.  Every
+          // second the hold lasts rechecks the core is still there
+          if (Atomics.load(this.ctrl, C_STATUS) === STATUS_LOST) {
+            this.markLost('lost', 'the core marked the mailbox lost');
+            return;
+          }
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            this.recordHold.wait(),
+            new Promise((r) => (timer = setTimeout(r, 1000))),
+          ]);
+          clearTimeout(timer);
+          sliceStart = performance.now();
+          continue;
+        }
         if (performance.now() - sliceStart >= READ_SLICE_MS) {
           await new Promise((r) => setTimeout(r, 0));
           sliceStart = performance.now();
@@ -447,14 +495,17 @@ export class Mailbox {
     }
   }
 
-  private drainEvents(head: number): void {
+  // Reads the records up to `head`; false when it stopped short at a log
+  // record the hold kept in the ring
+  private drainEvents(head: number): boolean {
+    let done = true;
     while (this.rd !== head) {
       let rec;
       try {
         rec = ringRead(this.evt, this.rd, head);
       } catch (e) {
         this.markLost('lost', `event ring corrupt: ${e instanceof Error ? e.message : String(e)}`);
-        return;
+        return true;
       }
       if (rec.kind === EVT_RESULT) {
         const p = rec.payload;
@@ -503,6 +554,23 @@ export class Mailbox {
             console.error('mailbox event listener failed:', e);
           }
         }
+      } else if (rec.kind === EVT_LREC) {
+        if (this.recordListeners.size > 0 && this.recordHold?.held()) {
+          done = false;
+          break;
+        }
+        const p = rec.payload;
+        const n = getU32(this.evt.u8, p + 4 * EVENT_JSON_LEN);
+        if (this.recordListeners.size > 0) {
+          const msg = this.evt.u8.subarray(p + 4 * EVENT_WORDS, p + 4 * EVENT_WORDS + n);
+          for (const cb of this.recordListeners) {
+            try {
+              cb(msg);
+            } catch (e) {
+              console.error('mailbox record listener failed:', e);
+            }
+          }
+        }
       } else if (rec.kind !== R_PAD) {
         // An event kind this page does not consume yet (later phases): skip.
       }
@@ -510,6 +578,7 @@ export class Mailbox {
     }
     Atomics.store(this.ctrl, C_EVT_TAIL, this.rd | 0);
     Atomics.notify(this.ctrl, C_EVT_TAIL);
+    return done;
   }
 }
 

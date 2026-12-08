@@ -25,7 +25,7 @@
 #include "scheduler.h"
 #include "via.h"
 
-LOG_USE_CATEGORY_NAME("system");
+LOG_USE_CLASS(machine);
 
 // Strap the CPU's MMU -- see header.
 struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1) {
@@ -214,6 +214,6 @@ void m68k_board_via2_irq(void *context, bool active) {
 void m68k_board_update_ipl(config_t *cfg, int source, bool active) {
     uint32_t old_irq = cfg->irq_router->irq;
     int new_ipl = machine_irq_update(cfg, m68k_board_irq_routes(), source, active);
-    LOG(2, "m68k_board_update_ipl: source=%d active=%d irq:%u->%u ipl->%d", source, active ? 1 : 0, old_irq,
+    LOG(3, "m68k_board_update_ipl: source=%d active=%d irq:%u->%u ipl->%d", source, active ? 1 : 0, old_irq,
         cfg->irq_router->irq, new_ipl);
 }

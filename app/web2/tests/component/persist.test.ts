@@ -3,7 +3,7 @@ import { loadPersistedState } from '@/state/persist.svelte';
 import { appearance } from '@/state/appearance.svelte';
 import { layout } from '@/state/layout.svelte';
 import { debug } from '@/state/debug.svelte';
-import { logs } from '@/state/logs.svelte';
+import { logViews } from '@/state/logViews.svelte';
 import { filesystem } from '@/state/filesystem.svelte';
 import { images } from '@/state/images.svelte';
 import { checkpoints } from '@/state/checkpoints.svelte';
@@ -43,10 +43,10 @@ describe('loadPersistedState — view-state keys', () => {
     expect(debug.mmuSupervisor).toBe(true);
   });
 
-  it('restores logs.autoscroll', () => {
-    localStorage.setItem('gs-logs-autoscroll', V1(false));
+  it('restores the Logs panel view', () => {
+    localStorage.setItem('gs-logs-view', V1('timeline'));
     loadPersistedState();
-    expect(logs.autoscroll).toBe(false);
+    expect(logViews.view).toBe('timeline');
   });
 
   it('restores filesystem.expanded, dropping pre-U+001F space-joined keys', () => {

@@ -37,7 +37,7 @@
 #include <string.h>
 #include <sys/types.h>
 
-LOG_USE_CATEGORY_NAME("ckpt");
+LOG_CLASS(checkpoint);
 
 // A checkpoint file starts with an 8-byte signature: the magic "GSCHKPT"
 // and one ASCII version digit.  A new format is a new digit, not a new

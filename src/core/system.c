@@ -67,7 +67,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-LOG_USE_CATEGORY_NAME("system");
+LOG_USE_CLASS(machine);
+LOG_DECLARE_GATE(checkpoint);
 
 static void machine_nodes_destroy(config_t *cfg);
 
@@ -342,6 +343,7 @@ const host_input_ops_t *system_input_controller(void **self) {
 int system_input_key(int adb_code, bool down) {
     if (!global_emulator || adb_code < 0 || adb_code > 0x7F)
         return -1;
+    host_input_log_key(global_emulator->host_input, adb_code, down);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     if (ops)
@@ -359,6 +361,10 @@ int system_input_mouse_move(int x, int y, const char *mode) {
         return -1;
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
+    // x, y are a delta in the relative modes; an input controller (the
+    // Lisa's COPS) takes a position only in "global" (mouse.h)
+    bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : input_mouse_mode_parse(mode) == MOUSE_ROUTE_HW;
+    host_input_log_mouse(global_emulator->host_input, HOST_MOUSE_MOVE, x, y, mode, relative);
     if (ops)
         return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
     mouse_route_t route = input_mouse_mode_parse(mode);
@@ -369,6 +375,7 @@ int system_input_mouse_move(int x, int y, const char *mode) {
 int system_input_mouse_button(bool down, const char *mode) {
     if (!global_emulator)
         return -1;
+    host_input_log_mouse(global_emulator->host_input, down ? HOST_MOUSE_DOWN : HOST_MOUSE_UP, 0, 0, mode, false);
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     if (ops)
@@ -593,7 +600,6 @@ static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
     return system_attach_scsi_hd(config, bus, path, scsi_id) ? 0 : -1;
 }
 
-// One-time, machine-independent process setup: log categories, the image
 // The parameters of object `o`: its entry in the running machine's
 // description, by its canonical path (object_set_params_provider).
 static const value_t *described_params(struct object *o) {
@@ -612,13 +618,6 @@ void system_init(void) {
 
     // Built-in machine profiles are a static const array in machine.c
     // (machine_find / machine_list walk it) — no runtime registration needed.
-
-    // Create every category the manifest declares, so `log.levels` lists the
-    // complete set rather than only what has already been
-    // hit or configured.  This replaces a one-off registration of
-    // "appletalk" that existed for exactly this reason -- and whose presence
-    // was the tell that a manifest was missing.
-    log_register_manifest();
 
     // The AppleTalk network: host state, one per process.  Machines plug into
     // it as they are built (atalk_conn_new) and never tear it down.
@@ -641,12 +640,12 @@ void system_set_default_share(const char *path) {
     if (!path || !*path || atalk_afp_volume_find(GS_DEFAULT_SHARE_NAME) >= 0)
         return;
     if (mkdir(path, 0755) != 0 && errno != EEXIST) {
-        LOG(0, "warning: default share: cannot create %s: %s", path, strerror(errno));
+        LOG(1, "warning: default share: cannot create %s: %s", path, strerror(errno));
         return;
     }
     char err[192];
     if (atalk_afp_volume_add(GS_DEFAULT_SHARE_NAME, path, err, sizeof(err)) < 0)
-        LOG(0, "warning: default share: %s", err);
+        LOG(1, "warning: default share: %s", err);
 }
 
 // The quick-checkpoint heartbeat: the web status bar flashes on it.
@@ -1152,8 +1151,11 @@ static void system_forget_machine(void) {
 void system_replace_begin(void) {
     s_replacing = true;
     config_t *old = global_emulator;
-    if (!old)
+    if (!old) {
+        // A first boot, or one after a shut-down: a new epoch all the same
+        log_epoch_begin();
         return;
+    }
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_replacing\"}");
     // A run in progress ends first, so its mode_ended event goes out while
     // the machine still exists; a background checkpoint's write in flight
@@ -1163,6 +1165,9 @@ void system_replace_begin(void) {
     checkpoint_quick_wait();
     system_destroy(old);
     system_forget_machine();
+    // The old machine's paths are gone: records from here on are a new
+    // epoch's (log.h), after the machine_replacing event on the same ring
+    log_epoch_begin();
 }
 
 // A replace whose build failed after the running machine was destroyed:
@@ -1250,7 +1255,7 @@ bool system_shut_down(void) {
     system_destroy(old);
     system_forget_machine();
 
-    LOG(1, "Machine shut down");
+    LOG(2, "Machine shut down");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
     return true;
 }
@@ -1392,12 +1397,12 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
     // Find the closest drive model from the catalog
     const struct drive_model *best = drive_catalog_find_closest(sz);
     if (!best) {
-        LOG(1, "system_media_open: drive catalog is empty; cannot attach %s", path);
+        LOG(0, "system_media_open: drive catalog is empty; cannot attach %s", path);
         image_close(slot->img);
         slot->img = NULL;
         return false;
     }
-    LOG(1, "Attaching SCSI drive: %s as %s %s (size: %llu bytes)", path, best->vendor, best->product,
+    LOG(2, "Attaching SCSI drive: %s as %s %s (size: %llu bytes)", path, best->vendor, best->product,
         (unsigned long long)sz);
     slot->scsi_type = scsi_dev_hd;
     slot->block_size = 512;
@@ -1682,14 +1687,14 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
 // file cannot be opened, written or finished.
 status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     if (!global_emulator) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: no emulator instance to checkpoint");
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: no emulator instance to checkpoint");
         return STATUS_E_NOENT;
     }
     double start_time = host_time_ms();
 
     checkpoint_t *checkpoint = checkpoint_open_write(filename, kind);
     if (!checkpoint) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to open checkpoint file for writing: %s", filename);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for writing: %s", filename);
         return STATUS_E_IO;
     }
 
@@ -1702,22 +1707,22 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     machine_save_blocks(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to write checkpoint");
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to write checkpoint");
         checkpoint_close(checkpoint);
         return STATUS_E_IO;
     }
 
     // A consolidated checkpoint is published (renamed into place) here.
     if (!checkpoint_close(checkpoint)) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to finish checkpoint %s", filename);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to finish checkpoint %s", filename);
         return STATUS_E_IO;
     }
 
     double elapsed_ms = host_time_ms() - start_time;
     // Ambient by default — the browser's background auto-saves land here
-    // every ~15 s and used to spam the terminal. `log.set ckpt 1`
+    // every ~15 s and used to spam the terminal. `log.set class=checkpoint level=2`
     // restores the line; the status bar gets its own push (em_main.c).
-    LOG_WITH(log_register_category("ckpt"), 1, "Checkpoint saved to %s (%.2f ms)", filename, elapsed_ms);
+    LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint saved to %s (%.2f ms)", filename, elapsed_ms);
     return STATUS_OK;
 }
 
@@ -1741,7 +1746,6 @@ static const char *map_str(const value_t *v, const char *key) {
 // (having said why); res->rom's bytes and the card ROMs are the caller's.
 static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, const hw_profile_t **profile,
                                         machine_resources_t *res) {
-    log_category_t *cat = log_register_category("ckpt");
     *profile = NULL;
     memset(res, 0, sizeof *res);
     size_t len = 0;
@@ -1750,8 +1754,8 @@ static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, 
     machine_desc_t *d = raw ? desc_decode(raw, len, why_desc, sizeof why_desc) : NULL;
     free(raw);
     if (!d) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads%s%s", filename,
-                 why_desc[0] ? ": " : "", why_desc);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: checkpoint %s has no machine description this build reads%s%s",
+                      filename, why_desc[0] ? ": " : "", why_desc);
         return NULL;
     }
     const desc_node_t *root = desc_root(d);
@@ -1782,7 +1786,7 @@ static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, 
     else if (rom_size != p->rom_size)
         why = "its ROM is not the model's ROM size";
     if (why) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, model);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, model);
         free(slots);
         desc_free(d);
         return NULL;
@@ -1802,11 +1806,12 @@ static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, 
     }
     if (!have) {
         const char *checksum = map_str(rom, "checksum");
-        LOG_WITH(cat, 0,
-                 "Error: checkpoint %s needs the ROM it was saved with (id %s, %llu bytes), which it does not carry "
-                 "and %s%s no longer holds",
-                 filename, checksum[0] ? checksum : "unknown", (unsigned long long)rom_size,
-                 path[0] ? path : "(no file)", path2[0] ? " (with its pair)" : "");
+        LOG_CLASS_OBJ(
+            checkpoint, NULL, 0,
+            "Error: checkpoint %s needs the ROM it was saved with (id %s, %llu bytes), which it does not carry "
+            "and %s%s no longer holds",
+            filename, checksum[0] ? checksum : "unknown", (unsigned long long)rom_size, path[0] ? path : "(no file)",
+            path2[0] ? " (with its pair)" : "");
         free(bytes);
         free(slots);
         desc_free(d);
@@ -1835,9 +1840,9 @@ static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, 
     }
     // The slot table must read as a bus would build it
     if (!ok || !machine_desc_slots(d, res, slots)) {
-        LOG_WITH(cat, 0,
-                 "Error: checkpoint %s cannot be restored: its slot table is corrupt or a card's ROM is missing",
-                 filename);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0,
+                      "Error: checkpoint %s cannot be restored: its slot table is corrupt or a card's ROM is missing",
+                      filename);
         machine_resources_free_cards(res);
         free(bytes);
         res->rom = (rom_image_t){0};
@@ -1869,7 +1874,7 @@ int system_checkpoint_load(const char *filename) {
             return 1;
         }
         snprintf(auto_buf, sizeof(auto_buf), "%s", auto_path);
-        LOG(1, "Auto-loading checkpoint: %s", auto_buf);
+        LOG(2, "Auto-loading checkpoint: %s", auto_buf);
         filename = auto_buf;
     }
 
@@ -1881,10 +1886,9 @@ int system_checkpoint_load(const char *filename) {
     // can read, and every invariant across blocks (machine_validate).  A
     // failure here is the common one -- a file damaged, an image gone or
     // changed -- and changes nothing.
-    log_category_t *cat = log_register_category("ckpt");
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
     if (!checkpoint) {
-        LOG_WITH(cat, 0, "Error: failed to open checkpoint file for reading: %s", filename);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for reading: %s", filename);
         return -1;
     }
     const hw_profile_t *profile = NULL;
@@ -1905,7 +1909,8 @@ int system_checkpoint_load(const char *filename) {
     }
     free(slots);
     if (!valid) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
+        LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched",
+                      filename);
         free((void *)res.rom.data);
         machine_resources_free_cards(&res);
         desc_free(desc);
@@ -1928,9 +1933,10 @@ int system_checkpoint_load(const char *filename) {
     // built.
     const char *unread = new_config ? checkpoint_unread_part(checkpoint) : NULL;
     if (unread && !checkpoint_has_error(checkpoint)) {
-        LOG_WITH(cat, 0,
-                 "Error: checkpoint does not match the machine: its part '%s' has no place in the %s built from it",
-                 unread, profile->name);
+        LOG_CLASS_OBJ(
+            checkpoint, NULL, 0,
+            "Error: checkpoint does not match the machine: its part '%s' has no place in the %s built from it", unread,
+            profile->name);
         checkpoint_set_error(checkpoint);
     }
     if (!new_config || checkpoint_has_error(checkpoint)) {
@@ -1942,7 +1948,7 @@ int system_checkpoint_load(const char *filename) {
     }
     s_loaded_was_running = checkpoint_was_running(checkpoint);
     checkpoint_close(checkpoint);
-    LOG_WITH(cat, 1, "Checkpoint restored from %s", filename);
+    LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint restored from %s", filename);
 
     // The new machine becomes the active one.  The caller is a typed method
     // on the emulator thread: object nodes and commands are process-wide,

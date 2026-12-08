@@ -53,7 +53,7 @@
 #include <string.h>
 
 // One category for the whole floppy subsystem (see swim3.c).
-LOG_USE_CATEGORY_NAME("floppy");
+LOG_USE_SHARED(floppy);
 
 // === Timing =================================================================
 //
@@ -186,7 +186,7 @@ static void na_interrupt(new_age_t *na, uint8_t st0, bool seek_end, uint8_t pcn)
     na->int_seek_end = seek_end ? 1 : 0;
     na->int_st0 = st0;
     na->int_pcn = pcn;
-    LOG(4, "interrupt ST0=$%02X%s", st0, seek_end ? " (seek end)" : "");
+    LOG_OBJ(floppy_object(na->fd), 4, "interrupt ST0=$%02X%s", st0, seek_end ? " (seek end)" : "");
     na_set_int(na, true);
 }
 
@@ -329,8 +329,8 @@ static void na_finish(new_age_t *na) {
     na->result[4] = na->x_h;
     na->result[5] = na->x_r;
     na->result[6] = na->x_n;
-    LOG(3, "command $%02X done: ST0=$%02X ST1=$%02X ST2=$%02X C=%u H=%u R=%u N=$%02X", na->x_op, na->x_st0, na->x_st1,
-        na->x_st2, na->x_c, na->x_h, na->x_r, na->x_n);
+    LOG_OBJ(floppy_object(na->fd), 3, "command $%02X done: ST0=$%02X ST1=$%02X ST2=$%02X C=%u H=%u R=%u N=$%02X",
+            na->x_op, na->x_st0, na->x_st1, na->x_st2, na->x_c, na->x_h, na->x_r, na->x_n);
     na_enter_result(na, 7, true);
 }
 
@@ -512,7 +512,7 @@ static void na_step_read(new_age_t *na, const floppy_media_t *m, int track, bool
             break;
         }
     }
-    LOG(4, "read C%d H%d R%d", track, na->x_head, na->x_r);
+    LOG_OBJ(floppy_object(na->fd), 4, "read C%d H%d R%d", track, na->x_head, na->x_r);
     na->x_count++;
 }
 
@@ -537,7 +537,7 @@ static void na_step_write(new_age_t *na, const floppy_media_t *m, int track, boo
         na_fail(na, NEW_AGE_ST1_ND, 0);
         return;
     }
-    LOG(4, "write C%d H%d R%d", track, na->x_head, na->x_r);
+    LOG_OBJ(floppy_object(na->fd), 4, "write C%d H%d R%d", track, na->x_head, na->x_r);
     na->x_count++;
 }
 
@@ -602,7 +602,8 @@ static void na_step_format(new_age_t *na, int track, bool mfm) {
         if (known && id[0] == track)
             floppy_media_write_sector(&m, track, na->x_head, idx, data); // out-of-track numbers fail quietly
     }
-    LOG(3, "format C%d H%d: %u sectors, format byte $%02X", track, na->x_head, na->x_sc, na->x_n);
+    LOG_OBJ(floppy_object(na->fd), 3, "format C%d H%d: %u sectors, format byte $%02X", track, na->x_head, na->x_sc,
+            na->x_n);
     na_finish(na);
 }
 
@@ -631,7 +632,7 @@ static void na_xfer_step(new_age_t *na) {
         na->x_c = (uint8_t)track;
         na->x_h = na->x_head;
         na->x_n = m.fmt_byte;
-        LOG(4, "read ID C%u H%u R%u N$%02X", na->x_c, na->x_h, na->x_r, na->x_n);
+        LOG_OBJ(floppy_object(na->fd), 4, "read ID C%u H%u R%u N$%02X", na->x_c, na->x_h, na->x_r, na->x_n);
         na_finish(na);
         return;
     }
@@ -685,7 +686,8 @@ static void na_event(void *source, uint64_t data) {
         uint8_t st0 = (uint8_t)(NEW_AGE_ST0_SE | d);
         if (!na_ready(na, d))
             st0 |= NEW_AGE_ST0_ABNORMAL | NEW_AGE_ST0_EC | NEW_AGE_ST0_NR;
-        LOG(3, "drive %d seek end: PCN %u%s", d, na->pcn[d], (st0 & NEW_AGE_ST0_ABNORMAL) ? " (not ready)" : "");
+        LOG_OBJ(floppy_object(na->fd), 3, "drive %d seek end: PCN %u%s", d, na->pcn[d],
+                (st0 & NEW_AGE_ST0_ABNORMAL) ? " (not ready)" : "");
         na_interrupt(na, st0, true, na->pcn[d]);
         return;
     }
@@ -708,7 +710,7 @@ static void na_event(void *source, uint64_t data) {
         na->eject_pending[d] = 0;
         na->motor_ready[d] = 0;
         if (na->fd && floppy_drive_eject(na->fd, (unsigned)d))
-            LOG(1, "drive %d: disk ejected", d);
+            LOG_OBJ(floppy_object(na->fd), 2, "drive %d: disk ejected", d);
         return;
     default:
         return;
@@ -735,7 +737,7 @@ static void na_poll_event(void *source, uint64_t data) {
         if (present == (na->cstin_seen[d] != 0))
             continue;
         na->cstin_seen[d] = present ? 1 : 0;
-        LOG(2, "drive %d: /CSTIN change, medium %s", d, present ? "inserted" : "removed");
+        LOG_OBJ(floppy_object(na->fd), 2, "drive %d: /CSTIN change, medium %s", d, present ? "inserted" : "removed");
         na_interrupt(na, (uint8_t)(NEW_AGE_ST0_CSTIN | (present ? 0 : NEW_AGE_ST0_FIN) | d), false, 0);
         na->poll_quiet_ns = scheduler_time_ns(na->sched) + NA_POLL_HOLD_NS;
         return;
@@ -749,7 +751,7 @@ static void na_execute(new_age_t *na) {
     uint8_t op = na->cmd[0];
     int d = na->cmd_len > 1 ? (na->cmd[1] & 0x03) : 0;
     int dd = d & 1; // the per-drive latches: Apple mode has two drive enables
-    LOG(3, "command $%02X len=%d", op, na->cmd_len);
+    LOG_OBJ(floppy_object(na->fd), 3, "command $%02X len=%d", op, na->cmd_len);
 
     switch (op) {
     case 0x08: // Sense Interrupt Status — returns the pending cause
@@ -771,7 +773,7 @@ static void na_execute(new_age_t *na) {
         return;
     case 0x04: // Sense Drive Status → ST3; does NOT interrupt [§5.1.1]
         na->result[0] = na_st3(na, d);
-        LOG(3, "drive %d ST3=$%02X", d, na->result[0]);
+        LOG_OBJ(floppy_object(na->fd), 3, "drive %d ST3=$%02X", d, na->result[0]);
         na_enter_result(na, 1, false);
         return;
     case 0x20: // Revision: firmware rev, hardware rev
@@ -812,7 +814,8 @@ static void na_execute(new_age_t *na) {
                 steps = -steps;
         }
         na->seeking[dd] = 1;
-        LOG(3, "drive %d %s to %d (%d steps)", dd, op == 0x07 ? "recalibrate" : "seek", target, steps);
+        LOG_OBJ(floppy_object(na->fd), 3, "drive %d %s to %d (%d steps)", dd, op == 0x07 ? "recalibrate" : "seek",
+                target, steps);
         remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_SEEK << 8) | dd));
         na_arm(na, NA_EV_SEEK, dd, steps ? (double)steps * NA_STEP_NS + NA_SETTLE_NS : NA_SHORT_NS);
         return;
@@ -936,7 +939,7 @@ void new_age_write(new_age_t *na, unsigned reg, uint8_t value) {
         if (value & 0x80) {
             // S/W RST, self-clearing [§3.1.3]: the chip reinitialises and
             // the rest of the byte is what the register then holds.
-            LOG(2, "DRR software reset ($%02X)", value);
+            LOG_OBJ(floppy_object(na->fd), 2, "DRR software reset ($%02X)", value);
             new_age_reset(na);
         }
         na->drr = (uint8_t)(value & 0x7F);
@@ -955,7 +958,7 @@ void new_age_write(new_age_t *na, unsigned reg, uint8_t value) {
         if (na->cmd_expect == 0) {
             // An undefined or Apple-mode-illegal opcode: straight to a
             // one-byte result, ST0 = $80 [§3.3.2].
-            LOG(2, "invalid command $%02X", value);
+            LOG_OBJ(floppy_object(na->fd), 1, "invalid command $%02X", value);
             na->cmd[0] = value;
             na->result[0] = NEW_AGE_ST0_INVALID;
             na_enter_result(na, 1, true);

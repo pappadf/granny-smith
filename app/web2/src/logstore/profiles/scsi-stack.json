@@ -1,0 +1,113 @@
+{
+  "v": 1,
+  "name": "scsi-stack",
+  "doc": "SCSI from the guest's call down to the bus: _SCSIDispatch as a call span on the 68K ROMs, the controllers' operations, bus commands with their phases and data, and the signals.",
+  "levels": [
+    { "role": "scsi_bus", "level": 4 },
+    { "role": "scsi_controller", "level": 3 }
+  ],
+  "logpoints": [
+    {
+      "addr": { "trap": "0xA815" },
+      "name": "scsi_call",
+      "call": true,
+      "fields": { "selector": "${gs.mem(machine.cpu.a7 + 4, 2)}" },
+      "models": [
+        "plus",
+        "mac512ke",
+        "se",
+        "sefdhd",
+        "classic",
+        "se30",
+        "macii",
+        "macii_pmmu",
+        "maciifdhd",
+        "iix",
+        "iicx",
+        "iifx",
+        "iici",
+        "iisi",
+        "lc",
+        "lcii",
+        "classicii",
+        "colorclassic",
+        "lciii",
+        "lciiip",
+        "lc520",
+        "lc550",
+        "colorclassicii",
+        "q700",
+        "q900",
+        "q950",
+        "c610",
+        "c650",
+        "q610",
+        "q650",
+        "q800",
+        "lc475",
+        "lc575",
+        "q605",
+        "q840av",
+        "q660av"
+      ]
+    }
+  ],
+  "names": {
+    "selector": {
+      "0": "SCSIReset",
+      "1": "SCSIGet",
+      "2": "SCSISelect",
+      "3": "SCSICmd",
+      "4": "SCSIComplete",
+      "5": "SCSIRead",
+      "6": "SCSIWrite",
+      "8": "SCSIRBlind",
+      "9": "SCSIWBlind",
+      "10": "SCSIStat",
+      "11": "SCSISelAtn",
+      "12": "SCSIMsgIn",
+      "13": "SCSIMsgOut"
+    },
+    "target": { "7": "Mac" },
+    "initiator": { "7": "Mac" }
+  },
+  "timeline": {
+    "lanes": [
+      {
+        "match": { "cls": "logpoint", "event": "scsi_call" },
+        "lane": "Guest SCSI calls",
+        "colorBy": "selector",
+        "label": "{selector}"
+      },
+      {
+        "match": { "cls": "scsi_bus", "event": "cmd" },
+        "split": "target",
+        "colorBy": "status",
+        "colorFrom": "end",
+        "label": "{op} {lba}"
+      },
+      { "match": { "cls": "scsi_bus", "event": "phase" }, "lane": "Bus phase" },
+      { "match": { "cls": "scsi_bus", "event": "signal" }, "lane": "Bus signals" }
+    ],
+    "contain": [
+      {
+        "inner": { "cls": "scsi_bus", "event": "cmd" },
+        "outer": { "cls": "logpoint", "event": "scsi_call" }
+      }
+    ]
+  },
+  "pivot": {
+    "streams": [{ "cls": "scsi_bus", "event": "cmd" }],
+    "config": {
+      "v": 1,
+      "rows": ["op"],
+      "cols": ["target"],
+      "aggregator": { "name": "count" },
+      "derived": [],
+      "filters": {},
+      "sort": { "rows": "key-asc", "cols": "key-asc" },
+      "renderer": "table-heatmap"
+    }
+  },
+  "sequence": { "depth": 1, "time": "compressed" }
+}

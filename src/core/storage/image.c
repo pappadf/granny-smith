@@ -42,7 +42,7 @@
 #include <direct.h>
 #endif
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_CLASS(image, .role = "image");
 
 // ============================================================================
 // Image lifecycle
@@ -558,7 +558,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     // A capture that records its own write protection (the original disk's
     // tab) opens read-only unless the caller asked for writable explicitly.
     if (mode == OPEN_CREATE && geom.honour_media_lock && u.capture && moof_source_write_protected(u.capture)) {
-        LOG(0, "'%s': the capture records the disk as write-protected; opening it read-only", name);
+        LOG(1, "'%s': the capture records the disk as write-protected; opening it read-only", name);
         mode = OPEN_READONLY;
     }
 
@@ -650,7 +650,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     }
     if (image->writable)
         writable_register(image, name);
-    LOG(3, "opened '%s' (%s, %llu bytes%s)", name, image->format, (unsigned long long)image->raw_size,
+    LOG(2, "opened '%s' (%s, %llu bytes%s)", name, image->format, (unsigned long long)image->raw_size,
         image->writable ? ", writable" : "");
     return image;
 }

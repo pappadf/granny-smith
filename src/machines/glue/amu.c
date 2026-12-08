@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(glue_amu);
 
 // The 24-bit map, per 1 MB (Guide, ch. 3, Table 3-8): RAM at $000000-$7FFFFF,
 // ROM at $8x xxxx, NuBus slot s at $sx xxxx -> $Fs0x xxxx, and I/O at

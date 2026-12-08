@@ -1819,6 +1819,20 @@ value_t gs_lua_condition_check(const char *text) {
     return r;
 }
 
+value_t gs_lua_template_check(const char *text) {
+    lua_State *L = state();
+    if (!L)
+        return val_none(); // nothing to compile it with: it reads as its text
+    int base = lua_gettop(L);
+    value_t r = val_none();
+    if (call_gs(L, "template_check", text, 1) != LUA_OK)
+        r = val_err("%s", lua_tostring(L, -1) ? lua_tostring(L, -1) : "template check failed");
+    else if (lua_type(L, -1) == LUA_TSTRING)
+        r = val_err("%s", lua_tostring(L, -1));
+    lua_settop(L, base);
+    return r;
+}
+
 bool gs_lua_condition_eval(const char *text) {
     lua_State *L = state();
     if (!L)

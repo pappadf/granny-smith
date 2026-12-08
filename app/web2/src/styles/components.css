@@ -34,7 +34,6 @@
     --gs-log-fg: var(--gs-text);
     --gs-log-high-fg: var(--gs-danger-fg);
     --gs-log-mid-fg: var(--gs-warning-fg);
-    --gs-log-low-fg: var(--gs-log-fg);
     --gs-log-meta-fg: var(--gs-text-muted);
 
     /* Console */

@@ -39,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("awacs");
+LOG_CLASS(amic_sound, .role = "sound");
 
 // The engine's half-buffer regions are 8 KB fixed windows (2048 frames);
 // system software always programs 1024-frame halves.
@@ -144,7 +144,7 @@ static void pdm_awacs_out_event(void *source, uint64_t data) {
     pdm_amic_t *a = source;
     if (!(a->snd[0x10] & 0x01u))
         return; // stopped since scheduling
-    LOG(2, "sndout half %d complete (snd18=$%02X)", a->snd_out_buf, a->snd[0x18]);
+    LOG(3, "sndout half %d complete (snd18=$%02X)", a->snd_out_buf, a->snd[0x18]);
     awacs_render_half(a, a->snd_out_buf);
     uint8_t flag = a->snd_out_buf == 0 ? 0x40u : 0x80u; // bit 6 <-> +$10000
     if (a->snd[0x18] & flag) {
@@ -232,7 +232,7 @@ void pdm_awacs_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
             uint32_t reg = (a->snd[0x01] >> 4) & 7u;
             uint16_t data = (uint16_t)(((a->snd[0x01] & 0x0Fu) << 8) | a->snd[0x02]);
             a->codec[reg] = data;
-            LOG(2, "codec reg %u = $%03X", reg, data);
+            LOG(4, "codec reg %u = $%03X", reg, data);
         }
         a->snd[0x00] = value & 0x7Fu; // BUSY reads back clear
         break;

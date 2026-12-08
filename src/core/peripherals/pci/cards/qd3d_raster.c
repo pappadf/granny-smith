@@ -26,7 +26,7 @@
 // the shared raster queue's -- raster_queue.h.
 #include "raster_queue.h"
 
-LOG_USE_CATEGORY_NAME("qd3d");
+LOG_USE_CLASS(qd3d);
 
 // Object header bits the renderer reads.
 #define HDR_BACKFACING 0x04000000u
@@ -537,7 +537,7 @@ q3_raster_t *q3_raster_create(const char *kind, q3_target_t *tgt, q3_state_build
                "the synchronous walker");
 #endif
     } else if (kind && strcmp(kind, "sw") != 0) {
-        LOG(0, "unknown raster backend '%s' -- using the synchronous walker", kind);
+        LOG(1, "unknown raster backend '%s' -- using the synchronous walker", kind);
     }
     return r;
 }

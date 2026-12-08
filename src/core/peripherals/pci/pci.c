@@ -35,7 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("pci");
+LOG_USE_CLASS(pci_slot);
 
 #define PCI_MAX_BUSES     4
 #define PCI_MAX_DEVICES   32 // IDSEL AD11..AD31 (0..10 never exist)
@@ -539,7 +539,7 @@ void pci_bus_set_lane_source(pci_bus_t *bus, bool (*reversed)(void *ctx), void *
 void pci_bus_lane_changed(pci_bus_t *bus) {
     memory_dev_entries_flush(); // resolved window pages carry the lane mode
     if (bus)
-        LOG(1, "%s: byte lanes %s", bus->name,
+        LOG(2, "%s: byte lanes %s", bus->name,
             pci_bus_lane_reverse(bus) ? "REVERSED (little-endian client)" : "straight (big-endian)");
 }
 
@@ -795,7 +795,7 @@ static uint32_t rom_bar_read32(void *ctx, uint32_t off) {
 
 static void rom_bar_write8(void *ctx, uint32_t off, uint8_t v) {
     const pci_device_t *dev = (const pci_device_t *)ctx;
-    LOG(2, "slot %d: write to the expansion ROM at +$%05X = $%02X — ignored (it is a ROM)", dev->slot_index, off, v);
+    LOG(1, "slot %d: write to the expansion ROM at +$%05X = $%02X — ignored (it is a ROM)", dev->slot_index, off, v);
 }
 
 static void rom_bar_write16(void *ctx, uint32_t off, uint16_t v) {

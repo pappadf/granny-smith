@@ -50,6 +50,7 @@
 #include "laserwriter_job.h"
 #include "laserwriter_transport.h"
 #include "log.h"
+#include "log_wire.h"
 #include "machine.h"
 #include "mouse.h"
 #include "platform.h"
@@ -697,15 +698,11 @@ static void em_timed_tick(void) {
     em_update_loop_timing();
 }
 
-// Forward formatted log lines to the page as log events.
-// Installed once at boot via log_set_sink so the new-UI Logs view can
-// fan emissions out to a per-category mirror without inferring them
-// from Module.print (which captures everything, not just LOG sites).
-static void js_log_sink(const char *line, void *user) {
+// Writes one log record message (log_wire.h) to the page's event ring;
+// waits while the ring is full (mailbox_emit_record)
+static bool em_log_wire_write(const void *msg, size_t len, void *user) {
     (void)user;
-    if (!line)
-        return;
-    event_emit_text(GS_EVENT_LOG, "log", "line", line);
+    return mailbox_emit_record(&g_mailbox, msg, (uint32_t)len);
 }
 
 // The stdout copy of a log line (its category has stdout on), for the
@@ -1195,11 +1192,9 @@ int main(void) {
     system_init();
     system_set_default_share(GS_DEFAULT_SHARE_PATH);
 
-    // Route every log_emit onto the event ring so the new-UI Logs
-    // view gets a structured stream parallel to stdout. The sink is
-    // process-wide, so it also forwards any categories registered later
-    // (system_init, machine boot, …).
-    log_set_sink(js_log_sink, NULL);
+    // Every record that passes a gate goes to the page as a flat binary
+    // record (log_wire.h) for the Logs, Timeline and Sequence views.
+    log_wire_install(em_log_wire_write, NULL);
     // ... and the console's copy (stdout=on) the same road, not stdout.
     log_set_stdout_sink(js_log_stdout_sink, NULL);
 

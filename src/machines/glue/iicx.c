@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(glue_board);
 
 // ============================================================
 // Constants
@@ -141,7 +141,7 @@ static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed) {
         st->soft_power_armed = true;
     if (st->soft_power_armed && !new_pb2) {
         st->soft_power_armed = false;
-        LOG(1, "IIcx soft power-off (VIA2 PB2 = 0)");
+        LOG(2, "IIcx soft power-off (VIA2 PB2 = 0)");
         scheduler_stop(cfg->scheduler);
     }
 }

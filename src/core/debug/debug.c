@@ -26,11 +26,11 @@
 #include "gs_lua.h"
 #include "lisa_mmu.h"
 #include "log.h"
-#include "log_categories.h"
 #include "memory.h"
 #include "mmu.h"
 #include "object.h"
 #include "object_order.h"
+#include "ppc.h"
 #include "scheduler.h"
 #include "shell.h"
 #include "storage_util.h"
@@ -102,6 +102,7 @@ struct debug {
     uint64_t bp_pc_filter;
     bool bp_any_physical;
     logpoint_t *pc_logpoints;
+    int lp_calls_pending; // call-span returns awaited, across every pc logpoint
     logpoint_t *mem_logpoints;
     // A watchpoint (a stopping memory logpoint, in the list above) fired
     // inside the instruction in flight; debug_break_and_trace stops the
@@ -162,6 +163,10 @@ struct breakpoint {
     breakpoint_t *next;
 };
 
+// User fields one logpoint may declare (fields=), and calls it tracks at once
+#define LP_USER_FIELDS_MAX 8
+#define LP_CALLS_MAX       32
+
 // Logpoint structure - like breakpoint but doesn't stop execution
 struct logpoint {
 
@@ -173,9 +178,29 @@ struct logpoint {
     // the memory slow path via g_mem_logpoint_hook.
     int kind; // enum logpoint_kind
 
-    // Log category and level for this logpoint
-    log_category_t *category;
+    // Level of each record: it passes when <= the `logpoint` class's gate
     int level;
+
+    // The logpoint as a log source (log.h): its own declared event, built
+    // from name= / kind= / field= / fields= (lp_build_event), so a view draws
+    // its records without a rule.  NULL for a watchpoint.
+    log_event_t *event;
+    log_event_t *end_event; // call=: the end of the call's span (its own site)
+    char *name; // name=: the event's name ("logpoint" when not given)
+    int ev_kind; // kind=: LOG_INSTANT / LOG_STATE / LOG_COUNTER
+    char *value_field; // field=: the field holding a state's or counter's value
+    int n_user; // fields=: user fields, each a fire-time template
+    char *user_names[LP_USER_FIELDS_MAX];
+    char *user_tmpls[LP_USER_FIELDS_MAX];
+    uint32_t sample; // sample=: keep every Nth hit (0/1: every hit)
+    bool call; // call=: a pc logpoint that also records the function's return
+
+    // Calls in flight (call=): the return address each waits for, and its span
+    int n_calls;
+    struct {
+        uint32_t ret; // return address
+        uint32_t span; // the begin's span id
+    } calls[LP_CALLS_MAX];
 
     // Optional message to display when hit
     char *message;
@@ -415,7 +440,7 @@ static bool eval_breakpoint_condition(const char *expr) {
 }
 
 // Set a logpoint at the specified address range (end_addr == addr for single address)
-static logpoint_t *set_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr, log_category_t *category, int level) {
+static logpoint_t *set_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr, int level) {
 
     logpoint_t *lp = calloc(1, sizeof(logpoint_t));
 
@@ -426,7 +451,6 @@ static logpoint_t *set_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr
     lp->end_addr = end_addr;
     lp->space = ADDR_SPACE_LOGICAL;
     lp->kind = LP_KIND_PC;
-    lp->category = category;
     lp->level = level;
     lp->hit_count = 0;
     lp->message = NULL;
@@ -483,7 +507,7 @@ static struct object *make_watchpoint_object(logpoint_t *lp);
 // The installer behind set_memory_logpoint and the watchpoint add: `stops`
 // makes the entry a watchpoint (its own entry class, the stopping hook path).
 static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr, addr_space_t space,
-                                           int kind, log_category_t *category, int level, bool stops) {
+                                           int kind, int level, bool stops) {
     // calloc, so has_phys / has_phys_pages start clear ("no physical
     // range"), matching set_logpoint.  This used to malloc and then assign
     // 14 of the 16 fields by hand, leaving the physical range as heap garbage.
@@ -494,7 +518,6 @@ static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32
     lp->end_addr = end_addr;
     lp->space = space;
     lp->kind = kind;
-    lp->category = category;
     lp->level = level;
     lp->hit_count = 0;
     lp->message = NULL;
@@ -569,8 +592,8 @@ static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32
 
 // Install a memory logpoint (write/read/rw) that logs rather than stops
 static logpoint_t *set_memory_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr, addr_space_t space, int kind,
-                                       log_category_t *category, int level) {
-    return install_memory_logpoint(debug, addr, end_addr, space, kind, category, level, false);
+                                       int level) {
+    return install_memory_logpoint(debug, addr, end_addr, space, kind, level, false);
 }
 
 // Render a logpoint's `message=` template: the shell spelling (`$value`,
@@ -612,6 +635,239 @@ static void format_logpoint_message(char *buf, size_t buf_size, const char *msg,
 }
 
 // ============================================================================
+// Logpoints as log sources
+// ============================================================================
+
+// A logpoint's records come from its entry (machine.debug.logpoints[n], class
+// `logpoint`), whose gate each logpoint's own level is compared against; the
+// screen's (frames) from machine.screen.  A logpoint is itself the request to
+// record, so its gate passes every level until log.set lowers it.
+LOG_GATE(logpoint, .level = LOG_LEVEL_ALL, .default_level = LOG_LEVEL_ALL);
+LOG_GATE(screen);
+
+// The access that fired a logpoint
+enum { LP_ACCESS_EXEC = 0, LP_ACCESS_READ, LP_ACCESS_WRITE, LP_ACCESS_RETURN };
+static const char *const lp_access_names[] = {"exec", "read", "write", "return", NULL};
+
+// The intrinsic fields every logpoint record carries, before the user's
+#define LP_INTRINSIC 5
+
+// True when this hit makes a record: one compare against the gate, then the
+// sample= count
+static bool lp_record_on(logpoint_t *lp) {
+    if (!lp->event || lp->level > log_gate_logpoint.level)
+        return false;
+    if (lp->sample > 1 && (lp->hit_count % lp->sample) != 1)
+        return false;
+    return true;
+}
+
+// The function's return address at a pc logpoint's hit: on 68K the long at
+// (A7) on entry, on PowerPC the link register
+static uint32_t lp_return_address(void) {
+    config_t *running = system_running();
+    if (running && running->ppc)
+        return ppc_get_lr(running->ppc);
+    if (running && running->cpu)
+        return memory_debug_read_uint32(cpu_get_an(running->cpu, 7));
+    return 0;
+}
+
+// Builds the logpoint's event declaration: the intrinsic fields, then
+// message, then the user's; its kind and value field from kind= / field=
+static bool lp_build_event(logpoint_t *lp) {
+    log_event_t *ev = calloc(1, sizeof *ev);
+    if (!ev)
+        return false;
+    ev->gate = &log_gate_logpoint;
+    ev->name = lp->name ? lp->name : "logpoint";
+    ev->level = lp->level;
+    ev->kind = (uint8_t)(lp->call ? LOG_BEGIN : lp->ev_kind);
+    ev->value = lp->value_field;
+    ev->site = (log_site_t){__FILE__, __LINE__, NULL, 0, 0};
+    int n = 0;
+    ev->fields[n++] = (log_field_t){.name = "access", .type = LOG_FT_ENUM, .width = 4, .names = lp_access_names};
+    ev->fields[n++] = (log_field_t){.name = "addr", .type = LOG_FT_U32, .width = 4, .flags = LOG_FF_HEX};
+    ev->fields[n++] = (log_field_t){.name = "value", .type = LOG_FT_U32, .width = 4, .flags = LOG_FF_HEX};
+    ev->fields[n++] = (log_field_t){.name = "size", .type = LOG_FT_U32, .width = 1};
+    ev->fields[n++] = (log_field_t){.name = "pc", .type = LOG_FT_U32, .width = 4, .flags = LOG_FF_HEX};
+    ev->fields[n++] = (log_field_t){.name = "message", .type = LOG_FT_STR};
+    for (int i = 0; i < lp->n_user && n < LOG_EVENT_MAX_FIELDS; i++)
+        ev->fields[n++] = (log_field_t){.name = lp->user_names[i], .type = LOG_FT_STR};
+    ev->nfields = (uint8_t)n;
+    // The text: the message when there is one, else the access; then the
+    // user fields as key=value
+    char tmpl[512];
+    size_t o = 0;
+    if (lp->message)
+        o += (size_t)snprintf(tmpl + o, sizeof tmpl - o, "{message}");
+    else if (lp->kind == LP_KIND_PC)
+        o += (size_t)snprintf(tmpl + o, sizeof tmpl - o, "{access} {addr}");
+    else
+        o += (size_t)snprintf(tmpl + o, sizeof tmpl - o, "{access} {addr}.{size} value={value} pc={pc}");
+    for (int i = 0; i < lp->n_user && o < sizeof tmpl; i++)
+        o += (size_t)snprintf(tmpl + o, sizeof tmpl - o, " %s={%s}", lp->user_names[i], lp->user_names[i]);
+    ev->tmpl = strdup(tmpl);
+    ev->site.fmt = ev->tmpl;
+    lp->event = ev;
+    log_event_register(ev);
+    if (lp->call) {
+        // The return: the same fields, as the span's end
+        log_event_t *end = malloc(sizeof *end);
+        if (!end)
+            return false;
+        *end = *ev;
+        end->next = NULL;
+        end->kind = LOG_END;
+        end->tmpl = strdup("return {addr}");
+        end->site = (log_site_t){__FILE__, __LINE__, end->tmpl, 0, 0};
+        lp->end_event = end;
+        log_event_register(end);
+    }
+    return ev->tmpl != NULL;
+}
+
+// Frees the logpoint's event and its declaration strings
+static void lp_free_event(logpoint_t *lp) {
+    if (lp->event) {
+        log_event_unregister(lp->event);
+        free((char *)lp->event->tmpl);
+        free(lp->event);
+        lp->event = NULL;
+    }
+    if (lp->end_event) {
+        log_event_unregister(lp->end_event);
+        free((char *)lp->end_event->tmpl);
+        free(lp->end_event);
+        lp->end_event = NULL;
+    }
+    free(lp->name);
+    free(lp->value_field);
+    for (int i = 0; i < lp->n_user; i++) {
+        free(lp->user_names[i]);
+        free(lp->user_tmpls[i]);
+    }
+    lp->n_user = 0;
+}
+
+static void format_logpoint_message(char *buf, size_t buf_size, const char *msg, uint32_t addr, uint32_t value,
+                                    unsigned size);
+static void free_logpoint_now(logpoint_t *lp);
+
+// Logpoint hits being handled (nesting depth), and the logpoints deleted
+// meanwhile.  A hit's templates run Lua, which may delete logpoints --
+// the one firing included (machine.debug.logpoints.clear() in a message) --
+// while the hit still uses its event, entry object and list links; those
+// are freed once the outermost hit is done.
+static int s_lp_hold;
+static logpoint_t *s_lp_deferred;
+
+// Begins handling logpoint hits: deletions are deferred until lp_release
+static void lp_hold(void) {
+    s_lp_hold++;
+}
+
+// Ends handling logpoint hits; the outermost frees what was deleted meanwhile
+static void lp_release(void) {
+    if (--s_lp_hold > 0)
+        return;
+    while (s_lp_deferred) {
+        logpoint_t *lp = s_lp_deferred;
+        s_lp_deferred = lp->next;
+        free_logpoint_now(lp);
+    }
+}
+
+// Emits one record of the logpoint: the intrinsic fields, the message and
+// the user fields expanded now.  `span`/`parent` as log_event_emitv; returns
+// the span of a call's begin.  The templates may edit the logpoint list, so
+// everything is copied out of `lp` first.
+static uint32_t lp_emit(logpoint_t *lp, int access, uint32_t addr, uint32_t value, unsigned size, uint32_t span,
+                        int kind_override) {
+    (void)kind_override;
+    lp_hold(); // the templates may delete lp: its event and object outlive this record
+    log_event_t *ev = access == LP_ACCESS_RETURN ? lp->end_event : lp->event;
+    struct object *src = lp->entry_object;
+    int level = lp->level;
+    int n_user = lp->n_user;
+    // A call's return evaluates nothing: its begin carries the message and
+    // the fields, which read the arguments at the call (at the return they
+    // would read whatever the stack holds then)
+    bool ret = access == LP_ACCESS_RETURN;
+    char *msg = lp->message && !ret ? strdup(lp->message) : NULL;
+    char *tmpls[LP_USER_FIELDS_MAX] = {0};
+    for (int i = 0; i < n_user && !ret; i++)
+        tmpls[i] = strdup(lp->user_tmpls[i]);
+    const cpu_debug_if_t *dif = system_cpu_debug_if();
+    uint32_t pc = dif ? dif->get_pc(dif->ctx) : 0;
+
+    log_fval_t vals[LOG_EVENT_MAX_FIELDS];
+    memset(vals, 0, sizeof vals);
+    vals[0].u = (uint64_t)access;
+    vals[1].u = addr;
+    vals[2].u = value & access_width_mask(size ? size : 4);
+    vals[3].u = size;
+    vals[4].u = pc;
+    char texts[1 + LP_USER_FIELDS_MAX][256];
+    texts[0][0] = '\0';
+    if (msg)
+        format_logpoint_message(texts[0], sizeof texts[0], msg, addr, value, size);
+    vals[LP_INTRINSIC].s = texts[0];
+    vals[LP_INTRINSIC].len = strlen(texts[0]);
+    for (int i = 0; i < n_user; i++) {
+        texts[1 + i][0] = '\0';
+        if (tmpls[i])
+            format_logpoint_message(texts[1 + i], sizeof texts[1 + i], tmpls[i], addr, value, size);
+        vals[LP_INTRINSIC + 1 + i].s = texts[1 + i];
+        vals[LP_INTRINSIC + 1 + i].len = strlen(texts[1 + i]);
+    }
+    uint32_t out = 0;
+    if (!ev)
+        ;
+    else if (access == LP_ACCESS_RETURN)
+        log_event_emitv(ev, src, span, 0, level, vals); // the call's end
+    else
+        out = log_event_emitv(ev, src, 0, 0, level, vals);
+    free(msg);
+    for (int i = 0; i < n_user; i++)
+        free(tmpls[i]);
+    lp_release();
+    return out;
+}
+
+// Ends the call spans whose function returned to `pc`
+static void lp_check_returns(debug_t *debug, uint32_t pc) {
+    int pending = 0;
+    lp_hold(); // the walk survives a template deleting logpoints
+    for (logpoint_t *lp = debug->pc_logpoints; lp; lp = lp->kind_next) {
+        for (int i = lp->n_calls - 1; i >= 0; i--) {
+            if (lp->calls[i].ret != pc)
+                continue;
+            uint32_t span = lp->calls[i].span;
+            // Drop this call and any deeper one that never returned here
+            lp->n_calls = i;
+            if (lp->event && lp->level <= log_gate_logpoint.level) {
+                int id = lp->id;
+                lp_emit(lp, LP_ACCESS_RETURN, pc, 0, 0, span, 0);
+                // The templates may edit the list: recount from the start
+                if (!lp_list_by_id(debug->logpoints, id, DP_ANY)) {
+                    lp_release();
+                    pending = 0;
+                    for (logpoint_t *q = debug->pc_logpoints; q; q = q->kind_next)
+                        pending += q->n_calls;
+                    debug->lp_calls_pending = pending;
+                    return;
+                }
+            }
+            break;
+        }
+        pending += lp->n_calls;
+    }
+    debug->lp_calls_pending = pending;
+    lp_release();
+}
+
+// ============================================================================
 // Exception trace ring
 // ============================================================================
 
@@ -620,14 +876,55 @@ static void format_logpoint_message(char *buf, size_t buf_size, const char *msg,
 static exc_trace_entry_t s_exc_trace_ring[EXC_TRACE_RING_SIZE];
 static uint32_t s_exc_trace_head = 0; // next write slot
 static uint64_t s_exc_trace_count = 0; // total events ever recorded
-static log_category_t *s_exc_trace_category = NULL; // lazily registered
 
-// Return the exceptions category (lazy init).  Level = 0 means "ring only,
-// no streaming"; level >= 1 enables streaming via the standard log pipeline.
-static log_category_t *exc_trace_get_category(void) {
-    if (!s_exc_trace_category)
-        s_exc_trace_category = log_register_category("exceptions");
-    return s_exc_trace_category;
+// The exception events (log.h): one per CPU class, the same fields, so a
+// record is the CPU's and `log.set class=m68030 level=3` turns them on.  The
+// 68K form carries the A-trap's name for a line-1010 exception, the
+// PowerPC's its SRR0, DAR and MSR.  The text names the frame format, the
+// access and the fault address only for a bus or address error, whose frame
+// carries them (`fault`, empty otherwise); the fields are always there.
+#define EXC_68K_EVENT(var, gate)                                                                                       \
+    LOG_EVENT(var, gate, 3, "exception", LOG_INSTANT,                                                                  \
+              "vec={vector} {name}{fault} pc={pc} saved_pc={saved_pc} sr={sr} vbr={vbr}", F_X16(vector), F_STR(name),  \
+              F_X8(fmt), F_STR(rw), F_X32(addr), F_X32(pc), F_X32(saved_pc), F_X16(sr), F_X32(vbr),                    \
+              F_BOOL(double_fault), F_STR(fault))
+EXC_68K_EVENT(exc_ev_68000, m68000)
+EXC_68K_EVENT(exc_ev_68020, m68020)
+EXC_68K_EVENT(exc_ev_68030, m68030)
+EXC_68K_EVENT(exc_ev_68040, m68040)
+// The interrupt level the CPU sees, as a state: 0-7 on a 68K, the external
+// interrupt line (0 or 1) on a PowerPC
+#define IRQ_EVENT(var, gate)                                                                                           \
+    LOG_EVENT_EX(var, gate, 3, "irq", LOG_STATE,                                                                       \
+                 (.value = "level", .doc = "The interrupt level the CPU sees changed"), "irq {level}", F_U8(level))
+IRQ_EVENT(irq_ev_68000, m68000)
+IRQ_EVENT(irq_ev_68020, m68020)
+IRQ_EVENT(irq_ev_68030, m68030)
+IRQ_EVENT(irq_ev_68040, m68040)
+IRQ_EVENT(irq_ev_ppc, ppc_cpu)
+LOG_EVENT(exc_ev_ppc, ppc_cpu, 3, "exception", LOG_INSTANT, "vec={vector} dar={dar} pc={pc} srr0={srr0} msr={msr}",
+          F_X32(vector), F_X32(dar), F_X32(pc), F_X32(srr0), F_X32(msr));
+
+// The running machine's CPU object
+static struct object *exc_cpu_object(void) {
+    node_t n = object_resolve(object_root(), "machine.cpu");
+    return node_valid(n) && !n.member ? n.obj : NULL;
+}
+
+// The 68K exception event of the running CPU's class (NULL: none matches)
+static log_event_t *exc_event_68k(struct object *cpu) {
+    const class_desc_t *c = cpu ? object_class(cpu) : NULL;
+    log_event_t *evs[] = {&exc_ev_68000, &exc_ev_68020, &exc_ev_68030, &exc_ev_68040};
+    for (int i = 0; c && i < 4; i++)
+        if (strcmp(log_gate_class(evs[i]->gate), c->name) == 0)
+            return evs[i];
+    return NULL;
+}
+
+// True when any 68K exception event is on (one compare each)
+static inline bool exc_68k_on(void) {
+    return log_event_on(&exc_ev_68000) || log_event_on(&exc_ev_68020) || log_event_on(&exc_ev_68030) ||
+           log_event_on(&exc_ev_68040);
 }
 
 // Write one ring entry; the fields are in the 68K roles (see debug.h for
@@ -655,29 +952,56 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
                       uint32_t vbr, uint16_t sr, uint16_t format_frame, int double_fault_kind) {
     exc_trace_push(EXC_ARCH_M68K, vector, faulting_pc, saved_pc, fault_addr, rw, vbr, sr, format_frame,
                    double_fault_kind);
-    // Stream to the log pipeline if the exceptions category is enabled.
-    // The LOG_WITH macro short-circuits when level > threshold, so this adds
-    // only a single memory load + branch when streaming is off.
-    log_category_t *cat = exc_trace_get_category();
+    // A record of the CPU's exception event, when its class's gate is on:
+    // four compares when every gate is off.
+    if (!exc_68k_on())
+        return;
+    struct object *cpu = exc_cpu_object();
+    log_event_t *ev = exc_event_68k(cpu);
+    if (!ev || !log_event_on(ev))
+        return;
     // Line 1010 ($028) is the OS call interface, so decode the trap word at the
-    // faulting PC: with the category enabled the stream then reads as a Toolbox
-    // /OS call trace instead of a wall of identical vector numbers.  Only done
-    // when streaming is on — the read is a debug-path memory access.
+    // faulting PC: the stream then reads as a Toolbox/OS call trace instead of
+    // a wall of identical vector numbers.
     const char *trap_name = "";
     char trap_buf[8];
-    if (vector == 0x028 && log_get_level(cat) >= 1 && debug_mac_naming_active())
+    if (vector == 0x028 && debug_mac_naming_active())
         trap_name = debug_mac_atrap_name(memory_debug_read_uint16(faulting_pc), trap_buf, sizeof(trap_buf));
-    LOG_WITH(cat, 1, "[EXC] vec=$%03X %s fmt=$%X rw=%s addr=$%08X pc=$%08X saved_pc=$%08X sr=$%04X vbr=$%08X%s", vector,
-             trap_name, format_frame, rw ? "R" : "W", fault_addr, faulting_pc, saved_pc, sr, vbr,
-             double_fault_kind ? "  [DOUBLE FAULT]" : "");
+    // Bus error ($008) and address error ($00C) frames carry the access
+    char fault[64] = "";
+    if (vector == 0x008 || vector == 0x00C)
+        snprintf(fault, sizeof fault, " fmt=$%X rw=%s addr=$%08X", (unsigned)format_frame, rw ? "R" : "W",
+                 (unsigned)fault_addr);
+    log_event_emit(ev, cpu, 0, 0, (unsigned)vector, trap_name, (unsigned)format_frame, rw ? "R" : "W",
+                   (unsigned)fault_addr, (unsigned)faulting_pc, (unsigned)saved_pc, (unsigned)sr, (unsigned)vbr,
+                   double_fault_kind != 0, fault);
+}
+
+void debug_irq_level(uint32_t level) {
+    if (!(log_event_on(&irq_ev_68000) || log_event_on(&irq_ev_68020) || log_event_on(&irq_ev_68030) ||
+          log_event_on(&irq_ev_68040)))
+        return;
+    struct object *cpu = exc_cpu_object();
+    const class_desc_t *c = cpu ? object_class(cpu) : NULL;
+    log_event_t *evs[] = {&irq_ev_68000, &irq_ev_68020, &irq_ev_68030, &irq_ev_68040};
+    for (int i = 0; c && i < 4; i++)
+        if (strcmp(log_gate_class(evs[i]->gate), c->name) == 0) {
+            log_event(evs[i], cpu, (unsigned)level);
+            return;
+        }
+}
+
+void debug_irq_level_ppc(struct object *cpu, uint32_t level) {
+    log_event(&irq_ev_ppc, cpu, (unsigned)level);
 }
 
 // The PowerPC exception entry: MSR goes in the vbr slot, DAR in fault_addr
 // and the vector offset in format_frame, and the entry dumps in PPC form.
 void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr) {
     exc_trace_push(EXC_ARCH_PPC, vector, resume_pc, srr0, dar, 0, msr, 0, (uint16_t)vector, 0);
-    LOG_WITH(exc_trace_get_category(), 1, "[EXC] vec=$%05X dar=$%08X pc=$%08X srr0=$%08X msr=$%08X", vector, dar,
-             resume_pc, srr0, msr);
+    if (log_event_on(&exc_ev_ppc))
+        log_event_emit(&exc_ev_ppc, exc_cpu_object(), 0, 0, (unsigned)vector, (unsigned)dar, (unsigned)resume_pc,
+                       (unsigned)srr0, (unsigned)msr);
 }
 
 // Dump the exception trace ring buffer (most recent EXC_TRACE_RING_SIZE entries)
@@ -812,25 +1136,16 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
             }
             continue;
         }
-        char formatted[256];
-        if (lp->message) {
-            // The template may edit the logpoint list: keep what the log
-            // line needs, then re-find this entry before walking on.
-            int id = lp->id;
-            log_category_t *category = lp->category;
-            int level = lp->level;
-            format_logpoint_message(formatted, sizeof(formatted), lp->message, addr, value, size);
-            LOG_WITH(category, level, "logpoint %s $%08X.%c value=$%0*X: %s", is_write ? "WRITE" : "READ", addr,
-                     access_width_letter(size), (int)(size * 2), value, formatted);
-            lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
-            if (!lp)
-                return;
-        } else {
-            const cpu_debug_if_t *dif = system_cpu_debug_if();
-            uint32_t pc = dif ? dif->get_pc(dif->ctx) : 0;
-            LOG_WITH(lp->category, lp->level, "logpoint %s $%08X.%c value=$%0*X pc=$%08X", is_write ? "WRITE" : "READ",
-                     addr, access_width_letter(size), (int)(size * 2), value, pc);
-        }
+        // The record: one compare against the logpoint gate, then the
+        // sample count, then the templates
+        if (!lp_record_on(lp))
+            continue;
+        int id = lp->id;
+        lp_emit(lp, is_write ? LP_ACCESS_WRITE : LP_ACCESS_READ, addr, value, size, 0, 0);
+        // The templates may edit the logpoint list: re-find this entry
+        lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
+        if (!lp)
+            return;
     }
 }
 
@@ -1052,22 +1367,26 @@ int debug_break_and_trace(void) {
         }
         if (hit) {
             lp->hit_count++;
-            if (lp->message) {
-                // As in the memory hook: the template may edit the list
-                int id = lp->id;
-                log_category_t *category = lp->category;
-                int level = lp->level;
-                char formatted[256];
-                format_logpoint_message(formatted, sizeof(formatted), lp->message, current_pc, 0, 0);
-                LOG_WITH(category, level, "logpoint $%08X: %s", current_pc, formatted);
-                lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
-                if (!lp)
-                    break;
-            } else {
-                LOG_WITH(lp->category, lp->level, "logpoint hit at $%08X (hit count: %u)", current_pc, lp->hit_count);
+            if (!lp_record_on(lp))
+                continue;
+            int id = lp->id;
+            uint32_t span = lp_emit(lp, LP_ACCESS_EXEC, current_pc, 0, 0, 0, 0);
+            // The templates may edit the list: re-find this entry
+            lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
+            if (!lp)
+                break;
+            // A call span: remember where the function returns to
+            if (lp->call && span && lp->n_calls < LP_CALLS_MAX) {
+                lp->calls[lp->n_calls].ret = lp_return_address();
+                lp->calls[lp->n_calls].span = span;
+                lp->n_calls++;
+                debug->lp_calls_pending++;
             }
         }
     }
+    // Calls in flight: their returns end their spans
+    if (debug->lp_calls_pending)
+        lp_check_returns(debug, current_pc);
 
     if (debug->trace_buffer) {
         // Standard ring buffer: advance tail past the slot we're about to
@@ -1718,8 +2037,8 @@ void debug_set_prompt_default(bool enabled) {
 // Logpoint management (IMP-604)
 // ============================================================================
 
-// Helper: free one logpoint node, releasing memory-logpoint page refcounts too
-static void free_logpoint(logpoint_t *lp) {
+// Frees one logpoint node, releasing memory-logpoint page refcounts too
+static void free_logpoint_now(logpoint_t *lp) {
     if (!lp)
         return;
     if (lp->kind != LP_KIND_PC) {
@@ -1739,7 +2058,21 @@ static void free_logpoint(logpoint_t *lp) {
     }
     if (lp->message)
         free(lp->message);
+    lp_free_event(lp);
     free(lp);
+}
+
+// Frees one unlinked logpoint node, or, while a hit is being handled, queues
+// it until that hit is done (lp_release)
+static void free_logpoint(logpoint_t *lp) {
+    if (!lp)
+        return;
+    if (s_lp_hold > 0) {
+        lp->next = s_lp_deferred;
+        s_lp_deferred = lp;
+        return;
+    }
+    free_logpoint_now(lp);
 }
 
 // Delete the logpoint or watchpoint with this sparse stable id; false if
@@ -2237,18 +2570,27 @@ static DEF_GETTER(lpe_attr_kind) {
         return val_err("logpoint has unknown kind %d", idx);
     return val_enum(idx, names, (int)(sizeof(names) / sizeof(names[0])));
 }
+static const char *const lp_kind_values[4];
+
+// The record kind (kind=): instant, state or counter
+static DEF_GETTER(lpe_attr_record_kind) {
+    logpoint_t *lp = lp_from(self);
+    if (!lp)
+        return val_err("logpoint detached");
+    int idx = lp->ev_kind == LOG_STATE ? 1 : lp->ev_kind == LOG_COUNTER ? 2 : 0;
+    return val_enum(idx, lp_kind_values, 3);
+}
 static DEF_GETTER(lpe_attr_level) {
     logpoint_t *lp = lp_from(self);
     if (!lp)
         return val_err("logpoint detached");
     return val_int(lp->level);
 }
-static DEF_GETTER(lpe_attr_category) {
+static DEF_GETTER(lpe_attr_name) {
     logpoint_t *lp = lp_from(self);
     if (!lp)
         return val_err("logpoint detached");
-    const char *n = lp->category ? log_category_name(lp->category) : NULL;
-    return val_str(n ? n : "");
+    return val_str(lp->name ? lp->name : "logpoint");
 }
 static DEF_GETTER(lpe_attr_message) {
     logpoint_t *lp = lp_from(self);
@@ -2292,17 +2634,21 @@ static const member_t lp_entry_members[] = {
      .doc = "Last address of the watched range, inclusive; equals `addr` for a single address",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = lpe_attr_end_addr, .set = NULL}},
     {.kind = MK_ATTR,
+     .name = "mode",
+     .doc = "What triggers it (the mode= argument): \"pc\" on execution, or \"read\"/\"write\"/\"rw\" on a data "
+            "access", .attr = {.type = VK_ENUM, .get = lpe_attr_kind, .set = NULL}},
+    {.kind = MK_ATTR,
      .name = "kind",
-     .doc = "What triggers it: \"pc\" on execution, or \"read\"/\"write\"/\"rw\" on a data access",
-     .attr = {.type = VK_ENUM, .get = lpe_attr_kind, .set = NULL}},
+     .doc = "What its records are (the kind= argument): \"instant\", \"state\" or \"counter\"",
+     .attr = {.type = VK_ENUM, .get = lpe_attr_record_kind, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "Log level each fire is emitted at",
      .attr = {.type = VK_INT, .get = lpe_attr_level, .set = NULL}},
     {.kind = MK_ATTR,
-     .name = "category",
-     .doc = "Log category each fire is emitted under",
-     .attr = {.type = VK_STRING, .get = lpe_attr_category, .set = NULL}},
+     .name = "name",
+     .doc = "The records' event name (name=); \"logpoint\" when not given",
+     .attr = {.type = VK_STRING, .get = lpe_attr_name, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "message",
      .doc = "Fire-time template; $value/$addr/$size bind per fire. Empty = the default one-line report",
@@ -2565,19 +2911,39 @@ static DEF_METHOD(lp_method_add) {
 
     const char *message = (argc > 4 && argv[4].kind == VK_STRING && argv[4].s && argv[4].s[0]) ? argv[4].s : NULL;
 
-    int level = 0;
+    // A hit is one record per event: level 3 unless given (0 would read as an error)
+    int level = 3;
     if (argc > 5) {
         bool ok = false;
         int64_t lv = val_as_i64(&argv[5], &ok);
         if (ok)
             level = (int)lv;
-        if (level < 0)
-            return val_err("logpoints.add: level must be >= 0");
+        if (level < 0 || level > LOG_LEVEL_ALL)
+            return val_err("logpoints.add: level must be 0..%d", LOG_LEVEL_ALL);
     }
 
-    const char *category_name = (argc > 6 && argv[6].kind == VK_STRING && argv[6].s && argv[6].s[0])
-                                    ? argv[6].s
-                                    : (kind == LP_KIND_PC ? "logpoint" : "memory");
+    const char *name = (argc > 6 && argv[6].kind == VK_STRING && argv[6].s && argv[6].s[0]) ? argv[6].s : NULL;
+
+    // kind=: how a view draws the records (instant, state, counter); field=:
+    // the field holding a state's or counter's value
+    int ev_kind = LOG_INSTANT;
+    if (argc > 9 && argv[9].kind == VK_ENUM)
+        ev_kind = argv[9].enm.idx == 1 ? LOG_STATE : argv[9].enm.idx == 2 ? LOG_COUNTER : LOG_INSTANT;
+    const char *value_field =
+        (argc > 10 && argv[10].kind == VK_STRING && argv[10].s && argv[10].s[0]) ? argv[10].s : NULL;
+    if (ev_kind != LOG_INSTANT && !value_field)
+        return val_err("logpoints.add: kind=state and kind=counter need field= (the field holding the value)");
+    uint32_t sample = 0;
+    if (argc > 12 && argv[12].kind == VK_UINT) {
+        if (argv[12].u < 1)
+            return val_err("logpoints.add: sample must be >= 1 (record every Nth hit)");
+        sample = (uint32_t)argv[12].u;
+    }
+    bool call = argc > 13 && argv[13].kind == VK_BOOL && argv[13].b;
+    if (call && kind != LP_KIND_PC)
+        return val_err("logpoints.add: call=true is for pc logpoints");
+    if (call && ev_kind != LOG_INSTANT)
+        return val_err("logpoints.add: a call span has no kind=");
 
     bool have_value_filter = false;
     uint32_t value_filter = 0;
@@ -2593,21 +2959,74 @@ static DEF_METHOD(lp_method_add) {
     addr_space_t space =
         (argc > 8 && argv[8].kind == VK_ENUM && argv[8].enm.idx == 1) ? ADDR_SPACE_PHYSICAL : ADDR_SPACE_LOGICAL;
 
-    // Every manifest category is registered at startup, so a miss is a
-    // user typo -- never hand it to log_register_category, which asserts.
-    log_category_t *category = log_get_category(category_name);
-    if (!category)
-        return val_err("logpoints.add: unknown log category '%s'", category_name);
+    // fields=: a map of name -> fire-time template
+    const value_t *fields = (argc > 11 && argv[11].kind == VK_MAP) ? &argv[11] : NULL;
+    if (fields && fields->map.len > LP_USER_FIELDS_MAX)
+        return val_err("logpoints.add: at most %d fields", LP_USER_FIELDS_MAX);
+    for (size_t i = 0; fields && i < fields->map.len; i++) {
+        const char *k = fields->map.entries[i].key;
+        static const char *const reserved[] = {"access", "addr", "value", "size", "pc", "message"};
+        for (size_t r = 0; r < sizeof reserved / sizeof reserved[0]; r++)
+            if (strcmp(k, reserved[r]) == 0)
+                return val_err("logpoints.add: field '%s' is one every logpoint record has", k);
+        if (fields->map.entries[i].val.kind != VK_STRING)
+            return val_err("logpoints.add: field '%s' must be a template string", k);
+    }
+    // The templates compile now, so a broken one is refused here rather than
+    // recorded as its error at every hit (what fails only when it runs --
+    // a nil index -- still reads as "error: ..." in its field)
+    if (message) {
+        value_t why = gs_lua_template_check(message);
+        if (why.kind == VK_ERROR) {
+            value_t r = val_err("logpoints.add: message= does not compile: %s", why.err ? why.err : "?");
+            value_free(&why);
+            return r;
+        }
+    }
+    for (size_t i = 0; fields && i < fields->map.len; i++) {
+        value_t why = gs_lua_template_check(fields->map.entries[i].val.s ? fields->map.entries[i].val.s : "");
+        if (why.kind == VK_ERROR) {
+            value_t r = val_err("logpoints.add: field '%s' does not compile: %s", fields->map.entries[i].key,
+                                why.err ? why.err : "?");
+            value_free(&why);
+            return r;
+        }
+    }
+    // field= names one of the record's fields: an intrinsic one or one of fields=
+    if (value_field) {
+        static const char *const intrinsic[] = {"addr", "value", "size", "pc"};
+        bool found = false;
+        for (size_t r = 0; r < sizeof intrinsic / sizeof intrinsic[0] && !found; r++)
+            found = strcmp(value_field, intrinsic[r]) == 0;
+        for (size_t i = 0; fields && i < fields->map.len && !found; i++)
+            found = strcmp(value_field, fields->map.entries[i].key) == 0;
+        if (!found)
+            return val_err("logpoints.add: field='%s' is not one of the logpoint's fields", value_field);
+    }
 
     logpoint_t *lp;
     if (kind == LP_KIND_PC)
-        lp = set_logpoint(debug, addr, end_addr, category, level);
+        lp = set_logpoint(debug, addr, end_addr, level);
     else
-        lp = set_memory_logpoint(debug, addr, end_addr, space, kind, category, level);
+        lp = set_memory_logpoint(debug, addr, end_addr, space, kind, level);
     if (!lp)
         return val_err("logpoints.add: allocation failed");
     if (message)
         lp->message = strdup(message);
+    lp->name = name ? strdup(name) : NULL;
+    lp->ev_kind = ev_kind;
+    lp->value_field = value_field ? strdup(value_field) : NULL;
+    lp->sample = sample;
+    lp->call = call;
+    for (size_t i = 0; fields && i < fields->map.len; i++) {
+        lp->user_names[lp->n_user] = strdup(fields->map.entries[i].key);
+        lp->user_tmpls[lp->n_user] = strdup(fields->map.entries[i].val.s ? fields->map.entries[i].val.s : "");
+        lp->n_user++;
+    }
+    if (!lp_build_event(lp)) {
+        delete_logpoint_by_id(debug, lp->id);
+        return val_err("logpoints.add: allocation failed");
+    }
     if (have_value_filter) {
         lp->value_filter_active = true;
         lp->value_filter = value_filter;
@@ -2634,8 +3053,10 @@ static const arg_decl_t bp_add_args[] = {
      .doc = "Address space"},
 };
 
+static const char *const lp_kind_values[4] = {"instant", "state", "counter", NULL};
+
 static const value_t lp_def_mode = {.kind = VK_STRING, .s = (char *)"pc"};
-static const value_t lp_def_level = {.kind = VK_INT, .i = 0};
+static const value_t lp_def_level = {.kind = VK_INT, .i = 3};
 
 static const arg_decl_t lp_add_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "address (or range start)"},
@@ -2663,12 +3084,12 @@ static const arg_decl_t lp_add_args[] = {
      .kind = VK_INT,
      .validation_flags = OBJ_ARG_OPTIONAL,
      .default_value = &lp_def_level,
-     .doc = "log level"},
-    {.name = "category",
+     .doc = "the level of its records (default 3)"},
+    {.name = "name",
      .kind = VK_STRING,
      .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "log category",
-     .default_doc = "logpoint (pc mode) or memory"},
+     .doc = "the records' event name, which names its lane (copland_task)",
+     .default_doc = "logpoint"},
     {.name = "value",
      .kind = VK_UINT,
      .validation_flags = OBJ_ARG_OPTIONAL,
@@ -2680,6 +3101,28 @@ static const arg_decl_t lp_add_args[] = {
      .enum_values = debug_space_values,
      .default_value = &def_space_logical,
      .doc = "\"logical\" or \"physical\""},
+    {.name = "kind",
+     .kind = VK_ENUM,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_kind_values,
+     .doc = "how a view draws the records: instant (a mark), state (holds until the next), counter (a graph)",
+     .default_doc = "instant"},
+    {.name = "field",
+     .kind = VK_STRING,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "kind=state/counter: the field holding the value (a fields= name, or value)"},
+    {.name = "fields",
+     .kind = VK_MAP,
+     .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_TEMPLATE,
+     .doc = "named fields, each a fire-time template: fields={task=\"${...}\"}"},
+    {.name = "sample",
+     .kind = VK_UINT,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "record every Nth hit only, N >= 1 (hit_count still counts all)"},
+    {.name = "call",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "pc logpoint at a function's entry: also record its return, as a span (call latency)"},
 };
 
 static const collection_desc_t bp_collection_entries = {
@@ -2726,7 +3169,7 @@ static const member_t lp_collection_members[] = {
      .doc = "Install a logpoint: log a message when the PC reaches addr, or when memory in [addr, end] is accessed; "
             "message is a template filled in at each fire", .method = {.result_doc = "the logpoint entry",
                 .args = lp_add_args,
-                .nargs = 9,
+                .nargs = 14,
                 .result = VK_OBJECT,
                 .fn = lp_method_add}},
     {.kind = MK_METHOD,
@@ -2808,11 +3251,8 @@ static DEF_METHOD(wp_method_add) {
     addr_space_t space =
         (argc > 4 && argv[4].kind == VK_ENUM && argv[4].enm.idx == 1) ? ADDR_SPACE_PHYSICAL : ADDR_SPACE_LOGICAL;
 
-    // The hit is printed, not logged, so the category only labels the entry.
-    log_category_t *category = log_get_category("memory");
-    if (!category)
-        category = log_register_category("memory");
-    logpoint_t *lp = install_memory_logpoint(debug, addr, end_addr, space, kind, category, 0, true);
+    // The hit is printed, not logged: a watchpoint has no event
+    logpoint_t *lp = install_memory_logpoint(debug, addr, end_addr, space, kind, 0, true);
     if (!lp)
         return val_err("watchpoints.add: allocation failed");
     return val_obj(lp->entry_object);
@@ -3341,6 +3781,19 @@ bool debug_mac_os_running(void) {
     return in_rom || in_sys_heap;
 }
 
+// The guest's cursor while Mac OS runs (debug.h)
+bool debug_mac_cursor(int *x, int *y) {
+    if (!system_memory() || !debug_mac_os_running())
+        return false;
+    uint32_t addr = debug_mac_lookup_global_address("MTemp");
+    if (!addr)
+        return false;
+    // A Point is {v, h}
+    *y = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr));
+    *x = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr + 2));
+    return true;
+}
+
 // The refusal every debug.mac method gives where the Macintosh views do
 // not apply.
 static value_t mac_not_here(const char *who) {
@@ -3592,7 +4045,21 @@ static const class_desc_t debug_mac_class = {
 struct screen {
     struct config *cfg; // the machine whose display this is
     struct object *node; // machine.screen
+    uint64_t frames; // frame-units completed since the machine was built
 };
+
+// A frame-unit completed: the screen is the one just before the next retrace
+LOG_EVENT_EX(frame_ev, screen, 3, "frame", LOG_INSTANT, (.doc = "A frame-unit ran to completion"), "frame {n}",
+             F_U64(n))
+
+void screen_frame_done(void) {
+    config_t *cfg = system_running();
+    screen_t *sc = cfg ? cfg->screen : NULL;
+    if (!sc)
+        return;
+    sc->frames++;
+    log_event(&frame_ev, sc->node, (unsigned long long)sc->frames);
+}
 
 // The display the machine's screen shows, its pixels made current; NULL
 // when the monitor is on no display.

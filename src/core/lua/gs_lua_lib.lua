@@ -216,6 +216,63 @@ function gs.contains(haystack, needle)
   return string.find(haystack, needle, 1, true) ~= nil
 end
 
+-- --- Guest structures: helpers for logpoint templates ------------------------
+--
+-- What a guest structure holds, read in one call from a template:
+-- `${gs.fourcc(value)}`, `${gs.pstr(machine.cpu.a0)}`.  Reads go through the
+-- running machine's memory, so they see what the CPU sees.
+
+-- The byte at `addr`
+local function peek_b(addr)
+  return machine.memory.peek.b(addr)
+end
+
+-- gs.fourcc(v): a 32-bit value as its four-character code ('TEXT'); a
+-- byte outside printable ASCII reads as '.'.
+function gs.fourcc(v)
+  local out = {}
+  for shift = 24, 0, -8 do
+    local c = (v >> shift) & 0xFF
+    out[#out + 1] = (c >= 0x20 and c < 0x7F) and string.char(c) or "."
+  end
+  return table.concat(out)
+end
+
+-- gs.pstr(addr [, max]): the Pascal string at `addr` (a length byte, then
+-- the characters), at most `max` (255) of them.
+function gs.pstr(addr, max)
+  local n = peek_b(addr)
+  if max and n > max then n = max end
+  local out = {}
+  for i = 1, n do
+    out[i] = string.char(peek_b(addr + i))
+  end
+  return table.concat(out)
+end
+
+-- gs.cstr(addr [, max]): the NUL-terminated string at `addr`, at most
+-- `max` (256) bytes.
+function gs.cstr(addr, max)
+  local out = {}
+  for i = 0, (max or 256) - 1 do
+    local c = peek_b(addr + i)
+    if c == 0 then break end
+    out[#out + 1] = string.char(c)
+  end
+  return table.concat(out)
+end
+
+-- gs.mem(addr [, width]): the big-endian value of `width` bytes (1, 2 or
+-- 4; default 4) at `addr`.
+function gs.mem(addr, width)
+  local w = width or 4
+  local peek = machine.memory.peek
+  if w == 1 then return peek.b(addr) end
+  if w == 2 then return peek.w(addr) end
+  if w == 4 then return peek.l(addr) end
+  error("gs.mem: width is 1, 2 or 4", 2)
+end
+
 -- gs.is_none(v): true for nil and for the gs.none a list carries in place
 -- of a VK_NONE item.
 function gs.is_none(v)
@@ -381,15 +438,39 @@ function gs.shell_template(text)
   return f
 end
 
+-- A template's error without where it was raised: "template:1: attempt
+-- to index a nil value" is "attempt to index a nil value"; a compile
+-- error's "template: " and its " in <the template as compiled>" go too.
+local function template_why(e)
+  local m, compiled = gs.errtext(e), false
+  repeat
+    local before = m
+    m = m:gsub("^[^%s:]+:%d+: ", "")
+    if m:sub(1, 10) == "template: " then m, compiled = m:sub(11), true end
+  until m == before
+  local cut = compiled and m:find(" in ", 1, true)
+  if cut then m = m:sub(1, cut - 1) end
+  return m
+end
+
+-- gs.template_check(text): nil when the shell template compiles, else why
+-- not (a syntax error; what fails only when it runs cannot be known here).
+function gs.template_check(text)
+  local ok, e = pcall(gs.shell_template, text)
+  if ok then return nil end
+  passthrough(e)
+  return template_why(e)
+end
+
 -- gs.expand(text, bindings): the shell template filled: the bindings, then
--- the globals.  A failure reads as its message.
+-- the globals.  A failure reads as "error: " and its message.
 function gs.expand(text, bindings)
   local ok, r = pcall(function()
     return gs.shell_template(text)(setmetatable(bindings or {}, { __index = _G }))
   end)
   if ok then return r end
   passthrough(r)
-  return gs.errtext(r)
+  return "error: " .. template_why(r)
 end
 
 -- --- The terminal: one line, a command or a Lua chunk ------------------------
@@ -530,10 +611,40 @@ end
 
 local LDQ, RDQ = "\226\128\156", "\226\128\157" -- the curly quotes a paste brings
 
+local arg_value
+
+-- A `{name=value, ...}` map literal whose body is `body`: a table of the
+-- values, each read as an argument is (`raw` as for the argument).
+local function map_value(body, raw)
+  local t, k = {}, 1
+  while true do
+    k = body:find("[^%s,]", k)
+    if not k then break end
+    local key = body:match("^([%a_][%w_]*)%s*=", k)
+    if not key then error("expected name=value in a {...} map argument", 0) end
+    k = body:find("%S", body:find("=", k, true) + 1)
+    if not k then error("empty value for '" .. key .. "' in a {...} map argument", 0) end
+    local v
+    v, k = arg_value(body, k, raw, true)
+    t[key] = v
+    k = body:find("%S", k)
+    if not k then break end
+    if body:sub(k, k) ~= "," then error("expected ',' or '}' after '" .. key .. "' in a {...} map argument", 0) end
+    k = k + 1
+  end
+  return t
+end
+
 -- One argument at `i`: its value and the index after it.  `raw` keeps a
 -- "..." body as typed (a template slot: the subsystem expands it later).
-local function arg_value(s, i, raw)
+-- `in_map`: inside a {...} map literal, where a bare word also ends at ','.
+function arg_value(s, i, raw, in_map)
   local c = s:sub(i, i)
+  if c == "{" then
+    local j = close_bracket(s, i, "{", "}")
+    if not j then error("expected '}' after a {...} map argument", 0) end
+    return map_value(s:sub(i + 1, j - 1), raw), j + 1
+  end
   if c == '"' then
     local j = close_dq(s, i)
     if not j then error("unterminated string literal", 0) end
@@ -569,7 +680,7 @@ local function arg_value(s, i, raw)
   end
   -- A bare word: up to whitespace, a backslash escaping the next character.
   local out, j = {}, i
-  while j <= #s and not s:sub(j, j):match("%s") do
+  while j <= #s and not s:sub(j, j):match("%s") and not (in_map and s:sub(j, j) == ",") do
     if s:sub(j, j) == "\\" and j < #s then j = j + 1 end
     out[#out + 1] = s:sub(j, j)
     j = j + 1

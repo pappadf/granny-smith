@@ -53,13 +53,82 @@
 #include <unistd.h>
 
 // Logging for this module uses the same category as appletalk.c
-LOG_USE_CATEGORY_NAME("afp");
+LOG_CLASS(atalk_afp);
+
+// Events (log.h): each AFP call is a span, inside the ASP command that
+// carried it.  `cmd` is the opcode, named from the command table;
+// `result` indexes s_afp_results (afp_result_index).
+static const char *s_afp_cmds[257]; // filled from k_afp_command_handlers; NULL-terminated
+static const char *const s_afp_results[] = {"NoErr",
+                                            "AccessDenied",
+                                            "AuthContinue",
+                                            "BadUAM",
+                                            "BadVersNum",
+                                            "BitmapErr",
+                                            "CantMove",
+                                            "DenyConflict",
+                                            "DirNotEmpty",
+                                            "DiskFull",
+                                            "EOFErr",
+                                            "FileBusy",
+                                            "FlatVol",
+                                            "ItemNotFound",
+                                            "LockErr",
+                                            "MiscErr",
+                                            "NoMoreLocks",
+                                            "NoServer",
+                                            "ObjectExists",
+                                            "ObjectNotFound",
+                                            "ParamErr",
+                                            "RangeNotLocked",
+                                            "RangeOverlap",
+                                            "SessClosed",
+                                            "UserNotAuth",
+                                            "CallNotSupported",
+                                            "ObjectTypeErr",
+                                            "TooManyFilesOpen",
+                                            "ServerGoingDown",
+                                            "CantRename",
+                                            "DirNotFound",
+                                            "IconTypeError",
+                                            "VolLocked",
+                                            "ObjectLocked",
+                                            "ContainsSharedErr",
+                                            "IDNotFound",
+                                            "IDExists",
+                                            "DiffVolErr",
+                                            "CatalogChanged",
+                                            "SameObjectErr",
+                                            "BadIDErr",
+                                            "deferred",
+                                            NULL};
+#define AFP_RESULT_DEFERRED_INDEX 41
+LOG_EVENT_EX(afp_ev_call, atalk_afp, 3, "call", LOG_BEGIN,
+             (.from = "src", .to = "dst", .doc = "An AFP call, workstation to server; ends with done"),
+             "{cmd} sess={sess} len={bytes}", F_U16(sess), F_ENUM(cmd, s_afp_cmds), F_U32(bytes), F_U8(src), F_U8(dst))
+LOG_EVENT_EX(afp_ev_done, atalk_afp, 3, "done", LOG_END,
+             (.from = "src", .to = "dst", .doc = "An AFP call's result and reply size, server to workstation"),
+             "{cmd} {result} reply={bytes}", F_U16(sess), F_ENUM(cmd, s_afp_cmds), F_ENUM(result, s_afp_results),
+             F_U32(bytes), F_U8(src), F_U8(dst))
+
+// The index of an AFP result code in s_afp_results (the code itself when
+// it is not there)
+static unsigned afp_result_index(uint32_t r) {
+    if (r == AFPERR_NoErr)
+        return 0;
+    if (r == ASP_RESULT_DEFERRED)
+        return AFP_RESULT_DEFERRED_INDEX;
+    int32_t code = (int32_t)r;
+    if (code <= -5000 && code > -5000 - (AFP_RESULT_DEFERRED_INDEX - 1))
+        return (unsigned)(1 + (-5000 - code));
+    return r;
+}
 
 // Emit a short hex dump at LOG level 2 for AFP request/response payloads
 void afp_log_hex(const char *label, const uint8_t *buf, int len) {
     // Gated: formatted only when level 2 prints (FPEnumerate calls this on
     // every request and reply)
-    log_hex(log_local_category(), 2, label ? label : "AFP hex", buf, len > 0 ? (size_t)len : 0, AFP_LOG_HEX_MAX);
+    log_hex(log_local_gate(), NULL, 2, label ? label : "AFP hex", buf, len > 0 ? (size_t)len : 0, AFP_LOG_HEX_MAX);
 }
 
 // ============================================================================
@@ -2549,6 +2618,17 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
     return (v && v->read_only) ? AFPERR_VolLocked : AFPERR_NoErr;
 }
 
+// Names the opcodes for the call events: the command table's, without "FP"
+__attribute__((constructor)) static void afp_name_commands(void) {
+    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
+        const char *n = k_afp_command_handlers[i].name;
+        s_afp_cmds[k_afp_command_handlers[i].opcode] = strncmp(n, "FP", 2) == 0 ? n + 2 : n;
+    }
+    for (int i = 0; i < 256; i++)
+        if (!s_afp_cmds[i])
+            s_afp_cmds[i] = "unknown";
+}
+
 static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
     for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++)
         if (k_afp_command_handlers[i].opcode == opcode)
@@ -2571,14 +2651,11 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
     return -1;
 }
 
-// The 2.1 calls are only legal once the session has negotiated 2.1; before
-// that the client must use its 2.0 fallbacks (AFP_21_22 result codes).
-uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
-                            int out_max, int *out_len) {
-    // The server's tables are unlocked globals: single worker thread only
-    EMU_THREAD_CHECK("afp_handle_command");
-    if (out_len)
-        *out_len = 0;
+// Runs one command (afp_handle_command, which logs it as a call).  The 2.1
+// calls are only legal once the session has negotiated 2.1; before that the
+// client must use its 2.0 fallbacks (AFP_21_22 result codes).
+static uint32_t afp_run_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
+                                int out_max, int *out_len) {
     // Handlers write their fixed-size replies without checking the room: the
     // reply buffer is never smaller than one ATP packet.  They used to check
     // it one by one, some only after acting -- FPOpenFork after opening the
@@ -2635,12 +2712,33 @@ uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *
         req.out_len = 0;
     }
     afp_count_result(opcode, result);
+    *out_len = req.out_len;
+    return result;
+}
+
+uint32_t afp_log_call_span(void) {
+    return log_event_on(&afp_ev_call) ? log_span_new() : 0;
+}
+
+uint32_t afp_handle_command(uint16_t session_id, uint8_t opcode, const uint8_t *in, int in_len, uint8_t *out,
+                            int out_max, int *out_len) {
+    // The server's tables are unlocked globals: single worker thread only
+    EMU_THREAD_CHECK("afp_handle_command");
+    // The call travels from the workstation's node to the server's, and is
+    // the outermost span: the ASP command carrying it, opened first, took
+    // its id (asp_command_call_span) and names it as parent.  So a refused
+    // command is a call too.
+    unsigned ws = asp_command_node();
+    uint32_t pre = asp_command_call_span();
+    uint32_t span =
+        log_event_span(&afp_ev_call, atalk_afp_object(), pre, pre ? 0 : atalk_log_parent(), (unsigned)session_id,
+                       (unsigned)opcode, (unsigned)in_len, ws, (unsigned)ATALK_HOST_NODE);
+    int reply_len = 0;
+    uint32_t result = afp_run_command(session_id, opcode, in, in_len, out, out_max, &reply_len);
     if (out_len)
-        *out_len = req.out_len;
-    if (result == AFPERR_NoErr)
-        LOG(3, "AFP << %s OK reply=%d", handler->name, req.out_len);
-    else
-        LOG(3, "AFP << %s ERR=0x%08X reply=%d", handler->name, result, req.out_len);
+        *out_len = reply_len;
+    log_event_end(&afp_ev_done, atalk_afp_object(), span, (unsigned)session_id, (unsigned)opcode,
+                  afp_result_index(result), (unsigned)reply_len, (unsigned)ATALK_HOST_NODE, ws);
     return result;
 }
 

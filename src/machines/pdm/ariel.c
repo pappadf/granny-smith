@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(pdm_video, .role = "display");
 
 // Monitor sense lines (the HDI-45 carries three open-collector lines A/B/C
 // with 10k pull-ups; a dumb monitor hard-wires a subset to ground and the
@@ -224,7 +224,8 @@ static void *video_construct(struct object *self, const void *params, config_t *
     v->map = cfg->memory_map;
     v->blank = calloc(1, PDM_VIDEO_MAX_BYTES);
     if (!v->blank)
-        LOG(0, "Ariel: Error: out of memory allocating the blanked raster; the screen stays live while blanked");
+        LOG_OBJ(self, 0,
+                "Ariel: Error: out of memory allocating the blanked raster; the screen stays live while blanked");
     v->stale = true;
     v->fb_node = (display_fb_node_t){.owner = v, .resolve = ariel_fb_resolve, .base = ariel_fb_base};
     v->video_node = display_attach_video_node(&v->fb_node, "Video (Ariel)");

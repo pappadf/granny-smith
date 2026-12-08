@@ -66,7 +66,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_SHARED(control, .role = "display", .classes = {"control", "platinum"});
 
 // Register indices (offset / $10) — controlfb's struct control_regs.
 #define CR_VCOUNT     0 // vertical counter (read)
@@ -152,6 +152,12 @@ static void control_fresh(tnt_control_t *c);
 // Presentation — rebuild the display descriptor from the registers
 // ============================================================
 
+// Its node: its card's (the source of its log records); NULL for the board's
+// bare clock synthesiser, which has no card.
+static struct object *control_object(const tnt_control_t *c) {
+    return c->dev ? c->dev->object : NULL;
+}
+
 // The depth the RaDACal control register (misc $20) selects.
 static uint32_t depth_bpp(const tnt_control_t *c) {
     return tnt_fb_bpp(c->rad_ctrl);
@@ -222,9 +228,9 @@ static void tnt_control_update(tnt_control_t *c) {
     // programmable timing generator -- but naming the standard timing it
     // landed on makes a misprogrammed mode line obvious in the log.
     const char *timing = display_timing_name(width, height);
-    LOG(2, "Control: mode: %ux%u%s%s %ubpp stride=%u mode_reg=%u rad_ctrl=$%02X clut=%s%s", width, height,
-        timing ? " " : "", timing ? timing : "", bpp, c->fb.display.stride, c->reg[CR_MODE], c->rad_ctrl,
-        c->fb.display.clut ? "yes" : "no", blanked ? " BLANKED" : "");
+    LOG_OBJ(control_object(c), 2, "Control: mode: %ux%u%s%s %ubpp stride=%u mode_reg=%u rad_ctrl=$%02X clut=%s%s",
+            width, height, timing ? " " : "", timing ? timing : "", bpp, c->fb.display.stride, c->reg[CR_MODE],
+            c->rad_ctrl, c->fb.display.clut ? "yes" : "no", blanked ? " BLANKED" : "");
 }
 
 // The RaDACal hardware cursor (misc $20 bit 1).  Decoded live from the
@@ -319,11 +325,12 @@ static uint64_t control_frame_ns(tnt_control_t *c) {
 static void control_log_frame(tnt_control_t *c) {
     uint64_t ns = control_frame_ns(c);
     uint64_t dot_hz = control_dot_clock_hz(c);
-    LOG(2, "Control: retrace %llu ns (%llu.%02llu Hz)%s: dot %llu Hz (p0=%u p1=%u p2=%u) htotal=%u vtotal=%u",
-        (unsigned long long)ns, (unsigned long long)(1000000000ull / ns),
-        (unsigned long long)((100000000000ull / ns) % 100u),
-        (ns == TNT_VBL_FALLBACK_NS && dot_hz == 0) ? " [fallback]" : "", (unsigned long long)dot_hz, c->clk[0],
-        c->clk[1], c->clk[2], (c->reg[CR_HPERIOD] + 2u) * 2u, c->reg[CR_VPERIOD] / 2u);
+    LOG_OBJ(control_object(c), 2,
+            "Control: retrace %llu ns (%llu.%02llu Hz)%s: dot %llu Hz (p0=%u p1=%u p2=%u) htotal=%u vtotal=%u",
+            (unsigned long long)ns, (unsigned long long)(1000000000ull / ns),
+            (unsigned long long)((100000000000ull / ns) % 100u),
+            (ns == TNT_VBL_FALLBACK_NS && dot_hz == 0) ? " [fallback]" : "", (unsigned long long)dot_hz, c->clk[0],
+            c->clk[1], c->clk[2], (c->reg[CR_HPERIOD] + 2u) * 2u, c->reg[CR_VPERIOD] / 2u);
 }
 
 static void control_vbl_event(void *source, uint64_t data) {
@@ -352,11 +359,12 @@ bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int le
     if (slave != CONTROL_I2C_CLOCK)
         return false;
     if (len < 2 || data[0] < 1u || data[0] > 3u) {
-        LOG(1, "Control: clock synthesiser write ignored (sub=$%02X len=%d)", (len >= 1) ? data[0] : 0u, len);
+        LOG_OBJ(control_object(c), 1, "Control: clock synthesiser write ignored (sub=$%02X len=%d)",
+                (len >= 1) ? data[0] : 0u, len);
         return true;
     }
     c->clk[data[0] - 1u] = data[1];
-    LOG(2, "Control: clock synthesiser p%u = %u", data[0] - 1u, data[1]);
+    LOG_OBJ(control_object(c), 2, "Control: clock synthesiser p%u = %u", data[0] - 1u, data[1]);
     if (data[0] == 3u)
         control_log_frame(c); // the third write completes the triple
     return true;
@@ -397,7 +405,7 @@ static uint32_t control_sense_read(tnt_control_t *c) {
 static uint32_t control_reg_read(tnt_control_t *c, uint32_t offset) {
     uint32_t idx = offset >> 4;
     if ((offset & 0xFu) != 0 || idx >= TNT_CONTROL_REGS) {
-        LOG(1, "Control: register read off-centre +$%03X", offset);
+        LOG_OBJ(control_object(c), 1, "Control: register read off-centre +$%03X", offset);
         return 0;
     }
     switch (idx) {
@@ -415,10 +423,10 @@ static uint32_t control_reg_read(tnt_control_t *c, uint32_t offset) {
 static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value) {
     uint32_t idx = offset >> 4;
     if ((offset & 0xFu) != 0 || idx >= TNT_CONTROL_REGS) {
-        LOG(1, "Control: register write off-centre +$%03X = $%08X", offset, value);
+        LOG_OBJ(control_object(c), 1, "Control: register write off-centre +$%03X = $%08X", offset, value);
         return;
     }
-    LOG(2, "Control: reg[%u] = $%08X", idx, value);
+    LOG_OBJ(control_object(c), 4, "Control: reg[%u] = $%08X", idx, value);
     c->reg[idx] = value;
     switch (idx) {
     case CR_START_ADDR:
@@ -702,7 +710,7 @@ static void tnt_control_rad_write(tnt_control_t *c, uint32_t offset, uint8_t val
     uint8_t idx;
     switch (offset & 0x30u) {
     case 0x20:
-        LOG(2, "Control: RaDACal misc[$%02X] = $%02X", addr, value);
+        LOG_OBJ(control_object(c), 4, "Control: RaDACal misc[$%02X] = $%02X", addr, value);
         switch (addr) {
         case 0x20:
             c->rad_ctrl = value; // depth control — geometry follows
@@ -724,14 +732,14 @@ static void tnt_control_rad_write(tnt_control_t *c, uint32_t offset, uint8_t val
         }
         break;
     case 0x10:
-        LOG(4, "Control: cursor data [%u.%u] = $%02X (pc=%08X)", addr, c->pal.crsr_seq.phase, value,
-            ppc_get_pc(c->cpu));
+        LOG_OBJ(control_object(c), 5, "Control: cursor data [%u.%u] = $%02X (pc=%08X)", addr, c->pal.crsr_seq.phase,
+                value, ppc_get_pc(c->cpu));
         tnt_dac_port_write(&c->rad, &c->pal, offset, value, &idx);
         break;
     default: // the address port, and the CLUT data port (+$30)
         if (tnt_dac_port_write(&c->rad, &c->pal, offset, value, &idx)) {
-            LOG(3, "Control: CLUT[$%02X] = %02X %02X %02X", idx, c->pal.clut[idx][0], c->pal.clut[idx][1],
-                c->pal.clut[idx][2]);
+            LOG_OBJ(control_object(c), 4, "Control: CLUT[$%02X] = %02X %02X %02X", idx, c->pal.clut[idx][0],
+                    c->pal.clut[idx][1], c->pal.clut[idx][2]);
             control_refresh_clut(c);
         }
         break;
@@ -855,7 +863,7 @@ int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_
     // built-in monitor).  The only place the strap is set: the chip's block
     // leaves it out (tnt_control_save).
     c->mon_grounded = (uint8_t)(~sense & 7u);
-    if (tnt_fb_alloc(&c->fb, cfg, "Control") != 0) {
+    if (tnt_fb_alloc(&c->fb, cfg, "Control", control_object(c)) != 0) {
         c->dev = NULL;
         return -1;
     }
@@ -910,7 +918,7 @@ bool tnt_control_check(checkpoint_t *cp, const char *path, bool vram) {
     if (!checkpoint_check_record_sizes(cp, path, sizes, vram ? 2 : 1))
         return false;
     if (checkpoint_peek_record_size(cp, &left)) {
-        LOG(0, "Error: the checkpoint's block '%s' runs past Control's records", path);
+        LOG_OBJ(NULL, 0, "Error: the checkpoint's block '%s' runs past Control's records", path);
         return false;
     }
     return true;

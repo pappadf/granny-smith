@@ -29,7 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("memory");
+LOG_USE_CLASS(memory);
 
 // instance_data on the memory node is the memory_map_t* itself.
 // Lifetime is tied to memory_map_init / memory_map_delete.

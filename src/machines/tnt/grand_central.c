@@ -55,7 +55,7 @@
 #include <stdio.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("gc");
+LOG_CLASS(grand_central, .role = "interrupt_router");
 
 // Island offsets (relative to $F3000000)
 #define OFF_INTS      0x00020u // +$20 Events / +$24 Mask / +$28 Clear / +$2C Levels
@@ -222,7 +222,7 @@ void tnt_gc_pulse_event(tnt_gc_t *gc, int n) {
 // The interrupt block is 32-bit little-endian; `value` here is the
 // little-endian register value (the dispatcher swaps at the bus edge).
 static uint32_t int_read(tnt_gc_t *gc, uint32_t offset) {
-    LOG(4, "int read +$%02X (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", offset, gc->int_events, gc->int_levels,
+    LOG(5, "int read +$%02X (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", offset, gc->int_events, gc->int_levels,
         gc->int_mask, gc->int_latch);
     switch (offset) {
     case INT_EVENTS:
@@ -234,7 +234,7 @@ static uint32_t int_read(tnt_gc_t *gc, uint32_t offset) {
     case INT_LEVELS:
         return gc->int_levels; // live, never latched
     default:
-        LOG(2, "interrupt-block read of unwired +$%02X", offset);
+        LOG(1, "interrupt-block read of unwired +$%02X", offset);
         return 0;
     }
 }
@@ -254,7 +254,7 @@ static void int_write(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
             if (gc->int_mode1)
                 gc->int_latch = 0; // the acknowledge drops the line
         }
-        LOG(3, "clear $%08X -> events $%08X (mode %d)", value, gc->int_events, gc->int_mode1);
+        LOG(4, "clear $%08X -> events $%08X (mode %d)", value, gc->int_events, gc->int_mode1);
         // The DBDMA channels (sources 0-10) hold their completion request
         // as a level until acknowledged here (tnt_dbdma_irq): the clear
         // deasserts it, which in mode 1 is itself the change the
@@ -272,14 +272,14 @@ static void int_write(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
         uint32_t newly = value & ~gc->int_mask;
         gc->int_mask = value;
         gc->int_latch |= (gc->int_events | gc->int_levels) & newly;
-        LOG(3, "mask = $%08X (pc=%08X)", value, ppc_get_pc(gc->cpu));
+        LOG(4, "mask = $%08X (pc=%08X)", value, ppc_get_pc(gc->cpu));
         break;
     }
     case INT_LEVELS:
-        LOG(2, "write to read-only Levels ($%08X) ignored", value);
+        LOG(1, "write to read-only Levels ($%08X) ignored", value);
         break;
     default:
-        LOG(2, "interrupt-block write of unwired +$%02X = $%08X", offset, value);
+        LOG(1, "interrupt-block write of unwired +$%02X = $%08X", offset, value);
         break;
     }
     tnt_gc_recompute(gc);
@@ -307,25 +307,25 @@ static uint32_t nvram_cell(uint32_t offset) {
 
 static uint8_t nvram_read(tnt_gc_t *gc, uint32_t offset) {
     if ((offset & 0xFu) != 0) {
-        LOG(2, "NVRAM data read off-centre +$%03X", offset);
+        LOG(1, "NVRAM data read off-centre +$%03X", offset);
         return 0xFF;
     }
     uint32_t idx = ((uint32_t)gc->nvram_bank * 32u + nvram_cell(offset)) % TNT_NVRAM_SIZE;
     if (idx >= 0x1300u && idx < 0x1400u)
-        LOG(4, "XPRAM read nv[$%04X] -> $%02X", idx, gc->nvram[idx]);
+        LOG(5, "XPRAM read nv[$%04X] -> $%02X", idx, gc->nvram[idx]);
     return gc->nvram[idx];
 }
 
 static void nvram_write(tnt_gc_t *gc, uint32_t offset, uint8_t value) {
     if ((offset & 0xFu) != 0) {
-        LOG(2, "NVRAM data write off-centre +$%03X = $%02X", offset, value);
+        LOG(1, "NVRAM data write off-centre +$%03X = $%02X", offset, value);
         return;
     }
     uint32_t idx = ((uint32_t)gc->nvram_bank * 32u + nvram_cell(offset)) % TNT_NVRAM_SIZE;
     if (idx >= 0x1300u && idx < 0x1400u)
-        LOG(4, "XPRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(gc->cpu));
+        LOG(5, "XPRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(gc->cpu));
     else
-        LOG(3, "NVRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(gc->cpu));
+        LOG(4, "NVRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(gc->cpu));
     gc->nvram[idx] = value;
 }
 
@@ -696,7 +696,7 @@ static void gc_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t 
     tnt_gc_t *gc = owner;
     (void)addr;
     if (!escc_aperture_write(&gc->escc_dma, gc->core.scc, win_off, value))
-        LOG(3, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
+        LOG(1, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
 // SWIM3: sixteen byte-wide registers on $10 centres (swim3.c).
@@ -755,7 +755,7 @@ static uint8_t gc_boxid_read8(void *owner, uint32_t win_off, uint32_t addr) {
     tnt_gc_t *gc = owner;
     (void)addr;
     uint8_t b = le_lane8(tnt_gc_boxid(gc), win_off);
-    LOG(3, "BoxID byte read +%u -> $%02X", win_off & 3u, b);
+    LOG(4, "BoxID byte read +%u -> $%02X", win_off & 3u, b);
     return b;
 }
 
@@ -804,7 +804,7 @@ static void gc_nvport_write(void *owner, uint32_t win_off, uint32_t addr, uint8_
     if ((win_off & 0xFu) == 0)
         gc->nvram_bank = value;
     else
-        LOG(3, "NVRAM bank-port off-centre byte +$%03X = $%02X ignored", win_off, value);
+        LOG(1, "NVRAM bank-port off-centre byte +$%03X = $%02X ignored", win_off, value);
 }
 
 // The NVRAM data window: byte j at +j*$10 of the selected bank.
@@ -888,7 +888,7 @@ static uint32_t gc_access32(tnt_gc_t *gc, uint32_t offset, bool peek) {
     if ((offset & 0x1F000u) == OFF_AWACS)
         return TNT_LE32(tnt_awacs_read32(gc->snd, offset - OFF_AWACS));
     if ((offset & 0x1F000u) == OFF_BOXID) {
-        LOG(3, "BoxID read -> $%08X", tnt_gc_boxid(gc));
+        LOG(4, "BoxID read -> $%08X", tnt_gc_boxid(gc));
         return TNT_LE32(tnt_gc_boxid(gc));
     }
     // The Network Server's GBUS blocks: Board Register 2 (a little-endian
@@ -1241,7 +1241,7 @@ static void tnt_scsi0_port_init(tnt_gc_t *gc) {
 // a store written by one model is not necessarily meaningful to another.
 void tnt_nvram_clear(tnt_gc_t *gc) {
     nvram8k_clear(object_data(gc->nvram_object));
-    LOG(1, "NVRAM cleared (battery removed)");
+    LOG(2, "NVRAM cleared (battery removed)");
 }
 
 // ============================================================

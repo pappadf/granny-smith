@@ -52,7 +52,7 @@
 // `log.set("video", N)` turns on the producers AND the consumer.
 // These five messages used to be bare printfs, so they
 // could not be levelled, filed or redirected at all.
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_CLASS(screen);
 
 // ============================================================================
 // Internal state

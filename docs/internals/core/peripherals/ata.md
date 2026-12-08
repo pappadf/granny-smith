@@ -129,8 +129,8 @@ On the G3 that is `machine.board.grackle.heathrow.ata` (`attach_hd(path,
 unit)`, `attach_cdrom(path, unit)`, unit = cell × 2 + device; each unit a
 bay, `channel[c].device[d]`, with its medium as its `image` child) and the
 back end's `machine.board.grackle.heathrow.ata.atapi` (the standard `scsi`
-class, the controller's child, its bus `atapi.bus`).  The `ata` log
-category traces commands at level 3 and packet contents and completions at
+class, the controller's child, its bus `atapi.bus`).  The `ata` class's
+log traces commands at level 3 and packet contents and completions at
 level 4.
 
 ## 5. Checkpointing

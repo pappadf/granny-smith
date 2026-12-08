@@ -57,7 +57,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("iop_scc");
+LOG_USE_SHARED(iop);
 
 // IOP Kernel commands and results, as the shipped kernel answers them (its
 // codes are one step off the 1989 ERS's: UnKnwnMsg takes -2)
@@ -195,14 +195,14 @@ static void lt_rx_frame(void *ctx, const uint8_t *frame, size_t len) {
     if (len > IOP_LT_FRAME_MAX)
         return;
     if (s->lt_rxq_count >= IOP_LT_RXQ_DEPTH) {
-        LOG(2, "SCC IOP: LocalTalk receive queue full, dropping a %zu-byte frame", len);
+        LOG_OBJ(iop->object, 1, "SCC IOP: LocalTalk receive queue full, dropping a %zu-byte frame", len);
         return;
     }
     iop_lt_frame_t *f = &s->lt_rxq[(s->lt_rxq_head + s->lt_rxq_count) % IOP_LT_RXQ_DEPTH];
     memcpy(f->buf, frame, len);
     f->len = (uint16_t)len;
     s->lt_rxq_count++;
-    LOG(4, "SCC IOP: LocalTalk rx %zu bytes %02x->%02x type %02x", len, src, dst, type);
+    LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk rx %zu bytes %02x->%02x type %02x", len, src, dst, type);
     lt_post_next(iop);
 }
 
@@ -243,10 +243,10 @@ static bool lt_write(iop_t *iop, unsigned len) {
     frame[1] = s->lt_node;
     uint8_t dst = frame[0], type = frame[2];
     if (dst != LLAP_BCAST && type < LLAP_CTL_BASE && !lt_dialog(iop, dst, s->lt_node, LLAP_RTS, LLAP_CTS)) {
-        LOG(4, "SCC IOP: LocalTalk tx to %02x: no lapCTS", dst);
+        LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk tx to %02x: no lapCTS", dst);
         return false;
     }
-    LOG(4, "SCC IOP: LocalTalk tx %u bytes %02x->%02x type %02x", len, s->lt_node, dst, type);
+    LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk tx %u bytes %02x->%02x type %02x", len, s->lt_node, dst, type);
     lt_wire_tx(iop, frame, len);
     return true;
 }
@@ -262,7 +262,7 @@ static void lt_command(iop_t *iop, uint8_t *msg) {
         s->lt_open = true;
         msg[1] = (uint8_t)(s->lt_wbuf >> 8);
         msg[2] = (uint8_t)s->lt_wbuf;
-        LOG(2, "SCC IOP: LocalTalk driver open");
+        LOG_OBJ(iop->object, 2, "SCC IOP: LocalTalk driver open");
         break;
     case LT_ENQ:
         msg[1] = 0;
@@ -276,7 +276,7 @@ static void lt_command(iop_t *iop, uint8_t *msg) {
             lt_set_node(s, node, false);
             result = LT_FAILED;
         }
-        LOG(3, "SCC IOP: LocalTalk lapENQ node %02x: %s", node, result ? "taken" : "free");
+        LOG_OBJ(iop->object, 3, "SCC IOP: LocalTalk lapENQ node %02x: %s", node, result ? "taken" : "free");
         break;
     case LT_ADD_NODE:
         msg[1] = 0;
@@ -383,7 +383,7 @@ static bool ser_command(iop_t *iop, int drv, int box, uint8_t *msg) {
         if (s->ser_open[drv])
             scc_port_tx_bytes(iop_scc_chip(iop), (unsigned)drv, &iop->ram[s->ser_wbuf[drv]], len);
         msg[0] = s->ser_open[drv] ? KERN_NO_ERR : KERN_ERROR;
-        LOG(4, "SCC IOP: serial %c write %u bytes", 'A' + drv, len);
+        LOG_OBJ(iop->object, 3, "SCC IOP: serial %c write %u bytes", 'A' + drv, len);
         return true;
     }
     default:
@@ -396,15 +396,15 @@ static bool ser_command(iop_t *iop, int drv, int box, uint8_t *msg) {
             msg[11] = (uint8_t)SER_WBUF_SIZE;
             msg[12] = (uint8_t)(s->ser_stats[drv] >> 8);
             msg[13] = (uint8_t)s->ser_stats[drv];
-            LOG(2, "SCC IOP: serial driver %c open", 'A' + drv);
+            LOG_OBJ(iop->object, 2, "SCC IOP: serial driver %c open", 'A' + drv);
             break;
         case SER_CLOSE:
             ser_release_read(iop, drv);
             s->ser_open[drv] = false;
-            LOG(2, "SCC IOP: serial driver %c closed", 'A' + drv);
+            LOG_OBJ(iop->object, 2, "SCC IOP: serial driver %c closed", 'A' + drv);
             break;
         default: // control: the settings have no effect on a byte stream
-            LOG(4, "SCC IOP: serial %c control $%02x", 'A' + drv, msg[2]);
+            LOG_OBJ(iop->object, 3, "SCC IOP: serial %c control $%02x", 'A' + drv, msg[2]);
             break;
         }
         msg[0] = KERN_NO_ERR;
@@ -496,7 +496,7 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
             // port, only.
             if (image_is_localtalk(iop)) {
                 if (drv != DRIVER_B) {
-                    LOG(2, "SCC IOP: LocalTalk on channel A is not modelled");
+                    LOG_OBJ(iop->object, 1, "SCC IOP: LocalTalk on channel A is not modelled");
                     result = KERN_ERROR;
                     break;
                 }
@@ -508,9 +508,9 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
                 s->ser_read_waiting[drv] = false;
                 ser_place_buffers(iop, drv);
             }
-            LOG(2, "SCC IOP: %s driver %c initialised ($%04x-$%04x)",
-                s->driver_kind[drv] == IOP_DRIVER_LOCALTALK ? "LocalTalk" : "serial", 'A' + drv, iop->dl_lo,
-                iop->dl_hi);
+            LOG_OBJ(iop->object, 2, "SCC IOP: %s driver %c initialised ($%04x-$%04x)",
+                    s->driver_kind[drv] == IOP_DRIVER_LOCALTALK ? "LocalTalk" : "serial", 'A' + drv, iop->dl_lo,
+                    iop->dl_hi);
             break;
         case KERN_BYPASS:
             if (drv) { // on
@@ -544,7 +544,7 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
         }
     }
     msg[0] = result;
-    LOG(3, "SCC IOP: kernel cmd $%02x drv %u client $%02x -> $%02x", cmd, drv, client, result);
+    LOG_OBJ(iop->object, 3, "SCC IOP: kernel cmd $%02x drv %u client $%02x -> $%02x", cmd, drv, client, result);
 }
 
 // ============================================================================
@@ -563,7 +563,7 @@ static void iop_scc_on_run_start(iop_t *iop) {
     lt_close(iop);
     memset(&iop->scc, 0, sizeof(iop->scc));
     iop->scc.bypass_client = KERN_RESET_OWNER;
-    LOG(2, "SCC IOP: firmware started, bypass mode enabled");
+    LOG_OBJ(iop->object, 2, "SCC IOP: firmware started, bypass mode enabled");
 }
 
 // On host-kick: the firmware's $0521 handler.  Walk XmtMsg for requests
@@ -575,7 +575,7 @@ static void iop_scc_on_host_kick(iop_t *iop) {
         if (state != NewMsgSent)
             continue;
         uint8_t *msg = &iop->ram[IOPMsgPayload(IOPXmtMsgBase, slot)];
-        LOG(4, "SCC IOP: XmtMsg[%d] req=$%02x $%02x $%02x", slot, msg[0], msg[1], msg[2]);
+        LOG_OBJ(iop->object, 4, "SCC IOP: XmtMsg[%d] req=$%02x $%02x $%02x", slot, msg[0], msg[1], msg[2]);
         if (slot == KERN_SLOT) {
             kernel_command(iop, msg);
         } else {

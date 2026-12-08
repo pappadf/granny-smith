@@ -127,6 +127,7 @@ Lua's own `string`, `table`, `math`, `utf8`, `coroutine`, `luadebug` and the
 | `gs.template(s)` | the compiled template, a function of an environment table |
 | `gs.bytes(v, w)` | a bytes value, big-endian; `gs.bytes("…")` the string's bytes |
 | `gs.hex(v [, width])`, `gs.contains(s, needle)` | formatting, and a plain substring test (over a list, whether an item is `needle`, as `files.identify(p).fits`) |
+| `gs.fourcc(v)`, `gs.pstr(addr [, max])`, `gs.cstr(addr [, max])`, `gs.mem(addr [, width])` | guest structures for logpoint templates: a four-character code, a Pascal string, a C string, a 1/2/4-byte big-endian read |
 | `gs.node(path)` | what a path names (a proxy, or an attribute's value); `gs.path(p)`, `gs.is_node(x)` |
 | `gs.list(x)`, `gs.map(t)` | a collection or list read as a sequence; a table tagged as a map value (so a call passes it positionally, and `gs.str` renders it `{}` when empty) |
 | `gs.fmt(path)` | the attribute's plain text |
@@ -203,8 +204,11 @@ each hit calls it non-yieldably, and false, nil, 0 and none are false, an
 error true (so a typo does not swallow hits).  `gs.shell_template` compiles
 a template once: `${expr}` and `${expr:08x}` as in `F`, `$name` and a bare
 tree path keeping the tree's text, the per-fire bindings `value` and `addr`
-reading as hex and `size` as a number.  `shell.expand(text)` expands one
-against the globals.  An alias is read when the code runs, so adding or
+reading as hex and `size` as a number.  `gs.template_check` (C:
+`gs_lua_template_check`) compiles one and says why it does not, which
+`machine.debug.logpoints.add` refuses; a `${}` that fails only when it runs
+reads as `error: <why>`, the chunk name and line stripped.
+`shell.expand(text)` expands one against the globals.  An alias is read when the code runs, so adding or
 removing one takes effect at once.
 
 ## Interrupts and failures

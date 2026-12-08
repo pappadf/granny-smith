@@ -66,12 +66,29 @@ struct object {
     // name (owned), which the build's children() emitted.
     void *params;
     char *owned_name;
+    // The logger's per-object state (log.h): its source id and the epoch the
+    // id was given in, and the instance filter's mark (log.filter)
+    uint32_t log_slot[2];
+    bool log_mark;
 };
 
 // Monotonic counter handed out at each object_attach, giving attached
 // children a stable insertion order independent of the head-push storage.
 // Used as the tiebreak in object_each_attached_ordered.
 static int g_attach_seq = 0;
+
+uint32_t *object_log_slot(struct object *o) {
+    return o ? o->log_slot : NULL;
+}
+
+bool object_log_marked(const struct object *o) {
+    return o && o->log_mark;
+}
+
+void object_set_log_mark(struct object *o, bool on) {
+    if (o)
+        o->log_mark = on;
+}
 
 struct object *object_get_meta(struct object *o) {
     return o ? o->meta_node : NULL;
@@ -1887,8 +1904,8 @@ static void coerce_int_sign(value_t *out, value_kind_t target_kind, uint8_t widt
 //
 // It stayed latent while the longest enum table in the tree totalled about 45
 // characters against a 120-byte buffer.  Typed `log.set` arguments armed
-// it: the category slot is an enum over all 62 log categories, so
-// a mistyped category now formats a ~400-character list.  The first thing
+// it: the category slot was an enum over all 62 log categories, so
+// a mistyped category formatted a ~400-character list.  The first thing
 // the typed method did on a bad name was overflow this.
 static void format_enum_list(char *buf, size_t buf_size, const char *const *values) {
     if (!buf || buf_size == 0)
