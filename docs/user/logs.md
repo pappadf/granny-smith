@@ -438,8 +438,8 @@ the machine:
 - clicks and key presses are **markers** across every lane (§7.2);
 - the **Screen** lane marks each video frame (§7.2).
 
-A SCSI `data` record is drawn as long as the time the emulator spent reading or writing the disk image on
-your computer, not as guest time.
+A SCSI `data` record is a moment. Its `host_ns` field says how long the emulator spent reading or writing
+the disk image on your computer: host time, not guest time.
 
 **Lanes.** A source with more than one lane names each by its events: a disk's commands on
 `device[0] · cmd` and its instant events on `device[0] · data, select` just under it; the bus's phase on
@@ -458,7 +458,17 @@ from counts the store keeps for the whole run. This does not happen while a leve
 (§7.4).
 
 **Idle lanes.** Lanes with nothing in the stretch shown are hidden. Tick **Show idle lanes** to see them
-all.
+all (it is greyed out when no lane is idle).
+
+**Spans with no end.** A span whose end never arrived runs to the newest time. Once a later span on the same
+lane has begun and ended, the open one is taken as lost: it is drawn faded and dashed, up to where the later
+span began, and its tooltip says *no end recorded*.
+
+**Odd characters.** Control characters in a text value show as escapes (`Sinder\x01`). Exports and the text
+filter keep the raw text.
+
+**Keyboard.** Click the lanes (or Tab to them), then **↑**/**↓** step through the bars, ticks and markers
+in time order, and **Esc** clears the range, then the selection. The **?** popover lists the keys.
 
 ### 7.2 Markers and the Screen lane
 
@@ -567,8 +577,11 @@ the return.
 - **Time** is **To scale** (gaps between arrows show real time) or **Compressed** (arrows evenly spaced).
 - While live, if the stretch shown holds no messages and no guest calls, the view shows the newest 100
   messages instead and says so above the ladder.
-- If the stretch holds more than 400 arrows, the view draws the newest 400 and says so above the ladder
-  (`400 of 3,211 · earlier ↑`). Zoom the Timeline in, or reduce the depth, to see the earlier ones.
+- If the stretch holds more than 400 arrows, the view draws the newest 400, and the status line says so
+  (`400 of 3,211 arrows`). Zoom in, or reduce the depth, to see the earlier ones.
+- While live, the ladder keeps the newest arrows in sight until you scroll away from them.
+- **Keyboard:** click the ladder (or Tab to it), then **↑**/**↓**, **Home** and **End** move the selection,
+  **Enter** opens or folds the selected arrow, and **Esc** clears the selection.
 - **Image** ▾ saves the ladder as SVG or PNG, with the same **Dark**, **Transparent background** and
   **Title and legend** options as the Timeline (§7.6).
 
@@ -590,6 +603,9 @@ To lay it out:
    maximum of a numeric field).
 4. Click the sort button beside **Columns** or **Rows** (A→Z, 9→1…) to change the order; its tooltip says
    how it sorts.
+
+In a short panel, **Fields**, **Columns** and **Rows** fold behind one **Layout** ▾ button, which names the
+current layout.
 
 More:
 
@@ -969,14 +985,14 @@ for a hung guest.
 
 | Area | Class | Events (level) |
 |---|---|---|
-| Processor | `m68000`, `m68020`, `m68030`, `m68040` | `exception` (3), `irq` (3, a state: the interrupt level) |
+| Processor | `m68000`, `m68020`, `m68030`, `m68040` | `exception`, `fault` (3), `irq` (3, a state: the irq level) |
 | Processor | `ppc601`, `ppc604`, `ppc750` | `exception` (3), `irq` (3) |
 | SCSI | `scsi_bus` | `reset` (2); `select`, `cmd` … `done` (3); `phase`, `data` (4); `signal` (5) |
 | SCSI controllers | `ncr53c96`, `mesh` | `op` … `op_end` (3) |
 | SCSI controllers | `sym53c825` | `run` … `halt` (3) |
 | LocalTalk | `atalk_llap` | `frame`, `drop`, `rts_timeout` (3) |
 | AppleTalk | `appletalk` | `ddp` (3) |
-| AppleTalk | `atalk_atp` | `treq` … `tresp`, `trel` (3) |
+| AppleTalk | `atalk_atp` | `treq` … `tresp`, `trel`, `tclose` (3) |
 | AppleTalk | `atalk_nbp` | `lookup`, `reply`, `register` (3) |
 | AppleTalk | `adsp` | `open`, `close`, `data`, `ack` (3) |
 | AppleTalk | `atalk_asp` | `open`, `close`, `cmd` … `reply`, `tickle`, `attention` (3) |
@@ -988,9 +1004,13 @@ for a hung guest.
 | Video | `screen` | `frame` (3) |
 
 - `a` … `b` is a span: it begins with `a` and ends with `b`.
-- A 68K `exception` carries the fault address and access only for a bus or address error.
+- A 68K `exception` names its vector (an A-trap's name, `Level 1 autovector`, `TRAP #2`). A bus or address
+  error is a `fault` record instead, which also carries the frame format and the access that faulted.
+- An ATP transaction runs from its first frame on the wire to the end of the frame that answers or
+  releases it. `tclose` ends one that gets no answer: a one-way request such as an ASP tickle, a timeout
+  or a cancel (its `reason` says which).
 - The three PowerPC classes share one setting: raising any of them raises all three. `log.events` lists
-  their events under `ppc601`; each record carries the class of the processor it came from.
+  their events under each class, marked `shared`; each record carries the class of the processor it came from.
 - Every other class logs free text at the levels of §1.3.
 
 ## 17. Troubleshooting

@@ -111,10 +111,10 @@ log_event_end(&scsi_ev_done, bus_obj, span, target, initiator, status, key, asc,
   `counter` holds; `.duration` — a field holding a duration in ns, which
   the Timeline draws as a bar from the record's time; `.from`/`.to` — the
   fields naming the sender and receiver of a message, which the Sequence
-  view draws as an arrow; `.doc`. Two events have a `.duration` today:
-  `atalk_llap frame`'s `wire_ns` is guest time (the frame's time on the
-  wire), but `scsi_bus data`'s `host_ns` is *host* time spent in storage,
-  so its bar is host time laid on the guest-time axis.
+  view draws as an arrow; `.doc`. A `.duration` must be guest time:
+  `atalk_llap frame`'s `wire_ns` (the frame's time on the wire) is one.
+  `scsi_bus data`'s `host_ns` is *host* time spent in storage, so it is a
+  plain field, not the event's duration.
 - **Emitting:** `log_event(ev, src, ...)` (a `begin` returns its new span
   id); `log_event_in(ev, src, parent, ...)` inside a parent span;
   `log_event_end(ev, src, span, ...)`; `log_event_span(ev, src, span,
@@ -127,7 +127,8 @@ log_event_end(&scsi_ev_done, bus_obj, span, target, initiator, status, key, asc,
   when a text sink wants it.
 
 `log.events` lists every declared event with its class, level, kind,
-template and fields. Events exist today for CPU exceptions and interrupt
+template and fields; a shared gate's events are listed under each of its
+classes, with `gate` and `shared` set. Events exist today for CPU exceptions and interrupt
 levels, host input (`host_keyboard`, `host_mouse`), screen frames, SCSI
 (bus selections, commands, phases, data, status, signals, and each
 controller's operations, with commands nested under the operation that
@@ -150,10 +151,19 @@ text.
   transactions carrying the command (its request's `treq`, a write's
   WriteContinue) name the `cmd`; the frames and datagrams of a
   transaction, both ways, name the `treq`.
-- AppleTalk, the durations. An ATP, ASP or AFP span begins when its
-  request goes out and ends when its response completes, so the Timeline
-  draws it with its real length and the frames of the exchange fall inside
-  it.
+- AppleTalk, the durations. A transaction runs on the wire's time: its
+  `treq` opens the span with the first frame of its dialog (its lapRTS, or
+  the datagram itself), and a `tresp`, a `trel` (an END record) or a
+  `tclose` ends it once the frame carrying it has finished on the wire
+  (the `atp.log_end` timer, a microsecond after the frame). The server
+  answers in the instant a request arrives, so the end records of the
+  layers above (an ASP reply, an AFP `done`) are held
+  (`atalk_log_answering`, `atalk_log_answered`, `atalk_log_end`) until the
+  response carrying their answer is through. Every span thus has its real
+  length and its frames fall inside it in time.
+- AppleTalk, `tclose`. A transaction that gets no response ends with a
+  `tclose` whose `reason` is `one_way` (a request none answers, such as an
+  ASP tickle, once its frame is through), `timeout` or `aborted`.
 - AppleTalk, the ids. A lower layer's record comes first on the wire, so
   its parent's id is taken before the upper span opens:
   - an inbound frame takes its new request's span when the frame is
@@ -168,14 +178,10 @@ text.
   A child can thus precede its parent in the stream; consumers match by
   id. A deferred command's replays repeat its call's id.
 - AppleTalk, RTS and CTS. A lapRTS and its lapCTS name the transaction of
-  the frame they clear. For ours, that is the queued frame's. For a node's
-  RTS to us, it is the one its frame will carry, decided when the RTS
-  arrives: a request of ours to that node awaiting its response, a
-  response of ours whose release it owes, else a span reserved for the
-  request the frame opens. A frame that turns out to be none of those (an
-  ADSP datagram, a retransmission) leaves its RTS and CTS naming a span
-  that never opens, as does a write whose data never came (its call never
-  runs).
+  the frame they clear when that transaction is already open: ours, or a
+  node's frame answering a request of ours or releasing a response. A
+  node's RTS before a new request has no parent: the request does not
+  exist yet.
 - `host_mouse`: `mouse` is a button (`down`/`up`, level 2) at the
   pointer's position: the guest's cursor (`MTemp`) while Mac OS runs,
   else where the host's moves put it; `known` is false (x, y 0) when
@@ -279,7 +285,10 @@ string: the terminal shows it as a command's result, and a caller through
 - **One of `class=`, `role=` or `path=`.** A class setting overrides its
   role's. A path is expanded when set into class settings for every class
   with a gate under it; it may index a collection
-  (`machine.scsi.bus.device[0]`). An unknown class or role is an error.
+  (`machine.scsi.bus.device[0]`). An object whose class has no gate (a
+  SCSI bay) brings in the class that logs for it from above (the bus's
+  `scsi_bus`), and `log.filter` then keeps only that object's records.
+  An unknown class or role is an error.
 - **All or nothing.** A `log.set` that fails (a bad argument, a file that
   cannot be opened) changes nothing.
 - **Options:** `level=` (a non-negative integer, or `inherit` to remove
@@ -331,8 +340,10 @@ A record that passes its gate goes to:
 
    (one line in the file). A free-text record has `"msg"` in place of
    `"ev"` and `"f"`. Each new epoch writes `{"epoch":n}` to every
-   JSON-lines file. Writes are buffered: a file is flushed periodically,
-   and when its sink closes (`file=off`) or the machine stops.
+   JSON-lines file. Each file writes through its own 1 MiB buffer, written
+   out when it fills, every 500 ms (`log_files_poll`, from the watch poll in
+   the browser and the pump in headless), at every `log.set`, at a new
+   epoch, when the file closes and at exit.
 3. **The record sink** (`log_set_record_sink`): in the browser,
    `log_wire.c` encodes each record as flat binary messages on the mailbox's
    event ring, defining each site and source once per epoch before their
@@ -416,9 +427,10 @@ machine.debug.logpoints.add 0x910 mode=write width=l name=task kind=state field=
   are `m68000` ... `m68040`, and `ppc601`, `ppc604` and `ppc750`, which
   share the `ppc_cpu` gate: setting any of them sets all three) every
   exception is also an `exception` event, and every change of the
-  interrupt level an `irq` state. A 68K exception's fault fields (the
-  frame format, the access and the fault address) are filled in, and
-  named in its text, only for a bus or address error.
+  interrupt level an `irq` state. A 68K `exception` names its vector (an
+  A-trap's name, `Level 1 autovector`, `TRAP #n`); a bus or address error
+  is a `fault` record instead, which adds the frame format, the access and
+  the fault address.
 
 
 ## The web UI
