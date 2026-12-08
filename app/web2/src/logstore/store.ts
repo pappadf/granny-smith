@@ -281,6 +281,16 @@ export interface SequenceRow {
 }
 
 // The store
+// Whether a stream's raw records stop short of a window because the store
+// dropped some: it dropped (or only counted) records, the ones it holds
+// begin after the window does, and the window reaches back into the
+// stream's own life (a stream begun after the window dropped none of it)
+export function droppedIn(info: StreamInfo, t0: number, t1: number): boolean {
+  if (info.dropped + info.counted === 0) return false;
+  if (info.rawFrom <= t0) return false;
+  return t1 >= info.tmin;
+}
+
 export class LogStore {
   private decoder = new WireDecoder();
   private epoch = 1;
@@ -792,7 +802,7 @@ export class LogStore {
     }
     const out: StreamWindow[] = [];
     for (const { id, s, chunks, count } of plans) {
-      const partial = !(s.info.rawFrom <= q.t0) && s.info.dropped + s.info.counted > 0;
+      const partial = droppedIn(s.info, q.t0, q.t1);
       const prior = !wantPrior || wantPrior.has(id) ? await this.priorRow(s, q.t0) : null;
       const bins = (): StreamWindow => ({
         stream: id,
@@ -835,7 +845,7 @@ export class LogStore {
     for (const id of q.streams) {
       const s = this.streams[id];
       if (!s) continue;
-      const partial = !(s.info.rawFrom <= q.t0) && s.info.dropped + s.info.counted > 0;
+      const partial = droppedIn(s.info, q.t0, q.t1);
       const wantsPrior = !wantPrior || wantPrior.has(id);
       const prior = wantsPrior || runs.has(id) ? await this.priorRow(s, q.t0) : null;
       const rows: Row[] = [];

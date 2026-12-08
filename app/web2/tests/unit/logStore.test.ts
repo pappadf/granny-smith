@@ -2,7 +2,7 @@
 // and the queries, fed with messages built as the core builds them.
 
 import { describe, expect, it } from 'vitest';
-import { LogStore } from '@/logstore/store';
+import { droppedIn, LogStore } from '@/logstore/store';
 import { WireDecoder, WireWriter } from '@/logstore/wire';
 import { renderText } from '@/logstore/render';
 import {
@@ -17,6 +17,7 @@ import {
   KIND_TEXT,
   type FieldInfo,
   type SiteInfo,
+  type StreamInfo,
 } from '@/logstore/types';
 
 const w = new WireWriter();
@@ -405,5 +406,37 @@ describe('log store', () => {
     }
     s.ingestBatch(buf);
     expect(s.meta().records).toBe(1);
+  });
+});
+
+describe('droppedIn', () => {
+  // A stream's info, as the store keeps it
+  const info = (o: Partial<StreamInfo>): StreamInfo => ({
+    id: 0,
+    source: 0,
+    site: 0,
+    emitted: 0,
+    stored: 0,
+    dropped: 0,
+    counted: 0,
+    tmin: NaN,
+    tmax: NaN,
+    rawFrom: NaN,
+    bytes: 0,
+    countOnly: false,
+    ...o,
+  });
+
+  it('flags a window its records were dropped from', () => {
+    expect(droppedIn(info({ dropped: 5, tmin: 0, rawFrom: 50 }), 10, 20)).toBe(true);
+  });
+
+  it('does not flag a window before the stream began, however much it dropped later', () => {
+    expect(droppedIn(info({ dropped: 5, tmin: 100, rawFrom: 150 }), 10, 20)).toBe(false);
+  });
+
+  it('does not flag a window its held records reach back to, or a stream that dropped none', () => {
+    expect(droppedIn(info({ dropped: 5, tmin: 0, rawFrom: 5 }), 10, 20)).toBe(false);
+    expect(droppedIn(info({ tmin: 0, rawFrom: 50 }), 10, 20)).toBe(false);
   });
 });

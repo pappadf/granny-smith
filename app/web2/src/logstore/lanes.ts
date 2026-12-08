@@ -1383,8 +1383,16 @@ export async function fetchTimeline(
         .map((w) => w.prior)
         .filter((r): r is Row => !!r)
     : [];
+  // A begin or end stream's bars come from the span query, so its raw rows
+  // running short of the window leaves nothing undrawn
+  const drawnFromRows = (w: StreamWindow) => {
+    const d = plan.streams.get(w.stream)?.draw;
+    return d !== 'span' && d !== 'end';
+  };
   const capped =
-    filtered && (windows.some((w) => w.capped) || spans.length >= o.spanLimit) ? true : undefined;
+    filtered && (windows.some((w) => w.capped && drawnFromRows(w)) || spans.length >= o.spanLimit)
+      ? true
+      : undefined;
   return { t0, t1, now, windows, spans, last, match: o.match, capped };
 }
 

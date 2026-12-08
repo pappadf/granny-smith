@@ -16,6 +16,7 @@
   import Link from '@/components/ui/Link.svelte';
   import { logSettings } from '@/state/logSettings.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
+  import { droppedIn } from '@/logstore/store';
   import {
     logViews,
     followLive,
@@ -305,15 +306,17 @@
   });
 
   // Whether the store dropped records of the listed streams in the time
-  // shown (roughly: a stream that dropped some and holds none from before
-  // the window's start, or keeps the oldest and so drops the newest)
+  // shown: the store's own rule (droppedIn); keeping the oldest, a stream
+  // drops its newest, so any window after its first record may lack some
   const droppedHere = $derived.by(() => {
     if (!meta) return false;
     const w = shownWindow(meta);
     return streams.some((id) => {
       const st = meta.streams[id];
       if (!st || st.dropped <= 0) return false;
-      return meta.settings.keep === 'oldest' || !w || !(st.rawFrom <= w.t0);
+      if (!w) return true;
+      if (meta.settings.keep === 'oldest') return w.t1 >= st.tmin;
+      return droppedIn(st, w.t0, w.t1);
     });
   });
   // The time shown, in words, for the empty hint
