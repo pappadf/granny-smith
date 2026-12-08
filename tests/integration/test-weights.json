@@ -11,6 +11,8 @@
     "ans-machine-restart": 0,
     "ans-nt-install": 0,
     "ans-nt-installed-boot": 120,
+    "pm8500-nt-install": 0,
+    "pm8500-nt-installed-boot": 60,
     "ans-pci-slots": 0,
     "ans-rom-catalog": 190,
     "ans-rom-ladder": 18,

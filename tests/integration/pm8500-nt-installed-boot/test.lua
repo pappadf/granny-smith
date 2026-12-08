@@ -73,8 +73,8 @@ local function boot()
     nt_key(K_RETURN)
     nt_screen("nt-desktop.png", 400000000000)
     echo("B5: Ctrl+Alt+Del from the ADB keyboard; Administrator is logged on to the desktop")
-    mac.report_perf(F"${row}/desktop", machine.scheduler.instr_count)
-    echo(F"${row}: an installed Windows NT 4.0 cold-boots on a stock Power Macintosh 8500 through the powermac-nt-hal floppy's bootdisk.of to its logon screen, and Administrator logs on from the ADB keyboard (rung B5)")
+    mac.report_perf(row .. "/desktop", machine.scheduler.instr_count)
+    echo(row .. ": an installed Windows NT 4.0 cold-boots on a stock Power Macintosh 8500 through the powermac-nt-hal floppy's bootdisk.of to its logon screen, and Administrator logs on from the ADB keyboard (rung B5)")
 end
 
 if mac.have_media(rom) and mac.have_media(nt_disk) and mac.have_media(nt_floppy) then

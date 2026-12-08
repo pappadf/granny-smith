@@ -20,6 +20,10 @@
       "instr": 6936450000,
       "tolerance": 0.2
     },
+    "pm8500-nt-installed-boot/desktop": {
+      "instr": 1752100000,
+      "tolerance": 0.2
+    },
     "ans-rom-catalog/ans500-962f6c13-50348b3d0126096b": {
       "instr": 1650000000,
       "tolerance": 0.2

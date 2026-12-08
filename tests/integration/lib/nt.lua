@@ -315,5 +315,9 @@ function nt_power_on_pm8500(rom)
     assert(machine.ram == 65536, F"the 8500 has ${machine.ram} KB, not 64 MB")
     local fw = nt_prompt(5000000000)
     assert(nt_pm8500_banner(fw), F"N1: no Open Firmware 1.0.5 banner on ttya: ${fw}")
+    -- The same fixed clock as nt_power_on: Cuda's RTC is seeded from the
+    -- host, and NT shows the time (the taskbar clock is in a golden) and
+    -- stamps every file it writes with it.
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-09-28T09:00:00"
     return fw
 end
