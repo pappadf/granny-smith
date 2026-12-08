@@ -216,6 +216,9 @@ export function valueSlot(domain: ColorDomain, key: string, n: number): number {
 // The palette's first slots, the most distinct of its colours
 const BASE_SLOTS = 10;
 
+// The red's slot in the palette (its third colour)
+const RED_SLOT = CATEGORICAL.indexOf(ERROR_RED);
+
 // Slots given to a field's text values outside its dictionary (a
 // logpoint's task names): each the next free one, most distinct first, on
 // first sight, kept for the session so a value's colour never changes
@@ -232,7 +235,9 @@ function seenSlot(
   if (!mine) seenSlots.set(field, (mine = new Map()));
   const had = mine.get(value);
   if (had !== undefined && had < n) return had;
-  const used = new Set([...(known?.values() ?? []), ...mine.values()]);
+  // The red is kept for values named like errors (stateSlot)
+  const used = new Set([...(known?.values() ?? []), ...mine.values(), RED_SLOT]);
+  if (errorLike(value)) used.delete(RED_SLOT);
   let slot = -1;
   for (let i = 0; i < n && slot < 0; i++) if (!used.has(i)) slot = i;
   if (slot < 0) slot = stableHash(`${field}\u0001${value}`) % n;

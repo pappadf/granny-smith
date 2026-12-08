@@ -2,7 +2,7 @@
 // seen) and distinct within one legend; the Timeline's marker labels.
 
 import { describe, expect, it } from 'vitest';
-import { lightTheme, SvgSurface } from '@granny-smith/draw';
+import { CATEGORICAL_WIDE, lightTheme, SvgSurface } from '@granny-smith/draw';
 import {
   assignSlots,
   drawTimeline,
@@ -69,6 +69,9 @@ describe('stable value colours', () => {
     expect(new Set(first).size).toBe(names.length);
     expect(first.every((s) => s < 10)).toBe(true);
     expect(names.map((v) => slot('task', v))).toEqual(first);
+    // ... and as states: none moved off the red onto another's colour
+    const states = names.map((v) => stateSlot(domain, colorKey('task', v), CATEGORICAL_WIDE));
+    expect(new Set(states).size).toBe(names.length);
   });
 
   it('draws the same value in the same colour in two windows', () => {
