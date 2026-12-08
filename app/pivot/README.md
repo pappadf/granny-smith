@@ -284,8 +284,26 @@ interface PivotActions {
 }
 ```
 
+A host whose own controls are styled by class names (a skin) passes
+`parts`: per kind of control, the attributes to add, `class` joining the
+component's own classes, so its stylesheet styles the pivot's controls as
+its own:
+
+```ts
+interface PivotParts {
+  button?: Record<string, string>; // the text buttons
+  select?: Record<string, string>; // each <select>
+  selectWrap?: Record<string, string>; // the span around a select
+  chevron?: Record<string, string>; // a select's chevron
+  input?: Record<string, string>; // the text fields
+}
+// <PivotTable … parts={{ button: { class: 'my-button', 'data-size': 'sm' } }} />
+```
+
 UI: a **Fields** drawer listing the attributes (folded at first when the
-view is narrower than 700 px; its button unfolds it); Rows and Columns
+view is narrower than 700 px; its button unfolds it); in a view shorter
+than 360 px the drawer, Rows and Columns fold behind a **Layout** button in
+the toolbar, which names what the rows and columns hold; Rows and Columns
 zones (HTML5 drag and drop between the list and the zones, or the `Add…`
 pickers; `×` removes); a value filter per attribute (`▾`); a sort toggle
 per axis (A→Z, Z→A, 1→9, 9→1, named in words in its tooltip); renderer and
@@ -293,7 +311,8 @@ aggregator pickers; **Add field…**, a form to add derived attributes; CSV,
 SVG and PNG export (tables export their image as a heatmap chart); a line
 counting the records under the output (`status={false}` hides it, for a
 host with a status line of its own). Charts show a tooltip computed from
-the drawn layout.
+the drawn layout; a chart of whole numbers (counts) ticks its value axis at
+whole numbers only.
 
 ## Theming
 
