@@ -1,15 +1,26 @@
 <script lang="ts">
   // The Logs panel's global actions, in the panel's tab strip while the
   // Logs tab shows: the scope control (Live and what it follows, or the
-  // held window with a way back to Live), Export ▾ and ⋯ (Storage…, Clear
-  // records…).  The scope never folds away, since every view covers it:
-  // given less `room` (px, from PanelHeader) than they all take, Export
-  // moves into ⋯ first, then the scope shortens ("● Live", "21.5–23.4 s").
+  // held window with a way back to Live), Export (an icon button with a
+  // menu) and ⋯ (Storage…, Clear records…).  The scope never folds away,
+  // since every view covers it: given less `room` (px, from PanelHeader)
+  // than they all take, Export moves into ⋯ first, then the scope
+  // shortens ("● Live", "21.5–23.4 s").  The scope's text stays in the
+  // text colour: Live is a green dot while the machine runs, hollow
+  // otherwise (and "Paused · last 10 s" while it is paused).  Each menu gives the focus back to its button.
   import Button from '@/components/ui/Button.svelte';
   import IconButton from '@/components/ui/IconButton.svelte';
-  import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
-  import { logViews, followLive } from '@/state/logViews.svelte';
-  import { exportItems, moreItems, scopeItems, scopeText } from './logPanel.svelte';
+  import Icon from '@/components/common/Icon.svelte';
+  import { logViews } from '@/state/logViews.svelte';
+  import { machine } from '@/state/machine.svelte';
+  import {
+    backToLive,
+    exportItems,
+    menuAt,
+    moreItems,
+    scopeItems,
+    scopeText,
+  } from './logPanel.svelte';
 
   interface Props {
     // The width the actions may take (Infinity: as much as they like)
@@ -54,15 +65,13 @@
     for (const e of els) ro.observe(e);
     return () => ro.disconnect();
   });
-
-  // Opens a menu under the button that was clicked
-  function menuAt(ev: MouseEvent, items: ContextMenuItem[]): void {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(items, r.left, r.bottom);
-  }
 </script>
 
-<span class="logs-scope" data-live={logViews.window ? undefined : ''} bind:this={scopeEl}>
+<span
+  class="logs-scope"
+  data-live={logViews.window ? undefined : machine.status === 'running' ? 'on' : 'idle'}
+  bind:this={scopeEl}
+>
   <Button
     size="sm"
     class="scope-btn"
@@ -73,27 +82,28 @@
   >
     {#if !logViews.window}<span class="dot" aria-hidden="true"></span>{/if}{fold === 2
       ? scope.short
-      : scope.text}<span class="caret" aria-hidden="true">▾</span>
+      : scope.text}<Icon name="chevron" size="xs" class="caret" />
   </Button>
   {#if logViews.window}
-    <IconButton size="sm" tone="panel" icon="close" label="Back to live" onclick={followLive} />
+    <IconButton size="sm" tone="panel" icon="close" label="Back to live" onclick={backToLive} />
   {/if}
 </span>
 {#if fold === 0}
   <span class="act" bind:this={exportEl}>
-    <Button
+    <IconButton
       size="sm"
-      onclick={(e: MouseEvent) => menuAt(e, exportItems())}
+      tone="panel"
+      icon="download"
+      label="Export"
+      title="Export the records the filters select, over the time shown"
       aria-haspopup="menu"
-      aria-label="Export"
-      title="Save the records the filters select, over the time shown"
-    >
-      Export<span class="caret" aria-hidden="true">▾</span>
-    </Button>
+      onclick={(e: MouseEvent) => menuAt(e, exportItems())}
+    />
   </span>
 {/if}
 <span class="act" bind:this={moreEl}>
   <IconButton
+    class="logs-more"
     size="sm"
     tone="panel"
     icon="ellipsis"
@@ -116,18 +126,22 @@
     display: inline-flex;
     flex: none;
   }
-  .logs-scope[data-live] :global(.scope-btn) {
-    color: var(--gs-accent);
-  }
+  /* Live: a green dot before the text, which keeps the text colour; a
+     hollow one while nothing runs (paused, or no machine) */
   .dot {
     display: inline-block;
-    width: 0.5em;
-    height: 0.5em;
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
     margin-right: var(--gs-space-1);
     border-radius: var(--gs-radius-round);
-    background: var(--gs-accent);
+    background: var(--gs-success-fg);
   }
-  .caret {
+  .logs-scope[data-live='idle'] .dot {
+    background: transparent;
+    box-shadow: inset 0 0 0 calc(1.5 * var(--gs-border-width)) var(--gs-text-muted);
+  }
+  .logs-scope :global(.caret) {
     margin-left: var(--gs-space-1);
   }
 </style>

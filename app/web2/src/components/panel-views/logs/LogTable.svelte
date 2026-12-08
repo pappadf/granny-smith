@@ -9,38 +9,43 @@
   // holds the newest LIMIT records of that stretch and follows them while
   // it is scrolled to the bottom; scrolled up, it holds still and offers to
   // jump to the newest.  With a window held it holds that window's.
-  // ↑/↓ (Home, End, Page Up/Down) move the selection.
+  // ↑/↓ (Home, End, Page Up/Down) move the selection; Esc lets go of a
+  // held table.  A grid for assistive technology: the header row inside
+  // it (sticky), the selected row its active descendant.  A source path
+  // too long for its column is cut at a dot ("…logpoints[0]"); a message
+  // too long shows whole in its tooltip.
   import { untrack } from 'svelte';
   import Hint from '@/components/ui/Hint.svelte';
   import Button from '@/components/ui/Button.svelte';
-  import Link from '@/components/ui/Link.svelte';
-  import { logSettings } from '@/state/logSettings.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
-  import { droppedIn } from '@/logstore/store';
-  import {
-    logViews,
-    followLive,
-    scopeBounds,
-    selectRecord,
-    setInView,
-    setLiveScope,
-    shownWindow,
-  } from '@/state/logViews.svelte';
+  import { logViews, scopeBounds, selectRecord, setInView } from '@/state/logViews.svelte';
   import {
     logFilter,
     filteredStreams,
-    filterParts,
     rowFilter,
     formatCount,
     type TableRow,
   } from './logFilter.svelte';
-  import { liveScopeText, logPanel } from './logPanel.svelte';
+  import { logPanel } from './logPanel.svelte';
+  import LogEmpty from './LogEmpty.svelte';
   import { formatValue, renderText, formatTime } from '@/logstore/render';
-  import { kindName, type Row, type SiteInfo, type SourceInfo } from '@/logstore/types';
+  import {
+    isCategoryField,
+    kindName,
+    type Row,
+    type SiteInfo,
+    type SourceInfo,
+  } from '@/logstore/types';
 
   // The most records the table holds at once
   const LIMIT = 20000;
   const ROW_H = 18;
+  // The header row's height (px), sticky at the grid's top
+  const HEAD_H = 22;
+  // Room kept under the last row while the jump button shows (px)
+  const JUMP_PAD = 34;
+  // The ids of this table's rows (aria-activedescendant)
+  const uid = `log-row-${Math.random().toString(36).slice(2, 8)}`;
 
   const meta = $derived(logStore.meta);
   const siteById = $derived(new Map((meta?.sites ?? []).map((s) => [s.id, s])));
@@ -177,12 +182,10 @@
   const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + 10));
   const visible = $derived(rows.slice(first, last));
 
-  // Tracks the scroll position: at the bottom it follows the newest again,
-  // and the header follows a sideways scroll
+  // Tracks the scroll position: at the bottom it follows the newest again
   function onScroll(): void {
     if (!scrollEl) return;
     scrollTop = scrollEl.scrollTop;
-    if (headEl) headEl.scrollLeft = scrollEl.scrollLeft;
     const was = pinned;
     pinned = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - ROW_H;
     if (keyScroll) {
@@ -205,7 +208,6 @@
   // The list is as tall as a whole number of rows fits in its box, so no
   // row is cut at its top or bottom when scrolled to either end
   let boxEl = $state<HTMLDivElement | null>(null);
-  let headEl = $state<HTMLDivElement | null>(null);
   $effect(() => {
     if (!scrollEl || !boxEl || typeof ResizeObserver === 'undefined') return;
     const el = scrollEl;
@@ -213,9 +215,10 @@
     const fit = () => {
       // A sideways scrollbar takes from the rows' height
       const chrome = el.offsetHeight - el.clientHeight;
-      const n = Math.max(1, Math.floor((box.clientHeight - chrome) / ROW_H));
-      el.style.height = `${n * ROW_H + chrome}px`;
-      viewH = el.clientHeight;
+      const n = Math.max(1, Math.floor((box.clientHeight - chrome - HEAD_H) / ROW_H));
+      el.style.height = `${HEAD_H + n * ROW_H + chrome}px`;
+      // The rows' part of the view, under the sticky header
+      viewH = el.clientHeight - HEAD_H;
     };
     const ro = new ResizeObserver(fit);
     ro.observe(box);
@@ -241,21 +244,29 @@
   // Source and the Message (or the event's fields) taking the rest; and the
   // narrowest a row may be before the list scrolls sideways
   const grid = $derived.by(() => {
-    const lead = '7.5em minmax(5em, 16em) 2.5em';
+    // Source no narrower than an object's last part ("…device[0]")
+    const lead = '7.5em minmax(8em, 16em) 2.5em';
     const pad = 'var(--gs-space-2)';
     if (columnSite) {
       const n = Math.max(1, columnSite.fields.length);
       return {
         cols: `${lead} repeat(${n}, minmax(6em, 1fr))`,
-        min: `calc(${15 + 6 * n}em + ${n + 4} * ${pad})`,
+        min: `calc(${18 + 6 * n}em + ${n + 4} * ${pad})`,
       };
     }
-    return { cols: `${lead} 7em minmax(10em, 1fr)`, min: `calc(32em + 6 * ${pad})` };
+    return { cols: `${lead} 7em minmax(10em, 1fr)`, min: `calc(35em + 6 * ${pad})` };
   });
 
   // ↑/↓, Page Up/Down, Home and End move the selection, keeping it in view
-  // (while live the table holds still on it: the newest go on collecting)
+  // (while live the table holds still on it: the newest go on collecting);
+  // Esc lets go of a held table, following the newest again
   function onKey(ev: KeyboardEvent): void {
+    if (ev.key === 'Escape' && (holding || heldAt !== null)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      jumpToNewest();
+      return;
+    }
     if (!rows.length || !scrollEl) return;
     const page = Math.max(1, Math.floor(viewH / ROW_H) - 1);
     const at = rows.findIndex((r) => r.row.seq === selectedSeq);
@@ -275,9 +286,11 @@
     hold();
     pick(rows[to]);
     const y = to * ROW_H;
+    // The rows' view, less what the jump button covers once it shows
+    const room = viewH - JUMP_PAD;
     let top = scrollEl.scrollTop;
     if (y < top) top = y;
-    else if (y + ROW_H > top + scrollEl.clientHeight) top = y + ROW_H - scrollEl.clientHeight;
+    else if (y + ROW_H > top + room) top = y + ROW_H - room;
     if (top !== scrollEl.scrollTop) {
       keyScroll = true;
       scrollEl.scrollTop = top;
@@ -305,56 +318,54 @@
     logPanel.note = '';
   });
 
-  // Whether the store dropped records of the listed streams in the time
-  // shown: the store's own rule (droppedIn); keeping the oldest, a stream
-  // drops its newest, so any window after its first record may lack some
-  const droppedHere = $derived.by(() => {
-    if (!meta) return false;
-    const w = shownWindow(meta);
-    return streams.some((id) => {
-      const st = meta.streams[id];
-      if (!st || st.dropped <= 0) return false;
-      if (!w) return true;
-      if (meta.settings.keep === 'oldest') return w.t1 >= st.tmin;
-      return droppedIn(st, w.t0, w.t1);
-    });
+  // The jump button shows: rows held still, or new ones waiting
+  const jumpShown = $derived(newSince > 0 || holding);
+
+  // A column's field holds numbers: right-aligned
+  const numeric = $derived(columnSite ? columnSite.fields.map((f) => !isCategoryField(f)) : []);
+
+  // --- The Source column: a long path cut at a dot -----------------------
+  let srcHead = $state<HTMLElement | null>(null);
+  let probe = $state<HTMLElement | null>(null);
+  // Characters the Source column holds (the rows' font is monospace)
+  let srcChars = $state(Infinity);
+  $effect(() => {
+    if (!srcHead || !probe || typeof ResizeObserver === 'undefined') return;
+    const head = srcHead;
+    const ch = probe;
+    const measure = () => {
+      const w = ch.getBoundingClientRect().width / 10;
+      if (w > 0) srcChars = Math.max(4, Math.floor(head.getBoundingClientRect().width / w));
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(head);
+    return () => ro.disconnect();
   });
-  // The time shown, in words, for the empty hint
-  const stretch = $derived(logViews.window ? 'this stretch' : `the ${liveScopeText()}`);
 
-  // Follows the newest records again (the Link's own href is not followed)
-  function backToLive(ev: Event): void {
-    ev.preventDefault();
-    followLive();
+  // A path in at most `n` characters: whole, else its last parts after a
+  // "…", cut where a dot was ("…logpoints[0]")
+  function shortPath(path: string, n: number): string {
+    if (path.length <= n) return path;
+    const parts = path.split('.');
+    let out = parts[parts.length - 1];
+    // Its last part alone: whole, the cell's own ellipsis cutting its end
+    if (out.length + 1 > n) return '…' + out;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      const next = `${parts[i]}.${out}`;
+      if (next.length + 1 > n) break;
+      out = next;
+    }
+    return '…' + out;
   }
-
-  // Shows every record held, still following new ones
-  function fit(ev: Event): void {
-    ev.preventDefault();
-    setLiveScope(null);
-  }
-
-  // The classes of the running machine set above 0, for the waiting hint
-  const raisedGates = $derived(
-    logSettings.gates.filter((g) => g.present && g.level > 0 && g.from !== 'default'),
-  );
 </script>
 
-<div class="log-table" style:--log-cols={grid.cols} style:--log-row-min={grid.min}>
-  <div class="head-box" bind:this={headEl}>
-    <div class="head" role="row">
-      <span class="c-time">Time (s)</span>
-      <span class="c-src">Source</span>
-      <span class="c-lvl" title="Level">Lvl</span>
-      {#if columnSite}
-        {#each columnSite.fields as f (f.name)}<span class="c-field">{f.name}</span>{/each}
-      {:else}
-        <span class="c-event">Event</span>
-        <span class="c-text">Message</span>
-      {/if}
-    </div>
-  </div>
-
+<div
+  class="log-table"
+  style:--log-cols={grid.cols}
+  style:--log-row-min={grid.min}
+  style:--log-head-h="{HEAD_H}px"
+  style:--log-row-h="{ROW_H}px"
+>
   <div class="scroll-box" bind:this={boxEl}>
     <div
       class="scroll"
@@ -364,63 +375,56 @@
       tabindex="0"
       role="grid"
       aria-label="Log records"
-      aria-rowcount={rows.length}
+      aria-rowcount={rows.length + 1}
+      aria-activedescendant={selectedSeq !== null && visible.some((r) => r.row.seq === selectedSeq)
+        ? `${uid}-${selectedSeq}`
+        : undefined}
     >
-      {#if rows.length === 0}
-        <Hint class="logs-empty" inset="view">
-          {#if (!meta || meta.records === 0) && raisedGates.length}
-            {raisedGates
-              .slice(0, 3)
-              .map((g) => `${g.classes[0] ?? g.gate} at level ${g.level}`)
-              .join(', ')}{raisedGates.length > 3 ? ', …' : ''}: waiting for {raisedGates.length ===
-            1
-              ? 'its'
-              : 'their'} first records.
-          {:else if !meta || meta.records === 0}
-            No records yet. Boot a machine and raise a part's level in <strong>Levels…</strong>, or
-            type <code>log.set class=scsi_bus level=3</code> in the Terminal.
-          {:else if !answered}
-            Loading…
-          {:else if !logViews.window && logViews.liveFit}
-            No records match the filters.
-          {:else}
-            {#if droppedHere}
-              No records are held for {stretch}: the store dropped records here to stay within its
-              budget.
-            {:else if filterParts().length}
-              No records match the filters in {stretch}.
-            {:else}
-              Nothing was recorded in {stretch}.
-            {/if}
-            {#if logViews.window}<Link
-                class="hint-link"
-                role="button"
-                onclick={backToLive}
-                onkeydown={(e: KeyboardEvent) => e.key === ' ' && backToLive(e)}
-                title="Follow the newest records again"
-              >
-                Back to live
-              </Link>{/if}
-            <Link
-              class="hint-link"
-              role="button"
-              onclick={fit}
-              onkeydown={(e: KeyboardEvent) => e.key === ' ' && fit(e)}
-              title="Show every record held, following new ones"
+      <span class="probe" aria-hidden="true" bind:this={probe}>0000000000</span>
+      <div class="head gs-table__head" role="row" aria-rowindex={1}>
+        <span class="c-time gs-table__th" role="columnheader">Time (s)</span>
+        <span class="c-src gs-table__th" role="columnheader" bind:this={srcHead}>Source</span>
+        <span class="c-lvl gs-table__th" role="columnheader" title="Level">Lvl</span>
+        {#if columnSite}
+          {#each columnSite.fields as f, fi (f.name)}<span
+              class="c-field gs-table__th"
+              class:num={numeric[fi]}
+              role="columnheader"
             >
-              Fit
-            </Link>
-          {/if}
-        </Hint>
+              {f.name}
+            </span>{/each}
+        {:else}
+          <span class="c-event gs-table__th" role="columnheader">Event</span>
+          <span class="c-text gs-table__th" role="columnheader">Message</span>
+        {/if}
+      </div>
+      {#if rows.length === 0}
+        <div role="row" class="empty-row">
+          <div role="gridcell">
+            {#if meta && meta.records > 0 && !answered}
+              <Hint class="logs-empty" inset="view">Loading…</Hint>
+            {:else}
+              <LogEmpty />
+            {/if}
+          </div>
+        </div>
       {:else}
-        <div class="spacer" style="height: {rows.length * ROW_H}px">
+        <div
+          class="spacer"
+          role="rowgroup"
+          style="height: {rows.length * ROW_H + (jumpShown ? JUMP_PAD : 0)}px"
+        >
           {#each visible as r, i (r.row.stream + ':' + r.row.seq)}
+            {@const path = r.source?.path || r.site?.cls || ''}
+            <!-- The grid takes the keys and the focus (its active descendant
+                 is the selected row); a row is clicked, not focused -->
+            <!-- svelte-ignore a11y_interactive_supports_focus, a11y_click_events_have_key_events -->
             <div
               class="row"
               role="row"
+              id="{uid}-{r.row.seq}"
               aria-selected={selectedSeq === r.row.seq}
-              aria-rowindex={first + i + 1}
-              tabindex="-1"
+              aria-rowindex={first + i + 2}
               data-band={r.row.level === 0 ? 'error' : r.row.level === 1 ? 'warning' : 'normal'}
               class:selected={selectedSeq === r.row.seq}
               style="top: {(first + i) * ROW_H}px"
@@ -431,24 +435,24 @@
                 // The list keeps the focus: a row is drawn only while in view
                 scrollEl?.focus();
               }}
-              onkeydown={(e) => e.key === 'Enter' && pick(r)}
               title={r.site
                 ? `${r.site.cls} · ${kindName(r.site.kind)}${r.row.pc ? ` · pc 0x${r.row.pc.toString(16)}` : ''}`
                 : ''}
             >
-              <span class="c-time">{formatTime(r.row.time)}</span>
-              <!-- cut at the start, so the distinguishing end (device[3]) shows -->
-              <span class="c-src" title={r.source?.path || ''}>
-                <bdi>{r.source?.path || r.site?.cls || ''}</bdi>
-              </span>
-              <span class="c-lvl">{r.row.level}</span>
+              <span class="c-time" role="gridcell">{formatTime(r.row.time)}</span>
+              <span class="c-src" role="gridcell" title={path}>{shortPath(path, srcChars)}</span>
+              <span class="c-lvl" role="gridcell">{r.row.level}</span>
               {#if columnSite}
-                {#each columnSite.fields as f, fi (f.name)}<span class="c-field">
+                {#each columnSite.fields as f, fi (f.name)}<span
+                    class="c-field"
+                    class:num={numeric[fi]}
+                    role="gridcell"
+                  >
                     {field(r, fi)}
                   </span>{/each}
               {:else}
-                <span class="c-event">{r.site?.event ?? ''}</span>
-                <span class="c-text">{r.text}</span>
+                <span class="c-event" role="gridcell">{r.site?.event ?? ''}</span>
+                <span class="c-text" role="gridcell" title={r.text}>{r.text}</span>
               {/if}
             </div>
           {/each}
@@ -457,10 +461,14 @@
     </div>
   </div>
 
-  {#if newSince > 0 || holding}
+  {#if jumpShown}
     <div class="jump">
-      <Button size="sm" onclick={jumpToNewest}>
-        <span aria-hidden="true">↓</span>
+      <Button
+        size="sm"
+        icon="arrow-down"
+        onclick={jumpToNewest}
+        title="Follow the newest records (Esc)"
+      >
         {newSince > 0 ? `${formatCount(newSince)} new · ` : ''}Jump to newest
       </Button>
     </div>
@@ -469,6 +477,7 @@
 
 <style>
   .log-table {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -485,13 +494,7 @@
     align-items: center;
     padding: 0 var(--gs-space-2);
     min-width: var(--log-row-min);
-    font-family: var(--gs-font-mono);
-    font-size: var(--gs-font-size-xs);
     white-space: nowrap;
-    line-height: 18px;
-  }
-  .row {
-    height: 18px;
   }
   .head > span,
   .row > span {
@@ -499,24 +502,49 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .head-box {
-    flex: 0 0 auto;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-    color: var(--gs-text-muted);
+  /* The header: as the app's other tables draw theirs, a band of small
+     headings in the UI font, sticky over the rows */
+  .head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: var(--log-head-h);
+    box-sizing: border-box;
     border-bottom: var(--gs-border-width) solid var(--gs-border);
+    /* Opaque over the rows scrolled under it, where the skin's band is
+       clear */
+    background:
+      linear-gradient(var(--gs-table-header-bg), var(--gs-table-header-bg)), var(--gs-surface-app);
+    font-family: var(--gs-font-ui);
+  }
+  .head > span {
+    padding: 0;
+    font-size: var(--gs-heading-font-size);
+    font-weight: var(--gs-heading-weight);
+    text-transform: var(--gs-heading-transform);
+    letter-spacing: var(--gs-heading-tracking);
+    color: var(--gs-heading-fg);
+    border-right: none;
   }
   .scroll-box {
     flex: 1 1 auto;
     min-height: 0;
     background: var(--gs-surface-app);
   }
+  /* The rows in the logs' size of the monospace font */
   .scroll {
+    position: relative;
     height: 100%;
     overflow: auto;
     scrollbar-gutter: stable;
     font-family: var(--gs-font-mono);
-    font-size: var(--gs-font-size-xs);
+    font-size: var(--gs-font-size-sm);
+  }
+  .probe {
+    position: absolute;
+    visibility: hidden;
+    white-space: pre;
+    pointer-events: none;
   }
   .spacer {
     position: relative;
@@ -526,13 +554,13 @@
     position: absolute;
     left: 0;
     right: 0;
+    height: var(--log-row-h);
+    line-height: var(--log-row-h);
+    color: var(--gs-log-fg);
     cursor: default;
   }
   .row:hover {
     background: var(--gs-row-alt);
-  }
-  .row {
-    color: var(--gs-log-fg);
   }
   .c-src,
   .c-lvl {
@@ -555,31 +583,38 @@
   .row.selected[data-band] > span {
     color: var(--gs-row-selected-fg);
   }
+  /* The grid's focus ring on its box, so the sticky header does not hide
+     its top edge */
   .scroll:focus-visible {
-    outline: var(--gs-focus-width) solid var(--gs-focus-ring);
-    outline-offset: -2px;
+    outline: none;
   }
-  .log-table {
+  .scroll-box:has(.scroll:focus-visible) {
+    outline: var(--gs-focus-width) solid var(--gs-focus-ring);
+    outline-offset: -1px;
     position: relative;
+    z-index: 1;
+  }
+  .empty-row {
+    position: sticky;
+    left: 0;
+    width: fit-content;
+    max-width: 100%;
+  }
+  /* Docked at the bottom right, over the room kept under the last row */
+  .jump {
+    position: absolute;
+    right: calc(var(--gs-space-2) + 12px);
+    bottom: var(--gs-space-1-5);
+    z-index: 2;
+    box-shadow: var(--gs-shadow-modal);
+    border-radius: var(--gs-radius-pill);
   }
   .jump :global(button) {
     background: var(--gs-modal-bg);
   }
-  .jump {
-    position: absolute;
-    left: 50%;
-    bottom: var(--gs-space-2);
-    transform: translateX(-50%);
-    z-index: 1;
-    box-shadow: var(--gs-shadow-modal);
-    border-radius: var(--gs-radius-pill);
-  }
   .c-time,
-  .c-lvl {
+  .c-lvl,
+  .c-field.num {
     text-align: right;
-  }
-  .row .c-src {
-    direction: rtl;
-    text-align: left;
   }
 </style>

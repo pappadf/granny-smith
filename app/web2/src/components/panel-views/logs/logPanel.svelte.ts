@@ -4,7 +4,9 @@
 // showing view's extra note for the status line, the scope (Live or the
 // held window) as text, and the Export, scope and ⋯ menus' items.
 
-import type { ContextMenuItem } from '@/components/common/ContextMenu.svelte';
+import { tick } from 'svelte';
+import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
+import { machine } from '@/state/machine.svelte';
 import { logStore, clearLogStore } from '@/state/logStore.svelte';
 import {
   logViews,
@@ -16,7 +18,7 @@ import {
 import { askConfirm } from '@/state/dialogs.svelte';
 import { exportLogs, type LogExportFormat } from '@/state/logExport.svelte';
 import { formatTime } from '@/logstore/render';
-import { filterParts, filteredStreams, formatCount } from './logFilter.svelte';
+import { filterParts, filteredStreams, formatCount, resetLogFilter } from './logFilter.svelte';
 
 interface LogPanelState {
   storageOpen: boolean; // the Storage dialog
@@ -25,6 +27,47 @@ interface LogPanelState {
 }
 
 export const logPanel: LogPanelState = $state({ storageOpen: false, note: '' });
+
+// Opens a menu under the button that was clicked; Esc (or a choice) puts
+// the focus back on that button
+export function menuAt(ev: MouseEvent, items: ContextMenuItem[]): void {
+  const btn = ev.currentTarget as HTMLElement;
+  const r = btn.getBoundingClientRect();
+  openContextMenu(items, r.left, r.bottom, { returnFocus: btn });
+}
+
+// Focuses the first element the selector finds once the DOM has settled
+// (the control that took the action may be gone by then)
+async function focusLater(selector: string): Promise<void> {
+  await tick();
+  document.querySelector<HTMLElement>(selector)?.focus();
+}
+
+// The scope control in the tab strip, else the header's folded ⋯
+const SCOPE_BUTTON = '.logs-scope .scope-btn, .gs-panel-header .actions-menu';
+
+// Follows the newest records again, the focus on the scope control (the
+// ✕ or the button that did it goes away)
+export function backToLive(): void {
+  followLive();
+  void focusLater(SCOPE_BUTTON);
+}
+
+// Clears every filter, the focus in the text filter
+export function clearFilters(): void {
+  resetLogFilter();
+  void focusLater('.log-filters .text-filter');
+}
+
+// Closes the Storage dialog: the focus goes back where it was, else (it
+// was opened from a menu) to the ⋯ that opens it
+export async function closeStorage(): Promise<void> {
+  logPanel.storageOpen = false;
+  await tick();
+  const at = document.activeElement;
+  if (!at || at === document.body)
+    document.querySelector<HTMLElement>('.logs-more, .gs-panel-header .actions-menu')?.focus();
+}
 
 // Decimals that show a stretch of `span` ns to about three figures
 function digitsFor(span: number): number {
@@ -83,10 +126,13 @@ export function scopeText(): { text: string; short: string; label: string; title
     };
   const live = liveScopeText();
   const shown = shownWindow(logStore.meta);
+  // Paused, nothing new arrives: said so rather than "Live"
+  const paused = machine.status === 'paused';
+  const word = paused ? 'Paused' : 'Live';
   return {
-    short: 'Live',
-    text: `Live · ${live}`,
-    label: `Live, ${live}`,
+    short: word,
+    text: `${word} · ${live}`,
+    label: paused ? `Live, ${live}, machine paused` : `Live, ${live}`,
     title: shown
       ? `Every view follows the newest records: now ${formatWindowPrecise(shown.t0, shown.t1)}`
       : 'Every view follows the newest records',
@@ -107,7 +153,7 @@ export function scopeItems(prefix = ''): ContextMenuItem[] {
     checked: presetOn(p.span),
     action: () => setLiveScope(p.span),
   }));
-  if (logViews.window) items.push({ sep: true }, { label: 'Back to live', action: followLive });
+  if (logViews.window) items.push({ sep: true }, { label: 'Back to live', action: backToLive });
   return items;
 }
 
@@ -145,9 +191,15 @@ export function logsActionItems(): ContextMenuItem[] {
   ];
 }
 
+// Records the store holds now, over every stream (records sent less those
+// dropped)
+export function heldRecords(): number {
+  return (logStore.meta?.streams ?? []).reduce((n, st) => n + st.stored, 0);
+}
+
 // Empties the store once the user agrees: the run's records cannot come back
 export async function clearRecords(): Promise<void> {
-  const n = logStore.meta?.records ?? 0;
+  const n = heldRecords();
   if (
     n > 0 &&
     !(await askConfirm({

@@ -48,13 +48,12 @@ export const LEVEL_NAMES: readonly string[] = [
 ];
 
 // A level as the UI shows it: "3 · Commands"; past the named ones each
-// adds yet more detail, "7 · Full detail+"
+// adds yet more detail, counted so no two read alike: "7 · Full detail +2"
 export function levelLabel(level: number): string {
   const name = LEVEL_NAMES[level];
   if (name) return `${level} · ${name}`;
-  return level > LEVEL_NAMES.length - 1
-    ? `${level} · ${LEVEL_NAMES[LEVEL_NAMES.length - 1]}+`
-    : String(level);
+  const top = LEVEL_NAMES.length - 1;
+  return level > top ? `${level} · ${LEVEL_NAMES[top]} +${level - top}` : String(level);
 }
 
 // What a setting names: a class, a role, or every class under a path

@@ -32,7 +32,7 @@
   } from '@granny-smith/draw';
   import Button from '@/components/ui/Button.svelte';
   import IconButton from '@/components/ui/IconButton.svelte';
-  import Hint from '@/components/ui/Hint.svelte';
+  import LogEmpty from './LogEmpty.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
   import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
@@ -73,6 +73,10 @@
     type SequenceGeom,
     type SequenceScene,
   } from './sequenceDraw';
+
+  // What a message is, for the empty view
+  const MESSAGES_HINT =
+    'Messages are events that declare both ends (a SCSI command, an AppleTalk frame).';
 
   // The most arrows drawn
   const ARROW_LIMIT = 400;
@@ -678,12 +682,14 @@
   {/if}
   <div class="seq-body" bind:this={scroller} onscroll={onScroll}>
     {#if !meta || meta.records === 0}
-      <Hint inset="view">
-        No records yet. Messages are events that declare both ends (a SCSI command, an AppleTalk
-        frame); raise their class's level in <strong>Levels</strong>.
-      </Hint>
+      <LogEmpty storeHint={MESSAGES_HINT} />
     {:else if !model || model.items.length === 0}
-      <Hint inset="view">No messages in this window.</Hint>
+      <!-- Live, the view looks back past the live window: none held at all -->
+      <LogEmpty
+        noun="messages"
+        storeHint={MESSAGES_HINT}
+        scope={logViews.window ? undefined : 'among the records held'}
+      />
     {:else}
       <!-- The whole ladder's size, for the scrollbars; the canvas stays in
            sight and draws the rows scrolled -->

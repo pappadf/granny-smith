@@ -18,6 +18,7 @@
   import type { PivotConfig } from '@granny-smith/pivot';
   import Button from '@/components/ui/Button.svelte';
   import Hint from '@/components/ui/Hint.svelte';
+  import LogEmpty from './LogEmpty.svelte';
   import { openContextMenu } from '@/components/common/ContextMenu.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
   import { logQuery, logStore } from '@/state/logStore.svelte';
@@ -204,6 +205,15 @@
     input: { class: 'gs-input' },
   };
 
+  // The profile's own selection of records, for the empty view: "profile
+  // scsi-stack reads scsi_bus cmd only"
+  let profileNote = $derived.by(() => {
+    const rules = profile?.pivot?.streams;
+    if (!profile || !rules?.length) return '';
+    const what = rules.map((m) => [m.cls, m.event, m.source].filter(Boolean).join(' ')).join(', ');
+    return `Profile ${profile.name} reads ${what} only.`;
+  });
+
   // The bin widths as segmented-control options
   const WIDTHS = BIN_WIDTHS.map((b) => ({ value: String(b.ms), label: b.label }));
 
@@ -254,9 +264,9 @@
 <div class="log-pivot">
   <div class="pivot-body">
     {#if !logStore.meta || logStore.meta.records === 0}
-      <Hint inset="view">
-        No records yet. Raise a class's level in <strong>Levels</strong>, or load a profile.
-      </Hint>
+      <LogEmpty />
+    {:else if source && source.length === 0 && !error}
+      <LogEmpty note={profileNote} />
     {:else if error}
       <Hint inset="view" tone="error">{error}</Hint>
     {:else if !source}

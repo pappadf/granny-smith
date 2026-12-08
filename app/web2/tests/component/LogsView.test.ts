@@ -116,7 +116,7 @@ describe('LogsView (table)', () => {
         /[\d,]+ records in window/,
       ),
     );
-    const back = [...container.querySelectorAll('.logs-status [role="button"]')].find(
+    const back = [...container.querySelectorAll('.logs-status button')].find(
       (e) => e.textContent?.trim() === 'Back to live',
     ) as HTMLElement;
     back.click();
@@ -148,7 +148,7 @@ describe('LogsView (table)', () => {
     logViews.live = false;
     await waitFor(() =>
       expect(container.querySelector('.logs-empty')?.textContent).toContain(
-        'Nothing was recorded in this stretch.',
+        'Nothing was recorded in this window (500.0–501.0 s).',
       ),
     );
     expect(container.textContent).not.toContain('dropped');
@@ -193,6 +193,55 @@ describe('LogsView (table)', () => {
     expect(
       getByRole('button', { name: 'Levels, 2 raised' }).querySelector('.gs-badge'),
     ).toBeTruthy();
+  });
+
+  it('offers Clear filters when the filters hide every record, the focus then in the text filter', async () => {
+    const { container, getByRole } = render(LogsView);
+    await feed();
+    logFilter.text = 'no record says this';
+    const clear = await waitFor(() => getByRole('button', { name: 'Clear filters' }));
+    expect(container.querySelector('.logs-empty')?.textContent).toContain(
+      'No records match the filters in the last 10 s.',
+    );
+    clear.click();
+    await waitFor(() => expect(logFilter.text).toBe(''));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(container.querySelector('.log-filters .text-filter')),
+    );
+  });
+
+  it('lists raised classes first in a part, an inherited level not pressed', async () => {
+    const gate = (cls: string, level: number, from: GateRow['from']): GateRow => ({
+      gate: cls,
+      classes: [cls],
+      role: 'via',
+      level,
+      from,
+      stdout: true,
+      file: 'off',
+      filtered: false,
+      present: true,
+    });
+    logSettings.gates = [gate('aaa_via', 0, 'default'), gate('zzz_via', 3, 'class')];
+    logSettings.roles = [];
+    logSettings.loaded = true;
+    machine.status = 'running';
+    logViews.settingsOpen = true;
+    const { getByRole } = render(LogsView);
+    onTestFinished(() => {
+      logViews.settingsOpen = false;
+      logSettings.gates = [];
+      logSettings.loaded = false;
+      machine.status = 'no-machine';
+    });
+    const zzz = await waitFor(() => getByRole('group', { name: 'Level for zzz_via' }));
+    const aaa = getByRole('group', { name: 'Level for aaa_via' });
+    // The raised class comes first
+    expect(zzz.compareDocumentPosition(aaa) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(zzz.querySelector('[aria-pressed="true"]')?.textContent).toBe('3');
+    expect(aaa.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect(aaa.querySelector('[data-implied]')?.textContent).toBe('0, default');
+    expect(aaa.querySelector('[aria-haspopup="menu"]')?.textContent).toBe('4+');
   });
 
   it('names the loaded profile on its button', () => {
