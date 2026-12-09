@@ -15,6 +15,7 @@ import {
   type Point,
   type ShapeStyle,
   type Surface,
+  type SurfaceImage,
   type TextStyle,
 } from './surface.js';
 
@@ -141,6 +142,13 @@ export class SvgSurface implements Surface {
     if (style.opacity !== undefined && style.opacity < 1) a += ` opacity="${fmt(style.opacity)}"`;
     if (style.rotate) a += ` transform="rotate(${fmt(style.rotate)} ${fmt(px)} ${fmt(py)})"`;
     this.body.push(`<text ${a}>${escapeXml(str)}</text>`);
+  }
+
+  // Draw an image; SVG's default preserveAspectRatio fits it centred.
+  image(x: number, y: number, w: number, h: number, img: SurfaceImage): void {
+    const { tx, ty } = this.state;
+    const a = `x="${fmt(x + tx)}" y="${fmt(y + ty)}" width="${fmt(w)}" height="${fmt(h)}"`;
+    this.body.push(`<image ${a} href="${escapeXml(img.url)}"/>`);
   }
 
   // Measure a text run with the configured measurer.

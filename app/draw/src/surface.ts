@@ -59,6 +59,14 @@ export type PathCommand =
 // A path is either a polyline (points) or a list of commands.
 export type PathInput = readonly Point[] | readonly PathCommand[];
 
+// A raster image: its URL for the SVG backend (a data URL, so a saved file
+// stands alone) and, for the canvas backend, the same image decoded.  The
+// canvas backend draws nothing for an image not yet decoded.
+export interface SurfaceImage {
+  url: string;
+  bitmap?: ImageBitmap | HTMLImageElement;
+}
+
 // An axis-aligned rectangle.
 export interface Rect {
   x: number;
@@ -78,6 +86,8 @@ export interface Surface {
   line(x1: number, y1: number, x2: number, y2: number, style: LineStyle): void;
   path(input: PathInput, style: ShapeStyle): void;
   text(x: number, y: number, str: string, style: TextStyle): void;
+  // Draw an image fitted inside a rectangle (its aspect kept, centred).
+  image(x: number, y: number, w: number, h: number, img: SurfaceImage): void;
   // Width in pixels the string would take in this style.
   measureText(str: string, style: TextStyle): number;
   // Restrict drawing to a rectangle until the matching popClip().

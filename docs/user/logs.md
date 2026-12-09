@@ -539,7 +539,8 @@ Click **Clear** or press **Esc** to remove the range.
 
 ### 7.6 Saving a picture
 
-**Image** ▾ saves the visible window as **SVG** or **PNG**. Its options apply to the next save:
+**Image** ▾ saves the visible window as **SVG** or **PNG**, every lane drawn, the **Screen** lane's
+thumbnails included (an SVG carries them inside the file). Its options apply to the next save:
 
 - **Dark**: draw in dark colours;
 - **Transparent background**: leave the background out;
