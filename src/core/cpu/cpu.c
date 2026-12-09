@@ -238,34 +238,53 @@ void cpu_set_pc(cpu_t *restrict cpu, uint32_t value) {
     cpu->pc = value;
 }
 
-// Get the supervisor stack pointer value
-uint32_t cpu_get_ssp(cpu_t *restrict cpu) {
-    return cpu->ssp;
+// The stack pointers as the programmer sees them.  The active one lives in
+// A7 and its shadow field is stale until the next mode switch saves it, so
+// each accessor reads (or writes) A7 when its stack is the active one.
+static inline bool ssp_is_a7(const cpu_t *cpu) {
+    return cpu->supervisor && !(cpu->m && CPU_IS_020PLUS(cpu));
+}
+static inline bool msp_is_a7(const cpu_t *cpu) {
+    return cpu->supervisor && cpu->m && CPU_IS_020PLUS(cpu);
 }
 
-// Set the supervisor stack pointer value
+// Get the supervisor (interrupt) stack pointer value
+uint32_t cpu_get_ssp(cpu_t *restrict cpu) {
+    return ssp_is_a7(cpu) ? cpu->a[7] : cpu->ssp;
+}
+
+// Set the supervisor (interrupt) stack pointer value
 void cpu_set_ssp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->ssp = value;
+    if (ssp_is_a7(cpu))
+        cpu->a[7] = value;
+    else
+        cpu->ssp = value;
 }
 
 // Get the master stack pointer value (68030)
 uint32_t cpu_get_msp(cpu_t *restrict cpu) {
-    return cpu->msp;
+    return msp_is_a7(cpu) ? cpu->a[7] : cpu->msp;
 }
 
 // Set the master stack pointer value (68030)
 void cpu_set_msp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->msp = value;
+    if (msp_is_a7(cpu))
+        cpu->a[7] = value;
+    else
+        cpu->msp = value;
 }
 
 // Get the user stack pointer value
 uint32_t cpu_get_usp(cpu_t *restrict cpu) {
-    return cpu->usp;
+    return cpu->supervisor ? cpu->usp : cpu->a[7];
 }
 
 // Set the user stack pointer value
 void cpu_set_usp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->usp = value;
+    if (cpu->supervisor)
+        cpu->usp = value;
+    else
+        cpu->a[7] = value;
 }
 
 // Get the interrupt priority level

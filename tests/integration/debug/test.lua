@@ -182,6 +182,18 @@ echo("step-matches-run-ok")
 local log_probe = gs.try(function() return shell.run("log.set class=m68000 file=/nonexistent-gs-dir/cpu.log") end, false)
 echo("log-file-probe-done")
 
+-- The active stack pointer is A7: in supervisor mode ssp reads (and writes)
+-- it, not the stale shadow kept for the mode switch.
+assert((machine.cpu.sr & 0x2000) ~= 0, "the Plus runs in supervisor mode here")
+assert(machine.cpu.ssp == machine.cpu.a7, "ssp follows A7 in supervisor mode")
+local saved_a7 = machine.cpu.a7
+machine.cpu.a7 = saved_a7 - 8
+assert(machine.cpu.ssp == saved_a7 - 8, "ssp reads a new A7")
+machine.cpu.ssp = saved_a7 - 4
+assert(machine.cpu.a7 == saved_a7 - 4, "writing ssp in supervisor mode moves A7")
+machine.cpu.ssp = saved_a7
+echo("ssp-follows-a7-ok")
+
 -- peek.bytes returns the whole count up to its limit and refuses more,
 -- rather than silently trimming the result.
 assert(#machine.memory.peek.bytes(0, 0x10000, "physical") == 0x10000, "peek.bytes: 64 KB in one call")
