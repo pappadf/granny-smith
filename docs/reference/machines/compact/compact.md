@@ -592,7 +592,7 @@ One crystal times the entire machine, and every derived clock is a PAL output [1
 |---|---|---|
 | Master/pixel clock | 15.6672 MHz | the video shift chain; source of all divisions [1] p. 400 |
 | CPU clock | 7.8336 MHz | the MC68000 [1] pp. 18, 111 |
-| SCC clock | 3.672 MHz | the SCC's communication-rate reference [1] p. 111 |
+| SCC clock | 3.672 MHz | the SCC's communication-rate reference [1] p. 111, on both channels' RTxC pins [4] [5] |
 | VIA E clock | 783.36 kHz (one timer tick per 1.2766 µs) | the VIA timers and shift register [1] pp. 73, 180 |
 | Horizontal scan | 22.25 kHz (44.93 µs per line) | video, sound and disk-speed fetch cadence [1] p. 400 |
 | Vertical scan | 60.15 Hz (370 lines) | the VBL interrupt and the sound buffer cycle [1] pp. 151, 401 |
@@ -722,10 +722,17 @@ BBU machines have their own pages, so far stubs: [se.md](se.md), [sefdhd.md](sef
     checksum $4D1F8172 [2]); the earlier machines' ROM versions, checksums and boot-code
     differences are not in the evidence set, so the *observed* boot behaviours of this page are
     Plus-only facts.
-14. **The SCC clock tree.** The 3.672 MHz SCC clock is a PAL output [1] p. 111, but the division
-    chain from the 15.6672 MHz crystal to it, and which SCC input (PCLK versus RTxC) each serial
-    port's baud generator actually uses on the classic machines, is not spelled out in the
-    compact-Macintosh sections; [scc.md](../../hardware/scc.md) carries the chip-level picture.
+14. **The SCC clock tree.** The 3.672 MHz SCC clock is a PAL output [1] p. 111, and it drives
+    both channels' RTxC pins, the baud-rate generators' source: "The internal synchronous clock
+    (RTxC) pins for both ports are also connected to this 3.672 MHz clock" [4]; on the Plus port
+    A's RTxC is always C3.7M (no GPi) [5] p. 53. The serial driver's time constants were chosen
+    for it: baud300 = 380 and baud600 = 189 [6] are the values 3.672 MHz gives (3.6864 MHz would
+    give 382 and 190), the other rates agreeing for both clocks. The emulator's RTxC is
+    3,672,000 Hz accordingly. Still open: the division chain from the 15.6672 MHz crystal
+    (3.672 MHz is 15.6672 MHz × 15/64, no integer division of it), and the SCC's PCLK — both [4]
+    and [5] p. 53 give PCLK as the same 3.672 MHz on the Plus and SE, while the emulator clocks
+    PCLK at C8M (7.8336 MHz); no Macintosh driver takes the baud-rate generator from PCLK, so the
+    value is not visible to the ROM's serial or AppleTalk code.
 
 ## References
 
@@ -758,3 +765,13 @@ BBU machines have their own pages, so far stubs: [se.md](se.md), [sefdhd.md](sef
    Addison-Wesley, 1992. SCSI-NuBus test card: register and pseudo-DMA offsets "the same as on a
    Macintosh SE or Macintosh Plus" p. 231; the card's SCSI chip "identical to that used in the
    Macintosh Plus" p. 235.
+4. Apple Computer, Inc., *Inside Macintosh*, Volume III, Addison-Wesley, 1985. Chapter 2, "The
+   Macintosh Hardware", the serial interface: "The SCC itself (at its PCLK pin) is clocked at
+   3.672 megahertz. The internal synchronous clock (RTxC) pins for both ports are also connected
+   to this 3.672 MHz clock."
+5. Apple Computer, Inc., *Macintosh Hardware Overview*, revision 2, 11 February 1991. Serial
+   ports p. 53: the SCC's PCLK (C3.7M on the Plus, SE, II, IIx, IIcx and SE/30; C8M on the IIci,
+   IIsi, IIfx, LC and later), RTxCB always C3.7M, RTxCA C3.7M unless vSync selects GPiA (always
+   C3.7M on the Plus, LC and Classic).
+6. Apple Computer, Inc., *Inside Macintosh*, Volume II, Addison-Wesley, 1985. Chapter 9, "The
+   Serial Drivers", the baud-rate constants (baud300 = 380 … baud57600 = 0).

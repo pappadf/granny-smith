@@ -1344,6 +1344,9 @@ static const m68k_board_desc_t iifx_board_desc = {
     .io_unmapped_read = 0xff,
     .bus_err_lo = NUBUS_BERR_LO,
     .bus_err_hi = NUBUS_BERR_HI,
+    // RTxC: the PIC divides the 15.6672 MHz IOCLK to 3.6864 MHz for the SCC
+    // (Apple, Macintosh IIfx theory of operation, the PIC's pin list)
+    .scc_rtxc_hz = 3686400,
 };
 
 // Checkpoint blocks of the IIfx's own objects (checkpoint_blocks.h).
