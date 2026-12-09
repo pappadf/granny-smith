@@ -390,7 +390,8 @@ throughout. A script's call is held the same way and a failure is the
 call's error. `REQ_CANCEL` of the request — or of the script whose call it
 is — cancels the job at its next chunk (`io_cancelled`); a cancelled copy
 leaves no partial destination. Writing over, moving or removing a path a
-device has open answers `E_BUSY`. An `image.export` snapshots the disk's
+device has open answers `E_BUSY`; reading inside it (`files.ls`, `files.cat`,
+a copy out) reads the disk as the guest has written it, read-only. An `image.export` snapshots the disk's
 read side (its own handles, a copy of the modification bitmap) on the
 emulator thread and write-locks the device until the file is written: a
 guest write to it fails meanwhile, as a drive being copied does. Without

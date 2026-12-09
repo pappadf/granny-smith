@@ -459,12 +459,19 @@ it for a disk image:
   again on the next access rather than remembered as broken.
 - **Read-only**: the image backend is flagged `VFS_BE_RDONLY`; `vfs.c` refuses
   `mkdir`/`unlink`/`rename` on it with `-EROFS`.
-- **Writable-attach conflict**: while the emulator holds the same file open
-  writable — an attached hard disk or floppy — the mount and every backend
-  call return `-EBUSY`, because the guest's writes land in a delta this
-  read-only mount cannot see. image_vfs asks `image_key_is_open_writable()`
-  at each call, so access resumes as soon as the image is detached. Read-only
-  attaches (CD-ROM) do not conflict.
+- **Writable attach**: while the emulator holds the same file open writable
+  — an attached hard disk or floppy — the guest's writes land in a delta a
+  mount of the file cannot see. image_vfs asks `image_key_is_open_writable()`
+  at each call: such a file is mounted instead over the disk's **live view**
+  (`image_live_source`, a read view of the storage: its bitmap and cluster
+  table copied, its own handle on the delta, taken on the emulator thread),
+  read-only like every mount, and taken afresh whenever the guest has written
+  since (`storage_changes`), so a listing shows what the guest wrote. The
+  guest may be mid-update, so the volume can read inconsistent; the parsers
+  fail such reads rather than trust them. Off the emulator thread (an I/O
+  job) the live mount an earlier call there made serves, else `-EBUSY`.
+  A mount of the file made before the attach answers `-EBUSY` to the handles
+  still open on it. Read-only attaches (CD-ROM) do not conflict.
 - A reference count tracks live dir/file handles so a mount is not torn down
   underneath them.
 
@@ -568,7 +575,7 @@ The web frontend runs these through the **Terminal console**
 | MFS | bare 400K-era volumes; flat directory; both forks; Finder info; cycle-safe allocation chains | Finder folder structure (it lived in the Desktop file) |
 | ISO 9660 | primary descriptor; Joliet and Rock Ridge (`NM`) names; Apple associated files as resource forks; Apple `AA` / `BA` Finder info; bare discs; both sides of an APM or HFS hybrid (`iso9660` beside `partitionN`) | multi-extent and interleaved files; Rock Ridge `CE` continuation; ProDOS (`AA` id 1) file types |
 | Mutability | read-only everywhere (`-EROFS`) | any write path into an image |
-| Concurrency | refuses descent into a file the guest has SCSI-attached (`-EBUSY`) | — |
+| Concurrency | a file the guest has attached writable is browsed read-only through the disk's live view (what the guest wrote) | a consistent snapshot of a volume the guest is changing |
 | GUI | terminal commands (`vfs.*`, `image …`); **read-only image descent in the Filesystem tree** (expand image → partitions → HFS/UFS contents); **Download** or **drag out** a file/folder from an image (copied via `files.cp`) | writing into an image from the tree (read-only); resource-fork extraction from the tree (use `files.cat …/rsrc`) |
 
 ---

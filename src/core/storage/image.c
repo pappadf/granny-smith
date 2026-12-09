@@ -31,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,6 +125,146 @@ bool image_key_is_open_writable(const char *key) {
     return false;
 }
 
+// ============================================================================
+// The live view: an attached disk read while the guest uses it
+// ============================================================================
+
+// The disk's data bytes as the guest has them now, through a read view of
+// its storage (storage_read_view_begin): 512 data bytes per block, a tagged
+// image's tags left out, no wrapper prefix -- the file's own disk, as a
+// mount of the file shows it.  Reads are serialised (the view's delta handle
+// is one FILE).
+typedef struct {
+    storage_export_view_t *view;
+    uint32_t block_size; // stored bytes per block
+    uint32_t tag_bytes; // leading tag bytes of each block, skipped
+    uint64_t blocks;
+    char *key;
+    pthread_mutex_t mu;
+} live_src_t;
+
+// Blocks a live read moves at a time.
+#define LIVE_READ_BLOCKS 64u
+
+static int64_t live_read(source_t *s, uint64_t off, void *buf, size_t len) {
+    live_src_t *m = s->ctx;
+    uint64_t size = m->blocks * STORAGE_BLOCK_SIZE;
+    if (off >= size)
+        return 0;
+    if (len > size - off)
+        len = (size_t)(size - off);
+    uint8_t *tmp = malloc((size_t)LIVE_READ_BLOCKS * m->block_size);
+    if (!tmp)
+        return -ENOMEM;
+    pthread_mutex_lock(&m->mu);
+    size_t done = 0;
+    int64_t rc = 0;
+    while (done < len) {
+        uint64_t pos = off + done;
+        uint64_t first = pos / STORAGE_BLOCK_SIZE;
+        uint32_t within = (uint32_t)(pos % STORAGE_BLOCK_SIZE);
+        // Blocks the rest of the request touches, capped at the buffer.
+        uint64_t want = (within + (len - done) + STORAGE_BLOCK_SIZE - 1) / STORAGE_BLOCK_SIZE;
+        size_t count = want < LIVE_READ_BLOCKS ? (size_t)want : LIVE_READ_BLOCKS;
+        if (storage_view_read_blocks(m->view, first, tmp, count) != STATUS_OK) {
+            rc = -EIO;
+            break;
+        }
+        for (size_t i = 0; i < count && done < len; i++) {
+            const uint8_t *data = tmp + i * m->block_size + m->tag_bytes; // the block's data half
+            size_t n = STORAGE_BLOCK_SIZE - within;
+            if (n > len - done)
+                n = len - done;
+            memcpy((uint8_t *)buf + done, data + within, n);
+            done += n;
+            within = 0;
+        }
+    }
+    pthread_mutex_unlock(&m->mu);
+    free(tmp);
+    return done ? (int64_t)done : rc;
+}
+
+static uint64_t live_size(source_t *s) {
+    live_src_t *m = s->ctx;
+    return m->blocks * STORAGE_BLOCK_SIZE;
+}
+
+static const char *live_key(source_t *s) {
+    return ((live_src_t *)s->ctx)->key;
+}
+
+static source_tier_t live_tier(source_t *s) {
+    (void)s;
+    return GS_TIER_RANDOM;
+}
+
+static void live_close(source_t *s) {
+    live_src_t *m = s->ctx;
+    if (m) {
+        storage_export_view_end(m->view); // a read view: no lock to lift
+        pthread_mutex_destroy(&m->mu);
+        free(m->key);
+        free(m);
+    }
+}
+
+static const source_ops_t live_ops = {live_read, live_size, live_key, live_tier, live_close, NULL};
+
+// Never reused, so every view has its own key and no cache keyed on one
+// serves another's bytes.
+static uint64_t g_live_serial;
+
+// A new live view of `image`.  NULL when the snapshot cannot be taken.
+static source_t *live_view_new(image_t *image) {
+    live_src_t *m = calloc(1, sizeof *m);
+    if (!m)
+        return NULL;
+    m->view = storage_read_view_begin(image->storage);
+    m->block_size = image->block_size;
+    m->tag_bytes = image->tag_bytes;
+    m->blocks = storage_view_block_count(m->view);
+    // Not "<source key>..." on purpose: what is inside this view is not
+    // inside the writable image as far as image_key_is_open_writable knows.
+    m->key = str_printf("live:%llu:%s", (unsigned long long)++g_live_serial, image->source_key);
+    if (!m->view || !m->key || m->block_size < STORAGE_BLOCK_SIZE + m->tag_bytes) {
+        storage_export_view_end(m->view);
+        free(m->key);
+        free(m);
+        return NULL;
+    }
+    pthread_mutex_init(&m->mu, NULL);
+    return source_new(&live_ops, m, NULL); // closes `m` itself when it fails
+}
+
+source_t *image_live_source(const char *key, int *err) {
+    image_t *im = NULL;
+    for (image_t *p = g_open_writable; p && key; p = p->next_writable)
+        if (p->source_key && strcmp(p->source_key, key) == 0) {
+            im = p;
+            break;
+        }
+    if (!im || !im->storage) {
+        if (err)
+            *err = -ENOENT;
+        return NULL;
+    }
+    // One view while the disk is unchanged; a new one once the guest wrote.
+    uint64_t changes = storage_changes(im->storage);
+    if (!im->live_src || im->live_changes != changes) {
+        source_t *v = live_view_new(im);
+        if (!v) {
+            if (err)
+                *err = -EIO;
+            return NULL;
+        }
+        source_release(im->live_src);
+        im->live_src = v;
+        im->live_changes = changes;
+    }
+    return source_retain(im->live_src);
+}
+
 void image_close_clean(image_t *image) {
     if (!image)
         return;
@@ -143,6 +284,7 @@ void image_close(image_t *image) {
         return;
     if (image->writable)
         writable_unregister(image);
+    source_release(image->live_src); // a mount still reading it keeps its own reference
     if (image->storage)
         storage_delete(image->storage);
     free(image->wrap_prefix);

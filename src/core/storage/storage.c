@@ -164,6 +164,7 @@ struct storage_t {
     // never touches the filesystem.
     bool files_pending;
     int export_locks; // exports in flight: guest writes are refused
+    uint64_t changes; // block-content changes: writes, rollbacks, loads (storage_changes)
     struct storage_t *live_next; // the registry of live storages (export_view_end)
 };
 
@@ -983,6 +984,7 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
     // held or sitting in this FILE's buffer.
     bitmap_set(storage->bitmap, lba);
     storage->bitmap_dirty = true;
+    storage->changes++;
 
     return STATUS_OK;
 }
@@ -1018,6 +1020,7 @@ status_t storage_apply_rollback(storage_t *storage) {
         return STATUS_E_INVAL;
     if (!uncommitted(storage))
         return STATUS_OK;
+    storage->changes++; // what a read view snapshotted no longer holds
 
     // Replay journal: restore preimages to delta.  Every journaled block was
     // committed, so its cluster's slot is committed and unchanged.
@@ -1103,6 +1106,7 @@ status_t storage_rollback_to_commit(storage_t *storage) {
     if (memcmp(storage->bitmap, storage->committed_bitmap, storage->bitmap_bytes) == 0 &&
         (!v2 || memcmp(storage->table, storage->committed_table, storage->table_bytes) == 0))
         return STATUS_OK;
+    storage->changes++;
     memcpy(storage->bitmap, storage->committed_bitmap, storage->bitmap_bytes);
     if (v2)
         memcpy(storage->table, storage->committed_table, storage->table_bytes);
@@ -1110,6 +1114,10 @@ status_t storage_rollback_to_commit(storage_t *storage) {
     if (rc == STATUS_OK)
         storage->bitmap_dirty = false;
     return rc;
+}
+
+uint64_t storage_changes(const storage_t *storage) {
+    return storage ? storage->changes : 0;
 }
 
 uint64_t storage_generation(const storage_t *storage) {
@@ -1439,7 +1447,7 @@ struct storage_export_view {
     storage_t *storage; // locked; checked against the live registry at end
 };
 
-storage_export_view_t *storage_export_view_begin(storage_t *storage) {
+storage_export_view_t *storage_read_view_begin(storage_t *storage) {
     if (!storage)
         return NULL;
     storage_export_view_t *v = calloc(1, sizeof *v);
@@ -1484,9 +1492,57 @@ storage_export_view_t *storage_export_view_begin(storage_t *storage) {
         free(v);
         return NULL;
     }
+    return v;
+}
+
+storage_export_view_t *storage_export_view_begin(storage_t *storage) {
+    storage_export_view_t *v = storage_read_view_begin(storage);
+    if (!v)
+        return NULL;
     v->storage = storage;
     storage->export_locks++;
     return v;
+}
+
+status_t storage_view_read_blocks(storage_export_view_t *v, uint64_t first, void *buffer, size_t count) {
+    if (!v || (!buffer && count))
+        return STATUS_E_INVAL;
+    const block_src_view_t *s = &v->src;
+    if (first > s->block_count || count > s->block_count - first)
+        return STATUS_E_RANGE;
+    uint8_t *out = buffer;
+    size_t bs = s->block_size;
+    for (size_t i = 0; i < count; i++) {
+        uint64_t lba = first + i;
+        uint8_t *dst = out + i * bs;
+        block_src_t src = block_source(s, lba);
+        if (src == BLOCK_SRC_ZERO) {
+            memset(dst, 0, bs);
+        } else if (src == BLOCK_SRC_DELTA) {
+            // The view's own handle; a slot the guest has since rewritten
+            // reads as it is now (a later, never a torn-in-the-index, block).
+            off_t pos = delta_pos(&s->layout, lba);
+            if (pos < 0 || fseeko(s->delta_fp, pos, SEEK_SET) != 0 || fread(dst, bs, 1, s->delta_fp) != 1) {
+                clearerr(s->delta_fp);
+                memset(dst, 0, bs);
+                return STATUS_E_IO;
+            }
+        } else {
+            // The base, as storage_read_block reads it: past its end, zeros.
+            uint64_t at = block_pos(0, lba, (uint32_t)bs);
+            if (at + bs > source_size(s->base))
+                memset(dst, 0, bs);
+            else if (source_read_exact(s->base, at, dst, bs) != 0) {
+                memset(dst, 0, bs);
+                return STATUS_E_IO;
+            }
+        }
+    }
+    return STATUS_OK;
+}
+
+uint64_t storage_view_block_count(const storage_export_view_t *v) {
+    return v ? v->src.block_count : 0;
 }
 
 int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb) {
@@ -1545,6 +1601,7 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
     status_t frc = storage_files_ready(storage);
     if (frc != STATUS_OK)
         return frc;
+    storage->changes++;
 
     // The stream yields a block at a time, but the delta is written a run at
     // a time: a seek and a write per block was a filesystem call per 512

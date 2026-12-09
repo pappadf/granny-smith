@@ -88,8 +88,30 @@ storage_export_view_t *storage_export_view_begin(storage_t *storage);
 // STATUS_ERROR when write_cb failed, another STATUS_E_* failure, or
 // -ECANCELED (a status_t is a negative errno, status.h, so one int holds all).
 int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb);
-// Emulator thread: closes the view's handles and lifts the lock.
+// Emulator thread: closes the view's handles and lifts the lock.  A read view
+// (below) holds no lock, and may be ended on any thread.
 void storage_export_view_end(storage_export_view_t *v);
+
+// A read view: the same snapshot of the read side, taken on the emulator
+// thread, without the write lock -- the guest keeps writing.  What a browser
+// of an attached disk reads (image_live_source, image.h).  A block written
+// before the view was taken reads from the delta as the slot holds it when
+// read, so a block the guest rewrites since reads as rewritten; one first
+// written since reads from the base.  A reader of a volume the guest is
+// changing may therefore see it mid-update, as a second machine sharing the
+// disk would.  Ended with storage_export_view_end.
+storage_export_view_t *storage_read_view_begin(storage_t *storage);
+// Any thread, one at a time: `count` blocks from block `first`, as
+// storage_read_blocks reads them.  STATUS_E_RANGE outside the device,
+// STATUS_E_IO when a block cannot be read.
+status_t storage_view_read_blocks(storage_export_view_t *v, uint64_t first, void *buffer, size_t count);
+// The view's blocks.
+uint64_t storage_view_block_count(const storage_export_view_t *v);
+
+// Changes to the blocks' contents since the storage was made: every write,
+// rollback and load bumps it, so a read view taken at one count is current
+// while the count stays the same.
+uint64_t storage_changes(const storage_t *storage);
 typedef int (*storage_read_callback_t)(void *context, void *data, size_t size);
 
 // === Lifecycle ===

@@ -14,6 +14,7 @@
 #include "namespace.h"
 #include "resource_fork.h"
 #include "storage_util.h"
+#include "job/job.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -51,6 +52,7 @@ struct image_mount {
     uint32_t refcount; // open handles
     bool unmounting; // unmount requested while handles were live
     bool stale; // superseded: its file changed and a newer mount serves the path
+    bool live; // reads an attached disk through its live view (image_live_source)
     int serial; // never-reused mount serial (files.mounts index); valid while in_use
     uint64_t used; // LRU stamp
 };
@@ -69,9 +71,10 @@ static pthread_mutex_t s_mounts_mu = PTHREAD_MUTEX_INITIALIZER;
 
 // A mount refuses service (-EBUSY) once an unmount is pending, and while an
 // image containing its source is attached writable: guest writes land in
-// that image's delta, which this read-only mount cannot see, so it would
+// that image's delta, which this mount of the file cannot see, so it would
 // serve the stale base.  Asked at every use, so an attach or detach needs
-// no notification.
+// no notification.  An attached image is browsed instead through a mount of
+// its live view (acquire_live), whose key is not inside the image's.
 static bool mount_busy(const image_mount_t *m) {
     return m->unmounting || image_key_is_open_writable(m->key);
 }
@@ -277,10 +280,42 @@ static image_mount_t *find_free_slot(void) {
 
 // ---- Mounting -------------------------------------------------------------
 
+// Mount `path`, whose source's key `key` is an image attached writable, over
+// that image's live view: the disk as the guest has it now, read-only like
+// every mount.  The view is taken on the emulator thread, which drives the
+// disk; a new one (a new key, so a new mount, the old one dropped or made
+// stale by path) once the guest has written.  Off that thread (an I/O job)
+// the mount an earlier call there made serves, or the call is refused.  A
+// key strictly inside an attached image (no image of its own) stays
+// refused.
+static int acquire_live(const char *path, const char *key, image_mount_t **out_mount) {
+    if (!job_on_emulator_thread()) {
+        image_mount_t *m = find_mount_by_path(path);
+        if (!m || !m->live || m->unmounting)
+            return -EBUSY;
+        m->used = ++s_use_clock;
+        *out_mount = m;
+        return 0;
+    }
+    int err = 0;
+    source_t *view = image_live_source(key, &err);
+    if (!view)
+        return err == -ENOENT ? -EBUSY : err;
+    // The view is a raw disk; the file's resource fork (an NDIF's chunk
+    // map) is already decoded into it.
+    int rc = image_vfs_acquire_mount_source(path, view, NULL, out_mount);
+    source_release(view);
+    if (rc == 0)
+        (*out_mount)->live = true;
+    return rc;
+}
+
 int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *rsrc, image_mount_t **out_mount) {
     if (!path || !data || !out_mount)
         return -EINVAL;
     const char *key = source_key(data);
+    if (image_key_is_open_writable(key))
+        return acquire_live(path, key, out_mount);
     image_mount_t *m = find_mount_by_key(key);
     if (m) {
         if (mount_busy(m))
@@ -289,8 +324,6 @@ int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *r
         *out_mount = m;
         return 0;
     }
-    if (image_key_is_open_writable(key))
-        return -EBUSY;
     // The same path mounted over a file that has since changed (its key
     // carries size and mtime): the old mount goes now if nothing holds it,
     // else it is marked stale -- its open handles keep reading what they

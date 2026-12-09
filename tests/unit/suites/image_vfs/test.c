@@ -51,6 +51,30 @@ bool image_key_is_open_writable(const char *key) {
     return g_writable[0] && source_key_within(key, g_writable);
 }
 
+// The attached disk's live view, as image.c gives it: the bytes the guest
+// has (g_live, a volume of its own, so a test tells it from the file), under
+// a key of its own per view.  g_live_views counts the views taken.
+static uint8_t g_live[IMG_CAP];
+static size_t g_live_size;
+static int g_live_views;
+
+source_t *image_live_source(const char *key, int *err) {
+    if (!g_writable[0] || strcmp(key, g_writable) != 0 || !g_live_size) {
+        if (err)
+            *err = -ENOENT;
+        return NULL;
+    }
+    char vkey[PATH_MAX + 96];
+    snprintf(vkey, sizeof(vkey), "live:%d:%s", ++g_live_views, key);
+    return source_memory(g_live, g_live_size, false, vkey);
+}
+
+// The thread image_vfs takes a live view on; a test plays the I/O worker.
+static bool g_on_emulator_thread = true;
+bool job_on_emulator_thread(void) {
+    return g_on_emulator_thread;
+}
+
 // The volume lives in a real host file, mounted like any other.
 static char g_host[64];
 static char g_host_canon[PATH_MAX]; // the path image_vfs mounts it under
@@ -275,47 +299,92 @@ static const hfsb_file_t one_file[] = {
 };
 
 // While image.c reports the file open writable -- an attached disk, whose
-// writes land in a delta this mount cannot see -- every call refuses with
-// -EBUSY, a handle opened earlier included.  Once it is no longer open, the
-// same mount serves again.  The flag this replaced was set on attach and
-// never cleared: the detach notification had no caller.
-TEST(test_busy_exactly_while_open_writable) {
+// writes land in a delta a mount of the file cannot see -- the mount of the
+// file refuses with -EBUSY, a handle opened earlier included, and a new
+// acquire mounts the disk's live view instead: what the guest has, read-only.
+// Off the emulator thread the live mount made there serves; once the file is
+// no longer open, a mount of the file serves again.  (The flag this replaced
+// was set on attach and never cleared: the detach notification had no
+// caller.)
+static const hfsb_file_t guest_wrote[] = {
+    {.name = "A", .data = (const uint8_t *)"guest!", .data_len = 6},
+    {.name = "B", .data = (const uint8_t *)"new",    .data_len = 3},
+};
+
+// The live view holds `files`: what the guest has written to the disk.
+static void set_live(const hfsb_file_t *files, int n) {
+    g_live_size = hfsb_build(g_live, sizeof(g_live), "Vol", files, n);
+    ASSERT_TRUE(g_live_size > 0);
+}
+
+TEST(test_attached_disk_is_browsed_through_its_live_view) {
     image_mount_t *m = mount_volume(one_file, 1);
     const vfs_backend_t *be = vfs_image_backend();
     vfs_file_t *f = NULL;
     ASSERT_EQ_INT(0, be->open(m, "/partition1/A", &f));
 
+    set_live(guest_wrote, 2);
+    g_live_views = 0;
     strcpy(g_writable, g_host_key);
     vfs_stat_t st;
     char buf[8];
     size_t got = 0;
     vfs_dir_t *d = NULL;
-    image_mount_t *again = NULL;
     ASSERT_EQ_INT(-EBUSY, be->stat(m, "/partition1/A", &st));
     ASSERT_EQ_INT(-EBUSY, be->opendir(m, "/partition1", &d));
     ASSERT_EQ_INT(-EBUSY, be->read(f, 0, buf, sizeof(buf), &got));
-    ASSERT_EQ_INT(-EBUSY, image_vfs_acquire_mount(g_host, &again));
 
+    // The I/O worker cannot take a view, and none was taken yet.
+    image_mount_t *live = NULL;
+    g_on_emulator_thread = false;
+    ASSERT_EQ_INT(-EBUSY, image_vfs_acquire_mount(g_host, &live));
+    g_on_emulator_thread = true;
+
+    ASSERT_EQ_INT(0, image_vfs_acquire_mount(g_host, &live));
+    ASSERT_TRUE(live != m);
+    ASSERT_EQ_INT(1, g_live_views);
+    ASSERT_EQ_INT(0, be->stat(live, "/partition1/B", &st)); // what the guest wrote
+    char text[16] = {0};
+    ASSERT_EQ_INT(0, read_all(be, live, "/partition1/A", text, sizeof(text), &got));
+    ASSERT_EQ_INT(6, (int)got);
+    ASSERT_TRUE(memcmp(text, "guest!", 6) == 0);
+    ASSERT_TRUE(be->mkdir == NULL && be->unlink == NULL && be->rename == NULL);
+
+    // The worker finds the mount the emulator thread made.
+    image_mount_t *again = NULL;
+    g_on_emulator_thread = false;
+    ASSERT_EQ_INT(0, image_vfs_acquire_mount(g_host, &again));
+    ASSERT_TRUE(again == live);
+    g_on_emulator_thread = true;
+
+    // Detached: the file is served again, the base as it always was.
     g_writable[0] = 0;
     ASSERT_EQ_INT(0, be->stat(m, "/partition1/A", &st));
     ASSERT_EQ_INT(0, be->read(f, 0, buf, sizeof(buf), &got));
     ASSERT_EQ_INT(4, (int)got);
-    ASSERT_EQ_INT(0, image_vfs_acquire_mount(g_host, &again));
-    ASSERT_TRUE(again == m);
     be->close(f);
+    ASSERT_EQ_INT(0, image_vfs_acquire_mount(g_host, &again));
+    ASSERT_EQ_INT(-ENOENT, be->stat(again, "/partition1/B", &st));
+    g_live_size = 0;
     unmount_volume();
 }
 
-// A file attached before the VFS ever mounted it is refused on the first
-// acquire.  A notification sent at attach time found no mount to mark, so
-// the first mount after it was made -- and served -- as if nothing were open.
-TEST(test_open_writable_before_first_mount_refuses) {
+// A file attached before the VFS ever mounted it is mounted over its live
+// view on the first acquire.  (A notification sent at attach time found no
+// mount to mark, so the first mount after it was made -- and served -- as if
+// nothing were open.)
+TEST(test_open_writable_before_first_mount_reads_the_live_view) {
     make_volume(one_file, 1);
+    set_live(guest_wrote, 2);
     strcpy(g_writable, g_host_key);
     image_mount_t *m = NULL;
-    ASSERT_EQ_INT(-EBUSY, image_vfs_acquire_mount(g_host, &m));
-    g_writable[0] = 0;
     ASSERT_EQ_INT(0, image_vfs_acquire_mount(g_host, &m));
+    vfs_stat_t st;
+    ASSERT_EQ_INT(0, vfs_image_backend()->stat(m, "/partition1/B", &st));
+    g_writable[0] = 0;
+    g_live_size = 0;
+    ASSERT_EQ_INT(0, image_vfs_acquire_mount(g_host, &m));
+    ASSERT_EQ_INT(-ENOENT, vfs_image_backend()->stat(m, "/partition1/B", &st));
     unmount_volume();
 }
 
@@ -879,8 +948,8 @@ int main(void) {
     RUN(test_open_resource_directory_survives_cache_pressure);
     RUN(test_all_entries_pinned_refuses_a_ninth_fork);
     RUN(test_huge_resource_fork_is_refused_before_allocating);
-    RUN(test_busy_exactly_while_open_writable);
-    RUN(test_open_writable_before_first_mount_refuses);
+    RUN(test_attached_disk_is_browsed_through_its_live_view);
+    RUN(test_open_writable_before_first_mount_reads_the_live_view);
     RUN(test_pending_unmount_completes_on_last_close);
     RUN(test_overlong_path_is_refused_not_truncated);
     RUN(test_non_image_is_refused_cleanly);

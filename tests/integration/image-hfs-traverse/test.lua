@@ -36,10 +36,13 @@ files.ls(F"${vars.WORK_DIR}/dump")
 -- Auto-mount cache visible to the user.
 echo(F"cached mounts: ${files.mounts.count}")
 
--- Attached writable to SCSI, the file is refused by the VFS (EBUSY); the
--- image-attach-busy test covers the cases.
+-- Attached writable to SCSI (a bare volume the attach wraps), the file is
+-- still browsed, read-only, through the disk's live view, without the
+-- wrapper's partition map; image-attach-busy and image-attach-browse cover
+-- the cases.
 machine.scsi.bus.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
-assert(not gs.truthy(function() return files.list("../../data/systems/System_6_0_8.dsk/partition1") end), "attached disk still served")
+assert(gs.truthy(function() return files.list("../../data/systems/System_6_0_8.dsk/partition1/System Folder") end), "an attached disk cannot be browsed")
+assert(gs.try(function() return files.mkdir("../../data/systems/System_6_0_8.dsk/partition1/newdir") end, "refused") == "refused", "mkdir into the attached disk is refused")
 
 -- Force-unmount releases the cache entry.
 local n = files.mounts.find("../../data/systems/System_6_0_8.dsk")
