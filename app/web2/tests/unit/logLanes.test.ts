@@ -746,6 +746,40 @@ describe('timeline lanes: labels and colours', () => {
     expect(sub.map((r) => r.label)).toEqual(['src 10', 'src server']);
   });
 
+  it('tells two logpoints of one name apart by source, not by repeating the name', async () => {
+    const base = { file: 'x.c', line: 1, value: '', duration: '', from: '', to: '', level: 2 };
+    const clock = (id: number): SiteInfo => ({
+      ...base,
+      id,
+      kind: KIND_INSTANT,
+      cls: 'logpoint',
+      event: 'clock',
+      tmpl: '',
+      fields: [],
+    });
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [clock(1), clock(2)]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.debug.logpoints.entries[0]', cls: 'logpoint' }));
+    store.ingest(w.source({ id: 2, path: 'machine.debug.logpoints.entries[1]', cls: 'logpoint' }));
+    for (const [site, source, time] of [
+      [1, 1, 100],
+      [2, 2, 200],
+    ])
+      store.ingest(
+        w.record(
+          { site, source, span: 0, parent: 0, level: 2, pc: 0, instr: time, time, values: [] },
+          [],
+        ),
+      );
+    const { plan } = await timeline(store, null, 0, 1000);
+    const labels = [...plan.lanes.values()].map((l) => l.label).sort();
+    expect(labels).toEqual([
+      'clock (machine.debug.logpoints.entries[0])',
+      'clock (machine.debug.logpoints.entries[1])',
+    ]);
+  });
+
   it("keeps a value's colour key domain from the store, not the window", async () => {
     const profile: Profile = {
       v: 1,

@@ -356,22 +356,29 @@ function nameLanes(plan: LanePlan): void {
 }
 
 // Makes lane labels unique: a lane named as another (or as its own group's
-// last part) adds the events it draws ("appletalk · ddp"), then its source's
-// path, then a number
+// last part) adds the events it draws ("appletalk · ddp") unless its label
+// already is them (a logpoint's), then its source's path, then a number.
+// Each pass decides which labels are shared before it renames any lane.
 function uniqueLabels(plan: LanePlan): void {
   const lanes = [...plan.lanes.values()].sort(
     (a, b) => a.order - b.order || a.key.localeCompare(b.key),
   );
-  const count = (label: string) => lanes.filter((l) => l.label === label).length;
+  const shared = () => {
+    const n = new Map<string, number>();
+    for (const l of lanes) n.set(l.label, (n.get(l.label) ?? 0) + 1);
+    return new Set([...n].filter(([, c]) => c > 1).map(([label]) => label));
+  };
   const tail = (g: string) => g.slice(g.lastIndexOf('.') + 1);
+  let dup = shared();
   for (const l of lanes) {
-    if (count(l.label) < 2 && l.label !== tail(l.group)) continue;
-    const ev = laneEvents(plan, l);
-    const suffix = ` · ${ev.join(', ')}`;
-    if (ev.length && !l.label.endsWith(suffix)) l.label += suffix;
+    if (!dup.has(l.label) && l.label !== tail(l.group)) continue;
+    const ev = laneEvents(plan, l).join(', ');
+    const suffix = ` · ${ev}`;
+    if (ev && ev !== l.label && !l.label.endsWith(suffix)) l.label += suffix;
   }
+  dup = shared();
   for (const l of lanes) {
-    if (count(l.label) < 2) continue;
+    if (!dup.has(l.label)) continue;
     const src = plan.streams.get(l.streams[0])?.source?.path;
     if (src && !l.label.includes(src)) l.label = `${l.label} (${src})`;
   }
