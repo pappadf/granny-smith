@@ -1029,6 +1029,7 @@ static uint32_t ppc_dbgif_get_pc(void *ctx) {
 
 static void ppc_dbgif_set_pc(void *ctx, uint32_t pc) {
     ((ppc_t *)ctx)->pc = pc;
+    debug_pc_written(pc); // a redirect, not guest code: drop a stale resume skip
 }
 
 // One instruction at pc through the debug memory view; always 4 bytes.
@@ -1253,6 +1254,9 @@ static DEF_SETTER(attr_ppc_set) {
     if (!slot)
         return val_err("bad register id");
     *slot = (uint32_t)in.u;
+    // A PC poke drops a breakpoint resume skip armed for another address
+    if (id == PA_PC)
+        debug_pc_written(p->pc);
     // An MSR poke must keep the SoA maps coherent (ppc_update_active_maps);
     // SR/BAT/SDR1 pokes invalidate the translation caches like their
     // instruction-level counterparts do.

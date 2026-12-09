@@ -144,6 +144,26 @@ assert(machine.cpu.pc == lvl1, "a breakpoint on the handler's first instruction 
 machine.debug.breakpoints.clear()
 echo("irq-entry-probe-ok")
 
+-- === setting the PC past a breakpoint ===================================
+--
+-- A breakpoint hit arms a one-shot skip so resuming runs the instruction it
+-- stopped on.  Moving the PC past that instruction left the skip armed, and
+-- it swallowed the next legitimate hit at the address (#474).  The Plus
+-- ROM's delay loop at the disk icon is SUBQ.L #1,D0 ($4007BA) / BNE.S
+-- ($4007BC): stop on the SUBQ, step the PC onto the BNE, and the next
+-- iteration must stop on the SUBQ again before it executes (D0 unchanged).
+local delay_subq, delay_bne = 0x4007BA, 0x4007BC
+machine.debug.breakpoints.add(delay_subq)
+machine.scheduler.run(2000000)
+assert(machine.cpu.pc == delay_subq, F"stopped in the delay loop (${machine.cpu.pc:08x})")
+machine.cpu.d0 = 100
+machine.cpu.pc = delay_bne
+machine.scheduler.run(100000)
+assert(machine.cpu.pc == delay_subq, F"the next iteration stops at the breakpoint (${machine.cpu.pc:08x})")
+assert(machine.cpu.d0 == 100, F"before the SUBQ runs (d0=${machine.cpu.d0})")
+machine.debug.breakpoints.clear()
+echo("pc-past-bp-ok")
+
 -- === machine.debug.disasm with explicit address =================================
 --
 -- `machine.debug.disasm` accepts an optional starting address. The two-arg form

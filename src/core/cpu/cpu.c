@@ -638,6 +638,7 @@ static uint32_t cpu_dbgif_get_pc(void *ctx) {
 
 static void cpu_dbgif_set_pc(void *ctx, uint32_t pc) {
     cpu_set_pc((cpu_t *)ctx, pc);
+    debug_pc_written(cpu_get_pc((cpu_t *)ctx)); // a redirect, not guest code: drop a stale resume skip
 }
 
 // Disassemble one 68K instruction at pc, reading the instruction stream
@@ -863,6 +864,7 @@ static DEF_SETTER(set_cpu_reg) {
 static DEF_SETTER(set_cpu_pc) {
     cpu_t *cpu = cpu_settled(self);
     cpu_set_pc(cpu, (uint32_t)in.u);
+    debug_pc_written(cpu_get_pc(cpu)); // an operator write: drop a stale resume skip
     return val_none();
 }
 

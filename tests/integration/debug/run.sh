@@ -66,6 +66,7 @@ expect_not "stack traceback" "all in-script assertions must pass"
 # section ends with a marker, so an assert that aborts it cannot pass.
 expect "bp-contract-ok" "breakpoint entry contract section must run to its end"
 expect "irq-entry-probe-ok" "probes on an interrupt handler's first instruction fire on every entry"
+expect "pc-past-bp-ok" "setting the PC past a breakpoint must not swallow its next hit (#474)"
 expect "step-matches-run-ok" "machine.debug.step N must match machine.scheduler.run N across VBLs"
 expect "log-file-probe-done" "the log-file probe must not end the script"
 expect "cannot set log file '/nonexistent-gs-dir/cpu.log': No such file or directory" \
