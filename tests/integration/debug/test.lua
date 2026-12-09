@@ -182,6 +182,13 @@ echo("step-matches-run-ok")
 local log_probe = gs.try(function() return shell.run("log.set class=m68000 file=/nonexistent-gs-dir/cpu.log") end, false)
 echo("log-file-probe-done")
 
+-- peek.bytes returns the whole count up to its limit and refuses more,
+-- rather than silently trimming the result.
+assert(#machine.memory.peek.bytes(0, 0x10000, "physical") == 0x10000, "peek.bytes: 64 KB in one call")
+assert(gs.try(function() return machine.memory.peek.bytes(0, 0x10001) end, "refused") == "refused",
+       "peek.bytes: over the limit is an error")
+echo("peek-bytes-limit-ok")
+
 -- log.set truncate=true empties the file it sets; without it a file is
 -- appended to.  (The machine above runs: a pc logpoint where it is writes lines.)
 local trunc_path = "../../../build/log-truncate-test.log"

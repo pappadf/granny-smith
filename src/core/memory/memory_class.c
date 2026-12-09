@@ -426,8 +426,8 @@ static DEF_METHOD(method_mem_peek_l) {
 }
 
 // `memory.peek.bytes(addr, count)` — bulk byte read. Returns a
-// VK_BYTES blob, capped to 4 KB so the bridge output slot can hold the
-// JSON-encoded payload. Replaces the per-byte fan-out the debug UI's
+// VK_BYTES blob of at most PEEK_BYTES_MAX bytes (more is refused, not
+// trimmed) so the bridge output slot can hold the JSON-encoded payload. Replaces the per-byte fan-out the debug UI's
 // memory pane used to do (128 separate gsEval calls → 128 bridge
 // round-trips → noticeable lag while stepping). One call now suffices.
 // One byte for peek.bytes with an explicit space.  "physical" reads the
@@ -450,6 +450,8 @@ static uint8_t peek_byte_in_space(uint32_t addr, bool physical) {
     return memory_debug_read_uint8(addr);
 }
 
+#define PEEK_BYTES_MAX 65536u
+
 static DEF_METHOD(method_mem_peek_bytes) {
     uint32_t addr = (uint32_t)argv[0].u;
     uint64_t count = argv[1].u;
@@ -467,10 +469,14 @@ static DEF_METHOD(method_mem_peek_bytes) {
         debug_view_end(prev_view);
         return val_bytes(NULL, 0);
     }
-    // Cap at 4 KB. The bridge serialises VK_BYTES as a base64-ish JSON
-    // string; 4 KB × 4/3 ≈ 5.5 KB, well under the mailbox result limit (GS_MBX_RESULT_MAX).
-    if (count > 4096)
-        count = 4096;
+    // The bridge serialises VK_BYTES as "0x<hex>": 64 KB is 128 KB of text,
+    // well under the mailbox result limit (GS_MBX_RESULT_MAX, 256 KB).  More
+    // is an error: a silently shorter result reads as data.
+    if (count > PEEK_BYTES_MAX) {
+        debug_view_end(prev_view);
+        return val_err("memory.peek.bytes: count %llu is over the limit of %u bytes per call",
+                       (unsigned long long)count, PEEK_BYTES_MAX);
+    }
     uint8_t *buf = (uint8_t *)malloc(count);
     if (!buf) {
         debug_view_end(prev_view);
@@ -491,7 +497,7 @@ static const arg_decl_t mem_peek_args[] = {
 
 static const arg_decl_t mem_peek_bytes_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
-    {.name = "count", .kind = VK_UINT, .doc = "byte count (max 4096)"},
+    {.name = "count", .kind = VK_UINT, .doc = "byte count (max 65536)"},
     {.name = "space",
      .kind = VK_ENUM,
      .enum_values = debug_space_values,
@@ -524,7 +530,7 @@ static const member_t mem_peek_members[] = {
     {.kind = MK_METHOD,
      .name = "bytes",
      .examples = EXAMPLES("machine.memory.peek.bytes 0x400 16", "machine.memory.peek.bytes 0x20000 16 logical 1"),
-     .doc = "Read count bytes at addr (bulk; max 4096 bytes per call)",
+     .doc = "Read count bytes at addr (bulk; max 65536 bytes per call)",
      .method = {.args = mem_peek_bytes_args, .nargs = 4, .result = VK_BYTES, .fn = method_mem_peek_bytes}},
 };
 
