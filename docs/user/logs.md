@@ -713,6 +713,7 @@ edit the file and load it back with **Load from file…**.
 
 - `addr` is an address (a number, or hex text), or `{"trap": "0xA815"}` for the handler that trap
   dispatches to;
+- `end` (a range's last address) and `value` may be numbers or hex text, as `addr`;
 - `models` lists the machines to install it on (`plus`, `se30`, `q800`…); without it, every machine.
 
 **`names`.** Per field, a map from a value to the name to show: `"op": {"READ(10)": "Read"}`. The key
