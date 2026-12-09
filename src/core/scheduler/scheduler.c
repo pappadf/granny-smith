@@ -1329,7 +1329,19 @@ uint64_t scheduler_instr_count(struct scheduler *s) {
     if (s == NULL)
         return 0;
     GS_ASSERT(s->sprint_burndown <= s->sprint_total);
-    return s->saved.total_instructions + s->sprint_total - s->sprint_burndown;
+    uint32_t in_sprint = s->sprint_total - s->sprint_burndown;
+    // Mid-sprint, the slots consumed so far are not all instructions: I/O
+    // stall (phantom) slots and the slots an early sprint end gave back
+    // (memory_end_sprint: a bus error, a machine check, a STOP) burned the
+    // burndown too.  The sprint's own accounting takes both off at its end,
+    // so take them off here as well -- otherwise a count read inside the
+    // sprint (an exception-ring entry recorded right after the fault ended
+    // the sprint, a log record) runs ahead of every later read (#480).
+    if (g_sprint_io.burndown == &s->sprint_burndown) {
+        uint32_t not_run = g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
+        in_sprint = (in_sprint > not_run) ? in_sprint - not_run : 0;
+    }
+    return s->saved.total_instructions + in_sprint;
 }
 
 // Get the total number of CPU instructions executed so far

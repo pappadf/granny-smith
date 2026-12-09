@@ -404,12 +404,18 @@ static uint64_t current_cpu_cycles(struct scheduler *s) {
 ```c
 // scheduler.c
 uint64_t cpu_instr_count(void) {
-    return s->total_instructions + s->sprint_total - s->sprint_burndown;
+    uint32_t in_sprint = s->sprint_total - s->sprint_burndown;
+    if (in a sprint) // slots that were not instructions
+        in_sprint -= g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
+    return s->total_instructions + in_sprint;
 }
 ```
 
-Both formulas use the same quantity — instructions consumed in the current sprint —
-but scale it two different ways (by CPI for cycles, untouched for instructions).
+Both formulas start from the same quantity — slots consumed in the current sprint —
+but scale it two different ways (by CPI for cycles; for instructions, less the
+I/O-stall phantom slots and the slots an early sprint end left unrun, exactly as
+the sprint's end-of-sprint accounting does, so a count read mid-sprint — an
+exception-ring entry, a log record — never runs ahead of a later read; #480).
 
 **Why this scheme?** It lets the CPU decoder hot-loop decrement a single `uint32_t`
 (`sprint_burndown`) per instruction without having to touch `cpu_cycles`,
