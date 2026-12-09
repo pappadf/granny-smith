@@ -88,15 +88,19 @@ check_descriptor("page")
 -- PowerPC 601: segment first, then the BATs.
 machine.boot{model = "pm7100", rom = "../../data/roms/pm6100-pm7100-pm8100-9feb69b3.rom"}
 -- At reset MSR[IR] and MSR[DR] are clear: a logical address IS the physical
--- one.  A peek reads what a physical peek reads, unbacked space (all ones)
--- and the ROM alike, never a translation error (#479).
+-- one, and the answers say so.  A peek reads what a physical peek reads,
+-- unbacked space (all ones) and the ROM alike, never a translation error (#479).
 assert((machine.cpu.msr & 0x30) == 0, "the 601 comes out of reset with translation off")
 local off = mmu().translate(0xC403FD60)
 assert(off.valid and off.via == "identity" and off.phys == 0xC403FD60, "translation off: logical = physical")
+assert(off.translation == "off", "translate says translation is off")
+local offmap = mmu().map(0xC4000000, 0xC4100000)
+assert(#offmap == 1 and offmap[1].translation == "off", "map says translation is off")
 for _, a in ipairs({0xC403FD60, 0xFFF00100, 0xFFF00FFE}) do
     assert(mmu().peek(a, 4) == machine.memory.peek.l(a), F"peek ${a:08x} with translation off reads the physical address")
 end
 machine.scheduler.run(60000000)
+assert(mmu().translate(machine.cpu.pc).translation == nil, "no translation flag once the ROM turns translation on")
 -- Translation on, the same address has no page: the error names it and why.
 local pok, perr = pcall(function() return mmu().peek(0xC403FD60, 4) end)
 assert(not pok and string.find(tostring(perr), "$C403FD60 (no page-table entry, MSR[DR]=1)", 1, true),

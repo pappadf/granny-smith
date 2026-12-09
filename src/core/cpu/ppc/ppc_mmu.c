@@ -1332,6 +1332,7 @@ void ppc_mmu_debug_translate(ppc_t *p, uint32_t ea, bool data, bool user, mmu_xl
     x->via = dbg.via;
     x->space = NULL;
     x->access = mmu_access(dbg.readable, dbg.writable);
+    x->translation_off = !on; // the live MSR[DR] (MSR[IT] for a fetch) is clear
     x->span_bits = dbg.span_bits;
     // A 604 BAT miss narrows a T=1 segment's or real mode's uniform region to
     // one BAT granule: a BAT elsewhere in the segment would win there.
