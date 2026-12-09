@@ -5,8 +5,15 @@ import { bridge, findReply } from '../helpers/bridgeMock';
 
 vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
 
-const { initEmulator, restartEmulator, shutdownEmulator, reconcileUiWithMachine } =
-  await import('@/bus/boot');
+const {
+  initEmulator,
+  restartEmulator,
+  shutdownEmulator,
+  reconcileUiWithMachine,
+  followMachineChanges,
+} = await import('@/bus/boot');
+const { dispatchCoreEvent } = await import('@/bus/emulator');
+const { EVT_STATE } = await import('@/bus/mailbox');
 const { toasts, _resetForTests: resetToasts } = await import('@/state/toasts.svelte');
 const { maybeOfferBackgroundCheckpoint, resolveResume } = await import('@/bus/checkpoint');
 const { clearProfileCache } = await import('@/bus/profile');
@@ -425,5 +432,70 @@ describe('every machine-making call site reconciles', () => {
       .filter((f) => makers.test(readFileSync(f, 'utf8')))
       .filter((f) => !/reconcileUiWithMachine\(/.test(readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
+  });
+});
+
+// A machine replaced from the Terminal (machine.boot, checkpoint.load) runs
+// none of the page's flows; the views follow the core's machine_booted event
+// instead (#461: the first machine's model and MMU; #462: its RAM).
+describe('a machine replaced behind the page', () => {
+  beforeEach(() => {
+    bridge.reset();
+    clearProfileCache();
+    machine.model = 'Lisa 2';
+    machine.ram = '1 MB';
+    machine.mmuKind = 'lisa_segment';
+    machine.mmuEnabled = true;
+  });
+
+  function plus(ramKb: number): void {
+    bridge.reply('machine.id', 'plus');
+    bridge.reply('machine.name', 'Macintosh Plus');
+    bridge.reply('machine.ram', ramKb);
+    bridge.reply('catalog.profile', { id: 'plus', capabilities: {} });
+  }
+
+  const booted = (restored: boolean) =>
+    dispatchCoreEvent(
+      EVT_STATE,
+      JSON.stringify({ event: 'machine_booted', model: 'plus', restored }),
+    );
+
+  it('the identity and the MMU follow a Terminal machine.boot', async () => {
+    const off = followMachineChanges();
+    try {
+      plus(2048);
+      booted(false);
+      await vi.waitFor(() => expect(machine.mmuEnabled).toBe(false));
+      expect(machine.model).toBe('Macintosh Plus');
+      expect(machine.ram).toBe('2 MB');
+      expect(machine.mmuKind).toBe('none');
+    } finally {
+      off();
+    }
+  });
+
+  it("the RAM follows a Terminal checkpoint.load: the machine's, not the dialog's", async () => {
+    const off = followMachineChanges();
+    try {
+      machine.model = 'Macintosh Plus';
+      machine.ram = '4 MB';
+      plus(2048);
+      booted(true);
+      await vi.waitFor(() => expect(machine.ram).toBe('2 MB'));
+      expect(machine.model).toBe('Macintosh Plus');
+    } finally {
+      off();
+    }
+  });
+
+  it('other events read nothing', () => {
+    const off = followMachineChanges();
+    try {
+      dispatchCoreEvent(EVT_STATE, JSON.stringify({ event: 'machine_replacing' }));
+      expect(bridge.paths()).toEqual([]);
+    } finally {
+      off();
+    }
   });
 });
