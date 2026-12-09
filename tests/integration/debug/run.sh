@@ -42,6 +42,7 @@ expect_not() {
 
 # Introspection: methods("machine.debug.find") prints a JSON list of the four
 # sub-command method names.
+expect "log-truncate-ok" "log.set truncate=true empties the log file"
 expect "str" "methods(\"find\") should list 'str'"
 expect "bytes" "methods(\"find\") should list 'bytes'"
 expect "word" "methods(\"find\") should list 'word'"

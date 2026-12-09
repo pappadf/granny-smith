@@ -182,4 +182,24 @@ echo("step-matches-run-ok")
 local log_probe = gs.try(function() return shell.run("log.set class=m68000 file=/nonexistent-gs-dir/cpu.log") end, false)
 echo("log-file-probe-done")
 
+-- log.set truncate=true empties the file it sets; without it a file is
+-- appended to.  (The machine above runs: a pc logpoint where it is writes lines.)
+local trunc_path = "../../../build/log-truncate-test.log"
+log.set{class = "logpoint", file = trunc_path, stdout = false, truncate = true}
+local trunc_lp = machine.debug.logpoints.add{addr = machine.cpu.pc, message = "lp"}
+machine.scheduler.run(200000)
+log.set{class = "logpoint", file = "off"}
+local trunc_a = files.path_size(trunc_path)
+assert(trunc_a > 0, "the logpoint wrote lines")
+log.set{class = "logpoint", file = trunc_path, stdout = false}
+log.set{class = "logpoint", file = "off"}
+assert(files.path_size(trunc_path) == trunc_a, "without truncate the file is kept")
+log.set{class = "logpoint", file = trunc_path, stdout = false, truncate = true}
+assert(files.path_size(trunc_path) == 0, "truncate=true empties the file")
+log.set{class = "logpoint", file = "off"}
+assert(not gs.try(function() return log.set{class = "logpoint", truncate = true} end, false),
+       "truncate=true without file= is refused")
+files.rm(trunc_path)
+echo("log-truncate-ok")
+
 quit()
