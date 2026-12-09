@@ -14,13 +14,16 @@ import type { MmuKind } from '@/state/machine.svelte';
 
 // One translated address: `phys` only when valid; `via` says how it resolved
 // (identity / tt / bat / segment / page); `access` what the privilege may do
-// there (rw / ro / none); `space` on the Lisa (ram / io / rom).
+// there (rw / ro / none); `space` on the Lisa (ram / io / rom); `context`
+// on the Lisa when it was found in another context than the CPU's own
+// (translateManyAnyContext).
 export interface Translation {
   phys?: number;
   valid: boolean;
   via: string;
   access?: string;
   space?: string;
+  context?: number;
 }
 
 // A number as the bridge delivers it: the core marks addresses and register
@@ -250,13 +253,46 @@ export async function translateMany(
   return out;
 }
 
-// "L:$logical  P:$physical  VIA" for an MMU machine; the plain address when
+// Like translateMany, for addresses not tied to one Lisa context (a
+// breakpoint compares the logical PC in whatever context runs): an address
+// the CPU's own context does not map is translated in the latch context,
+// then in the others, and the first context that maps it is kept in
+// `context`.  Only when none maps it does it stay INVALID.  The Lisa only:
+// no other MMU kind takes a context.
+export async function translateManyAnyContext(
+  addrs: number[],
+): Promise<Record<number, Translation>> {
+  const out = await translateMany(addrs);
+  let order: number[] | null = null;
+  for (const key of new Set(addrs.map((a) => a >>> 0))) {
+    if (out[key]?.valid) continue;
+    if (!order) {
+      // The latch context first: the user program that ran last.
+      const latch = bridgeNum(await gsEval('machine.cpu.mmu.context'));
+      order = [1, 2, 3, 0];
+      if (latch !== undefined && order.includes(latch))
+        order = [latch, ...order.filter((c) => c !== latch)];
+    }
+    for (const c of order) {
+      const t = await translateAddr(key, undefined, c);
+      if (t?.valid) {
+        out[key] = { ...t, context: c };
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+// "L:$logical  P:$physical  VIA" for an MMU machine (then "CTX n" when the
+// translation is another Lisa context's); the plain address when
 // the translation is not known (yet), or "…  INVALID" when there is none.
 export function addrLabel(addr: number, t: Translation | undefined): string {
   if (!t) return `$${fmtHex32(addr)}`;
   if (!t.valid) return `L:$${fmtHex32(addr)}  INVALID`;
   const where = t.space ? ` ${t.space}` : '';
-  return `L:$${fmtHex32(addr)}  P:$${fmtHex32(t.phys ?? 0)}  ${t.via.toUpperCase()}${where}`;
+  const ctx = t.context !== undefined ? `  CTX ${t.context}` : '';
+  return `L:$${fmtHex32(addr)}  P:$${fmtHex32(t.phys ?? 0)}  ${t.via.toUpperCase()}${where}${ctx}`;
 }
 
 // One MMU register for the State tab.
