@@ -43,6 +43,7 @@ expect_not() {
 # Introspection: methods("machine.debug.find") prints a JSON list of the four
 # sub-command method names.
 expect "ssp-follows-a7-ok" "machine.cpu.ssp reads A7 in supervisor mode"
+expect "plus-no-adb-ok" "a Plus has no machine.adb (#415)"
 expect "peek-bytes-limit-ok" "peek.bytes reads 64 KB and refuses more"
 expect "log-truncate-ok" "log.set truncate=true empties the log file"
 expect "str" "methods(\"find\") should list 'str'"

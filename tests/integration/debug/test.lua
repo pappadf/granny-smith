@@ -214,6 +214,15 @@ assert(machine.cpu.a7 == saved_a7 - 4, "writing ssp in supervisor mode moves A7"
 machine.cpu.ssp = saved_a7
 echo("ssp-follows-a7-ok")
 
+-- === No ADB on a Plus (#415) ================================================
+
+-- The Plus's keyboard hangs off the VIA and its mouse off the SCC/VIA: the
+-- machine has no ADB transceiver, so no ADB object is in its tree.
+assert(machine.id == "plus", "the harness booted a Plus")
+assert(not gs.ok(function() return machine.adb end), "machine.adb must not resolve on a Plus")
+assert(not gs.ok(function() return machine.adb_transceiver end), "no ADB transceiver on a Plus")
+echo("plus-no-adb-ok")
+
 -- peek.bytes returns the whole count up to its limit and refuses more,
 -- rather than silently trimming the result.
 assert(#machine.memory.peek.bytes(0, 0x10000, "physical") == 0x10000, "peek.bytes: 64 KB in one call")
