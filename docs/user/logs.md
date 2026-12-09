@@ -457,7 +457,10 @@ the disk image on your computer: host time, not guest time.
 
 **Density.** Zoomed out, a lane with too many records to draw one by one shows their density instead,
 from counts the store keeps for the whole run. This does not happen while a level or text filter is set
-(§7.4).
+(§7.4). A state's bars are split by the share of time each value held, an event's by its count, and the
+colours mean what they mean zoomed in: by the lane's `colorBy` field when it has one (§10.3), else a
+state's by its value. A `colorBy` the counts cannot answer (a number field, or `colorFrom: end`, as the
+counts do not know how each run ended) leaves the density in the lane's own colour.
 
 **Idle lanes.** Lanes with nothing in the stretch shown are hidden. Tick **Show idle lanes** to see them
 all (it is greyed out when no lane is idle).
@@ -731,7 +734,7 @@ filter finds them.
 | `field` | With `state` or `counter`: the field holding the value |
 | `split` | One lane per value of this field |
 | `lane` | The lane's name |
-| `colorBy` | Colour by this field |
+| `colorBy` | Colour by this field, zoomed in and in density alike (a number field only zoomed in; §7.1) |
 | `colorFrom` | For a span: colour by the `begin` record (the default) or by the record that ended it (`end`) |
 | `label` | Text inside a bar, a template such as `{op} {lba}` |
 | `hidden` | `true` hides the records |

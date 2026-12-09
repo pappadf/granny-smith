@@ -1110,3 +1110,111 @@ describe('timeline lanes: filters, names and the state held until now', () => {
     expect(runs[0].value).toBe('free');
   });
 });
+
+describe('timeline lanes: colorBy at every zoom', () => {
+  const f = (name: string, names: string[]): FieldInfo => ({
+    name,
+    type: FT_ENUM,
+    flags: 0,
+    width: 4,
+    names,
+  });
+  const base = { file: 'x.c', line: 1, value: '', duration: '', from: '', to: '', tmpl: '' };
+  const TK: SiteInfo = {
+    ...base,
+    id: 1,
+    level: 3,
+    kind: KIND_STATE,
+    cls: 'logpoint',
+    event: 'tk',
+    value: 'phase',
+    fields: [f('phase', ['p0', 'p1', 'p2', 'p3']), f('parity', ['even', 'odd'])],
+  };
+  const TICK: SiteInfo = {
+    ...base,
+    id: 2,
+    level: 3,
+    kind: KIND_INSTANT,
+    cls: 'logpoint',
+    event: 'tick',
+    fields: [f('parity', ['even', 'odd'])],
+  };
+  const tk = { cls: 'logpoint', event: 'tk' };
+  const tick = { cls: 'logpoint', event: 'tick' };
+  const profile: Profile = {
+    v: 1,
+    name: 'colorby',
+    timeline: {
+      lanes: [
+        { match: tk, kind: 'state', field: 'phase', colorBy: 'parity' },
+        { match: tick, colorBy: 'parity' },
+      ],
+    },
+  };
+
+  // A state and an instant every ms for 0.2 s, by a counter's phase and parity
+  function ticks(): LogStore {
+    const w = new WireWriter();
+    const store = new LogStore();
+    for (const s of [TK, TICK]) store.ingest(w.site(s));
+    store.ingest(w.source({ id: 1, path: 'machine.tk', cls: 'logpoint' }));
+    const rec = (s: SiteInfo, time: number, values: number[]) =>
+      store.ingest(
+        w.record(
+          { site: s.id, source: 1, span: 0, parent: 0, level: 3, pc: 0, instr: time, time, values },
+          s.fields,
+        ),
+      );
+    for (let i = 0; i < 200; i++) {
+      rec(TK, i * 1e6, [i % 4, i % 2]);
+      rec(TICK, i * 1e6, [i % 2]);
+    }
+    return store;
+  }
+
+  // The marks of the run, drawn as rows or (under a small limit) as density
+  async function marks(limit: number): Promise<{ meta: StoreMeta; model: TimelineModel }> {
+    const store = ticks();
+    const meta = store.meta();
+    const plan = planLanes(meta, profile);
+    const input = await fetchTimeline(store, plan, 0, 2e8, meta.tmax, {
+      limit,
+      binWidth: 1e7,
+      spanLimit: 1e5,
+    });
+    return { meta, model: buildTimeline(plan, input) };
+  }
+
+  it('colours density bins by the colorBy field, as the rows, not by the value', async () => {
+    const parity = [colorKey('parity', 'even'), colorKey('parity', 'odd')];
+    const rows = await marks(100000);
+    expect(rows.model.items.some((i) => i.type === 'density')).toBe(false);
+    expect([...rows.model.legend.keys()].sort()).toEqual(parity);
+    const dens = await marks(10);
+    const bins = dens.model.items.filter((i) => i.type === 'density');
+    expect(bins.length).toBeGreaterThan(0);
+    // Every mark of both lanes (the newest run's included) a parity colour,
+    // and the legend the same as zoomed in: no phase entries
+    expect(dens.model.items.every((i) => parity.includes(i.color))).toBe(true);
+    expect([...dens.model.legend.keys()].sort()).toEqual(parity);
+    // The state's bin of [50, 60) ms: half of it even, half odd, one stack;
+    // the parts keep the state's value for the range totals
+    const tkBin = bins.filter(
+      (i) => i.stream === streamOf(dens.meta, 'logpoint', 'tk') && i.t0 === 5e7,
+    );
+    const share = (c: string) =>
+      tkBin.filter((i) => i.color === c).reduce((a, i) => a + i.frac!, 0);
+    expect(share(parity[0])).toBeCloseTo(0.5);
+    expect(share(parity[1])).toBeCloseTo(0.5);
+    expect(new Set(tkBin.map((i) => i.value))).toEqual(new Set(['p0', 'p1', 'p2', 'p3']));
+    // The instant's bin: split by the count of each parity, 5 and 5
+    const tickBin = bins.filter(
+      (i) => i.stream === streamOf(dens.meta, 'logpoint', 'tick') && i.t0 === 5e7,
+    );
+    expect(tickBin.map((i) => [i.color, i.count])).toEqual([
+      [parity[0], 5],
+      [parity[1], 5],
+    ]);
+    expect(tickBin[1].base).toBeCloseTo(tickBin[0].frac!);
+  });
+});

@@ -1005,8 +1005,18 @@ function densityOf(
   const splitAt = catIdx(ls.split);
   const valueAt = ls.draw === 'state' ? catIdx(ls.value) : -1;
   const vf = ls.draw === 'state' ? ls.site.fields[ls.value] : undefined;
+  // The rule's colorBy, read as drawn rows read it: of the record itself, or
+  // for an END stream of the record that closed the span.  The bins honour
+  // it when it is a tuple field; when not (a number, or how a state's run
+  // ended, which a bin does not know) they take the lane's colour, never
+  // another field's, so a colour means the same at every zoom
+  const rule = ls.rule;
+  const colorBy = rule?.colorBy;
+  const ownRecord = (rule?.colorFrom === 'end') === (ls.draw === 'end');
+  const cfi = colorBy && ownRecord ? ls.site.fields.findIndex((f) => f.name === colorBy) : -1;
+  const colorAt = catIdx(cfi);
   // Rows of the bins: per split value when the split field is a category
-  const groups = new Map<string, { counts: Float64Array; held: Float64Array; value: string }[]>();
+  const groups = new Map<string, Part[]>();
   for (const e of b.byTuple.values()) {
     let row = ls.lane;
     // The OTHER tuple's values are unknown: its counts go to the lane itself
@@ -1017,11 +1027,24 @@ function densityOf(
     }
     const value =
       valueAt >= 0 && vf ? (e.other ? 'other' : shown(p, vf, e.values[valueAt] ?? null)) : '';
+    // The part's colour: by the colorBy field, else a state's by its value
+    let color = '';
+    let legend = '';
+    if (colorAt >= 0) {
+      const v = e.other ? 'other' : shown(p, ls.site.fields[cfi], e.values[colorAt] ?? null);
+      color = colorKey(colorBy!, v);
+      legend = `${colorBy}: ${v}`;
+    } else if (!colorBy && vf && valueAt >= 0) {
+      color = colorKey(vf.name, value);
+      legend = `${vf.name}: ${value}`;
+    }
     let g = groups.get(row);
     if (!g) groups.set(row, (g = []));
-    g.push({ counts: e.counts, held: e.held, value });
+    g.push({ counts: e.counts, held: e.held, value, color, legend });
   }
   for (const [row, parts] of groups) {
+    // One colour's parts stacked together
+    parts.sort((x, y) => (x.color < y.color ? -1 : x.color > y.color ? 1 : 0));
     // A state whose value is a number has no per-value counts (numbers are
     // summed, not tuples): its bins count records, as an event's do
     if (ls.draw === 'state' && vf && valueAt >= 0) {
@@ -1031,26 +1054,47 @@ function densityOf(
         for (const q of parts) {
           const frac = Math.min(1, q.held[i] / b.width);
           if (frac <= 0) continue;
-          const key = colorKey(vf.name, q.value);
-          model.legend.set(key, `${vf.name}: ${q.value}`);
-          model.items.push(densityItem(row, ls, b, i, key, frac, base, q.counts[i], q.value));
+          if (q.legend) model.legend.set(q.color, q.legend);
+          model.items.push(densityItem(row, ls, b, i, q.color, frac, base, q.counts[i], q.value));
           base += frac;
         }
       }
       continue;
     }
-    // Counts: height by the bin's share of the busiest bin
+    // Counts: height by the bin's share of the busiest bin, split by the
+    // share of each colour when the bins honour a colorBy
     const counts = new Float64Array(n);
     for (const q of parts) for (let i = 0; i < n; i++) counts[i] += q.counts[i];
     let max = 0;
     for (let i = 0; i < n; i++) max = Math.max(max, counts[i]);
     if (max <= 0) continue;
-    for (let i = 0; i < n; i++)
-      if (counts[i] > 0)
-        model.items.push(
-          densityItem(row, ls, b, i, '', Math.max(0.15, counts[i] / max), 0, counts[i]),
-        );
+    for (let i = 0; i < n; i++) {
+      if (counts[i] <= 0) continue;
+      const h = Math.max(0.15, counts[i] / max);
+      let base = 0;
+      for (const q of parts) {
+        if (q.counts[i] <= 0) continue;
+        if (q.legend) model.legend.set(q.color, q.legend);
+        const frac = (h * q.counts[i]) / counts[i];
+        // Parts of one colour (or none) merge into one bar
+        const prev = model.items[model.items.length - 1];
+        if (base > 0 && prev.color === q.color) {
+          prev.frac = (prev.frac ?? 0) + frac;
+          prev.count = (prev.count ?? 0) + q.counts[i];
+        } else model.items.push(densityItem(row, ls, b, i, q.color, frac, base, q.counts[i]));
+        base += frac;
+      }
+    }
   }
+}
+
+// One part of a stream's bins: one tuple's counts, coloured
+interface Part {
+  counts: Float64Array;
+  held: Float64Array;
+  value: string; // a state's value ('' for an event)
+  color: string; // its colour key ('' for the lane's colour)
+  legend: string; // the legend's text for that key
 }
 
 // One density bar
