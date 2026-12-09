@@ -246,6 +246,14 @@ static inline uint64_t current_cpu_cycles(struct scheduler *s) {
     // sprint's final accounting, so mid-sprint reads (VIA timers, event
     // scheduling) and the boundary bookkeeping agree to the cycle.
     uint64_t in_sprint = s->sprint_total - s->sprint_burndown;
+    // Slots an early sprint end gave back (memory_end_sprint: an exception, a
+    // STOP, a trace step) are not time the CPU spent: the sprint's own
+    // accounting takes them off at its end, so a read between the early end
+    // and that accounting must not count them either, or "now" jumps ahead
+    // and an event armed from it lands late.  (I/O stall slots stay: they are
+    // bus time, and the end-of-sprint accounting keeps them too.)
+    if (g_sprint_io.burndown == &s->sprint_burndown)
+        in_sprint -= (g_sprint_io.unrun_slots < in_sprint) ? g_sprint_io.unrun_slots : in_sprint;
     uint64_t result = s->saved.cpu_cycles + ((in_sprint * s->cpi_eff_x256 + s->cycle_frac_x256) >> 8);
 
     // Overflow check
@@ -1329,7 +1337,19 @@ uint64_t scheduler_instr_count(struct scheduler *s) {
     if (s == NULL)
         return 0;
     GS_ASSERT(s->sprint_burndown <= s->sprint_total);
-    return s->saved.total_instructions + s->sprint_total - s->sprint_burndown;
+    uint32_t in_sprint = s->sprint_total - s->sprint_burndown;
+    // Mid-sprint, the slots consumed so far are not all instructions: I/O
+    // stall (phantom) slots and the slots an early sprint end gave back
+    // (memory_end_sprint: a bus error, a machine check, a STOP) burned the
+    // burndown too.  The sprint's own accounting takes both off at its end,
+    // so take them off here as well -- otherwise a count read inside the
+    // sprint (an exception-ring entry recorded right after the fault ended
+    // the sprint, a log record) runs ahead of every later read (#480).
+    if (g_sprint_io.burndown == &s->sprint_burndown) {
+        uint32_t not_run = g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
+        in_sprint = (in_sprint > not_run) ? in_sprint - not_run : 0;
+    }
+    return s->saved.total_instructions + in_sprint;
 }
 
 // Get the total number of CPU instructions executed so far

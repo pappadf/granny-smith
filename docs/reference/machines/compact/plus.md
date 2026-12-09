@@ -149,7 +149,8 @@ of Apple's feature list [1] p. 4 is the rounded 7.8336 MHz [1] p. 18. The one Pl
 clock remark worth making is the SCC clock's consumer: the 3.672 MHz reference times both
 serial ports' baud generators and the AppleTalk rate, and the Plus's SCC register windows
 and the word-access phase-shift trap are the family's ([compact.md](compact.md) §3.2,
-§3.3); which SCC input pin the 3.672 MHz PAL output actually reaches is not established
+§3.3); the 3.672 MHz PAL output reaches both channels' RTxC pins, the baud-rate generators'
+source, port A's without the vSync alternative of later models
 ([compact.md](compact.md) §7, item 14).
 
 ---
@@ -701,9 +702,9 @@ level ([compact.md](compact.md) §7, items 2–4); the Plus-specific unknowns th
    not established — [compact.md](compact.md) §7, item 10's open question, unchanged here,
    with [keyboard.md](../../hardware/keyboard.md) §5 carrying the protocol.
 8. **The SCC clock tree.** The 3.672 MHz SCC clock is a PAL output
-   ([compact.md](compact.md) §5.5), but which SCC input it feeds and how each port's
-   baud generator is clocked on the Plus is not spelled out in the compact-Macintosh
-   sections — [compact.md](compact.md) §7, item 14's question, inherited.
+   ([compact.md](compact.md) §5.5) and drives both RTxC pins; the crystal-to-3.672 MHz
+   division chain and the SCC's PCLK (Apple's sources say 3.672 MHz, the emulator runs it
+   at C8M) remain [compact.md](compact.md) §7, item 14's questions, inherited.
 9. **The alternate screen buffer.** The boot code sets only `BufPtr`/`ScrnBase`; the rule
    placing the alternate screen buffer is in no source in the evidence set
    ([compact.md](compact.md) §7, item 6, inherited).

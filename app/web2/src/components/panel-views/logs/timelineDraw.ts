@@ -19,6 +19,7 @@ import {
   type Rect,
   type Scale,
   type Surface,
+  type SurfaceImage,
   type Theme,
 } from '@granny-smith/draw';
 import {
@@ -48,6 +49,13 @@ export interface TimelineScene {
   range: [number, number] | null;
   scrollY: number; // rows scrolled off the top (the live view)
   accent?: string; // the selection's colour
+  // The screen thumbnails to draw over the frame lane (an export; the live
+  // view lays them over the canvas as elements): the one shown at a guest
+  // time, and the decoded images by URL (a canvas draws only those)
+  thumbs?: {
+    at: (time: number) => { time: number; url: string } | null;
+    bitmaps?: Map<string, NonNullable<SurfaceImage['bitmap']>>;
+  };
 }
 
 // The layout a drawing returns
@@ -58,6 +66,32 @@ export interface TimelineGeom {
   x: Scale;
   marks: Mark<HitDatum>[];
   contentHeight: number; // every row's height together
+}
+
+// A thumbnail's box over the frame lane, border included
+export const THUMB_W = 56;
+export const THUMB_H = 40;
+
+// Where the thumbnails over the frame lane go: one per thumbnail width
+// across the lanes, each the screen at its middle's time (as `at` gives
+// it), none for a time far outside the window; none when the frame lane's
+// top is scrolled out of the lanes' area.  The live view and the export
+// both place them so.
+export function thumbPlacements<T extends { time: number }>(
+  g: Pick<TimelineGeom, 'plot' | 'rows' | 'x'>,
+  t0: number,
+  t1: number,
+  at: (time: number) => T | null,
+): { x: number; y: number; thumb: T }[] {
+  const row = g.rows.find((r) => r.row.kind === 'frames');
+  if (!row || row.y < g.plot.y || row.y > g.plot.y + g.plot.h) return [];
+  const out: { x: number; y: number; thumb: T }[] = [];
+  for (let px = g.plot.x; px + THUMB_W <= g.plot.x + g.plot.w; px += THUMB_W + 2) {
+    const f = at(g.x.invert(px + THUMB_W / 2));
+    if (!f || f.time > t1 || f.time < t0 - (t1 - t0)) continue;
+    out.push({ x: px, y: row.y + 2, thumb: f });
+  }
+  return out;
 }
 
 // The axis band's height
@@ -535,7 +569,7 @@ export function drawTimeline(
     });
   }
 
-  // The frame lane: a tick per frame (the live view lays thumbnails over it)
+  // The frame lane: a tick per frame (the thumbnails go over it, last)
   const fr = byKey.get('frames');
   if (fr && fr.y + fr.h >= plot.y && fr.y <= bottom)
     for (const t of scene.model.frames) {
@@ -585,6 +619,18 @@ export function drawTimeline(
   for (const l of labels) {
     s.rect(l.x - 2, lanesBottom - 1 - chipH, l.w + 4, chipH, { fill: theme.background });
     s.text(l.x, lanesBottom - 3, l.text, { ...style, color: l.color, baseline: 'bottom' });
+  }
+
+  // The screen thumbnails over everything, as the live view lays them
+  if (scene.thumbs) {
+    const { at, bitmaps } = scene.thumbs;
+    for (const p of thumbPlacements({ plot, rows, x }, t0, t1, at)) {
+      s.rect(p.x + 0.5, p.y + 0.5, THUMB_W - 1, THUMB_H - 1, { stroke: theme.grid });
+      s.image(p.x + 1, p.y + 1, THUMB_W - 2, THUMB_H - 2, {
+        url: p.thumb.url,
+        bitmap: bitmaps?.get(p.thumb.url),
+      });
+    }
   }
   s.popClip();
   return { plot, labelX: area.x, rows, x, marks, contentHeight: content };

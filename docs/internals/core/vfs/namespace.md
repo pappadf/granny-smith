@@ -72,7 +72,10 @@ A mount holds a namespace and the source it was opened on. The mount table
 is keyed by the source's key, so the same file reached twice shares one
 mount. A mount refuses service (`-EBUSY`) while an image whose key contains
 its own is attached writable (`image_key_is_open_writable`): the guest's
-writes go to that image's delta, which a read-only mount cannot see.
+writes go to that image's delta, which a mount of the file cannot see. The
+attached image itself is mounted over its live view instead
+(`image_live_source`: base and delta as the guest has them, taken afresh
+on the emulator thread once the guest has written), still read-only.
 
 ### 3.3 The synthetic resource tree
 
@@ -102,8 +105,9 @@ Mounts are not checkpointed; they are rebuilt on demand.
 
 - Unit: `image_vfs`, `vfs`.
 - Integration: `image-hfs-traverse`, `image-partmap`, `vfs-rsrc`,
-  `image-attach-busy`, `image-export-raw`, `image-iso9660`, `archive-confined`,
-  `archive-mac-names` (MacRoman member names as UTF-8).
+  `image-attach-busy`, `image-attach-browse` (an attached disk browsed as
+  the guest wrote it), `image-export-raw`, `image-iso9660`,
+  `archive-confined`, `archive-mac-names` (MacRoman member names as UTF-8).
 
 ## 7. Known debts
 

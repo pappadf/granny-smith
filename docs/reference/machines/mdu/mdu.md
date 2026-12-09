@@ -701,10 +701,14 @@ outlives the chip into the Power Macintosh AMIC ([rbv.md](rbv.md) §5).
 9. **The 60.15 Hz /VBLK source.** VIA1 CA1 receives it on both boards [4] pp. 63–64, but no source
    names its generator — the RBV is the natural candidate given its clock and video roles, and the
    print is silent.
-10. **The "8 MHz 8530 SCC" entry.** The Hardware Overview's IIci and IIsi columns list the serial
-    ports at 8 MHz against the II/IIx/IIcx's 4 MHz [4] Table 1.4; no other document states the SCC's
-    PCLK on this family, and the RBV's 3.672 MHz rate-setting clock [rbv.md](rbv.md) §1.6 does not
-    by itself explain the figure.
+10. **The "8 MHz 8530 SCC" entry.** *Resolved.* The Hardware Overview's IIci and IIsi columns list
+    the serial ports at 8 MHz against the II/IIx/IIcx's 4 MHz [4] Table 1.4; its serial chapter
+    explains it: the SCC's PCLK is C8M (7.8336 MHz) on the IIci and IIsi and C3.7M on the earlier
+    68030 machines, while RTxCB is always C3.7M and RTxCA too unless vSync selects GPiA [4] p. 53.
+    The RBV's 3.672 MHz clock [rbv.md](rbv.md) §1.6 is therefore the RTxC clock, the baud-rate
+    generators' source; the Guide's Figure 10-5 footnote ("7.38336 MHz on Macintosh IIci, 3.672 MHz
+    on other models", [3] p. 369, the digits a misprint of 7.8336) labels the PCLK net. The emulator
+    runs both boards at PCLK 7,833,600 Hz and RTxC 3,672,000 Hz.
 11. **The IIsi's RBV power-off bit.** The Egret owns the IIsi's supply (§2.5), so whether the RBV's
     PWR.OFF~ bit gates anything on that board is undetermined — carried open in the RBV page's
     open questions ([rbv.md](rbv.md) §6, item 10).

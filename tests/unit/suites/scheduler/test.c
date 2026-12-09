@@ -111,6 +111,14 @@ typedef struct {
     uint64_t cpu_executed; // instructions the stub actually ran
     bool cpu_stopped; // FAKE_STOP: STOPped until an event fires
     uint64_t cpu_stop_pings; // pings when the stub last stopped
+    // Mid-sprint reads of cpu_instr_count() (where the cores record an
+    // exception-ring entry or a log record), checked against what the stub
+    // has really run: count_base is the count at cpu_executed == 0
+    uint64_t count_base;
+    uint64_t mid_reads, mid_reads_wrong;
+    // The same for the clock (scheduler_cpu_cycles): with clock_cpi set, a
+    // mid-sprint read must be clock_base + cpu_executed * clock_cpi
+    uint64_t clock_base, clock_cpi, mid_clock_wrong;
     // The stub debugger
     bool debugger_on; // debug_active answers this (a breakpoint is set)
     uint64_t break_after; // debug_break_and_trace stops once cpu_executed reaches it (0 = never)
@@ -193,11 +201,22 @@ static void test_frame(void *rx, uint32_t word) {
 //   FAKE_STALL -- the first sprint opens with an I/O access stalling for
 //                 cpu_stall_cycles, then everything runs normally.
 
+// A mid-sprint read of the instruction count, as the exception ring and the
+// log records take one: it must say what has run, not what has been burned
+static void mid_sprint_read(void) {
+    g_host.mid_reads++;
+    g_host.mid_reads_wrong += cpu_instr_count() != g_host.count_base + g_host.cpu_executed;
+    if (g_host.clock_cpi)
+        g_host.mid_clock_wrong +=
+            scheduler_cpu_cycles(g_sched) != g_host.clock_base + g_host.cpu_executed * g_host.clock_cpi;
+}
+
 void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions) {
     (void)cpu;
     if (g_host.cpu_mode == FAKE_STALL && g_host.cpu_stall_cycles) {
         memory_io_penalty(g_host.cpu_stall_cycles);
         g_host.cpu_stall_cycles = 0;
+        mid_sprint_read(); // the stall's slots are not instructions
     }
     if (g_host.cpu_mode == FAKE_FAULT || g_host.cpu_mode == FAKE_STOP) {
         uint32_t run = *instructions < g_host.cpu_k ? *instructions : g_host.cpu_k;
@@ -208,6 +227,7 @@ void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions) {
             g_host.cpu_stop_pings = g_host.pings;
         }
         memory_end_sprint(instructions);
+        mid_sprint_read(); // the exception entry, after the fault ended the sprint
         return;
     }
     g_host.cpu_executed += *instructions;
@@ -1934,8 +1954,18 @@ TEST(test_an_early_exit_spends_only_what_ran) {
     g_host.cpu_mode = FAKE_FAULT;
     g_host.cpu_k = 10;
     uint64_t c0 = scheduler_cpu_cycles(s), i0 = cpu_instr_count();
+    g_host.count_base = i0;
+    g_host.clock_base = c0;
+    g_host.clock_cpi = 4;
     scheduler_run_instructions(s, 100000);
     ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), (long long)g_host.cpu_executed);
+    // Read inside the sprint, the count leaves out the slots the fault gave
+    // back: an exception entry must not run ahead of a later read (#480)
+    ASSERT_TRUE(g_host.mid_reads > 0);
+    ASSERT_EQ_INT((long long)g_host.mid_reads_wrong, 0);
+    // ... and so does the clock: an event armed from "now" there must not
+    // land late
+    ASSERT_EQ_INT((long long)g_host.mid_clock_wrong, 0);
     ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), (long long)(g_host.cpu_executed * 4));
     ASSERT_EQ_INT((long long)g_host.cpu_executed, 100000); // the whole budget ran, fault after fault
     teardown(s);
@@ -1985,10 +2015,14 @@ TEST(test_a_stall_past_an_event_is_carried_not_dropped) {
     g_host.cpu_mode = FAKE_STALL;
     g_host.cpu_stall_cycles = 200000; // crosses two ping boundaries
     uint64_t c0 = scheduler_cpu_cycles(s), i0 = cpu_instr_count();
+    g_host.count_base = i0;
     scheduler_run_instructions(s, 100000); // 400,000 cycles
     ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), 400000);
     ASSERT_EQ_INT((long long)g_host.cpu_executed, 100000 - 200000 / 4); // the stall's slots ran no code
     ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), (long long)g_host.cpu_executed);
+    // Read inside the stalled sprint, the count leaves the stall's slots out (#480)
+    ASSERT_EQ_INT((long long)g_host.mid_reads, 1);
+    ASSERT_EQ_INT((long long)g_host.mid_reads_wrong, 0);
     teardown(s);
 }
 

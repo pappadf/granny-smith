@@ -396,7 +396,9 @@ answer on the fly:
 ```c
 // scheduler.c
 static uint64_t current_cpu_cycles(struct scheduler *s) {
-    uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // instr executed so far in this sprint
+    uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // slots consumed so far in this sprint
+    if (in a sprint) // slots an early end gave back are not time
+        in_sprint -= g_sprint_io.unrun_slots;
     return s->cpu_cycles + in_sprint * avg_cycles_per_instr(s);
 }
 ```
@@ -404,12 +406,22 @@ static uint64_t current_cpu_cycles(struct scheduler *s) {
 ```c
 // scheduler.c
 uint64_t cpu_instr_count(void) {
-    return s->total_instructions + s->sprint_total - s->sprint_burndown;
+    uint32_t in_sprint = s->sprint_total - s->sprint_burndown;
+    if (in a sprint) // slots that were not instructions
+        in_sprint -= g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
+    return s->total_instructions + in_sprint;
 }
 ```
 
-Both formulas use the same quantity — instructions consumed in the current sprint —
-but scale it two different ways (by CPI for cycles, untouched for instructions).
+Both formulas start from the same quantity — slots consumed in the current sprint —
+and both leave out the slots an early sprint end left unrun (`memory_end_sprint`:
+an exception, a STOP, a trace step), exactly as the end-of-sprint accounting does.
+They then scale it two different ways: by CPI for cycles, I/O-stall phantom slots
+included (bus time); for instructions, less those phantom slots too.  So neither a
+count nor a clock read mid-sprint — an exception-ring entry, a log record, an event
+armed from "now" by the exception path — runs ahead of a later read (#480).  The
+E-sync penalty's own reconstruction of "now" (`memory_io_esync_penalty`) leaves the
+unrun slots out the same way.
 
 **Why this scheme?** It lets the CPU decoder hot-loop decrement a single `uint32_t`
 (`sprint_burndown`) per instruction without having to touch `cpu_cycles`,

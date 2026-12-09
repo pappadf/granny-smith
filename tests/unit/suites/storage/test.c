@@ -1466,6 +1466,45 @@ TEST(storage_write_run_failure_is_reported_and_kept) {
 }
 #endif
 
+// A read view (what a browser of an attached disk reads) holds the disk as
+// it was when taken -- base and delta, the write still held in memory
+// included -- without locking the guest out: writes go on, and bump the
+// change count that tells the image layer to take a new view.  A block first
+// written after the view reads from the base through it.
+TEST(storage_read_view_sees_the_delta_without_locking) {
+    setup_sandbox();
+    create_base_image(BASE_FILE, TEST_BLOCKS, 0x55);
+    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    uint8_t buffer[STORAGE_BLOCK_SIZE];
+    uint64_t c0 = storage_changes(storage);
+    fill_block(3, 0x11, buffer);
+    ASSERT_OK(storage_write_block(storage, 3 * STORAGE_BLOCK_SIZE, buffer));
+    ASSERT_TRUE(storage_changes(storage) != c0);
+
+    storage_export_view_t *v = storage_read_view_begin(storage);
+    ASSERT_TRUE(v != NULL);
+    ASSERT_EQ_INT(TEST_BLOCKS, (int)storage_view_block_count(v));
+    uint64_t c1 = storage_changes(storage);
+    fill_block(7, 0x22, buffer);
+    ASSERT_OK(storage_write_block(storage, 7 * STORAGE_BLOCK_SIZE, buffer)); // not locked
+    ASSERT_TRUE(storage_changes(storage) != c1);
+
+    uint8_t run[8 * STORAGE_BLOCK_SIZE];
+    ASSERT_OK(storage_view_read_blocks(v, 2, run, 8));
+    expect_block(2, 0x55, run);
+    expect_block(3, 0x11, run + STORAGE_BLOCK_SIZE); // the delta
+    expect_block(7, 0x55, run + 5 * STORAGE_BLOCK_SIZE); // written since: the base
+    ASSERT_ERR(storage_view_read_blocks(v, TEST_BLOCKS - 1, run, 2), STATUS_E_RANGE);
+    storage_export_view_end(v);
+
+    ASSERT_OK(storage_read_block(storage, 7 * STORAGE_BLOCK_SIZE, buffer));
+    expect_block(7, 0x22, buffer);
+    ASSERT_OK(storage_delete(storage));
+    teardown_sandbox();
+}
+
 int main(void) {
     RUN(storage_invalid_arguments);
     RUN(storage_basic_read_write);
@@ -1497,6 +1536,7 @@ int main(void) {
     RUN(storage_unreadable_base_block_is_an_error);
     RUN(storage_save_state_unreadable_base_fails);
     RUN(storage_write_runs_read_back);
+    RUN(storage_read_view_sees_the_delta_without_locking);
 #if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
     RUN(storage_write_run_failure_is_reported_and_kept);
 #endif

@@ -24,8 +24,16 @@ void debug_mmu_put_bool(value_map_builder_t *b, const char *key, bool v) {
     val_map_put(b, key, val_bool(v));
 }
 
+// Mark an answer given with translation off: logical = physical there, so
+// the answer is the CPU's live real-mode view, not the OS's mapping.
+static void put_translation_off(value_map_builder_t *b, bool off) {
+    if (off)
+        val_map_put(b, "translation", val_str("off"));
+}
+
 // The fields translate, walk and each map run share: phys (valid only),
-// valid, via, access (valid only) and space (the Lisa).
+// valid, via, access (valid only), space (the Lisa) and translation ("off"
+// only).
 static void put_xlate_fields(value_map_builder_t *b, const mmu_xlate_t *x) {
     if (x->valid)
         debug_mmu_put_hex(b, "phys", x->phys);
@@ -35,6 +43,7 @@ static void put_xlate_fields(value_map_builder_t *b, const mmu_xlate_t *x) {
         val_map_put(b, "access", val_str(x->access));
     if (x->valid && x->space)
         val_map_put(b, "space", val_str(x->space));
+    put_translation_off(b, x->translation_off);
 }
 
 value_t debug_mmu_xlate_result(const mmu_xlate_t *x) {
@@ -123,6 +132,7 @@ static value_t run_value(const map_run_t *r) {
         val_map_put(b, "access", val_str(r->x.access));
     if (r->x.space)
         val_map_put(b, "space", val_str(r->x.space));
+    put_translation_off(b, r->x.translation_off);
     return val_map_finish(b);
 }
 
@@ -168,6 +178,7 @@ value_t debug_mmu_map(debug_mmu_xlate_fn fn, void *ctx, bool default_supervisor,
         if (x.valid) {
             bool extends = have_run && run.end == addr && same_str(run.x.via, x.via) &&
                            same_str(run.x.access, x.access) && same_str(run.x.space, x.space) &&
+                           run.x.translation_off == x.translation_off &&
                            (uint32_t)(run.phys + (uint32_t)(addr - run.start)) == x.phys;
             if (extends) {
                 run.end = seg_end;

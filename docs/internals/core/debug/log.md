@@ -293,7 +293,8 @@ string: the terminal shows it as a command's result, and a caller through
   cannot be opened) changes nothing.
 - **Options:** `level=` (a non-negative integer, or `inherit` to remove
   the setting's level), `stdout=` (print to the console; on by default),
-  `file=` (append to a path; `off` closes it), `format=text|jsonl` (the
+  `file=` (append to a path; `off` closes it; `truncate=true` empties it
+  first), `format=text|jsonl` (the
   file's format), `ts=` (stamp text lines with the instruction count),
   `pc=` (stamp them with the pc).
 - Settings belong to the process, not to a machine: made before any

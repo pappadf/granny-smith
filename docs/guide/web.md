@@ -321,7 +321,7 @@ callbacks is emitted at its source too; the page routes each in
 | `state:renderer` | the core thread's display update, once, after the render thread gave up: no WebGL 2 context, one lost while it came up, one lost later (checked every animation frame, before any GL call), or display shaders the driver would not build; the page replaces the UI with the graphics error page | `{status, detail}`, `status` one of `no_context`, `context_dead`, `context_lost`, `shader_failed` |
 | `state:screen` | the renderer, where it consumes a shape change, and once when a machine is attached (boot or restore, before any frame) | `{width, height, par_w, par_h}` |
 | `state:machine_replacing` | `system_replace_begin`: a `machine.boot` or `checkpoint.load` that passed validation is about to destroy the running machine; exactly one of `machine_booted` or `machine_shut_down` follows | `{}` |
-| `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing) | `{model, restored}` |
+| `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing); the page re-reads the machine's name, RAM and capabilities on it (`followMachineChanges`, `bus/boot.ts`), so a machine replaced from the Terminal shows too | `{model, restored}` |
 | `state:machine_shut_down` | `system_shut_down` (`machine.shutdown`), or a replace whose build failed (`system_replace_failed`): the machine is gone and none replaces it | `{}` |
 | `state:recorder` | the screen recorder (`record.c`): a recording `started`, at most once a host second while `recording`, a new file (`segment`), the file closed while the page is hidden (`suspended`), an `error` (then `stopped`), `stopped`; `state/recorder.svelte.ts` keeps the page's copy (see "Screen recording" below) | `{state, path, segment, frames, seconds, bytes, dropped, external}`, `message` with `error` |
 | `notify:floppy` | the floppy controller, on insert, eject (guest or host) and restore | `{drive, present, path}`, `path` the controller's object path, wherever the model puts it |
@@ -390,7 +390,8 @@ throughout. A script's call is held the same way and a failure is the
 call's error. `REQ_CANCEL` of the request — or of the script whose call it
 is — cancels the job at its next chunk (`io_cancelled`); a cancelled copy
 leaves no partial destination. Writing over, moving or removing a path a
-device has open answers `E_BUSY`. An `image.export` snapshots the disk's
+device has open answers `E_BUSY`; reading inside it (`files.ls`, `files.cat`,
+a copy out) reads the disk as the guest has written it, read-only. An `image.export` snapshots the disk's
 read side (its own handles, a copy of the modification bitmap) on the
 emulator thread and write-locks the device until the file is written: a
 guest write to it fails meanwhile, as a drive being copied does. Without

@@ -70,9 +70,9 @@ block, an invalid table branch or a T=1 segment in one step.
 
 | Method | Arguments | Result |
 |---|---|---|
-| `translate` | `addr, [supervisor], [fetch]` (the Lisa: `…, [context]`) | `{phys?, valid, via, access?, space?}` |
+| `translate` | `addr, [supervisor], [fetch]` (the Lisa: `…, [context]`) | `{phys?, valid, via, access?, space?, translation?}` |
 | `walk` | `addr, [supervisor], [fetch]` (the Lisa: `…, [context]`) | translate's map plus `steps: [{step, outcome, …}]` |
-| `map` | `[start], [end], [supervisor], [fetch], [limit]` (the Lisa: `…, [context]`) | `[{start, size, phys, via, access, space?}]` |
+| `map` | `[start], [end], [supervisor], [fetch], [limit]` (the Lisa: `…, [context]`) | `[{start, size, phys, via, access, space?, translation?}]` |
 | `descriptor` | `addr, [count], [format]` (the Lisa: `segment, [count], [context]`) | `[{addr, desc, type, …}]` |
 | `peek` | `addr, [size], [space]` (the Lisa: `…, [context]`) | the value |
 
@@ -84,6 +84,11 @@ block, an invalid table branch or a T=1 segment in one step.
   68K supervisor-only page reads as `none` for the user. A PowerPC key/PP
   pair that denies the access still translates, and reports `none`.
 - `space` is the Lisa's physical space: `ram`, `io`, `rom` or `mmureg`.
+- `translation` is `"off"` when the queried side's translation is off (a
+  68K MMU that is disabled, PowerPC MSR[DR] clear, or MSR[IR] clear for
+  `fetch`), and absent otherwise. `translate`, `walk` and every `map` run
+  carry it, so a script can tell a real-mode answer from the OS's mapping
+  (see 3.4).
 - An omitted `supervisor` means the CPU's current state (68K SR[S],
   PowerPC MSR[PR]). `fetch` selects the instruction side: the 68040's ITT
   registers (consulted before the DTTs), the PowerPC's IBATs and MSR[IT].
@@ -157,7 +162,33 @@ The PowerPC map covers the current context, meaning the VSIDs the segment
 registers hold. Page-table entries of other address spaces are visible
 through `descriptor`, not `map`.
 
-### 3.4 Descriptor formats
+### 3.4 PowerPC: the live translation state
+
+On the PowerPC, `translate`, `walk`, `map` and `peek` follow the CPU's
+live MSR[IR]/MSR[DR], as the hardware does. With translation off — the
+nanokernel, an exception vector (the decrementer at `0x900`), anywhere
+the guest runs in real mode — a logical address IS the physical address:
+looking one up gives the same result as looking up that physical address.
+
+- `translate` and `walk` answer `via = "identity"`, `phys` = the address,
+  and `translation = "off"`. On the 601 a T=1 segment still translates
+  (`via = "segment"`), with `translation = "off"` all the same.
+- `map` lists identity runs, each with `translation = "off"`, so a range
+  that is only partly resident looks wholly mapped at such an instant.
+- `peek` reads the physical address, exactly as `machine.memory.peek` does:
+  RAM, ROM and device registers at the access's width, and all ones in
+  unbacked space. A low-memory global read this way is physical low
+  memory, not the 68k world's copy (which the nanokernel relocates).
+
+To read the operating system's view, stop where translation is on (check
+`(machine.cpu.msr & 0x30) == 0x30`, or `translate(addr).translation`), or,
+for 68k low-memory globals, use `machine.debug.mac.globals`, which always
+resolves through the user mapping with translation forced on. A `peek`
+that finds no translation fails with the address asked for and the reason:
+`peek: no translation for $C403FD60 (no page-table entry, MSR[DR]=1)`, or
+`(T=1 direct-store segment, …)`.
+
+### 3.5 Descriptor formats
 
 | MMU | `format` | Decoded |
 |---|---|---|
@@ -245,7 +276,11 @@ Nothing to save: the methods read live state and keep none.
   answers what `translate` answers, that every `map` run translates
   linearly to its last byte, and that `descriptor` reads the word the walk
   read. On the 604 it also checks that a PTE's reversed `ea` translates
-  back to its page.
+  back to its page. On the 601 at reset (MSR[IR]/MSR[DR] clear) it checks
+  that `translate` and `map` say `translation = "off"`, that `peek` reads
+  what `machine.memory.peek` reads at the same address, and, once the ROM
+  has turned translation on, that a failed `peek` names its address and
+  reason.
 
 ## 7. Known debts
 

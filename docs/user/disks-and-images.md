@@ -125,6 +125,13 @@ What you can do:
   so on (read-only). A disk or archive stored compressed inside an archive
   (a disk in a `.sit.hqx`, say) expands too when it is at most 64 MB
   unpacked; a larger one does not, so a listing never unpacks one that big.
+- A disk the running machine is using opens the same way: you see it as the
+  Mac had written it when you opened each folder, read-only (nothing can be
+  copied into it, renamed or deleted inside it). Switch to another tab and
+  back to see what the Mac has written since. While the Mac is busy
+  changing the disk, a folder can briefly fail to open; try again a moment
+  later. Replacing the disk's file itself (copying another file over it) is
+  refused until the machine lets go of it.
 - **Right-click** an item: **Rename**, **Save to computer…** (several
   selected: **Save files…**), **Export as raw image…**, **Unpack** (extract
   an archive into a folder next to it), **Delete**.

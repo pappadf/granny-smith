@@ -213,6 +213,9 @@ static const m68k_board_desc_t iici_board_desc = {
     // Developer Note, memory map).
     .io_berr_lo = 0x02000000UL,
     .io_berr_hi = 0x02FFFFFFUL,
+    // RTxC: the RBV's 3.672 MHz SCC clock, Apple, Guide to the Macintosh
+    // Family Hardware, 2nd ed., p. 116
+    .scc_rtxc_hz = 3672000,
 };
 
 // ============================================================

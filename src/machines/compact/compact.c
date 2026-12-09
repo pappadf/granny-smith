@@ -748,8 +748,12 @@ static void compact_children(const void *params, struct object_emit *e) {
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
-    // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
-    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
+    // SCC PCLK = C8M (7.8336 MHz = CPU clock).  RTxC is the PALs' 3.672 MHz
+    // SCC clock, on both channels: Apple, Guide to the Macintosh Family
+    // Hardware, 2nd ed., p. 111 and ch. 10; Inside Macintosh III, ch. 2.
+    // The serial driver's baud300 = 380 and baud600 = 189 time constants are
+    // the ones that clock gives (Inside Macintosh II, Serial Drivers).
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3672000});
     // 7.8336 MHz / 783.36 kHz = exactly 10.  VIA PA3's input is held LOW.
     // (PA3 is an output here: vSndPg2 on the PAL boards, vSync on the BBU;
     // the SCC's W/REQ is PA7, vSCCWrReq -- Guide 2e, Table 4-2.)

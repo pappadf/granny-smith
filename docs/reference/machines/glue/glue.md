@@ -248,7 +248,7 @@ Three clocks leave the GLUE [1] pp. 113–114:
 | Clock | Frequency | Consumers |
 |---|---|---|
 | Processor/system clock | 15.6672 MHz | the MC68030 (and, per [1] p. 113's wording, the memory-controller and bus-error circuitry generally) |
-| SCC/ADB clock | 3.672 MHz | the SCC (communication rates) and the microprocessor in the ADB transceiver |
+| SCC/ADB clock | 3.672 MHz | the SCC (communication rates: its RTxC pins, the baud-rate generators' source, [1] p. 369 Figure 10-5) and the microprocessor in the ADB transceiver; the emulator's RTxC is 3,672,000 Hz |
 | E clock | 783.36 kHz | synchronous VIA accesses with the main processor |
 
 On the SE/30's PDS the same clocking is exposed as two nets with a compatibility contract: "There are two

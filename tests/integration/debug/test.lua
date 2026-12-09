@@ -144,6 +144,26 @@ assert(machine.cpu.pc == lvl1, "a breakpoint on the handler's first instruction 
 machine.debug.breakpoints.clear()
 echo("irq-entry-probe-ok")
 
+-- === setting the PC past a breakpoint ===================================
+--
+-- A breakpoint hit arms a one-shot skip so resuming runs the instruction it
+-- stopped on.  Moving the PC past that instruction left the skip armed, and
+-- it swallowed the next legitimate hit at the address (#474).  The Plus
+-- ROM's delay loop at the disk icon is SUBQ.L #1,D0 ($4007BA) / BNE.S
+-- ($4007BC): stop on the SUBQ, step the PC onto the BNE, and the next
+-- iteration must stop on the SUBQ again before it executes (D0 unchanged).
+local delay_subq, delay_bne = 0x4007BA, 0x4007BC
+machine.debug.breakpoints.add(delay_subq)
+machine.scheduler.run(2000000)
+assert(machine.cpu.pc == delay_subq, F"stopped in the delay loop (${machine.cpu.pc:08x})")
+machine.cpu.d0 = 100
+machine.cpu.pc = delay_bne
+machine.scheduler.run(100000)
+assert(machine.cpu.pc == delay_subq, F"the next iteration stops at the breakpoint (${machine.cpu.pc:08x})")
+assert(machine.cpu.d0 == 100, F"before the SUBQ runs (d0=${machine.cpu.d0})")
+machine.debug.breakpoints.clear()
+echo("pc-past-bp-ok")
+
 -- === machine.debug.disasm with explicit address =================================
 --
 -- `machine.debug.disasm` accepts an optional starting address. The two-arg form
@@ -181,5 +201,53 @@ echo("step-matches-run-ok")
 -- prints the error and fails without ending this script.
 local log_probe = gs.try(function() return shell.run("log.set class=m68000 file=/nonexistent-gs-dir/cpu.log") end, false)
 echo("log-file-probe-done")
+
+-- The active stack pointer is A7: in supervisor mode ssp reads (and writes)
+-- it, not the stale shadow kept for the mode switch.
+assert((machine.cpu.sr & 0x2000) ~= 0, "the Plus runs in supervisor mode here")
+assert(machine.cpu.ssp == machine.cpu.a7, "ssp follows A7 in supervisor mode")
+local saved_a7 = machine.cpu.a7
+machine.cpu.a7 = saved_a7 - 8
+assert(machine.cpu.ssp == saved_a7 - 8, "ssp reads a new A7")
+machine.cpu.ssp = saved_a7 - 4
+assert(machine.cpu.a7 == saved_a7 - 4, "writing ssp in supervisor mode moves A7")
+machine.cpu.ssp = saved_a7
+echo("ssp-follows-a7-ok")
+
+-- === No ADB on a Plus (#415) ================================================
+
+-- The Plus's keyboard hangs off the VIA and its mouse off the SCC/VIA: the
+-- machine has no ADB transceiver, so no ADB object is in its tree.
+assert(machine.id == "plus", "the harness booted a Plus")
+assert(not gs.ok(function() return machine.adb end), "machine.adb must not resolve on a Plus")
+assert(not gs.ok(function() return machine.adb_transceiver end), "no ADB transceiver on a Plus")
+echo("plus-no-adb-ok")
+
+-- peek.bytes returns the whole count up to its limit and refuses more,
+-- rather than silently trimming the result.
+assert(#machine.memory.peek.bytes(0, 0x10000, "physical") == 0x10000, "peek.bytes: 64 KB in one call")
+assert(gs.try(function() return machine.memory.peek.bytes(0, 0x10001) end, "refused") == "refused",
+       "peek.bytes: over the limit is an error")
+echo("peek-bytes-limit-ok")
+
+-- log.set truncate=true empties the file it sets; without it a file is
+-- appended to.  (The machine above runs: a pc logpoint where it is writes lines.)
+local trunc_path = "../../../build/log-truncate-test.log"
+log.set{class = "logpoint", file = trunc_path, stdout = false, truncate = true}
+local trunc_lp = machine.debug.logpoints.add{addr = machine.cpu.pc, message = "lp"}
+machine.scheduler.run(200000)
+log.set{class = "logpoint", file = "off"}
+local trunc_a = files.path_size(trunc_path)
+assert(trunc_a > 0, "the logpoint wrote lines")
+log.set{class = "logpoint", file = trunc_path, stdout = false}
+log.set{class = "logpoint", file = "off"}
+assert(files.path_size(trunc_path) == trunc_a, "without truncate the file is kept")
+log.set{class = "logpoint", file = trunc_path, stdout = false, truncate = true}
+assert(files.path_size(trunc_path) == 0, "truncate=true empties the file")
+log.set{class = "logpoint", file = "off"}
+assert(not gs.try(function() return log.set{class = "logpoint", truncate = true} end, false),
+       "truncate=true without file= is refused")
+files.rm(trunc_path)
+echo("log-truncate-ok")
 
 quit()

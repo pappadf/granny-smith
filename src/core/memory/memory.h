@@ -569,8 +569,13 @@ static inline void memory_io_esync_penalty(void) {
         return; // penalties disabled / E grid not configured
     uint64_t now = g_sprint_io.base_cycles;
     uint32_t *bp = g_sprint_io.burndown;
-    if (bp)
-        now += ((uint64_t)(g_sprint_io.total_slots - *bp) * g_sprint_io.cpi_x256 + g_sprint_io.frac_x256) >> 8;
+    if (bp) {
+        // Slots given back by an early sprint end are not time (as in
+        // current_cpu_cycles)
+        uint32_t used = g_sprint_io.total_slots - *bp;
+        used -= g_sprint_io.unrun_slots < used ? g_sprint_io.unrun_slots : used;
+        now += ((uint64_t)used * g_sprint_io.cpi_x256 + g_sprint_io.frac_x256) >> 8;
+    }
     memory_io_penalty(memory_esync_penalty_cycles(now, g_sprint_io.esync_period_x256));
 }
 

@@ -8,6 +8,7 @@ import { applyAppearance, applyUrlSkin } from '@/state/appearance.svelte';
 import { autoPickPanelPos, layout, setActiveTab } from '@/state/layout.svelte';
 import { setOpfsBackend, BrowserOpfs } from '@/bus/opfs';
 import { maybeOfferBackgroundCheckpoint } from '@/bus/checkpoint';
+import { followMachineChanges } from '@/bus/boot';
 import {
   processUrlMedia,
   parseUrlMediaParams,
@@ -215,6 +216,9 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
       );
     });
     onPerfEvery((seconds) => setPageMonitor(seconds));
+    // The status bar and the Debug view follow the running machine, however
+    // it was replaced (the Terminal's machine.boot / checkpoint.load too).
+    followMachineChanges();
 
     // The renderer gave up (no context, a lost one, shaders the driver would
     // not build): the screen is dead even though the core runs on, so say why.
