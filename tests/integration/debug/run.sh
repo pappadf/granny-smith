@@ -45,6 +45,7 @@ expect_not() {
 expect "ssp-follows-a7-ok" "machine.cpu.ssp reads A7 in supervisor mode"
 expect "plus-no-adb-ok" "a Plus has no machine.adb (#415)"
 expect "peek-bytes-limit-ok" "peek.bytes reads 64 KB and refuses more"
+expect "template-dollar-ok" "a literal $ in a logpoint template"
 expect "log-truncate-ok" "log.set truncate=true empties the log file"
 expect "str" "methods(\"find\") should list 'str'"
 expect "bytes" "methods(\"find\") should list 'bytes'"

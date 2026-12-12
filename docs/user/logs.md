@@ -847,6 +847,9 @@ Every logpoint record also has the fields `access`, `addr`, `value`, `size`, `pc
 - `${value:08x}` formats a value: eight hex digits with leading zeros.
 - `value`, `addr` and `size` are the hit's own: the value read or written, the address, and the access size.
   They can also be written `$value`, `$addr` and `$size`.
+- A `$` followed by neither a name nor `{` is plain text: `message="entry $${addr:04x}"` prints
+  `entry $0400`, and `$5` prints `$5`. To print a `$` right before a name, write it as `${"$"}`:
+  `${"$"}value` prints `$value`.
 - `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest memory as a four-character code, a Pascal
   string, a C string or a number.
 

@@ -230,6 +230,16 @@ assert(gs.try(function() return machine.memory.peek.bytes(0, 0x10001) end, "refu
        "peek.bytes: over the limit is an error")
 echo("peek-bytes-limit-ok")
 
+-- A logpoint template's literal `$` (#416 F): a `$` before neither a name
+-- nor `{` is text; `${"$"}` writes one before a name.
+local D = string.char(36) -- written out so the terminal grammar leaves it alone
+assert(gs.expand("entry " .. D .. D .. "{addr:04x}", {addr = 0x1234}) == "entry " .. D .. "1234",
+       "template: a $ before ${...} is literal")
+assert(gs.expand("cost " .. D .. "5", {}) == "cost " .. D .. "5", "template: $5 is literal")
+assert(gs.expand(D .. '{"' .. D .. '"}value=' .. D .. "value", {value = 5}) == D .. "value=0x5",
+       "template: ${\"$\"} escapes a name")
+echo("template-dollar-ok")
+
 -- log.set truncate=true empties the file it sets; without it a file is
 -- appended to.  (The machine above runs: a pc logpoint where it is writes lines.)
 local trunc_path = "../../../build/log-truncate-test.log"
