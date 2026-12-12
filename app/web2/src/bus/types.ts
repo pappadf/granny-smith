@@ -41,8 +41,10 @@ export interface OpfsEntry {
   kind: 'file' | 'directory';
   // A file the core can descend into (an image or archive), from files.list.
   expandable?: boolean;
-  // A file's size in bytes, when known.
+  // A file's size in bytes, when known (a Mac file's data fork).
   size?: number;
+  // A Mac file's resource fork in bytes (inside a disk image), when it has one.
+  rsrcSize?: number;
   // Modification time in Unix seconds; 0 or absent when unknown.
   mtime?: number;
 }

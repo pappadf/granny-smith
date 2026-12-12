@@ -679,6 +679,7 @@ static void to_stat(const ns_dirent_t *d, vfs_stat_t *out) {
     memset(out, 0, sizeof(*out));
     out->mode = d->is_dir ? VFS_MODE_DIR : VFS_MODE_FILE;
     out->size = d->is_dir ? 0 : d->data_size;
+    out->rsrc_size = d->is_dir ? 0 : d->rsrc_size;
     out->mtime = d->mtime;
     out->readonly = true;
 }

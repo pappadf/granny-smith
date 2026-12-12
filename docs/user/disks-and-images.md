@@ -128,6 +128,11 @@ What you can do:
   so on (read-only). A disk or archive stored compressed inside an archive
   (a disk in a `.sit.hqx`, say) expands too when it is at most 64 MB
   unpacked; a larger one does not, so a listing never unpacks one that big.
+  A Mac file's **Size** counts both its forks, so a file that is all
+  resource fork (a Control Panel, the Finder) does not show as 0 B; hover
+  it to see the data and resource fork sizes apart. The tree does not open
+  a resource fork: `files.ls ".../System Folder/System/rsrc"` in the
+  Terminal lists its resources.
 - A disk the running machine is using opens the same way: you see it as the
   Mac had written it when you opened each folder, read-only (nothing can be
   copied into it, renamed or deleted inside it). Switch to another tab and
