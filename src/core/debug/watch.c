@@ -61,6 +61,7 @@ typedef struct {
     bool instr_alerted; // the still alert is out (until it moves again)
     uint16_t ds_err; // DSErrCode at the last poll
     bool mac_os; // the guest ran Mac OS at the last poll (debug_mac_os_running)
+    uint32_t resets; // system_reset_count at the last poll
 } watch_t;
 
 static watch_t g_watch;
@@ -278,6 +279,7 @@ static void prime(config_t *m, double now_ms) {
     g_watch.ticks = mac_read32(MAC_TICKS);
     g_watch.ticks_since_ms = g_watch.instr_since_ms = now_ms;
     g_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
+    g_watch.resets = system_reset_count();
 }
 
 // The longest part of a tick since the last poll (watch_note_phase)
@@ -458,6 +460,19 @@ static void detect(config_t *m, double now_ms) {
     // another system (Xenix, the Lisa Office System, A/UX) or before Mac OS
     // has started are arbitrary memory.  They apply only while the guest runs
     // Mac OS, from fresh baselines each time it starts to.
+    // A reset (the guest's RESET, machine.reset, machine.restart) starts a
+    // new boot: the Mac OS detectors start over as on a first boot, disarmed
+    // until Ticks moves again.  A poll comes once a second and the ROM's
+    // start-up takes less than that at Max speed, so no poll may have seen
+    // Mac OS stop; the armed detectors could then take a value the boot
+    // leaves in DSErrCode for a system error ("the guest crashed", #416).
+    uint32_t resets = system_reset_count();
+    if (resets != g_watch.resets) {
+        g_watch.resets = resets;
+        g_watch.mac_os = false;
+        g_watch.ticks_alive = false;
+        g_watch.ticks_alerted = false;
+    }
     bool mac_os = debug_mac_os_running();
     if (mac_os && !g_watch.mac_os) {
         g_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
