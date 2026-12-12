@@ -340,7 +340,10 @@ What the settings do:
   (*from its part*) or the default is drawn muted, with a dotted underline. The class's **⋯** menu has
   **Follow its part again**, which clears its own level (**Back to default (0)** for a class of no part).
 - **>_** (Terminal, on by default) also prints the class's records in the Terminal as text lines. Turn it
-  off to keep the Terminal for commands; the Logs panel still collects everything.
+  off to keep the Terminal for commands; the Logs panel still collects everything. When records come
+  faster than the Terminal can show them (a busy logpoint at Max speed), it skips some and says so in
+  place, with a line such as `[52 log lines dropped: more output than the Terminal could take; the Logs
+  panel still has the records]`. The Logs panel still receives every record.
 - **Reset all…**, in the drawer's **⋯** menu, puts every class and part back to its default level, turns
   **Terminal** back on everywhere and clears the `log.filter` paths (`log.reset`), once you confirm.
 - **Set by path**, at the foot (click it to open), sets a level on everything under a place in the
