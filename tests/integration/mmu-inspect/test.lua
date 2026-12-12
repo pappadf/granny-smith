@@ -73,6 +73,9 @@ if (mmu().crp_hi & 3) == 3 then
 end
 check_descriptor(fmt030)
 assert(mmu().translate(machine.cpu.pc, {fetch = true}).valid, "fetch-side translation")
+-- The template helpers read logical, as the 68K's default memory.peek does.
+assert(gs.mem(machine.cpu.pc) == mmu().peek(machine.cpu.pc, 4), "gs.mem reads through the 030 PMMU")
+assert(gs.mem(machine.cpu.pc) == machine.memory.peek.l(machine.cpu.pc), "68K memory.peek is logical")
 
 -- 68040.
 machine.boot{model = "q700", rom = "../../data/roms/q700-q900-420dbff3.rom"}
@@ -98,6 +101,7 @@ local offmap = mmu().map(0xC4000000, 0xC4100000)
 assert(#offmap == 1 and offmap[1].translation == "off", "map says translation is off")
 for _, a in ipairs({0xC403FD60, 0xFFF00100, 0xFFF00FFE}) do
     assert(mmu().peek(a, 4) == machine.memory.peek.l(a), F"peek ${a:08x} with translation off reads the physical address")
+    assert(gs.mem(a) == machine.memory.peek.l(a), F"gs.mem ${a:08x} with translation off reads the physical address")
 end
 machine.scheduler.run(60000000)
 assert(mmu().translate(machine.cpu.pc).translation == nil, "no translation flag once the ROM turns translation on")
@@ -109,6 +113,7 @@ check_walk(machine.cpu.pc)
 check_walk(0x00000000)
 check_walk(0x68000000)
 assert(mmu().walk(machine.cpu.pc).steps[1].step == "segment", "the 601 consults the segment register first")
+assert(not gs.ok(function() return gs.mem(0xC403FD60) end), "gs.mem of an unmapped address is an error (#506)")
 check_map(machine.cpu.pc)
 
 -- PowerPC 604: the BATs first, then the segment and the hashed page table.
@@ -127,6 +132,32 @@ local leaf = w604.steps[#w604.steps]
 local pte = mmu().descriptor(leaf.addr + leaf.slot * 8, 1)[1]
 assert(pte.ea == (machine.cpu.pc & 0xfffff000), "the entry's ea is the PC's page")
 assert(mmu().translate(pte.ea).phys == pte.phys, "and translates to its page")
+-- With translation on, the template helpers and memory.peek with space
+-- "logical" read what the CPU sees, as mmu.peek does; a plain memory.peek
+-- stays physical (#506).  Take a mapped byte whose logical and physical
+-- reads differ.
+local diff
+for _, r in ipairs(mmu().map{limit = 256}) do
+    if r.phys ~= r.start then
+        for a = r.start, r.start + math.min(r.size, 0x4000) - 4, 0x40 do
+            if mmu().peek(a, 4) ~= machine.memory.peek.l(a) then
+                diff = a
+                break
+            end
+        end
+    end
+    if diff then break end
+end
+assert(diff, "a mapped address whose logical bytes differ from the physical ones")
+local lg = mmu().peek(diff, 4)
+assert(gs.mem(diff) == lg, F"gs.mem ${diff:08x} reads logical: ${gs.mem(diff):08x} != ${lg:08x}")
+assert(gs.mem(diff, 2) == lg >> 16 and gs.mem(diff, 1) == lg >> 24, "gs.mem widths 1 and 2 read logical")
+assert(machine.memory.peek.l(diff, "logical") == lg, "memory.peek.l logical")
+assert(machine.memory.peek.l(diff) == machine.memory.peek.l(diff, "physical"), "a plain memory.peek is physical")
+assert(machine.memory.peek.l(diff) == mmu().peek(diff, 4, "physical"), "and reads mmu.peek's physical")
+local cs = gs.cstr(diff, 4)
+assert(cs == machine.memory.peek.bytes(diff, #cs, "logical"), "gs.cstr reads logical")
+assert(gs.pstr(diff) == machine.memory.peek.bytes(diff + 1, lg >> 24, "logical"), "gs.pstr reads logical")
 
 -- Lisa: one step, the segment descriptor.
 machine.boot{model = "lisa", rom = "../../data/roms/lisa2-revh-098917b2.rom"}

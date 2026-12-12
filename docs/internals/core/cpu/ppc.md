@@ -177,7 +177,9 @@ in memory.c to keep their hands off the user arrays.
   MSR[IR]/MSR[DR]: with translation off a logical address is the physical
   one, and `translate`/`walk`/`map` say `translation = "off"`
   (debug_mmu.md §3.4).  `machine.memory.peek` on these machines is
-  PHYSICAL.  The debug-if `translate` hook feeds `machine.debug.mac`, so
+  PHYSICAL unless given `space="logical"`, which reads through the same
+  data-side translation (the `gs.mem`/`gs.pstr`/`gs.cstr` template
+  helpers read that way, #506).  The debug-if `translate` hook feeds `machine.debug.mac`, so
   the 68k world's logical memory reads normally on PDM.  Limitation:
   logical-address memory logpoints on translated pages degrade (the slow
   path sees the physical address) — use physical logpoints on PDM.

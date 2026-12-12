@@ -392,7 +392,9 @@ machine.debug.logpoints.add 0x910 mode=write width=l name=task kind=state field=
 ```
 
 - Fields: `access`, `addr`, `value`, `size`, `pc`, `message`, then the
-  user's `fields=` (each a template, evaluated at the hit).
+  user's `fields=` (each a template, evaluated at the hit). The `gs.mem`,
+  `gs.pstr`, `gs.cstr` helpers read logical addresses, through the CPU's
+  translation, on PowerPC as on 68K.
 - `kind=instant|state|counter`, with `field=` naming the field that holds
   the value: one of the `fields=` names, or an intrinsic one (`value`,
   `addr`, `size`, `pc`); anything else is refused with `field='x' is not

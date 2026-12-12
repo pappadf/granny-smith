@@ -851,7 +851,9 @@ Every logpoint record also has the fields `access`, `addr`, `value`, `size`, `pc
   `entry $0400`, and `$5` prints `$5`. To print a `$` right before a name, write it as `${"$"}`:
   `${"$"}value` prints `$value`.
 - `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest memory as a four-character code, a Pascal
-  string, a C string or a number.
+  string, a C string or a number. They read the address as the running code sees it, through the
+  CPU's translation, on a PowerPC machine too (where a plain `machine.memory.peek` reads physical
+  memory). An address with no translation at that moment reads `error: <why>`.
 
 A template that does not compile is refused when you add the logpoint. One that fails only when it runs
 reads `error: <why>` in that field.

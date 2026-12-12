@@ -949,7 +949,10 @@ typed-dispatch and introspection surface.
   never reused, so never walk by `count`);
   **`machine.debug.breakpoints.entries[id].{addr,enabled,condition,hit_count}`** and
   **`.remove()`** — read, toggle, and clear one entry.
-- **`machine.memory.peek.{b,w,l}(addr)`** — single-byte / word / long read.
+- **`machine.memory.peek.{b,w,l}(addr, [space])`** — single-byte / word / long read.
+  `space` omitted reads 68K logical, PowerPC physical; `"logical"` reads
+  through the CPU's translation on every architecture, `"physical"` the
+  physical page table.
 - **`machine.memory.peek.bytes(addr, count)`** — bulk read, `VK_BYTES`,
   capped at 4 KB. The Memory pane uses this so a 128-byte refresh is one
   bridge call.

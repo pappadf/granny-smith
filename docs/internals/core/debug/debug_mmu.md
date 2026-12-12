@@ -280,7 +280,10 @@ Nothing to save: the methods read live state and keep none.
   that `translate` and `map` say `translation = "off"`, that `peek` reads
   what `machine.memory.peek` reads at the same address, and, once the ROM
   has turned translation on, that a failed `peek` names its address and
-  reason.
+  reason. Then it finds a mapped address whose logical and physical bytes
+  differ and checks that `gs.mem`, `gs.pstr`, `gs.cstr` and
+  `machine.memory.peek.l(addr, "logical")` read `peek`'s logical bytes
+  while a plain `machine.memory.peek.l` stays physical (#506).
 
 ## 7. Known debts
 
