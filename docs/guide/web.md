@@ -175,7 +175,13 @@ transports, installed at module construction:
   (`bootstrap` awaits the answer; one not in within 2 s counts as no
   adapter and is logged), so no boot and no `catalog.profile` read can
   come first: the card catalog's `voodoo2_webgpu` offer and the core's
-  backend choice at machine creation are honest.  The page shows the overlay exactly
+  backend choice at machine creation are honest.  A device lost (the
+  worker's `lost` message, Voodoo2 or Rage 128) clears the word for the
+  page and is remembered in `sessionStorage` for the tab
+  ([`gpu/gpuLost.ts`](../../app/web2/src/gpu/gpuLost.ts)): later loads of
+  that tab write "no GPU" whatever the worker answers, so a resumed
+  checkpoint with `raster=webgpu` falls back to the thread backend instead
+  of losing the device again on every Resume; a new tab tries WebGPU again.  The page shows the overlay exactly
   while GPU mode is engaged (the worker relays the MODE records it
   consumes).  The protocol is
   [`voodoo2_gpu_protocol.h`](../../src/core/peripherals/pci/cards/voodoo2_gpu_protocol.h)
