@@ -22,7 +22,8 @@ The panel's header has the debug controls:
 The right side lists the **disassembly** around the current instruction,
 which is highlighted; the header line shows the model and the program
 counter (logical and physical address). The disassembly appears only while
-the machine is paused.
+the machine is paused; while it runs, the header line shows the program
+counter, updated four times a second.
 
 ## 2. Sections
 

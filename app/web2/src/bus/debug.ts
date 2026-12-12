@@ -256,6 +256,14 @@ export async function peekBytes(
   return out;
 }
 
+// The main CPU's program counter, or null when it cannot be read.  Read
+// while the machine runs too (the Debug view's live PC).
+export async function readPc(): Promise<number | null> {
+  if (!isModuleReady()) return null;
+  const r = await gsEval('machine.cpu.pc');
+  return typeof r === 'number' || typeof r === 'string' ? coerceNum(r) : null;
+}
+
 export async function listBreakpoints(): Promise<Breakpoint[]> {
   if (!isModuleReady()) return [];
   // Enumerate by id, not by count: ids are stable and never reused, so after
