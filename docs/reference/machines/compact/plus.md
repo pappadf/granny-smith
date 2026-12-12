@@ -703,8 +703,8 @@ level ([compact.md](compact.md) §7, items 2–4); the Plus-specific unknowns th
    with [keyboard.md](../../hardware/keyboard.md) §5 carrying the protocol.
 8. **The SCC clock tree.** The 3.672 MHz SCC clock is a PAL output
    ([compact.md](compact.md) §5.5) and drives both RTxC pins; the crystal-to-3.672 MHz
-   division chain and the SCC's PCLK (Apple's sources say 3.672 MHz, the emulator runs it
-   at C8M) remain [compact.md](compact.md) §7, item 14's questions, inherited.
+   division chain remains [compact.md](compact.md) §7, item 14's question, inherited; the
+   SCC's PCLK is the same 3.672 MHz, in Apple's sources and the emulator.
 9. **The alternate screen buffer.** The boot code sets only `BufPtr`/`ScrnBase`; the rule
    placing the alternate screen buffer is in no source in the evidence set
    ([compact.md](compact.md) §7, item 6, inherited).

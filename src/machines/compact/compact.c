@@ -87,6 +87,11 @@ typedef struct compact_board {
     // its own, so the board's disk-speed PWM (the sound buffer's low bytes)
     // sets its spindle (compact_pwm_rpm).
     bool pwm_disk_speed;
+    // The SCC's PCLK, the clock its internal logic runs on (Hz).  The PAL
+    // boards and the SE run it from C3.7M (3.672 MHz); the Classic, which
+    // Apple lists among the "newer Macintoshes", from C8M (7.8336 MHz):
+    // Macintosh Hardware Overview, rev. 2 (1991), p. 53.
+    uint32_t scc_pclk_hz;
 } compact_board_t;
 
 // The model's board descriptor (hw_profile_t.board).
@@ -748,12 +753,12 @@ static void compact_children(const void *params, struct object_emit *e) {
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
-    // SCC PCLK = C8M (7.8336 MHz = CPU clock).  RTxC is the PALs' 3.672 MHz
-    // SCC clock, on both channels: Apple, Guide to the Macintosh Family
+    // SCC PCLK is the board's (compact_board_t.scc_pclk_hz).  RTxC is the
+    // 3.672 MHz SCC clock, on both channels: Apple, Guide to the Macintosh Family
     // Hardware, 2nd ed., p. 111 and ch. 10; Inside Macintosh III, ch. 2.
     // The serial driver's baud300 = 380 and baud600 = 189 time constants are
     // the ones that clock gives (Inside Macintosh II, Serial Drivers).
-    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3672000});
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = board->scc_pclk_hz, .rtxc_hz = 3672000});
     // 7.8336 MHz / 783.36 kHz = exactly 10.  VIA PA3's input is held LOW.
     // (PA3 is an output here: vSndPg2 on the PAL boards, vSync on the BBU;
     // the SCC's W/REQ is PA7, vSCCWrReq -- Guide 2e, Table 4-2.)
@@ -1045,20 +1050,23 @@ static const builtin_video_desc_t compact_builtin_video = {
 
 // 128K, 512K: PALs, IWM, no SCSI, the 400K drive on the disk-speed PWM
 static const compact_board_t compact_board_pal = {
-    .bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM, .pwm_disk_speed = true};
+    .bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM, .pwm_disk_speed = true, .scc_pclk_hz = 3672000};
 // 512K enhanced: the same board with the Plus's 800K drive, which regulates
 // its own speed
-static const compact_board_t compact_board_512ke = {.bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM};
+static const compact_board_t compact_board_512ke = {
+    .bbu = false, .has_scsi = false, .floppy_chip = FLOPPY_TYPE_IWM, .scc_pclk_hz = 3672000};
 // Plus: PALs, IWM, the 5380
-static const compact_board_t compact_board_plus = {.bbu = false, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM};
+static const compact_board_t compact_board_plus = {
+    .bbu = false, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM, .scc_pclk_hz = 3672000};
 // SE: BBU, IWM, the 5380, two internal drives
 static const compact_board_t compact_board_se = {
-    .bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM, .drive_select = true};
+    .bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_IWM, .drive_select = true, .scc_pclk_hz = 3672000};
 // SE FDHD: BBU, SWIM, the 5380, two internal drives
 static const compact_board_t compact_board_sefdhd = {
-    .bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_SWIM, .drive_select = true};
+    .bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_SWIM, .drive_select = true, .scc_pclk_hz = 3672000};
 // Classic: BBU, SWIM, the 5380, one internal drive and the external port
-static const compact_board_t compact_board_classic = {.bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_SWIM};
+static const compact_board_t compact_board_classic = {
+    .bbu = true, .has_scsi = true, .floppy_chip = FLOPPY_TYPE_SWIM, .scc_pclk_hz = 7833600};
 
 // --- Shared configuration tables ---------------------------------------------
 

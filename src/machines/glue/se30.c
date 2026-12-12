@@ -338,6 +338,7 @@ static const m68k_board_desc_t se30_board_desc = {
     // RTxC: the GLUE's 3.672 MHz SCC clock (C3.7M), Apple, Guide to the
     // Macintosh Family Hardware, 2nd ed., p. 113 and Figure 10-5
     .scc_rtxc_hz = 3672000,
+    .scc_pclk_hz = 3672000, // C3.7M (Hardware Overview p. 53)
 };
 
 static const glue_board_t se30_board = {

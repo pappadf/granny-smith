@@ -729,10 +729,10 @@ BBU machines have their own pages, so far stubs: [se.md](se.md), [sefdhd.md](sef
     for it: baud300 = 380 and baud600 = 189 [6] are the values 3.672 MHz gives (3.6864 MHz would
     give 382 and 190), the other rates agreeing for both clocks. The emulator's RTxC is
     3,672,000 Hz accordingly. Still open: the division chain from the 15.6672 MHz crystal
-    (3.672 MHz is 15.6672 MHz × 15/64, no integer division of it), and the SCC's PCLK — both [4]
-    and [5] p. 53 give PCLK as the same 3.672 MHz on the Plus and SE, while the emulator clocks
-    PCLK at C8M (7.8336 MHz); no Macintosh driver takes the baud-rate generator from PCLK, so the
-    value is not visible to the ROM's serial or AppleTalk code.
+    (3.672 MHz is 15.6672 MHz × 15/64, no integer division of it). The SCC's PCLK is
+    3.672 MHz on the Plus and SE ([4]; [5] p. 53) and the emulator clocks it at 3,672,000 Hz on
+    every PAL and BBU board but the Classic, which [5] p. 53 places among the "newer
+    Macintoshes" on C8M (7.8336 MHz); the Classic's own PCLK is not printed anywhere checked.
 
 ## References
 

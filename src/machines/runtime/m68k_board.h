@@ -209,6 +209,11 @@ typedef struct m68k_board_desc {
     // primary source keep.  The GLUE and RBV boards' general logic makes
     // 3.672 MHz (C3.7M) for it; the IIfx's PIC makes 3.6864 MHz.
     uint32_t scc_rtxc_hz;
+    // The SCC's PCLK, the clock its internal logic runs on (Hz).  0: C8M
+    // (7.8336 MHz), the IIci's, IIsi's, IIfx's and later boards'.  The II,
+    // IIx, IIcx and SE/30 run it from C3.7M (3.672 MHz): Macintosh Hardware
+    // Overview, rev. 2 (1991), p. 53.
+    uint32_t scc_pclk_hz;
 } m68k_board_desc_t;
 
 // Strap the CPU's MMU (machine.cpu.mmu, the CPU makes it) with what the board

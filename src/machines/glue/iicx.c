@@ -194,6 +194,7 @@ const m68k_board_desc_t iicx_iix_board_desc = {
     // RTxC: the GLUE's 3.672 MHz SCC clock (C3.7M), Apple, Guide to the
     // Macintosh Family Hardware, 2nd ed., p. 113 and Figure 10-5
     .scc_rtxc_hz = 3672000,
+    .scc_pclk_hz = 3672000, // C3.7M (Hardware Overview p. 53)
 };
 
 // IIcx board: GLUE family, three NuBus slots, VIA2 PB2 soft-power.

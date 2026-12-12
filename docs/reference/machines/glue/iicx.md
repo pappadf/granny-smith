@@ -321,7 +321,7 @@ The Zilog Z8530 SCC is mapped at `$50004000` and provides two RS-422 serial port
 
 - The SCC runs on a dedicated 3.672 MHz peripheral clock (PCLK), not the 15.6672 MHz system clock
   (Apple, *Macintosh Hardware Overview*, rev. 2, 1991, p. 53). The same C3.7M drives the RTxC pins,
-  the baud-rate generators' source; the emulator's RTxC is 3,672,000 Hz, its PCLK C8M (7.8336 MHz).
+  the baud-rate generators' source; the emulator's RTxC and PCLK are both 3,672,000 Hz.
 - Port A has higher interrupt priority than Port B within the SCC.
 - The SCC's interrupt output connects directly to the GLUE for IPL level 4, bypassing both VIAs entirely.
 - VIA1 PA7 (`vSccWrReq`) reflects the SCC's write/request line.
