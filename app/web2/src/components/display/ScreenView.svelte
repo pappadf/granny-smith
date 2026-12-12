@@ -5,6 +5,7 @@
   import { showNotification } from '@/state/toasts.svelte';
   import { startVoodooGpu, gpuOverlay } from '@/gpu/voodoo2Gpu.svelte';
   import { registerRage128Canvas, rage128Overlay } from '@/gpu/rage128Gpu.svelte';
+  import { screenRendering } from '@/lib/screenScale';
 
   let canvas: HTMLCanvasElement | undefined = $state(undefined);
   // The scroll area the screen sits in, and its size, for fitting the zoom.
@@ -24,7 +25,10 @@
   // CSS-driven scaling. The canvas's intrinsic resolution (width/height
   // attributes) stays at the emulator's framebuffer dimensions; the CSS
   // width/height scale by zoom percentage. image-rendering: pixelated keeps
-  // pixels sharp.
+  // pixels sharp where each source pixel covers a whole number of device
+  // pixels; at any other scale (150 %, a 1.25x display) nearest-neighbour
+  // bands fine patterns, so the browser's smooth scaling is used there
+  // (lib/screenScale.ts, #470 A).
   //
   // Non-square pixels: the core reports a pixel aspect ratio (parW:parH = the
   // display pixel's width:height). Horizontal scale stays at the zoom factor;
@@ -36,6 +40,22 @@
     Math.round(
       machine.screen.height * (machine.zoom / 100) * (machine.screen.parH / machine.screen.parW),
     ),
+  );
+
+  // The device pixel ratio, followed as it changes (browser zoom, a move to
+  // another display): a resolution query that matches only the current
+  // ratio fires once when it stops matching.
+  let dpr = $state(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
+  $effect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    const update = () => (dpr = window.devicePixelRatio || 1);
+    mq.addEventListener?.('change', update);
+    return () => mq.removeEventListener?.('change', update);
+  });
+  const smooth = $derived(
+    screenRendering(cssWidth, cssHeight, machine.screen.width, machine.screen.height, dpr) ===
+      'auto',
   );
 
   // Fit the zoom to the display area until the user picks one (state/
@@ -150,6 +170,7 @@
       width="512"
       height="342"
       style="width: {cssWidth}px; height: {cssHeight}px"
+      class:smooth
     ></canvas>
     <canvas
       id="screen3d"
@@ -160,6 +181,7 @@
       height="480"
       hidden={!gpuOverlay.visible}
       style="width: {cssWidth}px; height: {cssHeight}px"
+      class:smooth
     ></canvas>
     <canvas
       id="screen3d-r128"
@@ -170,6 +192,7 @@
       height="480"
       hidden={!rage128Overlay.visible}
       style="width: {cssWidth}px; height: {cssHeight}px"
+      class:smooth
     ></canvas>
   </div>
 </div>
@@ -206,6 +229,11 @@
     image-rendering: crisp-edges;
     /* Prevent OS touch-pan + page bounce on touch devices. */
     touch-action: none;
+  }
+  /* A scale that is not a whole number of device pixels per source pixel
+     (lib/screenScale.ts). */
+  canvas.smooth {
+    image-rendering: auto;
   }
   /* Keyboard focus on the emulated screen shows on its frame, not as a
      ring drawn over the picture. */
