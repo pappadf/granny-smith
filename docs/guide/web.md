@@ -768,7 +768,13 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    (`files.identify`'s `archive`: StuffIt, Compact Pro, Zip, BinHex, MacBinary,
    gzip — by content, not name) is not extracted: its members are probed in
    place through the archive's VFS path, and only the first medium that
-   validates is copied out into its store. A floppy goes into the first empty drive the
+   validates is copied out into its store. A disk image in a single-file
+   wrapper (`lib/media.ts` `isWrappedDisk`: a MacBinary NDIF, `encoding`
+   `bin+ndif`, or a wrapped disk with a Mac OS volume or ISO 9660) is no
+   such archive: it is stored as it is, wrapper and all (a hard disk, or a
+   CD when it holds ISO 9660), as the hard-disk section's Load image does (the core reads through the
+   wrapper; an NDIF's block map is in the resource fork the wrapper carries).
+   A floppy goes into the first empty drive the
    model has, a CD into the model's CD bay (`bus/media.ts`; an occupied
    bay is refused, not overwritten); ROMs trigger a full cold boot via
    `maybeBootFromRom`.  **Several files in one drop** each run that

@@ -19,8 +19,11 @@ them, and how to manage the ones you have stored.
 Wrappers and archives are opened for you: **zip**, **gzip** (`.gz`),
 **StuffIt** (`.sit`, `.sea`), **Compact Pro** (`.cpt`), **BinHex**
 (`.hqx`), **MacBinary** (`.bin`) and **tar**. A disk inside one of them is
-found and taken out automatically. (7-Zip archives are not supported:
-extract them on your computer first.)
+found and taken out automatically. A disk image that is only wrapped
+(a MacBinary or BinHex Disk Copy 6 image, such as `name.img.bin`) is
+the disk itself: it is stored and used as a hard disk as it is, wrapper
+and all. (7-Zip archives are not supported: extract them on your
+computer first.)
 
 ### 1.1 How a file is recognised
 
