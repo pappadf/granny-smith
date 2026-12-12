@@ -611,8 +611,10 @@ while (remaining_cycles > 0) {
     process_event_queue(&cpu_events, cpu_cycles);
 
     // 5. Debugger probe (breakpoints, logpoints, watchpoints) -- after step 4,
-    //    so a breakpoint stop never leaves an overdue event queued (#419)
-    if (debugger_active && debug_break_and_trace()) break;
+    //    so a breakpoint stop never leaves an overdue event queued (#419).
+    //    Skipped when the sprint ran nothing (owed stall slots took it, §6.2)
+    //    and the PC did not move: the instruction there was probed already (#476)
+    if (debugger_active && (cpu_ran || pc_moved) && debug_break_and_trace()) break;
 }
 ```
 
@@ -654,6 +656,10 @@ event there fires on time while the CPU is still waiting on its bus cycle. The s
 past the end are owed (`io_stall_slots`, via the sprint-time alias `g_sprint_io.stall_owed`)
 and burned first in the next sprint, before the CPU runs anything. Clamping instead —
 dropping the overflow — made the total stall depend on where events happened to fall.
+Under the debugger every sprint is one slot, so a stall of several slots becomes several
+sprints that run no instruction. The debugger probe skips those: it used to probe the
+instruction at the PC again after each one, running its breakpoint condition and PC
+logpoints once per stall slot instead of once per execution (#476).
 
 The sub-CPI remainder belongs to the scheduler (`io_penalty_remainder`, in its
 checkpointed prefix and zero on a new machine), so sub-CPI penalties accumulate

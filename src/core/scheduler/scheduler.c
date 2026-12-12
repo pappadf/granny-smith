@@ -1625,6 +1625,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         uint64_t instr_budget = cycles_to_instructions(s, cycles_to_execute);
         uint32_t instr_to_exec = instr_budget > UINT32_MAX ? UINT32_MAX : (uint32_t)instr_budget;
 
+        // The PC the debugger last saw before this sprint (below)
+        uint32_t probe_pc = 0;
+
         // Single-step when debugger is active
         if (debugger_active) {
             instr_to_exec = 1;
@@ -1644,6 +1647,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
                 s->running = false;
                 break;
             }
+            probe_pc = dif ? dif->get_pc(dif->ctx) : 0;
         }
 
         // Execute sprint — expose burndown pointer and CPI for I/O penalty mechanism
@@ -1669,7 +1673,10 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         s->sprint_burndown -= owed;
         g_sprint_io.phantom_instructions = owed;
         g_sprint_io.stall_owed = s->saved.io_stall_slots;
-        if (s->sprint_burndown)
+        // A stall owed by an earlier access can take the whole sprint: the
+        // CPU is still waiting on that bus cycle and runs nothing this time.
+        bool cpu_ran = s->sprint_burndown != 0;
+        if (cpu_ran)
             cpu->run_sprint(cpu->ctx, &s->sprint_burndown);
         s->saved.io_stall_slots = g_sprint_io.stall_owed;
         s->saved.io_penalty_remainder = g_sprint_io.penalty_remainder;
@@ -1749,9 +1756,15 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         if (s->cpu_events != NULL)
             GS_ASSERT(s->cpu_events->timestamp >= s->saved.cpu_cycles);
 
-        // Handle debugger single-step
+        // Handle debugger single-step.  Probe only when an instruction may
+        // have run or the PC moved: an iteration spent burning owed stall
+        // slots executed nothing, and probing the instruction at the PC
+        // again ran its breakpoint condition and PC logpoints once more per
+        // stall slot (#476).  It was probed before the stall, and runs once
+        // the stall is over.
         if (debugger_active) {
-            if (debug_break_and_trace()) {
+            const cpu_debug_if_t *dif = system_cpu_debug_if();
+            if ((cpu_ran || (dif && dif->get_pc(dif->ctx) != probe_pc)) && debug_break_and_trace()) {
                 remaining_cycles = 0;
                 if (s->running)
                     s->stop_reason = SCHED_STOP_BREAKPOINT;
