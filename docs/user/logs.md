@@ -942,11 +942,8 @@ raise. The emulator reports these as *alerts*, whatever the levels:
 - a background checkpoint that fails;
 - the screen's renderer failing (a black screen).
 
-In the browser the emulator also watches the running machine, and raises an alert for:
-
-- a Mac OS system error (the bomb), while the guest runs Mac OS;
-- the Mac OS `Ticks` not advancing for 15 seconds while the processor runs;
-- a running machine whose processor executes nothing for 15 seconds.
+A crash of the Mac itself (the bomb box, a frozen pointer) is not an alert: it shows on the screen. The status
+line below says whether the machine still runs.
 
 An alert prints a banner in the Terminal that starts with `!!! ALERT:` and says where the machine was. It is
 also a record of class `log` in the Logs panel. A repeated alert is printed only now and then, with the

@@ -369,6 +369,43 @@ function M.wait_global(name, want, ceiling)
     5000000, ceiling, F"wait_global: ${name} != ${want}")
 end
 
+-- --- Mac OS system errors ----------------------------------------------------
+--
+-- A Mac OS system error (the bomb box, or a debugger break with one) leaves
+-- its ID in the low-memory global DSErrCode.  The emulator does not watch
+-- for it (the browser shows the box; watch.c raises no alert): a script that
+-- must not crash the guest checks here.  Start-up leaves negative status
+-- values in DSErrCode in passing (-14134, -1), and the "Welcome to
+-- Macintosh" box goes through SysError as ID 40 (dsGreeting) on every boot.
+
+-- Names of the common IDs (Inside Macintosh: Operating System Utilities,
+-- "System Error Handler")
+M.SYSTEM_ERRORS = {
+  [1] = "bus error", [2] = "address error", [3] = "illegal instruction",
+  [4] = "zero divide", [5] = "check trap", [6] = "overflow trap",
+  [7] = "privilege violation", [8] = "trace trap", [9] = "line 1010 trap",
+  [10] = "line 1111 trap", [11] = "miscellaneous hardware exception",
+  [12] = "unimplemented trap", [13] = "spurious interrupt",
+  [15] = "segment loader error", [25] = "out of memory",
+  [26] = "bad program launch", [28] = "stack ran into heap",
+}
+
+-- The system error the guest has raised: its ID and a description, or nil
+-- when DSErrCode holds none (0, a negative start-up status, dsGreeting:
+-- System 2.0's Finder still shows 40 there).
+function M.system_error()
+  local ds = machine.debug.mac.globals.read("DSErrCode")
+  if ds == 0 or ds >= 0x8000 or ds == 40 then return nil end
+  return ds, string.format("system error %d (%s)", ds, M.SYSTEM_ERRORS[ds] or "no name here")
+end
+
+-- Fails the script when the guest has raised a system error (system_error),
+-- naming it; `what` says when ("during startup", "mounting the floppy").
+function M.no_system_error(what)
+  local ds, err = M.system_error()
+  if ds then error(string.format("%s (DSErrCode %04x) %s", err, ds, what or ""), 2) end
+end
+
 -- --- run until the guest has taken the input --------------------------------
 --
 -- The input side of the waits above.  A script hands input to the machine
@@ -881,10 +918,7 @@ function M.boot_finder(t)
     local bd = machine.debug.mac.globals.read("BootDrive")
     assert(bd == t.boot_drive, F"${label}: BootDrive ${bd:04x}, want ${t.boot_drive:04x}")
   end
-  if t.dserr then
-    local e = machine.debug.mac.globals.read("DSErrCode")
-    assert(e == 0, F"${label}: system error ${e:04x} during startup")
-  end
+  if t.dserr then M.no_system_error(label .. ": during startup") end
   assert(machine.debug.mac.os, F"${label}: the Finder is up but machine.debug.mac.os is false")
   if t.box then
     local b = M.boxflag()
