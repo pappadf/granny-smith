@@ -10,7 +10,7 @@
 > **Try it:** [Run Granny Smith in your browser](https://pappadf.github.io/gs-pages/v0.10.1/)
 > Use Chromium browser
 
-[![WebAssembly JIT Booring Mac OS X 10.0](https://i.ytimg.com/vi/ZQJO3JfnMM4/hq720.jpg)](https://www.youtube.com/watch?v=ZQJO3JfnMM4)
+[![WebAssembly JIT Booting Mac OS X 10.0](https://i.ytimg.com/vi/ZQJO3JfnMM4/hq720.jpg)](https://www.youtube.com/watch?v=ZQJO3JfnMM4)
 
 ## Emulated Computer Models
 
