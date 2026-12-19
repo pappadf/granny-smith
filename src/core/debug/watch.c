@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // watch.c
-// The machine watch (watch.h): the periodic status line and the "stuck"
-// detectors.  Reads only: nothing here changes guest or host state, and the
+// The machine watch (watch.h): the periodic status line and the perf
+// lines.  Reads only: nothing here changes guest or host state, and the
 // guest memory it samples goes through the debug readers (no side effects).
 
 #include "watch.h"
@@ -30,15 +30,12 @@
 #include <string.h>
 
 // Mac OS low-memory globals the watch samples (mac_globals_data.c)
-#define MAC_TICKS       0x016Au // Ticks: 60 Hz count the VBL task advances
-#define MAC_CUR_AP      0x0910u // CurApName: the current application, Str31
-#define MAC_DS_ERRCODE  0x0AF0u // DSErrCode: the last system error ID
-#define MAC_DS_GREETING 40 // dsGreeting: the start-up "Welcome to Macintosh", not an error
+#define MAC_TICKS      0x016Au // Ticks: 60 Hz count the VBL task advances
+#define MAC_CUR_AP     0x0910u // CurApName: the current application, Str31
+#define MAC_DS_ERRCODE 0x0AF0u // DSErrCode: the last system error ID
 
-// The detectors' thresholds, in wall-clock seconds
-#define WATCH_TICKS_FROZEN_S 15 // Ticks still this long while the CPU runs: the OS is hung
-#define WATCH_CPU_STILL_S    15 // a running machine retiring no instructions this long
-#define WATCH_GAP_S          3 // a poll this late: the emulator thread was blocked
+// A poll this late, in wall-clock seconds: the emulator thread was blocked
+#define WATCH_GAP_S 3
 
 // What the watch remembers between polls
 typedef struct {
@@ -51,16 +48,6 @@ typedef struct {
     uint64_t rep_instr, rep_jit;
     uint64_t rep_reads[DRIVE_KIND_COUNT], rep_writes[DRIVE_KIND_COUNT];
     unsigned long rep_alerts;
-    // The detectors' state
-    uint32_t ticks; // Ticks at the last change
-    bool ticks_alive; // Ticks has been seen advancing (the OS runs a VBL)
-    double ticks_since_ms; // when Ticks last changed
-    bool ticks_alerted; // the frozen alert is out (until Ticks moves again)
-    uint64_t instr; // instructions at the last change
-    double instr_since_ms; // when the count last changed
-    bool instr_alerted; // the still alert is out (until it moves again)
-    uint16_t ds_err; // DSErrCode at the last poll
-    bool mac_os; // the guest ran Mac OS at the last poll (debug_mac_os_running)
 } watch_t;
 
 static watch_t g_watch;
@@ -269,15 +256,12 @@ static void prime(config_t *m, double now_ms) {
     g_watch.primed = true;
     g_watch.machine = m;
     g_watch.start_ms = g_watch.last_poll_ms = g_watch.last_report_ms = now_ms;
-    g_watch.rep_instr = g_watch.instr = scheduler_instr_count(m ? m->scheduler : NULL);
+    g_watch.rep_instr = scheduler_instr_count(m ? m->scheduler : NULL);
     ppc_jit_status_t js;
     ppc_jit_status(&js);
     g_watch.rep_jit = js.insns;
     system_drive_io_counts(g_watch.rep_reads, g_watch.rep_writes);
     g_watch.rep_alerts = log_alert_total();
-    g_watch.ticks = mac_read32(MAC_TICKS);
-    g_watch.ticks_since_ms = g_watch.instr_since_ms = now_ms;
-    g_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
 }
 
 // The longest part of a tick since the last poll (watch_note_phase)
@@ -403,97 +387,6 @@ static void perf_report(config_t *m, double now_ms) {
     perf_take_baseline(m, now_ms);
 }
 
-// The Mac OS detectors (detect, while the guest runs Mac OS): a system
-// error, and Ticks frozen while the CPU runs
-static void detect_mac_os(config_t *m, double now_ms, bool running) {
-    char pc[48];
-
-    // A Mac OS system error (the bomb box, or a debugger break with one):
-    // DSErrCode changes to the error's ID.  Those are positive; the start-up
-    // code leaves negative status values there in passing (-14134, -1), and
-    // the "Welcome to Macintosh" box goes through SysError as ID 40
-    // (dsGreeting) on every boot.
-    uint16_t ds = mac_read16(MAC_DS_ERRCODE);
-    if (ds != g_watch.ds_err && (int16_t)ds > 0 && ds != MAC_DS_GREETING && g_watch.ticks_alive) {
-        format_pc(m, pc, sizeof pc);
-        LOG_ALERT("Mac OS system error %d (DSErrCode changed from %d): the guest crashed (%s)", (int)(int16_t)ds,
-                  (int)(int16_t)g_watch.ds_err, pc);
-    }
-    g_watch.ds_err = ds;
-
-    if (!running) {
-        // A stopped machine is not stuck: restart the clock
-        g_watch.ticks_since_ms = now_ms;
-        return;
-    }
-
-    // Ticks advances (the OS's 60 Hz interrupt is being taken).  Armed only
-    // once it has been seen moving, so a ROM boot or another OS does not trip it.
-    uint32_t ticks = mac_read32(MAC_TICKS);
-    if (ticks != g_watch.ticks) {
-        if (g_watch.ticks_alerted)
-            log_status("Mac OS Ticks advances again (%u)", (unsigned)ticks);
-        g_watch.ticks_alive = g_watch.ticks_alive || g_watch.ticks != 0;
-        g_watch.ticks = ticks;
-        g_watch.ticks_since_ms = now_ms;
-        g_watch.ticks_alerted = false;
-    } else if (g_watch.ticks_alive && !g_watch.ticks_alerted &&
-               now_ms - g_watch.ticks_since_ms >= WATCH_TICKS_FROZEN_S * 1000.0 && !g_watch.instr_alerted) {
-        g_watch.ticks_alerted = true;
-        format_pc(m, pc, sizeof pc);
-        LOG_ALERT("Mac OS Ticks has been stuck at %u for %d s while the CPU runs (%s): the guest looks hung "
-                  "(interrupts masked, or spinning)",
-                  (unsigned)ticks, WATCH_TICKS_FROZEN_S, pc);
-    }
-}
-
-// The detectors: a system error, Ticks frozen (both Mac OS only), the CPU
-// not advancing (every guest)
-static void detect(config_t *m, double now_ms) {
-    scheduler_t *sched = m->scheduler;
-    bool running = sched && scheduler_is_running(sched);
-    char pc[48];
-
-    // The Mac OS detectors read Mac OS's low-memory globals, which under
-    // another system (Xenix, the Lisa Office System, A/UX) or before Mac OS
-    // has started are arbitrary memory.  They apply only while the guest runs
-    // Mac OS, from fresh baselines each time it starts to.
-    bool mac_os = debug_mac_os_running();
-    if (mac_os && !g_watch.mac_os) {
-        g_watch.ds_err = mac_read16(MAC_DS_ERRCODE);
-        g_watch.ticks = mac_read32(MAC_TICKS);
-        g_watch.ticks_since_ms = now_ms;
-    } else if (!mac_os) {
-        g_watch.ticks_alive = false; // re-armed by Ticks moving under Mac OS
-        g_watch.ticks_alerted = false;
-    }
-    g_watch.mac_os = mac_os;
-
-    if (!running) {
-        // A stopped machine is not stuck: restart the clocks
-        g_watch.instr_since_ms = now_ms;
-        if (mac_os)
-            detect_mac_os(m, now_ms, false);
-        return;
-    }
-
-    // The CPU retires instructions
-    uint64_t instr = scheduler_instr_count(sched);
-    if (instr != g_watch.instr) {
-        g_watch.instr = instr;
-        g_watch.instr_since_ms = now_ms;
-        g_watch.instr_alerted = false;
-    } else if (!g_watch.instr_alerted && now_ms - g_watch.instr_since_ms >= WATCH_CPU_STILL_S * 1000.0) {
-        g_watch.instr_alerted = true;
-        format_pc(m, pc, sizeof pc);
-        LOG_ALERT("the machine is running but its CPU has retired no instruction for %d s (%s): halted or wedged",
-                  WATCH_CPU_STILL_S, pc);
-    }
-
-    if (mac_os)
-        detect_mac_os(m, now_ms, true);
-}
-
 void watch_poll(double now_ms) {
     log_files_poll(); // a log file's buffer reaches the file, running or not
     config_t *m = system_running();
@@ -520,7 +413,6 @@ void watch_poll(double now_ms) {
     g_phase.ms = 0;
     if (!m)
         return;
-    detect(m, now_ms);
     if (g_interval_s && now_ms - g_watch.last_report_ms >= g_interval_s * 1000.0)
         report(m, now_ms);
     if (g_perf_s) {

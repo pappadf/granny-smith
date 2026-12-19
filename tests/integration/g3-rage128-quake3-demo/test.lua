@@ -93,9 +93,9 @@ local function q3_run()
     machine.board.grackle.heathrow.scsi.bus.attach_cdrom(cd, 3)
     machine.scheduler.run(30000000000)
     -- A system error is a positive DSErrCode; start-up leaves negative
-    -- status values there in passing (as the machine watch reads it)
-    local ds = machine.debug.mac.globals.read("DSErrCode")
-    assert(ds == 0 or ds >= 0x8000, F"system error ${ds:04x} during startup")
+    -- status values there in passing (lib/mac.lua, system_error)
+    local ds, err = mac.system_error()
+    assert(not ds, F"${err} during startup")
 
     -- The CD (the desktop's "Q3A"), its Quake3 folder, the Quake3 application
     q3_open("Q3A", 6000000000)

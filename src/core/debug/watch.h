@@ -3,9 +3,10 @@
 
 // watch.h
 // The machine watch: a periodic status line on the console that says what
-// the machine is doing right now, and detectors that raise an alert
-// (log.h, LOG_ALERT) when it looks stuck -- a Mac OS system error, the
-// guest's tick counter frozen while the CPU runs, the CPU not advancing.
+// the machine is doing right now, and the perf lines.  It raises no alerts
+// of its own: a guest crash (a Mac OS system error, a hung guest) shows on
+// the screen, and scripted runs check for it themselves (the integration
+// tests' lib/mac.lua: mac.no_system_error).
 // The platform calls watch_poll from its loop; everything else is here.
 
 #ifndef WATCH_H
@@ -35,8 +36,7 @@ typedef void (*watch_reporter_fn)(void *ctx, char *buf, size_t size);
 void watch_add_reporter(watch_reporter_fn fn, void *ctx);
 void watch_remove_reporter(void *ctx);
 
-// Seconds between two status lines; 0 (the default) turns the line off (the
-// detectors stay on).  The `log.status_every` attribute.
+// Seconds between two status lines; 0 (the default) turns the line off.  The `log.status_every` attribute.
 uint32_t watch_get_interval(void);
 void watch_set_interval(uint32_t seconds);
 

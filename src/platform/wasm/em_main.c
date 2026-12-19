@@ -586,7 +586,7 @@ void em_main_tick(void) {
     // Re-fetch the scheduler: the request may have booted or restarted the
     // machine, freeing the one fetched above.
     mailbox_heartbeat(&g_mailbox);
-    // The machine watch: the periodic status line and the stuck detectors
+    // The machine watch: the periodic status line and the perf lines
     crumb_enter(CRUMB_WATCH);
     watch_poll(emscripten_get_now());
     double poll_t0 = emscripten_get_now();
