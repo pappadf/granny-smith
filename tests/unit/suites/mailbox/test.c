@@ -624,6 +624,59 @@ TEST(a_flood_of_log_events_leaves_half_the_ring_for_other_events) {
     ASSERT_TRUE(others >= 1);
 }
 
+// Log print lines dropped for want of room are counted and said: the next
+// line that fits is preceded by a print line naming how many were dropped,
+// and the tick's flush says it when no more lines come.
+TEST(dropped_print_lines_are_announced_with_their_count) {
+    fresh();
+    char line[400];
+    memcpy(line, "{\"event\":\"print\",\"line\":\"", 25);
+    memset(line + 25, 'p', sizeof line - 28);
+    memcpy(line + sizeof line - 3, "\"}", 3);
+    static uint8_t buf[4096];
+    uint32_t len;
+    int lines = 0, dropped = 0, markers = 0, last_was_marker = 0;
+#define TAKE_ALL()                                                                                                     \
+    while (take_any(buf, sizeof buf, &len)) {                                                                          \
+        buf[len < sizeof buf ? len : sizeof buf - 1] = 0;                                                              \
+        const char *j = (const char *)buf + 4 * GS_MBX_EVENT_WORDS;                                                    \
+        const char *mk = strstr(j, "\"line\":\"[");                                                                    \
+        if (mk) {                                                                                                      \
+            int n = atoi(mk + 9);                                                                                      \
+            ASSERT_TRUE(n > 0);                                                                                        \
+            ASSERT_TRUE(strstr(j, n == 1 ? " log line dropped" : " log lines dropped") != NULL);                       \
+            dropped += n;                                                                                              \
+            markers++;                                                                                                 \
+            last_was_marker = 1;                                                                                       \
+        } else {                                                                                                       \
+            ASSERT_TRUE(memcmp(j, line, 40) == 0);                                                                     \
+            lines++;                                                                                                   \
+            last_was_marker = 0;                                                                                       \
+        }                                                                                                              \
+    }
+    // A flood the page does not read: lines past half the ring are dropped
+    int sent = 0;
+    for (int i = 0; i < 200; i++)
+        sent += mailbox_emit_print(&g_m, line) ? 1 : 0;
+    ASSERT_TRUE(sent < 200);
+    // The marker is owed until the page makes room
+    TAKE_ALL();
+    // The flush says what the end of the flood dropped
+    ASSERT_TRUE(mailbox_flush_print_drops(&g_m));
+    TAKE_ALL();
+    ASSERT_TRUE(last_was_marker);
+    ASSERT_TRUE(markers >= 1);
+    ASSERT_EQ_INT(lines, sent);
+    ASSERT_EQ_INT(lines + dropped, 200);
+    // Nothing more owed; the next line goes straight through
+    ASSERT_TRUE(mailbox_flush_print_drops(&g_m));
+    ASSERT_EQ_INT(take_any(buf, sizeof buf, &len), 0);
+    ASSERT_TRUE(mailbox_emit_print(&g_m, line));
+    TAKE_ALL();
+    ASSERT_TRUE(!last_was_marker);
+#undef TAKE_ALL
+}
+
 // Log records (EVT_LREC) are never dropped: when the ring is full the core
 // waits for the page to take some, and every record arrives, in order.
 TEST(a_full_ring_makes_log_records_wait_never_drop) {
@@ -1425,6 +1478,7 @@ int main(void) {
     RUN(an_event_is_published_at_once_and_ordered_before_the_result);
     RUN(an_event_with_no_room_is_dropped_and_counted_never_blocking);
     RUN(a_flood_of_log_events_leaves_half_the_ring_for_other_events);
+    RUN(dropped_print_lines_are_announced_with_their_count);
     RUN(a_full_ring_makes_log_records_wait_never_drop);
     RUN(a_log_record_with_no_page_attached_is_dropped);
     RUN(a_script_runs_as_a_job_and_answers_the_prompt);

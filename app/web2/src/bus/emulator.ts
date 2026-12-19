@@ -24,6 +24,7 @@ import { onFloppyDriveChange } from '@/state/images.svelte';
 import { onVideoInReady, onVideoInState } from '@/state/camera.svelte';
 import { onAudioInReady, onAudioInState, onAudioInInjected } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
+import { offerGpu } from '@/gpu/gpuLost';
 import {
   onVoodooGpuAttach,
   onVoodooGpuDetach,
@@ -305,7 +306,10 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   // never comes up fails the boot here instead of parking the first
   // request forever.
   await waitForWorkerReady();
-  mailbox.setGpuAvailable(await whenVoodooGpuReady(GPU_ANSWER_TIMEOUT_MS));
+  // A device lost earlier in this tab is not offered again: a resumed
+  // checkpoint would put its card back on WebGPU and fail the same way
+  // (gpu/gpuLost.ts, #438).
+  mailbox.setGpuAvailable(offerGpu(await whenVoodooGpuReady(GPU_ANSWER_TIMEOUT_MS)));
   moduleReady = true;
   startHeartbeatWatch();
 

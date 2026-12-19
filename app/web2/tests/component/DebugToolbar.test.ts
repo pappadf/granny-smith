@@ -16,6 +16,9 @@ vi.mock('@/bus/debug', () => ({
   stepInto: vi.fn(async () => {
     calls.stepInto = (calls.stepInto ?? 0) + 1;
   }),
+  stepOver: vi.fn(async () => {
+    calls.stepOver = (calls.stepOver ?? 0) + 1;
+  }),
   stopMachine: vi.fn(async () => {
     calls.stopMachine = (calls.stopMachine ?? 0) + 1;
   }),
@@ -49,7 +52,7 @@ describe('DebugToolbar', () => {
     for (const status of ['no-machine', 'stopped'] as const) {
       machine.status = status;
       const { container, unmount } = render(DebugToolbar);
-      for (const label of ['Continue', 'Step Into', 'Stop', 'Restart'])
+      for (const label of ['Continue', 'Step Into', 'Step Over', 'Stop', 'Restart'])
         expect(
           (container.querySelector(`button[title="${label}"]`) as HTMLButtonElement).disabled,
         ).toBe(true);
@@ -65,11 +68,21 @@ describe('DebugToolbar', () => {
     ).toBe(true);
   });
 
-  // "Step Over" stepped into the callee (there is no step_over in the core);
-  // it is hidden until there is one (see #180), not faked.
-  it('offers no Step Over', () => {
+  // Step Over runs over a call through a temporary breakpoint (bus/debug
+  // stepOver, #416 E); like Step Into it needs a paused machine.
+  it('offers Step Over, disabled unless paused, and it calls stepOver', async () => {
+    machine.status = 'running';
+    const r1 = render(DebugToolbar);
+    expect(
+      (r1.container.querySelector('button[title="Step Over"]') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    r1.unmount();
+    machine.status = 'paused';
     const { container } = render(DebugToolbar);
-    expect(container.querySelector('button[title="Step Over"]')).toBeNull();
+    const btn = container.querySelector('button[title="Step Over"]') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    await fireEvent.click(btn);
+    expect(calls.stepOver).toBe(1);
   });
 
   it('Continue click invokes continueExec', async () => {

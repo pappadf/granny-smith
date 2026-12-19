@@ -396,7 +396,9 @@ answer on the fly:
 ```c
 // scheduler.c
 static uint64_t current_cpu_cycles(struct scheduler *s) {
-    uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // instr executed so far in this sprint
+    uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // slots consumed so far in this sprint
+    if (in a sprint) // slots an early end gave back are not time
+        in_sprint -= g_sprint_io.unrun_slots;
     return s->cpu_cycles + in_sprint * avg_cycles_per_instr(s);
 }
 ```
@@ -404,12 +406,22 @@ static uint64_t current_cpu_cycles(struct scheduler *s) {
 ```c
 // scheduler.c
 uint64_t cpu_instr_count(void) {
-    return s->total_instructions + s->sprint_total - s->sprint_burndown;
+    uint32_t in_sprint = s->sprint_total - s->sprint_burndown;
+    if (in a sprint) // slots that were not instructions
+        in_sprint -= g_sprint_io.phantom_instructions + g_sprint_io.unrun_slots;
+    return s->total_instructions + in_sprint;
 }
 ```
 
-Both formulas use the same quantity — instructions consumed in the current sprint —
-but scale it two different ways (by CPI for cycles, untouched for instructions).
+Both formulas start from the same quantity — slots consumed in the current sprint —
+and both leave out the slots an early sprint end left unrun (`memory_end_sprint`:
+an exception, a STOP, a trace step), exactly as the end-of-sprint accounting does.
+They then scale it two different ways: by CPI for cycles, I/O-stall phantom slots
+included (bus time); for instructions, less those phantom slots too.  So neither a
+count nor a clock read mid-sprint — an exception-ring entry, a log record, an event
+armed from "now" by the exception path — runs ahead of a later read (#480).  The
+E-sync penalty's own reconstruction of "now" (`memory_io_esync_penalty`) leaves the
+unrun slots out the same way.
 
 **Why this scheme?** It lets the CPU decoder hot-loop decrement a single `uint32_t`
 (`sprint_burndown`) per instruction without having to touch `cpu_cycles`,
@@ -599,8 +611,10 @@ while (remaining_cycles > 0) {
     process_event_queue(&cpu_events, cpu_cycles);
 
     // 5. Debugger probe (breakpoints, logpoints, watchpoints) -- after step 4,
-    //    so a breakpoint stop never leaves an overdue event queued (#419)
-    if (debugger_active && debug_break_and_trace()) break;
+    //    so a breakpoint stop never leaves an overdue event queued (#419).
+    //    Skipped when the sprint ran nothing (owed stall slots took it, §6.2)
+    //    and the PC did not move: the instruction there was probed already (#476)
+    if (debugger_active && (cpu_ran || pc_moved) && debug_break_and_trace()) break;
 }
 ```
 
@@ -642,6 +656,10 @@ event there fires on time while the CPU is still waiting on its bus cycle. The s
 past the end are owed (`io_stall_slots`, via the sprint-time alias `g_sprint_io.stall_owed`)
 and burned first in the next sprint, before the CPU runs anything. Clamping instead —
 dropping the overflow — made the total stall depend on where events happened to fall.
+Under the debugger every sprint is one slot, so a stall of several slots becomes several
+sprints that run no instruction. The debugger probe skips those: it used to probe the
+instruction at the PC again after each one, running its breakpoint condition and PC
+logpoints once per stall slot instead of once per execution (#476).
 
 The sub-CPI remainder belongs to the scheduler (`io_penalty_remainder`, in its
 checkpointed prefix and zero on a new machine), so sub-CPI penalties accumulate

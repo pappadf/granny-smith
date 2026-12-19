@@ -479,6 +479,35 @@ bool mailbox_emit(mailbox_t *m, uint32_t kind, const char *json) {
     return true;
 }
 
+bool mailbox_flush_print_drops(mailbox_t *m) {
+    if (!m->prints_dropped)
+        return true;
+    // The marker is itself a print line, so the console shows it in place
+    char note[256];
+    snprintf(note, sizeof note,
+             "{\"event\":\"print\",\"line\":\"[%u log line%s dropped: more output than the Terminal could take; "
+             "the Logs panel still has the records]\"}",
+             (unsigned)m->prints_dropped, m->prints_dropped == 1 ? "" : "s");
+    if (!mailbox_emit(m, GS_MBX_EVT_LOG, note))
+        return false;
+    m->prints_dropped = 0;
+    return true;
+}
+
+bool mailbox_emit_print(mailbox_t *m, const char *json) {
+    // A line never jumps ahead of the marker for the lines dropped before it
+    if (!mailbox_flush_print_drops(m)) {
+        m->prints_dropped++;
+        stat_add(m, GS_MBX_C_STAT_DROPPED, 1);
+        return false;
+    }
+    if (!mailbox_emit(m, GS_MBX_EVT_LOG, json)) {
+        m->prints_dropped++;
+        return false;
+    }
+    return true;
+}
+
 bool mailbox_emit_record(mailbox_t *m, const void *msg, uint32_t n) {
     uint32_t len = MBX_HDR_BYTES + 4u * GS_MBX_EVENT_WORDS + ((n + 3u) & ~3u);
     if (len > mailbox_record_max()) {

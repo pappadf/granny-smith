@@ -11,7 +11,7 @@ vi.mock('@/bus/emulator', async () => ({
   getModuleHeap: () => heap,
 }));
 
-const { uniquePath, walkFiles, rmPath } = await import('@/bus/vfs');
+const { uniquePath, walkFiles, rmPath, vfsList } = await import('@/bus/vfs');
 
 let files: Map<string, Uint8Array>;
 beforeEach(() => {
@@ -70,6 +70,19 @@ describe('walkFiles', () => {
 
   it('throws, naming the directory, when one cannot be listed', async () => {
     await expect(walkFiles('/bad')).rejects.toThrow('cannot list /bad/unreadable: image is busy');
+  });
+});
+
+describe('vfsList', () => {
+  it("keeps a Mac file's resource-fork size apart from its data size (#416)", async () => {
+    bridge.reply('files.list', () => [
+      { name: 'Finder', kind: 'file', size: 0, rsrc_size: 102400, mtime: 1 },
+      { name: 'System', kind: 'file', size: 860, rsrc_size: 0, mtime: 1 },
+    ]);
+    const [finder, system] = await vfsList('/img/System Folder');
+    expect(finder).toMatchObject({ name: 'Finder', size: 0, rsrcSize: 102400 });
+    expect(system.size).toBe(860);
+    expect(system.rsrcSize).toBeUndefined();
   });
 });
 

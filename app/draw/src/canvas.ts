@@ -13,6 +13,7 @@ import {
   type Point,
   type ShapeStyle,
   type Surface,
+  type SurfaceImage,
   type TextStyle,
 } from './surface.js';
 
@@ -47,6 +48,7 @@ export interface Canvas2DLike {
   stroke(): void;
   setLineDash(segments: number[]): void;
   fillText(text: string, x: number, y: number): void;
+  drawImage(image: CanvasImageSource, dx: number, dy: number, dw: number, dh: number): void;
   measureText(text: string): { width: number };
 }
 
@@ -177,6 +179,21 @@ export class CanvasSurface implements Surface {
       ctx.fillText(str, x, y);
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Draw a decoded image fitted inside a rectangle, centred; nothing when
+  // the image is not decoded or has no size.
+  image(x: number, y: number, w: number, h: number, img: SurfaceImage): void {
+    const b = img.bitmap;
+    if (!b) return;
+    const iw = 'naturalWidth' in b ? b.naturalWidth : b.width;
+    const ih = 'naturalHeight' in b ? b.naturalHeight : b.height;
+    if (!(iw > 0 && ih > 0)) return;
+    const k = Math.min(w / iw, h / ih);
+    const dw = iw * k;
+    const dh = ih * k;
+    this.ctx.globalAlpha = 1;
+    this.ctx.drawImage(b, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
   }
 
   // Measure a text run with the context's font engine.

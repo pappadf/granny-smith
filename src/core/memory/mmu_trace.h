@@ -29,6 +29,8 @@ typedef struct mmu_xlate {
     const char *via; // "identity", "tt", "page", "bat", "segment"
     const char *space; // the Lisa's physical space ("ram", "io", "rom", "mmureg"); NULL elsewhere
     const char *access; // what the queried privilege may do there: "rw", "ro" or "none"
+    bool translation_off; // the queried side's translation is off (68K MMU disabled, PowerPC
+                          // MSR[IR]/MSR[DR] clear): the answer is the CPU's live real-mode view
     uint32_t span_bits; // log2 of the aligned region around the address that translates
                         // the same way (linear phys, same via/access, or likewise
                         // invalid); 0 = unknown, treat as one page.  Lets `map` skip
@@ -129,6 +131,7 @@ static inline void mmu_xlate_identity(mmu_xlate_t *x, uint32_t addr) {
     x->via = "identity";
     x->space = NULL;
     x->access = "rw";
+    x->translation_off = true;
     x->span_bits = 32;
 }
 

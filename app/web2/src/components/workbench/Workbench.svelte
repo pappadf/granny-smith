@@ -4,6 +4,7 @@
   import DisplayContent from '../display/DisplayContent.svelte';
   import Panel from '../panel/Panel.svelte';
   import WorkbenchSash from './WorkbenchSash.svelte';
+  import ToastStack from '../common/ToastStack.svelte';
 
   const panelClass = $derived(`panel-${layout.panelPos}`);
   const panelSizeVar = $derived(`${layout.panelSize[layout.panelPos]}px`);
@@ -19,6 +20,9 @@
       <DisplayToolbar />
     {/if}
     <DisplayContent />
+    <!-- Notices sit in the display's corner, never over the panel: on the
+         Terminal they covered the command line and the last output (#416). -->
+    <ToastStack />
   </section>
   <WorkbenchSash />
   <Panel />

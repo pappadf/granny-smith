@@ -408,26 +408,86 @@ const class_desc_t memory_class = {
 // Three methods (b/w/l) that read sized values from guest memory at a
 // caller-supplied address. Used by ${...} interpolation in logpoint
 // messages and any expression that needs a peek.
+//
+// `space` omitted keeps the historical meaning: through the 68K MMU (or the
+// Lisa's) on a 68K machine, PHYSICAL on a PowerPC machine.  Given, it means
+// the same on every architecture: "logical" is what the running code sees
+// at that address (on a PowerPC machine, the data-side translation at the
+// live MSR[DR]/MSR[PR], as machine.cpu.mmu.peek reads), "physical" the
+// physical page table.  The gs.mem / gs.pstr / gs.cstr template helpers
+// read "logical" (#506).
+
+// One sized debug read of the address as the default view reads it.
+static uint32_t peek_read_sized(uint32_t addr, unsigned size) {
+    return size == 1   ? memory_debug_read_uint8(addr)
+           : size == 2 ? memory_debug_read_uint16(addr)
+                       : memory_debug_read_uint32(addr);
+}
+
+// A PowerPC machine: no 68K or Lisa MMU, and a debug interface that
+// translates (translate_mac is the PowerPC's mark; see peek_byte_in_space).
+static const cpu_debug_if_t *ppc_debug_if_or_null(void) {
+    const cpu_debug_if_t *dif = system_cpu_debug_if();
+    if (!g_mmu && !g_lisa_mmu && dif && dif->translate_mac && dif->translate)
+        return dif;
+    return NULL;
+}
+
+static value_t mem_peek_sized(const char *name, int argc, const value_t *argv, unsigned size) {
+    uint32_t addr = (uint32_t)argv[0].u;
+    bool have_space = argc >= 2 && argv[1].kind != VK_NONE;
+    bool physical;
+    if (!debug_parse_space(argc, argv, 1, &physical))
+        return val_err("memory.peek.%s: space must be \"logical\" or \"physical\"", name);
+    uint32_t v;
+    const cpu_debug_if_t *dif = ppc_debug_if_or_null();
+    if (!have_space) {
+        v = peek_read_sized(addr, size);
+    } else if (physical) {
+        bool ok;
+        v = memory_debug_read_phys(addr, size, &ok);
+        if (!ok)
+            v = size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1u; // nothing there: all ones
+    } else if (dif) {
+        // PowerPC logical: within one 4 KB page one translation covers every
+        // byte and the read is made at full width (a device register answers
+        // at its own width); a read that straddles a page goes byte by byte.
+        bool ok;
+        if ((addr & 0xFFFu) <= 0x1000u - size) {
+            uint32_t pa = dif->translate(dif->ctx, addr, &ok);
+            if (!ok)
+                return val_err("memory.peek.%s: no translation for $%08X", name, addr);
+            v = peek_read_sized(pa, size);
+        } else {
+            v = 0;
+            for (unsigned i = 0; i < size; i++) {
+                uint32_t pa = dif->translate(dif->ctx, addr + i, &ok);
+                if (!ok)
+                    return val_err("memory.peek.%s: no translation for $%08X", name, addr + i);
+                v = (v << 8) | memory_debug_read_uint8(pa);
+            }
+        }
+    } else {
+        v = peek_read_sized(addr, size); // 68K / Lisa: the default read is logical
+    }
+    value_t r = val_uint((uint8_t)size, v);
+    r.flags |= VFLAG_HEX;
+    return r;
+}
 
 static DEF_METHOD(method_mem_peek_b) {
-    value_t v = val_uint(1, memory_debug_read_uint8((uint32_t)argv[0].u));
-    v.flags |= VFLAG_HEX;
-    return v;
+    return mem_peek_sized("b", argc, argv, 1);
 }
 static DEF_METHOD(method_mem_peek_w) {
-    value_t v = val_uint(2, memory_debug_read_uint16((uint32_t)argv[0].u));
-    v.flags |= VFLAG_HEX;
-    return v;
+    return mem_peek_sized("w", argc, argv, 2);
 }
 static DEF_METHOD(method_mem_peek_l) {
-    value_t v = val_uint(4, memory_debug_read_uint32((uint32_t)argv[0].u));
-    v.flags |= VFLAG_HEX;
-    return v;
+    return mem_peek_sized("l", argc, argv, 4);
 }
 
 // `memory.peek.bytes(addr, count)` — bulk byte read. Returns a
-// VK_BYTES blob, capped to 4 KB so the bridge output slot can hold the
-// JSON-encoded payload. Replaces the per-byte fan-out the debug UI's
+// VK_BYTES blob of at most PEEK_BYTES_MAX bytes (more is refused, not
+// trimmed) so the bridge output slot can hold the JSON-encoded payload. Replaces the per-byte fan-out the debug UI's
 // memory pane used to do (128 separate gsEval calls → 128 bridge
 // round-trips → noticeable lag while stepping). One call now suffices.
 // One byte for peek.bytes with an explicit space.  "physical" reads the
@@ -450,6 +510,8 @@ static uint8_t peek_byte_in_space(uint32_t addr, bool physical) {
     return memory_debug_read_uint8(addr);
 }
 
+#define PEEK_BYTES_MAX 65536u
+
 static DEF_METHOD(method_mem_peek_bytes) {
     uint32_t addr = (uint32_t)argv[0].u;
     uint64_t count = argv[1].u;
@@ -467,10 +529,14 @@ static DEF_METHOD(method_mem_peek_bytes) {
         debug_view_end(prev_view);
         return val_bytes(NULL, 0);
     }
-    // Cap at 4 KB. The bridge serialises VK_BYTES as a base64-ish JSON
-    // string; 4 KB × 4/3 ≈ 5.5 KB, well under the mailbox result limit (GS_MBX_RESULT_MAX).
-    if (count > 4096)
-        count = 4096;
+    // The bridge serialises VK_BYTES as "0x<hex>": 64 KB is 128 KB of text,
+    // well under the mailbox result limit (GS_MBX_RESULT_MAX, 256 KB).  More
+    // is an error: a silently shorter result reads as data.
+    if (count > PEEK_BYTES_MAX) {
+        debug_view_end(prev_view);
+        return val_err("memory.peek.bytes: count %llu is over the limit of %u bytes per call",
+                       (unsigned long long)count, PEEK_BYTES_MAX);
+    }
     uint8_t *buf = (uint8_t *)malloc(count);
     if (!buf) {
         debug_view_end(prev_view);
@@ -487,11 +553,17 @@ static DEF_METHOD(method_mem_peek_bytes) {
 
 static const arg_decl_t mem_peek_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
+    {.name = "space",
+     .kind = VK_ENUM,
+     .enum_values = debug_space_values,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "\"logical\" (what the running code sees: through the CPU's translation) or \"physical\"",
+     .default_doc = "68K logical, PowerPC physical"},
 };
 
 static const arg_decl_t mem_peek_bytes_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "guest memory address"},
-    {.name = "count", .kind = VK_UINT, .doc = "byte count (max 4096)"},
+    {.name = "count", .kind = VK_UINT, .doc = "byte count (max 65536)"},
     {.name = "space",
      .kind = VK_ENUM,
      .enum_values = debug_space_values,
@@ -510,21 +582,21 @@ static const member_t mem_peek_members[] = {
      .name = "b",
      .examples = EXAMPLES("machine.memory.peek.b 0x12f"),
      .doc = "Read 1 byte at addr",
-     .method = {.args = mem_peek_args, .nargs = 1, .result = VK_UINT, .fn = method_mem_peek_b}},
+     .method = {.args = mem_peek_args, .nargs = 2, .result = VK_UINT, .fn = method_mem_peek_b}},
     {.kind = MK_METHOD,
      .name = "w",
      .examples = EXAMPLES("machine.memory.peek.w 0x28e"),
      .doc = "Read 2 bytes (big-endian word) at addr",
-     .method = {.args = mem_peek_args, .nargs = 1, .result = VK_UINT, .fn = method_mem_peek_w}},
+     .method = {.args = mem_peek_args, .nargs = 2, .result = VK_UINT, .fn = method_mem_peek_w}},
     {.kind = MK_METHOD,
      .name = "l",
      .examples = EXAMPLES("machine.memory.peek.l 0x16a"),
      .doc = "Read 4 bytes (big-endian long) at addr",
-     .method = {.args = mem_peek_args, .nargs = 1, .result = VK_UINT, .fn = method_mem_peek_l}},
+     .method = {.args = mem_peek_args, .nargs = 2, .result = VK_UINT, .fn = method_mem_peek_l}},
     {.kind = MK_METHOD,
      .name = "bytes",
      .examples = EXAMPLES("machine.memory.peek.bytes 0x400 16", "machine.memory.peek.bytes 0x20000 16 logical 1"),
-     .doc = "Read count bytes at addr (bulk; max 4096 bytes per call)",
+     .doc = "Read count bytes at addr (bulk; max 65536 bytes per call)",
      .method = {.args = mem_peek_bytes_args, .nargs = 4, .result = VK_BYTES, .fn = method_mem_peek_bytes}},
 };
 

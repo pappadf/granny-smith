@@ -53,7 +53,8 @@
 
 // Stat result.
 typedef struct vfs_stat {
-    uint64_t size; // bytes (0 for directories)
+    uint64_t size; // bytes (0 for directories); a Mac file's data fork
+    uint64_t rsrc_size; // a Mac file's resource fork in bytes (0: none, or not a Mac volume)
     int64_t mtime; // Unix seconds (0 if unavailable; negative before 1970)
     uint32_t mode; // VFS_MODE_* bits
     bool readonly; // true for image-backed paths

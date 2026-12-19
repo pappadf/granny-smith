@@ -100,6 +100,15 @@ describe('SvgSurface', () => {
     expect(s.toString()).not.toContain('<rect');
   });
 
+  it('embeds an image by its URL, translated and escaped', () => {
+    const s = new SvgSurface({ width: 100, height: 100 });
+    s.translate(10, 20);
+    s.image(1, 2, 56, 40, { url: 'data:image/jpeg;base64,AB"C' });
+    expect(s.toString()).toContain(
+      '<image x="11" y="22" width="56" height="40" href="data:image/jpeg;base64,AB&quot;C"/>',
+    );
+  });
+
   it('formats numbers and escapes', () => {
     expect(fmt(1.005)).toBe('1');
     expect(fmt(-0.001)).toBe('0');

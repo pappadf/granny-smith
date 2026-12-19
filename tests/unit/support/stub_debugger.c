@@ -20,6 +20,11 @@ int debug_break_and_trace(void) {
 
 void debug_note_pc(void) {}
 
+// No breakpoints here, so no resume skip for a PC write to drop
+void debug_pc_written(uint32_t pc) {
+    (void)pc;
+}
+
 int debugger_disasm(char *buf, size_t buf_size, uint32_t addr) {
     (void)addr;
     if (buf && buf_size > 0)

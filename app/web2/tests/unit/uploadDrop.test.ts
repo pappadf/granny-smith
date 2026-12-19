@@ -378,3 +378,53 @@ describe('a floppy in a dropped Mac archive', () => {
     ]);
   });
 });
+
+// #437: a MacBinary-wrapped NDIF disk image was taken for an archive, its
+// volume searched for media inside, and refused ("has no mountable media
+// inside").  It is the disk it holds: stored as it is, as a hard disk.
+describe('a dropped disk image in a MacBinary wrapper', () => {
+  const stored = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
+  // As files.identify answers for OpenGL_SDK_1.2.img_.bin; `inner` is what
+  // the wrapper holds.
+  const wrapped = (inner: 'ndif' | 'sit') => {
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      if (!files.has(p) || !/\.bin$/.test(p)) return fakeIdentify(p);
+      return inner === 'ndif'
+        ? {
+            ...fakeIdentify(p),
+            archive: 'bin',
+            encoding: 'bin+ndif',
+            fits: ['hd', 'cd'],
+            kind: 'hd',
+            volumes: [{ partition: 3, name: 'OpenGL_SDK_1.2', filesystem: 'HFS+' }],
+          }
+        : // A StuffIt archive's data fork opens as raw bytes too.
+          { ...fakeIdentify(p), archive: 'bin', encoding: 'bin', fits: ['hd'], kind: 'hd' };
+    });
+    bridge.reply('files.list', []);
+  };
+  const file = () => new File([new Uint8Array(2 * 1024 * 1024).fill(0x4e)], 'SDK.img_.bin');
+
+  it('is stored as a hard disk, without searching it for media', async () => {
+    wrapped('ndif');
+    await acceptFiles([file()]);
+    expect(stored()).toEqual(['/opfs/images/hd/SDK.img_.bin']);
+    expect(bridge.paths()).not.toContain('files.list');
+    expect(toastText().some((m) => /no mountable media/.test(m))).toBe(false);
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('is stored the same through Load ROM, with no machine booted', async () => {
+    wrapped('ndif');
+    await acceptFiles([file()], { autoBootOnRom: false });
+    expect(stored()).toEqual(['/opfs/images/hd/SDK.img_.bin']);
+  });
+
+  it('a wrapped archive is still searched for media', async () => {
+    wrapped('sit');
+    await acceptFiles([file()]);
+    expect(stored()).toEqual([]);
+    expect(toastText()).toContain("'SDK.img_.bin' has no mountable media inside");
+  });
+});

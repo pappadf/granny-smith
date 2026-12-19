@@ -132,7 +132,8 @@ uint32_t job_call_request_id(uint32_t token);
 // is none (the text goes elsewhere).  The
 // buffered text is delivered by job_layer_service as EVT_LOG
 // {"event":"output","id":req,"client":c,"text":...} records, in order,
-// before the job's result.
+// before the job's result.  Pending output past a generous bound (64 MiB)
+// is dropped and marked with a "[truncated: N bytes dropped]" line.
 bool job_output_append(const char *text, size_t len);
 
 // Places an annotation record in the calling job's record stream at the
@@ -143,8 +144,8 @@ bool job_output_append(const char *text, size_t len);
 // When the full record would exceed the ring's record bound the `reduced`
 // map (optional; callers keep it small) is used instead, and
 // `used_reduced` (optional) says it was.  The job is resolved once, so the
-// ids and the stream are one job's.  False outside a job, past the 1 MiB
-// output cut, or when neither form fits.
+// ids and the stream are one job's.  False outside a job, while output
+// is being dropped (past the pending-output bound), or when neither form fits.
 bool job_annotate(const char *kind, const struct value *fields, const struct value *reduced, bool *used_reduced);
 
 // --- Glue the engine-neutral job.c needs from the rest of the core (a unit
