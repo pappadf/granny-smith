@@ -58,7 +58,7 @@ Windows NT 4.0 for PowerPC, the port Microsoft shipped in 1996 for IBM and Motor
 
 ### Installing and Booting OS/2 for PowerPC on an Emulated Apple Network Server 500
 
-[![OS/2 Warp, PowerPC Edition on an emulated Apple Network Server 500](https://i.ytimg.com/vi/4-sT5AOjN9Q/sddefault.jpg)](https://www.youtube.com/watch?v=4-sT5AOjN9Q)
+[![OS/2 Warp, PowerPC Edition on an emulated Apple Network Server 500](https://i.ytimg.com/vi/4-sT5AOjN9Q/hq720_3.jpg)](https://www.youtube.com/watch?v=4-sT5AOjN9Q)
 
 OS/2 Warp, PowerPC Edition — IBM's rare PowerPC port of OS/2, which never ran on Apple hardware — installed and booted on an emulated Apple Network Server 500 with the help of [powermac-os2](https://github.com/pappadf/powermac-os2). *(November 2026)*
 
