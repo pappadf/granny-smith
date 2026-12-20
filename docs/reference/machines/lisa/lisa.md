@@ -104,17 +104,18 @@ different machine name. The chip models are identical.
 - **CPU:** Motorola **68000**, 16/32-bit, with a 24-bit external address bus.
   No FPU. No on-chip MMU — memory management is performed by the external
   segment MMU (§4).
-- **24-bit program counter (emulation-critical).** Because only A0–A23 are
-  driven, the PC and every pointer are effectively 24-bit; the upper byte
-  (A24–A31) is ignored on the bus. The Lisa OS exploits this — its inter-segment
-  **jump-table** entries (§4.5) carry tag bits in the high byte of the 32-bit
-  code pointer and jump to it directly (`JMP/RTS` through the raw entry), relying
-  on the CPU to truncate. An emulator that keeps a full 32-bit PC **must mask the
-  PC to 24 bits** (`pc &= 0x00FFFFFF`) on every instruction; otherwise a jump
-  through such a tagged entry fetches/faults at the wrong (un-truncated) address
-  and a demand-segment fault is mis-delivered (the faulting-address compare in
-  the fetch-fault path fails — see §4.8). This is a no-op for the Mac Plus / Mac
-  XL, whose code never sets the high byte.
+- **32-bit program counter, 24-bit address bus (emulation-critical).** The
+  PC is a 32-bit register, but only A0–A23 are driven: the upper byte
+  (A24–A31) is ignored on the bus, while the PC itself, the return addresses
+  JSR/BSR push, PC-relative effective addresses and the PC stacked in an
+  exception frame all keep it. The Lisa OS exploits the bus truncation — its
+  inter-segment **jump-table** entries (§4.5) carry tag bits in the high byte
+  of the 32-bit code pointer and jump to it directly (`JMP/RTS` through the raw
+  entry). An emulator must therefore address memory with the PC's low 24 bits
+  and compare a fetch fault's address with the faulting instruction's PC on
+  those bits (§4.8), but must not truncate the PC register: Macintosh code also
+  enters code through tagged pointers (a master pointer with its lock bit set)
+  and relies on PC-relative addresses keeping the tag.
 - **Clock:** a 20.375 MHz master crystal divided by 4 gives a CPU clock of
   **5.09375 MHz** (~196 ns/cycle). The Hardware Manual rounds this to "5 MHz,
   200 ns."

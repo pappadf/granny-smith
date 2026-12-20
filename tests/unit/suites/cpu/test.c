@@ -463,9 +463,10 @@ static bool compare_cpu_state(cpu_t *cpu, const cpu_state_t *expected, const cpu
 
     // Compare PC (adjust for prefetch offset)
     // Our emulator's PC is at instruction address, test data has PC at prefetch address
-    // Mask to 24 bits since 68000 has 24-bit address space
-    uint32_t actual_pc = cpu_get_pc(cpu) & 0x00FFFFFF;
-    uint32_t expected_pc_adjusted = (expected->pc - PREFETCH_OFFSET) & 0x00FFFFFF;
+    // All 32 bits: the 68000's PC is a 32-bit register (only the address bus
+    // drops A24-A31), and the reference ends JSR/JMP/RTS at 32-bit PCs
+    uint32_t actual_pc = cpu_get_pc(cpu);
+    uint32_t expected_pc_adjusted = expected->pc - PREFETCH_OFFSET;
     if (actual_pc != expected_pc_adjusted) {
         match = false;
         APPEND_DIFF("  PC: 0x%08X (expected 0x%08X, was 0x%08X)\n", actual_pc, expected_pc_adjusted,

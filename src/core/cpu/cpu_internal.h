@@ -1457,7 +1457,11 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
         exception_bus_error_retry(cpu, g_bus_error_address, 1);
         return;
     }
-    if (__builtin_expect(g_bus_error_pending, 0) && g_bus_error_address == cpu->instruction_pc) {
+    // On the 68000 the fault is on the bus, which drops A24-A31: a fetch
+    // through a tagged PC ($A0xxxxxx) faults at the same bus address
+    if (__builtin_expect(g_bus_error_pending, 0) &&
+        (g_bus_error_address == cpu->instruction_pc ||
+         (!CPU_IS_020PLUS(cpu) && ((g_bus_error_address ^ cpu->instruction_pc) & 0x00FFFFFFu) == 0))) {
         bool is_pmmu = g_bus_error_is_pmmu;
         g_bus_error_pending = false;
         // Retry: the saved PC is the faulting instruction itself

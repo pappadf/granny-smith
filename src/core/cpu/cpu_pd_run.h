@@ -1450,7 +1450,7 @@ t2_step:
     g_pd_stats.generic_steps++;
     {
 #ifndef CPU_DECODER_IS_68030
-        cpu->pc &= 0x00FFFFFFu; // 24-bit address bus (see cpu_68000.c)
+        // The PC keeps all 32 bits; the bus drops A24-A31 (see cpu_68000.c)
         if (__builtin_expect(cpu->pc & 1u, 0)) { // odd PC: address error, delivered at `done`
             m68k_fetch_address_error(cpu);
             ipc = cpu->instruction_pc;
@@ -1480,15 +1480,14 @@ t2_step:
 relookup:
     // The only place a block pointer is derived from an address (§3.4).
     {
-#ifdef CPU_DECODER_IS_68030
+        // The full PC (the 68000 keeps a tagged high byte, see cpu_68000.c):
+        // blocks are keyed by it, so their absolute PC-relative targets
+        // carry the same high byte.
         uint32_t pc = cpu->pc;
-#else
-        uint32_t pc = cpu->pc & 0x00FFFFFFu;
-#endif
         // The bus address: the inline accessors apply g_address_mask to
         // every access, and the fast-path tables are sized to it — a PC
         // above the map (an exception through a stray vector, a 24-bit
-        // map under a 32-bit core) must not index past them.
+        // map under a 32-bit core, a tagged 68000 PC) must not index past them.
         uint32_t bus = pc & g_address_mask;
         // Same logical page: reuse the block only if the page still maps to
         // the host page it was found on.  The mapping can change under a
@@ -1540,18 +1539,7 @@ done:
     // Materialize the architectural PC from the cursor (§3.4 step 7).
     if (blk) {
         uint32_t pc = page_lo + ((uint32_t)(cur - blk->e) << 1);
-#ifdef CPU_DECODER_IS_68030
         cpu->pc = pc;
-#else
-        // The 68000 masks PC to its 24 address bits at each instruction's
-        // prologue, so the register keeps a control transfer's full 32-bit
-        // target until the next instruction runs (the switch core's
-        // observable order).  When the sprint ends on that transfer the
-        // cursor already agrees with the register modulo the mask: keep
-        // the register, as the switch core would.
-        if ((cpu->pc & 0x00FFFFFFu) != pc)
-            cpu->pc = pc;
-#endif
     }
     cpu->instruction_pc = ipc;
     predecode_enter(NULL, *instructions);

@@ -641,8 +641,10 @@ Then jump to `relookup`.
 
 **`t2_step`** (the generic tier) is the switch core's per-instruction
 prologue, verbatim:
-- on the 68000, mask the PC to 24 bits and raise an address error on an
-  odd PC;
+- on the 68000, raise an address error on an odd PC (the PC keeps all
+  32 bits; the fetch and the page tables use the bus address, `pc &
+  g_address_mask`, and blocks are keyed by the full PC, so a tagged PC
+  gets its own decode with tagged PC-relative targets);
 - fetch the opcode and extension word with `memory_read_prefetch32`;
 - set `instruction_pc`;
 - on the 68000, latch `ir` (unless the fetch faulted: the group-0 frame

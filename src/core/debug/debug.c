@@ -1008,7 +1008,11 @@ int debug_break_and_trace(void) {
     if (!debug || !dif)
         return false;
     bool stop = false;
+    // Breakpoints and logpoints name bus addresses: a 68000 PC keeps a
+    // tagged high byte ($8004B54A runs at $04B54A), which the bus drops
     uint32_t current_pc = dif->get_pc(dif->ctx);
+    if (g_address_mask)
+        current_pc &= g_address_mask;
 
     // A watchpoint fired inside the instruction that just executed: stop
     // here, on the instruction after the access (#180).

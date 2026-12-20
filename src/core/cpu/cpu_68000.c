@@ -38,15 +38,16 @@
     /* Sprint entry (cpu_sprint.h): the 68000 has no trace arm, so saved_trace is 0 */                                 \
     uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
     while (*instructions > 0) {                                                                                        \
-        /* The MC68000 has a 24-bit address bus (A0-A23); bits 24-31 of the PC are                                     \
-         * not driven.  Control transfers through a pointer whose high byte is a                                       \
-         * tag (e.g. the Lisa OS inter-segment jump-table entries, $A0xxxxxx) rely                                     \
-         * on this truncation.  Keep cpu->pc 24-bit so instruction_pc matches the                                      \
-         * 24-bit fault address a demand-segment bus error reports (otherwise                                          \
-         * f_trap's g_bus_error_address==instruction_pc check fails and the fault is                                   \
-         * mis-delivered as a line-F instead of demand-loading the segment).  No-op                                    \
-         * for the Mac Plus, whose PC never exceeds 24 bits. */                                                        \
-        cpu->pc &= 0x00FFFFFFu;                                                                                        \
+        /* The MC68000's PC is a 32-bit register; only the address bus drops                                           \
+         * A24-A31 (the memory accessors apply g_address_mask).  A control transfer                                    \
+         * through a pointer whose high byte is a tag (a Mac master pointer with                                       \
+         * its lock bit, the Lisa OS jump-table entries $A0xxxxxx) runs at the bus                                     \
+         * address, but the PC, the return addresses it pushes, PC-relative                                            \
+         * effective addresses and stacked frames keep the high byte, as on the                                        \
+         * real chip (MC68000UM, programming model: a 32-bit PC; MAME's microcoded                                     \
+         * 68000 and the single-step tests built from it end JSR/JMP at 32-bit                                         \
+         * PCs).  f_trap compares the fetch fault with instruction_pc on the bus                                       \
+         * address bits. */                                                                                            \
         if (__builtin_expect(cpu->pc & 1u, 0)) { /* odd PC: address error, the epilogue delivers */                    \
             m68k_fetch_address_error(cpu);                                                                             \
             break;                                                                                                     \
