@@ -71,7 +71,8 @@ session. Save State first if you might press it.
 The Mac's Caps Lock follows your keyboard's Caps Lock light, and it stays
 set across restarts, as the locking key on a real Mac keyboard does. The
 **⇪ Caps Lock** chip in the status bar shows its state; click it to latch
-Caps Lock on a keyboard that has none. (Holding Caps Lock down at startup
+Caps Lock on a keyboard that has none. The latch stays while you type, until
+you click the chip again or switch your keyboard's own Caps Lock. (Holding Caps Lock down at startup
 matters on some systems — for example to start Mac OS 8 (Copland) from a
 volume that has it installed.)
 
