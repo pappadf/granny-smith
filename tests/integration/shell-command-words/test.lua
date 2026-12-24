@@ -52,7 +52,11 @@ for _, c in ipairs(shell.command.list()) do
     end
 end
 assert(found, "ll is listed")
+-- A list of maps with the same keys prints as a table (E8-08); run.sh
+-- checks the lines between the markers.
+print("=== LIST")
 shell.run("ll")
+print("=== END")
 assert(not gs.ok(function() shell.command.add("pcv", "machine.cpu.pc") end), "a command needs a method")
 assert(not gs.ok(function() shell.command.add("nope", "no.such.method") end), "a command needs a target that resolves")
 assert(not gs.ok(function() shell.command.add("files", "files.ls") end), "a root path cannot be a command")

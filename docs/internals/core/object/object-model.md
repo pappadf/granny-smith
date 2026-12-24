@@ -437,7 +437,8 @@ bool-typed argument slots only.
   not found; `[0]` is the first hit). `*.list` printers are retired:
   an indexed collection read without an index (`machine.debug.breakpoints.entries`)
   returns the entry objects as a list, and the REPL renders a list of
-  same-class objects as a table.
+  same-class objects as a table -- and a list of maps with the same keys
+  (`files.list`) as a table of those keys (`shell.c`).
 - **Success/failure flows as value-or-`VK_ERROR`**, never a printed
   message plus a bool. `VK_BOOL` returns are reserved for methods whose
   *answer* is a boolean (`files.path_exists`).

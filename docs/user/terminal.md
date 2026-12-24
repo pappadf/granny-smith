@@ -80,7 +80,7 @@ tree; right-click a row there and **Copy path** to get the name to type.
 | `ls [dir]`, `cd <dir>`, `pwd` | List, change and show the current folder |
 | `mkdir <dir>`, `cp <src> <dst>`, `mv <src> <dst>`, `rm <path>` | Make a folder; copy, move/rename, delete |
 | `cat <file>` | Print a file |
-| `files.list <path>` | List a folder, and also the inside of disk images and archives |
+| `files.list <path>` | List a folder, and also the inside of disk images and archives, as a table of name, kind, size, date and whether it opens as a folder |
 | `files.download <path>` | Download a file to your computer |
 | `files.identify <image>` | Say what a file is: whether it opens as a disk image (and why not), its archive and wrapper layers, size, floppy layout, partition map, Mac OS volumes (numbered as the machine numbers its partitions once attached, behind the GSDisk map when the disk has no driver), and which kinds of drive take it (`fits`) |
 | `files.partmap <image>` | Print a disk's partition map |
