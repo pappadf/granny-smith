@@ -511,11 +511,17 @@ export function positionKey(d: { bay: string }): string {
 
 // A hard disk with no image is dropped before the boot (D15) -- never a
 // reason not to start -- and the startup device moves off it.  Returns the
-// document to boot and the devices dropped, for the notice.
+// document to boot and the devices dropped, for the notice.  With the disks'
+// volumes known (`partitions`, by bay), a startup device that moved to a
+// disk names that disk's startup volume, as the one chosen in the dialog
+// does: "Start up from" offers a known disk only by volume, so a bare bay
+// would select nothing, and on a G3 Open Firmware would boot no partition
+// (E7-08: an ATA disk beside the default, imageless SCSI disk).
 export function dropImagelessDisks(
   profile: MachineProfile,
   doc: ConfigDocument,
   images: Record<string, string>,
+  partitions: Record<string, DiskPartition[]> = {},
 ): { doc: ConfigDocument; dropped: StorageDevice[] } {
   let next = cloneDocument(doc);
   const dropped: StorageDevice[] = [];
@@ -526,6 +532,7 @@ export function dropImagelessDisks(
       next = removeDevice(profile, next, i);
     }
   }
+  if (dropped.length) next = settleStartupPartition(next, partitions);
   return { doc: next, dropped };
 }
 

@@ -298,13 +298,6 @@
   );
   let modeChoices = $derived(connected ? (connected.modes[monitorId] ?? []) : []);
   let modeValue = $derived(connected && doc ? (doc.displays[connected.id]?.mode ?? '') : '');
-  // What Start will boot: a hard disk with no image is dropped and the
-  // startup device moves off it, so "Start up from" offers and shows that
-  // document's -- "No default" while the only hard disk (a Lisa's ProFile)
-  // has no image, the disk again once it has one (S1018-55).
-  let booting = $derived(
-    profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages).doc : null,
-  );
   // The Mac OS volumes of each hard disk image chosen, by OPFS path
   // (files.identify's volumes, numbered as the attached disk's partitions), and by
   // storage position: "Start up from" offers a disk's volumes by name.
@@ -343,6 +336,13 @@
     const next = mc.settleStartupPartition(doc, v);
     if (next !== doc) doc = next;
   });
+  // What Start will boot: a hard disk with no image is dropped and the
+  // startup device moves off it, so "Start up from" offers and shows that
+  // document's -- "No default" while the only hard disk (a Lisa's ProFile)
+  // has no image, the disk again once it has one (S1018-55).
+  let booting = $derived(
+    profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages, volumes).doc : null,
+  );
   let startups = $derived(profile && booting ? mc.startupChoices(profile, booting, volumes) : []);
   let warnings = $derived(profile && doc ? mc.configWarnings(profile, doc) : []);
   // A card entry's display status, for its row.
@@ -579,7 +579,7 @@
     // A hard disk with no image is dropped, never a reason not to start.
     // Leaving a slot empty is a choice (a Lisa started from a diskette), so
     // this is a note, not a warning.
-    const { doc: booted, dropped } = mc.dropImagelessDisks(profile, doc, mediaImages);
+    const { doc: booted, dropped } = mc.dropImagelessDisks(profile, doc, mediaImages, volumes);
     for (const d of dropped)
       showNotification(`Started with no hard disk at ${mc.storageLabel(profile, d)}`, 'info');
     const floppies: Record<string, string> = {};
