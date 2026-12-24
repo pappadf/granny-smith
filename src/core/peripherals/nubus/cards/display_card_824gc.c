@@ -731,23 +731,29 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
                 p->attached = false;
             }
         } else if (cl == GC824_REG_SYNC_HB) {
-            // Serial command latch (see priv fields): shift bit 31 in;
-            // every 12th bit completes a command frame.
+            // Serial command shift register (see priv fields): every write
+            // shifts bit 31 in.  The command is taken at the strobe below,
+            // not every 12 writes: cardSync's delayTouch ($3420) reads this
+            // register and writes it back 10 times a call, an open-ended
+            // number of calls, so a free-running frame counter loses the
+            // frame boundary and a misframed heartbeat reads as "stop".
             p->risc_cmd_shift = (uint16_t)((p->risc_cmd_shift << 1) | ((val >> 31) & 1u));
-            if (++p->risc_cmd_bits == 12) {
-                uint16_t cmd = p->risc_cmd_shift & 0xFFFu;
-                p->risc_cmd_bits = 0;
-                p->risc_cmd_shift = 0;
-                if (cmd == 1) {
-                    p->vbl_enabled = true;
+        } else if (cl == GC824_REG_VBL_CTL) {
+            // The latch strobe (CLR.L) that follows every command frame:
+            // the last 12 bits shifted in are the command.
+            uint16_t cmd = p->risc_cmd_shift & 0xFFFu;
+            if (cmd == 1) {
+                if (!p->vbl_enabled)
                     LOG_OBJ(p->card->object, 2, "8*24 GC: RISC serial command 1 (run) -> slot VBL on");
-                } else if (cmd == 3) {
-                    p->vbl_enabled = false;
-                    nubus_deassert_irq(p->card);
+                p->vbl_enabled = true;
+            } else if (cmd == 3) {
+                if (p->vbl_enabled)
                     LOG_OBJ(p->card->object, 2, "8*24 GC: RISC serial command 3 (stop) -> slot VBL off");
-                } else {
-                    LOG_OBJ(p->card->object, 1, "8*24 GC: RISC serial command $%03x (ignored)", cmd);
-                }
+                p->vbl_enabled = false;
+                nubus_deassert_irq(p->card);
+            } else {
+                // 0 and the CRTC words of loadCRTCandCLUT: no VBL effect
+                LOG_OBJ(p->card->object, 3, "8*24 GC: RISC serial command $%03x", cmd);
             }
         } else if (cl == GC824_REG_VBL_ACK) {
             // The slot VBL ISR ($39E2) acks with CLR.L; PrimaryInit and the
