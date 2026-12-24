@@ -150,8 +150,9 @@ export interface AcceptFilesOptions {
 // What one uploaded file came to: stored as `category` at `path`, or not
 // stored -- `reason` completes "'<name>' …", and `told` is set when the user
 // has already been told why (a streamed import, a failed store say so).
+// `already`: the same file was stored before (nothing new was stored).
 export type FileOutcome =
-  | { stored: true; category: MediaTypeId; path: string }
+  | { stored: true; category: MediaTypeId; path: string; already?: boolean }
   | { stored: false; reason: string; severity: 'error' | 'warning'; told?: boolean };
 
 // How a drop of several files names what it stored, by category.
@@ -165,21 +166,29 @@ const STORED_NOUN: Record<MediaTypeId, [string, string]> = {
 };
 
 // The one message a drop of several files ends with: how many were stored,
-// as what, and each one that was not with its reason -- e.g. "3 stored
-// (2 floppies, 1 ROM), 1 rejected: 'notes.txt' doesn't look like …".
+// as what, how many were stored already, and each one that was not with its
+// reason -- e.g. "3 stored (2 floppies, 1 ROM), 1 already stored,
+// 1 rejected: 'notes.txt' doesn't look like …".
 export function dropSummary(
   names: string[],
   outcomes: FileOutcome[],
 ): { msg: string; severity: 'info' | 'warning' | 'error' } {
   const counts = new Map<MediaTypeId, number>();
   const rejected: string[] = [];
+  let already = 0;
   outcomes.forEach((o, i) => {
-    if (o.stored) counts.set(o.category, (counts.get(o.category) ?? 0) + 1);
+    if (o.stored && o.already) already++;
+    else if (o.stored) counts.set(o.category, (counts.get(o.category) ?? 0) + 1);
     else rejected.push(`'${names[i]}' ${o.reason}`);
   });
-  const stored = outcomes.length - rejected.length;
+  const stored = outcomes.length - rejected.length - already;
   const kinds = [...counts].map(([c, n]) => `${n} ${STORED_NOUN[c][n === 1 ? 0 : 1]}`);
-  let msg = `${stored} stored${kinds.length ? ` (${kinds.join(', ')})` : ''}`;
+  const parts: string[] = [];
+  // "0 stored" only when nothing at all was had (a drop of files all refused).
+  if (stored || !already)
+    parts.push(`${stored} stored${kinds.length ? ` (${kinds.join(', ')})` : ''}`);
+  if (already) parts.push(`${already} already stored`);
+  let msg = parts.join(', ');
   if (rejected.length) msg += `, ${rejected.length} rejected: ${rejected.join('; ')}`;
   const severity = !rejected.length ? 'info' : stored ? 'warning' : 'error';
   return { msg, severity };
@@ -230,9 +239,9 @@ export async function acceptFiles(files: File[], opts: AcceptFilesOptions = {}):
 
   if (!single) {
     const { msg, severity } = dropSummary(names, outcomes);
-    showNotification(msg, severity);
-    // The one-line toast cuts the reasons off after the first: each file
-    // that was not stored, and why, goes to the terminal too.
+    // Wrapped, so every reason shows (S1018-66); each file that was not
+    // stored, and why, goes to the terminal too, where it stays.
+    showNotification(msg, severity, undefined, { wrap: true });
     outcomes.forEach((o, i) => {
       if (!o.stored) routePrintLine(`upload: '${names[i]}' ${o.reason}`);
     });
@@ -550,7 +559,13 @@ async function probeAs(
     if (result.reject) return { stored: false, reason: result.reject, severity: 'error' };
     if (!result.valid) continue;
     const persisted = await persist(path, name, descriptor, result.info, opts);
-    if (persisted) return { stored: true, category: id, path: persisted };
+    if (persisted)
+      return {
+        stored: true,
+        category: id,
+        path: persisted.path,
+        ...(persisted.already ? { already: true } : {}),
+      };
     // persist has said so, unless quiet.
     return { stored: false, reason: 'could not be stored', severity: 'error', told: !opts.quiet };
   }
@@ -638,7 +653,7 @@ async function persist(
   // out, and leave the archive for the caller to discard.  quiet: no
   // per-file message (a drop of several files ends with a summary).
   opts: { inArchive?: boolean; quiet?: boolean } = {},
-): Promise<string | null> {
+): Promise<{ path: string; already: boolean } | null> {
   const { inArchive = false, quiet = false } = opts;
   const finalName = descriptor.nameFn ? descriptor.nameFn(originalName, info) : originalName;
   const targetDir = info?.persistDir ?? descriptor.persistDir;
@@ -708,13 +723,16 @@ async function persist(
   const cardId = info?.cardId as string | undefined;
   const cardFor = descriptor.id === 'prom' ? 'PCI expansion ROM' : 'Video ROM';
   const shown = cardId ? `${originalName} (${cardFor} for '${cardId}')` : originalName;
-  if (!quiet) showNotification(`${shown} added`, 'info');
-  return finalPath;
+  // The same file stored before is not news: it is said so.
+  if (!quiet) showNotification(`${shown} ${same ? 'already stored' : 'added'}`, 'info');
+  return { path: finalPath, already: same };
 }
 
 // What storing a file as one category came to: where it was stored, or why
 // it was not (completing "'<name>' …" in a message).
-export type PersistOutcome = { ok: true; path: string } | { ok: false; reason: string };
+// `already`: the same file was stored before.
+export type PersistOutcome =
+  { ok: true; path: string; already?: boolean } | { ok: false; reason: string };
 
 // Persist a file that is already on the worker's filesystem (in the scratch
 // area) as `category`: validate it as that category, then move it into
@@ -736,8 +754,10 @@ export async function persistAs(
   // A refusal says why; anything else is simply not this kind of file.
   if (!result.valid)
     return { ok: false, reason: result.reject ?? `is not a valid ${descriptor.label}` };
-  const path = await persist(sourcePath, originalName, descriptor, result.info, opts);
-  return path ? { ok: true, path } : { ok: false, reason: 'could not be stored' };
+  const stored = await persist(sourcePath, originalName, descriptor, result.info, opts);
+  return stored
+    ? { ok: true, path: stored.path, ...(stored.already ? { already: true } : {}) }
+    : { ok: false, reason: 'could not be stored' };
 }
 
 // Interleave the two byte-wide chips of a ROM dumped as halves, staged at
@@ -857,7 +877,15 @@ async function storeLisaChips(
         }
         if (stored.ok) {
           used.add(hi).add(lo);
-          out.push({ name, outcome: { stored: true, category: 'rom', path: stored.path } });
+          out.push({
+            name,
+            outcome: {
+              stored: true,
+              category: 'rom',
+              path: stored.path,
+              ...(stored.already ? { already: true } : {}),
+            },
+          });
           break;
         }
         failed.set(hi, { partner: lo, reason: stored.reason });

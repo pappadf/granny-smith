@@ -174,6 +174,33 @@ export function findMember(names: string[], member: string): string | null {
   return byBase.length === 1 ? byBase[0] : null;
 }
 
+// What a container's file is for the slot an archive was fetched for:
+// 'fits' (a medium of the slot's kind), 'refused' (of that kind, but
+// refused -- a damaged ROM dump, with the reason worth showing) or 'no'.
+export type MemberFit = 'fits' | 'refused' | 'no';
+
+// The file of a bare archive (no member named) a URL slot takes: the first,
+// in name order, that `fit` says is of the slot's kind -- a read-me beside
+// the disk is passed over.  When none is, the first one of the kind that is
+// refused (its reason is then the one shown), else the first file, whose
+// rejection says what was wrong.  "._" resource sidecars are never taken.
+// Null for an archive with no file.
+export async function pickArchiveFile(
+  names: string[],
+  fit: (name: string) => Promise<MemberFit>,
+): Promise<string | null> {
+  const files = names
+    .filter((n) => !(n.split('/').pop() ?? '').startsWith('._'))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let refused: string | null = null;
+  for (const n of files) {
+    const f = await fit(n);
+    if (f === 'fits') return n;
+    if (f === 'refused') refused ??= n;
+  }
+  return refused ?? files[0] ?? null;
+}
+
 // Interleave two byte-wide ROM chips into one 16-bit image: `even` supplies
 // bytes 0, 2, 4, … and `odd` bytes 1, 3, 5, … (equal lengths).
 export function interleaveHalves(even: Uint8Array, odd: Uint8Array): Uint8Array {

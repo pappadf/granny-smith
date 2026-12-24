@@ -241,9 +241,15 @@
     // pulling it out here loses what the Mac has not yet written to it, and
     // the Mac goes on showing it (S1018-03).  Asked first.
     if (cat === 'fd' && (machine.status === 'running' || machine.status === 'paused')) {
+      // A Lisa (its segment MMU) is no Mac, and has no ⌘E.
+      const lisa = machine.mmuKind === 'lisa_segment';
+      const who = lisa ? 'Lisa' : 'Mac';
+      const how = lisa
+        ? 'eject it in the Lisa'
+        : 'eject it in the Mac (drag it to the Trash or press ⌘E)';
       const ok = await askConfirm({
         title: 'Eject',
-        message: `The Mac may be using '${entry.name}'. Ejecting it here pulls it out of the drive: anything the Mac has not yet written to it is lost, and the Mac may go on showing the disk. To eject it safely, eject it in the Mac (drag it to the Trash or press ⌘E).`,
+        message: `The ${who} may be using '${entry.name}'. Ejecting it here pulls it out of the drive: anything the ${who} has not yet written to it is lost, and the ${who} may go on showing the disk. To eject it safely, ${how}.`,
         confirmText: 'Eject',
         danger: true,
       });

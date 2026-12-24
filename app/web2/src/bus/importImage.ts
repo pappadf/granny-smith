@@ -461,11 +461,16 @@ async function importDecoded(
   const known = reader.total;
   if (opts.onSmall && !isQcow2 && (known === null || known <= LARGE_IMPORT_BYTES)) {
     let gathered = first?.length ?? 0;
+    opts.onProgress?.(reader.read, reader.total, 0);
     while (gathered <= LARGE_IMPORT_BYTES) {
       const win = await reader.next();
       if (!win) break;
       pump.pending.push(win);
       gathered += win.length;
+      // The download's progress while it is gathered (from the first
+      // window on): a small disk's row read "0 B of 10 MB" until it had
+      // all arrived (E1-08).
+      opts.onProgress?.(reader.read, reader.total, 0);
     }
     if (gathered <= LARGE_IMPORT_BYTES) {
       const staged = scratchPath(base);

@@ -183,11 +183,31 @@
   // A 720K disk is MFM, which those (GCR) drives do not read, though it is
   // smaller than an 800K one.
   const MFM_720K = new Set([737_280, 737_280 + 84]);
+  // A MOOF file holds the disk's tracks as bit streams with their timing:
+  // its size says nothing of the disk's (an 800K disk is a larger file), so
+  // it is never judged by size (E6-09).
+  const BY_TRACKS = /\.moof$/i;
   function floppyChoices(type: string): string[] {
     const max = FLOPPY_MAX[type];
     if (!max) return fdNames;
     const fits = fitsUnder(fdPaths, max);
-    return fdNames.filter((n) => fits(n) && !MFM_720K.has(mediaSizes[fdPaths[n]]));
+    return fdNames.filter(
+      (n) => BY_TRACKS.test(n) || (fits(n) && !MFM_720K.has(mediaSizes[fdPaths[n]])),
+    );
+  }
+
+  // The floppy images drive `id`'s menu offers: its type's, less any another
+  // drive has (a drive set to none has nothing).  One image in two drives
+  // is two drives writing one file (E1-21; S1018-27 for floppies).
+  function floppyChoicesFor(type: string, id: string): string[] {
+    const typeOf = (k: string) =>
+      doc?.floppies[k] ?? profile?.floppies.find((p) => p.path === k)?.default ?? 'none';
+    const taken = new Set(
+      Object.entries(floppyImages)
+        .filter(([k, v]) => k !== id && v && typeOf(k) !== 'none')
+        .map(([, v]) => v),
+    );
+    return floppyChoices(type).filter((n) => !taken.has(n));
   }
   // A bus whose blank disks are no hard disks (the ProFile port's) takes
   // disks of their size: its menu left out nothing, so the Lisa's ProFile
@@ -569,8 +589,23 @@
     setWelcomeSlide('home');
   }
 
+  // A Start in progress: a second click (a double-click) built the machine
+  // again (E1-19).  Start is disabled meanwhile.
+  let starting = $state(false);
+
   async function onSubmit(e: Event) {
     e.preventDefault();
+    if (starting) return;
+    starting = true;
+    try {
+      await start();
+    } finally {
+      starting = false;
+    }
+  }
+
+  // Build and start the machine the form describes.
+  async function start() {
     if (!modelId || !romsForCurrentModel.length || !profile || !doc) {
       showNotification('Load a ROM first (drag it in, or use Load ROM)', 'warning');
       return;
@@ -605,7 +640,9 @@
     setWelcomeSlide('home');
   }
 
-  let canStart = $derived(!scanning && !!modelId && romsForCurrentModel.length > 0 && !!doc);
+  let canStart = $derived(
+    !scanning && !starting && !!modelId && romsForCurrentModel.length > 0 && !!doc,
+  );
 </script>
 
 {#snippet optionSelect(o: ConfigOption, id: string, value: string, set: (v: string) => void)}
@@ -860,7 +897,7 @@
                     onchange={(e) => onFloppyImage(e, pos.path)}
                   >
                     <option>{NO_DISK}</option>
-                    {#each floppyChoices(type) as n (n)}
+                    {#each floppyChoicesFor(type, pos.path) as n (n)}
                       <option>{n}</option>
                     {/each}
                     <option>{UPLOAD_SENTINEL}</option>

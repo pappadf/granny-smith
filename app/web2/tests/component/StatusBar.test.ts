@@ -4,6 +4,7 @@ import StatusBar from '@/components/status-bar/StatusBar.svelte';
 import { tick } from 'svelte';
 import { machine, setDriveActivity, type MachineStatus } from '@/state/machine.svelte';
 import { layout } from '@/state/layout.svelte';
+import { startActivity, endActivity } from '@/state/activity.svelte';
 import { systemView } from '@/state/system.svelte';
 import {
   printer,
@@ -27,6 +28,21 @@ describe('StatusBar', () => {
   it('renders nothing when machine is in no-machine state', () => {
     const { container } = render(StatusBar);
     expect(container.querySelector('.gs-statusbar')).toBeNull();
+  });
+
+  // E4-10 #13: an upload on Home showed "CP Predecoded" with no machine.
+  it('with no machine, an upload shows no checkpoint light and no CPU engine', () => {
+    machine.engine = 'predecoded';
+    startActivity('disk.img');
+    try {
+      const { container } = render(StatusBar);
+      expect(container.querySelector('.gs-statusbar')).not.toBeNull();
+      const labels = Array.from(container.querySelectorAll('.drive-ico')).map((d) => d.textContent);
+      expect(labels).not.toContain('CP');
+      expect(container.querySelector('.sb-engine')).toBeNull();
+    } finally {
+      endActivity();
+    }
   });
 
   it.each([

@@ -145,6 +145,26 @@ describe('storage', () => {
   });
 });
 
+describe('orderedHardDisks', () => {
+  it("a storage= link's hard disks, startup first, then by unit (E1-07)", () => {
+    const p = profile('iici');
+    const doc = {
+      ...mc.defaultDocument(p),
+      storage: [
+        { bay: bay(SCSI, 2), type: 'hd' },
+        { bay: bay(SCSI, 6), type: 'cd' },
+        { bay: bay(SCSI, 4), type: 'hd' },
+      ],
+      startup: { bay: bay(SCSI, 4) },
+    };
+    expect(mc.orderedHardDisks(p, doc).map((d) => d.bay)).toEqual([bay(SCSI, 4), bay(SCSI, 2)]);
+    expect(mc.orderedHardDisks(p, { ...doc, startup: null }).map((d) => d.bay)).toEqual([
+      bay(SCSI, 2),
+      bay(SCSI, 4),
+    ]);
+  });
+});
+
 describe('cards and displays', () => {
   it('a slot excluded by an occupied one is not free', () => {
     const p = profile('iici');

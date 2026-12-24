@@ -13,9 +13,9 @@ From left to right:
 | Control | What it does |
 |---|---|
 | **Run** / **Pause** | Pause the machine, or let it run again. A paused machine keeps its state; the Debug panel can inspect it. |
-| **Shut down** | Turn the machine off for good and return to the Home screen. A dialog asks first ("Anything not saved in the guest is lost"); tick **Don't ask again** to skip it in future. The machine and its automatic checkpoint are gone, so a reload offers no **Resume**; to keep it, use **Save State** or **Create Checkpoint** first. |
+| **Shut down** | Turn the machine off for good and return to the Home screen. A dialog asks first, and says what goes: the machine's automatic checkpoint and everything it wrote to its disks (the stored images are never written to); tick **Don't ask again** to skip it in future. A reload then offers no **Resume**; to keep the machine, use **Save State** or **Create Checkpoint** first. |
 | **Real · Faster · Max** | The speed mode — see §2. |
-| **Zoom out**, zoom level, **Zoom in** | Scale the screen, from 50 % to 300 % in steps of 10 %. You can also type a value into the zoom field. Until you choose a zoom, the screen is fitted to the display area (up to 200 %). |
+| **Zoom out**, zoom level, **Zoom in** | Scale the screen, from 50 % to 300 % in steps of 10 % (a button is greyed at its limit). You can also type a value into the zoom field. Until you choose a zoom, the screen is fitted to the display area (up to 200 %). |
 | **Save State** | Download the whole machine — memory, devices and disks — as one file you can open again later. See [Saving and resuming](saving-and-resuming.md). |
 | **Record** (●) | Its menu starts a recording of the screen and sound (**Start Recording**) and holds the options for the next one: the frame rate (**Full Rate (60 fps)**, **Half Rate (30 fps)**, **Quarter Rate (15 fps)**) and **Record Sound**. While recording it is a red stop button; click it to finish. See [Sound, camera and 3D](sound-and-video.md) §5. |
 | Camera, microphone | Shown only on machines with video and sound inputs (the AV Quadras). See [Sound, camera and 3D](sound-and-video.md). |

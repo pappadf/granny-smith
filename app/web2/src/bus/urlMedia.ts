@@ -13,7 +13,7 @@
 // Each parameter value is fetched, one at a time (relative paths resolve
 // against the page origin), streamed to a scratch file of its own
 // (/opfs/upload/.scratch/<nonce>-url_<slot>), the named member (or, for a
-// bare archive, the first file / the found medium) taken out of a container,
+// bare archive, the first file of the slot's kind / the found medium) taken out of a container,
 // then persisted into /opfs/images/<category>/ the way an upload of that
 // kind is (upload.ts persistAs) and mounted from there.  The frontend owns
 // where media lives; the core no longer copies volatile paths into OPFS
@@ -70,6 +70,7 @@ import {
   canonicalParamName,
   planMediaFetch,
   findMember,
+  pickArchiveFile,
   MediaUrlError,
   decodeConfigParam,
   type MediaFetchPlan,
@@ -97,7 +98,7 @@ import {
   type BlankSpec,
 } from '@/lib/blankMedia';
 import { getProfile, type ConfigDocument, type MachineProfile, type StorageBus } from './profile';
-import { locateBay } from '@/lib/machineConfig';
+import { locateBay, orderedHardDisks } from '@/lib/machineConfig';
 import {
   attachHardDisk,
   bayAt,
@@ -330,21 +331,35 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   if (params.configInvalid)
     showNotification('The URL’s config= is not a configuration; booting the default', 'warning');
   const profile = await getProfile(chosen);
-  for (const hd of params.hardDisks) {
-    const blank = parseBlankValue(hd.url);
-    if (!blank) continue;
-    const n = parseInt(hd.slot.replace('hd', ''), 10);
-    const bus = profile ? hardDiskBus(profile, n) : null;
-    const plan: BlankPlan = bus
-      ? hardDiskBlankPlan(blank.spec, bus.blank_disks)
-      : { ok: false, reason: `${chosen} has no hard disk ${n + 1} to create a blank disk for` };
-    paths.set(hd.slot, await provideBlank(hd.slot, blank, plan, HD_DIR, hash));
-  }
   let config = urlConfig(profile, params);
   if (profile) {
     const applied = applyUrlConfig(profile, config, params.settings);
     config = applied.config;
     for (const w of applied.warnings) showNotification(`${w}; booting without it`, 'warning');
+  }
+  // With a config= or a storage=, hdN= is that configuration's N-th hard
+  // disk (as attached below), blank ones too -- not the default's.
+  const ownStorage = !!params.config || params.settings.storage !== null;
+  const ownDisks =
+    ownStorage && profile && config && Array.isArray(config.storage)
+      ? orderedHardDisks(profile, config as unknown as ConfigDocument)
+      : null;
+  for (const hd of params.hardDisks) {
+    const blank = parseBlankValue(hd.url);
+    if (!blank) continue;
+    const n = parseInt(hd.slot.replace('hd', ''), 10);
+    const own = ownDisks?.[n];
+    const bus = !profile
+      ? null
+      : ownDisks
+        ? own
+          ? (locateBay(profile, own.bay)?.bus ?? null)
+          : null
+        : hardDiskBus(profile, n);
+    const plan: BlankPlan = bus
+      ? hardDiskBlankPlan(blank.spec, bus.blank_disks)
+      : { ok: false, reason: `${chosen} has no hard disk ${n + 1} to create a blank disk for` };
+    paths.set(hd.slot, await provideBlank(hd.slot, blank, plan, HD_DIR, hash));
   }
   const booted = await gsEval('machine.boot', {
     model: chosen,
@@ -371,7 +386,6 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   // With a config= or a storage=, the N-th hard disk is that configuration's
   // (its startup disk first): a link that puts the disk on another bus (a
   // G3's ATA, not its default SCSI ID 0) gets it there.
-  const ownStorage = !!params.config || params.settings.storage !== null;
   const configured = ownStorage ? await configuredHardDisks(config ?? {}) : null;
   for (const hd of params.hardDisks) {
     const p = paths.get(hd.slot);
@@ -623,7 +637,7 @@ async function fetchAndPersist(
     if (imported !== false && typeof imported !== 'object') return imported;
     if (typeof imported === 'object') archive = imported.archive;
   }
-  const staged = await fetchAndStage(slot, url, archive);
+  const staged = await fetchAndStage(slot, url, category, archive);
   if (!staged) return undefined;
   try {
     if (category === 'hd' || category === 'cdrom') {
@@ -812,11 +826,11 @@ async function diskBytes(path: string): Promise<number | null> {
 // persisted path, or undefined (with a message) when the pair is not a ROM.
 // Both halves' scratch files are discarded on every exit.
 async function fetchRomPair(urlA: string, urlB: string): Promise<string | undefined> {
-  const a = await fetchAndStage('rom', urlA);
+  const a = await fetchAndStage('rom', urlA, 'rom');
   if (!a) return undefined;
   let b: { path: string; name: string } | null = null;
   try {
-    b = await fetchAndStage('rom2', urlB);
+    b = await fetchAndStage('rom2', urlB, 'rom');
     if (!b) return undefined;
     const name = `${a.name}+${b.name}`;
     const stored = await storeRomPair(a.path, b.path, name);
@@ -845,7 +859,7 @@ function fetchFailureText(e: unknown, url: string): string {
 // and the member taken out of it by the core's archive reader (peeler, through
 // files.archive.extract), whatever kind of archive it is; archive.org extracts
 // zip members itself.  A container fetched without a member path keeps the old
-// behaviour: a zip's first file, a Mac archive's found medium.  Returns the
+// behaviour: a zip's first file of `category`, a Mac archive's found medium.  Returns the
 // staged path and the name to store it under -- the caller discards it --
 // or null, with nothing left behind.  `downloaded` is the value's body
 // already staged (a Mac archive fetchAndImport left over): it is taken over,
@@ -853,6 +867,7 @@ function fetchFailureText(e: unknown, url: string): string {
 async function fetchAndStage(
   slot: string,
   url: string,
+  category: MediaTypeId,
   downloaded?: string,
 ): Promise<{ path: string; name: string } | null> {
   const label = slot.toUpperCase();
@@ -916,9 +931,9 @@ async function fetchAndStage(
       await rmPath(staged);
       if (!(await streamToOpfs(staged, body))) return null;
     } else if (archive === 'zip' || /\bzip/i.test(ct)) {
-      // A bare zip: its first file, as before member paths existed.
+      // A bare zip: its first file of the slot's kind.
       updateUrlFile(slot, { status: 'unpacking' });
-      if (!(await unpackArchive(slot, staged, plan.fileName, 'first'))) return null;
+      if (!(await unpackArchive(slot, staged, plan.fileName, { first: category }))) return null;
     } else if (archive) {
       await unpackArchive(slot, staged, plan.fileName, 'medium');
     }
@@ -958,9 +973,10 @@ function progressReporter(slot: string): (bytes: number) => void {
   };
 }
 
-// What to take out of an archive: the member a URL named, its first file (a
-// bare zip), or the medium files.find_media picks (a bare Mac archive).
-type ArchivePick = { member: string; plan: MediaFetchPlan } | 'first' | 'medium';
+// What to take out of an archive: the member a URL named, its first file of
+// a media kind (a bare zip), or the medium files.find_media picks (a bare
+// Mac archive).
+type ArchivePick = { member: string; plan: MediaFetchPlan } | { first: MediaTypeId } | 'medium';
 
 // Unpack the archive staged at `staged` (named `name`; zip, StuffIt, BinHex,
 // Compact Pro, MacBinary, tar -- whatever the core's reader identifies) and
@@ -991,10 +1007,14 @@ async function unpackArchive(
       throw new MediaUrlError(e instanceof Error ? e.message : String(e));
     });
     let hit: string | null;
-    if (pick === 'first') {
-      // A file's resource fork and Finder info come out as a "._" sidecar
-      // beside it (files.cp): never the file itself.
-      hit = names.find((n) => !(n.split('/').pop() ?? '').startsWith('._')) ?? null;
+    if ('first' in pick) {
+      // The first file of the slot's kind (a read-me beside the disk is
+      // passed over), checked as the slot's validator checks it.
+      const kind = MEDIA_TYPES[pick.first];
+      hit = await pickArchiveFile(names, async (n) => {
+        const v = await kind.validate(`${extractDir}/${n}`, gsEval);
+        return v.valid ? 'fits' : v.reject ? 'refused' : 'no';
+      });
       if (!hit) throw new MediaUrlError(`${name}: the zip is empty`);
     } else {
       hit = findMember(names, pick.member);

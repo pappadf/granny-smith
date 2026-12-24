@@ -247,6 +247,23 @@ describe('dropSummary', () => {
       ),
     ).toEqual({ msg: '2 stored (1 hard disk, 1 CD-ROM)', severity: 'info' });
   });
+
+  it('counts a file stored before as already stored, not as new (E1-04)', () => {
+    const rom = { stored: true as const, category: 'rom' as const, path: '/opfs/images/rom/x' };
+    expect(dropSummary(['a', 'b'], [rom, { ...rom, already: true }])).toEqual({
+      msg: '1 stored (1 ROM), 1 already stored',
+      severity: 'info',
+    });
+    expect(
+      dropSummary(
+        ['a', 'b'],
+        [
+          { ...rom, already: true },
+          { ...rom, already: true },
+        ],
+      ),
+    ).toEqual({ msg: '2 already stored', severity: 'info' });
+  });
 });
 
 // S1018-25: a Filesystem-tab drop keeps the file's name; only what OPFS
