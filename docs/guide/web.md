@@ -669,6 +669,9 @@ a refresh runs is kept when the refresh lands.
 
 **Rows.**
 - The root's children sit under their domain dividers.
+- With no machine running (`machine.created` false: before the first
+  boot, after Shut down) the `machine` row reads "No machine running" and
+  does not open.
 - A node's attributes and children follow in model order.
 - A collection expands to its live entries (`path[i]` / `path["k"]`).
 - Internal members are never shown; advanced ones only with the Advanced

@@ -6,7 +6,7 @@
 // submenu of its parent's context menu.  Everything comes from meta.members;
 // nothing is hand-maintained.
 
-import { isModuleReady } from '@/bus/emulator';
+import { gsEval, isModuleReady } from '@/bus/emulator';
 import type { MemberInfo, TypeDescriptor } from '@/bus/systemTree';
 import {
   DOMAIN_LABEL,
@@ -142,10 +142,21 @@ async function memberRows(path: string, ms: MemberInfo[], skip?: MemberInfo): Pr
   return { rows, methods: visibleMethods(ms), submenus };
 }
 
-// The root: its children under domain dividers.
+// Whether `path` is the machine's subtree: every attribute there answers
+// "no machine booted" while no machine is running.
+const inMachine = (path: string): boolean => /^machine($|[.[])/.test(path);
+
+// False only when the core says no machine is running (machine.created).
+async function machineUp(): Promise<boolean> {
+  return (await gsEval('machine.created')) !== false;
+}
+
+// The root: its children under domain dividers.  With no machine running
+// (before the first, or after Shut down) the machine's row says so and
+// does not open, instead of a column of "no machine booted" errors.
 export async function loadRoot(): Promise<Level> {
   if (!isModuleReady()) return EMPTY;
-  const ms = await members('');
+  const [ms, up] = await Promise.all([members(''), machineUp()]);
   const rows: SysRow[] = [];
   let domain: string | undefined;
   for (const m of ms) {
@@ -155,7 +166,10 @@ export async function loadRoot(): Promise<Level> {
       domain = d;
       rows.push(dividerRow(d));
     }
-    rows.push(nodeRow('', m));
+    const row = nodeRow('', m);
+    if (!up && inMachine(row.path))
+      rows.push({ ...row, label: 'No machine running', expandable: false });
+    else rows.push(row);
   }
   return { rows, methods: [], submenus: [] };
 }
@@ -180,6 +194,7 @@ async function collectionLevel(path: string): Promise<Level> {
 // The level under `row`.
 export async function loadLevel(row: Pick<SysRow, 'kind' | 'path'>): Promise<Level> {
   if (!isModuleReady()) return EMPTY;
+  if (inMachine(row.path) && !(await machineUp())) return EMPTY;
   switch (row.kind) {
     case 'collection':
       return collectionLevel(row.path);
