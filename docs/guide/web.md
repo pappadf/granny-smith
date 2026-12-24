@@ -1427,7 +1427,9 @@ turbo, the round trip's 95th percentile over 200 requests is about 17 ms
 - Submitted text is queued; the queue runs one script job at a time via
   `gsEvalLine` (`REQ_SCRIPT`, "Jobs" above), so type-ahead runs in order.
 - A pasted block (CRLF → LF, trailing blanks and a leading `› ` / `> ` per
-  line removed) is reviewed in the input and runs as **one** job on Enter.
+  line removed) is reviewed in the input and runs as **one** job on Enter;
+  the shell runs its statements in turn (`gs.shell_line`,
+  docs/internals/core/lua/lua.md "The terminal").
 - The job's result is the shell's new prompt, shown beside the input.
 - History is the last 500 submissions, in `localStorage`
   (`gs.console.history`).

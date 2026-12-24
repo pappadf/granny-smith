@@ -86,6 +86,34 @@ assert(not shell.needs_continuation("for i = 1, 3 do end"), "a closed block does
 assert(not shell.needs_continuation("files.ls /tmp"), "a command line never continues")
 assert(not shell.needs_continuation("y = = 1"), "a syntax error is not a continuation")
 
+-- === Blocks (a paste) ============================================================
+
+-- Several command lines run in turn, as typed (E3-01); the terminal's own
+-- "Copy as commands" output is such a block.
+shell.run("machine.cpu.d5 = 5\nmachine.cpu.d6 = 6\n\nmachine.cpu.d7 = machine.cpu.d5 + machine.cpu.d6")
+assert(machine.cpu.d5 == 5 and machine.cpu.d6 == 6 and machine.cpu.d7 == 11, "a block of command lines runs line by line")
+-- Command lines and a multi-line Lua construct mixed.
+shell.run("machine.cpu.d5 = 0\nfor i = 1, 4 do\n  q = (q or 0) + i\nend\nmachine.cpu.d6 = q")
+assert(machine.cpu.d5 == 0 and machine.cpu.d6 == 10, "a multi-line Lua block inside a block of command lines")
+-- An all-Lua block runs as one chunk: its locals carry from line to line.
+shell.run("local a = 20\nlocal b = a + 1\nblk = b * 2")
+assert(blk == 42, "an all-Lua block is one chunk")
+-- The first statement that fails stops the block.
+machine.cpu.d5 = 1
+assert(not gs.ok(function() shell.run("machine.cpu.d5 = 2\nnosuch.member.anywhere\nmachine.cpu.d5 = 3") end),
+    "a failing statement fails the block")
+assert(machine.cpu.d5 == 2, "the statements after the failing one do not run")
+assert(shell.needs_continuation("machine.cpu.d0\nfor i = 1, 3 do"), "a block whose last statement is open continues")
+assert(not shell.needs_continuation("machine.cpu.d0\nobjects machine"), "a block of command lines is whole")
+
+-- A root method the library also has as a global takes argument words when
+-- the line is no Lua (E3-02); a Lua call still is one.
+assert(gs.classify("echo hello world") == "command", "echo with words is a command line")
+assert(gs.classify('echo "a b" c') == "command", "echo with a quoted word and a bare one")
+assert(not shell.needs_continuation('echo "a b" c'), "echo with words does not continue")
+assert(gs.classify('echo("x")') == "lua" and gs.classify('echo "x"') == "lua", "echo as a Lua call")
+assert(gs.ok(function() shell.run("echo hello world") end), "echo hello world runs")
+
 -- === Completion =================================================================
 
 local function cands(line) return gs.str(shell.complete(line, #line).candidates) end

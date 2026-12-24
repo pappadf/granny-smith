@@ -32,6 +32,12 @@ things, and the only way to do some.
 Right-click the output for **Copy**, **Copy output**, **Copy as commands**,
 **Copy value as JSON**, **Paste**, **Select all** and **Clear**.
 
+Pasting several lines puts them all in the input; **Enter** runs them in
+turn, as if each had been typed and entered, and stops at the first one
+that fails. A Lua block that spans lines (`for … do` up to its `end`) counts
+as one. So the output of **Copy as commands**, or an example of several
+lines from these pages, can be pasted back and run.
+
 ## 2. Finding your way
 
 Everything is a path of names separated by dots, rooted at a few objects:
