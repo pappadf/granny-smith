@@ -56,6 +56,29 @@ assert(not gs.ok(function() shell.run("machine.cpu.pc 5") end), "an attribute ta
 assert(not gs.ok(function() shell.run("machine.debug.breakpoints.add space=physical 0x10") end),
     "a positional argument after a named one fails")
 
+-- Register widths are unsigned (E3-03): the whole range is writable, and a
+-- value too wide is refused rather than truncated.
+local sr0 = machine.cpu.sr
+shell.run("machine.cpu.sr = 0xa71f")
+assert(machine.cpu.sr == 0xa71f, "sr takes a value with the trace bit set")
+machine.cpu.sr = sr0
+shell.run("machine.cpu.ccr = 0x1f")
+assert(machine.cpu.ccr == 0x1f, "ccr takes all five flags")
+assert(gs.ok(function() machine.cpu.ccr = 0xff end), "ccr = 0xff fits one byte")
+assert(not gs.ok(function() machine.cpu.sr = 0x10000 end), "a value wider than sr is refused")
+assert(not gs.ok(function() machine.cpu.ccr = 0x100 end), "a value wider than ccr is refused")
+machine.cpu.d0 = 0xffffffff
+assert(machine.cpu.d0 == 0xffffffff, "d0 takes the full 32 bits")
+machine.cpu.d0 = -1
+assert(machine.cpu.d0 == 0xffffffff, "a negative value is its two's complement")
+assert(not gs.ok(function() machine.cpu.d0 = 0x123456789 end), "a value wider than d0 is refused")
+assert(machine.cpu.d0 == 0xffffffff, "and d0 is unchanged")
+assert(not gs.ok(function() machine.cpu.pc = 0x100000000 end), "a value wider than pc is refused")
+assert(not gs.ok(function() machine.cpu.c = 2 end), "a flag is 0 or 1")
+machine.cpu.c = 1
+assert(machine.cpu.c == 1, "a flag takes 1")
+machine.cpu.sr = sr0
+
 -- === Lua lines ==================================================================
 
 shell.run("y = 6 * 7")
