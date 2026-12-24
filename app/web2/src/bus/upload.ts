@@ -35,7 +35,7 @@
 // CD-ROMs) never buffer the whole file.  This mirrors how move/delete route
 // through the worker (files.mv/files.rm).
 
-import { gsEval, gsErrorText, gsOk, isModuleReady, whenModuleReady } from './emulator';
+import { gsEval, gsErrorText, gsOk, isGsObject, isModuleReady, whenModuleReady } from './emulator';
 import { routePrintLine } from './logSink';
 import { xferChunkBytes, xferReadAll, xferWrite } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
@@ -58,7 +58,15 @@ import {
 import { mountImage, insertFloppy } from './media';
 import { opfsSafeName, adSidecarPath } from './fsOps';
 import { pathExists, rmPath, uniquePath, walkFiles } from './vfs';
-import { importImage, isGzipFile, isQcow2File, type DiskCategory } from './importImage';
+import {
+  importImage,
+  isGzipFile,
+  isQcow2File,
+  storedAsSuffix,
+  storedDmgName,
+  type DiskCategory,
+} from './importImage';
+import { formatSize } from '@/lib/format';
 
 // The one chunked writer: everything the page puts on the emulator's
 // filesystem — an upload's File, a URL download's response body, a dropped
@@ -368,6 +376,15 @@ export async function acceptFilesAsCategory(
       const out = await importDiskFile(file, category, autoMount);
       if (out !== undefined) return out;
     }
+    // A gzip is unpacked and what it holds stored, as a drop does: a
+    // floppy's .gz used to be stored as it was, while Load ROM unpacked it.
+    if (await isGzipFile(file)) {
+      const out = await importGzipAs(file, category);
+      if (out !== undefined) {
+        if (out && autoMount) await autoMountIfEmpty(out, category);
+        return out;
+      }
+    }
     const staging = await stageUpload(file);
     if (!staging) {
       showNotification(`Could not load ${file.name}`, 'error');
@@ -376,6 +393,12 @@ export async function acceptFilesAsCategory(
     let stored: PersistOutcome;
     try {
       stored = await persistAs(staging, file.name, category);
+      // An archive (StuffIt, BinHex, zip ...) holding a medium of this kind:
+      // that member is stored, as a drop and Load ROM take one out.
+      if (!stored.ok && (await stagedArchiveFormat(staging))) {
+        const inner = await probeArchive(staging, false, [category], true);
+        if (inner?.stored) stored = { ok: true, path: inner.path };
+      }
     } finally {
       await rmPath(staging);
     }
@@ -450,6 +473,26 @@ async function importDiskFile(
   });
   if (!out.handled) return undefined;
   if (out.path && autoMount) await autoMountIfEmpty(out.path, category);
+  return out.path;
+}
+
+// A gzip added to a section as `category`: unpacked on the way, and what it
+// holds stored as that category (a hard disk or CD over LARGE_IMPORT_BYTES
+// straight into a UDIF, anything smaller staged and validated).  The
+// persisted path, null when nothing was stored (the user has been told), or
+// undefined when the import left it to the staged flow.
+async function importGzipAs(file: File, category: MediaTypeId): Promise<string | null | undefined> {
+  let small: PersistOutcome | null = null;
+  const out = await importImage({ kind: 'blob', blob: file }, file.name, {
+    categories: category === 'hd' || category === 'cdrom' ? [category] : [],
+    onSmall: async (path, name) => {
+      small = await persistAs(path, name, category);
+      return small.ok ? small.path : null;
+    },
+  });
+  if (!out.handled) return undefined;
+  const s = small as PersistOutcome | null;
+  if (s && !s.ok) showNotification(`'${file.name}' ${s.reason}`, 'error');
   return out.path;
 }
 
@@ -534,7 +577,9 @@ async function probeAs(
   path: string,
   name: string,
   order: MediaTypeId[],
-  opts: { quiet: boolean; inArchive?: boolean },
+  // stated: validated as the kind strictly (MEDIA_TYPES[id].validate), as a
+  // section's own Add does, not as an upload of no stated kind.
+  opts: { quiet: boolean; inArchive?: boolean; stated?: boolean },
 ): Promise<FileOutcome | null> {
   for (const id of order) {
     // Half a Lisa ROM is never a disk, though the permissive hd probe would
@@ -544,7 +589,9 @@ async function probeAs(
       if (chip) return { stored: false, reason: loneChipReason(chip), severity: 'error' };
     }
     const descriptor = MEDIA_TYPES[id];
-    const result = await validateUnstated(id, path, gsEval);
+    const result = opts.stated
+      ? await descriptor.validate(path, gsEval)
+      : await validateUnstated(id, path, gsEval);
     // This IS that kind of file, refused: say why and stop, rather than
     // letting the permissive hd probe store it as a disk image.
     if (result.reject) return { stored: false, reason: result.reject, severity: 'error' };
@@ -570,9 +617,14 @@ async function probeStaged(path: string, name: string, quiet: boolean): Promise<
   // archive is a VFS namespace, so its members are probed where they are
   // and only the first medium that validates is copied out: nothing else is
   // unpacked.
-  if (await stagedArchiveFormat(path))
+  const archive = await stagedArchiveFormat(path);
+  if (archive)
     return (
-      (await probeArchive(path, quiet)) ?? {
+      (await probeArchive(path, quiet)) ??
+      // A MacBinary file is one Mac file: a disk whose resource fork holds
+      // its block map (an NDIF) is no member alone, but the core reads the
+      // whole file as the disk (S1018-46), as the sections do.
+      (archive === 'bin' ? await probeAs(path, name, ['hd'], { quiet }) : null) ?? {
         stored: false,
         reason: 'has no mountable media inside',
         severity: 'warning',
@@ -589,10 +641,16 @@ async function probeStaged(path: string, name: string, quiet: boolean): Promise<
 }
 
 // Probe the members of the archive staged at `stagingPath` through its VFS
-// path: every file, in listing order, as any kind of medium, until one
-// validates.  Dot files (AppleDouble "._" sidecars, which some zips carry)
-// are never media.  Null when no member is a medium.
-async function probeArchive(stagingPath: string, quiet: boolean): Promise<FileOutcome | null> {
+// path: every file, in listing order, as the kinds of `order`, until one
+// validates (`stated`: as that kind strictly, for a section's own Add).
+// Dot files (AppleDouble "._" sidecars, which some zips carry) are never
+// media.  Null when no member is a medium.
+async function probeArchive(
+  stagingPath: string,
+  quiet: boolean,
+  order: MediaTypeId[] = ALL_ORDER,
+  stated = false,
+): Promise<FileOutcome | null> {
   let members: string[];
   try {
     members = await walkFiles(stagingPath);
@@ -607,7 +665,11 @@ async function probeArchive(stagingPath: string, quiet: boolean): Promise<FileOu
     if (!base || base.startsWith('.')) continue;
     // Stored under its member name, made safe for OPFS (an HFS-derived
     // name can carry ':').
-    const outcome = await probeAs(inner, opfsSafeName(base), ALL_ORDER, { quiet, inArchive: true });
+    const outcome = await probeAs(inner, opfsSafeName(base), order, {
+      quiet,
+      inArchive: true,
+      stated,
+    });
     if (!outcome) continue;
     // A refusal names the member it is about.
     if (!outcome.stored) return { ...outcome, reason: `holds '${base}', which ${outcome.reason}` };
@@ -640,6 +702,13 @@ async function persist(
   opts: { inArchive?: boolean; quiet?: boolean } = {},
 ): Promise<string | null> {
   const { inArchive = false, quiet = false } = opts;
+  // A hard disk or CD of more than LARGE_IMPORT_BYTES is stored compressed,
+  // as a UDIF, however it arrived (docs/user/disks-and-images.md §2.1): a
+  // member of an archive, a gzip or MacBinary file added to a section, a
+  // file under the size the streamed import takes.  One rule for every way
+  // in; it used to depend on the size of the file as uploaded.
+  const compact = await compactTarget(sourcePath, descriptor.id);
+  if (compact) return persistCompact(sourcePath, originalName, descriptor, opts);
   const finalName = descriptor.nameFn ? descriptor.nameFn(originalName, info) : originalName;
   const targetDir = info?.persistDir ?? descriptor.persistDir;
   // files.cp does not create parent directories, and the category dirs are
@@ -708,8 +777,66 @@ async function persist(
   const cardId = info?.cardId as string | undefined;
   const cardFor = descriptor.id === 'prom' ? 'PCI expansion ROM' : 'Video ROM';
   const shown = cardId ? `${originalName} (${cardFor} for '${cardId}')` : originalName;
-  if (!quiet) showNotification(`${shown} added`, 'info');
+  // Stored beside another file of its name ("name 2.ext"): say the name it
+  // has now, which is the one the lists show.
+  const storedName = finalPath.split('/').pop() ?? finalName;
+  const renamed = !same && storedName !== finalName ? ` as '${storedName}'` : '';
+  if (!quiet) showNotification(`${shown} added${renamed}`, 'info');
   return finalPath;
+}
+
+// Whether the disk at `path`, stored as `id`, is one to store compressed:
+// a hard disk or CD whose decoded disk is over LARGE_IMPORT_BYTES and that
+// is not a UDIF already.
+async function compactTarget(path: string, id: MediaTypeId): Promise<boolean> {
+  if (id !== 'hd' && id !== 'cdrom') return false;
+  const ident = await identifyFile(gsEval, path).catch(() => null);
+  if (!ident?.opens || ident.size <= LARGE_IMPORT_BYTES) return false;
+  return !ident.encoding.split('+').includes('udif');
+}
+
+// Store the disk at `sourcePath` as a UDIF in the category's directory
+// (files.convert reads it through any wrapper or archive it is in), under
+// the image's own name as .dmg.  The source is removed unless it is an
+// archive member.  The stored path, or null (said unless quiet).
+async function persistCompact(
+  sourcePath: string,
+  originalName: string,
+  descriptor: MediaTypeDescriptor,
+  opts: { inArchive?: boolean; quiet?: boolean },
+): Promise<string | null> {
+  const { inArchive = false, quiet = false } = opts;
+  const dir = descriptor.persistDir;
+  await gsEval('files.mkdir', [dir]);
+  const part = scratchPath(`${sanitizeName(originalName) || 'disk'}.dmg.part`);
+  try {
+    const st = await gsEval('files.convert', [sourcePath, part]);
+    if (!isGsObject(st)) {
+      if (!quiet) showNotification(`Could not store ${originalName}: ${gsErrorText(st)}`, 'error');
+      return null;
+    }
+    const { path: dest, same } = await uniquePath(dir, storedDmgName(originalName), {
+      sameAs: part,
+    });
+    if (!same && !gsOk(await gsEval('files.mv', [part, dest]))) {
+      if (!quiet) showNotification(`Failed to save ${originalName}`, 'error');
+      return null;
+    }
+    if (!inArchive) await rmPath(sourcePath);
+    bumpImagesRevision();
+    const { bytes_in: bytesIn, stored_bytes: storedBytes } = st as {
+      bytes_in?: number;
+      stored_bytes?: number;
+    };
+    if (!quiet)
+      showNotification(
+        `${originalName}: ${formatSize(bytesIn ?? 0)} disk stored in ${formatSize(storedBytes ?? 0)}${storedAsSuffix(originalName, dest)}`,
+        'info',
+      );
+    return dest;
+  } finally {
+    await rmPath(part);
+  }
 }
 
 // What storing a file as one category came to: where it was stored, or why
