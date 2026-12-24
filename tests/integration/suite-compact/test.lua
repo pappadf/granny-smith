@@ -19,8 +19,11 @@
 --   classic-71-fd   Macintosh Classic, System 7.1 off the 1.4 MB Disk Tools
 --   classic-753-hd  Macintosh Classic, System 7.5.3 off a SCSI hard disk
 --   se-checkpoint   the SE's checkpoint round trip
+--   plus-restart, se-restart, classic-restart
+--                   Special > Restart from the 6.0.8 Finder comes back
+--                   (the 68000's prefetch across RESET)
 --
--- Every row asserts the machine and ROM ids, reaches the Finder, opens the
+-- The boot rows assert the machine and ROM ids, reaches the Finder, opens the
 -- first item of the Apple menu ("About the Finder" before System 7, "About
 -- This Macintosh" under it, which names the model) and matches it.
 
@@ -196,6 +199,66 @@ mac.row("se-checkpoint", function()
     mac.check("goldens/se-608-fd-about.png")
     mac.report_perf("suite-compact/se-checkpoint", machine.scheduler.instr_count)
 end)
+
+-- ---- plus-restart, se-restart, classic-restart --------------------------------
+-- Special > Restart from the System 6.0.8 Finder.  The System's restart code
+-- runs `RESET; JMP (A0)` out of the system heap, A0 = the ROM's restart entry;
+-- RESET brings the ROM overlay back over that RAM, and only the 68000's
+-- prefetch (the JMP opcode is latched before the pulse) gets the CPU to the
+-- ROM.  Without it the core fetched a ROM word in place of the JMP: the Plus
+-- looped on illegal instructions in RAM with the overlay still on, the SE and
+-- Classic bombed (ID = 10).  The shutdown ejects the floppy; the row
+-- reinserts it and requires the Finder again.  Done once in each 68000
+-- executor, the predecoded one and the switch core.  The single-disk 6.0.8
+-- image, not the 800K set: the set's System restarts through other code.
+local sys_608 = sys .. "System_6_0_8.dsk"
+
+-- The Finder is the current application (CurApName at $910 = "\6Finder").
+local function finder_current()
+    return machine.memory.peek.l(0x910) == 0x0646696E and machine.memory.peek.w(0x914) == 0x6465
+end
+
+local function restart_once(label, rom_id)
+    -- Pull down Special (menu title at x=180) and release on Restart.
+    machine.input.mouse.move(180, 10, "global")
+    mac.run_ticks(20)
+    machine.input.mouse.click(true)
+    mac.run_ticks(30)
+    machine.input.mouse.move(185, 107, "global")
+    mac.run_ticks(20)
+    machine.input.mouse.click(false)
+    mac.wait_until(function() return not machine.floppy.drive[0].present end, 1000000, 100000000,
+        F"${label}: floppy not ejected by Restart")
+    machine.scheduler.run(20000000)
+    -- The restarted ROM is waiting for a disk: PC in ROM, overlay off again.
+    local pc = machine.cpu.pc
+    assert(pc >= 0x400000 and pc < 0x500000, string.format("%s: PC $%X is not in ROM after Restart", label, pc))
+    assert(machine.memory.peek.l(0) ~= tonumber(rom_id, 16), F"${label}: ROM overlay still mapped at 0")
+    machine.floppy.drive[0].insert(sys_608)
+    mac.wait_until(finder_current, 5000000, 400000000, F"${label}: the Finder did not come back after Restart")
+    mac.wait_stable(300000000)
+end
+
+local function restart_row(label, model, rom, rom_id, ram)
+    mac.row(label, function()
+        local saved = predecode.enabled
+        machine.boot{model = model, ram = ram, rom = rom}
+        machine.floppy.drive[0].insert(sys_608)
+        mac.wait_until(finder_current, 5000000, 400000000, label .. ": the Finder never came up")
+        mac.wait_stable(300000000)
+        predecode.enabled = 1
+        restart_once(label .. " (predecoded)", rom_id)
+        predecode.enabled = 0
+        restart_once(label .. " (switch)", rom_id)
+        predecode.enabled = saved
+        mac.report_row("6.0.8", "builtin", "guest-restart reset-prefetch")
+        mac.report_perf("suite-compact/" .. label, machine.scheduler.instr_count)
+    end)
+end
+
+restart_row("plus-restart", "plus", rom_plus, "4d1f8172", 2048)
+restart_row("se-restart", "se", rom_se, "b2e362a8", 2048)
+restart_row("classic-restart", "classic", rom_classic, "a49f9914", 2560)
 
 mac.suite_done()
 quit()
