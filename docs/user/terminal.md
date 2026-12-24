@@ -117,7 +117,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `checkpoint.save "<file>"` | Save the whole machine to a file in storage |
 | `checkpoint.load "<file>"` | Restore it |
 | `checkpoint.auto = false` | Stop the automatic background checkpoints (`true` to resume) |
-| `recorder.start "/opfs/recordings/demo.mkv"`, `recorder.stop` | Record the screen and sound, as the toolbar's **Record** button ([Sound and video](sound-and-video.md) §5) |
+| `recorder.start "/opfs/recordings/demo.mkv"`, `recorder.stop` | Record the screen and sound, as the toolbar's **Record** button ([Sound and video](sound-and-video.md) §5); a name without a folder (`recorder.start "demo.mkv"`) goes to `/opfs/recordings` too |
 
 ### 3.4 Input, printing, network, logs
 
