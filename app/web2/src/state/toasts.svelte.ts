@@ -21,6 +21,9 @@ export interface Toast {
   severity: ToastSeverity;
   createdAt: number;
   actions?: ToastAction[];
+  // Wrap the message over several lines instead of cutting it at the edge
+  // (a drop summary naming each file it refused).
+  wrap?: boolean;
 }
 
 // A toast with actions stays this long: long enough to reach for a button.
@@ -54,6 +57,7 @@ export function showNotification(
   msg: string,
   severity: ToastSeverity = 'info',
   actions?: ToastAction[],
+  opts: { wrap?: boolean } = {},
 ): number {
   const now = Date.now();
   // Drop timestamps older than the spam window.
@@ -62,6 +66,7 @@ export function showNotification(
 
   const toast: Toast = { id: nextId++, msg, severity, createdAt: now };
   if (actions?.length) toast.actions = actions;
+  if (opts.wrap) toast.wrap = true;
 
   // Spam protection: if more than MAX_VISIBLE pushes happened inside the
   // trailing window, force the new toast into the queue even when active has
