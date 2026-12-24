@@ -569,8 +569,23 @@
     setWelcomeSlide('home');
   }
 
+  // A Start in progress: a second click (a double-click) built the machine
+  // again (E1-19).  Start is disabled meanwhile.
+  let starting = $state(false);
+
   async function onSubmit(e: Event) {
     e.preventDefault();
+    if (starting) return;
+    starting = true;
+    try {
+      await start();
+    } finally {
+      starting = false;
+    }
+  }
+
+  // Build and start the machine the form describes.
+  async function start() {
     if (!modelId || !romsForCurrentModel.length || !profile || !doc) {
       showNotification('Load a ROM first (drag it in, or use Load ROM)', 'warning');
       return;
@@ -605,7 +620,9 @@
     setWelcomeSlide('home');
   }
 
-  let canStart = $derived(!scanning && !!modelId && romsForCurrentModel.length > 0 && !!doc);
+  let canStart = $derived(
+    !scanning && !starting && !!modelId && romsForCurrentModel.length > 0 && !!doc,
+  );
 </script>
 
 {#snippet optionSelect(o: ConfigOption, id: string, value: string, set: (v: string) => void)}

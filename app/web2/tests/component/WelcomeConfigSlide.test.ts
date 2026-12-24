@@ -469,4 +469,14 @@ describe('WelcomeConfigSlide: navigation', () => {
     expect(boot.config.options.memory).toBe('4096');
     await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
   });
+
+  // E1-19: a double-click on Start built the machine twice.
+  it('a second Start while one is under way is ignored', async () => {
+    const c = await open('plus');
+    const form = c.querySelector('form') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
+    expect(fake.calls.filter((x) => x.path === 'machine.boot')).toHaveLength(1);
+  });
 });
