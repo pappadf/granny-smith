@@ -88,6 +88,7 @@ tree; right-click a row there and **Copy path** to get the name to type.
 | `files.archive.extract <archive> [dir]` | Unpack a `.sit`, `.cpt`, `.zip`, … |
 | `files.create <path> <kind> <size>` | Make a blank image: `hd` (`80mb`, `HD230SC`, `100m`; a `.dmg` name makes a compact UDIF), `floppy` (`400k`, `800k`, `720k`, `1440k`) or `profile` (data bytes, `4980736` for the 5 MB ProFile); then put it in a drive with its `insert` |
 
+A path that does not start with `/` starts at the current folder (`cd`).
 The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 `/tmp` is temporary and is lost when the page reloads.
 

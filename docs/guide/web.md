@@ -886,7 +886,9 @@ typed-dispatch and introspection surface.
 - **`files.cp(src, dst, [recursive])`** — copy, including *out of* an image into
   OPFS (backs copy-out and Save to computer…). **`files.rm(path)`** /
   **`files.mv(src, dst)`** — recursive remove / move, run worker-side so
-  WasmFS stays coherent (see Persistence above).
+  WasmFS stays coherent (see Persistence above); removing nothing is an
+  error. All three read a relative path against the current directory
+  (`files.cd`), as every VFS call does.
 - **`files.create(path, kind, size)`** — create a blank image file of a
   kind (`floppy`, `hd`, `profile`) holding `size` data bytes (a count, a
   drive model, or a size string); it inserts nothing. **`catalog.hd_models`** →
