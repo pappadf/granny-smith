@@ -152,8 +152,9 @@ export const machine: MachineState = $state({
   zoom: 200,
 });
 
-const ZOOM_MIN = 50;
-const ZOOM_MAX = 300;
+// The zoom's limits: the zoom buttons are disabled at them.
+export const ZOOM_MIN = 50;
+export const ZOOM_MAX = 300;
 
 // Whether the user has chosen a zoom.  Until they do, the display fits the
 // screen (fitZoom): the default 200 % cut off anything larger than a

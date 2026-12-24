@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { machine, setZoom } from '@/state/machine.svelte';
+  import { machine, setZoom, ZOOM_MIN, ZOOM_MAX } from '@/state/machine.svelte';
   import {
     layout,
     setPanelPos,
@@ -391,13 +391,13 @@
         {
           label: 'Zoom Out',
           icon: 'minus',
-          disabled: !isLive,
+          disabled: !isLive || machine.zoom <= ZOOM_MIN,
           action: () => setZoom(machine.zoom - 10),
         },
         {
           label: 'Zoom In',
           icon: 'plus',
-          disabled: !isLive,
+          disabled: !isLive || machine.zoom >= ZOOM_MAX,
           action: () => setZoom(machine.zoom + 10),
         },
       ]);
@@ -521,7 +521,7 @@
         class="tbtn"
         icon="minus"
         label="Zoom out"
-        disabled={!isLive}
+        disabled={!isLive || machine.zoom <= ZOOM_MIN}
         onclick={() => setZoom(machine.zoom - 10)}
       />
       <TextInput
@@ -537,7 +537,7 @@
         class="tbtn"
         icon="plus"
         label="Zoom in"
-        disabled={!isLive}
+        disabled={!isLive || machine.zoom >= ZOOM_MAX}
         onclick={() => setZoom(machine.zoom + 10)}
       />
     </div>
