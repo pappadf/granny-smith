@@ -14,7 +14,7 @@ local d0 = member_of(machine.cpu.meta.members(), "d0")
 assert(d0.kind == "attr", "d0 is an attribute")
 assert(d0.type.kind == "uint", "d0 type kind")
 assert(d0.type.presentation == "hex", "d0 presentation")
-assert(d0.type.width == 0, "d0 width")
+assert(d0.type.width == 4, "d0 width: 32 bits, a wider write is refused")
 assert(d0.type.enum == nil, "d0 has no enum table")
 assert(#d0.doc > 0, "d0 has a doc")
 

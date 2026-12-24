@@ -94,6 +94,20 @@ describe('the recorder store', () => {
     expect(recordingActions(['/opfs/recordings/a.mkv'])[1].disabled).toBe(false);
   });
 
+  it('a recording outside /opfs says it is in memory, and Download asks the core for it', async () => {
+    applyRecorderEvent(ev('started', { path: '/tmp/demo.mkv' }));
+    applyRecorderEvent(ev('stopped', { path: '/tmp/demo.mkv' }));
+    const t = toasts.active[0];
+    expect(t.msg).toBe(
+      'Recording saved: demo.mkv (in memory only: download it before closing the page)',
+    );
+    bridge.reply('files.download', true);
+    t.actions?.[0].action();
+    await vi.waitFor(() => expect(bridge.paths()).toContain('files.download'));
+    expect(downloadFiles).toHaveBeenCalledWith([]);
+    expect(toasts.active.some((x) => x.severity === 'error')).toBe(false);
+  });
+
   it('a stopped event with no recording running offers nothing', () => {
     applyRecorderEvent(ev('stopped'));
     expect(toasts.active).toHaveLength(0);

@@ -10,6 +10,7 @@ import {
   type ConsoleInput,
   type ConsoleInputHandlers,
 } from '@/components/panel-views/terminal/ConsoleInput';
+import { completionStatus } from '@codemirror/autocomplete';
 import { ConsoleHistory } from '@/lib/consoleHistory';
 import type { CompletionResult } from '@/bus/emulator';
 
@@ -155,6 +156,41 @@ describe('ConsoleInput keys', () => {
     key('Tab');
     await settle();
     expect(input.text()).toBe('shell.complete');
+  });
+
+  it('Tab takes the candidate highlighted in the popup', async () => {
+    type('machine.c');
+    completion = {
+      candidates: [
+        { text: 'config', kind: 'object', doc: '' },
+        { text: 'created', kind: 'attribute', doc: '' },
+        { text: 'cpu.', kind: 'object', doc: '' },
+      ],
+      span: { start: 8, end: 9 },
+      context: { method: null, argIndex: null, argName: null },
+    };
+    key('Tab');
+    await vi.waitFor(() => expect(completionStatus(input.view.state)).toBe('active'));
+    // The popup ignores keys for its first 75 ms (interactionDelay)
+    await new Promise((r) => setTimeout(r, 100));
+    key('ArrowDown');
+    key('ArrowDown');
+    key('Tab');
+    await settle();
+    expect(input.text()).toBe('machine.cpu.');
+    expect(completionStatus(input.view.state)).toBe(null);
+  });
+
+  it("logs nothing to the console for a key press (the bundled editor's debug line is stripped)", () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      type('x');
+      key('a');
+      input.view.contentDOM.dispatchEvent(new FocusEvent('focus'));
+      expect(log.mock.calls.filter((c) => c[0] === 'event:')).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('Ctrl+C without a selection interrupts', () => {

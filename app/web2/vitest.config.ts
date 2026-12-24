@@ -23,6 +23,10 @@ export default mergeConfig(
       include: ['tests/**/*.{test,spec}.{ts,svelte}'],
       setupFiles: ['./tests/setup.ts'],
       passWithNoTests: true,
+      // Through Vite's plugins, as the bundle has it: the editor's view
+      // module loses its debug console.log (vite.config.ts).  All of
+      // @codemirror, so its packages share one instance of the view
+      server: { deps: { inline: [/@codemirror\//] } },
     },
   }),
 );

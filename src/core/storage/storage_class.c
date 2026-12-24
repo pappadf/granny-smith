@@ -76,6 +76,17 @@ static bool destination_attached(const char *dst) {
     return io_leaf_destination_attached(dst);
 }
 
+// `path` made absolute against the current directory (`cd`), with `.` and
+// `..` resolved, in `buf` (VFS_PATH_MAX): the copy, move and remove methods
+// write through plain host calls, which would read a relative path against
+// the process's directory instead.  `path` itself when it is empty or does
+// not fit.
+static const char *files_abs_path(const char *path, char *buf) {
+    if (!path || !*path || vfs_normalise_path(path, buf, VFS_PATH_MAX) < 0)
+        return path;
+    return buf;
+}
+
 static int work_cp(io_leaf_t *j) {
     return shell_cp_to_host(j->a, j->b, j->flag, j->err, sizeof j->err);
 }
@@ -188,8 +199,9 @@ static void release_cached_mounts(const char *path) {
 }
 
 static DEF_METHOD(files_method_cp) {
-    const char *src = argv[0].s;
-    const char *dst = argv[1].s;
+    char src_abs[VFS_PATH_MAX], dst_abs[VFS_PATH_MAX];
+    const char *src = files_abs_path(argv[0].s, src_abs);
+    const char *dst = files_abs_path(argv[1].s, dst_abs);
     bool recursive = argc > 2 && argv[2].kind == VK_BOOL && argv[2].b;
     if (destination_attached(dst))
         return val_err("files.cp: '%s' is attached to a device (E_BUSY)", dst);
@@ -291,9 +303,15 @@ static DEF_METHOD(files_method_rm) {
     (void)self;
     (void)m;
     (void)argc;
-    const char *path = argv[0].s;
+    char abs[VFS_PATH_MAX];
+    const char *path = files_abs_path(argv[0].s, abs);
     if (files_path_is_protected(path))
         return val_err("files.rm: refusing to remove '%s'", path ? path : "(null)");
+    // Nothing there is an error, as for any rm: a mistyped name must not
+    // pass as removed.
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return val_err("files.rm: cannot remove '%s': %s", path, strerror(errno));
     release_cached_mounts(path);
     int rc = rm_tree(path);
     if (rc < 0)
@@ -310,8 +328,9 @@ static DEF_METHOD(files_method_mv) {
     (void)self;
     (void)m;
     (void)argc;
-    const char *src = argv[0].s;
-    const char *dst = argv[1].s;
+    char src_abs[VFS_PATH_MAX], dst_abs[VFS_PATH_MAX];
+    const char *src = files_abs_path(argv[0].s, src_abs);
+    const char *dst = files_abs_path(argv[1].s, dst_abs);
     if (!src || !*src || !dst || !*dst)
         return val_err("files.mv: expected (src, dst)");
     if (files_path_is_protected(src) || files_path_is_protected(dst))

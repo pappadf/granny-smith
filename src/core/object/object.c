@@ -1978,11 +1978,19 @@ static validate_status_t validate_slot(const typed_slot_t *s, const value_t *in,
         }
         // VK_INT ↔ VK_UINT with width fit + sign reinterpret.
         if ((s->kind == VK_UINT && in->kind == VK_INT) || (s->kind == VK_INT && in->kind == VK_UINT)) {
-            if (s->width && !value_fits_width(in, s->width)) {
+            // A script's integer is signed: into an unsigned slot it may be
+            // anything from the signed minimum (-1: all ones) up to the
+            // unsigned maximum (sr = 0x8000 fits two bytes).
+            bool fits = value_fits_width(in, s->width);
+            if (!fits && s->kind == VK_UINT && s->width && s->width < 8 && in->i >= 0)
+                fits = (uint64_t)in->i <= ((uint64_t)1 << (8 * s->width)) - 1;
+            if (s->width && !fits) {
                 if (in->kind == VK_INT)
-                    snprintf(err_buf, err_size, "= %" PRId64 " does not fit in %u bytes", in->i, s->width);
+                    snprintf(err_buf, err_size, "= %" PRId64 " does not fit in %u byte%s", in->i, s->width,
+                             s->width == 1 ? "" : "s");
                 else
-                    snprintf(err_buf, err_size, "= 0x%" PRIx64 " does not fit in %u bytes", in->u, s->width);
+                    snprintf(err_buf, err_size, "= 0x%" PRIx64 " does not fit in %u byte%s", in->u, s->width,
+                             s->width == 1 ? "" : "s");
                 return VALIDATE_ERR;
             }
             coerce_int_sign(out, s->kind, s->width);
@@ -2060,9 +2068,11 @@ static validate_status_t validate_slot(const typed_slot_t *s, const value_t *in,
         if ((s->kind == VK_INT || s->kind == VK_UINT) && s->width) {
             if (!value_fits_width(out, s->width)) {
                 if (out->kind == VK_INT)
-                    snprintf(err_buf, err_size, "= %" PRId64 " does not fit in %u bytes", out->i, s->width);
+                    snprintf(err_buf, err_size, "= %" PRId64 " does not fit in %u byte%s", out->i, s->width,
+                             s->width == 1 ? "" : "s");
                 else
-                    snprintf(err_buf, err_size, "= 0x%" PRIx64 " does not fit in %u bytes", out->u, s->width);
+                    snprintf(err_buf, err_size, "= 0x%" PRIx64 " does not fit in %u byte%s", out->u, s->width,
+                             s->width == 1 ? "" : "s");
                 return VALIDATE_ERR;
             }
         }

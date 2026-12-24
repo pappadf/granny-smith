@@ -22,7 +22,7 @@ things, and the only way to do some.
 | Keys | Does |
 |---|---|
 | **↑** / **↓** | Previous / next command from history |
-| **Tab** | Complete the command or path |
+| **Tab** | Complete the command or path; with a list of choices showing, take the highlighted one |
 | **Ctrl-L** | Clear the terminal |
 | **Ctrl-C** | Copy the selection; with nothing selected, interrupt the running command |
 | **Ctrl-F** (**⌘-F** on a Mac) | Find in the output (next, previous, match case) |
@@ -31,6 +31,12 @@ things, and the only way to do some.
 
 Right-click the output for **Copy**, **Copy output**, **Copy as commands**,
 **Copy value as JSON**, **Paste**, **Select all** and **Clear**.
+
+Pasting several lines puts them all in the input; **Enter** runs them in
+turn, as if each had been typed and entered, and stops at the first one
+that fails. A Lua block that spans lines (`for … do` up to its `end`) counts
+as one. So the output of **Copy as commands**, or an example of several
+lines from these pages, can be pasted back and run.
 
 ## 2. Finding your way
 
@@ -74,7 +80,7 @@ tree; right-click a row there and **Copy path** to get the name to type.
 | `ls [dir]`, `cd <dir>`, `pwd` | List, change and show the current folder |
 | `mkdir <dir>`, `cp <src> <dst>`, `mv <src> <dst>`, `rm <path>` | Make a folder; copy, move/rename, delete |
 | `cat <file>` | Print a file |
-| `files.list <path>` | List a folder, and also the inside of disk images and archives |
+| `files.list <path>` | List a folder, and also the inside of disk images and archives, as a table of name, kind, size, date and whether it opens as a folder |
 | `files.download <path>` | Download a file to your computer |
 | `files.identify <image>` | Say what a file is: whether it opens as a disk image (and why not), its archive and wrapper layers, size, floppy layout, partition map, Mac OS volumes (numbered as the machine numbers its partitions once attached, behind the GSDisk map when the disk has no driver), and which kinds of drive take it (`fits`) |
 | `files.partmap <image>` | Print a disk's partition map |
@@ -82,6 +88,7 @@ tree; right-click a row there and **Copy path** to get the name to type.
 | `files.archive.extract <archive> [dir]` | Unpack a `.sit`, `.cpt`, `.zip`, … |
 | `files.create <path> <kind> <size>` | Make a blank image: `hd` (`80mb`, `HD230SC`, `100m`; a `.dmg` name makes a compact UDIF), `floppy` (`400k`, `800k`, `720k`, `1440k`) or `profile` (data bytes, `4980736` for the 5 MB ProFile); then put it in a drive with its `insert` |
 
+A path that does not start with `/` starts at the current folder (`cd`).
 The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 `/tmp` is temporary and is lost when the page reloads.
 
@@ -110,7 +117,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `checkpoint.save "<file>"` | Save the whole machine to a file in storage (one saved into `/opfs/checkpoints/` is listed in the Checkpoints tab) |
 | `checkpoint.load "<file>"` | Restore it |
 | `checkpoint.auto = false` | Stop the automatic background checkpoints (`true` to resume) |
-| `recorder.start "/opfs/recordings/demo.mkv"`, `recorder.stop` | Record the screen and sound, as the toolbar's **Record** button ([Sound and video](sound-and-video.md) §5) |
+| `recorder.start "/opfs/recordings/demo.mkv"`, `recorder.stop` | Record the screen and sound, as the toolbar's **Record** button ([Sound and video](sound-and-video.md) §5); a name without a folder (`recorder.start "demo.mkv"`) goes to `/opfs/recordings` too |
 
 ### 3.4 Input, printing, network, logs
 

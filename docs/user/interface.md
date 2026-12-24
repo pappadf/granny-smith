@@ -117,7 +117,8 @@ display to resize it.
 - **MACHINE** lists the running machine's components (processor, memory,
   scheduler, screen, drives, serial ports, …); **EMULATOR** the emulator's
   own settings (speed, checkpoints, recorder, files, logs, …); **NETWORK**
-  the simulated AppleTalk network.
+  the simulated AppleTalk network. With no machine running, MACHINE says
+  so.
 - Expand a row with its arrow (or the arrow keys); press **Enter** or
   **F2** to edit or toggle the selected value. Read-only values cannot be
   edited.
