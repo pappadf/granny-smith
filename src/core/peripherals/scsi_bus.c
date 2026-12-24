@@ -469,7 +469,10 @@ uint64_t scsi_bus_await_data_out_req(scsi_t *scsi) {
 // The phase does NOT change here -- see bus.data_out_pending in
 // scsi_internal.h.  The command is done, so REQ drops; the target spends
 // SCSI_DATA_OUT_SETTLE_CYCLES preparing, and anything the initiator offers in
-// that window is offered with no REQ to meet it and is not transferred.
+// that window is offered with no REQ to meet it and is not transferred --
+// unless the initiator's chip holds the byte until REQ, as a 5380 does for
+// an armed DMA send (ncr5380_dack_write) and the 53C96 and MESH do for any
+// transfer: those wait (scsi_bus_await_data_out_req).
 void phase_data_out(scsi_t *scsi, int bytes) {
     assert(scsi->bus.phase == scsi_command);
 

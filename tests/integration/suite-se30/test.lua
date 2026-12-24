@@ -15,6 +15,8 @@
 --                    generic GS vROM (7.0.1, 8 MB)
 --   se30-75-hd       **SE/30 x 7.5**: prepared 7.5 image over SCSI —
 --                    absorbs se30-scsi's HD-boot coverage (16 MB)
+--   se30-75-hd-accel the 7.5 boot at a pinned accelerated 4x: System 7's
+--                    blind 5380 writes at "Faster" (E4-09, E3-08)
 --   se30-75-hd-addr32  the same boot in 32-bit mode (MODE32): the frame
 --                    buffer at the slot-$E base $FE000000
 --   se30-71-hd-addr32  7.1 + 32-bit enabler in 32-bit mode: the vSyncEnA
@@ -155,6 +157,35 @@ local function row_se30_75_hd()
     mac.report_perf("suite-se30/se30-75-hd", machine.scheduler.instr_count)
 end
 
+-- ---- se30-75-hd-accel --------------------------------------------------------
+-- The 7.5 boot at a pinned accelerated 4x (the web's "Faster" runs the SE/30
+-- at up to 8x).  System 7 writes through the GLUE's pseudo-DMA window blind,
+-- and the 5380 used to drop the bytes that reached it while the target was
+-- still settling into DATA OUT -- which, with the CPU accelerated, was the
+-- first bytes of every block: the volume was damaged and the boot failed
+-- (E4-09, E3-08).  A clean DSErrCode and the Finder are the assertion.
+local function row_se30_75_hd_accel()
+    -- The pacing is the host's and outlives the machine: put it back for the
+    -- rows after this one, pass or fail.
+    local mode0, speed0 = pacing.mode, pacing.speed
+    local ok, err = pcall(function()
+        machine.boot{model = "se30", ram = 16384, rom = vars.ROM}
+        machine.rtc.time = 3000000000
+        machine.scsi.bus.attach_hd(hd_75, 0)
+        pacing.mode = "accelerated"
+        pacing.speed = 4
+        machine.scheduler.run(300000000)
+        mac.wait_stable(2500000000)
+        local e = machine.debug.mac.globals.read("DSErrCode")
+        assert(e == 0, F"se30-75-hd-accel: DSErrCode ${e} (want 0)")
+        mac.check_ex("goldens/se30-7.5-512x342-finder.png", 0, 380, 20, 512)
+    end)
+    pacing.speed = speed0
+    pacing.mode = mode0
+    assert(ok, err)
+    mac.report_row("7.5", "builtin", "hd-boot scsi accelerated 4x")
+end
+
 -- ---- se30-75-hd-addr32 ------------------------------------------------------
 -- The 7.5 boot with the configuration's addressing option at 32-bit (MODE32
 -- on the image).  In 32-bit mode the Slot Manager puts the frame buffer at the
@@ -226,6 +257,13 @@ if mac.row_on("se30-75-hd") then
         mac.row("se30-75-hd", row_se30_75_hd)
     else
         echo("skip: se30-75-hd (7.5 prepared image not fetched)")
+    end
+end
+if mac.row_on("se30-75-hd-accel") then
+    if mac.have_media(hd_75) then
+        mac.row("se30-75-hd-accel", row_se30_75_hd_accel)
+    else
+        echo("skip: se30-75-hd-accel (7.5 prepared image not fetched)")
     end
 end
 if mac.row_on("se30-75-hd-addr32") then

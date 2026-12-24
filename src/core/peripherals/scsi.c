@@ -19,6 +19,7 @@
 #include "io_leaf.h"
 #include "log.h"
 #include "machine_profile.h"
+#include "memory.h"
 #include "object.h"
 #include "object_order.h"
 #include "platform.h"
@@ -1176,9 +1177,27 @@ static void write_cycle(scsi_t *scsi) {
 
 // A /DACK write cycle: the byte goes to the output-data register with the
 // REQ/ACK handshake (scsi_odr_auto_handshake_byte) -- taken only if the
-// target is asking for one.
+// target is asking for one, or, for an armed DMA send in DATA OUT, once the
+// target has settled and asks.
 void ncr5380_dack_write(scsi_t *scsi, uint8_t value) {
     write_cycle(scsi);
+    // In DMA send mode the chip takes a /DACK byte into its output latch and
+    // completes the handshake when the target asserts REQ (design manual
+    // S6.8.1): a byte written while the target is still settling into DATA
+    // OUT waits for it rather than being lost.  The wait is charged to the CPU
+    // as bus time, as the 53C96 model does (scsi_53c96.c push_data_out).
+    // Dropping it lost the first bytes of every blind pseudo-DMA write once
+    // an accelerated CPU reached the transfer inside the settle window, and
+    // the SCSI Manager padded the block with $EE and wrote it shifted.
+    // Only a byte the chip would transfer -- armed, in a matching phase --
+    // waits: A/UX's primer, written with TCR still on COMMAND, is dropped by
+    // the phase-match gate in scsi_odr_auto_handshake_byte as before.
+    if (scsi && scsi->chip5380 && (scsi->chip5380->reg.mr & MR_DMA) && scsi->chip5380->dma_write_armed &&
+        scsi->bus.phase == scsi_data_out && scsi_phase_match(scsi, false)) {
+        uint64_t wait = scsi_bus_await_data_out_req(scsi);
+        if (wait)
+            memory_io_penalty(wait > MEMORY_IO_PENALTY_MAX ? MEMORY_IO_PENALTY_MAX : (uint32_t)wait);
+    }
     scsi_odr_auto_handshake_byte(scsi, value);
 }
 

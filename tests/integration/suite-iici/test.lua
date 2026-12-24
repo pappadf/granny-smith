@@ -8,6 +8,8 @@
 --                   Finder + About This Macintosh (8 MB)
 --   iici-75-hd      **IIci x 7.5**: prepared 7.5 image over the MDU's
 --                   NCR 5380 (16 MB — see the row comment for why not 5)
+--   iici-75-hd-accel the 7.5 boot at a pinned accelerated 3x and 8x: System
+--                   7's blind 5380 writes at "Faster" (E3-08)
 --   iici-76-hd      **IIci x 7.6**: the second 7.6 consumer moved
 --                   here because the IIci is clean-ROM 32-bit; 7.6
 --                   selects 32-bit itself, so this row is also the
@@ -176,6 +178,40 @@ local function row_iici_75_hd()
     mac.check_ex("goldens/iici-7.5-640x480x1-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "rbv", "hd-boot 5380")
     mac.report_perf("suite-iici/iici-75-hd", machine.scheduler.instr_count)
+end
+
+-- ---- iici-75-hd-accel -------------------------------------------------------
+-- The same 7.5 boot at a pinned accelerated speed, 3x then 8x: the web's
+-- "Faster" setting, where the governor runs a 5380 machine at up to 8x.
+-- Every other row runs turbo, at the authentic CPI, so none of them executes
+-- guest code faster than the CPU clock -- and System 7's blind pseudo-DMA
+-- writes then reached the 5380 inside the target's DATA OUT settle window and
+-- lost their first bytes: every block written was shifted and padded with
+-- $EE, the SCSI Manager retried each write 16 times, and the Finder failed to
+-- launch with system error 41 (E3-08).  A clean DSErrCode and the Finder at
+-- both speeds is the assertion.
+local function row_iici_75_hd_accel()
+    -- The pacing is the host's and outlives the machine: put it back for the
+    -- rows after this one, pass or fail.
+    local mode0, speed0 = pacing.mode, pacing.speed
+    local ok, err = pcall(function()
+        for _, speed in ipairs({3, 8}) do
+            machine.boot{model = "iici", ram = 16384, video_card = "builtin_rbv_video", rom = vars.ROM}
+            machine.rtc.time = 3000000000
+            machine.scsi.bus.attach_hd(hd_75, 0)
+            pacing.mode = "accelerated"
+            pacing.speed = speed
+            machine.scheduler.run(300000000)
+            mac.wait_stable(2500000000)
+            local e = machine.debug.mac.globals.read("DSErrCode")
+            assert(e == 0, F"iici-75-hd-accel: DSErrCode ${e} at ${speed}x (want 0)")
+            mac.check_ex("goldens/iici-7.5-640x480x1-finder.png", 0, 440, 20, 640)
+        end
+    end)
+    pacing.speed = speed0
+    pacing.mode = mode0
+    assert(ok, err)
+    mac.report_row("7.5", "rbv", "hd-boot 5380 accelerated 3x 8x")
 end
 
 -- ---- iici-76-hd -------------------------------------------------------------
@@ -531,6 +567,13 @@ if mac.row_on("iici-75-hd") then
         mac.row("iici-75-hd", row_iici_75_hd)
     else
         echo("skip: iici-75-hd (7.5 prepared image not fetched)")
+    end
+end
+if mac.row_on("iici-75-hd-accel") then
+    if mac.have_media(hd_75) then
+        mac.row("iici-75-hd-accel", row_iici_75_hd_accel)
+    else
+        echo("skip: iici-75-hd-accel (7.5 prepared image not fetched)")
     end
 end
 if mac.row_on("iici-76-hd") then
