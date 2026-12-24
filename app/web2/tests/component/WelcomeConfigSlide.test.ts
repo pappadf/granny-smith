@@ -310,7 +310,8 @@ describe('WelcomeConfigSlide: storage', () => {
     await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('machine.disk'));
   });
 
-  it('a hard disk with no image is dropped at Start, with a notice; images go to their device', async () => {
+  // E4-13: kept as an empty bay, to mount into while the machine runs.
+  it('a hard disk with no image is an empty bay at Start, with a notice; images go to their device', async () => {
     const c = await open('plus');
     choose($(c, '#cfg-media-machine-scsi-bus-device-3')!, 'system7.iso');
     choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
@@ -319,11 +320,18 @@ describe('WelcomeConfigSlide: storage', () => {
     );
     await start(c);
     const boot = lastBoot();
-    expect(boot.config.storage).toEqual([{ bay: 'machine.scsi.bus.device[3]', type: 'cd' }]);
+    expect(boot.config.storage).toEqual([
+      { bay: 'machine.scsi.bus.device[0]', type: 'hd' },
+      { bay: 'machine.scsi.bus.device[3]', type: 'cd' },
+    ]);
     expect(boot.config.startup).toBeNull();
     expect(
-      [...toasts.active, ...toasts.queued].some((t) => t.msg.includes('no hard disk at')),
+      [...toasts.active, ...toasts.queued].some((t) =>
+        t.msg.includes('no disk in the hard disk at'),
+      ),
     ).toBe(true);
+    // Nothing is inserted into the empty bay.
+    expect(fake.calls.some((x) => x.path === 'machine.scsi.bus.device[0].insert')).toBe(false);
     await waitFor(() => {
       const attach = fake.calls.find((x) => x.path === 'machine.scsi.bus.device[3].insert');
       expect(attach?.args).toEqual(['/opfs/images/cd/system7.iso']);
