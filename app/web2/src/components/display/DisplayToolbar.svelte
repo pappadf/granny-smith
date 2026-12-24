@@ -91,7 +91,7 @@
           showNotification('Full screen blocked by the browser', 'warning'),
         ),
     }));
-    openContextMenu(items, r.left, r.bottom);
+    openContextMenu(items, r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
   // Note: layout.fullscreen is kept in sync with the browser's native
@@ -107,7 +107,7 @@
       checked: resolved.skin === s.id,
       action: () => setSkin(s.id),
     }));
-    openContextMenu(items, r.left, r.bottom);
+    openContextMenu(items, r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
   // Run/Pause icon flip.
@@ -249,7 +249,7 @@
           action: () => void setMicrophoneDevice(d.id),
         })),
     ];
-    openContextMenu(items, r.left, r.bottom);
+    openContextMenu(items, r.left, r.bottom, { anchor: btn });
   }
 
   // The record button: while recording, a red stop button; otherwise its
@@ -309,7 +309,7 @@
   function onRecordMenu(ev: MouseEvent) {
     ev.preventDefault();
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(recordItems(), r.left, r.bottom);
+    openContextMenu(recordItems(), r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
   function onRecordClick(ev: MouseEvent) {
@@ -479,7 +479,7 @@
 
   function onOverflowMenu(ev: MouseEvent) {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(overflowItems(), r.left, r.bottom);
+    openContextMenu(overflowItems(), r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 </script>
 
