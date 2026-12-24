@@ -728,12 +728,28 @@ static void afp_volume_space(const vol_t *v, bool afp21, uint32_t *out_free, uin
         LOG(2, "AFP: statvfs('%s') unavailable — reporting the fallback volume size", v->root);
     }
     uint64_t ceiling = afp21 ? AFP_VOL_SIZE_CEILING : AFP_VOL_SIZE_CEILING_20; // per negotiated version
-    if (total_bytes > ceiling)
-        total_bytes = ceiling;
-    if (free_bytes > ceiling)
-        free_bytes = ceiling;
+    afp_volume_space_fit(free_bytes, total_bytes, ceiling, out_free, out_total);
+}
+
+// Fit a host volume's free and total bytes under `ceiling`.  A host larger
+// than the ceiling is scaled down whole, so the share keeps its used
+// fraction: clamping free and total separately made both the ceiling on any
+// host with that much free space, and the Finder read the share as "0K in
+// disk" (E4-10).  Free stays a multiple of 512 bytes.
+void afp_volume_space_fit(uint64_t free_bytes, uint64_t total_bytes, uint64_t ceiling, uint32_t *out_free,
+                          uint32_t *out_total) {
     if (free_bytes > total_bytes)
         free_bytes = total_bytes;
+    if (total_bytes > ceiling) {
+        // free * ceiling / total without overflowing 64 bits: both below 2^32
+        // after the shift, as is the ceiling
+        unsigned shift = 0;
+        while ((total_bytes >> shift) > 0xFFFFFFFFull)
+            shift++;
+        uint64_t t = total_bytes >> shift, f = free_bytes >> shift;
+        free_bytes = t ? (f * ceiling / t) & ~(uint64_t)511 : 0;
+        total_bytes = ceiling;
+    }
     *out_free = (uint32_t)free_bytes;
     *out_total = (uint32_t)total_bytes;
 }
