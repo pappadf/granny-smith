@@ -136,6 +136,13 @@ interface PromIdentifyResult {
   reason?: string;
 }
 
+// A ROM file's size for a message: whole kilobytes as "128 KB", any other
+// size as a byte count ("100,000 bytes") -- never "97.65625 KB".
+export function romSizeText(bytes: number): string {
+  if (bytes % 1024 === 0) return `${bytes / 1024} KB`;
+  return `${String(bytes).replace(/\B(?=(\d{3})+$)/g, ',')} bytes`;
+}
+
 async function parseRomIdentify(gsEval: GsEval, path: string): Promise<RomIdentifyResult | null> {
   // rom.identify returns a native object (VK_MAP) — no inner JSON.parse.
   const r = await gsEval('machine.rom.identify', [path]);
@@ -222,7 +229,7 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
       if (!info?.recognised && info?.expected_size && info.size)
         return {
           valid: false,
-          reject: `looks like the ${info.expected_name}, but it is ${info.size / 1024} KB where that ROM is ${info.expected_size / 1024} KB — the dump is probably damaged`,
+          reject: `looks like the ${info.expected_name}, but it is ${romSizeText(info.size)} where that ROM is ${romSizeText(info.expected_size)} — the dump is probably damaged`,
         };
       if (!info?.recognised) return { valid: false };
       // A known ROM that fails its own checksum is never stored: its id is

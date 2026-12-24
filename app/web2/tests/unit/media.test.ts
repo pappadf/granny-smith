@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { MEDIA_TYPES, validateUnstated, type GsEval } from '@/lib/media';
+import { MEDIA_TYPES, romSizeText, validateUnstated, type GsEval } from '@/lib/media';
 import { VROMS_DIR } from '@/lib/opfsPaths';
 
 // The OPFS store is content-addressed for both media types: CPU ROMs are
@@ -125,6 +125,13 @@ describe('rom media descriptor — a cut-short dump', () => {
     expect(result.reject).toBe(
       'looks like the Macintosh Plus (Rev 3, Loud Harmonicas), but it is 64 KB where that ROM is 128 KB — the dump is probably damaged',
     );
+  });
+
+  it('a size that is not whole kilobytes is a byte count (E1-03)', () => {
+    expect(romSizeText(100000)).toBe('100,000 bytes');
+    expect(romSizeText(131088)).toBe('131,088 bytes');
+    expect(romSizeText(512)).toBe('512 bytes');
+    expect(romSizeText(128 * 1024)).toBe('128 KB');
   });
 });
 
