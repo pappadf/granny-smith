@@ -76,6 +76,11 @@ export function showNotification(
   return toast.id;
 }
 
+// Whether the toast `id` is still on screen or waiting in the queue.
+export function toastShown(id: number): boolean {
+  return toasts.active.some((t) => t.id === id) || toasts.queued.some((t) => t.id === id);
+}
+
 export function dismissToast(id: number): void {
   const idx = toasts.active.findIndex((t) => t.id === id);
   if (idx === -1) {

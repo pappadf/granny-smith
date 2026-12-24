@@ -51,7 +51,7 @@ import { micRingSlot } from './micRing';
 import { gsEval } from '@/bus/emulator';
 import { opfs } from '@/bus/opfs';
 import { machine } from './machine.svelte';
-import { showNotification } from './toasts.svelte';
+import { showNotification, toastShown } from './toasts.svelte';
 import { exposeDebug } from '@/lib/debugGlobal';
 import { findClass } from '@/lib/objectFind';
 
@@ -166,6 +166,9 @@ if (typeof window !== 'undefined') {
   }));
 }
 
+// The "no microphone" notice last shown (its toast id), 0 for none.
+let noMicNotice = 0;
+
 export function onAudioInState(active: boolean): void {
   const started = active && !microphone.guestActive;
   microphone.guestActive = active;
@@ -176,8 +179,12 @@ export function onAudioInState(active: boolean): void {
   // never connected. Say so. The connection stays a deliberate user act
   // (attaching a microphone because the guest asked would be exactly the
   // wrong default), but silence about it is not a defensible one.
-  if (started && !microphone.enabled && machine.audioIn) {
-    showNotification(
+  // Once at a time: a guest that opens sound input can switch the codec's
+  // input on and off several times in a row (Video Monitor did, and the
+  // notice stacked two or three times), and while one is on screen or
+  // queued a second says nothing new.
+  if (started && !microphone.enabled && machine.audioIn && !toastShown(noMicNotice)) {
+    noMicNotice = showNotification(
       'The Mac is recording, but no microphone is connected — click the microphone button in the toolbar',
       'warning',
     );
