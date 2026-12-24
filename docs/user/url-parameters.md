@@ -76,8 +76,9 @@ fd1=https://example.com/files/Games.sit/Dark%20Castle.img
 
 The archive is downloaded whole and the named member taken out (matched
 exactly, then ignoring case, then by a unique base name). An archive named
-with no member gives its first suitable file. Compressed `.gz` files and
-zip members are unpacked as they download.
+with no member gives its first suitable file: the first that is a medium
+of the parameter's kind (a read-me beside the disk is passed over).
+Compressed `.gz` files and zip members are unpacked as they download.
 
 ## 3. Configuration
 

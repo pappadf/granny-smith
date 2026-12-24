@@ -13,7 +13,7 @@
 // Each parameter value is fetched, one at a time (relative paths resolve
 // against the page origin), streamed to a scratch file of its own
 // (/opfs/upload/.scratch/<nonce>-url_<slot>), the named member (or, for a
-// bare archive, the first file / the found medium) taken out of a container,
+// bare archive, the first file of the slot's kind / the found medium) taken out of a container,
 // then persisted into /opfs/images/<category>/ the way an upload of that
 // kind is (upload.ts persistAs) and mounted from there.  The frontend owns
 // where media lives; the core no longer copies volatile paths into OPFS
@@ -70,6 +70,7 @@ import {
   canonicalParamName,
   planMediaFetch,
   findMember,
+  pickArchiveFile,
   MediaUrlError,
   decodeConfigParam,
   type MediaFetchPlan,
@@ -623,7 +624,7 @@ async function fetchAndPersist(
     if (imported !== false && typeof imported !== 'object') return imported;
     if (typeof imported === 'object') archive = imported.archive;
   }
-  const staged = await fetchAndStage(slot, url, archive);
+  const staged = await fetchAndStage(slot, url, category, archive);
   if (!staged) return undefined;
   try {
     if (category === 'hd' || category === 'cdrom') {
@@ -812,11 +813,11 @@ async function diskBytes(path: string): Promise<number | null> {
 // persisted path, or undefined (with a message) when the pair is not a ROM.
 // Both halves' scratch files are discarded on every exit.
 async function fetchRomPair(urlA: string, urlB: string): Promise<string | undefined> {
-  const a = await fetchAndStage('rom', urlA);
+  const a = await fetchAndStage('rom', urlA, 'rom');
   if (!a) return undefined;
   let b: { path: string; name: string } | null = null;
   try {
-    b = await fetchAndStage('rom2', urlB);
+    b = await fetchAndStage('rom2', urlB, 'rom');
     if (!b) return undefined;
     const name = `${a.name}+${b.name}`;
     const stored = await storeRomPair(a.path, b.path, name);
@@ -845,7 +846,7 @@ function fetchFailureText(e: unknown, url: string): string {
 // and the member taken out of it by the core's archive reader (peeler, through
 // files.archive.extract), whatever kind of archive it is; archive.org extracts
 // zip members itself.  A container fetched without a member path keeps the old
-// behaviour: a zip's first file, a Mac archive's found medium.  Returns the
+// behaviour: a zip's first file of `category`, a Mac archive's found medium.  Returns the
 // staged path and the name to store it under -- the caller discards it --
 // or null, with nothing left behind.  `downloaded` is the value's body
 // already staged (a Mac archive fetchAndImport left over): it is taken over,
@@ -853,6 +854,7 @@ function fetchFailureText(e: unknown, url: string): string {
 async function fetchAndStage(
   slot: string,
   url: string,
+  category: MediaTypeId,
   downloaded?: string,
 ): Promise<{ path: string; name: string } | null> {
   const label = slot.toUpperCase();
@@ -916,9 +918,9 @@ async function fetchAndStage(
       await rmPath(staged);
       if (!(await streamToOpfs(staged, body))) return null;
     } else if (archive === 'zip' || /\bzip/i.test(ct)) {
-      // A bare zip: its first file, as before member paths existed.
+      // A bare zip: its first file of the slot's kind.
       updateUrlFile(slot, { status: 'unpacking' });
-      if (!(await unpackArchive(slot, staged, plan.fileName, 'first'))) return null;
+      if (!(await unpackArchive(slot, staged, plan.fileName, { first: category }))) return null;
     } else if (archive) {
       await unpackArchive(slot, staged, plan.fileName, 'medium');
     }
@@ -958,9 +960,13 @@ function progressReporter(slot: string): (bytes: number) => void {
   };
 }
 
-// What to take out of an archive: the member a URL named, its first file (a
-// bare zip), or the medium files.find_media picks (a bare Mac archive).
-type ArchivePick = { member: string; plan: MediaFetchPlan } | 'first' | 'medium';
+// What to take out of an archive: the member a URL named, its first file of
+// a media kind (a bare zip), or the medium files.find_media picks (a bare
+// Mac archive).
+type ArchivePick =
+  | { member: string; plan: MediaFetchPlan }
+  | { first: MediaTypeId }
+  | 'medium';
 
 // Unpack the archive staged at `staged` (named `name`; zip, StuffIt, BinHex,
 // Compact Pro, MacBinary, tar -- whatever the core's reader identifies) and
@@ -991,10 +997,14 @@ async function unpackArchive(
       throw new MediaUrlError(e instanceof Error ? e.message : String(e));
     });
     let hit: string | null;
-    if (pick === 'first') {
-      // A file's resource fork and Finder info come out as a "._" sidecar
-      // beside it (files.cp): never the file itself.
-      hit = names.find((n) => !(n.split('/').pop() ?? '').startsWith('._')) ?? null;
+    if ('first' in pick) {
+      // The first file of the slot's kind (a read-me beside the disk is
+      // passed over), checked as the slot's validator checks it.
+      const kind = MEDIA_TYPES[pick.first];
+      hit = await pickArchiveFile(names, async (n) => {
+        const v = await kind.validate(`${extractDir}/${n}`, gsEval);
+        return v.valid ? 'fits' : v.reject ? 'refused' : 'no';
+      });
       if (!hit) throw new MediaUrlError(`${name}: the zip is empty`);
     } else {
       hit = findMember(names, pick.member);
