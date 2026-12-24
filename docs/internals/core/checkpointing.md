@@ -501,6 +501,13 @@ Each machine owns a directory under `/opfs/checkpoints/`:
 
 - `<machine_id>` is 16 hex characters kept in `localStorage`
   (`app/web2/src/lib/machineId.ts`), rotated only by a "new machine" action;
+  a tab holds the Web Lock `gs-machine:<machine_id>-<created>` for as long
+  as it runs under that identity (`claimMachine`). A second tab of the
+  browser finds the lock taken and runs under an identity of its own, kept
+  in `sessionStorage` (so its reload resumes its own machine), and says so;
+  it is never offered, and cannot clear, another tab's autosave, and the
+  Checkpoints panel refuses to load or delete an autosave whose lock
+  another tab holds;
   `<created>` is a compact UTC timestamp, never parsed. The page calls
   `machine.register(id, created)` once at startup, before any image is
   opened (`system_register_machine` -> `checkpoint_machine_set`); the

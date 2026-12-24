@@ -59,7 +59,7 @@ import { onDownloadChunk } from './download';
 // The audio-out worklet, bundled on its own (em_audio.c loads it).
 import gsAudioWorkletUrl from '@/audio/gsAudio.worklet.ts?worker&url';
 import { audioTargetLatencyFromQuery } from '@/audio/latency';
-import { getOrCreateMachine } from '@/lib/machineId';
+import { claimMachine } from '@/lib/machineId';
 import { routePrintLine, routeErrorLine, routeConsole, routeLogPrint } from './logSink';
 import { utf16ToUtf8, utf8ToUtf16 } from '@/lib/utf8';
 import { bridgeBusy } from '@/state/activity.svelte';
@@ -311,8 +311,16 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
 
   // Activate per-machine checkpoint directory before anything that opens
   // images. Matches app/web/js/main.js:81-83.
-  const id = getOrCreateMachine();
+  // Another tab of this browser may hold the stored machine: this one then
+  // runs under an identity of its own (lib/machineId.ts claimMachine), so it
+  // is not offered, and cannot clear or overwrite, the other tab's state.
+  const { identity: id, shared } = await claimMachine();
   await gsEval('machine.register', [id.id, id.created]);
+  if (shared)
+    showNotification(
+      'The emulator is already open in another tab. This tab runs a separate machine with its own saved state, and leaves the other tab’s alone.',
+      'warning',
+    );
 
   // Resolve the public ready signal — the console (and anyone else
   // who needs the bridge live) is awaiting this.

@@ -39,6 +39,20 @@ automatic checkpoint along with the machine. To come back to it later, use
 A page opened from a link with a `rom=` parameter boots that link's
 machine instead and does not ask.
 
+**Two tabs.** Each browser tab runs its own machine. If the emulator is
+already open in another tab, the new tab says so and starts without that
+tab's machine: it does not offer to resume it, and nothing it does (Start
+fresh included) changes the other tab's saved state. The new tab keeps an
+automatic checkpoint of its own, which a reload of that tab resumes. The
+Checkpoints panel (§4) lists the other tab's autosave too, but will not
+load or delete it while that tab runs it.
+
+**Camera and microphone.** When a machine saved with the camera or the
+microphone connected (an AV Macintosh) is resumed, the emulator connects
+them again if the browser already lets the page use them; otherwise a
+message asks you to click **Connect camera** / **Connect microphone** in
+the toolbar.
+
 ## 3. Recent machines
 
 The Home screen lists up to eight machines you have started, under
