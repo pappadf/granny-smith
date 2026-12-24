@@ -14,6 +14,7 @@ const { machine, markSchedulerChosen, _resetSchedulerChoiceForTests } =
   await import('@/state/machine.svelte');
 const { debug } = await import('@/state/debug.svelte');
 const { images } = await import('@/state/images.svelte');
+const { printer } = await import('@/state/printer.svelte');
 
 // The reconcile's first step reads the machine's id: its request marks that
 // the reconcile ran.
@@ -272,6 +273,21 @@ describe('one post-boot reconciliation, every path', () => {
     expect(bridge.calls.find((c) => c.path === 'pacing.mode')?.args).toEqual(['paced']);
   });
 
+  // E5-11: a new machine's status bar offered the previous machine's
+  // printed document.
+  it("a new machine drops the previous machine's printed document", async () => {
+    se30();
+    printer.document = {
+      printer: 'LaserWriter',
+      name: '00004-Macintosh_HD.pdf',
+      title: 'Macintosh HD',
+      pages: 1,
+      url: 'blob:old',
+    };
+    await reconcileUiWithMachine('boot');
+    expect(printer.document).toBeNull();
+  });
+
   it('a restore of the same model keeps the Debug layout; another model resets it', async () => {
     se30();
     await reconcileUiWithMachine('boot');
@@ -342,6 +358,13 @@ describe('one post-boot reconciliation, every path', () => {
       bay: 'machine.floppy.drive[0]',
       drive: 0,
     };
+    printer.document = {
+      printer: 'LaserWriter',
+      name: '00004-Macintosh_HD.pdf',
+      title: 'Macintosh HD',
+      pages: 1,
+      url: 'blob:old',
+    };
     bridge.reset();
     bridge.reply('machine.shutdown', true);
     bridge.reply('checkpoint.clear', true);
@@ -355,6 +378,8 @@ describe('one post-boot reconciliation, every path', () => {
     expect(machine.mmuKind).toBe('none');
     expect(machine.drives).toEqual({ hd: false, fd: false, cd: false });
     expect(images.mounted).toEqual({});
+    // The last printed document went with the machine (E5-11)
+    expect(printer.document).toBeNull();
     expect(toasts.active.map((t) => t.msg)).toContain('Machine shut down');
   });
 

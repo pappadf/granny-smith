@@ -91,12 +91,18 @@
             ? `Print failed: ${printer.error}`
             : '',
   );
-  // Right-click on an ImageWriter's item: its settings, in the SYSTEM tab.
+  // Right-click on an ImageWriter's item: its settings, in the SYSTEM tab
+  // (the serial printer's, or the AppleTalk ImageWriter's).
   function printerMenu(ev: MouseEvent, name: string): void {
-    if (!name.startsWith('ImageWriter')) return;
+    const path = name.startsWith('ImageWriter')
+      ? 'machine.printer'
+      : name === 'AppleTalk ImageWriter'
+        ? 'machine.appletalk.printer'
+        : '';
+    if (!path) return;
     ev.preventDefault();
     openContextMenu(
-      [{ label: 'Printer settings', action: () => revealInSystem('machine.printer') }],
+      [{ label: 'Printer settings', action: () => revealInSystem(path) }],
       ev.clientX,
       ev.clientY,
     );

@@ -28,6 +28,7 @@
 #include "log.h"
 #include "memory.h"
 #include "mmu.h"
+#include "monitor_catalog.h"
 #include "nubus.h"
 #include "object.h"
 #include "rtc.h"
@@ -122,6 +123,8 @@ typedef struct dafb_params {
     uint8_t sense;
 } dafb_params_t;
 
+static bool dafb_monitor_grays(uint8_t sense);
+
 // Built by the engine (machine_build.h): the video with its VRAM and the
 // board's variant; its own nodes (machine.video) are its constructor's.
 static void *dafb_build_construct(struct object *self, const void *params, config_t *cfg) {
@@ -132,6 +135,7 @@ static void *dafb_build_construct(struct object *self, const void *params, confi
         LOG(0, "Error: out of memory constructing the built-in video");
         return NULL;
     }
+    dafb_set_mono(dafb, dafb_monitor_grays(p->sense)); // blue gun only on a mono monitor
     dafb_attach_scheduler(dafb, cfg->scheduler);
     dafb_attach_objects(dafb); // machine.video{,.framebuffer}
     dafb_set_version(dafb, p->video.version); // 3 on the Q950 (DAFB 3)
@@ -571,6 +575,18 @@ static const dafb_monitor_t k_dafb_monitors[] = {
     {"none",                0x7u                 },
     {NULL,                  0                    },
 };
+
+// Whether the monitor strapped as `sense` is monochrome (the catalog's
+// `grays`)
+static bool dafb_monitor_grays(uint8_t sense) {
+    for (const dafb_monitor_t *m = k_dafb_monitors; m->monitor; m++) {
+        if (m->sense == sense) {
+            const monitor_catalog_entry_t *c = monitor_catalog_find(m->monitor);
+            return c && c->grays;
+        }
+    }
+    return false;
+}
 
 // The table's rows a ROM can show: all of them, or the passive codes only.
 static bool dafb_monitor_at(bool passive_only, size_t i, const char **id, const char **monitor) {

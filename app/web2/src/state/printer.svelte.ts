@@ -125,8 +125,10 @@ export function closePrintedDocument(): void {
   printer.viewerOpen = false;
 }
 
-// For tests: back to a printer that has done nothing.
-export function _resetPrinterForTests(): void {
+// The machine went (shut down, or replaced by another): its printers and
+// their last document go with it, so the next machine's status bar does not
+// offer the old one's document.
+export function forgetPrinter(): void {
   if (printer.document) URL.revokeObjectURL(printer.document.url);
   printer.name = 'LaserWriter';
   printer.activity = 'idle';
@@ -136,4 +138,9 @@ export function _resetPrinterForTests(): void {
   printer.status = 'status: idle';
   printer.document = null;
   printer.viewerOpen = false;
+}
+
+// For tests: back to a printer that has done nothing.
+export function _resetPrinterForTests(): void {
+  forgetPrinter();
 }

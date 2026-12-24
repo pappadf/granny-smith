@@ -10,4 +10,6 @@ OMIT_STUBS   := shell memory debugger peripherals
 EXTRA_SRCS   := ../../../../src/machines/mdu/builtin_rbv_video.c
 # The display head checkpoint block the card saves
 EXTRA_SRCS += ../../../../src/core/peripherals/nubus/display.c
+# The monitor catalog: a monochrome monitor's grays (card_init)
+EXTRA_SRCS += ../../../../src/core/peripherals/monitor_catalog.c
 include ../../common.mk
