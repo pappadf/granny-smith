@@ -17,6 +17,8 @@
 --                    absorbs se30-scsi's HD-boot coverage (16 MB)
 --   se30-75-hd-accel the 7.5 boot at a pinned accelerated 4x: System 7's
 --                    blind 5380 writes at "Faster" (E4-09, E3-08)
+--   se30-hd-cd-startup the 7.5 disk boots, not the bootable CD beside it:
+--                    the startup-drive wait follows the startup bay (E4-09)
 --   se30-75-hd-addr32  the same boot in 32-bit mode (MODE32): the frame
 --                    buffer at the slot-$E base $FE000000
 --   se30-71-hd-addr32  7.1 + 32-bit enabler in 32-bit mode: the vSyncEnA
@@ -33,6 +35,8 @@ local disk_tools_71 = "../../data/systems/SSW-7.1-1.4M/Disk Tools.img"
 local sys_701 = "../../data/systems/System_7_0_1.image"
 local hd_75 = "../../data/systems/system_7_5_0_77mb_mode32_24ac.img"
 local hd_71 = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
+-- A bootable CD (its own System 7.5.1) for the startup-device row
+local cd_mactest = "../../data/apps/mactest_pro_68k_feb_1996.iso"
 
 -- ---- se30-nomedia -----------------------------------------------------------
 -- With no media the ROM finds no startup device and draws the floppy "?" icon
@@ -186,6 +190,31 @@ local function row_se30_75_hd_accel()
     mac.report_row("7.5", "builtin", "hd-boot scsi accelerated 4x")
 end
 
+-- ---- se30-hd-cd-startup ------------------------------------------------------
+-- "Start up from" the hard disk with a bootable CD in the drive (E4-09): the
+-- IIx-family ROM reads block 0 of each SCSI ID once, the power-on UNIT
+-- ATTENTION fails that read on the disk, and only the Start Manager's
+-- startup-drive wait retries it.  The RTC is built with that wait off (PRAM
+-- $01 bit 7) so a disk-less machine does not stall 20 s; a medium in the
+-- startup bay before the first instruction turns it back on.  Without it the
+-- CD's System 7.5.1 booted instead of the disk's 7.5.  The second boot is the
+-- other half: a floppy-only machine keeps the wait off.
+local function row_se30_hd_cd_startup()
+    machine.boot{model = "se30", ram = 16384, rom = vars.ROM}
+    machine.rtc.time = 3000000000
+    machine.scsi.bus.attach_hd(hd_75, 0)
+    machine.scsi.bus.device[3].insert(cd_mactest)
+    assert(machine.rtc.pram.peek(1) & 0x80 == 0, "se30-hd-cd-startup: the startup-drive wait is still off with a disk in the startup bay")
+    machine.scheduler.run(300000000)
+    mac.wait_stable(2500000000)
+    local v = machine.debug.mac.globals.read("SysVersion")
+    assert(v == 0x0750, F"se30-hd-cd-startup: SysVersion ${v:04x}, want 0750 (the disk's 7.5, not the CD's 7.5.1)")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, "se30-hd-cd-startup: system error at startup")
+    machine.boot{model = "se30", ram = 16384, rom = vars.ROM}
+    assert(machine.rtc.pram.peek(1) & 0x80 ~= 0, "se30-hd-cd-startup: the startup-drive wait is on with no disk")
+    mac.report_row("7.5", "builtin", "startup device over a bootable CD")
+end
+
 -- ---- se30-75-hd-addr32 ------------------------------------------------------
 -- The 7.5 boot with the configuration's addressing option at 32-bit (MODE32
 -- on the image).  In 32-bit mode the Slot Manager puts the frame buffer at the
@@ -264,6 +293,13 @@ if mac.row_on("se30-75-hd-accel") then
         mac.row("se30-75-hd-accel", row_se30_75_hd_accel)
     else
         echo("skip: se30-75-hd-accel (7.5 prepared image not fetched)")
+    end
+end
+if mac.row_on("se30-hd-cd-startup") then
+    if mac.have_media(hd_75) and mac.have_media(cd_mactest) then
+        mac.row("se30-hd-cd-startup", row_se30_hd_cd_startup)
+    else
+        echo("skip: se30-hd-cd-startup (7.5 image or the MacTest Pro CD not fetched)")
     end
 end
 if mac.row_on("se30-75-hd-addr32") then
