@@ -5,7 +5,8 @@
 //
 //   - `?speed=` is the host's pacing setting: it reaches the core before
 //     anything boots (the `pacing` object needs no machine), and every machine
-//     the page then builds runs under it.
+//     the page then builds runs under it.  Without one, the page starts in
+//     Faster, the pacing a machine gets by default.
 //   - The page's picture of the screen follows the machine that is running:
 //     the display announces its geometry when it is attached, so a second
 //     machine with another screen size, and a third back at the first size,
@@ -88,6 +89,22 @@ test("?speed= reaches the core before a machine, and the machine runs under it",
   await boot(page, "se30");
   expect(await enumAt(page, "machine.scheduler.mode")).toBe("turbo");
   expect(await enumAt(page, "pacing.mode")).toBe("turbo");
+});
+
+// Without ?speed= the page starts in the pacing the next machine gets --
+// Faster -- rather than the core's paced default: Home used to show Real
+// and the machine then started in Faster (E8-12).
+test("before the first machine the pacing is the one a machine starts in", async ({
+  page,
+}) => {
+  test.setTimeout(3 * 60 * 1000);
+  await gotoWeb2(page);
+  await expect
+    .poll(async () => enumAt(page, "pacing.mode"), { timeout: 30_000 })
+    .toBe("accelerated");
+  await stageOpfsFile(page, ROM_OPFS, ROM);
+  await boot(page, "se30");
+  expect(await enumAt(page, "machine.scheduler.mode")).toBe("accelerated");
 });
 
 test("the screen follows each machine the page builds", async ({ page }) => {
