@@ -536,3 +536,26 @@ export function configWarnings(profile: MachineProfile, doc: ConfigDocument): st
     out.push('This machine has no built-in video. It will start with no screen.');
   return out;
 }
+
+// The hard disks of configuration `doc` as a URL's hdN= counts them: in the
+// tree's bus and unit order (the running machine's bays are listed so), the
+// startup disk moved first.  Only devices on a bus of `profile`'s tree.
+export function orderedHardDisks(profile: MachineProfile, doc: ConfigDocument): StorageDevice[] {
+  // A device's place in the tree: bus index, then unit index within it.
+  const place = (d: StorageDevice): number[] => {
+    for (const [i, bus] of profile.storage.entries()) {
+      const j = bus.units.findIndex((u) => u.bay === d.bay);
+      if (j >= 0) return [i, j];
+    }
+    return [-1, -1];
+  };
+  const out = doc.storage
+    .filter((d) => d.type === 'hd' && place(d)[0] >= 0)
+    .sort((a, b) => {
+      const [pa, pb] = [place(a), place(b)];
+      return pa[0] - pb[0] || pa[1] - pb[1];
+    });
+  const i = doc.startup ? out.findIndex((d) => d.bay === doc.startup!.bay) : -1;
+  if (i > 0) out.unshift(...out.splice(i, 1));
+  return out;
+}

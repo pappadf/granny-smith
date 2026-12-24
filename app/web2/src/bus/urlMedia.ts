@@ -98,7 +98,7 @@ import {
   type BlankSpec,
 } from '@/lib/blankMedia';
 import { getProfile, type ConfigDocument, type MachineProfile, type StorageBus } from './profile';
-import { locateBay } from '@/lib/machineConfig';
+import { locateBay, orderedHardDisks } from '@/lib/machineConfig';
 import {
   attachHardDisk,
   bayAt,
@@ -331,21 +331,35 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   if (params.configInvalid)
     showNotification('The URL’s config= is not a configuration; booting the default', 'warning');
   const profile = await getProfile(chosen);
-  for (const hd of params.hardDisks) {
-    const blank = parseBlankValue(hd.url);
-    if (!blank) continue;
-    const n = parseInt(hd.slot.replace('hd', ''), 10);
-    const bus = profile ? hardDiskBus(profile, n) : null;
-    const plan: BlankPlan = bus
-      ? hardDiskBlankPlan(blank.spec, bus.blank_disks)
-      : { ok: false, reason: `${chosen} has no hard disk ${n + 1} to create a blank disk for` };
-    paths.set(hd.slot, await provideBlank(hd.slot, blank, plan, HD_DIR, hash));
-  }
   let config = urlConfig(profile, params);
   if (profile) {
     const applied = applyUrlConfig(profile, config, params.settings);
     config = applied.config;
     for (const w of applied.warnings) showNotification(`${w}; booting without it`, 'warning');
+  }
+  // With a config= or a storage=, hdN= is that configuration's N-th hard
+  // disk (as attached below), blank ones too -- not the default's.
+  const ownStorage = !!params.config || params.settings.storage !== null;
+  const ownDisks =
+    ownStorage && profile && config && Array.isArray(config.storage)
+      ? orderedHardDisks(profile, config as unknown as ConfigDocument)
+      : null;
+  for (const hd of params.hardDisks) {
+    const blank = parseBlankValue(hd.url);
+    if (!blank) continue;
+    const n = parseInt(hd.slot.replace('hd', ''), 10);
+    const own = ownDisks?.[n];
+    const bus = !profile
+      ? null
+      : ownDisks
+        ? own
+          ? (locateBay(profile, own.bay)?.bus ?? null)
+          : null
+        : hardDiskBus(profile, n);
+    const plan: BlankPlan = bus
+      ? hardDiskBlankPlan(blank.spec, bus.blank_disks)
+      : { ok: false, reason: `${chosen} has no hard disk ${n + 1} to create a blank disk for` };
+    paths.set(hd.slot, await provideBlank(hd.slot, blank, plan, HD_DIR, hash));
   }
   const booted = await gsEval('machine.boot', {
     model: chosen,
@@ -372,7 +386,6 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   // With a config= or a storage=, the N-th hard disk is that configuration's
   // (its startup disk first): a link that puts the disk on another bus (a
   // G3's ATA, not its default SCSI ID 0) gets it there.
-  const ownStorage = !!params.config || params.settings.storage !== null;
   const configured = ownStorage ? await configuredHardDisks(config ?? {}) : null;
   for (const hd of params.hardDisks) {
     const p = paths.get(hd.slot);
@@ -963,10 +976,7 @@ function progressReporter(slot: string): (bytes: number) => void {
 // What to take out of an archive: the member a URL named, its first file of
 // a media kind (a bare zip), or the medium files.find_media picks (a bare
 // Mac archive).
-type ArchivePick =
-  | { member: string; plan: MediaFetchPlan }
-  | { first: MediaTypeId }
-  | 'medium';
+type ArchivePick = { member: string; plan: MediaFetchPlan } | { first: MediaTypeId } | 'medium';
 
 // Unpack the archive staged at `staged` (named `name`; zip, StuffIt, BinHex,
 // Compact Pro, MacBinary, tar -- whatever the core's reader identifies) and
