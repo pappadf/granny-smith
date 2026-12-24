@@ -10,6 +10,7 @@ import type { MachineConfig } from './types';
 import {
   machine,
   resetDriveActivity,
+  resetCheckpointState,
   defaultSchedulerMode,
   isSchedulerChosen,
   setSchedulerMode,
@@ -320,6 +321,7 @@ export async function forgetMachine(): Promise<void> {
   machine.auxCpus = [];
   machine.drives = { hd: false, fd: false, cd: false };
   resetDriveActivity();
+  resetCheckpointState();
   clearMounts();
   images.fdDriveCount = -1;
   // No digitizer and no audio input any more: the host camera and

@@ -520,10 +520,11 @@ instruction), and
 the buffer; the I/O worker writes it to `state.checkpoint.tmp` in 1 MB
 chunks and renames it over `state.checkpoint`, so the file is always
 complete or absent. Completion is the `checkpoint_saved` event, failure
-`checkpoint_failed`. While a publish is in flight the buffer is the
+`checkpoint_failed` (the page toasts once per run of failures and the CP
+light stays red, its tooltip saying why, until a save works). While a publish is in flight the buffer is the
 worker's: an autosave that comes due is skipped and counted.
 `checkpoint.snapshot` waits for a publish in flight, saves and waits for its
-own; `checkpoint.load`, `checkpoint.clear`, `files.rm` and `files.mv` wait
+own, and answers false when that publish failed; `checkpoint.load`, `checkpoint.clear`, `files.rm` and `files.mv` wait
 for a publish in flight first. Without the worker (`--io=sync`, the unit
 suites) the write runs inline.
 

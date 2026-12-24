@@ -11,6 +11,11 @@ background about every 15 seconds, and again when you switch to another
 browser tab. The **CP** light in the status bar flashes each time; hover
 over it to see when the last one was taken.
 
+If an automatic checkpoint cannot be saved (the browser's storage is full,
+or the machine's memory is too large to copy), a message says so once, and
+the **CP** light stays red until a checkpoint works again; its tooltip
+gives the reason. Until then a reload resumes an older state.
+
 A checkpoint holds the machine's memory and devices, and the changes the
 Mac has made to its disks. It is stored in the browser, in
 `/opfs/checkpoints/`.

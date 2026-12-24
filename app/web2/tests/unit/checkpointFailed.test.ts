@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  machine,
   noteCheckpointFailed,
+  resetCheckpointState,
   setCheckpointSaved,
   CHECKPOINT_FAILURE_REPEAT_MS,
 } from '@/state/machine.svelte';
@@ -32,6 +34,27 @@ describe('autosave failure toast', () => {
   it('a save that works ends the run: the next failure is said at once', () => {
     expect(noteCheckpointFailed('x', 1000)).toBe(true);
     setCheckpointSaved(12);
+    expect(noteCheckpointFailed('x', 2000)).toBe(true);
+  });
+
+  // E7-09: the toast goes; the failure stays on the CP light until a save
+  // works, and a machine that goes takes its checkpoint state with it.
+  it('keeps the failure until a save works, even when the toast is quiet', () => {
+    noteCheckpointFailed('out of memory', 1000);
+    expect(machine.checkpointFailed).toBe('out of memory');
+    expect(noteCheckpointFailed('the file could not be written', 2000)).toBe(false);
+    expect(machine.checkpointFailed).toBe('the file could not be written');
+    setCheckpointSaved(3);
+    expect(machine.checkpointFailed).toBeNull();
+  });
+
+  it('a machine that goes takes its last save and its failure with it', () => {
+    setCheckpointSaved(3);
+    noteCheckpointFailed('x', 1000);
+    resetCheckpointState();
+    expect(machine.checkpoint).toBeNull();
+    expect(machine.checkpointFailed).toBeNull();
+    // and the next machine's first failure is said
     expect(noteCheckpointFailed('x', 2000)).toBe(true);
   });
 });

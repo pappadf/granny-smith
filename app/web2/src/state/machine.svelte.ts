@@ -75,6 +75,10 @@ interface MachineState {
   // duration. null until the first save after page load; the status bar
   // flashes its CP glyph on each push and shows this in the tooltip.
   checkpoint: { at: number; ms: number } | null;
+  // The last automatic checkpoint failed, and why (the core's words); null
+  // once one succeeds.  The CP light says so in its tooltip, so a failure
+  // stays visible after its one toast has gone.
+  checkpointFailed: string | null;
   scheduler: SchedulerMode;
   // Caps Lock latch. Caps Lock is a mechanically locking key on the emulated
   // keyboards, and booting Copland D11E4 requires it latched across a
@@ -135,6 +139,7 @@ export const machine: MachineState = $state({
   driveActivity: { hd: 'idle', fd: 'idle', cd: 'idle' },
   drives: { hd: false, fd: false, cd: false },
   checkpoint: null,
+  checkpointFailed: null,
   scheduler: 'live',
   capsLock: false,
   cpuSpeed: 1,
@@ -255,6 +260,15 @@ export function setPerfStats(
 // identity re-fire even for back-to-back saves.
 export function setCheckpointSaved(ms: number): void {
   machine.checkpoint = { at: Date.now(), ms };
+  machine.checkpointFailed = null;
+  checkpointFailureToastAt = null;
+}
+
+// The machine is gone: its checkpoint times and failures are no longer the
+// running machine's (the CP light showed the previous machine's last save).
+export function resetCheckpointState(): void {
+  machine.checkpoint = null;
+  machine.checkpointFailed = null;
   checkpointFailureToastAt = null;
 }
 
@@ -268,6 +282,7 @@ let checkpointFailureToastAt: number | null = null;
 
 // Returns whether a toast was shown.
 export function noteCheckpointFailed(error: string, now = Date.now()): boolean {
+  machine.checkpointFailed = error || 'the state could not be saved';
   if (
     checkpointFailureToastAt !== null &&
     now - checkpointFailureToastAt < CHECKPOINT_FAILURE_REPEAT_MS
