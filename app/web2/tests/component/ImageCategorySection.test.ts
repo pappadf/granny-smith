@@ -182,6 +182,24 @@ describe('ImageCategorySection — eject of a floppy in use', () => {
     }
   });
 
+  // E4-10 #16: the question spoke of the Mac and ⌘E on a Lisa.
+  it('on a Lisa, speaks of the Lisa, not the Mac and ⌘E', async () => {
+    machine.status = 'running';
+    machine.mmuKind = 'lisa_segment';
+    try {
+      await eject();
+      await waitFor(() => expect(dialogs.current?.kind).toBe('confirm'));
+      const q = dialogs.current as { message: string; resolve: (ok: boolean) => void };
+      expect(q.message).toMatch(/The Lisa may be using/);
+      expect(q.message).not.toMatch(/Mac|⌘E/);
+      dialogs.current = null;
+      q.resolve(false);
+    } finally {
+      machine.status = 'no-machine';
+      machine.mmuKind = 'none';
+    }
+  });
+
   it('ejects without asking when no machine is running', async () => {
     machine.status = 'no-machine';
     await eject();
