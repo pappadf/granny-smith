@@ -143,6 +143,11 @@ struct checkpoint {
     // the open part's end, or the end of the blocks section.
     uint64_t pos;
     uint64_t end;
+    // Read side: where the FILE really stands.  A seek only moves `pos`;
+    // the FILE follows at the next read (cp_sync), so a seek no read
+    // follows costs nothing and a short forward one stays in the stdio
+    // buffer.
+    uint64_t fpos;
     // The description and files sections: where each starts and its size
     // (both sides; the writer fills them in as it writes them)
     uint64_t desc_off, desc_size;
@@ -304,6 +309,47 @@ static void cp_ensure_write_part(checkpoint_t *cp) {
 
 // === Reading ===
 
+// A forward seek of at most this many bytes is read through the stdio buffer
+// rather than sought.  musl's fseek (the wasm build's) drops the read buffer,
+// so the read after every seek refills all CHECKPOINT_STDIO_BUFFER_BYTES of
+// it from the file; a walk over a disk's records -- one per 512-byte block
+// -- sought once per record and so read the megabyte after each one.
+#define CP_SEEK_READ_MAX ((uint64_t)CHECKPOINT_STDIO_BUFFER_BYTES)
+
+// How many times a reader moved its FILE with a seek (process-wide; see
+// checkpoint_read_seek_count).
+static uint64_t g_read_seeks = 0;
+
+uint64_t checkpoint_read_seek_count(void) {
+    return g_read_seeks;
+}
+
+// Bring the FILE to the read position.
+static bool cp_sync(checkpoint_t *cp) {
+    if (cp->fpos == cp->pos)
+        return true;
+    if (cp->pos > cp->fpos && cp->pos - cp->fpos <= CP_SEEK_READ_MAX) {
+        uint8_t scratch[4096];
+        while (cp->fpos < cp->pos) {
+            size_t n = cp->pos - cp->fpos < sizeof scratch ? (size_t)(cp->pos - cp->fpos) : sizeof scratch;
+            size_t got = fread(scratch, 1, n, cp->file);
+            cp->fpos += got;
+            if (got != n)
+                break; // past the file's end: the read that follows fails
+        }
+        if (cp->fpos == cp->pos)
+            return true;
+    }
+    g_read_seeks++;
+    if (fseeko(cp->file, (off_t)cp->pos, SEEK_SET) != 0) {
+        LOG(0, "Error: cannot seek to offset %llu in checkpoint", (unsigned long long)cp->pos);
+        cp->error = true;
+        return false;
+    }
+    cp->fpos = cp->pos;
+    return true;
+}
+
 // Read `len` bytes from the read position, bounded by the region's end.
 // Returns true on success (else flags the checkpoint).
 static bool cp_in(checkpoint_t *cp, void *data, size_t len) {
@@ -315,7 +361,13 @@ static bool cp_in(checkpoint_t *cp, void *data, size_t len) {
         cp->error = true;
         return false;
     }
-    if (len && fread(data, 1, len, cp->file) != len) {
+    if (len == 0)
+        return true;
+    if (!cp_sync(cp))
+        return false;
+    size_t got = fread(data, 1, len, cp->file);
+    cp->fpos += got;
+    if (got != len) {
         LOG(0, "Error: checkpoint file is shorter than its index says");
         cp->error = true;
         return false;
@@ -333,21 +385,13 @@ static bool cp_skip(checkpoint_t *cp, uint64_t len) {
         cp->error = true;
         return false;
     }
-    while (len > 0) {
-        off_t step = len > (uint64_t)RLE_PIECE_BYTES ? (off_t)RLE_PIECE_BYTES : (off_t)len;
-        if (fseeko(cp->file, step, SEEK_CUR) != 0) {
-            cp->error = true;
-            return false;
-        }
-        len -= (uint64_t)step;
-        cp->pos += (uint64_t)step;
-    }
+    cp->pos += len;
     return true;
 }
 
-// Seek the read position to `off`, reading up to `end`
+// Move the read position to `off`, reading up to `end`
 static bool cp_seek(checkpoint_t *cp, uint64_t off, uint64_t end) {
-    if (off > (uint64_t)INT64_MAX || fseeko(cp->file, (off_t)off, SEEK_SET) != 0) {
+    if (off > (uint64_t)INT64_MAX) {
         LOG(0, "Error: cannot seek to offset %llu in checkpoint", (unsigned long long)off);
         cp->error = true;
         return false;
@@ -455,6 +499,9 @@ bool checkpoint_validate_records(checkpoint_t *cp) {
                 cp->error = true;
             }
             cp->block_no++;
+            // a disk is a record per block: tens of thousands of them
+            if ((cp->block_no & 0xfff) == 0)
+                checkpoint_busy_heartbeat();
         }
     }
     cp->cur_part = -1;
@@ -745,6 +792,8 @@ static int64_t rle_pull(void *ctx, uint8_t *buf, size_t cap) {
 // left over once `out` is full are skipped, so the stream stays aligned on
 // the next block.  Returns true on success.
 static bool rle_decode_stream(checkpoint_t *cp, uint64_t comp_size, uint8_t *out, size_t out_size) {
+    if (!cp_sync(cp))
+        return false;
     rle_pull_t p = {cp->file, comp_size};
     codec_dec_opts_t o = {.in.pull = rle_pull, .in.ctx = &p, .out_len = out_size};
     codec_dec_t *d = codec_dec_new(CODEC_GSRLE, &o, NULL);
@@ -761,6 +810,7 @@ static bool rle_decode_stream(checkpoint_t *cp, uint64_t comp_size, uint8_t *out
     }
     codec_dec_free(d);
     cp->pos += comp_size - p.left;
+    cp->fpos = cp->pos;
     if (rc != 1 || op != out_size)
         return false;
     return cp_skip(cp, p.left);
@@ -1269,7 +1319,7 @@ static bool read_index(checkpoint_t *cp, const char *filename) {
     cp->cur_part = -1;
     if (fseeko(cp->file, (off_t)cp->blocks_off, SEEK_SET) != 0)
         return false;
-    cp->pos = cp->blocks_off;
+    cp->pos = cp->fpos = cp->blocks_off;
     cp->end = cp->blocks_end;
     return true;
 }

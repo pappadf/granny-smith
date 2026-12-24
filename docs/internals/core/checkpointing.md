@@ -97,7 +97,18 @@ index         one entry per part: name (an object path), offset, size, flags
   freely, as long as its save and load change together.
 - Both kinds are read by streaming from the file through a 1 MB stdio
   buffer, records straight into place, so neither costs a second RAM-sized
-  buffer. A quick write's buffer starts at 8 MB and is kept between saves
+  buffer. The reader's seeks are lazy: skipping a payload or opening a part
+  only moves the read position, and the file follows at the next read --
+  forward by at most the buffer's size by reading through it, otherwise by
+  one `fseeko`. musl's `fseeko` (the wasm build's libc) throws the read
+  buffer away, so a reader that sought over every record re-read a megabyte
+  from OPFS per record, and a consolidated checkpoint (one record per
+  512-byte disk block) took minutes to load in the browser while glibc
+  hid it. `checkpoint_read_seek_count` counts the seeks the readers make;
+  the unit suite (`checkpoint`, `record_walk_does_not_seek_per_record`)
+  bounds it for a 20,000-record part. The framing walk
+  (`checkpoint_validate_records`) calls `checkpoint_busy_heartbeat` every
+  4,096 records. A quick write's buffer starts at 8 MB and is kept between saves
   (doubling while small, past 64 MB growing by a sixteenth); opening a
   checkpoint for reading frees a grown idle buffer first.
 
