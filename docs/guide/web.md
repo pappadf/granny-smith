@@ -1404,7 +1404,7 @@ follows only while the view is at the bottom. While a job runs longer than
 | Enter | submit, unless `shell.needs_continuation(text)` says the block continues (then a newline) |
 | Shift+Enter | newline |
 | ↑ / ↓ | history, on the first / last line |
-| Tab | completion: a lone candidate or a longer common prefix at once, else a popup of `shell.complete(line, cursor, true)` candidates coloured by kind, with their doc (the answer the command browser's sync asked for is reused while the text and cursor are unchanged) |
+| Tab | completion: a lone candidate or a longer common prefix at once, else a popup of `shell.complete(line, cursor, true)` candidates coloured by kind, with their doc (the answer the command browser's sync asked for is reused while the text and cursor are unchanged); with the popup showing, Tab (like Enter) takes the highlighted candidate |
 | Ctrl+C | copy a selection (input or output); otherwise interrupt |
 | Ctrl+L | clear the output |
 | Mod+F | find in the output |

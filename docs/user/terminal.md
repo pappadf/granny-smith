@@ -22,7 +22,7 @@ things, and the only way to do some.
 | Keys | Does |
 |---|---|
 | **↑** / **↓** | Previous / next command from history |
-| **Tab** | Complete the command or path |
+| **Tab** | Complete the command or path; with a list of choices showing, take the highlighted one |
 | **Ctrl-L** | Clear the terminal |
 | **Ctrl-C** | Copy the selection; with nothing selected, interrupt the running command |
 | **Ctrl-F** (**⌘-F** on a Mac) | Find in the output (next, previous, match case) |
