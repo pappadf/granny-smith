@@ -234,7 +234,11 @@
       {#if machine.drives.cd}
         <DriveLight label="CD" title="CD-ROM" activity={machine.driveActivity.cd} />
       {/if}
-      <DriveLight label="CP" title={cpTitle} activity={cpFlash ? 'write' : 'idle'} />
+      <!-- The bar also shows with no machine (an upload on Home): then there
+           is no checkpoint and no CPU engine to show. -->
+      {#if machine.status !== 'no-machine'}
+        <DriveLight label="CP" title={cpTitle} activity={cpFlash ? 'write' : 'idle'} />
+      {/if}
       <ToggleChip
         class="gs-statusbar__item sb-item sb-caps"
         pressed={machine.capsLock}
@@ -262,7 +266,7 @@
           <span class="label">{machine.mips.toFixed(1)} MIPS</span>
         </div>
       {/if}
-      {#if engineLabel}
+      {#if engineLabel && machine.status !== 'no-machine'}
         <button
           type="button"
           class="gs-statusbar__item gs-statusbar__button sb-item sb-engine"
@@ -371,12 +375,17 @@
     display: flex;
     align-items: stretch;
   }
+  /* A narrow window cuts the bar's tail off rather than wrapping its items
+     into lines that stick out above and below it. */
   .statusbar-left {
     flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
   }
   .statusbar-right {
     flex-direction: row-reverse;
+    min-width: 0;
+    overflow: hidden;
   }
   /* Items are plain text; only the buttons (the caps chip, the printed
      document) light up under the pointer. */
@@ -385,6 +394,16 @@
     align-items: center;
     gap: var(--gs-space-1);
     padding: 0 var(--gs-space-2);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  /* The description gives way first, with an ellipsis. */
+  .sb-desc {
+    display: block;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .gs-statusbar__button {
     cursor: pointer;

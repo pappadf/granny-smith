@@ -257,7 +257,7 @@ export async function prepareFreshMachine(): Promise<void> {
 // Shut the machine down.  machine.shutdown tears it down in the core, so no
 // machine is left -- nothing a later Load ROM or Add can be inserted into --
 // and its background checkpoint is discarded, so a reload offers no Resume:
-// the Shut down dialog says anything not saved in the guest is lost.  The
+// the Shut down dialog says so (state/powerConfirm.ts).  The
 // page then shows no machine, as at its first load.
 export async function shutdownEmulator(): Promise<void> {
   const res = await gsEval('machine.shutdown');
