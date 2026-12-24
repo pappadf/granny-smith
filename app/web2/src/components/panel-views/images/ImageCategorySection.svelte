@@ -103,6 +103,22 @@
     void refresh();
   });
 
+  // Media of this category a drive holds from outside the store (a CD
+  // inserted from an archive in /opfs/upload through the Filesystem tab):
+  // listed too, so they can be ejected here.  Only Eject is offered: the
+  // file is not the store's to rename or delete.
+  const outside = $derived(
+    Object.entries(images.mounted)
+      .filter(([p, info]) => info.kind === cat && !entries.some((e) => e.path === p))
+      .map(([p]): OpfsEntry => ({ name: p.split('/').pop() ?? p, path: p, kind: 'file' })),
+  );
+
+  // Where a medium from outside the store lies: the folder or archive that
+  // holds it, as the row's description.
+  function outsideDesc(entry: OpfsEntry): string {
+    return `in ${entry.path.split('/').slice(-2, -1)[0] ?? ''}`;
+  }
+
   // Mounted-state mirror, kept in state/images.svelte.ts. This view's own
   // insert/eject actions set it, and the core's floppy event clears a
   // floppy badge when the guest ejects the disk on its own.
@@ -175,6 +191,14 @@
       return;
     }
     const mounted = isMounted(entry);
+    if (outside.some((e) => e.path === entry.path)) {
+      openContextMenu(
+        [{ label: isRemovable ? 'Eject' : 'Unmount', action: () => unmount(entry) }],
+        ev.clientX,
+        ev.clientY,
+      );
+      return;
+    }
     const items: ContextMenuItem[] = [];
     if (cat === 'fd' || cat === 'hd' || cat === 'cd') {
       const verb = isRemovable ? (mounted ? 'Eject' : 'Insert') : mounted ? 'Unmount' : 'Mount';
@@ -281,7 +305,8 @@
       const r = await downloadRawImage(entry.path, (done, total) =>
         setActivityDetail(`${Math.round((100 * done) / total)} %`),
       );
-      if (!r.ok && r.error !== 'cancelled')
+      if (r.ok) showNotification(`Exported '${entry.name}' as a raw image`, 'info');
+      else if (r.error !== 'cancelled')
         showNotification(`Could not export '${entry.name}' as a raw image: ${r.error}`, 'error');
     } finally {
       endActivity();
@@ -400,7 +425,12 @@
   ondragleave={onDragLeave}
   ondrop={onDrop}
 >
-  <CollapsibleSection title={CATEGORY_LABELS[cat]} {open} {onToggle} count={entries.length}>
+  <CollapsibleSection
+    title={CATEGORY_LABELS[cat]}
+    {open}
+    {onToggle}
+    count={entries.length + outside.length}
+  >
     {#snippet actions()}
       <IconButton
         class="upload-btn"
@@ -414,7 +444,7 @@
     {/snippet}
     {#if loading && entries.length === 0}
       <Hint class="empty" inset="list">Loading…</Hint>
-    {:else if entries.length === 0}
+    {:else if entries.length === 0 && outside.length === 0}
       <Hint class="empty" inset="list">
         No {CATEGORY_LABELS[cat]} images. Drop a file here, or use the add button.
       </Hint>
@@ -425,6 +455,15 @@
           desc={romDesc[entry.path] || undefined}
           icon={iconForCategory(cat)}
           badge={busy[entry.path] ?? mountBadge(entry.path)}
+          onContextMenu={(ev) => onRowContext(entry, ev)}
+        />
+      {/each}
+      {#each outside as entry (entry.path)}
+        <ImageRow
+          name={entry.name}
+          desc={outsideDesc(entry)}
+          icon={iconForCategory(cat)}
+          badge={mountBadge(entry.path)}
           onContextMenu={(ev) => onRowContext(entry, ev)}
         />
       {/each}

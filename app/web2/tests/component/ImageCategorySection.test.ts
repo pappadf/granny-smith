@@ -189,3 +189,33 @@ describe('ImageCategorySection — eject of a floppy in use', () => {
     expect(dialogs.current).toBeNull();
   });
 });
+
+// E4-10 #17: a medium a drive holds from outside the store (a floppy or CD
+// inserted from an archive in /opfs/upload) is listed, to be ejected here.
+describe('ImageCategorySection — media from outside the store', () => {
+  it('lists what a drive holds from elsewhere, with Eject only', async () => {
+    images.mounted = {
+      '/opfs/upload/Games.sit/Lode Runner.dsk': {
+        kind: 'fd',
+        bay: 'machine.floppy.drive[0]',
+        drive: 0,
+      },
+    };
+    const items = await menuFor('Lode Runner.dsk');
+    expect(labelsOf(items)).toEqual(['Eject']);
+    expect(document.body.textContent).toContain('in Games.sit');
+  });
+});
+
+// E4-10 #12: the core's refusal names the bay and a SCSI command.
+describe('ejectRefusalText', () => {
+  it('says a locked disc in words', async () => {
+    const { ejectRefusalText } = await vi.importActual<typeof import('@/bus/media')>('@/bus/media');
+    expect(
+      ejectRefusalText('device[3].eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)'),
+    ).toBe('the Mac is using this disc. Eject it in the Mac (drag it to the Trash or press ⌘E)');
+    expect(ejectRefusalText('machine.scsi.bus.device[3].eject: no medium present')).toBe(
+      'no medium present',
+    );
+  });
+});
