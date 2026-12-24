@@ -61,8 +61,8 @@ The Lisa keyboard has no Control key. Ctrl is sent as the Apple
 input in Xenix.
 
 Alt is the Lisa's Option key, and backquote (`` ` ``) its `` ` ``/`~` key.
-The Lisa has no function keys, backslash (`\`), or keypad `*`, `+`, `/`
-and `=`. These keys are left to the browser, so
+Backslash (`\`, and `|` with Shift) types on the Lisa's `\`/`|` key.
+The Lisa has no function keys, or keypad `*`, `+`, `/` and `=`. These keys are left to the browser, so
 browser shortcuts on them still work: **F5 reloads the page** and ends the
 session. Save State first if you might press it.
 
