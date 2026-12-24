@@ -1355,7 +1355,14 @@ a CodeMirror 6 input, in
 [`ConsoleView.svelte`](../../app/web2/src/components/panel-views/terminal/ConsoleView.svelte)
 and [`ConsoleInput.ts`](../../app/web2/src/components/panel-views/terminal/ConsoleInput.ts).
 CodeMirror is code-split (dynamically imported when the console first
-mounts). The view is assembled from:
+mounts). `@codemirror/view` 6.44.1, the pinned version, logs every editor
+event to the browser console from `InputState.handleEvent`; a plugin in
+[`vite.config.ts`](../../app/web2/vite.config.ts)
+(`stripCodemirrorDebugLog`) removes that one statement as the module is
+bundled or pre-bundled, and `vitest.config.ts` runs `@codemirror` through
+Vite's plugins so the tests see the same module (`ConsoleInput.test.ts`
+checks a key press logs nothing). It is a no-op once the dependency no
+longer has the line. The view is assembled from:
 
 | Module | Does |
 |---|---|

@@ -181,6 +181,18 @@ describe('ConsoleInput keys', () => {
     expect(completionStatus(input.view.state)).toBe(null);
   });
 
+  it('logs nothing to the console for a key press (the bundled editor\'s debug line is stripped)', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      type('x');
+      key('a');
+      input.view.contentDOM.dispatchEvent(new FocusEvent('focus'));
+      expect(log.mock.calls.filter((c) => c[0] === 'event:')).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('Ctrl+C without a selection interrupts', () => {
     type('half typed');
     key('c', { ctrl: true });
