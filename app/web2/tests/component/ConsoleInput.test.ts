@@ -181,7 +181,7 @@ describe('ConsoleInput keys', () => {
     expect(completionStatus(input.view.state)).toBe(null);
   });
 
-  it('logs nothing to the console for a key press (the bundled editor\'s debug line is stripped)', () => {
+  it("logs nothing to the console for a key press (the bundled editor's debug line is stripped)", () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       type('x');

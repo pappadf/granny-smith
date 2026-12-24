@@ -124,7 +124,7 @@ describe('LogsView (table)', () => {
     await waitFor(() => expect(logViews.window).toBeNull());
   });
 
-  it('counts the new filter\'s rows while records keep arriving during its query', async () => {
+  it("counts the new filter's rows while records keep arriving during its query", async () => {
     const { container } = render(LogsView);
     await feed();
     const status = () => container.querySelector('.logs-status')?.textContent ?? '';

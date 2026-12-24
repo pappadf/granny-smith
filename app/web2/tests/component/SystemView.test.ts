@@ -262,7 +262,9 @@ describe('SystemView structure and values', () => {
     created = false;
     systemView.expanded = { machine: true };
     const { container } = render(SystemView);
-    await waitFor(() => expect(rowEl(container, 'machine')?.textContent).toContain('No machine running'));
+    await waitFor(() =>
+      expect(rowEl(container, 'machine')?.textContent).toContain('No machine running'),
+    );
     expect(rowEl(container, 'machine')?.getAttribute('aria-expanded')).toBeNull();
     expect(rowEl(container, 'machine.model')).toBeNull();
     expect(calls.some(([p]) => p === 'machine.meta.members')).toBe(false);
