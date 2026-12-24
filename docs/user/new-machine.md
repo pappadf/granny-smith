@@ -99,8 +99,9 @@ on the Plus).
 4. **Start up from** — the disk the Mac starts from (it sets the Startup
    Disk control panel), or **No default (search all drives)**. A startup
    floppy in the internal drive is always tried first, as on a real Mac.
-   A hard disk with no image is not attached, so it cannot be the startup
-   disk: until you choose its image this shows **No default** (on a Lisa
+   A hard disk with no image starts empty (mount an image into it from
+   the **Images** panel while the machine runs), so it cannot be the
+   startup disk: until you choose its image this shows **No default** (on a Lisa
    or Macintosh XL with an empty ProFile, that lets a startup floppy such
    as MacWorks boot).
    A disk image's Mac OS volumes are listed by name, one entry each

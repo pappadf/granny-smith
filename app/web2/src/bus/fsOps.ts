@@ -12,6 +12,7 @@ import { scratchPath } from '@/lib/opfsPaths';
 import { xferReadDisk } from './xfer';
 import { saveBlob } from '@/lib/saveBlob';
 import { formatSize } from '@/lib/format';
+import { encodeMacBinary, parseAppleDouble, sidecarRsrcSize } from '@/lib/macBinary';
 
 // Per-item progress hook (e.g. to drive the status-bar indicator).
 export type ProgressFn = (name: string, index: number, total: number) => void;
@@ -179,10 +180,53 @@ async function downloadOne(target: string): Promise<{ ok: boolean; rsrc: number 
       return { ok: true, rsrc };
     }
     saveOrThrow(await opfs.readFile(target), name);
-    return { ok: true, rsrc: 0 };
+    // A Mac file kept in OPFS (copied out of an image, or written to the
+    // Shared folder by the Mac) has its resource fork in a "._" sidecar the
+    // download leaves out: say so, as for a file inside an image.
+    return { ok: true, rsrc: sidecarRsrcSize(await readSidecar(target)) };
   } catch (err) {
     console.error('download failed', err);
     return { ok: false, rsrc: 0 };
+  }
+}
+
+// The AppleDouble sidecar of the OPFS file at `path`, or null when it has none.
+async function readSidecar(path: string): Promise<Uint8Array | null> {
+  try {
+    return new Uint8Array(await (await opfs.readFile(adSidecarPath(path))).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+// Download one Mac file as MacBinary (lib/macBinary.ts): its data fork,
+// resource fork and Finder info in one file, "<name>.bin".  A file inside an
+// image or archive is copied out to the scratch area first (files.cp writes
+// the data fork and an AppleDouble sidecar, as the copy-out does); a file in
+// OPFS is read with its sidecar.
+export async function downloadMacBinary(target: string): Promise<boolean> {
+  const name = basename(target) || 'download';
+  let from = target;
+  let scratch: string | null = null;
+  try {
+    if (isInImageSpace(target)) {
+      scratch = scratchPath(sanitizeName(name) || 'download');
+      if ((await gsEval('files.cp', [target, scratch])) !== true) return false;
+      from = scratch;
+    }
+    const data = new Uint8Array(await (await opfs.readFile(from)).arrayBuffer());
+    const sidecar = await readSidecar(from);
+    const forks = sidecar ? parseAppleDouble(sidecar) : null;
+    saveOrThrow(new Blob([encodeMacBinary(name, data, forks) as BlobPart]), `${name}.bin`);
+    return true;
+  } catch (err) {
+    console.error('MacBinary download failed', err);
+    return false;
+  } finally {
+    if (scratch) {
+      await opfs.delete(scratch).catch(() => {});
+      await opfs.delete(adSidecarPath(scratch)).catch(() => {});
+    }
   }
 }
 
@@ -287,7 +331,17 @@ export async function unpackArchive(path: string): Promise<{ ok: boolean; base: 
   const base = name.replace(/\.[^.]+$/, '') || name;
   let ok: boolean;
   try {
-    ok = (await gsEval('files.archive.extract', [path, `${parentDir}/${base}_unpacked`])) === true;
+    // A disk with no partition map (a floppy, a .moof, a bare volume) lists
+    // as one synthetic "partition1": browsing shows its files directly
+    // (bus/vfs.ts listDir), and so does the unpacked folder.
+    const top = await gsEval('files.list', [path]);
+    const lone =
+      Array.isArray(top) &&
+      top.length === 1 &&
+      (top[0] as { kind?: string }).kind === 'directory' &&
+      /^partition\d+$/i.test(String((top[0] as { name?: string }).name));
+    const from = lone ? `${path}/${(top[0] as { name: string }).name}` : path;
+    ok = (await gsEval('files.archive.extract', [from, `${parentDir}/${base}_unpacked`])) === true;
   } catch {
     ok = false;
   }

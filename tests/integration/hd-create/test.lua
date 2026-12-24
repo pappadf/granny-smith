@@ -51,6 +51,19 @@ assert(gs.try(function() return files.create(F"${vars.WORK_DIR}/what.img", "tape
 assert(gs.try(function() return files.create(F"${vars.WORK_DIR}/test_model.img", "hd", "HD20SC") end, false) == false, "an existing file was overwritten")
 assert(not gs.truthy(function() return files.path_exists(F"${vars.WORK_DIR}/hd800.img") end), "a refused create left a file")
 
+-- A known ROM is no disk, whatever its size (S1018-26): the 512 KB IIci ROM
+-- passes the 400 KB floor, and identify names it instead.
+local iici = files.identify("../../data/roms/iici-368cadfe.rom")
+assert(iici.opens, "the IIci ROM opens as raw sectors")
+assert(not gs.contains(iici.fits, "hd"), "the IIci ROM fits a hard disk")
+assert(not gs.contains(iici.fits, "cd"), "the IIci ROM fits a CD-ROM drive")
+assert(iici.rom == "Macintosh IIci ROM", F"identify does not name the ROM (got '${iici.rom}')")
+assert(iici.kind == "", "the IIci ROM is filed as a medium")
+-- A blank disk of the same size is still a hard disk.
+assert(files.create(F"${vars.WORK_DIR}/hd512k.img", "hd", 512 * 1024), "create failed for a 512K hard disk")
+assert(gs.contains(files.identify(F"${vars.WORK_DIR}/hd512k.img").fits, "hd"), "a blank 512K disk does not fit a hard disk")
+assert(files.identify(F"${vars.WORK_DIR}/hd512k.img").rom == "", "a blank disk is named a ROM")
+
 -- Test: hd_models prints the catalog one more time (smoke check).
 local _ = catalog.hd_models
 

@@ -48,7 +48,9 @@ intact on the way; expand it on the Mac with StuffIt Expander.
 
 1. On the Mac, drag the files onto the **Shared** volume.
 2. In the **Filesystem** panel, find them in `/opfs/shared`, right-click,
-   and choose **Save to computer…**.
+   and choose **Save to computer…**. For a Mac application, or any file
+   with a resource fork, choose **Save as MacBinary…**: a plain download
+   holds the data fork only (you are told when one is left out).
 
 Mac files keep their resource forks and Finder information (type,
 creator, icon position) in hidden companion files named `._<name>` next to

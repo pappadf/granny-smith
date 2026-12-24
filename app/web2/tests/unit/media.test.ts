@@ -260,3 +260,33 @@ describe('prom media descriptor', () => {
     expect(result.reject).toBeUndefined();
   });
 });
+
+// files.identify of a known ROM (S1018-26): the core says what it is and that
+// no drive takes it; the hard-disk and CD-ROM validates say so in words.
+describe('a ROM offered as a disk', () => {
+  const romFile: GsEval = async (evalPath: string) => {
+    expect(evalPath).toBe('files.identify');
+    return {
+      opens: true,
+      refusal: '',
+      archive: '',
+      floppy: '',
+      fits: [],
+      kind: '',
+      volumes: [],
+      rom: 'Macintosh IIci ROM',
+    };
+  };
+
+  it('is refused as a hard disk with the ROM named', async () => {
+    const r = await MEDIA_TYPES.hd.validate('/opfs/upload/iici.rom', romFile);
+    expect(r.valid).toBe(false);
+    expect(r.reject).toBe('is the Macintosh IIci ROM, not a disk: load it with Load ROM…');
+  });
+
+  it('is refused as a CD-ROM the same way', async () => {
+    const r = await MEDIA_TYPES.cdrom.validate('/opfs/upload/iici.rom', romFile);
+    expect(r.valid).toBe(false);
+    expect(r.reject).toContain('is the Macintosh IIci ROM');
+  });
+});
