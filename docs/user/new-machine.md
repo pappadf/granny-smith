@@ -71,7 +71,8 @@ Each drive has a menu:
 
 - **(no disk)** — leave it empty.
 - A disk you have loaded before that the drive can read (an 800K drive does
-  not list 1.4 MB disks).
+  not list 1.4 MB disks; a `.moof` disk is always listed) and that the other
+  drive does not have.
 - **Load image...** — pick a floppy image from your computer; it is stored
   and selected.
 - **Create blank image...** — a new, empty 800K or 1.4 MB floppy.

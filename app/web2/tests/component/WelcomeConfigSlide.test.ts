@@ -238,6 +238,32 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(labels($(c, '#cfg-media-machine-scsi-bus-device-0'))).toContain('hd1.img');
   });
 
+  // E1-21: S1018-27 for floppies.
+  it('a floppy image the other drive has is not offered', async () => {
+    const c = await open('plus');
+    choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
+    await waitFor(() => expect(labels($(c, '#cfg-fd1'))).not.toContain('Disk_Tools.dsk'));
+    expect(labels($(c, '#cfg-fd0'))).toContain('Disk_Tools.dsk');
+  });
+
+  // E6-09: a MOOF file is larger than the disk it holds.
+  it('an 800K drive offers a stored .moof disk, and a 1.4 MB raw one not', async () => {
+    const backend = new MockOpfs();
+    backend.addFile('/opfs/images/fd/Dark Castle.moof', 1_300_000);
+    const scan = backend.scanImages.bind(backend);
+    const sizes: Record<string, number> = {
+      'System_7.0_Install.dsk': 1440 * 1024,
+      'Disk_Tools.dsk': 800 * 1024,
+      'Dark Castle.moof': 1_300_000,
+    };
+    backend.scanImages = async (cat) =>
+      (await scan(cat)).map((e) => (cat === 'fd' ? { ...e, size: sizes[e.name] } : e));
+    setOpfsBackend(backend);
+    const c = await open('plus');
+    expect(labels($(c, '#cfg-fd0'))).toContain('Dark Castle.moof');
+    expect(labels($(c, '#cfg-fd0'))).not.toContain('System_7.0_Install.dsk');
+  });
+
   it('removing the startup disk moves the startup choice', async () => {
     const c = await open('iix');
     choose($(c, '#cfg-media-machine-scsi-bus-device-0')!, 'hd1.img');
