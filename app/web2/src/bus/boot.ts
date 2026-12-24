@@ -17,6 +17,7 @@ import {
   type AuxCpu,
 } from '@/state/machine.svelte';
 import { images, setMounted, clearMounts } from '@/state/images.svelte';
+import { forgetPrinter } from '@/state/printer.svelte';
 import { reapplyCameraSource } from '@/state/camera.svelte';
 import { reapplyMicrophoneSource } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
@@ -205,6 +206,8 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   // machine's drives (none, if that fails: no badge may claim a drive it
   // cannot name).
   images.fdDriveCount = -1;
+  // The last printed document was the previous machine's (E5-11).
+  forgetPrinter();
   if (origin === 'restore') {
     clearMounts();
     try {
@@ -322,6 +325,7 @@ export async function forgetMachine(): Promise<void> {
   resetDriveActivity();
   clearMounts();
   images.fdDriveCount = -1;
+  forgetPrinter();
   // No digitizer and no audio input any more: the host camera and
   // microphone streams stop.
   await reapplyCameraSource();
