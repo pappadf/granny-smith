@@ -1375,8 +1375,25 @@ static void floppy_class_life_load(void *self, checkpoint_t *cp) {
 static void floppy_class_life_reset(void *self) {
     floppy_reset((floppy_t *)self);
 }
-static const object_life_t floppy_class_life = {
-    .save = floppy_class_life_save, .load = floppy_class_life_load, .reset = floppy_class_life_reset};
+// The block checked before a restore tears the running machine down
+// (object_life_t.check): the same test floppy_load applies, on a copy, so a
+// file it would refuse is refused while the running machine is still there.
+static bool floppy_class_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)path;
+    (void)facts;
+    const floppy_params_t *p = params;
+    floppy_t *saved = calloc(1, sizeof *saved);
+    if (!saved)
+        return false;
+    checkpoint_load_prefix(cp, saved, floppy_t);
+    bool ok = !checkpoint_has_error(cp) && floppy_restored_state_valid(saved, p->type);
+    free(saved);
+    return ok;
+}
+static const object_life_t floppy_class_life = {.save = floppy_class_life_save,
+                                                .load = floppy_class_life_load,
+                                                .reset = floppy_class_life_reset,
+                                                .check = floppy_class_life_check};
 
 // One class per controller chip, over the same members: the IWM, the SWIM,
 // and (until their families carry their own controller cells) the drives

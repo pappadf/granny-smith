@@ -3,7 +3,14 @@
 // like any object; tests swap the backend via setOpfsBackend().
 
 import type { CheckpointEntry, ImageCategory, OpfsEntry, RomInfo } from './types';
-import { CHECKPOINT_DIR, SAVED_CHECKPOINT_DIR, ROMS_DIR, FDHD_DIR } from '@/lib/opfsPaths';
+import {
+  CHECKPOINT_DIR,
+  bufferHasCheckpointSignature,
+  SAVED_CHECKPOINT_DIR,
+  ROMS_DIR,
+  FDHD_DIR,
+} from '@/lib/opfsPaths';
+import { utcCompactStamp } from '@/lib/time';
 import {
   parseCheckpointDirName,
   formatCheckpointLabel,
@@ -168,7 +175,40 @@ export class BrowserOpfs implements OpfsBackend {
   async scanCheckpoints(): Promise<CheckpointEntry[]> {
     const own = await this.scanCheckpointDir(CHECKPOINT_DIR, false);
     const saved = await this.scanCheckpointDir(SAVED_CHECKPOINT_DIR, true).catch(() => []);
-    return [...own, ...saved];
+    const loose = await this.scanLooseCheckpoints(CHECKPOINT_DIR).catch(() => []);
+    return [...own, ...saved, ...loose];
+  }
+
+  // Checkpoint files saved straight into the folder (the Terminal's
+  // `checkpoint.save "/opfs/checkpoints/<name>"`): a file whose first bytes
+  // are a checkpoint's signature.  Self-contained, like the ones the user
+  // creates.
+  private async scanLooseCheckpoints(root: string): Promise<CheckpointEntry[]> {
+    const out: CheckpointEntry[] = [];
+    for (const e of await this.list(root)) {
+      if (e.kind !== 'file' || e.name.startsWith('.')) continue;
+      try {
+        const head = await (await this.readFile(e.path)).slice(0, 8).arrayBuffer();
+        if (!bufferHasCheckpointSignature(new Uint8Array(head))) continue;
+      } catch {
+        continue;
+      }
+      const at = e.mtime ? utcCompactStamp(new Date(e.mtime * 1000)) : '';
+      out.push({
+        path: e.path,
+        dirName: e.name,
+        id: '',
+        created: at,
+        label: e.name,
+        model: null,
+        ramBytes: 0,
+        sizeBytes: e.size ?? 0,
+        saved: true,
+        file: e.path,
+        savedAt: at || undefined,
+      });
+    }
+    return out;
   }
 
   private async scanCheckpointDir(root: string, saved: boolean): Promise<CheckpointEntry[]> {
@@ -184,11 +224,15 @@ export class BrowserOpfs implements OpfsBackend {
       const m = manifestMachine(manifest?.machine);
       let sizeBytes = 0;
       let hasState = false;
+      let stateMtime = 0;
       try {
         const dirEntries = await this.list(e.path);
         for (const f of dirEntries) {
           if (f.kind !== 'file') continue;
-          if (f.name === 'state.checkpoint') hasState = true;
+          if (f.name === 'state.checkpoint') {
+            hasState = true;
+            stateMtime = f.mtime ?? 0;
+          }
           const fileDir = await getDirAtPath(e.path);
           const fh = await fileDir.getFileHandle(f.name);
           const file = await fh.getFile();
@@ -201,6 +245,10 @@ export class BrowserOpfs implements OpfsBackend {
       // Start fresh): with nothing to load it is no row ("Autosave … · 0 B"
       // on a fresh profile).
       if (!hasState) continue;
+      // An autosave is rewritten every few seconds: its date is its latest
+      // save, which the directory's stamp (when the machine identity was
+      // made, usually when the page was opened) is not.
+      const savedAt = stateMtime ? utcCompactStamp(new Date(stateMtime * 1000)) : undefined;
       out.push({
         path: e.path,
         dirName: e.name,
@@ -212,11 +260,12 @@ export class BrowserOpfs implements OpfsBackend {
           manifest?.label ??
           (saved
             ? formatCheckpointLabel(parsed.created)
-            : formatCheckpointLabel(parsed.created).replace(/^Checkpoint/, 'Autosave')),
+            : formatCheckpointLabel(savedAt ?? parsed.created).replace(/^Checkpoint/, 'Autosave')),
         model: m?.model ?? null,
         ramBytes: m?.ramBytes ?? 0,
         sizeBytes,
         saved,
+        savedAt,
       });
     }
     return out;

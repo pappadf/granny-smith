@@ -5,6 +5,7 @@ import {
   checkpointCreatedToDate,
   manifestMachine,
   describeMachine,
+  droppedPointsText,
 } from '@/lib/checkpointMeta';
 
 describe('parseCheckpointDirName', () => {
@@ -79,5 +80,23 @@ describe('manifestMachine', () => {
     expect(describeMachine('Macintosh Plus', 4194304)).toBe('Macintosh Plus · 4 MB');
     expect(describeMachine('Macintosh Plus', 0)).toBe('Macintosh Plus');
     expect(describeMachine('Macintosh Plus', 2.5 * 1024 * 1024)).toBe('Macintosh Plus · 2.5 MB');
+  });
+});
+
+// E3-12: what a checkpoint load removed with the machine it replaced
+describe('droppedPointsText', () => {
+  it('is empty when there was nothing', () => {
+    expect(droppedPointsText({ breakpoints: 0, watchpoints: 0, logpoints: 0 })).toBe('');
+  });
+  it('names each kind with its count', () => {
+    expect(droppedPointsText({ breakpoints: 1, watchpoints: 0, logpoints: 0 })).toBe(
+      '1 breakpoint',
+    );
+    expect(droppedPointsText({ breakpoints: 2, watchpoints: 1, logpoints: 0 })).toBe(
+      '2 breakpoints and 1 watchpoint',
+    );
+    expect(droppedPointsText({ breakpoints: 2, watchpoints: 1, logpoints: 3 })).toBe(
+      '2 breakpoints, 1 watchpoint and 3 logpoints',
+    );
   });
 });

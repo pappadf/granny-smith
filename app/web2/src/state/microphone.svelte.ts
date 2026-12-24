@@ -566,7 +566,7 @@ export async function onAudioInInjected(path: string): Promise<void> {
 // Re-apply the user's microphone intent after a (re)boot: the audioin node
 // resets to `none` with the machine, while `microphone.enabled` is UI intent
 // that survives it. Called from initEmulator once capabilities are known.
-export async function reapplyMicrophoneSource(): Promise<void> {
+export async function reapplyMicrophoneSource(restored = false): Promise<void> {
   if (!machine.audioIn) {
     // The new machine has no audio input: drop the stream and the intent.
     if (microphone.enabled) await setMicrophoneEnabled(false);
@@ -576,5 +576,32 @@ export async function reapplyMicrophoneSource(): Promise<void> {
   if (microphone.enabled) {
     setConnected(true);
     await gsEval(`${await audioInPath()}.source`, ['host']);
+  } else if (restored) {
+    await reconnectRestoredMicrophone();
   }
+}
+
+// A restored machine whose microphone was connected when it was saved (its
+// source is `host` again, but a reloaded page starts with the toggle off,
+// so the guest found no microphone): connect it again when the browser already
+// lets this page use it, else say how to (a permission prompt needs a click).
+async function reconnectRestoredMicrophone(): Promise<void> {
+  const src = await gsEval(`${await audioInPath()}.source`);
+  if (src !== 'host') return;
+  let granted = false;
+  try {
+    const st = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
+    granted = st?.state === 'granted';
+  } catch {
+    // This browser cannot say: ask the user
+  }
+  if (granted) {
+    // (a device that fails now says so itself)
+    await setMicrophoneEnabled(true);
+    return;
+  }
+  showNotification(
+    'The microphone was connected when this machine was saved. Click “Connect microphone” in the toolbar to connect it again.',
+    'info',
+  );
 }

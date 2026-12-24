@@ -191,10 +191,16 @@
   // The bar's state: no machine reads as idle.
   const barState = $derived(machine.status === 'no-machine' ? 'idle' : machine.status);
 
-  const cpTitle = $derived(
+  const cpLast = $derived(
     machine.checkpoint
       ? `Last background checkpoint ${new Date(machine.checkpoint.at).toLocaleTimeString()} (${machine.checkpoint.ms.toFixed(1)} ms)`
       : 'Background checkpoint: none yet this session',
+  );
+  // A failed autosave stays visible here after its toast has gone.
+  const cpTitle = $derived(
+    machine.checkpointFailed
+      ? `Automatic checkpoints are failing (${machine.checkpointFailed}): a reload resumes an older state. ${cpLast}`
+      : cpLast,
   );
 </script>
 
@@ -243,7 +249,12 @@
       <!-- The bar also shows with no machine (an upload on Home): then there
            is no checkpoint and no CPU engine to show. -->
       {#if machine.status !== 'no-machine'}
-        <DriveLight label="CP" title={cpTitle} activity={cpFlash ? 'write' : 'idle'} />
+        <DriveLight
+          label="CP"
+          title={cpTitle}
+          activity={cpFlash ? 'write' : 'idle'}
+          failed={machine.checkpointFailed !== null}
+        />
       {/if}
       <ToggleChip
         class="gs-statusbar__item sb-item sb-caps"

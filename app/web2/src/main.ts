@@ -191,19 +191,29 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
       showConsole();
       void dumpDiagnostics('crash', reason);
     });
-    onEmulatorStall((reason) => {
+    // A stall while only known-long requests are pending (a checkpoint
+    // load, a file copy) is most likely a busy core: it gets the banner and
+    // the dump, but the page keeps pointer lock, full screen and the panel
+    // it shows until the stall has lasted STALL_TAKEOVER_LONG_S.
+    const STALL_TAKEOVER_LONG_S = 30;
+    onEmulatorStall((reason, longOnly) => {
       emulatorHealth.stalled = true;
       emulatorHealth.stallSince = performance.now() - 3_000;
       emulatorHealth.stallReason = reason;
       emulatorHealth.stalls++;
       ensureLagProbe();
-      showConsole();
+      let tookOver = !longOnly;
+      if (tookOver) showConsole();
       void dumpDiagnostics('stall', reason);
       // While it lasts: where the emulator thread is, every 5 s
       if (stallTimer) clearInterval(stallTimer);
       stallTimer = setInterval(() => {
         const s = Math.round((performance.now() - emulatorHealth.stallSince) / 1000);
         routePrintLine(`diag: still stalled after ${s} s: ${stallTrace()}`);
+        if (!tookOver && s >= STALL_TAKEOVER_LONG_S) {
+          tookOver = true;
+          showConsole();
+        }
       }, 5_000);
     });
     onEmulatorResume((ms) => {

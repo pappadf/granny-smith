@@ -578,6 +578,9 @@ static DEF_METHOD(files_method_path_size) {
     return val_uint(8, st.size);
 }
 
+// files.path_compare reads both files this many bytes at a time
+#define PATH_COMPARE_CHUNK ((size_t)1024 * 1024)
+
 // `files.path_compare(a, b)` — byte-for-byte comparison of two VFS files.
 // Returns -1 when they are identical, otherwise the offset of the first
 // difference (or of the end of the shorter file).  A fork-fidelity test that
@@ -597,13 +600,27 @@ static DEF_METHOD(files_method_path_compare) {
         return val_err("cannot open '%s': %s", argv[1].s, strerror(-rc));
     }
 
-    uint8_t buf_a[8192], buf_b[8192];
+    // Large reads, so a stored image under OPFS costs a few round trips per
+    // megabyte rather than one per 8 KB.  The whole compare is one
+    // synchronous request: every chunk bumps the heartbeat so the page's
+    // stall watch sees a busy core, not a dead one (E1-09).
+    const size_t chunk = PATH_COMPARE_CHUNK;
+    uint8_t *buf_a = malloc(chunk);
+    uint8_t *buf_b = malloc(chunk);
+    if (!buf_a || !buf_b) {
+        free(buf_a);
+        free(buf_b);
+        ba->close(fa);
+        bb->close(fb);
+        return val_err("out of memory comparing '%s' and '%s'", argv[0].s, argv[1].s);
+    }
     uint64_t offset = 0;
     int64_t diff = -1;
     for (;;) {
         size_t na = 0, nb = 0;
-        int ra = ba->read(fa, offset, buf_a, sizeof(buf_a), &na);
-        int rb = bb->read(fb, offset, buf_b, sizeof(buf_b), &nb);
+        checkpoint_busy_heartbeat();
+        int ra = ba->read(fa, offset, buf_a, chunk, &na);
+        int rb = bb->read(fb, offset, buf_b, chunk, &nb);
         if (ra < 0 || rb < 0) {
             diff = (int64_t)offset;
             break;
@@ -625,6 +642,8 @@ static DEF_METHOD(files_method_path_compare) {
             break; // both hit EOF with everything matched
         offset += (uint64_t)na;
     }
+    free(buf_a);
+    free(buf_b);
     ba->close(fa);
     bb->close(fb);
     return val_int(diff);
