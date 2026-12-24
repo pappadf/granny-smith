@@ -296,7 +296,7 @@ export async function setCameraEnabled(on: boolean): Promise<void> {
 // Re-apply the user's camera intent after a (re)boot: machine.cuda.i2c.digitizer
 // resets to `none` with the machine, while `camera.enabled` is UI intent
 // that survives it. Called from initEmulator once capabilities are known.
-export async function reapplyCameraSource(): Promise<void> {
+export async function reapplyCameraSource(restored = false): Promise<void> {
   if (!machine.videoIn) {
     // The new machine has no digitizer: drop the stream and the intent.
     if (camera.enabled) await setCameraEnabled(false);
@@ -306,5 +306,32 @@ export async function reapplyCameraSource(): Promise<void> {
   if (camera.enabled) {
     setConnected(true);
     await gsEval(`${await videoInPath()}.source`, ['host']);
+  } else if (restored) {
+    await reconnectRestoredCamera();
   }
+}
+
+// A restored machine whose camera was connected when it was saved (its
+// source is `host` again, but a reloaded page starts with the toggle off,
+// so the guest found no camera): connect it again when the browser already
+// lets this page use it, else say how to (a permission prompt needs a click).
+async function reconnectRestoredCamera(): Promise<void> {
+  const src = await gsEval(`${await videoInPath()}.source`);
+  if (src !== 'host') return;
+  let granted = false;
+  try {
+    const st = await navigator.permissions?.query({ name: 'camera' as PermissionName });
+    granted = st?.state === 'granted';
+  } catch {
+    // This browser cannot say: ask the user
+  }
+  if (granted) {
+    // (a device that fails now says so itself)
+    await setCameraEnabled(true);
+    return;
+  }
+  showNotification(
+    'The camera was connected when this machine was saved. Click “Connect camera” in the toolbar to connect it again.',
+    'info',
+  );
 }
