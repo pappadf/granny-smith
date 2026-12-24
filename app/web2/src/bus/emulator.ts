@@ -399,7 +399,7 @@ export function requestTooLarge(path: string, argsJson: string): string | null {
 
 // Paths that are legitimately long: the notice waits longer for them.
 const LONG_REQUEST =
-  /^(checkpoint\.|machine\.(boot|restart|\S*\.image\.export)|files\.images\[\d+\]\.export|files\.(cp|mv|import|export_raw|create|xfer_|udif_|convert|verify|archive\.|download$|ls|list|mkdir|cat))/;
+  /^(checkpoint\.|machine\.(boot|restart|\S*\.image\.export)|files\.images\[\d+\]\.export|files\.(cp|mv|import|export_raw|create|xfer_|udif_|convert|verify|archive\.|download$|path_compare|ls|list|mkdir|cat))/;
 const BUSY_AFTER_MS = 5_000;
 const BUSY_AFTER_LONG_MS = 30_000;
 // An ordinary request still in flight after this long is not slow, it is
@@ -442,10 +442,15 @@ export function watchRequest(path: string): () => void {
 // reports the end (`onResume`, with how long it lasted), and the page keeps
 // its UI and its console up meanwhile (onEmulatorStall); each request still
 // has its own deadline.
+//
+// `longOnly` in the sample says every pending request is a known-long one
+// (LONG_REQUEST: a checkpoint load, a file copy); `onStall` passes it on, so
+// the page can keep a busy core's stall quiet (no lost pointer lock or full
+// screen, no switch to the Terminal) until it lasts long enough to be a hang.
 export const STALL_AFTER_S = 3;
 export function watchHeartbeat(
-  sample: () => { heartbeat: number; inFlight: number },
-  onStall: (reason: string) => void,
+  sample: () => { heartbeat: number; inFlight: number; longOnly?: boolean },
+  onStall: (reason: string, longOnly: boolean) => void,
   onResume?: (stalledMs: number) => void,
 ): () => void {
   let last = -1;
@@ -472,17 +477,21 @@ export function watchHeartbeat(
     still++;
     if (still >= STALL_AFTER_S) {
       stalledAt = performance.now() - STALL_AFTER_S * 1_000;
-      onStall(`emulator not responding: no heartbeat for ${STALL_AFTER_S} s with requests pending`);
+      onStall(
+        `emulator not responding: no heartbeat for ${STALL_AFTER_S} s with requests pending`,
+        s.longOnly === true,
+      );
     }
   }, 1_000);
   return () => clearInterval(timer);
 }
 
-const stallListeners: Array<(reason: string) => void> = [];
+const stallListeners: Array<(reason: string, longOnly: boolean) => void> = [];
 const resumeListeners: Array<(stalledMs: number) => void> = [];
 
 // The heartbeat stopped with requests pending; the core may come back.
-export function onEmulatorStall(cb: (reason: string) => void): void {
+// `longOnly`: every pending request is a known-long one (see watchHeartbeat).
+export function onEmulatorStall(cb: (reason: string, longOnly: boolean) => void): void {
   stallListeners.push(cb);
 }
 
@@ -493,10 +502,17 @@ export function onEmulatorResume(cb: (stalledMs: number) => void): void {
 
 function startHeartbeatWatch(): void {
   watchHeartbeat(
-    () => ({ heartbeat: mailbox?.heartbeat() ?? -1, inFlight: mailbox?.inFlight() ?? 0 }),
-    (reason) => {
+    () => {
+      const pending = mailbox?.inFlightList() ?? [];
+      return {
+        heartbeat: mailbox?.heartbeat() ?? -1,
+        inFlight: pending.length,
+        longOnly: pending.length > 0 && pending.every((r) => LONG_REQUEST.test(r.path)),
+      };
+    },
+    (reason, longOnly) => {
       if (bridgeDead) return;
-      for (const cb of stallListeners) cb(reason);
+      for (const cb of stallListeners) cb(reason, longOnly);
     },
     (ms) => {
       if (bridgeDead) return;
