@@ -390,7 +390,8 @@ holds it, and a restored machine is stopped until the caller runs it. The
 header's flag byte notes it for that caller (`checkpoint.was_running` after a
 load), so the web app runs a machine that was saved running and leaves one
 saved paused as it was. The debugger is part of the machine, so
-breakpoints and logpoints do not survive a load.
+breakpoints, watchpoints and logpoints do not survive a load; the
+Checkpoints panel's Load counts them first and says which it removed.
 
 ## Media
 
@@ -546,7 +547,10 @@ snapshot, then a consolidated `checkpoint.save` into
 `/opfs/checkpoints/saved/<machine_id>-<now>/state.checkpoint` with a copy of
 the machine's manifest carrying a `label`. Save State (the toolbar
 download) is a consolidated `checkpoint.save` into the OPFS scratch area,
-then `files.download`.
+then `files.download`. The panel also lists a checkpoint file saved
+straight into `/opfs/checkpoints/` (a file that starts with the
+signature), as a self-contained row named after the file; an autosave
+row's name and date are its `state.checkpoint`'s last write.
 
 ## Headless
 

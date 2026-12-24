@@ -107,7 +107,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `reset` (`machine.reset`) | Press the reset switch: keeps memory, PRAM and disks |
 | `machine.screen.save("<file>.png")` | Save a screenshot of the Mac's screen |
 | `pacing.mode = "paced"` | Speed mode: `paced` (Real), `accelerated` (Faster), `turbo` (Max) |
-| `checkpoint.save "<file>"` | Save the whole machine to a file in storage |
+| `checkpoint.save "<file>"` | Save the whole machine to a file in storage (one saved into `/opfs/checkpoints/` is listed in the Checkpoints tab) |
 | `checkpoint.load "<file>"` | Restore it |
 | `checkpoint.auto = false` | Stop the automatic background checkpoints (`true` to resume) |
 | `recorder.start "/opfs/recordings/demo.mkv"`, `recorder.stop` | Record the screen and sound, as the toolbar's **Record** button ([Sound and video](sound-and-video.md) §5) |

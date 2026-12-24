@@ -70,17 +70,24 @@ name, machine, date and size (click a column heading to sort). It holds two
 kinds:
 
 - **Autosave** entries — each machine's automatic checkpoint (§1), always
-  its latest state. Resuming (§2) continues from it. **Shut down** deletes
-  it.
+  its latest state; the name and the date are when it was last saved.
+  Resuming (§2) continues from it. **Shut down** deletes it.
 - **Checkpoints you create** — click **Create Checkpoint** (top right) to
   keep the running machine's state as it is now, under a name of its own.
   Each is a complete, self-contained copy (memory and disks), so you can
   return to it later however much the machine changes; it takes about as
   much space as a saved-state file (§5).
+- **Checkpoint files** saved into `/opfs/checkpoints/` from the Terminal
+  (`checkpoint.save "/opfs/checkpoints/<name>"`) are listed under their
+  file name, and can be loaded, renamed, saved to the computer and deleted
+  like the ones you create.
 
 What you can do with them:
 
 - **Double-click** an entry, or right-click → **Load**, to restore it.
+  The machine it replaces goes, and with it any breakpoints, watchpoints
+  and logpoints you had set: the message that confirms the load says how
+  many were removed.
 - Right-click → **Rename** to give it a meaningful name, or **Delete** to
   remove it.
 - Right-click → **Save to computer…** downloads it as a file you can open

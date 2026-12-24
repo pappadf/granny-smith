@@ -72,4 +72,16 @@ export interface CheckpointEntry {
   /** A checkpoint the user created (self-contained, under saved/), not a
    *  machine's own background checkpoint */
   saved: boolean;
+  /** The checkpoint file itself, for one saved loose in the checkpoints
+   *  folder (`checkpoint.save "/opfs/checkpoints/<name>"`); absent for a
+   *  directory, whose file is `<path>/state.checkpoint` (checkpointFile) */
+  file?: string;
+  /** When its file was last written (compact ISO 8601 UTC), when known: an
+   *  autosave's date is its latest save, not its directory's creation */
+  savedAt?: string;
+}
+
+/** The checkpoint file of a Checkpoints-tab row */
+export function checkpointFile(row: CheckpointEntry): string {
+  return row.file ?? `${row.path}/state.checkpoint`;
 }
