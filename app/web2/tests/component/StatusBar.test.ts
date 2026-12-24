@@ -213,4 +213,29 @@ describe('StatusBar', () => {
     expect(systemView.reveal).toBe('machine.printer');
     expect(layout.activeTab).toBe('machine');
   });
+
+  // E5-02: the AppleTalk ImageWriter names its documents apart from the
+  // serial printer's; its settings are its own node.
+  it("right-click on the AppleTalk ImageWriter's document shows its own settings", async () => {
+    machine.status = 'running';
+    const { container } = render(StatusBar);
+    showPrintedDocument({
+      printer: 'AppleTalk ImageWriter',
+      name: 'appletalk-imagewriter-00001-Finder.pdf',
+      title: 'Finder',
+      pages: 1,
+      pdf: new Uint8Array([0x25]),
+    });
+    printer.viewerOpen = false;
+    await tick();
+    const button = container.querySelector('button.sb-printed') as HTMLButtonElement;
+    button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes('Printer settings'),
+    ) as HTMLElement;
+    expect(item).toBeTruthy();
+    item.click();
+    expect(systemView.reveal).toBe('machine.appletalk.printer');
+  });
 });
