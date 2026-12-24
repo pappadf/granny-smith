@@ -125,6 +125,11 @@ void governor_reset(governor_t *g) {
     g->primed = false;
 }
 
+void governor_reset_running(governor_t *g) {
+    governor_reset(g);
+    g->primed = true; // the first tick evaluates at 1x instead of dropping to the floor
+}
+
 uint32_t governor_speed_x256(const governor_t *g) {
     GS_ASSERT(g != NULL);
     GS_ASSERT(g->rung >= 0 && g->rung < GOV_NUM_RUNGS);

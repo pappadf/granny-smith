@@ -53,6 +53,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+// HWInit does not read the CPU's speed grade, it measures it: a 1024-iteration
+// add loop timed against the decrementer, snapped to a table, from which
+// DynamicBoxFlag derives the model (docs/reference/machines/pdm/pdm.md 2.6,
+// 5.4).  The loop runs about 11.0 M instructions after reset.  Below 1x the
+// governor raises the effective CPI, so a measurement taken there reads a
+// slower CPU (an 8100/80 at 0.25x measured 20 MHz: box flag 55, an unknown
+// model).  The first 16 M instructions after every reset therefore run at
+// the authentic speed or faster (scheduler_hold_authentic_speed).
+#define PDM_CLOCK_CALIBRATION_INSTR 16000000u
+
 // ============================================================
 // The family's NuBus topology (shared by the 7100 and the 8100)
 // ============================================================
@@ -273,6 +283,8 @@ static void pdm_board_reset(void *self) {
     swim3_reset(a->swim3);
     pdm_hmc_reset(b->hmc);
     pdm_video_update(a->video); // blanked power-on raster follows the reset regs
+    // HWInit measures the CPU clock again after every reset
+    scheduler_hold_authentic_speed(b->cfg ? b->cfg->scheduler : NULL, PDM_CLOCK_CALIBRATION_INSTR);
 }
 
 static const object_life_t pdm_board_life = {.reset = pdm_board_reset};
@@ -353,6 +365,8 @@ static void pdm_connect(struct object *self, config_t *cfg) {
     pdm_amic_take_core(a, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &pdm_lowspeed, a);
     pulse_connect(scheduler_frame(cfg->scheduler), pdm_vbl, pdm_board_of(cfg)); // the frame tick
+    // The power-on run of HWInit's clock measurement at the authentic speed
+    scheduler_hold_authentic_speed(cfg->scheduler, PDM_CLOCK_CALIBRATION_INSTR);
 }
 
 // The family: the Power Macintosh 6100, 7100, 8100 and the WGS 9150 build
