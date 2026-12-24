@@ -18,6 +18,7 @@
 #include "display_timing.h" // the sense code -> raster table
 #include "log.h"
 #include "memory.h" // ram_native_pointer: the frame buffer in main RAM
+#include "monitor_catalog.h"
 #include "nubus.h"
 #include "rbv.h"
 #include "system_internal.h"
@@ -68,6 +69,11 @@ typedef struct {
     // monitor from the code and drives no video at all.
     uint32_t width, height;
     bool halted;
+    // A monochrome monitor (the 15" Portrait) has one video input, wired to
+    // the blue gun; the driver loads its grays into blue only.  `mono_view`
+    // is the active CLUT window as that monitor shows it.
+    bool mono;
+    rgba8_t mono_view[256];
 } rbv_video_priv_t;
 
 // The layout above is load-bearing.  If this fires, a member moved across the
@@ -147,6 +153,13 @@ static void rbv_video_apply_clut_window(rbv_video_priv_t *p) {
     if (len > 256)
         len = 256;
     p->display.clut = p->clut + (256u - len);
+    if (p->mono) {
+        for (uint32_t i = 0; i < len; i++) {
+            uint8_t b = p->clut[256u - len + i].b;
+            p->mono_view[i] = (rgba8_t){b, b, b, 255};
+        }
+        p->display.clut = p->mono_view;
+    }
     p->display.clut_len = len;
     p->display.clut_dirty = true;
 }
@@ -171,6 +184,12 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->width = t->width;
     p->height = t->height;
     p->blank_size = (size_t)p->width * p->height; // the deepest depth, 8 bpp
+    for (const nubus_monitor_t *m = card->kind->monitors; m && m->id; m++) {
+        if (m->sense_code == sense && !p->halted) {
+            const monitor_catalog_entry_t *c = monitor_catalog_find(m->monitor);
+            p->mono = c && c->grays;
+        }
+    }
     if (p->halted)
         LOG_OBJ(card->object, 1, "RBV video: sense %u decodes to no monitor; video halted", sense);
     else
@@ -417,6 +436,8 @@ void builtin_rbv_video_vdac_write(nubus_card_t *card, uint32_t off, uint8_t val)
         if (ramdac_seq_write(&p->vdac, val, &idx)) {
             const uint8_t *c = p->vdac.pending;
             p->clut[idx] = (rgba8_t){c[0], c[1], c[2], 255};
+            if (p->mono)
+                rbv_video_apply_clut_window(p);
             p->display.clut_dirty = true;
         }
         return;
