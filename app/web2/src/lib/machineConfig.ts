@@ -509,9 +509,10 @@ export function positionKey(d: { bay: string }): string {
   return d.bay;
 }
 
-// A hard disk with no image is dropped before the boot (D15) -- never a
-// reason not to start -- and the startup device moves off it.  Returns the
-// document to boot and the devices dropped, for the notice.
+// The document with every hard disk that has no image left out, and the
+// startup device moved off them -- what "Start up from" may name (a disk
+// with no image cannot start the machine).  Returns that document and the
+// devices left out.
 export function dropImagelessDisks(
   profile: MachineProfile,
   doc: ConfigDocument,
@@ -527,6 +528,22 @@ export function dropImagelessDisks(
     }
   }
   return { doc: next, dropped };
+}
+
+// The document Start boots: every device the dialog configured, a hard disk
+// with no image kept as an empty bay to mount an image into while the
+// machine runs (it used to be dropped, and Mount then found "every hard disk
+// in use", E4-13), and the startup device off any such disk, as
+// dropImagelessDisks moves it.  `empty`: those disks, for the notice.
+export function bootDocument(
+  profile: MachineProfile,
+  doc: ConfigDocument,
+  images: Record<string, string>,
+): { doc: ConfigDocument; empty: StorageDevice[] } {
+  const { doc: settled, dropped } = dropImagelessDisks(profile, doc, images);
+  const next = cloneDocument(doc);
+  next.startup = settled.startup;
+  return { doc: next, empty: dropped };
 }
 
 // Warnings the dialog shows; none of them blocks Start.

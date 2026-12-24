@@ -298,10 +298,10 @@
   );
   let modeChoices = $derived(connected ? (connected.modes[monitorId] ?? []) : []);
   let modeValue = $derived(connected && doc ? (doc.displays[connected.id]?.mode ?? '') : '');
-  // What Start will boot: a hard disk with no image is dropped and the
-  // startup device moves off it, so "Start up from" offers and shows that
-  // document's -- "No default" while the only hard disk (a Lisa's ProFile)
-  // has no image, the disk again once it has one (S1018-55).
+  // What Start will boot from: a hard disk with no image cannot start the
+  // machine, and the startup device moves off it, so "Start up from" offers
+  // and shows that document's -- "No default" while the only hard disk (a
+  // Lisa's ProFile) has no image, the disk again once it has one (S1018-55).
   let booting = $derived(
     profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages).doc : null,
   );
@@ -576,12 +576,16 @@
       return;
     }
     const selected = romsForCurrentModel.find((r) => r.path === romPath) ?? romsForCurrentModel[0];
-    // A hard disk with no image is dropped, never a reason not to start.
-    // Leaving a slot empty is a choice (a Lisa started from a diskette), so
-    // this is a note, not a warning.
-    const { doc: booted, dropped } = mc.dropImagelessDisks(profile, doc, mediaImages);
-    for (const d of dropped)
-      showNotification(`Started with no hard disk at ${mc.storageLabel(profile, d)}`, 'info');
+    // A hard disk with no image is never a reason not to start: it is an
+    // empty bay, to mount an image into from the Images tab while the
+    // machine runs.  Leaving a slot empty is a choice (a Lisa started from a
+    // diskette), so this is a note, not a warning.
+    const { doc: booted, empty } = mc.bootDocument(profile, doc, mediaImages);
+    for (const d of empty)
+      showNotification(
+        `Started with no disk in the hard disk at ${mc.storageLabel(profile, d)}: mount one from the Images tab`,
+        'info',
+      );
     const floppies: Record<string, string> = {};
     for (const [id, name] of Object.entries(floppyImages)) {
       if (name && (booted.floppies[id] ?? 'none') !== 'none')
