@@ -64,6 +64,11 @@ int archive_extract_file(const char *path, const char *out_dir) {
     if (!path)
         return -1;
     const char *dir = (out_dir && *out_dir) ? out_dir : ".";
+    // A folder this call makes goes again when nothing could be extracted
+    // into it: a failed unpack leaves nothing behind (an empty folder in
+    // /opfs/images was listed as an image).
+    struct stat before;
+    bool made = stat(dir, &before) != 0;
     if (mkdir_p(dir) != 0) {
         fprintf(stderr, "archive: cannot create output directory '%s': %s\n", dir, strerror(errno));
         return -1;
@@ -76,14 +81,15 @@ int archive_extract_file(const char *path, const char *out_dir) {
     uint64_t files = 0, bytes = 0;
     char err[400];
     int rc = shell_cp_contents(path, dir, &files, &bytes, err, sizeof(err));
-    if (rc == -ECANCELED)
-        return rc;
-    if (rc != 0) {
-        fprintf(stderr, "archive: failed to extract '%s': %s\n", path, err);
-        return -1;
-    }
-    if (files == 0) {
-        fprintf(stderr, "archive: no files extracted from '%s'\n", path);
+    if (rc != 0 || files == 0) {
+        if (made)
+            rm_tree(dir); // the partial or empty folder this call made
+        if (rc == -ECANCELED)
+            return rc;
+        if (rc != 0)
+            fprintf(stderr, "archive: failed to extract '%s': %s\n", path, err);
+        else
+            fprintf(stderr, "archive: no files extracted from '%s'\n", path);
         return -1;
     }
     out_printf("Successfully extracted '%s' (%llu file%s)\n", path, (unsigned long long)files, files == 1 ? "" : "s");

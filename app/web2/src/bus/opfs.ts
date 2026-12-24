@@ -133,8 +133,9 @@ export class BrowserOpfs implements OpfsBackend {
     if (cat === 'fd') entries.push(...(await this.list(FDHD_DIR)));
     // AppleDouble "._<name>" sidecars are metadata for a data file, never
     // insertable media — exclude them from every image category so they don't
-    // appear in the Images tab or the New Machine media dropdowns.
-    return entries.filter((e) => !e.name.startsWith('._'));
+    // appear in the Images tab or the New Machine media dropdowns.  A folder
+    // (an Unpack's "<base>_unpacked", made in place) is no image either.
+    return entries.filter((e) => e.kind === 'file' && !e.name.startsWith('._'));
   }
 
   async readJson<T>(path: string): Promise<T | null> {
