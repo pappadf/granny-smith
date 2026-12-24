@@ -6,8 +6,8 @@
 // Real-time machinery on the consumer side (per the sound-emulation
 // strategy): linear-interpolation resampling with PI rate trim (±2000 ppm), a
 // start gate at the target depth, silence-aware depth trimming, per-quantum
-// volume ramping, a one-pole LPF and a DC blocker. The producer stays
-// deterministic.
+// volume ramping, a one-pole LPF, a DC blocker and a bound at full scale.
+// The producer stays deterministic.
 //
 // One writer per index: the emulator writes WRITE, this class
 // writes READ, both free-running uint32 in Int32 words. A full ring is ours
@@ -34,6 +34,15 @@ import {
 
 // Output frames the silent-depth trim crossfades over (~0.7 ms at 48 kHz).
 const XFADE_FRAMES = 32;
+
+// The output level at volume 7, a little below full scale, and the bound
+// every sample is held to.  The DC blocker is a high-pass: a full-scale
+// square wave leaves it with every edge stepping from a level that has
+// drooped toward zero, so the Plus's beep at volume 7 peaked at 1.08
+// (E5-06), past what the output carries (the browser clips it).  The
+// headroom keeps a tone like that whole; the clamp bounds the rest (a step
+// after a long offset can reach twice the input).
+const FULL_VOLUME = 0.9;
 
 export interface AudioRingOptions {
   srcRate: number;
@@ -192,7 +201,7 @@ export class AudioRingConsumer {
       this.started = true;
     }
     const ts = this.targetFrames;
-    const targetGain = Math.min(Math.max(Atomics.load(hdr, ARING_W_VOL), 0), 7) / 7;
+    const targetGain = (Math.min(Math.max(Atomics.load(hdr, ARING_W_VOL), 0), 7) / 7) * FULL_VOLUME;
     // PI controller trims the resample step ±2000 ppm toward target depth.
     // No plant model sets these gains; what they do, per render quantum:
     //  - P: an error of one whole target depth (ring empty, or twice full)
@@ -234,7 +243,8 @@ export class AudioRingConsumer {
         const hp = lp - this.dcX[c] + this.dcR * this.dcYv[c]; // DC blocker
         this.dcX[c] = lp;
         this.dcYv[c] = hp;
-        out[c][i] = hp * this.curGain;
+        const y = hp * this.curGain;
+        out[c][i] = y > 1 ? 1 : y < -1 ? -1 : y;
       }
       if (this.xfLeft > 0) {
         // Past a depth trim: blend from where the cut left off.
