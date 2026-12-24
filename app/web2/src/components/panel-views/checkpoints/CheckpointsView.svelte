@@ -135,7 +135,7 @@
     await reconcileUiWithMachine('restore');
     const gone = droppedPointsText(dropped);
     showNotification(
-      `Loaded checkpoint '${row.label}'${gone ? `; ${gone} of the replaced machine were removed` : ''}`,
+      `Loaded checkpoint '${row.label}'${gone ? `. Removed with the machine it replaced: ${gone}` : ''}`,
       'info',
     );
   }
