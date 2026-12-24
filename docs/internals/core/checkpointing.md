@@ -359,6 +359,9 @@ before anything is built.
    run's paths (a block of no object the description makes is a file of
    another machine, or a damaged one); and every invariant across blocks
    over the facts the checks emitted. A failure here leaves the running machine as it was.
+   The floppy controller's `check` applies its load's state test (the FIFO
+   count and the MFM sector buffer's position within its length) to a copy,
+   so a file it would refuse is refused here.
 2. **Destroy** the running machine (`system_replace_begin`: emits
    `machine_replacing`, waits for a quick publish in flight, closes its
    disks), then bring each ejected medium the description lists to the
