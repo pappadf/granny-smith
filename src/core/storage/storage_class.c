@@ -38,6 +38,7 @@
 #include "object.h"
 #include "object_order.h"
 #include "platform_hooks.h"
+#include "rom.h"
 #include "root.h"
 #include "shell.h"
 #include "storage_util.h"
@@ -457,6 +458,26 @@ static const char *identify_floppy_name(image_layout_t l) {
     }
 }
 
+// The largest CPU ROM in the ROM table: a file over it is no ROM.
+#define IDENTIFY_ROM_MAX_BYTES (4u * 1024u * 1024u)
+
+// The ROM table's row for the `size` bytes `img` holds, or NULL when they
+// are no known ROM (or `size` is 0 or over IDENTIFY_ROM_MAX_BYTES).
+static const rom_info_t *identify_rom(image_t *img, uint64_t size) {
+    if (!img || !size || size > IDENTIFY_ROM_MAX_BYTES)
+        return NULL;
+    source_t *src = image_source(img);
+    uint8_t *data = NULL;
+    size_t len = 0;
+    const rom_info_t *row = NULL;
+    // The bytes the drive would see: a ROM wrapped in a container counts too.
+    if (src && source_read_all(src, IDENTIFY_ROM_MAX_BYTES, &data, &len) == 0 && data)
+        row = rom_identify_data(data, len, NULL);
+    free(data);
+    source_release(src);
+    return row;
+}
+
 // `files.identify(path)` -- what a file is, as one map: whether the image
 // layer opens it (and why not), the archive it is, its wrapper layers, its
 // size and tags, the floppy layout its size implies, its partition map and
@@ -503,6 +524,10 @@ static DEF_METHOD(files_method_identify) {
         apm = v.kind == VOL_APM;
         hybrid = v.iso && (apm || volume_kind_is_hfs(v.kind));
     }
+    // A known CPU ROM (the largest is 4 MB): never a disk, whatever its size.
+    const rom_info_t *rom = identify_rom(img, f.opens ? size : 0);
+    f.rom = rom != NULL;
+    val_map_put(b, "rom", val_str(rom ? rom->family_name : ""));
     // A ProFile's 532-byte layout: opened as one, a DiskCopy that unwraps to
     // one, or a raw file of whole 532-byte blocks.
     f.profile_layout = profile_open || (img && img->format && strstr(img->format, "lisaem")) ||
@@ -1637,7 +1662,7 @@ static const member_t files_members[] = {
      .doc = "What a file is: whether it opens as a disk image (and why not), its archive, wrapper layers, size, "
             "tags, floppy layout, partition map, Mac OS volumes, and which kinds of drive take it", .method = {.result_doc =
                     "{opens, refusal, archive, encoding, file_size, size, sectors, tags, floppy, map, hybrid, "
-                    "fits, kind, volumes}",
+                    "fits, kind, rom, volumes}",
                 .args = files_path_arg,
                 .nargs = 1,
                 .result = VK_MAP,
