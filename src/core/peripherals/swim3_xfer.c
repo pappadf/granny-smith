@@ -28,8 +28,8 @@
 // which self-tunes its intersector sync count by measuring rotational wrap
 // with _GetMicroSeconds and fails with fmt1Err if the disk appears to spin
 // implausibly fast.  The head therefore sees one sector's worth of track
-// per (revolution / sectors-per-track), at 300 rpm in MFM mode and at the
-// zone's rpm in GCR.
+// per (revolution / sectors-per-track), at 300 rpm for 1.44 MB and 600 rpm
+// for 720 KB in MFM mode, and at the zone's rpm in GCR.
 //
 // Sources: Apple SWIM3 ERS v1.2 (transfer sizes, escape command table, the
 // GCR converter rule, FirstSector/SectorsToXfer semantics); Apple, "Guide
@@ -97,11 +97,10 @@ bool swim3_media_is_hd(swim3_t *sw) {
 
 // === Rotation ===============================================================
 
-// One revolution, from the shared rotation model (floppy_geometry.h), with
-// every MFM medium at 300 rpm.  The speed zones and the slot arithmetic
-// used to be written out here and again in the New Age model.
+// One revolution, from the shared rotation model (floppy_geometry.h): the
+// SuperDrive's 300 rpm for 1.44 MB, 600 for 720 KB, the zone's speed in GCR.
 static double swim3_rev_ns(const swim3_media_t *m, int track) {
-    return floppy_media_rev_ns(m, track, FLOPPY_MFM_RPM);
+    return floppy_media_rev_ns(m, track);
 }
 
 // The next address header to pass under the head: its index around the

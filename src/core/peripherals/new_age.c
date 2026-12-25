@@ -230,7 +230,7 @@ static bool na_media(const new_age_t *na, int d, floppy_media_t *m) {
 // 500 kbps rate for both MFM densities, 720 KB at 600 rpm [µPD72070
 // §1.3.2]; GCR at the zone's speed.
 static double na_rev_ns(const floppy_media_t *m, int track) {
-    return floppy_media_rev_ns(m, track, FLOPPY_MFM_DD_RPM_NA);
+    return floppy_media_rev_ns(m, track);
 }
 
 // How long one sector's worth of track takes to pass the head.

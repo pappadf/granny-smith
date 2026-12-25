@@ -199,10 +199,10 @@ bool floppy_media_write_sector(const floppy_media_t *m, int track, int side, int
     return disk_write_data(m->img, off, data, FLOPPY_SECTOR_BYTES) == FLOPPY_SECTOR_BYTES;
 }
 
-double floppy_media_rev_ns(const floppy_media_t *m, int track, int dd_mfm_rpm) {
+double floppy_media_rev_ns(const floppy_media_t *m, int track) {
     int rpm = floppy_zone_rpm(track);
     if (m->mfm)
-        rpm = m->format == FLOPPY_FMT_MFM_720K ? dd_mfm_rpm : FLOPPY_MFM_RPM;
+        rpm = m->format == FLOPPY_FMT_MFM_720K ? FLOPPY_MFM_DD_RPM : FLOPPY_MFM_HD_RPM;
     return 60.0e9 / (double)rpm;
 }
 

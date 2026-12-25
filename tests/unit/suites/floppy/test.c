@@ -790,9 +790,8 @@ TEST(test_media_sector_offset) {
 }
 
 // The shared rotation model (floppy_media_rev_ns / _next_header), which the
-// SWIM3 and New Age transfer engines both time their media by.  The 720 KB
-// spindle speed is the caller's (300 under SWIM3, 600 under New Age); 1.44 MB
-// and GCR are not.
+// SWIM3 and New Age transfer engines both time their media by.  The speed is
+// the drive's: 1.44 MB at 300 rpm, 720 KB at 600, GCR at the zone's speed.
 TEST(test_media_rotation) {
     image_t img;
     memset(&img, 0, sizeof img);
@@ -800,18 +799,16 @@ TEST(test_media_rotation) {
 
     img.raw_size = 1440 * 1024;
     ASSERT_TRUE(floppy_media_from_image(&img, &m));
-    ASSERT_EQ_INT((int)(floppy_media_rev_ns(&m, 0, FLOPPY_MFM_RPM) / 1e3), 200000); // 300 rpm
-    ASSERT_EQ_INT((int)(floppy_media_rev_ns(&m, 0, FLOPPY_MFM_DD_RPM_NA) / 1e3), 200000);
+    ASSERT_EQ_INT((int)(floppy_media_rev_ns(&m, 0) / 1e3), 200000); // 300 rpm
 
     img.raw_size = 720 * 1024;
     ASSERT_TRUE(floppy_media_from_image(&img, &m));
-    ASSERT_EQ_INT((int)(floppy_media_rev_ns(&m, 0, FLOPPY_MFM_RPM) / 1e3), 200000);
-    ASSERT_EQ_INT((int)(floppy_media_rev_ns(&m, 0, FLOPPY_MFM_DD_RPM_NA) / 1e3), 100000); // 600 rpm
+    ASSERT_EQ_INT((int)(floppy_media_rev_ns(&m, 0) / 1e3), 100000); // 600 rpm
 
-    img.raw_size = 800 * 1024; // GCR: the zone's speed whatever the caller says
+    img.raw_size = 800 * 1024; // GCR: the zone's speed
     ASSERT_TRUE(floppy_media_from_image(&img, &m));
-    ASSERT_TRUE(floppy_media_rev_ns(&m, 0, FLOPPY_MFM_RPM) == 60.0e9 / 394.0);
-    ASSERT_TRUE(floppy_media_rev_ns(&m, 79, FLOPPY_MFM_DD_RPM_NA) == 60.0e9 / 590.0);
+    ASSERT_TRUE(floppy_media_rev_ns(&m, 0) == 60.0e9 / 394.0);
+    ASSERT_TRUE(floppy_media_rev_ns(&m, 79) == 60.0e9 / 590.0);
 
     // Headers pass one slot apart, wrapping at the sector count.  A caller
     // standing exactly on a slot boundary -- an event aimed at a header --
@@ -819,7 +816,7 @@ TEST(test_media_rotation) {
     // division comes out a hair under the integer.
     img.raw_size = 1440 * 1024;
     ASSERT_TRUE(floppy_media_from_image(&img, &m));
-    double rev = floppy_media_rev_ns(&m, 0, FLOPPY_MFM_RPM);
+    double rev = floppy_media_rev_ns(&m, 0);
     double slot = rev / 18.0;
     double delay = 0;
     ASSERT_EQ_INT(floppy_media_next_header(&m, 0, rev, 0.0, &delay), 1);

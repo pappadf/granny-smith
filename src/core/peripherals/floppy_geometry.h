@@ -138,20 +138,17 @@ int floppy_media_track(const floppy_media_t *m, int track, int side, uint8_t **o
 // with slot boundaries fixed in emulated time.  These used to be written
 // out in each controller.
 
-// The 720 KB MFM spindle speed is a parameter because the two controller
-// models disagree, and no source settles it for both.  The µPD72070
-// specification has the SuperDrive spin 720 KB at 600 rpm under New Age,
-// whose driver keeps the 500 kbps rate for both MFM densities (§1.3.2).
-// The SWIM3 model has always run every MFM medium at 300 rpm, which its
-// reference page records as observed geometry rather than a documented
-// figure; its driver programs the same Setup value for 720 KB and 1.44 MB.
-// So each caller keeps its own figure, as with gap 3 below.  1.44 MB is
-// always 300 rpm, and GCR always the zone's speed.
-#define FLOPPY_MFM_RPM       300 // 1.44 MB, and 720 KB under SWIM3
-#define FLOPPY_MFM_DD_RPM_NA 600 // 720 KB under New Age
+// The spindle speed is a property of the drive, the SuperDrive, whatever
+// controller drives it: 1.44 MB at 300 rpm, and 720 KB at 600 rpm, which the
+// µPD72070 specification states (§1.3.2) and the arithmetic agrees with --
+// the controllers keep a 500 kbit/s data rate for both MFM densities, and a
+// 720 KB track holds half the bits of a 1.44 MB one.  GCR runs at the zone's
+// speed.
+#define FLOPPY_MFM_HD_RPM 300 // 1.44 MB
+#define FLOPPY_MFM_DD_RPM 600 // 720 KB
 
 // One revolution of track `track`, in ns.
-double floppy_media_rev_ns(const floppy_media_t *m, int track, int dd_mfm_rpm);
+double floppy_media_rev_ns(const floppy_media_t *m, int track);
 
 // The next header to pass the head after `now_ns`: its slot index around
 // the track, and in *delay_ns how long until it arrives.  A slot that lands
