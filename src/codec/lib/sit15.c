@@ -196,6 +196,12 @@ struct arsenic_state {
     int rle_prev; // last emitted byte value
     int rle_streak; // consecutive identical count (0-4)
     int rle_repeat; // buffered repeat bytes still to emit
+
+    // Stream CRC (§5.2.3): CRC-32 (zlib's) of the decoded fork, stated in
+    // the last block's footer, and the running one over the bytes produced
+    bool have_crc; // the footer's value has been read
+    uint32_t want_crc, crc;
+    uint64_t crc_at; // ring position the running CRC has reached
 };
 
 // ============================================================================
@@ -467,8 +473,10 @@ static void decode_block(arsenic_state *s) {
         model_reset(&s->m_grp[g]);
 
     if (ac_decode_sym(s, &s->m_primary)) {
-        // End-of-stream: read (and discard) the 32-bit CRC.
-        ac_decode_field(s, &s->m_primary, 32);
+        // End-of-stream: the 32-bit CRC of the whole decoded fork, checked
+        // once its last byte is out (arsenic_fill).
+        s->want_crc = ac_decode_field(s, &s->m_primary, 32);
+        s->have_crc = true;
         s->eos = true;
     }
 
@@ -575,6 +583,14 @@ static bool parse_header(arsenic_state *s) {
         return false;
     }
     s->blk_cap = (int)bsz;
+    // A block holds the bytes before the final RLE, which spends at most 5
+    // of them on 4 bytes of output (a run of exactly four and its count
+    // byte, sit15.md §8), so no block of a fork of out_len bytes is longer
+    // than out_len * 5/4 plus a little: no larger buffer than that, however
+    // large a block the header declares.
+    uint64_t out_len = s->dec->out_len;
+    if (out_len != CODEC_LEN_UNKNOWN && out_len + out_len / 4 + 8 < (uint64_t)s->blk_cap)
+        s->blk_cap = (int)(out_len + out_len / 4 + 8);
 
     // Initial end-of-stream flag.
     s->eos = ac_decode_sym(s, &s->m_primary) != 0;
@@ -609,6 +625,18 @@ static int arsenic_fill(codec_dec_t *d) {
             return s->rc;
         ring_put(r, b);
     }
+    // The running CRC over what this pass produced.
+    const uint8_t *p;
+    for (size_t n; s->crc_at < r->total; s->crc_at += n) {
+        n = ring_span(r, s->crc_at, &p);
+        s->crc = codec_crc32(s->crc, p, n);
+    }
+    // The fork is complete when its stated size is reached (a fork whose last
+    // run is exactly four bytes ends with its count byte unread) or the last
+    // block is drained: then the footer's CRC must match.
+    bool done = (d->exact && r->total >= d->out_len) || (s->eos && s->out_pos >= s->blk_len && s->rle_repeat == 0);
+    if (done && s->have_crc && s->crc != s->want_crc)
+        return codec_fail(d, CODEC_ERR_CHECKSUM, "sit15: stream CRC mismatch");
     return CODEC_MORE; // the ring full, or the size reached (codec.c ends the stream)
 }
 

@@ -170,10 +170,12 @@ static void enc_block_header(ac_enc *e, arsenic_models *mm, int block_exp) {
     enc_field(e, &mm->primary, block_exp + 9, 0);
 }
 
-// Block footer: end of stream, then the 32-bit CRC field (value unchecked).
-static void enc_block_footer_eos(ac_enc *e, arsenic_models *mm) {
+// Block footer: end of stream, then the 32-bit CRC field: codec_crc32 of the
+// whole decoded fork, which the decoder checks.
+static void enc_block_footer_eos(ac_enc *e, arsenic_models *mm, uint32_t crc) {
     enc_sym(e, &mm->primary, 1);
-    enc_field(e, &mm->primary, 32, 0);
+    for (int i = 0; i < 32; i++)
+        enc_sym(e, &mm->primary, (int)((crc >> i) & 1)); // LSB first, as ac_decode_field
 }
 
 // A zero run of length n, as the selector tokens that encode it: bijective
@@ -187,8 +189,9 @@ static void enc_zero_run(ac_enc *e, arsenic_models *mm, unsigned n) {
     }
 }
 
-// A one-block stream whose block is a single zero run of length n.
-static uint8_t *make_zero_run_stream(unsigned n, size_t *len) {
+// A one-block stream whose block is a single zero run of length n, its
+// footer stating `crc`.
+static uint8_t *make_zero_run_stream(unsigned n, uint32_t crc, size_t *len) {
     ac_enc e;
     arsenic_models mm;
     enc_init(&e);
@@ -196,7 +199,7 @@ static uint8_t *make_zero_run_stream(unsigned n, size_t *len) {
     enc_block_header(&e, &mm, 0);
     enc_zero_run(&e, &mm, n);
     enc_sym(&e, &mm.sel, 10);
-    enc_block_footer_eos(&e, &mm);
+    enc_block_footer_eos(&e, &mm, crc);
     return enc_finish(&e, len);
 }
 
@@ -215,7 +218,7 @@ TEST(test_sit15_encoder_round_trip) {
     enc_block_header(&e, &mm, 0);
     enc_sym(&e, &mm.sel, 2);
     enc_sym(&e, &mm.sel, 10);
-    enc_block_footer_eos(&e, &mm);
+    enc_block_footer_eos(&e, &mm, codec_crc32(0, "\x01", 1));
     size_t len;
     uint8_t *in = enc_finish(&e, &len);
 
@@ -223,6 +226,49 @@ TEST(test_sit15_encoder_round_trip) {
     dec_buf_t out = decode_sized(CODEC_SIT15, in, len, 1, &err);
     if (err)
         fprintf(stderr, "  sit15: %s\n", codec_strerror(err));
+    ASSERT_TRUE(err == 0);
+    ASSERT_EQ_INT(1, (int)out.size);
+    ASSERT_EQ_INT(0x01, out.data[0]);
+    free(out.data);
+    free(in);
+}
+
+// The footer's CRC-32 covers the decoded fork: a stream that decodes to
+// other bytes than it states is refused, as every other StuffIt method's is.
+TEST(test_sit15_stream_crc_is_checked) {
+    ac_enc e;
+    arsenic_models mm;
+    enc_init(&e);
+    enc_header(&e, &mm, 0);
+    enc_block_header(&e, &mm, 0);
+    enc_sym(&e, &mm.sel, 2);
+    enc_sym(&e, &mm.sel, 10);
+    enc_block_footer_eos(&e, &mm, codec_crc32(0, "\x02", 1)); // the CRC of another byte
+    size_t len;
+    uint8_t *in = enc_finish(&e, &len);
+    int64_t err = 0;
+    dec_buf_t out = decode_sized(CODEC_SIT15, in, len, 1, &err);
+    ASSERT_EQ_INT(CODEC_ERR_CHECKSUM, (int)err);
+    free(out.data);
+    free(in);
+}
+
+// A tiny fork whose header declares the largest block (B = 15, 16 MiB, 80 MiB
+// with the transform's map) decodes: its block buffer is sized by the fork's
+// length, not the header's exponent.
+TEST(test_sit15_large_block_exponent_tiny_fork) {
+    ac_enc e;
+    arsenic_models mm;
+    enc_init(&e);
+    enc_header(&e, &mm, 15);
+    enc_block_header(&e, &mm, 15);
+    enc_sym(&e, &mm.sel, 2);
+    enc_sym(&e, &mm.sel, 10);
+    enc_block_footer_eos(&e, &mm, codec_crc32(0, "\x01", 1));
+    size_t len;
+    uint8_t *in = enc_finish(&e, &len);
+    int64_t err = 0;
+    dec_buf_t out = decode_sized(CODEC_SIT15, in, len, 1, &err);
     ASSERT_TRUE(err == 0);
     ASSERT_EQ_INT(1, (int)out.size);
     ASSERT_EQ_INT(0x01, out.data[0]);
@@ -245,7 +291,7 @@ TEST(test_sit15_zero_run_cannot_overflow) {
     for (int i = 0; i < 32; i++)
         enc_sym(&e, &mm.sel, 0);
     enc_sym(&e, &mm.sel, 10);
-    enc_block_footer_eos(&e, &mm);
+    enc_block_footer_eos(&e, &mm, 0);
     size_t len;
     uint8_t *in = enc_finish(&e, &len);
 
@@ -257,28 +303,29 @@ TEST(test_sit15_zero_run_cannot_overflow) {
 }
 
 // The zero-run bound is exact: a legitimate run may fill the block (512 bytes
-// at block exponent 0) and must decode; one byte more must not.  Only 4 output
-// bytes are requested: the whole block is decoded before the first byte is
-// emitted, so that is enough to exercise the bound, and the final RLE stage (4
-// identical bytes then a count) means 512 upstream zeros do not yield 512
-// output bytes anyway.  Guards an off-by-one in the bound itself -- `>=`
-// instead of `>` fails the first half.
+// at block exponent 0) and must decode; one byte more must not.  The final RLE
+// stage (4 identical bytes then a count) turns 512 upstream zeros into 410
+// output bytes, all of which are asked for so the stream's CRC is checked.
+// Guards an off-by-one in the bound itself -- `>=` instead of `>` fails the
+// first half.
 TEST(test_sit15_zero_run_bound_is_exact) {
+    static const uint8_t zeros[410];
+    uint32_t crc = codec_crc32(0, zeros, sizeof(zeros));
     size_t len;
-    uint8_t *in = make_zero_run_stream(512, &len);
+    uint8_t *in = make_zero_run_stream(512, crc, &len);
     int64_t err = 0;
-    dec_buf_t out = decode_sized(CODEC_SIT15, in, len, 4, &err);
+    dec_buf_t out = decode_sized(CODEC_SIT15, in, len, sizeof(zeros), &err);
     if (err)
         fprintf(stderr, "  sit15: %s\n", codec_strerror(err));
     ASSERT_TRUE(err == 0);
-    ASSERT_EQ_INT(4, (int)out.size);
+    ASSERT_EQ_INT((int)sizeof(zeros), (int)out.size);
     for (size_t i = 0; i < out.size; i++)
         ASSERT_EQ_INT(0, out.data[i]); // MTF index 0 on a fresh table is 0x00
     free(out.data);
     free(in);
 
-    in = make_zero_run_stream(513, &len);
-    out = decode_sized(CODEC_SIT15, in, len, 4, &err);
+    in = make_zero_run_stream(513, crc, &len);
+    out = decode_sized(CODEC_SIT15, in, len, sizeof(zeros), &err);
     ASSERT_TRUE(err != 0);
     free(in);
 }
@@ -626,6 +673,8 @@ TEST(test_sit13_resumes_byte_by_byte) {
 
 void stuffit_tests(void) {
     RUN(test_sit15_encoder_round_trip);
+    RUN(test_sit15_stream_crc_is_checked);
+    RUN(test_sit15_large_block_exponent_tiny_fork);
     RUN(test_sit15_zero_run_cannot_overflow);
     RUN(test_sit15_zero_run_bound_is_exact);
     RUN(test_sit13_dynamic_round_trip);
