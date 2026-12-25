@@ -49,6 +49,26 @@ V2_INLINE void v2_tri_bbox(const voodoo2_tri_t *T, int32_t *minx, int32_t *maxx,
     *minx = x0, *maxx = x1, *miny = y0, *maxy = y1;
 }
 
+// Pixel `i` of an LFB span command as the single-pixel command it stands
+// for: the executor and the translator run spans through their LFB-pixel
+// paths.
+V2_INLINE void v2_lfb_span_pixel(const v2_cmd_t *span, uint32_t i, v2_cmd_t *out) {
+    uint32_t argb = span->u.span.argb[i];
+    out->kind = V2_CMD_LFB_PIXEL;
+    out->state = span->state;
+    out->u.lfb.buffer = span->u.span.buffer;
+    out->u.lfb.x = span->u.span.x + i;
+    out->u.lfb.y = span->u.span.y;
+    out->u.lfb.a = argb >> 24;
+    out->u.lfb.r = (argb >> 16) & 0xFFu;
+    out->u.lfb.g = (argb >> 8) & 0xFFu;
+    out->u.lfb.b = argb & 0xFFu;
+    out->u.lfb.z = span->u.span.z[i];
+    out->u.lfb.has_z = span->u.span.has_z;
+    out->u.lfb.write_color = span->u.span.write_color;
+    out->u.lfb.write_z = span->u.span.write_z;
+}
+
 // Clamp or wrap one texel coordinate against a level dimension.
 V2_INLINE uint32_t v2_tex_coord(int32_t c, uint32_t dim, bool clamp) {
     if (clamp)

@@ -8,9 +8,9 @@
 -- asserts).
 --
 -- What is EXACT here, by construction, and asserted as in draw.lua:
---   - coverage: which pixels a triangle touches (the half-pixel shift
---     makes the GPU's centre test the walker's integer test; the rows
---     below count the 136 and 256 literally);
+--   - coverage: which pixels a triangle touches (the walker and the GPU
+--     both sample pixel centres with a top-left rule; the rows below
+--     count the 120 and 256 literally);
 --   - the iterated colour at interior pixels (a linear plane is
 --     interpolated exactly), the integer combine units, dither, the LFB
 --     bypass round trips, the depth compare (exact 16-bit codes);
@@ -119,8 +119,8 @@ vreg_wr(0x080, 0x80000000)
 idle3()
 assert(px(50, 50) == 0xF800, "gouraud: full red at vertex A")
 assert(px(55, 52) == 0xD080, "gouraud: interpolated interior pixel (r 215, g 16) — the plane is exact")
-assert(px(65, 50) == 0x8000, "gouraud: last included column of the top row")
-assert(px(66, 50) == 0x0000, "gouraud: the hypotenuse edge is EXCLUSIVE")
+assert(px(64, 50) == 0x8800, "gouraud: last included column of the top row (r 143)")
+assert(px(65, 50) == 0x0000, "gouraud: a centre ON the hypotenuse is EXCLUDED (right/bottom edge)")
 assert(px(49, 50) == 0x0000, "gouraud: left of vertex A untouched")
 N = 0
 for y = 48, 69 do
@@ -130,7 +130,7 @@ for y = 48, 69 do
         end
     end
 end
-assert(N == 136, "gate 2: exactly 136 covered pixels — the half-pixel alignment reproduces the walker's convention")
+assert(N == 120, "gate 2: exactly 120 covered pixels — the GPU's centre test is the walker's")
 
 -- --- The complement triangle shares the hypotenuse: no seam, no overlap. ----
 vreg_wr(0x008, 0x00000320)
@@ -153,22 +153,21 @@ for y = 48, 69 do
         end
     end
 end
-assert(N == 256, "gate 2: the shared edge tiles exactly — 136 + 120, no double-drawn pixel, no gap")
+assert(N == 256, "gate 2: the shared edge tiles exactly — 120 + 136, no double-drawn pixel, no gap")
 assert(px(57, 58) ~= 0x0000, "a pixel just below the seam was covered")
 assert(px(58, 57) ~= 0x0000, "a pixel just above the seam was covered")
 assert(px(65, 65) ~= 0x0000, "the far corner of the square was covered")
--- The second triangle is flat red 255 everywhere: every one of its 120
+-- The second triangle is flat red 255 everywhere: every one of its 136
 -- pixels is the same exact value.
 assert(px(65, 65) == 0xF800, "the complement's flat colour lands exactly")
 assert(px(58, 58) == 0xF800, "...on the seam too")
 
--- --- Y-flipped (fbzMode[17]): ties on a horizontal edge are the walker's,
--- decided IN WALKER SPACE.  The gate-2 triangle's edge A-C at y=50 is a
--- "top" edge (the interior at larger y): its row — screen row 479-50=429
--- — is drawn.  The complement's edge at y=66 is a bottom edge: screen row
--- 413 stays clear.  The GPU's own top-left rule runs in screen space,
--- where the flip swaps top and bottom; it would get both rows wrong by one
--- (Quake's status bar sat one row high).  Flat colours: red, then blue.
+-- --- Y-flipped (fbzMode[17]): row y lands on fbiInit3[31:22] - y, here
+-- 479 - y.  The gate-2 triangle's rows 50..64 land on 429..415; the
+-- complement's 50..65 on 429..414, its bottom edge at y=66 leaving screen
+-- row 413 clear.  Flat colours: red, then blue.
+FBI3 = vreg_rd(0x21C)
+vreg_wr(0x21C, (FBI3 & 0x003FFFFF) | (479 << 22))
 vreg_wr(0x110, 0x00020600)
 tri1_vertices()
 vreg_wr(0x020, 0x000FF000)
@@ -178,9 +177,9 @@ vreg_wr(0x060, 0x00000000)
 vreg_wr(0x064, 0x00000000)
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(px(50, 429) == 0xF800, "flipped: the top edge's tie row (y=50, screen row 429) is drawn")
-assert(px(65, 429) == 0xF800, "flipped: ...through its last included column")
-assert(px(66, 429) == 0x0000, "flipped: ...and the hypotenuse corner stays exclusive")
+assert(px(50, 429) == 0xF800, "flipped: the top row (y=50, screen row 429) is drawn")
+assert(px(64, 429) == 0xF800, "flipped: ...through its last included column")
+assert(px(65, 429) == 0x0000, "flipped: ...and the hypotenuse centre stays excluded")
 assert(px(50, 413) == 0x0000, "flipped: vertex B's row (y=66, screen row 413) has no pixel")
 assert(px(50, 428) == 0xF800, "flipped: the row above the tie row is interior")
 N = 0
@@ -191,7 +190,7 @@ for y = 405, 435 do
         end
     end
 end
-assert(N == 136, "flipped: exactly the walker's 136 pixels, mirrored")
+assert(N == 120, "flipped: exactly the walker's 120 pixels, mirrored")
 vreg_wr(0x008, 0x00000320)
 vreg_wr(0x00C, 0x00000420)
 vreg_wr(0x010, 0x00000420)
@@ -202,7 +201,7 @@ vreg_wr(0x020, 0x00000000)
 vreg_wr(0x028, 0x000FF000)
 vreg_wr(0x080, 0x00000000)
 idle3()
-assert(px(60, 413) == 0x0000, "flipped: the bottom edge's tie row (y=66, screen row 413) stays clear")
+assert(px(60, 413) == 0x0000, "flipped: the bottom edge's row (y=66, screen row 413) stays clear")
 assert(px(60, 414) == 0x001F, "flipped: the row below it is the complement's")
 assert(px(65, 414) == 0x001F, "flipped: ...through its last column")
 assert(px(66, 414) == 0x0000, "flipped: ...the vertical right edge exclusive")
@@ -214,10 +213,11 @@ for y = 405, 435 do
         end
     end
 end
-assert(N == 120, "flipped: the complement's 120 pixels, no seam, no overlap")
+assert(N == 136, "flipped: the complement's 136 pixels, no seam, no overlap")
 assert(px(58, 421) == 0x001F, "flipped: the seam pixel (58,58) is the complement's, as unflipped — left/right ties do not mirror")
 vreg_wr(0x028, 0x00000000)
 vreg_wr(0x110, 0x00000600)
+vreg_wr(0x21C, FBI3)
 
 -- --- A depth-rejected triangle draws NOTHING. -------------------------------
 -- func = never: the GPU's depth test rejects every pixel; the framebuffer
@@ -307,16 +307,16 @@ vreg_wr(0x114, 0x00000000)
 
 -- --- Sub-pixel correction mutates the START LATCHES (producer-side). --------
 vreg_wr(0x104, 0x14000000)
-vreg_wr(0x008, 0x00000328)
-vreg_wr(0x00C, 0x00000328)
-vreg_wr(0x010, 0x00000328)
-vreg_wr(0x014, 0x00000430)
-vreg_wr(0x018, 0x00000430)
-vreg_wr(0x01C, 0x00000328)
+vreg_wr(0x008, 0x00000320)
+vreg_wr(0x00C, 0x00000320)
+vreg_wr(0x010, 0x00000320)
+vreg_wr(0x014, 0x00000420)
+vreg_wr(0x018, 0x00000420)
+vreg_wr(0x01C, 0x00000320)
 vreg_wr(0x020, 0x000F0000)
 vreg_wr(0x024, 0x00000000)
 vreg_wr(0x028, 0x00000000)
-vreg_wr(0x040, 0xFFFF8000)
+vreg_wr(0x040, 0xFFFE0000)
 vreg_wr(0x044, 0x00000000)
 vreg_wr(0x048, 0x00000000)
 vreg_wr(0x060, 0x00000000)
@@ -348,9 +348,9 @@ PI0 = stat(0x14C)
 MASKED_BEFORE = px(51, 50)
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(stat(0x14C) == PI0 + 136, "stipple fallback: every pixel of the triangle entered the walker's pipeline")
-assert(stat(0x15C) == PO0 + 9, "stipple fallback: nine pixels saw a set bit 31 before their rotation")
-assert(stat(0x140) == 0x00000180, "stipple fallback: the register rotated once per pixel, masked or not")
+assert(stat(0x14C) == PI0 + 120, "stipple fallback: every pixel of the triangle entered the walker's pipeline")
+assert(stat(0x15C) == PO0 + 7, "stipple fallback: seven pixels saw a set bit 31 before their rotation")
+assert(stat(0x140) == 0x01800000, "stipple fallback: the register rotated once per pixel, masked or not")
 assert(px(50, 50) == 0xF800, "stipple fallback: the first pixel (bit 31 set) was drawn, and uploaded back")
 assert(px(51, 50) == MASKED_BEFORE, "stipple fallback: the second pixel was masked — whatever was there stays")
 vreg_wr(0x110, 0x00000600)

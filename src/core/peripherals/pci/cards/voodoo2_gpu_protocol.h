@@ -61,7 +61,7 @@
 #define V2GPU_STATUS_LOST     2u // the GPUDevice was lost; the translator disengages
 
 #define V2GPU_RING_BYTES (16u << 20)
-#define V2GPU_RB_BYTES   (256u << 10) // 64 rows of the widest (1024-pixel) raster, 16 bpp
+#define V2GPU_RB_BYTES   (256u << 10) // twice a band: 64 rows of the widest (1024-pixel) raster at 16 bpp is 128 KB
 #define V2GPU_RB_ROWS    64u // rows per readback band
 
 // Record kinds.
@@ -77,8 +77,9 @@
 #define V2GPU_R_GAMMA       9u // + 768 bytes: the 3 x 256 gamma ramp
 #define V2GPU_R_READBACK    10u // {seq, id, y0, y1}: rows -> readback area as 16-bit pixels; ACK
 #define V2GPU_R_MODE        11u // {engaged, w, h}: overlay visibility for the page
-#define V2GPU_R_FENCE       12u // {seq}: ACK once everything before it was submitted
-#define V2GPU_R_SHUTDOWN    13u // {seq}: free every resource, STATUS <- DETACHED, ACK
+#define V2GPU_R_FENCE                                                                                                  \
+    12u // {seq}: ACK once everything before it was submitted (the worker's transport; the translator does not emit it)
+#define V2GPU_R_SHUTDOWN 13u // {seq}: free every resource, STATUS <- DETACHED, ACK
 
 #define V2GPU_ROLE_COLOR 0u
 #define V2GPU_ROLE_DEPTH 1u
@@ -143,7 +144,7 @@ typedef struct v2gpu_draw_hdr {
 #define V2GPU_F_TEX_ON    (1u << 0) // the texture chain runs (fbzColorPath[27] && !texmap_dis)
 #define V2GPU_F_USES_TEX  (1u << 1) // the pipeline reads tex_argb anywhere
 #define V2GPU_F_SKIP_TMU1 (1u << 2) // TMU1's sample is dataflow-dead
-#define V2GPU_F_Y_FLIP    (1u << 3) // fbzMode[17]: flip Y about screen_h
+#define V2GPU_F_Y_FLIP    (1u << 3) // fbzMode[17]: Y maps to screen_h - Y (screen_h = fbiInit3[31:22] + 1)
 #define V2GPU_F_FILL      (1u << 4) // fill draw: colour from U_FILL, depth from zaColor
 #define V2GPU_F_FILL_RAW  (1u << 5) // ...the fill colour is a raw 5-6-5 (SGRAM fill), not dithered
 #define V2GPU_F_LFB_PIXEL (1u << 6) // a pipeline-processed LFB pixel: no texture, iterators from the vertex

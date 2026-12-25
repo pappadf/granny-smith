@@ -57,15 +57,15 @@
 // fences first, the thread backend's output is byte-identical to the
 // walker's — the whole test suite is its equivalence oracle.
 //
-// The FILL CONVENTION the walker implements is CHOSEN, NOT KNOWN: the
-// Voodoo2 spec's own §7.2 defers the TRIANGLE walk to an SST-1
-// Programming Guide nobody holds.  The convention (documented in
-// docs/internals/core/peripherals/pci/cards/voodoo2.md): vertices in 12.4, the
-// sample point at the pixel's integer coordinate, half-open top-left
-// edge inclusion with the winding taken from the command's area sign,
-// and parameter iteration from vertex A's truncated position.  Goldens
-// record what THIS rasteriser draws — regression anchors, not hardware
-// conformance.
+// The FILL CONVENTION the walker implements is 3dfx's documented one
+// (Glide 2.4 Programming Guide p.22, p.38, glossary "subpixel
+// correction"; the Voodoo2 spec's own §7.2 defers the walk to the SST-1
+// guide): vertices in 12.4, the sample point at the pixel CENTRE
+// (x + 0.5, y + 0.5), half-open top-left edge inclusion with the
+// winding taken from the command's area sign, and parameter iteration
+// from vertex A's truncated position (sub-pixel correction moves the
+// start values to the centre of A's pixel).  Goldens record what THIS
+// rasteriser draws.
 
 #ifndef VOODOO2_RASTER_H
 #define VOODOO2_RASTER_H
@@ -138,7 +138,8 @@ typedef struct v2_draw_state {
     uint32_t fogtable[32];
     int32_t clip_x0, clip_x1, clip_y0, clip_y1; // effective clip (fbzMode[0] applied)
     int32_t fill_x0, fill_x1, fill_y0, fill_y1; // raw clipLeftRight/TopBottom (FASTFILL)
-    uint32_t screen_h; // videoDimensions height, for the Y-origin flips
+    uint32_t screen_h; // videoDimensions height (the GPU targets' row count)
+    uint32_t y_sub; // fbiInit3[31:22]: a Y-origin flip maps row y to y_sub - y
     uint32_t buf_base[4]; // physical byte base per software buffer select
     uint32_t stride; // bytes per framebuffer row (tilesInX x 32 x 2)
     bool tex_on; // fbzColorPath[27] && !fbiInit3[6]
@@ -189,6 +190,7 @@ typedef enum v2_cmd_kind {
     V2_CMD_TRIANGLE, // rasterise one triangle through the pipeline
     V2_CMD_FASTFILL, // clear the clip rectangle (fastfillCMD)
     V2_CMD_LFB_PIXEL, // one LFB-face pixel: bypass or pipeline per lfbMode[8]
+    V2_CMD_LFB_SPAN, // up to V2_LFB_SPAN_MAX such pixels, consecutive in x on one row (packet-5 LFB runs)
     V2_CMD_FB_STORE16, // one raw 16-bit store into a buffer (depth-format LFB writes)
     V2_CMD_TEX_WRITE, // texture-aperture download words (packet-5 rows batch)
     V2_CMD_PALETTE, // one texture-palette entry
@@ -206,6 +208,7 @@ typedef enum v2_cmd_kind {
 } v2_cmd_kind_t;
 
 #define V2_TEX_WRITE_MAX_WORDS 48
+#define V2_LFB_SPAN_MAX        32
 
 typedef struct v2_cmd {
     uint8_t kind; // v2_cmd_kind_t
@@ -218,12 +221,20 @@ typedef struct v2_cmd {
             bool has_z, write_color, write_z;
         } lfb;
         struct {
+            uint32_t buffer, x, y; // the first pixel; pixel i is at x + i
+            uint32_t n;
+            bool has_z, write_color, write_z;
+            uint32_t argb[V2_LFB_SPAN_MAX]; // a << 24 | r << 16 | g << 8 | b
+            uint16_t z[V2_LFB_SPAN_MAX];
+        } span;
+        struct {
             uint32_t buffer, x, y;
             uint16_t px;
         } store;
         struct {
             uint32_t off; // aperture field encoding of the first word
             uint32_t n; // words that follow, consecutive at off + 4i
+            uint8_t dis_first, dis_last; // byte-lane disables of words[0] / words[n-1] (packet 5)
             uint32_t words[V2_TEX_WRITE_MAX_WORDS]; // little-endian card domain
         } tex;
         struct {

@@ -113,6 +113,8 @@ struct v2_gpu {
     _Atomic int engaged;
     bool want; // the card drives the monitor
     uint32_t geom_stride, geom_h; // the engaged framebuffer geometry
+    uint32_t geom_base[3]; // ...and its buffer bases: the two colour buffers (ordered), the aux
+    bool warned_targets; // the "no free render target" line was logged
     uint32_t next_id;
     v2gpu_target_t targets[V2GPU_MAX_TARGETS];
     // The open DRAW record: triangles of one state append to it.
@@ -400,10 +402,16 @@ static bool v2gpu_readback_rows(v2_gpu_t *g, v2gpu_target_t *t, uint32_t y0, uin
         // into the shadow at the buffer's own addresses.
         const uint8_t *src = g->rb;
         for (uint32_t y = b; y < b1; y++) {
+            // A row may wrap past the end of the 4 MB framebuffer (the
+            // aliasing the addressing models): split the copy there, so
+            // the row is really in the shadow when it is marked valid.
             uint32_t dst = (t->base + y * g->geom_stride) & V2_FB_MASK;
-            if (dst + t->w * 2u <= V2_RASTER_FB_SIZE)
-                memcpy(g->tgt->fb + dst, src, t->w * 2u);
-            src += t->w * 2u;
+            uint32_t len = t->w * 2u;
+            uint32_t first = len < V2_RASTER_FB_SIZE - dst ? len : V2_RASTER_FB_SIZE - dst;
+            memcpy(g->tgt->fb + dst, src, first);
+            if (first < len)
+                memcpy(g->tgt->fb, src + first, len - first);
+            src += len;
         }
         v2gpu_rows_set(t, b, b1, true);
         g->n_readback_bands++;
@@ -426,8 +434,15 @@ static v2gpu_target_t *v2gpu_target_for_buffer(v2_gpu_t *g, const v2_draw_state_
         if (!t->id && !free_slot)
             free_slot = t;
     }
-    if (!free_slot)
+    if (!free_slot) {
+        // Unreachable while the geometry key holds every base: a new
+        // base disengages and re-engages first (v2gpu_check_geometry).
+        if (!g->warned_targets) {
+            g->warned_targets = true;
+            LOG(1, "webgpu: no free render target (base %06X) — the command is dropped", base);
+        }
         return NULL;
+    }
     v2gpu_target_t *t = free_slot;
     memset(t, 0, sizeof(*t));
     t->id = ++g->next_id;
@@ -480,6 +495,16 @@ static void v2gpu_free_textures(v2_gpu_t *g) {
     g->bound[0] = g->bound[1] = 0;
 }
 
+// The buffer bases of the snapshot's geometry: the two colour buffers in
+// address order (a swap exchanges front and back, which is not a change
+// of geometry), then the aux buffer.
+static void v2gpu_geom_bases(const v2_draw_state_t *st, uint32_t out[3]) {
+    uint32_t a = st->buf_base[0], b = st->buf_base[1];
+    out[0] = a < b ? a : b;
+    out[1] = a < b ? b : a;
+    out[2] = st->buf_base[3];
+}
+
 // Engage GPU mode under the snapshot's geometry: the colour and aux
 // buffers go up from the shadow (exact at this instant — the fence
 // audit guarantees it), the page tracking resets.
@@ -492,6 +517,7 @@ static void v2gpu_engage_ex(v2_gpu_t *g, const v2_draw_state_t *st, bool announc
         return;
     g->geom_stride = st->stride;
     g->geom_h = st->screen_h;
+    v2gpu_geom_bases(st, g->geom_base);
     for (int i = 0; i < V2GPU_MAX_TARGETS; i++)
         g->targets[i].id = 0;
     atomic_store(&g->engaged, 1); // the target helpers require it
@@ -560,7 +586,9 @@ static void v2gpu_disengage_ex(v2_gpu_t *g, bool discard, bool announce) {
 static bool v2gpu_check_geometry(v2_gpu_t *g, const v2_draw_state_t *st) {
     if (!atomic_load(&g->engaged))
         return false;
-    if (st->stride == g->geom_stride && st->screen_h == g->geom_h)
+    uint32_t bases[3];
+    v2gpu_geom_bases(st, bases);
+    if (st->stride == g->geom_stride && st->screen_h == g->geom_h && !memcmp(bases, g->geom_base, sizeof(bases)))
         return true;
     g->n_resync++;
     v2gpu_disengage_ex(g, false, false); // no overlay toggling: the same
@@ -833,6 +861,12 @@ static uint32_t v2gpu_pipe_key(const v2_draw_state_t *st, bool fill, bool write_
     return key;
 }
 
+// The Y flip in the continuous coordinate: walker row y covers [y, y+1)
+// and lands on row y_sub - y, i.e. coordinate Y maps to y_sub + 1 - Y.
+static inline int32_t v2gpu_flip_h(const v2_draw_state_t *st) {
+    return (int32_t)st->y_sub + 1;
+}
+
 // Fill the uniform block from the snapshot.
 static void v2gpu_build_uniform(uint32_t *u, const v2_draw_state_t *st, uint32_t flags, uint32_t fill, float tw,
                                 float th, const uint32_t base_level[2], const bool bound[2]) {
@@ -849,7 +883,7 @@ static void v2gpu_build_uniform(uint32_t *u, const v2_draw_state_t *st, uint32_t
     u[V2GPU_U_CHROMARANGE] = st->chromarange;
     u[V2GPU_U_STIPPLE] = 0; // filled by the caller from the target
     u[V2GPU_U_FLAGS] = flags;
-    u[V2GPU_U_SCREEN_H] = v2gpu_bits((float)st->screen_h);
+    u[V2GPU_U_SCREEN_H] = v2gpu_bits((float)v2gpu_flip_h(st));
     u[V2GPU_U_TARGET_W] = v2gpu_bits(tw);
     u[V2GPU_U_TARGET_H] = v2gpu_bits(th);
     u[V2GPU_U_FILL] = fill;
@@ -929,12 +963,14 @@ static float *v2gpu_vertex_ptr(v2_gpu_t *g) {
 }
 
 // One vertex of a triangle: the walker's iterators, evaluated in closed
-// form at the vertex's real 12.4 position, relative to vertex A's
-// truncated position — the plane the walker iterates, so the GPU's
-// linear interpolation reproduces it at every pixel centre.
+// form at the vertex's real 12.4 position.  The walker gives pixel
+// (x, y), sampled at its centre (x + 0.5, y + 0.5), the value
+// start + d*(x - Ax_int): the plane in the continuous coordinate is
+// therefore anchored half a pixel off A's truncated position, and the
+// GPU's linear interpolation at the same centres reproduces it.
 static void v2gpu_vertex(float *o, const voodoo2_tri_t *T, int32_t vx, int32_t vy) {
     double x = vx / 16.0, y = vy / 16.0;
-    double dx = x - (double)(T->ax >> 4), dy = y - (double)(T->ay >> 4);
+    double dx = x - 0.5 - (double)(T->ax >> 4), dy = y - 0.5 - (double)(T->ay >> 4);
     o[0] = (float)x;
     o[1] = (float)y;
     o[2] = (float)(((double)T->z + (double)T->dzdx * dx + (double)T->dzdy * dy) / 4096.0);
@@ -970,7 +1006,7 @@ static void v2gpu_vertex_flat(float *o, float x, float y, float z, float w, floa
 static void v2gpu_scissor(const v2_draw_state_t *st, const v2gpu_target_t *t, int32_t x0, int32_t x1, int32_t y0,
                           int32_t y1, bool flip, v2gpu_draw_hdr_t *hdr) {
     if (flip) {
-        int32_t h = (int32_t)st->screen_h;
+        int32_t h = v2gpu_flip_h(st);
         int32_t fy0 = h - y1, fy1 = h - y0;
         y0 = fy0;
         y1 = fy1;
@@ -1025,7 +1061,10 @@ static bool v2gpu_fill(v2_gpu_t *g, const v2_draw_state_t *st, v2gpu_target_t *c
     uniform[V2GPU_U_ZACOLOR] = (st->zacolor & 0xFFFF0000u) | (depth16 & 0xFFFFu);
     if (!v2gpu_open_draw(g, &hdr, uniform))
         return false;
-    float fx0 = (float)x0 - 0.5f, fx1 = (float)x1 - 0.5f, fy0 = (float)y0 - 0.5f, fy1 = (float)y1 - 0.5f;
+    // The rectangle's pixel centres (x + 0.5, y + 0.5) lie inside the
+    // quad from (x0, y0) to (x1, y1): the walker's and the GPU's sample
+    // points are the same.
+    float fx0 = (float)x0, fx1 = (float)x1, fy0 = (float)y0, fy1 = (float)y1;
     v2gpu_vertex_flat(v2gpu_vertex_ptr(g), fx0, fy0, 0, 0, 0, 0, 0, 0);
     v2gpu_vertex_flat(v2gpu_vertex_ptr(g), fx1, fy0, 0, 0, 0, 0, 0, 0);
     v2gpu_vertex_flat(v2gpu_vertex_ptr(g), fx0, fy1, 0, 0, 0, 0, 0, 0);
@@ -1036,8 +1075,8 @@ static bool v2gpu_fill(v2_gpu_t *g, const v2_draw_state_t *st, v2gpu_target_t *c
     // The rows the fill touched are the GPU's now.
     int32_t ry0 = y0, ry1 = y1;
     if (flip) {
-        ry0 = (int32_t)st->screen_h - y1;
-        ry1 = (int32_t)st->screen_h - y0;
+        ry0 = v2gpu_flip_h(st) - y1;
+        ry1 = v2gpu_flip_h(st) - y0;
     }
     if (ry0 < 0)
         ry0 = 0;
@@ -1070,8 +1109,8 @@ static void v2gpu_fallback(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *
         y1 = st->clip_y1;
     if (x0 >= x1 || y0 >= y1)
         return;
-    int32_t ry0 = flip ? (int32_t)st->screen_h - y1 : y0;
-    int32_t ry1 = flip ? (int32_t)st->screen_h - y0 : y1;
+    int32_t ry0 = flip ? v2gpu_flip_h(st) - y1 : y0;
+    int32_t ry1 = flip ? v2gpu_flip_h(st) - y0 : y1;
     if (ry0 < 0)
         ry0 = 0;
     v2gpu_target_t *ct = v2gpu_target_for_buffer(g, st, draw_buf);
@@ -1157,7 +1196,7 @@ static void v2gpu_triangle(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *
     hdr.tex_id[1] = tex_id[1];
     hdr.pipe_key = v2gpu_pipe_key(st, false, false, false);
     v2gpu_scissor(st, ct, st->clip_x0, st->clip_x1, st->clip_y0, st->clip_y1, flip, &hdr);
-    // A y-flipped triangle with a horizontal edge ON a pixel row ties
+    // A y-flipped triangle with a horizontal edge ON a row of pixel centres ties
     // there, and the walker settles the tie in WALKER space: a "top" edge
     // (o*dx > 0, the interior at larger y) includes its row, a bottom edge
     // excludes it.  The GPU's top-left rule runs in screen space, where
@@ -1177,15 +1216,15 @@ static void v2gpu_triangle(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *
         };
         int64_t o = T->area_sign ? -1 : 1;
         for (int e = 0; e < 3; e++) {
-            if (ex[e][1] != ex[e][3] || (ex[e][1] & 15))
-                continue;
+            if (ex[e][1] != ex[e][3] || (ex[e][1] & 15) != 8)
+                continue; // only an edge through a row of pixel centres ties
             tie_y = ex[e][1];
             tie_top = o * (int64_t)(ex[e][2] - ex[e][0]) > 0;
             tie_xa = ex[e][0] < ex[e][2] ? ex[e][0] : ex[e][2];
             tie_xb = ex[e][0] < ex[e][2] ? ex[e][2] : ex[e][0];
         }
         if (tie_y != INT32_MIN && !tie_top) {
-            int32_t r = (int32_t)st->screen_h - 1 - (tie_y >> 4);
+            int32_t r = (int32_t)st->y_sub - (tie_y >> 4);
             if (hdr.sy0 <= r)
                 hdr.sy0 = r + 1;
         }
@@ -1217,7 +1256,7 @@ static void v2gpu_triangle(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *
     // The rows the triangle can touch belong to the GPU now.
     int32_t y0 = by0 < st->clip_y0 ? st->clip_y0 : by0, y1 = by1 > st->clip_y1 ? st->clip_y1 : by1;
     if (y0 < y1) {
-        int32_t ry0 = flip ? (int32_t)st->screen_h - y1 : y0, ry1 = flip ? (int32_t)st->screen_h - y0 : y1;
+        int32_t ry0 = flip ? v2gpu_flip_h(st) - y1 : y0, ry1 = flip ? v2gpu_flip_h(st) - y0 : y1;
         if (ry0 < 0)
             ry0 = 0;
         if (fbz & 0x200u)
@@ -1368,10 +1407,9 @@ static void v2gpu_lfb_pixel(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t 
     }
     // Pipeline-processed: one pixel through the shader, as a 1x1 quad
     // whose vertices carry the pixel's iterator values (V2 p.51-52).
+    // The colour buffer is lfbMode's write buffer, as the walker's.
     uint32_t fbz = st->fbz;
-    uint32_t draw_buf = (fbz >> 14) & 3u;
-    if (draw_buf > 1u)
-        draw_buf = 0;
+    uint32_t draw_buf = cmd->u.lfb.buffer > 1u ? 0u : cmd->u.lfb.buffer;
     bool flip = (fbz >> 17) & 1u;
     v2gpu_target_t *ct = v2gpu_target_for_buffer(g, st, draw_buf);
     v2gpu_target_t *dt = v2gpu_target_for_buffer(g, st, 3);
@@ -1400,13 +1438,13 @@ static void v2gpu_lfb_pixel(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t 
         if (!v2gpu_open_draw(g, &hdr, uniform))
             return;
     }
-    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x - 0.5f, y - 0.5f, z, w, r, gg, b, a);
-    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x + 0.5f, y - 0.5f, z, w, r, gg, b, a);
-    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x - 0.5f, y + 0.5f, z, w, r, gg, b, a);
-    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x + 0.5f, y - 0.5f, z, w, r, gg, b, a);
-    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x + 0.5f, y + 0.5f, z, w, r, gg, b, a);
-    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x - 0.5f, y + 0.5f, z, w, r, gg, b, a);
-    int32_t py = flip ? (int32_t)st->screen_h - 1 - (int32_t)cmd->u.lfb.y : (int32_t)cmd->u.lfb.y;
+    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x, y, z, w, r, gg, b, a);
+    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x + 1.0f, y, z, w, r, gg, b, a);
+    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x, y + 1.0f, z, w, r, gg, b, a);
+    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x + 1.0f, y, z, w, r, gg, b, a);
+    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x + 1.0f, y + 1.0f, z, w, r, gg, b, a);
+    v2gpu_vertex_flat(v2gpu_vertex_ptr(g), x, y + 1.0f, z, w, r, gg, b, a);
+    int32_t py = flip ? (int32_t)st->y_sub - (int32_t)cmd->u.lfb.y : (int32_t)cmd->u.lfb.y;
     if (py >= 0) {
         if (fbz & 0x200u)
             v2gpu_rows_set(ct, (uint32_t)py, (uint32_t)py + 1u, false);
@@ -1513,23 +1551,44 @@ static void v2gpu_readback_range(v2_gpu_t *g, uint32_t addr, uint32_t len, bool 
 void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, const v2_cmd_t *cmd) {
     bool on = atomic_load(&g->engaged) != 0;
     switch ((v2_cmd_kind_t)cmd->kind) {
+    // The draws.  A translation that cannot complete has lost the device
+    // (every other "cannot translate" exit is closed by the geometry key);
+    // the GPU then owns nothing and the shadow is the only framebuffer, so
+    // the command in hand is replayed on the walker rather than dropped.
     case V2_CMD_TRIANGLE:
-        if (on && v2gpu_check_geometry(g, st))
+        if (on && v2gpu_check_geometry(g, st)) {
             v2gpu_triangle(g, st, tgt, cmd);
-        else
+            if (g->lost)
+                v2_raster_execute(st, tgt, cmd);
+        } else {
             v2_raster_execute(st, tgt, cmd);
+        }
         return;
     case V2_CMD_FASTFILL:
-        if (on && v2gpu_check_geometry(g, st))
+        if (on && v2gpu_check_geometry(g, st)) {
             v2gpu_fastfill(g, st);
-        else
+            if (g->lost)
+                v2_raster_execute(st, tgt, cmd);
+        } else {
             v2_raster_execute(st, tgt, cmd);
+        }
+        return;
+    case V2_CMD_LFB_SPAN:
+        // A packet-5 LFB run: each pixel through the LFB-pixel path.
+        for (uint32_t i = 0; i < cmd->u.span.n; i++) {
+            v2_cmd_t px;
+            v2_lfb_span_pixel(cmd, i, &px);
+            v2_gpu_execute(g, st, tgt, &px);
+        }
         return;
     case V2_CMD_LFB_PIXEL:
-        if (on && v2gpu_check_geometry(g, st))
+        if (on && v2gpu_check_geometry(g, st)) {
             v2gpu_lfb_pixel(g, st, tgt, cmd);
-        else
+            if (g->lost) // (a bypass store replays idempotently)
+                v2_raster_execute(st, tgt, cmd);
+        } else {
             v2_raster_execute(st, tgt, cmd);
+        }
         return;
     case V2_CMD_FB_STORE16:
         v2_raster_execute(st, tgt, cmd);
@@ -1537,10 +1596,13 @@ void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, co
             v2gpu_mirror_store(g, st, cmd->u.store.buffer, cmd->u.store.x, cmd->u.store.y);
         return;
     case V2_CMD_BLT_FILL:
+        // The memset always lands in the shadow too: bytes of the fill
+        // outside the live targets (rows past the screen, the third
+        // colour buffer, off-screen memory) exist nowhere else, and over
+        // the targets it is harmless — the rows become the GPU's.
+        v2_raster_execute(st, tgt, cmd);
         if (on && v2gpu_check_geometry(g, st))
             v2gpu_blt_fill(g, st, tgt, cmd);
-        else
-            v2_raster_execute(st, tgt, cmd);
         return;
     case V2_CMD_TEX_WRITE:
         v2_raster_execute(st, tgt, cmd);
