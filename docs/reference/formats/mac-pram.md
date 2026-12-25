@@ -32,7 +32,7 @@ reconstructed precisely from these sources:
 
 | Source                                                                               | What it covers                                                  |
 | ------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| **Designing Cards and Drivers for the Macintosh Family, 3rd Edition (1992)**, ch. 8–9, pp. 5083, 5283, 5383 | Authoritative spec for slot PRAM and video-mode storage         |
+| **Designing Cards and Drivers for the Macintosh Family, 3rd Edition (1992)**, ch. 8–9, pp. 194, 200, 206, 210, 216 | Authoritative spec for slot PRAM and video-mode storage         |
 | **SE/30 Universal ROM** — `INIT_PRAM` at `$40800478`, `SCSI_MGR_INIT` at `$40826636` | ROM-side validation hooks (`_InitUtil`, SCSI XPRAM word)        |
 | **Inside Macintosh: Operating System Utilities** — Parameter RAM chapter            | Original 20-byte layout (Mac 128K..Plus); still used as the low region of XPRAM |
 
@@ -104,52 +104,23 @@ The full detection-and-repair logic lives in `_InitUtil` (A-trap `$A03F`),
 implemented in the OS's `_InitUtil`. The ROM dispatches into it
 from the post-PMMU init sequence at `$40800478`.
 
-The relevant excerpt, with offsets annotated:
+The routine, in order:
 
-```asm
-InitUtil    CLR.W   -(SP)               ; assume PRAM was OK
-            BSR     InitCPHardware      ; clock-chip-specific init
-            LEA     SysParam,A1         ; A1 = $0308 (low-mem mirror of $00..$13)
-            BSR     ReadPram            ; read all 20 low PRAM bytes
-            BSR     ReadTime
-            MOVEQ   #0,D0
-            CMP.B   #$A8,(A1)           ; *** STEP 1: validity byte at $00 ***
-            BEQ.S   CkNewPram           ; valid → skip low-PRAM rewrite
-            MOVE.W  #PRInitErr,(SP)     ; remember "had to reset"
-            ; rewrite all 20 bytes from PRAMInit table
-            MOVEQ   #4,D1
-            LEA     PramInit,A0
-@1          MOVE.L  (A0)+,(A1)+
-            DBRA    D1,@1
-            BSR     WritePram           ; flush back to clock chip
-CkNewPram   BTST    #6,HWCfgFlags       ; new clock chip present?
-            BEQ.S   ClkXit              ; no → done (Mac Plus etc.)
-            LEA     GetParam,A0
-            MOVE.L  #$4000C,D0          ; offset $0C, count 4
-            _ReadXPRam
-            MOVE.L  #'NuMc',D1          ; $4E754D63
-            CMP.L   (A0),D1             ; *** STEP 2: XPRAM signature at $0C..$0F ***
-            BEQ.S   ClkXit              ; valid → skip XPRAM rewrite
-            MOVE.W  #PRInitErr,(SP)
-            MOVE.L  D1,(A0)             ; write 'NuMc' validator
-            MOVE.L  #$4000C,D0
-            _WriteXPRam
-            ; zero XPRAM[$20..$24..$28..$2C..$30..$34..$38..$3C] in 4-byte stripes
-            ; (the actual loop walks D1=32..28 with ADDQ.B #4 — wraps at 256)
-            ; copy 20 bytes of PRAMInitTbl into XPRAM[$76..$89]
-            MOVE.L  #$00140076,D0
-            _WriteXPRam
-            ; write Memory-Manager flags default ($80) at $8A
-            LEA     MMFlags,A0
-            MOVE.B  #MMFlagsDefault,(A0)
-            MOVE.L  #MMPRAMloc,D0
-            _WriteXPRam
-ClkXit      MOVE.W  (SP)+,D0
-            BNE.S   @1                  ; non-zero → "had to reset"
-            BSET    #5,HWCfgFlags       ; bit 5 = "PRAM was already valid"
-@1          EXT.L   D0
-            RTS
-```
+1. Reads the 20 SysParam bytes into the low-memory copy at `$0308` and
+   reads the time.
+2. **Low-PRAM check.** If the SysParam validity byte is not `$A8`, it
+   records "had to reset", copies the 20-byte low-PRAM default table
+   (§4.1) over SysParam and writes it back to the clock chip.
+3. If `HWCfgFlags` bit 6 (new clock chip) is clear — the Plus and
+   earlier — it stops here.
+4. **XPRAM check.** It reads XPRAM `$0C..$0F`. If the four bytes are not
+   `'NuMc'` (`$4E754D63`), it records "had to reset", writes `'NuMc'`,
+   zeroes XPRAM from `$20` upward in 4-byte stripes (the loop counter
+   wraps at 256), copies the 20-byte Start Manager default table (§4.2)
+   into `$76..$89`, and writes the Memory Manager flags byte at `$8A`
+   (§4.3).
+5. If neither region needed a reset, it sets `HWCfgFlags` bit 5 ("PRAM
+   was already valid"). It returns the result code in D0.
 
 Two points worth stressing:
 
@@ -187,25 +158,22 @@ machine was built before §8; [rtc.c](../../../src/core/peripherals/rtc.c)) and 
 `_InitUtil`:
 
 ```
-$ rtc.pram_read 0x10       → 0xA8        ; SysParam validity byte (physical $10, §2)
-$ rtc.pram_read 0x0c..0x0f → 4E 75 4D 63 ; 'NuMc' XPRAM signature
-$ rtc.pram_read 0x76..0x7b → 00 01 FF FF FF DF
-$ rtc.pram_read 0x8a       → 0x00        ; MMFlags as this ROM writes it
+> machine.rtc.pram.peek 0x10      → 0xA8        ; SysParam validity byte (physical $10, §2)
+> machine.rtc.pram.dump 0x0c 4    → 4E 75 4D 63 ; 'NuMc' XPRAM signature
+> machine.rtc.pram.dump 0x76 6    → 00 01 FF FF FF DF
+> machine.rtc.pram.peek 0x8a      → 0x00        ; MMFlags as this ROM writes it
 ```
 
-The values match `PRAMInit[$00]`, `'NuMc'` and the first six bytes of
-`PRAMInitTbl`.  MMFlags is **not** the `$80` the System source's
-`MMFlagsDefault` names: every 68k ROM measured writes `$00` (the AV and PDM
-ROMs `$05`, §4.3).  (This section used to say `$00` for the validity byte and
-`$80` for MMFlags; the first was the logical offset read as physical, the
-second the source constant rather than the measurement.)
+The values match the low-PRAM default validity byte, `'NuMc'` and the first
+six bytes of the Start Manager default table.  MMFlags is **not** `$80`:
+every 68k ROM measured writes `$00` (the AV and PDM ROMs `$05`, §4.3).
 
 ### Measured per ROM family
 
 Each ROM booted from all-zero PRAM with no media, and the bytes its own cold
 init wrote read back (2026-09):
 
-| ROM family | XPRAM token | `$76..$89` (PRAMInitTbl) | `$8A` MMFlags |
+| ROM family | XPRAM token | `$76..$89` (Start Manager table) | `$8A` MMFlags |
 |---|---|---|---|
 | Plus | `'Bugs'` | not written | `$00` |
 | II / IIx / IIcx / SE/30, IIfx, Q700 / Q900, Q950 | `'NuMc'` | `00 01 FF FF FF DF`, rest 0 | `$00` |
@@ -218,7 +186,7 @@ its startup-drive wait.  These tables are what a machine is built with (§8).
 
 ## 4. Default values written when validity fails
 
-### 4.1 Low PRAM defaults (`PRAMInit`, 20 bytes, written into `$00..$13`)
+### 4.1 Low PRAM defaults (20 bytes, written into `$00..$13`)
 
 The default values:
 
@@ -240,7 +208,7 @@ The default values:
 | $13    | 1          | Misc bits (color desktop, mouse scaling, cache active, preferred boot, menu blink) | `(1<<7)|(1<<6)|(0<<5)|(0<<4)|(3<<2)` |
 
 The last four bytes are the ones the ROMs disagree on.  Measured by booting
-each ROM from a blank store and reading SysParam back after its `PRAMInit`
+each ROM from a blank store and reading SysParam back after its low-PRAM reset
 (`$00..$0F` came back identical everywhere, the table above):
 
 | ROMs | `$10` | `$11` | `$12` | `$13` |
@@ -255,14 +223,14 @@ The Network Server ROM runs no Mac OS and writes no SysParam.  The emulator
 keeps these per ROM (`pram_defaults_t.sysparam`) and the seeding step
 writes them, valid, around the bytes it chooses (§8) — the serial-port use
 byte `$03` (AppleTalk) and the mouse tracking: written into an invalid block
-they would be overwritten by the ROM's own `PRAMInit`.
+they would be overwritten by the ROM's own low-PRAM reset.
 
 Note that `$0C..$0F` here are *logical* SysParam offsets (app-font /
 auto-key / printer). They are **not** overwritten by the 'NuMc' signature:
 on the extended RTC the legacy block maps to *physical* `$08..$0B` / `$10..$1F`,
 while 'NuMc' occupies *physical* `$0C..$0F` (see §2). The two never collide.
 
-### 4.2 Start Manager defaults (`PRAMInitTbl`, 20 bytes, written into `$76..$89`)
+### 4.2 Start Manager defaults (20 bytes, written into `$76..$89`)
 
 The default values:
 
@@ -288,19 +256,8 @@ against PRAM.
 
 ### 4.3 Memory Manager flags (1 byte at `$8A`)
 
-Written explicitly after the table copy, because it is the only XPRAM
-default that is non-zero outside the `$76..$89` range:
-
-```asm
-LEA     MMFlags,A0
-MOVE.B  #MMFlagsDefault,(A0)   ; default = $80
-MOVE.L  #MMPRAMloc,D0          ; offset $8A, length 1
-_WriteXPRam
-```
-
-The System source names `MMFlagsDefault = $80`, but that is not what the ROMs
-write: measured, every 68k ROM writes `$00` and the AV and PDM ROMs `$05` (the
-table in §3).  On a Power Macintosh **bit 5** is the Memory control panel's
+Written explicitly after the table copy, as a one-byte XPRAM write at `$8A`.  Measured, every 68k ROM writes `$00`
+and the AV and PDM ROMs `$05` (the table in §3).  On a Power Macintosh **bit 5** is the Memory control panel's
 Modern Memory Manager switch; on blank MMFlags Mac OS 8.1 sets it itself and
 soft-restarts (the "double boot"), and 7.5 and 8.1 both leave it set once
 booted (7.5: `$65`), which is why the PDM construction default carries it
@@ -324,7 +281,7 @@ chime of a first boot, with valid PRAM throughout (measured 2026-10-05).  From a
 store already holding `$05` they boot once.
 
 The seed only takes while the **XPRAM token is present** (§3): without it the
-ROM's `PRAMInit` rewrites `$8A` during boot — a poked value reads back `$00`
+ROM's XPRAM reset rewrites `$8A` during boot — a poked value reads back `$00`
 afterwards — so the byte looks inert and a real selector can be mistakenly
 ruled out. That is exactly what happened during the integration-test rework,
 where MMFlags was written up as "ruled out by measurement" on the strength of
@@ -344,37 +301,33 @@ boots 32-bit normally on the same IIci.
 ## 5. Full PRAM memory map after a successful boot
 
 Combining the low-PRAM defaults, the XPRAM signature, the StartMgr block,
-the slot PRAM area (§6), and the SCSI XPRAM bytes:
+the slot PRAM area (§6), and the SCSI XPRAM bytes, in **physical** PRAM
+offsets on the extended (256-byte) RTC (§2):
 
 ```
 Offset    Bytes  Region / Field
 -------   -----  -------------------------------------------------------------
-$00       1      Old-PRAM validity byte ($A8)
-$01..$02  2      AppleTalk node hints (modem, printer)
-$03       1      Serial port use flags
-$04..$07  4      Serial Port A and B config words
-$08..$0B  4      Alarm time (Mac-epoch seconds)
+$00..$01  2      XPRAM, general
+$02..$03  2      SCSI configuration word (host ID, no-reset bit; validated
+                 separately by the SCSI Manager, §3)
+$04..$07  4      XPRAM, general
+$08..$0B  4      Legacy group "A": SysParam logical $10..$13 (volume, mouse
+                 tracking, double-click/caret, disk cache, misc bits)
 $0C..$0F  4      XPRAM validity signature 'NuMc' ($4E754D63)
-                 (overlays bytes that the original 20-byte map called
-                 application-font / auto-key / printer / misc)
-$10..$13  4      Misc low-PRAM bits (alarm, mouse, volume, blink, cache, ...)
-$14..$1F  12     Reserved / extended low-PRAM continuation
-$02..$03  2      *** Note: SCSI XPRAM word lives at offsets $02..$03 in
-                     XPRAM coordinates per Designing Cards & Drivers; on the
-                     SE30 ROM this is read with offset=$0002, count=2
-                     and validated separately. See §3 last block. ***
+$10..$1F  16     Legacy group "B": SysParam logical $00..$0F (validity byte
+                 $A8 at $10, AppleTalk hints, serial use and configs, alarm,
+                 application font, auto-key, printer)
 $20..$45  38     Reserved / general XPRAM
 $46..$75  48     Slot PRAM area (six 8-byte sPRAMRec slots) — see §6
 $76..$89  20     Start Manager / Sound / Menu / Default-video / Hilite block
-$8A       1      Memory Manager flags ($80)
+$8A       1      Memory Manager flags ($00 from the 68k ROMs, $05 from AV/PDM)
 $8B..$FF  117    Reserved / cdev-private / app-defined
 ```
 
 The slot PRAM region exactly fills `$46..$75` (48 bytes = 6 slots × 8 bytes),
-abutting the StartMgr block at `$76`. The 12 bytes between $14 and $1F and
-the 38 bytes between $20 and $45 are scratch space used by various OS
-components (network drivers, AppleTalk extended state, etc.) and are not
-part of the validated layout.
+abutting the StartMgr block at `$76`. The 38 bytes between $20 and $45 are
+scratch space used by various OS components (network drivers, AppleTalk
+extended state, etc.) and are not part of the validated layout.
 
 ## 6. Per-slot video PRAM — resolution and pixel depth
 
@@ -386,17 +339,8 @@ follows the layout defined in *Designing Cards and Drivers*, ch. 8 §
 
 ### 6.1 Slot PRAM region
 
-The slot PRAM record (`sPRAMRec`):
-
-```asm
-sizeSPRAMRec    EQU     8       ; size of an sPRAM record
-smPRAMTop       EQU     $46     ; PRAM offset of the start of slot PRAM
-FirstPRAMSlot   EQU     $9      ; lowest slot that has its own PRAM record
-sFirstSlot      EQU     $9      ; lowest slot supported
-sLastSlot       EQU     $E      ; highest slot supported
-```
-
-Six 8-byte records are allocated contiguously from PRAM offset `$46`,
+Each slot PRAM record (`sPRAMRec`) is 8 bytes. Slots `$9` through `$E`
+each have one; slot PRAM starts at PRAM offset `$46`. Six 8-byte records are allocated contiguously from PRAM offset `$46`,
 covering slots `$9..$E`:
 
 | PRAM offset | Slot | Notes                                                        |
@@ -505,33 +449,11 @@ directly onto how the Apple Display Card 8•24 (JMFB, the IIcx's video
 card in our integration test) and any third-party
 SE/30 PDS video card behave.
 
-Control selector 9 (`SetDefaultMode`) is implemented as:
-
-```asm
-V8SetDefaultMode
-            WITH    spBlock
-            SUBA    #spBlockSize,SP             ; allocate spBlock on stack
-            MOVE.L  SP,A0
-            MOVE.B  dCtlSlot(A1),spSlot(A0)     ; slot number from the DCE
-            CLR.B   spExtDev(A0)
-            SUBA    #SizesPRAMRec,SP            ; allocate 8-byte sPRAMRec
-            MOVE.L  SP,spResult(A0)             ; spResult points to it
-            _sReadPRAMRec                       ; read the 8 bytes
-            MOVE.B  csMode(A2),3(SP)            ; *** byte 3 = new mode spID ***
-            MOVE.L  SP,spsPointer(A0)
-            _SPutPRAMRec                        ; write the 8 bytes back
-            ADDA    #SizesPRAMRec+spBlockSize,SP
-            BRA     V8CtlGood
-```
-
-`V8GetDefaultMode` (status selector 9) is the symmetric read:
-
-```asm
-V8GetDefaultMode
-            ; ... allocate spBlock + sPRAMRec ...
-            _sReadPRAMRec
-            MOVE.B  3(SP),csMode(A2)            ; return byte 3 to caller
-```
+Control selector 9 (`SetDefaultMode`) builds an `spBlock` for the
+driver's slot, reads the slot's 8-byte record with `_sReadPRAMRec`, stores
+the new mode's spID in **byte 3**, and writes the record back with
+`_SPutPRAMRec`. Status selector 9 (`GetDefaultMode`) reads the record and
+returns byte 3.
 
 The Monitors cdev calls these selectors. The corresponding update of byte
 2 (pixel depth) goes through the OS-level `SetEntries` path: when Monitors
@@ -541,8 +463,8 @@ Slot Manager `_SPutPRAMRec` trap as part of confirming the new mode.
 
 > Single-mode drivers (the SE/30 built-in pseudo-slot, the original
 > Apple Macintosh II Video Card / TFB / Tim) deliberately *don't*
-> implement selector 9: they dispatch `SetDefaultMode` to a "control bad" stub on the grounds
-> that "TIM only has one video sRsrc and it's already set." Their
+> implement selector 9: they dispatch `SetDefaultMode` to a "control bad" stub, because the card
+> has only one video sResource and it is already set. Their
 > `GetDefaultMode` simply returns the slot ID as the mode.
 > The slot's sPRAMRec still exists and still has byte 2 set to the
 > single supported depth, but byte 3 is never touched by the driver
@@ -555,19 +477,9 @@ This surprised us during research, so it is worth being explicit:
 The `SetGray` driver call (control selector 6, `csMode = 0` color /
 `csMode = 1` luminance-mapped grayscale) flips an in-RAM driver flag —
 typically a single bit in the driver's private `GFlags` storage — and
-nothing else. The pattern is identical across every multi-mode driver;
-this excerpt happens to be from the IIci's RBV driver (used here only
-because it has the most readable `GFlags` example — neither SE/30 nor
-IIcx uses RBV):
-
-```asm
-SetGray     BTST    #IsMono,GFlags(A3)       ; mono-only monitor?
-            BEQ.S   @1
-            MOVE.B  #1,csMode(A2)            ; force on for mono devices
-@1          MOVEQ   #0,D1                    ; bit-field offset for GrayFlag
-            BSR.S   SetIntCom                ; sets the bit in GFlags(A3)
-            BRA     CtlGood
-```
+nothing else. The pattern is identical across every multi-mode driver
+(the IIci's RBV driver, for example, forces the flag on for a mono-only
+monitor and otherwise sets or clears its gray bit).
 
 The V8 driver, the JMFB / Apple Display Card 8•24 driver running on
 the IIcx in our integration tests, and every other multi-mode driver
@@ -575,7 +487,7 @@ all do the same thing — it's the universal Mac video-driver convention.
 
 The persistence of color-vs-grayscale across reboots is instead handled
 by the **'scrn' resource in the System file**, which the Start Manager
-reads at `_InitGraf` time. *Designing Cards & Drivers* p. 5536:
+reads at `_InitGraf` time. *Designing Cards & Drivers* p. 216:
 
 > "An `_InitGraf` call then causes the 'scrn' screen configuration
 > resource to be read from the System file. This resource includes
@@ -615,7 +527,7 @@ the value advertised by the card currently in the slot.
 5.  Update the sInfoRecord state to statePRAMInit ($02).
 ```
 
-This is what *Designing Cards & Drivers* p. 4896 means by "connecting to
+This is what *Designing Cards & Drivers* p. 194 means by "connecting to
 a different monitor or changing the amount of frame buffer RAM on a card
 may cause PRAM to become invalid. If you physically move the card to a
 different slot, this will cause the PRAM to become invalid as well": each
@@ -635,7 +547,7 @@ When `$80..$81` is the default `$0000`, the Start Manager picks the first
 video sResource it finds during slot scan. The Monitors cdev's "Identify
 Monitors" / "Drag the menu bar" UI is what writes a non-zero value here,
 encoding the chosen slot and sResource ID (high byte = slot, low byte =
-sResource ID, per the Start Manager source).
+sResource ID).
 
 > The Start Manager then validates that choice on every boot — if the
 > card identified by `$80..$81` is missing or fails its BoardID check,
@@ -726,139 +638,43 @@ slot record; the token and the table are the RTC's.)
 ## 9. Empirical findings — IIcx + Apple Display Card 8•24 (JMFB)
 
 The PRAM model above is the System 7.1 / *Designing Cards & Drivers*
-spec. Probing our IIcx + JMFB boot live (commit `170be46` adds an
-`rtc.pram` whole-PRAM setter that makes this practical) revealed
-several places where this Universal ROM (`$97221136`) and this video
-driver diverge from that spec. Anyone planning to drive boot-time
-video mode through PRAM needs to know about all four.
+spec. Probing an IIcx + JMFB boot live (`machine.rtc.pram.restore` sets the
+whole PRAM at once) showed where this Universal ROM (`$97221136`) and this
+video driver need more than that spec says. Anyone planning to drive
+boot-time video mode through PRAM needs to know about them. (§2–§4 give the
+PRAM layout and the per-ROM defaults; earlier observations of a missing
+'NuMc' token and of a SysParam/SCSI-word overlap were the pre-Plus layout
+read as physical addresses and are superseded by §2.)
 
-### 9.1 The 'NuMc' XPRAM signature is *not* present after a clean boot
-
-Section 3's `_InitUtil` guards the XPRAM rewrite on a 4-byte
-'NuMc' literal at `$0C..$0F`. After a known-good cold boot in our
-emulator (IIcx, 8 MB, System 7.0.1 floppy, 250 M instructions to
-Finder), `pram[$0C..$0F]` reads `00 02 63 00`, **not** `4E 75 4D 63`.
-The bytes that are written look like the original 20-byte low-PRAM
-defaults' application-font / autokey / printer fields rather than the
-new clock chip's XPRAM signature.
-
-Two non-exclusive explanations are consistent with this observation:
-
-* The Universal ROM's `_InitUtil` predates the 'NuMc' validator
-  documented for System 7.1 — the Mac II/IIcx/SE-30 family ROM
-  was released earlier and the validator was added on later models
-  with the new clock chip (the `BTST #6,HWCfgFlags` gate the spec
-  describes).
-* `HWCfgFlags` bit 6 is not set on the IIcx hardware-config word, so
-  the gated XPRAM-rewrite path simply never runs and the bytes at
-  `$0C..$0F` retain whatever the low-PRAM `PRAMInit` table writes.
-
-The practical consequence: **do not seed `pram[$0C..$0F] = 'NuMc'`
-when the test machine is an IIcx or SE/30**. Doing so doesn't break
-boot (we verified end-to-end), but it bakes a signature into PRAM that
-real hardware running this ROM never produces, which weakens any
-"PRAM image matches expected baseline" assertion. Stick to seeding
-the validity byte at `$00` (`$A8`) only, and let the ROM's own
-`PRAMInit` populate `$01..$13` from its built-in defaults.
-
-### 9.2 The PRAMInit defaults for `$01..$13` differ from the System 7.1 table
-
-After the cold-boot path, our PRAM reads:
-
-```
-$00..$13:  a8 80 01 00 cc 0a cc 0a 00 00 00 00 00 02 63 00 03 88 00 6c
-```
-
-Compare against §4.1's PRAMInit table (System 7.1):
-
-| Offset | Spec default | Observed | Notes                           |
-| ------ | ------------ | -------- | ------------------------------- |
-| `$00`  | `$A8`        | `$A8`    | Validity byte — matches         |
-| `$01`  | `$00`        | `$80`    | Differs                         |
-| `$02`  | `$00`        | `$01`    | Differs (and see §9.4 — SCSI overlay) |
-| `$03`  | `$00`        | `$00`    | Matches                         |
-| `$04..$07` | port-A/B configs | `cc 0a cc 0a` | Matches IM-VI baudrate equate, just not the System 7.1 default |
-| `$08..$0B` | `$00 × 4`  | `$00 × 4` | Alarm time — matches            |
-| `$0C..$0F` | `'NuMc'` (per spec) | `00 02 63 00` | See §9.1                |
-| `$10..$13` | various      | `03 88 00 6c` | Differs                         |
-
-The difference is consistent with this ROM carrying its own
-`PRAMInit` table (one per ROM family) rather than the System
-7.1 OS-side one. The Mac OS later overwrites some bytes from
-the System file's preference resources, but the boot-ROM phase
-predates that.
-
-For seeding purposes: don't try to match the spec's exact 20-byte
-PRAMInit content. Either let the ROM populate `$01..$13` itself
-(only seed `$00 = $A8`), or capture a real cold-boot dump from this
-ROM and replay it byte-for-byte.
-
-### 9.3 The JMFB BoardID is `$0027`, not the `$0001` typical of
+### 9.1 The JMFB BoardID is `$0027`, not the `$0001` typical of
    *Designing Cards & Drivers*' generic example
 
-Confirmed empirically via `rtc.pram_read 0x46/0x47` after PrimaryInit:
+Confirmed empirically via `machine.rtc.pram.dump 0x46 2` after PrimaryInit:
 slot 9's PRAM `BoardID` field is `$00 $27`. Tests that seed slot
 9's record in expectation of preserving the saved depth must write
 `pram[$46..$47] = $00 $27`, otherwise `InitsPRAM` sees BoardID
 mismatch and rewrites the whole slot record from the card's
 `PRAMInitData` (zeroing the carefully-prepared depth byte at `$48`).
 
-### 9.4 SCSI XPRAM word: also model-specific
+### 9.2 PrimaryInit resets the depth byte when the record does not match
 
-The spec describes a SCSI XPRAM word at `$02..$03` validated by
-`scsi_mgr_init` against `$4848` (host ID 7, no-reset). The IIcx
-ROM's `scsi_mgr_init` at `$40826636` reads from XPRAM offset `$02`
-length `2` and applies the same `ANDI #$7878 / CMPI #$4848` test
-— but the *low byte* of `$02..$03` overlaps the system-defined
-"AppleTalk node hint, printer port" field of the original 20-byte
-PRAM (see §4.1). On a machine where AppleTalk has ever been
-configured, the printer-port hint will be non-zero and may flip the
-SCSI validator into "rewrite" mode on every boot. We saw `$02 = $01`
-in our cold-boot dump — that's `(0<<4) | (1<<0)` for the AppleTalk
-node-hint format, not a SCSI-mgr-style flag byte. The SCSI mgr
-recovers by writing `$4F48` over the top, but it makes the field a
-poor candidate for "set this to mark PRAM as freshly seeded" tests.
-
-### 9.5 PRIMARY INIT FORCIBLY RESETS THE DEPTH BYTE — saved depth
-   does *not* survive a cold boot of an IIcx without Mac OS running
-
-This is the headline finding. The §6.2 spec says byte 2 of slot
-PRAM (`VendorUse1` / `savedMode` in the JMFB driver's terminology)
+This is the main finding. The §6.2 spec says byte 2 of slot
+PRAM (`VendorUse1`)
 holds the saved pixel-depth spID and that "the InitGDevice call
 passes this value to the driver's SetMode routine to set the
 proper hardware pixel depth". The JMFB *driver*'s `SetDefaultMode`
 (control selector 9) does write byte 2, and `GetDefaultMode` does
 read it back. But on the **boot path**, before the driver is ever
-opened, JMFBPrimaryInit unconditionally resets byte 2 if its own
+opened, the card's PrimaryInit unconditionally resets byte 2 if its own
 sense/clock checks fail — and for the typical "fresh machine, never
 configured before" state those checks always fail.
 
-The JMFB primary-init routine:
-
-```asm
-SUBA   #sizesPRAMRec,SP
-MOVE.L SP,spResult(A0)
-_sReadPRAMRec
-MOVE.B savedSRsrcID(SP),D1   ; D1 = byte 3 of slot record
-SF     D2                    ; D2 = invalidate flag, default false
-...
-BSR    pGetClockType
-CMP.B  savedClockType(SP),D0 ; if PRAM clock-type byte differs from real chip:
-BNE.s  @setInvalidate        ;   set invalidate flag
-...
-BFEXTU D1{29:3},D0           ; low 3 bits of byte 3 = saved monitor sense
-CMP.B  D4,D0                 ; if saved sense differs from current sense:
-BNE.s  @setInvalidate        ;   set invalidate flag
-...
-CheckInval
-TST.B  D2                    ; invalidate?
-BEQ.s  @done
-MOVE.B D4,savedSRsrcID(SP)   ; *** rewrite byte 3 from current sense
-MOVE.B D4,savedRawSRsrcID(SP); *** and byte 4
-MOVE.B #FirstVidMode,savedMode(SP) ; *** AND FORCE BYTE 2 TO $80 (1 bpp)
-MOVE.L SP,spsPointer(A0)
-_SPutPRAMRec                  ; write back to PRAM
-```
+The JMFB primary-init routine reads the slot record and sets an
+"invalidate" flag if the clock-type byte (byte 6) differs from the clock
+chip the card actually has, or if the low 3 bits of byte 3 (the saved
+monitor sense) differ from the current sense. If the flag is set, it
+rewrites byte 3 and byte 4 from the current sense, forces byte 2 to `$80`
+(1 bpp), and writes the record back with `_SPutPRAMRec`.
 
 We verified this empirically. Capturing the slot-9 record after a
 cold boot and replaying it across 6 fresh `machine.boot` cycles with
@@ -873,12 +689,11 @@ byte 2 mutated to `$80, $81, $82, $83, $84, $85` in turn:
 | `$84`        | `$80`           | `$0`               | 1 bpp                 |
 | `$85`        | `$80`           | `$0`               | 1 bpp                 |
 
-In every case PrimaryInit's `_SPutPRAMRec` from the `CheckInval`
-path overwrote our seed back to `$80` *before* the driver opened
+In every case PrimaryInit's invalidate path overwrote our seed back to `$80` *before* the driver opened
 and *before* `_InitGDevice` had a chance to honour any saved depth.
 The screen ran 1 bpp regardless.
 
-### 9.6 What this implies for an integration test
+### 9.3 What this implies for an integration test
 
 The chain "set PRAM → cold boot → boot in saved depth" requires
 *Mac OS* (specifically, the Monitors control panel, plus `_InitGraf`
@@ -914,11 +729,7 @@ the realistic options (in increasing order of fidelity):
    requires; pair it with `_PaintBehind(NIL, GrayRgn)` to flush
    pending update events and the Window Manager redraws the
    desktop in the new format.  Captured screenshots are *real*
-   Finder-at-N-bpp.  Implemented in our shell as
-   [`screen.set_video_mode N`](../../../src/core/debug/debug.c) — injects
-   a 36-byte 68k stub at scratch RAM ($00400000) that pushes
-   SetDepth args, traps `_PaletteDispatch`, then traps
-   `_PaintBehind`, then halts at a known PC sentinel.
+   Finder-at-N-bpp.
 4. **Full Monitors-cdev round trip** — boot to Finder, drive the
    Monitors control panel via simulated mouse events to change
    depth, watch the driver call `_SPutPRAMRec`, then reboot and
@@ -929,31 +740,30 @@ the realistic options (in increasing order of fidelity):
    path that produces a "this saved value really survived a cold
    boot" assertion.
 
-Our `iicx-video-modes` integration test uses **option 3**.  Boots
-the IIcx with the System 7.0.1 floppy, reaches Finder, then calls
-`screen.set_video_mode {1,2,4,8}` and asserts on the resulting
-JMFB register state plus the rendered framebuffer's checksum.  The
-boot-icon resolution sweep at non-default monitor senses still
-uses cold-boot-per-resolution because no Mac OS is needed there —
-sense lines drive the JMFB's mode-list selection at PrimaryInit,
-which happens before `_InitGraf`.
+The `iicx-video-modes` integration test avoids all four: it cold-boots the
+IIcx once per (monitor sense, depth) pair with the slot-9 record seeded to
+match the card exactly — BoardID `$0027`, the wanted depth in byte 2, and
+in bytes 3–4 the mode spID whose low 3 bits equal the current sense — so
+PrimaryInit's invalidate path does not fire and the depth survives to the
+"Welcome to Macintosh" screen, which the test compares with a reference
+image.
 
-### 9.7 Implementation gaps surfaced along the way
+### 9.4 Implementation gaps surfaced along the way
 
-* **`savedClockType` (slot-PRAM byte 6)** is the flag that decides
-  whether `JMFBPrimaryInit`'s `CheckInval` path resets the slot
-  record on each boot.  The IIcx ROM's `pGetClockType` returns
-  `$00` (Endeavor) on our default JMFB, and a fresh PRAM cell is
+* **The clock-type byte (slot-PRAM byte 6)** is the flag that decides
+  whether PrimaryInit's invalidate path resets the slot
+  record on each boot.  The card's clock-type probe returns
+  `$00` (Endeavor) on the default JMFB, and a fresh PRAM cell is
   also `$00`, so the comparison succeeds *by coincidence* — the
-  `BNE.s @setInvalidate` doesn't fire on clock mismatch.  But the
-  same code path's sense-line check (`BFEXTU D1{29:3} ≠ D4`)
-  always fires when the saved low 3 bits don't match the current
+  clock check doesn't fire.  But the
+  same code path's sense-line check (low 3 bits of byte 3 against the
+  current sense) always fires when the saved low 3 bits don't match the current
   monitor sense, and that's why a hand-seeded
-  `savedSRsrcID = $83` (8 bpp + sense `011`) gets rewritten back to
+  byte 3 = `$83` (8 bpp + sense `011`) gets rewritten back to
   `$80` + the actual sense.  Test scripts that want to prevent
   this would have to seed the low 3 bits of byte 3 with the
   current monitor's sense (`$6` for 13" RGB → byte 3 = `$A6`)
-  *and* keep byte 6 matching `pGetClockType`'s return, *and* match
+  *and* keep byte 6 matching the card's clock type, *and* match
   BoardID — at which point you've recreated the cold-boot baseline
   PRAM exactly, with byte 2 being the only meaningful knob.
 * **JMFB 24 bpp encoding (was a gap, now closed).** When the doc
@@ -974,6 +784,4 @@ which happens before `_InitGraf`.
        Without this, `display.bits` pointed ~1700 bytes before the
        framebuffer Mac OS painted into and each row showed content
        from a slightly-wrong VRAM region.
-  Both fixes landed in commit `64263ef`; `iicx-video-modes` now
-  covers depth = 32 (= 24 bpp packed) end-to-end with a Finder
-  baseline at `finder-13in_rgb-640x480-24bpp.png`.
+  Both are fixed.
