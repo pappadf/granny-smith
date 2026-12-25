@@ -265,8 +265,10 @@ written in either case.
   the IWM/SWIM sense, SCSI DATA PROTECT, Lisa FDC status `$20`. The image
   refuses the write as a backstop. The Lisa FDC and the SWIM ISM write path
   check it too now.
-- **`insert` is writable by default** everywhere (§6); `writable=false` asks
-  for a write-protected disk.  A floppy insert that does not say `writable=`
+- **`insert` is writable by default** everywhere (§6); on a floppy or a
+  CD bay `writable=false` asks for a write-protected disk.  SCSI and ATA
+  hard-disk bays have no such option: a hard disk is always attached
+  writable (CD-ROMs are always read-only).  A floppy insert that does not say `writable=`
   keeps a medium's own write protection: a MOOF capture whose INFO records
   it opens read-only (`image_open_opts_t.honour_media_lock`);
   `writable=true` overrides it.
@@ -434,8 +436,10 @@ through one call, `image_open_kind`.
 Identify is `files.identify` (`storage_class.c`), with the kinds' accept
 rules in `image_kind.c` (`image_kind_fits`).
 `files` is a root service that exists before any machine, so no facade is
-needed. It opens the file once, read-only, with no kind (T = 0, no wrapper),
-then asks the archive layer and the kind table. It always returns a map: a
+needed. It opens the file read-only, with no kind (T = 0, no wrapper) --
+more than once in practice: the archive probe, the size, the image layer
+and, for a 532-byte layout, a ProFile open each open it -- then asks the
+archive layer and the kind table. It always returns a map: a
 file that is no image is a map with `opens: false` and a reason, not an
 error.
 
@@ -450,7 +454,7 @@ error.
 | `floppy` | string | `gcr400`/`gcr800`/`mfm720`/`mfm1440` when floppy-sized, else `""` |
 | `map` | string | `apm` or `""` |
 | `hybrid` | bool | ISO 9660 plus an HFS side |
-| `volumes` | list | `{partition, name, filesystem, powerpc_booter}`; `filesystem` ∈ `hfs`, `hfs+`, `mfs`, `ufs`, `iso9660`, …; `partition` is the number **as attached as a hard disk** (after the wrapper), which is what an Open Firmware path names |
+| `volumes` | list | `{partition, name, filesystem, powerpc_booter}`, one per `Apple_HFS` partition; `filesystem` is the volume's label, `HFS`, `HFS+` or `HFSX`; `partition` is the number **as attached as a hard disk** (after the wrapper), which is what an Open Firmware path names |
 | `fits` | list | kinds whose accept predicate (§2.2) passes, in order `floppy`, `hd`, `cd`, `profile` |
 | `kind` | string | the one kind an upload of no stated kind is filed as: ISO 9660 → `cd`; floppy-sized → `floppy`; 532-byte layout only → `profile`; else `hd` when it fits; else `""` |
 

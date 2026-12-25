@@ -12,14 +12,13 @@ This document describes the **delta-file** storage engine that backs each emulat
 ## 2. Filesystem Layout
 
 Delta and journal files are created in the delta directory the caller
-chooses — under the per-machine checkpoint directory by default, adjacent
-to the disk image in the legacy layout:
+chooses — the per-machine checkpoint directory by default, else the scratch
+root (`image_scratch_dir()`); never beside the disk image:
 
 ```
-/images/
-├── a3f7c012.img              # Original disk image (read-only, immutable)
-├── 8f2a41c09b3d7e15.delta    # All modifications (header + bitmaps + block data)
-└── 8f2a41c09b3d7e15.journal  # Preimage journal (crash recovery, cleared on checkpoint)
+/opfs/images/hd/a3f7c012.img                       # Original disk image (read-only, immutable)
+/opfs/checkpoints/<machine>/8f2a41c09b3d7e15.delta    # All modifications (header + bitmaps + block data)
+/opfs/checkpoints/<machine>/8f2a41c09b3d7e15.journal  # Preimage journal (crash recovery, cleared on checkpoint)
 ```
 
 In the browser, the web app copies uploaded and URL-fetched images into `/opfs/images/<category>/` before attaching them, so the base image is OPFS-backed and survives a reload; the core itself opens whatever path it is given. See `docs/internals/core/checkpointing.md` for details.
@@ -52,7 +51,7 @@ The browser charges a file's logical length against the origin's quota, holes in
 `data_offset` is the metadata's size rounded up to a sector. Where `bm = ceil(block_count / 8)` and `C = cluster_count`: for an 800K floppy the metadata is under 1 KB; for a 2 GB disk it is about 1.5 MB, fixed, and the data area grows by one 32 KB slot per cluster first written.
 
 - **Read** block N: bitmap bit clear → base. Else its data is at `data_offset + ((table[N / cb] − 1) × cb + N % cb) × block_size`.
-- **Write** block N: a cluster with no slot gets `slots_used + 1`; a block that is set in the committed bitmap has its preimage journaled first, read from the slot it will be replayed into (a committed cluster's slot never moves). The blocks of a slot that were never written keep their bitmap bit clear and still read from the base.
+- **Write** block N: a cluster with no slot gets `slots_used + 1`; a block that is set in the committed bitmap has its preimage journaled before the new data reaches the file, read from the slot it will be replayed into (a committed cluster's slot never moves). The blocks of a slot that were never written keep their bitmap bit clear and still read from the base.
 
 The header records `block_size`, so a delta is self-describing: reopen validates the size it was written with. `block_size` is a multiple of 4 in `[512, STORAGE_MAX_BLOCK_SIZE]` (1024). The image layer stores one sector per block, its tags first: 512 covers a disk without tags (Mac SCSI HD, CD, MFM floppy); 524 a 400K/800K GCR floppy (12 tag bytes + 512 data); 532 the Lisa ProFile's block (20 tag bytes + 512 data).
 
@@ -74,21 +73,27 @@ The entry stride follows the instance's `block_size` (516 bytes for a 512-byte
 disk, 536 for a 532-byte ProFile); the header's `block_size` lets a reopen
 recompute it.
 
-Before overwriting a committed block in the delta, the storage engine appends the old data to the journal and flushes it, so the preimage is out of the journal's stdio buffer before the overwrite can leave the delta's (write-ahead). This enables crash recovery: if the browser closes between checkpoints, the journal can be replayed to restore the delta to its last committed state. A block is journaled once per commit: an in-memory bitmap (one bit per block) records which blocks already have a preimage, so the check on each write is O(1), and a commit clears it with the journal.
+Before a committed block is overwritten in the delta, the storage engine appends the old data to the journal and flushes it (write-ahead). It does so when the write run holding the new data goes out (§6): the run's committed, not yet journaled blocks are read from the delta in one read — their slots still hold the committed data, since only the run would overwrite it — appended in one write and flushed, and only then is the run written. This enables crash recovery: if the browser closes between checkpoints, the journal can be replayed to restore the delta to its last committed state. A block is journaled once per commit: an in-memory bitmap (one bit per block) records which blocks already have a preimage, so the check on each write is O(1), and a commit clears it with the journal.
 
 ## 5. API Summary
 
 ```c
-int storage_new(const storage_config_t*, storage_t**);
-int storage_delete(storage_t*);
-int storage_read_block(storage_t*, uint64_t byte_offset, void* out_block);  // block_size bytes
-int storage_write_block(storage_t*, uint64_t byte_offset, const void* in_block);
-int storage_checkpoint(storage_t*, checkpoint_t*);
-int storage_restore_from_checkpoint(storage_t*, checkpoint_t*);
-int storage_apply_rollback(storage_t*);
-int storage_clear_rollback(storage_t*);
-int storage_save_state(storage_t*, void* ctx, storage_write_callback_t cb);
-int storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
+status_t storage_new(const storage_config_t*, storage_t**);
+status_t storage_delete(storage_t*);
+status_t storage_close_clean(storage_t*);                     // §9
+status_t storage_read_block(storage_t*, uint64_t byte_offset, void* out_block);  // block_size bytes
+status_t storage_read_blocks(storage_t*, uint64_t byte_offset, void* out, size_t count);
+status_t storage_write_block(storage_t*, uint64_t byte_offset, const void* in_block);
+status_t storage_checkpoint(storage_t*, checkpoint_t*);
+status_t storage_restore_from_checkpoint(storage_t*, checkpoint_t*);
+status_t storage_apply_rollback(storage_t*);
+status_t storage_clear_rollback(storage_t*);
+status_t storage_rollback_to_commit(storage_t*);              // §8
+status_t storage_save_state(storage_t*, void* ctx, storage_write_callback_t cb);
+status_t storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
+storage_export_view_t *storage_export_view_begin(storage_t*); // an export's private read view
+int storage_export_view_write(storage_export_view_t*, void* ctx, storage_write_callback_t cb);
+void storage_export_view_end(storage_export_view_t*);
 ```
 
 `storage_config_t` fields:
@@ -107,16 +112,16 @@ int storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 
 ## 6. Reads & Writes
 
-**Read:** Validate alignment, compute the LBA. If the bitmap bit is set, seek into the delta's data area and read one block (`block_size` bytes). Otherwise, read it from the base. If no base exists, or the block lies past the end of a base shorter than the geometry, return zeros. A block that is there and cannot be read — from the delta or the base — is an error (`STATUS_E_IO`, buffer zeroed), never silent zeros.
+**Read:** Validate alignment, compute the LBA. If the bitmap bit is set, read the block from the delta's data area — from the held write run when it is there (below), else from the file. Otherwise, read it from the base. `storage_read_blocks` reads a run of blocks the same way, one read per stretch: modified blocks contiguous in the delta in one read, unmodified ones in one read of the base. If no base exists, or the block lies past the end of a base shorter than the geometry, return zeros. A block that is there and cannot be read — from the delta or the base — is an error (`STATUS_E_IO`, buffer zeroed), never silent zeros.
 
 **Write:**
-1. If the block is committed (bit set in committed bitmap) and not yet journaled, read the old data from the delta and append it to the journal.
-2. Hold the block for its place in the delta's data area (below).
+1. Give the block's cluster a slot if it has none.
+2. Hold the block for its place in the delta's data area (below). A committed block's preimage is journaled when the run goes out (§4).
 3. Set the bitmap bit (in memory only — flushed at checkpoint time, after the block data, so the on-disk bitmap never names a block still held or in the delta's stdio buffer).
 
-**Write runs.** The guest writes a block at a time, and in the browser every host file call is a round trip to the file system's thread (~1.4 ms): a Finder copy's 512-byte writes were each one. So the engine holds a run of writes in memory, one buffer of up to 256 KB of blocks adjacent in the delta. A write that lands right after the run joins it. A write anywhere else, or a full run, sends the run out in one host write and starts a new one. A file's blocks written in order land in adjacent slots, since a cluster gets the next slot on its first write.
+**Write runs.** The guest writes a block at a time, and in the browser every host file call is a round trip to the file system's thread (~1.4 ms): a Finder copy's 512-byte writes were each one. So the engine holds a run of writes in memory, one buffer of up to 256 KB of blocks adjacent in the delta. A write that lands right after the run joins it, and a write to a block the run already holds replaces it in place. A write anywhere else, or a full run, sends the run out — its preimages journaled first — in one host write and starts a new one. A file's blocks written in order land in adjacent slots, since a cluster gets the next slot on its first write.
 
-Nothing reads the file past the run: every other access to the delta seeks through `delta_seek`, which writes the run first. That covers a read of any block in the delta, a preimage read, a commit, rollback, an export, a save state, a load and closing the disk. What is held is always uncommitted, so a crash loses nothing a commit promised. A run that cannot be written stays held, and the operation that tried (a read, a commit) fails with `STATUS_E_IO`, so a write the guest was told succeeded is never silently lost. The next flush tries again.
+Nothing reads the file past the run: a block read serves what the run holds from memory and the rest from the file, without writing the run, and every other access to the delta (a commit, an export, a save state, a load, closing the disk) seeks through `delta_seek`, which writes the run first. A rollback drops the run unwritten: it holds only writes being rolled back, and a committed block in it with no preimage yet was never overwritten in the file. What is held is always uncommitted, so a crash loses nothing a commit promised. A run that cannot be written stays held, and the operation that tried (a commit, a write that needed the run out) fails with `STATUS_E_IO`, so a write the guest was told succeeded is never silently lost. The next flush tries again.
 
 Measured in the browser (`perf-disk-copy`: an 8500, booted from an xz UDIF of its disk, duplicates its 37 MB System Folder in the Finder), the copy takes 11.5 s against 86 s writing a block at a time (medians of 3). A disk thread that queued the writes and wrote the same runs behind the guest was built and measured against this: 10.7 s. That 7 % was not worth a second thread touching the delta, so it was dropped.
 
@@ -166,7 +171,8 @@ Unit tests live in `tests/unit/suites/storage/test.c` and exercise:
 - Delta persistence across close/reopen
 - Rollback (preimage journal replay); one preimage per block per commit
 - Delta v2: the last block of a 2 GiB disk costs the metadata and one slot; rollback truncates the slots allocated since the commit; a reopen without one lands at the commit; a v1 delta still opens, reads, and rolls back
-- Write runs: held writes read back, a non-adjacent write and every barrier (commit, rollback, save state, close) write them out; a run the file will not take is an error where it is written, stays held and is written once it can be
+- Write runs: held writes read back (from memory, without writing the run), a non-adjacent write and every barrier (commit, save state, close) write them out; a run the file will not take is an error where it is written, stays held and is written once it can be
+- Write-ahead under a kill: a child process rewriting committed blocks is SIGKILLed at a random moment, 200 times; reopening and rolling back to the commit gives the committed image back byte for byte
 
 ## 11. Resource forks as VFS paths
 
@@ -212,9 +218,10 @@ Eligibility rules:
 - **Files only.** HFS folders never gain a synthetic `/rsrc/` subtree.
 - **Non-empty fork only.** Files with `rsrc_fork.logical_size == 0`
   resolve `<file>/rsrc` and any deeper path as ENOENT.
-- **HFS-backed only.** UFS partitions, host paths, and ISO 9660 images
-  have no resource forks; `<path>/rsrc/...` cleanly returns ENOENT on
-  those.
+- **Where a fork exists.** HFS and MFS files, ISO 9660 files with an
+  associated file, and archive members serve `rsrc`; UFS partitions and
+  host paths have no resource forks, and `<path>/rsrc/...` cleanly returns
+  ENOENT on those.
 - **Real HFS filenames named `rsrc` or `finf`.** Disambiguated by a
   retry path in `image_vfs.c`: the synthetic interpretation is tried
   first; on miss the full literal component list is retried.
@@ -229,5 +236,5 @@ a small C API (`rfork_parse`, `rfork_num_types`, `rfork_id_at`,
 `rfork_lookup`, …) that downstream consumers (e.g. the NDIF reader,
 `src/core/storage/image_ndif.c`, which finds its chunk map in a `bcem`
 resource) call directly without routing through the VFS. Parsed maps are cached LRU-style under `image_vfs.c`
-keyed on `(mount, hfs_cnid)` with capacity 8; the cache is invalidated
+keyed on `(mount, path)` with capacity 8; the cache is invalidated
 when the parent mount is destroyed.
