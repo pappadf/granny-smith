@@ -381,6 +381,8 @@ static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path,
 static value_t ata_attach(struct object *self, const value_t *argv, bool cdrom) {
     gos_ata_t *a = object_data(self);
     int64_t unit = argv[1].i;
+    if (unit < 0 || unit > 3)
+        return val_err("ata.attach_%s: unit %lld is not 0-3", cdrom ? "cdrom" : "hd", (long long)unit);
     char err[160];
     if (ata_unit_insert(a, (int)unit, cdrom, argv[0].s, err, sizeof err) != 0)
         return val_err("ata.attach_%s: %s", cdrom ? "cdrom" : "hd", err);
@@ -677,8 +679,11 @@ static void *ata_build_construct(struct object *self, const void *params, config
     a->cfg = cfg;
     // The back end is the controller's: under it, not under the machine
     a->atapi = scsi_init_named(cfg->scheduler, "atapi");
-    if (a->atapi)
-        machine_node_move(scsi_object(a->atapi), self, NULL);
+    if (!a->atapi) {
+        free(a);
+        return NULL;
+    }
+    machine_node_move(scsi_object(a->atapi), self, NULL);
     for (int c = 0; c < 2; c++) {
         ata_channel_t *ch = &a->ata[c];
         ata_channel_init(ch, c);
@@ -700,7 +705,8 @@ static void *ata_build_construct(struct object *self, const void *params, config
     }
     for (int c = 0; c < 2; c++) {
         a->ata_channel_objects[c] = object_new(&ata_channel_class, &a->ata_ctx[c], NULL);
-        object_set_logical_parent(a->ata_channel_objects[c], a->ata_channels_object, NULL, c, NULL);
+        if (a->ata_channel_objects[c])
+            object_set_logical_parent(a->ata_channel_objects[c], a->ata_channels_object, NULL, c, NULL);
         a->ata_channel_devices_objects[c] = object_new(&ata_channel_devices_class, &a->ata_ctx[c], "device");
         if (a->ata_channel_objects[c] && a->ata_channel_devices_objects[c]) {
             object_set_label(a->ata_channel_devices_objects[c], "Devices");
@@ -710,6 +716,8 @@ static void *ata_build_construct(struct object *self, const void *params, config
     for (int u = 0; u < 4; u++) {
         a->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = a, .slot = (unsigned)u};
         a->ata_device_objects[u] = object_new(&ata_device_class, &a->ata_nodes[u], NULL);
+        if (!a->ata_device_objects[u])
+            continue;
         object_set_logical_parent(a->ata_device_objects[u], a->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
         image_bay_register(a->ata_device_objects[u], &a->ata_nodes[u]);
     }

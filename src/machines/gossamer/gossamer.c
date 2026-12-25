@@ -90,15 +90,15 @@ static uint16_t board_read16(void *ctx, uint32_t o) {
 static uint32_t board_read32(void *ctx, uint32_t o) {
     return ((uint32_t)board_read16(ctx, o) << 16) | board_read16(ctx, o + 2);
 }
-static void board_write8(void *ctx, uint32_t o, uint8_t v) {
+static void board_write32(void *ctx, uint32_t o, uint32_t v) {
     (void)ctx;
-    LOG(1, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
+    LOG(1, "write to ROM bank 1 +$%X = $%X dropped (FLASH_WR_EN clear)", o, v);
+}
+static void board_write8(void *ctx, uint32_t o, uint8_t v) {
+    board_write32(ctx, o, v);
 }
 static void board_write16(void *ctx, uint32_t o, uint16_t v) {
-    board_write8(ctx, o, (uint8_t)v);
-}
-static void board_write32(void *ctx, uint32_t o, uint32_t v) {
-    board_write8(ctx, o, (uint8_t)v);
+    board_write32(ctx, o, v);
 }
 
 // Its chip: Grackle, with Heathrow and the slots behind it.

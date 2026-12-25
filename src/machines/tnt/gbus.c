@@ -38,6 +38,7 @@
 #include "value.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_CLASS(ans_gbus);
