@@ -27,11 +27,20 @@ test.describe("Logs panel", () => {
     const rows = page.locator(".log-table .row");
     await expect(rows.first()).toBeVisible({ timeout: 60_000 });
 
-    // Only the selections, by their text
+    // Only the selections, by their text.  Wait for the filtered rows, not
+    // just for any row: the unfiltered table is already showing rows when
+    // the filter is typed, and reading it before the filter applies sees
+    // records other than the selections.
     await page.getByLabel("Filter by text").fill("timeout");
     await expect
-      .poll(async () => rows.count(), { timeout: 30_000 })
-      .toBeGreaterThan(0);
+      .poll(
+        async () => {
+          const t = await rows.allTextContents();
+          return t.length > 0 && t.every((s) => s.includes("timeout"));
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
     const texts = await rows.allTextContents();
     expect(texts.every((t) => t.includes("scsi"))).toBe(true);
     expect(texts.some((t) => /select \d+ -> \d+: timeout/.test(t))).toBe(true);
