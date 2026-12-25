@@ -6,9 +6,8 @@
 // card, and docs/reference/hardware/nubus/cards/mac-ii-video-card.md for the
 // hardware.
 //
-// What is modelled, and where it comes from (Apple's TFBDepVideoEqu.a,
-// TFBPrimaryInit.a and TFBDriver.a describe every access the card's own
-// software makes):
+// What is modelled (every access the card's own driver and PrimaryInit
+// make):
 //
 //   * VRAM, 512 KB at the bottom of the window, as plain memory.
 //   * The TFB registers: sixteen bytes, one per long word.  The model keeps
@@ -89,9 +88,9 @@ static const pixel_format_t k_formats[4] = {PIXEL_1BPP_MSB, PIXEL_2BPP_MSB, PIXE
 // sees it, but the RAMDAC is fed the bits the TFB scans out of the inverted
 // array: a d-bit pixel p reaches the Bt453 as ~p, in the top d bits of its
 // 8-bit address with zeros below.  That is the inverse of the mapping the
-// driver uses to address an entry (TFBDriver.a, CvtIndex: the index rotated
-// into the top bits with ones below, then complemented by the bus), so entry
-// i as the driver sets it is the colour of pixel value i.
+// driver uses to address an entry (the index rotated into the top bits with
+// ones below, then complemented by the bus), so entry i as the driver sets
+// it is the colour of pixel value i.
 static void rebuild_display_clut(toby_t *t) {
     unsigned d = 1u << depth_log2(t);
     unsigned n = 1u << d, mask = n - 1u;
@@ -99,6 +98,20 @@ static void rebuild_display_clut(toby_t *t) {
         unsigned chip = ((~p & mask) << (8u - d)) & 0xFFu;
         t->clut[p] = (rgba8_t){t->ramdac[chip][0], t->ramdac[chip][1], t->ramdac[chip][2], 255};
     }
+    t->display.clut_dirty = true;
+}
+
+// One Bt453 entry changed: only the pixel values that reach it change (at
+// depth d, the values p with ~p in the top d bits equal to the entry's
+// address and zeros below -- every value congruent mod 2^d).
+static void update_display_clut(toby_t *t, uint8_t chip) {
+    unsigned d = 1u << depth_log2(t);
+    unsigned mask = (1u << d) - 1u;
+    if (d < 8 && (chip & ((1u << (8u - d)) - 1u)))
+        return; // no pixel value addresses it at this depth
+    unsigned low = ~(unsigned)(chip >> (8u - d)) & mask;
+    for (unsigned p = low; p < 256; p += mask + 1u)
+        t->clut[p] = (rgba8_t){t->ramdac[chip][0], t->ramdac[chip][1], t->ramdac[chip][2], 255};
     t->display.clut_dirty = true;
 }
 
@@ -126,8 +139,7 @@ static void apply_scanout(toby_t *t) {
 
 // A 68020/030 smears a narrow write across the byte lanes it does not drive
 // (a byte on all four, a word on both halves), which is how Apple's driver
-// reaches registers on lane 3 with byte writes at lane 0 (TFBDepVideoEqu.a,
-// <SM2>).  Return the long word as the card sees it on the bus.
+// reaches registers on lane 3 with byte writes at lane 0.  Return the long word as the card sees it on the bus.
 static uint32_t smear(uint32_t val, unsigned size) {
     if (size == 1)
         return (val & 0xFFu) * 0x01010101u;
@@ -145,7 +157,7 @@ static void ramdac_write(toby_t *t, unsigned reg, uint8_t v) {
         uint8_t idx;
         if (ramdac_seq_write(&t->ramdac_seq, v, &idx)) {
             memcpy(t->ramdac[idx], t->ramdac_seq.pending, 3);
-            rebuild_display_clut(t);
+            update_display_clut(t, idx);
         }
         break;
     }
