@@ -1026,6 +1026,14 @@ static void gos_mesh_dbdma_kick(void *ctx, uint32_t word) {
     (void)word;
     dbdma_kick(((gos_heathrow_t *)ctx)->dbdma, GOS_DMA_MESH);
 }
+// MESH's interrupt bits changed, and with them the channel's s-bits: a
+// command held by a WAIT on them re-evaluates (as on Grand Central).
+static void gos_mesh_dbdma_status(void *ctx, uint32_t word) {
+    (void)word;
+    gos_heathrow_t *hr = ctx;
+    if (dbdma_waiting(hr->dbdma, GOS_DMA_MESH))
+        dbdma_kick(hr->dbdma, GOS_DMA_MESH);
+}
 
 // ============================================================
 // The object (machine_build.h)
@@ -1119,10 +1127,11 @@ static void hr_build_connect(struct object *self, config_t *cfg) {
 
     line_connect(mesh_irq_line(hr->mesh), gos_mesh_irq, hr, NULL);
     pulse_connect(mesh_dbdma_kick(hr->mesh), gos_mesh_dbdma_kick, hr);
+    pulse_connect(mesh_dbdma_status_kick(hr->mesh), gos_mesh_dbdma_status, hr);
     dbdma_port_t mesh_port = {
         .out = mesh_port_out,
         .in = mesh_port_in,
-        .s_bits = NULL,
+        .s_bits = mesh_dbdma_s_bits,
         .burst = MESH_DMA_BURST,
         .ctx = hr->mesh,
     };
