@@ -39,17 +39,22 @@ the same errors. There is no shadow API.
 | [object.h](../../../../src/core/object/object.h) | Core contract: classes, members, objects, nodes, path resolution |
 | [object.c](../../../../src/core/object/object.c) | Substrate implementation (tree topology, resolver, validation, invalidators) |
 | [value.h](../../../../src/core/object/value.h) | Tagged-union `value_t` used at every boundary |
-| [value.c](../../../../src/core/object/value.c) | Value lifetime, conversions, formatting helpers |
+| [value.c](../../../../src/core/object/value.c) | Value lifetime and conversions |
+| [value_format.h](../../../../src/core/object/value_format.h) | The one value renderer (`value_format`), in the modes the terminal, `${…}`, cells and JSON use |
+| [json_value.c](../../../../src/core/object/json_value.c) | The JSON reader into `value_t` |
+| [byte_store.h](../../../../src/core/object/byte_store.h) | Shared `dump`/`snapshot` methods over a device's byte store (NVRAM, PRAM) |
+| [check_facts.c](../../../../src/core/object/check_facts.c) | The checkpoint consistency facts behind `check_invariant_t` |
+| [object_order.h](../../../../src/core/object/object_order.h) | The display weights of the root's and the machine node's children |
 | [parse.c](../../../../src/core/object/parse.c) | The literal parser (one integer grammar for literals and path indices) and the keyword / reserved-word table |
 | [gs_lua.c](../../../../src/core/lua/gs_lua.c) | The Lua bridge: node proxies, value conversions, the `gs` library, `F"…"` templates ([lua.md](../lua/lua.md)) |
 | [alias.h](../../../../src/core/object/alias.h) | Two-tier `$name` alias table (built-in + user) |
 | [alias_class.c](../../../../src/core/object/alias_class.c) | The `shell.alias` class (`add`/`remove`/`list`) over that table |
 | [api.h](../../../../src/core/object/api.h) | Public C entry point (`object_eval` — single dispatch for reads, writes, calls, schema, completion, and shell-line input) |
 | [meta.h](../../../../src/core/object/meta.h) | The synthetic `meta` class (`<path>.meta.*` introspection + `meta.complete`) |
-| [usage.h](../../../../src/core/object/usage.h) | Usage text for any path (`help`, `shell.usage`) |
-| [lint.h](../../../../src/core/object/lint.h) | The member-doc lint behind `shell.lint_members` |
-| [shell_class.c](../../../../src/core/shell/shell_class.c) | The `Shell` class (`shell.run`, `shell.eval`, `shell.complete`, `shell.expand`, `shell.script_run`, `shell.interrupt`, `shell.prompt`/`running`/`vars`; aliases live on its `shell.alias` child: `add`/`remove`/`list`) |
-| [root.c](../../../../src/core/object/root.c) | The `emu` root class plus install/uninstall lifecycle |
+| [usage.c](../../../../src/core/object/usage.c) | Usage text for any path (`help`, `shell.usage`) |
+| [lint.c](../../../../src/core/object/lint.c) | The member-doc lint behind `shell.lint_members` |
+| [shell_class.c](../../../../src/core/shell/shell_class.c) | The `shell` class (`shell.run`, `shell.eval`, `shell.complete`, `shell.expand`, `shell.script_run`, `shell.interrupt`, `shell.prompt`/`running`/`vars`; aliases live on its `shell.alias` child: `add`/`remove`/`list`) |
+| [root.c](../../../../src/core/object/root.c) | The `emu` root class and `root_init`, which attaches the process singletons |
 
 ## Core concepts
 
@@ -434,7 +439,7 @@ bool-typed argument slots only.
 
 - **Methods return data; surfaces do the printing.** Search results
   come back as lists (`machine.debug.find.str(...)` → list of addresses; empty =
-  not found; `[0]` is the first hit). `*.list` printers are retired:
+  not found; in Lua the list is a 1-based sequence, so `[1]` is the first hit). `*.list` printers are retired:
   an indexed collection read without an index (`machine.debug.breakpoints.entries`)
   returns the entry objects as a list, and the REPL renders a list of
   same-class objects as a table.
@@ -522,15 +527,15 @@ The body always sees a value matching the declared slot kind:
   double. The reverse (`VK_FLOAT` to integer slot) is rejected;
   callers needing truncation must cast in the expression.
 - **`VK_INT` / `VK_UINT` 0 / 1 → `VK_BOOL`.** Other integers (`2`,
-  `-1`, …) are rejected. Strings like `"true"` are the lexer's
-  job — the framework does not re-interpret them.
+  `-1`, …) are rejected. A string coerces through the one boolean
+  vocabulary (`val_parse_bool`: `true/false/on/off/yes/no/1/0`).
 - **`VK_STRING` → `VK_ENUM`.** A string is matched against the slot's
   `enum_values[]` table and the body receives a `VK_ENUM`. Wrong
   names produce a `must be one of {...}` error.
 - **`OBJ_ARG_STRICT_KIND` opt-out.** A slot with this flag accepts
   exactly its declared kind and disables the coercions above.
 
-### `VK_ANY` slots (and the `VK_NONE` spelling on arguments)
+### `VK_ANY` slots
 
 A slot declared with `kind = VK_ANY` is the explicit "accept any
 kind" sentinel — the framework skips kind / width / enum checks
@@ -543,11 +548,13 @@ either an address integer or an alias / expression string. Most
 slots should declare a concrete kind; the sentinel is reserved for
 genuine dual-input shapes.
 
-On an *argument* slot `VK_NONE` means the same thing, and predates
-`VK_ANY`; both spellings work and existing declarations were left
-alone. On a method's *result* slot the two are not
-interchangeable: there `VK_NONE` means "returns nothing" and `VK_ANY`
-means "polymorphic" — see below.
+An *argument* slot spells it `VK_ANY` only: `object_validate_class`
+refuses `VK_NONE` there, which every client (`meta.members`, `help`)
+would read as "takes nothing". An attribute has no `VK_ANY` type, so a
+multi-kind attribute (`machine.rtc.time`) is typed `VK_NONE`, which
+`meta.members` reports as `any`. On a method's *result* slot the two
+differ: `VK_NONE` means "returns nothing" and `VK_ANY` means
+"polymorphic" — see below.
 
 `VK_ANY` is a declaration-only constant, deliberately outside
 `value_kind_t`'s enumerated range: it describes what a slot accepts
@@ -566,9 +573,12 @@ the orphaned heap memory before calling the setter.
 
 ### Class-registration invariants
 
-`object_validate_class` runs at registration time and rejects
-malformed declarations before the process can dispatch a single
-call. Hard errors abort startup in every build configuration:
+`object_validate_class` checks a class's declaration.  In builds without
+`GS_FAST` (the debug and default headless builds) it runs at the first
+`object_new` of each class, and a violation prints one line on stderr
+(`object: class '<name>' invalid: …`) and the object is made anyway;
+the release builds (`GS_FAST`: the shipped wasm build and `MODE=fast`) do
+not check at all.  The rules:
 
 - Required parameter follows an optional one.
 - More than one `OBJ_ARG_REST` slot, or `OBJ_ARG_REST` not on the
@@ -604,10 +614,11 @@ enabled so cross-kind regressions surface in CI rather than only
 locally.
 
 A method whose result kind genuinely depends on its arguments
-declares `result = VK_ANY` and is not checked. The one such surface
-today is `machine.debug.mac.globals.read`, which hands back a `VK_UINT` for a
+declares `result = VK_ANY` and is not checked. Two methods do today:
+`machine.debug.mac.globals.read`, which hands back a `VK_UINT` for a
 1/2/4-byte low-memory global and `VK_BYTES` for a wider one
-(`KeyMap`, `EventQueue`, `FileVars`, …). Declaring that method
+(`KeyMap`, `EventQueue`, `FileVars`, …), and `recorder.extract`
+(`true` for a frame, a count of sample frames for sound). Declaring that method
 `VK_UINT` aborted the process on every wide global (issue #106);
 `VK_NONE` would have aborted on all of them, since a `VK_NONE` result
 slot asserts that the method returns nothing at all. Reach for
@@ -627,7 +638,8 @@ configure, and what the JS frontend operates on:
   and other hints.
 - **Scripts (headless).** Integration tests and reproducible boot
   scripts are Lua files over the same paths users type (root children
-  are globals). `echo` is a root method on `emu`; `assert` is Lua's own
+  are globals). `echo` is the Lua global (a root method of the same name
+  is what `object_eval("echo", …)` reaches); `assert` is Lua's own
   and `F"…"` templates come from the `gs` library.
   Scripted machine setup (`machine.boot{model = ..., rom = ...}`,
   `machine.floppy.drive[0].insert(...)`, `machine.scsi.bus.attach_hd(...)`) is the same
@@ -671,9 +683,9 @@ configure, and what the JS frontend operates on:
   gives the reason. A shell statement such as `machine.cpu.d0 = 1` is
   **not** an `object_eval` path — write an attribute by passing the value as
   the single argument: `gsEval('machine.cpu.d0', [1])`.
-- **Inspector UI.** The browser inspector panel reads the tree by
-  walking `objects()` / `attributes()` / `methods()` and rendering the
-  results. No bespoke inspection protocol; the panel is just another
+- **Inspector UI.** The browser inspector panel reads the tree through
+  each node's `meta.members` (one call per node: every member's kind,
+  type, doc and value) and renders the results. No bespoke inspection protocol; the panel is just another
   caller.
 
 There is no separate "shell command framework" or "JS API" layer. Each
@@ -1240,7 +1252,7 @@ singleton or cfg-scoped:
    non-emptiness, or enum membership. Bodies still own *semantic*
    checks — value ranges that depend on runtime state ("HD already
    attached at id %d", "frequency must be a power of two") — and
-   discrimination on `VK_ANY` / `VK_NONE`-kind slots.
+   discrimination on `VK_ANY`-kind slots.
 3. **Attach the object** at the right lifecycle point — for a machine
    object, give the class build operations (`object_build_ops_t`:
    `construct`, and `children` / `connect` / `destroy` as needed, with a
@@ -1284,16 +1296,7 @@ Those four root methods are themselves part of the object model, so
 they reflect the live state of the running emulator, not a doc
 written months ago.
 
-## See also
-
-- [lua.md](../lua/lua.md) — the Lua bridge, the terminal's command
-  lines and Lua lines, conditions and templates.
-- [ARCHITECTURE.md](../../../guide/ARCHITECTURE.md) — overall code organisation.
-- `src/core/object/object.h` — the substrate contract, with detailed
-  docstrings on every public function.
-
-
-### Singleton lifetime
+## Singleton lifetime
 
 A class registered as a process singleton (`<module>_class_register()` from
 `core_init`) stays registered for the life of the process. **There is no
@@ -1308,3 +1311,11 @@ routes through `object_delete` so the invalidator contract still holds.
 *(If a future embedding needs to build and tear down the emulator repeatedly
 in one process, that is the change that should add `shell_shutdown()` — with
 all of it, not a piece.)*
+
+## See also
+
+- [lua.md](../lua/lua.md) — the Lua bridge, the terminal's command
+  lines and Lua lines, conditions and templates.
+- [ARCHITECTURE.md](../../../guide/ARCHITECTURE.md) — overall code organisation.
+- `src/core/object/object.h` — the substrate contract, with detailed
+  docstrings on every public function.
