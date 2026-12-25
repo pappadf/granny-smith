@@ -801,9 +801,10 @@ startup identification patch turns into BoxFlag $67, Gestalt 109 ([pm7300.md](pm
    none of the three was ever published. They would close the DRAM-control register gap that no
    ROM, driver or kernel in evidence has been able to.
 3. **The unconsumed bits of the identity registers.** Beyond the bytes the two decodes read
-   (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and the whole of
-   `+$30` are unattested — only their consumption is known
-   ([hammerhead.md](hammerhead.md) §2.2, §2.4 and the §6 open questions).
+   (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and all but the top byte
+   of `+$30` are unattested. A real 9500's `AAPL,cpu-id` gives `+$20`'s top byte (`$5x`),
+   `+$30`'s top nibble (`6`, a bus-speed timing select) and BoxID bits 15–11
+   ([hammerhead.md](hammerhead.md) §2.2–§2.4, §4.3 and the §6 open questions).
 4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap that idles high
    (clear, on a boot with a formatted NVRAM store, POST at `$FFF201FC` detours into the ROM's
    Serial Test Manager — *observed*), but no document states it; and the
