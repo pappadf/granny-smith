@@ -32,6 +32,7 @@
 #include "display_card_24ac.h"
 
 #include "card.h"
+#include "card_buf.h"
 #include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
@@ -120,8 +121,7 @@ struct display_card_24ac_priv {
     // select, which is one row of QuickDraw's expanded 8x8 pattern.
     uint8_t engine_pat[8];
     uint32_t engine_pat_len; // 4 or 8
-    uint32_t engine_copy_src; // block-copy handshake: latched source VRAM offset
-    uint32_t engine_copy_len; // block-copy handshake: latched length (low bits)
+    uint32_t engine_copy_src; // block-copy handshake: the source pointer (latched, then stepped)
     // Engine activity counters (diagnostic; see engine.fill_ops/copy_ops object
     // attrs).  Count hardware fills vs copies + total bytes the engine touched —
     // used to measure which QuickDraw ops actually offload to the accelerator.
@@ -179,12 +179,24 @@ static uint8_t depth_code_for_format(pixel_format_t f) {
     }
 }
 
-// rowBytes for a flat framebuffer of the current width + depth.  The 24AC
-// has no RowWords register; the driver lays VRAM out tightly, so stride =
-// width × bpp / 8.
-static void recompute_stride(display_card_24ac_priv_t *p) {
+// The scanout for the current geometry and depth.  The 24AC has no RowWords
+// register; the driver lays VRAM out tightly from offset 0, so stride =
+// width × bpp / 8, and display_set_scanout decides it against the 4 MB.
+static void apply_scanout(display_card_24ac_priv_t *p, uint32_t width, uint32_t height) {
     uint32_t bpp = display_bpp(p->display.format);
-    p->display.stride = (p->display.width * bpp + 7u) / 8u;
+    uint32_t stride = (width * bpp + 7u) / 8u;
+    display_set_scanout(&p->display, p->vram, DISPLAY_CARD_24AC_VRAM_SIZE, 0, stride, width, height, NULL, 0);
+}
+
+// The end of the scanned raster, as a VRAM offset: where the driver may put
+// its engine operand aperture (the aperture always lies above the picture).
+// Never below DISPLAY_CARD_24AC_APERTURE_FLOOR, so the engine's ordinary
+// work in lower VRAM is not read as aperture commands at any mode.
+static uint32_t raster_end(const display_card_24ac_priv_t *p) {
+    uint64_t end = 0;
+    if (p->display.bits && p->display.bits >= p->vram && p->display.bits < p->vram + DISPLAY_CARD_24AC_VRAM_SIZE)
+        end = (uint64_t)(p->display.bits - p->vram) + (uint64_t)p->display.stride * p->display.height;
+    return end > DISPLAY_CARD_24AC_APERTURE_FLOOR ? (uint32_t)end : DISPLAY_CARD_24AC_APERTURE_FLOOR;
 }
 
 // Apply the depth selected by the MODE register's top three bits.  The depth
@@ -219,7 +231,7 @@ static void apply_mode_depth(display_card_24ac_priv_t *p, uint8_t mode_byte) {
     p->status_depth_code = depth_code_for_format(f);
     if (f != p->display.format) {
         p->display.format = f;
-        recompute_stride(p);
+        apply_scanout(p, p->mon_width, p->mon_height);
         p->display.shape_dirty = true;
         LOG_OBJ(p->card->object, 2, "24AC: MODE depth → %u bpp (stride %u)", display_bpp(f), p->display.stride);
     }
@@ -311,9 +323,24 @@ static void engine_fill_run(display_card_24ac_priv_t *p, uint32_t dest, uint32_t
     // card scans out is a multiple of 8, so the column phase is also the
     // screen-x phase — which is what makes a dither alternate along the
     // scanline instead of smearing into a solid colour.
-    uint32_t plen = p->engine_pat_len ? p->engine_pat_len : 4u;
-    for (uint32_t i = 0; i < len; i++)
-        p->vram[dest + i] = p->engine_pat[(dest + i) % plen];
+    uint32_t plen = p->engine_pat_len == 8u ? 8u : 4u;
+    uint8_t *d = p->vram + dest;
+    bool solid = true;
+    for (uint32_t i = 1; i < plen; i++)
+        solid = solid && p->engine_pat[i] == p->engine_pat[0];
+    if (solid) {
+        memset(d, p->engine_pat[0], len);
+    } else {
+        // Up to the first pattern-aligned column, then whole periods, then
+        // the tail.
+        uint32_t i = 0;
+        for (; i < len && (dest + i) % plen; i++)
+            d[i] = p->engine_pat[(dest + i) % plen];
+        for (; len - i >= plen; i += plen)
+            memcpy(d + i, p->engine_pat, plen);
+        for (; i < len; i++)
+            d[i] = p->engine_pat[(dest + i) % plen];
+    }
     p->fill_ops++;
     p->fill_bytes += len;
     p->display.fb_dirty = true;
@@ -350,20 +377,30 @@ static void engine_fill_run(display_card_24ac_priv_t *p, uint32_t dest, uint32_t
 // straight copy with a log (still oracle-checkable, never corrupts the image).
 static void engine_store_long(display_card_24ac_priv_t *p, uint32_t dest, uint32_t val) {
     if (!(val & DISPLAY_CARD_24AC_ENGINE_CMD_FLAG)) {
-        // Source-latch: remember where to copy FROM (and how many bytes).
+        // Source latch: remember where to copy FROM.  The length the driver
+        // writes with it does not affect the copy.
         p->engine_copy_src = dest;
-        p->engine_copy_len = val;
         return;
     }
-    // Execute: copy `len` bytes from the latched source to dest, then step the
-    // source pointer so a follow-on execute (same latch) continues on.  Strip
-    // BOTH command flags (bit 30 execute + bit 31 direction) from the count and
-    // step the source in the copy direction — decrement for a backward copy
-    // (bit 31, dst>src) (errata E11).
+    // Execute: copy `len` bytes from the source pointer to dest, then step
+    // the pointer so a follow-on execute (same latch) continues on.  Strip
+    // BOTH command flags (bit 30 execute + bit 31 direction) from the count.
+    //
+    // A backward copy (bit 31: the destination is above the source) names
+    // the LAST longword of the run in both its latch and its execute: the
+    // driver walks from the exclusive right end with its pointers pre-
+    // decremented by 4.  So the run is [addr + 4 - len, addr + 4), and the
+    // source pointer steps down by `len` for the next execute (errata E11).
     bool backward = (val & DISPLAY_CARD_24AC_ENGINE_DIR_FLAG) != 0;
     uint32_t len = val & DISPLAY_CARD_24AC_ENGINE_COUNT_MASK;
     uint32_t src = p->engine_copy_src;
     p->engine_copy_src = backward ? src - len : src + len; // step in copy direction
+    if (backward) {
+        if (len == 0 || len > src + 4u || len > dest + 4u)
+            return;
+        src = src + 4u - len;
+        dest = dest + 4u - len;
+    }
     if (src >= DISPLAY_CARD_24AC_VRAM_SIZE || dest >= DISPLAY_CARD_24AC_VRAM_SIZE || len == 0)
         return;
     if (len > DISPLAY_CARD_24AC_VRAM_SIZE - src)
@@ -436,27 +473,12 @@ static uint32_t reg_read(display_card_24ac_priv_t *p, uint32_t off, unsigned wid
     // VRAM slot).  Every byte here other than the operand longword is still
     // plain passive VRAM, so serve it from p->vram — otherwise this range
     // would be an unmapped hole.
-    if (off >= DISPLAY_CARD_24AC_VRAM_VISIBLE && off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET) {
-        if (width == 4 && off + 4 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-            return LOAD_BE32(p->vram + off);
-        if (width == 2 && off + 2 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-            return LOAD_BE16(p->vram + off);
-        if (off < DISPLAY_CARD_24AC_VRAM_SIZE)
-            return p->vram[off];
-        return 0;
-    }
+    if (off >= DISPLAY_CARD_24AC_VRAM_VISIBLE && off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET)
+        return card_buf_read(p->vram, off, DISPLAY_CARD_24AC_VRAM_SIZE, width);
     // Active-bank alias reads are just the underlying passive VRAM.
     if (off >= DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET &&
-        off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET + DISPLAY_CARD_24AC_VRAM_SIZE) {
-        uint32_t dest = off - DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET;
-        if (width == 4 && dest + 4 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-            return LOAD_BE32(p->vram + dest);
-        if (width == 2 && dest + 2 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-            return LOAD_BE16(p->vram + dest);
-        if (dest < DISPLAY_CARD_24AC_VRAM_SIZE)
-            return p->vram[dest];
-        return 0;
-    }
+        off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET + DISPLAY_CARD_24AC_VRAM_SIZE)
+        return card_buf_read(p->vram, off - DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET, DISPLAY_CARD_24AC_VRAM_SIZE, width);
     LOG_OBJ(p->card->object, 1, "24AC: unmodeled read off $%06x width %u", off, width);
     return 0;
 }
@@ -525,12 +547,7 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
     // longword is intercepted above; every other byte is plain passive VRAM
     // (the VRAM host region stops at DISPLAY_CARD_24AC_VRAM_VISIBLE — see reg_read).
     if (off >= DISPLAY_CARD_24AC_VRAM_VISIBLE && off < DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET) {
-        if (width == 4 && off + 4 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-            STORE_BE32(p->vram + off, val);
-        else if (width == 2 && off + 2 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-            STORE_BE16(p->vram + off, (uint16_t)val);
-        else if (off < DISPLAY_CARD_24AC_VRAM_SIZE)
-            p->vram[off] = (uint8_t)val;
+        card_buf_write(p->vram, off, DISPLAY_CARD_24AC_VRAM_SIZE, val, width);
         p->display.fb_dirty = true;
         return;
     }
@@ -540,23 +557,18 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
         uint32_t dest = off - DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET;
         // Operand commit.  The aperture is NOT at a fixed offset: the cdev
         // picks a per-slot base at init and the choice is configuration-
-        // dependent — measured, the same card and cdev use $3FE000 on a IIcx
-        // and $3F8000 on a Power Macintosh 8100.  So the commit is recognised
-        // by its SHAPE rather than its address: the command code `4` written
-        // through the alias, aimed above the framebuffer (VRAM_VISIBLE is far
-        // above the largest supported raster, so a real fill can never land
-        // here).  The pattern longword the driver wrote to the passive
-        // aperture is already in VRAM, so latch it from there — which works
-        // wherever the driver put it, including the small-VRAM card's
-        // $0FE000, whose passive writes go through the host mapping and are
-        // never seen by this function at all.
-        // Anything aimed at the operand aperture is engine CONTROL, never a
-        // fill: the aperture sits above VRAM_VISIBLE, which is far above the
-        // largest raster this card scans out, so a real fill can never land
-        // here.  Treating these as fills is what broke patterned drawing —
-        // the row latches below were writing the current colour over the very
-        // pattern block the commit then read back.
-        if (dest >= DISPLAY_CARD_24AC_VRAM_VISIBLE && width == 4) {
+        // dependent -- measured, the same card and cdev use $3FE000 on a IIcx
+        // and $3F8000 on a Power Macintosh 8100.  So it is recognised by
+        // where it can be -- above the scanned raster (raster_end), which is
+        // where the driver puts it at every mode, the 1152x870 raster at
+        // 32 bpp ($3D2C00 bytes) included -- and by the command codes
+        // written through the alias.  The pattern longwords the driver
+        // staged at the passive aperture are already in VRAM, so they are
+        // latched from there.  Anything else aimed above the raster is
+        // engine CONTROL, never a fill: treating these as fills is what broke
+        // patterned drawing (the row latches wrote the current colour over
+        // the very pattern block the commit then read back).
+        if (dest >= raster_end(p) && width == 4) {
             if (val == DISPLAY_CARD_24AC_COMMIT_CMD && dest + 4 <= DISPLAY_CARD_24AC_VRAM_SIZE) {
                 // Operand commit: take the longword the driver staged at the
                 // aperture as the current pattern.  This is the solid-colour
@@ -587,12 +599,7 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
             // issues through the active bank — behave as plain VRAM so
             // nothing bus-errors and the model can be compared to the
             // driver's software fallback.
-            if (width == 4 && dest + 4 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-                STORE_BE32(p->vram + dest, val);
-            else if (width == 2 && dest + 2 <= DISPLAY_CARD_24AC_VRAM_SIZE)
-                STORE_BE16(p->vram + dest, (uint16_t)val);
-            else if (dest < DISPLAY_CARD_24AC_VRAM_SIZE)
-                p->vram[dest] = (uint8_t)val;
+            card_buf_write(p->vram, dest, DISPLAY_CARD_24AC_VRAM_SIZE, val, width);
             p->display.fb_dirty = true;
             return;
         }
@@ -691,25 +698,23 @@ static uint8_t savedmode_for_bpp(int bpp) {
 //
 // Only the primary-6 trio is offered as a monitor (see the table below for
 // why); the primary-7 row is recorded because it is measured fact and is what
-// a 1024×768 monitor would need.  Cross-checks against Apple's own equates in
-// DepVideoEqu.a: extendedMSB1/2/3 = $03/$0B/$23 (the three multiscan bands),
-// extendedSenseVGA = $17, extendedSenseGF = $2D, extendedSense19 = $3A.
+// a 1024×768 monitor would need.  The codes agree with Apple's extended-sense
+// assignments: $03/$0B/$23 are the three multiscan bands, $17 VGA, $2D the
+// 16" (GoldFish) and $3A the 19".
 //
 // (The 800×600 and 640×870 sResources in the vrom image are not reachable
 // from primary 6 or 7 at all; 640×870 is the primary-1 portrait default.)
-static void sense_for_sister(uint8_t sister, uint8_t *primary, uint8_t *ext) {
-    *primary = 6; // every monitor this card offers is a primary-6 multisync
+// Every monitor this card offers is a primary-6 multisync, and the primary
+// code is the seat's sense (card_init); this answers the extended code.
+static uint8_t ext_sense_for_sister(uint8_t sister) {
     switch (sister) {
     case 0x6Cu:
-        *ext = 0x0Bu; // 832×624
-        return;
+        return 0x0Bu; // 832×624
     case 0x6Du:
-        *ext = 0x23u; // 1152×870
-        return;
+        return 0x23u; // 1152×870
     case 0x6Bu:
     default:
-        *ext = 0x03u; // 640×480
-        return;
+        return 0x03u; // 640×480
     }
 }
 
@@ -763,7 +768,6 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     memset(p->engine_pat, 0, sizeof p->engine_pat);
     p->engine_pat_len = 4;
     p->engine_copy_src = 0;
-    p->engine_copy_len = 0;
     p->status_depth_code = depth_code_for_format(PIXEL_8BPP);
     p->status_class_bit = true; // large-VRAM organisation
     p->config_variant_bit = true; // large-VRAM geometry variant
@@ -772,13 +776,10 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     // re-derives the pixel format and stride as the OS changes depth; the
     // power-on default matches the MODE register seed above so the
     // framebuffer alias has the right 8-bpp stride before the OS runs.
-    // The framebuffer sits at VRAM offset 0 (ScrnBase = slot+0x900000 → the
-    // alias → VRAM[0]).
-    p->display.width = p->mon_width;
-    p->display.height = p->mon_height;
+    // The framebuffer sits at VRAM offset 0 (a 24-bit ScrnBase reaches it
+    // through the minor-slot alias).
     p->display.format = PIXEL_8BPP;
-    recompute_stride(p); // 640 bytes/row at 8 bpp
-    p->display.bits = p->vram;
+    apply_scanout(p, p->mon_width, p->mon_height); // 640 bytes/row at 8 bpp
     // Cold boot scans out black (already so at 8 bpp: index 0 of the seeded
     // ramp is black); go through the helper so a depth change stays right.
     // COLD ONLY: on a warm /RESET the DRAM keeps the previous frame.
@@ -802,31 +803,24 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     display_card_24ac_priv_t *p = card->priv;
     // Host-backed regions: VRAM (writable), declaration ROM (read-only).
     //
-    // The VRAM host region covers only DISPLAY_CARD_24AC_VRAM_VISIBLE (the
-    // framebuffer area).  Two reasons it stops short of the full 4 MB:
-    //   * the MMU models VRAM as one contiguous range whose translation is
-    //     re-filled on every _SwapMMUMode TLB flush (PrimaryInit does
-    //     thousands), which would SHADOW the operand-aperture device page if
-    //     that page were inside the host range (the JMFB sidesteps this by
-    //     putting its registers above its VRAM; the 24AC's aperture is inside
-    //     the bank); and
-    //   * the 24-bit framebuffer alias below mirrors this same extent at
-    //     slot+0x900000, and it must end at/below the first register page
-    //     (0xC80000) so it never shadows a card register.
-    // The board-config scratch at 0xFFFD8 and the operand aperture both sit
-    // above DISPLAY_CARD_24AC_VRAM_VISIBLE and are served by the operand device
-    // region's passive fall-through (reg_read/reg_write), so the whole bank
-    // remains addressable.
+    // The VRAM host region covers only DISPLAY_CARD_24AC_VRAM_VISIBLE, the
+    // part of the bank below the operand aperture: the aperture's page is a
+    // device page (the operand region below), and host memory takes
+    // precedence over a register window, so the host range must stop short of
+    // it.  The board-config scratch and the operand aperture above it are
+    // served by the operand region's passive fall-through (reg_read /
+    // reg_write), so the whole bank remains addressable.
     nubus_region_host(rs, "display_card_24ac_vram", p->vram, p->slot_base, DISPLAY_CARD_24AC_VRAM_VISIBLE,
                       /*writable*/ true);
     // The declaration ROM the bus seated (declrom_seat)
     nubus_region_host(rs, "display_card_24ac_declrom", card->declrom,
                       p->slot_base + DISPLAY_CARD_24AC_DECLROM_BUS_OFFSET, DISPLAY_CARD_24AC_DECLROM_BUS_SIZE,
                       /*writable*/ false);
-    // 24-bit Memory Manager mode framebuffer alias (mirrors VRAM at
-    // slot+0x900000 = ScrnBase).  Same mechanism the 8•24 uses.  Sized by the
-    // host region above (DISPLAY_CARD_24AC_VRAM_VISIBLE), so it ends at 0xC80000.
-    nubus_region_alias(rs, p->slot_base + DISPLAY_CARD_24AC_FB_ALIAS_OFFSET, p->slot_base);
+    // The frame buffer again in the card's 1 MB 24-bit window, slot offset
+    // $s00000 (nubus_minor_slot_base): 24-bit-mode boot drawing writes there
+    // until the base is rewritten to the 32-bit form.  In slots $C and $D the
+    // window spans the register pages, which keep precedence over a mirror.
+    nubus_region_alias_sized(rs, nubus_minor_slot_base(card->slot), p->slot_base, NUBUS_MINOR_SLOT_SIZE);
 
     nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_CLUT_PAGE, MEM_PAGE_SIZE, "display_card_24ac_clut",
                         &s_display_card_24ac_mem_iface, &p->ctx_clut);
@@ -884,7 +878,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     if (monitor) {
         p->mon_width = (uint16_t)monitor->width;
         p->mon_height = (uint16_t)monitor->height;
-        sense_for_sister(monitor->srsrc_sister, &p->mon_sense_primary, &p->mon_sense_ext);
+        p->mon_sense_ext = ext_sense_for_sister(monitor->srsrc_sister);
     }
     p->mon_sense_primary = opts->sense;
 
@@ -902,7 +896,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         p->display.format = f;
         p->mode_reg = modebits_for_format(f);
         p->status_depth_code = depth_code_for_format(f);
-        recompute_stride(p);
+        apply_scanout(p, p->mon_width, p->mon_height);
     }
 
     card->priv = p;
@@ -942,7 +936,8 @@ static void card_reset(nubus_card_t *card, config_t *cfg) {
         return;
     nubus_deassert_irq(card); // drop any pending slot VBL IRQ before re-arm
     set_poweron_defaults(p, /*cold*/ false); // VRAM keeps the previous frame
-    LOG_OBJ(card->object, 2, "24AC: display_card_24ac: /RESET → power-on state (8 bpp 640×480)");
+    LOG_OBJ(card->object, 2, "24AC: display_card_24ac: /RESET → power-on state (8 bpp %u×%u)", p->mon_width,
+            p->mon_height);
 }
 
 static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
@@ -1009,11 +1004,11 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, p, display_card_24ac_priv_t);
     display_head_restore(cp, &p->display);
 
-    // stride follows from the restored width and format.
-    recompute_stride(p);
+    // stride follows from the restored width and format, and the geometry
+    // is decided against the VRAM like any mode change's.
+    apply_scanout(p, p->display.width, p->display.height);
 
-    // display.bits still points into p->vram (card_init set it and the buffer
-    // has not moved), but everything the frontend caches is now stale.
+    // Everything the frontend caches is now stale.
     display_mark_all_dirty(&p->display);
 }
 
@@ -1043,7 +1038,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
 // Advertised monitors.  The card is a 24-bit colour board (4 MB VRAM), so
 // every one supports 1/4/8/16/32 bpp — there is NO 2-bpp mode (vrom RE depth
 // ladder).  Each row's geometry is the raster the REAL vrom programs when the
-// card reports that monitor's sense pair; see sense_for_sister above for the
+// card reports that monitor's sense pair; see ext_sense_for_sister above for the
 // decode of the vrom's own dispatch tables and how the id↔geometry column was
 // measured.  Getting this wrong is not a cosmetic labelling error: the vrom
 // programs the guest's GDevice from the sensed monitor while the card scans
@@ -1086,43 +1081,53 @@ static const nubus_monitor_t display_card_24ac_monitors[] = {
     {0},
 };
 
-static nubus_card_t *node_card(struct object *self) {
-    return (nubus_card_t *)object_data(self);
+// The card's private state behind a view node (the view exists only on this
+// card's kind, card_view.h).
+static display_card_24ac_priv_t *node_priv(struct object *self) {
+    nubus_card_t *card = (nubus_card_t *)object_data(self);
+    return card ? card->priv : NULL;
 }
 
 // --- machine.nubus.slot[N].card.engine ---------------------------------------
-// This card's own views, which its KIND declares (card_view.h).  They used
-// to live in nubus_class.c behind an is_card() test, which
-// meant a core file knew this card existed.
+// This card's own views, which its KIND declares (card_view.h).
 static DEF_GETTER(eng_attr_enabled_get) {
-    return val_bool(display_card_24ac_engine_enabled(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_bool(p && p->engine_enabled);
 }
 static DEF_SETTER(eng_attr_enabled_set) {
     if (in.kind != VK_BOOL) {
         value_free(&in);
         return val_err("engine.enabled: expected a boolean");
     }
-    display_card_24ac_engine_set_enabled(node_card(self), in.b);
+    display_card_24ac_priv_t *p = node_priv(self);
+    if (p)
+        p->engine_enabled = in.b;
     value_free(&in);
     return val_none();
 }
 static DEF_GETTER(eng_attr_mode) {
-    return val_uint(1, display_card_24ac_engine_mode(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_uint(1, p ? p->engine_mode : 0);
 }
 static DEF_GETTER(eng_attr_operand) {
-    return val_uint(4, display_card_24ac_engine_operand(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_uint(4, p ? p->engine_operand : 0);
 }
 static DEF_GETTER(eng_attr_fill_ops) {
-    return val_uint(8, display_card_24ac_engine_fill_ops(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_uint(8, p ? p->fill_ops : 0);
 }
 static DEF_GETTER(eng_attr_fill_bytes) {
-    return val_uint(8, display_card_24ac_engine_fill_bytes(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_uint(8, p ? p->fill_bytes : 0);
 }
 static DEF_GETTER(eng_attr_copy_ops) {
-    return val_uint(8, display_card_24ac_engine_copy_ops(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_uint(8, p ? p->copy_ops : 0);
 }
 static DEF_GETTER(eng_attr_copy_bytes) {
-    return val_uint(8, display_card_24ac_engine_copy_bytes(node_card(self)));
+    display_card_24ac_priv_t *p = node_priv(self);
+    return val_uint(8, p ? p->copy_bytes : 0);
 }
 static const member_t engine_members[] = {
     {.kind = MK_ATTR,
@@ -1201,67 +1206,4 @@ static bool startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     const uint8_t r[8] = {0x05, 0xFA, savedmode_for_bpp(depth), 0, 0, 0, row->srsrc_sister, row->srsrc_sister};
     memcpy(rec, r, sizeof r);
     return true;
-}
-
-// === Engine introspection (object model) ====================================
-
-bool display_card_24ac_is_card(const nubus_card_t *card) {
-    return card && card->ops == &display_card_24ac_ops;
-}
-
-bool display_card_24ac_engine_enabled(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return false;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p && p->engine_enabled;
-}
-
-void display_card_24ac_engine_set_enabled(nubus_card_t *card, bool enabled) {
-    if (!display_card_24ac_is_card(card))
-        return;
-    display_card_24ac_priv_t *p = card->priv;
-    if (p)
-        p->engine_enabled = enabled;
-}
-
-uint8_t display_card_24ac_engine_mode(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return 0;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p ? p->engine_mode : 0;
-}
-
-uint32_t display_card_24ac_engine_operand(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return 0;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p ? p->engine_operand : 0;
-}
-
-uint64_t display_card_24ac_engine_fill_ops(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return 0;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p ? p->fill_ops : 0;
-}
-
-uint64_t display_card_24ac_engine_fill_bytes(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return 0;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p ? p->fill_bytes : 0;
-}
-
-uint64_t display_card_24ac_engine_copy_ops(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return 0;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p ? p->copy_ops : 0;
-}
-
-uint64_t display_card_24ac_engine_copy_bytes(const nubus_card_t *card) {
-    if (!display_card_24ac_is_card(card))
-        return 0;
-    const display_card_24ac_priv_t *p = card->priv;
-    return p ? p->copy_bytes : 0;
 }
