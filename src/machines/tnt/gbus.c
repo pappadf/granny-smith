@@ -318,10 +318,6 @@ static value_t board_attr_keyswitch_set(struct object *self, const member_t *m, 
             return val_none();
         }
     }
-    if (v.kind == VK_STRING && v.s && strcmp(v.s, "normal") == 0) { // the old spelling
-        g->keyswitch = ANS_KEY_NORMAL;
-        return val_none();
-    }
     return val_err("keyswitch: want one of locked, service, unlocked");
 }
 
@@ -436,7 +432,7 @@ static DEF_METHOD(board_method_clear_nvram) {
 static const member_t tnt_gbus_members[] = {
     {.kind = MK_ATTR,
      .name = "keyswitch",
-     .doc = "Front three-position keyswitch: locked | service | unlocked (\"normal\" accepted)",
+     .doc = "Front three-position keyswitch: locked | service | unlocked",
      .attr = {.type = VK_ENUM,
               .enum_values = keyswitch_names,
               .get = board_attr_keyswitch,
