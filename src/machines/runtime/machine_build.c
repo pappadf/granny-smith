@@ -826,11 +826,42 @@ static bool find_role_visit(struct object *o, const member_t *via, const char *p
     return true;
 }
 
+// The lookups made since the tree last changed: a role is asked for on every
+// rendered frame (the built-in display) and on every host input event, and
+// each lookup is a walk of the whole tree.  Valid while the object tree's
+// generation is the one recorded; a miss is cached too.
+#define ROLE_CACHE_MAX 16
+static struct {
+    uint64_t gen;
+    int n;
+    struct {
+        char role[32];
+        int nth;
+        struct object *hit;
+    } e[ROLE_CACHE_MAX];
+} s_role_cache;
+
 struct object *machine_find_role_node(const char *role, int nth) {
+    if (!role || nth < 0)
+        return NULL;
+    uint64_t gen = object_tree_generation();
+    if (s_role_cache.gen != gen) {
+        s_role_cache.gen = gen;
+        s_role_cache.n = 0;
+    }
+    for (int i = 0; i < s_role_cache.n; i++)
+        if (s_role_cache.e[i].nth == nth && strcmp(s_role_cache.e[i].role, role) == 0)
+            return s_role_cache.e[i].hit;
     struct find_role f = {.role = role, .skip = nth};
     const object_visitor_t v = {.object = find_role_visit};
-    if (role && nth >= 0)
-        object_walk(machine_object(), &v, &f);
+    object_walk(machine_object(), &v, &f);
+    // A walk changes nothing, so the generation still holds
+    if (s_role_cache.n < ROLE_CACHE_MAX && strlen(role) < sizeof s_role_cache.e[0].role) {
+        int i = s_role_cache.n++;
+        snprintf(s_role_cache.e[i].role, sizeof s_role_cache.e[i].role, "%s", role);
+        s_role_cache.e[i].nth = nth;
+        s_role_cache.e[i].hit = f.hit;
+    }
     return f.hit;
 }
 

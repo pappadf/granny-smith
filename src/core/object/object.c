@@ -76,6 +76,13 @@ struct object {
 // children a stable insertion order independent of the head-push storage.
 // Used as the tiebreak in object_each_attached_ordered.
 static int g_attach_seq = 0;
+// Bumped by every change to the tree's shape (attach, detach, delete, a
+// class or name change, a logical parent): object_tree_generation.
+static uint64_t g_tree_gen;
+
+uint64_t object_tree_generation(void) {
+    return g_tree_gen;
+}
 
 uint32_t *object_log_slot(struct object *o) {
     return o ? o->log_slot : NULL;
@@ -202,8 +209,10 @@ struct object *object_new(const class_desc_t *cls, void *instance_data, const ch
 }
 
 void object_set_class(struct object *o, const class_desc_t *cls) {
-    if (o && cls)
+    if (o && cls) {
         o->cls = cls;
+        g_tree_gen++;
+    }
 }
 
 void object_set_owned_elsewhere(struct object *o) {
@@ -216,13 +225,16 @@ bool object_owned_elsewhere(const struct object *o) {
 }
 
 void object_set_name(struct object *o, const char *name) {
-    if (o && name)
+    if (o && name) {
         o->name = name;
+        g_tree_gen++;
+    }
 }
 
 void object_delete(struct object *o) {
     if (!o)
         return;
+    g_tree_gen++;
     // Fire invalidators before tearing down — listeners must drop their
     // cached node_t while the object is still inspectable, but they
     // must not dereference it after this returns.
@@ -385,11 +397,13 @@ void object_attach(struct object *parent, struct object *child) {
     // Stamp a monotonic sequence so ordered iteration has a stable tiebreak
     // even though storage is head-push (LIFO).
     child->attach_seq = ++g_attach_seq;
+    g_tree_gen++;
 }
 
 void object_detach(struct object *child) {
     if (!child || !child->parent)
         return;
+    g_tree_gen++;
     struct object *parent = child->parent;
     struct object **link = &parent->first_child;
     while (*link && *link != child)
@@ -452,6 +466,7 @@ static void logical_parent_gone(void *ud) {
 
 void object_set_logical_parent(struct object *obj, struct object *parent, const char *name, int index,
                                const char *key) {
+    g_tree_gen++;
     if (!obj)
         return;
     // Replace any previous link, including its registration on the old parent.
