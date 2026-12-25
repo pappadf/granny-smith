@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef PATH_MAX
@@ -472,11 +473,14 @@ afp_fork_status_t afp_fork_range_lock(afp_fork_t *fk, bool unlock, bool end_rela
 
 // --- I/O -------------------------------------------------------------------
 
+// The backing's length from its descriptor: every write is flushed at once
+// (afp_fork_write), so fstat sees it, and no seek to the end throws away the
+// stream's read buffer before each FPRead.
 static uint32_t backing_length(afp_backing_t *b) {
-    if (!b || !b->f || fseeko(b->f, 0, SEEK_END) != 0)
+    struct stat st;
+    if (!b || !b->f || fstat(fileno(b->f), &st) != 0 || st.st_size < 0)
         return 0;
-    off_t sz = ftello(b->f);
-    return sz < 0 ? 0 : (uint32_t)sz;
+    return st.st_size > (off_t)UINT32_MAX ? UINT32_MAX : (uint32_t)st.st_size;
 }
 
 uint32_t afp_fork_length(afp_fork_t *fk) {
