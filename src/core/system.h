@@ -255,6 +255,13 @@ display_t *system_display_synced(void);
 display_t *system_display(void);
 // The same for machine `cfg` (NULL: none), and with its pixels made current.
 display_t *system_display_of(config_t *cfg);
+
+// Why the last boot left a display card's seat empty (the line the resolver
+// printed: a card whose ROM is not offered), or "" when it left none.  Set by
+// the slot resolver (machine_slots.c), read by a platform that shows a
+// machine with no screen.
+void system_set_display_note(const char *note);
+const char *system_display_note(void);
 display_t *system_display_synced_of(config_t *cfg);
 
 // Check if emulator is initialized and running

@@ -881,7 +881,8 @@ function routeCoreEvent(ev: CoreEvent): void {
       setCpuSpeed(num(d.x256) / 256);
       break;
     case 'state:screen':
-      handleScreenResize(num(d.width), num(d.height), num(d.par_w), num(d.par_h));
+      if (d.present === false) handleNoDisplay(typeof d.why === 'string' ? d.why : '');
+      else handleScreenResize(num(d.width), num(d.height), num(d.par_w), num(d.par_h));
       break;
     case 'state:renderer':
       handleRendererFailure(
@@ -1015,11 +1016,21 @@ export function setRunStateMirror(running: boolean): void {
 // changes and once when a machine is attached, so the page's copy is the only
 // one and is never seeded by a read.
 function handleScreenResize(w: number, h: number, parW: number, parH: number): void {
+  machine.screen.present = true;
+  machine.screen.why = '';
   machine.screen.width = w | 0;
   machine.screen.height = h | 0;
   // Pixel aspect ratio (display pixel width:height). 0 => square 1:1.
   machine.screen.parW = parW | 0 || 1;
   machine.screen.parH = parH | 0 || 1;
+}
+
+// The machine has no display (the same event with `present: false`): the
+// page shows a placeholder, with the core's reason when it gave one.  The
+// last shape is kept, so the area does not jump.
+function handleNoDisplay(why: string): void {
+  machine.screen.present = false;
+  machine.screen.why = why;
 }
 
 // --- Module access for upload pipeline (FS writes to /tmp) -------------

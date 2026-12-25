@@ -429,6 +429,17 @@ display_t *system_display(void) {
     return system_display_of(global_emulator);
 }
 
+// The last boot's note on an emptied seat (system_display_note)
+static char s_display_note[192];
+
+void system_set_display_note(const char *note) {
+    snprintf(s_display_note, sizeof s_display_note, "%s", note ? note : "");
+}
+
+const char *system_display_note(void) {
+    return s_display_note;
+}
+
 display_t *system_display_of(config_t *cfg) {
     if (!cfg || !cfg->machine)
         return NULL;
