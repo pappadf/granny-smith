@@ -1,6 +1,6 @@
 # Macintosh IIci
 
-The **Macintosh IIci** ("Aurora", 25 MHz 68030, March 1989) is the first
+The **Macintosh IIci** (25 MHz 68030, September 1989) is the first
 of the RBV/MDU-class colour Macs. Granny Smith models it in
 [src/machines/mdu/iici.c](../../../../src/machines/mdu/iici.c) /
 [iici_internal.h](../../../../src/machines/mdu/iici_internal.h).
@@ -20,7 +20,7 @@ the IIcx dispatcher with three changes.
 |--------|------|------|
 | 2nd VIA | VIA2 @ `$50F02000` | **RBV** @ `$50F26000` (see [docs/internals/machines/mdu/rbv.md](rbv.md)) |
 | Video | NuBus Display Card 8•24 (slot $9) | **Built-in RBV video**, frame buffer at the bottom of Bank A (screen base `$FBB08000` → physical 0) |
-| VDAC | (on the card) | Bt450 @ `$50F24000` |
+| VDAC | (on the card) | Bt478 @ `$50F24000` |
 | CPU clock | 15.6672 MHz | 25.0 MHz |
 | ROM base | `$40000000` (256 KB universal) | `$40800000` (512 KB dedicated, checksum `0x368CADFE`); the image repeats through the whole `$40000000`-`$4FFFFFFF` ROM space, and A/UX reads the ROM header at `$40000040` |
 | SCSI IRQ | via VIA2 | via the RBV (the 5380's IRQ line, `ncr5380_irq_line` → `RvSCSIRQ`) |
@@ -43,7 +43,7 @@ so RBV/VDAC decode distinctly from the SCSI windows:
 | SCSI pseudo-DMA / regs / blind | `$06000` / `$10000` / `$12000` | NCR 5380 |
 | ASC | `$14000` | |
 | SWIM | `$16000` | |
-| VDAC | `$24000` | Bt450 RAMDAC (CLUT) |
+| VDAC | `$24000` | Bt478 RAMDAC (CLUT) |
 | RBV | `$26000` | combined video / IRQ / control register file |
 
 VIA2 (`$02000`) is *not* present — the RBV supersedes it.
@@ -104,7 +104,7 @@ hard disk, to a working Finder desktop. The rows `iici-701-fd`,
 [tests/integration/suite-iici](../../../../tests/integration/suite-iici/test.lua)
 boot each and pixel-match the desktop.
 
-Deferred (not v1): the optional Parity Generator Card and the 32 KB L2
+Deferred (not v1): the Parity Generator chip of special-order boards and the 32 KB L2
 cache card. The three NuBus sockets `$C/$D/$E` are declared and
 seat cards (the `iici-24ac-dual` row boots a dual-display desktop with a
 24AC in socket $C).

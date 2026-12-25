@@ -98,7 +98,7 @@ carries for each machine [5]:
 |---|---|---|
 | $0 | pseudo-slot — built-in video, Ethernet and similar devices; can interrupt (dispatches as the vertical-blanking interrupt) | same |
 | $6 | disabled; carries a PRAM record | same |
-| $9 | disabled; carries PRAM and Ethernet interrupt duty (the comment in the ROM's table also notes the second megabyte of ROM appearing in the 24-bit alias of this slot) | same |
+| $9 | disabled; carries PRAM and Ethernet interrupt duty (the second megabyte of ROM also appears in this slot's 24-bit alias) | same |
 | $B–$D | — | the three physical NuBus connectors, with PRAM, interrupts and connector present |
 | $E | the single physical NuBus slot — present only with the adapter card | the PDS video slot (HPV VRAM expansion card or AV card), not a NuBus connector; its software address in pseudo-slot space is $E [1] pp. 40, 42 |
 
@@ -145,44 +145,40 @@ named registers are:
 | +$18–+$80 | byte ×14 | per-slot burst-enable latches (§2.6) | written only when a card declares slave block transfers (§4.4) |
 
 Whether the chip decodes further offsets inside $F0000000–$F00FFFFF, and whether the named registers
-alias within it, is not established (§6.5). The registers are byte-wide; the two documented control
-bits outside the burst file are described in the ROM's register definitions as "bit 8" of a 16-bit
-big-endian register pair based at $F0000000 — that is, bit 0 of the byte at +$01, and bit 7 of the
-byte at +$11 [5].
+alias within it, is not established (§6.5). The registers are byte-wide; the two control bits outside the
+burst file are bit 0 of the byte at +$01 and bit 7 of the byte at +$11.
 
 ### 2.2 Reset register ($F0000000)
 
 Writing $80 to this byte pulses the NuBus /RESET line to all cards. The pulse is issued in software
-on every machine start — including soft restarts, precisely because "on a soft restart, the NuBus
-reset line doesn't get asserted" by hardware, so the ROM must pulse it itself [5]. The exact pulse
+on every machine start — including soft restarts, because hardware does not assert the NuBus reset
+line on a soft restart, so the ROM must pulse it itself [5] ($FFCC526C). The exact pulse
 width is not documented (§6.2). The register is also what the presence probe reads: a byte read of
 $F0000000 that *completes* is the entire signal that BART exists (§4.1); the value returned is
 immaterial, and no shipped code ever checks it.
 
 ### 2.3 Wait-state bit ($F0000001)
 
-Bit 0 of this byte adds wait states, per the ROM's own definition of the register [5]. No code in
-the shipped ROM image ever writes it, and no Apple document describes which transfers it slows —
+Bit 0 of this byte adds wait states. No code in
+the shipped ROM image ever writes it [5], and no Apple document describes which transfers it slows —
 all slots, slot-space reads only, or register accesses (§6.4). It is a latch with no observed
 software contract.
 
 ### 2.4 Identification register ($F0000008)
 
-A longword read register. First-revision silicon returns $43184000 [5] — a value known only because
-a prototype-era ROM revision read it to gate an interrupt-line swap on early 7100/8100 prototype
-boards. That read does not exist in the shipped ROM: a byte-pattern scan of the entire 4 MB image
-finds neither the address $F0000008 nor the constant $43184000 anywhere [5]. No production software
-reads the register, and the layout beyond the first-revision value is unknown (§6.3). A compliant
-machine may return any value other than $43184000 at +$08 with no observable consequence; returning
-$43184000 would resurrect a prototype code path that must never fire.
+A 4-byte read-only register that identifies the chip revision: it reads **$43184001 on BART 4**
+and **$43184003 on BART 21**. Apple documents reading it from the debugger (`dm f0000008`) to tell
+the two controllers apart [7] §"NuBus Support" p. 7. No shipped ROM reads it: a byte-pattern scan
+of the entire 4 MB image finds neither the address $F0000008 nor a $4318xxxx constant [5]. Which
+machines carry which revision is §3.7's table. The meaning of the individual bits beyond the
+revision code in the low byte is not documented.
 
 ### 2.5 Slot-$E disable mask ($F0000011)
 
 Writing $80 to this byte disables BART's slot-$E path — both the address decode and whatever
 interrupt contribution BART itself makes for that slot (§6.3). The register exists for the 7100 and
 8100, where slot $E belongs to the PDS video card (HPV or AV) and the PDS claims that window on the
-CPU bus directly; exposing a BART-side slot-$E window there would shadow the video card. The ROM's
-register definition annotates the bit "for Cold Fusion" [5]. The write is performed once per boot,
+CPU bus directly; exposing a BART-side slot-$E window there would shadow the video card. The write is performed once per boot,
 guarded by the machine identity: it is skipped when the software CPU ID reads $3011, the
 "single-slot PDM-style machine with BART" case, so the 6100 keeps its only real slot fully enabled
 (§4.2). The full semantics of what the mask silences are not established (§6.3).
@@ -195,11 +191,6 @@ slot's block-transfer (burst) enable. The shipped ROM's block-transfer selector 
 this arithmetic — `base + $80 − 8 × (slot − 1)` for slots 1 through 14, with a bounds check — and
 toggles the bit with `BSET`/`BCLR #8` on the byte, which on the 68k reduces to bit 0 [5]
 ($FFC0F38C). The registers predate the BART 21 generation (§3.7).
-
-One discrepancy is on record: the ROM's own definition of the register file ends its offset comment
-with "$80, $78, $70, $68 ... $10", which would place slot $E's byte at +$10 rather than +$18 [5].
-The shipped code implements the $18 arithmetic, and the code is authoritative for machines running
-it; the comment presumably reflects an earlier layout (*inferred*).
 
 ### 2.7 Reset state
 
@@ -361,27 +352,36 @@ MOVEQ  #$80,D0        ; build ~$7F
 OR.B   $2(A1),D0      ; OR in the slot flags — active LOW
 NOT.L  D0             ; → active-high pending mask
 AND.B  $12(A1),D0     ; keep only enabled slots
-BNE.S  SlotIntCommon
+BNE.S  <per-slot dispatch>
 RTS
 ```
 
 Three contracts fall out. The flag bits are level-sensitive images of the /NMRQ lines, not
 write-1-to-clear latches — the card must drop its line when serviced. The any-slot aggregate
 latches when any enabled line asserts and is cleared by the $82 write; the handler then **re-enters
-itself until all slot lines deassert**, because the aggregate is edge-triggered on some machines
-[5]. And the pending bits are dispatched through the ROM's priority table — bit 2 to slot $B, bit 3
+itself until all slot lines deassert** [5], which is what an edge-triggered aggregate requires. And the pending bits are dispatched through the ROM's priority table — bit 2 to slot $B, bit 3
 to $C, bit 4 to $D, bit 5 to $E, bit 6 to slot $0 (the built-in video vertical blank) and bit 0 to
 slot $9 (Ethernet) — highest slot first, each running its per-slot service queue [5].
 
-No prototype interrupt-swap code survives in the shipped ROM: the constants $F0000008 and $43184000
-appear nowhere in the 4 MB image, so the ID register is never read and the straight bit-to-slot
-mapping above is unconditional [5].
+The shipped ROM never reads the ID register ($F0000008 appears nowhere in the 4 MB image), so the
+straight bit-to-slot mapping above is unconditional [5]. Apple's Workgroup Server 9150 note confirms
+it with its figure of the slot-interrupt bits: bit 2 NuBus B, bit 3 C, bit 4 D, bit 5 PDS, and, on
+the 9150's FAT AMIC, bit 1 NuBus A (slot $A) [7] Figure 1 p. 8.
 
 ### 3.7 The BART 21 generation
 
-BART 21 (8100/100, 8100/110) differs from BART 4 in two documented ways: it "enables burst
-transactions for specific slots instead of for the bus as a whole," and it "handles burst read
-transactions by NuBus masters" [2] p. 4. Since the per-slot burst-enable registers (§2.6) predate
+BART 21 (8100/100, 8100/110, Workgroup Server 8150/110 and 9150/120 [7] Table 4) differs from BART 4
+in three documented ways: it "enables burst
+transactions for specific slots instead of for the bus as a whole," it "handles burst read
+transactions by NuBus masters" [2] p. 4 (BART 4 needs a clock synchronous with the system clock for
+master burst reads; BART 21 does not [7] §"NuBus Support"); and it supports a NuBus **expansion
+chassis**, extending the slot count beyond the machine's internal slots [7] Table 5 p. 7.
+
+| Controller | Machines [7] Table 4 | ID register (§2.4) | Burst per slot | Expansion chassis |
+|---|---|---|---|---|
+| BART 4 | 8100/80, WGS 8150/80, WGS 9150/80 | `$43184001` | no | no |
+| BART 21 | 8100/100, 8100/110, WGS 8150/110, WGS 9150/120 | `$43184003` | yes | yes |
+ Since the per-slot burst-enable registers (§2.6) predate
 BART 21 — the selector that writes them is present in the original 1994 ROM [5] — the practical
 reading is that on BART 4 the per-slot bits exist but gate block attempts collectively or partially
 (perhaps only in the write direction), while on BART 21 they are honored per slot and cover master
@@ -518,8 +518,8 @@ the machine's only screen. A bridgeless 6100 skips the entire NuBus subsystem an
   (§4.2). Reasoning from the raw machine-ID register value gets the wrong answer.
 - **The wait-state bit is never used.** No shipped code writes $F0000001 (§2.3); its semantics are
   a hole in an otherwise fully mapped register file.
-- **The ID register is never read.** The prototype interrupt-swap code that read $F0000008 is absent
-  from every shipped ROM; returning the first-revision value $43184000 would resurrect it (§2.4).
+- **The ID register is never read by software.** It is a debugger aid: `$43184001` on BART 4,
+  `$43184003` on BART 21 [7] (§2.4).
 - **Locking fails silently.** Locked NuBus transactions neither work nor fault [1] p. 52 — the
   single most surprising bus contract on the platform.
 - **Empty slots must fault, not float.** The presence probe, the VidReset probe and the Slot
@@ -528,8 +528,6 @@ the machine's only screen. A bridgeless 6100 skips the entire NuBus subsystem an
 - **The fault is a machine check on the way up.** The recoverable slot-space fault surfaces as a
   601 machine-check exception ($00200) reflected into the 68k environment as a bus error — not as
   a data-storage exception (§3.5, *observed*).
-- **Burst-enable arithmetic contradicts its own comment.** The register file's definition comment
-  ends at +$10; the shipped selector computes slot $E at +$18 (§2.6). The code wins.
 - **The burst-enable bytes descend.** Slot 1 sits at +$80 and slot 14 at +$18; a tool that assumes
   an ascending per-slot file writes the wrong slot's latch (§2.6).
 - **Slot flags are active low, and bits 1–0 read as 1.** The dispatch inverts the flag byte before
@@ -558,8 +556,8 @@ the machine's only screen. A bridgeless 6100 skips the entire NuBus subsystem an
    a slow card. Only the recoverable-fault outcome is pinned, by software behavior (§3.5).
 2. **The reset pulse width** at $F0000000 (§2.2) — the ROM writes $80 and moves on; no document
    states how long the /RESET line stays asserted.
-3. **What the slot-$E mask actually masks.** BART is not in the /NMRQ path (§3.6), yet the ROM
-   masks "slot E irqs from BART" — presumably a BART interrupt output (timeout or status) that
+3. **What the slot-$E mask actually masks.** BART is not in the /NMRQ path (§3.6), yet the ROM's
+   slot-$E mask is described as masking BART's slot-$E interrupt — presumably a BART interrupt output (timeout or status) that
    would otherwise wire-OR onto the PDS interrupt line (*inferred*). The mask's exact target is
    undocumented.
 4. **The wait-state bit's scope** (§2.3): all transfers, slot-space reads only, or register
@@ -571,22 +569,23 @@ the machine's only screen. A bridgeless 6100 skips the entire NuBus subsystem an
    mastering is assumed to share the PDS request/grant pair into the HMC (*inferred — unverified*);
    the 6100 board is not in the schematic evidence set, and neither is the adapter card itself.
 7. **Super-slot breadth on BART 4.** Table 1-3 lists "major A–E" for the BART 4 models [2] p. 5,
-   yet no PDM machine has a slot $A connector, and the original ROM's minor-slot range is $9–$E
+   and only the Workgroup Server 9150 has a slot $A connector [7] §"Interrupt Handling", while the original ROM's minor-slot range is $9–$E
    per the same document's prose [2] p. 5 — whether BART 4 decodes $A0000000 unconditionally is
    unknown.
 8. **BART 21's register surface**: whether the per-slot cacheability calls or the slot-specific
    burst transactions are backed by registers beyond §2.6, and what else the new ROM touches in
    the $F0000000 window (the enhanced-ROM image is outside this evidence set).
 9. **The $3011 machine identity**: which hardware, if any, reports it from the ID register without
-    software promotion (§4.2), and what the "PDM in QFC" variant recorded in the ROM's machine
-    tables at $A55A3011 [5] physically is.
+    software promotion (§4.2), and what the second machine-table entry at $A55A3011 [5] (a PDM board
+    in a Quadra-class enclosure, by its decoder record) physically is.
 10. **NuBus-master reach into I/O space**: whether BART filters the processor I/O region from
     NuBus masters by decode, or the region simply does not answer them (§3.2).
 11. **Headless boot**: whether a 7100/8100 with nothing sensed on the built-in video port brings a
     NuBus display card up as the boot screen in all OS versions, or only as the second screen in
     some (§4.7); the observation here covers one card under System 7.5.
-12. **BART 4's burst gating**: whether the per-slot burst bytes of §2.6 gate anything at all on
-    BART 4 silicon, or only become meaningful on BART 21 (§3.7).
+12. **BART 4's burst gating**: Apple states BART 4 cannot burst per slot — one non-bursting card
+    disables bursting on every card [7] §"NuBus Support" — but what the per-slot bytes of §2.6 do
+    on BART 4 silicon (ignored, or ANDed into one bus-wide enable) is not stated (§3.7).
 
 ## References
 
@@ -635,7 +634,11 @@ the machine's only screen. A bridgeless 6100 skips the entire NuBus subsystem an
    $FFC0F38C (`base + $80 − 8 × (slot−1)`, `BSET/BCLR #8`); the machine-identity flow promoting the
    6100's $3010 to $3011 at file offset $10070; the per-machine slot-capability tables and the
    decoder-info field with the BART base and presence bit; byte-pattern scans of the whole image
-   for the constants $F0000008 and $43184000 (absent).
+   for the address $F0000008 and any $4318xxxx constant (absent).
 6. Apple Computer, Inc., *Developer Note: Macintosh Quadra 840AV and Macintosh Centris 660AV
    Computers*, Developer Press, 1993 — §"NuBus Interface" p. 39 (the MUNI bridge's 25.6 µs NuBus
    transaction timeout, as the architectural-sibling comparison for §3.5).
+7. Apple Computer, Inc., *Developer Note: Workgroup Server 9150*, June 1995 — §"NuBus Support"
+   Tables 4–5 and the BART ID-register note pp. 6–7 ($43184001 for BART 4, $43184003 for BART 21;
+   expansion chassis, per-slot bursting, clock input); §"Interrupt Handling" (the fourth slot at
+   $A) p. 7 and Figure 1 p. 8 (the pseudo-VIA2 slot-interrupt bit assignment).

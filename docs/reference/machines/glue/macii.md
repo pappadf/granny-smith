@@ -1,6 +1,6 @@
 # Macintosh II and Macintosh II FDHD
 
-The Macintosh II is the 68020 ancestor of the GLUE family: the same GLUE, the same address map, the same VIA pair and interrupt architecture as the Macintosh IIx, IIcx and SE/30 ([glue.md](glue.md)), with an MC68020 and MC68881 in place of the 68030 and 68882, an IWM driving 800 KB drives, and a socket between the CPU and the GLUE that holds Apple's Address Management Unit (AMU) or, as an option, a Motorola MC68851 PMMU. The Macintosh II FDHD is the same board after the FDHD upgrade: the SWIM, SuperDrives and the 256 KB universal ROM the IIx carries. This page records what differs from the family doc and from [iix.md](iix.md), the IIx being "a Macintosh II with a 68030" [1] p. 55.
+The Macintosh II is the 68020 ancestor of the GLUE family: the same GLUE, the same address map, the same VIA pair and interrupt architecture as the Macintosh IIx, IIcx and SE/30 ([glue.md](glue.md)), with an MC68020 and MC68881 in place of the 68030 and 68882, an IWM driving 800 KB drives, and a socket between the CPU and the GLUE that holds Apple's Address Management Unit (AMU) or, as an option, a Motorola MC68851 PMMU. The Macintosh II FDHD is the same board after the FDHD upgrade: the SWIM, SuperDrives and the 256 KB universal ROM the IIx carries. This page records what differs from the family doc and from [iix.md](iix.md), the IIx being a Macintosh II with an MC68030 [1] p. 55.
 
 ## 1. Identity
 
@@ -29,7 +29,7 @@ The spec appendix lists 1 MB of RAM expandable to 128 MB, one internal 800 KB dr
 | ROM | the universal image | the 800K ROMs (v1, v2); the II FDHD runs the universal image |
 | RAM and ROM wait states | one per access | two: one for the AMU or PMMU translation, one for the access [1] p. 138 |
 | VIA2 PB3 | not used (IIx, IIcx), tied low (SE/30) | vFC3 [1] p. 175 |
-| Display card shipped | Display Card 8•24 (1989) | the Macintosh II Video Card |
+| Display card shipped | none on the board; a NuBus card | the Macintosh II Video Card |
 
 The address map itself is the family's: "The Macintosh II, Macintosh IIx, and Macintosh IIcx have the same address map" [1] p. 135.
 
@@ -54,7 +54,7 @@ QuickDraw under the 800K ROMs turns a 24-bit frame-buffer address `$9xxxxx` into
 
 ### 3.2 The optional MC68851
 
-"The AMU can be replaced by the optional Paged Memory Management Unit (PMMU), which is a Motorola MC68851 IC. The MC68851 plugs directly into the same socket used by the AMU" [1] p. 106; it "performs address translation, either from 24-bit to 32-bit addresses (as done by the AMU) or from logical to physical addresses" [1] p. 106. A/UX and virtual memory need it; "System software version 7.0 can operate in 32-bit mode on the Macintosh II with either the AMU or the PMMU, but requires the PMMU in order to provide virtual memory" [1] p. 106. With the PMMU fitted vFC3 is an input, which the PMMU drives to 1 while it reads its tables [1] p. 175.
+"The AMU can be replaced by the optional Paged Memory Management Unit (PMMU), which is a Motorola MC68851 IC. The MC68851 plugs directly into the same socket used by the AMU" [1] p. 105; it "performs address translation, either from 24-bit to 32-bit addresses (as done by the AMU) or from logical to physical addresses" [1] p. 106. A/UX and virtual memory need it; "System software version 7.0 can operate in 32-bit mode on the Macintosh II with either the AMU or the PMMU, but requires the PMMU in order to provide virtual memory" [1] p. 106. With the PMMU fitted vFC3 is an input, which the PMMU drives to 1 while it reads its tables [1] p. 175.
 
 The 800K ROMs detect the 851 and program it themselves: TC = `$80F84500` (initial shift 8, translation from tables the ROM keeps) for 24-bit mode; their SwapMMUMode with MMUType 3 writes TC with PMOVE, and 32-bit mode is TC = 0, translation off (*observed* [3]).
 

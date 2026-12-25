@@ -83,8 +83,9 @@ though it resembles both. Three signal lines carry all communication: chip
 enable (CE, active low), a bidirectional data line (D), and a host-driven clock
 (SK). All transfers are initiated by the host. Data is clocked **MSB first**.
 The RTC samples incoming data on the **rising edge** of SK. During reads, the
-RTC drives data onto the line on the **falling edge** of SK, allowing the host
-to sample it on the subsequent rising edge.
+RTC drives data onto the line on the **falling edge** of SK, and the host
+samples it while the clock is low, before the next rising edge (the ROM's
+read loop below).
 
 **Regular command (works on both 20-byte and 256-byte chips):**
 
@@ -114,16 +115,8 @@ mode, then:
 3. Drive vRTCClk high (data latched on rising edge)
 ```
 
-The actual implementation uses a rotate-and-extend technique:
-
-```assembly
-ADDX.B  D1,D1           ; Shift next data bit into extend bit
-ROR.B   #1,D0           ; Position for vRTCData bit
-ADDX.B  D0,D0           ; Move extend bit to bit 0
-MOVE.B  D0,VBufB(A2)    ; Write to VIA
-BCLR    #vRTCClk,vBufB(A2)  ; Clock low
-BSET    #vRTCClk,vBufB(A2)  ; Clock high
-```
+The ROM shifts each data bit out through the extend bit into port B bit 0 (vRTCData), writes
+port B, then drives the clock low and high.
 
 ### Bit Reception (Read)
 
@@ -408,15 +401,9 @@ speed the host drives.
 
 ### Interrupt Masking
 
-The actual timing is implemented through the instruction execution time rather
-than explicit delays. The critical section is:
-
-```assembly
-MOVE    SR,D2                    ; Save SR
-ORI     #$0700,SR                ; Mask all interrupts
-; ... perform RTC operation ...
-MOVE    D2,SR                    ; Restore SR
-```
+The timing comes from instruction execution time rather than explicit delays; the ROM performs each
+RTC operation with the processor's interrupt mask raised to 7 and restores the previous status
+register afterwards.
 
 ## 1-Second Interrupt
 

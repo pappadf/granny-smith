@@ -212,37 +212,50 @@ maintained by the 6504. Layout per the manual's Figure 6-8 p. 6-32b and [4]
 
 The speed byte deserves a note: `SPEED = 00` means "use the zone's nominal
 speed"; $01–$FF is "modifier value added to nominal speed" [4]. The Boot ROM
-always writes 0 [3] (`TWGRD`). The family page additionally records the speed
-byte's use as a host-visible busy flag around the $84 call command — the host
-writes $FF, issues the call, and polls the byte back to 0 ([lisa.md](lisa.md)
-§13.2).
+always writes 0 [3] (`TWGRD`). The speed byte is also used as a host-visible busy
+flag around the $84 call command — the host writes $FF, issues the call, and
+polls the byte back to 0 (*unverified*: which software does this is not
+recorded).
 
 ### 2.2.1 ERRSTAT — result codes
 
-| Code | Meaning | Code | Meaning |
-|---|---|---|---|
-| $01 | invalid GoByte command | $11 | program error: ROM self-test failed |
-| $02 | invalid drive number | $12 | program error: unexpected IRQ/NMI/BRK |
-| $03 | invalid side number | $13 | drive error: timeout looking for track zero |
-| $04 | invalid sector number | $14 | fatal: the IWM does not respond |
-| $05 | invalid track number | $15 | step handshake did not occur |
-| $06 | invalid mask | $16 | unable to leave the track-zero position |
-| $07 | no clamped disk in drive | $20 | write-protect error |
-| $08 | drive not enabled | $21 | can't verify disk |
-| $09 | pending interrupts not cleared | $22 | unable to clamp disk |
-| $0A | invalid format parameter | $23 | read error |
-| | | $24 | write error |
-| | | $25 | unable to unclamp diskette |
-| | | $26 | cannot find A9 bytes during speed check |
-| | | $27 | unable to adjust speed within timeout |
-| | | $28 | cannot write speed track |
+| Hex | Decimal | Meaning |
+|---|---|---|
+| $01 | 1 | invalid GoByte command |
+| $02 | 2 | invalid drive number |
+| $03 | 3 | invalid side number |
+| $04 | 4 | invalid sector number |
+| $05 | 5 | invalid track number |
+| $06 | 6 | invalid mask |
+| $07 | 7 | no clamped disk in drive |
+| $08 | 8 | drive not enabled |
+| $09 | 9 | pending interrupts not cleared |
+| $0A | 10 | invalid format parameter |
+| $0B | 11 | program error: ROM self-test failed |
+| $0C | 12 | program error: unexpected IRQ/NMI/BRK |
+| $0D | 13 | drive error: timeout looking for track zero |
+| $0E | 14 | fatal: the IWM does not respond |
+| $0F | 15 | step handshake did not occur |
+| $10 | 16 | unable to leave the track-zero position |
+| $14 | 20 | write-protect error |
+| $15 | 21 | can't verify disk |
+| $16 | 22 | unable to clamp disk |
+| $17 | 23 | read error |
+| $18 | 24 | write error |
+| $19 | 25 | unable to unclamp diskette |
+| $1A | 26 | cannot find A9 bytes during speed check |
+| $1B | 27 | unable to adjust speed within timeout |
+| $1C | 28 | cannot write speed track |
+| $1E | 30 | under-run while writing the address header |
+| $1F | 31 | under-run while writing data fields |
 
-The $01–$0A codes are command-validation failures reported without an
-interrupting operation completing; $11–$16 are hardware/firmware faults; $20–$28
-are medium-level errors from the operation itself [4] (`VAR`, error-number
-constants); the manual's Figure 2-8 p. 2-14 and Figure 6-9 p. 6-37 print the
-same list with one ordering difference — the manual swaps the side/sector codes
-($03 invalid sector, $04 invalid side) [1] §2.5.1, §6.3.2. The OS driver reports
+The controller's error numbers are decimal constants; the register holds them in
+binary, so the manual's Figure 2-8 p. 2-14 and Figure 6-9 p. 6-37 print them in hex
+($0B ROM self-test, $14 write protect, $17 read error, …) [1] §2.5.1, §6.3.2. Decimal
+1–10 are command-validation failures reported without an interrupting operation
+completing; 11–16 are hardware/firmware faults; 20–31 are medium-level errors from the
+operation itself [4]. The manual swaps the side/sector codes ($03 invalid sector, $04
+invalid side) against the firmware. The OS driver reports
 these to its clients with 1800 added (read error → 1823, write error → 1824) [6]
 (`SOURCE-SONYASM`).
 
@@ -272,9 +285,8 @@ sector format (§3.7).
 
 Sixteen bytes of host-tunable operating constants. They are initialized by the
 6504 from its ROM at every cold start [1] §6.3.1 p. 6-32b; [4] (`LOOP`,
-`Restart`), and the 68000 may change them at any time — with the source's own
-warning: "THERE IS NO CHECKING OF THE RANGE OF THESE VALUES SO THE NEW ONE
-BETTER MAKE SENSE OR THE 6504 MIGHT GO OFF TO NEVER, NEVER LAND" [4] (`VAR`).
+`Restart`), and the 68000 may change them at any time. The firmware does not
+range-check them: an out-of-range value sends the 6504 astray [4] (`VAR`).
 
 | 68K addr | Default | Name | Meaning |
 |---|---|---|---|
@@ -442,7 +454,7 @@ executing a macro command" [1] §6.3.1 p. 6-32b. The idle loop spins the
 pass ≈ 10 µs each; the high byte in units of ~2/3 s), and acts at the
 boundaries [4] (`LOOP`); [1] §6.3.1:
 
-- **When the two low bytes reach zero (~once per second)**: sample the drives'
+- **When the two low bytes reach zero (approximately once each 2/3 second, [1] §6.3.1)**: sample the drives'
   status. The check is deliberately infrequent — "it takes time and blocks any
   response to the 68000 while it is executing. It also involves turning on the
   phi0 line to the disk motor, which causes noise" [1] §6.3.1.
@@ -563,11 +575,11 @@ drive's carriage:
   time for changing directions") [4] (`VAR`, `RECAL`).
 - **Recalibration** uses the drive's optical track-zero sensor: the firmware
   first steps a few carriage increments (about half a track) away from track
-  zero — the source comment's reason: "for bad power supply" — waits the
+  zero (a margin for a weak power supply) — waits the
   turnaround, then steps inward until the track-0 line
   drops, then outward until it asserts, counting steps, then waits ~150 ms and
   runs a speed check at track 0. Failure modes are a timeout leaving track
-  zero (error $16) or a recal timeout (error $13) [4] (`Recalbrt`); [1] §6.3.5.
+  zero (error 16, $10) or a recal timeout (error 13, $0D) [4] (`Recalbrt`); [1] §6.3.5.
 - A full seek selects the spindle speed for the destination's track class,
   waits the speed-change delay, steps, waits motor-on (if the motor was off)
   and head-settle times, and finishes with a speed check [4] (`Seek`).
@@ -618,7 +630,7 @@ against per-class windows from two "empirically determined speed tables" —
 (`TABLES`, `TimIt`). Correction is two-stage: adjust ±2% (steps of 5 in the
 speed byte) until within the wide window, then ±0.5% (steps of 1) until within
 the narrow window, up to 100 attempts, re-measuring after each change with the
-speed-change delay in between; exhaustion reports error $27 "unable to adjust
+speed-change delay in between; exhaustion reports error 27 ($1B) "unable to adjust
 speed within timeout" [4] (`SpdChk`). A speed check runs after every seek and
 after recalibration [4] (`Seek`, `Recalbrt`); the manual states the drive's
 integral control holds speed "within 3% of that desired" during normal
@@ -696,11 +708,10 @@ Writing is the mirror image, paced so that no more than 49 6504 cycles (24.5
 µs) elapse between the separator's handshake and the next byte load — the
 firmware annotates the worst-case path cycle by cycle, and a failure of that
 deadline is detected by the separator's own underrun bit and reported as
-error $31 "under-run while writing data fields" [4] (`WRITE16`).
+error 31 ($1F) "under-run while writing data fields" [4] (`WRITE16`).
 
 The address-field marks (`D5 AA 96` / `DE AA`) and the data-field marks
-(`D5 AA AD` / `DE AA`) are kept in a **host-modifiable table** in the shared RAM — the source's stated reason:
-"allows modification by high level software for copy protection" [4] (`TABLES`,
+(`D5 AA AD` / `DE AA`) are kept in a **host-modifiable table** in the shared RAM — so that high-level software can modify them for copy protection [4] (`TABLES`,
 `SavAdr`/`SavDat`, copied to RAM at cold start).
 
 ### 3.8 Retries, off-track recovery and verify
@@ -955,16 +966,10 @@ shipped programs above:
   — reversed against both released sources. The sources win: every shipped
   program that drives the Sony writes $80 and calls it the lower/bottom drive
   [3] [6].
-- **The status nibble is contentious.** The released I/O ROM source and its
-  assembled December 1983 listing set bit 6 (with the OR bit 7) for a
-  drive-$80 RWTS completion and bit 4 for its insertion — $C0 and $90 [4] [5];
-  the OS driver decodes exactly that nibble as the bottom drive's events [6].
-  The family page records a rev-H boot observation where a completion event
-  arriving in bits 2–3 ($0C) boots successfully while bits 6–7 reset the early
-  boot ([lisa.md](lisa.md) §13.3). Neither the boot ROM nor the loader tests
-  IST bits at all — both wait on FDIR directly [3] [6] — so no shipped 68000
-  boot code distinguishes the encodings; the discrepancy is unresolved and is
-  Open question 1.
+- **The Sony reports in the drive-$80 nibble.** A drive-$80 RWTS completion sets bit 6 (with the
+  OR bit 7) and its insertion bit 4 — $C0 and $90 [4] [5]; the OS driver decodes exactly that nibble
+  as the bottom drive's events [6]. Neither the boot ROM nor the loader tests IST bits at all —
+  both wait on FDIR directly [3] [6].
 - **CLAMP is a null operation on the Sony board.** The command exists in the
   table ($81, code $09) and the boot ROM still issues it [3], but the
   Sony-generation firmware's clamp entry point is literally a single return
@@ -998,8 +1003,7 @@ shipped programs above:
   obeys it, but no released firmware or schematic text shows the gate; the
   mechanism is unknown (Open question 2).
 - **The shared constants are unvalidated.** The 6504 copies its defaults on
-  cold start and then trusts whatever the host writes — with the source's own
-  never-never-land warning [4]. A bad MAXDDLY, STPDLY or speed table does not
+  cold start and then trusts whatever the host writes [4]. A bad MAXDDLY, STPDLY or speed table does not
   fail a validation; it misbehaves.
 - **Error-counter addresses moved between ROM generations.** The Twiggy-era
   manual places the eight counters at 6504 $5B–$62 [1] Figure 6-9; ROM 88
@@ -1018,9 +1022,8 @@ shipped programs above:
 - **A $84 call to $1FFB resets the coprocessor** — the firmware's own note on
   the call-address field [4]; the reset entry is the cold-start vector at the
   top of the program ROM.
-- **The speed byte is also a busy flag.** Around the $84 call the family page
-  records the host writing $FF to the speed byte, issuing the call, and
-  polling the byte back to 0 for completion ([lisa.md](lisa.md) §13.2).
+- **The speed byte is also a busy flag** around the $84 call (§2.2;
+  *unverified*).
 - **$88 and $89 are one-way doors.** WAIT IN ROM returns only via the $69/$96
   sequence on the GoByte address, and GO AWAY never returns at all — "cannot
   be stopped without resetting the Lisa" [1] §6.3.2. The boot ROM uses $89
@@ -1028,12 +1031,7 @@ shipped programs above:
 
 ## 6. Open questions
 
-1. **Which IST nibble does a real Lisa 2's Sony actually report in?** The
-   released firmware source and its assembled listing say bits 4–7 (drive
-   $80) [4] [5], and the OS driver decodes that nibble [6]; the recorded rev-H
-   boot observation in [lisa.md](lisa.md) §13.3 required bits 0–3 and broke on
-   bits 6–7. Since no boot-path 68000 code reads the byte, only a hardware
-   capture of IST during a real read can settle it.
+1. *(Closed.)* **Which IST nibble the Sony reports in**: bits 4–7, the drive-$80 nibble (§3.4, §5).
 2. **The enable-before-access bus error.** What hardware (if any) makes an
    interrupt-disabled controller bus-error on RAM access, as the manual states
    [1] §2.5.1 p. 2-13? The DIS lockout is separately explained and gated
@@ -1080,7 +1078,7 @@ shipped programs above:
 
 1. Apple Computer, *Apple Lisa Computer: Hardware Manual*, April 1983 — §2.5.1 "Floppy Disk Control" (pp. 2-11 – 2-15, Figures 2-6 – 2-9), §6.2 "Floppy-Disk Controller" (pp. 6-2a – 6-24, Figures 6-1 – 6-5), §6.3 "Floppy-Disk Controller Operation" (pp. 6-31b – 6-45b, Figures 6-6a – 6-12), Chapter 9 "Floppy-Disk Drives" (pp. 9-1 – 9-4b, Figures 9-1 – 9-3).
 2. Apple Computer (M. Baumwell), *Apple Lisa Computer: Hardware Manual 1983 — Errata*, May 1985 ("Macintosh XL Hardware Information", 16 May 1985) — I/O-space address correction; boot-ROM version display "H/88".
-3. Apple Computer, *Apple Lisa Boot ROM source code, revision 2.48 ("H", RM248)* — officially released Lisa source archive; 68000 assembly modules RM248.B (boot-from-floppy path: `TWGBOOT`, `TWGRD`, `CMDCHK`, `CHKFIN`, `CLRFDIR`, `EJCTDSK`, burn-in), RM248.E (equates), and companion modules (self-test, machine-type detection).
-4. Apple Computer, *Apple Lisa I/O ROM source code, version 88 — "Sony Driver for Lisa"* (6504 coprocessor firmware, December 1983) — officially released Lisa source archive; 6504 assembly modules `VAR`, `TABLES`, `CMD`, `LOOP`, `Interface`, `SEEK`, `RECAL`, `NPWM`, `NEWRWADDR`, `NREAD16`, `WRITE16`, `READ`, `WRITE`, `FORMAT`, `CLRTRK`, `CRECKSUM`, `VFYCKSUM`, `DENIBBLE`, `PRENIB`, `FR3TO1`, `WAITROM`, `HIMEM`, `SY`.
+3. Apple Lisa boot ROM, revision H (2.48) — the 68000 boot ROM, cited by routine name and, where given, by ROM address; routine and equate names are used as names.
+4. Apple Lisa I/O ROM, version 88 — the 6504 floppy-controller firmware (December 1983), cited by routine name; routine and equate names are used as names.
 5. Apple Computer, *Apple Lisa I/O ROM 88 assembled listing*, December 1983 — contemporary assembly listing of the shipped coprocessor ROM; cited for byte-level verification of [4] (e.g. the `RWTS5` interrupt-status write, `LDA #$40 / ORA IST`).
-6. Apple Computer, *Apple Lisa Office System source code* — officially released Lisa source archive; OS unit `SONY` (SOURCE-SONY.TEXT, R. Castro 1983, and SOURCE-SONYASM.TEXT, D. Offen / R. Castro) and the Sony boot loader-loader LDRLDR (source-ldmicro.TEXT).
+6. Apple Computer, *Apple Lisa Office System source code* — Lisa source release via the Computer History Museum; OS unit `SONY` (SOURCE-SONY.TEXT, R. Castro 1983, and SOURCE-SONYASM.TEXT, D. Offen / R. Castro) and the Sony boot loader-loader LDRLDR (source-ldmicro.TEXT).

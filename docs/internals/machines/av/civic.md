@@ -98,7 +98,7 @@ doc §2.10 for the VRAM.)
 2 MB at `$50100000`, a host claim of direct writable pages
 (`av_civic_install_memory`), which the page table caches for the CPU and
 which the 040 table walker and any DMA reach by physical address too. The `'Nano'` probe at
-`base + 2 MB − 8` sizes it. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
+`base + 2 MB − 8` sizes it. On the 660AV the 2 MB is a modelling choice: that machine ships with 1 MB of VRAM, fixed ([reference av.md](../../../reference/machines/av/av.md) §1.2), and how 1 MB is split between the frame buffer and video-in is undocumented. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
 geometry is the strapped monitor's raster (`display_timing_for_sense`; the
 Hi-Res 640×480) with the depth from PCBR.
 

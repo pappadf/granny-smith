@@ -148,10 +148,10 @@ The flags the hardware actually decodes are four — MEM, IO, RO and STK [1] §4
 and "all combinations are neither valid nor covered by the above" [1] p. 4-25: the ten codes not in
 the valid list have no defined behaviour. The Lisa OS uses only the seven named codes
 ([3] source-MMPRIM.TEXT: read-only `$5`, stack `$6`, read/write `$7`, absent `$C`; the OS's I/O-space
-re-map writes `$9` and `$C`, see §4.4). The boot ROM's own change log shows the I/O code was not
-always stable in software: "change MMU I/O space code to '9'" is a dated change to the ROM, and the
-4 K ROM variant of the source still assembles `$0800` — access code `%1000`, which the 1983 manual
-classifies as invalid — as its I/O-segment limit value ([2] RM248.E.TEXT equates `IOLMT`).
+re-map writes `$9` and `$C`, see §4.4). The I/O code was not always stable in software: the boot ROM
+changed its MMU I/O space code to `9` during its revisions, and an earlier 4 K ROM variant used
+`$0800` — access code `%1000`, which the 1983 manual classifies as invalid — as its I/O-segment
+limit value ([2] `IOLMT`).
 
 #### 2.3.2 Length encoding (bits 7–0)
 
@@ -198,10 +198,10 @@ The address word that selects a descriptor has the form
 So the descriptor for segment *n* is reached at base `$nn × $20000 + $8000` (SLR) or `... + $8008`
 (SOR) — the boot ROM's equates are exactly this arithmetic: `MMU0L = $00008000`,
 `MMU0B = $00008008`, `MMU126L = $00FC8000`, `MMU127B = $00FE8008`, and the OS's descriptor
-programmer steps its port pointer by `$20000` per segment ([2] RM248.E.TEXT MMU equates;
+programmer steps its port pointer by `$20000` per segment ([2] MMU equates;
 [3] source-LDASM.TEXT constants `slim = $8000`, `sorg = $8008`, `next_mmu = $20000`).
 The full traversal in one context is `$00008000` (segment 0 SLR) to `$00FE8008` (segment 127 SOR)
-in `$20000` steps ([2] RM248.E.TEXT `MMUSADRL`/`MMUEADRB`).
+in `$20000` steps ([2] `MMUSADRL`/`MMUEADRB`).
 
 Every register is written "in a separate write cycle" — there is no block-load mechanism; the SEG1
 and SEG2 latch bits pick the context table and UA17–UA23 pick the segment [1] §4.4.2 p. 4-23.
@@ -215,7 +215,7 @@ path" [1] §4.4.2 pp. 4-23 – 4-24. Two properties of the read are pinned by so
 1. **Only 12 bits are stored.** A word read of a descriptor returns the register in bits 11–0;
    bits 15–12 are undefined. Both the boot ROM and the OS mask every read-back with `$0FFF`, and
    the boot ROM's warm-start check documents the expectation explicitly — it compares segment 126's
-   SLR against `$x901`, "x = random value" ([2] RM248.K.TEXT warm-start check and the `ANDI #$0FFF`
+   SLR against `$x901`, "x = random value" ([2] warm-start check and the `ANDI #$0FFF`
    masks throughout `MMURW`/`CHKRW`/`CONCHK`; [3] source-LDASM.TEXT `move.w (a2),d7` path).
 2. **The read is not destructive** and does not disturb translation: the boot ROM's `CONCHK`
    context test reads three descriptors back in a loop as its entire mechanism (§3.4).
@@ -226,7 +226,7 @@ path" [1] §4.4.2 pp. 4-23 – 4-24. Two properties of the read are pinned by so
 §2.3.3 p. 2-8. Nothing in the hardware clears the RAM on reset; the descriptor RAM is ordinary
 static RAM and its contents survive a system reset that does not remove power — the boot ROM's
 warm-start detection depends on reading previously-programmed descriptors immediately after reset
-(§4.1) (*observed* in the ROM source's BEGIN path, [2] RM248.K.TEXT). The context latch bits and
+(§4.1) (*observed* in the boot ROM's `BEGIN` path, [2]). The context latch bits and
 the START latch likewise live in an LS259 latch that reset does not clear ([1] §4.7.2 p. 4-36;
 §4.1 for what the ROM does about it).
 
@@ -353,7 +353,7 @@ access, read or write, the data value ignored — addresses in the processor-boa
 `$00E00C`/`$00E00E` reset/set SEG2, documented at family level in [lisa.md](lisa.md) §6.1. The
 boot ROM equates them `SEG1OFF = $00FCE008`, `SEG1ON = $00FCE00A`, `SEG2OFF = $00FCE00C`,
 `SEG2ON = $00FCE00E` and the Lisa OS calls the same four `$FCE008`–`$FCE00E` "the memory
-locations to change mmu domain" ([2] RM248.E.TEXT; [3] source-starasm1.TEXT `SET_DOMAIN`).
+locations to change mmu domain" ([2]; [3] source-starasm1.TEXT `SET_DOMAIN`).
 "Normally, the context is changed while executing in supervisor mode. Execution in the new context
 begins when user mode is entered" [1] §2.3.4 p. 2-9.
 
@@ -364,7 +364,7 @@ selects. The boot ROM's context test is the direct proof: it runs entirely in th
 (after reset the 68000 is in supervisor mode), strobes SEG1/SEG2 to each context in turn, and then
 `CONCHK` reads descriptors back expecting them *not* to match context 0's programmed values —
 "a comparison to ensure destruction of context 0 mapping avoided" — which only works if the latch,
-not FC2, selects the table ([2] RM248.K.TEXT `MMUTST2`, `CONCHK`). The Lisa OS relies on the same
+not FC2, selects the table ([2] `MMUTST2`, `CONCHK`). The Lisa OS relies on the same
 property when it programs user domains 1–3 from supervisor code (§4.3).
 
 ### 3.5 START mode: the built-in bypass
@@ -386,7 +386,7 @@ hardware solves this with the START (setup) mode [1] §2.3.3 p. 2-8:
    has bit 14 clear, so it is answered from the boot ROM, whose first words *are* the reset vectors
    — the boot ROM image is "ORG'ed AT 0 BUT RUNS AT `$00FE0000`" and begins with the initial SSP
    (`$00000480`), the initial PC (`$00FExxxx`, "assumes use of MMU reg 127"), and the exception
-   vectors ([2] RM248.K.TEXT header comment and vector table). The initial PC points into the same
+   vectors ([2] comment and vector table). The initial PC points into the same
    ROM at its segment-127 logical address.
 4. "The boot ROM initializes the MMU so that physical memory is contiguous and starts at address
    0. Accesses higher than the top of physical memory are not allowed except for segment 126
@@ -397,13 +397,13 @@ hardware solves this with the START (setup) mode [1] §2.3.3 p. 2-8:
 START is set and cleared by the SETUP strobes `$00E010`/`$00E012` in the processor-board control
 block ([1] Figure 2-17 p. 2-26; §4.7.2 p. 4-36; [lisa.md](lisa.md) §6.1). The boot ROM's equates
 name them explicitly: `SETUPON = $00FCE010` — "ADDRESS TO TURN SETUP ON", and `SETUP = $00FCE012` —
-"ADDRESS TO TURN SETUP BIT OFF" ([2] RM248.E.TEXT; usage in RM248.K.TEXT `START CLR.B SETUP ; TURN
+"ADDRESS TO TURN SETUP BIT OFF" ([2]; usage in `START CLR.B SETUP ; TURN
 OFF SETUP TO ENTER MAP LAND`). See §5 for the polarity confusion this strobe pair carries.
 
 While START is set, the exception-vector fetches at logical `$000`–`$3FF` (bit 14 clear, UA15 low)
 resolve to the boot ROM's own vector words, not to RAM: the ROM image deliberately carries its
 bus-error, address-error, illegal-instruction... vectors right after the reset pair, each pointing
-at a ROM-resident handler ([2] RM248.K.TEXT). An exception taken during setup mode therefore lands
+at a ROM-resident handler ([2]). An exception taken during setup mode therefore lands
 in ROM code, not at whatever the descriptor RAM happens to say. The Lisa OS, by contrast, keeps
 interrupts masked whenever it turns setup on to program descriptors, and re-enables them only with
 setup off (§4.3).
@@ -456,8 +456,8 @@ data accesses as well as instruction fetches (§4.6; [lisa.md](lisa.md) §4.8, �
 
 ### 4.1 Power-on: the Boot ROM's MMU bring-up
 
-The boot ROM (the released RM248 assembly source is the citable witness for this section) drives the
-MMU as follows on a cold start ([2] RM248.K.TEXT):
+The boot ROM [2] drives the
+MMU as follows on a cold start ([2]):
 
 1. **Run from ROM in START mode.** The reset vectors at ROM offset 0 supply initial SSP `$00000480`
    and an initial PC in the `$00FExxxx` ROM window; every fetch has bit 14 clear, so START-mode
@@ -469,7 +469,7 @@ MMU as follows on a cold start ([2] RM248.K.TEXT):
    than power-cycled into a map the ROM recognizes, and the ROM reprograms segment 0 (read/write
    low memory, so it can save registers), 126 (I/O) and 127 (special I/O), clears SETUP, and
    enters the ROM monitor directly. A second, weaker check reads segment 127 for the special-I/O
-   pattern; a match sets the warm-start flag and skips parts of the self-test ([2] RM248.K.TEXT
+   pattern; a match sets the warm-start flag and skips parts of the self-test ([2]
    `BEGIN`, `BEGIN2`, build-conditional `NORESET`). This is the software contract that pins
    descriptor read-back (§2.5) and descriptor survival across reset (§2.6); who first leaves
    `$x901` in segment 126 is not established by the source (§6.13).
@@ -484,24 +484,27 @@ MMU as follows on a cold start ([2] RM248.K.TEXT):
    and SLR = `$0700` (read/write memory, 256 pages — a full 128 KB); for segment 126: SOR = 0,
    SLR = `$0900` (I/O space); for segment 127: SOR = 0, SLR = `$0F00` (special I/O). Physical memory
    is thus contiguous from the bottom of the low segments, I/O is reachable at logical `$FCxxxx` and
-   the ROM at `$FExxxx` ([1] §2.3.3 p. 2-8; [2] RM248.K.TEXT `SETMMU`). The segments the ROM does
+   the ROM at `$FExxxx` ([1] §2.3.3 p. 2-8; [2] `SETMMU`). The segments the ROM does
    not program are left at the invalid page pattern `$0C00` by the preceding address-check pass
-   (`MMUACHK` "leaves limit registers with invalid page value"), so the map is: segments 0–15 RAM,
+   (`MMUACHK`), so the map is: segments 0–15 RAM,
    16–125 invalid, 126 I/O, 127 special I/O.
 5. **Invalidate the user contexts.** For contexts 1, 3 and 2 (in that order), the ROM writes the
    invalid pattern `$0C00` into every SLR and 0 into every SOR, then resets the latch to context 0
-   ([2] RM248.K.TEXT `INITMMU` loop, `INVPAG = $0C00`).
-6. **Leave START mode.** `START CLR.B SETUP ; TURN OFF SETUP TO ENTER MAP LAND` — from here the
-   MMU translates every cycle ([2] RM248.K.TEXT).
+   ([2] `INITMMU` loop, `INVPAG = $0C00`).
+6. **Leave START mode.** A `CLR.B` of the SETUP strobe turns setup mode off — from here the MMU
+   translates every cycle ([2] `START`).
+7. **Size memory and remap.** The ROM then sizes the installed RAM (`MEMSIZ`) and rewrites the map
+   (`REMAP`, through `WRTMMU`) so that logical 0 is the first installed RAM — the high physical base
+   of [lisa.md](lisa.md) §3.1, on which the OS's `MINMEM` rests ([2]).
 
 Two disciplines in the ROM's code follow directly from START-mode semantics (§3.5). First, the
 entire pre-`SETUP`-off phase is **stack-free by construction**: its subroutine calls use
 register-return macros (`BSR4`/`RTS4`, `BSR6`/`RTS6`, `BSR2`/`RTS2` — `LEA return,A4/A6/A2; BRA
 target` and `JMP (An)`), never `BSR`/`RTS`, because a push to the low-logical stack at `$0480` (bit
-14 clear) would be a special-I/O write, not RAM ([2] RM248.E.TEXT macro definitions; RM248.K.TEXT).
+14 clear) would be a special-I/O write, not RAM ([2] macro definitions).
 Second, when the ROM monitor needs to run again, its NMI handler toggles SETUP: it turns SETUP off
-to reach memory, services the parity error, and turns it back on "to return to SETUP state" before
-`RTE` — the monitor lives in ROM in setup mode ([2] RM248.K.TEXT `NMIEXCP`).
+to reach memory, services the parity error, and turns it back on to return to setup mode before
+`RTE` — the monitor lives in ROM in setup mode ([2] `NMIEXCP`).
 
 ### 4.2 The default map and the `$FCxxxx`/`$FExxxx` convention
 
@@ -744,7 +747,7 @@ SMT/demand-load machinery of §4.3–§4.6 (*observed*, LOS 3.1 ProFile install)
     good path only ([1] §4.2.2, Figure 4-8); where in the t0–t7 sequence the suppressed-CAS cycle
     signals the CPU is not given.
 13. **Who first leaves `$x901` in segment 126.** The boot ROM checks for `IOLMT2` (`$0901`) as its
-    no-reset marker and re-writes it on the warm-start path, but the RM248 source contains no
+    no-reset marker and re-writes it on the warm-start path, but the boot ROM contains no
     write of that value on the normal cold-boot path — the marker's original author (a later ROM
     revision, or OS software) is not established (§4.1).
 14. **Does interrupt latency differ in START mode?** With setup on, exception vectors are fetched
@@ -771,14 +774,7 @@ SMT/demand-load machinery of §4.3–§4.6 (*observed*, LOS 3.1 ProFile install)
    initialization pp. 4-23 – 4-24; §4.4.3 address translation pp. 4-24 – 4-25; §4.4.4 memory
    timing generation p. 4-25; §4.7.1 I/O decode pp. 4-35 – 4-36; §4.7.2 processor board control
    register p. 4-36.
-2. Apple Computer, Inc., Lisa Boot ROM assembly source, revision RM248 (officially released
-   source listing). Equates: RM248.E.TEXT (SETUP/SETUPON strobes, MMU descriptor addresses
-   MMU0L/MMU0B/MMU126L/MMU126B/MMU127L/MMU127B, segment-map limit values MEMLMT/IOLMT/IOLMT2/
-   SPLMT/INVPAG, SEG1ON/SEG1OFF/SEG2ON/SEG2OFF, change log incl. "change MMU I/O space code to
-   '9'"; BSR4/BSR6/BSR2 register-call macros). MMU bring-up: RM248.K.TEXT (reset vectors and
-   ROM-relative ORG, NMIEXCP, BEGIN/BEGIN2 warm-start checks, MMUTST/MMUINIT/MMURW/MMUACHK
-   read-write and address tests, CONCHK context check, SETMMU default map, INITMMU invalidation
-   of contexts 1–3, START "TURN OFF SETUP TO ENTER MAP LAND").
+2. Apple Lisa boot ROM, revision H (2.48) — the 68000 boot ROM, cited by routine name and, where given, by ROM address; routine and equate names are used as names.
 3. Apple Computer, Inc., *Apple Lisa Operating System* source release (released via the Computer
    History Museum, 2023). OS/source-LDASM.TEXT: INITMMUTIL, PROG_MMU, DO_AN_MMU — the System
    Mapping Table layout, the setup/interrupt dance, stack and two's-complement length conversion,

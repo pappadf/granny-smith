@@ -377,7 +377,7 @@ POST writes $FFFF to GBus device 3 offset +$30 ($F301C030) exactly once per boot
 | 53C825A fast/wide SCSI 0 | Symbios/NCR 53C825A | `53c825@11`, `model NCR,825A`, `compatible pci1000,3` | Bandit 1 IDSEL 17 | [sym53c8xx.md](../../hardware/scsi/sym53c8xx.md) |
 | 53C825A fast/wide SCSI 1 | Symbios/NCR 53C825A | `53c825@12` | Bandit 1 IDSEL 18 | [sym53c8xx.md](../../hardware/scsi/sym53c8xx.md) |
 | Cirrus 54M30 video | Cirrus Logic (Alpine-family) | `54m30@F`, `compatible pci1013,a0` | Bandit 1 IDSEL 15, 1 MB DRAM | this page §2.5 |
-| Curio cells — 53C94 SCSI, MACE Ethernet, ESCC serial | — | `53c94@1000`, `mace@11000`, `escc@13000` (+`ch-a@13020`, `ch-b@13000`) | Grand Central devices 0x0/0x1/0x2–0x3 | [grand-central.md](../tnt/grand-central.md) §2.5 |
+| Curio cells — 53C94 SCSI, MACE Ethernet, ESCC serial | — | `53c94@10000`, `mace@11000`, `escc@13000` (+`ch-a@13020`, `ch-b@13000`) | Grand Central devices 0x0/0x1/0x2–0x3 | [grand-central.md](../tnt/grand-central.md) §2.5 |
 | AWACS audio codec | — | `awacs@14000` | Grand Central device 0x4 | [grand-central.md](../tnt/grand-central.md) §2.5 |
 | SWIM III floppy | — | `swim3@15000` | Grand Central device 0x5 | [grand-central.md](../tnt/grand-central.md) §2.5 |
 | Cuda microcontroller + ADB | — | `via-cuda@16000`, `adb@0,0` (+`keyboard`, `mouse`) | Grand Central devices 0x6–0x7 | [grand-central.md](../tnt/grand-central.md) §2.5; [adb.md](../../hardware/adb.md) |
@@ -404,7 +404,7 @@ Apple's published tree for the machine [2] Ch. 6 p. 49 — the acceptance target
     /53c825@11
     /53c825@12
     /gc@10
-        /53c94@1000
+        /53c94@10000
         /mace@11000
         /escc@13000
             /ch-a@13020
@@ -480,7 +480,7 @@ The one clock fact that is a real behavioural switch rather than a rate is the p
 
 ## 6. Per-machine index
 
-The two machine pages carry each box's full delta set against this page. The machine pages are stubs in this tree at the time of writing; this index plus the machine stubs is their current specification.
+The two machine pages, [ans500.md](ans500.md) and [ans700.md](ans700.md), carry each box's full delta set against this page.
 
 ### 6.1 Apple Network Server 500/132 — [ans500.md](ans500.md)
 

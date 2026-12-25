@@ -726,11 +726,12 @@ class-code        00030000
 interrupts        00000001
 AAPL,interrupts   00000017
 AAPL,slot-name    A1
-reg               ... BAR 0x10, memory space, 1 MB ...
+reg               ... BAR 0x10, memory space, 16 MB ...
 assigned-addresses  82006810 00000000 81000000 00000000 01000000
 ```
 
-— one megabyte of prefetchable memory at $81000000, inside Bandit 1's 256 MB window [4] p. 8. The
+— 16 MB ($01000000) of non-prefetchable 32-bit memory (`phys.hi` $82006810: n = 1, p = 0,
+ss = 10) at $81000000, inside Bandit 1's 256 MB window [4] p. 8. The
 card's expansion ROM then runs under the Open Firmware model and contributes the `driver,AAPL,
 MacOS,PowerPC` driver-is-a-property blob that Mac OS later matches [4] p. 8. On the VCI bus the
 same machinery assigns the display controller's two BARs (§3.10) [5].
@@ -910,7 +911,7 @@ register before any of this runs [5].
 ## References
 
 1. Apple Computer, Inc., *Developer Note: Power Macintosh 7500 and Power Macintosh 8500
-   Computers*, Developer Press, 1995 — Chapter 1 "Architecture": §"Bus Bridge" p. 17 (asynchronous
+   Computers*, Developer Press, 1995 — Chapter 2 "Architecture": §"Bus Bridge" p. 17 (asynchronous
    33 MHz PCI / 50 MHz processor bus), §"Bandit PCI Bridge IC" p. 18 (buffering, address
    translation, 32-byte bursts both directions, the arbitration gate array and its priority
    list), §"Big-Endian and Little-Endian Bus Addressing" p. 18, §"Video Subsystem ICs" p. 20 and
@@ -919,7 +920,7 @@ register before any of this runs [5].
    signals including /IDSEL and the unsupported optional signals), Glossary (Bandit, Chaos,
    Control).
 2. Apple Computer, Inc., *Developer Note: Power Macintosh 9500 Computers*, Developer Press, 1995
-   — Chapter 1 "Architecture": §"Bandit Bus Bridge ICs" p. 11 (two Bandit ICs, PCI 1 and PCI 2,
+   — Chapter 2 "Architecture": §"Bandit Bus Bridge ICs" p. 11 (two Bandit ICs, PCI 1 and PCI 2,
    arbitration priorities), §"Bus Clock Rates" p. 11 (33 MHz PCI, 40/44 MHz processor bus,
    full PCI bandwidth, 32-byte bursts), §"Big-Endian and Little-Endian Bus Addressing" p. 11;
    Chapter 4: §"PCI Expansion Slots" p. 33 (six slots, one Bandit per three slots, 90 W).

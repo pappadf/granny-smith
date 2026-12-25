@@ -83,6 +83,13 @@ after **every** flag/enable write:
   the raster that spin is exactly where the boot hangs.  The enable bit
   (`SonoraSlotIER` bit 6) gates only the interrupt, never the flag.
 
+- **DMA flag registers**: `+8`/`+$A` are read-only **combinational** mirrors of
+  the per-engine flag∧enable bits (the sound engine's `+$14014`/`+$14018`
+  for `+$A`, the channel control bytes for `+8`); acks go to the engine's
+  own register — the ROM never writes the mirrors — and any set mirror
+  bit asserts the ICR's DMA source level
+  ([amic.md](../../../reference/machines/pdm/amic.md) §2.4).
+
 ## Monitor sense
 
 (Reference: [amic.md](../../../reference/machines/pdm/amic.md) §3.9.)
@@ -96,13 +103,9 @@ allocates the framebuffer window only when a monitor senses present
 (rung L18) and it is the gray-desktop profile.  The extended-
 sense walk over a strap-only monitor yields the non-Multiple-Scan code,
 so the ROM falls back to the plain Hi-Res configuration — the real
-hardware behaviour for this monitor.
-- DMA flag registers `+8`/`+$A` are read-only **combinational** mirrors of
-  the per-engine flag∧enable bits (the sound engine's `+$14014`/`+$14018`
-  for `+$A`, the channel control bytes for `+8`); acks go to the engine's
-  own register — the ROM never writes the mirrors — and any set mirror
-  bit asserts the ICR's DMA source level
-  ([amic.md](../../../reference/machines/pdm/amic.md) §2.4).
+hardware behaviour for this monitor.  Hi-Res is the default; the monitor
+is selectable (video.md).
+
 
 ## DMA register file (subset)
 
@@ -112,9 +115,11 @@ for the DMA buffer window.)
 The register surface stores and reads back with the documented semantics
 (RST self-clears and stops a channel; SCSI keeps DIR and the bus-speed
 field — bits 3:2 of `$50F32008` must stick, the ROM's AMIC-revision probe
-depends on it; SCSI FLUSH self-clears; the floppy channel's address
-resets to `$15000`; Enet Tx SET0/SET1 read 1 = "buffer free").  The
-transfer engines live with their devices — SCSI and floppy in their own
+depends on it; SCSI FLUSH self-clears; RST loads the floppy channel's
+address with the full physical address, window base + `$15000`, which the
+`.Sony` driver's track-cache pointer is derived from; Enet Tx SET0/SET1 read 1 = "buffer free").  The
+transfer engines live with their devices — the SCSI DMA pump in this file
+(`amic.c`), the floppy in its own
 files, the SCC serial engines below.
 
 ## SCC serial DMA engines

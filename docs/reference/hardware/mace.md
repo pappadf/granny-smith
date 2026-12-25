@@ -1,4 +1,4 @@
-# MACE — the AV Ethernet controller
+# MACE — the Media Access Controller for Ethernet
 
 **Contents:**
 
@@ -33,20 +33,20 @@ Apple's combined I/O ASIC — "a multipurpose I/O chip that contains a Media Acc
 Ethernet (MACE), a SCSI controller, and a Serial Communications Controller (SCC)" [2] p. 16. The ROM
 never addresses Curio as a unit: each core has its own base address and its own driver, and the
 Ethernet driver treats the MACE as a discrete chip. The SCSI core (53C96-class) is covered at
-[53C96](../../hardware/scsi/ncr-53c96.md) and the SCC core at [SCC](../../hardware/scc.md); this page
+[53C96](scsi/ncr-53c96.md) and the SCC core at [SCC](scc.md); this page
 covers the Ethernet core and the Apple board-level parts that belong to it.
 
 The network attachment is Apple's **AAUI** connector — AUI on a compact 14-pin connector with the
 transceiver powered from the host — whose pin assignments the Developer Note publishes as the
 "Ethernet port" (§1.5). The AV machines are the first Quadras whose built-in Ethernet is *not* the
-National DP83932 SONIC used elsewhere in the Quadra line; for that part see [SONIC](../../hardware/sonic.md).
+National DP83932 SONIC used elsewhere in the Quadra line; for that part see [SONIC](sonic.md).
 Both models "contain built-in circuitry for Ethernet I/O" [2] p. 6.
 
 Two further identifications avoid confusion. First, the ROM also contains the strings "MACE 3-to-1"
 and "MACE 6-to-1" — that is the Sound Manager's *Macintosh Audio Compression and Expansion*, an
 unrelated audio codec [3]. Second, the driver that drives this part is the declaration-ROM `.ENET`
 driver "Built-In Ethernet Driver v1.0 ; © Apple Computer, Inc. 1992-1993", whose version string is
-present in the ROM image at $4080D9E [3].
+present in the ROM image at $409E0D9D (file offset $1E0D9D) [3].
 
 ### 1.2 Machines that carry it
 
@@ -70,7 +70,7 @@ re-implementation must build is *not* in the Am79C940 data manual.
 |---|---|
 | MAC and PLS sub-layers, MENDEC, FIFOs, address matching, LADRF hash, counters, transmit/receive state machines | the MACE core (§2, §3) |
 | Host-bus slave decode, byte-lane arrangement, FIFO-direct wiring, routing of RDTREQ/TDTREQ into the PSC's DMA channels | the Curio glue around the core (§3.8) |
-| DMA engines, channel registers, interrupt routing to the 68040 | the PSC — channels ENetRd/ENetWr [2] p. 29, [PSC](psc.md) |
+| DMA engines, channel registers, interrupt routing to the 68040 | the PSC — channels ENetRd/ENetWr [2] p. 29, [PSC](../machines/av/psc.md) |
 | Station-address PROM, AAUI connector, crystals | the Apple board (§4.3); the PROM is *not* a MACE feature and the data manual says nothing about it |
 | Buffer chains, statistics, protocol multiplexing | the ROM driver (§4) |
 
@@ -616,7 +616,7 @@ core and the PSC. What is established:
   the high half so frames land in ascending order in memory. Nothing in the shipped software ever
   sets BSWP [3].
 - How the status bytes reach **offset zero** of the driver's receive buffer, when the MACE emits
-  status *after* data. The AV driver's source [5] pins everything software can observe, and it is
+  status *after* data. The shipped AV Ethernet driver [3] pins everything software can observe, and it is
   consistent only with a receive engine that skips the first 16-byte granule of each buffer,
   streams frame data from offset $10 until EOF, performs the four FIFO-direct status reads and
   back-fills the first granule, consuming one buffer per frame (§4.5): the buffer template is
@@ -686,7 +686,7 @@ never been set, so the IAC window is open without an ADDRCHG handshake [1] pp. 4
 The station address does not live in the MACE — there is no provision for a serial ROM in the
 Am79C940 at all. It lives in a small Apple PROM at **$50F08000**, a board part shared in concept
 with the SONIC Quadras (the address PROM at the same offset on those machines, see
-[SONIC](../../hardware/sonic.md)). The layout the driver expects [3]:
+[SONIC](sonic.md)). The layout the driver expects [3]:
 
 - Eight **checksummed** bytes, read at offsets **$01, $11, $21, $31, $41, $51, $61, $71** — byte 1
   of each 16-byte group, the same stride-16 decode as the register file.
@@ -754,7 +754,7 @@ read as four words whose low halves are RFS0-RFS3, then the frame length is take
 assembled RCVCNT, and packets with any of OFLO/CLSN/FRAM/FCS set are dropped before protocol
 dispatch [3].
 
-The driver source [5] also settles the channel protocol around the chain:
+The shipped driver [3] also settles the channel protocol around the chain:
 
 - **Every frame interrupts.** The channel sets the set's IF per buffer filled, not only at
   terminal count. The completion handler clears IF *and IE* on a set whose chain is not full
@@ -879,7 +879,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
 - **The AV machines do not use SONIC.** The Ethernet of the 840AV and 660AV is the AMD MACE core
   inside Curio, not the National DP83932 of the other Quadras — a different register file, a
   different DMA model (PSC chains vs. SONIC descriptors), and a different address-PROM checksum
-  convention from the SONIC's. See [SONIC](../../hardware/sonic.md) for that part.
+  convention from the SONIC's. See [SONIC](sonic.md) for that part.
 - **"MACE" means two things in this ROM.** "MACE 3-to-1" and "MACE 6-to-1" are Sound Manager audio
   compression ratios; the Ethernet controller is the unrelated AMD MACE (§1.1) [3].
 - **The mask register is inverted, and the driver's mask is not "all".** IMR one = masked (§2.6);
@@ -960,16 +960,14 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    nothing in the shipped software says who ever installs one (§4.3).
 7. **Does `.ENET` open on a bare machine?** EXTLPB requires a transceiver to loop the AUI port;
    whether an unpopulated AAUI passes the third self-test on real hardware (and thus whether the
-   driver fails to open without a transceiver attached) is unverified (§4.7). (The emulator
-   models a transceiver on the port: EXTLPB loops the frame and also puts it on the cable.)
+   driver fails to open without a transceiver attached) is unverified (§4.7).
 8. **The SCLK actually feeding the core.** The Developer Note's C20M 20.0000 MHz crystal is
    labeled for "MACE Ethernet", but whether it is the core's SCLK directly, divided, or only the
    wire-side timing reference is not documented (§1.5).
 9. **Register window extent and aliasing.** Whether the core decodes only the 32 slots of
    $50F1C000-$50F1C1FF, whether slots alias above that, what the other byte lanes of a 16-byte
    slot return, and whether the FIFO locations are readable at other widths (§1.4).
-10. **RCVFWU during an in-flight slave read.** The driver's own recorded open question to AMD:
-    whether resetting the receive FIFO while the PSC is mid-transfer can perturb the DMA engine.
+10. **RCVFWU during an in-flight slave read.** Whether resetting the receive FIFO while the PSC is mid-transfer can perturb the DMA engine.
     The data manual only gives the precondition (receiver disabled, FIFO empty) (§4.5).
 11. **PSC behaviour with the burst bits set.** The MACE side of RCVBRST/XMTBRST is fully specified
     (§3.6); whether the PSC's Ethernet channels could use it, and what they would do, is unknown —
@@ -1019,7 +1017,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    $4081EEF0 and $4081EF50 (machine-ID keys 43, 78, 60, 79; `MACEBase $50F1C000`,
    `EnetPROM $50F08000`, `XmitFrmCtl $01`, `RecvFrmCtl $00`, `FIFOCfgCtl $2C`, `MACCfgCtl $03`);
    the `.ENET` driver "Built-In Ethernet Driver v1.0 ; © Apple Computer, Inc. 1992-1993" with its
-   version string at $4080D9E; the driver's register stride, bring-up order and configuration
+   version string at $409E0D9D; the driver's register stride, bring-up order and configuration
    writes (UTR $40, IMR $77/$02, BIUCC $20, XMTFC $01, RCVFC $00, FIFOCC $2C, PLSCC $00,
    MACCC $03); the address-PROM read (offsets $01-$71, XOR checksum $FF, per-byte bit reversal,
    `'ecfg'` and `'eadr'` overrides); the IAC/PADR/LADRF programming and multicast hash; the PSC
@@ -1037,12 +1035,3 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    the 80-byte loopback self-test frame; promiscuous mode compiled out; and the packed four-byte
    receive status longword of the AMIC ring, contrasted with the AV chain buffers'
    word-duplicated status.
-5. Apple Computer, Inc., SuperMario Macintosh ROM project source snapshot, internal, dated 1994-02-09 — <!-- lint-allow: SuperMario -->
-   the AV Ethernet driver, `DeclData/DeclNet/Mace/`: `Mace.a` (`RecvBuff` — `MaceStat DS.b 8`, `DS.b 8 ; fill,
-   PSC DMAs quad-lw chunks`, `Packet`, `ALIGN 2048`; `InitRecv` writing the chain's Limit into Cnt with
-   `SENSE|IE|ENABLED` and never DIR; `PrimeRecv`/`PrimeXmitRS`; `PSCInterrupt`'s per-set IF/IE handling and its
-   chain-full test `Cnt == 0`; `MaceRecv`'s `In = Limit - Cnt` and the IE re-enable at its exit; `GetPkt`'s
-   status decode; `RecvBusErr` reading Addr as "addr that caused bus error"; `MaceInterrupt`), `MaceEnet.a` (the
-   open: `'ecfg'` by machine type, the address-PROM XOR check, the three loopback tests) and
-   `DeclData/DeclNet/Loopback.c` (`LOOPBACKTEST`: EAttachPH `$809B`, the self-addressed frame, the 3-second
-   poll); `Internal/Asm/PSCEqu.a` (channel register sets and CmdStat bits).

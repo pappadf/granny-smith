@@ -129,7 +129,7 @@ is a recorded investigation dead end [6]:
   by accident [6].
 
 For the machine hardware behind these identifiers, see
-[iifx.md §1.3](../machines/iifx/iifx.md) (identity of the IIfx, its ROM checksum
+[iifx.md](../machines/iifx/iifx.md) §1.3 (identity of the IIfx, its ROM checksum
 `$4147DD77` doing double duty as the reset stack pointer) and
 [glue.md §5](../machines/glue/glue.md) (the GLUE-family interrupt and identification
 architecture the SE/30, IIx and IIcx share).
@@ -162,9 +162,9 @@ Macintosh ROM reset and POST
 The Macintosh half of this chain is documented in machine-family terms elsewhere in
 this tree and is cited, not restated, here: the SE/30 ROM phases, boot blocks,
 `'boot'` resource, enabler gate and installer milestones are tabulated in
-[se30.md, "A/UX 3.0.1 Retail Installer Boot Sequence"](../machines/glue/se30.md#aux-301-retail-installer-boot-sequence);
+[internals se30.md, "The A/UX 3.0.1 retail installer under emulation"](../../internals/machines/glue/se30.md#the-aux-301-retail-installer-under-emulation);
 the IIfx ROM path from reset through POST to the boot-device search is
-[iifx.md §7](../machines/iifx/iifx.md); the IIx and IIci boot summaries are
+[iifx.md](../machines/iifx/iifx.md) §7; the IIx and IIci boot summaries are
 [iix.md §5](../machines/glue/iix.md) and
 [iici.md](../machines/mdu/iici.md) §5; the Quadra 700 ROM path is
 [q700.md](../machines/mcu/q700.md) §5. The sections below cover what is specific to
@@ -173,7 +173,7 @@ A/UX: the gate, the kernel image, the handoff, and the Unix side.
 ### 2.2 The Macintosh-side bootstrap (boot blocks → 'boot' resource → enabler gate)
 
 On the "Installation Boot Disk" floppy, the recorded phases are [6] (*observed*; the
-SE/30 ROM context is [se30.md](../machines/glue/se30.md#aux-301-retail-installer-boot-sequence)):
+SE/30 ROM context is [internals se30.md](../../internals/machines/glue/se30.md#the-aux-301-retail-installer-under-emulation)):
 
 1. **Boot blocks** (HFS blocks 0–1 of the boot volume, 1 KB): signature `'LK'`, a
    branch to the entry at offset `+$8A`, the System file name "System" and startup

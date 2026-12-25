@@ -148,11 +148,10 @@ Manager it chains to stock QuickDraw and the card behaves as a plain framebuffer
 ### 2.1 The slot-space map
 
 The card answers standard slot space `$Fs000000`–`$FsFFFFFF` (16 MB, `s` = slot $9–$E;
-[nubus.md](../nubus.md) §2.1). Offsets below are from the slot base; every register named
-in this page is a single byte on NuBus **lane 3** only, spaced by 4 — the byte at slot
-offset $N is the only meaningful byte in its longword, and the driver never reads or writes
-the other lanes [1] [2] (*observed*; the exact hardware register index inside the card is
-`(offset-1)/4`, *inferred*).
+[nubus.md](../nubus.md) §2.1). Offsets below are from the slot base. The registers are byte-wide and each block uses one
+byte lane (lane = address mod 4, [nubus.md](../nubus.md) §2.6): the mode/clock block lane 1,
+the RAMDAC block lane 2, STATUS/CONFIG lane 2 and VIDCTL/CONTROL lane 3; the driver never
+reads or writes the other lanes of a register's longword [1] [2] (*observed*).
 
 | Slot offset | Function | Section |
 |---|---|---|
@@ -160,7 +159,7 @@ the other lanes [1] [2] (*observed*; the exact hardware register index inside th
 | $400000–$7FFFFF | **Active bank**: alias of the passive bank through the fill/copy engine — writes are transformed per the latched CONTROL mode | §3.5–§3.8 |
 | $0FE000 (small) / $3FE000 (large) | **Operand aperture**: the engine's latched 32-bit pattern/colour register (write to load, read to read back) | §3.5 |
 | $4FE000 / $7FE000 | **Commit window**: active-bank alias of the operand aperture; the commit command is written here | §3.5 |
-| $900000–$C7FFFF | **24-bit-mode framebuffer alias**: the same VRAM addressed through the 24-bit-mode base form `$Fss0_0000` ([declaration-rom.md](../declaration-rom.md) §4.1); the visible extent must stay below the first register page (≤ $380000) so it cannot shadow the register blocks | §3.9 |
+| $s00000–$sFFFFF (`s` = slot) | **Minor-slot window**: 24-bit-mode supervisor writes made through the base `$Fss0_0000` arrive here and must land in the framebuffer (*observed* under emulation; reads, and slots $C/$D where it overlaps the register pages, are open, §6.16) | §3.9 |
 | $C80000–$C8FFFF | **RAMDAC/CLUT block**: command, two index/data port pairs, end-of-load strobe | §2.2 |
 | $D00000–$D0FFFF | **STATUS** (byte read, $D00402) and **VIDCTL** (byte read/write, $D00403) | §2.3 |
 | $D40000–$D4FFFF | **CONFIG** (byte read, $D40402) and **CONTROL** (byte write, $D40403) — the engine pair | §2.4 |
@@ -297,12 +296,12 @@ BOARDCFG and slot PRAM rather than assuming reset values [1] (§4.4).
 
 Two disciplines govern every register access on this card, and both are load-bearing:
 
-- **Lane-3 byte access.** The declaration ROM sits on byte lane 3 only (ByteLanes `$78`;
-  §4.1), and so do the register bytes: the driver addresses each register as a single byte
-  at its full slot offset, never as a packed longword [1] [2]. On the bus this means the
-  card samples and drives lane 3 for register traffic ([nubus.md](../nubus.md) §2.6); a
-  host that reads the whole longword gets the register byte on lane 3 and (presumably) VRAM
-  or open-bus data on the others — never relied on by any shipped code (*inferred*).
+- **Byte-lane access.** The declaration ROM sits on byte lane 3 only (ByteLanes `$78`;
+  §4.1); the register bytes sit on one lane per block (§2.1): the driver addresses each
+  register as a single byte at its full slot offset, never as a packed longword [1] [2]. On
+  the bus this means the card samples and drives that lane for register traffic
+  ([nubus.md](../nubus.md) §2.6); a host that reads the whole longword gets the register
+  byte on its lane and (presumably) VRAM or open-bus data on the others — never relied on by any shipped code (*inferred*).
 - **32-bit addressing mode.** All register and aperture addresses live above the 1 MB
   24-bit-mode window, so the driver wraps *every* register sequence in `_SwapMMUMode`
   (saving and restoring the previous mode) [1] (e.g. chip $0094, $1AF6, $1F0A), and the
@@ -575,20 +574,22 @@ Two further engine-adjacent behaviours:
   The observed boots never take this path (their copies are all VRAM-to-VRAM via §3.7), so
   its exact contract is unverified (§6.9).
 
-### 3.9 The 24-bit framebuffer alias
+### 3.9 The 24-bit framebuffer window
 
-The card decodes the framebuffer at a second window, **slot offset $900000**, so that the
-24-bit-mode base form `$Fss0_0000` (the standard 24-bit slot addressing convention;
-[declaration-rom.md](../declaration-rom.md) §4.1) lands on live pixels: with the card in
-slot 9, the boot ROM resolves the screen base to `$F9900000` and 24-bit-mode QuickDraw
-dereferences that pointer literally for every store [1] (*observed*: without the alias
-every QuickDraw store vanishes into unmapped space and the screen never updates). The
-alias is the reason the register pages sit *high* in slot space: the alias window must be
-bounded below the first register page ($C80000) or it shadows the CLUT block — with the
-visible extent capped at $380000 the alias spans $900000–$C7FFFF at most, clear of every
-register [1]. The 32-bit-mode base (offset 0) is the one the declaration ROM's
-MinorBaseOS entries declare; the two base forms are the standard pair
-([declaration-rom.md](../declaration-rom.md) §4.1).
+The card's functional sResources carry no `sRsrcFlags`, so the Slot Manager hands out the
+24-bit base form `$Fss0_0000` ([declaration-rom.md](../declaration-rom.md) §4.1; the field
+"defaults to a value of 2", [3] p. 184). On a Macintosh IIcx in 24-bit mode the boot ROM sets TT1 = `$F00F8043`, which
+makes **supervisor writes** to `$F0000000`–`$FFFFFFFF` transparent (MC68030 transparent
+translation, R/W at bit 9 = 0: writes). QuickDraw's stores through `$Fss0_0000` therefore
+appear on NuBus unchanged, at slot offset `$s00000` and up, while reads go through the
+translation tables, which fold `$Fss0xxxx` to `$Fs00xxxx`, and come back from offset 0
+(*observed* under emulation: about 176 000 such writes in a System 7.0.1 boot before the
+screen base is rewritten to the 32-bit form `$Fs000000` later in the boot). A working card
+must therefore accept writes in its 1 MB minor-slot window `$s00000`–`$sFFFFF` as
+framebuffer writes; the card knows its slot from the NuBus ID lines. Whether it also
+decodes reads there, and what it does in slots $C and $D, where that window overlaps its
+own register pages, are open (§6.16). The 32-bit-mode base (offset 0) is the one the
+declaration ROM's MinorBaseOS entries declare.
 
 ### 3.10 The vertical-blank interrupt
 
@@ -744,7 +745,7 @@ supports [1].
 
 ### 4.3 SecondaryInit
 
-SecondaryInit (the second SExecBlock, run by Slot Manager version 2+ after 32-bit
+SecondaryInit (the second SExecBlock, run by the new Slot Manager — version 1, RAM-patched, or version 2, in ROM — after 32-bit
 QuickDraw is available; [declaration-rom.md](../declaration-rom.md) §9) restores the user's
 preferred mode across the PrimaryInit defaulting [1] (chip $0B94–$0EE5):
 
@@ -895,7 +896,7 @@ The host Start Manager finds the card through the standard slot search
 reads the default mode's `mVidParams` into the low-memory screen globals, opens the slot's
 driver — and any failure falls back to `InitDummyScreen`, a 32×32 1-bpp GDevice with a
 junk base address (*observed*: a 24-bit-mode boot resolves the screen base to `$F9900000`,
-the alias of §3.9, and stamps `VideoMagic` `$5A932BC7` on success) [1] [3] (p. 241
+the 24-bit form of §3.9, and stamps `VideoMagic` `$5A932BC7` on success) [1] [3] (p. 200
 describes the Start Manager sequence and the 1-bpp/gray/VBL-off rules PrimaryInit
 follows). The driver `Open` returning `openErr` — the BOARDCFG gate of §4.4 — is the
 failure that produces the dummy screen; the `rowBytes = 4, bounds 32×32` GDevice is its
@@ -904,8 +905,8 @@ fingerprint [1].
 Two secondary bring-up facts matter to reimplementation. First, the driver and both
 SExecBlocks run as **relocated heap copies**, so their run-time addresses are not stable
 identifiers — only their register writes and the low-memory/BOARDCFG side effects are
-[1]. Second, on 68k hosts in 24-bit Memory Manager mode the whole boot draws through the
-$900000 alias; the accelerator never engages (§3.1) [2].
+[1]. Second, on 68k hosts in 24-bit Memory Manager mode the boot draws through the 24-bit
+base form (§3.9); the accelerator never engages (§3.1) [2].
 
 ### 4.9 The QuickDraw accelerator control panel
 
@@ -925,9 +926,10 @@ block, and persists its effective configuration into the `cfig` resource [2].
 **The hook layer.** The accelerator does *not* patch `_CopyBits` or install
 `grafProcs`. It replaces **thirteen of QuickDraw's internal blit primitives in the trap
 dispatch table** — the hooks that QuickDraw's BitBlt/RgnBlt/StretchBits paths call through
-the trap table, which is what makes them replaceable at all [2]; the design-book context
+the trap table, which is what makes them replaceable at all [2] (the primitive names in the
+table are Apple's internal names for these private QuickDraw traps, used here as names); the design-book context
 for video acceleration is QuickDraw's direct access to the card's VRAM
-([3] p. 241):
+([3] p. 200):
 
 | Trap | Primitive | Patch body | Tier |
 |---|---|---|---|
@@ -1004,12 +1006,11 @@ chain back to it when they decline [2].
   model behind them is not established (§3.5, §3.6, §6.7).
 - **Run lengths are software-clamped to a stripe width** before the flags are OR-ed in, so
   the low bits of a command word never collide with the flag field (§3.6).
-- **Registers are lane-3 bytes spaced by 4**, and every access is bracketed by
+- **Registers are byte-wide, one lane per block** (§2.1), and every access is bracketed by
   `_SwapMMUMode`; the accelerator refuses the hardware path entirely under the 24-bit
   Memory Manager (§3.1).
-- **The framebuffer answers at slot+$900000 as well as at slot+0** — the 24-bit base form —
-  and that alias must stop below the register pages or it shadows the CLUT block; the
-  card's visible extent therefore tops out at $380000 in that window (§2.1, §3.9).
+- **24-bit-mode writes arrive in the minor-slot window.** Under the IIcx ROM's TT1, stores
+  through the 24-bit base `$Fss0_0000` reach slot offset `$s00000`, not offset 0 (§3.9).
 - **The monitor-sense port is stateful.** Extended sense drives line groups and reads the
   others back; a static sense byte can only ever produce a simple id — the multisync and
   Radius hi-res monitors are unreachable without the stateful probe (§3.2).
@@ -1084,6 +1085,9 @@ chain back to it when they decline [2].
     (`Joy!peff`/`pwpc`) that the 68K `INIT` deliberately leaves in charge on PowerPC
     machines; its register usage is not in the evidence set, and whether it drives the
     same engine contract is unverified (§1.5, §4.9).
+16. **The minor-slot window.** Whether the card decodes *reads* in `$s00000`–`$sFFFFF`, and
+    what it does in slots $C and $D, where that 1 MB window overlaps the register pages at
+    `$C80000`, `$D00000`, `$D40000` and `$D80000` (§3.9).
 
 ## Appendix A. Granny Smith implementation notes
 
@@ -1095,6 +1099,12 @@ cites. Two verification levers exist in the tree: the engine-vs-software-fallbac
 back to CPU writes into the passive bank, giving a golden reference for every accelerated
 operation), and the integration test that boots the card in a IIcx to a pixel-exact Finder
 desktop at 1 bpp and 8 bpp.
+
+The model maps the framebuffer a second time for the 24-bit-mode writes of §3.9. On HEAD it
+does so at the fixed slot offset `$900000` with a visible extent capped at `$380000`
+(`DISPLAY_CARD_24AC_VRAM_VISIBLE`), so that the window stays below the first register page;
+both are emulator choices — `$900000` is the slot-$9 value of `$s00000`, and the cap is not a
+property of the card.
 
 ## References
 
@@ -1114,18 +1124,18 @@ desktop at 1 bpp and 8 bpp.
    observation log of the card in a Macintosh IIcx (System 7.0.1, 1-bpp and 8-bpp
    desktops).
 3. Apple Computer, Inc., *Designing Cards and Drivers for the Macintosh Family*, third
-   edition, Addison-Wesley Publishing Company, 1992 — Chapter 10 "NuBus Design Examples"
-   pp. 221–244 (§"Video drivers" p. 241: the Start Manager's video bring-up sequence, the
-   1-bpp/page-0/gray-clear/VBL-off init rules, the slot-PRAM depth byte, and the
-   no-monitor sResource-removal rule; §"Video declaration ROM information" p. 242; the
-   video driver's Open/Control/Status requirements p. 244); Chapter 11 "The Macintosh II
-   Video Card" pp. 245–302 (§"Declaration ROM operation" p. 296; §"The driver" p. 297;
-   §"The primary initialization code" pp. 298–299, including the monitor-sense
-   description; the video connector and its sense lines, Table 11-1 p. 300).
+   edition, Addison-Wesley Publishing Company, 1992 — Chapter 9 §"Video drivers" p. 200 (the
+   Start Manager's video bring-up sequence, the 1-bpp/page-0/gray-clear/VBL-off init rules,
+   the slot-PRAM depth byte, and the no-monitor sResource-removal rule), §"Video declaration
+   ROM information" p. 201, sRsrcFlags and the 24-bit base form p. 184, the video driver's Open/Control/Status requirements pp. 205–211;
+   Chapter 11 "The Macintosh II Video Card" pp. 245–260 (§"Declaration ROM operation"
+   p. 255; §"The driver" p. 256; §"The primary initialization code" pp. 257–258, including
+   the monitor-sense description; the video connector and its sense lines, Table 11-1
+   p. 259).
 4. Apple Computer, Inc., *Guide to the Macintosh Family Hardware*, second edition,
    Addison-Wesley Publishing Company, 1990 — Chapter 12 "Displays" pp. 397 ff. (§"Video
    card features" and §"Video card components" pp. 404–406; the three monitor sense lines
-   and their connector pins p. 447 with the sense-line value table Table 12-2 p. 448; the
-   Macintosh IIci's sense-line monitor table pp. 457–459). Cited for the standard three-
+   and their connector pins p. 408 with the sense-line value table Table 12-2 p. 409; the
+   Macintosh IIci's sense-line monitor table pp. 418–420). Cited for the standard three-
    line sense scheme the card's sensing implements; the extended drive-and-read-back
    variant of §3.2 is established from the card's own ROM [1].

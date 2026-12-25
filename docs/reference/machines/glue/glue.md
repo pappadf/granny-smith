@@ -32,7 +32,7 @@ signal to the appropriate device" [1] p. 113. The name is Apple's own pun: "base
 general logic unit and the fact that the GLUE IC 'glues together' the other chips by providing handshaking
 between the I/O devices and the main processor" [1] p. 114, [1] p. 22. It must not be confused with the
 smaller **GLU** PAL of the Macintosh SE, which Apple explicitly warns about: "Do not confuse the GLU IC in
-the Macintosh SE with the GLUE IC in the Macintosh SE/30 and Macintosh II–family computers" [1] p. 114.
+the Macintosh SE with the GLUE IC in the Macintosh SE/30 and Macintosh II–family computers" [1] p. 113.
 
 The Guide's summary table of general-logic circuits lists GLUE for exactly this set: "Macintosh SE/30 —
 GLUE and video PALs; Macintosh II — GLUE; Macintosh IIx — GLUE; Macintosh IIcx — GLUE" [1] Table 3-7
@@ -317,8 +317,8 @@ POST/StartTest engine at $40802A14, which: builds a temporary stack at $2000; se
 exception table at $40802806 so the destructive RAM passes survive; checks for a diagnostic ROM at
 $58000000 against the signature $AAAA5555 (jumping to its entry if present); writes $3D to VIA1 DDRB;
 clears the overlay bit in VIA1 port A; runs the machine-type and memory-controller detection; verifies the
-ROM checksum; and sizes RAM. On return it stores the machine-type byte at low-memory $012F (CPUFlag; value
-$02 on an SE/30 boot) and MemTop at $0108, honors the warm-start cookie 'WLSC' at $0CFC (clearing low
+ROM checksum; and sizes RAM. On return it stores the processor type at low-memory $012F (CPUFlag; 3 = 68030),
+the box flag at $0CB3 (BoxFlag; §6.4) and MemTop at $0108, honors the warm-start cookie 'WLSC' at $0CFC (clearing low
 memory only on a cold boot), then initializes the peripherals in a fixed order — VIA1 and VIA2
 ($408006F2), SCC channel A ($408007B4), SCC channel B, SCSI ($4080066C), SWIM ($40800532) — and finally
 programs the 68030 PMMU for the 24-bit compatibility map (§3.2). The POST exception table maps every
@@ -756,9 +756,10 @@ pp. 134, 138. VIA2's T1, free-running with PB7 output, is the 60.15 Hz source: "
 timer T1 to send the 60.15 Hz interrupt request to VIA1 once every 16.63 ms" [1] p. 174, and the boot ROM
 loads the latch with $196E (6510 decimal) in T1 free-run mode, sets DDRB bits 7–6, and arms VIA1's CA1
 path (*observed* [4]: the T1 latch write pair at $4080074C writes T1C-L = $6E, T1C-H = $19; the enable
-sequence at $4080014E writes $02 to VIA2 IER). The count rate implied by 16.63 ms against 6510 is about
-391.68 kHz — one half of the E clock — which is consistent with a VIA counting at Φ2 fed at half the E
-rate, but no document states the VIA's Φ2 on these boards (§7.5). This chain is what holds the VBL at exactly 60.15 Hz — a rate that "must be maintained for software
+sequence at $4080014E writes $02 to VIA2 IER). In free-run mode the 6522 inverts PB7 at each
+time-out and a time-out takes N + 2 counts, so one full PB7 cycle — one falling edge on VIA1 CA1 — is
+2 × 6512 counts; at the E clock's 783.36 kHz that is 16.626 ms, 60.147 Hz — the documented period, with
+the VIA counting at the full E rate. This chain is what holds the VBL at exactly 60.15 Hz — a rate that "must be maintained for software
  timing compatibility" on machines whose displays scan at other frequencies [3] p. 60 — so the
 VIA2-T1 → PB7 → VIA1-CA1 wiring is load-bearing, software-visible behavior, not an internal detail.
 
@@ -823,8 +824,8 @@ related to those in a Macintosh IIx" [1] p. 22. On top of the family baseline it
   power-on from the keyboard; the /POWEROFF VIA2 output exists but reaches only the PDS (§4.3).
 
 Identity: VIA1 port A bit 6 reads high (it is vPage2, an output) and VIA2 port B bit 3 is tied low —
-combined $02 in the ROM's scheme (§6.4); the boot ROM stores machine-type byte $02 at $012F on an SE/30
-boot (*observed* [4]). The machine-level page is [se30.md](se30.md).
+table index 4 in the ROM's scheme, box flag 3 (§6.4); the boot ROM stores BoxFlag 3 at $0CB3 on an
+SE/30 boot (*observed* [4]). The machine-level page is [se30.md](se30.md).
 
 ### 6.4 The identity bits and how the ROM reads them
 
@@ -832,12 +833,17 @@ The universal ROM tells the boards apart with two readable bits — VIA1 port A 
 Table 4-5) and VIA2 port B bit 3 (the vFC3 position, Table 4-15) — and the machine pages record the
 per-board values from the ROM's own flow:
 
-| Machine | VIA1 PA6 | VIA2 PB3 | Combined | Source |
-|---|---|---|---|---|
-| Macintosh IIx | 0 (tied low [1] p. 163) | 0 | $00 | [iix.md](iix.md), [se30.md](se30.md) §"Machine Identification" |
-| Macintosh II | 0 (tied low [1] p. 163) | 1 (vFC3, the AMU control line [1] p. 175) | $01 | [se30.md](se30.md) §"Machine Identification" |
-| Macintosh SE/30 | 1 (vPage2 output [1] p. 163) | 0 (tied low [1] p. 175) | $02 | [se30.md](se30.md) §"Machine Identification"; *observed* machine-type byte $02 [4] |
-| Macintosh IIcx | 1 | 1 | $03 | [iicx.md](iicx.md) (introduction) |
+| Machine | VIA1 PA6 | VIA2 PB3 | Table index | Box flag (`$0CB3`) | Source |
+|---|---|---|---|---|---|
+| Macintosh II | 0 (tied low [1] p. 163) | 1 (vFC3, the AMU control line [1] p. 175) | 3 | $00 | [4] |
+| Macintosh IIx | 0 (tied low [1] p. 163) | 0 | 2 | $01 | [iix.md](iix.md); [4] (*observed*) |
+| Macintosh IIcx | 1 | 1 | 5 | $02 | [iicx.md](iicx.md); [4] (*observed*) |
+| Macintosh SE/30 | 1 (vPage2 output [1] p. 163) | 0 (tied low [1] p. 175) | 4 | $03 | [4] (*observed*) |
+
+The ROM indexes a six-byte table at `$4083F79E` — `$FF, $04, $01, $00, $03, $02` — at 2, plus 2 for a
+set PA6, plus 1 for a set PB3, and stores the byte at `$0CB3` (BoxFlag); CPUFlag (`$012F`) receives the
+processor type (3, a 68030) [4]. Box flags 0–3 are the Gestalt machine types 6–9 less 6 (Macintosh II 6,
+IIx 7, IIcx 8, SE/30 9 [7]).
 
 The printed documents give the bit definitions but not the per-board strap table; the table above is the
 ROM-flow record of the machine pages, consistent with the printed bit functions (the SE/30's PB3 tie-down
@@ -866,9 +872,7 @@ outside this family.
    decode. The frame-buffer address the system computes settles it: under the $0178 ROM the Slot Manager gives the video
    sResource (`MinorBaseOS` 0) the base $FEE00000 in 24-bit mode and $FE000000 in 32-bit mode, and `ScrnBase`
    follows (*observed* [4]).
-5. **The 60.15 Hz arithmetic.** The observed T1 latch $196E (6510) against the documented 16.63 ms period
-   implies the VIA counts at about 391.68 kHz — E/2 — which no document states. The VIA's Φ2 frequency on
-   these boards needs a datasheet-plus-schematic confirmation.
+5. *(Closed.)* **The 60.15 Hz arithmetic**: 2 × (6510 + 2) counts at the full E rate is 16.626 ms (§5.6).
 6. **VIA2's timers.** [3] p. 59 says the VIA2 timers "are not used" — yet the boot ROM runs VIA2 T1 as the
    60.15 Hz source [1] p. 174, [4] and the factory diagnostics test VIA2 T2 [5]. The Overview statement
    presumably describes the later ASIC machines; confirm it is not also true of some II-family board
@@ -881,8 +885,8 @@ outside this family.
    machine table lists "4M" among the IIx/IIcx SIMM options, and [1] Table 4-10 p. 167 defines the VIA
    encoding for them. The exclusion is taken as fact here; the table's column meaning (SIMM size vs IC
    density) is the likely reconciliation but is unverified.
-9. **The IIx's introduction date.** The corpus gives no IIx introduction date. (The Gestalt machine types
-   are printed: II 6, IIx 7, IIcx 8, SE/30 9 — *Inside Macintosh*, Volume VI, p. 3-42.)
+9. **The IIx's introduction date.** The corpus gives no IIx introduction date. (Its Gestalt value, 7, is
+   printed [7]; §6.4.)
 10. **The IIcx's NuBus controller.** [1] p. 29 says NuChip30; [3] Table 1.2 says "NUCHIP" for the IIcx.
     Either the Overview abbreviates or the boards varied; a IIcx board photograph would settle it.
 11. **The watchdog on the IIx and IIcx.** The 44 µs figure is printed for the SE/30 and IIsi boards [2]
@@ -946,7 +950,7 @@ outside this family.
    diagnostic-ROM probe $58000000/$AAAA5555, VIA1 DDRB $3D, overlay clear, machine-type and
    memory-controller detection, ROM checksum); peripheral init sequence VIA1/VIA2 $408006F2, SCC
    $408007B4/$408006AA, SCSI $4080066C, SWIM $40800532; low-memory globals VIA1 base $01D4, SCC bases
-   $01D8/$01DC, SCSI base $0C00, machine type $012F, MemTop $0108, warm-start cookie $0CFC; VIA2 T1
+   $01D8/$01DC, SCSI base $0C00, CPU type $012F, box flag $0CB3, MemTop $0108, warm-start cookie $0CFC; VIA2 T1
    setup $4080074C (latch $196E, free-run) with the VIA1 enable writes $50F02000+$1C00; the SCSI Manager
    dispatch and register offsets +$10/+$20/+$30/+$40 from $50F10000 at $408266B8 ff.
 
@@ -959,4 +963,4 @@ outside this family.
    universal ROM ($97221136; the IIcx ROM image is byte-identical to the SE/30's): reset-vector longwords
    at $40800000 ($97221136 SSP, $4080002A PC), the ROM exception vector table at $40802806, the
    $FF01–$FF15 POST error stubs, and Phase 7's vector-table restoration to RAM.
-
+7. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager, `gestaltMachineType` response values (`gestaltMacII` = 6, `gestaltMacIIx` = 7, `gestaltMacIIcx` = 8, `gestaltMacSE030` = 9).

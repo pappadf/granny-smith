@@ -92,8 +92,9 @@ classic Quadra-style I/O maps — one image, several platforms; see §6.5.
 | January 1995 | `$9B7A3AAD` | "Boot PDM 601 1.1" | 7100/80, 8100/100, 8100/110 |
 
 The 1995 image is the 1994 image with four documented behavioural additions, all in the NuBus
-domain: minor-slot addressing extended from slots $9–$E down to slot $1, major slot $8 made
-addressable, per-slot NuBus cacheability control through three `_HWPriv` selectors, and —
+domain: on the BART 21 machines (8100/100, 8100/110), minor-slot addressing extended from slots
+$9–$E down to slot $1 and major slot $8 made addressable — the 7100/80 runs the new ROM but keeps
+slots A–E [2] Table 1-3 p. 5 — per-slot NuBus cacheability control through three `_HWPriv` selectors, and —
 together with the BART 21 bridge part — slot-specific burst transactions and burst reads by
 NuBus masters [2] pp. 3–5. The LocalTalk driver in ROM was also updated [2] §"LocalTalk" p. 5.
 Everything else in this document — the address map, the ASICs, the interrupt model, the boot
@@ -135,7 +136,7 @@ Register-level detail of the bridge and the slot windows is [bart.md](bart.md) �
 
 The main processor is a PowerPC 601: a RISC part with parallel integer and floating-point units,
 a branch manager that usually folds branches into the incoming instruction queue, an internal
-MMU, and 32 Kbit of on-chip cache [1] §"Main Processor" p. 14. For the 601's architecture —
+MMU, and 32 KB of on-chip cache (the developer note prints "32 Kbit", a typo: the 601's unified cache is 32 KB) [1] §"Main Processor" p. 14. For the 601's architecture —
 register set, MMU, exception model, cache organisation — the reference is the manufacturer's
 user's manual [6]; this page set covers only what the platform adds around the chip.
 
@@ -157,7 +158,7 @@ fetches its first instruction from `$FFF00100`, inside the ROM's high alias (§2
 
 ### 2.3 The memory subsystem
 
-The memory subsystem has three levels: the 601's 32 Kbit internal cache, an optional
+The memory subsystem has three levels: the 601's 32 KB internal cache, an optional
 second-level cache, and DRAM [1] §"Memory Organization" p. 22.
 
 **DRAM.** Every board solders the first 8 MB of 80-ns DRAM and expands through 72-pin SIMMs
@@ -239,16 +240,23 @@ p. 10 — and the full value reads `$A55A30xx`: an `$A55A` signature in the uppe
 model code in the lower half, `$3010`/`$3012`/`$3013` as shipped [4], [5]. The register must
 support **byte** reads: the ROM's hardware-init code reads bytes 2 and 3 individually and
 compares the assembled halfword against `$3012`/`$3013`, treating everything else — including
-every 6100's `$3010` — as the 6100 case [4]. The register-level detail (reset value,
-`$A55A` signature) is [hmc.md](hmc.md) §2.5, whose register it is.
+every 6100's `$3010` — as the 6100 case [4] ($FFF0303C–$FFF0305C). The register answers byte
+reads from reset, before any HMC configuration; writes are ignored, and no software writes it. A
+long-word write/read-back probe of it must **fail** — the ROM's identity code depends on the long
+access failing while byte accesses work — and whether the hardware fails it by masking,
+lane-limiting or bus error is not established (§7). The `$A55A` upper half is likewise attested
+only through byte reads (*inferred* as a full-width value). Which chip decodes the address — it is
+described with AMIC's I/O-space map and read around HMC configuration — is not established either.
+This page is the register's owning description; [amic.md](amic.md) §2.8 and [hmc.md](hmc.md) §2.5
+point here.
 
 One identity value is **software-only and trips up every reader of the register**: `$3011`.
 The 68k machine-identification routine reads `$3010` from a 6100's register, probes the AMIC
 revision, and *promotes* the answer to `$3011` before matching the ROM's product records —
 production 6100s never answer `$3011` from hardware, and code that tests the raw register value
 against the product table gets the wrong answer [4] (promotion verified at ROM file offset
-`$10070`). The 1995 ROM adds a fourth product record, `$3014`, for an as-yet unidentified
-member of the family [5]; see §7.
+`$10070`). The 1995 ROM adds a fourth product record, `$3014`: the Workgroup Server 9150, whose
+machine-ID register reads `%100` [9] Table 1 ([wgs9150.md](wgs9150.md)).
 
 On top of the register, the ROM synthesises the Gestalt machine type (the `$4B`/`$70`/`$41`
 values of Table 1-5) from the machine-ID low bits plus the *measured* CPU clock — one identity
@@ -363,10 +371,10 @@ The platform has a single 32-bit physical address space with the allocations of 
 | `$40000000–$4FFFFFFF` | ROM, the 4 MB image repeated every 4 MB (§3.3) |
 | `$50000000–$5FFFFFFF` | I/O, decoded internally by AMIC (§3.4); the machine-ID register at the very top |
 | `$60000000–$7FFFFFFF` | not assigned |
-| `$80000000–$8FFFFFFF` | major slot $8 — addressable only with the 1995 ROM [2] p. 5 |
+| `$80000000–$8FFFFFFF` | major slot $8 — addressable only on the BART 21 machines with the 1995 ROM [2] p. 5, Table 1-3 |
 | `$90000000–$EFFFFFFF` | major (super) slot space, slots $9–$E, 256 MB per slot [7] p. 133 |
 | `$F0000000–$F00000xx` | BART's register window, inside slot $0's standard space ([bart.md](bart.md) §2) |
-| `$F1000000–$FEFFFFFF` | minor (standard) slot space, 16 MB per slot; old ROM slots $9–$E, new ROM slots $1–$E [2] p. 5 |
+| `$F1000000–$FEFFFFFF` | minor (standard) slot space, 16 MB per slot; old ROM and 7100/80 slots $9–$E, BART 21 machines slots $1–$E [2] p. 5, Table 1-3 |
 | `$FF000000–$FFFFFFFF` | ROM alias: the image at `$FFC00000`, reset fetch at `$FFF00100` |
 
 Apple's Table 2-5 labels everything from `$60000000` to `$FEFFFFFF` "not assigned"; the slot
@@ -431,12 +439,12 @@ detail. The bases, shared by every machine in the family:
 |---|---|---|
 | `$50F00000` | pseudo-VIA1 (classic VIA register layout, stride `$200`) | [amic.md](amic.md) §2.2 |
 | `$50F04000` | SCC (the ESCC cell of Curio): control B/A, data B/A at +0/+2/+4/+6 | [scc.md](../../hardware/scc.md) |
-| `$50F08000` | Ethernet ID PROM (32 bytes; MAC address, odd-byte-lane reads) | [mace.md](../av/mace.md) §2 |
-| `$50F0A000` | MACE Ethernet registers (16-byte stride) | [mace.md](../av/mace.md) §2 |
+| `$50F08000` | Ethernet ID PROM (32 bytes; MAC address, odd-byte-lane reads) | [mace.md](../../hardware/mace.md) §4.3 |
+| `$50F0A000` | MACE Ethernet registers (16-byte stride) | [mace.md](../../hardware/mace.md) §2 |
 | `$50F10000` | SCSI channel A — the 53C94-class cell of Curio (16-byte stride) | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §2 |
 | `$50F11000` | SCSI channel B — 53CF96 fast SCSI, **8100 only** | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §1 |
 | `$50F14000` | sound block: AWACS codec command port + sound DMA control (`$20` bytes) | [awacs.md](awacs.md) §2.1 |
-| `$50F16000` | SWIM III floppy controller (512-byte register stride) | [swim3.md](swim3.md) §2.1 |
+| `$50F16000` | SWIM III floppy controller (512-byte register stride) | [swim3.md](../../hardware/swim3.md) §2.1 |
 | `$50F24000` | Ariel II RAMDAC (four byte registers) | [ariel.md](ariel.md) §2.1 |
 | `$50F26000` | pseudo-VIA2 interrupt bank (slot flags, device flags, enables) | [amic.md](amic.md) §2.3 |
 | `$50F28000` | AMIC video control (mode, depth, monitor sense, beam counters) | [ariel.md](ariel.md) §2.4 |
@@ -444,7 +452,7 @@ detail. The bases, shared by every machine in the family:
 | `$50F2C000` | diagnostic register | [amic.md](amic.md) §2.8 |
 | `$50F31000` | AMIC DMA register file (window base, channel controls, pointers, counts) | [amic.md](amic.md) §2.5 |
 | `$50F40000` | HMC serial configuration port (35-bit, one bit per access) | [hmc.md](hmc.md) §2.1 |
-| `$5FFFFFFC` | machine-ID register | [hmc.md](hmc.md) §2.5 |
+| `$5FFFFFFC` | machine-ID register | §2.6 |
 
 ### 3.5 The slot windows
 
@@ -455,9 +463,9 @@ which also reconciles Apple's two naming schemes for them. What is family-level 
 population: the 6100 answers one real slot, `$E`, and only when the adapter card is
 installed; the 7100 and 8100 answer slots `$B`, `$C` and `$D` on their three connectors, with
 slot `$E` owned by the PDS video card rather than BART — the boot ROM disables BART's slot-$E
-path on exactly the machines whose PDS claims it [4]; [bart.md](bart.md) §1.4, §2.5. The 1995
-ROM extends minor-slot addressing to slots `$1–$E` and makes major slot $8 addressable
-[2] p. 5.
+path on exactly the machines whose PDS claims it [4]; [bart.md](bart.md) §1.4, §2.5. On the BART 21
+machines the 1995 ROM extends minor-slot addressing to slots `$1–$E` and makes major slot $8
+addressable [2] p. 5, Table 1-3 p. 5.
 
 ### 3.6 The logical (MMU) map
 
@@ -521,10 +529,10 @@ the startup chime out of it before the Start Manager's allocation exists [4]; [a
 | BART / BART 21 | the NuBus '90 bridge and its register window | [bart.md](bart.md) |
 | AWACS | the sound codec on the AMIC frame bus | [awacs.md](awacs.md) |
 | Ariel II | the video RAMDAC (CLUT + DAC) | [ariel.md](ariel.md) |
-| SWIM III | the floppy controller | [swim3.md](swim3.md) |
-| Curio | combo chip: SCC serial + 53C94-class SCSI + MACE Ethernet | [scc.md](../../hardware/scc.md), [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md), [mace.md](../av/mace.md) |
+| SWIM III | the floppy controller | [swim3.md](../../hardware/swim3.md) |
+| Curio | combo chip: SCC serial + 53C94-class SCSI + MACE Ethernet | [scc.md](../../hardware/scc.md), [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md), [mace.md](../../hardware/mace.md) |
 | 53CF96 | fast SCSI controller, 8100 only | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §1 |
-| Cuda | power/reset/PRAM/ADB/RTC microcontroller | [cuda.md](../av/cuda.md) |
+| Cuda | power/reset/PRAM/ADB/RTC microcontroller | [cuda.md](../../hardware/cuda.md) |
 | Data path chips (×2) | 64↔16-bit bus bridging, video FIFOs | [amic.md](amic.md) §1 |
 | Squidlet / ICS9178 | clock generation | §5.4 of this page |
 | NuBus slots, declaration ROMs | the expansion fabric | [nubus.md](../../hardware/nubus/nubus.md), [declaration-rom.md](../../hardware/nubus/declaration-rom.md) |
@@ -577,7 +585,7 @@ FIFOs per direction [1] §"Curio I/O Chip" p. 16, a 53C94-class SCSI controller 
 7100's only SCSI engine; the 8100's standard-speed channel), and the MACE Ethernet controller.
 Each cell has its own page — [scc.md](../../hardware/scc.md) for the ESCC,
 [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) for the SCSI cell and the discrete 53CF96,
-[mace.md](../av/mace.md) for the Ethernet — and AMIC supplies each with a DMA channel and,
+[mace.md](../../hardware/mace.md) for the Ethernet — and AMIC supplies each with a DMA channel and,
 for the SCC and MACE, an interrupt position (§5.1).
 
 ### 4.6 The floppy controller: SWIM III
@@ -585,13 +593,13 @@ for the SCC and MACE, an interrupt position (§5.1).
 The third generation of Apple's floppy controller, an extension of the SWIM II with DMA
 support, no need to disable interrupts during transfers, GCR and MFM on 1.44 MB media, and
 manual-inject drive support [1] §"SWIM III Floppy Disk Drive Controller" p. 16; register and
-behaviour detail in [swim3.md](swim3.md) §2–§3. Its chip interrupt lands in the pseudo-VIA2
+behaviour detail in [swim3.md](../../hardware/swim3.md) §2–§3. Its chip interrupt lands in the pseudo-VIA2
 device bank at level 2, its DMA completion in the DMA flag registers at level 4 (§5.1).
 
 ### 4.7 The system microcontroller: Cuda
 
 The always-on MCU that owns power, reset, parameter RAM, the ADB and the real-time clock
-(§2.8). Transport, packet protocol and PRAM/ADB behaviour are [cuda.md](../av/cuda.md) §2–§4;
+(§2.8). Transport, packet protocol and PRAM/ADB behaviour are [cuda.md](../../hardware/cuda.md) §2–§4;
 on PDM the five-wire transport is register-emulated by AMIC's pseudo-VIA1 rather than a
 physical 6522 [amic.md](amic.md) §2.2.
 
@@ -731,11 +739,11 @@ The fixed oscillators [1] Table 2-3 p. 20, as the 8100/110 schematic wires them 
 | Oscillator | Frequency | Consumers |
 |---|---|---|
 | I/O | 31.3344 MHz | AMIC; ÷2 = the 15.6672 MHz Curio PCLK and 12" monitor dot clock; ÷4 = the 7.8336 MHz 601 RTC input |
-| VGA | 25.175 MHz | AMIC; the VGA-mode dot clock |
+| VGA | 25.175 MHz | AMIC; the VGA-mode dot clock (the developer note's table prints 25.1570, a transposition of the standard VGA rate; [ariel.md](ariel.md) §5) |
 | Dot | 57.2832 MHz | AMIC; the 16" and portrait-mode dot clock |
 | Ethernet/SCSI | 40 MHz | ÷2 = 20 MHz for Curio's SCSI cell and MACE; 40 MHz direct to the 53CF96 (8100) and to BART's processor-side logic |
 | Sound | 45.1584 MHz | AMIC's sound engine; ÷1024 = exactly 44.1 kHz (the developer note's Table 2-3 prints 44.1584, which cannot produce 44.1 kHz — a typo; the schematic prints 45.1584 [3] sheet 11) (*inferred*) |
-| Cuda | 32.768 kHz | the Cuda MCU's real-time clock |
+| Cuda | 32.768 kHz | the Cuda MCU's real-time clock (the developer note's table prints 0.0320 MHz) |
 
 The software-visible consequences of the tree are few and exact [4]:
 
@@ -837,8 +845,9 @@ The same two ROM images carry decoder and product records beyond the three boxes
 **PowerPC processor upgrade cards** (601 cards for PDS-equipped Quadra-class machines) with
 classic Quadra-style I/O maps — the upgrade card boots from the same 4 MB image and
 identifies as its own platform record [4] — and the 1995 ROM's fourth product record
-`$3014` [5] (§7). The Workgroup Server variants of the three boxes are reported to share the
-platform (*inferred — unverified*; no server unit is in the evidence set). The AV variants of
+`$3014` [5], the Workgroup Server 9150's [9] Table 1. The Workgroup Server 8150 and 9150 share the
+platform: Apple documents them as deltas against the 8100, with the same BART generations [9]
+Tables 2, 4. The AV variants of
 all three machines are the same motherboards with the AV card occupying the PDS slot; the
 card's components and the DAV connector that lets NuBus cards tap the AV audio and video
 streams are described with the AV subsystem [1] §"AV Card" p. 42, §"DAV Interface" p. 53.
@@ -866,18 +875,17 @@ ROM image.
    windows of §3.6) has not been written out.
 6. **The ConfigInfo region at ROM offset +$44** (`$FFF30000`, 64 KB): its contents and purpose
    are unidentified (suspected emulator data/tables).
-7. **The `$3014` product record of the 1995 ROM** — which machine it identifies is unknown;
-   the 8100/110 class is the natural candidate but is not established (*inferred —
-   unverified*).
+7. *(Closed.)* **The `$3014` product record of the 1995 ROM** is the Workgroup Server 9150
+   ([9] Table 1; [wgs9150.md](wgs9150.md)).
 8. **The pseudo-VIA2 monitor-parameters register** (`$50F26010`) — its bit layout is
    undecoded (also open in [amic.md](amic.md) §6).
 9. **The Enhanced models' silicon deltas.** Apple states that some of the ASIC chips "have
    been updated" [2] §"Revised ROM and ASICs" p. 3, but beyond BART 21 and the clock
    chip no document says which; whether the 6100/66, 7100/80 and 8100/100 AMICs and HMCs
    differ from the 1994 parts is unverified.
-10. **Workgroup Server membership.** The server variants of the three boxes are reported to
-    be PDM machines; the evidence set contains no server documentation, so their
-    membership, IDs and deltas are unverified.
+10. **Workgroup Server 8150 identity.** The 8150 is a PDM machine (8100 clocks and BART
+    revisions, [9] Tables 2, 4), but its machine-ID value and other deltas are undocumented.
+    The 9150 is documented ([wgs9150.md](wgs9150.md)).
 11. **The warm-restart details on the 68k side** — which low-memory flag shortens the 68k
     RAM test on a warm boot, and precisely how the 68k ROM re-enters after a restart, are
     traced only partially.
@@ -888,6 +896,9 @@ ROM image.
     where in the boot sequence the AV card is initialised (its slot-$E declaration ROM,
     its video path) is described only at the Slot Manager level; the full AV bring-up
     sequence is not pinned to ROM addresses.
+14. **The machine-ID register's hardware details** (§2.6): which chip decodes `$5FFFFFFC`;
+    how a long-word access fails; whether a full-width read would return `$A55A`; the
+    meaning of bits 15–4 beyond the identification code.
 
 ## References
 
@@ -953,3 +964,4 @@ ROM image.
    the same silicon: the HMC configuration state that places the framebuffer at physical
    $00100000 (configuration bit 33 clear, the contrast case for §3.7), the AMIC DMA
    register offsets and buffer layout, and the pseudo-VIA interrupt model.
+9. Apple Computer, Inc., *Developer Note: Workgroup Server 9150*, June 1995 — Table 1 p. 4 (9150/80 Gestalt `$27`, 9150/120 `$39`, machine-ID register value `%100`); Table 2 (clocks of the 8100, 8150 and 9150 grades); Table 3 p. 5 (L2 cache-size bits: 11 = 512 KB, 10 = 256 KB, 01 = 1 MB, 00 = none; the cache controller is inside the HMC); Tables 4–5 pp. 6–7 (BART 4 / BART 21 per machine); Figure 1 p. 8 (the FAT AMIC's slot-$A interrupt bit).

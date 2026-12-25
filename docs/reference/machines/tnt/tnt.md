@@ -71,7 +71,7 @@ per-machine index (§6) carries the detail.
 |---|---|---|---|---|---|
 | Power Macintosh 7200 | Catalyst | PowerPC 601, soldered | 108 | one | §6.4 |
 | Power Macintosh 7500 | TNT | PowerPC 601 at 100 MHz, on a card | 68 | one | [pm7500.md](pm7500.md) / §6.1 |
-| Power Macintosh 8500 | TNT | PowerPC 604 at 100 MHz, on a card | 69 | one | [pm8500.md](pm8500.md) / §6.2 |
+| Power Macintosh 8500 | TNT | PowerPC 604 on a card — 100 MHz in the developer note, 120 MHz as shipped ([pm8500.md](pm8500.md) §1) | 69 | one | [pm8500.md](pm8500.md) / §6.2 |
 | Power Macintosh 9500 | TNT | PowerPC 604 at 120 or 132 MHz, on a card | 67 | two | [pm9500.md](pm9500.md) / §6.3 |
 | Power Macintosh 9500/MP | TNT | two PowerPC 604, on a card | 67 | two | §6.3 |
 | Power Macintosh 7300 | TNT | 604-family, on a card | 109 | one | §6.5 |
@@ -82,8 +82,8 @@ Membership has two edges worth stating precisely. First, the **7200 is not a Ham
 machine**: it shares this ROM, this Grand Central, a Bandit and the whole I/O stack, but its
 memory-and-video controller is **Platinum** (Apple part 343S1184), sitting at the same physical
 base as Hammerhead with a completely different register file — see [hammerhead.md](hammerhead.md)
-§1.2, and §6.4 below. The 1995 ROM's Open Firmware image does not even emit a `compatible` string
-for it (§2.6). Second, the 1997 machines reuse the 1995 identities outright — the 8600 reports
+§1.2, and §6.4 below. The 1995 ROM's Open Firmware image has no `AAPL,7200` string: the 7200
+takes the Catalyst arm and publishes `AAPL,7300` (§2.6), while a real 7300 publishes `AAPL,7500`. Second, the 1997 machines reuse the 1995 identities outright — the 8600 reports
 itself to software as an 8500 and the 9600 as a 9500, because their ROMs carry a byte-identical
 Open Firmware image with the same identity decode [5] — so the platform as the ROM defines it
 already covered them (§6.5).
@@ -203,9 +203,10 @@ Main memory is DRAM on 8-byte (64-bit) DIMMs. Two facts define the family contra
   bank is based on the sum of the sizes of all the lower numbered banks" [2] §"Bank Base
   Registers" p. 10. The register file that does this is [hammerhead.md](hammerhead.md) §2.10.
 
-The controller ceiling is 1.5 GB in both notes ("supports main memory sizes up to 1.5 GB"
+The controller ceiling is 1.5 GB in both notes' memory sections ("supports main memory sizes up to 1.5 GB"
 [1] p. 17; "The memory controller in the Hammerhead IC supports up to 1.5 GB of main memory"
-[2] p. 9) against a 2 GB address allocation [2] p. 9; the per-machine slot counts (8 or 12) and
+[2] p. 9), though the 9500 note's Hammerhead section says 2 GB [2] p. 10
+([hammerhead.md](hammerhead.md) §5) against a 2 GB address allocation [2] p. 9; the per-machine slot counts (8 or 12) and
 what they actually reach are in §6.
 
 The second-level cache is an optional part of the subsystem everywhere except the 9500, which
@@ -300,7 +301,9 @@ recognized identity yields `compatible = "AAPL,7500"` (or 8500, 9500) followed b
 unrecognized one yields `"AAPL,????"` and **no display nodes** [4]. The full `compatible` list
 the ROM can emit is `AAPL,7500`, `AAPL,8500`, `AAPL,9500`, `AAPL,7300`, `AAPL,????` — no
 `AAPL,7200` exists anywhere in the 1995 or 1997 firmware, even though the 7200 boots this same
-ROM and the Catalyst branch of the 68k decode identifies it by its product record
+ROM: the 7200 takes the Catalyst arm and publishes `AAPL,7300`, a 7300 takes the 7500 arm and
+publishes `AAPL,7500`, and the Catalyst branch of the 68k decode identifies the 7200 by its product
+record
 (*observed*; the absence is byte-established across all four ROM images [5], and where other
 systems' `AAPL,7200` machine entries come from is §7.1).
 
@@ -685,7 +688,7 @@ The platform's clock set, with each value's authority:
 | MESH (internal SCSI) | 50 MHz, assumed by shipping drivers | [11] |
 | SWIM III step timer | 1 MHz countdown | [11] |
 | VIA1 timer 1 | the Mac OS `Ticks` driver; a 60.15 Hz tick is behaviorally exact on this platform | *observed* (§7.5) |
-| AWACS sample clocks | the 44.1 kHz family (44100, 29400, 22050, 17640, 14700, 11025 Hz) by rate code | [grand-central.md](grand-central.md) §3.7 |
+| AWACS sample clocks | the 44.1 kHz family (44100, 29400, 22050, 17640, 14700, 11025, 8820, 7350 Hz) by rate code | [grand-central.md](grand-central.md) §3.7 |
 | Video dot clock | 3.9064 MHz reference, rate = 3.9064 MHz × 2^P × N / M | [11] |
 
 Two clocks deserve family-level comment. The processor-bus rate is published per machine in the
@@ -733,7 +736,7 @@ hangs off its own Chaos bridge, §2.1.)
 
 The tower machine, and the family's full-AV configuration: video input *and* the second video
 output stream (the Sixty6 convolver plus the 7187 DENC, mirror or independent image, dual-stream
-with 4 MB of VRAM) [1] pp. 9, 22. As shipped: a PowerPC 604 at 100 MHz on the card, eight DIMM
+with 4 MB of VRAM) [1] pp. 9, 22. As documented: a PowerPC 604 at 100 MHz on the card (the developer note's pre-announcement figure; the machine shipped as the 8500/120, [pm8500.md](pm8500.md) §1), eight DIMM
 slots (1 GB), a 256 KB L2 SIMM installed, one Bandit serving the machine's three PCI slots [1] pp. 18, 49, and
 3.5-inch drive space for three devices [1] pp. 9–10.
 ROM identity: Hammerhead `+$20` bit 31, BoxID bit 11 set, `compatible = "AAPL,8500"`,
@@ -779,7 +782,7 @@ replace the processor card with a 604e/604ev class part (up to 200–350 MHz, wi
 the byte-identical Open Firmware image — **report the 1995 identities**: the 8600 answers
 `AAPL,8500`, the 9600 `AAPL,9500`, and software can only tell them apart by the CPU's PVR, the
 L2 configuration or the AV hardware, never by the identity registers [5], [11]. The 7300 (which
-replaced the 7200, 7600's chassis aside) drops video input. The 9600/200MP is a 9600 with a
+succeeded the 7500/100, [pm7600.md](pm7600.md) §1) drops video input. The 9600/200MP is a 9600 with a
 dual-604e card — the same three Hammerhead MP registers as the 9500/MP, and a ROM that contains
 no multiprocessing library at all: MP is entirely a system-software concern above the
 nanokernel, so the platform needs nothing new [5].

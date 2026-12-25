@@ -10,6 +10,7 @@ implementation.
 Primary sources:
 - *Guide to the Macintosh Family Hardware* (2nd Edition, 1990)
 - *Macintosh Hardware Overview* (Rev 2.0, February 1991)
+- Macintosh ROM disassembly (startup self-tests, Sound Manager primitives)
 - Doug Brown's empirical hardware testing on real Mac IIci hardware (2011)
 - Linux kernel `mac_asc.h` / `macboing.c`
 - NetBSD `ascreg.h`
@@ -202,7 +203,7 @@ relative to the ASC base address. Control registers begin at offset `0x800`.
 | `0x000`–`0x3FF` | FIFO A / Wavetable voices 0–1 (1,024 bytes) |
 | `0x400`–`0x7FF` | FIFO B / Wavetable voices 2–3 (1,024 bytes) |
 | `0x800`–`0x82F` | Control and status registers |
-| `0x830`–`0x8FF` | Partially documented (ROM writes `0xFE` to `0x830`–`0x837`) |
+| `0x830`–`0x837` | Waveform amplitude buffers: `$830`–`$833` channels A–D in wavetable mode (transferred to the active registers at the next zero crossing), `$834`–`$837` the same for FIFO or wavetable mode (at the next rising edge of the sample clock) (1986 specification p. 7); the boot ROM writes `$FE` to all eight |
 | `0xF00`–`0xF1F` | Extended registers (EASC only; not present on discrete ASC) |
 
 Addresses `0x400`–`0x7FF` are **fully decoded**, not a mirror of
@@ -213,8 +214,7 @@ Addresses `0x400`–`0x7FF` are **fully decoded**, not a mirror of
 
 On the SE/30, IIx, and IIcx, the ASC is memory-mapped at physical address
 **`0x50F14000`**. The system stores this address in the low-memory global
-`ASCBase` at address `$0CC0` and also in the `DecoderInfo` record's
-`ASCAddr` field. All Sound Manager code reads `ASCBase` to locate the chip.
+`ASCBase` at address `$0CC0`. All Sound Manager code reads `ASCBase` to locate the chip.
 
 The I/O space on these machines mirrors every `0x20000` bytes due to
 incomplete address decoding in the GLUE ASIC. The canonical ASC base within
@@ -379,9 +379,10 @@ domain, the full 8-bit dynamic range is preserved even at quiet settings.
 
 ### 5.1 Mode 0: Off
 
-When `ascMode = 0`, the chip is inactive. No output is produced and no
-interrupts are generated. Granny Smith takes it as the power-on state;
-the 1986 spec says FIFO mode instead (see §13.1).
+When `ascMode = 0` the chip is quiescent: the 1986 specification calls mode 0 "Quiescent (Last
+Value Repeated)" (p. 3) — the output holds the last value — and no interrupts are generated.
+Granny Smith takes it as the power-on state; the 1986 spec gives FIFO mode as its part's
+power-up state instead (see §13.1).
 
 ### 5.2 Mode 1: FIFO (Sample Playback)
 
@@ -399,15 +400,16 @@ The 2 KB SRAM is partitioned into **two 1,024-byte circular FIFO buffers**:
 | FIFO B | `0x400`–`0x7FF` | Right |
 
 A critical behavioral detail: **in FIFO mode, the address within each
-channel's range is irrelevant**. A read or write anywhere in `0x000`–`0x3FF`
-reads/writes the next byte in FIFO A's circular buffer. The hardware
+channel's range is irrelevant**. A write anywhere in `0x000`–`0x3FF`
+writes the next byte of FIFO A's circular buffer; the FIFO is write-only in mode 1 (1986
+specification p. 8). The hardware
 maintains internal read and write pointers that wrap at `& 0x3FF`,
 producing 1,024-byte circular queues. The CPU does not need to track
 specific addresses within the FIFO — any write to the channel's address
 range enqueues a byte.
 
-The ROM source defines `ascFifoLeft = 0x000` and
-`ascFifoRight = 0x200`. The `0x200` value corresponds to the wavetable
+The left and right FIFOs (`ascFifoLeft`, `ascFifoRight`) are addressed
+at `0x000` and `0x200`. The `0x200` value corresponds to the wavetable
 voice stride (each voice buffer is 512 bytes), not a FIFO boundary; the
 Sound Manager writes to these addresses out of convention, but the hardware
 ignores the specific offset within the range.
@@ -518,9 +520,8 @@ OS bit (bit 7) enables the submode (ASC spec, register 5).
 
 #### Limitations
 
-The wavetable mode does not allow synchronized amplitude changes — once a
-voice is playing, its volume cannot be smoothly modulated without software
-intervention to rewrite the wavetable data. This limitation is cited by the
+Amplitude changes in wavetable mode go through the amplitude buffers at `$830`–`$833`, which
+take effect at the next zero crossing (§3.2); beyond that the chip has no envelope support. This limitation is cited by the
 Hardware Overview as the reason the mode was "rarely used" and ultimately
 removed from the EASC.
 
@@ -542,13 +543,8 @@ Manager initializes).
 ### 6.1 VIA2 CB1 Connection
 
 The ASC hardware interrupt line connects directly to **VIA2 CB1** — not
-VIA1, and not a NuBus slot interrupt line. This is shown by the interrupt equate:
-
-```asm
-jASCInt  equ  Via2DT + 4*ifCB1
-```
-
-`ifCB1 = 4`, so the sound interrupt dispatch entry lives at `Via2DT + 16`.
+VIA1, and not a NuBus slot interrupt line: the sound interrupt's dispatch entry is VIA2's CB1
+entry (bit 4), at offset 16 in VIA2's dispatch table.
 
 The same interrupt arrives as IFR bit 4 on the IIci's RBV — the RBV is the
 machine's VIA2-compatible interrupt register bank
@@ -565,18 +561,8 @@ VIA2 is a 6522-compatible chip. Bit 4 of the IER/IFR corresponds to CB1.
 | Disable | VIA2 IER | `$10` = `(0<<7)\|(1<<4)` | Set bit 4, direction = disable |
 | Clear | VIA2 IFR | `$90` or `$10` | Clear the CB1 flag |
 
-From the ROM source:
-
-```asm
-VIAEnableSoundInts:
-    move.b  #(1<<ifIRQ)|(1<<ifCB1), Rv2IER(a0)   ; $90
-
-VIADisableSoundInts:
-    move.b  #(0<<ifIRQ)|(1<<ifCB1), Rv2IER(a0)   ; $10
-
-VIAClearSoundInts:
-    move.b  #(1<<ifIRQ)|(1<<ifCB1), Rv2IFR(a0)   ; $90
-```
+Enabling the sound interrupt writes `$90` to the VIA2 IER, disabling it writes `$10`, and
+clearing it writes `$90` to the VIA2 IFR (bit 7 plus the CB1 bit).
 
 ### 6.3 FIFO IRQ STATUS Register (ascFifoInt, offset 0x804)
 
@@ -734,33 +720,25 @@ state is reset.
 
 ## 8. Initialization Sequences
 
-### 8.1 Standard ASC Cold Boot (ASCInitSoundHW)
+### 8.1 Cold boot: the boot beep is the only ASC programming
 
-The SE/30 ROM runs this routine at every cold boot, before any Sound Manager
-involvement. It is dispatched via the sound vector table entry
-`sndInitSoundHW` (index `$0B`):
+The SE/30 ROM (`$0178`) has no separate sound-hardware initialisation: every ASC write it makes at
+cold boot comes from the boot-beep routine at `$40805E4A`–`$40805F76` (*observed* in a traced
+boot). Its five entries (`$40805E4A`, `$40805E5A`, `$40805E60`, `$40805E66`, `$40805E6C`) each pick
+a sound table at `$40805F78` and up and fall into `$40805E70`, which writes:
 
-```asm
-ASCInitSoundHW:
-    MOVEA.L ASCAddr(A0), A3         ; A3 = ASC base
-    ASL.B   #5, D0                  ; D0 = volume (0-7) → shift to bits 5-7
-    MOVE.B  D0, ascVolControl(A3)   ; write volume
-    RTS
-```
+| Address | Write |
+|---|---|
+| `$40805E74` | mode = 0 (`$801`) |
+| `$40805E78` | clock rate = 0 (`$807`) |
+| `$40805E88` | volume (`$806`) — from a table word, shifted `<<2` or `>>5` according to VERSION (`$800`) |
+| `$40805E98` | chip control (`$802`) = 1 if VERSION ≠ 0, else 0 |
+| `$40805E9C`–`$40805EAA` | voice phase and increment registers cleared (`$810`–`$82F`) |
+| `$40805EAC`/`$40805EB2` | `$FEFEFEFE` to `$830`–`$837` (the amplitude buffers, §3.2) |
+| … | wavetable fill; mode = 2 at `$40805ED6`; `$803` cleared; the synthesis loop |
+| `$40805F72` | mode = 0 |
 
-That is the **entire** initialization. All other registers are left at their
-power-on reset defaults:
-
-| Register | Default value | Meaning |
-|---|---|---|
-| `ascMode` | `0` | Chip inactive |
-| `ascChipControl` | `0` | Mono, PWM |
-| `ascFifoControl` | `0` | No clear in progress |
-| `ascFifoInt` | `0` | No pending flags |
-| `ascClockRate` | `0` | 22.257 kHz |
-| `ascPlayRecA` | `0` | Play mode |
-| `ascPlayRecB` | `0` | Play mode |
-| `ascWaveOneShot` | `0` | No voices triggered |
+Every other register keeps its power-on value (§13.1).
 
 ### 8.2 Boot Volume Source
 
@@ -769,22 +747,12 @@ bits, to determine the startup volume. If PRAM is invalid (validation byte
 at `$10` ≠ `$A8`) or the volume is zero, the ROM forces volume to **5** so
 the startup chime is always audible:
 
-```asm
-cmpi.b  #$a8, d1                ; validate PRAM
-beq.s   @pramValid
-moveq.l #5, d1                  ; default: force level 5
-@pramValid:
-    and.b   #%00000111, d1      ; mask to 3 bits
-    bne.s   @nonZeroVol
-    move.b  #5, d1              ; minimum for boot beep even if PRAM says 0
-@nonZeroVol:
-```
-
 ### 8.3 Sound Manager Activation Sequence (Non-Batman ASC)
 
-When the Sound Manager first enables audio playback it performs a full chip
-reset. With the VIA2 sound interrupt disabled first (`$10` written to the
-VIA2 IER), it writes:
+This is Sound Manager behaviour, not the boot ROM's (the `$0178` ROM contains no FIFO
+clear and no mode-1 write, §8.1); it is not re-traced here. When the Sound Manager first
+enables audio playback it performs a full chip reset. With the VIA2 sound interrupt disabled
+first (`$10` written to the VIA2 IER), it writes:
 
 | Step | Register (offset) | Value | Effect |
 |---|---|---|---|
@@ -802,37 +770,8 @@ VIA2 interrupt.
 
 ### 8.4 POST Self-Test Register Writes
 
-The ROM POST self-test performs these writes on any non-Batman ASC,
-confirming the full write-accessible register set:
-
-```asm
-; Reset (SndInitASC subroutine):
-move.b  #1,   ascMode(a1)           ; FIFO mode
-move.b  #0,   ascChipControl(a1)    ; clear overrun; PWM, mono
-move.b  #$80, ascFifoControl(a1)    ; clear FIFO ON
-move.b  #0,   ascFifoControl(a1)    ; clear FIFO OFF
-tst.b         ascFifoInt(a1)        ; read-clear interrupt flags
-move.b  #0,   ascWaveOneShot(a1)    ; clear wavetable flags
-move.b  #0,   ascVolControl(a1)     ; volume = 0
-move.b  #0,   ascClockRate(a1)      ; 22.257 kHz
-
-; FIFO play test:
-move.b  #2,   ascChipControl(a4)    ; stereo
-move.b  #0,   ascPlayRecA(a4)       ; play
-move.b  #$80, ascFifoControl(a4)    ; clear FIFO ON
-move.b  #0,   ascFifoControl(a4)    ; clear FIFO OFF
-
-; Wavetable test (skipped for Batman):
-move.b  #$2,  ascMode(a1)           ; wavetable mode
-move.b  #$0,  ascPlayRecA(a1)       ; play mode
-
-; Record test:
-move.b  #$81, ascPlayRecA(a1)       ; record + RFD enabled
-move.b  #$80, ascFifoControl(a1)    ; reset FIFO ON
-move.b  #0,   ascFifoControl(a1)    ; reset FIFO OFF
-```
-
----
+The `$0178` ROM contains no ASC self-test writes beyond §8.1's: no FIFO clear (`$80` to `$803`)
+and no mode-1 write exist in the image. Later ROMs' POST sequences are not documented here.
 
 ## 9. Sound Manager Software Architecture
 
@@ -875,27 +814,7 @@ aliasing the same value.
 
 ### 9.4 Sound Vector Table
 
-The sound primitive dispatch table (pointed to by
-`ProductInfo.SndControlPtr`) has these entries:
-
-| Index | Equate | Function |
-|---|---|---|
-| `$00` | `sndDFACInit` | Init DFAC (not applicable to SE/30) |
-| `$01` | `sndDFACSend` | Send byte to DFAC |
-| `$02` | `sndSetVol` | Set playback volume |
-| `$03` | `sndEnableSoundInts` | Enable sound interrupts at VIA |
-| `$04` | `sndDisableSoundInts` | Disable sound interrupts at VIA |
-| `$05` | `sndClearSoundInt` | Clear sound interrupt flag at VIA |
-| `$06` | `sndInputSelect` | Select sound input source |
-| `$07` | `sndQueryInput` | Query current input source |
-| `$08` | `sndAuxByPass` | Enable/disable auxiliary bypass |
-| `$09` | `sndPlayThruVol` | Set playthrough volume |
-| `$0A` | `sndAGCcontrol` | Enable/disable AGC |
-| `$0B` | `sndInitSoundHW` | Initialize sound hardware (boot) |
-
-`sndInitSoundHW` resolves to `ASCInitSoundHW` on the SE/30 (§8.1).
-
----
+(Not present in the `$0178` ROM; later ROMs' per-machine sound vectors are not documented here.)
 
 ## 10. Mode Transition Behavior
 
@@ -978,69 +897,7 @@ with different frequency patterns to encode error codes.
 
 ## 12. EASC "Batman" Initialization (Reference)
 
-Although the EASC is not present on the SE/30, IIx, or IIcx, the
-`BatmanInitSoundHW` routine exists in the shared `$0178` ROM and may be
-reached on Quadra machines. Documented here for completeness and to
-illustrate the EASC's extended register set:
-
-```asm
-BatmanInitSoundHW:
-    MOVEA.L ASCAddr(A0), A3
-    ASL.B   #5, D0
-    MOVE.B  D0, ascVolControl(A3)           ; volume
-
-    MOVE.W  #$7F00, bmLeftScaleA(A3)        ; ch A → left (full)
-    MOVE.W  #$007F, bmLeftScaleB(A3)        ; ch B → right (full)
-
-FinishBatmanInit:
-    MOVEQ   #1, D0
-    MOVE.B  D0, bmIntControlA(A3)           ; mask sound interrupts ch A
-    MOVE.B  D0, bmIntControlB(A3)           ; mask sound interrupts ch B
-
-    ORI.B   #$80, ascFifoControl(A3)        ; clear FIFO ON
-    ANDI.B  #$7F, ascFifoControl(A3)        ; clear FIFO OFF
-
-    MOVE.B  #2,   ascPlayRecA(A3)           ; play mode at 22 kHz
-    MOVE.B  D0,   ascMode(A3)               ; FIFO mode (D0=1)
-
-    MOVEQ   #0, D0
-    MOVE.B  D0, bmFifoControlA(A3)
-    MOVE.B  D0, bmFifoControlB(A3)
-
-    MOVE.W  #$812F, bmSrcTimeIncrA(A3)      ; SRC: 22.2545 kHz ch A
-    MOVE.W  #$812F, bmSrcTimeIncrB(A3)      ; SRC: 22.2545 kHz ch B
-
-    ; CD-XA filter coefficients for channel A
-    MOVE.W  D0,     $F10(A3)                ; coeff 0 = $0000
-    MOVE.W  #$003C, $F12(A3)                ; coeff 1 = $003C
-    MOVE.W  #$CC73, $F14(A3)                ; coeff 2 = $CC73
-    MOVE.W  #$C962, $F16(A3)                ; coeff 3 = $C962
-    ; CD-XA filter coefficients for channel B
-    MOVE.W  D0,     $F30(A3)
-    MOVE.W  #$003C, $F32(A3)
-    MOVE.W  #$CC73, $F34(A3)
-    MOVE.W  #$C962, $F36(A3)
-
-    MOVE.B  #$80, bmFifoControlA(A3)        ; enable SRC ch A
-    MOVE.B  #$80, bmFifoControlB(A3)        ; enable SRC ch B
-    RTS
-```
-
-Batman-specific registers (offsets from ASC base):
-
-| Equate | Description |
-|---|---|
-| `bmIntControlA/B` | Interrupt control: `1` = mask, `0` = unmask |
-| `bmFifoControlA/B` | FIFO/SRC control: bit 7 = SRC enable |
-| `bmSrcTimeIncrA/B` | Word: SRC clock increment. `$812F` = 22.2545 kHz; `$3FDB` = 11 kHz |
-| `bmLeftScaleA` | Word: left volume (high byte) / right volume (low byte) for ch A |
-| `bmLeftScaleB` | Word: left volume (high byte) / right volume (low byte) for ch B |
-
-CD-XA coefficients are hardcoded per-channel at offsets `$F10`–`$F16` (ch A)
-and `$F30`–`$F36` (ch B). These are IIR filter weights for CD-XA (ADPCM)
-decompression. The SE/30 does not use these registers.
-
----
+(Removed: it described a later ROM's routines; the EASC's initialisation is not documented here.)
 
 ## 13. Key Behavioral Facts for Emulator Implementation
 
@@ -1168,7 +1025,7 @@ minor platform-level differences affecting sound:
 | Stereo mode | **Always stereo**; board sums to mono for speaker | Switchable; speaker = left only | Switchable; speaker = left only |
 | Headphone detection | Not used (always stereo) | VIA2 bit indicates plug insertion | VIA2 bit indicates plug insertion |
 | Model ID bits | PA6=1, PB3=0 | PA6=0, PB3=0 | PA6=1, PB3=1 |
-| Gestalt ID | 9 | — | — |
+| Gestalt ID | 9 | 7 | 8 |
 
 The ASC base address, register map, interrupt routing (VIA2 CB1), sample
 rates, SRAM size, and all behavioral characteristics are identical across

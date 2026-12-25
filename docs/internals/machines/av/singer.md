@@ -43,7 +43,7 @@ its window (`(frame+1) & 1`):
   A tick that finds the previous EXT1 still latched is a category-one
   overrun (the DSP's own business); the second such tick in a row is
   category two, raised to the host: sticky `pdspFrameOvr` + L5 bit 1
-  (level until the host clears the $21C bit — B3).  Ticks are scheduled
+  (level until the host clears the $21C bit).  Ticks are scheduled
   in whole cycles at the ceiling of each frame boundary, and a cadence
   change re-arms the next boundary on the new grid. (Completion and interrupt signalling:
   [singer.md](../../../reference/machines/av/singer.md) §3.5; the DSP side of the tick is
@@ -63,6 +63,13 @@ golden-WAV machinery as the ASC machines (`check_sound()` in
 tests/integration/lib/mac.lua).
 
 ## `machine.board.psc.sound.audioin` — the emulator's first microphone
+
+Read-only state: `listening` (true while the guest has sound input enabled
+— the host microphone is attached only then), `level` and `peak` (RMS and
+peak |sample| of the last second of input, int16 counts; the codec's dither
+floor is about 1), `samples` (frames pulled since power-on); `monitor()`
+logs the input level about once a second (needs `log.set class=av_audio_in
+level=1`).
 
 Host source surface, mirroring `machine.cuda.i2c.digitizer`:
 
@@ -180,7 +187,7 @@ assets reach the guest looking alike:
   recognition failure, while 12 dB of darkening still recognizes).  The
   constant was calibrated by sweeping tilt against four synthesized voices
   and picking the value that recovers the failing ones without moving the
-  reference — see the PlainTalk acceptance-region probe notes.  It is host-independent: every host delivers roughly flat
+  reference.  It is host-independent: every host delivers roughly flat
   digital audio, so the correction toward the trained channel is the same
   everywhere;
 * a **spectral-tilt normaliser** — the tilt sibling of the sensitivity
@@ -213,14 +220,15 @@ assets reach the guest looking alike:
   same length: a live capture of a known-good clip came back 25 dB down at
   speech onset and +6 dB by the end.  The average level was right and the
   dynamics were gone — and the casualty was the first word, which for a
-  recognizer listening for an attention word is total failure.  `micrig`
-  measures the first 300 ms after a cold start for exactly this.
+  recognizer listening for an attention word is total failure.  The
+  project's microphone test rig measures the first 300 ms after a cold
+  start for exactly this.
 
 …and then, when the rates differ, a **polyphase windowed-sinc resampler**
 (48-tap Kaiser, 128 fractional phases, designed when the ratio changes and
 carrying its tail across blocks).  Equal rates keep a straight 1:1 copy.
 What this filter does is audible, so it is measured rather than asserted —
-`micrig` probes it with steady tones:
+the project's microphone test rig probes it with steady tones:
 
 | 48 kHz → 24 kHz | passband ≤ 8 kHz | 16 kHz folded onto 8 kHz |
 |---|---|---|
@@ -232,7 +240,8 @@ microphone picks up between 12 and 24 kHz — hiss, fans, sibilance, switching
 noise — folded back into the speech band nearly unattenuated.  At 44.1 kHz
 the box was worse in a second way, spanning 1 or 2 input samples alternately,
 which makes it a *time-varying* filter.  This mattered less while the DSP's
-own `int32` defect (errata E16) was destroying recordings anyway; once that
+own `int32` conversion defect (in the DSP3210 model, since fixed) was
+destroying recordings anyway; once that
 was fixed it was the only crude resampler left in the chain.
 
 Mono is fanned to both channels because that is what the hardware presents:

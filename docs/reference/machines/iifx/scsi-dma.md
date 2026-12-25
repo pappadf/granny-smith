@@ -64,7 +64,12 @@ address decode is the IIfx's. *Observed*: the A/UX 3.0.1 kernel sets its SCSI
 chip-base global to `$50F08000` at boot (`pstart`, `$0005810A`:
 `MOVE.L #$50F08000,$0005B20A`) and drives all wrapper registers at offsets
 from that base [4]. The exact decode width and aliasing of the IIfx I/O region
-around this window are not established here (§6).
+around this window are not established here (§6). Beside the wrapper window the IIfx
+I/O island holds three more SCSI windows (*inferred — unverified*, from the IIfx's
+device-base layout; [iifx.md](iifx.md) §6 item 10): `$50F0A000` (the eight 53C80
+registers on a `$10` stride, polled access), `$50F0C000` (a pseudo-DMA read
+aperture: each byte read returns the next byte from the chip) and `$50F0D000` (the
+matching pseudo-DMA write aperture).
 
 The chip's open-drain `/INT` output does not reach a VIA on the IIfx; it is
 routed through the IIfx's OSS interrupt controller. *Observed*: A/UX's level-2

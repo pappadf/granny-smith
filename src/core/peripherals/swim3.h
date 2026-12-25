@@ -20,7 +20,7 @@
 // Hardware", 2nd ed.; Apple, "Power Macintosh Computers" Developer Note
 // (1994), Table 3-7.  The ERS has no section numbers, so the comments in
 // swim3.[ch] and swim3_xfer.c cite the facts by the section of the
-// reference page, docs/reference/machines/pdm/swim3.md ("reference page
+// reference page, docs/reference/hardware/swim3.md ("reference page
 // §n"), which collects them with their sources.  See also
 // docs/internals/core/peripherals/swim3.md.
 
