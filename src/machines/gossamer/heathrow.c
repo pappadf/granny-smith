@@ -360,10 +360,10 @@ static uint8_t nvram_read(gos_heathrow_t *hr, uint32_t off) {
 
 static void nvram_write(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
-    if ((off & 0xFu) != 0) {
-        LOG(1, "NVRAM write off-centre +$%05X = $%02X ignored", off, value);
-        return;
-    }
+    // The bus decodes address bits 16-4 only, so an off-centre access hits
+    // the cell, as a read does.
+    if ((off & 0xFu) != 0)
+        LOG(1, "NVRAM write off-centre +$%05X = $%02X", off, value);
     LOG(4, "NVRAM nv[$%04X] = $%02X", idx, value);
     hr->nvram[idx] = value;
 }

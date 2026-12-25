@@ -270,7 +270,9 @@ typedef struct gos_tda7433 {
 // machine.board.grackle.heathrow.cuda.i2c: the bus's byte pointer (its
 // block) and the devices on it (its children).
 typedef struct gos_i2c {
-    uint8_t ptr; // current EEPROM byte pointer (last subaddress)
+    // Each EEPROM's own address counter (the DIMMs' SPDs, then the PERCH
+    // ID): set by a subaddress, advanced by every byte read.
+    uint8_t ptr[GOS_DIMMS + 1];
     gos_dimm_t *dimm[GOS_DIMMS];
     gos_perch_t *perch;
     gos_tda7433_t *tda7433;
