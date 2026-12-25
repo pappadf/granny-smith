@@ -2238,8 +2238,12 @@ TEST(volume_add_reports_the_real_reason_it_failed) {
     ASSERT_TRUE(atalk_afp_volume_add("Other", "/definitely/not/here", err, sizeof(err)) < 0);
     ASSERT_TRUE(strstr(err, "does not exist") != NULL);
 
-    ASSERT_TRUE(atalk_afp_volume_add("aaaaaaaaaabbbbbbbbbbccccccccccddddd", g_root, err, sizeof(err)) < 0);
-    ASSERT_TRUE(strstr(err, "max 32 chars") != NULL);
+    // 28 characters: one over the HFS volume-name limit (32 were accepted,
+    // listed cut to 31, and then could not be opened by that name).
+    ASSERT_TRUE(atalk_afp_volume_add("aaaaaaaaaabbbbbbbbbbcccccccc", g_root, err, sizeof(err)) < 0);
+    ASSERT_TRUE(strstr(err, "max 27 chars") != NULL);
+    ASSERT_TRUE(atalk_afp_volume_add("aaaaaaaaaabbbbbbbbbbccccccc", g_root, err, sizeof(err)) >= 0);
+    ASSERT_EQ_INT(0, atalk_afp_volume_remove("aaaaaaaaaabbbbbbbbbbccccccc", err, sizeof(err)));
 
     char file[512];
     host_path("PlainFile", file, sizeof(file));

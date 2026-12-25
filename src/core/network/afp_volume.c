@@ -242,8 +242,8 @@ int atalk_afp_volume_add(const char *name, const char *path, char *err, size_t e
     int mac_len = macroman_from_utf8(name, mac_name, sizeof(mac_name));
     if (mac_len < 0)
         return vol_fail(err, err_len, "volume name '%s' cannot be written in MacRoman, the Mac's character set", name);
-    if (mac_len > 32)
-        return vol_fail(err, err_len, "volume name max 32 chars ('%s' is %d)", name, mac_len);
+    if (mac_len > AFP_VOL_NAME_MAX)
+        return vol_fail(err, err_len, "volume name max %d chars ('%s' is %d)", AFP_VOL_NAME_MAX, name, mac_len);
     if (strchr(name, ':') || strchr(name, '/'))
         return vol_fail(err, err_len, "volume name may not contain ':' or '/'");
     struct stat st;
