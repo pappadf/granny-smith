@@ -140,16 +140,8 @@ mode, then:
 3. Drive vRTCClk high (data latched on rising edge)
 ```
 
-The actual implementation uses a rotate-and-extend technique:
-
-```assembly
-ADDX.B  D1,D1           ; Shift next data bit into extend bit
-ROR.B   #1,D0           ; Position for vRTCData bit
-ADDX.B  D0,D0           ; Move extend bit to bit 0
-MOVE.B  D0,VBufB(A2)    ; Write to VIA
-BCLR    #vRTCClk,vBufB(A2)  ; Clock low
-BSET    #vRTCClk,vBufB(A2)  ; Clock high
-```
+The ROM shifts each data bit out through the extend bit into port B bit 0 (vRTCData), writes
+port B, then drives the clock low and high.
 
 ### Bit Reception (Read)
 

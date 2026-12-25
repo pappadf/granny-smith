@@ -1770,8 +1770,8 @@ but flutter remains realistic behavior.
 When the SWIM is in ISM mode with `ISM_MODE_MOTOR_ON` set, the same register
 switches to a **low-frequency INDEX signal**. This was discovered by Steve
 Chamberlin (Floppy Emu / Big Mess o' Wires) through logic analyzer traces of a
-Macintosh LC formatting a 1440K floppy disk, and independently corroborated by
-the System 7.1 Sony floppy driver's `mDoFormat` routine.
+Macintosh LC formatting a 1440K floppy disk, and is consistent with the System 7.1
+floppy driver's format routine.
 
 The SuperDrive produces **2 INDEX pulses per revolution** at a fixed 300 RPM, giving a
 **100 ms period** per complete pulse cycle, with 720K/800K media (Granny Smith reports one pulse
@@ -1908,13 +1908,13 @@ error condition occurs first wins.
 ## SWIM Detection
 
 System software must detect whether the installed chip is an IWM or SWIM.
-System 7.1 uses the following procedure (called `Check4SWIM`):
+System 7.1 uses the following procedure:
 
 1. Save the current IWM mode state
 2. Write the 4-write magic sequence ($57, $17, $57, $57 to the Q7H address) to
    attempt ISM mode entry
 3. Write a test value ($F5) to wPhase, then read it back from rPhase
-4. If the read-back matches: SWIM detected (set `isSWIM = $FF`)
+4. If the read-back matches: SWIM detected (result `$FF`)
 5. Switch back to IWM mode by writing $F8 to wZeroes (clears Mode bit 6)
 6. Restore IWM mode state
 

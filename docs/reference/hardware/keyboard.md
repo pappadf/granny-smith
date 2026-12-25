@@ -689,14 +689,8 @@ Bit   |37 36 35 34 33 32 31 30|3F 3E 3D 3C 3B 3A 39 38|
       |^^                     |   ^^ ^^ ^^ ^^ ^^ ^^ ^^|
 ```
 
-The modifier word is extracted from `KeyBits+6` and the OS rotates these bits to
-form a modifier word (e.g., to place the Command key where the toolbox expects
-it):
-
-```assembly
-MOVE.W  KeyBits+6(A2), D0   ; Get modifier word
-ROL.W   #1, D0              ; Rotate in command key
-```
+The modifier word is the word at byte offset 6 of the key map, rotated left by one bit (to
+place the Command key where the Toolbox expects it).
 
 ### 8.6 Key translation (KMAP/KCHR and `_KeyTrans`)
 

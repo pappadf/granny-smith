@@ -548,13 +548,8 @@ Manager initializes).
 ### 6.1 VIA2 CB1 Connection
 
 The ASC hardware interrupt line connects directly to **VIA2 CB1** — not
-VIA1, and not a NuBus slot interrupt line. This is shown by the interrupt equate:
-
-```asm
-jASCInt  equ  Via2DT + 4*ifCB1
-```
-
-`ifCB1 = 4`, so the sound interrupt dispatch entry lives at `Via2DT + 16`.
+VIA1, and not a NuBus slot interrupt line: the sound interrupt's dispatch entry is VIA2's CB1
+entry (bit 4), at offset 16 in VIA2's dispatch table.
 
 The same interrupt arrives as IFR bit 4 on the IIci's RBV — the RBV is the
 machine's VIA2-compatible interrupt register bank
