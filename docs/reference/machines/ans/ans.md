@@ -387,6 +387,8 @@ POST writes $FFFF to GBus device 3 offset +$30 ($F301C030) exactly once per boot
 | Ethernet address PROM | — | — | GBus device 0x9, $F3019000 | this page §3.5.4 |
 | NVRAM | — | `nvram` | GBus devices 0xD/0xF | this page §3.5.5; [grand-central.md](../tnt/grand-central.md) §2.6 |
 
+Two board straps on each 53C825A matter to the ROM. The chips are strapped **little-endian** ([sym53c8xx.md](../../hardware/scsi/sym53c8xx.md) §1.6). And `GPIO0` is a presence strap pulled high: Open Firmware reads `GPREG` bit 0 when it builds each node and marks the channel `status "disabled"` when the bit reads low, after which every `open` of it fails with `Can't open SCSI host adapter` [7] (*observed*). The pins are inputs with internal pull-downs at power-up, so a board that does not drive `GPIO0` high has no fast/wide SCSI.
+
 The SCSI backplane and the RAID interface (§2.8) are wiring, not devices; the 53C825A pair and their hot-swap backplane are [sym53c8xx.md](../../hardware/scsi/sym53c8xx.md)'s to register-level (its §1.3 carries the ANS placement; §4.5 the backplane contract).
 
 ### 4.2 The device tree
