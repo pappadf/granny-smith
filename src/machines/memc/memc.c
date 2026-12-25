@@ -129,8 +129,9 @@ static void memcjr_latch_load(memc_board_state_t *st, uint32_t value) {
 // version.  Version 0 is the part the ROM does not enable interleaving on,
 // which keeps the bank map linear (interleaving scrambles it, and is a
 // timing feature only).
-static uint32_t memc_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane) {
+static uint32_t memc_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane, bool peek) {
     (void)lane;
+    (void)peek;
     uint32_t v = st->memc_regs[idx];
     if (idx == (MEMC_REG_INTERLEAVE >> 2))
         v &= ~0x0E00u;
@@ -138,10 +139,10 @@ static uint32_t memc_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32
 }
 
 // The MEMCjr's: a register read hands its bits 6-11 to the latch (the read
-// completes on the low lane).
-static uint32_t memcjr_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane) {
+// completes on the low lane); an inspection leaves the latch alone.
+static uint32_t memcjr_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane, bool peek) {
     uint32_t v = st->memc_regs[idx];
-    if (idx != (MEMCJR_REG_LATCH >> 2) && lane == 3u)
+    if (!peek && idx != (MEMCJR_REG_LATCH >> 2) && lane == 3u)
         memcjr_latch_load(st, v);
     return v;
 }
@@ -160,7 +161,8 @@ typedef struct memc_chip_ops {
     bool (*ram_banks)(const memc_board_desc_t *desc, uint32_t ram, uint32_t size[MEMC_MAX_BANKS]);
     uint32_t (*bank_start)(const memc_board_state_t *st, int b); // a bank's start address
     void (*reset_regs)(memc_board_state_t *st); // power-up values over a zeroed file
-    uint32_t (*reg_value)(memc_board_state_t *st, uint32_t idx, uint32_t lane); // a read's value and side effects
+    // a read's value and, unless `peek`, its side effects
+    uint32_t (*reg_value)(memc_board_state_t *st, uint32_t idx, uint32_t lane, bool peek);
     void (*bank_landed)(memc_board_state_t *st, int b); // a bank register completed (NULL: nothing)
 } memc_chip_ops_t;
 
@@ -244,15 +246,13 @@ static void memc_reset_regs(const memc_board_desc_t *desc, memc_board_state_t *s
 // The register a window offset decodes to: the MEMC repeats its sixteen
 // longwords through $7F, the MEMCjr decodes thirty-two.
 
-// The registers' port: the register is the window offset.  A read's side
-// effect (the MEMCjr's latch load) is the chip's, so an inspection takes it
-// too, as the handler row it replaces did.
+// The registers' port: the register is the window offset.  An inspection
+// reads the value without the read's side effect (the MEMCjr's latch load).
 static uint8_t memc_reg_read(void *board, unsigned win_off, bool peek) {
-    (void)peek;
     memc_board_state_t *st = board;
     const memc_chip_ops_t *ops = memc_ops(st);
     uint32_t idx = (win_off >> 2) & (ops->reg_count - 1);
-    uint32_t v = ops->reg_value(st, idx, win_off & 3u);
+    uint32_t v = ops->reg_value(st, idx, win_off & 3u, peek);
     return be_lane8(v, win_off & 3u);
 }
 

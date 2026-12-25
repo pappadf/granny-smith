@@ -173,7 +173,8 @@ struct nubus_slot_decl;
 // m68k_board_strap_mmu takes rom_base, and m68k_board_core_children passes the
 // bus-error pair to the memory map.  The MCU and AV descriptors EMBED this rather
 // than redeclaring the fields -- which is what lets
-// mcu_io_bind and av_io_bind hand &desc->common to m68k_board_io_install
+// the 040 boards (quadra040.c) and the AV boards hand their common part to
+// m68k_board_io_install
 // instead of each carrying its own copy of the same four assignments.
 //
 // Keeping it in one struct also keeps its documentation in one place.  The
