@@ -558,7 +558,7 @@ static uint64_t psc_utsc(config_t *cfg) {
 // PSC register block ($50F31000-$50F32FFF)
 // ============================================================
 
-uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off, bool peek) {
     config_t *cfg = psc->cfg;
 
     // Level 3-6 interrupt register pairs ($130..$164, byte-wide).
@@ -623,6 +623,8 @@ uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
         // chains the next double buffer, chained twice in that pass and
         // skipped a buffer of the chime.
         uint32_t lane = off & 3;
+        if (peek) // an inspection samples afresh and leaves the guest's latch alone
+            return be_lane8(psc_snd_phase(psc), off);
         if (lane == 0 || psc->phase_lane != lane)
             psc->phase_snap = psc_snd_phase(psc);
         psc->phase_lane = (uint8_t)(lane + 1);
@@ -754,11 +756,9 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
 }
 
 // The block's port.  A read of sndPhase samples the phase for the lanes of
-// its access, and an inspection takes that sample too, as the handler row
-// it replaces did.
+// its access; an inspection reads the phase without touching that sample.
 static uint8_t psc_reg_port_read(void *chip, unsigned reg, bool peek) {
-    (void)peek;
-    return av_psc_reg_read(chip, reg);
+    return av_psc_reg_read(chip, reg, peek);
 }
 static void psc_reg_port_write(void *chip, unsigned reg, uint8_t value) {
     av_psc_reg_write(chip, reg, value);

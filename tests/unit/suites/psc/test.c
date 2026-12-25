@@ -106,7 +106,7 @@ static void w8(uint32_t off, uint8_t v) {
 }
 
 static uint8_t r8(uint32_t off) {
-    return av_psc_reg_read(s_st.psc, off);
+    return av_psc_reg_read(s_st.psc, off, false);
 }
 
 static void w16(uint32_t off, uint16_t v) {

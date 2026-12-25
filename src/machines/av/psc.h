@@ -68,7 +68,7 @@ void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value);
 
 // The PSC register block at island $31000-$32FFF (level regs, UTSC, ISR,
 // sound block, DMA control + register sets), `off` its window offset.
-uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off);
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off, bool peek); // peek: an inspection, no side effect
 void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value);
 
 // The two as register ports, the register the window offset (reg_port.h).
