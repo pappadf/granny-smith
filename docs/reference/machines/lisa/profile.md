@@ -44,11 +44,11 @@ interface — seek, data separation, media-level CRC, defect sparing — belongs
 
 ### 1.2 Which machines carry them
 
-| Machine | Drive present | Where | Boot ROM's machine-type byte (`$FCC031`) | Evidence |
+| Machine | Drive present | Where | Boot ROM's `SYSTYPE` value (low RAM `$2AF`; [lisa.md](lisa.md) §16.2) | Evidence |
 |---|---|---|---|---|
 | Lisa 1 (1983) | ProFile 5 MB / 10 MB | built-in parallel port | `0` (Lisa 1) | [3] module header; default boot is "a Profile attached to the builtin parallel port" |
-| Lisa 2/5 | ProFile 5 MB / 10 MB | built-in parallel port | `1` (Lisa 2), `2` (Lisa 2 with external hard disk) | [3]; [5] p. 1-1 (a 2/5 "must have at least one external 5 megabyte ProFile") |
-| Lisa 2/10 | Widget 10 MB | internal, on the same parallel interface | `3` (Lisa 2 with internal hard disk) | [3] module header and `ICONCHK` |
+| Lisa 2/5 | ProFile 5 MB / 10 MB | built-in parallel port | `1` or `2` (Lisa 2, external disk; slow or fast timers) | [3]; [5] p. 1-1 (a 2/5 "must have at least one external 5 megabyte ProFile") |
+| Lisa 2/10 | Widget 10 MB | internal, on the same parallel interface | `3` (Lisa 2, internal disk, fast timers) | [3] module header and `ICONCHK` |
 | Macintosh XL | Widget 10 MB | internal (rebadged 2/10) | `3` | [2]; [lisa.md](lisa.md) §17 |
 
 The type byte comes from the ROM's power-on machine detection ([lisa.md](lisa.md) §16.2). On a machine with
@@ -189,7 +189,7 @@ Values the released ROM and OS driver write, which together pin the required 652
 | ORB init | `$18`, then clear bit 2 | `DRW` = 1 (read direction), `CMD/` = 0 (no command), then `DEN` = 0 (bus drivers on) | [3] `PROINIT`, [4] `PROF_INIT` |
 | T2 | loaded `$FF`, reloaded per poll tick | response-timeout poll tick (the OS driver re-arms it in the interrupt entry; [4] comment "poll again in .1 sec") | [4] `PROFASM` `S1`/`S200`, `DRIVER` `@30` |
 
-The 6522s are clocked by the `E` signal at one quarter of the 68000 cycle ([1] §6.5.1; [lisa.md](lisa.md) §10).
+The 6522s are clocked by the `E` signal, the 68000 clock divided by ten ([1] §6.5.1; [lisa.md](lisa.md) §10; quirk 13 depends on it).
 
 ### 2.5 Interrupts
 
@@ -631,12 +631,8 @@ the protocol facts behind them are [3]/[4] above):
    single-block protocol and interleave remap [4] `PROFDRVR` — same protocol, bigger disk.
 10. **A Widget displaces the external port at boot time.** With machine type 3 the ROM never offers or
     probes an external ProFile [3] `ICONCHK` — one parallel bus, one drive, at ROM level.
-11. **[lisa.md](lisa.md) §14.2 describes `$55` as "the controller's ready reply"; that is backwards.**
-    The controller presents the state byte (`$01` when ready); `$55` is the *host's* affirmative reply
-    (§3.1). This page supersedes that sentence.
-12. **[lisa.md](lisa.md) §14.3 gives the block size as "532–536 bytes".** The wire format is 532
-    (20 + 512, [3] equates); the 24 is the OS's in-memory page-label record size, which never crosses the
-    interface in that form. This page pins the wire size.
+11. *(Withdrawn: a page-maintenance note.)*
+12. *(Withdrawn: a page-maintenance note.)*
 13. **The OS driver kills Timer 2 with a race it relies on winning.** Every interrupt entry clears the
     CA1/T2/CB1 flags it read, writes `0` to T2 (low then high byte, one `MOVEP.W`), and then writes `$20`
     to IFR; its comment says the clearing write is meant to come after the zeroed timer has expired
@@ -666,8 +662,8 @@ the protocol facts behind them are [3]/[4] above):
 4. **CB1 vs CB2 for the parity flag** (§5 item 7) — needs schematic sheet 3 of 050-4008, which is not in
    the text evidence. Likewise the exact chip-select decode that makes `$DC01` a keyboard-VIA alias (§2.3).
 5. **`DIAGPAR` (VIA2 PB5)** is named in [1] Figure 2-11 with no connector pin and no further description
-   anywhere; no released driver touches it. [lisa.md](lisa.md) §14.1 instead labels VIA1 PB5 `DIAGPAR`;
-   per [1] §6.6.5 the keyboard-VIA bit is `PRES/`, the parity reset — this page follows §6.6.5.
+   anywhere; no released driver touches it. (The keyboard VIA's PB5 is `PRES/`, the parity reset,
+   [1] §6.6.5.)
 6. **Command byte `$02` (write-verify)** — never issued by the released ROM or OS; the Widget treats
    ≥ `$02` as system commands (§3.2). Needs a driver that uses it (MacWorks XL is a candidate) or
    controller documentation.

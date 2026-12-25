@@ -470,7 +470,7 @@ icons on this page — the CPU-board icon is highlighted while `VIDTST` runs [3]
 ### 4.3 Boot ROM: the video self-test (VIDTST)
 
 `VIDTST` [3] verifies the retrace machinery without using interrupts — by polling the
-Status Register under strobe control, with a ~20 ms timeout (`$0DF4` loop passes at ~5.6 ms each):
+Status Register under strobe control, with a ~20 ms timeout (`$0DF4` loop passes at ~5.6 µs each):
 
 ```
 VIDCHK      MOVEA.L #VTIRDIS,A3     ; $00FCE018

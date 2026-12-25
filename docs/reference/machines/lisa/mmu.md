@@ -486,21 +486,24 @@ MMU as follows on a cold start ([2]):
    is thus contiguous from the bottom of the low segments, I/O is reachable at logical `$FCxxxx` and
    the ROM at `$FExxxx` ([1] §2.3.3 p. 2-8; [2] `SETMMU`). The segments the ROM does
    not program are left at the invalid page pattern `$0C00` by the preceding address-check pass
-   (`MMUACHK` "leaves limit registers with invalid page value"), so the map is: segments 0–15 RAM,
+   (`MMUACHK`), so the map is: segments 0–15 RAM,
    16–125 invalid, 126 I/O, 127 special I/O.
 5. **Invalidate the user contexts.** For contexts 1, 3 and 2 (in that order), the ROM writes the
    invalid pattern `$0C00` into every SLR and 0 into every SOR, then resets the latch to context 0
    ([2] `INITMMU` loop, `INVPAG = $0C00`).
-6. **Leave START mode.** `START CLR.B SETUP ; TURN OFF SETUP TO ENTER MAP LAND` — from here the
-   MMU translates every cycle ([2]).
+6. **Leave START mode.** A `CLR.B` of the SETUP strobe turns setup mode off — from here the MMU
+   translates every cycle ([2] `START`).
+7. **Size memory and remap.** The ROM then sizes the installed RAM (`MEMSIZ`) and rewrites the map
+   (`REMAP`, through `WRTMMU`) so that logical 0 is the first installed RAM — the high physical base
+   of [lisa.md](lisa.md) §3.1, on which the OS's `MINMEM` rests ([2]).
 
 Two disciplines in the ROM's code follow directly from START-mode semantics (§3.5). First, the
 entire pre-`SETUP`-off phase is **stack-free by construction**: its subroutine calls use
 register-return macros (`BSR4`/`RTS4`, `BSR6`/`RTS6`, `BSR2`/`RTS2` — `LEA return,A4/A6/A2; BRA
 target` and `JMP (An)`), never `BSR`/`RTS`, because a push to the low-logical stack at `$0480` (bit
-14 clear) would be a special-I/O write, not RAM ([2] macro definitions;).
+14 clear) would be a special-I/O write, not RAM ([2] macro definitions).
 Second, when the ROM monitor needs to run again, its NMI handler toggles SETUP: it turns SETUP off
-to reach memory, services the parity error, and turns it back on "to return to SETUP state" before
+to reach memory, services the parity error, and turns it back on to return to setup mode before
 `RTE` — the monitor lives in ROM in setup mode ([2] `NMIEXCP`).
 
 ### 4.2 The default map and the `$FCxxxx`/`$FExxxx` convention

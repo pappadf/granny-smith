@@ -212,10 +212,10 @@ maintained by the 6504. Layout per the manual's Figure 6-8 p. 6-32b and [4]
 
 The speed byte deserves a note: `SPEED = 00` means "use the zone's nominal
 speed"; $01–$FF is "modifier value added to nominal speed" [4]. The Boot ROM
-always writes 0 [3] (`TWGRD`). The family page additionally records the speed
-byte's use as a host-visible busy flag around the $84 call command — the host
-writes $FF, issues the call, and polls the byte back to 0 ([lisa.md](lisa.md)
-§13.2).
+always writes 0 [3] (`TWGRD`). The speed byte is also used as a host-visible busy
+flag around the $84 call command — the host writes $FF, issues the call, and
+polls the byte back to 0 (*unverified*: which software does this is not
+recorded).
 
 ### 2.2.1 ERRSTAT — result codes
 
@@ -454,7 +454,7 @@ executing a macro command" [1] §6.3.1 p. 6-32b. The idle loop spins the
 pass ≈ 10 µs each; the high byte in units of ~2/3 s), and acts at the
 boundaries [4] (`LOOP`); [1] §6.3.1:
 
-- **When the two low bytes reach zero (~once per second)**: sample the drives'
+- **When the two low bytes reach zero (approximately once each 2/3 second, [1] §6.3.1)**: sample the drives'
   status. The check is deliberately infrequent — "it takes time and blocks any
   response to the 68000 while it is executing. It also involves turning on the
   phi0 line to the disk motor, which causes noise" [1] §6.3.1.
@@ -1022,9 +1022,8 @@ shipped programs above:
 - **A $84 call to $1FFB resets the coprocessor** — the firmware's own note on
   the call-address field [4]; the reset entry is the cold-start vector at the
   top of the program ROM.
-- **The speed byte is also a busy flag.** Around the $84 call the family page
-  records the host writing $FF to the speed byte, issuing the call, and
-  polling the byte back to 0 for completion ([lisa.md](lisa.md) §13.2).
+- **The speed byte is also a busy flag** around the $84 call (§2.2;
+  *unverified*).
 - **$88 and $89 are one-way doors.** WAIT IN ROM returns only via the $69/$96
   sequence on the GoByte address, and GO AWAY never returns at all — "cannot
   be stopped without resetting the Lisa" [1] §6.3.2. The boot ROM uses $89
