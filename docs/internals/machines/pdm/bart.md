@@ -15,30 +15,20 @@ and `_HWPriv` selector 12 are the behavioral oracle.  Hardware reference:
 [bart.md](../../../reference/machines/pdm/bart.md), cited by section
 below.
 
-## Topology — the slots are `$C`/`$D`/`$E`
+## Topology — the slots are `$B`/`$C`/`$D`
 
 (Reference: [bart.md](../../../reference/machines/pdm/bart.md) §1.4 for
-the slot-numbering question.)
+the slot numbering.)
 
-The 7100 and 8100 carry three NuBus connectors, numbered **`$C`, `$D`,
-`$E`** — the widely repeated numbering, and the one the *software* uses.
-That is what matters: the slot number selects the address window a card
+The 7100 and 8100 carry three NuBus connectors, slots **`$B`, `$C`,
+`$D`**, labelled NuBus Slot B, C and D on the board (051-0333 rev A sheet
+22, J11/J12/J13).  The slot number selects the address window a card
 answers in, the sResource the Slot Manager enumerates, and the pseudo-VIA2
-interrupt bit the OS enables.
-
-This file previously documented `$B`/`$C`/`$D`, taken from the schematic
-silkscreen (051-0333 rev A sheet 22, where the 96-pin connectors J11/J12/J13
-are labelled NuBus Slot B, C and D).  That is a board-level label, not the
-slot ID software uses.  Measured on the shipping ROM: a booted 8100 enables
-slot-interrupt bits `$38` — bits 3/4/5, which under the `bit = slot - 9`
-numbering are `$C`/`$D`/`$E` — always those three, whichever connector holds
-a card, with bit 6 the built-in video VBL.  The ROM's own PDM slot-interrupt
-path masks the slot bits with `$78` (bits 3–6), agreeing.  A card seated
-in `$B` landed on bit 2, which nothing enables and nothing services: its
-`/NMRQ` latched and stayed latched forever, the Slot Manager never ran that
-slot's VBL task queue, and with the card as the main screen the cursor stopped
-moving.  BART still *decodes* a `$B` window; nothing answers there, so an
-access faults like any other empty slot.
+interrupt bit: bit = slot - 9, so bits 2/3/4, each with its own enable
+in the slot IER (writable mask `$7C`, `$7E` on the 9150 with its slot-`$A`
+bit 1).  `$E` (bit 5) is the PDS video pseudo-slot: BART decodes its
+standard window, but it is not a connector, so an access there faults like
+any other empty slot.
 
 `pm7100.c` / `pm8100.c` declare the three sockets; `pm6100.c` declares
 none.  Which cards fit a socket is computed from the card registry, not

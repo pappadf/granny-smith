@@ -3,11 +3,13 @@
 
 // dsp.c
 // The AV family's DSP3210 — see dsp.h.  Execution model: the DSP runs in
-// burst events on the one scheduler queue; `ratio_x256` converts elapsed
-// main-CPU cycles into a DSP instruction budget (aux_freq / (4 CKI × main_freq), carry
-// kept exact), a 4096-cycle quantum re-arms while the core is runnable,
-// and an idle core (held in reset, or parked in waiti with nothing
-// pending) costs zero events until a kick.
+// burst events on the one scheduler queue; the rational step
+// `step_num / step_den` (= aux_freq / (4 CKI × main_freq)) converts elapsed
+// main-CPU cycles into a DSP instruction budget, its remainder carried, so
+// the long-run instruction rate is the DSP clock's exactly; a 4096-cycle
+// quantum re-arms while the core is runnable, and an idle core (held in
+// reset, or parked in waiti with nothing pending) costs zero events until a
+// kick, and banks no budget while parked.
 //
 // Board wiring (docs/internals/machines/av/dsp.md):
 //   * bus hooks — guest-physical through the page table (the PSC-DMA
@@ -18,7 +20,9 @@
 //     'xbus' crash dump.
 //   * dspOverRun → reset lifecycle: $83 holds (state clear), $01 releases
 //     (fetch from external physical 0 — the 7-word bootstrap), $81
-//     re-holds.  pdspResetEn is an arm interlock, not power management.
+//     re-holds.  pdspResetEn (bit 1) is written with the hold; it enables
+//     the frame-overrun logic's own reset of the DSP (category three of the
+//     developer note's frame overruns), which this model does not drive.
 //   * DSP→host doorbell: the kernel's per-message BIO0 toggle latches PSC
 //     L5 bit 0; the RTM's DSPhndlr acks L5IR
 //     itself.
@@ -60,8 +64,9 @@ struct av_dsp {
     uint8_t started; // the RTM released the DSP at least once
     uint8_t burst_armed; // burst event scheduled
     uint8_t overrun_bits; // last dspOverRun latch value seen
-    uint32_t ratio_x256; // DSP instructions per main cycle, x256
-    uint32_t carry_x256; // sub-instruction budget remainder
+    uint32_t step_num; // DSP instructions per main cycle = step_num / step_den
+    uint32_t step_den;
+    uint64_t carry; // budget remainder, in units of 1/step_den instruction
     uint64_t last_burst_cycles; // cycle stamp of the previous burst
 
     // --- pointers (not checkpointed) ---
@@ -154,9 +159,18 @@ static void av_dsp_bio_transition(void *ctx, uint8_t old_pins, uint8_t new_pins)
 // ============================================================
 
 // Arm (or leave armed) the burst event `cycles` main-CPU cycles from now.
+// Arming a PARKED core (no burst since some earlier time) restarts its
+// budget clock: the time it spent parked retired nothing and must not be
+// granted as budget at the wake.  A re-arm from the burst itself stamped
+// the clock at that burst, so it is left alone (and keeps its carry).
 static void av_dsp_arm(av_dsp_t *d, uint64_t cycles) {
     if (d->burst_armed)
         return;
+    uint64_t now = scheduler_cpu_cycles(d->cfg->scheduler);
+    if (now != d->last_burst_cycles) {
+        d->last_burst_cycles = now;
+        d->carry = 0;
+    }
     d->burst_armed = 1;
     scheduler_new_cpu_event(d->cfg->scheduler, d->ev_burst, 0, cycles, 0);
 }
@@ -172,11 +186,15 @@ static void av_dsp_burst_event(void *source, uint64_t data) {
         return; // parked until the reset latch releases
     }
 
-    // Budget = elapsed main cycles × ratio, carry kept exact so the
-    // long-run instruction rate matches the DSP clock.
-    uint64_t budget_x256 = (now - d->last_burst_cycles) * d->ratio_x256 + d->carry_x256;
-    uint32_t budget = (uint32_t)(budget_x256 >> 8);
-    d->carry_x256 = (uint32_t)(budget_x256 & 0xFF);
+    // Budget = elapsed main cycles × step_num / step_den, the remainder
+    // carried.  The elapsed time is clamped to two quanta as a backstop (a
+    // burst fires one quantum after the last, or one cycle after a wake).
+    uint64_t elapsed = now - d->last_burst_cycles;
+    if (elapsed > 2u * AV_DSP_QUANTUM)
+        elapsed = 2u * AV_DSP_QUANTUM;
+    uint64_t total = elapsed * d->step_num + d->carry;
+    uint32_t budget = (uint32_t)(total / d->step_den);
+    d->carry = total % d->step_den;
     d->last_burst_cycles = now;
 
     if (budget)
@@ -215,7 +233,7 @@ void av_dsp_overrun_write(av_dsp_t *d, uint8_t bits, uint8_t written) {
         d->reset_held = 0;
         dsp3210_reset(d->core, 0); // processor mode (straps 0)
         d->started = 1;
-        d->carry_x256 = 0;
+        d->carry = 0;
         d->last_burst_cycles = scheduler_cpu_cycles(d->cfg->scheduler);
         av_dsp_arm(d, 1);
         cpu_reschedule(d->cfg->scheduler);
@@ -545,7 +563,23 @@ static void dsp_life_save(void *self, checkpoint_t *cp) {
 static void dsp_life_load(void *self, checkpoint_t *cp) {
     av_dsp_load(self, cp);
 }
-static const object_life_t dsp_life = {.save = dsp_life_save, .load = dsp_life_load};
+// /RESET (and a power cycle): the PSC holds the DSP's reset pin, so the chip
+// goes back to its power-on state -- held until the real-time manager's first
+// release (av_dsp_overrun_write), its burst parked.
+static void dsp_life_reset(void *self) {
+    av_dsp_t *d = self;
+    remove_event(d->cfg->scheduler, d->ev_burst);
+    d->burst_armed = 0;
+    d->reset_held = 0;
+    d->started = 0;
+    d->overrun_bits = 0;
+    d->carry = 0;
+    d->last_burst_cycles = scheduler_cpu_cycles(d->cfg->scheduler);
+    dsp3210_reset(d->core, 0); // processor-mode straps
+}
+static bool dsp_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
+static const object_life_t dsp_life = {
+    .save = dsp_life_save, .load = dsp_life_load, .check = dsp_life_check, .reset = dsp_life_reset};
 static void *dsp_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -586,6 +620,19 @@ static void av_dsp_wire(av_dsp_t *d) {
     d->core->bio_ctx = d;
 }
 
+// The instruction step from the machine's clocks: the DSP clock from the
+// profile's aux_cpus entry (66.6667 MHz Cyclone / 55.5 MHz Tempest), 4 CKI
+// per instruction.  Board data, so a load recomputes it rather than trust
+// the file.
+static void av_dsp_set_step(av_dsp_t *d) {
+    const config_t *cfg = d->cfg;
+    uint32_t dsp_freq = 66666667;
+    if (cfg->machine->aux_cpus && cfg->machine->aux_cpus[0].name)
+        dsp_freq = cfg->machine->aux_cpus[0].freq;
+    d->step_num = dsp_freq;
+    d->step_den = 4u * cfg->machine->freq;
+}
+
 av_dsp_t *av_dsp_init(config_t *cfg) {
     av_dsp_t *d = calloc(1, sizeof(*d));
     if (!d)
@@ -597,12 +644,7 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
     }
     d->cfg = cfg;
 
-    // DSP clock from the profile's aux_cpus entry (66.6667 MHz Cyclone /
-    // 55.5 MHz Tempest); instructions take 4 CKI.
-    uint32_t dsp_freq = 66666667;
-    if (cfg->machine->aux_cpus && cfg->machine->aux_cpus[0].name)
-        dsp_freq = cfg->machine->aux_cpus[0].freq;
-    d->ratio_x256 = (uint32_t)(((uint64_t)dsp_freq * 256 + 2 * cfg->machine->freq) / (4ull * cfg->machine->freq));
+    av_dsp_set_step(d);
 
     dsp3210_init(d->core, NULL, 0);
     dsp3210_reset(d->core, 0); // processor-mode straps
@@ -613,7 +655,7 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
 
     d->object = object_attach_new(machine_object(), &av_dsp_class, d, "dsp", "DSP3210", OBJ_ORDER_DSP);
 
-    LOG_OBJ(d->object, 2, "DSP3210 init (%u Hz, ratio_x256=%u)", dsp_freq, d->ratio_x256);
+    LOG_OBJ(d->object, 2, "DSP3210 init (%u/%u instructions per cycle)", d->step_num, d->step_den);
     return d;
 }
 
@@ -623,6 +665,9 @@ void av_dsp_load(av_dsp_t *d, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, d, av_dsp_t);
     system_read_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
     av_dsp_wire(d);
+    av_dsp_set_step(d);
+    if (d->carry >= d->step_den)
+        d->carry = 0;
 }
 
 void av_dsp_delete(av_dsp_t *d) {
@@ -644,4 +689,10 @@ void av_dsp_checkpoint(av_dsp_t *d, checkpoint_t *cp) {
 
 void av_dsp_connect(av_dsp_t *d, av_psc_t *psc) {
     d->psc = psc;
+}
+
+static bool dsp_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {av_dsp_t_cp_prefix, DSP3210_CHECKPOINT_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }

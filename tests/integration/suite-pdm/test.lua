@@ -16,6 +16,9 @@ local run_pdm_75
 --                the Slot Manager, its own video driver runs, and the OS
 --                carries it as a second screen while the built-in video
 --                keeps the menu bar.  The BART acceptance row.
+--   8100-75-24ac-slot-b  pm8100 x 7.5, the 24AC in slot $B as the only
+--                screen: its slot interrupt (bit 2) is enabled and serviced,
+--                so the cursor task in its slot queue runs.
 --   pdm-nubus-empty  pm8100, ROM only, no card in any socket: the three
 --                sockets enumerate as EMPTY and the ROM still reaches its
 --                gray desktop.  Boot-media-free, so it is cheap; it guards
@@ -175,8 +178,8 @@ local function row_8100_75_24ac()
     -- The empty sockets either side of it are still empty — what an
     -- unpopulated BART window must look like, to us and to the Slot
     -- Manager alike.
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[11].card.name end), "slot B is populated")
     assert(not gs.ok(function() return machine.board.nubus_bridge.slot[13].card.name end), "slot D is populated")
-    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[14].card.name end), "slot E is populated")
 
     -- The OS drove the card: geometry and depth come from its driver.
     assert(machine.board.nubus_bridge.slot[12].card.framebuffer.base == 0xFC000000, "slot C framebuffer base != 0xFC000000")
@@ -199,6 +202,27 @@ local function row_8100_75_24ac()
     mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "24ac", "nubus slot C hd-boot")
     mac.report_perf("suite-pdm/pm8100-75-24ac", machine.scheduler.instr_count)
+end
+
+-- ---- 8100-75-24ac-slot-b ----------------------------------------------------
+-- A 24AC in the first connector, slot $B, as the ONLY screen (monitor=none).
+-- The card's slot interrupt is on pseudo-VIA2 slot bit 2; the cursor VBL
+-- task lives in that slot's queue, so it only runs when the bit's enable
+-- holds.  A global mouse move sets CrsrNew and the task clears it: if the
+-- slot interrupt is never serviced, CrsrNew stays set and the cursor freezes.
+local function row_8100_75_24ac_slot_b()
+    machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, monitor = "none", slots = "11=display_card_24ac,rom=substitute"}
+    run_pdm_75("pm8100", 0)
+    local c = machine.board.nubus_bridge.slot[11].card
+    assert(c.name == "Macintosh Display Card 24AC (substitute ROM)", "slot B card != 24AC")
+    assert(c.framebuffer.base == 0xFB000000, "slot B framebuffer base != 0xFB000000")
+    assert((machine.board.amic.slot_ier & 0x04) ~= 0, "slot B interrupt enable (bit 2) not set by the ROM")
+    for i, xy in ipairs({{200, 200}, {300, 250}, {250, 150}}) do
+        machine.input.mouse.move(xy[1], xy[2], "global")
+        mac.wait_cursor(30)
+        assert(machine.debug.mac.globals.read("CrsrNew") == 0, F"move ${i}: CrsrNew stuck (slot B interrupt not serviced)")
+    end
+    mac.report_row("7.5", "24ac", "nubus slot B main-screen cursor")
 end
 
 -- ---- pdm-nubus-empty --------------------------------------------------------
@@ -235,16 +259,13 @@ local function row_pdm_nubus_empty()
     -- LocalTalk networking keeps MACE as a stub.
     assert(machine.memory.peek.b(0x50F08000) == 0, "pdm: Ethernet ID PROM window should read 0, not float")
     assert(machine.memory.peek.b(0x50F0A000) == 0, "pdm: MACE window should read 0, not float")
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[11].card.name end), "slot B is populated")
     assert(not gs.ok(function() return machine.board.nubus_bridge.slot[13].card.name end), "slot D is populated")
-    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[14].card.name end), "slot E is populated")
-    -- The connectors are $C/$D/$E, and $B is NOT one of them.  This is not
-    -- cosmetic: the pseudo-VIA2 slot bit is `slot - 9`, so a socket at $B
-    -- would land on bit 2 — which the OS never enables and never services,
-    -- leaving that card's /NMRQ latched forever and its slot VBL tasks
-    -- (the cursor task, when the card is the main screen) never run.  A boot
-    -- document can only seat a card in a declared socket, so a $B socket
-    -- would make this boot succeed.
-    assert(not gs.truthy(function() return machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "11=display_card_24ac"} end), "slot B is declared a socket; the connectors are C/D/E (see pm8100.c)")
+    -- The connectors are $B/$C/$D (pseudo-VIA2 slot bit = slot - 9, bits
+    -- 2/3/4, each with its own enable); $E is the PDS video pseudo-slot,
+    -- decoded by BART but not a socket.  A boot document can only seat a
+    -- card in a declared socket, so a $E socket would make this boot succeed.
+    assert(not gs.truthy(function() return machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "14=display_card_24ac"} end), "slot $E is declared a socket; the connectors are B/C/D (see pdm.c)")
     -- Chip init, the slot scan, and on to the "insert disk" gray desktop.
     machine.scheduler.run(360000000)
     while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
@@ -524,6 +545,14 @@ if mac.row_on("8100-75-24ac") then
         mac.row("8100-75-24ac", row_8100_75_24ac)
     else
         echo("skip: 8100-75-24ac (7.5 prepared image not fetched)")
+    end
+end
+
+if mac.row_on("8100-75-24ac-slot-b") then
+    if mac.have_media(hd_75) then
+        mac.row("8100-75-24ac-slot-b", row_8100_75_24ac_slot_b)
+    else
+        echo("skip: 8100-75-24ac-slot-b (7.5 prepared image not fetched)")
     end
 end
 

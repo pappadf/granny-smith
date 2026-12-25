@@ -70,12 +70,14 @@ after **every** flag/enable write:
   connection — see bart.md); VBL (bit 6) is the only
   software-clearable bit (write `$40`).  The device bank aggregates
   SCSI/FDC/any-slot levels gated by set/clear-convention IERs (writable
-  masks `$78` slot / `$7B` device — bit 6 is the 8100's fast-SCSI-B
+  masks: slot = the board's slot lines | VBL, `$7C` or `$7E` with the
+  9150's slot `$A`; device `$7B` — bit 6 is the 8100's fast-SCSI-B
   enable).
 - **VBL**: a free-running raster event asserts the slot IFR VBL
-  flag (drives bit 6 LOW) every frame at 66⅔ Hz — the Hi-Res 640×480
-  mode's field rate, an exact cycle count (freq×3/200) on every PDM
-  clock.  This resolves the polarity question empirically:
+  flag (drives bit 6 LOW) every frame at the strapped monitor's refresh
+  — 66⅔ Hz for the Hi-Res 640×480 (an exact cycle count, freq×3/200, on
+  every PDM clock), 75 Hz for the 15" Portrait, 60.15 Hz for the 12" RGB.
+  This resolves the polarity question empirically:
   the ROM's `SonoraWaitVSync` clears the flag with a `$40` write and then
   spins until bit 6 **reads 0**, so assertion is active-low — and without
   the raster that spin is exactly where the boot hangs.  The enable bit

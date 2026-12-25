@@ -335,6 +335,22 @@ uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram, (void)addr;
     return NULL;
 }
+// The DBDMA port resolves through the page table: no host page here.
+page_entry_t *memory_phys_page(uint32_t page) {
+    (void)page;
+    return NULL;
+}
+uint8_t *memory_phys_host(uint32_t phys, bool *writable) {
+    (void)phys;
+    if (writable)
+        *writable = false;
+    return NULL;
+}
+// The ESCC's per-channel interrupt lines: both channels while it asserts.
+unsigned scc_irq_channels(const scc_t *scc) {
+    (void)scc;
+    return 3u;
+}
 void memory_host_written(const uint8_t *host, uint32_t len) {
     (void)host, (void)len;
 }

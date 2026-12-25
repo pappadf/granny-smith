@@ -749,7 +749,9 @@ Three properties, all of them silent when wrong:
 * **There are two keyswitches.** The rear one gates power and the sliding
   logic-board drawer and is a power-on precondition; the front
   three-position one is what software reads, in Board Register 1 bits 13/14.
-  Both default to LOCKED (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
+  The rear key is locked (a power-on precondition); the front one
+  defaults to unlocked, the normal running position
+  (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
 
 ### The front-panel LCD, and why it is built first
 

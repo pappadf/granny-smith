@@ -140,8 +140,8 @@ struct object;
 
 // === Per-model board descriptor =============================================
 typedef struct gossamer_board_desc {
-    // The board-identification halfword at $FF000004 (machine-
-    // halfword the boot program decodes): bit 15 = SWIM3 floppy (clear = PC MFDC),
+    // The board-identification halfword at $FF000004, which the boot
+    // program decodes: bit 15 = SWIM3 floppy (clear = PC MFDC),
     // bit 14 clear = burst-capable ROM, bits 13-8 = PCI PRSNT# pairs (all
     // ones when the slots are empty), bits 7-5 = processor-module ID (the
     // index into the boot program's L2CR table), bit 4 = 1 unless an
@@ -234,7 +234,6 @@ typedef struct gos_heathrow {
     // --- As built: outside the block ---------------------------------------
     struct ppc *cpu; // whose external interrupt it drives
     memory_map_t *map; // the RAM its DMA masters reach
-    uint32_t ram_size;
     // Its cells (typed pointers to its children): the PowerPC core's
     // low-speed chips the root moves under it, the DBDMA engine, the
     // SuperDrive and its SWIM3 with its channel-1 port, the MESH bus, the
@@ -271,7 +270,9 @@ typedef struct gos_tda7433 {
 // machine.board.grackle.heathrow.cuda.i2c: the bus's byte pointer (its
 // block) and the devices on it (its children).
 typedef struct gos_i2c {
-    uint8_t ptr; // current EEPROM byte pointer (last subaddress)
+    // Each EEPROM's own address counter (the DIMMs' SPDs, then the PERCH
+    // ID): set by a subaddress, advanced by every byte read.
+    uint8_t ptr[GOS_DIMMS + 1];
     gos_dimm_t *dimm[GOS_DIMMS];
     gos_perch_t *perch;
     gos_tda7433_t *tda7433;
@@ -450,5 +451,18 @@ void gos_ata_write32(gos_ata_t *a, uint32_t off, uint32_t value);
 uint8_t gos_ata_peek8(gos_ata_t *a, uint32_t off);
 uint16_t gos_ata_peek16(gos_ata_t *a, uint32_t off);
 uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off);
+
+// What both G3 profiles (pmg3dt, pmg3mt) carry identically: the 750 on
+// the architected split-BAT MMU (MPC750UM §5), a 32-bit bus, 64 MB of the
+// three DIMM slots' 768 MB, the 4 MB ROM ($78F57389 / $79D68D63), the
+// board's storage, slots and built-in video, LocalTalk, one SuperDrive.
+// A model file includes of_nvram.h and slot_tables.h for the names.
+#define GOSSAMER_PROFILE_COMMON                                                                                        \
+    .cpu_model = CPU_MODEL_PPC750, .mmu_kind = MMU_PPC_604, .address_bits = 32, .ram_default = 0x4000000,              \
+    .ram_max = 0x30000000, .rom_size = 0x400000, .ram_options = gossamer_ram_options_kb, .storage = gossamer_storage,  \
+    .default_storage = gossamer_default_storage, .appletalk = true, .builtin_video = &gossamer_builtin_video,          \
+    .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .floppy_slots = mac_floppy_slots_1hd,                               \
+    .floppy_path = "machine.board.grackle.heathrow.floppy", .pci_slots = gossamer_pci_slots,                           \
+    .pci_bus_places = gossamer_pci_bus_places, .family = &gossamer_family, .of_nvram_check = of_nvram_check_g3
 
 #endif // GS_MACHINES_GOSSAMER_H

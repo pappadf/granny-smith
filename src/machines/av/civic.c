@@ -11,13 +11,15 @@
 //   * computed slots: VBLInt (live flag), VDCInt (constant 1 = idle,
 //     active-low), SyncClr (reads inverted), ReadSense (monitor sense),
 //     CntTest (side-effect-free settle delay, reads 0), CurLine (0)
-//   * monitor sense: a static Hi-Res 640x480 monitor (indexed code 6) — a
+//   * monitor sense: the strapped monitor's code (Hi-Res 640x480 = 6) — a
 //     line reads low when the monitor ties it low (code bit 0) or the host
-//     drives it (Sense0-2 = 1); the same static answer serves the ROM's
-//     extended tie-matrix probe
-//   * VBL: a 60.15 Hz scheduler event; when the timing generator and
-//     VBLEnb are on it latches VBLInt and asserts PSC-VIA2 SInt bit 6
-//     (active low) — the ack is the driver's VBLClr 0-then-1 dance
+//     drives it: Sense2 = 1 pulls A, Sense1 = 1 pulls B, Sense0 = 0 pulls C
+//     (the idle pattern is Sense0 = 1); the same static answer serves the
+//     ROM's extended tie-matrix probe
+//   * VBL: a scheduler event at the strapped monitor's refresh (66.67 Hz for
+//     the Hi-Res); while the timing generator is on it latches VBLInt, and
+//     with VBLEnb set it asserts PSC-VIA2 SInt bit 6 (active low) — the ack
+//     is the driver's VBLClr 0-then-1 dance
 //   * display: geometry fixed by the Hi-Res mode (640x480); depth from
 //     Sebastian's PCBR depth code; sub-8bpp CLUT entries live at the
 //     documented start/skip positions inside the 256-entry bank
@@ -74,10 +76,11 @@ LOG_CLASS(civic, .role = "display");
 #define SLOT_CURLINE   (0x6C0u >> 2) // 12 bits, R/O
 #define AV_CIVIC_SLOTS (0x700u >> 2)
 
-// 60.15 Hz frame cadence -- the machine's own retrace rate, from the one
-// place that number lives (scheduler.h).  CIVIC's timing generator is not
-// programmed with a mode line here, so this IS its refresh.
-#define AV_CIVIC_FRAME_NS MAC_VBL_PERIOD_NS
+// The frame cadence is the strapped monitor's vertical refresh (CIVIC's
+// timing generator is not programmed from a mode line here); with nothing
+// connected it falls back to the machine's 60.15 Hz retrace rate.  On this
+// family that 60.15 Hz tick is a separate source (VIA1 CA1, PSC L6 bit 0).
+static uint64_t civic_frame_ns(const av_civic_t *cv);
 
 struct av_civic {
     // --- plain data (checkpointed up to the first pointer field) ---
@@ -104,6 +107,7 @@ struct av_civic {
     // The monitor strapped on the sense lines (the build's built-in
     // monitor): 6 = Hi-Res 640x480, 7 = nothing connected.
     uint8_t sense;
+    uint64_t frame_ns; // the frame period, from the strapped monitor (civic_frame_ns)
     uint8_t *vram; // 2 MB, host-owned
     uint8_t *compose; // 640x480 XRGB scanout while the video-in overlay is on
     display_t display;
@@ -119,11 +123,13 @@ struct av_civic {
 // Monitor sense
 // ============================================================
 // Line i (0 = C, 1 = B, 2 = A) reads LOW when the static monitor code has
-// the bit clear or the host drives the line (SenseN = 1).  ReadSense
-// returns the three line states as bits 0-2 — the reset-state read of an
-// idle Hi-Res monitor yields the indexed code 6 directly.
+// the bit clear or the host drives the line.  The ROM's patterns fix the
+// polarity: idle is Sense2/1/0 = 0/0/1, drive A = 1/0/1, drive B = 0/1/1,
+// drive C = 0/0/0 -- so Sense2 = 1 and Sense1 = 1 pull A and B, and
+// Sense0 = 0 pulls C.  ReadSense returns the three line states as bits
+// 0-2 — the idle read of a Hi-Res monitor yields the indexed code 6.
 static uint8_t civic_sense_lines(av_civic_t *cv) {
-    uint8_t drive = (uint8_t)((cv->slot[SLOT_SENSE0] ? 1u : 0) | (cv->slot[SLOT_SENSE1] ? 2u : 0) |
+    uint8_t drive = (uint8_t)((cv->slot[SLOT_SENSE0] ? 0 : 1u) | (cv->slot[SLOT_SENSE1] ? 2u : 0) |
                               (cv->slot[SLOT_SENSE2] ? 4u : 0));
     uint8_t lines = 0;
     for (int i = 0; i < 3; i++) {
@@ -184,32 +190,53 @@ static bool civic_overlay_active(av_civic_t *cv) {
     return (cv->seb_pcbr & 0x90) == 0x90; // fCivicVidInEnb + fCivicVidInOvly
 }
 
-// One graphics pixel of the current mode as XRGB bytes (out[0] unused).
-static void civic_gr_pixel(av_civic_t *cv, const uint8_t *bits, uint32_t stride, int code, int x, int y, uint8_t *out) {
+// 5-bit colour component to 8 bits (v * 255 / 31), for the 1-5-5-5 pixels.
+static uint8_t k5to8[32];
+
+static void civic_init_5to8(void) {
+    for (int v = 0; v < 32; v++)
+        k5to8[v] = (uint8_t)(v * 255 / 31);
+}
+
+// One row of the graphics plane into `out` (XRGB, `width` pixels), the depth
+// decided once per row rather than per pixel.
+static void civic_gr_row(const av_civic_t *cv, const uint8_t *src, int code, uint32_t width, uint8_t *out) {
     if (code <= 3) { // 1/2/4/8 bpp through the derived CLUT
-        int bpp = 1 << code;
-        int per = 8 / bpp;
-        uint8_t byte = bits[(size_t)y * stride + (size_t)(x / per)];
-        int shift = 8 - bpp * ((x % per) + 1);
-        rgba8_t e = cv->disp_clut[(byte >> shift) & ((1 << bpp) - 1)];
-        out[1] = e.r;
-        out[2] = e.g;
-        out[3] = e.b;
+        unsigned bpp = 1u << code, per = 8u / bpp, mask = (1u << bpp) - 1u;
+        for (uint32_t x = 0; x < width; x += per) {
+            uint8_t byte = src[x / per];
+            for (unsigned k = 0; k < per && x + k < width; k++) {
+                rgba8_t e = cv->disp_clut[(byte >> (8u - bpp * (k + 1u))) & mask];
+                uint8_t *o = out + (size_t)(x + k) * 4;
+                o[0] = 0;
+                o[1] = e.r;
+                o[2] = e.g;
+                o[3] = e.b;
+            }
+        }
     } else if (code == 4) { // 16 bpp 1-5-5-5, big-endian
-        const uint8_t *p = bits + (size_t)y * stride + (size_t)x * 2;
-        uint16_t v = RD_BE16(p);
-        out[1] = (uint8_t)(((v >> 10) & 31) * 255 / 31);
-        out[2] = (uint8_t)(((v >> 5) & 31) * 255 / 31);
-        out[3] = (uint8_t)((v & 31) * 255 / 31);
+        for (uint32_t x = 0; x < width; x++) {
+            uint16_t v = RD_BE16(src + (size_t)x * 2);
+            uint8_t *o = out + (size_t)x * 4;
+            o[0] = 0;
+            o[1] = k5to8[(v >> 10) & 31];
+            o[2] = k5to8[(v >> 5) & 31];
+            o[3] = k5to8[v & 31];
+        }
     } else { // 32 bpp XRGB
-        const uint8_t *p = bits + (size_t)y * stride + (size_t)x * 4;
-        out[1] = p[1];
-        out[2] = p[2];
-        out[3] = p[3];
+        for (uint32_t x = 0; x < width; x++) {
+            const uint8_t *p = src + (size_t)x * 4;
+            uint8_t *o = out + (size_t)x * 4;
+            o[0] = 0;
+            o[1] = p[1];
+            o[2] = p[2];
+            o[3] = p[3];
+        }
     }
 }
 
-// Rebuild the composed frame: graphics underlay + the video-in window.
+// Rebuild the composed frame: graphics underlay + the video-in window,
+// converted a row at a time with the window clipped per row.
 static void civic_compose(av_civic_t *cv) {
     if (!cv->compose || cv->blanked)
         return; // held blanked, `compose` is serving as the black raster
@@ -245,36 +272,34 @@ static void civic_compose(av_civic_t *cv) {
     int top = ((int)civic_get(cv, SLOT_VINVAL, 12) - val) >> 1;
     int bottom = ((int)civic_get(cv, SLOT_VINVFP, 12) - val) >> 1;
     uint32_t vid_stride = cv->slot[SLOT_VIDINSIZE] ? 1536u : 1024u;
+    // The window's columns on screen.
+    int x0 = left < 0 ? 0 : left;
+    int x1 = right > (int)width ? (int)width : right;
 
     for (int y = 0; y < (int)height; y++) {
         uint8_t *row = cv->compose + (size_t)y * width * 4;
-        bool vrow = y >= top && y < bottom;
-        const uint8_t *vsrc = NULL;
-        if (vrow) {
-            uint32_t voff = 0x100800u + (uint32_t)(y - top) * vid_stride;
-            if (voff + (vi16 ? (uint32_t)(right - left) * 2u : (uint32_t)(right - left)) <= AV_CIVIC_VRAM_SIZE)
-                vsrc = cv->vram + voff;
-        }
-        for (int x = 0; x < (int)width; x++) {
+        if (gr)
+            civic_gr_row(cv, gr + (size_t)y * gr_stride, code, width, row);
+        else
+            memset(row, 0, (size_t)width * 4);
+        if (y < top || y >= bottom || x0 >= x1)
+            continue;
+        uint32_t voff = 0x100800u + (uint32_t)(y - top) * vid_stride;
+        if (voff + (vi16 ? (uint32_t)(right - left) * 2u : (uint32_t)(right - left)) > AV_CIVIC_VRAM_SIZE)
+            continue;
+        const uint8_t *vsrc = cv->vram + voff;
+        for (int x = x0; x < x1; x++) {
             uint8_t *out = row + (size_t)x * 4;
-            out[0] = 0;
-            if (vsrc && x >= left && x < right) {
-                if (vi16) { // 1-5-5-5 from the capture buffer
-                    const uint8_t *p = vsrc + (size_t)(x - left) * 2;
-                    uint16_t v = RD_BE16(p);
-                    out[1] = (uint8_t)(((v >> 10) & 31) * 255 / 31);
-                    out[2] = (uint8_t)(((v >> 5) & 31) * 255 / 31);
-                    out[3] = (uint8_t)((v & 31) * 255 / 31);
-                } else { // 8-bit greyscale capture
-                    uint8_t v = vsrc[x - left];
-                    out[1] = v;
-                    out[2] = v;
-                    out[3] = v;
-                }
-            } else if (gr) {
-                civic_gr_pixel(cv, gr, gr_stride, code, x, y, out);
-            } else {
-                out[1] = out[2] = out[3] = 0;
+            if (vi16) { // 1-5-5-5 from the capture buffer
+                uint16_t v = RD_BE16(vsrc + (size_t)(x - left) * 2);
+                out[1] = k5to8[(v >> 10) & 31];
+                out[2] = k5to8[(v >> 5) & 31];
+                out[3] = k5to8[v & 31];
+            } else { // 8-bit greyscale capture
+                uint8_t v = vsrc[x - left];
+                out[1] = v;
+                out[2] = v;
+                out[3] = v;
             }
         }
     }
@@ -391,8 +416,11 @@ static void civic_update_display(av_civic_t *cv) {
 // Slot Manager queue (CIVIC's handler checks VBLInt, the vdig's checks
 // VDCInt), so the line is the OR of the two latches with independent acks.
 
+// VBLEnb gates the slot line, not the VBLInt flag: the video driver
+// disables its interrupt by clearing VBLEnb and then still waits on VBLInt
+// (around every CLUT and depth change) with no exit.
 static void civic_update_slot_line(av_civic_t *cv) {
-    av_psc_slot_source(cv->psc, AV_PSC_SINT_VBL, cv->vbl_flag || cv->vdc_flag);
+    av_psc_slot_source(cv->psc, AV_PSC_SINT_VBL, (cv->vbl_flag && cv->slot[SLOT_VBLENB]) || cv->vdc_flag);
 }
 
 static void civic_set_vbl(av_civic_t *cv, bool active) {
@@ -403,14 +431,18 @@ static void civic_set_vbl(av_civic_t *cv, bool active) {
 static void civic_frame_event(void *source, uint64_t data) {
     (void)data;
     av_civic_t *cv = (av_civic_t *)source;
-    if (cv->slot[SLOT_ENABLE] && cv->slot[SLOT_VBLENB] && cv->vbl_armed)
+    if (cv->slot[SLOT_ENABLE] && cv->vbl_armed)
         civic_set_vbl(cv, true);
     // Refresh the composed overlay frame while video-in is being shown.
     if (civic_overlay_active(cv))
         civic_compose(cv);
     // The framebuffer may have changed; nudge the renderer each frame.
     cv->display.fb_dirty = true;
-    scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, AV_CIVIC_FRAME_NS);
+    scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, civic_frame_ns(cv));
+}
+
+static uint64_t civic_frame_ns(const av_civic_t *cv) {
+    return cv->frame_ns;
 }
 
 // ============================================================
@@ -471,6 +503,9 @@ static void civic_slot_write(av_civic_t *cv, uint32_t off, uint8_t value) {
         } else {
             cv->vdc_armed = true;
         }
+        break;
+    case SLOT_VBLENB:
+        civic_update_slot_line(cv); // a latched VBLInt reaches the line now
         break;
     case SLOT_VDCCLK:
         // The capture-engine gate (1 = clock off); the digitizer model
@@ -704,7 +739,18 @@ av_civic_t *av_civic_init(config_t *cfg, uint8_t sense) {
     // Power-on state: the VDC clock gate reads 1 (clock OFF) so the frame
     // engine is parked until the digitizer starts it.
     cv->slot[SLOT_VDCCLK] = 1;
+    cv->slot[SLOT_SENSE0] = 1; // the sense drivers idle: no line pulled
+    civic_init_5to8();
     cv->sense = sense;
+    // The monitor's refresh: 66.67 Hz (15.000 ms) for the Hi-Res, the 60.15 Hz
+    // machine rate when nothing is connected.
+    const display_timing_t *t = display_timing_for_sense(sense);
+    if (!t)
+        cv->frame_ns = MAC_VBL_PERIOD_NS;
+    else if (t->refresh_mhz == 66670u)
+        cv->frame_ns = 15000000u; // the developer note's frame interval
+    else
+        cv->frame_ns = (1000000000000ull + t->refresh_mhz / 2u) / t->refresh_mhz;
 
     civic_update_display(cv);
 
@@ -713,7 +759,7 @@ av_civic_t *av_civic_init(config_t *cfg, uint8_t sense) {
     cv->fb_node = (display_fb_node_t){.owner = cv, .resolve = civic_fb_resolve, .base = civic_fb_base};
     cv->video_node = display_attach_video_node(&cv->fb_node, "Video (CIVIC)");
 
-    LOG(2, "CIVIC init (Hi-Res 640x480 monitor, 2 MB VRAM)");
+    LOG(2, "CIVIC init (monitor sense %u, 2 MB VRAM)", sense);
     return cv;
 }
 
@@ -742,7 +788,7 @@ void av_civic_power_on(av_civic_t *cv) {
     display_blank_raster(&cv->display);
     cv->display.fb_dirty = true;
     if (!has_event(cv->cfg->scheduler, cv->ev_frame))
-        scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, AV_CIVIC_FRAME_NS);
+        scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, civic_frame_ns(cv));
 }
 
 void av_civic_connect(av_civic_t *cv, av_psc_t *psc, av_vdc_t *vdc) {

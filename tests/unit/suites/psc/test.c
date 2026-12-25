@@ -73,6 +73,13 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     s_cp_r += size;
 }
 
+// The block's .check reads record sizes; this suite never runs a restore
+// probe, so the stream's own check is not exercised here.
+bool checkpoint_check_record_sizes(checkpoint_t *checkpoint, const char *path, const uint64_t *sizes, int n) {
+    (void)checkpoint, (void)path, (void)sizes, (void)n;
+    return true;
+}
+
 // --- guest-physical memory: a flat 64 KB array ---
 static uint8_t s_mem[0x10000];
 
@@ -106,7 +113,7 @@ static void w8(uint32_t off, uint8_t v) {
 }
 
 static uint8_t r8(uint32_t off) {
-    return av_psc_reg_read(s_st.psc, off);
+    return av_psc_reg_read(s_st.psc, off, false);
 }
 
 static void w16(uint32_t off, uint16_t v) {

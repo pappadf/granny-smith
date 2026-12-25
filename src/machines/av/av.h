@@ -23,7 +23,8 @@
 //   * MUNI NuBus bridge latches; a 660AV without the NuBus adapter must
 //     bus-error on MUNI_Control so the ROM's TestForMUNI clears MUNIExists.
 //   * interrupts: VIA1→1, PSC-VIA2 window→2, MACE→3, PSC-L4→4, PSC-L5→5,
-//     PSC-L6→6, NMI→7, resolved through
+//     PSC-L6→6, NMI→7 (routed, but nothing asserts it: no programmer's
+//     switch is modelled), resolved through
 //     machine_irq_update with the family's own routing table.
 //   * NO VIA2 chip, no ASC, no SWIM, no SONIC, no IOPs — the PSC replaces
 //     them all (config_t.via2 stays NULL; the IPL-2 path is the PSC's

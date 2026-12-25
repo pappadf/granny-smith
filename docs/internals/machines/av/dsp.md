@@ -9,12 +9,14 @@ section below.
 
 ## Execution
 
-Burst events per the cores.md model: `ratio_x256` from the profile's
-`aux_cpus[0].freq` (66.6667 MHz Cyclone / 55.5 MHz Tempest, 4 CKI per
-instruction) over the main clock; quantum 4096 main cycles (~102 µs at
+Burst events per the cores.md model, with an exact rational step
+(`step_num / step_den`, the profile's `aux_cpus[0].freq` — 66.6667 MHz
+Cyclone / 55.5 MHz Tempest — over 4 CKI per instruction times the main
+clock, the remainder carried); quantum 4096 main cycles (~102 µs at
 40 MHz).  A parked core (reset, or waiti with nothing pending and the
 on-chip timer stopped) has no event; wake paths (`reset release, EXT1
-tick, timer`) re-arm at +1 cycle and `cpu_reschedule()`.
+tick, timer`) re-arm at +1 cycle and `cpu_reschedule()`, and restart the
+budget clock: time spent parked is not granted as budget at the wake.
 
 ## Board wiring
 
@@ -102,7 +104,7 @@ I/O penalty.  That gives the loop 144 ms on the 840AV and 189 ms on the 660AV;
 measured headless, the kernel answers after 95 ms and 126 ms.
 
 **Known limit — accelerated boot.**  The DSP's budget is per main-CPU
-*cycle* (`ratio_x256`), so under accelerated pacing the 68040 runs more
+*cycle* (the step), so under accelerated pacing the 68040 runs more
 instructions against the same DSP pace, and the RTM init's handshake
 with the kernel is lost: at a pinned 4x or 8x the kernel boots (0.5–1.1 M
 DSP instructions) and the host then gives up on it and holds it in reset

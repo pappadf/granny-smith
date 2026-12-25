@@ -106,10 +106,9 @@ On the 7100 and 8100 the three connectors are labeled on the 8100 schematic as *
 (J11), "NuBus Slot C" (J12) "NuBus Slot D" (J13)**, each with its NuBusID<3..0> straps, and the
 physical board order is B, D, C — the middle connector is slot $D [4] sheet 22 (*observed* on the
 drawing). This contradicts the often-repeated "$C/$D/$E" numbering for these machines: on the 7100
-and 8100, slot $E is the PDS video pseudo-slot, not a NuBus connector. But see §6.9: the slot
-interrupt enables the shipped OS actually raises cover a set that reads $C/$D/$E under the usual
-bit-to-slot mapping, and the tension between the connector labels and that observation is unresolved
-here.
+and 8100, slot $E is the PDS video pseudo-slot, not a NuBus connector. The slot-interrupt bank
+agrees: bits 2, 3 and 4 are slots $B, $C and $D, each with its own enable, and the shipped ROM
+enables bit 2 (§4.5).
 
 The 7100/66AV and 8100/80AV add one non-NuBus path through the slot area: the DAV connector on the
 AV card, which "lets NuBus cards... gain access to the audio and video signal streams of the Apple
@@ -477,8 +476,8 @@ low. The handler acknowledges the device, the device drops /NMRQ, and the flags 
 whose line asserts while its enable bit is clear latches forever: nothing polls the flag bank
 outside the interrupt path (*observed*: an enabled display card in slot $C alternates assertion and
 release once per frame for the whole of a System 7.5 session, ~989 assertions against ~870 releases
-in one boot, with the OS's slot enables reading $78 at $50F26012 — bits 3–6, i.e. slots $C/$D/$E
-plus the built-in VBL, under the bit-equals-slot-minus-9 mapping).
+in one boot, with the slot enables reading $7C at $50F26012 — bits 2–6, i.e. slots $B/$C/$D, the
+PDS pseudo-slot $E and the built-in VBL, under the bit-equals-slot-minus-9 mapping).
 
 ### 4.6 NuBus cacheability
 
@@ -578,22 +577,15 @@ the machine's only screen. A bridgeless 6100 skips the entire NuBus subsystem an
 8. **BART 21's register surface**: whether the per-slot cacheability calls or the slot-specific
    burst transactions are backed by registers beyond §2.6, and what else the new ROM touches in
    the $F0000000 window (the enhanced-ROM image is outside this evidence set).
-9. **Connector labels versus interrupt enables.** The schematic labels the connectors $B/$C/$D and
-   the ROM's machine tables list $B/$C/$D as the physical slots [4] sheet 22, [5]; but the slot
-   enables the shipped OS raises cover bits 3–5 — slots $C/$D/$E under the bit-equals-slot-minus-9
-   mapping — and bit 2 (slot $B) is never enabled or serviced in any observed boot (§4.5). Either
-   the AMIC flag bits are wired one slot later than the connector IDs, or the sheet-22 labels are
-   board silkscreen rather than slot IDs. Unresolved; both readings are consistent with the
-   observed dispatch of a card in slot $C.
-10. **The $3011 machine identity**: which hardware, if any, reports it from the ID register without
+9. **The $3011 machine identity**: which hardware, if any, reports it from the ID register without
     software promotion (§4.2), and what the "PDM in QFC" variant recorded in the ROM's machine
     tables at $A55A3011 [5] physically is.
-11. **NuBus-master reach into I/O space**: whether BART filters the processor I/O region from
+10. **NuBus-master reach into I/O space**: whether BART filters the processor I/O region from
     NuBus masters by decode, or the region simply does not answer them (§3.2).
-12. **Headless boot**: whether a 7100/8100 with nothing sensed on the built-in video port brings a
+11. **Headless boot**: whether a 7100/8100 with nothing sensed on the built-in video port brings a
     NuBus display card up as the boot screen in all OS versions, or only as the second screen in
     some (§4.7); the observation here covers one card under System 7.5.
-13. **BART 4's burst gating**: whether the per-slot burst bytes of §2.6 gate anything at all on
+12. **BART 4's burst gating**: whether the per-slot burst bytes of §2.6 gate anything at all on
     BART 4 silicon, or only become meaningful on BART 21 (§3.7).
 
 ## References

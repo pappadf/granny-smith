@@ -480,8 +480,9 @@ described in any Apple document, and what follows was established from what the 
 (*observed*; the mode bit's name, `ifMode1Clear`, survives from Apple's prototype equates [6]):
 
 - **Mode 0** — the power-on behavior, and the model MkLinux's driver was written against: the interrupt line to the CPU
-  is combinational, the OR of live levels and latched events, gated by the mask — `(events | levels) & mask` — and
-  events are cleared by explicit write-1-to-clear writes to InterruptClear [7].
+  follows the latched events, gated by the mask — `events & mask` — and events are cleared by explicit write-1-to-clear
+  writes to InterruptClear [7]. Live levels are not a term: unmasking a source whose level is already up neither sets
+  its event nor requests an interrupt, which is why the guests' drivers re-trigger such a source in software.
 - **Mode 1** — selected by a Clear write with bit 31 set, which is what the shipped kernel issues on every interrupt
   [5]: the line becomes an **output latch** asserted on any *change* of an enabled level source — assertion **or
   deassertion** — on an enabled event edge, or on unmasking an already-pending source; the bit-31 acknowledge clears the

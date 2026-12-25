@@ -303,7 +303,7 @@ static bool plat_in_vblank(tnt_platinum_t *p) {
         voff = 525u;
     }
     uint32_t line;
-    if (!tnt_fb_scan_line(&p->fb, plat_frame_ns(p), vtotal, &line))
+    if (!tnt_fb_scan_line(&p->fb, plat_frame_ns(p), vtotal, 0, &line))
         return false;
     return line < von || line >= voff;
 }
@@ -362,14 +362,15 @@ static uint32_t plat_sense_read(tnt_platinum_t *p) {
 // The register window
 // ============================================================
 
-static uint32_t plat_reg_read(tnt_platinum_t *p, unsigned idx) {
+// `peek`: an inspection, which must not acknowledge the VBL.
+static uint32_t plat_reg_read(tnt_platinum_t *p, unsigned idx, bool peek) {
     switch (idx) {
     case PR_SENSE:
         return plat_sense_read(p);
     case PR_STATUS:
         return (p->reg[idx] & ~PLAT_STATUS_VBL) | (plat_in_vblank(p) ? PLAT_STATUS_VBL : 0u);
     case PR_VBL_ACK:
-        if (p->vbl_pending) {
+        if (!peek && p->vbl_pending) {
             p->vbl_pending = 0;
             tnt_gc_set_source(p->gc, PLAT_INT_VBL, false);
         }
@@ -403,13 +404,14 @@ static void plat_reg_written(tnt_platinum_t *p, unsigned idx) {
 }
 
 // Byte read of the register window (offsets 0..$7FF), big-endian lanes.
-static uint8_t tnt_plat_read(tnt_platinum_t *p, uint32_t offset) {
+static uint8_t tnt_plat_read(tnt_platinum_t *p, uint32_t offset, bool peek) {
     if (offset >= TNT_PLAT_REGS * 0x10u) {
-        LOG_OBJ(p->object, 1, "read beyond the register file: +$%03X", offset);
+        if (!peek)
+            LOG_OBJ(p->object, 1, "read beyond the register file: +$%03X", offset);
         return 0;
     }
     uint32_t lane = offset & 0xFu;
-    uint32_t value = plat_reg_read(p, offset >> 4);
+    uint32_t value = plat_reg_read(p, offset >> 4, peek);
     uint8_t b = (lane < 4) ? be_lane8(value, lane) : 0;
     LOG_OBJ(p->object, 5, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(p->cpu));
     return b;
@@ -628,7 +630,10 @@ const tnt_dac_ops_t tnt_platinum_dac = {.read = plat_dac_read, .peek = plat_dac_
 
 // The register window at $F8000000: byte cycles, wider ones big-endian.
 static uint8_t plat_win_read8(void *ctx, uint32_t offset) {
-    return tnt_plat_read(ctx, offset);
+    return tnt_plat_read(ctx, offset, false);
+}
+static uint8_t plat_win_peek8(void *ctx, uint32_t offset) {
+    return tnt_plat_read(ctx, offset, true);
 }
 static void plat_win_write8(void *ctx, uint32_t offset, uint8_t value) {
     tnt_plat_write(ctx, offset, value);
@@ -645,12 +650,12 @@ static void plat_win_write8(void *ctx, uint32_t offset, uint8_t value) {
 static void plat_life_save(void *self, checkpoint_t *cp) {
     tnt_platinum_t *p = self;
     system_write_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
-    system_write_checkpoint_data(cp, p->fb.vram, TNT_VRAM_SIZE);
+    system_write_checkpoint_data(cp, p->fb.vram, p->vram_size); // the fitted VRAM only
 }
 static void plat_life_load(void *self, checkpoint_t *cp) {
     tnt_platinum_t *p = self;
     system_read_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
-    system_read_checkpoint_data(cp, p->fb.vram, TNT_VRAM_SIZE);
+    system_read_checkpoint_data(cp, p->fb.vram, p->vram_size);
     tnt_plat_remap(p);
     p->fb.stale = true;
 }
@@ -661,10 +666,11 @@ static void plat_life_load(void *self, checkpoint_t *cp) {
 static void plat_power_on(void *self) {
     plat_vbl_arm(self);
 }
-// The block: the registers, then the VRAM, each its size in this build
+// The block: the registers, then the fitted VRAM (its size is board data,
+// which the load reads the record against; any size passes here).
 static bool plat_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     (void)params, (void)facts;
-    const uint64_t sizes[] = {offsetof(tnt_platinum_t, bank_size), TNT_VRAM_SIZE};
+    const uint64_t sizes[] = {offsetof(tnt_platinum_t, bank_size), 0};
     return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
 static const object_life_t plat_life = {
@@ -691,7 +697,8 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
         return NULL;
     }
     p->ev_vbl = scheduler_new_event_type(p->fb.sched, p, "vbl", plat_vbl_event);
-    p->window = (memory_interface_t){.read_uint8 = plat_win_read8, .write_uint8 = plat_win_write8};
+    p->window = (memory_interface_t){
+        .read_uint8 = plat_win_read8, .write_uint8 = plat_win_write8, .peek_uint8 = plat_win_peek8};
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Platinum", &p->window, p);
     // The aperture's claim: the fitted VRAM (plat_vram_resolve), the rest
     // of it answering as empty sockets.

@@ -69,6 +69,8 @@ typedef enum {
     VDC_SRC_HOST, // the platform webcam through the platform_video_in_* seam
 } vdc_src_t;
 
+#define VDC_FRAME_BYTES ((uint32_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4u) // a loaded RGBA source frame
+
 struct av_vdc {
     // --- plain data (checkpointed up to the first pointer field) ---
     uint8_t dmsd[DMSD_REGS]; // SAA7191B register file ($00-$18)
@@ -84,7 +86,7 @@ struct av_vdc {
     config_t *cfg;
     sched_event_t ev_field; // its event types (scheduler handles)
     uint8_t *frame; // 640x480 RGBA staging buffer for the current field
-    uint8_t *file_frame; // the loaded PNG frame (VDC_SRC_FILE); checkpointed when active
+    uint8_t *file_frame; // the loaded PNG frame (VDC_SRC_FILE); checkpointed as a blob
     struct object *object; // the machine.videoin node
     av_civic_t *civic; // the frame buffer it captures into (av_vdc_connect)
 };
@@ -143,11 +145,17 @@ static uint8_t vdc_vdc_status(av_vdc_t *vdc) {
     return (uint8_t)(0x10 | ((vdc->field_parity & 1) << 1) | svp);
 }
 
+// The DMSD answers at $8A/$8B and the VDC at $B8/$B9: the R/W bit selects
+// the direction, not the chip.
+static bool vdc_is_dmsd(uint8_t slave) {
+    return (slave & 0xFEu) == 0x8Au;
+}
+
 void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len) {
     if (!vdc || len < 1)
         return; // no subaddress byte — nothing to latch
-    uint8_t *regs = (slave == 0x8A) ? vdc->dmsd : vdc->vdc;
-    int nregs = (slave == 0x8A) ? DMSD_REGS : VDC_REGS;
+    uint8_t *regs = vdc_is_dmsd(slave) ? vdc->dmsd : vdc->vdc;
+    int nregs = vdc_is_dmsd(slave) ? DMSD_REGS : VDC_REGS;
     uint8_t sub = data[0];
     // Subaddress auto-increment, exactly the chips' multi-byte write rule.
     for (int i = 1; i < len; i++) {
@@ -157,7 +165,7 @@ void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len
             break;
         }
         regs[r] = data[i];
-        LOG_OBJ(vdc->object, 4, "%s[$%02X] = $%02X", slave == 0x8A ? "DMSD" : "VDC", r, data[i]);
+        LOG_OBJ(vdc->object, 4, "%s[$%02X] = $%02X", vdc_is_dmsd(slave) ? "DMSD" : "VDC", r, data[i]);
     }
 }
 
@@ -167,14 +175,14 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
     if (!has_sub) {
         // The status registers — the only reads real hardware ever serves
         // (shadowed register reads normally never reach the wire).
-        out[0] = (slave == 0x8B) ? vdc_dmsd_status(vdc) : vdc_vdc_status(vdc);
-        LOG_OBJ(vdc->object, 4, "%s status read = $%02X", slave == 0x8B ? "DMSD" : "VDC", out[0]);
+        out[0] = vdc_is_dmsd(slave) ? vdc_dmsd_status(vdc) : vdc_vdc_status(vdc);
+        LOG_OBJ(vdc->object, 4, "%s status read = $%02X", vdc_is_dmsd(slave) ? "DMSD" : "VDC", out[0]);
         return 1;
     }
     // Subaddressed read: serve the register file from `sub` up (the Enabler
     // 088 'i2c ' build disables its shadow cache, so these DO reach us).
-    const uint8_t *regs = (slave == 0x8B) ? vdc->dmsd : vdc->vdc;
-    int nregs = (slave == 0x8B) ? DMSD_REGS : VDC_REGS;
+    const uint8_t *regs = vdc_is_dmsd(slave) ? vdc->dmsd : vdc->vdc;
+    int nregs = vdc_is_dmsd(slave) ? DMSD_REGS : VDC_REGS;
     int n = 0;
     for (int r = sub; r < nregs && n < maxlen; r++)
         out[n++] = regs[r];
@@ -472,16 +480,17 @@ static DEF_METHOD(videoin_method_load) {
     av_vdc_t *vdc = vdc_self(self);
     if (!vdc || argc < 1)
         return val_err("videoin not available");
-    if (!vdc->file_frame) {
-        vdc->file_frame = malloc((size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
-        if (!vdc->file_frame)
-            return val_err("videoin.load: out of memory");
-    }
-    if (debug_load_png_rgba(argv[0].s, AV_VDC_SRC_W, AV_VDC_SRC_H, vdc->file_frame) < 0) {
-        free(vdc->file_frame);
-        vdc->file_frame = NULL;
+    // Decode into a fresh buffer and swap only on success: a failed load
+    // leaves the source (and any frame already loaded) as it was.
+    uint8_t *frame = malloc((size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
+    if (!frame)
+        return val_err("videoin.load: out of memory");
+    if (debug_load_png_rgba(argv[0].s, AV_VDC_SRC_W, AV_VDC_SRC_H, frame) < 0) {
+        free(frame);
         return val_err("videoin.load: cannot load '%s' as a %dx%d PNG", argv[0].s, AV_VDC_SRC_W, AV_VDC_SRC_H);
     }
+    free(vdc->file_frame);
+    vdc->file_frame = frame;
     vdc->src_mode = VDC_SRC_FILE;
     return val_none();
 }
@@ -536,7 +545,24 @@ static void vdc_life_power_on(void *self) {
     if (!has_event(vdc->cfg->scheduler, vdc->ev_field))
         scheduler_new_cpu_event(vdc->cfg->scheduler, vdc->ev_field, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 }
-static const object_life_t vdc_life = {.save = vdc_life_save, .load = vdc_life_load, .power_on = vdc_life_power_on};
+// /RESET: the two register files go back to zero (the video processing
+// stops) and the capture clock is gated off.  The host source surface (what
+// machine.videoin feeds) is the user's and survives.
+static void vdc_life_reset(void *self) {
+    av_vdc_t *vdc = self;
+    memset(vdc->dmsd, 0, sizeof(vdc->dmsd));
+    memset(vdc->vdc, 0, sizeof(vdc->vdc));
+    vdc->field_parity = 0;
+    av_vdc_clock_gate(vdc, true);
+}
+// The block: the register prefix, then the frame blob's length (its bytes,
+// if any, follow and are checked by the load).
+static bool vdc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
+static const object_life_t vdc_life = {.save = vdc_life_save,
+                                       .load = vdc_life_load,
+                                       .check = vdc_life_check,
+                                       .power_on = vdc_life_power_on,
+                                       .reset = vdc_life_reset};
 static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -601,14 +627,18 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
 // Load a saved digitizer over one as built.
 void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, vdc, av_vdc_t);
-    if (vdc->src_mode == VDC_SRC_FILE) {
-        if (!vdc->file_frame)
-            vdc->file_frame = malloc((size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
-        if (vdc->file_frame)
-            system_read_checkpoint_data(cp, vdc->file_frame, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
-        else
-            checkpoint_set_error(cp); // the unread block would misalign every later read
+    // The loaded frame is a blob whose presence the file states itself.
+    uint32_t bytes = 0;
+    uint8_t *frame = checkpoint_read_blob(cp, VDC_FRAME_BYTES, &bytes, "videoin.frame");
+    if (frame && bytes != VDC_FRAME_BYTES) {
+        free(frame);
+        frame = NULL;
+        checkpoint_set_error(cp); // not the frame the save wrote
     }
+    free(vdc->file_frame);
+    vdc->file_frame = frame;
+    if (vdc->src_mode > VDC_SRC_HOST || (vdc->src_mode == VDC_SRC_FILE && !frame))
+        vdc->src_mode = VDC_SRC_NONE; // a source the file cannot back
     // Where the capture clock stands is pulled by the platform once the
     // machine is booted (`capturing`): a load tells the host nothing.
 }
@@ -630,6 +660,11 @@ void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, vdc, av_vdc_t);
     // The loaded source frame is state (a restore must keep producing the
     // same pixels); the webcam is host-ephemeral and outside scope.
-    if (vdc->src_mode == VDC_SRC_FILE && vdc->file_frame)
-        system_write_checkpoint_data(cp, vdc->file_frame, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
+    checkpoint_write_blob(cp, vdc->file_frame, vdc->file_frame ? VDC_FRAME_BYTES : 0, "videoin.frame");
+}
+
+static bool vdc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {av_vdc_t_cp_prefix, sizeof(uint32_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
