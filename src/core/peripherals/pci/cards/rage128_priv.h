@@ -317,7 +317,8 @@ typedef struct rage128 {
     display_t display;
     rgba8_t clut_view[256];
     uint8_t dac_view[3][256]; // the palette as the direct-colour DAC table (display_t.dac_lut)
-    uint8_t *blank; // black stub while the raster is off (vram_size)
+    uint8_t *blank; // black stub while the raster is off (blank_size)
+    size_t blank_size; // the largest frame r128_update presents, or the VRAM if less
     uint8_t *compose; // big-endian copy for the direct-colour depths (vram_size)
     // The vertex walker's scratch (rage128_cce.c), grown as a draw needs:
     // its vertices in order, the span of its vertex list fetched at once,

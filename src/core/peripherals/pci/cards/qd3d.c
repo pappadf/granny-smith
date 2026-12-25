@@ -823,6 +823,11 @@ static void qd3d_checkpoint_save(pci_device_t *dev, checkpoint_t *cp) {
         system_write_checkpoint_data(cp, q->tgt.out, len);
 }
 
+// The most output bytes a frame can hold: 8192 scan lines (RegY's 13-bit
+// integer part) of at most 8192 pixels at 4 bytes.  A larger count in a
+// checkpoint is a damaged file, not a frame.
+#define QD3D_OUT_MAX (8192u * 8192u * 4u)
+
 static void qd3d_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     qd3d_t *q = (qd3d_t *)dev->priv;
     uint32_t len = 0;
@@ -831,20 +836,21 @@ static void qd3d_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &len, sizeof(len));
     q->tgt.out_len = 0;
     q->tgt.out_failed = false;
-    if (len && q3_target_reserve(&q->tgt, len)) {
+    if (len > QD3D_OUT_MAX || (len && !q3_target_reserve(&q->tgt, len))) {
+        // The pixels are one record of `len` bytes: with no room for them
+        // the stream cannot be kept in step, so the restore fails here
+        // rather than at the next record.
+        LOG_OBJ(q->dev->object, 0, "checkpoint frame output of %u bytes refused", len);
+        checkpoint_set_error(cp);
+        return;
+    }
+    if (len) {
         system_read_checkpoint_data(cp, q->tgt.out, len);
         q->tgt.out_len = len;
-    } else if (len) {
-        // Keep the stream in step even without room for the pixels.
-        uint8_t sink[4096];
-        for (uint32_t done = 0; done < len; done += (uint32_t)sizeof(sink))
-            system_read_checkpoint_data(cp, sink, len - done < sizeof(sink) ? len - done : sizeof(sink));
-        q->tgt.out_failed = true;
     }
     q3_raster_state_dirty(q->raster);
-    // The request's level is the restored latch; the receiver restores its
-    // own, so nothing is told.
-    pci_restore_irq(q->dev, q->irq != 0);
+    // The slot's interrupt request comes back with the card's block
+    // (card_slot_load_irq); the receiver restores its own latch.
 }
 
 static const pci_device_ops_t qd3d_ops = {

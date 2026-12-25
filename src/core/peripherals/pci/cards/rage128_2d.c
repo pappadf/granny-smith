@@ -33,6 +33,7 @@
 #include "platform_clock.h"
 #include "rage128_gpu.h"
 #include "rage128_priv.h"
+#include "watch.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -308,6 +309,13 @@ static void op_gather(rage128_t *r, op_t *op) {
     op->uses_d = (((op->rop >> 1) & 0x55u) != (op->rop & 0x55u));
 }
 
+// Byte n (0..255) of the brush pattern.  The brush registers hold
+// little-endian dwords; byte n of the pattern is byte n of BRUSH_DATA0.. as
+// the chip sees it.
+static inline uint8_t brush_byte(const rage128_t *r, uint32_t n) {
+    return (uint8_t)(r->reg[G_BRUSH_DATA0 / 4u + ((n >> 2) & 63u)] >> (8u * (n & 3u)));
+}
+
 // The brush (pattern) operand at destination pixel (x, y), or false when
 // the brush leaves this pixel alone.
 static bool brush_at(const rage128_t *r, const op_t *op, int32_t x, int32_t y, uint32_t *out) {
@@ -317,23 +325,13 @@ static bool brush_at(const rage128_t *r, const op_t *op, int32_t x, int32_t y, u
         *out = op->brush_fg;
         return true;
     }
-    // The brush registers hold little-endian dwords; byte n of the pattern
-    // is byte n of BRUSH_DATA0.. as the chip sees it.
-    uint8_t bytes[256];
-    for (uint32_t i = 0; i < 64; i++) {
-        uint32_t w = r->reg[G_BRUSH_DATA0 / 4u + i];
-        bytes[4 * i] = (uint8_t)w;
-        bytes[4 * i + 1] = (uint8_t)(w >> 8);
-        bytes[4 * i + 2] = (uint8_t)(w >> 16);
-        bytes[4 * i + 3] = (uint8_t)(w >> 24);
-    }
     bool mono = t <= BR_32X32_MONO_FG_LA;
     if (mono) {
         uint32_t bit;
         switch (t) {
         case BR_8X8_MONO_FG_BG:
         case BR_8X8_MONO_FG_LA: {
-            uint8_t row = bytes[by & 7u];
+            uint8_t row = brush_byte(r, by & 7u);
             uint32_t col = bx & 7u;
             bit = (row >> (op->lsb_first ? col : 7u - col)) & 1u;
             break;
@@ -341,24 +339,24 @@ static bool brush_at(const rage128_t *r, const op_t *op, int32_t x, int32_t y, u
         case BR_8X1_MONO_FG_BG:
         case BR_8X1_MONO_FG_LA: {
             uint32_t col = bx & 7u;
-            bit = (bytes[0] >> (op->lsb_first ? col : 7u - col)) & 1u;
+            bit = (brush_byte(r, 0) >> (op->lsb_first ? col : 7u - col)) & 1u;
             break;
         }
         case BR_1X8_MONO_FG_BG:
         case BR_1X8_MONO_FG_LA: {
-            bit = (bytes[0] >> (op->lsb_first ? (by & 7u) : 7u - (by & 7u))) & 1u;
+            bit = (brush_byte(r, 0) >> (op->lsb_first ? (by & 7u) : 7u - (by & 7u))) & 1u;
             break;
         }
         case BR_32X1_MONO_FG_BG:
         case BR_32X1_MONO_FG_LA: {
             uint32_t col = bx & 31u;
-            uint8_t b = bytes[col >> 3];
+            uint8_t b = brush_byte(r, col >> 3);
             bit = (b >> (op->lsb_first ? (col & 7u) : 7u - (col & 7u))) & 1u;
             break;
         }
         default: { // 32 x 32
             uint32_t col = bx & 31u;
-            uint8_t b = bytes[(by & 31u) * 4u + (col >> 3)];
+            uint8_t b = brush_byte(r, (by & 31u) * 4u + (col >> 3));
             bit = (b >> (op->lsb_first ? (col & 7u) : 7u - (col & 7u))) & 1u;
             break;
         }
@@ -383,8 +381,8 @@ static bool brush_at(const rage128_t *r, const op_t *op, int32_t x, int32_t y, u
         px = by & 7u;
     uint32_t at = px * op->bpp;
     uint32_t v = 0;
-    for (uint32_t i = 0; i < op->bpp && at + i < sizeof(bytes); i++)
-        v |= (uint32_t)bytes[at + i] << (8u * i);
+    for (uint32_t i = 0; i < op->bpp && at + i < 256u; i++)
+        v |= (uint32_t)brush_byte(r, at + i) << (8u * i);
     *out = v;
     return true;
 }
@@ -499,8 +497,13 @@ static bool gpu_fill(rage128_t *r, const op_t *op, int32_t dx0, int32_t dy0, int
 static void run_rect_body(rage128_t *r);
 
 // The host time a rectangle takes counts towards the status line (a
-// host-data one's is mostly in host_feed, which is not timed)
+// host-data one's is mostly in host_feed, which is not timed) -- while one is
+// being printed: the clock is read only then.
 static void run_rect(rage128_t *r) {
+    if (!watch_get_interval() && !watch_get_perf_interval()) {
+        run_rect_body(r);
+        return;
+    }
     double t0 = host_time_ms();
     run_rect_body(r);
     r->diag.ms2d += host_time_ms() - t0;
@@ -634,6 +637,10 @@ static void host_feed(rage128_t *r, uint32_t v) {
 static void run_line_body(rage128_t *r, uint32_t len);
 
 static void run_line(rage128_t *r, uint32_t len) {
+    if (!watch_get_interval() && !watch_get_perf_interval()) {
+        run_line_body(r, len);
+        return;
+    }
     double t0 = host_time_ms();
     run_line_body(r, len);
     r->diag.ms2d += host_time_ms() - t0;
