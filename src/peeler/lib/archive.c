@@ -16,9 +16,13 @@
 // ============================================================================
 
 // Detection order: wrappers first, so an outer encoding is stripped before
-// anything probes for archive signatures inside it.
+// anything probes for archive signatures inside it.  Then the formats
+// anchored at a fixed place (StuffIt at byte 0, zip's end record, tar's
+// checksummed first header, Compact Pro's header), and last StuffIt's scan
+// for an archive embedded further in (a self-extractor): a zip or tar whose
+// first member is a .sit is the zip or tar, not that .sit (fmt_for_probe).
 static const peel_fmt_t *const g_fmts[] = {
-    &peel_fmt_hqx, &peel_fmt_bin, &peel_fmt_gz, &peel_fmt_sit, &peel_fmt_cpt, &peel_fmt_zip, &peel_fmt_tar,
+    &peel_fmt_hqx, &peel_fmt_bin, &peel_fmt_gz, &peel_fmt_sit, &peel_fmt_zip, &peel_fmt_tar, &peel_fmt_cpt,
 };
 #define N_FMTS ((int)(sizeof(g_fmts) / sizeof(g_fmts[0])))
 
@@ -33,11 +37,17 @@ const peel_format_desc_t *peel_formats(int *count) {
 }
 
 // The vtable whose detect() accepts `p`, or NULL.
+// StuffIt is taken in the list only when it starts at byte 0; its full scan
+// runs after every other format has declined.
 static const peel_fmt_t *fmt_for_probe(const peel_probe_t *p) {
-    for (int i = 0; i < N_FMTS; i++)
-        if (g_fmts[i]->desc.detect(p))
+    for (int i = 0; i < N_FMTS; i++) {
+        if (g_fmts[i] == &peel_fmt_sit) {
+            if (sit_detect_at_start(p->head, p->head_len))
+                return g_fmts[i];
+        } else if (g_fmts[i]->desc.detect(p))
             return g_fmts[i];
-    return NULL;
+    }
+    return peel_fmt_sit.desc.detect(p) ? &peel_fmt_sit : NULL;
 }
 
 const peel_format_desc_t *peel_identify(const peel_probe_t *p) {

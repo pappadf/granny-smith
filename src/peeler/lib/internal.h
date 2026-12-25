@@ -81,6 +81,9 @@ bool bin_detect(const uint8_t *src, size_t len);
 
 bool sit_detect(const uint8_t *src, size_t len);
 
+// A StuffIt signature at offset 0 (sit_detect also finds embedded ones).
+bool sit_detect_at_start(const uint8_t *src, size_t len);
+
 bool cpt_detect(const uint8_t *src, size_t len);
 
 bool zip_detect(const uint8_t *src, size_t len);

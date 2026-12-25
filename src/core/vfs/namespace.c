@@ -141,15 +141,13 @@ static struct ns *disk_open(source_t *data, source_t *rsrc) {
     return ns_open_disk(data);
 }
 
-// One registry row per peeler archive format.
+// One registry row per peeler archive format.  A row accepts what peeler's
+// own detection order picks (peel_identify), so a zip whose first member is
+// a .sit is the zip here as it is in peel_open.
 #define ARCHIVE_ROW(fmt, what)                                                                                         \
     static bool fmt##_detect(const format_probe_t *p) {                                                                \
-        int n = 0;                                                                                                     \
-        const peel_format_desc_t *d = peel_formats(&n);                                                                \
-        for (int i = 0; i < n; i++)                                                                                    \
-            if (strcmp(d[i].name, #fmt) == 0)                                                                          \
-                return d[i].detect(&p->p);                                                                             \
-        return false;                                                                                                  \
+        const peel_format_desc_t *d = peel_identify(&p->p);                                                            \
+        return d && strcmp(d->name, #fmt) == 0;                                                                        \
     }                                                                                                                  \
     static struct ns *fmt##_open(source_t *data, source_t *rsrc) {                                                     \
         (void)rsrc;                                                                                                    \
