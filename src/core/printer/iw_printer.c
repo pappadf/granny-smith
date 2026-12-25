@@ -1236,9 +1236,8 @@ static DEF_SETTER(attr_tof_offset_set) {
     iw_printer_t *p = printer_from(self);
     if (in.u > 720)
         return val_err("tof_offset: expected 0 .. 720 (1/144 in)");
-    if (p->job.job_active)
-        return busy_error("tof_offset");
-    // Takes effect at the next power-on: it says where the paper was loaded
+    // Takes effect at the next power-on, so a job in progress is unaffected:
+    // it says where the paper was loaded
     p->set.icfg.tof_offset_144 = (int32_t)in.u;
     return val_none();
 }
@@ -1348,9 +1347,7 @@ static DEF_GETTER(attr_last_outcome) {
 }
 
 static DEF_GETTER(attr_last_pdf_crc) {
-    value_t v = val_uint(4, printer_from(self)->job.last_pdf_crc);
-    v.flags |= VFLAG_HEX;
-    return v;
+    return val_uint(4, printer_from(self)->job.last_pdf_crc);
 }
 
 static DEF_GETTER(attr_last_pdf_bytes) {
@@ -1367,9 +1364,7 @@ static DEF_GETTER(attr_line_spacing) {
 
 static DEF_GETTER(attr_soft_switches) {
     const iw_printer_t *p = printer_from(self);
-    value_t v = val_uint(2, (uint64_t)p->interp.st.soft_a << 8 | p->interp.st.soft_b);
-    v.flags |= VFLAG_HEX;
-    return v;
+    return val_uint(2, (uint64_t)p->interp.st.soft_a << 8 | p->interp.st.soft_b);
 }
 
 static DEF_METHOD(method_eject) {
@@ -1381,6 +1376,10 @@ static DEF_METHOD(method_reset) {
     iw_printer_t *p = printer_from(self);
     iw_printer_end_job(p);
     iw_interp_power_on(&p->interp);
+    // A power cycle also drops a reply still being sent (a self-ID)
+    p->job.reply_len = p->job.reply_pos = 0;
+    if (p->scheduler)
+        remove_event(p->scheduler, p->ev_reply);
     update_ready(p);
     update_status(p);
     return val_none();
@@ -1565,7 +1564,7 @@ static const member_t iw_printer_members[] = {
      .name = "last_pdf_crc",
      .flags = M_CAT_ADVANCED,
      .doc = "CRC-32 of the last document's PDF (byte-exact goldens)",
-     .attr = {.type = VK_UINT, .get = attr_last_pdf_crc}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_last_pdf_crc}},
     {.kind = MK_ATTR,
      .name = "last_pdf_bytes",
      .flags = M_CAT_ADVANCED,
@@ -1585,7 +1584,7 @@ static const member_t iw_printer_members[] = {
      .name = "soft_switches",
      .flags = M_CAT_ADVANCED,
      .doc = "Software switch registers A (high byte) and B (low byte), bit set = switch closed",
-     .attr = {.type = VK_UINT, .get = attr_soft_switches}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_soft_switches}},
     {.kind = MK_METHOD,
      .name = "eject",
      .doc = "End the job now: its document goes out",
