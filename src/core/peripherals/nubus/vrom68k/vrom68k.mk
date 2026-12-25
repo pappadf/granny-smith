@@ -30,11 +30,13 @@ VROM68K_SYM_jmfb   := PERSONALITY_JMFB
 VROM68K_SYM_boogie := PERSONALITY_BOOGIE
 VROM68K_SYM_mdcgc  := PERSONALITY_MDCGC
 VROM68K_SYM_se30   := PERSONALITY_SE30
+VROM68K_SYM_toby   := PERSONALITY_TOBY
 
-# The fragment matrix: PrimaryInit + DRVR for all four personalities,
+# The fragment matrix: PrimaryInit + DRVR for all five personalities,
 # SecondaryInit for the GC only.
 VROM68K_FRAGS := jmfb_init jmfb_drvr boogie_init boogie_drvr \
-                 mdcgc_init mdcgc_drvr mdcgc_sinit se30_init se30_drvr
+                 mdcgc_init mdcgc_drvr mdcgc_sinit se30_init se30_drvr \
+                 toby_init toby_drvr
 VROM68K_BINS  := $(foreach f,$(VROM68K_FRAGS),$(VROM68K_OUT)/frag_$(f).bin)
 
 VROM68K_SRC_DEPS := $(wildcard $(VROM68K_DIR)/*.s) $(wildcard $(VROM68K_DIR)/*.i)
