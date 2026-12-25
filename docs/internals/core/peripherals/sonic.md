@@ -19,7 +19,14 @@ emulator's model.
   bit-march behaviour, IMR/ISR interrupt gating.
 - **CAM load/readback through real descriptor DMA.**
 - **MAC / ENDEC / transceiver loopback** through the real RRA/RDA/TDA
-  linked-list buffer management.
+  linked-list buffer management, as datasheet §3.4–3.5 has it: a
+  re-issued TXP resumes from the last descriptor's link field; the
+  receiver keeps the descriptor whose link is EOL (raising RDE, re-reading
+  the link at the next reception) and never reads `in_use`; RBE is the
+  early warning raised on reading the last RRA descriptor; a looped frame
+  carries its real CRC-32 FCS. Loopback frames are not filtered through
+  the CAM, and a transmit list longer than 64 descriptors in one pass
+  raises TXER.
 - **No wire:** non-loopback transmissions complete successfully into the
   void and nothing is ever received. Bridging SONIC to a network is
   separate, future work.
