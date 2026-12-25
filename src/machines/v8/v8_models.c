@@ -58,39 +58,74 @@
 // Monitors
 // ============================================================
 
-// The external monitor port of the LC II and LC III: the 13" RGB (sense 110,
-// 640 x 480) and the 12" RGB (sense 010, 512 x 384), the two the decoder
-// times (LC Developer Note p. 14; LC III Developer Note Table 1-4, p. 15).
-static const struct {
+// One monitor an external port drives: its catalogue id and its strap, in
+// the indexed numbering (0..7 the passive code, V8_SENSE_INDEXED_* a monitor
+// that answers the extended probe; v8.h).
+typedef struct v8_monitor {
     const char *id;
     uint8_t sense;
-} v8_monitors[] = {
+} v8_monitor_t;
+
+// The LC II's V8 port: the 13" RGB (sense 110, 640 x 480) and the 12" RGB
+// (sense 010, 512 x 384), the two the decoder times (LC Developer Note
+// p. 14).
+static const v8_monitor_t v8_monitors[] = {
     {"13in_rgb", 6},
     {"12in_rgb", 2},
+    {NULL,       0},
 };
 
-// builtin_video_desc_t.monitor_at: the external monitors, by index.
-static bool v8_monitor_at(size_t i, const char **id, const char **monitor) {
-    if (i >= sizeof v8_monitors / sizeof v8_monitors[0])
-        return false;
-    *id = *monitor = v8_monitors[i].id;
-    return true;
-}
+// The LC III's Sonora port: the five monitors of the LC III Developer Note's
+// Table 1-4 -- the 12" and 13" RGB, the Portrait (sense 001, 640 x 870), and
+// by extended sense the VGA monitor and the 16" RGB (832 x 624; Table 1-6).
+static const v8_monitor_t sonora_monitors[] = {
+    {"13in_rgb",      6                    },
+    {"12in_rgb",      2                    },
+    {"15in_portrait", 1                    },
+    {"vga",           V8_SENSE_INDEXED_VGA },
+    {"16in_rgb",      V8_SENSE_INDEXED_16IN},
+    {NULL,            0                    },
+};
 
-// builtin_video_desc_t.monitor_sense: an external monitor's sense code.
-static bool v8_monitor_sense(const char *id, uint8_t *out_sense) {
-    for (size_t i = 0; i < sizeof v8_monitors / sizeof v8_monitors[0]; i++) {
-        if (strcmp(id, v8_monitors[i].id) == 0) {
-            *out_sense = v8_monitors[i].sense;
+static bool monitor_at(const v8_monitor_t *t, size_t i, const char **id, const char **monitor) {
+    for (size_t n = 0; t[n].id; n++)
+        if (n == i) {
+            *id = *monitor = t[n].id;
             return true;
         }
-    }
     return false;
 }
 
-// An external monitor port: `detail` names the decoder driving it.
-#define V8_EXTERNAL_PORT(detail_)                                                                                      \
-    {.detail = (detail_), .monitor_at = v8_monitor_at, .monitor_sense = v8_monitor_sense, .default_monitor = "13in_rgb"}
+static bool monitor_sense(const v8_monitor_t *t, const char *id, uint8_t *out_sense) {
+    for (size_t n = 0; t[n].id; n++)
+        if (strcmp(id, t[n].id) == 0) {
+            *out_sense = t[n].sense;
+            return true;
+        }
+    return false;
+}
+
+// builtin_video_desc_t.monitor_at / monitor_sense for each port.
+static bool v8_monitor_at(size_t i, const char **id, const char **monitor) {
+    return monitor_at(v8_monitors, i, id, monitor);
+}
+static bool v8_monitor_sense(const char *id, uint8_t *out_sense) {
+    return monitor_sense(v8_monitors, id, out_sense);
+}
+static bool sonora_monitor_at(size_t i, const char **id, const char **monitor) {
+    return monitor_at(sonora_monitors, i, id, monitor);
+}
+static bool sonora_monitor_sense(const char *id, uint8_t *out_sense) {
+    return monitor_sense(sonora_monitors, id, out_sense);
+}
+
+// An external monitor port: `detail` names the decoder driving it, `p` the
+// monitor table's accessors' prefix.
+#define V8_EXTERNAL_PORT(detail_, p)                                                                                   \
+    {.detail = (detail_),                                                                                              \
+     .monitor_at = p##_monitor_at,                                                                                     \
+     .monitor_sense = p##_monitor_sense,                                                                               \
+     .default_monitor = "13in_rgb"}
 
 // A built-in CRT: one monitor, nothing to choose.  Defines `name`_at and the
 // builtin_video_desc_t `name`.
@@ -104,8 +139,9 @@ static bool v8_monitor_sense(const char *id, uint8_t *out_sense) {
     static const builtin_video_desc_t name = {                                                                         \
         .detail = (detail_), .monitor_at = name##_at, .default_monitor = (monitor_)}
 
-static const builtin_video_desc_t lcii_builtin_video = V8_EXTERNAL_PORT("V8");
-static const builtin_video_desc_t lciii_builtin_video = V8_EXTERNAL_PORT("Sonora");
+// The LC and the LC II share the V8's port.
+static const builtin_video_desc_t v8_builtin_video = V8_EXTERNAL_PORT("V8", v8);
+static const builtin_video_desc_t lciii_builtin_video = V8_EXTERNAL_PORT("Sonora", sonora);
 V8_BUILTIN_CRT(classicii_builtin_video, "512 \xc3\x97 342, 1-bit", "compact_9in");
 V8_BUILTIN_CRT(colorclassic_builtin_video, "Spice, 512 \xc3\x97 384", "compact_10in_color");
 V8_BUILTIN_CRT(colorclassicii_builtin_video, "Sonora, 512 \xc3\x97 384", "compact_10in_color");
@@ -181,8 +217,8 @@ static const v8_board_t colorclassic_board = {
 
 // The LC III and III+: CPU ID $A55A0001 (board ID 1, 25 MHz) and $A55A0003
 // (board ID 3, 33 MHz); Egret.
-static const v8_board_t lciii_board = SONORA_BOARD(0xA55A0001u);
-static const v8_board_t lciiip_board = SONORA_BOARD(0xA55A0003u);
+static const v8_board_t lciii_board = SONORA_BOARD(0xA55A0001u, .vram_simm = true);
+static const v8_board_t lciiip_board = SONORA_BOARD(0xA55A0003u, .vram_simm = true);
 
 // The LC 520 and 550: CPU ID $A55A0100 / $A55A0101; the display cabled as
 // the 13" RGB, sense 110, 640 x 480 (LC 520 Developer Note Table 2-1, p. 25:
@@ -233,7 +269,7 @@ const hw_profile_t machine_lc = {
     V8_RAM,
     .ram_options = lc_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
-    .builtin_video = &lcii_builtin_video,
+    .builtin_video = &v8_builtin_video,
     .board = &lc_board,
     .cpu_model = 68020,
     .mmu_kind = MMU_NONE, // the PMMU socket a 68020 board leaves empty
@@ -248,7 +284,7 @@ const hw_profile_t machine_lcii = {
     V8_RAM,
     .ram_options = lcii_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
-    .builtin_video = &lcii_builtin_video,
+    .builtin_video = &v8_builtin_video,
     .board = &lcii_board,
     V8_PROFILE_COMMON,
 };
@@ -279,12 +315,26 @@ const hw_profile_t machine_colorclassic = {
     V8_PROFILE_COMMON,
 };
 
+// The LC III's VRAM: 512 KB soldered, and a 68-pin SIMM socket that takes
+// 256 KB more, 768 KB in all (LC III Developer Note, "VRAM"), which 640 x
+// 480 at 16 bpp and the Portrait at 8 bpp need.
+static const config_value_decl_t lciii_vram_values[] = {
+    {.id = "512k", .label = "512 KB"},
+    {.id = "768k", .label = "768 KB"},
+    {.id = NULL},
+};
+static const config_option_decl_t lciii_options[] = {
+    {.id = "vram", .label = "VRAM", .values = lciii_vram_values, .default_value = "512k"},
+    {.id = NULL},
+};
+
 const hw_profile_t machine_lciii = {
     .name = "Macintosh LC III",
     .id = "lciii",
     .freq = 25000000,
     SONORA_RAM,
     .builtin_video = &lciii_builtin_video,
+    .options = lciii_options,
     .board = &lciii_board,
     V8_PROFILE_COMMON,
 };
@@ -295,6 +345,7 @@ const hw_profile_t machine_lciiip = {
     .freq = 33000000,
     SONORA_RAM,
     .builtin_video = &lciii_builtin_video,
+    .options = lciii_options,
     .board = &lciiip_board,
     V8_PROFILE_COMMON,
 };

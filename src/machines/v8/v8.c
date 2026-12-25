@@ -249,7 +249,8 @@ static void v8_memory_layout_init(v8_state_t *st) {
     // VRAM pages direct over the island's window, repeating through the
     // 512 KB decode (the ROM sizes the VRAM by that wrap).
     if (b->fb_source == V8_FB_VRAM && st->video.vram) {
-        memory_claim_host(cfg->memory_map, V8_VRAM_BASE, V8_VRAM_WINDOW, st->video.vram, b->vram_size, true, 1, "VRAM");
+        memory_claim_host(cfg->memory_map, V8_VRAM_BASE, V8_VRAM_WINDOW, st->video.vram, st->video.vram_size, true, 1,
+                          "VRAM");
     }
 
     // The low 16 MB repeats the 24-bit map in either addressing mode (Classic
@@ -258,7 +259,7 @@ static void v8_memory_layout_init(v8_state_t *st) {
     memory_map_add(cfg->memory_map, V8_LOW_IO_BASE, V8_ISLAND_SIZE, "I/O (24-bit)", &st->io_interface, &st->io);
     if (b->fb_source == V8_FB_VRAM && st->video.vram)
         memory_claim_host(cfg->memory_map, V8_LOW_IO_BASE + (V8_VRAM_BASE & 0xFFFFFu), V8_VRAM_WINDOW, st->video.vram,
-                          b->vram_size, true, 1, "VRAM (24-bit)");
+                          st->video.vram_size, true, 1, "VRAM (24-bit)");
 
     // The overlay: ROM at zero until the first access to the ROM space, in
     // either map.  Its trigger aperture is the 24-bit ROM window; the 32-bit

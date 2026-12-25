@@ -44,9 +44,10 @@ typedef struct v8_video {
     display_t display;
     rgba8_t clut_view[256]; // the palette the current depth addresses
     uint8_t *vram; // VRAM (V8_FB_VRAM), board-owned
+    uint32_t vram_size; // its size: the board's, plus the VRAM SIMM where fitted
     uint8_t *blank; // black raster presented while nothing scans
     size_t blank_size;
-    uint8_t sense; // monitor sense strapped on the port (7 = none)
+    uint8_t sense; // monitor sense strapped on the port (7 = none; V8_SENSE_INDEXED_* extended)
     uint32_t width, height; // the raster the sense selects
     display_fb_node_t fb_node;
     struct object *video_node;

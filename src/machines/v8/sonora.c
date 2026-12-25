@@ -48,6 +48,7 @@
 #include "mdu_io.h" // the island rows Sonora extends
 #include "memory.h"
 #include "rbv.h"
+#include "sense_ext.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -76,9 +77,18 @@ static void sonora_misc_write(void *owner, uint32_t win_off, uint32_t addr, uint
     st->sonora.misc[win_off % sizeof st->sonora.misc] = value;
 }
 
-// The sense lines as the monitor presents them under the current drive.
+// The sense lines as the monitor presents them under the current drive
+// (vd_sense: 0 drives a line low).  A monitor in the indexed extended range
+// reads as no-connect until the host drives one line, then answers the
+// extended probe (sense_ext.h).
 static uint8_t sonora_sense_lines(v8_state_t *st) {
-    return (uint8_t)(v8_video_sense(st) & st->sonora.vd_sense & 7u);
+    uint8_t sense = v8_video_sense(st), drive = st->sonora.vd_sense & 7u, lines;
+    uint8_t ext = sense == V8_SENSE_INDEXED_VGA    ? MAC_SENSE_EXT_VGA
+                  : sense == V8_SENSE_INDEXED_16IN ? MAC_SENSE_EXT_GF
+                                                   : 0;
+    if (ext && mac_sense_extended(ext, drive, &lines))
+        return lines;
+    return (uint8_t)((ext ? 7u : sense) & drive & 7u);
 }
 
 // $50F28000-: the video control registers.
@@ -255,8 +265,8 @@ static void sonora_memory_layout_init(v8_state_t *st) {
 
     // VRAM: the soldered bank at $60B00000; the SIMM bank above it floats.
     if (st->video.vram) {
-        memory_claim_host(cfg->memory_map, SONORA_VRAM_BASE, b->vram_size, st->video.vram, b->vram_size, true, 1,
-                          "VRAM");
+        memory_claim_host(cfg->memory_map, SONORA_VRAM_BASE, st->video.vram_size, st->video.vram, st->video.vram_size,
+                          true, 1, "VRAM");
     }
 
     // The overlay: ROM at zero until the first access to the ROM space.

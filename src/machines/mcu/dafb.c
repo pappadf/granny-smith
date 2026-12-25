@@ -22,6 +22,7 @@
 // Unknown registers stay accept-and-log with readback.
 
 #include "dafb.h"
+#include "sense_ext.h"
 
 #include "checkpoint.h"
 #include "display_class.h"
@@ -348,36 +349,14 @@ void dafb_start_frames(dafb_t *dafb) {
 // drives it low or the passive monitor ties it low; high otherwise.  The
 // standard codes have the monitor grounding the zero bits of its code.
 
-// Extended sense: the tie-matrix probe.  The ROM's extended-sense routine
-// drives one line low and reads the other two, three times, assembling a
-// 6-bit code bc/ac/ab.  Line numbering is
-// dafbSenseLineA/B/C = bit 2/1/0, and the drive masks are the code's
-// complement: $3 drives A, $5 drives B, $6 drives C.  After each read the ROM
-// masks with the same drive mask, so only the two RELEASED lines survive:
+// Extended sense: the tie-matrix probe (sense_ext.h).  After each read the
+// ROM masks with the drive mask, so only the two RELEASED lines survive:
 //
 //   drive A ($3) -> keeps bits 1,0 -> ext[5:4]
 //   drive B ($5) -> keeps bits 2,0 -> ext[3:2]  (bit 2 is then shifted to 1)
 //   drive C ($6) -> keeps bits 2,1 -> ext[1:0]  (then shifted right one)
-//
-// Answer each probe straight from the stored code rather than modelling the
-// diode matrix: the real codes are not symmetric (extendedHR $2B has
-// ext[4] != ext[1], which no pairwise tie can produce), so a physical model
-// would be a fiction that happens to be lossy.
 static bool sense_read_extended(const dafb_t *dafb, uint8_t drive, uint8_t *lines) {
-    uint8_t e = dafb->sense_ext;
-    switch (drive) {
-    case 0x3u:
-        *lines = (uint8_t)((((e >> 5) & 1u) << 1) | ((e >> 4) & 1u));
-        return true;
-    case 0x5u:
-        *lines = (uint8_t)((((e >> 3) & 1u) << 2) | ((e >> 2) & 1u));
-        return true;
-    case 0x6u:
-        *lines = (uint8_t)((((e >> 1) & 1u) << 2) | (((e >> 0) & 1u) << 1));
-        return true;
-    default:
-        return false;
-    }
+    return mac_sense_extended(dafb->sense_ext, drive, lines);
 }
 
 static uint8_t sense_read(dafb_t *dafb) {
@@ -839,9 +818,9 @@ line_t *dafb_irq(dafb_t *dafb) {
 // including the ones with their own DAFB entry (VGA, PAL, 19") — this ROM
 // predates their tables.
 static const uint8_t k_indexed_ext[] = {
-    [DAFB_SENSE_INDEXED_VGA] = 0x17u, // extendedSenseVGA
+    [DAFB_SENSE_INDEXED_VGA] = MAC_SENSE_EXT_VGA,
     [DAFB_SENSE_INDEXED_PAL] = 0x30u, // extendedSensePAL
-    [DAFB_SENSE_INDEXED_GF] = 0x2Du, // extendedSenseGF — Apple 16", 832x624
+    [DAFB_SENSE_INDEXED_GF] = MAC_SENSE_EXT_GF, // Apple 16", 832x624
     [DAFB_SENSE_INDEXED_19] = 0x3Au, // extendedSense19
     [DAFB_SENSE_INDEXED_MSB1] = 0x03u, // extendedMSB1
     [DAFB_SENSE_INDEXED_MSB2] = 0x0Bu, // extendedMSB2
