@@ -61,26 +61,51 @@ static void lint_gap(const member_t *m, const arg_decl_t *a, const char *rule, v
     report(cx, p, rule);
 }
 
+// The object `path` names, a child member's included; NULL when it names
+// nothing, an attribute or a method
+static struct object *path_object(const char *path) {
+    node_t n = object_resolve(object_root(), path);
+    if (!node_valid(n))
+        return NULL;
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
+}
+
 // The class rules, checked on the first object of each class.
 static void lint_member(struct object *o, const member_t *m, const char *path, bool first, void *ud) {
     lint_ctx_t *cx = (lint_ctx_t *)ud;
     if (!first || m->kind != MK_METHOD)
         return;
-    (void)o;
     cx->path = path;
     object_member_doc_gaps(m, lint_gap, cx);
     for (size_t e = 0; cx->example_ok && m->examples && m->examples[e]; e++) {
-        // A member several objects share (a bus's verbs, an MMU's) shows one
-        // object's path in its examples; it is checked at this object's, by
-        // putting `path` in place of the example's own path to the member.
+        // A member several objects share (a bus's verbs) shows one object's
+        // path in its examples; it is checked at this object's, by putting
+        // `path` in place of the example's own path to the member -- but
+        // only when that own path names another object of this class.  An
+        // example whose path names nothing here, or something else, is
+        // checked as written: rewriting it made a wrong path always pass
+        // (the Lisa MMU's examples said machine.cpu.mmu).
         const char *ex = m->examples[e];
         char at[1024];
         size_t nlen = strlen(m->name);
         const char *sp = strpbrk(ex, " (");
         size_t plen = sp ? (size_t)(sp - ex) : strlen(ex);
         if (plen > nlen && ex[plen - nlen - 1] == '.' && strncmp(ex + plen - nlen, m->name, nlen) == 0 &&
-            snprintf(at, sizeof at, "%s%s", path, ex + plen) < (int)sizeof at)
-            ex = at;
+            plen - nlen - 1 < sizeof at) {
+            memcpy(at, ex, plen - nlen - 1);
+            at[plen - nlen - 1] = '\0';
+            struct object *own = path_object(at);
+            bool same_class = own && object_class(own) == object_class(o);
+            if (same_class && snprintf(at, sizeof at, "%s%s", path, ex + plen) < (int)sizeof at)
+                ex = at;
+        }
         if (!cx->example_ok(ex)) {
             char rule[300];
             snprintf(rule, sizeof(rule), "example does not resolve: %s", m->examples[e]);

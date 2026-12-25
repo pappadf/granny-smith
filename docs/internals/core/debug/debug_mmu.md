@@ -186,9 +186,9 @@ machine.cpu.mmu.walk(0x2000, false).steps
 machine.cpu.mmu.map supervisor=false limit=32
 machine.cpu.mmu.descriptor 0x40800050 4
 machine.cpu.mmu.descriptor 0x004e0000 8
-machine.cpu.mmu.map context=2
-machine.cpu.mmu.peek 0x20000 4 context=1
-machine.cpu.mmu.peek 0x3f400 4 physical
+machine.board.mmu.map context=2
+machine.board.mmu.peek 0x20000 4 context=1
+machine.board.mmu.peek 0x3f400 4 physical
 ```
 
 And from Lua (a script, or the same lines typed at the terminal):
@@ -196,7 +196,7 @@ And from Lua (a script, or the same lines typed at the terminal):
 ```lua
 -- The Lisa: one logical address in each of the four contexts
 for c = 0, 3 do
-    local t = machine.cpu.mmu.translate(0x20000, {context = c})
+    local t = machine.board.mmu.translate(0x20000, {context = c})
     print(F"ctx ${c}: ${t}")
 end
 
