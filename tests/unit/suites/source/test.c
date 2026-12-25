@@ -242,6 +242,33 @@ TEST(test_chunk_cache_coalesces_concurrent_readers) {
     chunk_cache_free(r.cache);
 }
 
+// A key dropped while one of its chunks is being fetched does not get that
+// fetch's (possibly stale) bytes cached: the fetcher still gets them, the
+// next read fetches again.
+TEST(test_chunk_cache_drop_key_dooms_an_inflight_fetch) {
+    race_t r = {.cache = chunk_cache_new(1u << 20, NULL, 0)};
+    pthread_mutex_init(&r.mu, NULL);
+    pthread_t t;
+    reader_t rd = {.r = &r};
+    ASSERT_EQ_INT(0, pthread_create(&t, NULL, reader, &rd));
+    for (int i = 0; i < 1000; i++) { // until the fetch has started
+        pthread_mutex_lock(&r.mu);
+        int f = r.fetches;
+        pthread_mutex_unlock(&r.mu);
+        if (f)
+            break;
+        usleep(1000);
+    }
+    chunk_cache_drop_key(r.cache, "k");
+    pthread_join(t, NULL);
+    ASSERT_EQ_INT(16, (int)rd.rc);
+    ASSERT_EQ_INT(0x43, rd.out[0]);
+    uint8_t out[16];
+    ASSERT_EQ_INT(16, (int)chunk_cache_get(r.cache, "k", 3, 1024, 8, out, sizeof(out), slow_fetch, &r));
+    ASSERT_EQ_INT(2, r.fetches);
+    chunk_cache_free(r.cache);
+}
+
 static int64_t fill_fetch(void *ctx, uint64_t idx, uint8_t *buf, size_t cap) {
     int *calls = ctx;
     (*calls)++;
@@ -720,6 +747,7 @@ int main(void) {
     RUN(test_key_containment);
     RUN(test_decode_through_backward_reads_never_redecode);
     RUN(test_chunk_cache_coalesces_concurrent_readers);
+    RUN(test_chunk_cache_drop_key_dooms_an_inflight_fetch);
     RUN(test_chunk_cache_spills_evicted_chunks);
     RUN(test_detection_reads_within_the_budget);
     RUN(test_unwrap_diskcopy_inside_gzip);
