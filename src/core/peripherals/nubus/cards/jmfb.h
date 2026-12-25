@@ -4,17 +4,12 @@
 // jmfb.h
 // Apple Macintosh Display Card 8•24 (Rev B, ROM `341-0868`).  Driver class
 // `Display_Video_Apple_MDC` (`catDisplay / typeVideo / DrSwApple /
-// DrHwMDC`).  All register / bit-field names mirror Apple's
-// JMFBDepVideoEqu.a verbatim.
+// DrHwMDC`).
 //
-// v1 status (minimum-viable).  The four register blocks (JMFB / Stopwatch /
-// CLUT / Endeavor) each have their offsets defined here, and the I/O dispatcher
-// in jmfb.c handles every named register; a subset (CLUTAddrReg / CLUTDataReg /
-// CLUTPBCR / JMFBVideoBase / JMFBRowWords / SWClrVInt / SWICReg / JMFBCSR
-// sense-bits) is *modelled*, the rest are *accept-and-log* (logged, never a bus
-// error).  The card boots far enough to run the System 7 JMFB driver's
-// PrimaryInit; full mode-switch (`cscSwitchMode`) lands as the JMFB driver's
-// behavioural surface expands.
+// The JMFB chip's register map and model are shared with the 8•24 GC
+// (jmfb_family.h); this header carries what is this card's own: where the
+// blocks sit in its slot space, its VRAM and declaration ROM, and the
+// Endeavor PLL block it models.
 
 #ifndef NUBUS_CARDS_JMFB_H
 #define NUBUS_CARDS_JMFB_H
@@ -22,63 +17,26 @@
 #include "card.h"
 #include <stdbool.h>
 
-// === Block bases — verbatim from JMFBDepVideoEqu.a ==========================
-//   JMFB        EQU $200000   ; Offset to JMFB Control Registers
-//   Stopwatch   EQU $200100   ; Offset to Stopwatch Registers
-//   CLUT        EQU $200200   ; Offset to CLUT Registers
-//   Endeavor    EQU $200300   ; Offset to Endeavor Registers
-#define JMFB_BLOCK_OFFSET      0x200000u
-#define STOPWATCH_BLOCK_OFFSET 0x200100u
-#define CLUT_BLOCK_OFFSET      0x200200u
-#define ENDEAVOR_BLOCK_OFFSET  0x200300u
-#define JMFB_REGISTER_SIZE     0x000400u // covers all four blocks
+// The four 256-byte register blocks (JMFB / Stopwatch / CLUT / Endeavor)
+// start here in standard slot space.
+#define JMFB_BLOCK_OFFSET 0x200000u
 // mdc-8-24-revb-d1629664.vrom is a 32 KB chip with byteLanes = $78 (lane 3 only,
 // per "Designing Cards and Drivers for the Macintosh Family" 3rd ed.,
 // Table 8-2).  In bus-space layout the chip's bytes appear sparsely:
 // each chip byte at lane 3 of a longword, with lanes 0-2 inactive.  So
-// the 32 KB chip occupies 128 KB of slot space — JMFB_DECLROM_BUS_SIZE
-// is the bus footprint, JMFB_DECLROM_CHIP_SIZE is the file size, and
-// JMFB_DECLROM_BUS_OFFSET places the bus region at the top of slot
-// space (`slot_base + 0xFFFFFFFF` minus 128KB + 1).
-#define JMFB_DECLROM_CHIP_SIZE  0x008000u // 32 KB raw chip data (file size)
+// the 32 KB chip occupies 128 KB of slot space -- JMFB_DECLROM_BUS_SIZE --
+// and JMFB_DECLROM_BUS_OFFSET places it at the top of the slot.
 #define JMFB_DECLROM_BUS_SIZE   0x020000u // 128 KB bus-space footprint (chip × 4 for byteLanes=$78)
 #define JMFB_DECLROM_BUS_OFFSET 0xFE0000u // slot top minus 128 KB
 #define JMFB_VRAM_SIZE          0x200000u // 2 MB (defMinorLengthB)
 
-// === In-block offsets — verbatim from JMFBDepVideoEqu.a =====================
-// JMFB block
-#define JMFBCSR       0x00u // Control & Status
-#define JMFBLSR       0x04u // Load/Sync Register
-#define JMFBVideoBase 0x08u // Framebuffer base in VRAM (units of 32 bytes)
-#define JMFBRowWords  0x0Cu // Stride encoding (depth-dependent)
-// Stopwatch block
-#define SWICReg     0x3Cu // Interrupt/Control: SRST(b0), ENVERTI(b1)
-#define SWClrVInt   0x48u // Clear pending VBL interrupt (write-1-to-clear)
-#define SWStatusReg 0xC0u // Stopwatch Status (read of VBL toggle state)
-// CLUT block
-#define CLUTAddrReg 0x00u // RAMDAC palette index (also resets R/G/B sub-counter)
-#define CLUTDataReg 0x04u // RAMDAC palette data; 3 sequential writes load R, G, B
-#define CLUTPBCR    0x08u // Pixel Bus Control: bits 3-4 select depth on RAMDAC
-// Endeavor block
+// Endeavor PLL block (block 3): offsets within the block.  Like every JMFB
+// register, each is a 16-bit register in the low half of a long slot.
 #define EndeavorM         0x00u // PLL M divider
 #define EndeavorN         0x04u // PLL N divider
 #define EndeavorExtClkSel 0x08u // External clock select
-#define EndeavorReserved  0x0Cu // Apple-reserved
-#define EndeavorID        0x0000u // Apple Endeavor identifier (read after reset)
-
-// === Bit-field equates — verbatim from JMFBDepVideoEqu.a ====================
-#define MaskSenseLine 0xF1FFu // sense bits live in bits 9-11 (1110_0000_0000)
-#define REFEN         0x0008u // Refresh enable
-#define VIDGO         0x0040u // Video transfer cycle enable
-#define PIXSEL1       0x2000u // Endeavor reset / pixel-clock source
-#define VRSTB         0x8000u // Master reset
-#define SRST          0x0001u // Soft reset (Stopwatch SWICReg bit 0)
-// Vertical-interrupt MASK (Stopwatch SWICReg bit 1).  Active-HIGH disable:
-// bit clear = card raises slot IRQ on every VBL, bit set = VBL IRQ masked.
-// Confirmed against the Apple driver's InstallSlotInterrupt (writes $5,
-// bit 1 clear, to enable) / RemoveSlotInterrupt (writes $7, bit 1 set,
-// to disable) in the slot's video ROM.
-#define VINT_DISABLE 0x0002u
+#define EndeavorReserved  0x0Cu // reserved
+#define EndeavorID        0x0000u // Endeavor identifier (read after reset)
 
 // The card kind — registered in nubus.c's g_card_registry.  It runs Apple's
 // declaration ROM when one is offered, else the emulator's substitute (the
