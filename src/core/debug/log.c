@@ -427,7 +427,6 @@ void log_reset_settings(void) {
 
 // === Instance filter =================================================================
 
-#define LOG_FILTER_MAX 16
 static char *s_filter_paths[LOG_FILTER_MAX];
 static int s_filter_n = 0;
 // The filter's generation: an object is marked when its mark equals it.
@@ -444,9 +443,11 @@ void log_filter_add_gate(log_gate_t *gate) {
         gate->filtered = 1;
 }
 
-void log_filter_add_path(const char *path) {
-    if (s_filter_n < LOG_FILTER_MAX && path)
-        s_filter_paths[s_filter_n++] = strdup(path);
+bool log_filter_add_path(const char *path) {
+    if (s_filter_n >= LOG_FILTER_MAX || !path)
+        return false;
+    s_filter_paths[s_filter_n++] = strdup(path);
+    return true;
 }
 
 void log_filter_clear(void) {

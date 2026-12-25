@@ -416,8 +416,11 @@ void log_foreach_setting(void (*fn)(const log_setting_view_t *s, void *ud), void
 // with an object under the filter's paths) pass only when their source is
 // marked.  Marking is the object's (log_context hooks); the logger keeps the
 // gate bits and the list of paths for log.levels.
+// At most LOG_FILTER_MAX paths: log_filter_add_path refuses (false) past it,
+// and log.filter checks before it marks anything
+#define LOG_FILTER_MAX 16
 void log_filter_add_gate(log_gate_t *gate);
-void log_filter_add_path(const char *path);
+bool log_filter_add_path(const char *path);
 void log_filter_clear(void);
 // The current filter generation: an object marked in it is under a filter
 // path; log_filter_clear starts a new one, unmarking everything

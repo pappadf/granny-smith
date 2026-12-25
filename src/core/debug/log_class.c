@@ -67,6 +67,7 @@ static struct object *resolve_object(const char *path) {
 typedef struct {
     const char *names[256];
     int n;
+    bool overflow; // a class did not fit
 } class_set_t;
 
 static bool collect_class(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
@@ -80,6 +81,8 @@ static bool collect_class(struct object *o, const member_t *via, const char *pat
             return true;
     if (set->n < (int)(sizeof set->names / sizeof set->names[0]))
         set->names[set->n++] = c->name;
+    else
+        set->overflow = true;
     return true;
 }
 
@@ -209,15 +212,15 @@ static DEF_METHOD(log_method_set) {
         else {
             char *end = NULL;
             long v = strtol(argv[3].s, &end, 0);
-            if (!*argv[3].s || *end || v < 0 || v > 1000000)
-                return val_err("log.set: level must be a non-negative integer or \"inherit\"");
+            if (!*argv[3].s || *end || v < 0 || v > LOG_LEVEL_ALL)
+                return val_err("log.set: level must be 0..%d or \"inherit\"", LOG_LEVEL_ALL);
             s.level = (int)v;
         }
     } else if (argv[3].kind != VK_NONE) {
         bool ok = false;
         int64_t v = val_as_i64(&argv[3], &ok);
-        if (!ok || v < 0 || v > 1000000)
-            return val_err("log.set: level must be a non-negative integer or \"inherit\"");
+        if (!ok || v < 0 || v > LOG_LEVEL_ALL)
+            return val_err("log.set: level must be 0..%d or \"inherit\"", LOG_LEVEL_ALL);
         s.level = (int)v;
     }
     s.to_stdout = arg_tri(&argv[4]);
@@ -261,6 +264,10 @@ static DEF_METHOD(log_method_set) {
         collect_class(up, NULL, NULL, false, true, &set);
     if (set.n == 0)
         return val_err("log.set: no class under '%s' logs", path);
+    // Applying only the classes that fit would silently skip the rest
+    if (set.overflow)
+        return val_err("log.set: more than %d logging classes under '%s'; set a narrower path",
+                       (int)(sizeof set.names / sizeof set.names[0]), path);
     value_t r = apply_classes(&set, &s);
     if (r.kind == VK_ERROR)
         return r;
@@ -329,6 +336,10 @@ static DEF_METHOD(log_method_filter) {
     struct object *start = resolve_object(path);
     if (!start)
         return val_err("log.filter: path '%s' does not resolve", path);
+    // Refuse before marking: a filter that is applied but not listed in
+    // log.levels would be invisible
+    if (log_filter_count() >= LOG_FILTER_MAX)
+        return val_err("log.filter: at most %d filter paths; clear them with log.filter()", LOG_FILTER_MAX);
     const object_visitor_t v = {.object = mark_visit};
     object_walk(start, &v, NULL);
     // An object with no class of its own that logs (a SCSI bay): the class
@@ -365,6 +376,7 @@ static value_t gate_classes(const log_gate_t *g) {
 typedef struct {
     const char *names[LIVE_CLASSES_MAX];
     int n;
+    bool overflow; // a class did not fit: `present` would be wrong
 } live_classes_t;
 
 // object_walk callback: notes the class of each object, once
@@ -374,8 +386,12 @@ static bool live_class_cb(struct object *o, const member_t *via, const char *pat
     (void)basic;
     live_classes_t *lc = ud;
     const class_desc_t *c = object_class(o);
-    if (first && c && c->name && lc->n < LIVE_CLASSES_MAX)
-        lc->names[lc->n++] = c->name;
+    if (first && c && c->name) {
+        if (lc->n < LIVE_CLASSES_MAX)
+            lc->names[lc->n++] = c->name;
+        else
+            lc->overflow = true;
+    }
     return true;
 }
 
@@ -438,8 +454,11 @@ static void role_setting_cb(const log_setting_view_t *s, void *ud) {
 static DEF_METHOD(log_method_levels) {
     static live_classes_t live;
     live.n = 0;
+    live.overflow = false;
     object_visitor_t v = {.object = live_class_cb};
     object_walk(object_root(), &v, &live);
+    if (live.overflow)
+        return val_err("log.levels: more than %d classes in the tree", LIVE_CLASSES_MAX);
     levels_acc_t a = {.all = argc > 0 && argv[0].kind == VK_BOOL && argv[0].b, .live = &live};
     log_foreach_gate(levels_cb, &a);
     roles_acc_t ra = {0};
