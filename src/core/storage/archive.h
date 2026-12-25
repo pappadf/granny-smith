@@ -11,6 +11,7 @@
 #define ARCHIVE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct class_desc;
 
@@ -26,13 +27,13 @@ const char *archive_identify_file(const char *path);
 // NULL/empty): its tree copied out, each file's resource fork and Finder
 // info in an AppleDouble "._" sidecar.  Creates the output directory if it
 // doesn't exist.  Returns 0 on success, -ECANCELED when cancelled, non-zero
-// on other failure.
-int archive_extract_file(const char *path, const char *out_dir);
+// on other failure, with the reason in `err` (`cap` bytes; may be NULL).
+int archive_extract_file(const char *path, const char *out_dir, char *err, size_t cap);
 
 // === Object-model class descriptor =========================================
 //
 // `files.archive` is a process-singleton node created with `files` by
-// core_init. It exposes `identify` and `extract` methods.  `parent` is the
+// core_init. It exposes `extract` and `import` methods.  `parent` is the
 // node it is attached under (`files`).
 
 struct object;

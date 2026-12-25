@@ -2,9 +2,10 @@
 // Copyright (c) pappadf
 
 // archive.c
-// Mac archive file handling: files.archive.identify and files.archive.extract.
-// Archives are namespaces of the VFS (namespace.h), so identify is a bounded
-// probe of the file and extract is a copy of its tree.  The in-tree peeler
+// Mac archive file handling: files.archive.extract and files.archive.import.
+// Archives are namespaces of the VFS (namespace.h), so extract is a copy of
+// its tree; archive_identify_file (used by files.identify) is a bounded
+// probe of the file.  The in-tree peeler
 // library does the format work; the user-facing concept is a Mac archive,
 // so the object surface is `files.archive` and no message names peeler.
 
@@ -60,12 +61,16 @@ const char *archive_identify_file(const char *path) {
     return format;
 }
 
-int archive_extract_file(const char *path, const char *out_dir) {
+int archive_extract_file(const char *path, const char *out_dir, char *why, size_t cap) {
+    char dummy[1];
+    if (!why || !cap)
+        why = dummy, cap = sizeof dummy;
+    why[0] = '\0';
     if (!path)
         return -1;
     const char *dir = (out_dir && *out_dir) ? out_dir : ".";
     if (mkdir_p(dir) != 0) {
-        fprintf(stderr, "archive: cannot create output directory '%s': %s\n", dir, strerror(errno));
+        snprintf(why, cap, "cannot create output directory '%s': %s", dir, strerror(errno));
         return -1;
     }
     // The archive is a namespace (namespace.h): extracting it is copying its
@@ -79,11 +84,11 @@ int archive_extract_file(const char *path, const char *out_dir) {
     if (rc == -ECANCELED)
         return rc;
     if (rc != 0) {
-        fprintf(stderr, "archive: failed to extract '%s': %s\n", path, err);
+        snprintf(why, cap, "extraction of '%s' failed: %s", path, err);
         return -1;
     }
     if (files == 0) {
-        fprintf(stderr, "archive: no files extracted from '%s'\n", path);
+        snprintf(why, cap, "no files extracted from '%s'", path);
         return -1;
     }
     out_printf("Successfully extracted '%s' (%llu file%s)\n", path, (unsigned long long)files, files == 1 ? "" : "s");
@@ -93,10 +98,10 @@ int archive_extract_file(const char *path, const char *out_dir) {
 // The extraction as an I/O job (io_leaf.h): the archive is decoded and its
 // files written on the I/O worker; the answer comes when it is done.
 static int work_extract(io_leaf_t *j) {
-    int rc = archive_extract_file(j->a, j->b);
+    int rc = archive_extract_file(j->a, j->b, j->err, sizeof j->err);
     if (rc == -ECANCELED)
         snprintf(j->err, sizeof j->err, "cancelled");
-    else if (rc != 0)
+    else if (rc != 0 && !j->err[0])
         snprintf(j->err, sizeof j->err, "extraction of '%s' failed", j->a);
     return rc == 0 ? 0 : (rc == -ECANCELED ? -ECANCELED : -EIO);
 }
@@ -294,17 +299,29 @@ static int work_archive_import(io_leaf_t *j) {
             source_release(rf);
         }
     }
+    // A corrupt archive is not one that "holds no file": keep its reason.
+    char open_err[200] = "";
+    if (!a)
+        snprintf(open_err, sizeof open_err, "%s", pe ? peel_err_msg(pe) : "it does not open");
     if (a)
         peel_close(a);
     peel_err_free(pe);
+    pe = NULL;
+    if (open_err[0]) {
+        snprintf(j->err, sizeof j->err, "cannot read the archive '%.200s': %s", j->a, open_err);
+        source_release(arc);
+        return -EINVAL;
+    }
     if (ndif) {
         snprintf(j->err, sizeof j->err, "'%.200s' is a Disk Copy 6 (NDIF) image: extract it instead", u->member);
         source_release(arc);
         return -ENOTSUP;
     }
     if (pick < 0) {
-        snprintf(j->err, sizeof j->err, u->want ? "\"%s\" is not in the archive" : "the archive holds no file%s",
-                 u->want ? u->want : "");
+        if (u->want)
+            snprintf(j->err, sizeof j->err, "\"%s\" is not in the archive", u->want);
+        else
+            snprintf(j->err, sizeof j->err, "the archive holds no file");
         source_release(arc);
         return -ENOENT;
     }
@@ -352,6 +369,11 @@ static int work_archive_import(io_leaf_t *j) {
     }
     if (rc == 0 && k->err)
         rc = k->err;
+    if (rc != 0 && rc != -ECANCELED && !j->err[0] && pe)
+        snprintf(j->err, sizeof j->err, "importing '%.100s' from '%.100s' failed: %s", u->member, j->a,
+                 peel_err_msg(pe));
+    else if (rc == 0 && len == 0)
+        rc = -EINVAL, snprintf(j->err, sizeof j->err, "'%.200s' decodes to nothing: no image to import", u->member);
     source_release(fork);
     if (a)
         peel_close(a);
@@ -481,7 +503,7 @@ static const class_desc_t archive_class = {
     .name = "archive",
     .members = archive_members,
     .n_members = sizeof(archive_members) / sizeof(archive_members[0]),
-    .doc = "Archive formats (StuffIt, Compact Pro, Zip, tar, BinHex, MacBinary, gzip): identify and extract",
+    .doc = "Archive formats (StuffIt, Compact Pro, Zip, tar, BinHex, MacBinary, gzip): extract and import",
 };
 
 // ============================================================================
