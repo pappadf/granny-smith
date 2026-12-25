@@ -830,10 +830,15 @@ void tnt_control_reset(tnt_control_t *c) {
     c->rad_ctrl = 0;
     c->rad_bank = 0;
     memset(c->rad_misc, 0, sizeof(c->rad_misc));
+    memset(c->rad_reg, 0, sizeof(c->rad_reg));
     memset(c->pal.clut, 0, sizeof(c->pal.clut));
     memset(c->pal.crsr, 0, sizeof(c->pal.crsr));
     memset(c->clk, 0, sizeof(c->clk)); // synthesiser unprogrammed: nominal retrace
-    tnt_gc_set_source(c->gc, TNT_INT_VBL, false);
+    // Only a seated Control drives the VBL source: the board's
+    // synthesiser-only instance has no raster, and on a Network Server
+    // source 26 is the second SCSI controller's.
+    if (c->dev)
+        tnt_gc_set_source(c->gc, TNT_INT_VBL, false);
     tnt_control_update(c);
 }
 
