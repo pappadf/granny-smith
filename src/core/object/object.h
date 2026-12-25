@@ -96,7 +96,7 @@ typedef struct arg_decl {
     // "takes nothing").
     value_kind_t kind;
     uint8_t width; // 1/2/4/8 for VK_INT/VK_UINT range check; 0 = unconstrained
-    uint16_t validation_flags; // OBJ_ARG_OPTIONAL | OBJ_ARG_REST | OBJ_ARG_NONEMPTY | OBJ_ARG_STRICT_KIND
+    uint16_t validation_flags; // OBJ_ARG_* (OPTIONAL, REST, NONEMPTY, STRICT_KIND, TEMPLATE, GROUPED, NONE_OK, POLY)
     uint16_t presentation_flags; // VFLAG_HEX | VFLAG_DEC | VFLAG_BIN | ...
     const char *const *enum_values; // NULL-terminated table for VK_ENUM
     const value_t *default_value; // optional default for OBJ_ARG_OPTIONAL slots

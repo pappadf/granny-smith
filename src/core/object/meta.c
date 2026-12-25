@@ -60,7 +60,7 @@ static DEF_GETTER(meta_get_children) {
     return object_member_names(meta_inspected(self), MK_CHILD);
 }
 
-// `roles` — the inspected node's class's role tags: none, or one (K2).
+// `roles` — the inspected node's class's role tags: none, or one.
 static DEF_GETTER(meta_get_roles) {
     const class_desc_t *cls = object_class(meta_inspected(self));
     if (!cls || !cls->role)
@@ -143,7 +143,6 @@ static DEF_METHOD(meta_method_member) {
     const class_desc_t *cls = insp ? object_class(insp) : NULL;
     const member_t *mb = class_find_member(cls, argv[0].s);
     if (!mb) {
-        // Also probe for a statically-attached child of that name.
         char buf[160];
         snprintf(buf, sizeof(buf), "%s: no member named '%s'", cls && cls->name ? cls->name : "?", argv[0].s);
         return val_err("%s", buf);
@@ -533,7 +532,7 @@ static const member_t meta_members[] = {
      .method = {METHOD_ARGS(meta_named_member_args), .result = VK_STRING, .fn = meta_method_member_label}                                                                                    },
     {.kind = MK_METHOD,
      .name = "method_info",
-     .doc = "JSON UI metadata for a method (verb, destructive, mutate, hidden, nargs)",
+     .doc = "UI metadata for a method, as a map (verb, destructive, mutate, hidden, nargs)",
      .method = {METHOD_ARGS(meta_named_member_args), .result = VK_MAP, .fn = meta_method_method_info}                                                                                        },
     {.kind = MK_METHOD,
      .name = "members",

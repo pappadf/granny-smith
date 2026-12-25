@@ -4,10 +4,8 @@
 // root.c
 // Defines the `emu` root class — the top-level introspection methods
 // (objects / attributes / methods / help / time) plus a few thin
-// wrappers (quit / echo) — and orchestrates the
-// install/uninstall of the cfg-scoped stubs that hang off it: the shell
-// namespace and its children here, and each subsystem's own nodes through
-// the install hooks it registers (root_register_install).
+// wrappers (quit / echo) — and root_init, which creates the root and
+// attaches the process singletons that hang off it directly.
 
 #include "root.h"
 #include "out.h"
@@ -16,17 +14,11 @@
 #include <string.h>
 #include <time.h>
 
-#include "alias.h"
-#include "commands.h"
-#include "gs_assert.h"
-#include "log.h"
 #include "object.h"
 #include "platform_hooks.h"
 #include "ppc_jit.h"
 #include "predecode.h"
 #include "shell.h"
-#include "status.h"
-#include "system.h"
 #include "usage.h"
 #include "value.h"
 #include "value_format.h"

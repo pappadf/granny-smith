@@ -290,7 +290,7 @@ static DEF_METHOD(shell_method_lint_members) {
     return object_lint_members(example_resolves);
 }
 
-// `shell.keywords` — [{word, syntax}] for every keyword (object.c's table).
+// `shell.keywords` — [{word, syntax}] for every keyword (parse.c's table).
 static DEF_GETTER(shell_get_keywords) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
@@ -388,7 +388,8 @@ static const member_t shell_members[] = {
      .method = {.ui_flags = MM_HIDDEN, METHOD_ARGS(shell_run_args), .result = VK_STRING, .fn = shell_method_run}},
     {.kind = MK_METHOD,
      .name = "complete",
-     .doc = "Tab completion: {candidates, span:{start,end}} for a partial line; with detail, candidates are "
+     .doc = "Tab completion: {candidates, span:{start,end}, truncated, context} for a partial line; with detail, "
+            "candidates are "
             "{text, kind, doc} and a context says which method argument the cursor is in", .method =
          {.ui_flags = MM_HIDDEN, METHOD_ARGS(shell_complete_args), .result = VK_MAP, .fn = shell_method_complete}},
     {.kind = MK_METHOD,

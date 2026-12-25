@@ -52,8 +52,8 @@ uint32_t mac_global_addr(mac_global_id_t id);
 // === A-traps =================================================================
 
 // One A-trap opcode and its name.  The table is sorted by `trap`, strictly
-// ascending (mac_traps_data.c looks it up by binary search), and lists most
-// flag-bit variants of a trap explicitly ($A02E, $A12E, ... for _BlockMove).
+// ascending (mac_traps_data.c looks it up by binary search), and lists every
+// flag-bit variant of an OS trap explicitly ($A02E, $A12E, ... for _BlockMove).
 typedef struct mac_trap_info {
     const char *name;
     uint16_t trap;
