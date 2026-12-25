@@ -59,8 +59,6 @@ typedef struct glue_state {
     bool soft_power_armed; // VIA2 PB2 soft-power detect (II, IIx, IIcx; unused on the SE/30)
 
     // SE/30 built-in video (slot $E); NULL on IIcx/IIx (they use NuBus cards).
-    uint8_t *vram;
-    uint8_t *vrom;
     struct nubus_card *video_card;
 
     memory_interface_t io_interface; // registered at the $50000000 I/O region
