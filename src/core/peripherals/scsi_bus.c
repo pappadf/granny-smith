@@ -113,9 +113,10 @@ __attribute__((constructor)) static void scsi_op_names_init(void) {
 
 static const char *const s_select_results[] = {"ok", "timeout", NULL};
 static const char *const s_dirs[] = {"in", "out", NULL};
-static const char *const s_phase_names[] = {"bus_free",   "arbitration", "selection", "reselection",
-                                            "command",    "data_in",     "data_out",  "status",
-                                            "message_in", "message_out", NULL};
+// Phase names, indexed by scsi_phase_t and NULL-terminated: the log's phase
+// enum, phase_name() and the object model's (scsi.c) all render from it.
+const char *const SCSI_PHASE_NAMES[] = {"bus_free", "arbitration", "selection",  "reselection", "command", "data_in",
+                                        "data_out", "status",      "message_in", "message_out", NULL};
 
 LOG_EVENT_EX(scsi_ev_select, scsi_bus, 3, "select", LOG_INSTANT,
              (.from = "initiator", .to = "target", .doc = "A selection: answered, or nobody home"),
@@ -126,7 +127,7 @@ LOG_EVENT_EX(scsi_ev_cmd, scsi_bus, 3, "cmd", LOG_BEGIN,
              "{op} target={target} lun={lun} lba={lba} blocks={blocks}", F_U8(initiator), F_U8(target), F_U8(lun),
              F_ENUM(op, s_op_names), F_U32(lba), F_U32(blocks), F_BYTES(cdb))
 LOG_EVENT_EX(scsi_ev_phase, scsi_bus, 4, "phase", LOG_STATE, (.value = "phase", .doc = "The bus phase changed"),
-             "{phase}", F_ENUM(phase, s_phase_names))
+             "{phase}", F_ENUM(phase, SCSI_PHASE_NAMES))
 LOG_EVENT_EX(scsi_ev_data, scsi_bus, 4, "data", LOG_INSTANT,
              (.from = "src", .to = "dst",
               .doc = "A data phase's transfer: direction, bytes, and host_ns, the host time the storage took (host "
@@ -316,13 +317,9 @@ void phase_free(scsi_t *scsi) {
         }                                                                                                              \
     } while (0)
 
-const char *const SCSI_PHASE_NAMES[] = {
-    "bus_free", "arbitration", "selection", "reselection", "command",
-    "data_in",  "data_out",    "status",    "message_in",  "message_out",
-};
-
 const char *phase_name(int p) {
-    return (p >= 0 && p < (int)(sizeof(SCSI_PHASE_NAMES) / sizeof(SCSI_PHASE_NAMES[0]))) ? SCSI_PHASE_NAMES[p] : "?";
+    return (p >= 0 && p < (int)(sizeof(SCSI_PHASE_NAMES) / sizeof(SCSI_PHASE_NAMES[0])) - 1) ? SCSI_PHASE_NAMES[p]
+                                                                                             : "?";
 }
 
 // Transition SCSI bus to arbitration phase
@@ -1048,6 +1045,30 @@ void scsi_mode_sense(scsi_t *scsi, bool ten) {
     scsi_data_in_copy(scsi, resp, pos, alloc_len);
 }
 
+// The logical block address and transfer length a READ/WRITE-shaped CDB
+// carries, by its group's layout: 6-byte (a 21-bit LBA in bytes 1-3, the
+// length in byte 4 -- raw, so 0 stays 0 here), 10-byte (LBA bytes 2-5, length
+// 7-8), 12-byte (LBA bytes 2-5, length 6-9).  Other sizes decode to 0, 0.
+static void cdb_decode(const uint8_t *c, uint32_t *lba, uint32_t *len) {
+    switch (cmd_size(c[0])) {
+    case 6:
+        *lba = ((uint32_t)(c[1] & 0x1F) << 16) | ((uint32_t)c[2] << 8) | c[3];
+        *len = c[4];
+        break;
+    case 10:
+        *lba = RD_BE32(c + 2);
+        *len = RD_BE16(c + 7);
+        break;
+    case 12:
+        *lba = RD_BE32(c + 2);
+        *len = RD_BE32(c + 6);
+        break;
+    default:
+        *lba = *len = 0;
+        break;
+    }
+}
+
 // Execute a SCSI command after receiving it from the initiator
 void run_cmd(scsi_t *scsi) {
     scsi->cmd.opcode = scsi->buf.data[0];
@@ -1071,19 +1092,10 @@ void run_cmd(scsi_t *scsi) {
         // The address and length every READ/WRITE-shaped CDB has, by group
         const uint8_t *c = scsi->buf.data;
         size_t len = cmd_size(c[0]);
-        uint32_t lba = 0, blocks = 0;
-        if (len == 6) {
-            lba = ((uint32_t)(c[1] & 0x1F) << 16) | ((uint32_t)c[2] << 8) | c[3];
-            blocks = c[4];
-            if (!blocks && (c[0] == CMD_READ || c[0] == CMD_WRITE))
-                blocks = 256;
-        } else if (len == 10) {
-            lba = ((uint32_t)c[2] << 24) | ((uint32_t)c[3] << 16) | ((uint32_t)c[4] << 8) | c[5];
-            blocks = ((uint32_t)c[7] << 8) | c[8];
-        } else if (len == 12) {
-            lba = ((uint32_t)c[2] << 24) | ((uint32_t)c[3] << 16) | ((uint32_t)c[4] << 8) | c[5];
-            blocks = ((uint32_t)c[6] << 24) | ((uint32_t)c[7] << 16) | ((uint32_t)c[8] << 8) | c[9];
-        }
+        uint32_t lba, blocks;
+        cdb_decode(c, &lba, &blocks);
+        if (len == 6 && !blocks && (c[0] == CMD_READ || c[0] == CMD_WRITE))
+            blocks = 256;
         scsi->log.cmd_span = log_event_in(&scsi_ev_cmd, bay_object(scsi, target), scsi->log.op_span,
                                           (unsigned)(scsi->bus.initiator & 7), (unsigned)target, (unsigned)(c[1] >> 5),
                                           (unsigned)c[0], (unsigned)lba, (unsigned)blocks, (const void *)c, len);
@@ -1231,14 +1243,10 @@ void run_cmd(scsi_t *scsi) {
     case CMD_WRITE: {
 
         scsi->cmd.lun = scsi->buf.data[1] >> 5;
-        // 6-byte CDB LBA: 5 low bits of data[1] form bits [20:16], data[2..3]
-        // form bits [15:0]. Promote each byte to uint32_t before shifting so
-        // the result is unambiguous regardless of int width.
-        scsi->cmd.lba = (((uint32_t)scsi->buf.data[1] & 0x1F) << 16) | ((uint32_t)scsi->buf.data[2] << 8) |
-                        (uint32_t)scsi->buf.data[3];
-        // 6-byte CDB tl: 0 means 256 blocks (per SCSI-1). Compute (tl - 1) mod
-        // 256 + 1 to convert; mask after the subtract to keep it inside uint8.
-        scsi->cmd.tl = (uint16_t)((((uint16_t)scsi->buf.data[4] - 1) & 0xFF) + 1);
+        uint32_t len6;
+        cdb_decode(scsi->buf.data, &scsi->cmd.lba, &len6);
+        // 6-byte CDB tl: 0 means 256 blocks (per SCSI-1)
+        scsi->cmd.tl = len6 ? len6 : 256u;
 
         // FLAG/LINK aren't modeled (a non-zero LUN was refused above).
         // Decline with CHECK CONDITION rather than asserting — the guest may
@@ -1273,19 +1281,14 @@ void run_cmd(scsi_t *scsi) {
         // Promote each byte to uint32_t before shifting, as the 6-byte decode
         // above already does: data[2] promotes to `int`, and `<< 24` on
         // anything >= 0x80 overflows it, which is undefined.
-        scsi->cmd.lba = RD_BE32(scsi->buf.data + 2);
-        scsi->cmd.tl = RD_BE16(scsi->buf.data + 7);
-        if (scsi->cmd.opcode == CMD_READ_12) {
-            // READ(12), the group-5 read (SCSI-2; the read the Mac OS ATAPI
-            // CD-ROM driver issues, SFF-8020i): the same LBA, a 32-bit
-            // transfer length in bytes 6-9.  Past 65,535 blocks it is more
-            // than one transfer of the staging path can describe.
-            uint32_t tl = RD_BE32(scsi->buf.data + 6);
-            if (tl > 0xFFFFu) {
-                scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
-                break;
-            }
-            scsi->cmd.tl = tl;
+        cdb_decode(scsi->buf.data, &scsi->cmd.lba, &scsi->cmd.tl);
+        // READ(12), the group-5 read (SCSI-2; the read the Mac OS ATAPI
+        // CD-ROM driver issues, SFF-8020i), has the same LBA and a 32-bit
+        // transfer length in bytes 6-9.  Past 65,535 blocks it is more than
+        // one transfer of the staging path can describe.
+        if (scsi->cmd.tl > 0xFFFFu) {
+            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
+            break;
         }
 
         uint16_t blk_sz = scsi->devices[target].block_size;
@@ -1332,12 +1335,8 @@ void run_cmd(scsi_t *scsi) {
         // The two CDBs carry the address in different places: SEEK(6) packs it
         // into bytes 1-3 with only the low five bits of byte 1 (the rest is the
         // LUN), SEEK(10) gives it bytes 2-5 outright.
-        uint32_t lba;
-        if (scsi->cmd.opcode == CMD_SEEK_6)
-            lba = (((uint32_t)scsi->buf.data[1] & 0x1F) << 16) | ((uint32_t)scsi->buf.data[2] << 8) |
-                  (uint32_t)scsi->buf.data[3];
-        else
-            lba = RD_BE32(scsi->buf.data + 2);
+        uint32_t lba, unused;
+        cdb_decode(scsi->buf.data, &lba, &unused);
         scsi->cmd.lba = lba;
 
         LOG_OBJ(scsi->bus_object, 4, "command: SEEK(%d) target=%d lba=%u", scsi->cmd.opcode == CMD_SEEK_6 ? 6 : 10,
@@ -1608,8 +1607,7 @@ void run_cmd(scsi_t *scsi) {
         // row, 512 blocks at a time -- and the last one ends on the medium's
         // final block, so the bound below has to admit lba + len == capacity
         // exactly.
-        scsi->cmd.lba = RD_BE32(scsi->buf.data + 2);
-        scsi->cmd.tl = RD_BE16(scsi->buf.data + 7);
+        cdb_decode(scsi->buf.data, &scsi->cmd.lba, &scsi->cmd.tl);
         bool bytchk = (scsi->buf.data[1] & 0x02) != 0; // byte 1 bit 1, in both ANSI texts
         uint16_t blk_sz = scsi->devices[target].block_size;
 
