@@ -24,14 +24,32 @@
 #include "scheduler.h"
 #include "status.h"
 
+// Forward typedefs that includers of this header rely on (machine code uses
+// them without including each device's header).
+struct ram;
+typedef struct ram ram_t;
+struct sound;
+typedef struct sound sound_t;
+struct rtc;
+typedef struct rtc rtc_t;
 struct memory;
 typedef struct memory memory_map_t;
-
+struct memory_interface;
+typedef struct memory_interface memory_interface_t;
 struct cpu;
 typedef struct cpu cpu_t;
-
+struct via;
+typedef struct via via_t;
+struct mouse;
+typedef struct mouse mouse_t;
+struct keyboard;
+typedef struct keyboard keyboard_t;
+struct scc;
+typedef struct scc scc_t;
 struct scsi;
+typedef struct scsi scsi_t;
 struct floppy;
+typedef struct floppy floppy_t;
 
 // Forward declaration for hw_profile_t (defined in machine.h)
 struct hw_profile;
