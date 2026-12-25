@@ -1056,33 +1056,10 @@ static uint8_t swim_reg_read(floppy_t *floppy, unsigned reg, bool peek) {
     uint32_t offset = reg & 0x0Fu;
     GS_ASSERT(offset < 16);
 
-    // Track Q6/Q7 line state even in ISM mode, so the IWM status register
-    // compatibility check below can detect Q6=1, Q7=0.  Only update Q6/Q7
-    // (offsets 12-15) to avoid side effects from CA/ENABLE/SELECT changes.
-    // A peek works on a copy.
-    uint8_t lines = floppy->iwm_lines;
-    if (floppy->in_ism_mode && offset >= 12) {
-        // Offsets 12-15 map to Q6_OFF/Q6_ON/Q7_OFF/Q7_ON
-        static const uint8_t masks[] = {IWM_LINE_Q6, IWM_LINE_Q6, IWM_LINE_Q7, IWM_LINE_Q7};
-        uint8_t mask = masks[offset - 12];
-        if (offset & 1)
-            lines |= mask;
-        else
-            lines &= ~mask;
-        if (!peek)
-            floppy->iwm_lines = lines;
-    }
-
+    // In ISM mode the four address lines select one of sixteen registers
+    // directly, A3 being the read/write line (SWIM Chip User's Reference): no
+    // IWM register, and no IWM state line, is reached from here.
     if (floppy->in_ism_mode) {
-        // The SWIM's IWM status register (Q6=1, Q7=0) remains accessible
-        // even in ISM mode for backward compatibility.  MacTest's CHECK_SENSE
-        // reads the IWM status register to poll TACH/sense lines while the
-        // SWIM is in ISM mode.  Without this, the read returns the ISM mode
-        // register (rStatus) instead of the actual SENSE bit, breaking
-        // speed measurement and other sense-line diagnostics.
-        if ((lines & IWM_LINE_Q6) && !(lines & IWM_LINE_Q7)) {
-            return peek ? floppy_iwm_peek(floppy, offset) : floppy_iwm_read(floppy, offset);
-        }
         if (offset < 8) {
             if (!peek)
                 LOG_OBJ(floppy->object, 7, "ISM: Read from write-only address %d", offset);
