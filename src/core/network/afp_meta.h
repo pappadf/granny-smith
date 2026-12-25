@@ -114,8 +114,9 @@ int afp_meta_store_stream(const char *host_path, const afp_meta_t *meta, FILE *r
 size_t afp_meta_copy_rsrc(const char *host_path, FILE *dst);
 
 // True for host entries that back Mac metadata or server state and must stay
-// invisible to AFP clients: AppleDouble sidecars ("._*"), legacy
-// resource-fork siblings ("*.rsrc") and the ".gs-afp" control directory.
+// invisible to AFP clients: AppleDouble sidecars ("._*") and the ".gs-afp"
+// control directory.  A name ending in ".rsrc" (a ResEdit document, a
+// project's resource file) is an ordinary file.
 bool afp_meta_is_hidden(const char *name);
 
 // Name of the per-volume control directory holding the CNID catalog and the

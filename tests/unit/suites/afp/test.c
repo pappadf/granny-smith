@@ -2403,7 +2403,7 @@ TEST(meta_streams_a_fork_without_holding_it_in_memory) {
 
 TEST(meta_hides_the_names_that_back_server_state) {
     ASSERT_TRUE(afp_meta_is_hidden("._Doc"));
-    ASSERT_TRUE(afp_meta_is_hidden("Doc.rsrc"));
+    ASSERT_TRUE(!afp_meta_is_hidden("Doc.rsrc")); // a ResEdit document is a file
     ASSERT_TRUE(afp_meta_is_hidden(".gs-afp"));
     ASSERT_TRUE(!afp_meta_is_hidden("Doc"));
     ASSERT_TRUE(!afp_meta_is_hidden(".hidden"));
