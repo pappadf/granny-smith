@@ -193,12 +193,17 @@ static void commit_line(iw_interp_t *in) {
     st->line_has_text = false;
 }
 
+// The right end of the carriage, IW units
+static int64_t right_limit(const iw_interp_t *in) {
+    return (int64_t)(in->cfg->printable_width_in * IW_UNITS_PER_INCH + 0.5);
+}
+
 // Stage one dot column.
 static void stage(iw_interp_t *in, int64_t x, uint16_t col, uint8_t step, int8_t yoff) {
     iw_state_t *st = &in->st;
     if (!col)
         return;
-    if (x < 0 || x >= (int64_t)(in->cfg->printable_width_in * IW_UNITS_PER_INCH + 0.5))
+    if (x < 0 || x >= right_limit(in))
         return; // off the carriage
     if (st->n_marks >= IW_LINE_MARKS)
         commit_line(in); // the buffer holds one line; print what it has, same place
@@ -211,11 +216,6 @@ static void stage(iw_interp_t *in, int64_t x, uint16_t col, uint8_t step, int8_t
     m->mask = st->color_mask;
     m->step = step;
     m->yoff = yoff;
-}
-
-// The right end of the carriage, IW units
-static int64_t right_limit(const iw_interp_t *in) {
-    return (int64_t)(in->cfg->printable_width_in * IW_UNITS_PER_INCH + 0.5);
 }
 
 // --- Print commands --------------------------------------------------------------

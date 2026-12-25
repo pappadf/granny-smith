@@ -36,6 +36,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// One frame-unit: the Macintosh VBL period, as scheduler.h's
+// MAC_VBL_PERIOD_NS (the coder does not include it; record.c asserts the
+// two agree).
+#define REC_VBL_PERIOD_NS 16625103ull
+
 // === Constants ===
 
 // Record kinds (0 is the ring's PAD).

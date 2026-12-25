@@ -365,7 +365,7 @@ static int image_vfs_acquire_mount_unlocked(const char *host_path_in, image_moun
     if (!host_path) {
         if (errno == ENOENT)
             return -ENOENT;
-        host_path = strdup(host_path_in);
+        host_path = gs_strdup(host_path_in);
         if (!host_path)
             return -ENOMEM;
     }

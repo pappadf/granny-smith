@@ -8,5 +8,6 @@ EXTRA_SRCS   := ../../../../src/core/printer/iw_interp.c \
                 ../../../../src/core/printer/iw_font.c \
                 ../../../../src/core/printer/iw_font_data.c \
                 ../../../../src/core/printer/pdf_writer.c \
+                ../../../../src/core/storage/storage_util.c \
                 $(wildcard ../../../../src/codec/lib/*.c)
 include ../../common.mk

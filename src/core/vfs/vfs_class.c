@@ -82,19 +82,18 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         uint32_t mode = 0;
         uint64_t size = 0;
         int64_t mtime = 0;
+        char child[VFS_PATH_MAX]; // the entry's path, built once
+        bool have_child = snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child);
         if (entry.has_stat) {
             mode = entry.st.mode;
             size = entry.st.size;
             mtime = entry.st.mtime;
-        } else {
-            char child[VFS_PATH_MAX];
-            if (snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child)) {
-                vfs_stat_t st;
-                if (vfs_stat(child, &st) == 0) {
-                    mode = st.mode;
-                    size = st.size;
-                    mtime = st.mtime;
-                }
+        } else if (have_child) {
+            vfs_stat_t st;
+            if (vfs_stat(child, &st) == 0) {
+                mode = st.mode;
+                size = st.size;
+                mtime = st.mtime;
             }
         }
         // Expandable: a non-empty file the registry recognises (read from a
@@ -102,13 +101,10 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         // decoded to find out only up to vfs_is_expandable's cap).
         bool expandable = false;
         if (!(mode & VFS_MODE_DIR) && size > 0) {
-            if (have_listing) {
+            if (have_listing)
                 expandable = vfs_listing_expandable(&listing, entry.name);
-            } else {
-                char child[VFS_PATH_MAX];
-                if (snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child))
-                    expandable = vfs_is_expandable(child);
-            }
+            else if (have_child)
+                expandable = vfs_is_expandable(child);
         }
         value_map_builder_t *b = val_map_new();
         val_map_put(b, "name", val_str(entry.name));

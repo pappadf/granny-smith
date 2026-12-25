@@ -18,6 +18,8 @@
 
 #include "mkv_read.h"
 
+#include "mkv_ids.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,42 +29,6 @@
 // ============================================================================
 // Constants and macros
 // ============================================================================
-
-#define ID_EBML              0x1A45DFA3u
-#define ID_DOCTYPE           0x4282u
-#define ID_DOCTYPE_READ_VER  0x4285u
-#define ID_SEGMENT           0x18538067u
-#define ID_INFO              0x1549A966u
-#define ID_TIMESTAMP_SCALE   0x2AD7B1u
-#define ID_DURATION          0x4489u
-#define ID_TRACKS            0x1654AE6Bu
-#define ID_TRACK_ENTRY       0xAEu
-#define ID_TRACK_NUMBER      0xD7u
-#define ID_TRACK_TYPE        0x83u
-#define ID_CODEC_ID          0x86u
-#define ID_CODEC_PRIVATE     0x63A2u
-#define ID_DEFAULT_DURATION  0x23E383u
-#define ID_VIDEO             0xE0u
-#define ID_PIXEL_WIDTH       0xB0u
-#define ID_PIXEL_HEIGHT      0xBAu
-#define ID_DISPLAY_WIDTH     0x54B0u
-#define ID_DISPLAY_HEIGHT    0x54BAu
-#define ID_AUDIO             0xE1u
-#define ID_SAMPLING_FREQ     0xB5u
-#define ID_CHANNELS          0x9Fu
-#define ID_BIT_DEPTH         0x6264u
-#define ID_CLUSTER           0x1F43B675u
-#define ID_CLUSTER_TIMESTAMP 0xE7u
-#define ID_SIMPLE_BLOCK      0xA3u
-#define ID_BLOCK_GROUP       0xA0u
-#define ID_BLOCK             0xA1u
-#define ID_REFERENCE_BLOCK   0xFBu
-#define ID_CUES              0x1C53BB6Bu
-#define ID_CUE_POINT         0xBBu
-#define ID_CUE_TIME          0xB3u
-#define ID_CUE_TRACK_POS     0xB7u
-#define ID_CUE_TRACK         0xF7u
-#define ID_CUE_CLUSTER_POS   0xF1u
 
 #define MKV_DEFAULT_SCALE 1000000u // TimestampScale when Info does not say
 #define MKV_HEADER_MAX    (1u << 20) // the most an Info, Tracks or EBML header may hold
@@ -301,7 +267,7 @@ static int parse_track_settings(mkv_track_t *t, const uint8_t *p, size_t n) {
         case ID_DISPLAY_HEIGHT:
             t->display_height = be_uint(b, sz);
             break;
-        case ID_SAMPLING_FREQ:
+        case ID_SAMPLING_FREQUENCY:
             t->sampling_frequency = be_float(b, sz);
             break;
         case ID_CHANNELS:

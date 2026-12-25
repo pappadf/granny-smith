@@ -31,7 +31,7 @@
 // Constants and types
 // ============================================================================
 
-#define VBL_PERIOD_NS 16625103ull // one frame-unit (scheduler.h MAC_VBL_PERIOD_NS)
+#define VBL_PERIOD_NS REC_VBL_PERIOD_NS
 
 #define CONSUMER_WAIT_MS 200 // the recorder thread re-checks the ring this often when idle
 

@@ -12,6 +12,7 @@
 
 #include "record.h"
 
+#include "record_audio.h"
 #include "record_pixels.h"
 
 #include "audio_out.h"
@@ -307,6 +308,14 @@ static bool file_open(rec_file_t *f, const char *path, char *err, size_t cap) {
         mkv_read_close(f->r);
         return false;
     }
+    // The decoder's own bound: anything larger would only fail as "out of
+    // memory" further on (the sizes are 64-bit in the file)
+    if (f->video->pixel_width > 32768 || f->video->pixel_height > 32768) {
+        snprintf(err, cap, "'%s': unsupported frame size %llux%llu", path, (unsigned long long)f->video->pixel_width,
+                 (unsigned long long)f->video->pixel_height);
+        mkv_read_close(f->r);
+        return false;
+    }
     return true;
 }
 
@@ -542,7 +551,8 @@ static value_t extract_audio(const char *path, const char *out, int64_t from, in
     if (from < 0 || (uint64_t)from > total) {
         result = val_err("recorder.extract: sample %lld is past the end (%zu)", (long long)from, total);
     } else {
-        size_t len = count > 0 ? (size_t)count : total - (size_t)from;
+        uint64_t len64 = count > 0 ? (uint64_t)count : total - (size_t)from;
+        size_t len = len64 <= total ? (size_t)len64 : total + 1; // past the end either way
         if ((size_t)from + len > total)
             result =
                 val_err("recorder.extract: %zu samples from %lld run past the end (%zu)", len, (long long)from, total);
@@ -553,13 +563,6 @@ static value_t extract_audio(const char *path, const char *out, int64_t from, in
     }
     free(all);
     return result;
-}
-
-// A sample through the guest's volume as the recording applies it: v / 7,
-// rounded half away from zero (record_audio.c).
-static int16_t at_volume(int16_t s, int v) {
-    int32_t p = (int32_t)s * v * 2;
-    return (int16_t)((p + (p >= 0 ? 7 : -7)) / 14);
 }
 
 // `recorder.find(path, wav, [volume])`: the sample frame at which a WAV's
@@ -595,12 +598,22 @@ static DEF_METHOD(rec_method_find) {
     }
     if (vol != 7)
         for (size_t i = 0; i < nref; i++)
-            ref[i] = at_volume(ref[i], vol);
-    size_t want = nref / (size_t)ch;
+            ref[i] = rec_volume_apply(ref[i], vol);
+    size_t want = nref / (size_t)ch, fb = (size_t)ch * sizeof(int16_t);
     int64_t at = -1;
-    // The first offset where every sample agrees
+    // The first offset where every sample agrees.  Captures open with
+    // silence, which matches anywhere the recording is silent too, so each
+    // offset is first tested on the WAV's first frame unlike its first
+    // (the anchor) -- one frame -- and compared whole only when that holds.
+    size_t k = 0;
+    while (k < want && memcmp(ref + k * (size_t)ch, ref, fb) == 0)
+        k++;
+    if (k == want)
+        k = 0; // a constant WAV: any frame anchors it
     for (size_t i = 0; want && i + want <= total && at < 0; i++) {
-        if (memcmp(all + i * (size_t)ch, ref, want * (size_t)ch * sizeof(int16_t)) == 0)
+        if (memcmp(all + (i + k) * (size_t)ch, ref + k * (size_t)ch, fb) != 0)
+            continue;
+        if (memcmp(all + i * (size_t)ch, ref, want * fb) == 0)
             at = (int64_t)i;
     }
     free(all);

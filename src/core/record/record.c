@@ -34,9 +34,13 @@
 LOG_CLASS(recorder);
 
 // The pixel formats record_pixels.c numbers are display.h's
-_Static_assert(PIXEL_1BPP_MSB == REC_PIX_1BPP && PIXEL_8BPP == REC_PIX_8BPP && PIXEL_16BPP_555 == REC_PIX_16BPP555 &&
+_Static_assert(PIXEL_1BPP_MSB == REC_PIX_1BPP && PIXEL_2BPP_MSB == REC_PIX_2BPP && PIXEL_4BPP_MSB == REC_PIX_4BPP &&
+                   PIXEL_8BPP == REC_PIX_8BPP && PIXEL_16BPP_555 == REC_PIX_16BPP555 &&
                    PIXEL_32BPP_XRGB == REC_PIX_32BPP && PIXEL_16BPP_565 == REC_PIX_16BPP565,
                "record_pixels.h's formats follow pixel_format_t");
+
+// The coder's frame-unit is the scheduler's VBL period
+_Static_assert(REC_VBL_PERIOD_NS == MAC_VBL_PERIOD_NS, "record_internal.h's frame period follows scheduler.h");
 
 // ============================================================================
 // Constants and state
