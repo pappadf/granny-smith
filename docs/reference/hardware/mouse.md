@@ -15,7 +15,6 @@ This document describes the hardware interface and software handling of the non-
 9. [Mouse Button Handling](#mouse-button-handling)
 10. [Timing Considerations](#timing-considerations)
 11. [Register Access Patterns](#register-access-patterns)
-12. [Source Code References](#source-code-references)
 
 ---
 
@@ -242,7 +241,6 @@ The following low-memory locations are used by the mouse subsystem:
 
 | Address | Name | Size | Description |
 |---------|------|------|-------------|
-| $0D6A | MickeyBytes | 4 bytes | Pointer to mouse acceleration table and globals |
 
 ---
 
@@ -278,61 +276,20 @@ Located at $02BE, this 16-byte table provides secondary dispatch for external/st
 
 ## Interrupt Handler Operation
 
-### Primary SCC Interrupt Dispatcher (SccDecode)
+### Primary SCC interrupt dispatcher
 
-When an SCC interrupt occurs:
+An SCC interrupt arrives at level 2 (the level-2 autovector handler). The dispatcher reads the SCC
+once to synchronise it, selects read register 2 of channel B to fetch the *modified* interrupt
+vector, masks it with `$0E` (vector bits 1–3), and uses the result to index the SCC dispatch table:
+values 8 and above are channel A's sources, whose register addresses are 2 bytes above channel B's.
 
-```assembly
-SccDecode:
-    MOVE.L  SCCRd,A0            ; Get SCC read base address
-    MOVE.B  (A0),D0             ; Dummy read to sync SCC
-    MOVE.L  SCCWr,A1            ; Get SCC write base address
-    
-    MOVE.B  #2,(A1)             ; Select WR2 (interrupt vector register)
-    LEA     SccDT,A2            ; Point to dispatch table
-    MOVEQ   #$0E,D0             ; Mask for vector bits 1-3
-    AND.B   (A0),D0             ; Read modified interrupt vector
-    
-    CMPI.B  #8,D0               ; Channel A interrupt?
-    BLT.S   @ChB                ; No, channel B
-    ADDQ    #2,A0               ; Adjust for channel A
-    ADDQ    #2,A1
-@ChB:
-    ADD     D0,D0               ; Double for long-word index
-    MOVE.L  (A2,D0.W),A2        ; Get dispatch vector
-    JMP     (A2)                ; Jump to handler
-```
+### External/status interrupt handler
 
-### External/Status Interrupt Handler
-
-For mouse interrupts (DCD transitions), the external/status handler:
-
-```assembly
-ExtAInt:                        ; Channel A (horizontal)
-    MOVE.B  (A0),D0             ; Read SCC RR0 status
-    LEA     SCCASts,A3          ; Previous status storage
-    LEA     ExtStsDT+8,A2       ; Secondary dispatch table
-    BRA.S   ExtABInt
-
-ExtBInt:                        ; Channel B (vertical)  
-    MOVE.B  (A0),D0             ; Read SCC RR0 status
-    LEA     SCCBSts,A3          ; Previous status storage
-    LEA     ExtStsDT,A2         ; Secondary dispatch table
-
-ExtABInt:
-    MOVE.B  #15,(A1)            ; Select WR15 (ext/sts interrupt enable)
-    MOVE.B  (A3),D1             ; Get previous status
-    MOVE.B  D0,(A3)             ; Save current status
-    EOR.B   D0,D1               ; Get changed bits
-    AND.B   (A0),D1             ; Mask with enabled interrupts
-    MOVE.B  #$10,(A1)           ; Reset ext/sts interrupt
-    
-    ; D0 = current RR0 status
-    ; D1 = changed bits
-    
-    MOVE.L  (A2),A2             ; Get secondary vector
-    JMP     (A2)                ; Dispatch to mouse handler
-```
+For mouse interrupts (DCD transitions) the external/status handler reads RR0, compares it with
+the previous RR0 value it saved for that channel to find the changed bits, masks them with the
+enabled external/status sources, issues "Reset Ext/Status Interrupts" (`$10` to WR0) and
+dispatches through a secondary table to the mouse handler, with the current RR0 and the changed
+bits as its inputs. Channel A carries the horizontal axis, channel B the vertical.
 
 ### Mouse Interrupt Handler (Decoding Direction)
 
@@ -344,28 +301,8 @@ The mouse interrupt handler determines direction by:
 4. Incrementing or decrementing the appropriate coordinate in **MTemp**
 5. Setting **CrsrNew** to signal the cursor task
 
-```assembly
-; Pseudo-code for mouse interrupt handler:
-
-MouseHandler:
-    ; D0 = SCC RR0 (bit 3 = DCD state)
-    ; D1 = changed bits
-    
-    ; Read quadrature from VIA
-    MOVE.L  VIA,A0
-    MOVE.B  vBufB(A0),D2        ; Read VIA buffer B
-    
-    ; For horizontal: check vX2 (bit 4)
-    ; For vertical: check vY2 (bit 5)
-    
-    ; Determine direction and update MTemp
-    ; (implementation varies by ROM version)
-    
-    ; Signal cursor task
-    MOVE.B  CrsrCouple,CrsrNew  ; Set if cursor coupled
-    
-    RTS
-```
+The handler reads VIA buffer B — bit 4 (vX2) for the horizontal axis, bit 5 (vY2) for the
+vertical — and sets `CrsrNew` from `CrsrCouple` when the cursor is coupled to the mouse.
 
 ---
 
@@ -373,58 +310,17 @@ MouseHandler:
 
 ### JCrsrTask
 
-The **JCrsrTask** vector ($08EE) points to a routine called during vertical blanking to process mouse movement. On the Macintosh Plus, this is patched to the `MapCode` routine.
+The **JCrsrTask** vector ($08EE) points to the routine called during vertical blanking to process
+mouse movement. The Plus ROM's cursor task is at `$401E86` (*observed*): if `CrsrNew` is set,
+`CrsrBusy` clear and `CrsrCouple` set, it takes ΔX and ΔY from `MTemp` against `RawMouse`; when
+`CrsrScale` ($08D3) is set and |ΔX| + |ΔY| reaches `CrsrThresh` ($08EC) it **doubles** both
+deltas; then it pins the result to `CrsrPin`, applies the mouse mask and offset, updates `Mouse`
+and redraws the cursor. There is no acceleration table on the Plus ROM.
 
-### Mouse Mapping Algorithm
-
-The cursor task implements mouse acceleration:
-
-```assembly
-MapCode:
-    TST.B   CrsrNew             ; Mouse changed?
-    BEQ     Done                ; No, return
-    TST.B   CrsrBusy            ; Cursor locked?
-    BNE     Done                ; Yes, return
-    TST.B   CrsrCouple          ; Cursor coupled to mouse?
-    BEQ     NoComp              ; No, skip computation
-    
-    ; Calculate delta from MTemp to RawMouse
-    MOVE.W  MTemp+H,D0          ; Get X from interrupt handler
-    SUB.W   RawMouse+H,D0       ; ΔX = MTemp.X - RawMouse.X
-    MOVE.W  MTemp+V,D1          ; Get Y from interrupt handler
-    SUB.W   RawMouse+V,D1       ; ΔY = MTemp.Y - RawMouse.Y
-    
-    ; Calculate magnitude = max(|ΔX|,|ΔY|) + min(|ΔX|,|ΔY|)/2
-    ; (fast approximation of distance)
-    
-    ; Look up acceleration multiplier in MickeyBytes table
-    ; Apply acceleration to delta values
-    ; Update RawMouse
-    
-    ; Pin to CrsrPin rectangle
-    ; Apply MouseMask and MouseOffset for "jerky" cursor
-    ; Update Mouse variable
-    
-    ; Redraw cursor
-    CLR.B   CrsrNew
-    CLR.B   CrsrObscure
-    _ShowCursor
-    RTS
-```
-
-### Mickey Bytes Table
-
-The acceleration is controlled by the **MickeyBytes** table, an 8-byte lookup table that maps mouse velocity to acceleration multiplier. This table is loaded from a 'mcky' resource and can be adjusted via the Mouse control panel.
-
-```assembly
-; Default Mickey Bytes table
-default:  dc.b  4, 10, 15, 255, 255, 255, 255, 255
-```
-
-The algorithm:
-1. Calculate mouse movement magnitude
-2. Search the table until magnitude ≤ table[i]
-3. Use index `i` as the acceleration multiplier
+System software installs its own cursor task — under System 6.0.8 on a 2 MB Plus, JCrsrTask points
+to `$0000BCEC` in RAM (*observed*) — and later system software's table-driven acceleration
+(`MapCode` with the 'mcky' resource and the Mouse control panel) is a property of that software,
+not of the Plus ROM.
 
 ---
 
@@ -454,13 +350,7 @@ Or using the absolute address:
 
 The button is naturally debounced by the polling interval (approximately 1/60th second at each VBL). The system also implements additional debounce logic:
 
-```assembly
-; If button down within 2 ticks of button up, ignore (bounce)
-    MOVE.L  Ticks,D1
-    SUB.L   MBTicks,D1          ; Time since last change
-    SUBQ.L  #2,D1               ; Less than 2 VBLs?
-    BLT.S   @Ignore             ; Yes, ignore bounce
-```
+A press that comes within 2 ticks of the last button change (`Ticks` − `MBTicks` < 2) is ignored as bounce.
 
 ---
 
@@ -480,13 +370,11 @@ The button is naturally debounced by the polling interval (approximately 1/60th 
 
 3. **Cursor Task Timing**: The cursor task runs at VBL time (approximately 60.15 Hz) and must complete before the next VBL.
 
-### TimeVIADB
+### Later machines' globals
 
-The low-memory variable **TimeVIADB** ($0CEA) contains a calibration value representing the number of VIA access iterations per millisecond, used for timing loops:
-
-```assembly
-TimeVIADB   EQU   $0CEA    ; (word) iterations of VIA access per ms
-```
+On a Plus, `$0CEA` and `$0D6A` lie inside the Toolbox trap dispatch table at `$0C00`–`$13FF`,
+which the ROM fills at `$400516`–`$40055E` (*observed*); the `TimeVIADB` and `MickeyBytes`
+globals later machines keep at those addresses do not exist there.
 
 ---
 
@@ -543,45 +431,6 @@ After reading the status, the interrupt must be cleared:
 
 ---
 
-## Source Code References
-
-Relevant Mac OS mouse-handling components (described by routine name only —
-this code is in the System ROM and the System Software, neither of which
-ships in this repo):
-
-### Mouse Cursor Task
-- `PlusMouseInit` — initialization for Mac Plus
-- `MapCode` — cursor task (jCrsrTask handler)
-- `MickeyBytesHelper` — acceleration table loading
-
-### Mac Plus ROM Patches
-- `SccDecode` — SCC interrupt dispatcher
-- Serial driver patches that configure DCD interrupts
-
-### Interrupt Handlers
-- `Level4SccInt` — SCC interrupt entry
-  - `SccDecode` - SCC interrupt dispatcher
-  - `ExtAInt`, `ExtBInt` - External/status handlers
-
-### Hardware Definitions
-- **Hardware equates**
-  - VIA register definitions
-  - SCC base addresses
-  - Bit definitions for vSW, vX2, vY2
-
-- **System equates**
-  - Low-memory global definitions
-  - Interrupt table definitions
-
-### ADB Mouse (for comparison)
-- **ADB manager**
-  - `MouseDrvr` - ADB mouse driver (SE and later)
-  - Shows how MTemp/CrsrNew are used in ADB context
-
-The ADB mouse protocol itself is covered in [adb.md](adb.md) §"Mouse".
-
----
-
 ## DB-9 Mouse Connector Pinout
 
 The mouse connects to the Macintosh via a DE-9 (DB-9) connector:
@@ -613,33 +462,7 @@ The design elegantly reuses the serial communications controller's DCD interrupt
 
 ---
 
-## Shell Commands for Mouse Automation
+## Automating the mouse in Granny Smith
 
-The emulator provides two shell commands for programmatic mouse control, used
-primarily in integration and E2E tests.  Each command supports two explicit
-injection modes — **global** (manipulate Mac OS low-memory globals) and **hw**
-(emulate real hardware input) — plus a platform-aware default.
-
-### set-mouse
-
-```
-set-mouse [--global|--hw] x y
-```
-
-| Mode | Coordinates | Mechanism |
-|------|-------------|-----------|
-| *(default)* | absolute (x, y) | ADB machines: computes deltas from current position and injects through ADB hardware path. Non-ADB (Plus): writes low-memory globals directly. |
-| `--global` | absolute (x, y) | Writes MTemp ($0828), RawMouse ($082C), Mouse ($0830), and sets CrsrNew ($08CE) = CrsrCouple ($08CF). Works on all platforms; on ADB machines the cursor image may not repaint until the next VBL fires. |
-| `--hw` | relative (dx, dy) | Injects deltas through the hardware emulation: ADB `adb_mouse_move` on SE/30, quadrature via SCC/VIA on Mac Plus. The ROM's interrupt handler applies acceleration, so the resulting screen movement may differ from the raw delta. |
-
-### mouse-button
-
-```
-mouse-button [--global|--hw] up|down
-```
-
-| Mode | Mechanism |
-|------|-----------|
-| *(default)* / `--hw` | Routes through hardware emulation (ADB or VIA PB3). The ROM's device handler writes MBState and posts mouseDown/mouseUp events in the Mac event queue. |
-| `--global` | Writes MBState ($0172) directly: 0x00 = down, 0x80 = up. On Mac Plus, sets MBTicks ($016E) to a future value to prevent the VIA interrupt from overwriting MBState (the MBTicks debounce hack). No mouseDown/mouseUp event is posted, so event-driven code will not see the click. |
-
+The emulator's mouse automation is described in
+[internals mouse_control.md](../../internals/core/peripherals/mouse_control.md).

@@ -210,11 +210,7 @@ keyboard’s reply).
 On classic Macs using this interface, the keyboard is serviced via the **VIA1
 shift-register interrupt** (SR done).
 
-A common convention in Apple source is:
-
-```
-jKbdAdbInt  equ  Via1DT+4*ifSR    ; Shift Register interrupt vector
-```
+The keyboard/ADB interrupt is VIA1's shift-register (`ifSR`) entry in the level-1 dispatch table.
 
 Where `Via1DT` (aka `Lvl1DT`) is the VIA1 dispatch table and `ifSR` is the SR
 interrupt index (2). This yields vector offset `$192 + 4*2 = $19A` on systems

@@ -10,9 +10,7 @@ implementation.
 Primary sources:
 - *Guide to the Macintosh Family Hardware* (2nd Edition, 1990)
 - *Macintosh Hardware Overview* (Rev 2.0, February 1991)
-- Macintosh ROM source code (reverse-engineered)
-- Macintosh OS source code (startup self-tests, Sound Manager primitives,
-  MMU switching logic)
+- Macintosh ROM disassembly (startup self-tests, Sound Manager primitives)
 - Doug Brown's empirical hardware testing on real Mac IIci hardware (2011)
 - Linux kernel `mac_asc.h` / `macboing.c`
 - NetBSD `ascreg.h`
@@ -301,8 +299,8 @@ flashes the menu bar instead.
 ## 4. Complete Register Map
 
 All offsets are relative to the ASC base address (`0x50F14000` on
-SE/30/IIx/IIcx). Register names in the "Apple equate" column are from
-Apple's internal ROM source code.
+SE/30/IIx/IIcx). Register names in the "Apple equate" column are Apple's names for
+the registers, used here as names.
 
 ### 4.1 SRAM / Buffer Region
 
@@ -418,8 +416,8 @@ producing 1,024-byte circular queues. The CPU does not need to track
 specific addresses within the FIFO — any write to the channel's address
 range enqueues a byte.
 
-The ROM source defines `ascFifoLeft = 0x000` and
-`ascFifoRight = 0x200`. The `0x200` value corresponds to the wavetable
+The left and right FIFOs (`ascFifoLeft`, `ascFifoRight`) are addressed
+at `0x000` and `0x200`. The `0x200` value corresponds to the wavetable
 voice stride (each voice buffer is 512 bytes), not a FIFO boundary; the
 Sound Manager writes to these addresses out of convention, but the hardware
 ignores the specific offset within the range.
@@ -574,18 +572,8 @@ VIA2 is a 6522-compatible chip. Bit 4 of the IER/IFR corresponds to CB1.
 | Disable | VIA2 IER | `$10` = `(0<<7)\|(1<<4)` | Set bit 4, direction = disable |
 | Clear | VIA2 IFR | `$90` or `$10` | Clear the CB1 flag |
 
-From the ROM source:
-
-```asm
-VIAEnableSoundInts:
-    move.b  #(1<<ifIRQ)|(1<<ifCB1), Rv2IER(a0)   ; $90
-
-VIADisableSoundInts:
-    move.b  #(0<<ifIRQ)|(1<<ifCB1), Rv2IER(a0)   ; $10
-
-VIAClearSoundInts:
-    move.b  #(1<<ifIRQ)|(1<<ifCB1), Rv2IFR(a0)   ; $90
-```
+Enabling the sound interrupt writes `$90` to the VIA2 IER, disabling it writes `$10`, and
+clearing it writes `$90` to the VIA2 IFR (bit 7 plus the CB1 bit).
 
 ### 6.3 FIFO IRQ STATUS Register (ascFifoInt, offset 0x804)
 
@@ -640,7 +628,7 @@ in record mode.
 The half-empty interrupt threshold is at **512 bytes** — exactly half of the
 1,024-byte FIFO depth.
 
-**Naming convention:** Apple's own source code calls bits 0 and 2 the
+**Naming convention:** Apple's software calls bits 0 and 2 the
 *"Half Full Int"* (i.e., the FIFO level has reached the half-full point
 going downward), while this document uses the term *"half-empty"* to
 emphasize the refill-request semantics. Both refer to the same 512-byte

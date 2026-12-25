@@ -498,8 +498,7 @@ The deltas are two's complement over however many bits the packet carries
 record: a 4-byte device ID, the resolution in counts per inch (word), the
 device class (`1` = mouse, `2` = trackball, ...) and the number of buttons.
 
-The Cursor Device Manager in the 1992 and later ROMs (`CrsrDev.a`,
-`CrsrDevReInit`) asks each mouse for handler `$04` after every ADB reinit,
+The Cursor Device Manager in the 1992 and later ROMs (`CrsrDevReInit`) asks each mouse for handler `$04` after every ADB reinit,
 confirms with Talk R3, reads Register 1, and from then on decodes the wide
 deltas (`CrsrDevHandleADB`).  A mouse that refuses is tried with `$02`, then
 left at `$01`.  Older ROMs' mouse drivers read two bytes only.

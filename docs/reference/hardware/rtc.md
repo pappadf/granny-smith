@@ -452,17 +452,11 @@ SE/30's faster clock without being overclocked to 16 MHz).
 4. **Settling Time:** Brief delays between operations may be needed for chip
    state changes
 
-### Source Code Reference
+### Interrupt masking
 
-The actual timing is implemented through the instruction execution time rather
-than explicit delays. The critical section is:
-
-```assembly
-MOVE    SR,D2                    ; Save SR
-ORI     #$0700,SR                ; Mask all interrupts
-; ... perform RTC operation ...
-MOVE    D2,SR                    ; Restore SR
-```
+The timing comes from instruction execution time rather than explicit delays; the ROM performs each
+RTC operation with the processor's interrupt mask raised to 7 and restores the previous status
+register afterwards.
 
 ## 1-Second Interrupt
 
