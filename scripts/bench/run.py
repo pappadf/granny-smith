@@ -545,6 +545,13 @@ def main():
             emit(out, dict(common, metric="calib", phase="after", **c))
     out.close()
 
+    # A row the head binary could not boot measured nothing: fail the job
+    # rather than leave a gap the verdict reads as "no change".
+    failed = [n for n in names if not booted[(binaries[0].label, n)]]
+    if failed:
+        log("bench: boot FAILED on %s: %s" % (binaries[0].label, ", ".join(failed)))
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
