@@ -424,7 +424,7 @@ line on each DIMM [1] p. 43.
 be compatible with it — the note's example is that the cycle refreshes 2K-refresh parts within
 32 ms [1] §"RAM Refresh" p. 43, [2] p. 31.
 
-**The DIMM connector.** Each DIMM slot carries a 12-bit multiplexed address bus A(13:0) (with
+**The DIMM connector.** Each DIMM slot carries a 12-bit multiplexed address bus — signals A(11:0) in the note's text, A(13:0) on the connector table (with
 B(0), an alternate of A(0) that allows a DIMM to split the 64-bit bus into two 32-bit halves —
 tied to A(0) on the TNT main logic boards), eight /CAS lines, four /RAS lines, DQ(63:0), byte-
 pair /OE and /WE lines [1] Table 4-2. Two facts about those pins matter to anyone modelling

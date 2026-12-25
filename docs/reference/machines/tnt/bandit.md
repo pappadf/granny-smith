@@ -910,7 +910,7 @@ register before any of this runs [5].
 ## References
 
 1. Apple Computer, Inc., *Developer Note: Power Macintosh 7500 and Power Macintosh 8500
-   Computers*, Developer Press, 1995 — Chapter 1 "Architecture": §"Bus Bridge" p. 17 (asynchronous
+   Computers*, Developer Press, 1995 — Chapter 2 "Architecture": §"Bus Bridge" p. 17 (asynchronous
    33 MHz PCI / 50 MHz processor bus), §"Bandit PCI Bridge IC" p. 18 (buffering, address
    translation, 32-byte bursts both directions, the arbitration gate array and its priority
    list), §"Big-Endian and Little-Endian Bus Addressing" p. 18, §"Video Subsystem ICs" p. 20 and
@@ -919,7 +919,7 @@ register before any of this runs [5].
    signals including /IDSEL and the unsupported optional signals), Glossary (Bandit, Chaos,
    Control).
 2. Apple Computer, Inc., *Developer Note: Power Macintosh 9500 Computers*, Developer Press, 1995
-   — Chapter 1 "Architecture": §"Bandit Bus Bridge ICs" p. 11 (two Bandit ICs, PCI 1 and PCI 2,
+   — Chapter 2 "Architecture": §"Bandit Bus Bridge ICs" p. 11 (two Bandit ICs, PCI 1 and PCI 2,
    arbitration priorities), §"Bus Clock Rates" p. 11 (33 MHz PCI, 40/44 MHz processor bus,
    full PCI bandwidth, 32-byte bursts), §"Big-Endian and Little-Endian Bus Addressing" p. 11;
    Chapter 4: §"PCI Expansion Slots" p. 33 (six slots, one Bandit per three slots, 90 W).

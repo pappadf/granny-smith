@@ -203,9 +203,10 @@ Main memory is DRAM on 8-byte (64-bit) DIMMs. Two facts define the family contra
   bank is based on the sum of the sizes of all the lower numbered banks" [2] §"Bank Base
   Registers" p. 10. The register file that does this is [hammerhead.md](hammerhead.md) §2.10.
 
-The controller ceiling is 1.5 GB in both notes ("supports main memory sizes up to 1.5 GB"
+The controller ceiling is 1.5 GB in both notes' memory sections ("supports main memory sizes up to 1.5 GB"
 [1] p. 17; "The memory controller in the Hammerhead IC supports up to 1.5 GB of main memory"
-[2] p. 9) against a 2 GB address allocation [2] p. 9; the per-machine slot counts (8 or 12) and
+[2] p. 9), though the 9500 note's Hammerhead section says 2 GB [2] p. 10
+([hammerhead.md](hammerhead.md) §5) against a 2 GB address allocation [2] p. 9; the per-machine slot counts (8 or 12) and
 what they actually reach are in §6.
 
 The second-level cache is an optional part of the subsystem everywhere except the 9500, which
@@ -687,7 +688,7 @@ The platform's clock set, with each value's authority:
 | MESH (internal SCSI) | 50 MHz, assumed by shipping drivers | [11] |
 | SWIM III step timer | 1 MHz countdown | [11] |
 | VIA1 timer 1 | the Mac OS `Ticks` driver; a 60.15 Hz tick is behaviorally exact on this platform | *observed* (§7.5) |
-| AWACS sample clocks | the 44.1 kHz family (44100, 29400, 22050, 17640, 14700, 11025 Hz) by rate code | [grand-central.md](grand-central.md) §3.7 |
+| AWACS sample clocks | the 44.1 kHz family (44100, 29400, 22050, 17640, 14700, 11025, 8820, 7350 Hz) by rate code | [grand-central.md](grand-central.md) §3.7 |
 | Video dot clock | 3.9064 MHz reference, rate = 3.9064 MHz × 2^P × N / M | [11] |
 
 Two clocks deserve family-level comment. The processor-bus rate is published per machine in the
@@ -781,7 +782,7 @@ replace the processor card with a 604e/604ev class part (up to 200–350 MHz, wi
 the byte-identical Open Firmware image — **report the 1995 identities**: the 8600 answers
 `AAPL,8500`, the 9600 `AAPL,9500`, and software can only tell them apart by the CPU's PVR, the
 L2 configuration or the AV hardware, never by the identity registers [5], [11]. The 7300 (which
-replaced the 7200, 7600's chassis aside) drops video input. The 9600/200MP is a 9600 with a
+succeeded the 7500/100, [pm7600.md](pm7600.md) §1) drops video input. The 9600/200MP is a 9600 with a
 dual-604e card — the same three Hammerhead MP registers as the 9500/MP, and a ROM that contains
 no multiprocessing library at all: MP is entirely a system-software concern above the
 nanokernel, so the platform needs nothing new [5].
