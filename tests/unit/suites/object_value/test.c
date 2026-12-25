@@ -260,6 +260,23 @@ TEST(test_map_copy) {
     value_free(&cpy);
 }
 
+// value_dup keeps the display flags for every kind (DBG-034): a duplicated
+// sensitive string must stay sensitive
+TEST(test_value_dup_keeps_flags) {
+    value_t s = val_str("secret");
+    s.flags |= VFLAG_SENSITIVE;
+    value_t d = value_dup(&s);
+    ASSERT_TRUE((d.flags & VFLAG_SENSITIVE) != 0);
+    value_free(&d);
+    value_free(&s);
+    value_t b = val_bytes("\x01\x02", 2);
+    b.flags |= VFLAG_HEX;
+    d = value_dup(&b);
+    ASSERT_TRUE((d.flags & VFLAG_HEX) != 0);
+    value_free(&d);
+    value_free(&b);
+}
+
 // === One boolean vocabulary ================================================
 //
 // There were two coercion tables that disagreed on case: validate_slot's was
@@ -377,6 +394,7 @@ TEST(test_error_truncation_is_marked) {
 }
 
 int main(void) {
+    RUN(test_value_dup_keeps_flags);
     RUN(test_inline_free_is_noop);
     RUN(test_string_ownership);
     RUN(test_error_ownership);

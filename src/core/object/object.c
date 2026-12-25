@@ -2062,7 +2062,27 @@ static validate_status_t validate_slot(const typed_slot_t *s, const value_t *in,
         // Kinds match — secondary checks.
         if (s->kind == VK_ENUM && s->enum_values) {
             size_t n_table = enum_table_len(s->enum_values);
-            if (out->enm.idx < 0 || (size_t)out->enm.idx >= n_table) {
+            if (in->enm.table && in->enm.table != s->enum_values) {
+                // An enum built against another table (another member's
+                // value passed on): its index means nothing here, its name
+                // does -- re-index it by name, or refuse it
+                const char *name =
+                    (in->enm.idx >= 0 && (size_t)in->enm.idx < in->enm.n_table) ? in->enm.table[in->enm.idx] : NULL;
+                int idx = -1;
+                for (size_t i = 0; name && i < n_table; i++)
+                    if (strcmp(s->enum_values[i], name) == 0)
+                        idx = (int)i;
+                if (idx < 0) {
+                    char list_buf[100];
+                    format_enum_list(list_buf, sizeof(list_buf), s->enum_values);
+                    snprintf(err_buf, err_size, "must be one of %s, got '%.20s'", list_buf, name ? name : "?");
+                    return VALIDATE_ERR;
+                }
+                *out = (value_t){
+                    .kind = VK_ENUM, .enm = {.idx = idx, .table = s->enum_values, .n_table = n_table}
+                };
+                rewrote = true;
+            } else if (out->enm.idx < 0 || (size_t)out->enm.idx >= n_table) {
                 snprintf(err_buf, err_size, "enum index %d out of range", out->enm.idx);
                 return VALIDATE_ERR;
             }

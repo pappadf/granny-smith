@@ -103,6 +103,12 @@ condition does not see an error as false: `if machine.nosuch then` raises.
 | error → raised | a function → refused |
 | — | `gs.bytes(int, width)` or `gs.bytes(string)` → bytes |
 
+Lua integers are signed 64-bit, so an unsigned tree value of 2^63 or more
+(a 64-bit counter, an 8-byte attribute) arrives negative: compare such values
+with `math.ult(a, b)`, not `<`, and format them with `%u`-free means
+(`("%x"):format(v)` shows the bit pattern).  The tree side is unchanged; only
+the Lua view wraps.
+
 Widths and the hex display flag do not survive into a Lua integer; a script
 formats explicitly (`("%08x"):format(pc)`, `gs.hex(pc, 8)`, `F"${pc:08x}"`)
 and `gs.fmt("machine.cpu.pc")` gives the plain text the old `${…}` spliced.
