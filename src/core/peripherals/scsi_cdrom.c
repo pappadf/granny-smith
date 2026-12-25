@@ -550,10 +550,19 @@ static void lba_to_msf(uint32_t lba, uint8_t out[4]) {
     out[3] = (uint8_t)(f % 75u); // F
 }
 
-// Write a CD address into a four-byte field, as an LBA or as MSF.
-static void put_cd_address(uint8_t *dst, uint32_t lba, bool msf) {
+// The 2048-byte CD frame holding logical block `lba`.  An MSF address counts
+// frames (75 a second) whatever logical block size MODE SELECT has set --
+// Apple's driver runs the drive in 512-byte blocks -- so a logical address is
+// scaled before it becomes MSF.
+static uint32_t lba_to_frame(uint32_t lba, uint16_t blk_sz) {
+    return (uint32_t)((uint64_t)lba * blk_sz / 2048u);
+}
+
+// Write a CD address into a four-byte field, as an LBA (in logical blocks of
+// `blk_sz`) or as MSF.
+static void put_cd_address(uint8_t *dst, uint32_t lba, uint16_t blk_sz, bool msf) {
     if (msf) {
-        lba_to_msf(lba, dst);
+        lba_to_msf(lba_to_frame(lba, blk_sz), dst);
         return;
     }
     dst[0] = (uint8_t)(lba >> 24);
@@ -581,7 +590,7 @@ static void scsi_cdrom_read_toc_session(scsi_t *scsi, uint8_t format, bool msf, 
     if (format == 1) {
         toc[pos + 1] = 0x14; // ADR=1, control=4 (data track)
         toc[pos + 2] = 0x01; // first track in the last session
-        put_cd_address(&toc[pos + 4], 0, msf);
+        put_cd_address(&toc[pos + 4], 0, blk_sz, msf);
         pos += 8;
     } else {
         static const uint8_t points[4] = {0xA0, 0xA1, 0xA2, 0x01};
@@ -596,7 +605,7 @@ static void scsi_cdrom_read_toc_session(scsi_t *scsi, uint8_t format, bool msf, 
             } else if (points[i] == 0xA1) {
                 d[8] = 0x01; // last track
             } else {
-                lba_to_msf(points[i] == 0xA2 ? total : 0, a);
+                lba_to_msf(points[i] == 0xA2 ? lba_to_frame(total, blk_sz) : 0, a);
                 d[8] = a[1], d[9] = a[2], d[10] = a[3];
             }
             pos += 11;
@@ -683,14 +692,14 @@ void scsi_cdrom_read_toc(scsi_t *scsi) {
         toc[pos + 1] = 0x14; // ADR=1, control=4 (data track, no copy permission)
         toc[pos + 2] = 0x01; // track number
         toc[pos + 3] = 0x00; // reserved
-        put_cd_address(&toc[pos + 4], 0, msf);
+        put_cd_address(&toc[pos + 4], 0, blk_sz, msf);
         pos += 8;
     }
     toc[pos + 0] = 0x00; // reserved
     toc[pos + 1] = 0x14; // ADR=1, control=4
     toc[pos + 2] = 0xAA; // lead-out track
     toc[pos + 3] = 0x00; // reserved
-    put_cd_address(&toc[pos + 4], total, msf);
+    put_cd_address(&toc[pos + 4], total, blk_sz, msf);
     pos += 8;
 
     // TOC header.  The data length is the length AVAILABLE for this request --
@@ -715,11 +724,11 @@ static uint8_t to_bcd(uint32_t v) {
     return (uint8_t)(((v / 10u) % 10u) << 4 | (v % 10u));
 }
 
-// One absolute CD address as three BCD bytes M, S, F (the +150 two-second
-// lead-in, as lba_to_msf).
-static void put_bcd_msf(uint8_t *dst, uint32_t lba) {
+// One absolute CD address, a 2048-byte frame number, as three BCD bytes M, S,
+// F (the +150 two-second lead-in, as lba_to_msf).
+static void put_bcd_msf(uint8_t *dst, uint32_t frame) {
     uint8_t msf[4];
-    lba_to_msf(lba, msf);
+    lba_to_msf(frame, msf);
     dst[0] = to_bcd(msf[1]);
     dst[1] = to_bcd(msf[2]);
     dst[2] = to_bcd(msf[3]);
@@ -761,7 +770,7 @@ void scsi_cdrom_read_toc_sony(scsi_t *scsi) {
         toc[1] = to_bcd(1); // last track
         break;
     case 0x40: // the lead-out
-        put_bcd_msf(&toc[0], total);
+        put_bcd_msf(&toc[0], lba_to_frame(total, blk_sz));
         break;
     case 0x80: { // track entries from the starting track (byte 5, BCD)
         len = alloc_len < sizeof(toc) ? (alloc_len & ~3) : (int)sizeof(toc);
@@ -807,11 +816,12 @@ void scsi_cdrom_read_header(scsi_t *scsi) {
     // Promote each byte to uint32_t before shifting so the high-byte shift
     // (`<< 24`) doesn't trip signed-overflow UB when data[2] > 0x7F.
     uint32_t lba = RD_BE32(scsi->buf.data + 2);
+    uint16_t blk_sz = scsi->devices[scsi->bus.target & 7].block_size;
 
     uint8_t resp[8];
     memset(resp, 0, sizeof(resp));
     resp[0] = 0x01; // CD-ROM data mode 1
-    put_cd_address(&resp[4], lba, msf); // bytes 4-7: absolute address
+    put_cd_address(&resp[4], lba, blk_sz, msf); // bytes 4-7: absolute address
 
     scsi_data_in_copy(scsi, resp, 8, alloc_len);
 }
