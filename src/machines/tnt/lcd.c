@@ -46,9 +46,10 @@
 // lines, e.g. `066MHz 604, 44MHzBus`.)
 //
 // Because the geometry is the HD44780's, the DDRAM is modelled directly
-// rather than as four line buffers: that gets the controller's famously
-// non-contiguous wrap (line 0 runs into line 2, line 1 into line 3) right
-// for free, and it is what the hardware does.
+// rather than as four line buffers, as the hardware does: line 0 runs into
+// line 2 and line 1 into line 3 because those are contiguous in DDRAM, and
+// the address counter's two-line-mode wraps ($27 -> $40, $67 -> $00) carry
+// line 2 into line 1 and line 3 into line 0 (lcd_step).
 //
 // TIMING.  The 1 microsecond inter-write settle is a constraint the
 // hardware documentation places on SOFTWARE, not on the device, and the ROM
@@ -101,10 +102,11 @@ static void lcd_command(tnt_lcd_t *l, uint8_t cmd) {
     } else if (cmd & 0x02u) { // Return home
         l->addr = 0;
         l->cgram = false;
-    } else if (cmd & 0x01u) { // Clear display
+    } else if (cmd & 0x01u) { // Clear display (also sets I/D to increment)
         memset(l->ddram, ' ', sizeof(l->ddram));
         l->addr = 0;
         l->cgram = false;
+        l->entry_inc = true;
     } else {
         LOG(1, "unknown LCD command $%02X", cmd);
     }
@@ -113,11 +115,24 @@ static void lcd_command(tnt_lcd_t *l, uint8_t cmd) {
 // A character write lands at the address counter, which then steps.  CGRAM
 // writes are accepted and discarded — no custom glyph the ROM defines could
 // change what a text assertion reads.
+// The address counter's step after a data write.  CGRAM addresses are six
+// bits.  DDRAM in two-line mode (the ROM's function set, $38) holds 40
+// bytes per line at $00-$27 and $40-$67, and the counter runs from the end
+// of one line to the start of the other: $27 -> $40, $67 -> $00 (and back
+// the same way when decrementing).
+static uint8_t lcd_step(const tnt_lcd_t *l) {
+    if (l->cgram)
+        return (uint8_t)((l->addr + (l->entry_inc ? 1 : -1)) & 0x3Fu);
+    if (l->entry_inc)
+        return l->addr == 0x27u ? 0x40u : l->addr >= 0x67u ? 0x00u : (uint8_t)(l->addr + 1u);
+    return l->addr == 0x40u ? 0x27u : l->addr == 0x00u ? 0x67u : (uint8_t)(l->addr - 1u);
+}
+
 static void lcd_data(tnt_lcd_t *l, uint8_t ch) {
     l->writes++;
     if (!l->cgram)
         l->ddram[l->addr & (ANS_LCD_DDRAM - 1u)] = ch;
-    l->addr = (uint8_t)((l->addr + (l->entry_inc ? 1 : -1)) & (ANS_LCD_DDRAM - 1u));
+    l->addr = lcd_step(l);
 }
 
 // ============================================================
