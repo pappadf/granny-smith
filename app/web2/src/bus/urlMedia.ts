@@ -55,7 +55,7 @@ import { xferReadAll } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
 import { routePrintLine } from './logSink';
-import { startActivity, endActivity } from '@/state/activity.svelte';
+import { activity, startActivity, endActivity } from '@/state/activity.svelte';
 import { machine, type SchedulerMode } from '@/state/machine.svelte';
 import {
   urlBoot,
@@ -64,6 +64,7 @@ import {
   updateUrlFile,
   setUrlBootStage,
   skipQueuedUrlFiles,
+  dismissUrlBoot,
 } from '@/state/urlBoot.svelte';
 import { images, setMounted, clearMounts } from '@/state/images.svelte';
 import { configFromMounts } from '@/lib/recentMachines';
@@ -201,6 +202,115 @@ export function urlSchedulerMode(speed: string | null): SchedulerMode | null {
   }
 }
 
+// --- Cancel and stall (E1-10) ------------------------------------------------
+//
+// Every download of a URL boot goes through urlFetch: the progress view's
+// Cancel aborts them all (cancelUrlBoot), and one that brings no data for
+// STALL_MS fails as stalled -- a stalled ROM used to leave the page on the
+// progress view for good.  An aborted download leaves nothing behind: the
+// staged file and an import's partial image are removed on that exit as on
+// any other.
+
+// How long a download may bring no data before it fails.
+let stallMs = 60_000;
+// The running URL boot's downloads; replaced by each processUrlMedia.
+let bootAbort = new AbortController();
+// The user cancelled the running URL boot.
+let userCancelled = false;
+// The URLs whose download stalled in this boot: a failure that surfaces
+// downstream (the image writer, the staging copy) is said as a stall.
+const stalledUrls = new Set<string>();
+
+// What a download that stopped bringing data says.
+export const STALLED_TEXT = 'no data for 60 seconds: the download stalled';
+
+// For tests: a shorter stall.
+export function _setStallMsForTests(ms: number): void {
+  stallMs = ms;
+}
+
+// The progress view's Cancel: every download stops, nothing is booted, and
+// the page goes back to Home.  The import in flight (the status bar's
+// Cancel) is told too, so it removes its partial image.
+export function cancelUrlBoot(): void {
+  if (userCancelled) return;
+  userCancelled = true;
+  bootAbort.abort(new MediaUrlError('cancelled'));
+  activity.cancel?.();
+  skipQueuedUrlFiles();
+  dismissUrlBoot();
+  showNotification('Download cancelled; nothing was started', 'info');
+}
+
+// A failed or stalled URL boot, again: the page reloads with its link.
+// What the first try stored (the ROM, a disk stored with its URL as origin)
+// is not downloaded again.
+export function retryUrlBoot(): void {
+  window.location.reload();
+}
+
+// Whether the user cancelled the running URL boot.
+function cancelled(): boolean {
+  return userCancelled;
+}
+
+// A failed download's toast, unless the user cancelled (then the failure
+// is theirs, and said once by cancelUrlBoot).
+function failNotice(label: string, msg: string): void {
+  if (!userCancelled) showNotification(`${label}: ${msg}`, 'error');
+}
+
+// fetch() for a URL boot: aborted by cancelUrlBoot, and failed with
+// STALLED_TEXT when STALL_MS pass without data (before the response, or
+// between two chunks of its body).  A body is passed through so that every
+// chunk restarts the clock.
+async function urlFetch(url: string): Promise<Response> {
+  const boot = bootAbort.signal;
+  if (boot.aborted) throw boot.reason;
+  const ctrl = new AbortController();
+  const onBoot = () => ctrl.abort(boot.reason);
+  boot.addEventListener('abort', onBoot, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalledUrls.add(url);
+      ctrl.abort(new MediaUrlError(STALLED_TEXT));
+    }, stallMs);
+  };
+  const done = () => {
+    clearTimeout(timer);
+    boot.removeEventListener('abort', onBoot);
+  };
+  arm();
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: ctrl.signal });
+  } catch (e) {
+    done();
+    throw ctrl.signal.aborted ? ctrl.signal.reason : e;
+  }
+  if (!res.ok || !res.body) {
+    done();
+    return res;
+  }
+  arm();
+  const body = res.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) {
+        arm();
+        c.enqueue(chunk);
+      },
+      flush: done,
+    }),
+  );
+  return new Response(body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+}
+
 export function hasUrlMedia(params: UrlMediaParams): boolean {
   return (
     !!(params.rom || params.vrom || params.cd) ||
@@ -218,6 +328,9 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   }
   const params = parseUrlMediaParams(rawParams);
   if (!hasUrlMedia(params)) return false;
+  bootAbort = new AbortController();
+  userCancelled = false;
+  stalledUrls.clear();
 
   // Slot -> the path to attach it from: its persisted path, or undefined
   // when the fetch failed or the file was rejected.  One download at a time:
@@ -245,6 +358,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   if (params.rom && params.romPair)
     paths.set('rom', await fetchRomPair(params.rom, params.romPair));
   else if (params.rom) paths.set('rom', await fetchAndPersist('rom', params.rom, 'rom'));
+  if (cancelled()) return false;
   if (params.rom && !paths.get('rom')) {
     skipQueuedUrlFiles();
     setUrlBootStage(
@@ -260,6 +374,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   for (const hd of params.hardDisks) wanted.push([hd.slot, hd.url, 'hd']);
   if (params.cd) wanted.push(['cd', params.cd, 'cdrom']);
   for (const [slot, url, category] of wanted) {
+    if (cancelled()) return false;
     const blank = parseBlankValue(url);
     // A blank hard disk waits for the model (below).
     if (blank && category === 'hd') continue;
@@ -267,6 +382,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
       paths.set(slot, await provideBlank(slot, blank, floppyBlankPlan(blank.spec), FD_DIR, hash));
     else paths.set(slot, await fetchAndPersist(slot, url, category));
   }
+  if (cancelled()) return false;
 
   if (!params.rom) {
     // Without a ROM there's no machine to boot; insert floppies into the
@@ -362,6 +478,9 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
       : { ok: false, reason: `${chosen} has no hard disk ${n + 1} to create a blank disk for` };
     paths.set(hd.slot, await provideBlank(hd.slot, blank, plan, HD_DIR, hash));
   }
+  // Cancelled while the last disk was made: no machine for a page that
+  // went back to Home.
+  if (cancelled()) return false;
   const booted = await gsEval('machine.boot', {
     model: chosen,
     rom: romPath,
@@ -428,7 +547,13 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   const missing = urlBoot.files.filter((f) => f.status === 'failed');
   if (missing.length) {
     const list = missing.map((f) => `${f.label}: ${f.error ?? 'not available'}`).join('; ');
-    showNotification(`Booted ${chosen} without ${list}`, 'warning');
+    // A stalled download may come through on a second try.
+    const stalled = missing.some((f) => f.error === STALLED_TEXT);
+    showNotification(
+      `Booted ${chosen} without ${list}`,
+      'warning',
+      stalled ? [{ label: 'Retry', action: retryUrlBoot }] : undefined,
+    );
     for (const f of missing)
       routePrintLine(
         `URL boot: ${f.label} (${f.slot}) not attached: ${f.error ?? 'not available'}`,
@@ -744,7 +869,7 @@ async function fetchAndImport(
     plan = planMediaFetch(url, window.location.href);
   } catch (e) {
     const msg = fetchFailureText(e, url);
-    showNotification(`${label}: ${msg}`, 'error');
+    failNotice(label, msg);
     updateUrlFile(slot, { status: 'failed', error: msg });
     return undefined;
   }
@@ -753,7 +878,7 @@ async function fetchAndImport(
   let res: Response;
   try {
     try {
-      res = await fetch(plan.fetchUrl);
+      res = await urlFetch(plan.fetchUrl);
     } catch (e) {
       throw new MediaUrlError(fetchFailureText(e, plan.fetchUrl));
     }
@@ -763,7 +888,7 @@ async function fetchAndImport(
     }
   } catch (e) {
     const msg = fetchFailureText(e, plan.fetchUrl);
-    showNotification(`${label}: ${msg}`, 'error');
+    failNotice(label, msg);
     updateUrlFile(slot, { status: 'failed', error: msg });
     return undefined;
   }
@@ -805,7 +930,11 @@ async function fetchAndImport(
   ).finally(endActivity);
   if (!out.handled) return out.archive ? { archive: out.archive } : false;
   if (!out.path) {
-    if (!rejected) updateUrlFile(slot, { status: 'failed', error: 'not stored' });
+    if (!rejected)
+      updateUrlFile(slot, {
+        status: 'failed',
+        error: stalledUrls.has(plan.fetchUrl) ? STALLED_TEXT : 'not stored',
+      });
     return undefined;
   }
   const size = await gsEval('files.path_size', [out.path]);
@@ -887,7 +1016,7 @@ async function fetchAndStage(
     plan = planMediaFetch(url, window.location.href);
   } catch (e) {
     const msg = fetchFailureText(e, url);
-    showNotification(`${label}: ${msg}`, 'error');
+    failNotice(label, msg);
     updateUrlFile(slot, { status: 'failed', error: msg });
     if (downloaded) await rmPath(downloaded);
     return null;
@@ -901,7 +1030,7 @@ async function fetchAndStage(
     if (!downloaded) {
       let res: Response;
       try {
-        res = await fetch(plan.fetchUrl);
+        res = await urlFetch(plan.fetchUrl);
       } catch (e) {
         throw new MediaUrlError(fetchFailureText(e, plan.fetchUrl));
       }
@@ -915,7 +1044,10 @@ async function fetchAndStage(
       ct = res.headers.get('Content-Type') ?? '';
       const body = res.body ?? (await res.blob());
       if (!(await streamToOpfs(staged, body, progressReporter(slot)))) {
-        updateUrlFile(slot, { status: 'failed', error: 'could not store the download' });
+        const stalled = stalledUrls.has(plan.fetchUrl);
+        const error = stalled ? STALLED_TEXT : 'could not store the download';
+        if (stalled) failNotice(label, error);
+        updateUrlFile(slot, { status: 'failed', error });
         return null;
       }
     }
@@ -963,7 +1095,7 @@ async function fetchAndStage(
   } catch (e) {
     console.error(`[urlMedia] fetch ${slot} failed`, e);
     const msg = fetchFailureText(e, plan.fetchUrl);
-    showNotification(`${label}: ${msg}`, 'error');
+    failNotice(label, msg);
     updateUrlFile(slot, { status: 'failed', error: msg });
     return null;
   } finally {

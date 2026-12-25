@@ -20,7 +20,9 @@ https://<emulator page>/?rom=https://example.com/roms/MacIIci.rom&hd0=https://ex
 2. It downloads the hard-disk image, stores it, and attaches it as the
    startup disk.
 3. The machine starts. While files download, the screen shows one row per
-   file with its progress.
+   file with its progress, and **Cancel**, which stops the downloads,
+   removes the partly downloaded files and goes back to the Home screen
+   (files already downloaded stay in Images).
 
 ![Downloading the machine's ROM and disks](images/url-boot-progress.png)
 
@@ -181,7 +183,12 @@ size (a 2 GB disk is several minutes on a fast connection).
 
 - **The ROM** cannot be downloaded or is not a ROM: the page says "The
   machine could not be started", shows the reason under the file, and
-  offers **Go to the start screen**.
+  offers **Try again** (the link again; what was already stored is not
+  downloaded twice) and **Go to the start screen**.
+- **A download stalls**: a file that brings no data for 60 seconds fails
+  with "no data for 60 seconds: the download stalled", as any failed
+  download does. When it was a disk, the notice that the machine booted
+  without it has **Retry**.
 
   ![A link whose ROM could not be downloaded](images/boot-error.png)
 

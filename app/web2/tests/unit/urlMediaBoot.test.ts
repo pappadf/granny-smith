@@ -66,7 +66,8 @@ vi.mock('@/bus/media', () => ({
   machineDevices: vi.fn(async () => []),
 }));
 
-const { processUrlMedia } = await import('@/bus/urlMedia');
+const { processUrlMedia, cancelUrlBoot, _setStallMsForTests, STALLED_TEXT } =
+  await import('@/bus/urlMedia');
 const { SCRATCH_DIR } = await import('@/lib/opfsPaths');
 const { toasts, _resetForTests } = await import('@/state/toasts.svelte');
 const media = await import('@/bus/media');
@@ -689,5 +690,71 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
       expect.stringMatching(/^\/opfs\//),
       expect.objectContaining({ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]' }),
     );
+  });
+});
+
+// E1-10: a stalled download left the page on the progress view for good,
+// and the view had no Cancel.
+describe('URL media: cancel and stall', () => {
+  // A body that sends `first` and then nothing, erroring when the fetch is
+  // aborted (as the browser's fetch does).
+  function hanging(first: Uint8Array, init?: RequestInit): Response {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(first);
+        init?.signal?.addEventListener('abort', () => c.error(init.signal!.reason));
+      },
+    });
+    return new Response(body);
+  }
+  function serveHanging(name: string, first: Uint8Array, onFetch?: () => void) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const n = String(url).split('/').pop() ?? '';
+        if (n === name) {
+          onFetch?.();
+          return hanging(first, init);
+        }
+        const body = served[n];
+        return body ? new Response(body) : new Response('', { status: 404 });
+      }),
+    );
+  }
+
+  afterEach(() => _setStallMsForTests(60_000));
+
+  it('a ROM that stops coming fails as stalled, and leaves nothing behind', async () => {
+    _setStallMsForTests(30);
+    serveHanging('slow.rom', PLUS_ROM.subarray(0, 1024));
+    const { beginUrlBoot, urlBoot, _resetUrlBootForTests } = await import('@/state/urlBoot.svelte');
+    beginUrlBoot(null);
+    try {
+      expect(await processUrlMedia(new URLSearchParams('rom=slow.rom'))).toBe(false);
+      expect(urlBoot.stage).toBe('failed');
+      expect(urlBoot.files.find((f) => f.slot === 'rom')?.error).toBe(STALLED_TEXT);
+    } finally {
+      _resetUrlBootForTests();
+    }
+    expect(bridge.paths()).not.toContain('machine.boot');
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('Cancel stops the downloads, boots nothing, removes the partial file and goes Home', async () => {
+    served['plus.rom'] = PLUS_ROM;
+    serveHanging('big.dsk', new Uint8Array(4096), () => setTimeout(cancelUrlBoot, 10));
+    const { beginUrlBoot, urlBoot, _resetUrlBootForTests } = await import('@/state/urlBoot.svelte');
+    beginUrlBoot(null);
+    try {
+      expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=big.dsk'))).toBe(false);
+      expect(urlBoot.showProgress).toBe(false);
+    } finally {
+      _resetUrlBootForTests();
+    }
+    expect(bridge.paths()).not.toContain('machine.boot');
+    expect(scratchLeft()).toEqual([]);
+    expect(toastText()).toMatch(/Download cancelled/);
+    // The cancelled download is not reported as a failure of its own.
+    expect(toastText()).not.toMatch(/cancelled\b.*error|FD0: cancelled|Floppy disk 1: cancelled/);
   });
 });

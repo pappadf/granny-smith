@@ -1053,7 +1053,18 @@ progress; "Storing…" while the result is checked and moved in) → ✓ size, t
 "Starting the machine…" until the core reports it running, when the view
 goes (a later Shut Down shows the ordinary Welcome).  The ROM is fetched
 first; if it cannot be had, or is not a ROM, the disks are not fetched ("Not
-needed"), and the view says why and offers **Go to the start screen**.  A
+needed"), and the view says why and offers **Try again** (`retryUrlBoot`:
+the page reloads with its link, and what was stored is reused) and **Go to
+the start screen**.  While files download the view has **Cancel**
+(`cancelUrlBoot`, `bus/urlMedia.ts`): every download of the boot goes
+through `urlFetch`, whose fetch is aborted with the boot's `AbortController`;
+the staged file and an import's partial image are removed on that exit as on
+any other, nothing is booted, and the page goes back to Home.  `urlFetch`
+also fails a download that brings no data for 60 s (before the response or
+between two body chunks: the body is piped through a stream that restarts
+the clock on every chunk), with "no data for 60 seconds: the download
+stalled"; a disk that stalled gets a **Retry** action on the booted-without
+notice.  A
 failed disk does not stop the boot: one that cannot be downloaded, or is not
 valid as its slot's kind (an 800 KB floppy image given as `hd0=`), is
 rejected exactly as the same file dropped on its category is — its row and a
