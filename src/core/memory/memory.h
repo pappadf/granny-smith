@@ -280,6 +280,15 @@ void memory_cpu_decode_changed(memory_map_t *mem);
 void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *device);
 
+// Latch a deferred bus error for the access at `addr` -- unless one is
+// already pending -- and end the sprint so the CPU takes it.  `supervisor`
+// picks the data-space function code; a non-zero `snapshot_size` also
+// snapshots the 68K register file for an MMU fault of that width.  True when
+// this call latched it (the caller then says whether it is a PMMU fault:
+// g_bus_error_is_pmmu).  The slow paths, memory_signal_bus_error and the Lisa
+// MMU all latch through it.
+bool memory_bus_error_latch(uint32_t addr, bool is_read, bool supervisor, unsigned snapshot_size);
+
 // Latch a deferred bus error for a DEVICE-decoded access the hardware
 // terminates with a transfer error.  The CPU seam delivers it at the sprint
 // boundary (68k bus error / 601 machine check).  No-op while an inspection
@@ -632,7 +641,9 @@ void memory_lines_age(void);
 
 // Slow-path diagnostics (memory.slowpath_count / .slowpath_hist): accesses
 // taken through the slow path since process start, and a histogram of them by
-// address bucket (memory.c's MEM_SLOWPATH_BUCKET).
+// address bucket (memory.c's MEM_SLOWPATH_BUCKET).  Every slow path
+// increments the count, which makes it the exactness guard of the predecoded
+// cores' elided memory forms.
 extern uint64_t g_mem_slowpath_count;
 extern uint64_t g_mem_slowpath_hist[32];
 
@@ -693,10 +704,8 @@ extern uint16_t *g_mem_logpoint_phys_page_count;
 // being an identity one, physically -- so the hook keeps firing after a
 // machine re-maps the page (ROM overlay, reset, a memory controller's bank
 // set-up).  Two loads when nothing is armed.
-static inline void memory_logpoint_guard_page(uint32_t p) {
-    if (!((g_mem_logpoint_page_count && g_mem_logpoint_page_count[p]) ||
-          (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[p])))
-        return;
+// Zero the four fast-path entries of page `p` (each table that exists).
+static inline void memory_soa_clear_page(uint32_t p) {
     if (g_supervisor_read)
         g_supervisor_read[p] = 0;
     if (g_supervisor_write)
@@ -705,6 +714,13 @@ static inline void memory_logpoint_guard_page(uint32_t p) {
         g_user_read[p] = 0;
     if (g_user_write)
         g_user_write[p] = 0;
+}
+
+static inline void memory_logpoint_guard_page(uint32_t p) {
+    if (!((g_mem_logpoint_page_count && g_mem_logpoint_page_count[p]) ||
+          (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[p])))
+        return;
+    memory_soa_clear_page(p);
 }
 
 // Hook invoked by the slow path on logpoint pages.  is_write=true on writes.
@@ -799,11 +815,6 @@ extern uint8_t *g_mem_soa_chunk;
 // Count of guest stores that hit a code page (took the slow path and
 // invalidated), for predecode.stats.
 extern uint64_t g_mem_code_write_count;
-
-// Slow-path access counter (memory.slowpath_count).  Every slow path
-// increments it, which makes it the exactness guard of the predecoded
-// cores' elided memory forms.
-extern uint64_t g_mem_slowpath_count;
 
 // Invalidation hook installed by the predecode pool: called with the host
 // range a store or host-side writer is about to change.  NULL = no cache.

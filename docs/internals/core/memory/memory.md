@@ -113,8 +113,9 @@ static inline uint8_t memory_read_uint8(uint32_t addr)
 
 The fast path reads a **structure-of-arrays** table, not the `page_entry_t`
 array: `g_active_read` and `g_active_write` hold one `uintptr_t` per page, and
-a **zero entry means "take the slow path"** — device window, unmapped page, or
-a page covered by a memory logpoint. The stored value is a host pointer
+an entry that is **not a RAM entry means "take the slow path"**: zero for an
+unmapped page, a page not yet filled or a page covered by a memory logpoint,
+or a device page's descriptor, which the slow path dispatches from. The stored value is a host pointer
 pre-biased by the guest address, so the fast path indexes it directly with no
 second add.
 
@@ -370,9 +371,18 @@ to physical addresses. The page table serves as the translation layer:
   `$40000000`–`$4FFFFFFF`) must fault, not silently return the device's
   value — A/UX's `copyin` depends on that fault to demand-page user pages. A
   transparent-translation (TT) match means logical == physical, so there the
-  logical entry is the right dispatch and the walk is skipped (kernel I/O is
-  typically TT-mapped). Cross-page accesses split into byte halves, each of
-  which goes through this path.
+  logical entry is the right dispatch and the walk is skipped. Cross-page
+  accesses split into byte halves, each of which goes through this path.
+- **A device page is walked once, not per access.** When the walk ends on a
+  physical page with no host memory but a device behind it,
+  `mmu_fill_soa_page` plants that device's descriptor (`mem_dev_desc_t`, as
+  the PowerPC fills do) in the logical table, for the privilege and
+  directions the walk allowed. Later accesses take the slow path's first
+  branch, which dispatches from the descriptor to the physical device at its
+  physical offset with no walk. The installation is recorded, so a TLB
+  invalidation or a decode change clears it. In 24-bit mode, where every I/O
+  access is a translation onto a mirror (logical `$50F0xxxx` → physical
+  `$500xxxxx`), the device therefore sees its physical offset.
 - For the Plus (no MMU), the SoA is populated lazily from the identity map and
   changes only when a device window or logpoint is installed.
 
@@ -423,8 +433,10 @@ implementation must not slow down unrelated accesses, so the design is:
   host backing, so the route above — which goes through a host side —
   cannot see it. The device dispatch sites therefore go through the
   `dev_read8/16/32` / `dev_write8/16/32` wrappers, which notify the hook with
-  the value the device answered (or was given). Device pages never sit in the
-  SoA fast path anyway, so this costs the nothing-armed load and nothing more.
+  the value the device answered (or was given), as the descriptor dispatch
+  (`dev_desc_read/write`) does for a device page planted in a table; a
+  device entry is never a RAM entry, so the inline fast path never takes it.
+  This costs the nothing-armed load and nothing more.
   Without it a logpoint on an I/O register reported zero events forever, which
   reads exactly like "the guest never touches this register".
 

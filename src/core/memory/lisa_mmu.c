@@ -781,14 +781,8 @@ static void lisa_raise_bus_error(lisa_mmu_t *m, const lisa_resolved_t *r, uint32
                                  bool supervisor) {
     if (r->timeout)
         m->bus_timeout = true;
-    if (g_bus_error_pending)
-        return;
-    g_bus_error_pending = true;
-    g_bus_error_address = addr;
-    g_bus_error_rw = is_read;
-    g_bus_error_fc = supervisor ? 5 : 1;
-    g_bus_error_is_pmmu = false;
-    memory_end_sprint(g_bus_error_instr_ptr); // force decoder loop exit
+    if (memory_bus_error_latch(addr, is_read, supervisor, 0))
+        g_bus_error_is_pmmu = false;
 }
 
 // A big-endian value of `size` (1, 2 or 4) bytes at `p`.
