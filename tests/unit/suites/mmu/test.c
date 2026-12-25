@@ -1188,6 +1188,13 @@ TEST(test_68851_psr_layout) {
     ASSERT_TRUE(!mmu_handle_fault(mmu, 0x02000000, false, true));
     ASSERT_TRUE((mmu->mmusr & MMUSR_I) != 0);
 
+    // The 68030's MMUSR has M at bit 9 (MC68030UM Figure 9-38), the 851's
+    // PSR position too; bit 4 is reserved zero there.
+    ASSERT_EQ_INT((int)MMUSR_M, 1 << 9);
+    uint16_t sr = mmu_test_address(mmu, 0x00000000, false, true, NULL);
+    ASSERT_TRUE((sr & (1u << 9)) != 0);
+    ASSERT_TRUE((sr & (1u << 4)) == 0);
+
     cleanup(mem, mmu);
 }
 
