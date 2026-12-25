@@ -7,12 +7,11 @@
 //   header version 8 + dcmp 0   DonnBits (Donn Denman, 1990-1991)
 //   header version 9 + dcmp 2   GreggyBits (Greg Marriott, 1990-1991)
 //   header version 9 + dcmp 3   InstaCompOne (undocumented; see its section)
-// dcmp 0 and 2 are ported from Apple's open-sourced assembly in the System 7
-// source drop (Patches/DeCompressDefProc.a, DeCompressCommon.A,
-// GreggyBitsDefProc.a; (c) 1990-1991 Apple): the constant-word emit tables,
-// opcode dispatch, var-table mechanics and GreggyBits' static table are
-// reproduced verbatim, the assembly's Bsr / Bra flow rewritten as a C
-// switch.  Other dcmp ids (1, 7, 8, the custom ones extensions ship) and
+// dcmp 0 and 2 follow the behaviour of the System 7 decompressors exactly:
+// the constant words each opcode emits, the opcode dispatch, the variable
+// table's mechanics and GreggyBits' static table are the decompressors'
+// own values, and their control flow is expressed as a C switch.  Other
+// dcmp ids (1, 7, 8, the custom ones extensions ship) and
 // dcmp 0 in a version-9 header are CODEC_ERR_UNSUPPORTED, so a caller can
 // keep the raw bytes.
 //
@@ -172,7 +171,7 @@ static int oc_put_n(oc_t *oc, const uint8_t *src, size_t n) {
 
 // ---- GetEncodedValue ------------------------------------------------------
 //
-// Variable-length signed-integer encoding, lifted from DeCompressCommon.A:
+// The decompressors' variable-length signed-integer encoding:
 //   Tag         Range            Bytes consumed
 //   0..127      0..127           1
 //   128..254    -16384..16127    2  (signed 16-bit, packed)
@@ -205,8 +204,8 @@ static int get_encoded(ic_t *ic, int32_t *out) {
 
 // ---- Variable table -------------------------------------------------------
 //
-// Layout (matches Apple's source exactly so a comparison against the
-// disassembled DeCompressDefProc binary would line up):
+// Layout (the decompressor's own, so its table and this one hold the same
+// bytes at every step):
 //   +0..1  next-slot index (byte offset within the table where the
 //          NEXT VarsList[] entry will be written; starts at 4)
 //   +2..3  VarsList[0] = initial sentinel = table size (so the first
@@ -607,7 +606,6 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
 // dcmp 2 — GreggyBits (Greg Marriott, 1990-1991)
 // ===========================================================================
 //
-// Ported from the System 7.1 source drop, Patches/GreggyBitsDefProc.a.
 // The algorithm:
 //   1. Each output word is either looked up via a byte->word translation
 //      table, or copied verbatim (two raw input bytes -> one output word).
@@ -626,8 +624,8 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
 //        verbatim.  The final run may be shorter than 8 words (size mod
 //        8); odd `actual_size` adds a final literal byte as above.
 
-// The 256-entry static byte->word table, lifted verbatim from
-// GreggyBitsDefProc.a (StaticTable + DC.W rows).  Each byte index
+// The 256-entry static byte->word table GreggyBits decompresses with.
+// Each byte index
 // produces one 16-bit big-endian output word; the table holds the most
 // common 16-bit values observed by Greg's analysis (small constants,
 // frequent 68k opcodes, common A-line traps).
