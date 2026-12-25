@@ -120,6 +120,9 @@ static inline const char *log_gate_class(const log_gate_t *g) {
 
 // The file's default gate is a shared one: every site names its object
 // (LOG_OBJ), so every record has one class.  A plain LOG does not compile.
+// Where no object exists yet (an allocation failure, a static checkpoint
+// check) a site passes NULL, and its record falls to the gate's first class;
+// LOG_HEX and LOG_ENABLED take no object either.
 #define LOG_USE_SHARED(id)                                                                                             \
     LOG_DECLARE_GATE(id);                                                                                              \
     static inline __attribute__((unused)) log_gate_t *log_local_gate(void) {                                           \
@@ -271,7 +274,8 @@ uint32_t log_event_emitv(log_event_t *ev, struct object *src, uint32_t span, uin
 // with log_event_emitv.  STR and BYTES values point at the caller's data.
 void log_event_vcollect(const log_event_t *ev, struct log_fval *vals, va_list ap);
 
-// Gated forms: a disabled event costs one load and one compare and returns 0.
+// Gated forms: a disabled event costs three loads (the event's level, its
+// gate pointer, the gate's level) and one compare, and returns 0.
 #define log_event_on(ev)        (__builtin_expect((ev)->level <= (ev)->gate->level, 0))
 #define log_event(ev, src, ...) (log_event_on(ev) ? log_event_emit((ev), (src), 0, 0, ##__VA_ARGS__) : 0u)
 #define log_event_in(ev, src, parent, ...)                                                                             \
