@@ -5,6 +5,7 @@
 // Shared fork backing store, deny modes and byte-range locks (see afp_fork.h).
 
 #include "afp_fork.h"
+#include "afp_limits.h"
 
 #include "afp_catalog.h"
 #include "afp_meta.h"
@@ -19,10 +20,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 LOG_USE_CLASS(atalk_afp);
 

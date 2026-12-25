@@ -16,19 +16,18 @@
 #include "afp_catalog.h"
 #include "afp_desktop.h"
 #include "afp_fork.h"
+#include "afp_limits.h"
 #include "afp_meta.h"
 #include "afp_wire.h"
 #include "appletalk.h"
+#include "common.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/stat.h>
 #include <time.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 // The name limits, three different things kept apart:
 //  - AFP_MAC_NAME_MAX (31): a Mac name as clients see it, HFS's Str31 -- the
@@ -46,10 +45,6 @@
 #define AFP_MAX_NAME     255
 #define AFP_MAX_REL_PATH AFP_CAT_MAX_PATH
 #define AFP_LOG_HEX_MAX  64
-
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
 
 // Volume table size.  One entry per share; the object model exposes the live
 // ones as `appletalk.afp.volumes`.
@@ -259,6 +254,10 @@ bool afp_name_taken(vol_t *vol, const char *dir_rel, const char *name, const cha
 // True if the server shows the host name `host_name` to clients: not one of
 // its own, and representable as a Mac name.
 bool afp_name_visible(const char *host_name);
+// The next entry of `dir` a client may see: not "." or "..", and
+// afp_name_visible.  NULL at the end.  The one filter FPEnumerate, the
+// offspring count and FPCatSearch's adoption walk list a folder through.
+struct dirent *afp_readdir_visible(DIR *dir);
 // A host name, or a host string, as the Mac bytes that go on the wire (at most
 // `cap`); the length.  Names go through the name codec; text only through
 // MacRoman.  Either falls back to the raw bytes if it cannot convert.

@@ -19,16 +19,13 @@
 
 #include "afp_remote.h"
 #include "appletalk.h"
+#include "common.h"
 #include "object.h"
 #include "value.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
 
 // A subsystem call's error buffer as the VK_ERROR a script sees.
 static value_t remote_err(const char *fallback, const char *buf) {
@@ -239,7 +236,7 @@ static const class_desc_t remote_class = {
     .name = "atalk_remote",
     .doc = "Further file servers and their remote volumes (archive.org, web file indexes, host folders)",
     .members = remote_members,
-    .n_members = ARRAY_LEN(remote_members),
+    .n_members = GS_ARRAY_COUNT(remote_members),
 };
 
 void afp_remote_install_objects(struct object *parent) {

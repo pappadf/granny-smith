@@ -75,10 +75,6 @@ static void adsp_log_packet(int dir, unsigned node, const uint8_t *p, int len) {
                  (int)((desc & ADSP_DESC_EOM) != 0), (int)((desc & ADSP_DESC_ACK_REQ) != 0));
 }
 
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
-
 // ============================================================================
 // Constants and Macros
 // ============================================================================
@@ -1408,7 +1404,7 @@ static const member_t adsp_conn_members[] = {
 static const class_desc_t adsp_conn_class = {
     .name = "adsp_connection",
     .members = adsp_conn_members,
-    .n_members = ARRAY_LEN(adsp_conn_members),
+    .n_members = GS_ARRAY_COUNT(adsp_conn_members),
 };
 
 // --- appletalk.adsp.connections ---------------------------------------------
@@ -1431,7 +1427,7 @@ static const member_t adsp_conns_members[] = {
 static const class_desc_t adsp_conns_class = {
     .name = "adsp_connections",
     .members = adsp_conns_members,
-    .n_members = ARRAY_LEN(adsp_conns_members),
+    .n_members = GS_ARRAY_COUNT(adsp_conns_members),
 };
 
 // --- appletalk.adsp.stats ----------------------------------------------------
@@ -1461,7 +1457,7 @@ static const member_t adsp_stats_members[] = {
 static const class_desc_t adsp_stats_class = {
     .name = "adsp_stats",
     .members = adsp_stats_members,
-    .n_members = ARRAY_LEN(adsp_stats_members),
+    .n_members = GS_ARRAY_COUNT(adsp_stats_members),
 };
 
 // --- appletalk.adsp ----------------------------------------------------------
@@ -1482,7 +1478,7 @@ static const member_t adsp_members[] = {
 static const class_desc_t adsp_class = {
     .name = "adsp",
     .members = adsp_members,
-    .n_members = ARRAY_LEN(adsp_members),
+    .n_members = GS_ARRAY_COUNT(adsp_members),
 };
 
 void atalk_adsp_install_objects(struct object *parent) {

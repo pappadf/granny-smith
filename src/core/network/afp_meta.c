@@ -5,6 +5,7 @@
 // AppleDouble sidecar metadata for the AFP server (see afp_meta.h).
 
 #include "afp_meta.h"
+#include "afp_limits.h"
 #include "common.h"
 
 #include "afp_catalog.h"
@@ -17,10 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
+#include <unistd.h>
 
 // Ceiling on a sidecar we are willing to read whole.  The fork itself is
 // streamed by afp_fork.c; this bound only guards the metadata reader.
@@ -327,18 +325,9 @@ static int meta_write(const char *host_path, const afp_meta_t *meta, const uint8
     if (ok && rsrc) {
         ok = fwrite(rsrc, 1, rsrc_len, f) == rsrc_len;
     } else if (ok && rsrc_len) {
-        uint8_t chunk[64 * 1024];
-        size_t left = rsrc_len;
-        while (ok && left) {
-            size_t want = left < sizeof(chunk) ? left : sizeof(chunk);
-            size_t got = fread(chunk, 1, want, rsrc_src);
-            if (got == 0)
-                break;
-            ok = fwrite(chunk, 1, got, f) == got;
-            left -= got;
-        }
-        if (left)
-            ok = false; // the source ran short of the declared length
+        bool write_failed = false;
+        // A source that runs short of the declared length fails the write too
+        ok = afp_stream_copy(rsrc_src, f, rsrc_len, &write_failed) == rsrc_len && !write_failed;
     }
     return file_replace_commit(&out, ok);
 }
@@ -363,23 +352,67 @@ size_t afp_meta_copy_rsrc(const char *host_path, FILE *dst) {
     FILE *f = fopen(sc, "rb");
     if (!f)
         return 0;
-    size_t copied = 0;
-    if (fseeko(f, (off_t)off, SEEK_SET) == 0) {
-        uint8_t chunk[64 * 1024];
-        size_t left = len;
-        while (left) {
-            size_t want = left < sizeof(chunk) ? left : sizeof(chunk);
-            size_t got = fread(chunk, 1, want, f);
-            if (!got)
-                break;
-            if (fwrite(chunk, 1, got, dst) != got)
-                break;
-            copied += got;
-            left -= got;
-        }
-    }
+    size_t copied = fseeko(f, (off_t)off, SEEK_SET) == 0 ? afp_stream_copy(f, dst, len, NULL) : 0;
     fclose(f);
     return copied;
+}
+
+// --- host file copies ---------------------------------------------------------
+
+size_t afp_stream_copy(FILE *in, FILE *out, size_t n, bool *write_failed) {
+    if (write_failed)
+        *write_failed = false;
+    uint8_t chunk[64 * 1024];
+    size_t copied = 0;
+    while (n == SIZE_MAX || copied < n) {
+        size_t left = n - copied;
+        size_t want = left < sizeof(chunk) ? left : sizeof(chunk);
+        size_t got = fread(chunk, 1, want, in);
+        if (!got)
+            break;
+        if (fwrite(chunk, 1, got, out) != got) {
+            if (write_failed)
+                *write_failed = true;
+            break;
+        }
+        copied += got;
+    }
+    return copied;
+}
+
+afp_copy_status_t afp_file_copy(const char *src, const char *dst, bool sync) {
+    FILE *in = fopen(src, "rb");
+    if (!in)
+        return AFP_COPY_NO_SOURCE;
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        int e = errno;
+        fclose(in);
+        errno = e;
+        return AFP_COPY_NO_DEST;
+    }
+    bool write_failed = false;
+    afp_stream_copy(in, out, SIZE_MAX, &write_failed);
+    afp_copy_status_t st = AFP_COPY_OK;
+    if (ferror(in))
+        st = AFP_COPY_READ_FAILED;
+    else if (write_failed)
+        st = AFP_COPY_WRITE_FAILED;
+    int e = errno;
+    fclose(in);
+    // A file that cannot be synced (fsync's EINVAL or ENOTSUP: a filesystem
+    // with no sync, as some FUSE and special mounts are) is not a failed copy.
+    if (st == AFP_COPY_OK &&
+        (fflush(out) != 0 || (sync && fsync(fileno(out)) != 0 && errno != EINVAL && errno != ENOTSUP))) {
+        st = AFP_COPY_WRITE_FAILED;
+        e = errno;
+    }
+    if (fclose(out) != 0 && st == AFP_COPY_OK) {
+        st = AFP_COPY_WRITE_FAILED;
+        e = errno;
+    }
+    errno = e;
+    return st;
 }
 
 // Patch the metadata entries of an existing sidecar where they stand, when

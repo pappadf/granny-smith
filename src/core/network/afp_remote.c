@@ -144,29 +144,10 @@ static bool remote_exists(const char *path) {
 
 // Copy a file's bytes.  0 or a negative errno.
 static int remote_copy_file(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
-    if (!in)
-        return -errno;
-    FILE *out = fopen(dst, "wb");
-    if (!out) {
-        int e = -errno;
-        fclose(in);
-        return e;
-    }
-    char buf[64 * 1024];
-    size_t n;
-    int rc = 0;
-    while ((n = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, n, out) != n) {
-            rc = -EIO;
-            break;
-        }
-    if (ferror(in))
-        rc = -EIO;
-    fclose(in);
-    if (fclose(out) != 0 && rc == 0)
-        rc = -EIO;
-    return rc;
+    afp_copy_status_t st = afp_file_copy(src, dst, false);
+    if (st == AFP_COPY_OK)
+        return 0;
+    return errno ? -errno : -EIO;
 }
 
 // Give a host entry its listed date (a fetched file would otherwise show the
