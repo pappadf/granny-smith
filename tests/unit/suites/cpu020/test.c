@@ -115,6 +115,82 @@ static void detach_mmu(cpu_t *cpu, mmu_state_t *mmu) {
 }
 
 // ============================================================================
+// Trace (MC68030UM 8.1.7, Table 8-5): T1 when the instruction begins decides;
+// a forced exception is processed first and the trace follows it; an
+// instruction that was not executed is not traced.
+// ============================================================================
+
+// Run one traced instruction (SR = $A700: T1, S, mask 7)
+static void run_traced(cpu_t *cpu, const uint16_t *code, int n) {
+    write_words(CODE_ADDR, code, n);
+    g_bus_error_instr_ptr = NULL; // the last sprint's counter is gone; T1 ends "the sprint"
+    cpu_set_sr(cpu, 0xA700);
+    run_n(cpu, 1);
+}
+
+TEST(trace_follows_a_forced_trap) {
+    cpu_t *cpu = make_68020();
+    uint16_t code[] = {0x4E40}; // TRAP #0
+    run_traced(cpu, code, 1);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc); // the trace handler runs first
+    // Trace frame (format $2) on top: the trap handler's entry PC and SR
+    ASSERT_EQ_INT(2, (int)frame_format(cpu));
+    ASSERT_EQ_INT(9, (int)frame_vector(cpu));
+    ASSERT_EQ_INT(0x2700, (int)memory_read_uint16(cpu->a[7]));
+    ASSERT_EQ_INT((int)VEC(32), (int)memory_read_uint32(cpu->a[7] + 2));
+    ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(cpu->a[7] + 8));
+    // Below it the trap's own format $0 frame: SR with T1, PC after the TRAP
+    uint32_t trap_frame = cpu->a[7] + 12;
+    ASSERT_EQ_INT(0xA700, (int)memory_read_uint16(trap_frame));
+    ASSERT_EQ_INT((int)(CODE_ADDR + 2), (int)memory_read_uint32(trap_frame + 2));
+    ASSERT_EQ_INT(32, (int)((memory_read_uint16(trap_frame + 6) & 0xFFFu) / 4u));
+    ASSERT_EQ_INT((int)(STACK_TOP - 20), (int)cpu->a[7]);
+}
+
+TEST(trace_taken_after_an_sr_write_that_clears_t1) {
+    cpu_t *cpu = make_68020();
+    uint16_t code[] = {0x027C, 0x7FFF}; // ANDI #$7FFF,SR
+    run_traced(cpu, code, 2);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc);
+    ASSERT_EQ_INT(9, (int)frame_vector(cpu));
+    ASSERT_EQ_INT(0x2700, (int)memory_read_uint16(cpu->a[7]));
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)memory_read_uint32(cpu->a[7] + 2));
+}
+
+TEST(traced_stop_traces_and_does_not_stop) {
+    cpu_t *cpu = make_68020();
+    uint16_t code[] = {0x4E72, 0x2700}; // STOP #$2700
+    run_traced(cpu, code, 2);
+    ASSERT_EQ_INT(0, (int)cpu->stopped);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)memory_read_uint32(cpu->a[7] + 2));
+}
+
+TEST(instructions_not_executed_are_not_traced) {
+    cpu_t *cpu = make_68020();
+    uint16_t illegal[] = {0x4AFC};
+    run_traced(cpu, illegal, 1);
+    ASSERT_EQ_INT((int)VEC(4), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(STACK_TOP - 8), (int)cpu->a[7]);
+    cpu = make_68020();
+    uint16_t aline[] = {0xA000};
+    run_traced(cpu, aline, 1);
+    ASSERT_EQ_INT((int)VEC(10), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(STACK_TOP - 8), (int)cpu->a[7]);
+}
+
+TEST(the_68000_traces_too) {
+    cpu_t *cpu = make_68020();
+    cpu->cpu_model = CPU_MODEL_68000;
+    uint16_t code[] = {0x4E71}; // NOP
+    run_traced(cpu, code, 1);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(STACK_TOP - 6), (int)cpu->a[7]); // 68000 frame: SR + PC
+    ASSERT_EQ_INT((int)(CODE_ADDR + 2), (int)memory_read_uint32(cpu->a[7] + 2));
+    cpu->cpu_model = CPU_MODEL_68020;
+}
+
+// ============================================================================
 // The 68020 itself
 // ============================================================================
 
@@ -551,6 +627,11 @@ int main(void) {
     }
 
     RUN(cacr_stores_only_e_and_f);
+    RUN(trace_follows_a_forced_trap);
+    RUN(trace_taken_after_an_sr_write_that_clears_t1);
+    RUN(traced_stop_traces_and_does_not_stop);
+    RUN(instructions_not_executed_are_not_traced);
+    RUN(the_68000_traces_too);
     RUN(stack_pointer_accessors_follow_s_and_m);
     RUN(movec_has_caar_but_no_mmu_registers);
     RUN(callm_rtm_type0_roundtrip);

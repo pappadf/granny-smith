@@ -47,8 +47,7 @@ static __attribute__((noinline, cold)) void m68k_hw_reset(cpu_t *restrict cpu) {
 // instruction's exit), take a pending interrupt and settle the same-PC retry
 // latch -- decided once per sprint (and in write_sr), never per instruction.
 // Returns the trace bits to test at exit.  With T1 set the sprint is one
-// instruction.  The 68000 has no trace arm (the unit corpus relies on it,
-// tests/unit/suites/cpu): it returns 0.
+// instruction, and g_trace_cancel is cleared for it.
 static inline __attribute__((always_inline)) uint32_t m68k_sprint_enter(cpu_t *restrict cpu, uint32_t *instructions) {
     if (__builtin_expect(cpu->halted, 0)) {
         cpu->halted = 0;
@@ -59,23 +58,31 @@ static inline __attribute__((always_inline)) uint32_t m68k_sprint_enter(cpu_t *r
     cpu_check_interrupt(cpu);
     if (__builtin_expect(cpu->last_bus_error_pc != 0, 0))
         m68k_bus_error_latch_settle(cpu, instructions);
-#ifdef CPU_DECODER_IS_68000
-    return 0;
-#else
     uint32_t saved_trace = cpu->trace;
-    if (__builtin_expect(saved_trace & 2, 0))
+    if (__builtin_expect(saved_trace & 2, 0)) {
+        g_trace_cancel = false;
         if (*instructions > 1) {
             g_sprint_io.unrun_slots += *instructions - 1; // the rest of the plan is not run
             *instructions = 1;
         }
+    }
     return saved_trace;
-#endif
 }
 
 // Sprint exit: deliver the deferred bus error, else a trace, then any
 // interrupt.  Exception priority (MC68030UM Table 8-5): group 1 bus error
 // before group 4 trace, then interrupt; the bus error preempts a trace the
 // same instruction would have raised.
+//
+// Trace: T1 when the instruction BEGAN decides (MC68030UM 8.1.7), so an
+// instruction that clears T1 (MOVE/ANDI/EORI to SR, RTE, STOP) is still
+// traced.  An exception the instruction forced as part of its execution
+// (group 2: TRAP, TRAPV, CHK/CHK2, divide by zero, cpTRAPcc, BKPT, RTE's
+// format error) is processed first and the trace follows it, its frame
+// holding the handler's entry PC and SR; only an instruction that was not
+// executed (group 3: illegal, line A, unimplemented line F, privilege
+// violation, coprocessor pre-instruction) cancels the trace, which its
+// raiser signals through g_trace_cancel.  The 68000 follows the same rule.
 static inline __attribute__((always_inline)) void m68k_sprint_exit(cpu_t *restrict cpu, uint32_t saved_trace) {
     if (__builtin_expect(g_bus_error_pending, 0)) {
         g_bus_error_pending = false;
@@ -111,15 +118,9 @@ static inline __attribute__((always_inline)) void m68k_sprint_exit(cpu_t *restri
                             g_bus_error_is_address ? cpu->pc : cpu->instruction_pc + 2);
 #endif
         cpu_select_soa(cpu->supervisor);
-    }
-#ifndef CPU_DECODER_IS_68000
-    else if (__builtin_expect((saved_trace & 2) && (cpu->trace & 2), 0)) {
-        // Trace: T1 set at sprint start and still set now (for SR-modifying
-        // instructions, the new T1, M68000 PRM 6.3.10)
+    } else if (__builtin_expect((saved_trace & 2) && !g_trace_cancel, 0)) {
         exception(cpu, M68K_VEC_TRACE, cpu->pc, cpu_get_sr(cpu));
     }
-#endif
-    (void)saved_trace;
     cpu_check_interrupt(cpu);
 }
 

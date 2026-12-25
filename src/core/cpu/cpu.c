@@ -184,6 +184,9 @@ void cpu_pd_prop_init(void) {
     }
 }
 
+// The traced instruction was not executed (cpu_internal.h, cpu_sprint.h)
+bool g_trace_cancel = false;
+
 // === Public Accessors ===
 
 // FPU presence per CPU model (see cpu.h): the machine capability, true for

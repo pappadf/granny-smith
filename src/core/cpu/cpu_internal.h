@@ -434,6 +434,11 @@ static inline __attribute__((always_inline)) uint32_t calculate_ea(cpu_t *restri
 // Only the 68000 core's own translation unit compiles the check
 // unconditionally; the shared units (fpu.c, cpu.c) test the model, since the
 // same helpers serve every core there.
+// Set by the raisers of the exceptions of an instruction that was not
+// executed (illegal, line A, line F, privilege violation, FPU pre-instruction):
+// such an instruction is not traced.  Cleared at the start of a traced sprint
+// (cpu_sprint.h, which explains the rule).
+extern bool g_trace_cancel;
 extern uint32_t g_m68k_fault_regs[16]; // the 68000 register file at an address error
 extern uint8_t g_m68k_fault_ccr;
 #if defined(CPU_DECODER_IS_68030)
@@ -1427,6 +1432,7 @@ static inline void trapv(cpu_t *restrict cpu) {
 }
 static inline void privilege_violation(cpu_t *restrict cpu) {
     // MC68030UM 8.1.6: the saved PC is the first word of the violating instruction.
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_PRIV, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 static inline void trap(cpu_t *restrict cpu, int trap_num) {
@@ -1434,6 +1440,7 @@ static inline void trap(cpu_t *restrict cpu, int trap_num) {
 }
 static inline void a_trap(cpu_t *restrict cpu) {
     // MC68030UM 8.1.5: the saved PC is the address of the unimplemented instruction.
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_LINEA, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 // MC68000 code-fetch bus error: the prefetch that faulted left the PC advanced
@@ -1553,6 +1560,7 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
         return;
     }
     // MC68030UM 8.1.5: the saved PC is the address of the F-line instruction.
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_LINEF, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 
@@ -1608,6 +1616,7 @@ static inline void skip_ea_extension_words(cpu_t *restrict cpu, int mode, int re
 // Raise illegal instruction exception (vector 4).
 // Stacked PC points to the first word of the illegal instruction (per M68000 PRM).
 static inline void illegal_instruction(cpu_t *restrict cpu) {
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_ILLEGAL, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 

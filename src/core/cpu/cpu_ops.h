@@ -1859,7 +1859,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 
 // --- BKPT: Software Breakpoint (generate BKPT trap = vector 4 illegal instruction) ---
 // Push the opcode's own address, not the advanced pc.
-#define OP_BKPT_DATA OP(EXC_ILLEGAL())
+// Not illegal_instruction(): BKPT is a group-2 exception (part of the
+// instruction's execution), so a traced BKPT is still traced.
+#define OP_BKPT_DATA OP(exception(cpu, M68K_VEC_ILLEGAL, cpu->instruction_pc, GET_SR()))
 
 // --- MOVE CCR,<ea>: read CCR into EA as a word (not privileged on 68010+) ---
 #define OP_MOVE_B_CCR_EA OP(VALID_EA(ea_data &ea_alterable); STORE_EA(16, READ_CCR()))

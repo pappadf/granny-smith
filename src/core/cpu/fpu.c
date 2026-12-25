@@ -1628,7 +1628,9 @@ bool fpu_pre_instruction_check(cpu_t *cpu, fpu_state_t *fpu, bool conditional) {
     // after the handler's RTE won't re-trigger the same exception.
     fpu->pre_exc_mask |= enabled;
 
-    // Pre-instruction exception: PC points to the FPU instruction itself
+    // Pre-instruction exception: PC points to the FPU instruction itself.
+    // The instruction is not executed, so it is not traced (cpu_sprint.h).
+    g_trace_cancel = true;
     exception(cpu, vector, cpu->instruction_pc, cpu_get_sr(cpu));
     return true;
 }
