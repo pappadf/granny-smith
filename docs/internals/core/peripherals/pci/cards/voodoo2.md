@@ -488,6 +488,30 @@ bound without a depth side, took every draw of its submission down
 with it — the blue explosion cores and cyan flames of the first
 interactive runs.)  What lands is decided by the write masks alone.
 
+**The texture cache.**  Each textured triangle resolves its TMUs'
+textures (`v2gpu_tex_resolve`): an entry is found by identity (format,
+NCC select, palette generation for the table formats, mask, LOD bases,
+LOD-0 size) in a 1024-entry table, and every level the draw can reach
+is checked against the 4 KB page generations texture downloads bump,
+and uploaded again when stale.  Consecutive triangles nearly always
+sample what the previous one did, so each TMU remembers its last
+resolve and hands it back without the scan or the page check while no
+download has happened since (the generation is unchanged) and the
+reachable levels are the same.  Over Quake's attract demo on the
+`tnt-voodoo2-glide` scene, 98 % of resolves are answered that way; the
+rest scan about 40 of some 100 live entries.  The uniform block is
+handled the same way: a command on the draw-state slot of the command
+before it reads the same snapshot (the producer only ever moves on to
+the next slot), so with the same per-draw inputs (flags, target size,
+base levels, bindings, stipple) the last block stands, is not rebuilt,
+and joins the open draw it was opened with without the 512-byte compare
+(emscripten's `memcmp` is a byte loop: about 0.5 µs a triangle, and the
+compare matched every time).  `regs.gpu_stats` counts `resolves`,
+`resolve_memo`, `resolve_steps` (the slots the scans visited),
+`resolve_miss`, `resolve_pages`, `uniform_build`, `uniform_cmp`/
+`uniform_eq` (blocks compared against the open draw, and the matches)
+and `tex_live`; `tests/e2e/web2-specs/perf-voodoo2-gpu` samples them.
+
 **Coverage is exact by construction.**  The walker and the GPU both
 sample pixel (x, y) at its centre (x + 0.5, y + 0.5) with a top-left
 tie rule, so the vertices go to the GPU unshifted.  Each vertex
