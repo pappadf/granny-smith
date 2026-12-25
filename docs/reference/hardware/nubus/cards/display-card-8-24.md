@@ -306,9 +306,8 @@ sResources, one per (monitor × depth × configuration) combination, in four "si
 | bit 4 | the active flag — Apple's standard convention for the currently selected sister |
 | bit 5 | the 1 MB-VRAM / 32-bit-addressed configuration (clear = 512 KB, 24-bit-addressed) |
 
-PrimaryInit activates an $8x or $Ax sister (24-bit-addressed vs 32-bit-addressed pair); a
-later init pass can upgrade to the $9x/$Bx sister (§4.3), exactly the standard video-card
-convention of duplicated sResource lists for 24-bit and 32-bit environments [2] pp. 182–183,
+PrimaryInit activates an $8x or $Ax sister (24-bit-addressed vs 32-bit-addressed pair; on the
+13-inch RGB the boot sister is $A6) — the standard video-card convention of duplicated sResource lists for 24-bit and 32-bit environments [2] pp. 182–183,
 Appendix B p. 557.
 
 The monitor/mode families, from the decoded catalog [4]:
@@ -618,11 +617,13 @@ and bytes 6–7 the sensed monitor's "sister" ID, written back by PrimaryInit on
 matching the sBoardId of §1.1) [4]. The driver's SetDefaultMode arm is what the Monitors
 control panel drives to persist a user choice [2] p. 210.
 
-One asymmetry is load-bearing: the **direct mode is runtime-only**. Its sResource entries sit
-on the inactive $Ax sisters (§3.2), and the boot-time default-mode picker — which only
-resolves the active lists — cannot select them; recorded attempts to boot straight into the
-direct mode are rejected during the boot ROM's sResource read, while the running driver
-accepts `csMode` $84 and switches into it at runtime (*observed*) [4].
+One asymmetry is load-bearing: whether the **direct mode** can be the boot mode depends on
+the machine. Of the 41 sResources only the $Ax family carries mode $84 (32 bpp) — the
+640×480 $A0/$AC and the 13-inch sister $A6, rowBytes 2560, and the 512×384 $A2/$A4 (§3.2).
+With savedMode $84 in the slot record a IIci (32-bit QuickDraw in its ROM) boots the card at
+32 bpp, while on a IIcx PrimaryInit rewrites savedMode to $80 and the card boots at 1 bpp. On
+both, the running driver accepts `csMode` $84 and switches into it, and `HasDepth` offers it
+to the Monitors control panel (*observed*) [4].
 
 ### 4.6 Multiple cards and the boot screen
 
@@ -661,8 +662,8 @@ built-in monitor, not slot priority, decides ([bart.md](../../../machines/pdm/ba
   in software from the active gamma table before they reach the CLUT data register; the
   pre-CRT bytes therefore differ per monitor for the same nominal colour (§3.6).
 - **The direct mode stores four bytes per pixel** — 2560-byte rows at 640-wide in a catalog
-  that also claims 1 MB configurations and one page (§3.2, §6.8) — and is runtime-only: no
-  cold boot can persist it (§4.5).
+  that also claims 1 MB configurations and one page (§3.2, §6.8) — and a cold boot reaches it
+  only on a ROM with 32-bit QuickDraw (§4.5).
 - **The extended sense probe reads back its own driven lines.** The composite code is
   assembled from what the *other* two lines return while each line is pulled low in turn
   (§3.1); a sense-code model without the read-back dependency cannot produce the PAL/NTSC

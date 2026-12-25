@@ -3,8 +3,11 @@
 Apple's 1990 NuBus display card built on the **Jackson / JMFB / Elmer** ASIC.
 Implemented in
 [`src/core/peripherals/nubus/cards/jmfb.c`](../../../../../../src/core/peripherals/nubus/cards/jmfb.c)
-(the source and its whole register set keep the ASIC codename `JMFB`, per Apple's
-own engineering naming). Catalogued in [`video.md`](../../../../../reference/hardware/video-overview.md) §2.2; the card's
+(the card: VRAM, declaration ROM, the Endeavor PLL block, the monitor table)
+over the JMFB chip model in
+[`jmfb_family.c`](../../../../../../src/core/peripherals/nubus/cards/jmfb_family.c),
+which the 8•24 GC shares (the source keeps the ASIC codename `JMFB`, per
+Apple's own engineering naming). Catalogued in [`video.md`](../../../../../reference/hardware/video-overview.md) §2.2; the card's
 hardware reference page is [`display-card-8-24.md`](../../../../../reference/hardware/nubus/cards/display-card-8-24.md)
 (section 1.4 for the family and variants); vROM
 byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardware/nubus/declaration-rom.md).
@@ -23,7 +26,7 @@ byte-layout reference in [`declaration-rom.md`](../../../../../reference/hardwar
 | **Slot** | `$9` **default** video card on IIcx, IIx, IIfx |
 | **VRAM** | 2 MB (`defMinorLengthB`) |
 | **decl-ROM** | 32 KB chip → 128 KB bus footprint (byteLanes `$78`), at slot `0xFE0000` |
-| **Depths** | up to 24 bpp per the vROM mode tables (modelled monitors list 1/2/4/8) |
+| **Depths** | 1/2/4/8 bpp offered as boot modes; 24 bpp ("Millions", stored as 32-bit XRGB) reached at run time |
 | **Accelerator** | none (contrast the [24AC](display_card_24ac.md)) |
 
 ## 1. What is modelled
@@ -36,14 +39,29 @@ System 7 to a colour desktop and let the Monitors control panel switch depth.
   `card_init`, which allocates the VRAM; VRAM, the declaration ROM and the
   register window are the card's on the bus.
 - One I/O dispatcher handles all four register blocks (JMFB / Stopwatch / CLUT /
-  Endeavor). The registers the boot path depends on are **modelled**; everything
-  else is **accept-and-log** so an OS write that should be a no-op never
-  bus-errors.
+  Endeavor): `jmfb_bus_read` / `jmfb_bus_write` in `jmfb_family.c` take the
+  CPU's access width apart (a long is two 16-bit register halves) and hand
+  the Endeavor block to the card. The registers the boot path depends on are
+  **modelled**; everything else is **accept-and-log** so an OS write that
+  should be a no-op never bus-errors.
 - **Sense lines** satisfy the JMFB `PrimaryInit` read, so the OS picks up the
   monitor the slot entry connects (its seat's `sense`, one of the
   `mdc_8_24_monitors[]` rows).
 - **CLUT** writes feed `display.clut` (`clut_dirty`); depth changes via
-  `CLUTPBCR` feed `display.format` (`shape_dirty`).
+  `CLUTPBCR` feed `display.format` (`shape_dirty`). The driver loads a palette
+  entry in one of two ways, by monitor: three longs whose low bytes are R, G
+  and B (the 12"/13" RGB and the 21" RGB), or two cleared longs and one long
+  carrying `$00BBGGRR` (the Portrait). The register state does not say which
+  (CLUTPBCR is `$98` on the 13" and `$B8` on the Portrait at 8 bpp, bit 1
+  clear in both), so the model reads the protocol from the entries and an
+  entry whose values fit both takes the protocol last seen. A **byte** write
+  to the data port's low lane is a component in that lane (`$000000vv`);
+  a byte write anywhere in the address port's long loads the index (Linux's
+  `macfb` does both).
+- **CSR**: the software bits (everything but the sense field) store and read
+  back, as the ROM's read-modify-write bring-up expects (`PIXSEL1` `$2000`,
+  `VRSTB` `$8000`, `REFEN` `$0008`, `VIDGO` `$0040`). `VRSTB` is an active-low
+  reset level; its 1 → 0 edge resets the RAMDAC's R/G/B phase.
 - **VideoBase / RowWords** are modelled; the framebuffer base lives in VRAM
   (units of 32 bytes), unlike the 24AC's driver-private base.
 - Mode-table parsing inside the vROM is left to the System 7 driver — we present
@@ -57,7 +75,16 @@ System 7 to a colour desktop and let the Monitors control panel switch depth.
   only. Apple's `PrimaryInit` writes it just before its gray fill, so the old
   contents can show for a few milliseconds. Outside the blank there is still no
   blank buffer: a descriptor VRAM cannot back scans nothing. A power cycle
-  (`machine.restart`) also clears VRAM.
+  (`machine.restart`) also clears VRAM, and a cold start is the same power
+  cycle: VRAM zero and the raster blanked until VideoBase is written, so a
+  restart and a first boot leave the same bytes in VRAM.
+- **The 24-bit window.** VRAM is mirrored again at slot offset `$s00000`, 1 MB
+  wide (`nubus_minor_slot_base`): in 24-bit mode the Slot Manager gives the
+  driver the base `$Fss00000`, and the ROM's MMU setup sends supervisor writes
+  through it to NuBus unchanged until the base is rewritten to the 32-bit form.
+- **Checkpoint.** VRAM, the register block and the display head; the slot's
+  interrupt line rides the card's block (`card_slot_save_irq`), so a save
+  between a VBL interrupt and its acknowledge restores the line asserted.
 
 ## 2. Register map
 
@@ -73,12 +100,13 @@ Four blocks live in a `0x400`-byte window based at slot offset `0x200000`
 | `0x08` | `JMFBVideoBase` | framebuffer base in VRAM, units of 32 bytes |
 | `0x0C` | `JMFBRowWords` | stride encoding (depth-dependent) |
 
-**Stopwatch block:**
+**Stopwatch block** (base `0x200100`):
 
 | Off | Register | Notes |
 |---|---|---|
-| `0x48` | `SWClrVInt` | clear pending VBL interrupt (write-1-to-clear) |
-| `0xC0` | `SWStatusReg` | Stopwatch status (VBL toggle state) |
+| `0x3C` | `SWICReg` | bit 0 soft reset; bit 1 VBL interrupt **mask** (active high: clear = interrupt on every VBL) |
+| `0x48` | `SWClrVInt` | clear pending VBL interrupt (any write) |
+| `0xC0` | `SWStatusReg` | Stopwatch status (VBL toggle state, bit 2 of the low half) |
 
 **CLUT block** (base `0x200200`):
 
@@ -88,8 +116,20 @@ Four blocks live in a `0x400`-byte window based at slot offset `0x200000`
 | `0x04` | `CLUTDataReg` | palette data; 3 sequential writes load R, G, B |
 | `0x08` | `CLUTPBCR` | Pixel Bus Control; bits 3-4 select depth on the RAMDAC |
 
-VBL: clearing the `JMFBCSR` interrupt-enable bit makes the card raise a slot IRQ
-on every VBL; setting it masks the VBL IRQ.
+VBL: clearing `SWICReg` bit 1 makes the card raise a slot IRQ on every VBL;
+setting it masks the VBL IRQ (the driver's install writes `$5`, its remove
+`$7`).
+
+Every register is 16 bits in the low half of a long slot (`+2`); the high half
+reads zero and discards writes.  The **Endeavor** block (base `0x200300`: PLL
+M, N, external clock select) is this card's own: the 8•24 GC leaves it
+unanswered.
+
+**Depth.** 24 bpp is depth 3 plus `CLUTPBCR` bit 1 (RAMDAC bypass), stored as
+32-bit XRGB. The mode lives in the `$Ax` sister sResources (`$A6` for the 13"
+RGB): a boot reaches it on a ROM with 32-bit QuickDraw (a IIci boots a saved
+32 bpp mode) but not on the IIcx, whose boot falls back to 1 bpp; at run time
+`cscSetMode` reaches it on both. The offered boot modes stop at 8 bpp.
 
 ## 3. No acceleration engine
 
@@ -120,5 +160,5 @@ returns `card_id = "mdc_8_24"` with `compatible = [...]`. See
 
 ## 6. Provenance
 
-Design contract: `jmfb.h`. Historical
+Design contract: `jmfb_family.h` (the chip) and `jmfb.h` (the card). Historical
 survey and the Toby→JMFB→DAFB lineage: [`video.md`](../../../../../reference/hardware/video-overview.md) §2.

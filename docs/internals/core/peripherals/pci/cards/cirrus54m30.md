@@ -28,7 +28,7 @@ CL-GD543X/4X Technical Reference Manual*, 4th ed., sections 4.14-4.20).
 ## Registers the model decodes
 
 Both I/O windows (BAR1, indexed by the port's low byte, and the legacy block)
-reach one register file (`io_read8` / `io_write8`, lines 923-1074):
+reach one register file (`io_read8` / `io_write8`):
 
 - **Sequencer** `$3C4`/`$3C5`, **CRTC** `$3D4`/`$3D5`, **graphics** `$3CE`/`$3CF`:
   index/data pairs, store and read back. A data write re-derives the mode.
@@ -38,23 +38,25 @@ reach one register file (`io_read8` / `io_write8`, lines 923-1074):
   entry, latched and stored on B, with auto-advance (the shared RAMDAC
   sequencer, `display_ramdac.h`, with separate write and read indices). Values are six bits; the palette handed to the
   renderer replicates the top two bits into the bottom, so `$3F` becomes `$FF`
-  (line 906).
+  (`c54m30_materialise`).  The Cirrus hidden DAC register (four reads of
+  `$3C6`, then the next `$3C6` access) puts the DAC in 8-bit mode (bit 1),
+  where values are used as written.
 - **Input Status 1** `$3BA`/`$3DA`: not store-and-readback. Bits 3 (vertical
   retrace) and 0 (display enable inactive) are set for the last 1/14 of each
   1/60 s frame of emulated time, from the scheduler's cycle count
-  (`status1_value`, line 856), so a wait-for-retrace loop ends and a run stays
+  (`status1_value`), so a wait-for-retrace loop ends and a run stays
   deterministic.
 
 Every other port stores the byte and reads it back.
 
 ## How the mode is derived
 
-The card has no mode register. `c54m30_update` (line 1121) runs after every
+The card has no mode register. `c54m30_update` runs after every
 sequencer, CRTC or graphics data write and computes:
 
 | Quantity | Source |
 |---|---|
-| depth | SR07 bit 0 enables the extended modes; bits 3:1 = `000` is 8 bpp (`c54m30_bpp`, line 1102) |
+| depth | SR07 bit 0 enables the extended modes; bits 3:1 = `000` is 8 bpp (`c54m30_bpp`) |
 | width | (CR01 + 1) x 8, or x 9 when SR01 bit 0 is clear |
 | height | CR12, plus CR07 bit 1 as bit 8 and CR07 bit 6 as bit 9, plus 1 |
 | stride | CR13 x 8 bytes |
@@ -63,10 +65,11 @@ sequencer, CRTC or graphics data write and computes:
 Open Firmware's 640x480 sequence (SR07 = `$F1`, CR01 = `$4F`, CR12 = `$DF` with
 CR07 bit 1, CR13 = `$50`) therefore gives 640x480, 8 bpp, 640 bytes per line.
 
-What the model does with a register state it cannot present (lines 1121-1174):
+What the model does with a register state it cannot present (`c54m30_update`):
 
 - **Not 8 bpp** (standard VGA, or a 16/24/32 bpp extended mode): nothing
-  changes; the last good mode stays. Before any good mode there is none, and
+  changes; the last good mode stays, and an extended depth is logged once.
+  The card's only advertised depth is 8 bpp. Before any good mode there is none, and
   the display op returns NULL so the machine's primary-display search moves on.
 - **A half-programmed CRTC** (zero or oversized width or height, or a stride
   shorter than a line): also ignored until the rest arrives.
@@ -80,17 +83,17 @@ PCI reset clears the register files and palette (not display memory), and with
 them the mode: the display op returns NULL until the firmware programs one.
 
 A checkpoint stores the register files, the port latches (the index
-registers, the attribute flip-flop and the DAC's position within an entry),
-the palette and all of display memory; restore rebuilds the palette and the
+registers, the attribute flip-flop, the DAC's position within an entry, and
+the hidden DAC register with its `$3C6` read count), the palette and all of display memory; restore rebuilds the palette and the
 scanout from them (`c54m30_checkpoint_restore`). The framebuffer node's base is BAR0's base plus the
 byte offset the scanout actually starts at, after the fall-back above.
 
 ## What it does not implement
 
 - **No expansion ROM.** The Open Firmware node is built by `54m30-config` in
-  the main ROM, so `rom_size` is 0 and the ROM BAR reads zero (line 108).
+  the main ROM, so `rom_size` is 0 and the ROM BAR reads zero (`c54m30_decl`).
 - **No interrupt.** Apple states the part has no interrupt line; the
-  declaration's interrupt pin is 0 (line 99), so no Grand Central external
+  declaration's interrupt pin is 0, so no Grand Central external
   interrupt is allocated to it.
 - **8 bpp only.** Apple: the controller "implements only a little-endian window
   into the packed-pixel frame buffer, hence Big Endian operating systems are
