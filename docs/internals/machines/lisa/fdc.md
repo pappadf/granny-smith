@@ -11,7 +11,7 @@ hardware reference; the device-level page is
 (§2 for the register file, §3 for the behaviour, §4.5 for the loader's block
 geometry).
 
-## Shared-RAM layout (verified against the rev-H boot ROM, `RM248.B.TEXT`)
+## Shared-RAM layout (verified against the rev-H boot ROM)
 
 Controller RAM byte N is at physical `$C001 + 2*N` (the RAM sits on the odd
 bytes of the 68000 bus; the ROM accesses it with `MOVEP`). Command block:

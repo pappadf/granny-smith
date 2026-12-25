@@ -6,7 +6,7 @@ handshake is done (`src/machines/lisa/lisa_profile.{c,h}`), wired on VIA2 in
 (see "Implemented & verified" below). COPS input, the Lisa-2 machine-type
 detection and the whole LOS 3.1 Office-System install onto the ProFile are
 done too (see "Remaining" below — kept as the session log). This doc
-captures the protocol (from the rev-H boot ROM `RM248.B.TEXT` and the OS driver
+captures the protocol (from the rev-H boot ROM and the OS driver
 `SOURCE-PROFILEASM`) and the implementation. The hardware reference is the
 dedicated device page
 [docs/reference/machines/lisa/profile.md](../../../reference/machines/lisa/profile.md)
@@ -242,7 +242,7 @@ two-line stub; the real work is the read/write **handshake + block I/O**.
 | VIA1 PB7 | CRES/ | out | controller reset (active low) |
 | VIA1 PB5 | DIAGPAR | out | diagnostic parity |
 
-## Protocol (from RM248.B)
+## Protocol (from the rev-H boot ROM)
 
 **Handshake / command-completion (`FINDD2`)** — assumes A0 = VIA2:
 1. `ANDI #$EF,ORB2` → CMD/ = 0 (assert); `DDRA2 = 0` (port A input).
@@ -294,7 +294,7 @@ work through the port-B output and the port-A writes.
 
 ## References
 
-- Protocol routines in the AppleLisa Boot ROM source (`Lisa Boot ROM RM248.B.TEXT`):
+- Protocol routines in the rev-H boot ROM:
   `PROINIT`, `FINDD2`, `WFBSY`/`WFNBSY`, `SENDRSP`, `READIT`, `STRTRD`/`STAT01`, `DOCRES`.
 - docs/reference/machines/lisa/profile.md (the ProFile/Widget device page: §2 wiring, §3 protocol, §4 programming).
 - [reference lisa.md](../../../reference/machines/lisa/lisa.md) §14 (parallel HD), §10 (VIA2).

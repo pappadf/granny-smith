@@ -7,7 +7,7 @@ the hardware reference (family level); the device-level page is
 [docs/reference/machines/lisa/cops.md](../../../reference/machines/lisa/cops.md)
 (§2.2 the command byte, §2.3–§2.7 the response streams, §3.5 the clock,
 §3.6 soft power). This note records the implementation and the host-side
-protocol verified against the rev-H boot ROM (`Lisa Boot ROM RM248.{K,S,M}`).
+protocol verified against the rev-H boot ROM.
 
 ## How it attaches
 
@@ -75,16 +75,15 @@ movement, not a heartbeat.
 > documented behaviour" would reintroduce that bug, which is precisely why the
 > doc is being corrected rather than the code.
 >
-> The causal claim is unsupported too: `ReadCOPS` (`RM248.M.TEXT`) is an
+> The causal claim is unsupported too: the boot ROM's `ReadCOPS` is an
 > unbounded spin on VIA1 IFR with no timeout, and every `WT4INPUT` caller is a
 > menu state machine with nothing to do until input arrives. Nothing needs a
 > heartbeat to stay alive; the loop is *supposed* to block.
 >
-> Honest limit: no primary source we hold states what the real COPS does when
-> idle. `lisa.md` §11.4 says only that deltas "accumulate in the COPS until the
-> host reads them, then reset", and the Lisa Hardware Manual section the code
-> cites is in neither the library nor `projects/Lisa`. So this is an empirical
-> result from a real guest, not a datasheet fact, and is recorded as such.
+> The Lisa Hardware Manual states the behaviour: the mouse reports when it
+> moves — "Whenever you move the mouse, it interrupts the processor with this
+> period" (§2.5.4 p. 2-24; reference cops.md cites the same passage) — so an
+> idle COPS sends nothing.
 
 Unlike the Mac (whose CPU reads raw mouse **quadrature** off the VIA/SCC), the
 Lisa mouse plugs into the COPS, which decodes the pulse edges itself and reports
@@ -130,9 +129,8 @@ only 1995. See `lisa.md` §11.5 for the field layout and its derivation from
 the boot ROM, and `tests/unit/suites/cops_clock` for the round-trip.
 
 The alarm itself is not modelled — those five digits are accepted and
-discarded — and the clock does not tick: it answers with the instant it was
-last set to. Nothing in the corpus reads it twice expecting movement, and a
-guest that did would see a stopped clock.
+discarded.  The clock ticks: `cops_clock_advance` advances it from emulated
+time on every read, so a guest that reads it twice sees it move.
 
 A `$2x` mode byte with `p = 0` (`$20`, `$21`, `$23`: the OS's `PowerDown`,
 the boot ROM's `PowerOff`) **switches the machine off**: the COPS drops the
@@ -170,4 +168,4 @@ preliminary memory test → VIA timer test → video test → **COPS keyboard/mo
 self-test (`RSTSCAN`)** — and reaches the boot/monitor idle loop, where it
 processes periodic mouse reports and waits for a bootable disk or a keypress
 (verified headless: the boot loop's `MouseMovement` handler is reached
-repeatedly). Booting an OS from here needs the floppy controller (Step 5).
+repeatedly). From here the floppy controller boots an OS ([fdc.md](fdc.md)).
