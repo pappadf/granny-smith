@@ -469,4 +469,12 @@ extern const uint8_t codec_deflate_len_extra[29];
 extern const uint16_t codec_deflate_dist_base[30];
 extern const uint8_t codec_deflate_dist_extra[30];
 
+// RFC 1951 §3.2.7: the order a dynamic block's code-length code lengths
+// come in (deflate.c; deflate_enc.c writes them in it).
+extern const uint8_t codec_deflate_clen_order[19];
+
+// FLAC's 4-bit sample-rate codes 1..11 (flac.c; flac_enc.c names them);
+// code 0 is "from STREAMINFO".
+extern const uint32_t codec_flac_rate_codes[12];
+
 #endif // CODEC_INTERNAL_H

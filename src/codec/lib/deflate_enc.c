@@ -378,8 +378,6 @@ static int rle_lengths(const uint8_t *lens, int n, uint16_t *out) {
     return k;
 }
 
-static const uint8_t clen_order[N_CLEN] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
-
 // ============================================================================
 // Blocks
 // ============================================================================
@@ -480,7 +478,7 @@ static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8
     build_lengths(cf, N_CLEN, MAX_CLEN, cl);
     build_codes(cl, N_CLEN, cc);
     int hclen = N_CLEN;
-    while (hclen > 4 && !cl[clen_order[hclen - 1]])
+    while (hclen > 4 && !cl[codec_deflate_clen_order[hclen - 1]])
         hclen--;
     uint64_t header = 3 + 5 + 5 + 4 + 3ull * (uint64_t)hclen;
     for (int i = 0; i < nrle; i++) {
@@ -508,7 +506,7 @@ static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8
         put_bits(w, (uint32_t)(hdist - 1), 5);
         put_bits(w, (uint32_t)(hclen - 4), 4);
         for (int i = 0; i < hclen; i++)
-            put_bits(w, cl[clen_order[i]], 3);
+            put_bits(w, cl[codec_deflate_clen_order[i]], 3);
         for (int i = 0; i < nrle; i++) {
             int s = rle[i] & 0xff, extra = rle[i] >> 8;
             put_code(w, cc[s], cl[s]);

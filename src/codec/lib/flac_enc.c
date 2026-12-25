@@ -323,9 +323,9 @@ static void write_channel(codec_flac_enc_t *e, bw_t *w, const int32_t *x, size_t
 // The 4-bit sample-rate code and, for codes 12..14, the value that follows
 // the header (*extra_bits of it, 0 for none).
 static int rate_code(uint32_t rate, uint32_t *extra, int *extra_bits) {
-    static const uint32_t named[] = {0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000};
+    const uint32_t *named = codec_flac_rate_codes;
     *extra_bits = 0;
-    for (int c = 1; c < (int)(sizeof(named) / sizeof(named[0])); c++)
+    for (int c = 1; c < 12; c++)
         if (named[c] == rate)
             return c;
     if (rate % 1000 == 0 && rate / 1000 <= 255) {

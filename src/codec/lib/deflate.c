@@ -40,6 +40,8 @@
 #define DIST_TABLE    (256 + 30 * 128)
 
 // RFC 1951 § 3.2.5 length and distance code tables, shared with deflate_enc.c.
+const uint8_t codec_deflate_clen_order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+
 const uint16_t codec_deflate_len_base[29] = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
                                              31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
 const uint8_t codec_deflate_len_extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
@@ -228,7 +230,7 @@ static inline uint32_t table_decode(const uint32_t *t, int root, codec_in_t *in)
 
 // A dynamic block's code definitions (RFC 1951 § 3.2.7).  0 or CODEC_ERR_*.
 static int dynamic_tables(codec_dec_t *d, inf_t *z) {
-    static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+    const uint8_t *order = codec_deflate_clen_order;
     codec_in_t *in = &d->in;
     lsb_fill(in);
     int hlit = (int)lsb_get(in, 5) + 257, hdist = (int)lsb_get(in, 5) + 1, hclen = (int)lsb_get(in, 4) + 4;
