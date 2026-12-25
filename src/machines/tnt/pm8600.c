@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // pm8600.c
-// Power Macintosh 8600/200 (February 1997) — the 8500's board (two
-// Bandits, MESH + 53C94 SCSI, Control/Chaos onboard video plus the
+// Power Macintosh 8600/200 (February 1997) — the 8500's board (one
+// Bandit, MESH + 53C94 SCSI, Control/Chaos onboard video plus the
 // unmodeled AV video in/out) in the new tower enclosure, with a 200 MHz
 // PowerPC 604e card on a 50 MHz processor bus and a 256 KB L2 cache DIMM
 // (Apple, "Power Macintosh 7300, 7600, 8600, and 9600 Computers" Developer
@@ -22,7 +22,7 @@ static const tnt_board_desc_t pm8600_board = {
     .boxid = TNT_BOXID_8500, // the 8500's straps (tnt.h)
     .hh_r20 = TNT_HH_R20_7500,
     .bus_hz = 50000000u, // 4:1 bus (200 MHz 604e card)
-    .bandit_count = 2,
+    .bandit_count = 1, // the 8500's single Bandit
     .l2_kb = 256u, // the 256 KB cache DIMM (ibid., Table 1-4)
 };
 

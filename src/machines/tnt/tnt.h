@@ -73,7 +73,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 // === Physical map ===========================================================
 // Chaos bridge + its device space, Bandit 1 (config ports + its 8 MB PCI
 // I/O window at the same base), the Grand Central island, Bandit 2
-// (8500/9500), Hammerhead, ROM.
+// (9500/9600 and the Network Servers), Hammerhead, ROM.
 //
 // The two 16 MB windows above each Bandit are NOT interchangeable, and a
 // real 9500's own `ranges` property (Apple TN1062) says which is which:
@@ -88,7 +88,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 #define TNT_BANDIT1_BASE   0xF2000000u // Bandit 1 bridge: config ports + PCI I/O
 #define TNT_GC_BASE        0xF3000000u // Grand Central: Bandit 1 pass-through memory
 #define TNT_GC_ISLAND_SIZE 0x00020000u // the 128 KB Grand Central decodes at that base
-#define TNT_BANDIT2_BASE   0xF4000000u // Bandit 2 bridge (8500/9500): ports + PCI I/O
+#define TNT_BANDIT2_BASE   0xF4000000u // Bandit 2 bridge (9500/9600, ANS): ports + PCI I/O
 #define TNT_HH_BASE        0xF8000000u // Hammerhead register window (2 KB)
 #define TNT_ROM_BASE       0xFFC00000u // 4 MB ROM; reset vector $FFF00100
 #define TNT_PCI_MEM1       0x80000000u // Bandit 1 PCI memory space (256 MB)
@@ -104,7 +104,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 
 // Family bus numbering — what a pci_slot_decl_t's `.bus` field names.
 #define TNT_PCI_BUS_1   0 // Bandit 1 (all machines)
-#define TNT_PCI_BUS_2   1 // Bandit 2 (8500/9500)
+#define TNT_PCI_BUS_2   1 // Bandit 2 (9500/9600 and the Network Servers)
 #define TNT_PCI_BUS_VCI 2 // Chaos, the display bus
 
 // === Grand Central external-interrupt map, Network Server personality =======
@@ -169,7 +169,7 @@ typedef struct tnt_board_desc {
     uint32_t hh_id;
     uint32_t hh_r20;
     uint32_t bus_hz; // processor (AR) bus clock: 50/40/44 MHz
-    int bandit_count; // 1 (7500) or 2 (8500/9500)
+    int bandit_count; // 1 (7200/7300/7500/7600/8500/8600) or 2 (9500/9600, ANS)
 
     // === The Network Server delta (Apple, ibid., §1.1 table) ================
     tnt_board_kind_t kind; // MAC (default) or SHINER
@@ -259,6 +259,13 @@ typedef struct tnt_board_desc {
 // The fields every Hammerhead Macintosh board shares: the TNT identifier,
 // MESH and the Chaos bridge.
 #define TNT_MAC_BOARD_COMMON .hh_id = TNT_HH_ID, .kind = TNT_BOARD_MAC, .has_mesh = true, .has_chaos = true
+// ...and every Network Server board (Shiner): the BoxID's constant top
+// byte (BoxId0 = 1, BoxId1 = 0) with bit 8 idling high (ans500.c), the
+// 9500 arm of Hammerhead's +$20 selector, two Bandits, no MESH (two
+// 53C825As), no Chaos (no video bus), the GBUS island and parity DRAM.
+#define ANS_BOARD_COMMON                                                                                               \
+    .boxid = 0x0800u | TNT_BOXID_NO_TEST, .hh_id = TNT_HH_ID, .hh_r20 = TNT_HH_R20_9500, .bandit_count = 2,            \
+    .kind = TNT_BOARD_SHINER, .has_mesh = false, .has_chaos = false, .has_gbus = true, .has_parity = true
 
 // === Hammerhead state (hammerhead.c) ========================================
 // 128 x 32-bit registers on $10 centres, big-endian (processor bus — the

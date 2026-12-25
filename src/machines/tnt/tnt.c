@@ -15,9 +15,9 @@
 //   $90000000-$9FFFFFFF Chaos/VCI memory space — likewise
 //   $F0000000-$F1FFFFFF Chaos bridge + display-bus device space
 //   $F2000000-$F2FFFFFF Bandit 1 bridge (config ports at +$800000/+$C00000)
-//   $F3000000-$F3FFFFFF Bandit 1 PCI I/O window — Grand Central decodes
-//                       the 128 KB at its base (grand_central.c)
-//   $F4000000-$F5FFFFFF Bandit 2 (8500/9500 only)
+//   $F3000000-$F3FFFFFF Bandit 1 pass-through memory — Grand Central
+//                       decodes the 128 KB at its base (grand_central.c)
+//   $F4000000-$F5FFFFFF Bandit 2 (9500/9600 and the Network Servers)
 //   $F8000000           Hammerhead register window (hammerhead.c)
 //   $FFC00000-$FFFFFFFF the 4 MB ROM (601/604 reset vector $FFF00100 =
 //                       image + $300100, the NanoKernel reset entry)
