@@ -764,31 +764,6 @@ TEST(dma_data_out_completed_by_the_preload_interrupts) {
     teardown();
 }
 
-// On a bus-master board Terminal Count means what the manual says: the counter
-// reached zero.  Before the first byte it is clear; a full count sets it; a
-// short transfer leaves it clear with the residual in the counter.
-TEST(bus_master_terminal_count_follows_the_counter) {
-    setup();
-    scsi_53c96_set_bus_master(chip, true);
-    arm_dma_read(MOCK_BLOCK);
-    ASSERT_TRUE(!(rd(R_STATUS) & 0x10)); // not before the transfer
-    for (int i = 0; i < MOCK_BLOCK; i++)
-        (void)scsi_53c96_pdma_read8(chip);
-    ASSERT_TRUE(rd(R_STATUS) & 0x10); // the counter reached zero
-    (void)take_int();
-    teardown();
-
-    setup();
-    scsi_53c96_set_bus_master(chip, true);
-    arm_dma_read(MOCK_BLOCK + 16); // the target has only one block
-    for (int i = 0; i < MOCK_BLOCK; i++)
-        (void)scsi_53c96_pdma_read8(chip);
-    scsi_53c96_dma_end_if_short(chip, MOCK_BLOCK, false, false);
-    ASSERT_TRUE(!(rd(R_STATUS) & 0x10)); // short: no terminal count
-    ASSERT_EQ_INT(16, rd(R_XFER_LO) | (rd(R_XFER_HI) << 8)); // the residual
-    teardown();
-}
-
 int main(void) {
     RUN(reset_defaults);
     RUN(select_timeout_no_device);
@@ -806,7 +781,6 @@ int main(void) {
     RUN(flush_preserves_paused_select);
     RUN(reset_chip_locks_until_nop);
     RUN(dma_data_out_completed_by_the_preload_interrupts);
-    RUN(bus_master_terminal_count_follows_the_counter);
     printf("[scsi96] all tests passed\n");
     return 0;
 }

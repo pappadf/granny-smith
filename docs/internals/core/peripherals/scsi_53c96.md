@@ -28,14 +28,13 @@ document covers the emulator's model.
   2–0, survives every reset), the clock conversion factor returns to
   2, the synchronous period to 5, and the chip stays **locked until a NOP**
   is written — any other command is ignored (and logged) until then.
-- Terminal Count (Status bit 4) is set when the transfer counter reaches
-  zero on a bus-master board (the PDM's AMIC, the TNT's Grand Central), so
-  a driver sampling Status mid-transfer sees the count still running and a
-  short transfer ends with TC clear and the residual in the counter.  A
-  CPU-drained DMA read (the Quadras' TurboSCSI) still reports TC from the
-  moment it is armed: the ROM's polled drain tests TC before its MOVE.W
-  loop, and the model has no DREQ timing to make the bit come true later.
-  That one early bit is the known deviation.
+- Terminal Count (Status bit 4) is reported from the moment a DMA read is
+  armed, on every board, where the manual sets it only when the transfer
+  counter reaches zero: the Quadras' ROM drain tests TC before its MOVE.W
+  loop and the model has no DREQ timing, and reporting it at the end on the
+  bus-master boards stalled the PDM's Mac OS 8.1 CD boot (MacTest Pro).
+  The known deviation: a driver sampling Status mid-transfer sees "count
+  exhausted" from the first byte.
 - Select-with-ATN discards the selection's message bytes (an IDENTIFY in
   every guest observed), select-and-stop returns in COMMAND, and there is
   no MESSAGE OUT phase, so SDTR or ABORT cannot be expressed on this
