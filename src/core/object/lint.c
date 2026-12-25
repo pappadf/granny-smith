@@ -87,11 +87,9 @@ static void lint_member(struct object *o, const member_t *m, const char *path, b
     for (size_t e = 0; cx->example_ok && m->examples && m->examples[e]; e++) {
         // A member several objects share (a bus's verbs) shows one object's
         // path in its examples; it is checked at this object's, by putting
-        // `path` in place of the example's own path to the member -- but
-        // only when that own path names another object of this class.  An
-        // example whose path names nothing here, or something else, is
-        // checked as written: rewriting it made a wrong path always pass
-        // (the Lisa MMU's examples said machine.cpu.mmu).
+        // `path` in place of the example's own path to the member -- unless
+        // that own path names an object of a different class on this
+        // machine, which is a wrong path, checked as written (and reported).
         const char *ex = m->examples[e];
         char at[1024];
         size_t nlen = strlen(m->name);
@@ -101,9 +99,12 @@ static void lint_member(struct object *o, const member_t *m, const char *path, b
             plen - nlen - 1 < sizeof at) {
             memcpy(at, ex, plen - nlen - 1);
             at[plen - nlen - 1] = '\0';
+            // Substitute unless the own path names an object of another
+            // class here: a path absent on this model (machine.scsi.bus where
+            // the SCSI bus is machine.scsi[0]) is another model's spelling
             struct object *own = path_object(at);
-            bool same_class = own && object_class(own) == object_class(o);
-            if (same_class && snprintf(at, sizeof at, "%s%s", path, ex + plen) < (int)sizeof at)
+            bool other_class = own && object_class(own) != object_class(o);
+            if (!other_class && snprintf(at, sizeof at, "%s%s", path, ex + plen) < (int)sizeof at)
                 ex = at;
         }
         if (!cx->example_ok(ex)) {

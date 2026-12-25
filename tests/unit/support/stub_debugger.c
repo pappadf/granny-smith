@@ -20,6 +20,13 @@ int debug_break_and_trace(void) {
 
 void debug_note_pc(void) {}
 
+// No watchpoints in unit builds
+struct debug;
+bool debug_take_watch_hit(struct debug *debug) {
+    (void)debug;
+    return false;
+}
+
 int debugger_disasm(char *buf, size_t buf_size, uint32_t addr) {
     (void)addr;
     if (buf && buf_size > 0)
@@ -107,7 +114,11 @@ void debug_view_end(int prev) {
 #include "debug.h"
 // The `space` argument's values, which the member tables name.
 const char *const debug_space_values[] = {"logical", "physical", NULL};
-const arg_decl_t debug_frame_args[DEBUG_FRAME_NARGS] = {{.name = "addr"}, {.name = "count"}, {.name = "before"}};
+const arg_decl_t debug_frame_args[DEBUG_FRAME_NARGS] = {
+    {.name = "addr",   .kind = VK_INT, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Start address"     },
+    {.name = "count",  .kind = VK_INT, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Number of rows"    },
+    {.name = "before", .kind = VK_INT, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Rows before the PC"},
+};
 value_t debug_frame_build(const cpu_debug_if_t *dif, const char *who, int argc, const value_t *argv) {
     (void)dif;
     (void)who;

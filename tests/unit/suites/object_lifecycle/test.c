@@ -407,7 +407,11 @@ static int slot_next(struct object *self, int prev) {
     return prev < 0 ? 0 : -1;
 }
 static const collection_desc_t slot_entries = {
-    .entry = &toy_class, .by_index = {.get = slot_get, .next = slot_next}
+    .name = "slots",
+    .doc = "Slots",
+    .entries_doc = "A slot",
+    .entry = &toy_class,
+    .by_index = {.get = slot_get, .next = slot_next}
 };
 
 TEST(test_life_walks_reach_collection_entries) {

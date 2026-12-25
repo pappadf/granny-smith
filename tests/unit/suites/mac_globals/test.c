@@ -128,6 +128,14 @@ TEST(test_reverse_lookup_whole_table) {
     ASSERT_TRUE(debug_mac_lookup_global_name(0x00FFFFFF) == NULL);
 }
 
+// Names match regardless of case: scripts spell MMU32bit / LastFond
+TEST(test_lookup_ignores_case) {
+    ASSERT_TRUE(mac_global_find("MMU32bit") == mac_global_find("MMU32Bit"));
+    ASSERT_TRUE(mac_global_find("mmu32bit") != NULL);
+    ASSERT_TRUE(mac_global_find("LastFond") == mac_global_find("LastFOND"));
+    ASSERT_TRUE(mac_global_find("NoSuchGlobal") == NULL);
+}
+
 // The ids the emulator's own code reads resolve to the documented addresses
 TEST(test_global_ids) {
     ASSERT_EQ_INT(0x016A, (int)mac_global_addr(MG_TICKS));
@@ -144,5 +152,6 @@ int main(void) {
     RUN(test_documented_sizes);
     RUN(test_reverse_lookup_whole_table);
     RUN(test_global_ids);
+    RUN(test_lookup_ignores_case);
     return 0;
 }

@@ -306,7 +306,7 @@ Two disciplines govern every register access on this card, and both are load-bea
 - **32-bit addressing mode.** All register and aperture addresses live above the 1 MB
   24-bit-mode window, so the driver wraps *every* register sequence in `_SwapMMUMode`
   (saving and restoring the previous mode) [1] (e.g. chip $0094, $1AF6, $1F0A), and the
-  accelerator additionally checks the low-memory `MMU32bit` flag ($0CB2) before each
+  accelerator additionally checks the low-memory `MMU32Bit` flag ($0CB2) before each
   hardware blit, chaining to stock QuickDraw when the machine runs the 24-bit Memory
   Manager [2] (QCOD+`$01E0`). In 24-bit mode the only card address QuickDraw can reach is
   the 24-bit framebuffer alias of §3.9 — which is exactly why the alias exists.
@@ -964,7 +964,7 @@ and a software tier, degrading hardware → software instead of hardware → ROM
 failure tail-jumps into the saved original (the classic `MOVE.L <savedOriginal>,-(A7)`
 / `RTS` idiom, e.g. the `$0354` reject of `bSETUP8`) [2]. The gate tests, in order: the
 destination's slot is in the accelerator's capability bitmap, the run is wide enough
-(≥ $20 longs), the `MMU32bit` flag is set, the per-slot aperture base is nonzero, and the
+(≥ $20 longs), the `MMU32Bit` flag is set, the per-slot aperture base is nonzero, and the
 destination row-bump is longword-aligned. The per-slot aperture bases were built at init by
 walking the Slot Manager's device list for the card, reading the card's STATUS/CONFIG once
 under `_SwapMMUMode`, and storing `$Fs0FE000`/`$Fs3FE000` per slot [2].

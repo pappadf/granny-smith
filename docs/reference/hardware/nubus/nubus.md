@@ -817,7 +817,7 @@ search of §4.1 (*observed* in recorded IIcx boot sessions, System 6.0.8 and 7.x
 **The Apple Macintosh Display Card 24AC** (an Apple-branded Radius QuickDraw-accelerator
 display card) demonstrates the 24/32-bit rule of §2.3 from the driver side: its
 accelerator code "reaches the card's registers only in 32-bit addressing mode," wrapping
-register access in `_SwapMMUMode` and gating its fast path on the `MMU32bit` low-memory
+register access in `_SwapMMUMode` and gating its fast path on the `MMU32Bit` low-memory
 flag; the slot base is recovered by masking the Slot Manager device record's `baseAddr`
 field with `$FF000000`, and all card apertures — framebuffer, engine alias at
 `+$400000`, control registers near `$D00400` — are offsets into standard slot space [5]
@@ -1010,6 +1010,6 @@ standard slot space, keeping the 24-bit-compatible window the universal meeting 
 5. Apple Macintosh Display Card 24AC (Radius QuickDraw Accelerator, v1.2, c. 1994) —
    annotated 68k disassembly of the accelerator software's `INIT`/`QCOD`/`QDPA`
    resources, from which the card's slot-space map is reconstructed: 32-bit-mode-only
-   register access gated on the `MMU32bit` flag, slot base derived from the Slot Manager
+   register access gated on the `MMU32Bit` flag, slot base derived from the Slot Manager
    device record's `baseAddr` masked with `$FF000000`, and the framebuffer/engine/register
    apertures laid out in standard slot space.
