@@ -238,8 +238,8 @@
 // error name field carries platen_last_error).  `pages` is
 // platen_job_pages of the finished document.  The reply and error bytes
 // are what the completion produced.  The PDF itself is not here: the
-// worker posts it to the main thread (job id, title-less; the page names
-// the download from the job id and the title the bridge reports).
+// worker posts it to the main thread with the job id and the title the
+// FINISH record carried, from which the page names the download.
 #define LWRING_R_FINISHED           19u
 #define LWRING_FINISHED_JOB         0
 #define LWRING_FINISHED_OUTCOME     1
