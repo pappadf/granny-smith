@@ -1345,7 +1345,8 @@ static void f64const(double d) {
 }
 
 // 1 when the i64 local's biased exponent is outside the fast path's
-// envelope (sf_fast_ok: [123, 2023], so a zero, denormal, inf or NaN)
+// envelope (sf_fast_ok: [PPC_SF_FAST_ELO, PPC_SF_FAST_EHI], so a zero,
+// denormal, inf or NaN)
 static void emit_outside(uint32_t local) {
     lget(local);
     i64const(52);
@@ -1353,9 +1354,9 @@ static void emit_outside(uint32_t local) {
     op(W_WRAP);
     iconst(0x7FFu);
     op(W_AND);
-    iconst(123);
+    iconst(PPC_SF_FAST_ELO);
     op(W_SUB);
-    iconst(2023 - 123);
+    iconst(PPC_SF_FAST_EHI - PPC_SF_FAST_ELO);
     op(W_GT_U);
 }
 // 1 when the i64 local is +0 or -0
@@ -1446,7 +1447,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         lget(L_D0); // short significands only (sf_short_product)
         lget(L_D2);
         op(W_I64_OR);
-        i64const(0x7FFFFFFull);
+        i64const(PPC_SF_SHORT_SIG_MASK);
         op(W_I64_AND);
         op(W_I64_EQZ);
         op(W_EQZ);
@@ -1517,9 +1518,9 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         f64const(0.0);
         op(W_F64_NE);
         lget(L_D3);
-        i64const(0x1FFFFFFFull);
+        i64const(PPC_SF_SINGLE_TIE_MASK);
         op(W_I64_AND);
-        i64const(0x10000000ull);
+        i64const(PPC_SF_SINGLE_TIE);
         op(W_I64_EQ);
         op(W_AND);
         br_slow_if();

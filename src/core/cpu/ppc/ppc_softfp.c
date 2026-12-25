@@ -552,12 +552,8 @@ static inline uint64_t sf_nan_single(uint64_t nan) {
 #pragma GCC optimize("fp-contract=off")
 #endif
 
-// The envelope: biased exponents in [SF_FAST_ELO, SF_FAST_EHI] keep every
-// operand, product, error term and result clear of overflow and of the
-// subnormal range (the error terms of a product or quotient sit up to
-// 2^-106 below it), so each transformation below is exact.
-#define SF_FAST_ELO 123u // 2^-900
-#define SF_FAST_EHI 2023u // 2^1000
+// The envelope and the masks are the fast path's contract with the
+// translation tier (ppc_softfp.h, PPC_SF_FAST_ELO...).
 
 static inline double sf_f64(uint64_t x) {
     union {
@@ -577,14 +573,14 @@ static inline uint64_t sf_u64(double d) {
 
 // Inside the envelope (also rejects zero, denormal, inf, NaN).
 static inline int sf_fast_ok(uint64_t x) {
-    return ((uint32_t)(x >> 52) & 0x7FFu) - SF_FAST_ELO <= SF_FAST_EHI - SF_FAST_ELO;
+    return ((uint32_t)(x >> 52) & 0x7FFu) - PPC_SF_FAST_ELO <= PPC_SF_FAST_EHI - PPC_SF_FAST_ELO;
 }
 
 // Both significands fit in 26 bits (the low 27 fraction bits clear), so
 // their product fits a double's 53: single-precision operands, which is
 // what lfs loads and the single-precision arithmetic leaves.
 static inline int sf_short_product(uint64_t a, uint64_t c) {
-    return ((a | c) & 0x7FFFFFFull) == 0;
+    return ((a | c) & PPC_SF_SHORT_SIG_MASK) == 0;
 }
 
 // Sign of an exact error term: -1, 0, +1.
@@ -718,7 +714,7 @@ static inline __attribute__((always_inline)) int sf_fast_arith(ppc_sf_op_t op, u
     if (single) {
         // r is RN(exact); RN_single(r) == RN_single(exact) unless r sits on
         // a single-precision tie with exact off it (double rounding).
-        if (es != 0 && (result & 0x1FFFFFFFull) == 0x10000000ull)
+        if (es != 0 && (result & PPC_SF_SINGLE_TIE_MASK) == PPC_SF_SINGLE_TIE)
             return 0;
         float s = (float)r;
         uint32_t se = (sf_u64((double)s) >> 52) & 0x7FFu;

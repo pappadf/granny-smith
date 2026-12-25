@@ -102,6 +102,27 @@ static inline uint32_t ppc_fpscr_raise(uint32_t f, uint32_t bits) {
     return f | bits;
 }
 
+// === The host fast path's contract =========================================
+// Shared by ppc_softfp.c's sf_fast_arith and the translation tier's inline
+// FP (ppc_jit.c, emit_fp_inline), which emits the same algorithm as wasm:
+// both must decline on exactly the same operands to keep the FPSCR images
+// bit-identical.
+//
+// The envelope: biased exponents in [PPC_SF_FAST_ELO, PPC_SF_FAST_EHI] keep
+// every operand, product, error term and result clear of overflow and of
+// the subnormal range (the error terms of a product or quotient sit up to
+// 2^-106 below it), so each error-free transformation is exact.
+#define PPC_SF_FAST_ELO 123u // 2^-900
+#define PPC_SF_FAST_EHI 2023u // 2^1000
+// Both significands fit in 26 bits when these fraction bits are clear, so
+// their product fits a double's 53 (single-precision operands).
+#define PPC_SF_SHORT_SIG_MASK 0x7FFFFFFull
+// A double sitting exactly on a single-precision rounding tie: the fraction
+// bits below single precision equal the half-ulp pattern.  With the exact
+// value off it, rounding the double to single would round twice.
+#define PPC_SF_SINGLE_TIE_MASK 0x1FFFFFFFull
+#define PPC_SF_SINGLE_TIE      0x10000000ull
+
 // === The arithmetic kernel ==================================================
 
 typedef enum {
