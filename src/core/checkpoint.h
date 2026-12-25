@@ -66,7 +66,7 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 // checkpoint_blocks.h).
 
 // Writing: start the part `name`; what is written next belongs to it, until
-// the next part begins.  A name longer than 31 bytes, or one already written,
+// the next part begins.  A name longer than 127 bytes, or one already written,
 // flags the checkpoint.  Blocks written before any part belong to an
 // unnamed one.
 void checkpoint_part_begin(checkpoint_t *checkpoint, const char *name);
@@ -250,7 +250,7 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 
 // The longest part name (an object path) a checkpoint's index holds, with
 // its NUL.
-#define CHECKPOINT_PART_NAME_MAX 64
+#define CHECKPOINT_PART_NAME_MAX 128 // = DESC_PATH_MAX: one limit for an object's path
 
 // Read a uint32 count, refusing and flagging the checkpoint when it exceeds
 // `max`.  `what` names the items for the diagnostic ("images", "events").
