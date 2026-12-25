@@ -562,15 +562,16 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
         uint32_t old = ppc_dec_now(p);
         p->dec = v;
         p->dec_base_ticks = ppc_ticks_now(p);
-        // Re-arming clears the latched expiry, but a write that itself turns
-        // bit 0 from 0 to 1 signals the request, as the counter's own
-        // transition does (the Programming Environments manual, Decrementer
-        // Register).  The Mac OS 9 NanoKernel's idle path counts on
-        // it: it reads an expired (negative) DEC, writes $7FFF0000, and writes
-        // the old value back to re-post the expiry; without the signal its
-        // timer queue never fires again and the boot hangs at the first
-        // timed wait.
-        p->dec_pending = (!(old & 0x80000000u) && (v & 0x80000000u)) ? 1u : 0u;
+        // A write never cancels a latched request: it stays pending until
+        // the decrementer exception is taken (PEM §6.4.9; 601UM §2.3.3.5.1),
+        // and only delivery (ppc_poll_interrupt) clears it.  A write that
+        // itself turns bit 0 from 0 to 1 signals the request, as the
+        // counter's own transition does (PEM §6.4.9).  The Mac OS 9
+        // NanoKernel's idle path counts on that: it reads an expired
+        // (negative) DEC, writes $7FFF0000, and writes the old value back to
+        // re-post the expiry; without the signal its timer queue never fires
+        // again and the boot hangs at the first timed wait.
+        p->dec_pending |= (!(old & 0x80000000u) && (v & 0x80000000u)) ? 1u : 0u;
         ppc_dec_arm(p);
         break;
     }

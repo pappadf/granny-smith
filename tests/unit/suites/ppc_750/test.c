@@ -236,10 +236,10 @@ static void test_isa(void) {
     CHECK_EQ(P->pc, 0x1004u);
 }
 
-// The 601/604 models are untouched by the 750 registers.
 // mtdec: a write that turns DEC bit 0 from 0 to 1 signals the decrementer
-// request; any other write clears a latched one.  The NanoKernel re-posts an
-// expired DEC with exactly this pair (mtdec $7FFF0000, mtdec <old value>).
+// request; no write cancels a latched one -- only taking the exception does
+// (PEM §6.4.9).  The NanoKernel re-posts an expired DEC with exactly this
+// pair (mtdec $7FFF0000, mtdec <old value>).
 static void test_dec_write_signal(void) {
     fresh750();
     P->gpr[4] = 0x7FFF0000u;
@@ -249,14 +249,21 @@ static void test_dec_write_signal(void) {
     step1(e_spr(4, 22, 1)); // mtdec r4: bit 0 goes 0 -> 1
     CHECK_EQ(P->dec_pending, 1);
     P->gpr[4] = 0xE0000000u;
-    step1(e_spr(4, 22, 1)); // negative -> negative: no transition, cleared
-    CHECK_EQ(P->dec_pending, 0);
-    P->dec_pending = 1;
+    step1(e_spr(4, 22, 1)); // negative -> negative: no transition, still pending
+    CHECK_EQ(P->dec_pending, 1);
     P->gpr[4] = 0x00001000u;
-    step1(e_spr(4, 22, 1)); // a positive write cancels the latched request
+    step1(e_spr(4, 22, 1)); // a positive write does not cancel the latched request
+    CHECK_EQ(P->dec_pending, 1);
+    // Delivery is what cancels it: with MSR[EE] set the exception is taken.
+    P->msr |= PPC_MSR_EE;
+    P->pc = 0x2000u;
+    ppc_poll_interrupt(P);
     CHECK_EQ(P->dec_pending, 0);
+    CHECK_EQ(P->pc, 0x00000900u);
+    CHECK_EQ(P->srr0, 0x2000u);
 }
 
+// The 601/604 models are untouched by the 750 registers.
 static void test_other_models_reject(void) {
     P->cpu_model = CPU_MODEL_PPC604;
     ppc_reset(P);
