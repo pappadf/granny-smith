@@ -324,6 +324,32 @@ TEST(test_stall_and_kick) {
     ASSERT_EQ_INT((int)(status(0) & DBDMA_ACTIVE), 0); // parked on STOP
 }
 
+// Setting PAUSE suspends the program and clears ACTIVE at once, so the
+// set-PAUSE-then-poll-ACTIVE loop ends; clearing PAUSE resumes it.  A channel
+// parked on its STOP stays parked when PAUSE is cleared.
+TEST(test_pause_clears_active_and_resumes) {
+    fixture();
+    desc(0x1000, op(INPUT_LAST, ALWAYS, NEVER, NEVER, 4), 0x2000, 0);
+    desc(0x1010, op(STOP_CMD, NEVER, NEVER, NEVER, 0), 0, 0);
+    s_dev_len = 1; // one byte now: the command stalls
+    s_dev_data[0] = 0x61;
+    start(0, 0x1000);
+    ASSERT_TRUE(status(0) & DBDMA_ACTIVE);
+    control(0, (DBDMA_PAUSE << 16) | DBDMA_PAUSE);
+    ASSERT_EQ_INT((int)(status(0) & DBDMA_ACTIVE), 0);
+    memcpy(s_dev_data + 1, "\x62\x63\x64", 3);
+    s_dev_len = 4;
+    dbdma_kick(s_d, 0); // paused: nothing runs
+    ASSERT_EQ_INT(s_irq_count, 0);
+    control(0, DBDMA_PAUSE << 16); // clear PAUSE: the program resumes and completes
+    ASSERT_EQ_INT(s_irq_count, 1);
+    ASSERT_EQ_INT(memcmp(s_mem + 0x2000, "\x61\x62\x63\x64", 4), 0);
+    ASSERT_EQ_INT((int)(status(0) & DBDMA_ACTIVE), 0); // parked on STOP
+    control(0, (DBDMA_PAUSE << 16) | DBDMA_PAUSE);
+    control(0, DBDMA_PAUSE << 16);
+    ASSERT_EQ_INT((int)(status(0) & DBDMA_ACTIVE), 0); // still parked
+}
+
 // FLUSH on an INPUT command that has received nothing still writes its
 // status (ACTIVE|FLUSH, full residual): the serial receive drivers' poll.
 TEST(test_flush_idle_input_reports_status) {
@@ -717,6 +743,7 @@ int main(void) {
     RUN(test_control_mask_value);
     RUN(test_output_program);
     RUN(test_stop_reset_sequences);
+    RUN(test_pause_clears_active_and_resumes);
     RUN(test_stall_and_kick);
     RUN(test_flush_idle_input_reports_status);
     RUN(test_frame_boundaries);

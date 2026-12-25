@@ -35,6 +35,7 @@ const uint8_t ISM_SWITCH_PATTERN[4] = {1, 0, 1, 1};
 
 // Forward declarations
 static void swim_ism_reset(floppy_t *floppy);
+static void swim_ism_enter(floppy_t *floppy);
 
 // ============================================================================
 // ISM FIFO Operations
@@ -114,12 +115,16 @@ static int ism_mfm_spt(floppy_t *floppy, int drv) {
 // to it needs se30-mactest, se30-format-hd, se30-cdrom, iicx-mactest and
 // iici-aux3-8bpp -- the EXTENDED tier: none of them is a matrix row, which is
 // how the matrix once stayed green while this gate was wrong.
+//
+// GCR framing never matches: the ISM's GCR stream is not modelled, so a GCR
+// medium framed GCR has no fields under the head rather than MFM-shaped
+// sectors read from the MFM block formula.
 static bool ism_encoding_matches(floppy_t *floppy, int drv) {
     floppy_media_t m;
     if (!floppy_media_current(floppy, (unsigned)drv, &m))
         return false;
     bool gcr_framing = (floppy->ism_setup & ISM_SETUP_GCR) != 0;
-    return gcr_framing != m.mfm;
+    return !gcr_framing && m.mfm;
 }
 
 // Sink for floppy_mfm_emit_sector: fills the ISM's byte buffer and its
@@ -500,7 +505,7 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte) {
         if (floppy->mode_switch_count == 4) {
             floppy->in_ism_mode = true;
             floppy->mode_switch_count = 0;
-            swim_ism_reset(floppy);
+            swim_ism_enter(floppy);
             LOG_OBJ(floppy->object, 2, "SWIM: Switched to ISM mode");
             return true;
         }
@@ -515,10 +520,26 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte) {
 // ISM Register Reset
 // ============================================================================
 
-// Resets ISM registers to their initial power-on state
+// The switch from the IWM register set into the ISM's.  The SWIM reference
+// resets Setup, Mode and Error, and the parameter RAM's counter, only on
+// /RESET (floppy_swim_bus_reset); the only thing it says about switching
+// register sets is that "the current levels of the phase lines are carried
+// over".  So the ISM registers keep what the driver last programmed, the mode
+// register's ISM bit is set, and the phase register takes the IWM's phase
+// lines.  The model's own view of the track (the sector buffer and the write
+// capture) is dropped, since the head may have moved in IWM mode.
+static void swim_ism_enter(floppy_t *floppy) {
+    floppy->ism_mode |= ISM_MODE_ISM_IWM;
+    floppy->ism_phase =
+        (uint8_t)((floppy->ism_phase & 0xF0) | (IWM_CA0(floppy) ? 0x01 : 0) | (IWM_CA1(floppy) ? 0x02 : 0) |
+                  (IWM_CA2(floppy) ? 0x04 : 0) | (IWM_LSTRB(floppy) ? 0x08 : 0));
+    floppy->mfm_buf_len = 0;
+    floppy->mfm_buf_pos = 0;
+    ism_write_capture_reset(floppy);
+    LOG_OBJ(floppy->object, 2, "SWIM: ISM entered (phase=0x%02X, registers kept)", floppy->ism_phase);
+}
+
 // Bus /RESET for the SWIM half: the ISM register file back to power-on.
-// Wraps the internal reset the mode-switch sequence already uses, so both
-// paths land on one definition of "ISM at power-on".
 void floppy_swim_bus_reset(floppy_t *floppy) {
     swim_ism_reset(floppy);
     floppy->in_ism_mode = false; // a reset leaves the chip in IWM mode
@@ -1056,33 +1077,10 @@ static uint8_t swim_reg_read(floppy_t *floppy, unsigned reg, bool peek) {
     uint32_t offset = reg & 0x0Fu;
     GS_ASSERT(offset < 16);
 
-    // Track Q6/Q7 line state even in ISM mode, so the IWM status register
-    // compatibility check below can detect Q6=1, Q7=0.  Only update Q6/Q7
-    // (offsets 12-15) to avoid side effects from CA/ENABLE/SELECT changes.
-    // A peek works on a copy.
-    uint8_t lines = floppy->iwm_lines;
-    if (floppy->in_ism_mode && offset >= 12) {
-        // Offsets 12-15 map to Q6_OFF/Q6_ON/Q7_OFF/Q7_ON
-        static const uint8_t masks[] = {IWM_LINE_Q6, IWM_LINE_Q6, IWM_LINE_Q7, IWM_LINE_Q7};
-        uint8_t mask = masks[offset - 12];
-        if (offset & 1)
-            lines |= mask;
-        else
-            lines &= ~mask;
-        if (!peek)
-            floppy->iwm_lines = lines;
-    }
-
+    // In ISM mode the four address lines select one of sixteen registers
+    // directly, A3 being the read/write line (SWIM Chip User's Reference): no
+    // IWM register, and no IWM state line, is reached from here.
     if (floppy->in_ism_mode) {
-        // The SWIM's IWM status register (Q6=1, Q7=0) remains accessible
-        // even in ISM mode for backward compatibility.  MacTest's CHECK_SENSE
-        // reads the IWM status register to poll TACH/sense lines while the
-        // SWIM is in ISM mode.  Without this, the read returns the ISM mode
-        // register (rStatus) instead of the actual SENSE bit, breaking
-        // speed measurement and other sense-line diagnostics.
-        if ((lines & IWM_LINE_Q6) && !(lines & IWM_LINE_Q7)) {
-            return peek ? floppy_iwm_peek(floppy, offset) : floppy_iwm_read(floppy, offset);
-        }
         if (offset < 8) {
             if (!peek)
                 LOG_OBJ(floppy->object, 7, "ISM: Read from write-only address %d", offset);

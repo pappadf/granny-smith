@@ -93,6 +93,9 @@ typedef struct dbdma_chan {
     // repeat the command -- a quad store to a sequence register would
     // re-issue the sequence.
     uint32_t waiting;
+    // PAUSE cleared ACTIVE on a channel that was running its program:
+    // clearing PAUSE (with RUN set) restores it and the program resumes
+    uint32_t paused_active;
 } dbdma_chan_t;
 
 struct dbdma {
@@ -548,6 +551,18 @@ void dbdma_reg_write(dbdma_t *d, int chan, uint32_t offset, uint32_t value) {
             c->waiting = 0;
             if (d->port[chan].stop)
                 d->port[chan].stop(d->port[chan].ctx);
+        }
+        // PAUSE suspends command processing at a boundary and clears ACTIVE;
+        // clearing it resumes a channel PAUSE stopped (CHRP I/O Device
+        // Reference 15.4.3), not one parked on a STOP.  Synchronous like the
+        // RUN transitions, so the set-PAUSE-then-poll-ACTIVE loop terminates.
+        if ((c->status & DBDMA_PAUSE) && !(was & DBDMA_PAUSE)) {
+            c->paused_active = (c->status & DBDMA_ACTIVE) != 0;
+            c->status &= ~(uint32_t)DBDMA_ACTIVE;
+        } else if (!(c->status & DBDMA_PAUSE) && (was & DBDMA_PAUSE)) {
+            if (c->paused_active && (c->status & DBDMA_RUN))
+                c->status |= DBDMA_ACTIVE;
+            c->paused_active = 0;
         }
         // WAKE restarts a channel parked by STOP (self-clearing): the
         // overwritten STOP descriptor is refetched from cmdptr.

@@ -81,8 +81,6 @@ typedef struct swim3 {
     // --- transfer engine (swim3_xfer.c) ---
     uint8_t engine_running; // an engine event is armed (GO seen)
     uint8_t xfer_side; // head the sense address last routed (0/1)
-    uint8_t eject_pending; // wEjectOn strobed; the media goes at the timeout
-    uint32_t fmt_sectors; // sectors the last format stream declared
     uint8_t xfer_any; // FirstSector matched; the rest of SectorsToXfer are
                       // "accessed continuously" (ERS reg $E): every header
                       // that passes is the next one, no match required

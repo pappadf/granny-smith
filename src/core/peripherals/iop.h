@@ -48,7 +48,6 @@ typedef enum iop_kind {
 // Shared-RAM symbol offsets used by the IOP firmware convention.
 #define IOPXmtMsgBase 0x0200 // XmtMsg[0].state — host's transmit-side mailbox
 #define IOPRcvMsgBase 0x0300 // RcvMsg[0].state — IOP's reply-side mailbox
-#define PatchReqAddr  0x021F // host writes non-zero → request firmware restart
 #define IOPAliveAddr  0x031F // firmware writes $FF here; host polls
 
 // Per-slot state byte offset within the XmtMsg / RcvMsg banks.
@@ -89,7 +88,7 @@ iop_t *iop_init(iop_kind_t kind, struct scheduler *scheduler);
 void iop_load(iop_t *iop, checkpoint_t *checkpoint);
 
 // The front-side chip, as a register port, which the firmware (or the host,
-// in bypass mode) reaches through the iopBypassBase..iopBypassEnd window:
+// in bypass mode) reaches through the front-side device map ($10-$1F):
 // the SCC IOP decodes its few offsets onto the SCC's two select pins, the
 // SWIM IOP its 2-byte centres onto the SWIM's four.
 void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip);
@@ -131,6 +130,12 @@ struct object;
 // line whose receiver hears each change and the drop at a reset or a power
 // cycle; its board connects it.
 line_t *iop_irq(iop_t *iop);
+
+// The front-side chip's interrupt output (the SCC's /INT on the SCC IOP).  The
+// PIC routes it: in bypass mode the host sees it as status D6 (PINT) and on
+// the IOP's `hint` line; otherwise it goes to the 65C02 and the host does not
+// see it.  The board wires the chip's interrupt here, not to the host.
+void iop_set_peripheral_irq(iop_t *iop, bool active);
 
 // The ADB bus the SWIM IOP services (NULL: none).
 struct adb *iop_adb(iop_t *iop);

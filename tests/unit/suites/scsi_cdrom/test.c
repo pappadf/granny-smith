@@ -1212,6 +1212,36 @@ TEST(mode_select_switches_between_the_two_modelled_block_lengths) {
     scsi_delete(scsi);
 }
 
+// An MSF address counts 2048-byte frames whatever logical block size is set:
+// with the drive switched to 512-byte blocks the lead-out's MSF stays where
+// the disc ends, while its LBA form counts the smaller blocks.
+TEST(read_toc_msf_counts_frames_not_logical_blocks) {
+    scsi_t *scsi = attach_disc();
+    uint8_t r[32];
+    int phase = 0;
+    const uint8_t msf_cdb[10] = {0x43, 0x02, 0, 0, 0, 0, 0xAA, 0x00, 0x14, 0x00};
+    size_t n = issue_cdb10(scsi, msf_cdb, r, sizeof(r), &phase);
+    ASSERT_TRUE(n >= 12);
+    uint8_t m = r[9], sec = r[10], f = r[11];
+
+    ASSERT_EQ_INT(mode_select_block_len(scsi, 512), STATUS_GOOD);
+    n = issue_cdb10(scsi, msf_cdb, r, sizeof(r), &phase);
+    ASSERT_TRUE(n >= 12);
+    ASSERT_EQ_INT(r[9], m); // the same lead-out
+    ASSERT_EQ_INT(r[10], sec);
+    ASSERT_EQ_INT(r[11], f);
+    uint32_t frames = CD_BLOCKS + 150u; // 2048-byte frames plus the lead-in
+    ASSERT_EQ_INT(m, (int)(frames / 4500u));
+    ASSERT_EQ_INT(sec, (int)((frames / 75u) % 60u));
+    ASSERT_EQ_INT(f, (int)(frames % 75u));
+
+    const uint8_t lba_cdb[10] = {0x43, 0x00, 0, 0, 0, 0, 0xAA, 0x00, 0x14, 0x00};
+    n = issue_cdb10(scsi, lba_cdb, r, sizeof(r), &phase);
+    ASSERT_TRUE(n >= 12);
+    ASSERT_EQ_INT(((uint32_t)r[10] << 8) | r[11], CD_BLOCKS * 4u); // LBA in 512-byte blocks
+    scsi_delete(scsi);
+}
+
 // A length the drive has never offered.  This used to be accepted silently --
 // GOOD status, block size unchanged -- which tells the guest the switch
 // happened and then serves it sectors of the old size.
@@ -1467,6 +1497,7 @@ int main(void) {
     RUN(host_eject_return_codes_are_distinct);
     RUN(eject_leaves_no_locked_empty_drive);
     RUN(read_toc_honours_the_msf_bit);
+    RUN(read_toc_msf_counts_frames_not_logical_blocks);
     RUN(apple_read_toc_answers_by_request_type);
     RUN(read_toc_lead_out_only_and_the_length_is_what_is_available);
     RUN(read_toc_rejects_a_track_the_disc_does_not_have);

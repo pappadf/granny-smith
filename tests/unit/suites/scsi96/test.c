@@ -83,6 +83,9 @@ static void mock_run_cdb(void) {
         uint32_t lba =
             ((uint32_t)mb.cdb[2] << 24) | ((uint32_t)mb.cdb[3] << 16) | ((uint32_t)mb.cdb[4] << 8) | mb.cdb[5];
         mock_fill_read(lba, ((uint32_t)mb.cdb[7] << 8) | mb.cdb[8]);
+    } else if (mb.cdb[0] == 0x15) { // MODE SELECT(6): the parameter list length is byte 4
+        mb.data_len = mb.cdb[4];
+        mb.phase = mb.data_len ? MB_data_out : MB_status;
     } else if (mb.cdb[0] == 0x0A) { // WRITE(6) -- the target now expects bytes
         uint32_t tl = mb.cdb[4] ? mb.cdb[4] : 256;
         mb.data_len = (size_t)tl * MOCK_BLOCK;
@@ -272,6 +275,7 @@ static void setup(void) {
     line_connect(scsi_53c96_irq_line(chip), irq_cb, NULL, NULL);
     irq_level = line_get(scsi_53c96_irq_line(chip)); // the receiver's copy, taken at connect
     scsi_53c96_attach_bus(chip, (struct scsi *)&mb);
+    wr(R_COMMAND, 0x00); // NOP: the chip is locked after reset until one is written
 }
 static void teardown(void) {
     scsi_53c96_delete(chip);
@@ -716,6 +720,76 @@ TEST(short_transfer_ignores_a_pump_that_stopped_on_its_own) {
     teardown();
 }
 
+// After a hard reset or Reset Chip the chip executes nothing until a NOP is
+// written; the reset also returns Config 1 to $00 and the clock conversion
+// factor to 2.
+TEST(reset_chip_locks_until_nop) {
+    setup();
+    wr(0x8, 0x47); // Config 1: bus ID 7, parity
+    wr(R_COMMAND, 0x02); // Reset Chip
+    ASSERT_EQ_INT(0, rd(0x8));
+    wr(R_STATUS, 0);
+    wr(R_COMMAND, 0x42); // a select, while locked
+    ASSERT_EQ_INT(MB_free, mb.phase); // ...not executed
+    wr(R_COMMAND, 0x00); // NOP unlocks
+    wr(R_COMMAND, 0x42);
+    ASSERT_EQ_INT(MB_command, mb.phase);
+    teardown();
+}
+
+// A DMA data-out whose whole payload was preloaded into the FIFO ends at the
+// arm: the target has left DATA OUT, so the chip drops DREQ and posts Bus
+// Service rather than waiting for aperture writes that will never come.
+TEST(dma_data_out_completed_by_the_preload_interrupts) {
+    setup();
+    wr(R_COMMAND, 0x01); // flush FIFO
+    wr(R_STATUS, 0);
+    wr(R_INTERRUPT, 0xA7);
+    wr(R_XFER_LO, 6);
+    wr(R_XFER_HI, 0);
+    wr(R_COMMAND, 0xC1); // DMA select without ATN
+    uint8_t cdb[6] = {0x15, 0, 0, 0, 12, 0}; // MODE SELECT(6), 12 bytes
+    for (int i = 0; i < 6; i++)
+        wr(R_FIFO, cdb[i]);
+    ASSERT_EQ_INT(MB_data_out, mb.phase);
+    (void)take_int();
+    for (int i = 0; i < 12; i++)
+        wr(R_FIFO, (uint8_t)i);
+    wr(R_XFER_LO, 0);
+    wr(R_XFER_HI, 0);
+    wr(R_COMMAND, 0x80); // DMA NOP loads the counter
+    wr(R_COMMAND, 0x90); // DMA Transfer Information
+    ASSERT_EQ_INT(MB_status, mb.phase);
+    ASSERT_TRUE(irq_level);
+    ASSERT_TRUE(!scsi_53c96_dreq(chip));
+    teardown();
+}
+
+// On a bus-master board Terminal Count means what the manual says: the counter
+// reached zero.  Before the first byte it is clear; a full count sets it; a
+// short transfer leaves it clear with the residual in the counter.
+TEST(bus_master_terminal_count_follows_the_counter) {
+    setup();
+    scsi_53c96_set_bus_master(chip, true);
+    arm_dma_read(MOCK_BLOCK);
+    ASSERT_TRUE(!(rd(R_STATUS) & 0x10)); // not before the transfer
+    for (int i = 0; i < MOCK_BLOCK; i++)
+        (void)scsi_53c96_pdma_read8(chip);
+    ASSERT_TRUE(rd(R_STATUS) & 0x10); // the counter reached zero
+    (void)take_int();
+    teardown();
+
+    setup();
+    scsi_53c96_set_bus_master(chip, true);
+    arm_dma_read(MOCK_BLOCK + 16); // the target has only one block
+    for (int i = 0; i < MOCK_BLOCK; i++)
+        (void)scsi_53c96_pdma_read8(chip);
+    scsi_53c96_dma_end_if_short(chip, MOCK_BLOCK, false, false);
+    ASSERT_TRUE(!(rd(R_STATUS) & 0x10)); // short: no terminal count
+    ASSERT_EQ_INT(16, rd(R_XFER_LO) | (rd(R_XFER_HI) << 8)); // the residual
+    teardown();
+}
+
 int main(void) {
     RUN(reset_defaults);
     RUN(select_timeout_no_device);
@@ -731,6 +805,9 @@ int main(void) {
     RUN(short_transfer_ignores_a_pump_that_stopped_on_its_own);
     RUN(status_reflects_live_phase);
     RUN(flush_preserves_paused_select);
+    RUN(reset_chip_locks_until_nop);
+    RUN(dma_data_out_completed_by_the_preload_interrupts);
+    RUN(bus_master_terminal_count_follows_the_counter);
     printf("[scsi96] all tests passed\n");
     return 0;
 }

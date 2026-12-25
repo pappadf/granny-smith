@@ -270,7 +270,8 @@ const scsi_cd_family_t *scsi_cd_family_at(const scsi_t *scsi, int target) {
 // descriptor ... will always be returned even if none of parameters are
 // changeable within the page."  Nothing here is changeable, so PC=1 keeps the
 // header and zeroes the body.
-static int build_page_01(uint8_t *buf, int page_control) {
+static int build_page_01(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
     buf[0] = 0x01; // page code
     buf[1] = 0x06; // page length
     memset(buf + 2, 0, 6);
@@ -303,7 +304,8 @@ static int build_page_01(uint8_t *buf, int page_control) {
 // the table.  SCSI-2 S9.3.3.8 gives page 07h a parameter length of 0Ah rather
 // than the 06h used here; this drive declares SCSI-1 in INQUIRY and predates
 // that standard by four years, so the manual wins.
-static int build_page_07(uint8_t *buf, int page_control) {
+static int build_page_07(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
     buf[0] = 0x07; // page code
     buf[1] = 0x06; // page length
     memset(buf + 2, 0, 6);
@@ -315,7 +317,8 @@ static int build_page_07(uint8_t *buf, int page_control) {
 }
 
 // Build Mode Page 0x02: Disconnect-Reconnect Parameters (16 bytes)
-static int build_page_02(uint8_t *buf) {
+static int build_page_02(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target, (void)page_control;
     buf[0] = 0x02; // page code
     buf[1] = 0x0E; // page length
     memset(buf + 2, 0, 14); // all zeros (we don't disconnect)
@@ -323,7 +326,8 @@ static int build_page_02(uint8_t *buf) {
 }
 
 // Build Mode Page 0x08: Caching Parameters (12 bytes)
-static int build_page_08(uint8_t *buf) {
+static int build_page_08(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target, (void)page_control;
     buf[0] = 0x08; // page code
     buf[1] = 0x0A; // page length
     memset(buf + 2, 0, 10);
@@ -331,7 +335,8 @@ static int build_page_08(uint8_t *buf) {
 }
 
 // Build Mode Page 0x09: Audio Control Parameters (16 bytes)
-static int build_page_09(uint8_t *buf, int page_control) {
+static int build_page_09(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
     buf[0] = 0x09; // page code
     buf[1] = 0x0E; // page length
     memset(buf + 2, 0, 14);
@@ -358,7 +363,8 @@ static int build_page_09(uint8_t *buf, int page_control) {
 //
 // 22 bytes of string inside a 30-byte page, so the remaining 8 are zero.  The
 // string carries no trailing period, unlike the hard disk's.
-static int build_page_30(uint8_t *buf, int page_control) {
+static int build_page_30(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
     static const char apple_cd_id[] = "APPLE COMPUTER, INC   ";
     return scsi_build_apple_page_30(buf, page_control, apple_cd_id, (int)sizeof(apple_cd_id) - 1, CD_PAGE_30_BODY);
 }
@@ -367,7 +373,8 @@ static int build_page_30(uint8_t *buf, int page_control) {
 // a read-only CD-ROM in a tray that locks and ejects, with audio play, at
 // a 24x read rate.  An ATAPI driver reads it to learn what the drive is;
 // nothing in it is changeable.
-static int build_page_2a(uint8_t *buf, int page_control) {
+static int build_page_2a(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
     memset(buf, 0, CD_PAGE_2A_LEN);
     buf[0] = 0x2A; // page code
     buf[1] = CD_PAGE_2A_LEN - 2; // page length
@@ -388,170 +395,30 @@ static int build_page_2a(uint8_t *buf, int page_control) {
 }
 
 // ============================================================================
-// MODE SENSE(6) / MODE SENSE(10) Handler
+// The MODE SENSE page table
 // ============================================================================
 
 // The two forms differ in the header: MODE SENSE(10) has an 8-byte one with
 // two-byte length fields, and answers without a block descriptor, so the
 // first page starts at offset 8 where an ATAPI driver looks for it; and it
 // knows page 2Ah, which a SCSI-1 CDU-8002 has no notion of.
-static void cd_mode_sense(scsi_t *scsi, bool ten) {
-    int target = scsi->bus.target & 7;
-    uint16_t alloc_len = ten ? RD_BE16(scsi->buf.data + 7) : scsi->buf.data[4];
-    uint8_t page_code = scsi->buf.data[2] & 0x3F;
-    int page_control = (scsi->buf.data[2] >> 6) & 0x03;
+// The CD-ROM's MODE SENSE pages, in the order page 3Fh returns them.  The
+// response around them -- header, block descriptor, page control, page 00h and
+// 3Fh, an unknown page refused -- is the bus's (scsi_mode_sense).  Page 2Ah,
+// the capabilities page, exists only in the 10-byte form an ATAPI host uses.
+const scsi_mode_page_t scsi_cdrom_mode_pages[] = {
+    {0x01, false, build_page_01},
+    {0x02, false, build_page_02},
+    {0x07, false, build_page_07},
+    {0x08, false, build_page_08},
+    {0x09, false, build_page_09},
+    {0x30, false, build_page_30},
+    {0x2A, true,  build_page_2a},
+    {0,    false, NULL         },
+};
 
-    // Assemble into a scratch buffer and copy after the phase is armed, which
-    // is what the four other data-in builders in this file and the hard disk's
-    // MODE SENSE all do.
-    //
-    // This used to build straight into scsi->buf.data -- the live transfer
-    // buffer, while it still held the CDB being parsed -- after memset-ing the
-    // whole BUF_LIMIT region, 131072 bytes, on every call.  It worked, but for
-    // none of the reasons its comment gave.  That comment said zeroing the tail
-    // stopped "stale payload from a previous command" leaking, and no tail can
-    // leak: scsi_data_in_alloc sets buf.size to min(pos, alloc_len), next_byte
-    // counts it down, and every drain stops at zero, so nothing past `pos` is
-    // ever transmitted.  Of the bytes that ARE sent, every page zeroes its own
-    // body and the block descriptor writes all eight of its bytes -- exactly
-    // two, the header's medium type and device-specific parameter, depended on
-    // that 128 KB memset, and sizeof(resp) covers them for free.
-    uint8_t resp[CD_MODE_SENSE_MAX];
-    memset(resp, 0, sizeof(resp));
-    uint8_t *buf = resp;
-
-    // Mode parameter header
-    int pos = ten ? CD_MODE_PARAM_HEADER10_LEN : CD_MODE_PARAM_HEADER_LEN;
-
-    // Block descriptor (8 bytes) — always present (A/UX requires it).
-    //
-    // Its block length answers to the page control field, which the rest of
-    // this command used to ignore.  CDU-541 manual S5.2.3: "The default block
-    // length is 2048 and is returned if default values are requested.  The
-    // current block length is returned if current values are requested.  A
-    // block length of FFh FFh FFh is returned if changeable values are
-    // requested."  Block length IS changeable on this drive -- Table 5-4 lists
-    // 256, 512, 1024, 2048 and 2336 -- so the changeable answer sets every bit
-    // of the field, not zero.
-    //
-    // The default matters in practice: A/UX switches the disc to 512-byte
-    // blocks (see the MODE SELECT path below), after which a PC=2 request must
-    // still answer 2048.
-    uint16_t blk_sz = scsi->devices[target].block_size;
-    uint32_t reported_blk_sz = blk_sz;
-    if (page_control == 1)
-        reported_blk_sz = 0xFFFFFFu; // every bit of a changeable field
-    else if (page_control == 2 || page_control == 3)
-        reported_blk_sz = scsi->devices[target].default_block_size;
-    uint32_t blocks = 0;
-    if (scsi->device_images[target])
-        blocks = (uint32_t)(disk_size(scsi->device_images[target]) / blk_sz);
-
-    if (ten) {
-        buf[2] = 0x01; // medium type: 120 mm CD-ROM data disc
-        // Block descriptor length (bytes 6-7) stays 0: none follows.
-    } else {
-        buf[3] = CD_MODE_BLOCK_DESC_LEN; // block descriptor length
-        buf[pos + 0] = 0; // density code
-        buf[pos + 1] = (blocks >> 16) & 0xFF; // number of blocks
-        buf[pos + 2] = (blocks >> 8) & 0xFF;
-        buf[pos + 3] = blocks & 0xFF;
-        buf[pos + 4] = 0; // reserved
-        buf[pos + 5] = (reported_blk_sz >> 16) & 0xFF; // block length, per PC above
-        buf[pos + 6] = (reported_blk_sz >> 8) & 0xFF;
-        buf[pos + 7] = reported_blk_sz & 0xFF;
-        pos += CD_MODE_BLOCK_DESC_LEN;
-    }
-
-    // Append requested mode pages
-    switch (page_code) {
-    case 0x01:
-        pos += build_page_01(buf + pos, page_control);
-        break;
-    case 0x02:
-        pos += build_page_02(buf + pos);
-        break;
-    case 0x07:
-        pos += build_page_07(buf + pos, page_control);
-        break;
-    case 0x08:
-        pos += build_page_08(buf + pos);
-        break;
-    case 0x09:
-        pos += build_page_09(buf + pos, page_control);
-        break;
-    case 0x30:
-        pos += build_page_30(buf + pos, page_control);
-        break;
-    case 0x2A:
-        if (!ten) {
-            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
-            return;
-        }
-        pos += build_page_2a(buf + pos, page_control);
-        break;
-    case 0x3F:
-        // Return all pages
-        pos += build_page_01(buf + pos, page_control);
-        pos += build_page_02(buf + pos);
-        pos += build_page_07(buf + pos, page_control);
-        pos += build_page_08(buf + pos);
-        pos += build_page_09(buf + pos, page_control);
-        pos += build_page_30(buf + pos, page_control);
-        if (ten)
-            pos += build_page_2a(buf + pos, page_control);
-        break;
-    case 0x00:
-        // Vendor-specific page 0 — return just the header + block descriptor
-        break;
-    default:
-        // CDU-541 manual S5.2.3: "If the page code specified is not implemented
-        // the command will be terminated with a CHECK CONDITION status.  The
-        // sense key will be set to ILLEGAL REQUEST and the additional sense code
-        // set to ILLEGAL VALUE IN CDB."
-        //
-        // This used to return header-plus-block-descriptor with GOOD status and
-        // a comment claiming that was "like real hardware".  It is the opposite:
-        // a host that asks for a page it does not get, and is told everything
-        // went well, parses whatever its own buffer held -- the failure the hard
-        // disk path's page 3/4 comment documents, where MkLinux DR3's rz driver
-        // derived a 14384-byte sector from the leftovers of its own INQUIRY.
-        scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
-        return;
-    }
-
-    // Nothing above may have run past the buffer.  CD_MODE_SENSE_MAX is summed
-    // from the same constants the builders return, so this cannot fail without
-    // someone having changed one and not the other -- but it is cheap, and the
-    // build where it would matter most is the one where assertions are gone.
-    GS_ASSERTF(pos <= (int)sizeof(resp), "MODE SENSE built %d bytes into a %zu-byte buffer", pos, sizeof(resp));
-
-    // Fill in the mode data length (byte 0 = total length - 1). The field is
-    // a single byte; the longest response this can build is
-    // CD_MODE_SENSE_MAX, well inside that, so the old clamp to 255 guarded
-    // against a size the constants now make impossible.
-    if (ten) {
-        buf[0] = (uint8_t)((pos - 2) >> 8); // mode data length, excluding itself
-        buf[1] = (uint8_t)(pos - 2);
-    } else {
-        buf[0] = (uint8_t)(pos - 1);
-    }
-
-    // Bound by the allocation length.  Zero means zero -- CDU-541 manual
-    // S4.2.6 -- where this used to read `alloc_len > 0 &&`, i.e. send the whole
-    // response to a probe that allocated nothing for it.
-    scsi_data_in_copy(scsi, resp, pos, alloc_len);
-}
-
-// Handle MODE SENSE(6) for CD-ROM device
-void scsi_cdrom_mode_sense(scsi_t *scsi) {
-    cd_mode_sense(scsi, false);
-}
-
-// Handle MODE SENSE(10) for CD-ROM device
-void scsi_cdrom_mode_sense_10(scsi_t *scsi) {
-    cd_mode_sense(scsi, true);
-}
+// The longest CD response must fit the bus's response buffer
+_Static_assert(CD_MODE_SENSE_MAX <= SCSI_MODE_SENSE_MAX, "CD MODE SENSE response exceeds SCSI_MODE_SENSE_MAX");
 
 // ============================================================================
 // MODE SELECT(6) Handler
@@ -683,10 +550,19 @@ static void lba_to_msf(uint32_t lba, uint8_t out[4]) {
     out[3] = (uint8_t)(f % 75u); // F
 }
 
-// Write a CD address into a four-byte field, as an LBA or as MSF.
-static void put_cd_address(uint8_t *dst, uint32_t lba, bool msf) {
+// The 2048-byte CD frame holding logical block `lba`.  An MSF address counts
+// frames (75 a second) whatever logical block size MODE SELECT has set --
+// Apple's driver runs the drive in 512-byte blocks -- so a logical address is
+// scaled before it becomes MSF.
+static uint32_t lba_to_frame(uint32_t lba, uint16_t blk_sz) {
+    return (uint32_t)((uint64_t)lba * blk_sz / 2048u);
+}
+
+// Write a CD address into a four-byte field, as an LBA (in logical blocks of
+// `blk_sz`) or as MSF.
+static void put_cd_address(uint8_t *dst, uint32_t lba, uint16_t blk_sz, bool msf) {
     if (msf) {
-        lba_to_msf(lba, dst);
+        lba_to_msf(lba_to_frame(lba, blk_sz), dst);
         return;
     }
     dst[0] = (uint8_t)(lba >> 24);
@@ -714,7 +590,7 @@ static void scsi_cdrom_read_toc_session(scsi_t *scsi, uint8_t format, bool msf, 
     if (format == 1) {
         toc[pos + 1] = 0x14; // ADR=1, control=4 (data track)
         toc[pos + 2] = 0x01; // first track in the last session
-        put_cd_address(&toc[pos + 4], 0, msf);
+        put_cd_address(&toc[pos + 4], 0, blk_sz, msf);
         pos += 8;
     } else {
         static const uint8_t points[4] = {0xA0, 0xA1, 0xA2, 0x01};
@@ -729,7 +605,7 @@ static void scsi_cdrom_read_toc_session(scsi_t *scsi, uint8_t format, bool msf, 
             } else if (points[i] == 0xA1) {
                 d[8] = 0x01; // last track
             } else {
-                lba_to_msf(points[i] == 0xA2 ? total : 0, a);
+                lba_to_msf(points[i] == 0xA2 ? lba_to_frame(total, blk_sz) : 0, a);
                 d[8] = a[1], d[9] = a[2], d[10] = a[3];
             }
             pos += 11;
@@ -816,14 +692,14 @@ void scsi_cdrom_read_toc(scsi_t *scsi) {
         toc[pos + 1] = 0x14; // ADR=1, control=4 (data track, no copy permission)
         toc[pos + 2] = 0x01; // track number
         toc[pos + 3] = 0x00; // reserved
-        put_cd_address(&toc[pos + 4], 0, msf);
+        put_cd_address(&toc[pos + 4], 0, blk_sz, msf);
         pos += 8;
     }
     toc[pos + 0] = 0x00; // reserved
     toc[pos + 1] = 0x14; // ADR=1, control=4
     toc[pos + 2] = 0xAA; // lead-out track
     toc[pos + 3] = 0x00; // reserved
-    put_cd_address(&toc[pos + 4], total, msf);
+    put_cd_address(&toc[pos + 4], total, blk_sz, msf);
     pos += 8;
 
     // TOC header.  The data length is the length AVAILABLE for this request --
@@ -848,11 +724,11 @@ static uint8_t to_bcd(uint32_t v) {
     return (uint8_t)(((v / 10u) % 10u) << 4 | (v % 10u));
 }
 
-// One absolute CD address as three BCD bytes M, S, F (the +150 two-second
-// lead-in, as lba_to_msf).
-static void put_bcd_msf(uint8_t *dst, uint32_t lba) {
+// One absolute CD address, a 2048-byte frame number, as three BCD bytes M, S,
+// F (the +150 two-second lead-in, as lba_to_msf).
+static void put_bcd_msf(uint8_t *dst, uint32_t frame) {
     uint8_t msf[4];
-    lba_to_msf(lba, msf);
+    lba_to_msf(frame, msf);
     dst[0] = to_bcd(msf[1]);
     dst[1] = to_bcd(msf[2]);
     dst[2] = to_bcd(msf[3]);
@@ -894,7 +770,7 @@ void scsi_cdrom_read_toc_sony(scsi_t *scsi) {
         toc[1] = to_bcd(1); // last track
         break;
     case 0x40: // the lead-out
-        put_bcd_msf(&toc[0], total);
+        put_bcd_msf(&toc[0], lba_to_frame(total, blk_sz));
         break;
     case 0x80: { // track entries from the starting track (byte 5, BCD)
         len = alloc_len < sizeof(toc) ? (alloc_len & ~3) : (int)sizeof(toc);
@@ -940,11 +816,12 @@ void scsi_cdrom_read_header(scsi_t *scsi) {
     // Promote each byte to uint32_t before shifting so the high-byte shift
     // (`<< 24`) doesn't trip signed-overflow UB when data[2] > 0x7F.
     uint32_t lba = RD_BE32(scsi->buf.data + 2);
+    uint16_t blk_sz = scsi->devices[scsi->bus.target & 7].block_size;
 
     uint8_t resp[8];
     memset(resp, 0, sizeof(resp));
     resp[0] = 0x01; // CD-ROM data mode 1
-    put_cd_address(&resp[4], lba, msf); // bytes 4-7: absolute address
+    put_cd_address(&resp[4], lba, blk_sz, msf); // bytes 4-7: absolute address
 
     scsi_data_in_copy(scsi, resp, 8, alloc_len);
 }

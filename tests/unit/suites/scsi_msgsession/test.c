@@ -343,9 +343,34 @@ TEST(abort_and_bus_device_reset_are_reported) {
         scsi_msg_result_t r;
         scsi_msg_complete(&s, &MESH_CAPS, &r);
         ASSERT_TRUE(r.abort);
+        ASSERT_EQ_INT(r.bdr, msgs[i] == 0x0C); // only BUS DEVICE RESET resets the target
         ASSERT_TRUE(!r.identify && !r.sdtr && !r.wdtr && !r.rejected && !r.incomplete);
         ASSERT_TRUE(!scsi_msg_pending(&s));
     }
+}
+
+// A queue tag message is two bytes; its tag is a parameter, never parsed as a
+// message of its own (a tag of $06 is not an ABORT), and a tag still on its
+// way leaves the stream incomplete.
+TEST(two_byte_messages_skip_their_parameter) {
+    const uint8_t tags[] = {0x06, 0x07, 0x0C, 0x01, 0x80};
+    for (unsigned i = 0; i < sizeof(tags); i++) {
+        scsi_msgsession_t s;
+        scsi_msg_reset(&s);
+        const uint8_t msg[2] = {0x20, tags[i]}; // SIMPLE QUEUE TAG
+        feed(&s, msg, 2);
+        scsi_msg_result_t r;
+        scsi_msg_complete(&s, &MESH_CAPS, &r);
+        ASSERT_TRUE(!r.abort && !r.rejected && !r.incomplete && !r.identify);
+        ASSERT_TRUE(!scsi_msg_pending(&s));
+    }
+    scsi_msgsession_t s;
+    scsi_msg_reset(&s);
+    const uint8_t half = 0x21;
+    feed(&s, &half, 1);
+    scsi_msg_result_t r;
+    scsi_msg_complete(&s, &MESH_CAPS, &r);
+    ASSERT_TRUE(r.incomplete);
 }
 
 int main(void) {
@@ -363,6 +388,7 @@ int main(void) {
     RUN(a_zero_length_extended_message_is_rejected);
     RUN(collect_reports_a_full_buffer_instead_of_dropping_silently);
     RUN(abort_and_bus_device_reset_are_reported);
+    RUN(two_byte_messages_skip_their_parameter);
     RUN(reset_clears_a_reply_that_was_never_read);
     RUN(a_second_negotiation_replaces_the_first_reply);
     RUN(identify_then_sdtr_in_one_stream_is_parsed_in_order);

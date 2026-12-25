@@ -110,14 +110,6 @@ static scc_t *iop_scc_chip(iop_t *iop) {
 //  The LocalTalk driver's view of the wire
 // ============================================================================
 
-// The control frame a dialog is waiting for, caught while its request is on
-// the wire: the network answers a lapENQ or lapRTS within the same call.
-static struct {
-    bool waiting;
-    uint8_t type, dst, src;
-    bool seen;
-} g_lt_expect;
-
 static bool lt_has_node(const iop_scc_state_t *s, uint8_t node) {
     return (s->lt_nodes[node >> 3] >> (node & 7)) & 1;
 }
@@ -137,14 +129,14 @@ static void lt_wire_tx(iop_t *iop, const uint8_t *frame, size_t len) {
 // `dst` -- the IOP's lapENQ (answered by lapACK) and lapRTS (lapCTS).
 static bool lt_dialog(iop_t *iop, uint8_t dst, uint8_t src, uint8_t type, uint8_t answer) {
     uint8_t frame[LLAP_HEADER] = {dst, src, type};
-    g_lt_expect.waiting = true;
-    g_lt_expect.type = answer;
-    g_lt_expect.dst = src;
-    g_lt_expect.src = dst;
-    g_lt_expect.seen = false;
+    iop->lt_expect.waiting = true;
+    iop->lt_expect.type = answer;
+    iop->lt_expect.dst = src;
+    iop->lt_expect.src = dst;
+    iop->lt_expect.seen = false;
     lt_wire_tx(iop, frame, sizeof(frame));
-    g_lt_expect.waiting = false;
-    return g_lt_expect.seen;
+    iop->lt_expect.waiting = false;
+    return iop->lt_expect.seen;
 }
 
 // Hand the oldest queued frame to the host, if RcvMsg[5] is free.
@@ -174,8 +166,9 @@ static void lt_rx_frame(void *ctx, const uint8_t *frame, size_t len) {
     uint8_t dst = frame[0], src = frame[1], type = frame[2];
 
     if (type >= LLAP_CTL_BASE) {
-        if (g_lt_expect.waiting && type == g_lt_expect.type && dst == g_lt_expect.dst && src == g_lt_expect.src) {
-            g_lt_expect.seen = true;
+        if (iop->lt_expect.waiting && type == iop->lt_expect.type && dst == iop->lt_expect.dst &&
+            src == iop->lt_expect.src) {
+            iop->lt_expect.seen = true;
             return;
         }
         if (dst == LLAP_BCAST || !lt_has_node(s, dst))
@@ -524,10 +517,12 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
                     msg[2] = 0;
                 } else {
                     s->bypass_client = client;
+                    iop_set_bypass(iop, true); // $F030 bit 0
                     msg[1] = 0;
                 }
             } else if (client == s->bypass_client) { // off, by its owner
                 s->bypass_client = 0;
+                iop_set_bypass(iop, false);
                 msg[1] = msg[2] = 0;
             } else {
                 result = KERN_BAD_ID;
@@ -554,12 +549,12 @@ static void kernel_command(iop_t *iop, uint8_t *msg) {
 // On RUN-bit 0→1: firmware's $040E reset entry (annotated source).
 //
 // We replicate the firmware-visible end state:
-//   - iopInBypassMode set in iopStatCtl  (host can drive SCC directly)
+//   - BYPASS on ($F030 := $01: host can drive SCC directly)
 //   - All mailbox slots idle  (iop.c's iop_init_mailbox already did this)
 //   - $031F = $FF                       (alive flag, already set)
 //   - The Kernel's driver table empty, bypass on
 static void iop_scc_on_run_start(iop_t *iop) {
-    iop->stat_ctl |= iopInBypassModeBit;
+    iop_set_bypass(iop, true);
     lt_close(iop);
     memset(&iop->scc, 0, sizeof(iop->scc));
     iop->scc.bypass_client = KERN_RESET_OWNER;

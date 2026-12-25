@@ -171,7 +171,8 @@ and a damaged image reads as a clean error.  The same trade the IIfx's
 ### Rotation is modelled
 
 The head sees one sector's worth of track per (revolution ÷
-sectors-per-track): 300 rpm in MFM, the zone's rpm (394…590) in GCR.  Two
+sectors-per-track): 300 rpm for 1.44 MB and 600 rpm for 720 KB in MFM, the
+zone's rpm (394…590) in GCR.  Two
 guest behaviours observe it: the drivers' per-sector and per-track
 timeouts, and the Mac OS GCR format routine, which self-tunes its
 intersector sync count by measuring rotational wrap.
@@ -198,9 +199,10 @@ The revolution time, the header arithmetic (nudge included) and the
 sector read/write come from the shared floppy geometry
 (`floppy_media_rev_ns`, `floppy_media_next_header`,
 `floppy_media_read_sector` / `_write_sector` in `floppy_geometry.h`),
-which the New Age model times its media by too.  SWIM3 passes 300 rpm as
-its 720 KB spindle speed (`FLOPPY_MFM_RPM`); New Age passes 600 — see the
-header for why the two are kept apart.
+which the New Age model times its media by too.  The spindle speed is the
+SuperDrive's, so both controllers see the same rotation: 720 KB at 600 rpm
+(the µPD72070 specification; at the 500 kbit/s data rate both MFM densities
+use, a 720 KB track holds half the bits of a 1.44 MB one).
 
 ### Format detection falls out of the geometry
 

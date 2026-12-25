@@ -72,11 +72,25 @@ void scsi_msg_complete(scsi_msgsession_t *s, const scsi_msg_caps_t *caps, scsi_m
             i++;
             continue;
         }
+        if (b >= 0x20u && b <= 0x2Fu) {
+            // The two-byte messages (SCSI-2 6.5, table 10: the queue tag
+            // messages and their reserved neighbours): the second byte is a
+            // parameter, not a message of its own.  Nothing to answer.
+            if ((uint32_t)i + 2u > s->out_len) {
+                result->incomplete = true; // the parameter is still on its way
+                return;
+            }
+            i = (uint8_t)(i + 2);
+            continue;
+        }
         if (b != MSG_EXTENDED) {
             if (b == MSG_REJECT)
                 result->rejected = true;
-            else if (b == MSG_ABORT || b == MSG_BDR)
+            else if (b == MSG_ABORT || b == MSG_BDR) {
                 result->abort = true;
+                if (b == MSG_BDR)
+                    result->bdr = true;
+            }
             i++;
             continue;
         }

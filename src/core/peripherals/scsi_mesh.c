@@ -307,6 +307,19 @@ static void msgout_complete(mesh_t *m) {
                 target);
     if (r.rejected)
         LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "MESSAGE REJECT from initiator: target %d", target);
+    if (r.abort) {
+        // ABORT / BUS DEVICE RESET: the target lets go of the bus, and a BUS
+        // DEVICE RESET resets it as well
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "%s: target %d goes bus free",
+                r.bdr ? "BUS DEVICE RESET" : "ABORT", target);
+        if (r.bdr)
+            scsi_bus_device_reset(m->bus, target);
+        if (m->connected && m->bus)
+            scsi_external_release(m->bus);
+        m->connected = 0;
+        m->msgout_pending = 0;
+        msg_session_reset(m);
+    }
 }
 
 // ============================================================
@@ -817,6 +830,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         // behaviour the polling loop above depends on.
         if (m->connected && m->bus)
             scsi_external_release(m->bus);
+        scsi_bus_cancel_select_timeout(m->bus); // no time-out reaches the reset cell
         fifo_clear(m);
         m->exception = 0;
         m->error = 0;
@@ -1031,6 +1045,7 @@ void mesh_reset(mesh_t *m) {
         return;
     if (m->connected && m->bus)
         scsi_external_release(m->bus);
+    scsi_bus_cancel_select_timeout(m->bus); // no time-out reaches the reset cell
     // The PLAIN-DATA region only -- the same bound the checkpoint uses.
     //
     // This was sizeof(*m) while the struct had no pointers and lived inside the
@@ -1080,7 +1095,8 @@ void mesh_delete(mesh_t *m) {
     // (remove_event, not scheduler_forget_source: that primitive drops the
     // event-TYPE registration too and is for destructors of the whole
     // scheduler -- scheduler.h, DESTRUCTORS ONLY.)
-    remove_event(m->sched, m->ev_dma_pump);
+    if (m->sched) // a unit-test cell has no scheduler
+        remove_event(m->sched, m->ev_dma_pump);
     free(m);
 }
 

@@ -177,6 +177,11 @@ void scsi_reset_pin(scsi_t *scsi);
 // REMOVAL) to their defaults, and raises UNIT ATTENTION 0x29 on every
 // populated target.
 void scsi_bus_reset(scsi_t *bus, const char *cause);
+// One target's share of a reset: what a BUS DEVICE RESET message does to the
+// target it is sent to (X3.131-1986 S5.6.2, 6.1.3) and RST to every target --
+// modes back to their defaults and a pending UNIT ATTENTION.  The bus phase is
+// the caller's.
+void scsi_bus_device_reset(scsi_t *bus, int target);
 // The controller driving `bus` (the bus node's parent), the source of its log records
 struct object *scsi_bus_controller_object(scsi_t *bus);
 // The controller operation running on `bus`, the parent span of the commands it starts (0: none)
@@ -289,15 +294,6 @@ void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte);
 // already set just re-evaluates the IRQ.
 void scsi_signal_eop(scsi_t *scsi);
 
-// SCSI opcodes exposed for external wrappers that need to distinguish
-// READ vs other commands.  The full opcode table lives in
-// scsi_internal.h (chip-internal); only the few opcodes that wrappers
-// actually need to test against are exported here.
-#define SCSI_OPCODE_READ_6   0x08 // 6-byte READ CDB (CMD_READ)
-#define SCSI_OPCODE_READ_10  0x28 // 10-byte READ CDB (CMD_READ_10)
-#define SCSI_OPCODE_WRITE_6  0x0A // 6-byte WRITE CDB (CMD_WRITE)
-#define SCSI_OPCODE_WRITE_10 0x2A // 10-byte WRITE CDB (CMD_WRITE_10)
-
 // ============================================================================
 // External-initiator API (53C96-class front-ends)
 // ============================================================================
@@ -328,6 +324,10 @@ int scsi_external_message_byte(scsi_t *scsi);
 
 // Message accepted / target disconnect: bus returns to FREE.
 void scsi_external_release(scsi_t *scsi);
+// A front-end that plays the target's own firmware (ATAPI) refuses the command
+// in flight: the staged data is dropped, the bus goes FREE, and `target` holds
+// the sense its next REQUEST SENSE reports.
+void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, uint8_t ascq);
 // The sense key `target` is holding (what REQUEST SENSE would report next).
 // An ATAPI front-end copies it into the ATA error register after a CHECK
 // CONDITION, where the host's driver reads it before asking for the rest.

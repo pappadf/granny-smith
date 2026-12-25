@@ -74,10 +74,18 @@ const class_desc_t scsi_device_class;
 // 5380's layout.  The bus used to write this register directly on every phase
 // change, which is how a bus ended up programming a chip.
 //
-// The remaining bits ARE this chip's own: SEL and RST as it is driving them.
+// The remaining bits are SEL and RST.  This initiator is the only one on the
+// bus that drives them, so they are the ICR's ASSERT SEL and ASSERT RST bits as
+// they appear on the wire (S6.5).
 //
 // An inspection (`peek`) reports REQ as the bus would after its settle poll,
 // without running the poll (which stores the settled state).
+// CSR's SEL and RST bits, as the ICR drives them onto the bus.
+static uint8_t icr_driven_csr(const scsi_t *scsi) {
+    uint8_t icr = scsi->chip5380->reg.icr;
+    return (uint8_t)(((icr & ICR_SEL) ? CSR_SEL : 0) | ((icr & ICR_RST) ? CSR_RST : 0));
+}
+
 static uint8_t csr_from_bus(scsi_t *scsi, bool peek) {
     if (!scsi || !scsi->chip5380)
         return 0;
@@ -92,7 +100,7 @@ static uint8_t csr_from_bus(scsi_t *scsi, bool peek) {
         v |= CSR_REQ;
     if (scsi_bus_bsy(scsi))
         v |= CSR_BSY;
-    return (uint8_t)(v | (scsi->chip5380->reg.csr & (CSR_SEL | CSR_RST)));
+    return (uint8_t)(v | icr_driven_csr(scsi));
 }
 // Does the bus's actual phase match the one the initiator programmed into TCR?
 //
@@ -183,25 +191,39 @@ static uint8_t compute_loopback_cdr(scsi_t *scsi) {
 //   S8.4 Parity Error             -- NOT modelled; the bus carries no parity.
 //   S8.6 Loss of BSY              -- NOT modelled; gated on MR.MONITOR BUSY,
 //        which no guest in the corpus sets.
+//
+// /IRQ is a latch, not a level (S6.9).  The DMA-mode sources set it on an edge:
+// a phase mismatch "when REQ (pin 20) transitions from false to true" (S8.5),
+// and the end of DMA becoming true (S8.2).  Only the Reset Parity/Interrupt
+// read and a chip reset clear it; clearing MR.DMA does not.  A REQ that is
+// still high but now in a different phase counts as a new edge: the model
+// holds REQ across a DMA data-in into STATUS, where on the wire REQ drops after
+// each ACK and rises again for the status byte.
 void scsi_update_irq(scsi_t *scsi) {
     // A bus with no 5380 attached -- a Quadra, an AV, a PowerMac, a Network
     // Server -- has nothing here to update.
     if (!scsi || !scsi->chip5380)
         return;
+    scsi_5380_t *chip = scsi->chip5380;
 
-    // Phase mismatch during DMA mode is the primary IRQ source
-    bool irq = false;
-    if (scsi->chip5380->reg.mr & MR_DMA) {
-        if (!scsi_phase_match(scsi, false))
-            irq = true; // phase mismatch during DMA
-        if (scsi->chip5380->end_of_dma)
-            irq = true; // end of DMA
+    // Edges since the last evaluation
+    bool req_rise = scsi->bus.req && (!chip->prev_req || scsi->bus.phase != (scsi_phase_t)chip->prev_phase);
+    bool eop_rise = chip->end_of_dma && !chip->prev_eop;
+    if (chip->reg.mr & MR_DMA) {
+        if (req_rise && !scsi_phase_match(scsi, false))
+            chip->irq_latch = true; // S8.5 phase mismatch on the REQ edge
+        if (eop_rise)
+            chip->irq_latch = true; // S8.2 end of DMA
     }
     // S8.3, and deliberately outside the MR test: a bus reset clears the Mode
     // Register, so any source derived from MR is dead the moment it is needed.
-    if (scsi->chip5380->rst_irq)
-        irq = true;
+    if (chip->rst_irq)
+        chip->irq_latch = true;
+    chip->prev_req = scsi->bus.req;
+    chip->prev_phase = (uint8_t)scsi->bus.phase;
+    chip->prev_eop = chip->end_of_dma;
 
+    bool irq = chip->irq_latch;
     if (irq == scsi->chip5380->irq_active)
         return;
     scsi->chip5380->irq_active = irq;
@@ -362,9 +384,9 @@ static void scsi_reset(scsi_t *scsi) {
     scsi_cancel_drq_service(scsi);
 
     scsi->bus.phase = scsi_bus_free;
-    scsi->chip5380->reg.csr = 0;
     scsi->chip5380->reg.bsr = 0;
     scsi->chip5380->reg.mr = 0;
+    scsi->chip5380->aip = false;
     scsi->chip5380->reg.tcr = 0;
     scsi->chip5380->reg.odr = 0;
     scsi->bus.data = 0;
@@ -407,6 +429,7 @@ void scsi_reset_pin(scsi_t *scsi) {
     scsi_reset(scsi);
     scsi->chip5380->reg.bsr &= ~BSR_INT; // chip reset clears the IRQ latch (no bus-RST NMI)
     scsi->chip5380->rst_irq = false;
+    scsi->chip5380->irq_latch = false;
     scsi_update_irq(scsi);
 }
 
@@ -417,13 +440,6 @@ void scsi_reset_pin(scsi_t *scsi) {
 // about it.  They exist so the bus does not have to read this chip's mode
 // register to find out -- which is what it used to do, from inside
 // phase_status() and scsi_pop_data_in_byte().
-
-// Is this chip in pseudo-DMA mode?  The bus paces REQ differently when it is:
-// leaving REQ asserted while the buffer still holds data is what keeps A/UX's
-// multi-segment reads from stalling after the first segment.
-bool scsi_5380_dma_mode(const scsi_t *scsi) {
-    return scsi && scsi->chip5380 && (scsi->chip5380->reg.mr & MR_DMA) != 0;
-}
 
 // The bus has entered STATUS phase.  `from_data_in` says whether it came
 // straight out of DATA IN.
@@ -436,19 +452,20 @@ void scsi_5380_entered_status(scsi_t *scsi, bool from_data_in) {
     if (scsi->chip5380->reg.mr & MR_DMA)
         scsi->chip5380->end_of_dma = true;
 
-    // Coming out of data-in with DMA active, the interrupt is deferred, not
-    // raised now.  On real NCR 5380 hardware the target changes bus phase only
-    // AFTER the final ACK handshake completes, so the phase-mismatch IRQ fires
-    // asynchronously, not during the register read that returns the last data
-    // byte.  Raising it now breaks A/UX 3: its pseudo-DMA loop (scsiin) runs
-    // at IPL 0, would service the IRQ immediately and nest a scsidintr that
-    // stamps SST_MORE.  It clears MR_DMA (write_mr) well inside the target's
-    // turnaround, so the deferred evaluation finds DMA off and raises nothing.
-    // Dropping the interrupt altogether breaks A/UX 1.1's stand-alone shell
-    // (sash): its driver reads the data and then spins on BSR_INT for the
-    // phase change, timing out ("Disk c0d0s0 Error: SCSI timeout") and
-    // resetting the bus on every READ CAPACITY.  Without a scheduler (unit
-    // tests) the deferral degrades to the old skip.
+    // Coming out of data-in with DMA active, the interrupt is evaluated after
+    // the target's turnaround, not now.  On the wire the target changes phase
+    // and raises REQ for the status byte only some time after the final ACK,
+    // so the phase-mismatch interrupt is asynchronous to the register read
+    // that returned the last data byte.  Raising it at that read breaks
+    // A/UX 3: its pseudo-DMA loop (scsiin) runs at IPL 0, would service the
+    // IRQ immediately and nest a scsidintr that stamps SST_MORE.  It clears
+    // MR_DMA (write_mr) well inside the turnaround, so the deferred evaluation
+    // finds DMA off and raises nothing.  Dropping the interrupt altogether
+    // breaks A/UX 1.1's stand-alone shell (sash): its driver reads the data
+    // and then spins on BSR_INT for the phase change, timing out ("Disk c0d0s0
+    // Error: SCSI timeout").  The turnaround is needed under the edge-latched
+    // interrupt model too: without it A/UX 1.1 fails the same way.  Without a
+    // scheduler (unit tests) the deferral degrades to no interrupt.
     if (from_data_in && (scsi->chip5380->reg.mr & MR_DMA)) {
         if (scsi->sched) {
             remove_event(scsi->sched, scsi->ev_status_irq);
@@ -538,6 +555,8 @@ static void message_out_ack(scsi_t *scsi) {
     scsi_msg_result_t r;
     scsi_msg_complete(&chip->msg, &SCSI_5380_MSG_CAPS, &r);
     if (r.abort) {
+        if (r.bdr)
+            scsi_bus_device_reset(scsi, scsi->bus.target & 7); // BUS DEVICE RESET resets the target too
         phase_free(scsi); // ABORT / BUS DEVICE RESET: the target lets go of the bus
         return;
     }
@@ -549,15 +568,15 @@ static void message_out_ack(scsi_t *scsi) {
         phase_message_in(scsi, reply); // the target answers (SDTR, WDTR, MESSAGE REJECT)
         return;
     }
-    // Nothing to answer (an IDENTIFY, a NO OPERATION...): the command
-    // completes with GOOD status, as the 5380 path always has.
+    // Nothing to answer (an IDENTIFY, a NO OPERATION...): the target goes
+    // back to the phase the message interrupted.
     scsi_msg_reset(&chip->msg);
-    phase_status(scsi, STATUS_GOOD);
+    phase_resume(scsi);
 }
 
 // The ACK ending a MESSAGE IN byte: the next byte of a reply to MESSAGE OUT,
-// GOOD status once the reply is out, or -- COMMAND COMPLETE accepted -- bus
-// free.
+// back to the interrupted phase once the reply is out, or -- COMMAND COMPLETE
+// accepted -- bus free.
 static void message_in_ack(scsi_t *scsi) {
     scsi_5380_t *chip = scsi->chip5380;
     uint8_t next;
@@ -565,7 +584,7 @@ static void message_in_ack(scsi_t *scsi) {
         phase_message_in(scsi, next);
     } else if (chip->msg.in_n) {
         scsi_msg_reset(&chip->msg);
-        phase_status(scsi, STATUS_GOOD);
+        phase_resume(scsi);
     } else {
         phase_free(scsi);
     }
@@ -573,6 +592,10 @@ static void message_in_ack(scsi_t *scsi) {
 
 // Write to the initiator command register
 static void write_icr(scsi_t *scsi, uint8_t val) {
+    // Bits 6 and 5 are TEST MODE and DIFF ENBL on a write and AIP and LA on a
+    // read (S6.2): the written bits are not stored, and the read derives AIP and
+    // LA from the arbitration state (ncr5380_reg_read).
+    val &= (uint8_t) ~(ICR_AIP | ICR_LA);
     uint8_t bits_set = val & (val ^ scsi->chip5380->reg.icr);
     uint8_t bits_cleared = ~val & (val ^ scsi->chip5380->reg.icr);
 
@@ -735,10 +758,18 @@ static void write_icr(scsi_t *scsi, uint8_t val) {
 
 // Write to the mode register
 static void write_mr(scsi_t *scsi, uint8_t val) {
+    // "BSY must be active in order to set the DMA Mode bit" (S6.3).  Loopback
+    // stays free: the register tests write MR there with no bus partner.
+    if ((val & MR_DMA) && !scsi->bus.bsy && !scsi->loopback)
+        val &= (uint8_t)~MR_DMA;
     uint8_t bits_set = val & (val ^ scsi->chip5380->reg.mr);
     uint8_t bits_cleared = ~val & (val ^ scsi->chip5380->reg.mr);
 
     scsi->chip5380->reg.mr = val;
+
+    // Resetting ARBITRATE ends arbitration: AIP and LA drop (S6.2)
+    if (bits_cleared & MR_ARBITRATE)
+        scsi->chip5380->aip = false;
 
     // In loopback mode, just store the register — no arbitration or DMA
     if (scsi->loopback)
@@ -749,12 +780,11 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
 
         phase_arbitration(scsi);
 
-        // [1]: The results of the arbitration phase may be determined by reading the status bits LA and AIP
-        scsi->chip5380->reg.icr |= ICR_AIP;
-
-        // Let's assume that we always win arbitration.
-        // That is, LA is always cleard, and our own ID is always in the data register
-        scsi->chip5380->reg.icr &= ~ICR_LA;
+        // [1]: The results of the arbitration phase may be determined by
+        // reading the status bits LA and AIP.  AIP holds until ARBITRATE is
+        // reset.  We always win arbitration, so LA is never set and our own ID
+        // is always in the data register.
+        scsi->chip5380->aip = true;
         scsi->bus.data = scsi->chip5380->reg.odr;
         scsi->bus.initiator = platform_ntz32(scsi->chip5380->reg.odr);
 
@@ -771,7 +801,6 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
         // MacTest Pro's IIci "SCSI Controller" register test toggles the bit
         // on its own; leaving BSY latched hung every later CD access and the
         // app bombed.
-        scsi->chip5380->reg.icr &= ~(ICR_AIP | ICR_LA);
         phase_free(scsi);
     }
 
@@ -809,14 +838,14 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
         scsi->chip5380->dma_write_armed = false;
 
         // DMA mode can be set during data_in/data_out (normal), during
-        // status/message_in (if command returned CHECK CONDITION before the
-        // driver expected a data phase — the NCR 5380 signals this as a
-        // phase mismatch IRQ so the driver can recover), or during command
-        // (A/UX's SCSI driver uses pseudo-DMA to push command bytes).
+        // status/message_in (a command that returned CHECK CONDITION before
+        // the driver expected a data phase), or during command (A/UX's SCSI
+        // driver uses pseudo-DMA to push command bytes).
         //
-        // Anywhere else -- BUS FREE most commonly -- arming DMA is a no-op on
-        // real silicon: there is no REQ/ACK partner, so nothing transfers.
-        // Record the mode bit (already done above) but skip the DRQ wiring.
+        // Anywhere else -- arbitration or selection with BSY held -- arming
+        // DMA is a no-op on real silicon: there is no REQ/ACK partner, so
+        // nothing transfers.  Record the mode bit but skip the DRQ wiring.
+        // (With BSY false the bit was never set: see the S6.3 mask above.)
         if (scsi->bus.phase != scsi_command && scsi->bus.phase != scsi_data_in && scsi->bus.phase != scsi_data_out &&
             scsi->bus.phase != scsi_status && scsi->bus.phase != scsi_message_in) {
             LOG_OBJ(scsi->bus_object, 1, "scsi: MR.DMA set in phase %s -- no transfer partner, DRQ not armed",
@@ -843,11 +872,11 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
         // pseudo-DMA.  On real NCR 5380 hardware, DRQ only asserts when
         // bus phase matches TCR — so A/UX programs TCR=status (0x03)
         // before enabling DMA, and phase_match is true.  Mac OS, if it
-        // accidentally enables DMA while the bus is in status phase (e.g.
+        // enables DMA while the bus is already in status phase (e.g.
         // after a surprise CHECK CONDITION from a no-data command), has
-        // TCR=data_in (0x01); phase_match is false, DRQ does not assert,
-        // and the chip instead raises a phase-mismatch IRQ so the driver
-        // can recover.
+        // TCR=data_in (0x01); phase_match is false and DRQ does not assert.
+        // No phase-mismatch interrupt follows either: REQ is already true,
+        // and the interrupt needs REQ to go true while DMA is set (S8.5).
         if (scsi->bus.phase == scsi_status && scsi_phase_match(scsi, false))
             scsi->chip5380->reg.bsr |= BSR_DR;
 
@@ -905,7 +934,9 @@ uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek) {
         return scsi->bus.data;
 
     case ICR:
-        return scsi->chip5380->reg.icr;
+        // AIP is derived from the arbitration state; LA is never set, since
+        // this initiator always wins
+        return (uint8_t)(scsi->chip5380->reg.icr | (scsi->chip5380->aip ? ICR_AIP : 0));
 
     case MR:
         return scsi->chip5380->reg.mr;
@@ -928,8 +959,7 @@ uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek) {
         if (scsi->bus.phase == scsi_data_in && scsi->buf.size == 0 && ack_held)
             val = csr_from_bus(scsi, peek);
         else if (scsi->bus.phase == scsi_data_in && scsi->buf.size == 0 && peek)
-            val = (uint8_t)((scsi_phase_wire_bits(scsi_status) << 2) | CSR_REQ | CSR_BSY |
-                            (scsi->chip5380->reg.csr & (CSR_SEL | CSR_RST)));
+            val = (uint8_t)((scsi_phase_wire_bits(scsi_status) << 2) | CSR_REQ | CSR_BSY | icr_driven_csr(scsi));
         else {
             if (scsi->bus.phase == scsi_data_in && scsi->buf.size == 0)
                 phase_status(scsi, STATUS_GOOD);
@@ -938,13 +968,9 @@ uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek) {
         // Loopback: CSR reflects initiator-driven signals from ICR and
         // target-driven signals from TCR, as they appear on the bus
         if (scsi->loopback) {
-            // ICR-driven control signals reflected on the bus
+            // ICR-driven BSY reflected on the bus (SEL and RST already are)
             if (scsi->chip5380->reg.icr & ICR_BSY)
                 val |= CSR_BSY;
-            if (scsi->chip5380->reg.icr & ICR_SEL)
-                val |= CSR_SEL;
-            if (scsi->chip5380->reg.icr & ICR_RST)
-                val |= CSR_RST;
             // Target mode: TCR drives I/O, C/D, MSG, REQ onto the bus
             if (scsi->chip5380->reg.mr & MR_TARGET) {
                 if (scsi->chip5380->reg.tcr & TCR_IO)
@@ -960,57 +986,36 @@ uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek) {
         return val;
     }
 
-    case BSR:
+    case BSR: {
         // Phase match is computed dynamically from CSR vs TCR.  BSR_EDMA
-        // (bit 7, "End of DMA") reflects the chip's end_of_dma latch —
+        // (bit 7, "End of DMA") reflects the chip's end_of_dma latch --
         // A/UX's scsiirq state-decode reads this bit to distinguish an
         // EOP IRQ ("DMA chunk done; more chunks expected if buf not yet
-        // empty") from a phase-mismatch panic.  Without setting BSR_EDMA,
-        // the state-decode at $1004AA22 (BSR_PM=1 + CSR_BSY=1 path) maps
-        // to SI_UNK → SG_DMA → SG_PANIC ("SCSI manager state table") —
-        // which is exactly the panic we hit when doc-92's "stay in
-        // data_in across partial arms" change left end_of_dma asserted
-        // without BSR_EDMA visible to the kernel.
-        if (scsi->loopback) {
-            uint8_t val = scsi->chip5380->reg.bsr;
-            // ICR-driven signals readable via BSR
-            if (scsi->chip5380->reg.icr & ICR_ACK)
-                val |= BSR_ACK;
-            if (scsi->chip5380->reg.icr & ICR_ATN)
-                val |= BSR_ATN;
-            val |= (scsi_phase_match(scsi, peek) ? BSR_PM : 0);
-            if (scsi->chip5380->end_of_dma)
-                val |= BSR_EDMA;
-            return val;
-        }
-        return scsi->chip5380->reg.bsr | (scsi_phase_match(scsi, peek) ? BSR_PM : 0) |
-               (scsi->chip5380->end_of_dma ? BSR_EDMA : 0);
+        // empty") from a phase-mismatch panic.  Bits 0 and 1 are the bus's
+        // ACK and ATN, which this initiator drives from the ICR (S6.7).
+        uint8_t val = scsi->chip5380->reg.bsr;
+        if (scsi->chip5380->reg.icr & ICR_ACK)
+            val |= BSR_ACK;
+        if (scsi->chip5380->reg.icr & ICR_ATN)
+            val |= BSR_ATN;
+        val |= (scsi_phase_match(scsi, peek) ? BSR_PM : 0);
+        if (scsi->chip5380->end_of_dma)
+            val |= BSR_EDMA;
+        return val;
+    }
 
     case RESET:
-        // Reading the Reset Parity/Interrupt register clears BSR bits
-        // 5 (parity error), 4 (IRQ), and 2 (busy error).  On real NCR
-        // 5380 hardware, this read also clears the EOP latch (= the
-        // chip's "end of DMA" condition) — the kernel reads RESET to
-        // ACK the EOP IRQ so /IRQ deasserts and the chip can rearm.
-        //
-        // Without clearing end_of_dma here, the doc-92 fix
-        // (keep chip in data_in across partial DMA arms) causes an
-        // interrupt storm: scsi_update_irq keeps /IRQ asserted because
-        // (end_of_dma && MR_DMA) holds, the kernel's scsiirq runs,
-        // reads RESET (clears BSR_INT), returns — and /IRQ immediately
-        // re-asserts on the next instruction because end_of_dma was
-        // still true.  scsiirq fires every ~760 cycles in a tight loop,
-        // user-mode init never gets to run.
-        //
-        // Pre-doc-92, end_of_dma got cleared indirectly via the chip's
-        // phase transition to status → bus_free path (phase_free() in
-        // scsi.c clears end_of_dma).  Doc-92's fix removed that
-        // unconditional transition, so we need to clear end_of_dma here
-        // (on RESET-read) to mirror real-hardware EOP-ACK semantics.
+        // Reading the Reset Parity/Interrupt register "resets the PARITY ERROR
+        // bit (bit 5), the INTERRUPT REQUEST bit (bit 4) and the BUSY ERROR bit
+        // (bit 2)" (S6.9), and with the interrupt bit the /IRQ latch.  It does
+        // not touch END OF DMA: that bit "is reset when the DMA MODE bit is
+        // reset (0) in the Mode Register" (S6.7), which write_mr does.  The
+        // latch is set on edges (scsi_update_irq), so a set EDMA bit cannot
+        // re-raise /IRQ after this read.
         if (peek)
             return 0xff;
         scsi->chip5380->reg.bsr &= ~(BSR_BE | BSR_INT | BSR_PE);
-        scsi->chip5380->end_of_dma = false;
+        scsi->chip5380->irq_latch = false;
         scsi->chip5380->rst_irq = false; // S6.9 clears the IRQ latch, reset source included
         scsi_update_irq(scsi);
         return 0xff;
@@ -1057,7 +1062,7 @@ uint8_t ncr5380_dack_read(scsi_t *scsi, bool peek) {
 //   - Other phases   → byte just latches in ODR; never goes to the bus
 //                       (real chip silently absorbs it).
 //
-// THREE GATES sit between "byte arrives" and "byte joins scsi->buf":
+// FOUR GATES sit between "byte arrives" and "byte joins scsi->buf":
 //
 // GATE 1 — Phase gate (real hardware behavior, applies to both paths)
 //   On a real 5380, a write to the ODR alias during a target-driven phase
@@ -1073,11 +1078,11 @@ uint8_t ncr5380_dack_read(scsi_t *scsi, bool peek) {
 //   model this as a one-bit gate `dma_write_armed` set in case DMA of
 //   write_uint8 and cleared on MR_DMA rising edge.
 //
-// GATE 3 — Primer-slot gate (***NOT real hardware behavior***)
-//   This is a WORKAROUND, not a hardware model.  See the long comment
-//   block over the gate itself below for the full explanation of what
-//   it does, why it's structurally wrong, and why we keep it for now.
-//   Callers from path 1 (the chip's own pseudo-DMA alias) pass
+// GATE 2b — Phase-match gate (real hardware behavior): in DMA mode a byte
+//   moves only while the bus phase matches TCR.
+//
+// GATE 3 — REQ gate (real hardware behavior): no REQ from the target, no
+//   transfer.  Both paths pass through every gate.
 //
 void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value) {
     scsi_bus_settle_poll(scsi);
@@ -1200,11 +1205,11 @@ void ncr5380_reg_write(scsi_t *scsi, unsigned reg, uint8_t value) {
         break;
 
     case TCR:
+        // TCR is the phase the initiator expects; the target never sees it, so
+        // a write leaves the bus phase alone.  A driver that wants STATUS
+        // before the data phase is over drains the rest itself (SCSIComplete
+        // bit-buckets it by programmed I/O).
         scsi->chip5380->reg.tcr = value;
-        // boot code seems to read only 256 bytes of block 0 and 1 (not a full block),
-        // and then jump directly to "status" by asserting C/D and I/O in TCR
-        if (scsi->bus.phase == scsi_data_in && (value & 7) == 3)
-            phase_status(scsi, STATUS_GOOD);
         // TCR change affects phase match, which may trigger/clear IRQ
         scsi_update_irq(scsi);
         break;
@@ -1513,18 +1518,12 @@ line_t *ncr5380_drq_line(scsi_t *scsi) {
     return scsi && scsi->chip5380 ? &scsi->chip5380->drq_line : NULL;
 }
 
-// Push a single byte into scsi->buf for a data-out transfer, bypassing
-// the pseudo-DMA primer-slot gate. Used by the IIfx DMA wrapper when
-// iHSKEN is set — the wrapper hardware auto-handshakes each byte onto
-// the SCSI bus, so the A/UX primer-byte heuristic must not be applied.
-// Triggers command_complete when the buffer fills (mirrors the regular
-// ODR-alias path's end-of-transfer behavior).
+// One byte from the IIfx DMA wrapper's iHSKEN auto-handshake.  From the
+// chip's point of view it is indistinguishable from a pseudo-DMA alias write:
+// a byte arrives at the ODR with a REQ/ACK handshake during whatever bus phase
+// is active, so it takes the same path (scsi_odr_auto_handshake_byte),
+// gates included.  command_complete runs when the buffer fills.
 void scsi_hsken_data_out_byte(scsi_t *scsi, uint8_t byte) {
-    // The IIfx wrapper's iHSKEN auto-handshake is, from the chip's
-    // point of view, indistinguishable from a pseudo-DMA alias write:
-    // a byte arrives at the chip's ODR with a successful REQ/ACK
-    // handshake during whatever bus phase is currently active.  Share
-    // the body via scsi_odr_auto_handshake_byte().  We pass
     scsi_odr_auto_handshake_byte(scsi, byte);
 }
 
@@ -1549,12 +1548,12 @@ void scsi_signal_eop(scsi_t *scsi) {
     // External DMA controllers (IIfx wrapper, etc.) drive the chip's EOP
     // input when their byte count reaches zero.  On real hardware the
     // chip latches end_of_dma and asserts /IRQ via the same path used
-    // for phase-mismatch IRQs.  Idempotent: phase_status() may already
-    // have set end_of_dma during the last buffer-drain transition; this
-    // call just re-evaluates /IRQ.
-    if (!scsi)
-        return;
+    // for phase-mismatch IRQs.  The EOP pulse is itself the interrupt's edge
+    // (S8.2), so it sets the /IRQ latch in DMA mode even when END OF DMA is
+    // already set from an earlier segment.
     scsi->chip5380->end_of_dma = true;
+    if (scsi->chip5380->reg.mr & MR_DMA)
+        scsi->chip5380->irq_latch = true;
     // Set TCR bit 7 (LBS — "Last Byte Sent/ACK'd") to indicate the chip
     // has fully drained its DMA path.  A/UX's dma_ackdrop at $1004A24E
     // reads `TCR & 0x80` to decide whether to subtract 1 from the
@@ -1622,6 +1621,9 @@ void scsi_signal_eop(scsi_t *scsi) {
     scsi_update_irq(scsi);
 }
 
+// Is this chip in pseudo-DMA mode?  The bus paces REQ differently when it is:
+// leaving REQ asserted while the buffer still holds data is what keeps A/UX's
+// multi-segment reads from stalling after the first segment.
 bool scsi_get_mr_dma(const scsi_t *scsi) {
     return scsi && scsi->chip5380 && (scsi->chip5380->reg.mr & MR_DMA) != 0;
 }

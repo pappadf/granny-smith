@@ -109,13 +109,6 @@ void mace_delete(mace_t *m);
 void mace_checkpoint(const mace_t *m, checkpoint_t *cp);
 void mace_restore(mace_t *m, checkpoint_t *cp);
 
-// The core as an entry of a board's CP_FIELD list (checkpoint.h): OP is
-// system_write_checkpoint_data or system_read_checkpoint_data, and picks
-// mace_checkpoint or mace_restore.
-#define MACE_CP(OP, cp, m)                          MACE_CP_##OP((cp), (m))
-#define MACE_CP_system_write_checkpoint_data(cp, m) mace_checkpoint((m), (cp))
-#define MACE_CP_system_read_checkpoint_data(cp, m)  mace_restore((m), (cp))
-
 // Hardware reset (and BIUCC.SWRST): every register to its reset value, the
 // FIFOs emptied, INTR dropped.  The station address RAM is kept.
 void mace_reset(mace_t *m);

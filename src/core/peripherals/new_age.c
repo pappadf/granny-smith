@@ -230,7 +230,7 @@ static bool na_media(const new_age_t *na, int d, floppy_media_t *m) {
 // 500 kbps rate for both MFM densities, 720 KB at 600 rpm [µPD72070
 // §1.3.2]; GCR at the zone's speed.
 static double na_rev_ns(const floppy_media_t *m, int track) {
-    return floppy_media_rev_ns(m, track, FLOPPY_MFM_DD_RPM_NA);
+    return floppy_media_rev_ns(m, track);
 }
 
 // How long one sector's worth of track takes to pass the head.
@@ -558,6 +558,21 @@ static bool na_format_of(const new_age_t *na, bool mfm, floppy_format_t *out) {
     return true;
 }
 
+// The bytes a format's sectors take on the image.
+static uint64_t na_format_bytes(floppy_format_t fmt) {
+    switch (fmt) {
+    case FLOPPY_FMT_GCR_400K:
+        return 400u * 1024u;
+    case FLOPPY_FMT_GCR_800K:
+        return 800u * 1024u;
+    case FLOPPY_FMT_MFM_720K:
+        return 720u * 1024u;
+    case FLOPPY_FMT_MFM_1440K:
+    default:
+        return 1440u * 1024u;
+    }
+}
+
 // Format A Track / Format/Write: one revolution has passed.  Each sector
 // costs four DMA bytes (C, H, R, N) [µPD72070 §4.7], Format/Write a further
 // 512 of data [µPD72070 §4.7.2]; Format A Track fills the data field with
@@ -569,9 +584,18 @@ static void na_step_format(new_age_t *na, int track, bool mfm) {
     floppy_format_t fmt;
     floppy_media_t m;
     bool known = na_format_of(na, mfm, &fmt);
-    if (known && na_media(na, d, &m) && (fmt == FLOPPY_FMT_MFM_1440K) == m.hd)
+    if (known && na_media(na, d, &m) && (fmt == FLOPPY_FMT_MFM_1440K) == m.hd) {
+        // The image is the medium and its size is fixed: a format it cannot
+        // hold is refused rather than reported done over a disk that would
+        // then fail every block past its end
+        if (disk_size(m.img) < na_format_bytes(fmt)) {
+            LOG_OBJ(floppy_object(na->fd), 1, "format of drive %d refused: the image cannot hold the format", d);
+            na->x_st0 |= NEW_AGE_ST0_EC;
+            na_fail(na, 0, 0);
+            return;
+        }
         floppy_media_set_format(na->fd, (unsigned)d, fmt); // what the medium carries from now on
-    else
+    } else
         known = false; // a recording this medium cannot take: nothing readable results
     na_media(na, d, &m);
 
@@ -599,8 +623,13 @@ static void na_step_format(new_age_t *na, int track, bool mfm) {
         na->x_h = id[1];
         na->x_r = id[2];
         int idx = (int)id[2] - na_first_sector(mfm);
-        if (known && id[0] == track)
-            floppy_media_write_sector(&m, track, na->x_head, idx, data); // out-of-track numbers fail quietly
+        // Out-of-track numbers lay down nothing readable, quietly; a sector
+        // the track holds that cannot be written fails the command
+        bool in_track = id[0] == track && idx >= 0 && idx < floppy_media_spt(&m, track) && na->x_head < m.sides;
+        if (known && in_track && !floppy_media_write_sector(&m, track, na->x_head, idx, data)) {
+            na_fail(na, NEW_AGE_ST1_ND, 0);
+            return;
+        }
     }
     LOG_OBJ(floppy_object(na->fd), 3, "format C%d H%d: %u sectors, format byte $%02X", track, na->x_head, na->x_sc,
             na->x_n);

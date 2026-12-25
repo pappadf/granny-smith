@@ -98,6 +98,9 @@ typedef struct iop_behavior {
 
 } iop_behavior_t;
 
+// The IOP firmware sets or clears the PIC's BYPASS signal ($F030 bit 0)
+void iop_set_bypass(iop_t *iop, bool on);
+
 // Defined in iop_scc.c.
 extern const iop_behavior_t iop_scc_behavior;
 
@@ -161,8 +164,16 @@ typedef struct iop_scc_state {
 struct iop {
     uint8_t ram[IOP_RAM_SIZE];
     uint16_t ram_addr; // host-side iopRamAddr (16-bit pointer into iop->ram)
-    uint8_t stat_ctl; // host-visible iopStatCtl (bits per iop_regs.h)
+    uint8_t stat_ctl; // host-visible iopStatCtl (bits per iop_regs.h); D0 and D6 are computed
     bool host_irq; // current state of the `hint` line to OSS
+    // The PIC's BYPASS signal (the firmware's $F030 bit 0): set at reset, so
+    // the host owns the front-side chip, and changed only by the IOP --
+    // the behaviour models' iop_set_bypass.  Host status D0 reflects it,
+    // host writes to D0 are ignored, and it gates the bypass window.
+    bool pic_bypass;
+    // The front-side chip's interrupt output (iop_set_peripheral_irq): in
+    // bypass mode it is host status D6 (PINT) and reaches the host on /HINT
+    bool periph_int;
 
     // Extent of the host's RAM writes outside the mailboxes since the
     // behaviour last reset it: where a downloaded driver image landed.
@@ -170,11 +181,22 @@ struct iop {
 
     iop_scc_state_t scc; // SCC IOP only (iop_scc.c)
 
-    // SWIM IOP only (iop_swim.c): its ADB auto-poll.
+    // SWIM IOP only (iop_swim.c): the model's own state, in C rather than in
+    // the IOP RAM the host can read and write through iopRamData
     struct {
+        uint8_t adb_busy; // 0 idle, 1 an explicit command in flight, 2 its reply due
+        uint8_t adb_cmd; // the command, echoed back in the reply
+        uint8_t adb_flags; // the request's Flags, saved for the reply
+        uint8_t adb_datacount; // bytes of saved Listen data (0..8)
+        uint8_t adb_data[8]; // the saved Listen-side ADBData
+        uint8_t devmap[2]; // SetPollEnables DevMap bitmap
+        bool adb_autopoll; // Auto/SRQ polling is enabled
+        bool poll_enabled; // the drive-poll loop is active
+        uint8_t drive_announced; // bit N: DiskInserted delivered for drive N
+        uint32_t hfs_tag_addr; // SetHFSTagAddr's host address (HD-20 extended tags)
         bool talk_pending; // an auto-poll Talk is running on the bus
         double talk_start_ns; // when the last one started (paces the next)
-    } swim_adb;
+    } swim;
 
     const iop_behavior_t *behavior;
 
@@ -191,6 +213,15 @@ struct iop {
 
     // SWIM IOP only: the ADB bus it drives (iop_swim_attach_adb).
     struct adb *adb;
+
+    // SCC IOP only: the control frame a LocalTalk dialog is waiting for,
+    // caught while its request is on the wire (iop_scc.c lt_dialog).  Live
+    // only inside one synchronous call, so not saved.
+    struct {
+        bool waiting;
+        uint8_t type, dst, src;
+        bool seen;
+    } lt_expect;
 
     struct object *object; // machine.scc_iop / machine.swim_iop, once attached
 };
