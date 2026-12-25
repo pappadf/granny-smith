@@ -1494,6 +1494,9 @@ static void open_libs(lua_State *L) {
     lua_setfield(L, -2, "path");
     lua_pushstring(L, "");
     lua_setfield(L, -2, "cpath");
+    // loadlib would load a shared library by explicit path, cpath or not
+    lua_pushnil(L);
+    lua_setfield(L, -2, "loadlib");
     lua_getfield(L, -1, "searchers");
     lua_pushcfunction(L, gs_searcher);
     lua_rawseti(L, -2, 2);

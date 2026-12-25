@@ -105,7 +105,7 @@ condition does not see an error as false: `if machine.nosuch then` raises.
 
 Lua integers are signed 64-bit, so an unsigned tree value of 2^63 or more
 (a 64-bit counter, an 8-byte attribute) arrives negative: compare such values
-with `math.ult(a, b)`, not `<`, and format them with `%u`-free means
+with `math.ult(a, b)`, not `<`, and format them in hex
 (`("%x"):format(v)` shows the bit pattern).  The tree side is unchanged; only
 the Lua view wraps.
 
@@ -119,8 +119,13 @@ reading the shell language chose, so `sr & 0x2000 == 0x2000` means
 ## The library
 
 Made by `gs_lua.c` and `gs_lua_lib.lua`; everything a script needs beyond
-Lua's own `string`, `table`, `math`, `utf8`, `coroutine`, `luadebug` and the
-`os` clock functions (no `io` beyond `io.write`; host files are `files`).
+Lua's own `string`, `table`, `math`, `utf8`, `coroutine`, `luadebug` and
+what remains of `os`: `os.clock`, `os.time`, `os.date`, `os.difftime` and
+`os.getenv` (`exit`, `execute`, `remove`, `rename`, `tmpname` and
+`setlocale` are removed).  `os.time` and `os.date` read the host clock, so a
+test that must be deterministic reads the guest's (`rtc.time`) instead.  No
+`io` beyond `io.write` (host files are `files`); `require` finds no C
+modules (`package.cpath` is empty and `package.loadlib` removed).
 
 | Name | Meaning |
 |---|---|
