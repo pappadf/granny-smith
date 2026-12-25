@@ -35,6 +35,7 @@ const uint8_t ISM_SWITCH_PATTERN[4] = {1, 0, 1, 1};
 
 // Forward declarations
 static void swim_ism_reset(floppy_t *floppy);
+static void swim_ism_enter(floppy_t *floppy);
 
 // ============================================================================
 // ISM FIFO Operations
@@ -504,7 +505,7 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte) {
         if (floppy->mode_switch_count == 4) {
             floppy->in_ism_mode = true;
             floppy->mode_switch_count = 0;
-            swim_ism_reset(floppy);
+            swim_ism_enter(floppy);
             LOG_OBJ(floppy->object, 2, "SWIM: Switched to ISM mode");
             return true;
         }
@@ -519,10 +520,26 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte) {
 // ISM Register Reset
 // ============================================================================
 
-// Resets ISM registers to their initial power-on state
+// The switch from the IWM register set into the ISM's.  The SWIM reference
+// resets Setup, Mode and Error, and the parameter RAM's counter, only on
+// /RESET (floppy_swim_bus_reset); the only thing it says about switching
+// register sets is that "the current levels of the phase lines are carried
+// over".  So the ISM registers keep what the driver last programmed, the mode
+// register's ISM bit is set, and the phase register takes the IWM's phase
+// lines.  The model's own view of the track (the sector buffer and the write
+// capture) is dropped, since the head may have moved in IWM mode.
+static void swim_ism_enter(floppy_t *floppy) {
+    floppy->ism_mode |= ISM_MODE_ISM_IWM;
+    floppy->ism_phase =
+        (uint8_t)((floppy->ism_phase & 0xF0) | (IWM_CA0(floppy) ? 0x01 : 0) | (IWM_CA1(floppy) ? 0x02 : 0) |
+                  (IWM_CA2(floppy) ? 0x04 : 0) | (IWM_LSTRB(floppy) ? 0x08 : 0));
+    floppy->mfm_buf_len = 0;
+    floppy->mfm_buf_pos = 0;
+    ism_write_capture_reset(floppy);
+    LOG_OBJ(floppy->object, 2, "SWIM: ISM entered (phase=0x%02X, registers kept)", floppy->ism_phase);
+}
+
 // Bus /RESET for the SWIM half: the ISM register file back to power-on.
-// Wraps the internal reset the mode-switch sequence already uses, so both
-// paths land on one definition of "ISM at power-on".
 void floppy_swim_bus_reset(floppy_t *floppy) {
     swim_ism_reset(floppy);
     floppy->in_ism_mode = false; // a reset leaves the chip in IWM mode
