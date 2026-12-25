@@ -551,7 +551,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     // does not decode -- its magic is unambiguous.  (DiskCopy 4.2 and
     // peeler's wrappers detect from content that a raw disk can also carry,
     // so their failure leaves the bytes as they are.)
-    if (u.failed_format && strcmp(u.failed_format, "moof") == 0) {
+    if (u.failed_format && (u.failed_flags & GS_FMT_IS_CAPTURE)) {
         snprintf(t_open_error, sizeof t_open_error, "a MOOF image that cannot be decoded (%s)",
                  u.failed_rc == -ENOTSUP ? "only 400K and 800K GCR disks are read; this is a 1.44 MB MFM or Twiggy disk"
                  : u.failed_rc == -EINVAL ? "it holds no readable Macintosh GCR sector"
@@ -562,8 +562,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         errno = frc == -ENOTSUP ? ENOTSUP : EINVAL;
         return NULL;
     }
-    if (u.failed_format && (strcmp(u.failed_format, "udif") == 0 || strcmp(u.failed_format, "ndif") == 0 ||
-                            strcmp(u.failed_format, "qcow2") == 0)) {
+    if (u.failed_format && (u.failed_flags & GS_FMT_FAILURE_IS_FATAL)) {
         bool qcow2 = strcmp(u.failed_format, "qcow2") == 0;
         snprintf(t_open_error, sizeof t_open_error, "a %s image that cannot be read in place (%s)",
                  strcmp(u.failed_format, "udif") == 0   ? "UDIF"

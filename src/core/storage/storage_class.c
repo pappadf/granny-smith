@@ -887,9 +887,11 @@ static int work_udif_abort(io_leaf_t *j) {
 }
 
 // The decoded bytes of an image the core can open, for a conversion.  A
-// UDIF is opened with no in-place chunk bound -- a conversion passes every
-// chunk once, which is how an image with chunks too large to read in place
-// gets re-chunked; anything else through the image layer.
+// UDIF -- bare or inside any wrapper (gzip, MacBinary, ...) -- is opened
+// with chunks bounded only by NDIF_MAX_CHUNK_BYTES, not by the in-place
+// read's bound: a conversion passes every chunk once, which is how an image
+// with chunks too large to read in place gets re-chunked.  Anything else
+// goes through the image layer.
 static source_t *open_decoded(const char *path, image_t **img, char *err, size_t cap) {
     *img = NULL;
     int e = 0;
@@ -898,24 +900,25 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
         snprintf(err, cap, "cannot open '%s': %s", path, strerror(e ? -e : ENOENT));
         return NULL;
     }
-    uint64_t size = source_size(data);
-    uint8_t tail[UDIF_TRAILER_SIZE];
-    if (size >= sizeof(tail) && source_read_exact(data, size - sizeof(tail), tail, sizeof(tail)) == 0 &&
-        udif_source_detect(tail, sizeof(tail))) {
-        source_t *m = udif_source_open_bounded(data, NDIF_MAX_CHUNK_BYTES, &e);
-        source_release(data);
-        if (!m) {
-            snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
-                     e == -ENOTSUP ? "unsupported compression" : strerror(e ? -e : EINVAL));
-            return NULL;
-        }
+    format_unwrapped_t u;
+    format_unwrap_opts(data, NULL, &(format_unwrap_opts_t){.udif_max_chunk = NDIF_MAX_CHUNK_BYTES}, &u);
+    source_release(data);
+    const char *last = strrchr(u.chain, '+');
+    last = last ? last + 1 : u.chain;
+    if (u.failed_format && strcmp(u.failed_format, "udif") == 0) {
+        snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
+                 u.failed_rc == -ENOTSUP ? "unsupported compression" : strerror(-u.failed_rc));
+        format_unwrapped_free(&u);
+        return NULL;
+    }
+    if (strcmp(last, "udif") == 0) {
         // Through the image cache, so a chunk larger than the writer's read
         // is decoded once, not once per read
-        source_t *s = source_cached(m);
-        source_release(m);
+        source_t *s = source_cached(u.data);
+        format_unwrapped_free(&u);
         return s;
     }
-    source_release(data);
+    format_unwrapped_free(&u);
     *img = image_open_readonly(path);
     if (!*img) {
         const char *why = image_open_error();

@@ -34,9 +34,18 @@ typedef struct {
     peel_probe_t p; // head and tail of the data fork, and its size
     source_t *data; // the data fork (for a detector that must read more)
     source_t *rsrc; // the resource fork, or NULL
+    size_t udif_max_chunk; // a UDIF's chunk bound for unwrap (format_unwrap_opts_t); 0 = the in-place one
 } format_probe_t;
 
 typedef enum { GS_FMT_WRAPPER, GS_FMT_NAMESPACE } format_kind_t;
+
+// What a format means to the layers above it (format_t.flags).
+enum {
+    GS_FMT_KEEPS_DC42_IDENTITY = 1u << 0, // its container carries a DiskCopy 4.2 header and tag section
+    GS_FMT_IS_CAPTURE = 1u << 1, // its input is a bit-level floppy capture (image_capture.h)
+    GS_FMT_PEELER = 1u << 2, // one of peeler's one-file wrappers (BinHex, MacBinary, gzip)
+    GS_FMT_FAILURE_IS_FATAL = 1u << 3, // detected but not opened: the file is no disk (never read raw)
+};
 
 typedef struct format {
     const char *name; // "udif", "ndif", "dc42", "hqx", "bin", "gz", "disk", "sit", ...
@@ -47,6 +56,7 @@ typedef struct format {
     int (*unwrap)(const format_probe_t *p, source_t **data, source_t **rsrc);
     // Namespace: the tree.  NULL when the source is not usable after all.
     struct ns *(*open_namespace)(source_t *data, source_t *rsrc);
+    unsigned flags; // GS_FMT_KEEPS_DC42_IDENTITY, ...
 } format_t;
 
 // Register a namespace format (appended; detection order is registration
@@ -80,14 +90,25 @@ typedef struct {
     // chunk too large to read in place), ending the loop: its name and
     // error, or NULL / 0.  The payload is then not the disk.
     const char *failed_format;
+    unsigned failed_flags; // its format_t.flags
     int failed_rc;
 } format_unwrapped_t;
+
+// How format_unwrap_opts peels.
+typedef struct {
+    // A UDIF's chunk bound: 0 holds a foreign image to the in-place bound
+    // (udif_source_open); a conversion, which passes every chunk once, gives
+    // NDIF_MAX_CHUNK_BYTES so an image with larger chunks gets re-chunked.
+    size_t udif_max_chunk;
+} format_unwrap_opts_t;
 
 // Peel wrapper layers off (`data`, `rsrc`) until none detects.  Always
 // succeeds for readable input (zero layers is a result); a wrapper that
 // detects but fails to open ends the loop there.  Release with
 // format_unwrapped_free.
 int format_unwrap(source_t *data, source_t *rsrc, format_unwrapped_t *out);
+// The same, peeled as `opts` says (NULL: the defaults).
+int format_unwrap_opts(source_t *data, source_t *rsrc, const format_unwrap_opts_t *opts, format_unwrapped_t *out);
 void format_unwrapped_free(format_unwrapped_t *u);
 
 // Open (`data`, `rsrc`) as a namespace: unwrap, detect a namespace format,

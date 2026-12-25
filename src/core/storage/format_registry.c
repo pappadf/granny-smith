@@ -241,7 +241,7 @@ static bool udif_detect_probe(const format_probe_t *p) {
 
 static int udif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {
     int err = 0;
-    *data = udif_source_open(p->data, &err);
+    *data = udif_source_open_bounded(p->data, p->udif_max_chunk, &err);
     *rsrc = NULL;
     return *data ? 0 : (err ? err : -EINVAL);
 }
@@ -356,15 +356,17 @@ static int gz_unwrap(const format_probe_t *p, source_t **d, source_t **r) {
 // plain DiskCopy 4.2 it refines.  A MOOF unwraps to a DiskCopy 4.2 image,
 // which the next round peels as dc42 ("moof+dc42").
 static const format_t g_wrappers[] = {
-    {"udif",   GS_FMT_WRAPPER, "UDIF (.dmg) disk image",        udif_detect_probe,  udif_unwrap,   NULL},
-    {"ndif",   GS_FMT_WRAPPER, "Disk Copy 6 (NDIF) disk image", ndif_detect_probe,  ndif_unwrap,   NULL},
-    {"qcow2",  GS_FMT_WRAPPER, "QEMU QCOW2 disk image",         qcow2_detect_probe, qcow2_unwrap,  NULL},
-    {"moof",   GS_FMT_WRAPPER, "Applesauce MOOF floppy image",  moof_detect_probe,  moof_unwrap,   NULL},
-    {"lisaem", GS_FMT_WRAPPER, "LisaEm ProFile disk image",     lisaem_detect,      lisaem_unwrap, NULL},
-    {"dc42",   GS_FMT_WRAPPER, "Disk Copy 4.2 disk image",      dc42_detect,        dc42_unwrap,   NULL},
-    {"hqx",    GS_FMT_WRAPPER, "BinHex 4.0",                    hqx_detect_probe,   hqx_unwrap,    NULL},
-    {"bin",    GS_FMT_WRAPPER, "MacBinary",                     bin_detect_probe,   bin_unwrap,    NULL},
-    {"gz",     GS_FMT_WRAPPER, "gzip",                          gz_detect_probe,    gz_unwrap,     NULL},
+    {"udif",   GS_FMT_WRAPPER, "UDIF (.dmg) disk image",        udif_detect_probe,  udif_unwrap,   NULL, GS_FMT_FAILURE_IS_FATAL   },
+    {"ndif",   GS_FMT_WRAPPER, "Disk Copy 6 (NDIF) disk image", ndif_detect_probe,  ndif_unwrap,   NULL,
+     GS_FMT_FAILURE_IS_FATAL                                                                                                       },
+    {"qcow2",  GS_FMT_WRAPPER, "QEMU QCOW2 disk image",         qcow2_detect_probe, qcow2_unwrap,  NULL, GS_FMT_FAILURE_IS_FATAL   },
+    {"moof",   GS_FMT_WRAPPER, "Applesauce MOOF floppy image",  moof_detect_probe,  moof_unwrap,   NULL,
+     GS_FMT_IS_CAPTURE | GS_FMT_FAILURE_IS_FATAL                                                                                   },
+    {"lisaem", GS_FMT_WRAPPER, "LisaEm ProFile disk image",     lisaem_detect,      lisaem_unwrap, NULL, 0                         },
+    {"dc42",   GS_FMT_WRAPPER, "Disk Copy 4.2 disk image",      dc42_detect,        dc42_unwrap,   NULL, GS_FMT_KEEPS_DC42_IDENTITY},
+    {"hqx",    GS_FMT_WRAPPER, "BinHex 4.0",                    hqx_detect_probe,   hqx_unwrap,    NULL, GS_FMT_PEELER             },
+    {"bin",    GS_FMT_WRAPPER, "MacBinary",                     bin_detect_probe,   bin_unwrap,    NULL, GS_FMT_PEELER             },
+    {"gz",     GS_FMT_WRAPPER, "gzip",                          gz_detect_probe,    gz_unwrap,     NULL, GS_FMT_PEELER             },
 };
 #define N_WRAPPERS (sizeof(g_wrappers) / sizeof(g_wrappers[0]))
 
@@ -427,10 +429,14 @@ static void chain_add(char *chain, size_t cap, const char *name) {
 }
 
 static bool is_peeler_wrapper(const format_t *f) {
-    return strcmp(f->name, "hqx") == 0 || strcmp(f->name, "bin") == 0 || strcmp(f->name, "gz") == 0;
+    return (f->flags & GS_FMT_PEELER) != 0;
 }
 
 int format_unwrap(source_t *data, source_t *rsrc, format_unwrapped_t *out) {
+    return format_unwrap_opts(data, rsrc, NULL, out);
+}
+
+int format_unwrap_opts(source_t *data, source_t *rsrc, const format_unwrap_opts_t *opts, format_unwrapped_t *out) {
     memset(out, 0, sizeof(*out));
     out->data = source_retain(data);
     out->rsrc = source_retain(rsrc);
@@ -438,6 +444,7 @@ int format_unwrap(source_t *data, source_t *rsrc, format_unwrapped_t *out) {
         format_probe_t p;
         if (format_probe_init(&p, out->data, out->rsrc) != 0)
             break;
+        p.udif_max_chunk = opts ? opts->udif_max_chunk : 0;
         const format_t *f = format_detect(&p, GS_FMT_WRAPPER);
         source_t *nd = NULL, *nr = NULL;
         int rc = f ? f->unwrap(&p, &nd, &nr) : -ENOENT;
@@ -445,16 +452,17 @@ int format_unwrap(source_t *data, source_t *rsrc, format_unwrapped_t *out) {
         if (rc != 0) {
             if (f) {
                 out->failed_format = f->name;
+                out->failed_flags = f->flags;
                 out->failed_rc = rc;
             }
             break;
         }
         chain_add(out->chain, sizeof(out->chain), f->name);
-        if (strcmp(f->name, "dc42") == 0) {
+        if (f->flags & GS_FMT_KEEPS_DC42_IDENTITY) {
             source_release(out->dc42);
             out->dc42 = source_retain(out->data);
         }
-        if (strcmp(f->name, "moof") == 0) {
+        if (f->flags & GS_FMT_IS_CAPTURE) {
             source_release(out->capture);
             out->capture = source_retain(out->data);
         }
