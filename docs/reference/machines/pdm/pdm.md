@@ -92,8 +92,9 @@ classic Quadra-style I/O maps — one image, several platforms; see §6.5.
 | January 1995 | `$9B7A3AAD` | "Boot PDM 601 1.1" | 7100/80, 8100/100, 8100/110 |
 
 The 1995 image is the 1994 image with four documented behavioural additions, all in the NuBus
-domain: minor-slot addressing extended from slots $9–$E down to slot $1, major slot $8 made
-addressable, per-slot NuBus cacheability control through three `_HWPriv` selectors, and —
+domain: on the BART 21 machines (8100/100, 8100/110), minor-slot addressing extended from slots
+$9–$E down to slot $1 and major slot $8 made addressable — the 7100/80 runs the new ROM but keeps
+slots A–E [2] Table 1-3 p. 5 — per-slot NuBus cacheability control through three `_HWPriv` selectors, and —
 together with the BART 21 bridge part — slot-specific burst transactions and burst reads by
 NuBus masters [2] pp. 3–5. The LocalTalk driver in ROM was also updated [2] §"LocalTalk" p. 5.
 Everything else in this document — the address map, the ASICs, the interrupt model, the boot
@@ -135,7 +136,7 @@ Register-level detail of the bridge and the slot windows is [bart.md](bart.md) �
 
 The main processor is a PowerPC 601: a RISC part with parallel integer and floating-point units,
 a branch manager that usually folds branches into the incoming instruction queue, an internal
-MMU, and 32 Kbit of on-chip cache [1] §"Main Processor" p. 14. For the 601's architecture —
+MMU, and 32 KB of on-chip cache (the developer note prints "32 Kbit", a typo: the 601's unified cache is 32 KB) [1] §"Main Processor" p. 14. For the 601's architecture —
 register set, MMU, exception model, cache organisation — the reference is the manufacturer's
 user's manual [6]; this page set covers only what the platform adds around the chip.
 
@@ -157,7 +158,7 @@ fetches its first instruction from `$FFF00100`, inside the ROM's high alias (§2
 
 ### 2.3 The memory subsystem
 
-The memory subsystem has three levels: the 601's 32 Kbit internal cache, an optional
+The memory subsystem has three levels: the 601's 32 KB internal cache, an optional
 second-level cache, and DRAM [1] §"Memory Organization" p. 22.
 
 **DRAM.** Every board solders the first 8 MB of 80-ns DRAM and expands through 72-pin SIMMs
@@ -370,10 +371,10 @@ The platform has a single 32-bit physical address space with the allocations of 
 | `$40000000–$4FFFFFFF` | ROM, the 4 MB image repeated every 4 MB (§3.3) |
 | `$50000000–$5FFFFFFF` | I/O, decoded internally by AMIC (§3.4); the machine-ID register at the very top |
 | `$60000000–$7FFFFFFF` | not assigned |
-| `$80000000–$8FFFFFFF` | major slot $8 — addressable only with the 1995 ROM [2] p. 5 |
+| `$80000000–$8FFFFFFF` | major slot $8 — addressable only on the BART 21 machines with the 1995 ROM [2] p. 5, Table 1-3 |
 | `$90000000–$EFFFFFFF` | major (super) slot space, slots $9–$E, 256 MB per slot [7] p. 133 |
 | `$F0000000–$F00000xx` | BART's register window, inside slot $0's standard space ([bart.md](bart.md) §2) |
-| `$F1000000–$FEFFFFFF` | minor (standard) slot space, 16 MB per slot; old ROM slots $9–$E, new ROM slots $1–$E [2] p. 5 |
+| `$F1000000–$FEFFFFFF` | minor (standard) slot space, 16 MB per slot; old ROM and 7100/80 slots $9–$E, BART 21 machines slots $1–$E [2] p. 5, Table 1-3 |
 | `$FF000000–$FFFFFFFF` | ROM alias: the image at `$FFC00000`, reset fetch at `$FFF00100` |
 
 Apple's Table 2-5 labels everything from `$60000000` to `$FEFFFFFF` "not assigned"; the slot
@@ -462,9 +463,9 @@ which also reconciles Apple's two naming schemes for them. What is family-level 
 population: the 6100 answers one real slot, `$E`, and only when the adapter card is
 installed; the 7100 and 8100 answer slots `$B`, `$C` and `$D` on their three connectors, with
 slot `$E` owned by the PDS video card rather than BART — the boot ROM disables BART's slot-$E
-path on exactly the machines whose PDS claims it [4]; [bart.md](bart.md) §1.4, §2.5. The 1995
-ROM extends minor-slot addressing to slots `$1–$E` and makes major slot $8 addressable
-[2] p. 5.
+path on exactly the machines whose PDS claims it [4]; [bart.md](bart.md) §1.4, §2.5. On the BART 21
+machines the 1995 ROM extends minor-slot addressing to slots `$1–$E` and makes major slot $8
+addressable [2] p. 5, Table 1-3 p. 5.
 
 ### 3.6 The logical (MMU) map
 
@@ -738,11 +739,11 @@ The fixed oscillators [1] Table 2-3 p. 20, as the 8100/110 schematic wires them 
 | Oscillator | Frequency | Consumers |
 |---|---|---|
 | I/O | 31.3344 MHz | AMIC; ÷2 = the 15.6672 MHz Curio PCLK and 12" monitor dot clock; ÷4 = the 7.8336 MHz 601 RTC input |
-| VGA | 25.175 MHz | AMIC; the VGA-mode dot clock |
+| VGA | 25.175 MHz | AMIC; the VGA-mode dot clock (the developer note's table prints 25.1570, a transposition of the standard VGA rate; [ariel.md](ariel.md) §5) |
 | Dot | 57.2832 MHz | AMIC; the 16" and portrait-mode dot clock |
 | Ethernet/SCSI | 40 MHz | ÷2 = 20 MHz for Curio's SCSI cell and MACE; 40 MHz direct to the 53CF96 (8100) and to BART's processor-side logic |
 | Sound | 45.1584 MHz | AMIC's sound engine; ÷1024 = exactly 44.1 kHz (the developer note's Table 2-3 prints 44.1584, which cannot produce 44.1 kHz — a typo; the schematic prints 45.1584 [3] sheet 11) (*inferred*) |
-| Cuda | 32.768 kHz | the Cuda MCU's real-time clock |
+| Cuda | 32.768 kHz | the Cuda MCU's real-time clock (the developer note's table prints 0.0320 MHz) |
 
 The software-visible consequences of the tree are few and exact [4]:
 
