@@ -95,8 +95,6 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b);
 
 // === Object-model / test helpers ============================================
 
-// Firmware identity string ("Cuda 2.37").
-
 // The I2C bus Cuda masters through pseudo-commands $22 (RdWrIIC) and, on
 // firmware 2.40, $25 (combined format): a typed interface its board connects
 // (cuda_connect_i2c) -- the AV video digitizer's DMSD and VDC, the TNT's

@@ -18,11 +18,10 @@
 // vACR bit 4 (SRdir) selects shift-in (0, receiving from Egret) vs shift-out
 // (1, transmitting to Egret); vIFR bit 2 (ifSR) fires once per byte.
 //
-// The machine wires Egret in by: routing VIA1's shift-out callback to
-// egret_via1_shift_input(), routing VIA1's port-B output callback to
-// egret_via1_pb_input(), and letting Egret drive PB3 (via_input) and push
-// bytes back (via_input_sr) on the supplied via1 handle.  ADB transactions are
-// delegated to adb.c (adb_iop_transact), and clock/PRAM to rtc.c.
+// The machine wires Egret to VIA1 with lines and pulses (see Connections
+// below): the host's port B and shift-register output in, xcvrSes (PB3) and
+// each shifted byte back out.  ADB transactions are delegated to adb.c
+// (adb_iop_transact), and clock/PRAM to rtc.c.
 //
 // Protocol reference: OS/EgretMgr.a (EgretInit / SendEgretCmd / EgretDispatch /
 // ShiftRegIRQ) and OS/I2C/EgretEqu.h in the local Apple source mirror.
@@ -81,10 +80,6 @@ void egret_via1_shift_input(egret_t *eg, uint8_t byte);
 void egret_via1_pb_input(egret_t *eg, uint8_t port_b);
 
 // === Object-model / test helpers ============================================
-
-// Firmware identity string ("Egret8").
-
-// Force a 1-second tick packet now (test helper; normally autonomous).
 
 struct object;
 // The companion as the build engine makes it (machine_build.h): a node of
