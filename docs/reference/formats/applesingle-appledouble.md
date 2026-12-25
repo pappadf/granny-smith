@@ -15,7 +15,7 @@ The formats are versioned: the original 1988/1989 version 1 (documented in the
 Apple II File Type Notes and the A/UX 1.x documentation set) was superseded in
 1990 by the version 2 developer's note, which is the specification still
 implemented by every Apple-descended tool chain today [1] Appendix, p. 17.
-Applications must understand version 1 but should create only version 2 [1]
+Applications should understand version 1 but should create only version 2 [1]
 Append, p. 17.
 
 This page describes version 2 as its primary subject (with version 1 called
@@ -334,7 +334,7 @@ same structure as `FileInfo` + `ExtendedFileInfo` for files [4] "Finder Info":
 
 Finder flag bits used on this page (full set in [4] "Finder Info"): bit 6
 `kIsShared` ($0040), bit 7 `kHasNoINITs` ($0080), bit 8 `kHasBeenInited`
-($0100), bit 10 `kHasCustomIcon` ($0400), bit 12 `kHasBundle` ($2000), bit 14
+($0100), bit 10 `kHasCustomIcon` ($0400), bit 13 `kHasBundle` ($2000), bit 14
 `kIsInvisible` ($4000).
 
 Rules for writers [1] Chapter 2, pp. 7–8: newly created files have zeros in
@@ -552,7 +552,7 @@ Chapter 2, p. 7. Three conversions cover all interoperability cases:
 ```
 # Exact epoch bridge, verified arithmetic:
 #   1904-01-01 .. 2000-01-01 = 35,064 days = 3,029,529,600 s = 0xB492F400
-EPOCH_1904_TO_2000 = 3031569600
+EPOCH_1904_TO_2000 = 3029529600
 UNKNOWN_TIME       = 0x80000000          # -2147483648 s = "earliest
                                          #   reasonable time" [1] p. 7
 
@@ -890,6 +890,12 @@ foreign system's own name and dates are not the home system's.
     established from the specification text alone (§2.5); no specimen in the
     evidence set carries a dates entry, so round-trip behaviour against
     Apple-produced bytes is unverified.
+
+## Appendix A. Granny Smith implementation notes
+
+The parser (`src/peeler/lib/appledouble.c`) accepts version 2 only. A header
+with no entries, or with more than 32 (`AD_MAX_ENTRIES`), is rejected, as is
+an entry ID of 0 or a descriptor whose payload falls outside the file.
 
 ## References
 
