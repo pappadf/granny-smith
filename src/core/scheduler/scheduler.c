@@ -348,6 +348,11 @@ static void reconcile_sprint(struct scheduler *s) {
     uint32_t executed = s->sprint_total - s->sprint_burndown;
     s->sprint_total = executed;
     s->sprint_burndown = 0;
+    // The E-sync penalty reconstructs "now" as total_slots - *burndown: keep
+    // it the slots consumed, not the planned sprint size, for the rest of the
+    // instruction.
+    if (g_sprint_io.burndown == &s->sprint_burndown)
+        g_sprint_io.total_slots = executed;
 }
 
 // Validate that the CPU event queue is properly ordered.
