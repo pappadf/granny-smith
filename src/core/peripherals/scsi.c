@@ -162,7 +162,11 @@ static uint8_t compute_loopback_cdr(scsi_t *scsi) {
 // and three are not, and the ones that are not are named here rather than left
 // to be inferred from what the code happens to do:
 //
-//   S8.2 End of Process (EOP)     -- modelled, gated on MR.DMA
+//   S8.2 End of Process (EOP)     -- modelled, gated on MR.DMA and on
+//                                    MR.ENABLE EOP INTERRUPT (bit 3): the
+//                                    EOP sets END OF DMA either way, and
+//                                    "will optionally generate an interrupt
+//                                    if ENABLE EOP INTERRUPT ... is true"
 //   S8.5 Bus Phase Mismatch       -- modelled, gated on MR.DMA
 //   S8.3 SCSI Bus Reset           -- modelled, and gated on NOTHING: "this
 //                                    interrupt cannot be disabled"
@@ -200,8 +204,8 @@ void scsi_update_irq(scsi_t *scsi) {
     if (chip->reg.mr & MR_DMA) {
         if (req_rise && !scsi_phase_match(scsi, false))
             chip->irq_latch = true; // S8.5 phase mismatch on the REQ edge
-        if (eop_rise)
-            chip->irq_latch = true; // S8.2 end of DMA
+        if (eop_rise && (chip->reg.mr & MR_EOP_INT))
+            chip->irq_latch = true; // S8.2 end of DMA, when enabled
     }
     // S8.3, and deliberately outside the MR test: a bus reset clears the Mode
     // Register, so any source derived from MR is dead the moment it is needed.
@@ -1542,7 +1546,8 @@ void scsi_hsken_data_out_byte(scsi_t *scsi, uint8_t byte) {
 // hardware the chip exposes DRQ to request each byte transfer and accepts
 // DACK from the external DMA on completion; an EOP pulse from the external
 // DMA causes the chip to latch its "end of DMA" condition and assert /IRQ
-// if MR_DMA is set.  We expose the same semantics here as discrete calls.
+// if MR_DMA and MR_EOP_INT are set.  We expose the same semantics here as
+// discrete calls.
 
 // ============================================================================
 // External-initiator API (53C96-class front-ends) — see scsi.h
@@ -1556,9 +1561,11 @@ void scsi_signal_eop(scsi_t *scsi) {
     // chip latches end_of_dma and asserts /IRQ via the same path used
     // for phase-mismatch IRQs.  The EOP pulse is itself the interrupt's edge
     // (S8.2), so it sets the /IRQ latch in DMA mode even when END OF DMA is
-    // already set from an earlier segment.
+    // already set from an earlier segment -- provided ENABLE EOP INTERRUPT
+    // (MR bit 3) is set.  Every IIfx driver measured arms DMA with MR=$0A
+    // (the SCSI DMA ERS's own sequence), so the gate costs them nothing.
     scsi->chip5380->end_of_dma = true;
-    if (scsi->chip5380->reg.mr & MR_DMA)
+    if ((scsi->chip5380->reg.mr & (MR_DMA | MR_EOP_INT)) == (MR_DMA | MR_EOP_INT))
         scsi->chip5380->irq_latch = true;
     // Set TCR bit 7 (LBS — "Last Byte Sent/ACK'd") to indicate the chip
     // has fully drained its DMA path.  A/UX's dma_ackdrop at $1004A24E
