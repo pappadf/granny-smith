@@ -219,9 +219,35 @@ Shared register controlling overall interrupt operation and reset.
 **Bit D4:** Status high/low - controls vector modification bit positions  
 **Bits D7-D6: Reset commands**
 - `00` - No reset
-- `01` - Reserved
-- `10` - Channel reset
-- `11` - Hardware reset
+- `01` - Channel reset B
+- `10` - Channel reset A
+- `11` - Force hardware reset
+
+A channel reset affects only its own channel (and its three pending bits in
+RR3); a hardware reset affects both. The values the registers take (Z8530
+User's Manual, Table 2-4; `x` = unchanged / undefined):
+
+| Register | Hardware reset | Channel reset |
+|---|---|---|
+| WR0 | `0000 0000` | `0000 0000` |
+| WR1 | `00x0 0x00` | `00x0 0x00` |
+| WR3 | `xxxx xxx0` | `xxxx xxx0` |
+| WR4 | `xxxx x1xx` | `xxxx x1xx` |
+| WR5 | `0xx0 000x` | `0xx0 000x` |
+| WR9 | `1100 00xx` | `xx0x xxxx` |
+| WR10 | `0000 0000` | `0xx0 0000` |
+| WR11 | `0000 1000` | `xxxx xxxx` |
+| WR14 | `xx11 0000` | `xx10 00xx` |
+| WR15 | `1111 1000` | `1111 1000` |
+| RR0 | `x1xx x100` | `x1xx x100` |
+| RR1 | `0000 011x` | `0000 011x` |
+| RR3 | `0000 0000` | `0000 0000` |
+| RR10 | `0x00 0000` | `0x00 0000` |
+
+After either reset WR4 bit 2 is set (one stop bit: asynchronous mode), every
+External/Status source is enabled in WR15 (WR1 still gates them off), and RR0
+reports Tx Underrun/EOM and Tx Buffer Empty. RR0's DCD and CTS bits follow
+the pins.
 
 #### WR10 - Miscellaneous Tx/Rx Control
 
