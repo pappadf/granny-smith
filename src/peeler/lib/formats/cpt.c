@@ -35,7 +35,8 @@
 //
 // cpt.md § 3.2.3 "Directory Entry — File" — 45-byte metadata block
 // per file after the name.  Fields are big-endian.
-// cpt.md § 4.3 "Per-File Data CRC-32" — data_crc is stored but not validated.
+// cpt.md § 4.3 "Per-File Data CRC-32" — data_crc is checked as the forks
+// decode (cpt_decoder).
 // ============================================================================
 
 // Parsed metadata for a single file entry in the directory.
@@ -66,6 +67,10 @@ typedef struct {
     cp_entry_t *entries;
     size_t count;
     size_t cap;
+    // Per entry: the CRC-32 of the decoded resource fork, once computed for
+    // the per-file check (cpt_decoder), and whether it has been.
+    uint32_t *rsrc_crc;
+    bool *rsrc_crc_known;
 } cp_archive_t;
 
 // ============================================================================
@@ -216,19 +221,35 @@ static int cp_walk_entries(cp_archive_t *ar, const uint8_t *data, size_t size, s
 
 // Parse the directory at the given offset.
 // cpt.md § 3.2.1 "Second Header" — 4-byte CRC, 2-byte total entry count,
-// 1-byte comment length, then the recursive entry tree.
+// 1-byte comment length, then the recursive entry tree.  0, -1 when the
+// tree does not parse, or -2 when it does but the directory CRC (cpt.md
+// § 4.2: from the entry count to the end of the tree, IEEE CRC-32 with no
+// final XOR) is not the stated one.
 static int cp_parse_directory(cp_archive_t *ar, const uint8_t *data, size_t size, uint32_t dir_off) {
     if ((size_t)dir_off + 7 > size)
         return -1;
 
-    // Skip the 4-byte directory CRC (not validated)
+    uint32_t stated_crc = codec_be32(data + dir_off);
     uint16_t total = codec_be16(data + dir_off + 4);
     uint8_t comment_len = data[dir_off + 6];
     size_t cursor = (size_t)dir_off + 7 + comment_len;
     if (cursor > size)
         return -1;
 
-    return cp_walk_entries(ar, data, size, &cursor, (int)total, "", 0);
+    if (cp_walk_entries(ar, data, size, &cursor, (int)total, "", 0) < 0)
+        return -1;
+    // codec_crc32 applies the final XOR; the directory's CRC has none.
+    uint32_t crc = ~codec_crc32(0, data + dir_off + 4, cursor - ((size_t)dir_off + 4));
+    return crc == stated_crc ? 0 : -2;
+}
+
+// True when `dir` (`len` bytes from the directory's offset to the end of the
+// archive) parses and its CRC matches: decisive for detection.
+static bool cp_directory_is_valid(const uint8_t *dir, size_t len) {
+    cp_archive_t ar = {0};
+    int rc = cp_parse_directory(&ar, dir, len, 0);
+    free(ar.entries);
+    return rc == 0;
 }
 
 // ============================================================================
@@ -241,20 +262,31 @@ static int cp_parse_directory(cp_archive_t *ar, const uint8_t *data, size_t size
 
 // cpt.md § 3.1 "Initial Archive Header" — byte 0 is CP_MAGIC (0x01),
 // byte 1 is CP_VOLUME_SINGLE (0x01), and bytes 4..7 hold the directory
-// offset which must be at least 8 and no more than 256 MiB.
-bool cpt_detect(const uint8_t *src, size_t len) {
-    if (!src || len < 8)
+// offset, which must be at least 8, no more than 256 MiB and inside an
+// archive of `size` bytes.  Two magic bytes and an offset are weak, so
+// when the directory is in `tail` (the archive's last `tail_len` bytes) it
+// must also parse and match its CRC.
+static bool cpt_detect_parts(const uint8_t *head, size_t head_len, const uint8_t *tail, size_t tail_len,
+                             uint64_t size) {
+    if (!head || head_len < 8)
         return false;
 
     // Check magic and volume bytes
-    if (src[0] != CP_MAGIC || src[1] != CP_VOLUME_SINGLE)
+    if (head[0] != CP_MAGIC || head[1] != CP_VOLUME_SINGLE)
         return false;
 
     // Validate directory offset is within sane bounds
-    uint32_t dir_off = codec_be32(src + 4);
-    if (dir_off < 8 || dir_off > 0x10000000)
+    uint32_t dir_off = codec_be32(head + 4);
+    if (dir_off < 8 || dir_off > 0x10000000 || dir_off >= size)
         return false;
+    uint64_t dir_len = size - dir_off;
+    if (tail && dir_len <= tail_len)
+        return cp_directory_is_valid(tail + (tail_len - dir_len), (size_t)dir_len);
     return true;
+}
+
+bool cpt_detect(const uint8_t *src, size_t len) {
+    return cpt_detect_parts(src, len, src, len, len);
 }
 
 // ============================================================================
@@ -270,7 +302,7 @@ typedef struct {
 } cpt_priv_t;
 
 static bool cpt_detect_probe(const peel_probe_t *p) {
-    return cpt_detect(p->head, p->head_len);
+    return cpt_detect_parts(p->head, p->head_len, p->tail, p->tail_len, p->size);
 }
 
 static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
@@ -303,7 +335,13 @@ static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     int rc = cp_parse_directory(&priv->ar, dir, (size_t)dir_len, 0);
     free(dir);
     if (rc < 0) {
-        *err = make_err("CPT: failed to parse directory");
+        *err = make_err(rc == -2 ? "CPT: directory CRC mismatch" : "CPT: failed to parse directory");
+        return -1;
+    }
+    priv->ar.rsrc_crc = calloc(priv->ar.count ? priv->ar.count : 1, sizeof(uint32_t));
+    priv->ar.rsrc_crc_known = calloc(priv->ar.count ? priv->ar.count : 1, sizeof(bool));
+    if (!priv->ar.rsrc_crc || !priv->ar.rsrc_crc_known) {
+        *err = make_err("CPT: out of memory");
         return -1;
     }
     for (size_t i = 0; i < priv->ar.count; i++) {
@@ -335,8 +373,39 @@ static int cpt_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) 
     return 0;
 }
 
+static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t **err);
+
+// The CRC-32 of entry `i`'s decoded resource fork, the per-file CRC's first
+// part (cpt.md § 4.3), computed once by decoding the fork.  0, or -1 + *err.
+static int cpt_rsrc_crc(peel_archive_t *a, int i, uint32_t *crc, peel_err_t **err) {
+    cp_archive_t *ar = &((cpt_priv_t *)a->priv)->ar;
+    if (!ar->rsrc_crc_known[i]) {
+        codec_dec_t *d = cpt_decoder(a, i, PEEL_FORK_RSRC, err);
+        if (!d)
+            return -1;
+        uint8_t chunk[16384];
+        uint32_t c = 0;
+        int rc;
+        do {
+            size_t n = 0;
+            rc = codec_dec_run(d, chunk, sizeof(chunk), &n);
+            c = codec_crc32(c, chunk, n);
+        } while (rc == 0);
+        if (rc < 0)
+            *err = make_err("CPT: resource fork of '%s': %s", ar->entries[i].name, codec_dec_message(d));
+        codec_dec_free(d);
+        if (rc < 0)
+            return -1;
+        ar->rsrc_crc[i] = c;
+        ar->rsrc_crc_known[i] = true;
+    }
+    *crc = ar->rsrc_crc[i];
+    return 0;
+}
+
 // The checks peel_cpt always made, in its words, then a decoder for the
-// fork.  NULL + *err.
+// fork.  The fork that ends the per-file CRC's coverage (the data fork, or
+// the resource fork when the data fork is empty) checks it.  NULL + *err.
 static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t **err) {
     cpt_priv_t *priv = a->priv;
     const cp_entry_t *e = &priv->ar.entries[i];
@@ -365,11 +434,23 @@ static codec_dec_t *cpt_decoder(peel_archive_t *a, int i, int fork, peel_err_t *
         return NULL;
     }
     // RLE over the packed range, or RLE over LZH over it.  The fork must
-    // decode to exactly its declared length (its CRC is never verified):
-    // one that runs dry early is refused.
+    // decode to exactly its declared length: one that runs dry early is
+    // refused.  The per-file CRC covers the resource fork then the data
+    // fork (cpt.md § 4.3), so the last non-empty one checks it, the data
+    // fork carrying on from the resource fork's CRC.
     uint64_t off = rsrc ? rsrc_offset : data_offset, comp = rsrc ? e->rsrc_comp : e->data_comp;
     bool lzh = (e->flags & (rsrc ? CP_FLAG_RSRC_LZH : CP_FLAG_DATA_LZH)) != 0;
     codec_dec_opts_t rle = {.out_len = uncomp};
+    if (!rsrc || e->data_uncomp == 0) {
+        uint32_t init = 0;
+        if (!rsrc && e->rsrc_uncomp > 0 && cpt_rsrc_crc(a, i, &init, err) != 0)
+            return NULL;
+        // Stored like the directory's, without the final XOR, which
+        // codec_crc32 applies: compare with the complement.
+        rle.check = CODEC_CHECK_CRC32;
+        rle.check_value = ~e->data_crc;
+        rle.check_init = init;
+    }
     if (!lzh)
         return peel_fork_decoder(a->src, off, comp, CODEC_CPT_RLE, &rle, "CPT", err);
     codec_dec_opts_t lz = {.out_len = CODEC_LEN_UNKNOWN};
@@ -398,6 +479,8 @@ static void cpt_close(peel_archive_t *a) {
     if (!priv)
         return;
     free(priv->ar.entries);
+    free(priv->ar.rsrc_crc);
+    free(priv->ar.rsrc_crc_known);
     free(priv);
 }
 

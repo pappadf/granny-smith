@@ -304,6 +304,13 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         // before it lists the entries it holds, not nothing.
         if (!hdr)
             break;
+        // sit.md § 3.5 — a CRC-16 (ARC) of the header's first 110 bytes is
+        // stored at 110: a damaged header would derail the walk to the next.
+        if (codec_crc16_arc(0, hdr, 110) != codec_be16(hdr + 110)) {
+            *err = make_err("SIT classic: entry header CRC mismatch at offset %llu",
+                            (unsigned long long)(archive_off + cursor));
+            return false;
+        }
 
         uint8_t rm = hdr[0];
         uint8_t dm = hdr[1];
