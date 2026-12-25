@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // sound.c
-// Implements the Macintosh Plus sound subsystem.
+// Implements the Macintosh Plus (and 512Ke/SE/Classic) PWM sound subsystem.
 
 #include "sound.h"
 #include "audio_out.h"
@@ -19,9 +19,6 @@
 #include "value.h"
 
 LOG_CLASS(pwm_sound, .role = "sound");
-
-// Forward declaration — class descriptor is at the bottom of the file but
-// sound_init / sound_delete reference it.
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -62,9 +59,10 @@ LOG_CLASS(pwm_sound, .role = "sound");
 // into a burst of old/new alternations. The scan therefore runs at true
 // per-scanline resolution: one word per event, 370 per frame, 352 cycles
 // apart — the same event rate the ASC producer already runs (22,255/s).
-#define SCAN_BATCH_WORDS  1
-#define SCAN_BATCHES      370
-#define SCAN_BATCH_CYCLES 352
+// While sound is disabled the chain is parked: nothing is read, and the
+// scan position is a function of the time since the VBL (sound_enable).
+#define SCAN_WORDS       370 // scan events per frame, one word each
+#define SCAN_WORD_CYCLES 352
 
 // Producer push batch, mirroring the ASC's (asc.c ASC_PUSH_BATCH)
 #define SOUND_PUSH_BATCH 64
@@ -74,7 +72,7 @@ struct sound {
     unsigned int volume;
     bool enabled;
     uint16_t scan_idx; // next buffer word the PWM scan reads (0..369)
-    uint16_t scan_left; // scan batch events remaining in the current frame
+    uint16_t scan_left; // scan events remaining in the current frame (0: none until the VBL, or parked)
     uint64_t scan_anchor; // scheduler cycle count at the frame's VBL
     bool main_buffer; // PA3 vSndPg2 as the chip last saw it: the main buffer, else the alternate
     // Pointers / transient state last (excluded from checkpoint)
@@ -95,6 +93,7 @@ struct sound {
 };
 
 static void sound_flush(sound_t *sound);
+static void sound_scan_resume(sound_t *sound);
 
 // Selects either main or alternate sound buffer from RAM.
 // The sound scanner reads from the top of *installed* RAM (the ROM places
@@ -140,8 +139,12 @@ void sound_enable(sound_t *sound, bool enabled) {
         sound_flush(sound); // deliver any tail frames before going quiet
         return;
     }
-    if (!sound->enabled && enabled)
+    if (!sound->enabled && enabled) {
         LOG_OBJ(sound->object, 2, "sound enabled");
+        sound->enabled = true;
+        sound_scan_resume(sound); // the parked scan picks up where the hardware's is
+        return;
+    }
 
     sound->enabled = enabled;
 }
@@ -176,43 +179,62 @@ static void sound_flush(sound_t *sound) {
 
 static void sound_scan_batch_event(void *source, uint64_t data);
 
-// Reads the next SCAN_BATCH_WORDS buffer words at their (batched) scanline
-// time — the progressive PWM scan. The high byte of each word is the sound
-// sample (8-bit offset binary); the low byte drives the disk PWM (not
-// modeled here). A mid-frame disable gates the output but the scan position
-// keeps advancing, like the hardware's.
+// Schedules the scan event that reads word `k` of the frame (counted from
+// the VBL) at its scanline: against the frame anchor, not relative to the
+// previous event's fire time -- events land on instruction boundaries, so a
+// relative +352 accumulates a few cycles of lag per event, enough for the
+// chain to overrun the frame and lose its tail words to the next VBL's
+// re-anchor (heard as a splice click every frame).
+static void sound_scan_schedule(sound_t *sound, unsigned k) {
+    uint64_t slot = sound->scan_anchor + (uint64_t)SCAN_WORD_CYCLES * k;
+    uint64_t now = scheduler_cpu_cycles(sound->scheduler);
+    uint64_t delay = (slot > now) ? slot - now : 1;
+    scheduler_new_cpu_event(sound->scheduler, sound->ev_pwm_scan, 0, delay, 0);
+}
+
+// Reads the next buffer word at its scanline time -- the progressive PWM
+// scan.  The high byte of each word is the sound sample (8-bit offset
+// binary); the low byte drives the disk PWM (not modeled here).  With sound
+// disabled the chain parks (scan_left 0) instead of reading: the hardware's
+// scan keeps moving, and sound_scan_resume finds where it is.
 static void sound_scan_batch(sound_t *sound) {
-    if (sound->enabled) {
-        for (int i = 0; i < SCAN_BATCH_WORDS; i++) {
-            uint8_t b = LOAD_BE16(&sound->buffer[sound->scan_idx]) >> 8;
-            sound->out_buf[sound->out_count++] = (int16_t)(((int)b - 128) << 8);
-            if (sound->out_count >= SOUND_PUSH_BATCH)
-                sound_flush(sound);
-            sound->scan_idx = (uint16_t)((sound->scan_idx + 1) % BUF_SIZE);
-        }
-    } else {
-        sound->scan_idx = (uint16_t)((sound->scan_idx + SCAN_BATCH_WORDS) % BUF_SIZE);
+    if (!sound->enabled) {
+        sound->scan_left = 0;
+        return;
     }
+    uint8_t b = LOAD_BE16(&sound->buffer[sound->scan_idx]) >> 8;
+    sound->out_buf[sound->out_count++] = (int16_t)(((int)b - 128) << 8);
+    if (sound->out_count >= SOUND_PUSH_BATCH)
+        sound_flush(sound);
+    sound->scan_idx = (uint16_t)((sound->scan_idx + 1) % BUF_SIZE);
 
     if (sound->scan_left > 0)
         sound->scan_left--;
     if (sound->scan_left > 0) {
-        if (sound->scheduler) {
-            // Schedule against the frame anchor, not relative to this event's
-            // fire time: events land on instruction boundaries, so a relative
-            // +352 accumulates a few cycles of lag per event — enough for the
-            // chain to overrun the frame and lose its tail words to the next
-            // VBL's re-anchor (heard as a splice click every frame).
-            uint64_t slot = sound->scan_anchor + (uint64_t)SCAN_BATCH_CYCLES * (SCAN_BATCHES - sound->scan_left);
-            uint64_t now = scheduler_cpu_cycles(sound->scheduler);
-            uint64_t delay = (slot > now) ? slot - now : 1;
-            scheduler_new_cpu_event(sound->scheduler, sound->ev_pwm_scan, 0, delay, 0);
-        }
+        if (sound->scheduler)
+            sound_scan_schedule(sound, SCAN_WORDS - sound->scan_left);
     } else {
-        // Frame's last batch: deliver the partial push batch at the frame
+        // Frame's last word: deliver the partial push batch at the frame
         // boundary so capture/host never lag a frame behind
         sound_flush(sound);
     }
+}
+
+// Sound was enabled mid-frame: restart the parked chain at the next word
+// the hardware's scan reads, word k = (now - anchor) / 352 + 1 of the frame.
+// Past the frame's last word, nothing runs until the next VBL.
+static void sound_scan_resume(sound_t *sound) {
+    if (!sound->scheduler || sound->scan_left > 0)
+        return;
+    uint64_t now = scheduler_cpu_cycles(sound->scheduler);
+    if (now < sound->scan_anchor)
+        return;
+    uint64_t k = (now - sound->scan_anchor) / SCAN_WORD_CYCLES + 1;
+    if (k >= SCAN_WORDS)
+        return;
+    sound->scan_idx = (uint16_t)((VBL_OFFSET + k) % BUF_SIZE);
+    sound->scan_left = (uint16_t)(SCAN_WORDS - k);
+    sound_scan_schedule(sound, (unsigned)k);
 }
 
 // Scheduler callback for the sub-frame scan chain
@@ -222,11 +244,11 @@ static void sound_scan_batch_event(void *source, uint64_t data) {
 }
 
 // Anchors the PWM scan at the VBL interrupt: the scan reads word VBL_OFFSET
-// next, then walks the whole buffer (wrapping 369 -> 0) as 37 batches spread
-// across the frame. The chain runs whether or not sound is enabled — the
-// hardware scan never stops, and the enable bit gates the output inside each
-// batch, so a mid-frame enable/disable takes effect within 10 samples
-// instead of being quantized to the frame.
+// next, then walks the whole buffer (wrapping 369 -> 0), one word per
+// scanline across the frame.  The hardware scan never stops; the model's
+// chain runs only while sound is enabled (it parks otherwise, see
+// sound_scan_resume), so a mid-frame enable or disable takes effect at the
+// next word.
 void sound_vbl(sound_t *restrict sound) {
     if (sound->scheduler)
         remove_event(sound->scheduler, sound->ev_pwm_scan);
@@ -236,7 +258,7 @@ void sound_vbl(sound_t *restrict sound) {
     // live machine.
     GS_ASSERT(sound->buffer != NULL);
     sound->scan_idx = VBL_OFFSET;
-    sound->scan_left = SCAN_BATCHES;
+    sound->scan_left = SCAN_WORDS;
     if (sound->scheduler)
         sound->scan_anchor = scheduler_cpu_cycles(sound->scheduler);
     sound_scan_batch(sound);
@@ -310,8 +332,6 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
 
     // Open the shared host audio stream: mono int16 at the PWM scan rate
     audio_out_open(SOUND_SRC_RATE_HZ, 1);
-
-    // Load from checkpoint if provided
 
     // Object-tree binding — instance_data is the sound itself.
     const sound_surface_t surface = {
@@ -387,16 +407,6 @@ void sound_checkpoint(sound_t *restrict sound, checkpoint_t *checkpoint) {
     checkpoint_save_prefix(checkpoint, sound, sound_t);
     // Do not write buffer contents; RAM is serialized by memory_map_checkpoint.
 }
-
-// === Object-model class descriptor =========================================
-//
-// Plus's PWM sound module: `sound.enabled`, `sound.sample_rate`,
-// `sound.volume` attributes plus `mute(bool)` method. SE/30 / IIcx use the
-// Apple Sound Chip and don't populate `cfg->sound`; the object is only
-// attached when the field is set.
-//
-// instance_data is the sound_t* itself; lifetime is tied to
-// sound_init / sound_delete.
 
 // The sound node in the machine's tree (see the header).
 struct object *sound_object(sound_t *sound) {
