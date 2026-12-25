@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_CLASS(Shell);
+LOG_CLASS(shell); // the shell class's gate (shell_class.c), lower case like its name
 
 // The I/O worker's completions wake the emulator thread the way a request
 // does: on REQ_HEAD, where the idle wait parks.

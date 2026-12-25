@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // shell_class.c
-// The `Shell` class on the object root — the last subsystem to enter
+// The `shell` class on the object root — the last subsystem to enter
 // the object model. After this lands, the JS bridge's free-form-line
 // kind (pending=4) retires; every JS→C call rides on `object_eval` (kind=1),
 // either against typed paths (`cpu.pc`) or against the shell's own
