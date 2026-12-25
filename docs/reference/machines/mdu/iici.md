@@ -69,7 +69,7 @@ device on this board, only straps and ROM.
 | ROM image | 512 KB, header checksum longword `$368CADFE` at offset 0 | [5] (*observed* in the dumped image; no annotated IIci ROM disassembly exists in this evidence set) |
 | ROM sockets | "DIP & SIMM" — the image ships in DIP ICs with a socket for a ROM SIMM | [1] Table 1-1 p. 9, p. 3 |
 | ROM speed | 150 ns | [1] Table 1-1 p. 9 |
-| Gestalt `mach` machine type | 11 — the machine-class dispatch constant of the shipped multi-machine m68k kernels, which route the IIci to the RBV register-offset class (`MACH_CLASSIIci`) | [6] (*observed* in the kernel headers; no Apple document prints the value) |
+| Gestalt machine type | 11 (`gestaltMacIIci`) | [7]. (The m68k kernels' machine-class constant `MACH_CLASSIIci`, which routes the IIci to the RBV register-offset class, is a different value space [6].) |
 | RBV part | 343S1019-A | [3] p. 72, [rbv.md](rbv.md) §1.3 |
 | Box flag / `SysEnvirons` machine type | not printed in any document of this evidence set | §6.2 |
 
@@ -596,9 +596,8 @@ with the machine's own branch points:
    Overview's pointer to an "Atlantic and Pacific Theory of Operation" [3] p. 8 supports
    "Atlantic" by position only (*inferred — unverified*, mdu.md §1.2). The codename "Aurora"
    sometimes attached to the machine appears nowhere in this corpus.
-2. **The Gestalt and `SysEnvirons` identity values.** The machine-class constant 11 is known from
-   the m68k kernel dispatch [6] (*observed*); no Apple document prints the IIci's Gestalt `mach`
-   value, a BoxFlag, or a `SysEnvirons` machine type, and the printed sources give no ROM version
+2. **The BoxFlag and `SysEnvirons` identity values.** The Gestalt value, 11, is printed [7];
+   no Apple document prints the IIci's BoxFlag or `SysEnvirons` machine type, and the printed sources give no ROM version
    number — the image's identity in this corpus is its checksum longword [5].
 3. **The IIci's I/O sub-decode.** No Apple document prints it; the window layout used for this
    machine is inferred from the IIsi's printed figure, the shared device set and the PDM AMIC's
@@ -705,3 +704,4 @@ with the machine's own branch points:
    `arch/m68k/include/asm/macintosh.h` (the machine/Gestalt constants, IIci = 11) — the shipped
    multi-machine kernel headers whose dispatch routes the IIci and IIsi to one RBV offset set
    against the real-6522 path of the II/IIx/IIcx/SE/30.
+7. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager, `gestaltMachineType` response values (`gestaltMacIIci` = 11).
