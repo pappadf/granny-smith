@@ -20,7 +20,7 @@
 // Constants and Macros
 // ============================================================================
 
-// Register offsets (NCR 5380, active-low accent notation from [5])
+// Register offsets (NCR 5380 design manual, section 6)
 #define CDR   0 // current scsi data register
 #define ODR   0 // output data register
 #define ICR   1 // initiator command register
@@ -207,12 +207,7 @@
 // SCSI bus phases are declared in the public scsi.h (external bus
 // masters need them for the bus-master helpers).
 
-// SCSI device type (HD vs CD-ROM)
-enum scsi_device_type {
-    scsi_dev_none = 0,
-    scsi_dev_hd,
-    scsi_dev_cdrom,
-};
+// The SCSI device type (enum scsi_device_type) is declared in scsi.h.
 
 // Forward typedef (matches scsi.h)
 typedef struct scsi scsi_t;
@@ -326,15 +321,6 @@ struct scsi {
         size_t pos; // data-in read cursor: index of the next byte to deliver
     } buf;
 
-    // The NCR 5380 driving this bus, or NULL on the machines that have none.
-    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
-    // carry a full 5380 register file inside this struct and never touch it,
-    // because the chip and the wire were one allocation.
-    //
-    // This is the bus knowing what is attached to it, which is the direction
-    // the dependency should run.  The other three controllers need no such
-    // pointer: they are pure clients, driving the bus through scsi.h and
-    // reading it through scsi_get_bus_phase().
     // ---- NOT saved -------------------------------------------------------
 
     // The medium in each slot.  Held out here rather than inside devices[] so
@@ -373,6 +359,15 @@ struct scsi {
     struct scheduler *sched;
     sched_event_t ev_drq_service, ev_status_irq, ev_select_timeout; // its event types (scheduler handles)
 
+    // The NCR 5380 driving this bus, or NULL on the machines that have none.
+    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
+    // carry a full 5380 register file inside this struct and never touch it,
+    // because the chip and the wire were one allocation.
+    //
+    // This is the bus knowing what is attached to it, which is the direction
+    // the dependency should run.  The other three controllers need no such
+    // pointer: they are pure clients, driving the bus through scsi.h and
+    // reading it through scsi_get_bus_phase().
     scsi_5380_t *chip5380;
 
     struct object *object; // top-level scsi node
@@ -396,11 +391,6 @@ struct scsi {
         uint8_t signals; // the BSY/REQ levels last logged (0xFF: none yet)
     } log;
 };
-
-// The controller operation running on `bus` (a 53C96 sequence command, a
-// MESH sequence, a SCRIPTS run, a DMA transfer), as the parent span of the
-// bus commands it starts; 0 when it ends
-void scsi_bus_set_op_span(scsi_t *bus, uint32_t span);
 
 // Logs a selection nobody answered (the 5380, whose driver times out itself)
 void scsi_bus_log_select_timeout(scsi_t *bus, int target);
@@ -503,10 +493,10 @@ void phase_selection(scsi_t *scsi);
 void run_cmd(scsi_t *scsi);
 bool scsi_buf_ensure(scsi_t *scsi, size_t bytes);
 
-// 5380 services the bus calls back into.  Three of these are the chip's
-// interrupt and DRQ wiring, which the bus pokes when a phase changes; the
-// fourth is the pseudo-DMA byte path.  A bus that did not know which chip was
-// attached would not need any of them -- see the notes in scsi_bus.c.
+// 5380 services the bus calls back into: the chip's interrupt and DRQ wiring,
+// which the bus pokes when a phase changes, its reactions to bus events, and
+// the pseudo-DMA byte path.  A bus that did not know which chip was attached
+// would not need any of them -- see the notes in scsi_bus.c.
 void scsi_cancel_drq_service(scsi_t *scsi);
 void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value);
 void scsi_update_drq(scsi_t *scsi);
@@ -523,10 +513,11 @@ void scsi_bus_register_events(scsi_t *bus);
 // Phase Transition Helpers (defined in scsi_bus.c, used by scsi_cdrom.c)
 // ============================================================================
 
-// Transition SCSI bus to data-in phase (target to initiator)
-// Phase names, indexed by scsi_phase_t.  Defined in scsi_bus.c; the object
-// model in scsi.c renders the enum from the same table.
+// Phase names, indexed by scsi_phase_t and NULL-terminated.  Defined in
+// scsi_bus.c; the log and the object model in scsi.c render from it.
 extern const char *const SCSI_PHASE_NAMES[];
+
+// Transition SCSI bus to data-in phase (target to initiator)
 
 void phase_data_in(scsi_t *scsi, int bytes);
 

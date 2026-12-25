@@ -103,9 +103,9 @@ typedef struct new_age {
 
 // === Lifecycle ===============================================================
 
-// Attach the drive module, the scheduler and the board's backend.  Call at
-// board init and again after a checkpoint restore has overwritten the
-// plain-data part.  Does not touch the register state.
+// Attach the drive module, the scheduler and the board's backend: wiring,
+// made once when the machine is built.  A restore loads the plain-data part
+// only and binds nothing.  Does not touch the register state.
 void new_age_bind(new_age_t *na, struct floppy *fd, struct scheduler *sched, const new_age_backend_t *be);
 
 // Register the chip's scheduler event types.  Once, at construction.

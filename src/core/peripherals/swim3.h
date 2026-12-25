@@ -44,10 +44,6 @@ struct scheduler;
 // closed or cannot move the byte — the engine treats that as an over/under-
 // run, exactly as the chip's FIFO would.  `set_irq` drives the chip's IRQ
 // pin level into the board's interrupt fabric.
-// The cell's event types, for the class of each board's cell: the timer and
-// the transfer engine (each saved).
-extern const event_decl_t swim3_events[];
-
 typedef struct swim3_backend {
     bool (*dma_running)(void *ctx);
     bool (*dma_get)(void *ctx, uint8_t *out);
@@ -55,6 +51,10 @@ typedef struct swim3_backend {
     void (*set_irq)(void *ctx, bool level);
     void *ctx;
 } swim3_backend_t;
+
+// The cell's event types, for the class of each board's cell: the timer and
+// the transfer engine (each saved).
+extern const event_decl_t swim3_events[];
 
 // === Chip state ==============================================================
 

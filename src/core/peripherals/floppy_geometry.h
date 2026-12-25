@@ -176,8 +176,7 @@ typedef enum {
 } floppy_index_mode_t;
 
 // `rev_ns` is the revolution period; `pulses_per_rev` applies to the ISM mode
-// (1 for HD media, 2 otherwise -- see the caller).  `high` is unused for the
-// square-wave tach.
+// (1 for HD media, 2 otherwise -- see the caller).
 //
 // NOTE the polarity difference between modes is preserved, not unified: the
 // IWM tach reads 1 when the motor is off and SWIM3's reads 0, and no
