@@ -2177,9 +2177,10 @@ typedef struct {
     uint16_t attrs;
     uint16_t attrs_mask;
     uint32_t parent;
-    uint32_t create_lo, create_hi;
-    uint32_t modify_lo, modify_hi;
-    uint32_t backup_lo, backup_hi;
+    // Dates are signed (AFP's 2000 epoch): one before 2000 is negative
+    int32_t create_lo, create_hi;
+    int32_t modify_lo, modify_hi;
+    int32_t backup_lo, backup_hi;
     uint8_t finder[AFP_META_FINDER_SIZE];
     uint8_t finder_mask[AFP_META_FINDER_SIZE];
     char name[AFP_MAX_NAME * 3 + 1]; // as a host name
@@ -2228,21 +2229,21 @@ static bool catsearch_parse_spec(const uint8_t *in, int in_len, int pos, uint32_
             break;
         case 2:
             if (second)
-                spec->create_hi = RD_BE32(f);
+                spec->create_hi = (int32_t)RD_BE32(f);
             else
-                spec->create_lo = RD_BE32(f);
+                spec->create_lo = (int32_t)RD_BE32(f);
             break;
         case 3:
             if (second)
-                spec->modify_hi = RD_BE32(f);
+                spec->modify_hi = (int32_t)RD_BE32(f);
             else
-                spec->modify_lo = RD_BE32(f);
+                spec->modify_lo = (int32_t)RD_BE32(f);
             break;
         case 4:
             if (second)
-                spec->backup_hi = RD_BE32(f);
+                spec->backup_hi = (int32_t)RD_BE32(f);
             else
-                spec->backup_lo = RD_BE32(f);
+                spec->backup_lo = (int32_t)RD_BE32(f);
             break;
         case 5:
             memcpy(second ? spec->finder_mask : spec->finder, f, AFP_META_FINDER_SIZE);
@@ -2307,17 +2308,17 @@ static bool catsearch_matches(vol_t *vol, const char *rel, const char *name, boo
     if ((request_bm & (1u << 1)) && afp_parent_cnid(vol, rel) != s1->parent)
         return false;
     if (request_bm & (1u << 2)) {
-        uint32_t v = meta.has_dates ? meta.create_date : afp_unix_time_to_afp(st->st_mtime);
+        int32_t v = (int32_t)(meta.has_dates ? meta.create_date : afp_unix_time_to_afp(st->st_mtime));
         if (v < s1->create_lo || v > s2->create_hi)
             return false;
     }
     if (request_bm & (1u << 3)) {
-        uint32_t v = afp_unix_time_to_afp(st->st_mtime);
+        int32_t v = (int32_t)afp_unix_time_to_afp(st->st_mtime);
         if (v < s1->modify_lo || v > s2->modify_hi)
             return false;
     }
     if (request_bm & (1u << 4)) {
-        uint32_t v = meta.has_dates ? meta.backup_date : AFP_DATE_NEVER;
+        int32_t v = (int32_t)(meta.has_dates ? meta.backup_date : AFP_DATE_NEVER);
         if (v < s1->backup_lo || v > s2->backup_hi)
             return false;
     }
@@ -2458,7 +2459,8 @@ static uint32_t afp_cmd_cat_search(afp_req_t *r) {
     catsearch_spec_t s1, s2;
     memset(&s1, 0, sizeof(s1));
     memset(&s2, 0, sizeof(s2));
-    s2.create_hi = s2.modify_hi = s2.backup_hi = UINT32_MAX;
+    s2.create_hi = s2.modify_hi = s2.backup_hi = INT32_MAX;
+    s1.create_lo = s1.modify_lo = s1.backup_lo = INT32_MIN;
     s2.dlen_hi = s2.rlen_hi = UINT32_MAX;
     memset(s2.finder_mask, 0xFF, sizeof(s2.finder_mask));
     s2.attrs_mask = 0xFFFF;

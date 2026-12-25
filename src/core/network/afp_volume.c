@@ -122,36 +122,68 @@ void afp_count_result(uint8_t opcode, uint32_t result) {
 // Volume lifecycle and the object-model accessors
 // ============================================================================
 
-// Persisted volume record: only the backup date has no per-file home.
-#define AFP_VOLREC_MAGIC 0x47535631u // 'GSV1'
+// Persisted volume record: the dates that have no per-file home.
+//   'GSV2': magic, backup date, creation date (AFP times, 2000 epoch)
+//   'GSV1': magic, backup date counted from 1904 (before the 2000 epoch)
+#define AFP_VOLREC_MAGIC    0x47535632u // 'GSV2'
+#define AFP_VOLREC_MAGIC_V1 0x47535631u // 'GSV1'
+#define AFP_VOLREC_SIZE     12
+// 1904-01-01 to 2000-01-01, in seconds
+#define AFP_EPOCH_1904_TO_2000 3029529600u
+
+// A backup date recorded counted from 1904, as AFP time
+static uint32_t vol_backup_from_1904(uint32_t old) {
+    if (old == 0 || old == AFP_DATE_NEVER)
+        return AFP_DATE_NEVER; // never backed up
+    int64_t v = (int64_t)old - (int64_t)AFP_EPOCH_1904_TO_2000;
+    if (v <= INT32_MIN)
+        v = (int64_t)INT32_MIN + 1;
+    return (uint32_t)(int32_t)v;
+}
 
 // Path of a volume's control-directory record file.
 static bool vol_record_path(const vol_t *v, char *out, size_t cap) {
     return afp_meta_control_path(v->root, "volume", out, cap);
 }
 
+// Read the volume record.  A volume seen for the first time gets its
+// creation date now, and an old record is rewritten in the current form.
 static void vol_record_load(vol_t *v) {
+    v->backup_date = AFP_DATE_NEVER;
+    v->create_date = 0;
+    bool current = false;
     char path[PATH_MAX];
     if (!vol_record_path(v, path, sizeof(path)))
         return;
     FILE *f = fopen(path, "rb");
-    if (!f)
-        return;
-    uint8_t rec[8];
-    if (fread(rec, 1, sizeof(rec), f) == sizeof(rec) && RD_BE32(rec) == AFP_VOLREC_MAGIC)
-        v->backup_date = RD_BE32(rec + 4);
-    fclose(f);
+    if (f) {
+        uint8_t rec[AFP_VOLREC_SIZE];
+        size_t got = fread(rec, 1, sizeof(rec), f);
+        if (got == AFP_VOLREC_SIZE && RD_BE32(rec) == AFP_VOLREC_MAGIC) {
+            v->backup_date = RD_BE32(rec + 4);
+            v->create_date = RD_BE32(rec + 8);
+            current = true;
+        } else if (got >= 8 && RD_BE32(rec) == AFP_VOLREC_MAGIC_V1) {
+            v->backup_date = vol_backup_from_1904(RD_BE32(rec + 4));
+        }
+        fclose(f);
+    }
+    if (!current) {
+        v->create_date = afp_meta_time_from_unix((int64_t)time(NULL));
+        vol_record_store(v);
+    }
 }
 
 void vol_record_store(const vol_t *v) {
     char path[PATH_MAX];
     if (!vol_record_path(v, path, sizeof(path)))
         return;
-    uint8_t rec[8];
+    uint8_t rec[AFP_VOLREC_SIZE];
     WR_BE32(rec, AFP_VOLREC_MAGIC);
     WR_BE32(rec + 4, v->backup_date);
+    WR_BE32(rec + 8, v->create_date);
     if (file_write_atomic(path, rec, sizeof(rec)) != 0) // it was rewritten in place
-        LOG(1, "AFP: cannot record the backup date of '%s'", v->name);
+        LOG(1, "AFP: cannot record the dates of volume '%s'", v->name);
 }
 
 static int find_vol_slot_by_name(const char *name) {

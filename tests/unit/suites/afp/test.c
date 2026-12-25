@@ -31,6 +31,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 int stub_attention_count(void);
@@ -368,11 +370,11 @@ TEST(vol_parms_report_real_sizes_and_dates) {
     uint32_t total_bytes = rd32(p);
     p += 4;
 
-    // Dates are AFP timestamps taken from the share directory, not raw Unix
-    // seconds and not time(NULL): anything after 1 Jan 2000 is > 96 years of
-    // seconds from the 1904 epoch.
-    ASSERT_TRUE(cdate > 3029529600u);
-    ASSERT_TRUE(mdate > 3029529600u);
+    // Dates are AFP timestamps -- signed seconds from 1 Jan 2000 -- not raw
+    // Unix seconds: a date this year is within a day of now - 946684800.
+    int64_t now_afp = (int64_t)time(NULL) - 946684800;
+    ASSERT_TRUE(llabs((int64_t)(int32_t)cdate - now_afp) < 86400); // the volume was first seen now
+    ASSERT_TRUE((int32_t)mdate > 0 && (int64_t)(int32_t)mdate <= now_afp + 86400);
     ASSERT_EQ_INT((int)0x80000000u, (int)bdate); // never backed up
 
     // Sizes come from the host filesystem and are clamped to the 2 GB ceiling
@@ -1217,6 +1219,33 @@ TEST(cat_search_matches_on_name_and_resumes_from_cat_position) {
     g_req[spec2] = (uint8_t)(g_req_len - spec2 - 2); // StructLength excludes itself and its filler
     ASSERT_EQ_INT((int)ERR_CATALOG_CHANGED, (int)call(OP_CAT_SEARCH));
 
+    fixture_down();
+}
+
+// A modification-date search across 1 Jan 2000: AFP dates are signed, so a
+// 1995 file (negative) falls inside 1990..2005 and outside 2001..2030.
+static uint32_t cat_search_modified(int64_t from_unix, int64_t to_unix) {
+    put_catsearch_header(10, NULL, 0x0040, 0x0000, 0x00000008u);
+    put8(4);
+    put8(0);
+    put32((uint32_t)(int32_t)(from_unix - 946684800));
+    put8(4);
+    put8(0);
+    put32((uint32_t)(int32_t)(to_unix - 946684800));
+    uint32_t rc = call(OP_CAT_SEARCH);
+    ASSERT_TRUE(rc == ERR_OK || rc == ERR_EOF);
+    return rd32(g_reply + 20);
+}
+
+TEST(cat_search_compares_dates_before_2000_as_signed) {
+    fixture_up("catsearchdate");
+    write_file("Old", "x");
+    char path[512];
+    host_path("Old", path, sizeof path);
+    struct timeval tv[2] = {{.tv_sec = 800000000}, {.tv_sec = 800000000}}; // 1995
+    ASSERT_EQ_INT(0, utimes(path, tv));
+    ASSERT_EQ_INT(1, (int)cat_search_modified(631152000 /* 1990 */, 1104537600 /* 2005 */));
+    ASSERT_EQ_INT(0, (int)cat_search_modified(978307200 /* 2001 */, 1893456000 /* 2030 */));
     fixture_down();
 }
 
@@ -2214,7 +2243,8 @@ TEST(get_srvr_parms_lists_every_volume) {
     put8(0);
     ASSERT_EQ_INT((int)ERR_OK, (int)call(OP_GET_SRVR_PARMS));
     // ServerTime(4) NumVols(1) then {VolFlags(1), Pascal name} per volume.
-    ASSERT_TRUE(rd32(g_reply) > 3029529600u); // an AFP timestamp, not Unix seconds
+    // An AFP timestamp (2000 epoch), not Unix seconds
+    ASSERT_TRUE(llabs((int64_t)(int32_t)rd32(g_reply) - ((int64_t)time(NULL) - 946684800)) < 86400);
     ASSERT_EQ_INT(2, (int)g_reply[4]);
     ASSERT_EQ_INT(0, (int)g_reply[5]); // no volume password, no config info
     ASSERT_EQ_INT(7, (int)g_reply[6]);
@@ -2424,9 +2454,14 @@ TEST(meta_hides_the_names_that_back_server_state) {
 }
 
 TEST(meta_time_conversions_round_trip) {
-    // The AFP epoch is 1904; a 2026 date is ~3.85e9 seconds from it.
+    // The AFP epoch is 2000 (Inside AppleTalk 13-21), signed: a 2026 date is
+    // positive, a 1995 one negative.
     uint32_t afp = afp_meta_time_from_unix(1776000000);
+    ASSERT_EQ_INT(1776000000 - 946684800, (int)(int32_t)afp);
     ASSERT_EQ_INT(1776000000, (int)afp_meta_time_to_unix(afp));
+    uint32_t old = afp_meta_time_from_unix(800000000); // 1995
+    ASSERT_TRUE((int32_t)old < 0);
+    ASSERT_EQ_INT(800000000, (int)afp_meta_time_to_unix(old));
     // The "never" sentinel maps to 0 so it can be handed to utimes().
     ASSERT_EQ_INT(0, (int)afp_meta_time_to_unix(AFP_DATE_NEVER));
 }
@@ -3857,6 +3892,55 @@ TEST(sidecars_and_the_volume_record_are_replaced_whole) {
     fixture_down();
 }
 
+// A volume record written counted from 1904 (before the 2000 epoch) is read
+// as such and rewritten; and the volume's creation date is recorded once, so
+// adding files to the root does not move it (it was the root's ctime).
+TEST(the_volume_record_migrates_and_keeps_its_creation_date) {
+    fixture_up("volrec");
+    char err[192];
+    char dir[600], rec[700];
+    snprintf(dir, sizeof dir, "%s/oldvol", g_root);
+    ASSERT_EQ_INT(0, mkdir(dir, 0755));
+    snprintf(rec, sizeof rec, "%s/%s", dir, AFP_CONTROL_DIR);
+    ASSERT_EQ_INT(0, mkdir(rec, 0755));
+    snprintf(rec, sizeof rec, "%s/%s/volume", dir, AFP_CONTROL_DIR);
+    // 'GSV1', backup date 2010-01-01 counted from 1904: 3029529600 + 315532800
+    uint8_t v1[8] = {'G', 'S', 'V', '1'};
+    uint32_t b1904 = 3029529600u + 315532800u;
+    v1[4] = (uint8_t)(b1904 >> 24), v1[5] = (uint8_t)(b1904 >> 16), v1[6] = (uint8_t)(b1904 >> 8),
+    v1[7] = (uint8_t)b1904;
+    FILE *f = fopen(rec, "wb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ_INT(8, (int)fwrite(v1, 1, 8, f));
+    fclose(f);
+    uint8_t got[12];
+    ASSERT_TRUE(atalk_afp_volume_add("OldVol", dir, err, sizeof err) >= 0);
+    ASSERT_EQ_INT(0, atalk_afp_volume_remove("OldVol", err, sizeof err));
+    f = fopen(rec, "rb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ_INT(12, (int)fread(got, 1, 12, f));
+    fclose(f);
+    ASSERT_EQ_INT(0, memcmp(got, "GSV2", 4)); // rewritten in the current form
+    ASSERT_EQ_INT(315532800, (int)rd32(got + 4)); // 2010-01-01, now from 2000
+    uint32_t created = rd32(got + 8);
+    ASSERT_TRUE(llabs((int64_t)(int32_t)created - ((int64_t)time(NULL) - 946684800)) < 86400);
+
+    // Re-added later, after a file appeared in the root: the same date.
+    char file[700];
+    snprintf(file, sizeof file, "%s/new", dir);
+    f = fopen(file, "wb");
+    ASSERT_TRUE(f != NULL);
+    fclose(f);
+    ASSERT_TRUE(atalk_afp_volume_add("OldVol", dir, err, sizeof err) >= 0);
+    ASSERT_EQ_INT(0, atalk_afp_volume_remove("OldVol", err, sizeof err));
+    f = fopen(rec, "rb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ_INT(12, (int)fread(got, 1, 12, f));
+    fclose(f);
+    ASSERT_EQ_INT((int)created, (int)rd32(got + 8));
+    fixture_down();
+}
+
 // --- a rename that cannot be published changes nothing ----------------------------
 
 // The server's new name is published before it is stored: a name another
@@ -4482,6 +4566,7 @@ int main(void) {
     RUN(vol_parms_report_real_sizes_and_dates);
     RUN(vol_parms_hold_an_afp20_session_below_1_gb);
     RUN(set_vol_parms_persists_the_backup_date);
+    RUN(the_volume_record_migrates_and_keeps_its_creation_date);
 
     RUN(set_parms_finds_finder_info_behind_every_preceding_bit);
     RUN(set_parms_round_trips_dates_and_write_through_mtime);
@@ -4508,6 +4593,7 @@ int main(void) {
     RUN(exchange_files_keeps_an_open_fork_pointed_at_its_bytes);
     RUN(cat_search_matches_on_name_and_resumes_from_cat_position);
     RUN(cat_search_partial_name_matches_several);
+    RUN(cat_search_compares_dates_before_2000_as_signed);
     RUN(cat_search_finds_files_never_listed);
     RUN(cat_search_parses_find_files_request);
     RUN(cat_search_rejects_criteria_it_cannot_serve);

@@ -19,16 +19,18 @@
 #ifndef GS_NETWORK_AFP_META_H
 #define GS_NETWORK_AFP_META_H
 
-#include "common.h" // MAC_EPOCH_UNIX_OFFSET
+#include "common.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
-// AFP timestamps count seconds from 1904-01-01 GMT (appletalk_server.md §1.7);
-// AppleDouble's DATES entry counts signed seconds from 2000-01-01 GMT.
-#define AFP_META_EPOCH_DELTA (MAC_EPOCH_UNIX_OFFSET + 946684800u) // 1904 -> 2000
+// AFP date-time values are signed seconds from 2000-01-01 GMT (Inside
+// AppleTalk 13-21; appletalk_server.md §1.7), as is AppleDouble's DATES
+// entry.  The client corrects for the server's clock, read with
+// FPGetSrvrParms, so every date the server sends must use the same epoch.
+#define AFP_EPOCH_UNIX_OFFSET 946684800 // 2000-01-01 in Unix seconds
 
 // "Never" in an AFP date field — what a real server reports for a backup date
 // that has never been set (appletalk_server.md, FPCreateFile details).
@@ -66,7 +68,7 @@
 // sidecar at all and must not grow one until something is actually set.
 typedef struct {
     bool has_dates;
-    uint32_t create_date; // AFP time (1904 epoch)
+    uint32_t create_date; // AFP time (signed, 2000 epoch)
     uint32_t modify_date;
     uint32_t backup_date;
     uint32_t access_date;

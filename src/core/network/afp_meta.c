@@ -28,46 +28,36 @@
 
 // --- time conversions ------------------------------------------------------
 
-// Host (Unix) seconds -> AFP time, clamped into the 32-bit wire field.
+// Host (Unix) seconds -> AFP time: signed seconds from 2000-01-01 GMT,
+// clamped into the 32-bit wire field.  The bottom value is the "never"
+// sentinel, so a real date stops one above it.
 uint32_t afp_meta_time_from_unix(int64_t unix_secs) {
-    int64_t v = unix_to_mac64(unix_secs);
-    if (v < 0)
-        return 0;
-    if (v > (int64_t)UINT32_MAX)
-        return UINT32_MAX;
-    return (uint32_t)v;
+    int64_t v = unix_secs - AFP_EPOCH_UNIX_OFFSET;
+    if (v <= INT32_MIN)
+        v = (int64_t)INT32_MIN + 1;
+    if (v > INT32_MAX)
+        v = INT32_MAX;
+    return (uint32_t)(int32_t)v;
 }
 
 // AFP time -> host (Unix) seconds.  AFP_DATE_NEVER maps to 0 so a caller can
-// pass it straight to utimes() without inventing a date in 2040.
+// pass it straight to utimes() without inventing a date in 1931.
 int64_t afp_meta_time_to_unix(uint32_t afp_secs) {
     if (afp_secs == AFP_DATE_NEVER)
         return 0;
-    return mac_to_unix64(afp_secs);
+    return (int64_t)(int32_t)afp_secs + AFP_EPOCH_UNIX_OFFSET;
 }
 
-// AFP time (1904 epoch) -> AppleDouble DATES entry (signed secs from 2000).
+// AFP time -> AppleDouble DATES entry.  Both count signed seconds from 2000,
+// and AFP's "never" ($80000000) is AppleDouble's "unknown" (INT32_MIN): the
+// same bits.
 static int32_t ad_date_from_afp(uint32_t afp_secs) {
-    if (afp_secs == AFP_DATE_NEVER)
-        return INT32_MIN; // the AppleDouble "unknown" sentinel
-    int64_t v = (int64_t)afp_secs - (int64_t)AFP_META_EPOCH_DELTA;
-    if (v < INT32_MIN)
-        return INT32_MIN;
-    if (v > INT32_MAX)
-        return INT32_MAX;
-    return (int32_t)v;
+    return (int32_t)afp_secs;
 }
 
 // AppleDouble DATES entry -> AFP time.
 static uint32_t afp_date_from_ad(int32_t ad_secs) {
-    if (ad_secs == INT32_MIN)
-        return AFP_DATE_NEVER;
-    int64_t v = (int64_t)ad_secs + (int64_t)AFP_META_EPOCH_DELTA;
-    if (v < 0)
-        return 0;
-    if (v > (int64_t)UINT32_MAX)
-        return UINT32_MAX;
-    return (uint32_t)v;
+    return (uint32_t)ad_secs;
 }
 
 // --- sidecar path ----------------------------------------------------------

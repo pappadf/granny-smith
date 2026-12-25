@@ -98,6 +98,10 @@ typedef struct {
     afp_catalog_t *catalog;
     afp_desktop_t *desktop;
     uint32_t backup_date; // AFP time, persisted in .gs-afp/volume
+    // Set once, when the volume record is first written, and kept there: a
+    // Mac knows a volume by name and creation date, so it must not move
+    // (the root folder's ctime changed with every file added to it).
+    uint32_t create_date;
     uint32_t mutations; // bumped by every catalog-visible change (enum snapshots)
     // Sessions that have this volume open (FPOpenVol), and its desktop
     // database (FPOpenDT).  A volume ID or DTRefNum is served only to a

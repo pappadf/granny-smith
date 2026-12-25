@@ -799,7 +799,7 @@ int afp_write_vol_param_block(vol_t *v, uint16_t *bitmap_ptr, uint8_t *out, int 
         p += 2;
     }
     if (bitmap & 0x0004) {
-        WR_BE32(&out[p], have_root ? afp_unix_time_to_afp(root_st.st_ctime) : 0);
+        WR_BE32(&out[p], v->create_date); // recorded once (afp_volume.c), not the root's ctime
         p += 4;
     }
     if (bitmap & 0x0008) {
@@ -807,7 +807,7 @@ int afp_write_vol_param_block(vol_t *v, uint16_t *bitmap_ptr, uint8_t *out, int 
         p += 4;
     }
     if (bitmap & 0x0010) {
-        WR_BE32(&out[p], v->backup_date ? v->backup_date : AFP_DATE_NEVER);
+        WR_BE32(&out[p], v->backup_date);
         p += 4;
     }
     if (bitmap & 0x0020) {
