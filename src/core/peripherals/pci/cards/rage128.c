@@ -438,7 +438,10 @@ static uint32_t r128_reg_read(rage128_t *r, uint32_t off, bool peek) {
     case R_GEN_INT_STATUS:
         return r->reg[off / 4] & INT_STATUS_MASK;
     case R_CRTC_STATUS:
-        return (r->reg[off / 4] & CRTC_VBLANK_SAVE) | (r128_in_vblank(r) ? CRTC_VBLANK_CUR : 0u);
+        // Bit 2 CRTC_VLINE_SYNC (1 = odd scan line) and bit 3 CRTC_FRAME
+        // (1 = odd frame) are live, read-only (RRG ch. 6).
+        return (r->reg[off / 4] & CRTC_VBLANK_SAVE) | (r128_in_vblank(r) ? CRTC_VBLANK_CUR : 0u) |
+               ((r128_scanline(r, NULL) & 1u) << 2) | ((r->reg[R_CRTC_CRNT_FRAME / 4] & 1u) << 3);
     case R_CRTC_OFFSET:
     case R_CRTC_OFFSET_CNTL:
         return (r->reg[off / 4] & ~CRTC_GUI_TRIG_OFFSET) | (r->flip_pending ? CRTC_GUI_TRIG_OFFSET : 0u);
@@ -461,7 +464,11 @@ static uint32_t r128_reg_read(rage128_t *r, uint32_t off, bool peek) {
         uint8_t i = r->pal_r;
         if (!peek)
             r->pal_r++;
-        return ((uint32_t)r->clut[i][0] << 16) | ((uint32_t)r->clut[i][1] << 8) | r->clut[i][2];
+        // In 6-bit mode reads shift the 8-bit entry down two bits, as
+        // writes shift it up (RRG, DAC_CNTL.DAC_8BIT_EN).
+        uint32_t sh = (r->reg[R_DAC_CNTL / 4] & DAC_8BIT_EN) ? 0u : 2u;
+        return ((uint32_t)(r->clut[i][0] >> sh) << 16) | ((uint32_t)(r->clut[i][1] >> sh) << 8) |
+               (uint32_t)(r->clut[i][2] >> sh);
     }
     case R_CONFIG_CNTL:
         return r->reg[off / 4] & CONFIG_CNTL_WMASK; // CFG_ATI_REV_ID reads 0
@@ -554,6 +561,8 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
         if (value & mask & CRTC_VBLANK_SAVE)
             *p &= ~CRTC_VBLANK_SAVE;
         return;
+    case R_CRTC_CRNT_FRAME:
+        return; // the frame counter's only field is read-only (RRG ch. 6)
     case R_GPIO_MONID:
         *p = merged & 0x0F0F000Fu;
         r128_ddc_step(r);
@@ -635,6 +644,8 @@ static void r128_reg_write(rage128_t *r, uint32_t off, uint32_t value, uint32_t 
     case R_CRTC_OFFSET_CNTL:
     case R_CRTC_PITCH:
     case R_DAC_CNTL:
+        if (off == R_CRTC_GEN_CNTL || off == R_DAC_CNTL)
+            r->clut_dirty = true; // DAC_MASK and whether it applies
         r128_update(r);
         break;
     default:
@@ -831,9 +842,12 @@ static uint32_t r128_bytes_per_pixel(uint32_t pix) {
 }
 
 static void r128_refresh_clut(rage128_t *r) {
-    uint8_t mask = (uint8_t)(r->reg[R_DAC_CNTL / 4] >> 24);
+    // DAC_MASK gates the index bits before the lookup, but "only has an
+    // effect in VGA emulation modes (CRTC_EXT_DISP_EN=0), not for VESA modes
+    // or extended display modes" (RRG, DAC_CNTL) — and the model scans out
+    // only extended modes.
+    uint8_t mask = (r->reg[R_CRTC_GEN_CNTL / 4] & CRTC_EXT_DISP_EN) ? 0xFFu : (uint8_t)(r->reg[R_DAC_CNTL / 4] >> 24);
     for (uint32_t i = 0; i < 256; i++) {
-        // DAC_MASK gates the index bits before the lookup.
         uint32_t j = i & mask;
         r->clut_view[i] = (rgba8_t){.r = r->clut[j][0], .g = r->clut[j][1], .b = r->clut[j][2], .a = 255};
     }

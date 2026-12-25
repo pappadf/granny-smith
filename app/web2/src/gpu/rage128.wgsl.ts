@@ -410,7 +410,9 @@ fn shade(in: VOut) -> Shaded {
     if ((u.tex_cntl & TC_CHROMA_KEY) != 0u) {
       let fnc = (u.misc >> 30u) & 3u;
       let eq = ((raw0 ^ u.key) & u.key_mask) == 0u;
-      let draw = fnc == 1u || (fnc == 2u && !eq) || (fnc == 3u && eq);
+      // CLR_CMP_FCN_3D: 0 always writes, 1 never, 2 writes if the texel
+      // equals the key, 3 if it differs (a true comparison suppresses).
+      let draw = fnc == 0u || (fnc == 2u && eq) || (fnc == 3u && !eq);
       if (!draw) { discard; }
     }
     if ((u.tex_cntl & TC_AMASK) != 0u && (tex[0].a & 1) == 0) { discard; }

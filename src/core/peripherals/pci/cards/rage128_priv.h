@@ -372,7 +372,7 @@ typedef struct rage128 {
         uint64_t flips; // CRTC_OFFSET changes that took effect
         uint64_t prims3d, blits, packets; // the counters at the last report
         double ms3d, ms2d, ms_scan; // host time drawing in 3D, 2D and preparing scanout since the last report
-        uint32_t timed_batches; // 3D batches seen; every 16th is timed (ms3d)
+        uint32_t timed_batches; // 3D batches seen; every 256th is timed, scaled by 256 (ms3d)
         double since_ms; // when the last report was
     } diag;
 
@@ -393,6 +393,30 @@ typedef struct rage128 {
 // land 16 MB lower.  vram_size is a power of two (16 or 32 MB).
 static inline uint32_t r128_vram_wrap(const rage128_t *r, uint32_t a) {
     return a & (r->vram_size - 1u);
+}
+
+// Bytes per pixel of a datapath type (DP_DATATYPE / DST_TYPE codes, the
+// SDK's pixel-size table), or 0 for a code that is no pixel format.  The
+// one table the 2D engine, the CCE's packet sizing and the 3D engine
+// share (the 3D engine draws every one of them but packed 24 bpp).
+static inline uint32_t r128_datatype_bytes(uint32_t dt) {
+    switch (dt) {
+    case 2: // 8 bpp pseudo-colour
+    case 7: // 8 bpp RGB 3-3-2
+    case 8: // Y8
+    case 9: // RGB8 greyscale
+        return 1;
+    case 3: // 1-5-5-5
+    case 4: // 5-6-5
+    case 15: // 4-4-4-4
+        return 2;
+    case 5: // packed 24 bpp
+        return 3;
+    case 6: // 8-8-8-8
+        return 4;
+    default:
+        return 0;
+    }
 }
 
 // Every VRAM access that is not the GPU's own goes through here: the CPU

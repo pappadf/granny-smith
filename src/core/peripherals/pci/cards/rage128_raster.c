@@ -50,6 +50,7 @@
 #include "platform_clock.h"
 #include "rage128_gpu.h"
 #include "rage128_raster_priv.h"
+#include "raster_float.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -73,6 +74,8 @@ static float f32(uint32_t v) {
     memcpy(&f, &v, sizeof(f));
     return isfinite(f) ? f : 0.0f;
 }
+
+static inline col_t unpack_argb(uint32_t v);
 
 uint32_t r128_3d_vertex_dwords(uint32_t fmt) {
     uint32_t n = 3; // X, Y, Z
@@ -145,23 +148,10 @@ void r128_3d_vertex_decode(uint32_t fmt, const uint32_t *d, r128_vertex_t *v) {
     v->rhw2 = (fmt & VCF_RHW2) ? f32(d[i++]) : v->rhw;
 }
 
-// Bytes per pixel of a colour-buffer datatype the 3D engine writes, or 0.
+// Bytes per pixel of a colour-buffer datatype the 3D engine writes, or 0:
+// every pixel format but packed 24 bpp.
 static uint32_t dst_bytes(uint32_t type) {
-    switch (type) {
-    case 2:
-    case 7:
-    case 8:
-    case 9:
-        return 1;
-    case 3:
-    case 4:
-    case 15:
-        return 2;
-    case 6:
-        return 4;
-    default:
-        return 0;
-    }
+    return type == 5u ? 0u : r128_datatype_bytes(type);
 }
 
 static int32_t s14(uint32_t v) {
@@ -206,7 +196,7 @@ static void tex_gather(rage128_t *r, tex_unit_t *u, bool on, uint32_t cntl_reg, 
     bool mip = !(u->cntl & TX_MIP_DIS) && TX_MIN_FN(u->cntl) >= MIN_NEAREST_MIP;
     for (uint32_t i = 0; i < 11; i++) {
         u->off[i] = gather_reg(r, off_reg + 4u * i);
-        if (!(u->off[i] & 0x2000000u)) // VRAM, not AGP: wraps onto the memory fitted
+        if (!(u->off[i] & R128_AGP_SPACE)) // VRAM, not AGP: wraps onto the memory fitted
             u->off[i] = (u->off[i] & ~0x1FFFFFFu) | r128_vram_wrap(r, u->off[i] & 0x1FFFFFFu);
         if ((u->off[i] & 0xC0000000u) && i <= top && (mip || i == top))
             tell_once(r, TOLD_TILED, "a tiled texture, surface or Z buffer is addressed linearly");
@@ -214,6 +204,7 @@ static void tex_gather(rage128_t *r, tex_unit_t *u, bool on, uint32_t cntl_reg, 
     u->border = gather_reg(r, border_reg);
     u->persp = !(u->cntl & TX_PERSP_DIS);
     u->premult = (gather_reg(r, R_SETUP_CNTL) & SU_ST_PREMULT) != 0;
+    r128_tex_levels(u);
 }
 
 static bool gather(rage128_t *r, st_t *s) {
@@ -230,18 +221,22 @@ static bool gather(rage128_t *r, st_t *s) {
         tell_once(r, TOLD_FORMAT, "a colour buffer format the 3D engine does not write — primitive dropped");
         return false;
     }
-    s->dst_base = r128_vram_wrap(r, gather_reg(r, R_DST_OFFSET) & 0x3FFFFF0u);
-    s->dst_stride = (gather_reg(r, R_DST_PITCH) & 0x3FFu) * 8u * s->dst_bpp;
-    r->diag.dst3d = gather_reg(r, R_DST_OFFSET) & 0x3FFFFF0u; // as the driver placed it, before wrapping
-    if (s->dst_base & 0x2000000u) {
+    // The AGP bit is tested on the register as written: the VRAM wrap
+    // below removes it.
+    uint32_t dst_off = gather_reg(r, R_DST_OFFSET) & 0x3FFFFF0u;
+    r->diag.dst3d = dst_off; // as the driver placed it, before wrapping
+    if (dst_off & R128_AGP_SPACE) {
         tell_once(r, TOLD_AGP_DST, "a colour buffer in AGP space is not drawn");
         return false;
     }
+    s->dst_base = r128_vram_wrap(r, dst_off);
+    s->dst_stride = (gather_reg(r, R_DST_PITCH) & 0x3FFu) * 8u * s->dst_bpp;
     s->sc_l = s14(gather_reg(r, R_SC_LEFT));
     s->sc_r = s14(gather_reg(r, R_SC_RIGHT));
     s->sc_t = s14(gather_reg(r, R_SC_TOP));
     s->sc_b = s14(gather_reg(r, R_SC_BOTTOM));
     s->aux_cntl = gather_reg(r, R_AUX_SC_CNTL);
+    s->aux_scissor = (s->aux_cntl & 0x15u) != 0; // any of the three enables
     for (int k = 0; k < 3; k++)
         for (int e = 0; e < 4; e++)
             s->aux[k][e] = s14(gather_reg(r, R_AUX1_SC_LEFT + 16u * (uint32_t)k + 4u * (uint32_t)e));
@@ -266,11 +261,18 @@ static bool gather(rage128_t *r, st_t *s) {
         s->z_bytes = 4, s->z_max = 0xFFFFFFFFu;
         break;
     }
-    s->z_base = r128_vram_wrap(r, gather_reg(r, R_Z_OFFSET_C) & 0x3FFFFF0u);
-    r->diag.z3d = gather_reg(r, R_Z_OFFSET_C) & 0x3FFFFF0u;
+    uint32_t z_off = gather_reg(r, R_Z_OFFSET_C) & 0x3FFFFF0u;
+    r->diag.z3d = z_off;
+    if (z_off & R128_AGP_SPACE) {
+        tell_once(r, TOLD_AGP_Z, "a Z buffer in AGP space is not drawn");
+        return false;
+    }
+    s->z_base = r128_vram_wrap(r, z_off);
     s->z_stride = (gather_reg(r, R_Z_PITCH_C) & 0x3FFu) * 8u * s->z_bytes;
     s->fog_color = gather_reg(r, R_FOG_COLOR_C);
     s->constant = gather_reg(r, R_CONSTANT_COLOR_C);
+    s->constant_c = unpack_argb(s->constant);
+    s->fog_c = unpack_argb(s->fog_color);
     s->key = gather_reg(r, R_TEX_CLR_CMP_CLR);
     s->key_mask = gather_reg(r, R_TEX_CLR_CMP_MSK);
     memcpy(s->fog_table, r->fog_table, sizeof(s->fog_table));
@@ -340,10 +342,6 @@ static bool gather_cached(rage128_t *r, st_t *s) {
 // Channel arithmetic
 // ============================================================
 
-typedef struct col {
-    int32_t c[4]; // R, G, B, A, 0..255
-} col_t;
-
 static int32_t clamp255(int32_t v) {
     return v < 0 ? 0 : v > 255 ? 255 : v;
 }
@@ -352,7 +350,7 @@ static int32_t mul255(int32_t a, int32_t b) {
     return (a * b + 127) / 255;
 }
 
-static col_t unpack_argb(uint32_t v) {
+static inline col_t unpack_argb(uint32_t v) {
     col_t c = {
         {(int32_t)((v >> 16) & 0xFFu), (int32_t)((v >> 8) & 0xFFu), (int32_t)(v & 0xFFu), (int32_t)(v >> 24)}
     };
@@ -387,31 +385,29 @@ uint32_t r128_3d_texel_bits(uint32_t fmt) {
     }
 }
 
-static uint32_t texel_bits(uint32_t fmt) {
-    return r128_3d_texel_bits(fmt);
-}
-
-static inline __attribute__((always_inline)) uint32_t mem_read(st_t *s, uint32_t addr, uint32_t bytes) {
-    rage128_t *r = s->r;
-    if (!(addr & 0x2000000u)) {
-        if (addr + bytes > r->vram_size)
-            return 0;
-        r128_vram_access(r, addr, bytes, false);
-        const uint8_t *p = r->vram + addr;
-        if (bytes == 2)
-            return RD_LE16(p);
-        if (bytes == 1)
-            return p[0];
-        uint32_t v = 0;
-        for (uint32_t i = 0; i < bytes; i++)
-            v |= (uint32_t)p[i] << (8u * i);
-        return v;
+// The per-map table and decoded fields of a texture unit (tex_unit_t's
+// derived block), shared with the GPU upload.
+void r128_tex_levels(tex_unit_t *u) {
+    u->bits = r128_3d_texel_bits(u->fmt);
+    u->minf = TX_MIN_FN(u->cntl);
+    u->magf = TX_MAG_FN(u->cntl);
+    u->wrap_s = TX_CLAMP_S(u->cntl);
+    u->wrap_t = TX_CLAMP_T(u->cntl);
+    u->mip = !(u->cntl & TX_MIP_DIS) && u->minf >= MIN_NEAREST_MIP;
+    u->min_linear = u->minf == MIN_LINEAR || u->minf == MIN_LINEAR_MIP || u->minf == MIN_TRILINEAR;
+    for (uint32_t lev = 0; lev < 11u; lev++) {
+        // PRIM_TEX_0 holds the smallest map: register n is the map whose
+        // largest side is 2^(TEX_MIN_SIZE + n) (the CCE supplement; Mesa's
+        // uploads agree, the SDK's chapter 6 does not).
+        int32_t idx = (int32_t)(u->lsize - u->lmin) - (int32_t)lev;
+        if (idx < 0)
+            idx = 0;
+        if (idx > 10)
+            idx = 10;
+        u->lev_base[lev] = u->off[idx] & 0x3FFFFFFu;
+        u->lev_lw[lev] = (uint8_t)(u->lpitch > lev ? u->lpitch - lev : 0);
+        u->lev_lh[lev] = (uint8_t)(u->lheight > lev ? u->lheight - lev : 0);
     }
-    // A texture in AGP space: through the GART, a dword at a time.
-    uint32_t w;
-    if (!r128_card_read(r, addr & ~3u, &w, 1))
-        return 0;
-    return (w >> (8u * (addr & 3u))) & (bytes >= 4 ? 0xFFFFFFFFu : ((1u << (8u * bytes)) - 1u));
 }
 
 static inline __attribute__((always_inline)) uint32_t texel_argb(rage128_t *r, uint32_t fmt, uint32_t v, bool aen);
@@ -420,21 +416,7 @@ static inline __attribute__((always_inline)) uint32_t texel_argb(rage128_t *r, u
 // its raw value for the colour key.
 static inline __attribute__((always_inline)) uint32_t texel(st_t *s, const tex_unit_t *u, uint32_t lev, uint32_t tx,
                                                             uint32_t ty, uint32_t *raw) {
-    uint32_t lw = u->lpitch > lev ? u->lpitch - lev : 0;
-    uint32_t bits = texel_bits(u->fmt);
-    // PRIM_TEX_0 holds the smallest map: register n is the map whose
-    // largest side is 2^(TEX_MIN_SIZE + n) (the CCE supplement; Mesa's
-    // uploads agree, the SDK's chapter 6 does not).
-    int32_t idx = (int32_t)(u->lsize - u->lmin) - (int32_t)lev;
-    if (idx < 0)
-        idx = 0;
-    if (idx > 10)
-        idx = 10;
-    uint32_t base = u->off[idx] & 0x3FFFFFFu;
-    uint32_t bit = (ty * (1u << lw) + tx) * bits;
-    uint32_t v = bits ? mem_read(s, base + bit / 8u, bits >= 8 ? bits / 8u : 1u) : 0;
-    if (bits == 4)
-        v = (v >> ((bit & 4u) ? 4 : 0)) & 0xFu;
+    uint32_t v = r128_tex_raw(s->r, u, lev, tx, ty, true);
     *raw = v;
     return texel_argb(s->r, u->fmt, v, (s->scale & S3_TEX_MAP_AEN) != 0);
 }
@@ -508,9 +490,9 @@ static inline int32_t wrap(int32_t i, uint32_t size, uint32_t mode) {
 
 static inline __attribute__((always_inline)) uint32_t fetch(st_t *s, const tex_unit_t *u, uint32_t lev, int32_t x,
                                                             int32_t y, uint32_t *raw) {
-    uint32_t w = 1u << (u->lpitch > lev ? u->lpitch - lev : 0);
-    uint32_t h = 1u << (u->lheight > lev ? u->lheight - lev : 0);
-    int32_t tx = wrap(x, w, TX_CLAMP_S(u->cntl)), ty = wrap(y, h, TX_CLAMP_T(u->cntl));
+    uint32_t w = 1u << u->lev_lw[lev];
+    uint32_t h = 1u << u->lev_lh[lev];
+    int32_t tx = wrap(x, w, u->wrap_s), ty = wrap(y, h, u->wrap_t);
     if (tx < 0 || ty < 0) {
         *raw = 0;
         return u->border;
@@ -530,14 +512,16 @@ static inline uint32_t lerp_argb(uint32_t a, uint32_t b, uint32_t f) { // f in 0
 // One map, nearest or bilinear, at (s, t) in [0,1] units of the map.
 static uint32_t sample_level(st_t *s, const tex_unit_t *u, uint32_t lev, double sc, double tc, bool linear,
                              uint32_t *raw) {
-    double w = (double)(1u << (u->lpitch > lev ? u->lpitch - lev : 0));
-    double h = (double)(1u << (u->lheight > lev ? u->lheight - lev : 0));
+    double w = (double)(1u << u->lev_lw[lev]);
+    double h = (double)(1u << u->lev_lh[lev]);
     double uu = sc * w, vv = tc * h;
+    // (Guest coordinates over a near-zero W reach any magnitude: the
+    // conversions saturate rather than overflow.)
     if (!linear)
-        return fetch(s, u, lev, (int32_t)floor(uu), (int32_t)floor(vv), raw);
+        return fetch(s, u, lev, raster_f2i32(floor(uu)), raster_f2i32(floor(vv)), raw);
     uu -= 0.5, vv -= 0.5;
     double fu = floor(uu), fv = floor(vv);
-    int32_t x0 = (int32_t)fu, y0 = (int32_t)fv;
+    int32_t x0 = raster_f2i32(fu), y0 = raster_f2i32(fv);
     uint32_t wx = (uint32_t)((uu - fu) * 256.0), wy = (uint32_t)((vv - fv) * 256.0);
     uint32_t r0, r1, r2, r3;
     uint32_t t00 = fetch(s, u, lev, x0, y0, &r0), t10 = fetch(s, u, lev, x0 + 1, y0, &r1);
@@ -549,23 +533,21 @@ static uint32_t sample_level(st_t *s, const tex_unit_t *u, uint32_t lev, double 
 // The unit's filtered texel at (s, t) with level-of-detail `lod` (log2 of
 // the texel step on the largest map, LOD_BIAS already applied).
 static uint32_t sample(st_t *s, const tex_unit_t *u, double sc, double tc, double lod, uint32_t *raw) {
-    uint32_t minf = TX_MIN_FN(u->cntl), magf = TX_MAG_FN(u->cntl);
-    bool mip = !(u->cntl & TX_MIP_DIS) && minf >= MIN_NEAREST_MIP;
-    if (lod <= 0.0 || u->lsize == u->lmin || !mip) {
-        bool linear =
-            lod <= 0.0 ? (magf & 1u) != 0 : (minf == MIN_LINEAR || minf == MIN_LINEAR_MIP || minf == MIN_TRILINEAR);
+    uint32_t minf = u->minf;
+    if (lod <= 0.0 || u->lsize == u->lmin || !u->mip) {
+        bool linear = lod <= 0.0 ? (u->magf & 1u) != 0 : u->min_linear;
         return sample_level(s, u, 0, sc, tc, linear, raw);
     }
     uint32_t top = u->lsize - u->lmin;
     bool linear = minf == MIN_LINEAR_MIP || minf == MIN_TRILINEAR;
     if (minf == MIN_NEAREST_MIP || minf == MIN_LINEAR_MIP) {
-        uint32_t lev = (uint32_t)floor(lod + 0.5);
+        uint32_t lev = raster_f2u32(floor(lod + 0.5));
         if (lev > top)
             lev = top;
         return sample_level(s, u, lev, sc, tc, linear, raw);
     }
     // Between two maps.
-    uint32_t lev = (uint32_t)floor(lod);
+    uint32_t lev = raster_f2u32(floor(lod));
     if (lev >= top)
         return sample_level(s, u, top, sc, tc, linear, raw);
     uint32_t f = (uint32_t)((lod - floor(lod)) * 256.0);
@@ -624,7 +606,7 @@ static inline __attribute__((always_inline)) int32_t comb(uint32_t fn, int32_t a
 // the interpolated diffuse colour.
 static inline __attribute__((always_inline)) col_t stage(const st_t *s, const tex_unit_t *u, bool secondary, col_t tex,
                                                          col_t prev, col_t diff) {
-    col_t cc = unpack_argb(s->constant), out;
+    col_t cc = s->constant_c, out;
     uint32_t w = u->comb;
     uint32_t fn = w & 0xFu, cf = (w >> 4) & 0xFu, inf = (w >> 10) & 0xFu;
     uint32_t fa = (w >> 14) & 0xFu, af = (w >> 18) & 0xFu, ina = (w >> 25) & 7u;
@@ -686,12 +668,23 @@ static inline __attribute__((always_inline)) col_t stage(const st_t *s, const te
 // The colour buffer
 // ============================================================
 
-static uint32_t dst_read(const st_t *s, uint32_t at) {
+static inline uint32_t dst_read(const st_t *s, uint32_t at) {
     r128_vram_access(s->r, at, s->dst_bpp, false);
-    uint32_t v = 0;
-    for (uint32_t i = 0; i < s->dst_bpp; i++)
-        v |= (uint32_t)s->r->vram[at + i] << (8u * i);
-    return v;
+    const uint8_t *p = s->r->vram + at;
+    switch (s->dst_bpp) { // the pixel in one access per width
+    case 1:
+        return p[0];
+    case 2:
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+    case 4:
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    default: {
+        uint32_t v = 0;
+        for (uint32_t i = 0; i < s->dst_bpp; i++)
+            v |= (uint32_t)p[i] << (8u * i);
+        return v;
+    }
+    }
 }
 
 static col_t dst_unpack(const st_t *s, uint32_t v) {
@@ -794,6 +787,8 @@ typedef struct frag {
 static bool scissored(const st_t *s, int32_t x, int32_t y) {
     if (x < s->sc_l || x > s->sc_r || y < s->sc_t || y > s->sc_b)
         return true;
+    if (!s->aux_scissor)
+        return false;
     uint32_t ac = s->aux_cntl;
     bool any_add = false, in_add = false;
     for (int k = 0; k < 3; k++) {
@@ -902,9 +897,9 @@ static void shade(st_t *s, int32_t x, int32_t y, const frag_t *f) {
         return; // polygon stipple
     col_t diff, spec;
     for (int k = 0; k < 4; k++)
-        diff.c[k] = clamp255((int32_t)f->c[k]);
+        diff.c[k] = clamp255(raster_f2i32(f->c[k]));
     for (int k = 0; k < 3; k++)
-        spec.c[k] = clamp255((int32_t)f->spec[k]);
+        spec.c[k] = clamp255(raster_f2i32(f->spec[k]));
     spec.c[3] = 0;
     col_t c = diff;
     uint32_t raw0 = 0;
@@ -923,16 +918,21 @@ static void shade(st_t *s, int32_t x, int32_t y, const frag_t *f) {
             c = stage(s, &s->t[1], true, tex[1], c, diff);
         // Texture lighting: the combined colour against the interpolated one.
         uint32_t lf = TC_LIGHT_FN(s->tex_cntl), la = TC_ALIGHT(s->tex_cntl);
-        col_t cc = unpack_argb(s->constant), lit;
+        col_t cc = s->constant_c, lit;
         for (int k = 0; k < 3; k++)
             lit.c[k] = comb(lf, c.c[k], diff.c[k], c.c[k], diff.c[3], tex[0].c[3], cc.c[3], c.c[3], cc.c[k]);
         lit.c[3] = comb(la, c.c[3], diff.c[3], c.c[3], diff.c[3], tex[0].c[3], cc.c[3], c.c[3], cc.c[3]);
         c = lit;
         // The colour key and the alpha mask (texel-level kills).
         if (s->tex_cntl & TC_CHROMA_KEY) {
+            // CLR_CMP_FCN_3D (SDK, MISC_3D_STATE_CNTL_REG): 0 "False",
+            // always write; 1 "True", never write; 2 "Texel !=
+            // CLR_CMP_CLR_3D", write if the texel EQUALS the key; 3
+            // "Texel =", write if it differs — a true comparison
+            // suppresses the pixel, ATI's 2D convention too.
             uint32_t fn = MISC_CLR_CMP_FN(s->misc);
             bool eq = ((raw0 ^ s->key) & s->key_mask) == 0;
-            bool draw = fn == 1 || (fn == 2 && !eq) || (fn == 3 && eq);
+            bool draw = fn == 0 || (fn == 2 && eq) || (fn == 3 && !eq);
             if (!draw)
                 return;
         }
@@ -945,10 +945,10 @@ static void shade(st_t *s, int32_t x, int32_t y, const frag_t *f) {
     if (s->tex_cntl & TC_FOG_EN) {
         int32_t ff;
         if (s->misc & MISC_FOG_TABLE)
-            ff = s->fog_table[(uint32_t)(f->z * 255.0) & 0xFFu];
+            ff = s->fog_table[(uint32_t)raster_f2i64(f->z * 255.0) & 0xFFu];
         else
-            ff = clamp255((int32_t)f->fog);
-        col_t fc = unpack_argb(s->fog_color);
+            ff = clamp255(raster_f2i32(f->fog));
+        col_t fc = s->fog_c;
         for (int k = 0; k < 3; k++)
             c.c[k] = clamp255(mul255(c.c[k], ff) + mul255(fc.c[k], 255 - ff));
     }
@@ -965,7 +965,9 @@ static void shade(st_t *s, int32_t x, int32_t y, const frag_t *f) {
         uint32_t zw = 0;
         for (uint32_t i = 0; i < s->z_bytes; i++)
             zw |= (uint32_t)r->vram[zat + i] << (8u * i);
-        uint64_t zsrc = (uint64_t)(f->z <= 0.0 ? 0.0 : f->z >= 1.0 ? (double)s->z_max : f->z * (double)s->z_max);
+        uint64_t zsrc = (uint64_t)(!(f->z > 0.0) ? 0.0
+                                   : f->z >= 1.0 ? (double)s->z_max
+                                                 : f->z * (double)s->z_max); // NaN -> 0
         uint64_t zdst = s->z_max == 0xFFFFFFu ? (zw & 0xFFFFFFu) : zw;
         bool zpass = !z_en || cmp_op(ZS_Z_TEST(s->zs), zsrc, zdst);
         uint32_t nw = zw;
@@ -1026,8 +1028,14 @@ static void shade(st_t *s, int32_t x, int32_t y, const frag_t *f) {
     }
     v = (v & s->write_mask) | (old & ~s->write_mask);
     r128_vram_access(r, at, s->dst_bpp, true);
-    for (uint32_t i = 0; i < s->dst_bpp; i++)
-        r->vram[at + i] = (uint8_t)(v >> (8u * i));
+    uint8_t *p = r->vram + at;
+    if (s->dst_bpp == 2) {
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)(v >> 8);
+    } else {
+        for (uint32_t i = 0; i < s->dst_bpp; i++)
+            p[i] = (uint8_t)(v >> (8u * i));
+    }
 }
 
 // ============================================================
@@ -1051,7 +1059,7 @@ static void prepare(const st_t *s, const r128_vertex_t *v, const r128_vertex_t *
         o->a[A_SR + k] = cv->spec[k];
     o->a[A_FOG] = v->fog;
     if (FPU_COLOR_FN(s->fpu) == COLOR_FN_SOLID) {
-        col_t cc = unpack_argb(s->constant);
+        col_t cc = s->constant_c;
         for (int k = 0; k < 4; k++)
             o->a[A_R + k] = cc.c[k];
     }
@@ -1128,18 +1136,46 @@ static void draw_point(st_t *s, const svtx_t *v) {
     for (int i = 0; i < A_COUNT; i++)
         p[i] = (plane_t){v->a[i], 0.0, 0.0};
     frag_t f;
-    int32_t x = (int32_t)floor(v->x), y = (int32_t)floor(v->y);
+    int32_t x = raster_f2i32(floor(v->x)), y = raster_f2i32(floor(v->y));
     make_frag(s, p, v->x, v->y, &f);
     shade(s, x, y, &f);
+}
+
+// Clip the parameter range [*i0, *i1) of a line stepped as a + d*(i/n)
+// to the pixels whose rounded coordinate lies in [lo, hi] on one axis —
+// one pixel of slack each way, the per-pixel scissor test settling the
+// edges.  False when nothing of it is inside.
+static bool clip_axis(double a, double d, int32_t lo, int32_t hi, int32_t n, int32_t *i0, int32_t *i1) {
+    double l = (double)lo - 0.5, h = (double)hi + 0.5; // rounding to the pixel
+    if (d == 0.0)
+        return a >= l && a < h;
+    double t0 = (l - a) / d, t1 = (h - a) / d;
+    if (t0 > t1) {
+        double t = t0;
+        t0 = t1;
+        t1 = t;
+    }
+    double f0 = floor(t0 * (double)n) - 1.0, f1 = ceil(t1 * (double)n) + 2.0;
+    int32_t j0 = f0 <= 0.0 ? 0 : raster_f2i32(f0), j1 = raster_f2i32(f1);
+    if (j0 > *i0)
+        *i0 = j0;
+    if (j1 < *i1)
+        *i1 = j1;
+    return *i0 < *i1;
 }
 
 static void draw_line(st_t *s, const svtx_t *a, const svtx_t *b) {
     double dx = b->x - a->x, dy = b->y - a->y;
     double len = fmax(fabs(dx), fabs(dy));
-    int32_t n = (int32_t)floor(len + 0.5);
+    int32_t n = raster_f2i32(floor(len + 0.5));
     if (n <= 0)
         return;
-    for (int32_t i = 0; i < n; i++) {
+    // Only the stretch inside the scissor box is walked: a guest line of
+    // any length costs at most the pixels it can show.
+    int32_t i0 = 0, i1 = n;
+    if (!clip_axis(a->x, dx, s->sc_l, s->sc_r, n, &i0, &i1) || !clip_axis(a->y, dy, s->sc_t, s->sc_b, n, &i0, &i1))
+        return;
+    for (int32_t i = i0; i < i1; i++) {
         double t = (double)i / (double)n;
         double x = a->x + dx * t, y = a->y + dy * t;
         plane_t p[A_COUNT];
@@ -1149,7 +1185,7 @@ static void draw_line(st_t *s, const svtx_t *a, const svtx_t *b) {
         make_frag(s, p, 0.0, 0.0, &f);
         // A line samples its texture at the largest map.
         f.lod[0] = f.lod[1] = -64.0;
-        shade(s, (int32_t)floor(x + 0.5), (int32_t)floor(y + 0.5), &f);
+        shade(s, raster_f2i32(floor(x + 0.5)), raster_f2i32(floor(y + 0.5)), &f);
     }
 }
 
@@ -1162,6 +1198,10 @@ static void draw_tri(st_t *s, const svtx_t *v0, const svtx_t *v1, const svtx_t *
     int64_t X[3], Y[3];
     const svtx_t *vv[3] = {v0, v1, v2};
     for (int i = 0; i < 3; i++) {
+        // A guard band far beyond the 14-bit scissor keeps the edge
+        // products inside int64_t (and the conversions defined).
+        if (!(fabs(vv[i]->x) < 16777216.0) || !(fabs(vv[i]->y) < 16777216.0))
+            return;
         X[i] = (int64_t)floor(vv[i]->x * 16.0 + 0.5);
         Y[i] = (int64_t)floor(vv[i]->y * 16.0 + 0.5);
     }
@@ -1225,10 +1265,15 @@ static void draw_tri(st_t *s, const svtx_t *v0, const svtx_t *v1, const svtx_t *
 }
 
 // A triangle through culling: which face it shows, and that face's mode.
-static void triangle(st_t *s, const r128_vertex_t *a, const r128_vertex_t *b, const r128_vertex_t *c) {
+// `first` and `last` are the triangle's first and third vertex in the
+// primitive's own order, the flat-shading sources (PM4_COLOR_FCN: the
+// first in the D3D convention, the third with FLAT_SHADE_VERTEX set);
+// a, b, c may be reordered to keep the winding of a strip.
+static void triangle(st_t *s, const r128_vertex_t *a, const r128_vertex_t *b, const r128_vertex_t *c,
+                     const r128_vertex_t *first, const r128_vertex_t *last) {
     const r128_vertex_t *flat = NULL;
     if (FPU_COLOR_FN(s->fpu) == COLOR_FN_FLAT)
-        flat = (s->fpu & FPU_FLAT_LAST) ? c : a;
+        flat = (s->fpu & FPU_FLAT_LAST) ? last : first;
     svtx_t v[3];
     prepare(s, a, flat, &v[0]);
     prepare(s, b, flat, &v[1]);
@@ -1237,10 +1282,10 @@ static void triangle(st_t *s, const r128_vertex_t *a, const r128_vertex_t *b, co
     // On the y-down screen a counter-clockwise triangle has negative area.
     bool front = (s->fpu & FPU_FRONT_CCW) ? area < 0.0 : area > 0.0;
     uint32_t mode = front ? FPU_FRONT_FN(s->fpu) : FPU_BACK_FN(s->fpu);
-    s->r->prims3d++;
-    switch (mode) {
-    case CULL_FN_CULL:
+    if (mode == CULL_FN_CULL)
         return;
+    s->r->prims3d++; // drawn primitives: a culled face is not one
+    switch (mode) {
     case CULL_FN_POINTS:
         for (int i = 0; i < 3; i++)
             draw_point(s, &v[i]);
@@ -1252,7 +1297,7 @@ static void triangle(st_t *s, const r128_vertex_t *a, const r128_vertex_t *b, co
         return;
     default:
         if (s->gpu)
-            r128_gpu_tri(s->r->gpu, s, &v[0], &v[1], &v[2]);
+            r128_gpu_tri(s->r->gpu, &v[0], &v[1], &v[2]);
         else
             draw_tri(s, &v[0], &v[1], &v[2]);
         return;
@@ -1306,25 +1351,27 @@ void r128_3d_draw(rage128_t *r, uint32_t prim, const r128_vertex_t *v, uint32_t 
         // fall through
     case 4: // triangle list
         for (uint32_t i = 0; i + 2 < n; i += 3)
-            triangle(&s, &v[i], &v[i + 1], &v[i + 2]);
+            triangle(&s, &v[i], &v[i + 1], &v[i + 2], &v[i], &v[i + 2]);
         break;
-    case 5: // fan
+    case 5: // fan: v[0] is the first vertex of every triangle (SDK appendix F, the fan table)
         for (uint32_t i = 1; i + 1 < n; i++)
-            triangle(&s, &v[0], &v[i], &v[i + 1]);
+            triangle(&s, &v[0], &v[i], &v[i + 1], &v[0], &v[i + 1]);
         break;
     case 6: // strip: every other triangle reversed to keep the winding
+        // Triangle i's first vertex is v[i] and its third v[i + 2] (SDK
+        // appendix F, the strip table), whatever order the winding needs.
         for (uint32_t i = 0; i + 2 < n; i++) {
             if (i & 1u)
-                triangle(&s, &v[i + 1], &v[i], &v[i + 2]);
+                triangle(&s, &v[i + 1], &v[i], &v[i + 2], &v[i], &v[i + 2]);
             else
-                triangle(&s, &v[i], &v[i + 1], &v[i + 2]);
+                triangle(&s, &v[i], &v[i + 1], &v[i + 2], &v[i], &v[i + 2]);
         }
         break;
     default:
         break;
     }
     if (s.gpu)
-        r128_gpu_batch_end(r->gpu, &s);
+        r128_gpu_batch_end(r->gpu);
     if (timed)
         r->diag.ms3d += 256.0 * (host_time_ms() - t0);
 }

@@ -201,27 +201,6 @@ static int32_t s14(uint32_t v) {
 // Pixel formats
 // ============================================================
 
-// Bytes per pixel of a datapath type, or 0 for one the engine does not draw.
-static uint32_t dt_bytes(uint32_t dt) {
-    switch (dt) {
-    case 2: // 8 bpp pseudo-colour
-    case 7: // 8 bpp RGB 3-3-2
-    case 8: // Y8
-    case 9: // RGB8 greyscale
-        return 1;
-    case 3: // 1-5-5-5
-    case 4: // 5-6-5
-    case 15: // 4-4-4-4
-        return 2;
-    case 5: // packed 24 bpp
-        return 3;
-    case 6: // 8-8-8-8
-        return 4;
-    default:
-        return 0;
-    }
-}
-
 // One pixel of VRAM, little-endian as the chip holds it.
 static uint32_t vram_get(rage128_t *r, uint32_t at, uint32_t bpp) {
     r128_vram_access(r, at, bpp, false);
@@ -272,7 +251,7 @@ typedef struct op {
 
 static void op_gather(rage128_t *r, op_t *op) {
     uint32_t dt = REG(r, G_DP_DATATYPE), mix = REG(r, G_DP_MIX);
-    op->bpp = dt_bytes(DT_DST(dt));
+    op->bpp = r128_datatype_bytes(DT_DST(dt));
     op->mask = op->bpp >= 4 ? 0xFFFFFFFFu : ((1u << (8u * op->bpp)) - 1u);
     // DST_PITCH and SRC_PITCH are in units of 8 pixels (RRG §7.1, §7.2).
     op->dst_base = r128_vram_wrap(r, REG(r, G_DST_OFFSET) & 0x3FFFFF0u);

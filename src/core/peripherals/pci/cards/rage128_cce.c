@@ -261,24 +261,6 @@ static void tell_once(rage128_t *r, uint32_t op, const char *what) {
     log_status("Rage 128 CCE: type-3 opcode $%02X (%s) is not executed — skipped", op, what);
 }
 
-// Bytes per pixel of a DST_TYPE, for the colour-brush sizes (SDK appendix F, the pixel-size table).
-static uint32_t dst_bytes(uint32_t type) {
-    switch (type) {
-    case 2:
-    case 7:
-        return 1;
-    case 3:
-    case 4:
-        return 2;
-    case 5:
-        return 3;
-    case 6:
-        return 4;
-    default:
-        return 0;
-    }
-}
-
 // The SETTINGS block of a 2D packet (SDK §F.7): GUI_CONTROL goes to
 // DP_GUI_MASTER_CNTL, whose low bits say which SETUP_BODY fields follow.
 // Returns the dwords consumed, or 0 if the packet is too short for them.
@@ -332,13 +314,13 @@ static uint32_t settings(rage128_t *r, const uint32_t *b, uint32_t n) {
         break;
     case 10: {
         uint32_t dt = (gc >> 8) & 0xFu;
-        npat = 16u * (dt == 5 ? 4u : dst_bytes(dt)); // 24 bpp still takes 4 bytes a pixel here
+        npat = 16u * (dt == 5 ? 4u : r128_datatype_bytes(dt)); // 24 bpp still takes 4 bytes a pixel here
         has_fg = false;
         break;
     }
     case 11:
     case 12:
-        npat = 2u * dst_bytes((gc >> 8) & 0xFu);
+        npat = 2u * r128_datatype_bytes((gc >> 8) & 0xFu);
         has_fg = false;
         break;
     case 13:
