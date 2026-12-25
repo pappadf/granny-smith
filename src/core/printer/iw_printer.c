@@ -1411,7 +1411,7 @@ static DEF_METHOD(method_feed_file) {
 }
 
 static const arg_decl_t feed_args[] = {
-    {.name = "data", .kind = VK_NONE, .validation_flags = OBJ_ARG_POLY, .doc = "Bytes, a string, or one byte value"},
+    {.name = "data", .kind = VK_ANY, .validation_flags = OBJ_ARG_POLY, .doc = "Bytes, a string, or one byte value"},
 };
 
 static const arg_decl_t feed_file_args[] = {

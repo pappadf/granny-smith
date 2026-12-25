@@ -19,6 +19,7 @@
 //     the state is made.
 
 #include "gs_lua.h"
+#include "platform_clock.h" // host_time_ms
 
 #include "alias.h"
 #include "object.h"
@@ -185,10 +186,10 @@ bad:
 
 static void push_value(lua_State *L, value_t *v);
 
-// Resolve `path` and push what it names: a proxy for an object, a child or
-// a method; the value for an attribute.  Raises when nothing is there.
-static int push_path(lua_State *L, const char *path) {
-    node_t nd = object_resolve(object_root(), path);
+// Push what the already-resolved node `nd` at `path` names: a proxy for an
+// object, a child or a method; the value for an attribute.  Raises when
+// nothing is there.  The caller resolved it once; this does not again.
+static int push_resolved(lua_State *L, const char *path, node_t nd) {
     if (!node_valid(nd)) {
         lua_pushfstring(L, "no such path '%s'", path);
         return raise_text(L, lua_tostring(L, -1));
@@ -216,6 +217,11 @@ static int push_path(lua_State *L, const char *path) {
     value_t v = node_get(nd);
     push_value(L, &v);
     return 1;
+}
+
+// Resolve `path` and push what it names (push_resolved)
+static int push_path(lua_State *L, const char *path) {
+    return push_resolved(L, path, object_resolve(object_root(), path));
 }
 
 // --- Tree calls that may suspend the task ------------------------------------
@@ -287,13 +293,19 @@ static int node_index(lua_State *L) {
     char path[OBJ_PATH_MAX];
     if (!child_path(L, nd->path, 2, path, sizeof path))
         return raise_text(L, lua_tostring(L, -1));
-    if (lua_type(L, 2) == LUA_TSTRING && !node_valid(object_resolve(object_root(), path))) {
+    // One resolve, its result handed on: the probe used to resolve the path
+    // and push_path then resolved it again
+    node_t res = object_resolve(object_root(), path);
+    if (lua_type(L, 2) == LUA_TSTRING && !node_valid(res)) {
         char keyed[OBJ_PATH_MAX];
         int n = snprintf(keyed, sizeof keyed, "%s[\"%s\"]", nd->path, lua_tostring(L, 2));
-        if (n > 0 && (size_t)n < sizeof keyed && node_valid(object_resolve(object_root(), keyed)))
-            return push_path(L, keyed);
+        if (n > 0 && (size_t)n < sizeof keyed) {
+            node_t kres = object_resolve(object_root(), keyed);
+            if (node_valid(kres))
+                return push_resolved(L, keyed, kres);
+        }
     }
-    return push_path(L, path);
+    return push_resolved(L, path, res);
 }
 
 static bool to_value(lua_State *L, int idx, value_t *out);
@@ -709,9 +721,21 @@ static int map_pairs(lua_State *L) {
 
 // --- Values: Lua -> tree ------------------------------------------------------
 
+// Deepest table nesting to_value converts: the same bound the JSON reader
+// keeps (JSON_MAX_DEPTH).  A table that contains itself reaches it at once
+// instead of recursing until the C stack overflows.
+#define TO_VALUE_MAX_DEPTH 32
+
+static bool to_value_at(lua_State *L, int idx, value_t *out, int depth);
+
 // Convert the Lua value at `idx` into an owned value_t.  False with a
 // message pushed when it has no tree shape.
 static bool to_value(lua_State *L, int idx, value_t *out) {
+    return to_value_at(L, idx, out, 0);
+}
+
+// to_value for a value `depth` tables deep
+static bool to_value_at(lua_State *L, int idx, value_t *out, int depth) {
     idx = lua_absindex(L, idx);
     switch (lua_type(L, idx)) {
     case LUA_TNIL:
@@ -768,6 +792,16 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
         break;
     }
     case LUA_TTABLE: {
+        // A cycle (t[1] = t, or _G._G) or absurd nesting: refuse it
+        if (depth >= TO_VALUE_MAX_DEPTH) {
+            lua_pushstring(L, "table nested too deeply (or cyclic)");
+            return false;
+        }
+        // Each level holds a key, a value and the order table on the stack
+        if (!lua_checkstack(L, 4)) {
+            lua_pushstring(L, "out of Lua stack");
+            return false;
+        }
         lua_Integer len = (lua_Integer)lua_rawlen(L, idx);
         // Count the keys: a sequence has exactly len integer keys 1..len.
         lua_Integer nkeys = 0;
@@ -787,7 +821,7 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
             }
             for (lua_Integer i = 1; i <= len; i++) {
                 lua_rawgeti(L, idx, i);
-                if (!to_value(L, -1, &items[i - 1])) {
+                if (!to_value_at(L, -1, &items[i - 1], depth + 1)) {
                     lua_remove(L, -2);
                     for (lua_Integer k = 1; k < i; k++)
                         value_free(&items[k - 1]);
@@ -821,7 +855,7 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
                     continue;
                 }
                 value_t v;
-                if (!to_value(L, -1, &v)) {
+                if (!to_value_at(L, -1, &v, depth + 1)) {
                     // the message is on top: drop the value, the key and the order
                     lua_remove(L, -2);
                     lua_remove(L, -2);
@@ -839,7 +873,7 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
             lua_pushnil(L);
             while (lua_next(L, idx)) {
                 value_t v;
-                if (!to_value(L, -1, &v)) {
+                if (!to_value_at(L, -1, &v, depth + 1)) {
                     lua_remove(L, -2); // the value
                     lua_remove(L, -2); // the key
                     value_t discard = val_map_finish(b);
@@ -1019,7 +1053,7 @@ static int globals_index(lua_State *L) {
         lua_pushnil(L);
         return 1;
     }
-    return push_path(L, name);
+    return push_resolved(L, name, n);
 }
 
 // _G[name] = v: refused when the name is a root child.
@@ -1174,12 +1208,6 @@ static void raise_interrupt(lua_State *L) {
     lua_error(L);
 }
 
-static double now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
-}
-
 // The count hook: unwind when the script was interrupted or its job
 // cancelled; hand the emulator thread back to the drain when the task's
 // time slice is spent.
@@ -1191,7 +1219,7 @@ static void count_hook(lua_State *L, lua_Debug *ar) {
         raise_interrupt(L);
         return;
     }
-    if (L == g_task_co && lua_isyieldable(L) && now_ms() - g_slice_t0 >= SLICE_MS)
+    if (L == g_task_co && lua_isyieldable(L) && host_time_ms() - g_slice_t0 >= SLICE_MS)
         lua_yield(L, 0);
 }
 
@@ -1472,6 +1500,9 @@ static void open_libs(lua_State *L) {
     lua_setfield(L, -2, "path");
     lua_pushstring(L, "");
     lua_setfield(L, -2, "cpath");
+    // loadlib would load a shared library by explicit path, cpath or not
+    lua_pushnil(L);
+    lua_setfield(L, -2, "loadlib");
     lua_getfield(L, -1, "searchers");
     lua_pushcfunction(L, gs_searcher);
     lua_rawseti(L, -2, 2);
@@ -1629,46 +1660,19 @@ int gs_lua_run_file(const char *path) {
     return r;
 }
 
-int gs_lua_run_source(const char *src, bool interactive) {
+int gs_lua_run_source(const char *src) {
     lua_State *L = state();
     if (!L)
         return -1;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
-    int status = LUA_ERRSYNTAX;
-    if (interactive) {
-        // An expression first, so its results print.
-        size_t n = strlen(src);
-        char *ret = (char *)malloc(n + 8);
-        if (ret) {
-            memcpy(ret, "return ", 7);
-            memcpy(ret + 7, src, n + 1);
-            status = luaL_loadbufferx(L, ret, n + 7, "=stdin", "t");
-            free(ret);
-            if (status != LUA_OK)
-                lua_pop(L, 1);
-        }
-    }
-    if (status != LUA_OK && luaL_loadbufferx(L, src, strlen(src), "=stdin", "t") != LUA_OK) {
+    if (luaL_loadbufferx(L, src, strlen(src), "=stdin", "t") != LUA_OK) {
         report_error(L);
         lua_settop(L, base);
         return -1;
     }
     int rc = lua_pcall(L, 0, LUA_MULTRET, base + 1);
     int r = finish_call(L, rc);
-    if (r == 0 && interactive) {
-        int nres = lua_gettop(L) - base - 1;
-        for (int i = 0; i < nres; i++) {
-            size_t len;
-            const char *s = luaL_tolstring(L, base + 2 + i, &len);
-            if (i > 0)
-                out_putc('\t');
-            out_write(s, len);
-            lua_pop(L, 1);
-        }
-        if (nres > 0)
-            out_putc('\n');
-    }
     lua_settop(L, base);
     return r;
 }
@@ -1755,7 +1759,7 @@ bool job_glue_task_step(job_task_t *t, int *rc) {
     lua_State *co = t->co;
     lua_State *prev = g_task_co;
     g_task_co = co;
-    g_slice_t0 = now_ms();
+    g_slice_t0 = host_time_ms();
     int nres = 0;
     int nargs = lua_status(co) == LUA_OK ? 1 : 0; // the first resume passes the source
     int st = lua_resume(co, NULL, nargs, &nres);
@@ -1907,20 +1911,29 @@ bool gs_lua_needs_continuation(const char *text) {
     return lib_bool("needs_continuation", text ? text : "");
 }
 
-int gs_lua_run_line(const char *text) {
+// Call gs.<fn>(text) on the calling stack; finish_call's result
+static int call_lib_line(const char *fn, const char *text) {
     lua_State *L = state();
     if (!L)
         return -1;
     int base = lua_gettop(L);
     lua_pushcfunction(L, msgh);
     lua_getglobal(L, "gs");
-    lua_getfield(L, -1, "shell_line");
+    lua_getfield(L, -1, fn);
     lua_remove(L, -2);
     lua_pushstring(L, text ? text : "");
     int rc = lua_pcall(L, 1, 0, base + 1);
     int r = finish_call(L, rc);
     lua_settop(L, base);
-    return r < 0 ? -1 : 0;
+    return r;
+}
+
+int gs_lua_run_line(const char *text) {
+    return call_lib_line("shell_line", text) < 0 ? -1 : 0;
+}
+
+int gs_lua_run_lua(const char *text) {
+    return call_lib_line("shell_lua", text);
 }
 
 value_t gs_lua_vars(void) {

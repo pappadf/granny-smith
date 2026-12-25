@@ -26,6 +26,7 @@
 #include "gs_lua.h"
 #include "lisa_mmu.h"
 #include "log.h"
+#include "mac_mem.h"
 #include "memory.h"
 #include "mmu.h"
 #include "object.h"
@@ -55,6 +56,7 @@ static const class_desc_t debug_mac_globals_class;
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 // ============================================================================
 // Type Definitions
@@ -76,6 +78,9 @@ typedef struct trace_entry {
 typedef struct trace_log_msg {
     char *text; // Log message text (owned)
 } trace_log_msg_t;
+
+// Entries the exception trace ring keeps (struct debug)
+#define EXC_TRACE_RING_SIZE 256
 
 // Debugger state (opaque outside this file; see debug.h)
 struct debug {
@@ -136,6 +141,16 @@ struct debug {
     struct object *mac_object; // debug.mac
     struct object *mac_globals_object; // debug.mac.globals
     struct object *find_object; // debug.find
+    // machine.cpu, cached for the exception events (an A-trap rate lookup);
+    // cleared by the object's invalidator when it is deleted
+    struct object *exc_cpu;
+    // The exception trace ring (debug.exceptions): this machine's last
+    // EXC_TRACE_RING_SIZE exceptions, so a new machine starts empty
+    exc_trace_entry_t exc_ring[EXC_TRACE_RING_SIZE];
+    uint32_t exc_head; // next write slot
+    uint64_t exc_count; // total events ever recorded
+    // debug.mac.mode: auto, or the Macintosh views forced on or off
+    int mac_mode;
 };
 
 struct breakpoint {
@@ -241,6 +256,8 @@ struct logpoint {
     bool stops;
     // A disabled watchpoint is kept but ignored (the entry's `enabled`).
     bool disabled;
+    // Its page refcounts are released (lp_release_pages)
+    bool pages_released;
 
     // Sparse stable id and the per-entry object_t. Same shape as the
     // breakpoint struct above.
@@ -464,9 +481,9 @@ static logpoint_t *set_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr
     // back to the logical match.
     if (g_mmu && g_mmu->enabled) {
         bool is_identity, valid;
-        uint32_t phys_start = debug_translate_address(addr, &is_identity, NULL, &valid);
+        uint32_t phys_start = debug_translate_pc(addr, &is_identity, &valid);
         if (valid) {
-            uint32_t phys_end = debug_translate_address(end_addr, &is_identity, NULL, &valid);
+            uint32_t phys_end = debug_translate_pc(end_addr, &is_identity, &valid);
             if (valid) {
                 lp->has_phys = true;
                 lp->start_phys = phys_start;
@@ -755,7 +772,10 @@ static void format_logpoint_message(char *buf, size_t buf_size, const char *msg,
 static void free_logpoint_now(logpoint_t *lp);
 
 // Logpoint hits being handled (nesting depth), and the logpoints deleted
-// meanwhile.  A hit's templates run Lua, which may delete logpoints --
+// meanwhile.  Process-wide rather than in debug_t on purpose: a hit can tear
+// its own machine (and debug_t) down, and the queue must outlive that; the
+// machine-specific part of a free (the page refcounts) is done at teardown
+// instead (debug_cleanup).  A hit's templates run Lua, which may delete logpoints --
 // the one firing included (machine.debug.logpoints.clear() in a message) --
 // while the hit still uses its event, entry object and list links; those
 // are freed once the outermost hit is done.
@@ -782,9 +802,7 @@ static void lp_release(void) {
 // the user fields expanded now.  `span`/`parent` as log_event_emitv; returns
 // the span of a call's begin.  The templates may edit the logpoint list, so
 // everything is copied out of `lp` first.
-static uint32_t lp_emit(logpoint_t *lp, int access, uint32_t addr, uint32_t value, unsigned size, uint32_t span,
-                        int kind_override) {
-    (void)kind_override;
+static uint32_t lp_emit(logpoint_t *lp, int access, uint32_t addr, uint32_t value, unsigned size, uint32_t span) {
     lp_hold(); // the templates may delete lp: its event and object outlive this record
     log_event_t *ev = access == LP_ACCESS_RETURN ? lp->end_event : lp->event;
     struct object *src = lp->entry_object;
@@ -848,7 +866,7 @@ static void lp_check_returns(debug_t *debug, uint32_t pc) {
             lp->n_calls = i;
             if (lp->event && lp->level <= log_gate_logpoint.level) {
                 int id = lp->id;
-                lp_emit(lp, LP_ACCESS_RETURN, pc, 0, 0, span, 0);
+                lp_emit(lp, LP_ACCESS_RETURN, pc, 0, 0, span);
                 // The templates may edit the list: recount from the start
                 if (!lp_list_by_id(debug->logpoints, id, DP_ANY)) {
                     lp_release();
@@ -870,12 +888,6 @@ static void lp_check_returns(debug_t *debug, uint32_t pc) {
 // ============================================================================
 // Exception trace ring
 // ============================================================================
-
-#define EXC_TRACE_RING_SIZE 256
-
-static exc_trace_entry_t s_exc_trace_ring[EXC_TRACE_RING_SIZE];
-static uint32_t s_exc_trace_head = 0; // next write slot
-static uint64_t s_exc_trace_count = 0; // total events ever recorded
 
 // The exception events (log.h): one per CPU class, so a record is the CPU's
 // and `log.set class=m68030 level=3` turns them on.  A 68K `exception` names
@@ -909,10 +921,25 @@ IRQ_EVENT(irq_ev_ppc, ppc_cpu)
 LOG_EVENT(exc_ev_ppc, ppc_cpu, 3, "exception", LOG_INSTANT, "vec={vector} dar={dar} pc={pc} srr0={srr0} msr={msr}",
           F_X32(vector), F_X32(dar), F_X32(pc), F_X32(srr0), F_X32(msr));
 
-// The running machine's CPU object
+// Forget the cached CPU object (its invalidator: the object is going away)
+static void exc_cpu_forget(void *ud) {
+    ((debug_t *)ud)->exc_cpu = NULL;
+}
+
+// The running machine's CPU object.  Resolved once per debugger and kept
+// until the object is deleted: the exception events ask for it on every
+// exception, which with A-traps is tens of thousands of times a second.
 static struct object *exc_cpu_object(void) {
+    debug_t *debug = system_debug();
+    if (debug && debug->exc_cpu)
+        return debug->exc_cpu;
     node_t n = object_resolve(object_root(), "machine.cpu");
-    return node_valid(n) && !n.member ? n.obj : NULL;
+    struct object *cpu = node_valid(n) && !n.member ? n.obj : NULL;
+    if (debug && cpu) {
+        debug->exc_cpu = cpu;
+        object_register_invalidator(cpu, exc_cpu_forget, debug);
+    }
+    return cpu;
 }
 
 // The 68K exception event of the running CPU's class, its fault event when
@@ -985,8 +1012,13 @@ static inline bool exc_68k_on(void) {
 // how PPC reuses them).
 static void exc_trace_push(uint8_t arch, uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, uint32_t fault_addr,
                            uint32_t rw, uint32_t vbr, uint16_t sr, uint16_t format_frame, int double_fault_kind) {
-    uint32_t idx = s_exc_trace_head % EXC_TRACE_RING_SIZE;
-    exc_trace_entry_t *e = &s_exc_trace_ring[idx];
+    // The ring of the machine the exception happened on (none while no
+    // debugger exists, e.g. mid-build)
+    debug_t *debug = system_debug();
+    if (!debug)
+        return;
+    uint32_t idx = debug->exc_head % EXC_TRACE_RING_SIZE;
+    exc_trace_entry_t *e = &debug->exc_ring[idx];
     e->ts = cpu_instr_count();
     e->faulting_pc = faulting_pc;
     e->saved_pc = saved_pc;
@@ -998,8 +1030,8 @@ static void exc_trace_push(uint8_t arch, uint32_t vector, uint32_t faulting_pc, 
     e->rw = (uint8_t)rw;
     e->double_fault_kind = (uint8_t)double_fault_kind;
     e->arch = arch;
-    s_exc_trace_head = (s_exc_trace_head + 1) % EXC_TRACE_RING_SIZE;
-    s_exc_trace_count++;
+    debug->exc_head = (debug->exc_head + 1) % EXC_TRACE_RING_SIZE;
+    debug->exc_count++;
 }
 
 void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, uint32_t fault_addr, uint32_t rw,
@@ -1069,20 +1101,23 @@ void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t dar, uin
 //   filter=1: skip TRAP #0..15 ($080-$0BC), Line 1010 ($028), Line 1111 ($02C)
 //             and interrupt autovectors ($060-$07C)
 void debug_exc_trace_dump(int filter) {
-    uint32_t total = (uint32_t)s_exc_trace_count;
-    uint32_t count = total < EXC_TRACE_RING_SIZE ? total : EXC_TRACE_RING_SIZE;
-    out_printf("=== Exception trace ring (%u total events, showing %u%s) ===\n", total, count,
+    debug_t *debug = system_debug();
+    // 64-bit: hours of A-traps pass 2^32, and a truncated count would pick
+    // the wrong start index below
+    uint64_t total = debug ? debug->exc_count : 0;
+    uint32_t count = total < EXC_TRACE_RING_SIZE ? (uint32_t)total : EXC_TRACE_RING_SIZE;
+    out_printf("=== Exception trace ring (%llu total events, showing %u%s) ===\n", (unsigned long long)total, count,
                filter ? ", routine traps/IRQs filtered" : "");
     if (count == 0) {
         out_printf("(empty)\n");
         return;
     }
-    // Walk from oldest to newest. With s_exc_trace_count <= ring size, oldest is at idx 0.
-    // Otherwise oldest is at (s_exc_trace_head) which is the next-write slot (= oldest live).
-    uint32_t start_idx = (total <= EXC_TRACE_RING_SIZE) ? 0 : (s_exc_trace_head % EXC_TRACE_RING_SIZE);
+    // Walk from oldest to newest. With exc_count <= ring size, oldest is at idx 0.
+    // Otherwise oldest is at exc_head, the next-write slot (= oldest live).
+    uint32_t start_idx = (total <= EXC_TRACE_RING_SIZE) ? 0 : (debug->exc_head % EXC_TRACE_RING_SIZE);
     for (uint32_t i = 0; i < count; i++) {
         uint32_t idx = (start_idx + i) % EXC_TRACE_RING_SIZE;
-        exc_trace_entry_t *e = &s_exc_trace_ring[idx];
+        exc_trace_entry_t *e = &debug->exc_ring[idx];
         if (filter) {
             // Filter routine: TRAP #N ($080-$0BC), Line 1010/1111 ($028, $02C),
             // interrupt autovectors ($060-$07C), trace ($024)
@@ -1216,7 +1251,7 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
         if (!lp_record_on(lp))
             continue;
         int id = lp->id;
-        lp_emit(lp, is_write ? LP_ACCESS_WRITE : LP_ACCESS_READ, addr, value, size, 0, 0);
+        lp_emit(lp, is_write ? LP_ACCESS_WRITE : LP_ACCESS_READ, addr, value, size, 0);
         // The templates may edit the logpoint list: re-find this entry
         lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
         if (!lp)
@@ -1231,6 +1266,26 @@ static void trace_add_pc_entry(debug_t *debug, uint32_t pc);
 // splitting the core's "mnemonic\toperands" text.  Returns bytes consumed
 // (so callers advance the address arch-neutrally); 2 as a safe fallback
 // when no machine/core is up.
+// Split one disassembled instruction (the cpu_debug_if_t `disasm` text) into
+// a row's mnemonic and operands: at the tab, or -- for an algebraic
+// syntax with no mnemonic column, like the DSP3210's -- all of it as the
+// mnemonic.  An empty text is an illegal encoding.
+static void split_disasm(const char *buf, char *mnem, size_t mnem_len, char *ops, size_t ops_len) {
+    if (!buf[0]) {
+        snprintf(mnem, mnem_len, "ILLEGAL");
+        ops[0] = '\0';
+        return;
+    }
+    const char *tab = strchr(buf, '\t');
+    if (!tab) {
+        snprintf(mnem, mnem_len, "%s", buf);
+        ops[0] = '\0';
+        return;
+    }
+    snprintf(mnem, mnem_len, "%.*s", (int)(tab - buf), buf);
+    snprintf(ops, ops_len, "%s", tab + 1);
+}
+
 // The split text's buffers: the longest mnemonic the 68K decoder produces is
 // a 32-character trap name (_CaseAndMarkSensitiveEqualString, measured over
 // every opcode), which a 31-character cap used to truncate.
@@ -1238,32 +1293,12 @@ static void trace_add_pc_entry(debug_t *debug, uint32_t pc);
 #define DISASM_OPERANDS_MAX 80
 
 static int disasm_at(uint32_t pc, char mnemonic[DISASM_MNEMONIC_MAX], char operands[DISASM_OPERANDS_MAX]) {
-    char buf[100];
-    int i, n;
-
+    char buf[100] = "";
+    int n = 2;
     const cpu_debug_if_t *dif = system_cpu_debug_if();
-    if (!dif) {
-        buf[0] = '\0';
-        n = 2;
-    } else {
+    if (dif)
         n = dif->disasm(dif->ctx, pc, buf, sizeof(buf));
-    }
-
-    if (strlen(buf) == 0) {
-        snprintf(mnemonic, DISASM_MNEMONIC_MAX, "ILLEGAL");
-        operands[0] = '\0';
-    } else {
-        // Bounded so there is always room for the NUL even if the core's
-        // disasm ever returns an opcode without a tab separator.
-        for (i = 0; i < DISASM_MNEMONIC_MAX - 1 && buf[i] != '\0' && buf[i] != '\t'; i++)
-            mnemonic[i] = buf[i];
-        mnemonic[i] = '\0';
-        if (buf[i] == '\t')
-            snprintf(operands, DISASM_OPERANDS_MAX, "%s", buf + i + 1);
-        else
-            operands[0] = '\0';
-    }
-
+    split_disasm(buf, mnemonic, DISASM_MNEMONIC_MAX, operands, DISASM_OPERANDS_MAX);
     return n;
 }
 
@@ -1342,7 +1377,7 @@ static bool check_breakpoints(debug_t *debug, uint32_t current_pc) {
         } else {
             // Physical breakpoint: translate PC to physical and compare
             bool is_identity, valid;
-            uint32_t phys_pc = debug_translate_address(current_pc, &is_identity, NULL, &valid);
+            uint32_t phys_pc = debug_translate_pc(current_pc, &is_identity, &valid);
             hit = valid && (bp->addr == phys_pc);
         }
         if (hit) {
@@ -1443,7 +1478,7 @@ int debug_break_and_trace(void) {
             // Lazy-translate once across all logpoints with a phys range.
             if (!phys_pc_resolved) {
                 bool is_identity;
-                phys_pc_addr = debug_translate_address(current_pc, &is_identity, NULL, &phys_pc_valid);
+                phys_pc_addr = debug_translate_pc(current_pc, &is_identity, &phys_pc_valid);
                 phys_pc_resolved = true;
             }
             if (phys_pc_valid && phys_pc_addr >= lp->start_phys && phys_pc_addr <= lp->end_phys)
@@ -1454,7 +1489,7 @@ int debug_break_and_trace(void) {
             if (!lp_record_on(lp))
                 continue;
             int id = lp->id;
-            uint32_t span = lp_emit(lp, LP_ACCESS_EXEC, current_pc, 0, 0, 0, 0);
+            uint32_t span = lp_emit(lp, LP_ACCESS_EXEC, current_pc, 0, 0, 0);
             // The templates may edit the list: re-find this entry
             lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
             if (!lp)
@@ -2012,6 +2047,51 @@ static int load_png_to_rgba(const char *filename, int expected_width, int expect
     return 0;
 }
 
+// The last reference PNG decoded for a screen compare, kept so a polling
+// screen.matches does not re-read and re-inflate the file on every call.
+// Keyed by path, size, modification time and the screen's geometry; a
+// re-saved file (match_or_save) changes its time or size and is re-read.
+static struct {
+    char *path;
+    off_t size;
+    time_t mtime;
+    int width, height;
+    uint8_t *rgba;
+} s_png_cache;
+
+// load_png_to_rgba through s_png_cache
+static int load_png_cached(const char *filename, int width, int height, uint8_t *out_rgba) {
+    struct stat st;
+    size_t bytes = (size_t)width * (size_t)height * 4;
+    bool have_stat = stat(filename, &st) == 0;
+    if (have_stat && s_png_cache.rgba && s_png_cache.width == width && s_png_cache.height == height &&
+        s_png_cache.size == st.st_size && s_png_cache.mtime == st.st_mtime && strcmp(s_png_cache.path, filename) == 0) {
+        memcpy(out_rgba, s_png_cache.rgba, bytes);
+        return 0;
+    }
+    int rc = load_png_to_rgba(filename, width, height, out_rgba);
+    if (rc < 0 || !have_stat)
+        return rc;
+    // Remember this one (best effort: a failed allocation just skips caching)
+    uint8_t *copy = malloc(bytes);
+    char *path = strdup(filename);
+    if (!copy || !path) {
+        free(copy);
+        free(path);
+        return rc;
+    }
+    memcpy(copy, out_rgba, bytes);
+    free(s_png_cache.rgba);
+    free(s_png_cache.path);
+    s_png_cache.rgba = copy;
+    s_png_cache.path = path;
+    s_png_cache.size = st.st_size;
+    s_png_cache.mtime = st.st_mtime;
+    s_png_cache.width = width;
+    s_png_cache.height = height;
+    return rc;
+}
+
 // Public wrapper over load_png_to_rgba (debug.h): lets subsystems outside
 // debug.c (machine.videoin.load) reuse the golden PNG decoder.
 int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *out_rgba) {
@@ -2057,7 +2137,7 @@ int match_framebuffer_with_png(const display_t *d, const char *filename, const i
     }
     for (uint32_t y = 0; y < d->height; y++)
         framebuffer_row_to_rgba(d, (int)y, fb_rgba + (size_t)y * d->width * 4);
-    if (load_png_to_rgba(filename, (int)d->width, (int)d->height, ref_rgba) < 0) {
+    if (load_png_cached(filename, (int)d->width, (int)d->height, ref_rgba) < 0) {
         free(fb_rgba);
         free(ref_rgba);
         return -1;
@@ -2203,10 +2283,12 @@ void debug_set_prompt_default(bool enabled) {
 // Logpoint management (IMP-604)
 // ============================================================================
 
-// Frees one logpoint node, releasing memory-logpoint page refcounts too
-static void free_logpoint_now(logpoint_t *lp) {
-    if (!lp)
+// Releases a memory logpoint's page refcounts in the current machine's
+// memory map, once (a PC logpoint holds none)
+static void lp_release_pages(logpoint_t *lp) {
+    if (lp->pages_released)
         return;
+    lp->pages_released = true;
     if (lp->kind != LP_KIND_PC) {
         if (lp->space == ADDR_SPACE_LOGICAL) {
             uint32_t start_page = lp->addr >> MEM_PAGE_SHIFT;
@@ -2218,6 +2300,13 @@ static void free_logpoint_now(logpoint_t *lp) {
         if (lp->has_phys_pages)
             memory_logpoint_uninstall_phys(lp->start_phys_page, lp->end_phys_page);
     }
+}
+
+// Frees one logpoint node, releasing memory-logpoint page refcounts too
+static void free_logpoint_now(logpoint_t *lp) {
+    if (!lp)
+        return;
+    lp_release_pages(lp);
     if (lp->entry_object) {
         object_delete(lp->entry_object);
         lp->entry_object = NULL;
@@ -2340,6 +2429,11 @@ void debug_cleanup(debug_t *debug) {
     // Tear down object-tree nodes before any of the underlying storage
     // is freed (entry objects fired by object_delete reference the
     // breakpoint_t / logpoint_t state). Children first, then root.
+    // The CPU object may outlive this debugger (a machine torn down in parts)
+    if (debug->exc_cpu) {
+        object_unregister_invalidator(debug->exc_cpu, exc_cpu_forget, debug);
+        debug->exc_cpu = NULL;
+    }
     object_destroy(&debug->mac_globals_object);
     object_destroy(&debug->find_object);
     object_destroy(&debug->mac_object);
@@ -2359,10 +2453,15 @@ void debug_cleanup(debug_t *debug) {
     }
     debug->breakpoints = NULL;
 
-    // Free all logpoints (including their messages and memory-page refcounts)
+    // Free all logpoints (including their messages and memory-page refcounts).
+    // The pages are released now, against this machine's memory map: when the
+    // teardown runs inside a logpoint's template the rest of the free is
+    // deferred to the end of that hit (lp_release), by which time another
+    // machine may be current.
     logpoint_t *lp = debug->logpoints;
     while (lp) {
         logpoint_t *next = lp->next;
+        lp_release_pages(lp);
         free_logpoint(lp);
         lp = next;
     }
@@ -2546,6 +2645,8 @@ void unimplemented_fail(const char *file, int line, const char *func, const char
 
 // --- breakpoint entry class -------------------------------------------------
 
+// The entry object's breakpoint.  Never NULL: an entry object is deleted
+// together with its record (free_breakpoint), so a live one always has it.
 static breakpoint_t *bp_from(struct object *self) {
     return (breakpoint_t *)object_data(self);
 }
@@ -2567,8 +2668,6 @@ _Static_assert(ADDR_SPACE_LOGICAL == 0 && ADDR_SPACE_PHYSICAL == 1 && DEBUG_SPAC
 
 static DEF_GETTER(bp_attr_addr) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     value_t v = val_uint(4, bp->addr);
     v.flags |= VFLAG_HEX;
     return v;
@@ -2576,25 +2675,17 @@ static DEF_GETTER(bp_attr_addr) {
 
 static DEF_GETTER(bp_attr_space) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_enum((int)bp->space, debug_space_values, DEBUG_SPACE_COUNT);
 }
 
 static DEF_GETTER(bp_attr_condition) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     const char *c = bp->condition;
     return val_str(c ? c : "");
 }
 
 static DEF_SETTER(bp_attr_condition_set) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp) {
-        value_free(&in);
-        return val_err("breakpoint detached");
-    }
     // Empty string clears the condition; one that does not parse is refused
     // and the old one stays.
     if (in.s && *in.s) {
@@ -2612,18 +2703,12 @@ static DEF_SETTER(bp_attr_condition_set) {
 // Read `enabled`.
 static DEF_GETTER(bp_attr_enabled) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_bool(!bp->disabled);
 }
 
 // Write `enabled`: false keeps the breakpoint but stops it firing.
 static DEF_SETTER(bp_attr_enabled_set) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp) {
-        value_free(&in);
-        return val_err("breakpoint detached");
-    }
     bp->disabled = !val_as_bool(&in);
     value_free(&in);
     return val_none();
@@ -2631,15 +2716,11 @@ static DEF_SETTER(bp_attr_enabled_set) {
 
 static DEF_GETTER(bp_attr_hit_count) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_uint(4, bp->hit_count);
 }
 
 static DEF_GETTER(bp_attr_id) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_int(bp->id);
 }
 
@@ -2704,77 +2785,90 @@ static struct object *make_breakpoint_object(breakpoint_t *bp) {
 
 // --- logpoint entry class ---------------------------------------------------
 
+// The entry object's logpoint or watchpoint; never NULL (see bp_from)
 static logpoint_t *lp_from(struct object *self) {
     return (logpoint_t *)object_data(self);
 }
 
 static DEF_GETTER(lpe_attr_addr) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     value_t v = val_uint(4, lp->addr);
     v.flags |= VFLAG_HEX;
     return v;
 }
 static DEF_GETTER(lpe_attr_end_addr) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     value_t v = val_uint(4, lp->end_addr);
     v.flags |= VFLAG_HEX;
     return v;
 }
+// The access modes of logpoints.add and watchpoints.add, and the entries'
+// `access`, indexed by enum logpoint_kind (debug.h)
+#define LP_MODE_COUNT 4
+static const char *const lp_mode_values[LP_MODE_COUNT + 1] = {"pc", "write", "read", "rw", NULL};
+// Access widths: index i is 1 << i bytes
+#define LP_WIDTH_COUNT 3
+static const char *const lp_width_values[LP_WIDTH_COUNT + 1] = {"b", "w", "l", NULL};
+
+// The address range of a logpoints.add / watchpoints.add call: `addr`, the
+// optional `end` (VK_NONE when not given) and the optional width (VK_NONE, or
+// an index into lp_width_values).  With a width and no explicit end, the
+// range widens to every access overlapping addr -- clamped at the top of
+// the address space rather than wrapping -- and only then is the range
+// checked, so an inverted range is always refused.  `who` prefixes errors.
+static value_t parse_access_range(const char *who, const value_t *addr_v, const value_t *end_v, const value_t *width_v,
+                                  bool widen, uint32_t *start, uint32_t *end, unsigned *size) {
+    uint32_t addr = (uint32_t)addr_v->u;
+    *size = (width_v->kind == VK_ENUM) ? 1u << width_v->enm.idx : 0;
+    // The slot is VK_UINT, so validate_slot has already coerced anything the
+    // caller passed; VK_NONE means it passed nothing.
+    uint32_t last = (end_v->kind == VK_UINT) ? (uint32_t)end_v->u : addr;
+    if (widen && *size > 0 && end_v->kind != VK_UINT)
+        last = (addr > UINT32_MAX - (*size - 1)) ? UINT32_MAX : addr + *size - 1;
+    // An inverted range could never fire
+    if (last < addr)
+        return val_err("%s: end must not be below addr", who);
+    *start = addr;
+    *end = last;
+    return val_none();
+}
+
 static DEF_GETTER(lpe_attr_kind) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     // Indexed by enum logpoint_kind; an out-of-range kind is reported as
     // an error rather than shown as one of the known kinds.
-    static const char *const names[] = {"pc", "write", "read", "rw"};
     int idx = lp->kind;
-    if (idx < 0 || idx >= (int)(sizeof(names) / sizeof(names[0])))
+    if (idx < 0 || idx >= LP_MODE_COUNT)
         return val_err("logpoint has unknown kind %d", idx);
-    return val_enum(idx, names, (int)(sizeof(names) / sizeof(names[0])));
+    return val_enum(idx, lp_mode_values, LP_MODE_COUNT);
 }
 static const char *const lp_kind_values[4];
 
 // The record kind (kind=): instant, state or counter
 static DEF_GETTER(lpe_attr_record_kind) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     int idx = lp->ev_kind == LOG_STATE ? 1 : lp->ev_kind == LOG_COUNTER ? 2 : 0;
     return val_enum(idx, lp_kind_values, 3);
 }
 static DEF_GETTER(lpe_attr_level) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_int(lp->level);
 }
 static DEF_GETTER(lpe_attr_name) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_str(lp->name ? lp->name : "logpoint");
 }
 static DEF_GETTER(lpe_attr_message) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     const char *s = lp->message;
     return val_str(s ? s : "");
 }
 static DEF_GETTER(lpe_attr_hit_count) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_uint(4, lp->hit_count);
 }
 static DEF_GETTER(lpe_attr_id) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_int(lp->id);
 }
 static DEF_METHOD(lpe_method_remove) {
@@ -2854,23 +2948,15 @@ static struct object *make_logpoint_object(logpoint_t *lp) {
 
 static DEF_GETTER(wpe_attr_space) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("watchpoint detached");
     return val_enum((int)lp->space, debug_space_values, DEBUG_SPACE_COUNT);
 }
 static DEF_GETTER(wpe_attr_enabled) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("watchpoint detached");
     return val_bool(!lp->disabled);
 }
 // Write `enabled`: false keeps the watchpoint but stops it firing.
 static DEF_SETTER(wpe_attr_enabled_set) {
     logpoint_t *lp = lp_from(self);
-    if (!lp) {
-        value_free(&in);
-        return val_err("watchpoint detached");
-    }
     lp->disabled = !val_as_bool(&in);
     value_free(&in);
     return val_none();
@@ -3033,47 +3119,17 @@ static DEF_METHOD(lp_method_add) {
         return val_err("debugger not initialised");
 
     // argv: 0 addr, 1 mode, 2 width, 3 end, 4 message, 5 level,
-    //       6 category, 7 value, 8 space
-    uint32_t addr = (uint32_t)argv[0].u;
+    //       6 name, 7 value, 8 space, ... (lp_add_args)
+    int kind = (argv[1].kind == VK_ENUM) ? argv[1].enm.idx : LP_KIND_PC;
 
-    const char *mode = (argc > 1 && argv[1].kind == VK_STRING && argv[1].s) ? argv[1].s : "pc";
-    int kind;
-    if (strcmp(mode, "pc") == 0)
-        kind = LP_KIND_PC;
-    else if (strcmp(mode, "read") == 0)
-        kind = LP_KIND_READ;
-    else if (strcmp(mode, "write") == 0)
-        kind = LP_KIND_WRITE;
-    else if (strcmp(mode, "rw") == 0)
-        kind = LP_KIND_RW;
-    else
-        return val_err("logpoints.add: mode must be pc, read, write, or rw");
-
+    // Memory logpoints with a width and no explicit range widen to cover
+    // every access overlapping the address.
+    uint32_t addr = 0, end_addr = 0;
     unsigned size = 0;
-    if (argc > 2 && argv[2].kind == VK_STRING && argv[2].s && argv[2].s[0]) {
-        const char *w = argv[2].s;
-        if (strcmp(w, "b") == 0)
-            size = 1;
-        else if (strcmp(w, "w") == 0)
-            size = 2;
-        else if (strcmp(w, "l") == 0)
-            size = 4;
-        else
-            return val_err("logpoints.add: width must be b, w, or l");
-    }
-
-    // The slot is VK_UINT, so validate_slot has already coerced anything the
-    // caller passed; VK_NONE means it passed nothing.
-    uint32_t end_addr = addr;
-    if (argc > 3 && argv[3].kind == VK_UINT)
-        end_addr = (uint32_t)argv[3].u;
-    // An inverted range could never fire
-    if (end_addr < addr)
-        return val_err("logpoints.add: end must not be below addr");
-    // Memory logpoints with a width and no explicit range widen to
-    // cover every access overlapping the address.
-    if (kind != LP_KIND_PC && size > 0 && end_addr == addr)
-        end_addr = addr + size - 1;
+    value_t bad =
+        parse_access_range("logpoints.add", &argv[0], &argv[3], &argv[2], kind != LP_KIND_PC, &addr, &end_addr, &size);
+    if (val_is_error(&bad))
+        return bad;
 
     const char *message = (argc > 4 && argv[4].kind == VK_STRING && argv[4].s && argv[4].s[0]) ? argv[4].s : NULL;
 
@@ -3222,19 +3278,23 @@ static const arg_decl_t bp_add_args[] = {
 
 static const char *const lp_kind_values[4] = {"instant", "state", "counter", NULL};
 
-static const value_t lp_def_mode = {.kind = VK_STRING, .s = (char *)"pc"};
+static const value_t lp_def_mode = {
+    .kind = VK_ENUM, .enm = {.idx = LP_KIND_PC, .table = lp_mode_values, .n_table = LP_MODE_COUNT}
+};
 static const value_t lp_def_level = {.kind = VK_INT, .i = 3};
 
 static const arg_decl_t lp_add_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "address (or range start)"},
     {.name = "mode",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_mode_values,
      .default_value = &lp_def_mode,
      .doc = "pc, read, write, or rw"},
     {.name = "width",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_width_values,
      .doc = "access width for memory modes: b, w, or l"},
     {.name = "end",
      .kind = VK_UINT,
@@ -3301,13 +3361,10 @@ static const member_t bp_collection_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
      .examples = EXAMPLES("machine.debug.breakpoints.add 0x408986",
-     "machine.debug.breakpoints.add 0x408986 \"d0 == 0\" physical"),
+     "machine.debug.breakpoints.add 0x408986 \"$d0 == 0\" physical"),
      .doc = "Add a breakpoint; adding an address that already has one returns that entry. space=physical stops on a "
-            "physical address (through the 68030 PMMU)", .method = {.result_doc = "the breakpoint entry",
-                .args = bp_add_args,
-                .nargs = 3,
-                .result = VK_OBJECT,
-                .fn = bp_method_add}},
+            "physical address (through the 68030 PMMU)", .method =
+         {.result_doc = "the breakpoint entry", METHOD_ARGS(bp_add_args), .result = VK_OBJECT, .fn = bp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
      .examples = EXAMPLES("machine.debug.breakpoints.clear"),
@@ -3335,11 +3392,8 @@ static const member_t lp_collection_members[] = {
      .examples = EXAMPLES("machine.debug.logpoints.add 0x40800000 message=\"reached\"",
      "machine.debug.logpoints.add 0x16a mode=write width=l message=\"Ticks=${$value:08x}\""),
      .doc = "Install a logpoint: emit a record (class logpoint) when the PC reaches addr, or when memory in [addr, "
-            "end] is accessed, without stopping; message and fields are templates filled in at each fire", .method = {.result_doc = "the logpoint entry",
-                .args = lp_add_args,
-                .nargs = 14,
-                .result = VK_OBJECT,
-                .fn = lp_method_add}},
+            "end] is accessed, without stopping; message and fields are templates filled in at each fire", .method =
+         {.result_doc = "the logpoint entry", METHOD_ARGS(lp_add_args), .result = VK_OBJECT, .fn = lp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
      .examples = EXAMPLES("machine.debug.logpoints.clear"),
@@ -3380,42 +3434,19 @@ static DEF_METHOD(wp_method_add) {
     if (!debug)
         return val_err("debugger not initialised");
 
-    // argv: 0 addr, 1 mode, 2 width, 3 end, 4 space
-    uint32_t addr = (uint32_t)argv[0].u;
-
-    const char *mode = (argc > 1 && argv[1].kind == VK_STRING && argv[1].s && argv[1].s[0]) ? argv[1].s : "write";
-    int kind;
-    if (strcmp(mode, "read") == 0)
-        kind = LP_KIND_READ;
-    else if (strcmp(mode, "write") == 0)
-        kind = LP_KIND_WRITE;
-    else if (strcmp(mode, "rw") == 0)
-        kind = LP_KIND_RW;
-    else
+    // argv: 0 addr, 1 mode, 2 width, 3 end, 4 space (wp_add_args)
+    int kind = (argv[1].kind == VK_ENUM) ? argv[1].enm.idx : LP_KIND_WRITE;
+    // A watchpoint watches memory: the shared mode table's "pc" is refused
+    if (kind == LP_KIND_PC)
         return val_err("watchpoints.add: mode must be read, write, or rw");
-
-    unsigned size = 0;
-    if (argc > 2 && argv[2].kind == VK_STRING && argv[2].s && argv[2].s[0]) {
-        const char *w = argv[2].s;
-        if (strcmp(w, "b") == 0)
-            size = 1;
-        else if (strcmp(w, "w") == 0)
-            size = 2;
-        else if (strcmp(w, "l") == 0)
-            size = 4;
-        else
-            return val_err("watchpoints.add: width must be b, w, or l");
-    }
 
     // A width and no explicit range widen to every access overlapping the
     // address, as logpoints.add does.
-    uint32_t end_addr = addr;
-    if (argc > 3 && argv[3].kind == VK_UINT)
-        end_addr = (uint32_t)argv[3].u;
-    if (size > 0 && end_addr == addr)
-        end_addr = addr + size - 1;
-    if (end_addr < addr)
-        return val_err("watchpoints.add: end must not precede addr");
+    uint32_t addr = 0, end_addr = 0;
+    unsigned size = 0;
+    value_t bad = parse_access_range("watchpoints.add", &argv[0], &argv[3], &argv[2], true, &addr, &end_addr, &size);
+    if (val_is_error(&bad))
+        return bad;
 
     addr_space_t space =
         (argc > 4 && argv[4].kind == VK_ENUM && argv[4].enm.idx == 1) ? ADDR_SPACE_PHYSICAL : ADDR_SPACE_LOGICAL;
@@ -3435,18 +3466,22 @@ static DEF_METHOD(wp_method_clear) {
     return val_none();
 }
 
-static const value_t wp_def_mode = {.kind = VK_STRING, .s = (char *)"write"};
+static const value_t wp_def_mode = {
+    .kind = VK_ENUM, .enm = {.idx = LP_KIND_WRITE, .table = lp_mode_values, .n_table = LP_MODE_COUNT}
+};
 
 static const arg_decl_t wp_add_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "address (or range start)"},
     {.name = "mode",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_mode_values,
      .default_value = &wp_def_mode,
      .doc = "write, read, or rw"},
     {.name = "width",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_width_values,
      .doc = "b, w, or l: widen to every access overlapping addr"},
     {.name = "end",
      .kind = VK_UINT,
@@ -3471,11 +3506,8 @@ static const member_t wp_collection_members[] = {
      .examples =
          EXAMPLES("machine.debug.watchpoints.add 0x16a", "machine.debug.watchpoints.add 0x400 mode=rw end=0x4ff"),
      .doc = "Install a watchpoint: stop the machine after an instruction that accesses the address or range",
-     .method = {.result_doc = "the watchpoint entry",
-                .args = wp_add_args,
-                .nargs = 5,
-                .result = VK_OBJECT,
-                .fn = wp_method_add}},
+     .method =
+         {.result_doc = "the watchpoint entry", METHOD_ARGS(wp_add_args), .result = VK_OBJECT, .fn = wp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
      .examples = EXAMPLES("machine.debug.watchpoints.clear"),
@@ -3590,25 +3622,42 @@ static const arg_decl_t debug_disasm_args[] = {
 // every instruction is 4 bytes and the first aligned candidate wins.
 static uint32_t frame_anchor(const cpu_debug_if_t *dif, uint32_t pc, int before) {
     char buf[128];
+    uint32_t span = (uint32_t)before * 20; // the farthest start tried
+    if (span == 0)
+        return pc;
+    // Instruction lengths by even offset behind the PC, each decoded at most
+    // once (0: not yet): every candidate start walks the same addresses, so
+    // memoising turns before^2 decodes into at most span / 2.
+    uint8_t *len = (uint8_t *)calloc(span / 2 + 1, 1);
     uint32_t best = pc;
     int best_rows = 0;
-    for (uint32_t back = 2; back <= (uint32_t)before * 20; back += 2) {
+    for (uint32_t back = 2; back <= span; back += 2) {
         uint32_t pos = pc - back;
         int rows = 0;
         while (pos < pc && rows <= before) {
-            int n = dif->disasm(dif->ctx, pos, buf, sizeof(buf));
-            pos += (uint32_t)(n > 0 ? n : 2);
+            uint32_t slot = (pc - pos) / 2;
+            int n = len ? len[slot] : 0;
+            if (!n) {
+                n = dif->disasm(dif->ctx, pos, buf, sizeof(buf));
+                n = n > 0 ? n : 2;
+                if (len && (pc - pos) % 2 == 0)
+                    len[slot] = (uint8_t)n;
+            }
+            pos += (uint32_t)n;
             rows++;
         }
         if (pos != pc || rows > before)
             continue; // stepped over the PC, or too far back
-        if (rows == before)
-            return pc - back; // exactly `before` rows of context
+        if (rows == before) {
+            best = pc - back; // exactly `before` rows of context
+            break;
+        }
         if (rows > best_rows) {
             best_rows = rows;
             best = pc - back;
         }
     }
+    free(len);
     return best;
 }
 
@@ -3661,26 +3710,6 @@ bool debug_view_begin(int argc, const value_t *argv, int idx, bool physical, int
 void debug_view_end(int prev) {
     if (g_lisa_mmu)
         lisa_mmu_debug_view_set(prev);
-}
-
-// Split one disassembled instruction (the cpu_debug_if_t `disasm` text) into
-// the row's mnemonic and operands: at the tab, or -- for an algebraic
-// syntax with no mnemonic column, like the DSP3210's -- all of it as the
-// mnemonic.  An empty text is an illegal encoding.
-static void frame_split_disasm(const char *buf, char *mnem, size_t mnem_len, char *ops, size_t ops_len) {
-    if (!buf[0]) {
-        snprintf(mnem, mnem_len, "ILLEGAL");
-        ops[0] = '\0';
-        return;
-    }
-    const char *tab = strchr(buf, '\t');
-    if (!tab) {
-        snprintf(mnem, mnem_len, "%s", buf);
-        ops[0] = '\0';
-        return;
-    }
-    snprintf(mnem, mnem_len, "%.*s", (int)(tab - buf), buf);
-    snprintf(ops, ops_len, "%s", tab + 1);
 }
 
 // The frame of one CPU-like core -- `debug.frame`, `machine.cpu.frame` and
@@ -3752,7 +3781,7 @@ value_t debug_frame_build(const cpu_debug_if_t *dif, const char *who, int argc, 
         val_map_put(row, "valid", val_bool(valid));
         buf[0] = '\0';
         int n = dif->disasm(dif->ctx, addr, buf, sizeof(buf)); // bytes consumed
-        frame_split_disasm(buf, mnem, sizeof(mnem), ops, sizeof(ops));
+        split_disasm(buf, mnem, sizeof(mnem), ops, sizeof(ops));
         val_map_put(row, "mnem", val_str(mnem));
         val_map_put(row, "ops", val_str(ops));
         val_list_push(&rows, &n_rows, &cap_rows, val_map_finish(row));
@@ -3842,7 +3871,7 @@ static const member_t debug_members[] = {
      .examples = EXAMPLES("machine.debug.disasm", "machine.debug.disasm 8", "machine.debug.disasm 0x40800000 20",
      "machine.debug.disasm 0x20000 8 context=1"),
      .doc = "Disassemble forward from the PC, or from an address",
-     .method = {.args = debug_disasm_args, .nargs = 3, .result = VK_NONE, .fn = debug_method_disasm}},
+     .method = {METHOD_ARGS(debug_disasm_args), .result = VK_NONE, .fn = debug_method_disasm}},
     {.kind = MK_METHOD,
      .name = "frame",
      .examples = EXAMPLES("machine.debug.frame", "machine.debug.frame count=8 before=3"),
@@ -3858,12 +3887,12 @@ static const member_t debug_members[] = {
      .name = "step",
      .examples = EXAMPLES("machine.debug.step", "machine.debug.step 100"),
      .doc = "Run count instructions and stop, through the frame loop exactly as scheduler.run does (VBL and timers "
-            "keep running)", .method = {.args = debug_step_args, .nargs = 1, .result = VK_NONE, .fn = debug_method_step}},
+            "keep running)", .method = {METHOD_ARGS(debug_step_args), .result = VK_NONE, .fn = debug_method_step}},
     {.kind = MK_METHOD,
      .name = "exceptions",
      .examples = EXAMPLES("machine.debug.exceptions", "machine.debug.exceptions 1"),
      .doc = "Dump the always-on 256-entry exception trace ring",
-     .method = {.args = debug_exceptions_args, .nargs = 1, .result = VK_NONE, .fn = debug_method_exceptions}},
+     .method = {METHOD_ARGS(debug_exceptions_args), .result = VK_NONE, .fn = debug_method_exceptions}},
 };
 
 static const class_desc_t debug_class = {
@@ -3893,19 +3922,26 @@ static const class_desc_t debug_class = {
 // globals) apply.  "auto" decides per machine (debug_mac_world).
 static const char *const mac_mode_names[] = {"auto", "on", "off", NULL};
 enum { MAC_MODE_AUTO, MAC_MODE_ON, MAC_MODE_OFF, MAC_MODE_COUNT };
-static int g_mac_mode = MAC_MODE_AUTO;
+
+// The running machine's debug.mac.mode (auto with no machine)
+static int mac_mode(void) {
+    debug_t *debug = system_debug();
+    return debug ? debug->mac_mode : MAC_MODE_AUTO;
+}
 
 // The emulator's g_debug_mac_world_fn (debug_mac.h).
 static bool debug_mac_world(void) {
-    if (g_mac_mode != MAC_MODE_AUTO)
-        return g_mac_mode == MAC_MODE_ON;
+    if (mac_mode() != MAC_MODE_AUTO)
+        return mac_mode() == MAC_MODE_ON;
     return !g_lisa_mmu || lisa_mmu_runs_macworks();
 }
 
 // Mac OS's low-memory globals and vector debug_mac_os_running reads
-#define MAC_ROMBASE    0x02AEu // ROMBase: the base of the ROM the system runs from
-#define MAC_SYSZONE    0x02A6u // SysZone: the system heap's zone
-#define MAC_APPLZONE   0x02AAu // ApplZone: the application heap's zone (above the system heap)
+// (ROMBase: the base of the ROM the system runs from; SysZone: the system
+// heap's zone; ApplZone: the application heap's zone, above the system heap)
+#define MAC_ROMBASE    mac_global_addr(MG_ROM_BASE)
+#define MAC_SYSZONE    mac_global_addr(MG_SYS_ZONE)
+#define MAC_APPLZONE   mac_global_addr(MG_APPL_ZONE)
 #define MAC_LINEA_VECT 0x0028u // the line-A (A-trap) exception vector (VBR 0)
 
 // Whether the guest is running the Macintosh Operating System now (debug.h).
@@ -3923,8 +3959,8 @@ static bool debug_mac_world(void) {
 // A Lisa runs Mac OS only under MacWorks, from a RAM copy of a Macintosh ROM
 // (lisa_mmu_runs_macworks).
 bool debug_mac_os_running(void) {
-    if (g_mac_mode != MAC_MODE_AUTO)
-        return g_mac_mode == MAC_MODE_ON;
+    if (mac_mode() != MAC_MODE_AUTO)
+        return mac_mode() == MAC_MODE_ON;
     if (g_lisa_mmu)
         return lisa_mmu_runs_macworks();
     memory_map_t *mem = system_memory();
@@ -3933,7 +3969,7 @@ bool debug_mac_os_running(void) {
         return false;
     // The ROM's checksum, its first longword (big-endian)
     uint32_t sum = (uint32_t)rom[0] << 24 | (uint32_t)rom[1] << 16 | (uint32_t)rom[2] << 8 | rom[3];
-    uint32_t base = memory_debug_read_uint32(debug_mac_xlate(MAC_ROMBASE));
+    uint32_t base = mac_read32(MAC_ROMBASE);
     // 0 is no ROMBase: at reset the ROM overlay answers at address 0
     if (base == 0 || memory_debug_read_uint32(base) != sum)
         return false;
@@ -3942,9 +3978,9 @@ bool debug_mac_os_running(void) {
         return true;
     // 24-bit pointers may carry flags in their high byte
     uint32_t mask = base < 0x01000000u ? 0x00FFFFFFu : 0xFFFFFFFFu;
-    uint32_t line_a = memory_debug_read_uint32(debug_mac_xlate(MAC_LINEA_VECT)) & mask;
-    uint32_t sys_zone = memory_debug_read_uint32(debug_mac_xlate(MAC_SYSZONE)) & mask;
-    uint32_t appl_zone = memory_debug_read_uint32(debug_mac_xlate(MAC_APPLZONE)) & mask;
+    uint32_t line_a = mac_read32(MAC_LINEA_VECT) & mask;
+    uint32_t sys_zone = mac_read32(MAC_SYSZONE) & mask;
+    uint32_t appl_zone = mac_read32(MAC_APPLZONE) & mask;
     bool in_rom = line_a - (base & mask) < memory_rom_size(mem); // the ROM's dispatcher
     bool in_sys_heap = sys_zone < appl_zone && line_a >= sys_zone && line_a < appl_zone; // a patched one
     return in_rom || in_sys_heap;
@@ -3958,8 +3994,8 @@ bool debug_mac_cursor(int *x, int *y) {
     if (!addr)
         return false;
     // A Point is {v, h}
-    *y = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr));
-    *x = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr + 2));
+    *y = (int16_t)mac_read16(addr);
+    *x = (int16_t)mac_read16(addr + 2);
     return true;
 }
 
@@ -3972,7 +4008,7 @@ static value_t mac_not_here(const char *who) {
 }
 
 static DEF_GETTER(mac_attr_mode_get) {
-    return val_enum(g_mac_mode, mac_mode_names, MAC_MODE_COUNT);
+    return val_enum(((debug_t *)object_data(self))->mac_mode, mac_mode_names, MAC_MODE_COUNT);
 }
 
 static DEF_SETTER(mac_attr_mode_set) {
@@ -3980,7 +4016,7 @@ static DEF_SETTER(mac_attr_mode_set) {
         value_free(&in);
         return val_err("debug.mac.mode: expected auto, on or off");
     }
-    g_mac_mode = in.enm.idx;
+    ((debug_t *)object_data(self))->mac_mode = in.enm.idx;
     value_free(&in);
     return val_none();
 }
@@ -4005,17 +4041,17 @@ static DEF_METHOD(method_mac_globals_read) {
     int sz = g->size;
     switch (sz) {
     case 1: {
-        value_t v = val_uint(1, memory_debug_read_uint8(debug_mac_xlate(addr)));
+        value_t v = val_uint(1, mac_read8(addr));
         v.flags |= VFLAG_HEX;
         return v;
     }
     case 2: {
-        value_t v = val_uint(2, memory_debug_read_uint16(debug_mac_xlate(addr)));
+        value_t v = val_uint(2, mac_read16(addr));
         v.flags |= VFLAG_HEX;
         return v;
     }
     case 4: {
-        value_t v = val_uint(4, memory_debug_read_uint32(debug_mac_xlate(addr)));
+        value_t v = val_uint(4, mac_read32(addr));
         v.flags |= VFLAG_HEX;
         return v;
     }
@@ -4031,7 +4067,7 @@ static DEF_METHOD(method_mac_globals_read) {
         if (sz > (int)sizeof(buf))
             return val_err("debug.mac.globals.read: '%s' is %d bytes (max %zu)", argv[0].s, sz, sizeof(buf));
         for (int i = 0; i < sz; i++)
-            buf[i] = memory_debug_read_uint8(debug_mac_xlate(addr + (uint32_t)i));
+            buf[i] = mac_read8(addr + (uint32_t)i);
         return val_bytes(buf, (size_t)sz);
     }
     }
@@ -4046,29 +4082,19 @@ static DEF_METHOD(method_mac_globals_write) {
     uint64_t v = argv[1].u;
     uint32_t addr = g->address;
     int sz = g->size;
-    // On a mac-world-translated machine (PDM) the resolved address is
-    // physical, so the write must take the debug path; 68K machines keep
-    // the historical live-CPU write.
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    bool xl = dif && dif->translate_mac;
+    // The side-effect-free debug path on every machine, as read uses: a
+    // debugger write must not take the guest's bus-error path, fire
+    // logpoints or charge I/O time (and on a mac-world-translated machine
+    // the resolved address is physical anyway)
     switch (sz) {
     case 1:
-        if (xl)
-            memory_debug_write_uint8(debug_mac_xlate(addr), (uint8_t)v);
-        else
-            memory_write_uint8(addr, (uint8_t)v);
+        mac_write8(addr, (uint8_t)v);
         break;
     case 2:
-        if (xl)
-            memory_debug_write_uint16(debug_mac_xlate(addr), (uint16_t)v);
-        else
-            memory_write_uint16(addr, (uint16_t)v);
+        mac_write16(addr, (uint16_t)v);
         break;
     case 4:
-        if (xl)
-            memory_debug_write_uint32(debug_mac_xlate(addr), (uint32_t)v);
-        else
-            memory_write_uint32(addr, (uint32_t)v);
+        mac_write32(addr, (uint32_t)v);
         break;
     default:
         return val_err("debug.mac.globals.write: '%s' is %d bytes (only 1/2/4 supported)", argv[0].s, sz);
@@ -4122,20 +4148,19 @@ static const member_t debug_mac_globals_members[] = {
      // VK_ANY, not VK_UINT: the result kind follows the entry's width — 49
      // of the 471 globals are wider than 4 bytes and read as VK_BYTES.
      .method = {.result_doc = "a hex uint for a 1-, 2- or 4-byte global; bytes for a wider one",
-                .args = mac_globals_name_arg,
-                .nargs = 1,
+                METHOD_ARGS(mac_globals_name_arg),
                 .result = VK_ANY,
                 .fn = method_mac_globals_read}},
     {.kind = MK_METHOD,
      .name = "write",
      .examples = EXAMPLES("machine.debug.mac.globals.write \"CrsrNew\" 1"),
      .doc = "Write a 1/2/4-byte Mac low-memory global by name",
-     .method = {.args = mac_globals_write_args, .nargs = 2, .result = VK_NONE, .fn = method_mac_globals_write}},
+     .method = {METHOD_ARGS(mac_globals_write_args), .result = VK_NONE, .fn = method_mac_globals_write}},
     {.kind = MK_METHOD,
      .name = "address",
      .examples = EXAMPLES("machine.debug.mac.globals.address \"Ticks\""),
      .doc = "Return the address of a named Mac low-memory global",
-     .method = {.args = mac_globals_name_arg, .nargs = 1, .result = VK_UINT, .fn = method_mac_globals_address}},
+     .method = {METHOD_ARGS(mac_globals_name_arg), .result = VK_UINT, .fn = method_mac_globals_address}},
     {.kind = MK_METHOD,
      .name = "list",
      .examples = EXAMPLES("machine.debug.mac.globals.list"),
@@ -4190,8 +4215,7 @@ static const member_t debug_mac_members[] = {
      .examples = EXAMPLES("machine.debug.mac.atrap 0xa9a0"),
      .doc = "Resolve an A-trap opcode to its symbolic name",
      .method = {.result_doc = "the trap name, e.g. \"_GetResource\"",
-                .args = mac_atrap_args,
-                .nargs = 1,
+                METHOD_ARGS(mac_atrap_args),
                 .result = VK_STRING,
                 .fn = method_mac_atrap}},
 };
@@ -4471,7 +4495,7 @@ static const member_t screen_members[] = {
     {.kind = MK_METHOD,
      .name = "save",
      .doc = "Save the current framebuffer to a PNG file",
-     .method = {.args = screen_save_args, .nargs = 1, .result = VK_NONE, .fn = screen_method_save}},
+     .method = {METHOD_ARGS(screen_save_args), .result = VK_NONE, .fn = screen_method_save}},
     {.kind = MK_METHOD,
      .name = "match",
      .flags = M_CAT_ADVANCED,
@@ -4486,12 +4510,12 @@ static const member_t screen_members[] = {
      .name = "match_or_save",
      .flags = M_CAT_ADVANCED,
      .doc = "Like `match`, but also write the current screen to `actual` on mismatch",
-     .method = {.args = screen_match_or_save_args, .nargs = 2, .result = VK_BOOL, .fn = screen_method_match_or_save}},
+     .method = {METHOD_ARGS(screen_match_or_save_args), .result = VK_BOOL, .fn = screen_method_match_or_save}},
     {.kind = MK_METHOD,
      .name = "checksum",
      .flags = M_CAT_ADVANCED,
      .doc = "Polynomial hash of the framebuffer (full screen or top/left/bottom/right region)",
-     .method = {.args = screen_checksum_args, .nargs = 4, .result = VK_UINT, .fn = screen_method_checksum}},
+     .method = {METHOD_ARGS(screen_checksum_args), .result = VK_UINT, .fn = screen_method_checksum}},
 };
 
 static const class_desc_t screen_class = {

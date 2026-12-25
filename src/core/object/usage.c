@@ -126,12 +126,6 @@ static void type_text(vbuf_t *b, value_kind_t kind, uint16_t presentation) {
     }
 }
 
-// An argument's kind for its type text: a VK_NONE argument accepts any value
-// (the declaration's older spelling of VK_ANY), so it reads "any".
-static value_kind_t arg_kind(const arg_decl_t *a) {
-    return a->kind == VK_NONE ? VK_ANY : a->kind;
-}
-
 // The path of `obj` plus `.member` (no leading dot at the root).
 static void full_path(vbuf_t *b, struct object *obj, const char *member) {
     char buf[512];
@@ -144,16 +138,18 @@ static void full_path(vbuf_t *b, struct object *obj, const char *member) {
     }
 }
 
-// The object `path` addresses: resolving `<path>.meta` answers the Meta
-// node bound to it, whichever way the path got there (attached child,
-// lookup-backed child, collection entry).
-static struct object *path_object(const char *path) {
-    char buf[600];
-    snprintf(buf, sizeof(buf), "%s%smeta", path, *path ? "." : "");
-    node_t m = object_resolve(object_root(), buf);
-    if (!node_valid(m) || m.member)
+// The object a resolved node addresses: the node's own object, or what a
+// child member stands for (an attached child, a lookup-backed child, a
+// collection entry); NULL for anything else.
+static struct object *node_object(node_t n) {
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
         return NULL;
-    return (struct object *)object_data(m.obj);
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
 }
 
 // Signature of a method, with the byte span of each argument's bracketed
@@ -201,7 +197,7 @@ static void method_text(vbuf_t *t, const char *sig, const member_t *m) {
         if (nw > name_w)
             name_w = nw;
         vbuf_t tt = {0};
-        type_text(&tt, arg_kind(a), a->presentation_flags);
+        type_text(&tt, a->kind, a->presentation_flags);
         if (tt.p && strlen(tt.p) > type_w)
             type_w = strlen(tt.p);
         vbuf_free(&tt);
@@ -212,7 +208,7 @@ static void method_text(vbuf_t *t, const char *sig, const member_t *m) {
         put(t, a->name ? a->name : "");
         pad(t, name_w + 2 - text_width(a->name ? a->name : ""));
         vbuf_t tt = {0};
-        type_text(&tt, arg_kind(a), a->presentation_flags);
+        type_text(&tt, a->kind, a->presentation_flags);
         put(t, tt.p ? tt.p : "");
         pad(t, type_w + 2 - (tt.p ? strlen(tt.p) : 0));
         vbuf_free(&tt);
@@ -386,7 +382,7 @@ value_t object_usage(const char *path) {
     } else if (n.member && n.member->kind == MK_ATTR) {
         attr_text(&text, n.obj, n.member);
     } else {
-        struct object *obj = path_object(path ? path : "");
+        struct object *obj = node_object(n);
         if (!obj) {
             value_free(&spans);
             return val_err("usage: '%s' names no object right now", path ? path : "");
@@ -412,12 +408,8 @@ value_t object_usage_text(const char *path) {
     value_t u = object_usage(path);
     if (u.kind != VK_MAP)
         return u;
-    value_t out = val_str("");
-    for (size_t i = 0; i < u.map.len; i++)
-        if (strcmp(u.map.entries[i].key, "text") == 0) {
-            value_free(&out);
-            out = value_dup(&u.map.entries[i].val);
-        }
+    const value_t *text = value_map_get(&u, "text");
+    value_t out = text ? value_dup(text) : val_str("");
     value_free(&u);
     return out;
 }

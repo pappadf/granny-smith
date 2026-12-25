@@ -6,10 +6,8 @@
 
 #include "breadcrumb.h"
 
-#include "cpu.h" // cpu_get_pc
+#include "debug_cpu.h" // debug_machine_pc
 #include "platform_clock.h" // host_time_ms
-#include "ppc.h" // ppc_get_pc / ppc_get_gpr
-#include "system_internal.h" // config_t::cpu / ppc
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h> // emscripten_date_now
@@ -34,8 +32,16 @@ volatile uint32_t *crumb_block(void) {
     return g_crumb;
 }
 
+// The OUTER word as it was before the last crumb_enter.  Most phase changes
+// are plain transitions; the paired enter/leave (a GPU or JIT wait) is a
+// leaf with no phase change inside, so one slot is enough to restore the
+// phase enclosing the one returned to (a wait inside `run` inside `tick`
+// leaves `tick` as outer, not `event_loop`).
+static uint32_t s_prev_outer = CRUMB_EVENT_LOOP;
+
 crumb_phase_t crumb_enter(crumb_phase_t phase) {
     crumb_phase_t previous = (crumb_phase_t)g_crumb[CRUMB_PHASE];
+    s_prev_outer = g_crumb[CRUMB_OUTER];
     g_crumb[CRUMB_OUTER] = previous;
     g_crumb[CRUMB_PHASE_MS] = now32();
     g_crumb[CRUMB_PHASE] = phase;
@@ -44,7 +50,8 @@ crumb_phase_t crumb_enter(crumb_phase_t phase) {
 }
 
 void crumb_leave(crumb_phase_t previous) {
-    g_crumb[CRUMB_OUTER] = CRUMB_EVENT_LOOP;
+    // The returned-to phase's own outer, as it was before the paired enter
+    g_crumb[CRUMB_OUTER] = s_prev_outer;
     g_crumb[CRUMB_PHASE_MS] = now32();
     g_crumb[CRUMB_PHASE] = previous;
     g_crumb[CRUMB_SEQ]++;
@@ -81,11 +88,7 @@ void crumb_gpu_wait(double ms) {
 }
 
 void crumb_after_vbl(struct config *m, uint64_t instr) {
-    uint32_t pc = 0, r24 = 0;
-    if (m && m->ppc) {
-        pc = ppc_get_pc(m->ppc);
-        r24 = ppc_get_gpr(m->ppc, 24);
-    } else if (m && m->cpu)
-        pc = cpu_get_pc(m->cpu);
+    uint32_t r24;
+    uint32_t pc = debug_machine_pc(m, &r24);
     crumb_vbl_done(instr, pc, r24);
 }

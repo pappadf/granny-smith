@@ -14,12 +14,10 @@
 #include "syntax.h"
 #include "job/job.h" // EMU_THREAD_CHECK
 
-#include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "../object/alias.h"
 #include "../object/meta.h"
@@ -244,9 +242,10 @@ static void complete_paths(const char *prefix, struct completion *out) {
         if (ent.name[0] == '.' && partial[0] != '.')
             continue;
         // Skip non-matches before any stat so the per-entry cost below
-        // is only paid for actual candidates.
+        // is only paid for actual candidates (case-sensitively, the rule
+        // push_match applies too)
         size_t plen = strlen(partial);
-        if (plen && strncasecmp(ent.name, partial, plen) != 0)
+        if (plen && strncmp(ent.name, partial, plen) != 0)
             continue;
         // Directories complete to "name/" (bash-style) so the terminal
         // omits the trailing space and the next Tab descends into them.
@@ -266,6 +265,17 @@ static void complete_paths(const char *prefix, struct completion *out) {
         if (!copy)
             break;
         push_match(out, copy, partial);
+    }
+    // Stopped at the bound with entries left: say the list is cut
+    if (comp_full(out)) {
+        int rc;
+        while ((rc = be->readdir(vd, &ent)) > 0) {
+            size_t plen = strlen(partial);
+            if ((ent.name[0] != '.' || partial[0] == '.') && (!plen || strncmp(ent.name, partial, plen) == 0)) {
+                out->truncated = true;
+                break;
+            }
+        }
     }
     be->closedir(vd);
 }
@@ -356,27 +366,54 @@ static void complete_attached(struct object *o, const char *tail, struct complet
     object_each_attached(o, each_attached_cb, &acc);
 }
 
-// Indexed-child completion: `floppy.drives.<TAB>` should suggest live
-// indices as bare integers ("0", "1"). Pool-allocates the name strings.
-static void complete_indexed_children(struct object *o, const member_t *m, const char *tail, struct completion *out) {
+// Entry completion for a collection: `head[N]` for each live index whose
+// digits start with `typed`, and `head["key"]` for each live key that does
+// (the spelling every path, doc and log line uses).  Candidates are whole
+// replacements, so they go straight to `out`.
+static void complete_entries(struct object *o, const member_t *m, const char *head, const char *typed,
+                             struct completion *out) {
     if (!o || !member_is_collection(m))
         return;
     set_detail(out, COMP_KIND_OBJECT, NULL);
-    size_t tlen = tail ? strlen(tail) : 0;
-    int idx = object_child_next(o, m, -1);
-    while (idx >= 0 && !comp_full(out)) {
-        // Indexed children resolve to objects: complete to "N.".  Filter on
-        // the typed prefix before storing anything.
-        char tmp[16];
-        snprintf(tmp, sizeof(tmp), "%d.", idx);
-        if (!tlen || strncmp(tmp, tail, tlen) == 0) {
-            const char *copy = comp_strdup(out, tmp);
-            if (!copy)
-                break;
-            push_match(out, copy, NULL);
-        }
-        idx = object_child_next(o, m, idx);
+    size_t tlen = typed ? strlen(typed) : 0;
+    char composed[OBJ_PATH_MAX];
+    int idx;
+    for (idx = object_child_next(o, m, -1); idx >= 0 && !comp_full(out); idx = object_child_next(o, m, idx)) {
+        char num[16];
+        snprintf(num, sizeof(num), "%d", idx);
+        if (tlen && strncmp(num, typed, tlen) != 0)
+            continue;
+        int n = snprintf(composed, sizeof(composed), "%s[%s]", head, num);
+        push_match(out, (n > 0 && (size_t)n < sizeof(composed)) ? comp_strdup(out, composed) : NULL, NULL);
     }
+    if (idx >= 0)
+        out->truncated = true; // stopped at the bound with entries left
+    // A keyed collection: its keys, quoted; `typed` may already hold the quote
+    const char *kt = (typed && typed[0] == '"') ? typed + 1 : typed;
+    size_t klen = kt ? strlen(kt) : 0;
+    const char *key;
+    for (key = object_child_next_key(o, m, NULL); key && !comp_full(out); key = object_child_next_key(o, m, key)) {
+        if (klen && strncmp(key, kt, klen) != 0)
+            continue;
+        int n = snprintf(composed, sizeof(composed), "%s[\"%s\"]", head, key);
+        push_match(out, (n > 0 && (size_t)n < sizeof(composed)) ? comp_strdup(out, composed) : NULL, NULL);
+    }
+    if (key)
+        out->truncated = true;
+}
+
+// The collection a resolved node offers entries of: a collection member
+// (`device.entries`), or a container object's one collection (`device`)
+static const member_t *node_collection(node_t n, struct object **owner) {
+    if (member_is_collection(n.member) && n.index < 0) {
+        *owner = n.obj;
+        return n.member;
+    }
+    if (!n.member && n.obj) {
+        *owner = n.obj;
+        return class_collection(object_class(n.obj));
+    }
+    return NULL;
 }
 
 // Resolve the head of a partial path: the root for an empty prefix, else
@@ -407,13 +444,34 @@ static void complete_path(const char *partial, struct completion *out) {
     // Split at the rightmost separator that is not inside `[...]`.
     int split = -1;
     int depth = 0;
+    int open = -1; // the `[` still open at the end, if any
     for (int i = 0; partial[i]; i++) {
-        if (partial[i] == '[')
+        if (partial[i] == '[') {
+            if (depth == 0)
+                open = i;
             depth++;
-        else if (partial[i] == ']' && depth > 0)
+        } else if (partial[i] == ']' && depth > 0) {
             depth--;
-        else if (depth == 0 && partial[i] == '.')
+        } else if (depth == 0 && partial[i] == '.')
             split = i;
+    }
+
+    // Inside an open index (`device[`, `device[1`, `volumes["Sh`): the
+    // collection's entries, as `head[N]` / `head["key"]`
+    if (depth > 0 && open >= 0) {
+        char head[OBJ_PATH_MAX];
+        if ((size_t)open >= sizeof(head)) {
+            out->truncated = true;
+            return;
+        }
+        memcpy(head, partial, (size_t)open);
+        head[open] = '\0';
+        node_t hn = resolve_prefix(head);
+        struct object *owner = NULL;
+        const member_t *coll = node_valid(hn) ? node_collection(hn, &owner) : NULL;
+        if (coll)
+            complete_entries(owner, coll, head, partial + open + 1, out);
+        return;
     }
 
     char head[OBJ_PATH_MAX];
@@ -441,8 +499,15 @@ static void complete_path(const char *partial, struct completion *out) {
     // partial with the correctly-prefixed candidate.
     struct completion local = {0};
 
+    // A collection head (`device.`, `device.entries.`) offers its entries
+    // in the canonical spelling, `device[N]`, beside its members
+    struct object *owner = NULL;
+    const member_t *coll = node_collection(n, &owner);
+    if (coll && !*tail)
+        complete_entries(owner, coll, head, "", out);
+
     if (member_is_collection(n.member) && n.index < 0) {
-        complete_indexed_children(n.obj, n.member, tail, &local);
+        // `device.entries.`: the entries above are all there is
     } else {
         // For an object node, the class is on the object itself; for a
         // child-member with index resolved, descend into the live child.
@@ -459,7 +524,8 @@ static void complete_path(const char *partial, struct completion *out) {
     // Prepend head + '.' (or just head if empty).  Pushed through
     // push_match with no prefix (the candidates were already filtered
     // against `tail`) so they are deduplicated against `out` like any other.
-    for (int i = 0; i < local.count && !comp_full(out); i++) {
+    int i;
+    for (i = 0; i < local.count && !comp_full(out); i++) {
         const char *cand = local.items[i];
         if (!cand)
             continue;
@@ -473,8 +539,8 @@ static void complete_path(const char *partial, struct completion *out) {
         set_detail(out, (comp_kind_t)local.kinds[i], local.docs[i]);
         push_match(out, comp_strdup(out, composed), NULL);
     }
-    if (local.truncated)
-        out->truncated = true;
+    if (local.truncated || i < local.count)
+        out->truncated = true; // the local set's own cut, or ours at the bound
     completion_free(&local);
 }
 
@@ -523,7 +589,8 @@ static void complete_method_arg(const member_t *m, int slot, const char *partial
     int fixed_n = (args[n - 1].validation_flags & OBJ_ARG_REST) ? n - 1 : n;
 
     // Named-argument value: `name=partial` → complete the value against the
-    // named slot's kind (enum/bool — other kinds have no closed value set).
+    // named slot's kind, as a positional value would be: enum/bool values as
+    // `name=value`, an object path or a VFLAG_PATH string after the `=`.
     const char *eq = strchr(partial, '=');
     if (eq && eq != partial) {
         int i = script_arg_slot(m, 0, partial, (size_t)(eq - partial));
@@ -542,6 +609,14 @@ static void complete_method_arg(const member_t *m, int slot, const char *partial
                 snprintf(buf, sizeof(buf), "%s=%s", nm, *bv);
                 push_match(out, comp_strdup(out, buf), partial);
             }
+        } else if (args[i].kind == VK_OBJECT ||
+                   (args[i].kind == VK_STRING && (args[i].presentation_flags & VFLAG_PATH))) {
+            // The value alone is replaced: the span starts after the `=`
+            out->start += (int)(eq + 1 - partial);
+            if (args[i].kind == VK_OBJECT)
+                complete_path(eq + 1, out);
+            else
+                complete_paths(eq + 1, out);
         }
         return;
     }
@@ -613,15 +688,20 @@ static void complete_aliases(const char *prefix, struct completion *out) {
 // True when `word` (length n) is a `name=value` argument: an identifier
 // followed by '='.
 static bool is_named_word(const char *word, size_t n) {
-    if (n == 0 || !(isalpha((unsigned char)word[0]) || word[0] == '_'))
+    if (n == 0 || !script_ident_start(word[0]))
         return false;
     for (size_t i = 1; i < n; i++) {
         if (word[i] == '=')
             return true;
-        if (!(isalnum((unsigned char)word[i]) || word[i] == '_'))
+        if (!script_ident_char(word[i]))
             return false;
     }
     return false;
+}
+
+// The grammar's blanks (ASCII, never the locale's: syntax.h)
+static bool blank(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
 // The partial word [s, e) as a NUL-terminated copy.  False when it does
@@ -669,7 +749,7 @@ static void complete_arguments(const char *line, const script_stmt_t *st, const 
     // (a `name=` word names its own slot).
     int pos = 0;
     const char *p = head_end;
-    while (p < cur && isspace((unsigned char)*p))
+    while (p < cur && blank(*p))
         p++;
     const char *word = cur;
     while (p < cur) {
@@ -684,7 +764,7 @@ static void complete_arguments(const char *line, const script_stmt_t *st, const 
         if (!is_named_word(p, (size_t)(e - p)))
             pos++;
         p = e;
-        while (p < cur && isspace((unsigned char)*p))
+        while (p < cur && blank(*p))
             p++;
     }
     out->start = (int)(word - line);
@@ -716,10 +796,12 @@ static void complete_arguments(const char *line, const script_stmt_t *st, const 
     int slot = eq ? script_arg_slot(m, 0, partial, (size_t)(eq - partial)) : script_arg_slot(m, pos, NULL, 0);
 
     // The argument context: the method's full path and the declared slot.
-    char path[200];
+    char path[OBJ_PATH_MAX];
     object_compute_path(cmd.obj, path, sizeof(path));
-    snprintf(out->ctx_method, sizeof(out->ctx_method), "%s%s%s", path, path[0] ? "." : "", m->name);
-    out->has_context = true;
+    // A method path too long for the context field gives no context rather
+    // than a cut-short one
+    int cn = snprintf(out->ctx_method, sizeof(out->ctx_method), "%s%s%s", path, path[0] ? "." : "", m->name);
+    out->has_context = cn >= 0 && (size_t)cn < sizeof(out->ctx_method);
     out->ctx_arg_index = slot;
     out->ctx_arg_name = slot >= 0 ? m->method.args[slot].name : NULL;
     complete_method_arg(m, slot, partial, out);
@@ -823,7 +905,7 @@ void shell_complete(const char *line, int cursor_pos, struct completion *out) {
     const script_stmt_t *st = &ln.stmt;
     if (st->kind == SCRIPT_STMT_EMPTY) {
         // Nothing typed yet at the head.
-        if (cur > ls && !isspace((unsigned char)cur[-1]))
+        if (cur > ls && !blank(cur[-1]))
             return;
         complete_head("", out);
         return;
@@ -831,11 +913,12 @@ void shell_complete(const char *line, int cursor_pos, struct completion *out) {
 
     // The head word: where the cursor still is, it is completed as a head.
     const char *s = st->start;
-    if (*s != '$' && !isalpha((unsigned char)*s) && *s != '_')
+    if (*s != '$' && !script_ident_start(*s))
         return; // not a path head
     const char *he = script_path_end(s, cur);
+    // Inside an index still open at the cursor (`device[`): its entries
     if (!he)
-        return; // inside an index
+        he = cur;
     if (he + 1 == cur && *he == '.')
         he = cur; // `machine.cpu.` lists the members
     if (he == cur) {
@@ -849,7 +932,7 @@ void shell_complete(const char *line, int cursor_pos, struct completion *out) {
         return;
     }
     // Past the head only a command takes argument-mode words.
-    if (st->kind != SCRIPT_STMT_COMMAND || !isspace((unsigned char)*he))
+    if (st->kind != SCRIPT_STMT_COMMAND || !blank(*he))
         return;
     complete_arguments(line, st, he, cur, out);
 }

@@ -70,8 +70,9 @@ value_t val_bytes(const void *p, size_t n) {
     if (!p)
         return val_err("val_bytes: NULL source for %zu bytes", n);
     v.bytes.p = (uint8_t *)malloc(n);
+    // An allocation failure is an error, not a valid empty value
     if (!v.bytes.p)
-        return v; // length stays 0: p != NULL whenever n > 0, always
+        return val_err("val_bytes: out of memory for %zu bytes", n);
     memcpy(v.bytes.p, p, n);
     v.bytes.n = n;
     return v;
@@ -265,20 +266,19 @@ void value_free(value_t *v) {
     v->flags = 0;
 }
 
-void value_free_ptr(value_t *v) {
-    value_free(v);
-}
-
 value_t value_dup(const value_t *v) {
     if (!v)
         return val_none();
+    value_t r;
     switch (v->kind) {
     case VK_STRING:
-        return val_str(v->s ? v->s : "");
+        r = val_str(v->s ? v->s : "");
+        break;
     case VK_ERROR:
         return val_err("%s", v->err ? v->err : "");
     case VK_BYTES:
-        return val_bytes(v->bytes.p, v->bytes.n);
+        r = val_bytes(v->bytes.p, v->bytes.n);
+        break;
     case VK_LIST: {
         value_t *items = NULL;
         if (v->list.len > 0) {
@@ -288,7 +288,8 @@ value_t value_dup(const value_t *v) {
             for (size_t i = 0; i < v->list.len; i++)
                 items[i] = value_dup(&v->list.items[i]);
         }
-        return val_list(items, v->list.len);
+        r = val_list(items, v->list.len);
+        break;
     }
     case VK_MAP: {
         struct value_entry *entries = NULL;
@@ -299,18 +300,31 @@ value_t value_dup(const value_t *v) {
             for (size_t i = 0; i < v->map.len; i++) {
                 entries[i].key = strdup(v->map.entries[i].key);
                 entries[i].val = value_dup(&v->map.entries[i].val);
+                if (!entries[i].key) {
+                    // Free what was copied so far, this entry's value included
+                    for (size_t k = 0; k <= i; k++) {
+                        free(entries[k].key);
+                        value_free(&entries[k].val);
+                    }
+                    free(entries);
+                    return val_err("value_dup: OOM duplicating map key");
+                }
             }
         }
-        value_t r = val_map(entries, v->map.len);
-        r.flags = v->flags;
-        return r;
+        r = val_map(entries, v->map.len);
+        break;
     }
     default:
         // Inline kinds (VK_NONE, VK_BOOL, VK_INT, VK_UINT, VK_FLOAT, VK_ENUM,
         // VK_OBJECT) carry their payload by value — a structure copy is
-        // a complete duplicate.
+        // a complete duplicate, flags included.
         return *v;
     }
+    // The display flags (VFLAG_HEX, VFLAG_PATH, VFLAG_SENSITIVE, ...) go with
+    // the copy for every kind: a duplicated sensitive string must stay so
+    if (r.kind != VK_ERROR)
+        r.flags = v->flags;
+    return r;
 }
 
 uint64_t val_as_u64(const value_t *v, bool *ok) {

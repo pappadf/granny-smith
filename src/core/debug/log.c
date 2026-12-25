@@ -22,6 +22,7 @@
 #include <time.h>
 
 #include "log.h"
+#include "platform_clock.h" // host_time_ms
 
 // Alerts and status lines are records of the `log` object's class
 LOG_GATE(log)
@@ -105,18 +106,12 @@ void log_files_flush(void) {
         }
 }
 
-// The host's monotonic clock in ms
-static double host_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
+// Flushes the files, at most once every LOG_FILE_FLUSH_MS of host time
 void log_files_poll(void) {
     static double s_last_ms;
     if (!s_files)
         return;
-    double now = host_now_ms();
+    double now = host_time_ms();
     if (now - s_last_ms < LOG_FILE_FLUSH_MS)
         return;
     s_last_ms = now;
@@ -427,18 +422,27 @@ void log_reset_settings(void) {
 
 // === Instance filter =================================================================
 
-#define LOG_FILTER_MAX 16
 static char *s_filter_paths[LOG_FILTER_MAX];
 static int s_filter_n = 0;
+// The filter's generation: an object is marked when its mark equals it.
+// Clearing bumps it, which unmarks every object -- live or detached, before
+// or across a machine epoch -- without a walk of the tree.
+static uint32_t s_filter_gen = 1;
+
+uint32_t log_filter_generation(void) {
+    return s_filter_gen;
+}
 
 void log_filter_add_gate(log_gate_t *gate) {
     if (gate)
         gate->filtered = 1;
 }
 
-void log_filter_add_path(const char *path) {
-    if (s_filter_n < LOG_FILTER_MAX && path)
-        s_filter_paths[s_filter_n++] = strdup(path);
+bool log_filter_add_path(const char *path) {
+    if (s_filter_n >= LOG_FILTER_MAX || !path)
+        return false;
+    s_filter_paths[s_filter_n++] = strdup(path);
+    return true;
 }
 
 void log_filter_clear(void) {
@@ -447,6 +451,9 @@ void log_filter_clear(void) {
     for (int i = 0; i < s_filter_n; i++)
         free(s_filter_paths[i]);
     s_filter_n = 0;
+    // Every earlier mark stops counting (0 is never a generation)
+    if (++s_filter_gen == 0)
+        s_filter_gen = 1;
 }
 
 int log_filter_count(void) {

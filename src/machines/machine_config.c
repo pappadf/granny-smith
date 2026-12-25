@@ -55,9 +55,9 @@ typedef struct {
     size_t n, cap;
 } vlist_t;
 
+// Append v; val_list_push owns v either way (it frees it on OOM)
 static void vl_push(vlist_t *l, value_t v) {
-    if (!val_list_push(&l->items, &l->n, &l->cap, v))
-        value_free(&v);
+    (void)val_list_push(&l->items, &l->n, &l->cap, v);
 }
 
 static value_t vl_finish(vlist_t *l) {

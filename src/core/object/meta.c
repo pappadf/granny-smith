@@ -60,7 +60,7 @@ static DEF_GETTER(meta_get_children) {
     return object_member_names(meta_inspected(self), MK_CHILD);
 }
 
-// `roles` — the inspected node's class's role tags: none, or one (K2).
+// `roles` — the inspected node's class's role tags: none, or one.
 static DEF_GETTER(meta_get_roles) {
     const class_desc_t *cls = object_class(meta_inspected(self));
     if (!cls || !cls->role)
@@ -142,12 +142,8 @@ static DEF_METHOD(meta_method_member) {
     struct object *insp = meta_inspected(self);
     const class_desc_t *cls = insp ? object_class(insp) : NULL;
     const member_t *mb = class_find_member(cls, argv[0].s);
-    if (!mb) {
-        // Also probe for a statically-attached child of that name.
-        char buf[160];
-        snprintf(buf, sizeof(buf), "%s: no member named '%s'", cls && cls->name ? cls->name : "?", argv[0].s);
-        return val_err("%s", buf);
-    }
+    if (!mb)
+        return val_err("%s: no member named '%s'", cls && cls->name ? cls->name : "?", argv[0].s);
     const char *kind_str = "?";
     switch (mb->kind) {
     case MK_ATTR:
@@ -160,10 +156,16 @@ static DEF_METHOD(meta_method_member) {
         kind_str = member_is_collection(mb) ? "child[]" : "child";
         break;
     }
-    char buf[320];
-    snprintf(buf, sizeof(buf), "%s: %s%s%s", mb->name ? mb->name : "?", kind_str, mb->doc ? " — " : "",
-             mb->doc ? mb->doc : "");
-    return val_str(buf);
+    // The whole description, however long the doc
+    const char *name = mb->name ? mb->name : "?", *sep = mb->doc ? " — " : "", *doc = mb->doc ? mb->doc : "";
+    int n = snprintf(NULL, 0, "%s: %s%s%s", name, kind_str, sep, doc);
+    char *buf = n >= 0 ? malloc((size_t)n + 1) : NULL;
+    if (!buf)
+        return val_err("meta.member: out of memory");
+    snprintf(buf, (size_t)n + 1, "%s: %s%s%s", name, kind_str, sep, doc);
+    value_t r = val_str(buf);
+    free(buf);
+    return r;
 }
 
 // `member_category(name)` — visibility tier of a named member on the
@@ -333,9 +335,11 @@ static value_t describe_member(struct object *insp, const member_t *mb, bool val
     switch (mb->kind) {
     case MK_ATTR:
         val_map_put(b, "readonly", val_bool(member_is_readonly(mb)));
-        val_map_put(
-            b, "type",
-            meta_type_descriptor(mb->attr.type, mb->attr.width, mb->attr.presentation_flags, mb->attr.enum_values));
+        val_map_put(b, "type",
+                    // An attribute typed VK_NONE takes any kind (rtc.time): say "any",
+                    // not "none" (which reads as "takes nothing")
+                    meta_type_descriptor(mb->attr.type == VK_NONE ? VK_ANY : mb->attr.type, mb->attr.width,
+                                         mb->attr.presentation_flags, mb->attr.enum_values));
         if (values)
             val_map_put(b, "value", node_get((node_t){.obj = insp, .member = mb, .index = -1}));
         break;
@@ -476,71 +480,71 @@ static const member_t meta_members[] = {
     {.kind = MK_ATTR,
      .name = "class",
      .doc = "Class name of the inspected node",
-     .attr = {.type = VK_STRING, .get = meta_get_class, .set = NULL}                                                                                                                                },
+     .attr = {.type = VK_STRING, .get = meta_get_class, .set = NULL}                                                                                                                         },
     {.kind = MK_ATTR,
      .name = "doc",
      .doc = "One-sentence description of the inspected node (its own doc, else its class's)",
-     .attr = {.type = VK_STRING, .get = meta_get_doc, .set = NULL}                                                                                                                                  },
+     .attr = {.type = VK_STRING, .get = meta_get_doc, .set = NULL}                                                                                                                           },
     {.kind = MK_ATTR,
      .name = "path",
      .doc = "Absolute dotted path of the inspected node",
-     .attr = {.type = VK_STRING, .get = meta_get_path, .set = NULL}                                                                                                                                 },
+     .attr = {.type = VK_STRING, .get = meta_get_path, .set = NULL}                                                                                                                          },
     {.kind = MK_ATTR,
      .name = "label",
      .doc = "Human-facing display label of the inspected node (falls back to name)",
-     .attr = {.type = VK_STRING, .get = meta_get_label, .set = NULL}                                                                                                                                },
+     .attr = {.type = VK_STRING, .get = meta_get_label, .set = NULL}                                                                                                                         },
     {.kind = MK_ATTR,
      .name = "category",
      .doc = "Visibility tier of the inspected node: basic | advanced | internal",
-     .attr = {.type = VK_STRING, .get = meta_get_category, .set = NULL}                                                                                                                             },
+     .attr = {.type = VK_STRING, .get = meta_get_category, .set = NULL}                                                                                                                      },
     {.kind = MK_ATTR,
      .name = "children",
      .doc = "Names of sub-objects on the inspected node",
-     .attr = {.type = VK_LIST, .get = meta_get_children, .set = NULL}                                                                                                                               },
+     .attr = {.type = VK_LIST, .get = meta_get_children, .set = NULL}                                                                                                                        },
     {.kind = MK_ATTR,
      .name = "roles",
      .doc = "Role tags of the inspected node's class (none, or one)",
-     .attr = {.type = VK_LIST, .get = meta_get_roles, .set = NULL}                                                                                                                                  },
+     .attr = {.type = VK_LIST, .get = meta_get_roles, .set = NULL}                                                                                                                           },
     {.kind = MK_ATTR,
      .name = "params",
      .doc = "Construction parameters of the inspected node: its entry in the machine's description",
-     .attr = {.type = VK_MAP, .get = meta_get_params, .set = NULL}                                                                                                                                  },
+     .attr = {.type = VK_MAP, .get = meta_get_params, .set = NULL}                                                                                                                           },
     {.kind = MK_ATTR,
      .name = "attributes",
      .doc = "Names of attribute members on the inspected class",
-     .attr = {.type = VK_LIST, .get = meta_get_attributes, .set = NULL}                                                                                                                             },
+     .attr = {.type = VK_LIST, .get = meta_get_attributes, .set = NULL}                                                                                                                      },
     {.kind = MK_ATTR,
      .name = "methods",
      .doc = "Names of method members on the inspected class",
-     .attr = {.type = VK_LIST, .get = meta_get_methods, .set = NULL}                                                                                                                                },
+     .attr = {.type = VK_LIST, .get = meta_get_methods, .set = NULL}                                                                                                                         },
     {.kind = MK_METHOD,
      .name = "complete",
      .doc = "Tab-completion candidates for a partial line",
-     .method = {.args = meta_complete_args, .nargs = 2, .result = VK_LIST, .fn = meta_method_complete}                                                                                              },
+     .method = {METHOD_ARGS(meta_complete_args), .result = VK_LIST, .fn = meta_method_complete}                                                                                              },
     {.kind = MK_METHOD,
      .name = "member",
      .doc = "Short description of one named member",
-     .method = {.args = meta_member_args, .nargs = 1, .result = VK_STRING, .fn = meta_method_member}                                                                                                },
+     .method = {METHOD_ARGS(meta_member_args), .result = VK_STRING, .fn = meta_method_member}                                                                                                },
     {.kind = MK_METHOD,
      .name = "member_category",
      .doc = "Visibility tier of a named member: basic | advanced | internal",
-     .method = {.args = meta_named_member_args, .nargs = 1, .result = VK_STRING, .fn = meta_method_member_category}                                                                                 },
+     .method = {METHOD_ARGS(meta_named_member_args), .result = VK_STRING, .fn = meta_method_member_category}                                                                                 },
     {.kind = MK_METHOD,
      .name = "member_label",
      .doc = "Display label of a named member (falls back to its name)",
-     .method = {.args = meta_named_member_args, .nargs = 1, .result = VK_STRING, .fn = meta_method_member_label}                                                                                    },
+     .method = {METHOD_ARGS(meta_named_member_args), .result = VK_STRING, .fn = meta_method_member_label}                                                                                    },
     {.kind = MK_METHOD,
      .name = "method_info",
-     .doc = "JSON UI metadata for a method (verb, destructive, mutate, hidden, nargs)",
-     .method = {.args = meta_named_member_args, .nargs = 1, .result = VK_MAP, .fn = meta_method_method_info}                                                                                        },
+     .doc = "UI metadata for a method, as a map (verb, destructive, mutate, hidden, nargs)",
+     .method = {METHOD_ARGS(meta_named_member_args), .result = VK_MAP, .fn = meta_method_method_info}                                                                                        },
     {.kind = MK_METHOD,
      .name = "members",
      .doc = "Every member in one call: name, kind, category, label, doc, and per kind readonly/value, "
-            "indexed/indices or the method_info fields",                                             .method = {.args = meta_members_args, .nargs = 1, .result = VK_LIST, .fn = meta_method_members}},
+            "indexed/indices or the method_info fields",                                             .method = {METHOD_ARGS(meta_members_args), .result = VK_LIST, .fn = meta_method_members}},
     {.kind = MK_METHOD,
      .name = "indices",
      .doc = "Live indices of an indexed-child member (errors if not indexed)",
-     .method = {.args = meta_named_member_args, .nargs = 1, .result = VK_LIST, .fn = meta_method_indices}                                                                                           },
+     .method = {METHOD_ARGS(meta_named_member_args), .result = VK_LIST, .fn = meta_method_indices}                                                                                           },
 };
 
 // Lower-case like every other class name. `meta` is reserved only as a

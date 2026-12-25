@@ -210,7 +210,7 @@ function fmtBytes(n: number): string {
   return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
 }
 
-// One Lisa segment descriptor (machine.cpu.mmu.descriptor) as a row: its
+// One Lisa segment descriptor (machine.board.mmu.descriptor) as a row: its
 // number, logical base, type, length and physical base -- and the raw
 // SOR/SLR words for whoever wants them.
 export interface LisaSegmentRow {

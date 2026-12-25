@@ -27,10 +27,9 @@ extern "C" {
 // -1 when it failed (the error has been reported).
 int gs_lua_run_file(const char *path);
 
-// Run Lua source text.  With `interactive` the text is first tried as an
-// expression whose results are printed, as the REPL prints a bare path.
-// Same return values as gs_lua_run_file.
-int gs_lua_run_source(const char *src, bool interactive);
+// Run Lua source text; nothing is printed.  Same return values as
+// gs_lua_run_file.
+int gs_lua_run_source(const char *src);
 
 // Define `vars.NAME = value` (the --var table a script reads).
 void gs_lua_var_set(const char *name, const char *value);
@@ -69,6 +68,12 @@ bool gs_lua_needs_continuation(const char *text);
 // Run one terminal line on the calling stack -- not as a job -- with the
 // terminal's printing (shell.run).  0 ok, -1 failed (reported).
 int gs_lua_run_line(const char *text);
+
+// Run Lua text the way the terminal runs a line it classifies as Lua
+// (gs.shell_lua): an expression's results print as the terminal prints
+// them, `$name` aliases read.  The calling stack, as gs_lua_run_line.
+// 0 ended, 1 quit(), -1 failed (reported).
+int gs_lua_run_lua(const char *text);
 
 // The `vars` table as a list of 'name=value' strings (shell.vars).
 struct value gs_lua_vars(void);

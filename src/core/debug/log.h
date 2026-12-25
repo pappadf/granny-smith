@@ -120,6 +120,9 @@ static inline const char *log_gate_class(const log_gate_t *g) {
 
 // The file's default gate is a shared one: every site names its object
 // (LOG_OBJ), so every record has one class.  A plain LOG does not compile.
+// Where no object exists yet (an allocation failure, a static checkpoint
+// check) a site passes NULL, and its record falls to the gate's first class;
+// LOG_HEX and LOG_ENABLED take no object either.
 #define LOG_USE_SHARED(id)                                                                                             \
     LOG_DECLARE_GATE(id);                                                                                              \
     static inline __attribute__((unused)) log_gate_t *log_local_gate(void) {                                           \
@@ -271,7 +274,8 @@ uint32_t log_event_emitv(log_event_t *ev, struct object *src, uint32_t span, uin
 // with log_event_emitv.  STR and BYTES values point at the caller's data.
 void log_event_vcollect(const log_event_t *ev, struct log_fval *vals, va_list ap);
 
-// Gated forms: a disabled event costs one load and one compare and returns 0.
+// Gated forms: a disabled event costs three loads (the event's level, its
+// gate pointer, the gate's level) and one compare, and returns 0.
 #define log_event_on(ev)        (__builtin_expect((ev)->level <= (ev)->gate->level, 0))
 #define log_event(ev, src, ...) (log_event_on(ev) ? log_event_emit((ev), (src), 0, 0, ##__VA_ARGS__) : 0u)
 #define log_event_in(ev, src, parent, ...)                                                                             \
@@ -328,10 +332,6 @@ void log_site_vemit(log_gate_t *gate, log_site_t *site, struct object *src, int 
 const char *log_site_file(const log_site_t *site);
 
 // === Site macros ================================================================
-
-#ifndef LOG_COMPILE_MIN_LEVEL
-#define LOG_COMPILE_MIN_LEVEL 0
-#endif
 
 // The one compare: `level` against the gate
 #define LOG_GATE_ON(g_, l_) (__builtin_expect((l_) <= (g_)->level, 0))
@@ -420,9 +420,15 @@ void log_foreach_setting(void (*fn)(const log_setting_view_t *s, void *ud), void
 // with an object under the filter's paths) pass only when their source is
 // marked.  Marking is the object's (log_context hooks); the logger keeps the
 // gate bits and the list of paths for log.levels.
+// At most LOG_FILTER_MAX paths: log_filter_add_path refuses (false) past it,
+// and log.filter checks before it marks anything
+#define LOG_FILTER_MAX 16
 void log_filter_add_gate(log_gate_t *gate);
-void log_filter_add_path(const char *path);
+bool log_filter_add_path(const char *path);
 void log_filter_clear(void);
+// The current filter generation: an object marked in it is under a filter
+// path; log_filter_clear starts a new one, unmarking everything
+uint32_t log_filter_generation(void);
 int log_filter_count(void);
 const char *log_filter_path(int i);
 

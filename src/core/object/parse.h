@@ -10,8 +10,10 @@
 //              suffix (`100u` → VK_UINT, `100i` → VK_INT).
 //   floats:    1.0, 1e6, .5, 1.5e-3 (also 0x1.8p+1 hex floats per
 //              strtod). A bare `42` without `.` or `e` parses to int.
-//   booleans:  true, false, on, off, yes, no
-//   strings:   "..." with backslash escapes (\n \t \r \\ \" \xHH \0)
+//   booleans:  true, false (`on`/`off`/`yes`/`no` are not literals: a
+//              bool-typed slot coerces those strings in validate_slot)
+//   none:      none
+//   strings:   "..." with backslash escapes (\n \t \r \\ \" \' \xHH \0)
 //   bytes:     "hello":bytes  or  0xDEAD_BEEF:N (N, 1..16, read with the
 //              integer grammar above)
 //

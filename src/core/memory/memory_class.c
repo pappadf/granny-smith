@@ -105,7 +105,7 @@ static uint8_t peek_byte_in_space(uint32_t addr, bool physical);
 // rich-parser). Output goes to stdout in the legacy `x` layout; the method
 // returns true on dispatch success.
 static DEF_METHOD(method_mem_dump) {
-    // addr is VK_NONE-kind: an integer, or a string symbol/alias the
+    // addr is VK_ANY-kind: an integer, or a string symbol/alias the
     // address parser resolves (parse_address handles $hex / 0x / symbol).
     uint32_t addr = 0;
     bool addr_ok = false;
@@ -170,7 +170,7 @@ static DEF_METHOD(method_mem_dump) {
 static const value_t mem_def_dump_count = {.kind = VK_INT, .i = 64};
 static const arg_decl_t mem_dump_args[] = {
     {.name = "addr",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_POLY,
      .doc = "guest memory address: an integer, or a symbol / alias name"},
     {.name = "count",

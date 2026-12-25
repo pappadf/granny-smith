@@ -477,7 +477,7 @@ TEST(test_lint_once_per_class) {
     object_attach(b, kid);
     value_t out = object_lint_members(NULL);
     ASSERT_EQ_INT(2, (int)out.list.len);
-    ASSERT_TRUE(has_line(&out, "lg1.m arg 'x': untyped argument (VK_ANY/VK_NONE) without OBJ_ARG_POLY"));
+    ASSERT_TRUE(has_line(&out, "lg1.m arg 'x': untyped argument (VK_ANY) without OBJ_ARG_POLY"));
     ASSERT_TRUE(has_line(&out, "lg2.kid: node shown in the basic tier has no doc"));
     value_free(&out);
     object_root_reset();

@@ -33,11 +33,27 @@ extern const size_t mac_global_vars_count;
 // entry in table order.  O(log n).  NULL when unknown.
 const mac_global_info_t *mac_global_find(const char *name);
 
+// The globals the emulator's own code reads (the machine watch, Mac OS
+// detection), by id: their addresses come from the table above, so the
+// table is the one place that knows them.
+typedef enum mac_global_id {
+    MG_TICKS, // Ticks
+    MG_CUR_AP_NAME, // CurApName
+    MG_DS_ERR_CODE, // DSErrCode
+    MG_ROM_BASE, // ROMBase
+    MG_SYS_ZONE, // SysZone
+    MG_APPL_ZONE, // ApplZone
+    MG_COUNT
+} mac_global_id_t;
+
+// The address of global `id` (resolved once, at program load)
+uint32_t mac_global_addr(mac_global_id_t id);
+
 // === A-traps =================================================================
 
 // One A-trap opcode and its name.  The table is sorted by `trap`, strictly
-// ascending (mac_traps_data.c looks it up by binary search), and lists most
-// flag-bit variants of a trap explicitly ($A02E, $A12E, ... for _BlockMove).
+// ascending (mac_traps_data.c looks it up by binary search), and lists every
+// flag-bit variant of an OS trap explicitly ($A02E, $A12E, ... for _BlockMove).
 typedef struct mac_trap_info {
     const char *name;
     uint16_t trap;

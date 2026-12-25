@@ -1058,8 +1058,6 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     for (int d = 0; d < NUM_DRIVES; d++)
         floppy->drives[d].write_hdr_start = -1;
     floppy->type = type;
-    static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
-    LOG_OBJ(NULL, 2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
 
     floppy->scheduler = scheduler;
 
@@ -1089,6 +1087,10 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
     floppy->object = object_claim(floppy_class_for(floppy->type), floppy, "floppy", machine_object());
+    // Logged once the controller has its object, so the record carries its
+    // own class (iwm, swim, swim3), not the shared gate's first
+    static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
+    LOG_OBJ(floppy->object, 2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
     if (floppy->object) {
         object_set_label(floppy->object, "Floppy");
         object_set_order(floppy->object, OBJ_ORDER_FLOPPY);
