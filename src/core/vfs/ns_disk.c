@@ -423,8 +423,9 @@ static int disk_parse(const disk_ns_t *d, const char *path, disk_path_t *dp) {
     if (d->hybrid && strcasecmp(first, DISK_ISO_SIDE) == 0) {
         dp->part = d->n_parts + 1;
     } else {
-        // "partitionN", N a positive decimal number without sign.
-        if (strncasecmp(first, "partition", 9) != 0 || first[9] < '0' || first[9] > '9')
+        // "partitionN", N a positive decimal number without sign or leading
+        // zero (so "partition01" is not a second name for partition 1).
+        if (strncasecmp(first, "partition", 9) != 0 || first[9] < '1' || first[9] > '9')
             return -ENOENT;
         char *end = NULL;
         unsigned long idx = strtoul(first + 9, &end, 10);
@@ -580,6 +581,27 @@ static void file_close(source_t *s) {
 
 static const source_ops_t file_ops = {file_read, file_size, file_key, file_tier, file_close};
 
+// The path `dp` names, spelled as the disk spells it: "partitionN" (or the
+// hybrid's "iso9660"), then each component's name as its filesystem returns
+// it.  0, or a negative errno (-ENAMETOOLONG when it does not fit).
+static int disk_canonical_path(const disk_ns_t *d, part_fs_t *pf, const disk_path_t *dp, char *out, size_t cap) {
+    int o;
+    if (dp->part > d->n_parts)
+        o = snprintf(out, cap, "%s", DISK_ISO_SIDE);
+    else
+        o = snprintf(out, cap, "partition%u", dp->part);
+    for (int i = 0; i < dp->n; i++) {
+        fs_entry_t e;
+        int rc = pf->ops->lookup(pf->vol, dp->comps, (size_t)i + 1, &e);
+        if (rc < 0)
+            return rc;
+        if (o < 0 || (size_t)o >= cap)
+            return -ENAMETOOLONG;
+        o += snprintf(out + o, cap - (size_t)o, "/%s", e.name);
+    }
+    return (o < 0 || (size_t)o >= cap) ? -ENAMETOOLONG : 0;
+}
+
 static source_t *disk_open(ns_t *ns, const char *path, source_fork_t fork, int *err) {
     disk_ns_t *d = ns->ctx;
     disk_path_t dp;
@@ -599,8 +621,17 @@ static source_t *disk_open(ns_t *ns, const char *path, source_fork_t fork, int *
         *err = rc < 0 ? rc : -EISDIR;
         return NULL;
     }
-    // The key: the disk's, and the path inside it.
-    char *key = str_printf("%s/%s%s", source_key(ns->src), path[0] == '/' ? path + 1 : path,
+    // The key: the disk's, and the path inside it as the disk spells it,
+    // whatever spelling the caller used ("PARTITION1/INNER.IMG", or
+    // "partition01"), so one file has one key: the busy guard and the
+    // mount table see one file, and its caches one population.
+    char canon[VFS_PATH_MAX];
+    rc = disk_canonical_path(d, pf, &dp, canon, sizeof(canon));
+    if (rc < 0) {
+        *err = rc;
+        return NULL;
+    }
+    char *key = str_printf("%s/%s%s", source_key(ns->src), canon,
                            fork == GS_FORK_RSRC    ? "/rsrc"
                            : fork == GS_FORK_FINFO ? "/finf"
                                                    : "");

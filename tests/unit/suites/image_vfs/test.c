@@ -489,6 +489,12 @@ TEST(test_nested_volume_mounts_from_its_source) {
     char want_key[PATH_MAX + 128];
     snprintf(want_key, sizeof(want_key), "%s/partition1/Inner.img", g_host_key);
     ASSERT_TRUE(strcmp(source_key(data), want_key) == 0);
+    // Another spelling of the same file has the same key: the names the
+    // disk uses, not the ones typed
+    source_t *again = image_vfs_open_source(m, "/PARTITION1/inner.IMG", GS_FORK_DATA, &err);
+    ASSERT_TRUE(again != NULL && strcmp(source_key(again), want_key) == 0);
+    source_release(again);
+    ASSERT_TRUE(image_vfs_open_source(m, "/partition01/Inner.img", GS_FORK_DATA, &err) == NULL);
 
     image_mount_t *nm = NULL;
     ASSERT_EQ_INT(0, image_vfs_acquire_mount_source("/x/Inner.img", data, NULL, &nm));
