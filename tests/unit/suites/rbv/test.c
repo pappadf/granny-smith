@@ -22,6 +22,7 @@
 #include "sound_surface.h"
 #include "test_assert.h"
 #include "value.h"
+#include "via.h"
 
 #include "stub_event_type.h"
 #include <stdint.h>
