@@ -65,7 +65,7 @@ is the length marker.
 | binary | the bytes |
 
 A **Void** element (ID `EC`) is padding anywhere: its body is ignored, and a writer can overwrite one in place with
-an element of the same total length [1].
+an element of the same total length [2].
 
 ### 2.2 Top level
 

@@ -25,7 +25,7 @@
 // Constants and types
 // ============================================================================
 
-#define FLAC_SYNC_CODE 0xFFF8u // 14-bit sync and the reserved bit (the blocking bit masked off)
+#define FLAC_SYNC_CODE 0xFFF8u // the 15-bit sync code (the blocking bit masked off)
 #define FLAC_MAX_BLOCK 65536 // a frame's largest block size
 #define FLAC_MAX_CH    2
 

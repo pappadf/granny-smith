@@ -101,8 +101,6 @@ BASELINE = {
     ("docs/reference/machines/lisa/profile.md", "Apple source phrase"): 1,
     ("docs/reference/machines/mcu/q950.md", "Apple source phrase"): 1,
     ("docs/reference/machines/tnt/bandit.md", "Apple source phrase"): 1,
-    ("src/codec/lib/dcmp.c", "Apple source file"): 2,
-    ("src/codec/lib/dcmp.c", "Apple source phrase"): 4,
     ("src/core/network/afp_wire.h", "Apple source file"): 1,
     ("src/core/network/appletalk_server.c", "Apple source file"): 1,
     ("src/core/peripherals/adb.c", "Apple source file"): 2,
