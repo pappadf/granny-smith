@@ -62,6 +62,10 @@
 #define PPC_XER_CA      0x20000000u
 #define PPC_XER_BYTES   0x0000007Fu // string byte count, XER[25-31]
 #define PPC_XER_CMPBYTE 0x0000FF00u // lscbx compare byte, XER[16-23]
+// The XER bits the 601 implements: its reserved bits (3-15, 24) read as zero
+// (MPC601UM 2.2.5.2).  The 604 leaves them implementation-defined (PEM), so
+// it keeps what was written.
+#define PPC_XER_MASK_601 (PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES)
 
 // === Exception vector offsets (Table 5-2) ===
 #define PPC_VEC_RESET     0x00100u

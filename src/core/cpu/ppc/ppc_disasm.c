@@ -69,8 +69,7 @@ static void dis_bcond(ppc_insn *o, uint32_t w, uint32_t addr, int kind) {
     char tgt[24];
     tgt[0] = '\0';
     if (kind == 0) {
-        int32_t bd = (int32_t)(int16_t)(w & 0xFFFCu);
-        o->target = (w & 2u) ? (uint32_t)bd : addr + (uint32_t)bd;
+        o->target = ppc_bc_target(w, addr);
         o->has_target = 1;
         snprintf(tgt, sizeof(tgt), "$%08X", (unsigned)o->target);
     }
@@ -117,11 +116,9 @@ static void dis_bcond(ppc_insn *o, uint32_t w, uint32_t addr, int kind) {
 }
 
 static void dis_b(ppc_insn *o, uint32_t w, uint32_t addr) {
-    int32_t li = (int32_t)(w << 6) >> 6;
-    li &= ~3;
     o->is_branch = 1;
     o->has_target = 1;
-    o->target = (w & 2u) ? (uint32_t)li : addr + (uint32_t)li;
+    o->target = ppc_b_target(w, addr);
     emitf(o, "b%s%s\t$%08X", (w & 1u) ? "l" : "", (w & 2u) ? "a" : "", (unsigned)o->target);
 }
 

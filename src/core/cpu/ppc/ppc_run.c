@@ -61,9 +61,7 @@ void ppc_illegal_op(ppc_t *p, uint32_t iw) {
 // === Branches ===============================================================
 
 static inline void ppc_do_b(ppc_t *p, uint32_t iw) {
-    int32_t li = (int32_t)(iw << 6) >> 6; // sign-extend the 26-bit field
-    li &= ~3;
-    uint32_t target = (iw & 2u) ? (uint32_t)li : p->instruction_pc + (uint32_t)li;
+    uint32_t target = ppc_b_target(iw, p->instruction_pc);
     if (iw & 1u)
         p->lr = p->pc;
     p->pc = target;
@@ -72,8 +70,7 @@ static inline void ppc_do_b(ppc_t *p, uint32_t iw) {
 
 static inline void ppc_do_bc(ppc_t *p, uint32_t iw) {
     bool taken = ppc_branch_taken(p, PPC_RT(iw), PPC_RA(iw), true);
-    int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-    uint32_t target = (iw & 2u) ? (uint32_t)bd : p->instruction_pc + (uint32_t)bd;
+    uint32_t target = ppc_bc_target(iw, p->instruction_pc);
     if (iw & 1u)
         p->lr = p->pc;
     if (taken)

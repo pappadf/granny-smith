@@ -1987,10 +1987,8 @@ static bool translatable(uint16_t id, uint32_t iw, uint32_t ipc) {
         return !U.is601; // (the 601 has no time base: illegal)
     if (id == PPD_ISYNC)
         return true; // (a no-op unless BATs were written since: then it leaves)
-    if (id == JX_BC) { // not to itself (a slot, not a fold)
-        int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-        return ((iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd) != ipc;
-    }
+    if (id == JX_BC) // not to itself (a slot, not a fold)
+        return ppc_bc_target(iw, ipc) != ipc;
     if (id >= JX_BCLR && id < JX_END)
         return true;
     if (id <= PPD_FIRST || id >= PPD_END)
@@ -1999,21 +1997,15 @@ static bool translatable(uint16_t id, uint32_t iw, uint32_t ipc) {
     case PPD_B_IN:
     case PPD_B_OUT:
     case PPD_BL_IN:
-    case PPD_BL_OUT: {
-        int32_t li = ((int32_t)(iw << 6) >> 6) & ~3;
-        uint32_t t = (iw & 2u) ? (uint32_t)li : ipc + (uint32_t)li;
-        return t != ipc;
-    }
+    case PPD_BL_OUT:
+        return ppc_b_target(iw, ipc) != ipc;
     case PPD_BDNZ_IN:
     case PPD_BDNZ_OUT:
     case PPD_BC_T_IN:
     case PPD_BC_T_OUT:
     case PPD_BC_F_IN:
-    case PPD_BC_F_OUT: {
-        int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-        uint32_t t = (iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd;
-        return t != ipc;
-    }
+    case PPD_BC_F_OUT:
+        return ppc_bc_target(iw, ipc) != ipc;
     default:
         return true;
     }
@@ -2025,12 +2017,7 @@ static bool is_branch_id(uint16_t id) {
 
 // A direct branch's target, from the raw word
 static uint32_t branch_target(uint16_t id, uint32_t iw, uint32_t ipc) {
-    if (id <= PPD_BL_OUT) {
-        int32_t li = ((int32_t)(iw << 6) >> 6) & ~3;
-        return (iw & 2u) ? (uint32_t)li : ipc + (uint32_t)li;
-    }
-    int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-    return (iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd;
+    return id <= PPD_BL_OUT ? ppc_b_target(iw, ipc) : ppc_bc_target(iw, ipc);
 }
 
 // GPRs an entry names (a superset of the ones it reads or writes)
@@ -2410,7 +2397,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
     case PPD_MTXER:
         lget(RD(a));
         if (U.is601) {
-            iconst(PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES);
+            iconst(PPC_XER_MASK_601);
             op(W_AND);
         }
         lset(L_XER);

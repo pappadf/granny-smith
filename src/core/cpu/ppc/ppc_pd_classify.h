@@ -54,9 +54,7 @@ static inline bool ppd_in_page(const ppc_cls_t *c, uint32_t target, uint32_t *in
 }
 
 static inline uint16_t ppd_cls_b(const ppc_cls_t *c, uint32_t iw) {
-    int32_t li = (int32_t)(iw << 6) >> 6;
-    li &= ~3;
-    uint32_t target = (iw & 2u) ? (uint32_t)li : c->ipc + (uint32_t)li;
+    uint32_t target = ppc_b_target(iw, c->ipc);
     uint32_t index;
     bool in = ppd_in_page(c, target, &index);
     uint16_t id = (iw & 1u) ? (in ? PPD_BL_IN : PPD_BL_OUT) : (in ? PPD_B_IN : PPD_B_OUT);
@@ -69,8 +67,7 @@ static inline uint16_t ppd_cls_bc(const ppc_cls_t *c, uint32_t iw, uint16_t t1) 
     uint32_t bo = PPC_RT(iw), bi = PPC_RA(iw);
     if (iw & 1u)
         return t1; // bcl: link stays generic
-    int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-    uint32_t target = (iw & 2u) ? (uint32_t)bd : c->ipc + (uint32_t)bd;
+    uint32_t target = ppc_bc_target(iw, c->ipc);
     uint32_t index;
     bool in = ppd_in_page(c, target, &index);
     uint16_t id;
