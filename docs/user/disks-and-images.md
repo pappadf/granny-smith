@@ -160,9 +160,13 @@ What you can do:
 - A disk image, inside an image or archive or anywhere in the browser's
   storage, can be put straight into the machine: **Insert into floppy
   drive**, **Attach as hard disk**, **Insert into CD-ROM drive**.
-- A disk or partition that cannot be listed says why in place of its
-  contents: one the running machine is using ("In use by the running
-  machine"), a partition with no file system the emulator reads.
+- A partitioned disk shows only its partitions with a file system the
+  emulator reads (`partitionN`, numbered as in the disk's partition map):
+  drivers, free space and partitions of other systems (A/UX swap, Linux)
+  are not shown. `files.partmap` in the [Terminal](terminal.md) prints the
+  whole map.
+- A disk that cannot be listed says why in place of its contents: one the
+  running machine is using ("In use by the running machine").
 - **Drop files** from your computer onto a folder to copy them in. Drag
   items within the panel to move them; drag them out of an image to copy.
 - The folders in the table above stay where they are: they cannot be
