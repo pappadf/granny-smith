@@ -2040,7 +2040,7 @@ static const member_t scsi_device_members[] = {
      .attr = {.type = VK_BOOL, .get = scsi_dev_attr_present, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "eject",
-     .doc = "Eject the medium (CD-ROMs leave the slot attached, HDs detach)",
+     .doc = "Eject the medium; the drive stays on the bus, empty (a CD-ROM or a hard disk alike)",
      .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = scsi_dev_method_eject}},
     {.kind = MK_METHOD,
      .name = "insert",
