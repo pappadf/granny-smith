@@ -474,11 +474,8 @@ The OS never polls /NMRQ. A card that needs interrupts is serviced through the e
 Slot Manager sets its pseudo-VIA2 slot-enable bit (set/clear form at $50F26012) when it installs a
 handler — and thereafter the level-2 dispatch of §3.6 runs the card's handler whenever the line is
 low. The handler acknowledges the device, the device drops /NMRQ, and the flags follow. A card
-whose line asserts while its enable bit is clear latches forever: nothing polls the flag bank
-outside the interrupt path (*observed*: an enabled display card in slot $C alternates assertion and
-release once per frame for the whole of a System 7.5 session, ~989 assertions against ~870 releases
-in one boot, with the OS's slot enables reading $78 at $50F26012 — bits 3–6, i.e. slots $C/$D/$E
-plus the built-in VBL, under the bit-equals-slot-minus-9 mapping).
+whose line asserts while its enable bit is clear is never serviced: nothing polls the flag bank
+outside the interrupt path.
 
 ### 4.6 NuBus cacheability
 

@@ -960,8 +960,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    nothing in the shipped software says who ever installs one (§4.3).
 7. **Does `.ENET` open on a bare machine?** EXTLPB requires a transceiver to loop the AUI port;
    whether an unpopulated AAUI passes the third self-test on real hardware (and thus whether the
-   driver fails to open without a transceiver attached) is unverified (§4.7). (The emulator
-   models a transceiver on the port: EXTLPB loops the frame and also puts it on the cable.)
+   driver fails to open without a transceiver attached) is unverified (§4.7).
 8. **The SCLK actually feeding the core.** The Developer Note's C20M 20.0000 MHz crystal is
    labeled for "MACE Ethernet", but whether it is the core's SCLK directly, divided, or only the
    wire-side timing reference is not documented (§1.5).
