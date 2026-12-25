@@ -1974,7 +1974,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             EXC_FTRAP();                                                                                               \
         } else {                                                                                                       \
             uint16_t ext_ = FETCH16();                                                                                 \
-            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, opcode, ext_ & 0x3F);                        \
+            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, ext_ & 0x3F);                                \
             if (cc_ < 0) {                                                                                             \
                 /* the instruction ended in an exception */                                                            \
             } else if (mode_ == 1) {                                                                                   \
@@ -2009,7 +2009,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             EXC_FTRAP();                                                                                               \
         } else {                                                                                                       \
             disp_type disp_ = (disp_type)fetch;                                                                        \
-            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, opcode, opcode & 0x3F);                      \
+            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, opcode & 0x3F);                              \
             if (cc_ > 0)                                                                                               \
                 PC = cpu->instruction_pc + 2 + (int32_t)disp_;                                                         \
         }                                                                                                              \
