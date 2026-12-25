@@ -79,7 +79,7 @@ static ring_state_t g_ring;
 // ============================================================================
 
 // The platform attaches the interpreter worker to the control block at
-// `ctrl_addr` (part 2B: em_main.c posts it to the page, which hands the
+// `ctrl_addr` (em_main.c posts it to the page, which hands the
 // worker the shared memory and the address).  The default does nothing:
 // no worker ever attaches and every open times out in the bridge.
 __attribute__((weak)) void laserwriter_ring_attach_requested(uintptr_t ctrl_addr) {
@@ -93,6 +93,12 @@ __attribute__((weak)) void laserwriter_ring_attach_requested(uintptr_t ctrl_addr
 
 // Reads a control word with acquire semantics (the other side's stores
 // before its publish are visible after).
+// An identity string as sent: NULL is the empty string, as the direct
+// transport takes it.
+static inline const char *ring_str(const char *s) {
+    return s ? s : "";
+}
+
 static inline uint32_t ring_load(int word) {
     return mbx_load(g_ring.ctrl, word);
 }
@@ -335,7 +341,8 @@ bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const lase
     // Size the identity block: NUL-terminated key/value pairs
     uint32_t id_bytes = 0;
     for (size_t i = 0; i < cfg->identity_len; i++)
-        id_bytes += (uint32_t)strlen(cfg->identity[i].key) + 1u + (uint32_t)strlen(cfg->identity[i].value) + 1u;
+        id_bytes += (uint32_t)strlen(ring_str(cfg->identity[i].key)) + 1u +
+                    (uint32_t)strlen(ring_str(cfg->identity[i].value)) + 1u;
     uint32_t body = 4u * LWRING_OPEN_WORDS + id_bytes + (uint32_t)cfg->prelude_len;
     uint32_t len = LWRING_PAD8(LWRING_HDR_BYTES + body);
     if (len > g_ring.out.size / 2u) {
@@ -359,11 +366,11 @@ bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const lase
     WR_LE32(p + 4 * LWRING_OPEN_PRELUDE, (uint32_t)cfg->prelude_len);
     uint8_t *q = p + 4 * LWRING_OPEN_WORDS;
     for (size_t i = 0; i < cfg->identity_len; i++) {
-        size_t k = strlen(cfg->identity[i].key) + 1u;
-        size_t v = strlen(cfg->identity[i].value) + 1u;
-        memcpy(q, cfg->identity[i].key, k);
+        size_t k = strlen(ring_str(cfg->identity[i].key)) + 1u;
+        size_t v = strlen(ring_str(cfg->identity[i].value)) + 1u;
+        memcpy(q, ring_str(cfg->identity[i].key), k);
         q += k;
-        memcpy(q, cfg->identity[i].value, v);
+        memcpy(q, ring_str(cfg->identity[i].value), v);
         q += v;
     }
     if (cfg->prelude_len)

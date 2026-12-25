@@ -48,6 +48,7 @@
 #include "mdu_io.h" // the island rows Sonora extends
 #include "memory.h"
 #include "rbv.h"
+#include "sense_ext.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -62,29 +63,38 @@ LOG_USE_CLASS(v8_board);
 
 // $50F26004-$50F2600F: the registers Sonora adds after the RBV-style ones
 // (VRAM size, CPU speed, the Ardbeg's power register): plain latches.
-// The island's handler rows are handed the machine: each finds the board.
-static uint8_t sonora_misc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+// The island's handler rows are owner rows: their context is the board.
+static uint8_t sonora_misc_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     return st->sonora.misc[win_off % sizeof st->sonora.misc];
 }
 
-static void sonora_misc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void sonora_misc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
     LOG(4, "Sonora register $%02X = $%02X", (unsigned)(4 + win_off), value);
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     st->sonora.misc[win_off % sizeof st->sonora.misc] = value;
 }
 
-// The sense lines as the monitor presents them under the current drive.
+// The sense lines as the monitor presents them under the current drive
+// (vd_sense: 0 drives a line low).  A monitor in the indexed extended range
+// reads as no-connect until the host drives one line, then answers the
+// extended probe (sense_ext.h).
 static uint8_t sonora_sense_lines(v8_state_t *st) {
-    return (uint8_t)(v8_video_sense(st) & st->sonora.vd_sense & 7u);
+    uint8_t sense = v8_video_sense(st), drive = st->sonora.vd_sense & 7u, lines;
+    uint8_t ext = sense == V8_SENSE_INDEXED_VGA    ? MAC_SENSE_EXT_VGA
+                  : sense == V8_SENSE_INDEXED_16IN ? MAC_SENSE_EXT_GF
+                                                   : 0;
+    if (ext && mac_sense_extended(ext, drive, &lines))
+        return lines;
+    return (uint8_t)((ext ? 7u : sense) & drive & 7u);
 }
 
 // $50F28000-: the video control registers.
-static uint8_t sonora_vctl_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t sonora_vctl_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     switch (win_off) {
     case 0:
         return st->sonora.vd_mode;
@@ -97,9 +107,9 @@ static uint8_t sonora_vctl_read(config_t *cfg, uint32_t win_off, uint32_t addr) 
     }
 }
 
-static void sonora_vctl_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void sonora_vctl_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     switch (win_off) {
     case 0:
         LOG(4, "Sonora video mode = $%02X", value);
@@ -132,18 +142,20 @@ static void sonora_vctl_write(config_t *cfg, uint32_t win_off, uint32_t addr, ui
 // learns it is absent.
 //   base     end      device penalty             xform            rd  wr     name
 const board_io_range_t sonora_io_ranges_tbl[] = {
-    MDU_IO_ROW_VIA1,
-    MDU_IO_ROW_SCC,
-    MDU_IO_ROW_SCSI_DRQ,
-    {0x0A000, 0x0C000, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonic", .berr = 1},
-    MDU_IO_ROW_SCSI_REG,
-    MDU_IO_ROW_SCSI_BLIND,
-    MDU_IO_ROW_ASC,
-    MDU_IO_ROW_SWIM("swim2"),
-    MDU_IO_ROW_VDAC("ariel"),
-    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_misc_read, sonora_misc_write, "sonora_regs"},
-    MDU_IO_ROW_RBV("sonora_via2"),
-    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_vctl_read, sonora_vctl_write, "sonora_video"},
+    MAC_IO_ROW_VIA1,
+    MAC_IO_ROW_SCC,
+    MAC_IO_ROW_SCSI_DRQ,
+    {0x0A000, 0x0C000, 0, MAC_IO_DEV_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonic", .berr = 1},
+    MAC_IO_ROW_SCSI_REG,
+    MAC_IO_ROW_SCSI_BLIND,
+    MAC_IO_ROW_ASC,
+    MAC_IO_ROW_SWIM("swim2"),
+    MAC_IO_ROW_VDAC("ariel"),
+    {0x26004, 0x26010, 0, MAC_IO_DEV_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_regs", .read_at = sonora_misc_read,
+      .write_at = sonora_misc_write},
+    MAC_IO_ROW_RBV("sonora_via2"),
+    {0x28000, 0x28004, 0, MAC_IO_DEV_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_video", .read_at = sonora_vctl_read,
+      .write_at = sonora_vctl_write},
     {0}, // sentinel
 };
 
@@ -253,8 +265,8 @@ static void sonora_memory_layout_init(v8_state_t *st) {
 
     // VRAM: the soldered bank at $60B00000; the SIMM bank above it floats.
     if (st->video.vram) {
-        memory_claim_host(cfg->memory_map, SONORA_VRAM_BASE, b->vram_size, st->video.vram, b->vram_size, true, 1,
-                          "VRAM");
+        memory_claim_host(cfg->memory_map, SONORA_VRAM_BASE, st->video.vram_size, st->video.vram, st->video.vram_size,
+                          true, 1, "VRAM");
     }
 
     // The overlay: ROM at zero until the first access to the ROM space.

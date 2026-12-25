@@ -10,10 +10,13 @@
 
 #include "breadcrumb.h" // the GPU wait totals
 #include "cpu.h" // cpu_get_pc
-#include "debug.h" // debug_mac_xlate, debug_mac_os_running
+#include "debug.h" // debug_mac_os_running
+#include "debug_cpu.h" // debug_format_machine_pc
+#include "debug_data.h" // mac_global_addr
 #include "display.h" // display_t
 #include "drive_activity.h" // DRIVE_KIND_*
 #include "log.h"
+#include "mac_mem.h" // mac_read8/16/32
 #include "memory.h" // memory_debug_read_*
 #include "platform_clock.h" // host_time_ms
 #include "platform_hooks.h" // platform_checkpoint_auto_get
@@ -30,9 +33,11 @@
 #include <string.h>
 
 // Mac OS low-memory globals the watch samples (mac_globals_data.c)
-#define MAC_TICKS      0x016Au // Ticks: 60 Hz count the VBL task advances
-#define MAC_CUR_AP     0x0910u // CurApName: the current application, Str31
-#define MAC_DS_ERRCODE 0x0AF0u // DSErrCode: the last system error ID
+// (Ticks: the 60 Hz count the VBL task advances; CurApName: the current
+// application, a Str31; DSErrCode: the last system error ID)
+#define MAC_TICKS      mac_global_addr(MG_TICKS)
+#define MAC_CUR_AP     mac_global_addr(MG_CUR_AP_NAME)
+#define MAC_DS_ERRCODE mac_global_addr(MG_DS_ERR_CODE)
 
 // A poll this late, in wall-clock seconds: the emulator thread was blocked
 #define WATCH_GAP_S 3
@@ -113,39 +118,23 @@ void watch_set_perf_interval(uint32_t seconds) {
     g_perf.primed = false;
 }
 
-// Guest reads in the Mac world's logical space (0 with no memory)
-static uint16_t mac_read16(uint32_t addr) {
-    return system_memory() ? memory_debug_read_uint16(debug_mac_xlate(addr)) : 0;
-}
-static uint32_t mac_read32(uint32_t addr) {
-    return system_memory() ? memory_debug_read_uint32(debug_mac_xlate(addr)) : 0;
-}
-
 // The current application's name (CurApName), printable, or "" when the
 // global holds no plausible Pascal string (not Mac OS, or not yet set)
 static void mac_app_name(char *out, size_t size) {
     out[0] = '\0';
     if (!system_memory() || size < 2)
         return;
-    uint8_t len = memory_debug_read_uint8(debug_mac_xlate(MAC_CUR_AP));
+    uint8_t len = mac_read8(MAC_CUR_AP);
     if (len == 0 || len > 31)
         return;
     size_t n = 0;
     for (uint32_t i = 0; i < len && n + 1 < size; i++) {
-        uint8_t c = memory_debug_read_uint8(debug_mac_xlate(MAC_CUR_AP + 1 + i));
+        uint8_t c = mac_read8(MAC_CUR_AP + 1 + i);
         if (c < 0x20 || c >= 0x7F)
             c = '?'; // MacRoman high half and controls: keep the line ASCII
         out[n++] = (char)c;
     }
     out[n] = '\0';
-}
-
-// The running CPU's PC: "PC=xxxxxxxx" (PowerPC: with the 68K emulator's r24)
-static void format_pc(config_t *m, char *buf, size_t size) {
-    if (m && m->ppc)
-        snprintf(buf, size, "PC=%08x r24=%08x", (unsigned)ppc_get_pc(m->ppc), (unsigned)ppc_get_gpr(m->ppc, 24));
-    else
-        snprintf(buf, size, "PC=%08x", (unsigned)(m && m->cpu ? cpu_get_pc(m->cpu) : 0));
 }
 
 // The screen in a few words: geometry, format and whether it is one flat
@@ -207,7 +196,7 @@ static void report(config_t *m, double now_ms) {
     double mips = secs > 0 ? (double)di / secs / 1e6 : 0;
 
     char pc[48], screen[96], app[40], mac[96];
-    format_pc(m, pc, sizeof pc);
+    debug_format_machine_pc(m, pc, sizeof pc);
     format_screen(screen, sizeof screen);
     // The Mac OS globals mean something only while the guest runs Mac OS
     if (debug_mac_os_running()) {
@@ -322,7 +311,7 @@ static void perf_report(config_t *m, double now_ms) {
     ppc_jit_perf(&j);
     const ppc_jit_perf_t *b = &g_perf.jit;
     char pc[48];
-    format_pc(m, pc, sizeof pc);
+    debug_format_machine_pc(m, pc, sizeof pc);
 
     // The machine: throughput against the wall clock and against the time
     // the CPU actually had (run time less the scheduler's sleeps)

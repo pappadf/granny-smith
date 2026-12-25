@@ -1,6 +1,6 @@
 // The Voodoo2 WebGPU takeover's shaders: the vertex shader places the
-// walker's 12.4 vertices at the half-pixel offset that makes the GPU's
-// centre test equal the walker's integer-sample test, and the fragment
+// walker's 12.4 vertices as they are (the walker samples pixel centres,
+// as the GPU does, so the two coverage tests coincide), and the fragment
 // shader is the p.15 pixel pipe — texture chain, chroma key,
 // colour/alpha combine, fog, alpha test, depth, dither — written in u32
 // arithmetic beside the C (voodoo2_raster.c), stage for stage and name
@@ -73,15 +73,15 @@ struct VOut {
   @location(3) @interpolate(linear) t1: vec3<f32>,
 };
 
-// The walker tests pixel (x, y) at the integer point (x, y); the GPU
-// tests it at (x + 0.5, y + 0.5).  Shifting every vertex by (0.5, 0.5)
-// makes the two tests identical, ties included (both top-left).  The
-// Y flip of fbzMode[17] maps row y to screen_h - 1 - y, which for the
-// shifted point is screen_h - y'.
+// The walker and the GPU both test pixel (x, y) at its centre
+// (x + 0.5, y + 0.5), ties by the top-left rule.  The Y flip of
+// fbzMode[17] maps row y to fbiInit3[31:22] - y; the translator sends
+// that value plus one as screen_h, so a coordinate Y maps to
+// screen_h - Y.
 @vertex fn vs_main(in: VIn) -> VOut {
   var o: VOut;
-  let x = in.pos.x + 0.5;
-  var y = in.pos.y + 0.5;
+  let x = in.pos.x;
+  var y = in.pos.y;
   if ((u.flags & F_Y_FLIP) != 0u) { y = u.screen_h - y; }
   o.pos = vec4<f32>(x / u.target_w * 2.0 - 1.0, 1.0 - y / u.target_h * 2.0, 0.5, 1.0);
   o.rgba = in.rgba;
@@ -145,30 +145,40 @@ fn iter_z(v: f32, clampm: bool) -> u32 {
   return u32(i) & 0xFFFFu;
 }
 
-// w is the 2.30 iterator as a real number (raw / 2^30).
+// w is the 2.30 iterator as a real number (raw / 2^30): bits 39:32 of
+// the 16.32 iterator, clamped or wrapped per V2 §5.17 (v2_iter_w8).
 fn iter_w8(w: f32, clampm: bool) -> u32 {
-  if (clampm) {
-    if (w < 0.0) { return 0u; }
-    if (w >= 1.0) { return 0xFFu; }
-    return u32(floor(w * 256.0)) & 0xFFu;
-  }
-  return u32(i32(floor(w * 256.0))) & 0xFFu;
+  let i: i32 = i32(floor(w));
+  if (clampm) { return u32(clamp(i, 0, 255)); }
+  let hi: u32 = u32(i) & 0xFFFFu;
+  if (hi == 0xFFFFu) { return 0u; }
+  if (hi == 0x100u) { return 0xFFu; }
+  return u32(i) & 0xFFu;
 }
 
-// The CHOSEN 1/W -> 4.12 inverted-mantissa float (v2_depth_float), on a
-// 2.30 raw value given as a real.
-fn depth_float(val: f32) -> u32 {
-  if (val <= 0.0 || val >= 1.0) { return 0u; }
-  var m: u32 = u32(val * 1073741824.0);
-  if (m == 0u) { return 0u; }
-  var e: u32 = 0u;
-  loop {
-    if (m >= 536870912u || e >= 15u) { break; }
-    m = m << 1u;
-    e = e + 1u;
-  }
-  let mant = (m >> 17u) & 0xFFFu;
-  return (e << 12u) | (~mant & 0xFFFu);
+// The V2 p.48 4.12 float of a 16.32 value given as its integer part
+// (bits 47:32, nonzero = underflow) and bits 31:16 (v2_wfloat): the
+// depth adder's input with its carry-in — 0 on underflow, $FFFF below
+// 2^-16, else the code + 1.
+fn wfloat(hi16: u32, f: u32) -> i32 {
+  if (hi16 != 0u) { return 0; }
+  if (f == 0u) { return 0xFFFF; }
+  let e: u32 = countLeadingZeros(f) - 16u;
+  let mant = ((f << e) >> 3u) & 0xFFFu;
+  return i32((e << 12u) | (~mant & 0xFFFu)) + 1;
+}
+
+// wfloat of the W iterator (a real, raw / 2^30).
+fn wfloat_w(w: f32) -> i32 {
+  if (w < 0.0 || w >= 1.0) { return 0; }
+  return wfloat(0u, u32(w * 65536.0) & 0xFFFFu);
+}
+
+// wfloat of the Z iterator (a real, raw / 4096) as a 4.28 value lined up
+// with the 16.32 W term (fbzMode[21]).
+fn wfloat_z(z: f32) -> i32 {
+  let raw: u32 = u32(i32(floor(z * 4096.0)));
+  return wfloat(raw >> 28u, (raw >> 12u) & 0xFFFFu);
 }
 
 fn blend_mul(c: u32, f: u32) -> u32 { return (c * (f + (f >> 7u))) >> 8u; }
@@ -230,7 +240,7 @@ fn tmu_sample(tmu: u32, tm: Tmu, s_in: f32, t_in: f32, lod: u32, magnify: bool) 
 
 // The texture chain for one pixel (v2_texture_chain_full): TMU1 samples
 // and combines first, its output feeding TMU0's c_other.
-fn texture_chain(t0: vec3<f32>, t1: vec3<f32>, d0x: vec3<f32>, d0y: vec3<f32>, d1x: vec3<f32>, d1y: vec3<f32>) -> u32 {
+fn texture_chain(t0: vec3<f32>, t1: vec3<f32>, d0x: vec3<f32>, d0y: vec3<f32>, d1x: vec3<f32>, d1y: vec3<f32>, px: u32, py: u32) -> u32 {
   var chain: u32 = 0u;
   for (var i: i32 = 1; i >= 0; i = i - 1) {
     let tmu = u32(i);
@@ -252,6 +262,7 @@ fn texture_chain(t0: vec3<f32>, t1: vec3<f32>, d0x: vec3<f32>, d0y: vec3<f32>, d
     }
     var texel: u32 = 0xFF000000u;
     var lod4: i32 = tm.lodmin;
+    var level: i32 = tm.lodmin >> 2u;
     if ((tm.flags & TF_BOUND) != 0u) {
       let it = select(t0, t1, tmu == 1u);
       let dx = select(d0x, d1x, tmu == 1u);
@@ -294,10 +305,11 @@ fn texture_chain(t0: vec3<f32>, t1: vec3<f32>, d0x: vec3<f32>, d0y: vec3<f32>, d
         lod4 = 0;
         if (step2 > 1.0) { lod4 = i32(2.0 * log2(step2)); }
         lod4 = lod4 + tm.lodbias;
-        magnify = lod4 <= tm.lodmin;
+        if ((mode & 0x10u) != 0u) { lod4 = lod4 + i32(dither4[(py & 3u) * 4u + (px & 3u)] >> 2u); } // tloddither
+        magnify = lod4 < tm.lodmin; // tminfilter at LOD >= LODmin
         lod4 = clamp(lod4, tm.lodmin, tm.lodmax);
       }
-      var level: i32 = lod4 >> 2u;
+      level = lod4 >> 2u;
       if ((tm.flags & TF_TSPLIT) != 0u) {
         let odd = select(0, 1, (tm.flags & TF_LOD_ODD) != 0u);
         if ((level & 1) != odd) { level = level + 1; }
@@ -309,7 +321,7 @@ fn texture_chain(t0: vec3<f32>, t1: vec3<f32>, d0x: vec3<f32>, d0y: vec3<f32>, d
     // texel, c_other the downstream chain.
     let lr = (texel >> 16u) & 0xFFu; let lg = (texel >> 8u) & 0xFFu; let lb = texel & 0xFFu; let lA = texel >> 24u;
     let or_ = (chain >> 16u) & 0xFFu; let og = (chain >> 8u) & 0xFFu; let ob = chain & 0xFFu; let oA = chain >> 24u;
-    let lodfrac = (u32(lod4) & 3u) << 6u;
+    let lodfrac = select((u32(lod4) & 3u) << 6u, 0u, (tm.tlod & (1u << 23u)) != 0u); // lod_zerofrac
     var m_r: u32; var m_g: u32; var m_b: u32; var m_a: u32;
     switch ((mode >> 14u) & 7u) {
       case 1u: { m_r = lr; m_g = lg; m_b = lb; }
@@ -326,8 +338,9 @@ fn texture_chain(t0: vec3<f32>, t1: vec3<f32>, d0x: vec3<f32>, d0y: vec3<f32>, d
       case 5u: { m_a = lodfrac; }
       default: { m_a = 0u; }
     }
-    let tc_ctl = ((mode >> 12u) & 3u) | (((mode >> 17u) & 1u) << 2u) | (((mode >> 20u) & 1u) << 3u);
-    let tca_ctl = ((mode >> 21u) & 3u) | (((mode >> 26u) & 1u) << 2u) | (((mode >> 29u) & 1u) << 3u);
+    var tc_ctl = ((mode >> 12u) & 3u) | (((mode >> 17u) & 1u) << 2u) | (((mode >> 20u) & 1u) << 3u);
+    var tca_ctl = ((mode >> 21u) & 3u) | (((mode >> 26u) & 1u) << 2u) | (((mode >> 29u) & 1u) << 3u);
+    if ((mode & (1u << 30u)) != 0u && (level & 1) != 0) { tc_ctl = tc_ctl ^ 4u; tca_ctl = tca_ctl ^ 4u; } // trilinear
     var add_r: u32; var add_g: u32; var add_b: u32;
     if (((mode >> 19u) & 1u) != 0u) { add_r = lA; add_g = lA; add_b = lA; }
     else if (((mode >> 18u) & 1u) != 0u) { add_r = lr; add_g = lg; add_b = lb; }
@@ -389,7 +402,7 @@ struct FOut {
   // The texture chain, only when the pipeline reads it.
   var tex_argb: u32 = 0u;
   if ((u.flags & F_TEX_ON) != 0u && (u.flags & F_USES_TEX) != 0u && (u.flags & F_LFB_PIXEL) == 0u) {
-    tex_argb = texture_chain(in.t0, in.t1, dpdxFine(in.t0), dpdyFine(in.t0), dpdxFine(in.t1), dpdyFine(in.t1));
+    tex_argb = texture_chain(in.t0, in.t1, dpdxFine(in.t0), dpdyFine(in.t0), dpdxFine(in.t1), dpdyFine(in.t1), px, py);
   }
 
   // c_other / a_other selection (fbzColorPath[1:0], [3:2]).
@@ -410,9 +423,18 @@ struct FOut {
     let key = u.chromakey & 0xFFFFFFu;
     var match_: bool;
     if ((u.chromarange & (1u << 28u)) != 0u) {
+      // Per channel: inclusive prohibits inside key..range, exclusive
+      // (bits 26:24) outside; bit 27 = union, else intersection.
       let hi = u.chromarange & 0xFFFFFFu;
-      match_ = oc_b >= (key & 0xFFu) && oc_b <= (hi & 0xFFu) && oc_g >= ((key >> 8u) & 0xFFu) &&
-               oc_g <= ((hi >> 8u) & 0xFFu) && oc_r >= ((key >> 16u) & 0xFFu) && oc_r <= ((hi >> 16u) & 0xFFu);
+      let cv = vec3<u32>(oc_b, oc_g, oc_r);
+      var prohib: u32 = 0u;
+      for (var ch: u32 = 0u; ch < 3u; ch = ch + 1u) {
+        let lo_c = (key >> (8u * ch)) & 0xFFu; let hi_c = (hi >> (8u * ch)) & 0xFFu;
+        let inside = lo_c <= cv[ch] && cv[ch] <= hi_c;
+        let excl = ((u.chromarange >> (24u + ch)) & 1u) != 0u;
+        if (inside != excl) { prohib = prohib + 1u; }
+      }
+      match_ = select(prohib == 3u, prohib > 0u, (u.chromarange & (1u << 27u)) != 0u);
     } else {
       match_ = ((oc_r << 16u) | (oc_g << 8u) | oc_b) == key;
     }
@@ -466,7 +488,9 @@ struct FOut {
   let ca_add = select(select(0u, la, ((fcp >> 23u) & 1u) != 0u), la, ((fcp >> 24u) & 1u) != 0u);
   let out_a = combine(oa, la, ca_m, ca_ctl, ca_add);
 
-  // Fog (fogMode; V2 §5.18), the chosen table indexing.
+  // Fog (fogMode; V2 §5.18 and the p.42 diagram): the table addressed by
+  // the 4.12 float of W, blended to the next entry by the 6.2 delta, with
+  // fogzones, fogdither and fogconstant.
   let fog = u.fogmode;
   if ((fog & 1u) != 0u) {
     var fa: u32;
@@ -475,35 +499,41 @@ struct FOut {
       case 2u: { fa = z16 >> 8u; }
       case 3u: { fa = w8; }
       default: {
-        var idx: u32 = 0u;
-        let w = in.zw.y;
-        if (w > 0.0 && w < 1.0) {
-          var m: u32 = u32(w * 1073741824.0);
-          var e: u32 = 0u;
-          loop {
-            if (m >= 536870912u || e >= 15u) { break; }
-            m = m << 1u;
-            e = e + 1u;
-          }
-          idx = (e << 2u) | ((m >> 27u) & 3u);
-          if (idx > 63u) { idx = 63u; }
-        }
+        let wfl = u32(min(wfloat_w(in.zw.y), 0xFFFF));
+        let idx = wfl >> 10u;
+        let frac = (wfl >> 2u) & 0xFFu;
         let word = u.fogtable[idx >> 3u][(idx >> 1u) & 3u];
-        fa = select(word >> 8u, word >> 24u, (idx & 1u) != 0u) & 0xFFu;
+        let entry = select(word, word >> 16u, (idx & 1u) != 0u);
+        let falpha = (entry >> 8u) & 0xFFu;
+        let delta = entry & 0xFFu;
+        var prod: i32 = i32((delta >> 2u) * frac);
+        if ((fog & 0x80u) != 0u && (delta & 2u) != 0u) { prod = -prod; }
+        let d74 = prod >> 4u;
+        var sum: i32 = i32(falpha) + (d74 >> 4u);
+        if ((fog & 0x40u) != 0u) {
+          sum = sum + i32(((u32(d74) & 0xFu) + dither4[(py & 3u) * 4u + (px & 3u)]) >> 4u);
+        }
+        fa = u32(clamp(sum, 0, 255));
       }
     }
     let fr = (u.fogcolor >> 16u) & 0xFFu; let fg = (u.fogcolor >> 8u) & 0xFFu; let fb = u.fogcolor & 0xFFu;
-    let fogadd_zero = ((fog >> 1u) & 1u) != 0u;
-    let fogmult_zero = ((fog >> 2u) & 1u) != 0u;
-    let add_r2 = select(blend_mul(fr, fa), 0u, fogadd_zero);
-    let add_g2 = select(blend_mul(fg, fa), 0u, fogadd_zero);
-    let add_b2 = select(blend_mul(fb, fa), 0u, fogadd_zero);
-    let mul_r = select(blend_mul(out_r, 255u - fa), 0u, fogmult_zero);
-    let mul_g = select(blend_mul(out_g, 255u - fa), 0u, fogmult_zero);
-    let mul_b = select(blend_mul(out_b, 255u - fa), 0u, fogmult_zero);
-    out_r = min(mul_r + add_r2, 255u);
-    out_g = min(mul_g + add_g2, 255u);
-    out_b = min(mul_b + add_b2, 255u);
+    if ((fog & 0x20u) != 0u) {
+      out_r = min(out_r + fr, 255u);
+      out_g = min(out_g + fg, 255u);
+      out_b = min(out_b + fb, 255u);
+    } else {
+      let fogadd_zero = ((fog >> 1u) & 1u) != 0u;
+      let fogmult_zero = ((fog >> 2u) & 1u) != 0u;
+      let add_r2 = select(blend_mul(fr, fa), 0u, fogadd_zero);
+      let add_g2 = select(blend_mul(fg, fa), 0u, fogadd_zero);
+      let add_b2 = select(blend_mul(fb, fa), 0u, fogadd_zero);
+      let mul_r = select(blend_mul(out_r, 255u - fa), 0u, fogmult_zero);
+      let mul_g = select(blend_mul(out_g, 255u - fa), 0u, fogmult_zero);
+      let mul_b = select(blend_mul(out_b, 255u - fa), 0u, fogmult_zero);
+      out_r = min(mul_r + add_r2, 255u);
+      out_g = min(mul_g + add_g2, 255u);
+      out_b = min(mul_b + add_b2, 255u);
+    }
   }
 
   // Alpha test (alphaMode[3:0]) and the alpha-channel mask (fbzMode[13]).
@@ -529,17 +559,18 @@ struct FOut {
   // zaColor compare mode, fbzMode[20], falls back to the walker.)
   var depth_write: u32 = z16;
   if ((fbz & 0x10u) != 0u) {
-    var src: u32;
+    // The p.48 depth adder: float form (carry-in included) or clamped Z,
+    // plus the zaColor bias, clamped.
+    var pre: i32;
     if ((fbz & 8u) != 0u) {
-      src = depth_float(select(in.zw.y, in.zw.x * 4096.0 / 1073741824.0, (fbz & 0x200000u) != 0u));
+      pre = select(wfloat_w(in.zw.y), wfloat_z(in.zw.x), (fbz & 0x200000u) != 0u);
     } else {
-      src = z16;
+      pre = i32(z16);
     }
     if ((fbz & 0x10000u) != 0u) {
-      let bias = i32(u.zacolor << 16u) >> 16u;
-      src = u32(clamp(i32(src) + bias, 0, 65535));
+      pre = pre + (i32(u.zacolor << 16u) >> 16u);
     }
-    depth_write = src;
+    depth_write = u32(clamp(pre, 0, 65535));
   }
   o.depth = f32(depth_write) / 65535.0;
 

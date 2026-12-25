@@ -115,6 +115,15 @@ void udif_map_free(udif_map_t *m);
 // gs-* keys udif_writer.h adds.
 bool udif_plist_value(const char *xml, size_t len, const char *key, char *dst, size_t cap);
 
+// Where chunk `c` of table `tb` sits: its first decoded sector on the disk
+// (*out_sector) and its stored bytes' absolute offset in the file
+// (*in_off = DataForkOffset + the chunk's offset).  -EINVAL when it does
+// not fit: its sectors past the image's end, or (a chunk with stored bytes)
+// its bytes outside the data fork.  The one placement rule for every reader
+// of the block map (the in-place opener, verify).  Checked wrap-safe.
+int udif_chunk_place(const udif_trailer_t *tr, const udif_table_t *tb, const udif_chunk_t *c, uint64_t *out_sector,
+                     uint64_t *in_off);
+
 // The codec (codec.h) a compressed chunk type is coded with -- ADC, zlib,
 // bzip2, LZFSE or xz -- or -1 for a type that is not a compressed chunk.
 int udif_chunk_codec(uint32_t type);

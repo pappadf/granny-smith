@@ -115,39 +115,20 @@ static inline int quick_data(uint16_t op) {
 }
 
 // EA-mode validation.  VALID_EA(modes) checks the opcode's own EA field;
-// VALID_EA_MOVE the MOVE destination field; both go through the per-model
+// VALID_EA_MOVE the MOVE destination field; both go through
 // VALIDATE_EA_MODE_REG, which raises the illegal-instruction exception and
 // ends the instruction.  These expand to `continue`, so they MUST be used
 // inside the decoder's while-loop (cpu_decode.h), as every op macro is: a
 // `break` would only leave the innermost switch (cores.md, "The interpreter
 // loop has exactly one exit").
-#ifdef CPU_DECODER_IS_68030
-// 68030 EA validation: skip extension words before illegal instruction.
-// On 68030, the CPU prefetches EA extension words before detecting invalid
-// modes. This override advances cpu->pc past those words on the exception
-// path only — zero cost on the normal (non-exception) fast path.
-#define VALIDATE_EA_68030(supported_modes, mode, reg, sz)                                                              \
-    if (!((supported_modes) & 1u << ((mode) + ((mode) == 7 ? (reg) : 0)))) {                                           \
-        skip_ea_extension_words(cpu, (mode), (reg), (sz));                                                             \
-        EXC_ILLEGAL();                                                                                                 \
-        continue;                                                                                                      \
-    }
-#define VALIDATE_EA_MODE_REG(supported_modes, mode, reg) VALIDATE_EA_68030(supported_modes, mode, reg, 0)
-// Override LOAD_EA to pass correct operand size for immediate mode skipping
-#define LOAD_EA(bits, x, modes)                                                                                        \
-    VALIDATE_EA_68030(modes, EA_MODE, EA_REG, (bits) / 8);                                                             \
-    UINT(bits) x = READ_EA(bits, opcode, false)
-#else
-#define VALIDATE_EA_68000(supported_modes, mode, reg)                                                                  \
+#define VALIDATE_EA_MODE_REG(supported_modes, mode, reg)                                                               \
     if (!((supported_modes) & 1u << ((mode) + ((mode) == 7 ? (reg) : 0)))) {                                           \
         EXC_ILLEGAL();                                                                                                 \
         continue;                                                                                                      \
     }
-#define VALIDATE_EA_MODE_REG(supported_modes, mode, reg) VALIDATE_EA_68000(supported_modes, mode, reg)
 #define LOAD_EA(bits, x, modes)                                                                                        \
     VALID_EA(modes);                                                                                                   \
     UINT(bits) x = READ_EA(bits, opcode, false)
-#endif
 #define VALID_EA(modes)              VALIDATE_EA_MODE_REG(modes, EA_MODE, EA_REG)
 #define VALID_EA_MOVE(modes)         VALIDATE_EA_MODE_REG(modes, (opcode >> 6) & 7, (opcode >> 9) & 7)
 #define LOAD_EA_WITH_UPDATE(bits, x) UINT(bits) x = READ_EA(bits, opcode, true)
@@ -241,73 +222,45 @@ static inline int quick_data(uint16_t op) {
     SUB(bits, dst, (UINT(bits))DN, res);                                                                               \
     STORE_EA(bits, res);
 
-// On 68000: validate EA before immediate fetch so illegal_instruction() stacks the
-// correct PC (cpu->pc - 2 = instruction address, before immediate was consumed).
-// On 68030: fetch immediate first so skip_ea_extension_words() has correct PC.
+// The immediate forms validate the EA before fetching the immediate, so an
+// illegal mode raises its exception without touching the instruction stream
+// past the opcode (illegal_instruction stacks the opcode's address).
+#define SUBI(bits)                                                                                                     \
+    VALID_EA((ea_data & ea_alterable));                                                                                \
+    LOAD_IMM(bits, src);                                                                                               \
+    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
+    SUB(bits, dst, src, res);                                                                                          \
+    STORE_EA(bits, res);
+
+// ORI/ANDI/EORI.[BWL] #<data>,<ea>
+#define IMM_LOGICAL(bits, op)                                                                                          \
+    VALID_EA((ea_data & ea_alterable));                                                                                \
+    LOAD_IMM(bits, src);                                                                                               \
+    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
+    UINT(bits) res = dst op src;                                                                                       \
+    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
+    STORE_EA(bits, res);
+
+// ADDI.[BWL] #<data>,<ea>
+#define ADDI(bits)                                                                                                     \
+    VALID_EA((ea_data & ea_alterable));                                                                                \
+    LOAD_IMM(bits, src);                                                                                               \
+    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
+    ADD(bits, dst, src, res);                                                                                          \
+    STORE_EA(bits, res);
+
+// CMPI.[BWL] #<data>,<ea>: PC-relative destinations are 68020+ (M68000PRM CMPI)
 #ifdef CPU_DECODER_IS_68030
-#define SUBI(bits)                                                                                                     \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    SUB(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// ORI/ANDI/EORI.[BWL] #<data>,<ea>
-#define IMM_LOGICAL(bits, op)                                                                                          \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_EA(bits, res);
-
-// ADDI.[BWL] #<data>,<ea>
-#define ADDI(bits)                                                                                                     \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// CMPI.[BWL] #<data>,<ea>
-// 68030: PC-relative modes supported; fetch immediate first for correct exception PC.
-#define CMPI(bits)                                                                                                     \
-    LOAD_IMM(bits, src);                                                                                               \
-    VALID_EA(ea_data & ~ea_xxx);                                                                                       \
-    LOAD_EA_WITH_UPDATE(bits, dst);                                                                                    \
-    uint##bits##_t res;                                                                                                \
-    GENERIC_SUB(dst, src, res);
+#define CMPI_MODES (ea_data & ~ea_xxx)
 #else
-#define SUBI(bits)                                                                                                     \
-    VALID_EA((ea_data & ea_alterable));                                                                                \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    SUB(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// ORI/ANDI/EORI.[BWL] #<data>,<ea>
-#define IMM_LOGICAL(bits, op)                                                                                          \
-    VALID_EA((ea_data & ea_alterable));                                                                                \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_EA(bits, res);
-
-// ADDI.[BWL] #<data>,<ea>
-#define ADDI(bits)                                                                                                     \
-    VALID_EA((ea_data & ea_alterable));                                                                                \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// CMPI.[BWL] #<data>,<ea>
-// 68000: PC-relative modes not supported; validate before immediate fetch.
+#define CMPI_MODES (ea_data - ea_xxx - ea_d16_pc - ea_d8_pc_xn)
+#endif
 #define CMPI(bits)                                                                                                     \
-    VALID_EA(ea_data - ea_xxx - ea_d16_pc - ea_d8_pc_xn);                                                              \
+    VALID_EA(CMPI_MODES);                                                                                              \
     LOAD_IMM(bits, src);                                                                                               \
     LOAD_EA_WITH_UPDATE(bits, dst);                                                                                    \
     uint##bits##_t res;                                                                                                \
     GENERIC_SUB(dst, src, res);
-#endif
 
 // SUBQ.[BWL] #<data>,<ea>
 #define SUBQ(bits)                                                                                                     \
@@ -1037,6 +990,10 @@ static inline int quick_data(uint16_t op) {
 // ============================================================
 // CPU-specific instruction definitions
 // ============================================================
+// MOVEM registers to memory (every model)
+#define OP_MOVEM_W_LIST_EA OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 16))
+#define OP_MOVEM_L_LIST_EA OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 32))
+
 #ifdef CPU_DECODER_IS_68030
 
 // OP_UNDEFINED: the saved PC is the instruction's own address (MC68030UM 8.1.5).
@@ -1117,15 +1074,18 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
             WRITE8(bfi_ea_ + bfi_byte_off_ + bfi_i_, (uint8_t)(bfi_data_ >> ((bfi_n_ - 1u - bfi_i_) * 8u)));           \
     } while (0)
 
-// Decode bit-field extension word: returns offset and width; sets CC_N from MSB.
+// Decode the bit-field extension word: offset (bits 10:6, or Dn with bit 11),
+// width (bits 4:0, or Dn with bit 5; 0 means 32) and the register field
+// (bits 14:12: the destination of BFEXTU/BFEXTS/BFFFO, the source of BFINS).
 // Uses FETCH16() which advances PC.
-#define BF_DECODE_EXT(bf_off, bf_w)                                                                                    \
+#define BF_DECODE_EXT(off_, w_, dn_)                                                                                   \
     do {                                                                                                               \
-        uint16_t ext_ = FETCH16();                                                                                     \
-        (bf_off) = (ext_ & 0x0800) ? (int32_t)D((ext_ >> 6) & 7) : (int32_t)((ext_ >> 6) & 31u);                       \
-        (bf_w) = (ext_ & 0x0020) ? (D(ext_ & 7) & 31u) : (uint32_t)(ext_ & 31u);                                       \
-        if ((bf_w) == 0u)                                                                                              \
-            (bf_w) = 32u;                                                                                              \
+        uint16_t bfd_ext_ = FETCH16();                                                                                 \
+        (off_) = (bfd_ext_ & 0x0800) ? (int32_t)D((bfd_ext_ >> 6) & 7) : (int32_t)((bfd_ext_ >> 6) & 31u);             \
+        (w_) = (bfd_ext_ & 0x0020) ? (D(bfd_ext_ & 7) & 31u) : (uint32_t)(bfd_ext_ & 31u);                             \
+        if ((w_) == 0u)                                                                                                \
+            (w_) = 32u;                                                                                                \
+        (dn_) = (uint32_t)((bfd_ext_ >> 12) & 7u);                                                                     \
     } while (0)
 
 // Bit field CC update: N = MSB of field, Z = (field == 0), V=C=0
@@ -1136,37 +1096,30 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
         CC_V = CC_C = 0;                                                                                               \
     } while (0)
 
-// Decode bit-field extension word including Dn destination (for BFEXTU/BFEXTS/BFFFO/BFINS).
-#define BF_DECODE_EXT_WITH_DN(off_, w_, dn_)                                                                           \
-    do {                                                                                                               \
-        uint16_t bfd_ext_ = FETCH16();                                                                                 \
-        (off_) = (bfd_ext_ & 0x0800) ? (int32_t)D((bfd_ext_ >> 6) & 7) : (int32_t)((bfd_ext_ >> 6) & 31u);             \
-        (w_) = (bfd_ext_ & 0x0020) ? (D(bfd_ext_ & 7) & 31u) : (uint32_t)(bfd_ext_ & 31u);                             \
-        if ((w_) == 0u)                                                                                                \
-            (w_) = 32u;                                                                                                \
-        (dn_) = (uint32_t)((bfd_ext_ >> 12) & 7u);                                                                     \
-    } while (0)
-
-// Template for register bit-field ops: extract field, update CC, then apply optional writeback.
-// __VA_ARGS__ is the (optional) write-back statement, e.g. DY = bf_insert_reg(DY, off_, w_, val);
+// Template for register bit-field ops: extract field f_, update CC, then the
+// op's own statement (__VA_ARGS__: a write-back to DY or to D(dn_), or none).
 #define BF_DN_OP(...)                                                                                                  \
     OP({                                                                                                               \
         int32_t off_;                                                                                                  \
         uint32_t w_;                                                                                                   \
-        BF_DECODE_EXT(off_, w_);                                                                                       \
+        uint32_t dn_;                                                                                                  \
+        BF_DECODE_EXT(off_, w_, dn_);                                                                                  \
+        (void)dn_;                                                                                                     \
         uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
         BF_UPDATE_CC(f_, w_);                                                                                          \
         __VA_ARGS__                                                                                                    \
     })
 
-// Template for memory bit-field ops: validate EA, extract field, update CC, then apply optional writeback.
-// __VA_ARGS__ is the (optional) write-back statement, e.g. BF_INSERT_MEM(ea_, off_, w_, val);
+// Template for memory bit-field ops: validate EA, extract field f_, update
+// CC, then the op's own statement (BF_INSERT_MEM(ea_, ...), D(dn_) = ...).
 #define BF_EA_OP(modes, ...)                                                                                           \
     OP({                                                                                                               \
         VALID_EA(modes);                                                                                               \
         int32_t off_;                                                                                                  \
         uint32_t w_;                                                                                                   \
-        BF_DECODE_EXT(off_, w_);                                                                                       \
+        uint32_t dn_;                                                                                                  \
+        BF_DECODE_EXT(off_, w_, dn_);                                                                                  \
+        (void)dn_;                                                                                                     \
         uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
         uint32_t f_;                                                                                                   \
         BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
@@ -1174,63 +1127,10 @@ static inline uint32_t bf_insert_reg(uint32_t dst, int32_t offset, uint32_t w, u
         __VA_ARGS__                                                                                                    \
     })
 
-// --- BFTST/BFCHG/BFCLR/BFSET/BFEXTU/BFEXTS/BFFFO/BFINS ---
-#define OP_BFTST_DN BF_DN_OP()
-#define OP_BFTST_EA BF_EA_OP(ea_control, )
-#define OP_BFCHG_DN BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, ~f_);)
-#define OP_BFCHG_EA BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, ~f_);)
-#define OP_BFCLR_DN BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0u);)
-#define OP_BFCLR_EA BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0u);)
-#define OP_BFSET_DN BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0xFFFFFFFFu);)
-#define OP_BFSET_EA BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0xFFFFFFFFu);)
-
-#define OP_BFEXTU_DN                                                                                                   \
-    OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = f_;                                                                                                   \
-    })
-#define OP_BFEXTU_EA                                                                                                   \
-    OP({                                                                                                               \
-        VALID_EA(ea_control);                                                                                          \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
-        uint32_t f_;                                                                                                   \
-        BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = f_;                                                                                                   \
-    })
-
-#define OP_BFEXTS_DN                                                                                                   \
-    OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = (w_ < 32u) ? (uint32_t)((int32_t)(f_ << (32u - w_)) >> (32u - w_)) : f_;                              \
-    })
-#define OP_BFEXTS_EA                                                                                                   \
-    OP({                                                                                                               \
-        VALID_EA(ea_control);                                                                                          \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
-        uint32_t f_;                                                                                                   \
-        BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = (w_ < 32u) ? (uint32_t)((int32_t)(f_ << (32u - w_)) >> (32u - w_)) : f_;                              \
-    })
+// A right-justified w-bit field sign-extended to 32 bits (BFEXTS)
+static inline uint32_t bf_sign_extend(uint32_t f, uint32_t w) {
+    return (w < 32u) ? (uint32_t)((int32_t)(f << (32u - w)) >> (32u - w)) : f;
+}
 
 // BFFFO result: the position of the field's first set bit counted from its
 // MSB, or the width if the field is zero.  f_ is right-justified in 32 bits,
@@ -1241,54 +1141,43 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
     return f ? (uint32_t)__builtin_clz(f) - (32u - w) : w;
 }
 
-#define OP_BFFFO_DN                                                                                                    \
-    OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t f_ = bf_extract_reg(DY, off_, w_);                                                                    \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        /* A register field's offset counts modulo 32, and so does the       */                                        \
-        /* offset this instruction reports: `bfffo d7{d2:32},d4` with d2 =   */                                        \
-        /* 32 answers from bit 0, not bit 32.  The model and MAME agree.     */                                        \
-        D(dn_) = (uint32_t)(((off_ % 32) + 32) % 32) + bf_first_set(f_, w_);                                           \
-    })
-#define OP_BFFFO_EA                                                                                                    \
-    OP({                                                                                                               \
-        VALID_EA(ea_control);                                                                                          \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
-        uint32_t f_;                                                                                                   \
-        BF_EXTRACT_MEM(ea_, off_, w_, f_);                                                                             \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
-        D(dn_) = (uint32_t)off_ + bf_first_set(f_, w_);                                                                \
-    })
+// --- BFTST/BFCHG/BFCLR/BFSET/BFEXTU/BFEXTS/BFFFO/BFINS ---
+#define OP_BFTST_DN  BF_DN_OP()
+#define OP_BFTST_EA  BF_EA_OP(ea_control, )
+#define OP_BFCHG_DN  BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, ~f_);)
+#define OP_BFCHG_EA  BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, ~f_);)
+#define OP_BFCLR_DN  BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0u);)
+#define OP_BFCLR_EA  BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0u);)
+#define OP_BFSET_DN  BF_DN_OP(DY = bf_insert_reg(DY, off_, w_, 0xFFFFFFFFu);)
+#define OP_BFSET_EA  BF_EA_OP((ea_control & ea_alterable), BF_INSERT_MEM(ea_, off_, w_, 0xFFFFFFFFu);)
+#define OP_BFEXTU_DN BF_DN_OP(D(dn_) = f_;)
+#define OP_BFEXTU_EA BF_EA_OP(ea_control, D(dn_) = f_;)
+#define OP_BFEXTS_DN BF_DN_OP(D(dn_) = bf_sign_extend(f_, w_);)
+#define OP_BFEXTS_EA BF_EA_OP(ea_control, D(dn_) = bf_sign_extend(f_, w_);)
+// A register field's offset counts modulo 32, and so does the offset BFFFO
+// reports: `bfffo d7{d2:32},d4` with d2 = 32 answers from bit 0, not bit 32.
+// The model and MAME agree.
+#define OP_BFFFO_DN BF_DN_OP(D(dn_) = (uint32_t)(((off_ % 32) + 32) % 32) + bf_first_set(f_, w_);)
+#define OP_BFFFO_EA BF_EA_OP(ea_control, D(dn_) = (uint32_t)off_ + bf_first_set(f_, w_);)
 
+// BFINS: the field comes from D(dn_), not from the destination, so it does not
+// extract first; CC reflects the inserted value.
+#define BF_INS_FIELD(off_, w_, dn_, f_)                                                                                \
+    int32_t off_;                                                                                                      \
+    uint32_t w_;                                                                                                       \
+    uint32_t dn_;                                                                                                      \
+    BF_DECODE_EXT(off_, w_, dn_);                                                                                      \
+    uint32_t f_ = D(dn_) & ((w_ == 32u) ? 0xFFFFFFFFu : ((1u << w_) - 1u));                                            \
+    BF_UPDATE_CC(f_, w_)
 #define OP_BFINS_DN                                                                                                    \
     OP({                                                                                                               \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t mask_ = (w_ == 32u) ? 0xFFFFFFFFu : ((1u << w_) - 1u);                                                \
-        uint32_t f_ = D(dn_) & mask_;                                                                                  \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
+        BF_INS_FIELD(off_, w_, dn_, f_);                                                                               \
         DY = bf_insert_reg(DY, off_, w_, f_);                                                                          \
     })
 #define OP_BFINS_EA                                                                                                    \
     OP({                                                                                                               \
         VALID_EA((ea_control & ea_alterable));                                                                         \
-        int32_t off_;                                                                                                  \
-        uint32_t w_;                                                                                                   \
-        uint32_t dn_;                                                                                                  \
-        BF_DECODE_EXT_WITH_DN(off_, w_, dn_);                                                                          \
-        uint32_t mask_ = (w_ == 32u) ? 0xFFFFFFFFu : ((1u << w_) - 1u);                                                \
-        uint32_t f_ = D(dn_) & mask_;                                                                                  \
-        BF_UPDATE_CC(f_, w_);                                                                                          \
+        BF_INS_FIELD(off_, w_, dn_, f_);                                                                               \
         uint32_t ea_ = CALCULATE_EA(1, EA_MODE, EA_REG, true);                                                         \
         BF_INSERT_MEM(ea_, off_, w_, f_);                                                                              \
     })
@@ -1420,31 +1309,6 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 
 #define OP_CAS2_W_DC_DU_RN OP({CAS2(16)})
 #define OP_CAS2_L_DC_DU_RN OP({CAS2(32)})
-
-// --- MOVEM reg->mem: skip register list word before EA extensions on illegal ---
-// Instruction stream: opcode(2) + reglist(2) + EA_extension_words.
-// On invalid EA, real hardware consumes reglist + EA extensions before exception.
-#define OP_MOVEM_W_LIST_EA                                                                                             \
-    OP({                                                                                                               \
-        if (!((((ea_control) & (ea_alterable)) | (ea_min_an)) & (1u << (EA_MODE + (EA_MODE == 7 ? EA_REG : 0))))) {    \
-            cpu->pc += 2; /* skip register list word */                                                                \
-            skip_ea_extension_words(cpu, EA_MODE, EA_REG, 0);                                                          \
-            EXC_ILLEGAL();                                                                                             \
-            continue;                                                                                                  \
-        }                                                                                                              \
-        MOVEM_FROM_REGISTER(opcode, 16);                                                                               \
-    })
-
-#define OP_MOVEM_L_LIST_EA                                                                                             \
-    OP({                                                                                                               \
-        if (!((((ea_control) & (ea_alterable)) | (ea_min_an)) & (1u << (EA_MODE + (EA_MODE == 7 ? EA_REG : 0))))) {    \
-            cpu->pc += 2; /* skip register list word */                                                                \
-            skip_ea_extension_words(cpu, EA_MODE, EA_REG, 0);                                                          \
-            EXC_ILLEGAL();                                                                                             \
-            continue;                                                                                                  \
-        }                                                                                                              \
-        MOVEM_FROM_REGISTER(opcode, 32);                                                                               \
-    })
 
 // --- MOVE SR,<ea>: privileged on 68030 ---
 #define OP_MOVE_W_SR_EA OP(VALID_EA(ea_data &ea_alterable); SUPER(STORE_EA(16, GET_SR())))
@@ -1864,7 +1728,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 
 // --- BKPT: Software Breakpoint (generate BKPT trap = vector 4 illegal instruction) ---
 // Push the opcode's own address, not the advanced pc.
-#define OP_BKPT_DATA OP(EXC_ILLEGAL())
+// Not illegal_instruction(): BKPT is a group-2 exception (part of the
+// instruction's execution), so a traced BKPT is still traced.
+#define OP_BKPT_DATA OP(exception(cpu, M68K_VEC_ILLEGAL, cpu->instruction_pc, GET_SR()))
 
 // --- MOVE CCR,<ea>: read CCR into EA as a word (not privileged on 68010+) ---
 #define OP_MOVE_B_CCR_EA OP(VALID_EA(ea_data &ea_alterable); STORE_EA(16, READ_CCR()))
@@ -1886,42 +1752,17 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         }                                                                                                              \
     })
 
-// --- MMU branch conditionals: stub as not-taken (MMU conditions always false) ---
-#define OP_PBCC_W OP(PC += 2) // skip branch displacement, never branch
-#define OP_PBCC_L OP(PC += 4) // skip long branch displacement, never branch
-
-// --- MMU PSAVE / PRESTORE: save/restore PMMU internal state ---
+// --- PBcc, PSAVE, PRESTORE: MC68851 instructions the MC68030 does not have ---
 //
-// On real MC68030 hardware PSAVE/PRESTORE are not supported (they F-trap);
-// they are MC68851 PMMU instructions that survived into the shared CpID=0
-// opcode space. Most 68030 OSes (including A/UX 3.0.1) save/restore the
-// externally-visible MMU registers (TC, SRP, CRP, TT0, TT1) via PMOVE and
-// never execute PSAVE/PRESTORE on the 030. Implementing them as no-ops
-// used to work but creates a silent correctness hazard the moment any
-// code path does reach them.
-//
-// Since the emulator's MMU is always in a synchronous idle state between
-// instructions (no mid-table-walk abort to preserve), PSAVE writes a 4-byte
-// null-idle frame (V=0, LEN=0) — the MC68851 "null frame" format — and
-// PRESTORE reads it back and drops it. Both address EAs are fully updated
-// for predecrement/postincrement per the real instructions' operand modes.
-//
-// EA modes accepted:
-//   PSAVE:    control alterable + predecrement   ((ea_control|ea_min_an) & ea_alterable)
-//   PRESTORE: control            + postincrement   (ea_control|ea_an_plus)
-#define OP_PSAVE_EA                                                                                                    \
-    OP(SUPER({                                                                                                         \
-        VALID_EA((ea_control | ea_min_an) & ea_alterable);                                                             \
-        uint32_t ea_ = GET_EA;                                                                                         \
-        WRITE32(ea_, 0);                                                                                               \
-    }))
-
-#define OP_PRESTORE_EA                                                                                                 \
-    OP(SUPER({                                                                                                         \
-        VALID_EA(ea_control | ea_an_plus);                                                                             \
-        uint32_t ea_ = GET_EA;                                                                                         \
-        (void)READ32(ea_);                                                                                             \
-    }))
+// They share the CpID=0 opcode space with the 68030's own MMU instructions,
+// but the 68030 takes the F-line exception for them (MC68030UM 9.6, like
+// PScc/PDBcc/PTRAPcc and PVALID/PFLUSHR/PFLUSHS), and an OS tells a 68030
+// from a 68020 + 68851 by that trap.  cpu_68020.c binds the real MC68851
+// versions when an 851 is fitted.
+#define OP_PBCC_W      OP(EXC_FTRAP())
+#define OP_PBCC_L      OP(EXC_FTRAP())
+#define OP_PSAVE_EA    OP(EXC_FTRAP())
+#define OP_PRESTORE_EA OP(EXC_FTRAP())
 
 // --- CpID=0 type=0: 68030 MMU general instruction (PMOVE/PFLUSH/PTEST/PLOAD) ---
 // Decodes the extension word to determine the specific MMU operation.
@@ -1989,28 +1830,22 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         }                                                                                                              \
     })
 
-// FScc/FDBcc/FTRAPcc (type=1)
+// FScc/FDBcc/FTRAPcc (type=1).  Mode 1 is FDBcc, mode 7 with register 2-4
+// FTRAPcc; mode 7 with register 5-7 is no encoding of either (FScc has no
+// PC-relative or immediate destination), so it takes the F-line exception.
+// fpu_conditional_begin is the shared front of the four conditionals.
 #undef OP_FPU_SCCDBCC
 #define OP_FPU_SCCDBCC                                                                                                 \
     OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
+        unsigned mode_ = (opcode >> 3) & 7;                                                                            \
+        unsigned reg_ = opcode & 7;                                                                                    \
+        if (!cpu->fpu || (mode_ == 7 && reg_ >= 5)) {                                                                  \
             EXC_FTRAP();                                                                                               \
         } else {                                                                                                       \
-            fpu_state_t *fpu_ = (fpu_state_t *)cpu->fpu;                                                               \
-            fpu_->initialized = true;                                                                                  \
-            unsigned mode_ = (opcode >> 3) & 7;                                                                        \
-            unsigned reg_ = opcode & 7;                                                                                \
             uint16_t ext_ = FETCH16();                                                                                 \
-            unsigned cond_ = ext_ & 0x3F;                                                                              \
-            fpu_->fpiar = cpu->instruction_pc;                                                                         \
-            bool bsun_ = (cond_ & 0x10) && (fpu_->fpsr & FPCC_NAN);                                                    \
-            bool cc_ = fpu_test_condition(fpu_, cond_);                                                                \
-            /* BSUN raised by THIS predicate (non-aware, NAN set) with BSUN enabled:                                   \
-             * the exception replaces the operation, as in FBcc.  Nothing else a                                       \
-             * conditional can raise, so stale enabled EXC bits do not trap. */                                        \
-            if (bsun_ && (fpu_->fpcr & FPEXC_BSUN)) {                                                                  \
-                fpu_->fpsr |= FPACC_IOP;                                                                               \
-                fpu_check_exceptions(cpu, fpu_);                                                                       \
+            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, ext_ & 0x3F);                                \
+            if (cc_ < 0) {                                                                                             \
+                /* the instruction ended in an exception */                                                            \
             } else if (mode_ == 1) {                                                                                   \
                 /* FDBcc: decrement Dn, branch if !cc && Dn != -1 */                                                   \
                 int16_t disp_ = (int16_t)FETCH16();                                                                    \
@@ -2035,58 +1870,23 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         }                                                                                                              \
     })
 
-// FBcc.W: branch on FPU condition with 16-bit displacement
-#undef OP_FBCC_W_DISPLACEMENT
-#define OP_FBCC_W_DISPLACEMENT                                                                                         \
+// FBcc.W / FBcc.L: branch on FPU condition; the displacement is relative to
+// the first extension word (instruction + 2) in both sizes.
+#define FBCC_BODY(disp_type, fetch)                                                                                    \
     OP({                                                                                                               \
         if (!cpu->fpu) {                                                                                               \
             EXC_FTRAP();                                                                                               \
         } else {                                                                                                       \
-            fpu_state_t *fpu_ = (fpu_state_t *)cpu->fpu;                                                               \
-            fpu_->initialized = true;                                                                                  \
-            int16_t disp_ = (int16_t)FETCH16();                                                                        \
-            unsigned cond_ = opcode & 0x3F;                                                                            \
-            fpu_->fpiar = cpu->instruction_pc;                                                                         \
-            /* Pre-instruction exception check (MC68882UM §6.1.4) */                                                  \
-            if (fpu_pre_instruction_check(cpu, fpu_, true))                                                            \
-                break;                                                                                                 \
-            /* BSUN raised by THIS predicate (non-aware, NAN set) and enabled: the  */                                 \
-            /* exception replaces the branch; a stale BSUN bit does not re-trap.    */                                 \
-            bool bsun_ = (cond_ & 0x10) && (fpu_->fpsr & FPCC_NAN);                                                    \
-            bool cc_ = fpu_test_condition(fpu_, cond_);                                                                \
-            if (bsun_ && (fpu_->fpcr & FPEXC_BSUN)) {                                                                  \
-                fpu_->fpsr |= FPACC_IOP;                                                                               \
-                fpu_check_exceptions(cpu, fpu_);                                                                       \
-            } else if (cc_) {                                                                                          \
+            disp_type disp_ = (disp_type)fetch;                                                                        \
+            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, opcode & 0x3F);                              \
+            if (cc_ > 0)                                                                                               \
                 PC = cpu->instruction_pc + 2 + (int32_t)disp_;                                                         \
-            }                                                                                                          \
         }                                                                                                              \
     })
-
-// FBcc.L: branch on FPU condition with 32-bit displacement
+#undef OP_FBCC_W_DISPLACEMENT
+#define OP_FBCC_W_DISPLACEMENT FBCC_BODY(int16_t, FETCH16())
 #undef OP_FBCC_L_DISPLACEMENT
-#define OP_FBCC_L_DISPLACEMENT                                                                                         \
-    OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
-            EXC_FTRAP();                                                                                               \
-        } else {                                                                                                       \
-            fpu_state_t *fpu_ = (fpu_state_t *)cpu->fpu;                                                               \
-            fpu_->initialized = true;                                                                                  \
-            int32_t disp_ = (int32_t)FETCH32();                                                                        \
-            unsigned cond_ = opcode & 0x3F;                                                                            \
-            fpu_->fpiar = cpu->instruction_pc;                                                                         \
-            /* BSUN raised by THIS predicate (non-aware, NAN set) and enabled: the  */                                 \
-            /* exception replaces the branch; a stale BSUN bit does not re-trap.    */                                 \
-            bool bsun_ = (cond_ & 0x10) && (fpu_->fpsr & FPCC_NAN);                                                    \
-            bool cc_ = fpu_test_condition(fpu_, cond_);                                                                \
-            if (bsun_ && (fpu_->fpcr & FPEXC_BSUN)) {                                                                  \
-                fpu_->fpsr |= FPACC_IOP;                                                                               \
-                fpu_check_exceptions(cpu, fpu_);                                                                       \
-            } else if (cc_) {                                                                                          \
-                PC = cpu->instruction_pc + 2 + disp_;                                                                  \
-            }                                                                                                          \
-        }                                                                                                              \
-    })
+#define OP_FBCC_L_DISPLACEMENT FBCC_BODY(int32_t, FETCH32())
 
 // The FPU frame functions FSAVE/FRESTORE are written against, and the size of
 // the frame a -(An) FSAVE pushes: the 6888x frames here; cpu_68040.c binds the
@@ -2097,11 +1897,17 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define FPU_FSAVE_PREDEC_SIZE(fpu) ((fpu)->initialized ? (4 + FSAVE_IDLE_SIZE) : 4)
 #endif
 
-// FSAVE: write idle or null state frame (supervisor only)
+// The opcode's EA field is one of `modes`.  An FSAVE/FRESTORE with any other
+// mode is no encoding: the F-line exception, taken before the privilege check
+// (as the generic cpSAVE/cpRESTORE arm of OP_FTRAP does).
+#define FPU_EA_OK(modes) (((modes) & (1u << (EA_MODE + (EA_MODE == 7 ? EA_REG : 0)))) != 0)
+
+// FSAVE: write idle or null state frame (supervisor only); control alterable
+// or predecrement EA
 #undef OP_FSAVE_EA
 #define OP_FSAVE_EA                                                                                                    \
     OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
+        if (!cpu->fpu || !FPU_EA_OK((ea_control & ea_alterable) | ea_min_an)) {                                        \
             EXC_FTRAP();                                                                                               \
         } else                                                                                                         \
             SUPER({                                                                                                    \
@@ -2127,11 +1933,12 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             })                                                                                                         \
     })
 
-// FRESTORE: restore FPU state from frame (supervisor only)
+// FRESTORE: restore FPU state from frame (supervisor only); control or
+// postincrement EA
 #undef OP_FRESTORE_EA
 #define OP_FRESTORE_EA                                                                                                 \
     OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
+        if (!cpu->fpu || !FPU_EA_OK(ea_control | ea_an_plus)) {                                                        \
             EXC_FTRAP();                                                                                               \
         } else                                                                                                         \
             SUPER({                                                                                                    \
@@ -2209,10 +2016,6 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_MOVES_B_EA_RN       OP_UNDEFINED
 #define OP_MOVES_W_EA_RN       OP_UNDEFINED
 #define OP_MOVES_L_EA_RN       OP_UNDEFINED
-
-// MOVEM reg->mem: 68000 version
-#define OP_MOVEM_W_LIST_EA     OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 16))
-#define OP_MOVEM_L_LIST_EA     OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 32))
 
 // MOVE SR,<ea>: not privileged on 68000
 #define OP_MOVE_W_SR_EA        OP(VALID_EA((ea_data & ea_alterable)); STORE_EA(16, GET_SR()))

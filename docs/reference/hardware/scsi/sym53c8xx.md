@@ -15,7 +15,7 @@
 
 ### 1.1 What the part is
 
-The **53C8xx family** — designed by NCR Microelectronics, sold as **Symbios Logic** after the 1996 spin-off, and rebranded **LSI Logic** from 1998 — are *PCI-SCSI I/O Processors*: single-chip PCI host adapters that merge a SCSI protocol controller, a PCI bus-master DMA engine and a small execution engine into one part [1] Ch. 1. This page covers the **53C825A**, the part that the Apple Network Server carries two of, and its close siblings; where the family differs (the 53C875 Ultra part) the differences are called out explicitly.
+The **53C8xx family** — designed by NCR Microelectronics, sold as **Symbios Logic** (the name on the 1995 data manual [2]), and rebranded **LSI Logic** from 1998 — are *PCI-SCSI I/O Processors*: single-chip PCI host adapters that merge a SCSI protocol controller, a PCI bus-master DMA engine and a small execution engine into one part [1] Ch. 1. This page covers the **53C825A**, the part that the Apple Network Server carries two of, and its close siblings; where the family differs (the 53C875 Ultra part) the differences are called out explicitly.
 
 The defining property of the family is the **SCRIPTS processor**. Where the earlier Macintosh SCSI controllers run one bus sequence per register write (see [ncr-53c96.md](ncr-53c96.md)) or leave the protocol to the CPU entirely ([ncr-5380.md](ncr-5380.md)), the 53C8xx fetches a *program* — eight- or twelve-byte instructions, in system memory or in 4 KB of on-chip RAM — and executes SCSI algorithms autonomously. Symbios's own framing: "The SCRIPTS processor can begin a SCSI I/O operation in approximately 500 ns. This compares with 2–8 ms required for traditional intelligent host adapters" [1] § 2.2.3. Apple's is terser: the Network Server's controllers "use SCRIPTS based DMA for high performance with low overhead" [5] § 2.9.
 
@@ -68,9 +68,9 @@ Apple states the Network Server's "two fast/wide SCSI channels (up to 40 Mbytes/
 
 ### 1.6 Endianness — a pin, not a register
 
-The chip supports both byte orders, selected by the **BIG_LIT/ pin**: in big-endian mode "the first byte of an aligned SCSI to PCI transfer is routed to lane three and succeeding transfers are routed to descending lanes"; in little-endian mode, lane zero ascending; the same rule applies to the external ROM interface [1] § 2.4.5; [2] BIG_LIT/ signal. The Network Server is a big-endian (PowerPC, AIX) host, so its 825As are strapped big-endian; a Macintosh-world 53C875 card may be strapped either way. The 53C825AJ is little-endian only because the JTAG pins consume BIG_LIT/ [1] § 1.2.
+The chip supports both byte orders, selected by the **BIG_LIT/ pin**: in big-endian mode "the first byte of an aligned SCSI to PCI transfer is routed to lane three and succeeding transfers are routed to descending lanes"; in little-endian mode, lane zero ascending; the same rule applies to the external ROM interface [1] § 2.4.5; [2] BIG_LIT/ signal. The Network Server's 825As are strapped **little-endian**, although the host is big-endian: its boot ROM's register accessors store byte-reversed longwords, it writes byte registers at their natural little-endian offsets (SCNTL1 at 0x01, SCNTL3 at 0x03, SCID at 0x04, CTEST3 at 0x1B, STIME0 at 0x48), and it keeps its SCRIPTS byte-reversed in memory so that the chip reads them little-endian [7] (*observed*). A Macintosh-world 53C875 card may be strapped either way. The 53C825AJ is little-endian only because the JTAG pins consume BIG_LIT/ [1] § 1.2.
 
-The pin moves *addresses*, not registers: "The registers always appear on the same byte lane, but the address of the register is repositioned" [1] § 2.4.5. Concretely, each operating register has two addresses — the big-endian offset (SCNTL0 = 0x00) and the little-endian offset (SCNTL0 = 0x80) — and Symbios's guidance is to write drivers against logical names with an equate that flips between the two [1] § 2.4.5. This page uses the **big-endian offsets** throughout, matching a big-endian host; the little-endian value is given in parentheses in the register map. From inside a SCRIPTS instruction, register addressing is endian-independent — "Internally, the LSI53C825A always operates in little endian mode" [1] § 2.4.5.
+The pin moves *addresses*, not registers: "The registers always appear on the same byte lane, but the address of the register is repositioned" [1] § 2.4.5. Endian mode reorders the four bytes inside each dword: a byte register's big-endian address is its little-endian address XOR 3. "The logical name should be equated to the register's big endian address in big endian mode (SCNTL0 = 0x03), and its little endian address in little endian mode (SCNTL0 = 0x00)" [1] § 2.4.5. This page uses the manual's **little-endian addresses** throughout. Separately from endianness, the whole file is mirrored in the upper 128 bytes of each 256-byte window (§ 2.1). From inside a SCRIPTS instruction, register addressing is endian-independent — "Internally, the LSI53C825A always operates in little endian mode" [1] § 2.4.5.
 
 ### 1.7 Clocking
 
@@ -89,7 +89,7 @@ The chip answers in four places [1] § 2.1.1:
 | Memory space | 256-byte block | Base Address One (BAR1, config 0x14) | operating registers (same file, memory decode) |
 | SCRIPTS RAM | 4 KB | RAM Base Address register (BAR2, config 0x18) | the internal 4 KB RAM, byte-accessible from PCI; CPU accesses take 3 wait states instead of the 5 of a register access [1] § 2.2.4 |
 
-The operating registers are "available in both the upper and lower 128-byte portions of the 256-byte space selected" [1] § 2.1.1 — i.e. within any of the three windows, offsets 0x00–0x7F and 0x80–0xFF are two endian views of the same file (§ 1.6). There is also an external memory interface for an expansion ROM, up to 1 MB in binary steps from 16 KB, sized by MAD[3:1] strapping sensed at reset [1] § 2.3.
+The operating registers are "available in both the upper and lower 128-byte portions of the 256-byte space selected" [1] § 2.1.1 — i.e. within any of the three windows, offsets 0x80–0xFF are a plain mirror of 0x00–0x7F, in either endian mode (endianness is § 1.6). There is also an external memory interface for an expansion ROM, up to 1 MB in binary steps from 16 KB, sized by MAD[3:1] strapping sensed at reset [1] § 2.3.
 
 One load-bearing rule governs the whole file:
 
@@ -125,7 +125,7 @@ Configuration cycles are only recognized with IDSEL asserted, and AD[10:8] must 
 
 ### 2.3 Operating register map
 
-Byte offsets below are the big-endian addresses; the little-endian address is in parentheses. Power-on/reset defaults are shown where the manual prints them [1] § 4.2, Table 4.2 and per-register diagrams.
+Byte offsets below are the manual's little-endian addresses; the mirror in the upper 128 bytes is in parentheses. Each row names a dword's registers from its high byte down, as Table 4.2 does, so the last name is at the row's first address (SCNTL0 at 0x00). In big-endian mode a byte register's address is XOR 3 (SCNTL0 at 0x03). Power-on/reset defaults are shown where the manual prints them [1] § 4.2, Table 4.2 and per-register diagrams.
 
 | Offset (LE) | Registers |
 |---|---|
@@ -381,7 +381,7 @@ After initialization the chip runs in one of two modes [1] §§ 5.1–5.2. **Low
 
 The manual is emphatic that this interface is sufficient for everything: "Switching to low level mode for error recovery should never be required" [1] § 5.2.
 
-Every instruction is two or three dwords: the first loads DCMD and DBC, the second loads DSPS, the (Memory Move only) third loads the TEMP shadow [1] § 5.2. Indirect and table-indirect forms fetch one or two more dwords. The five instruction classes [1] § 5.2, Table 5.1:
+Every instruction is two or three dwords: the first loads DCMD and DBC, the second loads DSPS, the (Memory Move only) third loads the TEMP shadow [1] § 5.2. Indirect and table-indirect forms fetch one or two more dwords. The six instruction classes [1] § 5.2, Table 5.1:
 
 | Class | IT bits [31:30] | Purpose |
 |---|---|---|
@@ -389,7 +389,7 @@ Every instruction is two or three dwords: the first loads DCMD and DBC, the seco
 | I/O | 01 | trigger SCSI hardware sequences (Select, Wait Disconnect, Wait Reselect, Set, Clear, and the target-role mirrors) |
 | Read/Write | 01 (opcodes 101–111) | register moves and read-modify-write ALU ops |
 | Transfer Control | 10 | Jump / Call / Return / Interrupt / INTFLY, conditionally |
-| Memory Move | 00 (opcode field) | memory-to-memory block copy, up to 16 MB |
+| Memory Move | 110 (IT[2:0], bits 31–29) | memory-to-memory block copy, up to 16 MB |
 | Load and Store | 111 (IT[2:0]) | 1–4 bytes between an internal register and memory, optionally DSA-relative |
 
 **Block Move.** The phase field SCSIP[2:0] names the phase (MSG/C/D/I/O → Data-Out, Data-In, Command, Status, Reserved-Out/In, Message-Out, Message-In). In target mode the chip asserts that phase; in initiator mode it compares against the SSTAT1 latches and — on mismatch — "generates a phase mismatch interrupt and the instruction is not executed" [1] § 5.3.1. In target command phase the first command byte's group code auto-reloads DBC with the CDB length (6/10/12) unless SCNTL2.VUE1 is set [1] § 5.3.1. An initiator Message-In Block Move deliberately withholds the final ACK/: "Clear the SACK/ signal using the Clear SACK I/O instruction", giving the initiator room to assert ATN and reject the message [1] § 5.3.1. The opcode bit selects MOVE vs CHMOV and *swaps meaning with the role* (target: 0 = MOVE; initiator: 0 = CHMOV), which is what makes chained wide transfers correct in both directions [1] § 5.3.1. Addressing: direct (the address dword is the data address), indirect (IA: the address dword points at the real address), or table-indirect (TIA: the 24-bit signed offset from DSA fetches an 8-byte count+address pair) — "Do not use indirect and table indirect addressing simultaneously" [1] § 5.3.1.
@@ -460,7 +460,7 @@ Because stacking only begins once SIP/DIP is set, "there is a small timing windo
 
 **Register-read discipline.** Consecutive 8-bit reads of DSTAT, SIST0 and SIST1 "in any order" need "a delay equivalent to 12 CLK periods between the reads to ensure that the interrupts clear properly"; and when SIP/DIP may not both be set, read the SIST pair *before* DSTAT "to avoid missing a SCSI interrupt" [1] §§ 4.2 Register 0x0C, 4.2 Register 0x42.
 
-**The pin.** IRQ/ is open-drain with an internal weak pull-up by default; DCNTL.IRM selects a totem-pole driver ("should remain cleared to retain full PCI compliance") [1] §§ 3.1.7, 4.2 Register 0x3B. The Interrupt Pin register is hard-wired to INTA/ [1] § 4.1, Register 0x3D.
+**The pin.** IRQ/ is open-drain with an internal weak pull-up by default; DCNTL.IRQM selects a totem-pole driver ("should remain cleared to retain full PCI compliance") [1] §§ 3.1.7, 4.2 Register 0x3B. The Interrupt Pin register is hard-wired to INTA/ [1] § 4.1, Register 0x3D.
 
 ### 3.5 Selection, reselection and the multithreaded pattern
 
@@ -594,7 +594,7 @@ Apple's device requirements for the fast/wide drives are explicit: "Remote start
 - **One CALL level.** TEMP is not a stack; nested calls overwrite the return address, and a RETURN without a CALL silently "returns" to whatever TEMP holds [1] § 5.6.1.
 - **A zero-length Block Move is an illegal instruction** (outside target command phase) [1] § 4.2, Register 0x0C.
 - **DSP writes start the engine.** Unless DMODE.MAN or DCNTL.SSM is set, any write of a start address to DSP begins fetching — and when written a byte at a time, it is the *upper* byte that releases the engine [1] § 4.2, Register 0x2C.
-- **Endian mode moves register addresses by 0x80.** The same file appears at 0x00–0x7F (big-endian) or 0x80–0xFF (little-endian) of any window [1] § 2.4.5; SCRIPTS-internal register addressing is endian-independent.
+- **Endian mode swaps byte addresses inside each dword, not by 0x80.** A byte register's big-endian address is its little-endian address XOR 3 (SCNTL0 = 0x03 against 0x00) [1] § 2.4.5; the upper 128 bytes of each window mirror the lower in either mode [1] § 2.1.1. SCRIPTS-internal register addressing is endian-independent.
 - **The 53C825AJ is little-endian only** — the JTAG pins consume BIG_LIT/ — and its RST/ pin 3-states the SCSI pins even during boundary scan, which "is not compliant with the specification" [1] §§ 1.2, 2.4.4.
 - **The 88-byte FIFO is a compatibility mode.** The physical FIFO is 536 bytes; CTEST5.DFS shrinks the *accounting* to 88 so older-family residual arithmetic still works — and the DFIFO/DBC subtraction formula differs between the two [1] §§ 2.4.8, 4.2 Register 0x20.
 - **SCNTL0.START may need manual clearing.** The ANS driver's script clears it "to compensate for chip problem" [8]; no vendor manual in the evidence set documents the problem (§ 6).

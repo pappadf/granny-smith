@@ -34,6 +34,10 @@ typedef struct cc_entry {
     uint8_t *data;
     size_t len;
     ce_state_t state;
+    // A FETCHING placeholder whose key was dropped while it fetched: what
+    // it fetched may be stale, so it is removed, not made READY, when the
+    // fetch completes (its own caller still gets the bytes).
+    bool doomed;
     struct cc_entry *next_hash;
     struct cc_entry *lru_prev, *lru_next; // READY entries only
 } cc_entry_t;
@@ -511,7 +515,11 @@ int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t 
     int64_t result = got;
 
     pthread_mutex_lock(&c->mu);
-    if (got < 0) {
+    if (got >= 0 && ph->doomed) {
+        result = copy_range(buf, (size_t)got, in_off, out, n);
+        entry_remove(c, ph); // waiters retry, and fetch afresh
+        free(buf);
+    } else if (got < 0) {
         entry_remove(c, ph); // waiters retry (and fetch themselves)
         free(buf);
     } else {
@@ -553,9 +561,13 @@ void chunk_cache_drop_key(chunk_cache_t *c, const char *key) {
     for (int b = 0; b < CC_BUCKETS; b++) {
         for (cc_entry_t *e = c->buckets[b]; e;) {
             cc_entry_t *n = e->next_hash;
-            if (e->state == CE_READY && strcmp(e->key, key) == 0) {
-                lru_unlink(c, e);
-                entry_remove(c, e);
+            if (strcmp(e->key, key) == 0) {
+                if (e->state == CE_READY) {
+                    lru_unlink(c, e);
+                    entry_remove(c, e);
+                } else {
+                    e->doomed = true; // in flight: dropped when it lands
+                }
             }
             e = n;
         }

@@ -72,10 +72,13 @@ path), and it is never entered while an interrupt is deliverable.
   access that misses the fast path, a block the budget cannot fit: the
   translation leaves at that instruction with everything before it
   committed, and the predecoded loop runs it.  The JIT raises no
-  exception, computes no DSISR and walks no page table.  The one call it
-  makes into C, `ppc_jit_code_store`, completes a store only in the case
-  where the switch core would complete it through a live write entry
-  (§3.5).
+  exception and computes no DSISR.  It calls into C through four
+  imported helpers, none of which can raise an exception: `ppc_jit_code_store`
+  completes a store only in the case where the switch core would complete
+  it through a live write entry (§3.5); `ppc_jit_tb` reads the time
+  base; `ppc_jit_fp` runs the interpreter's FP register-to-register
+  leaves; `ppc_jit_dcbz` zeroes a block through a live write entry,
+  deciding it with a side-effect-free page-table walk (§3.3).
 - **The predecoded loop owns the sprint.**  A block runs only with a slot
   to spare after it, so `*instructions` reaches zero, and every sprint
   ends, in the predecoded loop (§3.4).
@@ -103,7 +106,10 @@ instructions each (when a region's 255 chunks, `JIT_MAX_CHUNKS`, run out, everyt
 assigned afresh).  A chunk holds the words of **steady** pages or of
 **churny** ones, never both: a page is churny once its blocks were
 invalidated before two translations in a row (`JIT_CHURNY_ON`), and steady
-again after as many translations have found it untouched.  A function is
+again once that count has decayed to zero: it rises by `JIT_CHURNY_STEP`
+(16) at each translation that found the page invalidated and falls by one
+at each that did not, so 32 untouched translations from the threshold, up
+to 255 after a long churny stretch.  A function is
 regenerated when any word of its chunk changes, so a chunk shared with
 code that keeps changing would be regenerated with it; a chunk that has
 come to hold both kinds gives up the churny pages' words, which are
@@ -222,7 +228,9 @@ between its ticks — the browser build's main loop returns to the event
 loop — and `ppc_jit_ready` installs the function if the chunk still
 waits for that token (a chunk retranslated or dropped meanwhile drops
 it).  At most `JIT_PENDING` (512) compiles are in flight; a slot
-reused before its compile lands drops that compile.  A pending chunk's
+reused before its compile lands drops that compile, and its chunk is
+translated again at the region's next translation (as is a chunk whose
+module the engine refused).  A pending chunk's
 code runs predecoded, and its entries are not counted.  Under Node a
 script's `machine.scheduler.run` never returns to the event loop, so the headless
 builds and the differential compile synchronously (unless `jit.async` is
@@ -281,7 +289,9 @@ the next leader instead.  The region is retranslated
 when entry points were added, or invalidated blocks have been quiet for
 `jit.quiet` entries, and the region's cooldown has passed: `jit.cooldown`
 entries, doubling with every translation of the region up to
-`JIT_COOL_MAX` (65536; `jit.cooldown = 0` means none).  An entry whose
+`JIT_COOL_MAX` (65536).  `jit.cooldown = 0` removes only the initial
+wait: the first translation then sets the cooldown to 1, and every later
+one doubles it as before.  An entry whose
 runs keep ending within `JIT_POOR_RUN` (8) slots, `JIT_POOR_MAX` (32) more
 often than not (a short loop around an untranslated instruction), is not
 entered again before the next translation.
@@ -433,8 +443,9 @@ one: every word is rewritten each generation, and unstable is for good.
 
 ### 3.3 Translation
 
-`translate()` classifies the chunk's words with the predecoded tier's
-classifier, plus the translator's own shapes (`ppc_jit_classify.h`, the
+`compile_region` classifies each member page's words (cached in the
+slot until they change) and `translate()` builds the chunk's blocks from
+them.  The classifier is the predecoded tier's, plus the translator's own shapes (`ppc_jit_classify.h`, the
 decode tree's fourth instantiation: its leaves return the translator's
 ids, so a form the interpreter rejects -- an invalid BO, a reserved field
 set on a row that checks it -- is never translated; the hand classifier
@@ -527,14 +538,16 @@ the kernel leaving translated code every 60-85 instructions in its
 busiest stretches.  Since then (chains across regions, §3.6; the store
 helpers; the 300 K threshold) the Mac OS X 10.0.3 boot to the settled
 Finder (Node, 6.1 G instructions) takes 66-67 s with it, 77-79 s
-user-only and 86-92 s with the JIT off.  What still leaves translated code most, per Mac OS X warm round (JIT
-with supervisor code): `lfd` 264 K, `mfspr` (DEC, HID0) 241 K, `stfd`
+user-only and 86-92 s with the JIT off.  (History: before the floating
+point below was translated, what left translated code most per Mac OS X
+warm round, JIT with supervisor code, was `lfd` 264 K, `mfspr` (DEC, HID0) 241 K, `stfd`
 120 K, `lfs` 104 K, `dcbz` 93 K, `rfi` 90 K, `mtsr` 59 K.  Translating
 `lfd`/`lfdu`/`stfd`/`stfdu` alone was tried for Mac OS X and reverted:
 with a doubleword-alignment guard one hot access deopted 190 K times a
 round (Darwin aligns doubles in structures to 4); with the word alignment
 the 604 and 750 actually require, there was no measurable gain (share
-87.5-91 % against 89.2-89.6 %, 2950-3351 ms against 3013-3256).  Quake
+87.5-91 % against 89.2-89.6 %, 2950-3351 ms against 3013-3256); those
+loads and stores are translated now, for Quake III.)  Quake
 III on the G3 is the other extreme: half its instructions ran in the
 predecoded loop, leaving translated code at `lfs` (618 K exits in 10 s),
 `lfd` (489 K), `stwbrx` (291 K), `stfd` and `lfsx`, and behind them
@@ -546,8 +559,9 @@ then took the C kernel from 16 % of the emulator thread to 6 % and the
 helper call from 8 % to 3 %: 81 to 92 MIPS (alternated pairs, 79-83
 against 87-98), 2.4 times the first throughput.  The checkpoint compare
 (Node, from an in-game checkpoint, 3 G instructions, eager translation)
-finds the guest state identical to the predecoded loop's.  What leaves
-translated code most now is `dcbz` (167 K exits a second).  The way
+finds the guest state identical to the predecoded loop's.  What left
+translated code most after that was `dcbz` (167 K exits a second), which
+is translated now too.  The way
 to find what to translate next is `jit.trace = 3`, the untranslated exits
 summed by opcode: `mcrxr` led on the PM6100 desktop (331 K exits per
 150 M instructions), and translating it took the row from 68 to 79 MIPS.
@@ -555,9 +569,12 @@ summed by opcode: `mcrxr` led on the PM6100 desktop (331 K exits per
 It emits each block's instructions from the
 entry fields: registers as wasm locals, immediates and masks as
 constants, CR0 records and compares with XER[SO], XER[CA] and XER[OV] as
-bits of the XER local, the 601's `mtxer` mask.  A branch to a block of
-the chunk is `idx = b; br $loop`; `blr` and `bctr` look the target up in
-the chunk's maps (`jt_ref_t refs[]`); anything else goes to the chain stub.
+bits of the XER local, the 601's `mtxer` mask.  A forward branch to a
+block of the chunk is a direct `br` to its label (`jit.direct`, §2.2); a
+backward one, or any with `jit.direct = 0`, is `idx = b; br $loop`; `blr`
+and `bctr` look the target up in the chunk's maps (`jt_ref_t refs[]`,
+skipping the fetch-TLB probe for a target on the instruction's own
+logical page); anything else goes to the chain stub.
 Blocks lay out in address order inside one loop; a block falls into the
 next when it starts right after it.
 
@@ -830,7 +847,10 @@ The churn limit (§3.2) is what that measurement set.
 | `src/platform/wasm/em_main.c` | the `perf` event's `engine` (`interpreter` / `predecoded` / `jit`), `jit_pct`, `jit_sup`, `jit_regions`, `jit_kb` and `ppc`, from `ppc_jit_status()` (`docs/guide/web.md`); the web UI's status bar shows it and switches the engine |
 
 The generated code needs wasm tail calls (Chrome 112, Firefox 121,
-Safari 18.2, Node 20).
+Safari 18.2, Node 20).  The first entry probes the engine
+(`WebAssembly.validate` of a module ending in `return_call_indirect`);
+without them the tier turns itself off with one log line, and so it does
+after `JIT_FAILURES_MAX` (8) modules the engine refused.
 
 ## 5. Testing
 
@@ -889,7 +909,7 @@ Open Firmware (`pm7500-of`, 58 -> 50 MIPS): a few seconds at power-on.
 | `jit.` | |
 |---|---|
 | `enabled` | 1 = run translations (wasm builds; the default there) |
-| `available` | 1 when the build can generate code |
+| `available` | 1 when the build can generate code and the engine runs it (wasm tail calls, probed once) |
 | `threshold` | instructions the predecoded tier runs in a page before it joins its region (300000: against 100000, 13 % faster on the PM6100 row, the PM8500 row unchanged within its noise, and better on the Mac OS X scenario) |
 | `budget` | the share of wall time, in percent, translating may take (3; 100: no limit) |
 | `cooldown` | entries between two translations of a region, doubling per translation (64) |

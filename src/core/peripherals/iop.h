@@ -48,7 +48,6 @@ typedef enum iop_kind {
 // Shared-RAM symbol offsets used by the IOP firmware convention.
 #define IOPXmtMsgBase 0x0200 // XmtMsg[0].state — host's transmit-side mailbox
 #define IOPRcvMsgBase 0x0300 // RcvMsg[0].state — IOP's reply-side mailbox
-#define PatchReqAddr  0x021F // host writes non-zero → request firmware restart
 #define IOPAliveAddr  0x031F // firmware writes $FF here; host polls
 
 // Per-slot state byte offset within the XmtMsg / RcvMsg banks.
@@ -57,7 +56,7 @@ typedef enum iop_kind {
 // state address.
 #define IOPMsgState(slot) (slot)
 
-// Per-slot payload offset.  Computed as `(base | slot) << 5`.
+// Per-slot payload offset: `base + slot * 32`.
 // Slot 1 message buffer = $0220, slot 2 = $0240, ..., slot 7 = $02E0.
 #define IOPMsgPayload(base, slot) ((base) + (slot) * MaxIopMsgLen)
 
@@ -89,7 +88,7 @@ iop_t *iop_init(iop_kind_t kind, struct scheduler *scheduler);
 void iop_load(iop_t *iop, checkpoint_t *checkpoint);
 
 // The front-side chip, as a register port, which the firmware (or the host,
-// in bypass mode) reaches through the iopBypassBase..iopBypassEnd window:
+// in bypass mode) reaches through the front-side device map ($10-$1F):
 // the SCC IOP decodes its few offsets onto the SCC's two select pins, the
 // SWIM IOP its 2-byte centres onto the SWIM's four.
 void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip);
@@ -124,8 +123,6 @@ void iop_swim_adb_data_in(void *rx, uint32_t word);
 // (the IIfx and the Quadra 900 wire the pins to A1-A5).
 extern const reg_port8_t iop_host_port;
 
-// Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
-// or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
 struct object;
 // The IOP's `hint` line to the host (OSS source 6/7 on the IIfx): a computed
 // line whose receiver hears each change and the drop at a reset or a power
@@ -141,6 +138,8 @@ struct class_desc;
 extern const struct class_desc iop_scc_class;
 extern const struct class_desc iop_swim_class;
 
+// Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
+// or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
 struct object *iop_attach_object(iop_t *iop, struct object *parent);
 
 #endif // IOP_H

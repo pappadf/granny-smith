@@ -19,16 +19,18 @@
 #ifndef GS_NETWORK_AFP_META_H
 #define GS_NETWORK_AFP_META_H
 
-#include "common.h" // MAC_EPOCH_UNIX_OFFSET
+#include "common.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
-// AFP timestamps count seconds from 1904-01-01 GMT (appletalk_server.md §1.7);
-// AppleDouble's DATES entry counts signed seconds from 2000-01-01 GMT.
-#define AFP_META_EPOCH_DELTA (MAC_EPOCH_UNIX_OFFSET + 946684800u) // 1904 -> 2000
+// AFP date-time values are signed seconds from 2000-01-01 GMT (Inside
+// AppleTalk 13-21; appletalk_server.md §1.7), as is AppleDouble's DATES
+// entry.  The client corrects for the server's clock, read with
+// FPGetSrvrParms, so every date the server sends must use the same epoch.
+#define AFP_EPOCH_UNIX_OFFSET 946684800 // 2000-01-01 in Unix seconds
 
 // "Never" in an AFP date field — what a real server reports for a backup date
 // that has never been set (appletalk_server.md, FPCreateFile details).
@@ -66,7 +68,7 @@
 // sidecar at all and must not grow one until something is actually set.
 typedef struct {
     bool has_dates;
-    uint32_t create_date; // AFP time (1904 epoch)
+    uint32_t create_date; // AFP time (signed, 2000 epoch)
     uint32_t modify_date;
     uint32_t backup_date;
     uint32_t access_date;
@@ -80,6 +82,10 @@ typedef struct {
     bool has_comment;
     uint8_t comment_len;
     char comment[AFP_META_COMMENT_MAX + 1];
+
+    // Set by afp_meta_load: the resource fork's length in the sidecar (0 when
+    // it has none).  Not stored: the fork is written by the fork paths.
+    uint32_t rsrc_len;
 } afp_meta_t;
 
 // Write the "._<name>" sidecar path for `host_path` into `out`.  False if it
@@ -101,7 +107,10 @@ uint32_t afp_meta_rsrc_len(const char *host_path);
 int afp_meta_store(const char *host_path, const afp_meta_t *meta, const uint8_t *rsrc, size_t rsrc_len);
 
 // Read-modify-write helper: load, apply `meta`, keep the existing resource
-// fork.  This is what every FPSet*Parms path uses.
+// fork.  This is what every FPSet*Parms path uses.  When the sidecar already
+// holds exactly the entries `meta` carries, at the same lengths, they are
+// patched in place and the fork is not copied; any other change rewrites
+// the sidecar whole, through a temporary file.
 int afp_meta_update(const char *host_path, const afp_meta_t *meta);
 
 // Streaming variants, so a multi-megabyte resource fork never has to exist in
@@ -109,13 +118,30 @@ int afp_meta_update(const char *host_path, const afp_meta_t *meta);
 // position for exactly `rsrc_len` bytes; pass NULL/0 for no fork.
 int afp_meta_store_stream(const char *host_path, const afp_meta_t *meta, FILE *rsrc_src, size_t rsrc_len);
 
+// Copy up to `n` bytes (SIZE_MAX: to the end) from `in` to `out` in 64 KB
+// chunks.  Returns the bytes copied: fewer when `in` ends first or a write
+// fails, which *write_failed (optional) tells apart.
+size_t afp_stream_copy(FILE *in, FILE *out, size_t n, bool *write_failed);
+
+// Copy the host file `src` to `dst` (created or truncated), fsync'ed when
+// `sync`.  On failure errno says why; the caller removes a partial `dst`.
+typedef enum {
+    AFP_COPY_OK = 0,
+    AFP_COPY_NO_SOURCE, // src would not open
+    AFP_COPY_NO_DEST, // dst would not open
+    AFP_COPY_READ_FAILED,
+    AFP_COPY_WRITE_FAILED, // a write, the flush, the sync or the close
+} afp_copy_status_t;
+afp_copy_status_t afp_file_copy(const char *src, const char *dst, bool sync);
+
 // Copy the sidecar's resource fork into `dst` at its current position.
 // Returns the number of bytes copied (0 when there is no fork).
 size_t afp_meta_copy_rsrc(const char *host_path, FILE *dst);
 
 // True for host entries that back Mac metadata or server state and must stay
-// invisible to AFP clients: AppleDouble sidecars ("._*"), legacy
-// resource-fork siblings ("*.rsrc") and the ".gs-afp" control directory.
+// invisible to AFP clients: AppleDouble sidecars ("._*") and the ".gs-afp"
+// control directory.  A name ending in ".rsrc" (a ResEdit document, a
+// project's resource file) is an ordinary file.
 bool afp_meta_is_hidden(const char *name);
 
 // Name of the per-volume control directory holding the CNID catalog and the

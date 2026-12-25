@@ -160,6 +160,12 @@ unsigned scc_channel_rx_pending(const struct scc *scc, unsigned int ch) {
     (void)ch;
     return 0;
 }
+// The receive-arrival pulse the ports connect to: never fired here.
+pulse_t *scc_rx_arrived(scc_t *scc) {
+    (void)scc;
+    static pulse_t none;
+    return &none;
+}
 
 uint8_t tnt_swim3_read(tnt_fdc_t *fdc, uint32_t off) {
     (void)fdc;
@@ -335,6 +341,22 @@ uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram, (void)addr;
     return NULL;
 }
+// The DBDMA port resolves through the page table: no host page here.
+page_entry_t *memory_phys_page(uint32_t page) {
+    (void)page;
+    return NULL;
+}
+uint8_t *memory_phys_host(uint32_t phys, bool *writable) {
+    (void)phys;
+    if (writable)
+        *writable = false;
+    return NULL;
+}
+// The ESCC's per-channel interrupt lines: both channels while it asserts.
+unsigned scc_irq_channels(const scc_t *scc) {
+    (void)scc;
+    return 3u;
+}
 void memory_host_written(const uint8_t *host, uint32_t len) {
     (void)host, (void)len;
 }
@@ -352,6 +374,10 @@ uint32_t memory_read_uint32_slow(uint32_t addr) {
 }
 void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     (void)addr, (void)value;
+}
+void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow(addr + i, bytes[i]);
 }
 void memory_write_uint16_slow(uint32_t addr, uint16_t value) {
     (void)addr, (void)value;

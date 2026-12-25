@@ -17,13 +17,6 @@ typedef enum {
     ADDR_SPACE_PHYSICAL // physical bus address (bypass MMU)
 } addr_space_t;
 
-// Address display mode (controls when dual L:/P: display is shown)
-typedef enum {
-    ADDR_DISPLAY_AUTO, // collapsed when MMU off; expanded when MMU on
-    ADDR_DISPLAY_COLLAPSED, // always single address unless L != P
-    ADDR_DISPLAY_EXPANDED // always show both L: and P:
-} addr_display_mode_t;
-
 // Parse an address string with optional L:/P: prefix and $/0x notation.
 // Returns true on success, fills out addr and space.
 // Handles: "$408000", "0x408000", "L:$408000", "P:0x408000", "408000", and
@@ -31,22 +24,10 @@ typedef enum {
 // Bare numbers without prefix are parsed as hexadecimal.
 bool parse_address(const char *str, uint32_t *addr_out, addr_space_t *space_out);
 
-// Format a single address with $ prefix and uppercase hex.
-// Writes "$XXXXXXXX" into buf.  Returns number of characters written.
-int format_address(char *buf, size_t buf_size, uint32_t addr);
-
-// Format an address with optional L:/P: dual display.
-// If space is ADDR_SPACE_PHYSICAL, always shows "P:$XXXXXXXX".
-// If space is ADDR_SPACE_LOGICAL, may show "L:$XXX P:$XXX" depending on display mode
-// and MMU state.  Returns number of characters written.
-int format_address_with_space(char *buf, size_t buf_size, uint32_t addr, addr_space_t space);
-
-// Format a logical address with optional physical translation for dual display.
-// Checks current display mode and MMU state.
-// Used by disasm, prompt, examine, etc.
+// Format a logical address for display: "$XXXXXXXX" while the MMU is off,
+// "L:$XXXXXXXX P:$XXXXXXXX" (or "P:????????" when it does not translate)
+// while it is on.  Used by disasm, examine, etc.  Returns the number of
+// characters written.
 int format_address_pair(char *buf, size_t buf_size, uint32_t logical_addr);
-
-// Check if dual address display should be shown (based on display mode and MMU state).
-bool addr_display_is_expanded(void);
 
 #endif // ADDR_FORMAT_H

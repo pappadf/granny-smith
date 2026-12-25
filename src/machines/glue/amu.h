@@ -35,9 +35,6 @@ typedef struct glue_amu {
     bool mode24; // the 24-bit map is decoded
 } glue_amu_t;
 
-// The physical address the AMU gives a 24-bit address (its low 24 bits).
-uint32_t amu_translate24(uint32_t addr);
-
 // Build the AMU.  It starts in 32-bit mode and does nothing until amu_arm.
 glue_amu_t *amu_new(config_t *cfg);
 

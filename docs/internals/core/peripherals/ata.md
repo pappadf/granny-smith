@@ -45,7 +45,7 @@ with NOT READY, as a real drive does.
 
 | Item | Role |
 |---|---|
-| `ata_channel_t` | One channel: the channel-wide registers, the transfer state, `dev[2]`, then the runtime pointers (staging buffer, ATAPI response, images, back end, IRQ and DMA-kick callbacks). Everything before `buf` is plain data and is checkpointed as one block. |
+| `ata_channel_t` | One channel: the channel-wide registers, the transfer state, `dev[2]`, then the runtime pointers (staging buffer, ATAPI response, images, back end, the INTRQ `line_t` and the DMA-kick `pulse_t`). Everything before `buf` is plain data and is checkpointed as one block. |
 | `ata_dev_t` | One device: kind, its task-file copy, its INTRQ, the CHS translation, capacity, MULTIPLE size, transfer mode, model and serial strings. |
 | `ata_read` / `ata_write` | Task-file registers by index (`ATA_REG_*`: the register's offset / 16 on Heathrow). |
 | `ata_read_data16` / `ata_write_data16` | The 16-bit data port; the first byte of the stream is in bits 15:8 — the order a big-endian host's halfword load presents. |
@@ -84,8 +84,10 @@ return 00.  A disabled cell (the I/O controller's enable clear) floats at
 | SET FEATURES | `$EF` | `$03` records the transfer mode; the rest are accepted |
 | INITIALIZE DEVICE PARAMETERS | `$91` | sets the CHS translation |
 | SEEK, RECALIBRATE | `$70`, `$1x` | complete at once |
-| power management, FLUSH CACHE | `$E0`–`$E3`, `$E6`, `$E7`, `$94`–`$99` | complete at once; CHECK POWER MODE answers active (`$FF`) |
+| power management, FLUSH CACHE | `$E0`–`$E3`, `$E6`, `$E7`, `$94`–`$97`, `$99` | complete at once |
+| CHECK POWER MODE | `$E5`, `$98` | answers active (`$FF`) |
 | EXECUTE DEVICE DIAGNOSTIC | `$90` | both devices' signatures |
+| DEVICE RESET | `$08` | the device's signature, no interrupt |
 
 Anything else aborts (DRDY|ERR, error ABRT).  An address past the end, or a
 CHS address with sector 0, aborts with IDNF.  LBA28 and CHS addressing are

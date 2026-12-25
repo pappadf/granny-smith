@@ -430,7 +430,7 @@ bits 7:6 read buffer select (front, back, depth/alpha); bit 8 route LFB writes t
 the pixel pipeline; bits 10:9 the RGBA lane order (ARGB, ABGR, RGBA, BGRA); bit 11
 16-bit word swap (pixel packing and Z/RGB packing for formats 12–15); bit 12 byte swizzle
 of LFB writes (§4.7); bit 13 LFB Y origin; bit 14 W source for pipelined LFB writes;
-bit 15 16-bit word swap of LFB reads.
+bit 15 16-bit word swap of LFB reads; bit 16 byte swizzle of LFB reads.
 
 The constants zaColor (0x130: bits 15:0 depth, 31:24 constant alpha), fogColor (0x12C),
 chromaKey (0x134), chromaRange (0x138: upper limits, per-component inclusive/exclusive
@@ -608,9 +608,9 @@ against bltColor [1] §5.93 pp. 87–91.
 The command-FIFO transport is managed by seven registers (0x1E0–0x1F8): cmdFifoBaseAddr
 (base and end pages of the circular buffer in framebuffer memory), cmdFifoBump (the
 software "N words added" doorbell), cmdFifoRdPtr, cmdFifoAMin/cmdFifoAMax (the
-out-of-order address window), cmdFifoDepth and cmdFifoHoles — the last two read-only
-reflections of the hole-counting state machine [1] §5.60–5.66 pp. 74–75, §11.3 pp.
-122–124. Like the fbiInit registers they are not FIFOed and must not be written in a
+out-of-order address window), cmdFifoDepth and cmdFifoHoles — the last two the
+hole-counting state machine's counters, read/write (§2.3; Glide initialises them by
+writing) [1] §5.60–5.66 pp. 74–75, §11.3 pp. 122–124. Like the fbiInit registers they are not FIFOed and must not be written in a
 PCI burst. The packet formats they transport are §3.1.
 
 ### 2.12 PCI configuration space
@@ -688,10 +688,10 @@ When the CMDFIFO map is selected, direct writes to any register outside the priv
 set (fbiInit, intrCtrl, video timing, dacData, cmdFIFO control) are accepted by the PCI
 slave but dropped — the trapdoor of §5 [1] §11.2 p. 121.
 
-Whether the Mac driver ever uses the CMDFIFO is not directly evidenced either way; the
-Mac Glide library contains the full CMDFIFO setup machinery (the string "sst1InitCmdFifo
-(): Disabling Command Fifo..." is present in the shipped GlideLib2.x [8]) but nothing
-observed here records it being enabled in a Mac session (§6).
+The Mac driver uses the CMDFIFO for its whole render path: running the shipped
+GlideLib2.x (2.56) under Mac OS 8.1 with `Quake 3Dfx`, `grSstWinOpen` enables it
+(fbiInit7 bit 8) and polls cmdFifoRdPtr for room, and every state group, setup-unit
+vertex, texture row (packet 5), LFB span and swap after that arrives as CMDFIFO packets.
 
 ### 3.2 The pixel pipeline
 
@@ -741,15 +741,17 @@ p. 58. The clip rectangle is inclusive of left/lowY and exclusive of right/highY
 The LFB window is a per-pixel door into the color and depth buffers with a fixed
 geometry: "all linear frame buffer accesses assume a 1024-pixel logical scan line width",
 2048 bytes per line in 16-bit formats and 4096 in the 32-bit ones, with the Y origin
-selected by fbzMode bit 16 (and, for reads and bypassed writes, lfbMode bit 13) [1] §9
-pp. 114–116. Writes are formatted by lfbMode (§2.5); two 16-bit pixels pack into one
+selected by fbzMode bit 17 (and, for reads and bypassed writes, lfbMode bit 13) — the
+specification's §9 says "fbzMode bit 16", a misprint: bit 16 is depth bias, as §2.5
+gives [1] §9 pp. 114–116, §5.20 p. 49. Writes are formatted by lfbMode (§2.5); two 16-bit pixels pack into one
 longword with the packing order chosen by lfbMode bit 11, and the byte-swizzle/word-swap
 ordering rule is fixed: swizzle first, word-swap second, lane-select last [1] §5.21
 pp. 55–56. Writes can bypass the pixel pipeline entirely (lfbMode bit 8 = 0) — then the
-fbzMode masks are ignored, only the buffers the format names are touched, and the depth
-value comes from zaColor — or run through it (bit 8 = 1), becoming subject to clipping,
-dithering, alpha, depth, chroma, fog and masking like any rendered pixel [1] §5.21.1
-pp. 53–56.
+fbzMode masks are ignored and only the buffers the format names are touched — or run
+through it (bit 8 = 1), becoming subject to clipping, dithering, alpha, depth, chroma,
+fog and masking like any rendered pixel, with zaColor supplying the depth and alpha a
+format lacks (and, for the depth-only format 15, color1 the RGB) [1] §5.21.1
+pp. 52–56. A bypassed write takes nothing from zaColor.
 
 Reads are always 16-bit, two pixels per longword, front/back/depth buffer selected by
 lfbMode bits 7:6 — and they are expensive by design: "reads from the linear frame buffer
@@ -869,10 +871,11 @@ pixels per clock — the 1.2 GPixels/s clear figure of §1.2 [1] §8 pp. 110–1
 commands and their register dependencies are tabulated in the specification's §8.5–8.6
 [1] pp. 113–114. Screen-to-screen BLTs may overlap and choose direction by the sign of
 bltSize; CPU-to-screen BLTs may not (negative sizes are unsupported) [1] §8.1–8.2
-pp. 110–112. Whether anything in the Mac software stack ever drives this engine is not
-established — the Mac driver's symbol strings expose the Glide LFB API (grLfbLock/
-grLfbUnlock/grLfbWriteRegion [8]) rather than the blit commands; Glide 2.x itself
-performs its 2D work through the LFB [3] Ch. 11.
+pp. 110–112. The Mac driver drives the engine for one operation: `grBufferClear` clears
+the page-aligned span of the screen with the SGRAM fill (bltCommand 3), leaving only the
+sub-page remainder rows, if any, to fastfillCMD — observed running the shipped
+GlideLib2.x with `Quake 3Dfx`. No other blit command was seen; Glide's application-level
+2D work goes through the LFB [3] Ch. 11.
 
 ## 4. Programming model
 
@@ -1068,8 +1071,8 @@ Macintosh needs all of them [1] §5.21 p. 56:
 2. **Linear framebuffer writes**: lfbMode bit 12 byte-swizzles each incoming longword
    (bits 31:24 ↔ 7:0, 23:16 ↔ 15:8) before anything else — "for big endian CPUs...
    PowerPC processors should enable byte swizzling" — with lfbMode bit 11's word swap
-   and the lane select applied afterward in a fixed order, and lfbMode bit 15 covering
-   reads [1] §5.21 pp. 55–56.
+   and the lane select applied afterward in a fixed order; on reads the order reverses,
+   lfbMode bit 15 the word swap and bit 16 the byte swizzle [1] §5.21 pp. 55–56.
 3. **Texture downloads**: tLOD bits 25/26 (tdata_swizzle, tdata_swap) reorder each
    incoming texture word, byte swizzle first and short swap second [1] §5.87 p. 83.
 
@@ -1191,16 +1194,13 @@ in the format of the init module's INI parser [6] `voodoo2.ini`, [8].
    hardware-museum page gives 90 MHz for the Power3D II [10]; the driver's default clock
    table for the Mac is not directly evidenced — the SSTV2_GRXCLK override exists but no
    shipping value is recorded).
-7. **CMDFIFO on the Mac**: whether any Mac title or the Mac Glide library itself ever
-   enables the CMDFIFO transport, or always drives registers directly through the FIFO
-   (§3.1). The library contains the machinery; no capture of a live session is in the
-   evidence set.
-8. **The 2D BitBLT engine's Mac usage** — whether any shipped Mac software drives the
-   blitter (§3.10), or whether all Mac 2D work goes through the LFB.
-9. **Mac endianness split**: which of the hardware swizzle paths (register bit 20, LFB
-   bits 11/12, tLOD bits 25/26) the Mac driver enables per color format, and where
-   software conversion takes over — the API exports both hardware and software paths
-   (§4.7), but the per-format choices are not recorded here.
+7. *(Settled: the Mac Glide library renders through the CMDFIFO, §3.1.)*
+8. *(Settled for the shipped driver: it uses the SGRAM fill for buffer clears and no
+   other blit, §3.10.)*
+9. **Mac endianness split**: the PPC driver writes registers through the address-bit-20
+   swizzle alias with fbiInit0 bit 3 set (observed in the shipped library's bring-up);
+   which of the LFB (bits 11/12) and texture (tLOD bits 25/26) paths it enables per color
+   format, and where software conversion takes over, is not recorded here (§4.7).
 10. **The iMac variants**: the Read Me excludes iMac cards ("iMac cards are not
     currently supported" [8]); what those cards are (a mezzanine-board form factor is
     implied by the driver's own wording) is not documented by any page in the evidence

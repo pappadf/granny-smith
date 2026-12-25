@@ -15,9 +15,6 @@
 extern "C" {
 #endif
 
-struct config;
-struct object;
-
 // Create the root with the `emu` class (the top-level methods) and attach
 // the process singletons that hang off it directly (the shell namespace,
 // predecode, jit).  Once, from core_init, before anything reads the root.

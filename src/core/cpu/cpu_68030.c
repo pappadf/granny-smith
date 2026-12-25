@@ -73,6 +73,43 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
     uint32_t ea_mode = (opcode >> 3) & 7u;
     uint32_t ea_reg = opcode & 7u;
 
+    // The MC68030 implements a subset of the MC68851's PMMU instructions; the
+    // rest -- PMOVE of the registers it does not have (DRP, CAL, VAL, SCC,
+    // AC, BAD, BACx, PCSR), and the op classes it does not define -- take
+    // the F-line exception (MC68030UM 9.6), so that an OS can emulate them or
+    // tell a 68030 from a 68020 + 68851 by the trap.  A PMOVE operand is in
+    // memory: a register-direct one (Dn/An) is no encoding.  The manual lists
+    // control alterable modes only, but the 68030 runs postincrement too: the
+    // Mac II-family ROMs probe the MMU with PMOVE TC,(A7)+ under a temporary
+    // F-line handler and take a trap to mean "no PMMU" (the IIx/IIcx/SE/30
+    // ROM then Sad-Macs in POST), so every memory mode is accepted.
+    bool pmove = x.op == PMMU_OP_PMOVE_TT || x.op == PMMU_OP_PMOVE_ROOT || x.op == PMMU_OP_PMOVE_MMUSR;
+    bool supported;
+    switch (x.op) {
+    case PMMU_OP_PMOVE_TT:
+        supported = x.sel == 2 || x.sel == 3; // TT0, TT1
+        break;
+    case PMMU_OP_PMOVE_ROOT:
+        supported = x.sel == 0 || x.sel == 2 || x.sel == 3; // TC, SRP, CRP
+        break;
+    case PMMU_OP_PMOVE_MMUSR:
+        supported = x.sel == 0; // MMUSR
+        break;
+    case PMMU_OP_PLOAD_PFLUSH:
+    case PMMU_OP_PTEST:
+        supported = true; // their unsupported modes are refused below
+        break;
+    default:
+        supported = false; // op classes 5-7 (PFLUSHR is class 5)
+        break;
+    }
+    if (supported && pmove)
+        supported = ea_mode >= 2;
+    if (!supported) {
+        f_trap(cpu, opcode);
+        return;
+    }
+
     switch (x.op) {
 
     case PMMU_OP_PMOVE_TT: {
@@ -80,14 +117,9 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
         uint32_t reg_select = x.sel;
         uint32_t rw = x.rw; // 0=ea→reg, 1=reg→ea
 
-        if (reg_select == 2 || reg_select == 3) {
-            // PMOVE TT0 / TT1
-            uint32_t *tt = !mmu ? NULL : reg_select == 2 ? &mmu->tt0 : &mmu->tt1;
-            pmove_tt(cpu, mmu, ea_mode, ea_reg, rw, tt);
-            break;
-        }
-
-        // Other reg_select values: undefined
+        // PMOVE TT0 / TT1 (the other selectors took the F-line exception)
+        uint32_t *tt = !mmu ? NULL : reg_select == 2 ? &mmu->tt0 : &mmu->tt1;
+        pmove_tt(cpu, mmu, ea_mode, ea_reg, rw, tt);
         break;
     }
 
@@ -131,15 +163,10 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
             break;
         }
 
-        if (reg_select == 2 || reg_select == 3) {
-            // SRP (Supervisor Root Pointer) / CRP (CPU Root Pointer) -- 64-bit
-            uint32_t fd = x.fd; // FD: suppress ATC flush (see TC case above)
-            uint64_t *root = !mmu ? NULL : reg_select == 2 ? &mmu->srp : &mmu->crp;
-            pmove_root(cpu, mmu, ea_mode, ea_reg, rw, fd, root);
-            break;
-        }
-
-        // Other reg_select values: treat as no-op
+        // SRP (Supervisor Root Pointer) / CRP (CPU Root Pointer) -- 64-bit
+        uint32_t fd = x.fd; // FD: suppress ATC flush (see TC case above)
+        uint64_t *root = !mmu ? NULL : reg_select == 2 ? &mmu->srp : &mmu->crp;
+        pmove_root(cpu, mmu, ea_mode, ea_reg, rw, fd, root);
         break;
     }
 
@@ -169,8 +196,7 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
         break;
 
     default:
-        // Reserved operation — ignore
-        break;
+        break; // unreachable: refused above
     }
 }
 
@@ -260,9 +286,14 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
 #define CPU_DECODER_RETURN_TYPE void
 #define CPU_DECODER_PROLOGUE                                                                                           \
     /* Sprint entry (cpu_sprint.h): reset after a double bus fault, T1 sampling */                                     \
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
+    m68k_sprint_enter(cpu, instructions);                                                                              \
     /* Saturating burn-down decrement: see cores.md, "The 68K decoder prologue" */                                     \
     while (*instructions > 0) {                                                                                        \
+        if (__builtin_expect(cpu->pc & 1u, 0)) { /* odd PC: address error before the instruction */                    \
+            (*instructions)--;                                                                                         \
+            m68k_odd_pc_address_error(cpu);                                                                            \
+            continue;                                                                                                  \
+        }                                                                                                              \
         uint32_t fetch = memory_read_prefetch32(cpu->pc);                                                              \
         uint16_t opcode = fetch >> 16;                                                                                 \
         cpu->instruction_pc = cpu->pc;                                                                                 \
@@ -272,7 +303,7 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
 #define CPU_DECODER_EPILOGUE                                                                                           \
     }                                                                                                                  \
     /* Sprint exit (cpu_sprint.h): deferred bus error (Format $B/$A), trace */                                         \
-    m68k_sprint_exit(cpu, saved_trace)
+    m68k_sprint_exit(cpu)
 
 #include "cpu_decode.h"
 #undef CPU_DECODER_NAME

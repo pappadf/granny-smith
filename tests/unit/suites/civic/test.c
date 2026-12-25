@@ -247,34 +247,49 @@ TEST(test_computed_slots) {
     ASSERT_EQ_INT((int)civic_read_reg(R_CNTTEST, 12), 0);
 }
 
-// 4. The sense protocol: the documented drive patterns against the
-//    attached Hi-Res monitor (indexed code 6 = %110).
-TEST(test_monitor_sense) {
-    // CivicResetSenseLines: SenseCtl=0, Sense2=0, Sense1=0, Sense0=1.
+// 4. The sense protocol: the ROM's four drive patterns.  Sense2 = 1 pulls
+//    A, Sense1 = 1 pulls B, Sense0 = 0 pulls C; the idle pattern drives
+//    nothing.  `want` is ReadSense for reset / drive A / drive B / drive C.
+static void check_sense_patterns(const int want[4]) {
+    // CivicResetSenseLines: Sense2=0, Sense1=0, Sense0=1 — nothing driven.
     slot_write(R_SENSE2, 0);
     slot_write(R_SENSE1, 0);
     slot_write(R_SENSE0, 1);
-    // Line C (bit 0) is driven low by the host; the monitor ties bit 0 low
-    // anyway.  Lines A/B float to the monitor code's 1 bits.
-    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), 6);
-
+    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), want[0]);
     // CivicDriveA: Sense2=1, Sense1=0, Sense0=1 — line A pulled low.
     slot_write(R_SENSE2, 1);
     slot_write(R_SENSE1, 0);
     slot_write(R_SENSE0, 1);
-    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), 2);
-
+    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), want[1]);
     // CivicDriveB: 0,1,1 — line B pulled low.
     slot_write(R_SENSE2, 0);
     slot_write(R_SENSE1, 1);
     slot_write(R_SENSE0, 1);
-    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), 4);
-
-    // CivicDriveC: 0,0,0 — nothing driven; the bare monitor code shows.
+    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), want[2]);
+    // CivicDriveC: 0,0,0 — line C pulled low.
     slot_write(R_SENSE2, 0);
     slot_write(R_SENSE1, 0);
     slot_write(R_SENSE0, 0);
+    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), want[3]);
+    slot_write(R_SENSE0, 1); // back to idle
+}
+
+TEST(test_monitor_sense) {
+    // An untouched port reads the strap: the drivers power on idle.
     ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), 6);
+    // The Hi-Res monitor (code 6 = %110) grounds line C itself.
+    static const int hires[4] = {6, 2, 4, 6};
+    check_sense_patterns(hires);
+
+    // Nothing connected (strap 7): each pattern pulls exactly its own line.
+    av_civic_t *hires_civic = s_st.civic;
+    s_st.civic = av_civic_init(&s_cfg, 7);
+    ASSERT_TRUE(s_st.civic != NULL);
+    ASSERT_EQ_INT((int)civic_read_reg(R_READSENSE, 3), 7);
+    static const int none[4] = {7, 3, 5, 6};
+    check_sense_patterns(none);
+    av_civic_delete(s_st.civic);
+    s_st.civic = hires_civic;
 }
 
 // 5. Sebastian: index + R,G,B,alpha with auto-increment; PCBR bit 6
@@ -390,6 +405,25 @@ TEST(test_vbl_ack_dance) {
     slot_write(R_ENABLE, 0);
     s_frame_cb(s_frame_src, 0);
     ASSERT_EQ_INT((int)slot_read(R_VBLINT), 0);
+    slot_write(R_ENABLE, 1);
+}
+
+// 6b. VBLEnb gates the slot line, not the flag: with the interrupt
+//     disabled (SetInterrupt clears VBLEnb) the driver still waits on
+//     VBLInt, so a frame must latch it while the line stays low.
+TEST(test_vbl_flag_ungated) {
+    slot_write(R_VBLENB, 0);
+    slot_write(R_VBLCLR, 0);
+    slot_write(R_VBLCLR, 1);
+    s_slot_vbl = -1;
+    s_frame_cb(s_frame_src, 0);
+    ASSERT_EQ_INT((int)slot_read(R_VBLINT), 1);
+    ASSERT_TRUE(s_slot_vbl != 1); // the slot line stays low
+    // Enabling it now delivers the latched flag.
+    slot_write(R_VBLENB, 1);
+    ASSERT_EQ_INT(s_slot_vbl, 1);
+    slot_write(R_VBLCLR, 0);
+    slot_write(R_VBLCLR, 1);
 }
 
 // 7. The video-in overlay composite reads the graphics plane with the
@@ -429,6 +463,7 @@ int main(void) {
     RUN(test_monitor_sense);
     RUN(test_sebastian_clut);
     RUN(test_vbl_ack_dance);
+    RUN(test_vbl_flag_ungated);
     RUN(test_stride_follows_rowwords);
     RUN(test_overlay_stride_bounded);
 

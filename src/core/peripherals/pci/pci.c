@@ -192,13 +192,14 @@ uint32_t pci_card_option_payload(const pci_card_option_t *options, const slot_op
     return i >= 0 ? row->payloads[i] : fallback;
 }
 
-// The entry a variant's base card is built from: `opts` with each of the
-// variant's defaults the entry does not name itself added.  `opts` itself
-// for a kind that is no variant.
-static const slot_opts_t *variant_opts(const pci_card_kind_t *kind, const slot_opts_t *opts, slot_opts_t *scratch) {
-    if (!kind->variant_defaults)
-        return opts;
+// The entry a variant's base card is built from, into `out`: `opts` with
+// each of the variant's defaults the entry does not name itself added (just
+// `opts` for a kind that is no variant).
+static void variant_opts(const pci_card_kind_t *kind, const slot_opts_t *opts, slot_opts_t *out) {
+    slot_opts_t *scratch = out; // `opts` and `out` are distinct entries
     *scratch = *opts;
+    if (!kind->variant_defaults)
+        return;
     for (const pci_option_default_t *d = kind->variant_defaults; d->key; d++) {
         if (slot_opts_option(scratch, d->key))
             continue; // the document chose it
@@ -210,7 +211,6 @@ static const slot_opts_t *variant_opts(const pci_card_kind_t *kind, const slot_o
         snprintf(o->key, sizeof o->key, "%s", d->key);
         snprintf(o->value, sizeof o->value, "%s", d->value);
     }
-    return scratch;
 }
 
 // Card ↔ socket compatibility, COMPUTED from the two declarations: the
@@ -337,24 +337,17 @@ static inline uint32_t lane_offset(const pci_window_t *w, uint32_t offset, uint3
 // device's peek_* (memory_interface_t), falling back to read_* where the
 // device has none and composing a missing width from the narrower peek, as
 // memory_debug_read_* does for a device mapped directly.
+// By the interface contract (memory.h, memory_iface_*): a width the card's
+// interface leaves NULL is composed from the narrower ones, as the memory
+// map does for a board device.
 static uint8_t decode_read8(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint8)
-        return d->iface->peek_uint8(d->ctx, sub);
-    return d->iface->read_uint8(d->ctx, sub);
+    return memory_iface_read8(d->iface, d->ctx, sub, peek);
 }
 static uint16_t decode_read16(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint16)
-        return d->iface->peek_uint16(d->ctx, sub);
-    if (peek && d->iface->peek_uint8)
-        return (uint16_t)((decode_read8(d, sub, true) << 8) | decode_read8(d, sub + 1, true));
-    return d->iface->read_uint16(d->ctx, sub);
+    return peek ? memory_iface_peek16(d->iface, d->ctx, sub) : memory_iface_read16(d->iface, d->ctx, sub);
 }
 static uint32_t decode_read32(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint32)
-        return d->iface->peek_uint32(d->ctx, sub);
-    if (peek && (d->iface->peek_uint16 || d->iface->peek_uint8))
-        return ((uint32_t)decode_read16(d, sub, true) << 16) | decode_read16(d, sub + 2, true);
-    return d->iface->read_uint32(d->ctx, sub);
+    return peek ? memory_iface_peek32(d->iface, d->ctx, sub) : memory_iface_read32(d->iface, d->ctx, sub);
 }
 
 // One window read of `size` bytes: the guest's (`peek` false) or an
@@ -406,7 +399,7 @@ static void window_write8(void *ctx, uint32_t offset, uint8_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint8(d.ctx, d.sub, value);
+    memory_iface_write8(d.iface, d.ctx, d.sub, value);
 }
 
 static void window_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -417,7 +410,7 @@ static void window_write16(void *ctx, uint32_t offset, uint16_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint16(d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap16(value) : value);
+    memory_iface_write16(d.iface, d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap16(value) : value);
 }
 
 static void window_write32(void *ctx, uint32_t offset, uint32_t value) {
@@ -428,7 +421,7 @@ static void window_write32(void *ctx, uint32_t offset, uint32_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint32(d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap32(value) : value);
+    memory_iface_write32(d.iface, d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap32(value) : value);
 }
 
 // A cache line (memory.h, write_line), `bytes` in the window's address
@@ -610,6 +603,12 @@ pci_bus_t *pci_bus_create(config_t *cfg, const char *name, int index) {
     return bus;
 }
 
+// The bus's windows are the owners of their memory claims (pci_bus_add_window),
+// and the map has no way to drop a claim: the claims go with the map, which
+// the machine's teardown frees after the bridge that deleted this bus (built
+// first, destroyed last).  Nothing resolves a page in between -- the
+// scheduler is stopped and the teardown is synchronous -- so the claims'
+// owners may go first; a bus deleted while its map lives on is not.
 void pci_bus_delete(pci_bus_t *bus) {
     if (!bus)
         return;
@@ -816,8 +815,7 @@ const memory_interface_t pci_rom_bar_iface = {
     .write_uint32 = rom_bar_write32,
 };
 
-bool pci_card_rom_resolve(const pci_card_kind_t *kind, const slot_opts_t *opts, const rom_image_t *restored,
-                          rom_image_t *out) {
+bool pci_card_rom_copy(const rom_image_t *restored, rom_image_t *out) {
     *out = (rom_image_t){0};
     if (restored && restored->data && restored->size) {
         uint8_t *copy = (uint8_t *)malloc(restored->size);
@@ -830,7 +828,6 @@ bool pci_card_rom_resolve(const pci_card_kind_t *kind, const slot_opts_t *opts, 
     }
     // Nothing else: the resolver read the PROM (prom_load_card) and the
     // description names it by content; the build reads no file
-    (void)kind, (void)opts;
     return false;
 }
 
@@ -960,8 +957,6 @@ int pci_plan_slots(const pci_slot_decl_t *slots, const machine_slots_t *o, pci_s
         if (!seat.monitor[0] && pci_card_monitors(kind))
             card_entry_set_monitor(&seat, card_monitor_row(pci_card_monitors(kind), ""));
         variant_opts(kind, &seat, &p->seat);
-        if (!kind->variant_defaults)
-            p->seat = seat;
         // A card that runs its own FCode is useless without it: Open
         // Firmware runs it to build the node, and Mac OS loads the ndrv the
         // same image publishes.  A card the document named that cannot
@@ -1003,9 +998,11 @@ void pci_bus_seat_cards(config_t *cfg, pci_bus_t *bus, int bus_index) {
         }
         // Seed the interrupt LINE register: early Apple OF publishes
         // AAPL,interrupts and the OSes copy the number into $3C, so the slot
-        // table and the header cannot disagree.  A restore loads the header
-        // over it.
-        dev->cfg.interrupt_line = (uint8_t)d->int_line;
+        // table and the header cannot disagree.  Kept outside the header so
+        // every RST# re-applies it (pci_class.c card_reset); a restore loads
+        // the header over it.
+        dev->interrupt_line_seed = (uint8_t)d->int_line;
+        dev->cfg.interrupt_line = dev->interrupt_line_seed;
     }
 }
 
@@ -1047,12 +1044,6 @@ void pci_deassert_irq(pci_device_t *dev) {
     if (!dev || !dev->bus || dev->slot_index <= 0 || dev->slot_index >= PCI_MAX_SLOTS)
         return;
     card_slot_drive_irq(dev->bus->cfg, dev->slot_index, /*active*/ false);
-}
-
-void pci_restore_irq(pci_device_t *dev, bool level) {
-    if (!dev || !dev->bus || dev->slot_index <= 0 || dev->slot_index >= PCI_MAX_SLOTS)
-        return;
-    card_slot_restore_irq(dev->bus->cfg, dev->slot_index, level);
 }
 
 // === Bus mastering ==========================================================
@@ -1110,11 +1101,18 @@ uint32_t pci_dma_write(pci_device_t *dev, uint32_t phys, const void *buf, uint32
     bool rev = pci_bus_lane_reverse(dev->bus);
     if (dma_in_ram(cfg, phys, len)) {
         uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-        if (!rev)
+        // A bus master writing over cached code: the predecode cache and the
+        // JIT drop what they derived from these bytes (memory.h).
+        if (!rev) {
+            memory_host_written(ram + phys, len);
             memcpy(ram + phys, in, len);
-        else
+        } else {
+            // Reversed lanes keep each byte within its aligned doubleword.
+            uint32_t lo = phys & ~7u;
+            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
             for (uint32_t i = 0; i < len; i++)
                 ram[(phys + i) ^ 7u] = in[i];
+        }
         return len;
     }
     // Device space or a range straddling the end of RAM: byte writes.

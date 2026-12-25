@@ -8,6 +8,7 @@
 #include "floppy_internal.h"
 
 #include "codec.h"
+#include "gcr.h"
 #include "gs_assert.h"
 #include "image_capture.h"
 #include "log.h"
@@ -49,7 +50,7 @@ int iwm_track_rpm(int track) {
 
 // Returns the number of sectors for a given track (varies by zone)
 int iwm_sectors_per_track(int track) {
-    return 12 - (track >> 4);
+    return gcr_zone_sectors(track);
 }
 
 // Calculates the byte offset into a disk image for a given track and side
@@ -199,10 +200,10 @@ bool floppy_media_write_sector(const floppy_media_t *m, int track, int side, int
     return disk_write_data(m->img, off, data, FLOPPY_SECTOR_BYTES) == FLOPPY_SECTOR_BYTES;
 }
 
-double floppy_media_rev_ns(const floppy_media_t *m, int track, int dd_mfm_rpm) {
+double floppy_media_rev_ns(const floppy_media_t *m, int track) {
     int rpm = floppy_zone_rpm(track);
     if (m->mfm)
-        rpm = m->format == FLOPPY_FMT_MFM_720K ? dd_mfm_rpm : FLOPPY_MFM_RPM;
+        rpm = m->format == FLOPPY_FMT_MFM_720K ? FLOPPY_MFM_DD_RPM : FLOPPY_MFM_HD_RPM;
     return 60.0e9 / (double)rpm;
 }
 

@@ -349,7 +349,12 @@ static source_t *sidecar_fork(const char *path, source_fork_t fork) {
                 uint8_t *copy = calloc(1, keep);
                 if (copy) {
                     memcpy(copy, p, n < keep ? n : keep);
-                    char *key = str_printf("%s/%s", side, fork == GS_FORK_RSRC ? VFS_FORK_RSRC : VFS_FORK_FINF);
+                    // Keyed like a host file (size and mtime), so a cached
+                    // copy does not outlive an edited sidecar.
+                    struct stat st;
+                    long long mtime = stat(side, &st) == 0 ? (long long)st.st_mtime : 0;
+                    char *key = str_printf("%s@%zu:%lld/%s", side, raw_len, mtime,
+                                           fork == GS_FORK_RSRC ? VFS_FORK_RSRC : VFS_FORK_FINF);
                     s = source_memory(copy, keep, true, key);
                     free(key);
                 }

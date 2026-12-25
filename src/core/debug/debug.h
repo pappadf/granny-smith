@@ -170,8 +170,7 @@ void screen_frame_done(void);
 
 // === Operations ===
 
-// Framebuffer utilities — used by typed `screen.*` wrappers and the
-// legacy `screenshot` command.  Each takes a const display_t * so the
+// Framebuffer utilities — used by the typed `screen.*` methods.  Each takes a const display_t * so the
 // helper can read `bits`, `width`, `height`, `stride`, `format`, and, for
 // the indexed formats, `clut`.
 struct display;
@@ -211,7 +210,15 @@ void debug_note_pc(void);
 // breakpoint resume skip armed for another address (see debug.c).
 void debug_pc_written(uint32_t pc);
 
+// True when the scheduler must single-step and probe after every
+// instruction (an enabled breakpoint, a PC logpoint, ...; see debug.c).
+// Disabled entries, and on 68K memory logpoints and watchpoints, need no
+// probe: those run in full-length sprints.
 bool debug_active(debug_t *debug);
+
+// After a sprint run without probes: true, once, when a watchpoint fired in
+// it (the hook already ended the sprint after the accessing instruction).
+bool debug_take_watch_hit(debug_t *debug);
 
 // Check if prompt/status line is enabled (IMP-308)
 bool debug_prompt_enabled(void);
@@ -256,7 +263,7 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
                       uint32_t vbr, uint16_t sr, uint16_t format_frame, int double_fault_kind);
 
 // Record one PowerPC exception (called from ppc.c's exception entry)
-void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr);
+void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t dar, uint32_t msr);
 
 // The CPU's `irq` event (a state): a 68K's interrupt level changed (cpu.c),
 // a PowerPC's external interrupt line (ppc.c, with its CPU object)

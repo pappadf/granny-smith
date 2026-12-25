@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_ops.h
-// The PPC (MPC601/MPC604) emulator's instruction bodies: factored helpers
+// The PPC (MPC601/MPC604/MPC750) emulator's instruction bodies: factored helpers
 // first, then the one-liner OP_ table that overloads the shared decode tree
 // (ppc_decode.h) with execution content — the cpu_ops.h pattern.  Included by
 // ppc_run.c only; the disassembler overloads the same OP_ names with printing.
@@ -182,13 +182,15 @@ static inline void ppc_set_cr_bit(ppc_t *p, uint32_t n, uint32_t v) {
     p->cr = v ? (p->cr | m) : (p->cr & ~m);
 }
 
-// mtcrf: expand the 8-bit CRM field mask to 32 bits
+// mtcrf/mtfsf: expand the 8-bit CRM field mask to 32 bits, CRM bit 0
+// (0x80) selecting field 0 (the top nibble).  Spread each bit to the low
+// bit of its nibble, then fill the nibble.
 static inline uint32_t ppc_crm_mask(uint32_t crm) {
-    uint32_t mask = 0;
-    for (int i = 0; i < 8; i++)
-        if (crm & (0x80u >> i))
-            mask |= 0xFu << (28 - 4 * i);
-    return mask;
+    uint32_t x = crm & 0xFFu;
+    x = (x | (x << 12)) & 0x000F000Fu; // bits 4-7 to 16-19
+    x = (x | (x << 6)) & 0x03030303u; // two bits per byte
+    x = (x | (x << 3)) & 0x11111111u; // one bit per nibble
+    return x * 0xFu;
 }
 
 // === Branch condition evaluation (601UM §10, bc/bclr/bcctr) =================
@@ -260,8 +262,10 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
 #define FP()    if (ppc_fp_check(p)) break
 #define M601()  if (ppc_is_604(p)) { ppc_illegal_op(p, iw); break; }
 #define M604()  if (!ppc_is_604(p)) { ppc_illegal_op(p, iw); break; }
-#define CHKA_LD(ea, sz) uint32_t xa = ea; uint64_t lv_ = 0; int lg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, false, &lv_); if (lg_ < 0) break
-#define CHKA_ST(ea, sz, vexpr) uint32_t xa = ea; uint64_t sv_ = (vexpr); int sg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, true, &sv_); if (sg_ < 0) break
+// Both try the fused fast path first (ppc_fast_host): a hit delivers the
+// value through lv_ / consumes sv_ exactly as a gate that split would.
+#define CHKA_LD(ea, sz) uint32_t xa = ea; uint64_t lv_ = 0; int lg_; { uint8_t *fh_ = ppc_fast_host(p, xa, sz, false, false); if (__builtin_expect(fh_ != NULL, 1)) { lv_ = ppc_host_load(fh_, sz); lg_ = 1; } else { lg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, false, &lv_); if (lg_ < 0) break; } }
+#define CHKA_ST(ea, sz, vexpr) uint32_t xa = ea; uint64_t sv_ = (vexpr); int sg_; { uint8_t *fh_ = ppc_fast_host(p, xa, sz, true, false); if (__builtin_expect(fh_ != NULL, 1)) { ppc_host_store(fh_, sz, sv_); sg_ = 1; } else { sg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, true, &sv_); if (sg_ < 0) break; } }
 #define LDV(bits)       (lg_ ? (uint##bits##_t)lv_ : READ(bits, xa))
 #define STV(bits)       do { if (!sg_) WRITE(bits, xa, (uint##bits##_t)sv_); } while (0) // gate already stored byte-wise when it split — but the op body (update forms) must still run
 // Byte accesses skip the scalar gate (no alignment class applies) but
@@ -309,10 +313,12 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
 #define OP_B          OP(ppc_do_b(p, iw))
 #define OP_BCLR       OP(ppc_do_bclr(p, iw))
 #define OP_BCCTR      OP(ppc_do_bcctr(p, iw))
-// sc: SRR1[0-15] is loaded from bits 16-31 of the instruction (601UM Table
-// 5-22 — the POWER svc field, which §5.4.11's prose calls "undefined"; the
-// table is the specific rule and costs nothing to honour).
-#define OP_SC         OP(ppc_exception(p, PPC_VEC_SYSCALL, (iw & 0xFFFFu) << 16, p->pc))
+// sc: on the 601 SRR1[0-15] is loaded from bits 16-31 of the instruction
+// (601UM Table 5-22 — the POWER svc field, which §5.4.11's prose calls
+// "undefined"; the table is the specific rule and costs nothing to
+// honour).  The 604 and 750 clear those bits (PEM Table 6-19, adopted by
+// 604UM §4.5.10).
+#define OP_SC         OP(ppc_exception(p, PPC_VEC_SYSCALL, ppc_is_604(p) ? 0u : (iw & 0xFFFFu) << 16, p->pc))
 // sc in a POWER svc encoding: the 601 ignores bit 30 and, with LK set, also
 // loads LR with the address of the next instruction; the 604 rejects it.
 #define OP_SC_POWER                                                                                                    \

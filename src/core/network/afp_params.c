@@ -319,6 +319,20 @@ bool afp_name_visible(const char *host_name) {
     return !afp_meta_is_hidden(host_name) && macroman_name_from_host(host_name, mac, sizeof(mac)) > 0;
 }
 
+struct dirent *afp_readdir_visible(DIR *dir) {
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+        // Sidecars and the .gs-afp control directory, and host names MacRoman
+        // cannot hold: listed under a lossy name, such a file could never be
+        // addressed again.
+        if (afp_name_visible(ent->d_name))
+            return ent;
+    }
+    return NULL;
+}
+
 void afp_extract_parent(const char *rel_path, char *parent, size_t parent_len) {
     if (!parent || parent_len == 0)
         return;
@@ -387,6 +401,12 @@ const afp_cat_entry_t *afp_entry_for(vol_t *vol, const char *rel_path) {
         return NULL;
     if (!rel_path || !*rel_path)
         return afp_catalog_find(vol->catalog, AFP_CNID_ROOT);
+    // An entry already adopted is found without touching the host; the stat
+    // only decides file or folder for a new one (resolve_path ignores is_dir
+    // for an existing entry).
+    const afp_cat_entry_t *e = afp_catalog_resolve_path(vol->catalog, rel_path, false, false);
+    if (e)
+        return e;
     struct stat st;
     bool is_dir = afp_stat_path(vol, rel_path, &st) && S_ISDIR(st.st_mode);
     return afp_catalog_resolve_path(vol->catalog, rel_path, true, is_dir);
@@ -423,12 +443,7 @@ uint16_t afp_count_offspring(const char *full_path) {
     if (!dir)
         return 0;
     uint16_t count = 0;
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-            continue;
-        if (!afp_name_visible(ent->d_name))
-            continue; // sidecars, .gs-afp, and names no Mac name can hold
+    while (afp_readdir_visible(dir)) {
         if (count == UINT16_MAX)
             break; // the OffspringCount field is 16 bits: it saturates
         count++;
@@ -613,8 +628,15 @@ static bool afp_populate_param_area(bool is_dir, vol_t *vol, const char *rel_pat
     char full[PATH_MAX];
     if (!afp_host_path(vol, rel_path ? rel_path : "", full, sizeof(full)))
         return false;
+    // The sidecar serves bits 0 (attributes), 2 and 4 (dates), 5 (Finder
+    // Info) and, for a file, 10 (resource-fork length); a bitmap without them
+    // does not open it.
+    uint16_t meta_bits = (1u << 0) | (1u << 2) | (1u << 4) | (1u << 5) | (is_dir ? 0 : (1u << 10));
     afp_meta_t meta;
-    afp_meta_load(full, &meta);
+    if (bm & meta_bits)
+        afp_meta_load(full, &meta);
+    else
+        memset(&meta, 0, sizeof(meta));
 
     int ptr;
     if ((ptr = afp_param_field_ptr(is_dir, bm, pbase, 5)) >= 0)
@@ -646,7 +668,7 @@ static bool afp_populate_param_area(bool is_dir, vol_t *vol, const char *rel_pat
         if ((ptr = afp_param_field_ptr(false, bm, pbase, 9)) >= 0)
             WR_BE32(out + ptr, afp_fork_live_length(full, false, &len) ? len : (uint32_t)st->st_size);
         if ((ptr = afp_param_field_ptr(false, bm, pbase, 10)) >= 0)
-            WR_BE32(out + ptr, afp_fork_live_length(full, true, &len) ? len : afp_meta_rsrc_len(full));
+            WR_BE32(out + ptr, afp_fork_live_length(full, true, &len) ? len : meta.rsrc_len);
     } else {
         if ((ptr = afp_param_field_ptr(true, bm, pbase, 9)) >= 0)
             // A remote folder not listed yet has offspring the server cannot
@@ -669,7 +691,12 @@ int afp_emit_params(bool is_dir, vol_t *vol, const char *rel, const struct stat 
     if (p < 0 || !afp_populate_param_area(is_dir, vol, rel, st, bm, out, pbase))
         return -1;
     const char *name = (rel && rel[0]) ? afp_last_component(rel) : vol->name;
-    uint32_t cnid = (rel && rel[0]) ? afp_cnid_of(vol, rel) : AFP_CNID_ROOT;
+    // The CNID only shortens a name longer than a Mac name (afp_client_name),
+    // and a host name of 31 bytes or fewer is never longer as MacRoman: the
+    // catalog walk is skipped for every other record.
+    uint32_t cnid = AFP_CNID_ROOT;
+    if ((bm & 0x00C0) && rel && rel[0] && strlen(name) > AFP_MAC_NAME_MAX)
+        cnid = afp_cnid_of(vol, rel);
     p = afp_write_name_vars(out, p, out_max, pbase, name, cnid, bm, long_off, short_off);
     if (p < 0)
         return -1;
@@ -815,7 +842,7 @@ int afp_write_vol_param_block(vol_t *v, uint16_t *bitmap_ptr, uint8_t *out, int 
         p += 2;
     }
     if (bitmap & 0x0004) {
-        WR_BE32(&out[p], have_root ? afp_unix_time_to_afp(root_st.st_ctime) : 0);
+        WR_BE32(&out[p], v->create_date); // recorded once (afp_volume.c), not the root's ctime
         p += 4;
     }
     if (bitmap & 0x0008) {
@@ -823,7 +850,7 @@ int afp_write_vol_param_block(vol_t *v, uint16_t *bitmap_ptr, uint8_t *out, int 
         p += 4;
     }
     if (bitmap & 0x0010) {
-        WR_BE32(&out[p], v->backup_date ? v->backup_date : AFP_DATE_NEVER);
+        WR_BE32(&out[p], v->backup_date);
         p += 4;
     }
     if (bitmap & 0x0020) {

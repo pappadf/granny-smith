@@ -47,21 +47,33 @@ All display registers are byte-wide on lane 3. Offsets are slot-relative
 
 | Offset | Register | Notes |
 |---|---|---|
-| `0x000000`–`0x37FFFF` | **VRAM** (host-mapped visible bank) | flat; `0x380000` = `VRAM_VISIBLE` |
+| `0x000000`–`0x3D2FFF` | **VRAM** (host-mapped visible bank) | flat; `VRAM_VISIBLE` = `0x3D3000` covers the largest raster, 1152×870×32 (`0x3D2C00` bytes) |
+| `0x3D3000`–`0x3FFFFF` | rest of the bank | VRAM too, through a device region, because the operand aperture is here |
 | *(driver's choice)* | **Operand aperture** | where the driver stages the operand / pattern bytes — **not a fixed offset**, see below |
 | `0x400000`+ | **Active-bank alias** | engine-transforming write window (see §3) |
 | aperture + `0x400000` | operand **commit** / pattern-row select | write `4` = latch 4 bytes; write `8`, `16` or `32` = latch this row's pattern bytes (8 pixels at 8, 16 or 32 bpp) |
+| `$s00000`, 1 MB | **24-bit window** | VRAM mirrored at the card's minor-slot offset (`nubus_minor_slot_base`; `$900000` in slot `$9`), where 24-bit-mode boot drawing lands; the register pages keep precedence over it in slots `$C`/`$D` |
+| `0xC8000A` / `0xC8000E` | CLUT init data / index | |
+| `0xC80016` | CLUT end-of-load strobe | accept-and-log |
+| `0xC8001A` / `0xC8001E` | CLUT runtime data / index | index write resets the R/G/B sub-counter; 3 data writes load R,G,B |
+| `0xD00402` | **STATUS** (read) | `[2:0]` depth code, `[3]` class, `[4]` busy/sync toggle |
+| `0xD00403` | **VIDCTL** (r/w) | bit 7 VBL mask, bit 5 commit strobe, bit 3 direct/"magic" |
+| `0xD40402` | **CONFIG** (read) | `[0]` geometry variant |
+| `0xD40403` | **CONTROL** (write) | latches the engine op mode (§3) |
+| `0xD80001` | **MODE** | bits 7-5 depth code, bits 4-0 timing (= CRTC[9]) |
+| `0xD80005` | **DEPTH** | low nibble depth/clock |
+| `0xD8000D` | **SENSE / PLL** | sense read (bits 7-5, inverted) + serial-PLL bit-bang |
 
 The operand aperture's **address is chosen by the driver at init and must not
 be hardcoded**. Measured with the same card and the same cdev: a IIcx uses
 `0x3FE000` and a Power Macintosh 8100 uses `0x3F8000` (the hardware spec also
-documents `0x0FE000` for a small-VRAM card). The model therefore recognises
-these commands by their *shape* — a longword written through the alias, aimed
-above `VRAM_VISIBLE`, which is far above the largest raster this card scans
-out, so a real fill can never land there — and takes the pattern bytes from
-the VRAM the driver just staged them in. That works at any aperture base,
-including one below `VRAM_VISIBLE`, whose passive writes reach VRAM through
-the host mapping without the card model seeing them at all.
+documents `0x0FE000` for a small-VRAM card). The driver always puts it above
+the scanned raster, so the model takes a longword written through the alias as
+an aperture command when it is aimed at or above the end of the current
+raster (and never below `0x380000`, so the engine's work in lower VRAM stays a
+fill or copy at every mode), and takes the pattern bytes from the VRAM the
+driver just staged them in. That works at any aperture base, the
+1152×870×32 mode included (its raster ends at `0x3D2C00`).
 
 Two kinds of command arrive, and both mean "these N bytes are the current
 pattern":
@@ -88,16 +100,6 @@ and runs on across the executes (`engine_pat_pos`). A phase taken from the
 VRAM address agreed only for runs starting on a multiple of the row length;
 at 8 bpp a 50% dither hid the difference, at 32 bpp it seamed the dither
 wherever a region-masked run started on an odd pixel.
-| `0xC8000A` / `0xC8000E` | CLUT init data / index | |
-| `0xC80016` | CLUT end-of-load strobe | accept-and-log |
-| `0xC8001A` / `0xC8001E` | CLUT runtime data / index | index write resets the R/G/B sub-counter; 3 data writes load R,G,B |
-| `0xD00402` | **STATUS** (read) | `[2:0]` depth code, `[3]` class, `[4]` busy/sync toggle |
-| `0xD00403` | **VIDCTL** (r/w) | bit 7 VBL mask, bit 5 commit strobe, bit 3 direct/"magic" |
-| `0xD40402` | **CONFIG** (read) | `[0]` geometry variant |
-| `0xD40403` | **CONTROL** (write) | latches the engine op mode (§3) |
-| `0xD80001` | **MODE** | bits 7-5 depth code, bits 4-0 timing (= CRTC[9]) |
-| `0xD80005` | **DEPTH** | low nibble depth/clock |
-| `0xD8000D` | **SENSE / PLL** | sense read (bits 7-5, inverted) + serial-PLL bit-bang |
 
 ⚠ The RAMDAC/CLUT port is **active-low**: both the palette index and each R/G/B
 component arrive as the one's-complement; the model inverts them back
@@ -121,15 +123,18 @@ op; `SetUpStretch` writes `$03` ahead of an 8-byte pattern. (The model used to
 fill on `$01` only and run every other code as a block copy, from a source
 nobody had latched.)
 
-A single **command flag, bit 30 (`0x40000000`)**, is shared by fill and copy to
-mark the "execute" write; the byte count / length is always the low bits.
+Two command flags ride the longword: **bit 30 (`0x40000000`)** marks the
+"execute" write, for fill and copy alike, and **bit 31 (`0x80000000`)** marks a
+backward copy (destination above source, a left scroll).  The byte count is the
+low bits with both flags stripped.
 
 ### 3.1 Fill (`$01`, `$03`, `$07`) — errata E8
 The cdev OR-s the command flag into every run-length write (a 640-byte scanline
 fill arrives as `$40000280`). The run length is the low bits; **mask the flag**
 before using it as a byte count. Modelled in `engine_fill_run`, which replicates
 the current pattern (the operand, or the selected row) across `len` bytes from
-the run's pattern position.
+the run's pattern position (a `memset` when the pattern's bytes are all equal,
+whole pattern periods otherwise).
 
 ### 3.2 Copy (`$7F`) — two-write handshake, errata E9
 A VRAM→VRAM block copy is **not** "store the written longword as source pixels".
@@ -157,11 +162,21 @@ COPY  dst=$7f88 len=120        ; 0x7f88+120 = 0x8000 (boundary)
 COPY  dst=$8000 len=392        ; src auto-advances 0xa788+120 = 0xa800
 ```
 
-`engine_store_long` does `engine_copy_src += len` after every execute. Pinning
+`engine_store_long` steps the source pointer by `len` after every execute, in
+the copy direction. Pinning
 the source made the second execute re-read the source head, leaving a **dotted
 "....." artifact** on every boundary-crossing scanline — visible only on
 one-line (scrollbar / drag) scrolls, not page jumps. Trace tell: COPY writes
 outnumber LATCH writes by exactly the number of boundary crossings.
+
+### 3.4 Backward copy — errata E11
+For a backward copy (bit 31) the latch and every execute name the **last**
+longword of the run: the driver walks from the run's exclusive right end with
+its pointers already decremented by 4. So an execute of `len` bytes at `addr`
+copies `[src + 4 - len, src + 4)` to `[addr + 4 - len, addr + 4)`, and the
+source pointer then steps **down** by `len` for a split's second execute.
+Taking the address as the run's first byte, as a forward copy does, moved the
+span to the right of the scrolled rectangle on every left scroll.
 
 ## 4. vROM identity
 
@@ -186,7 +201,7 @@ identify result. See [`declaration-rom.md`](../../../../../reference/hardware/nu
 ## 6. Provenance
 
 This page distils the reverse-engineering behind the model — register map,
-engine semantics, errata E7–E10 — so the load-bearing facts live in a tracked
+engine semantics, errata E7–E11 — so the load-bearing facts live in a tracked
 doc rather than in working notes; the model in
 [display_card_24ac.c](../../../../../../src/core/peripherals/nubus/cards/display_card_24ac.c)
 is the implementation those facts describe. The card's hardware reference

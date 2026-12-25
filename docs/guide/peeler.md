@@ -14,9 +14,9 @@ formats:
 | Name | Kind | Format |
 |------|------|--------|
 | `hqx` | wrapper | BinHex 4.0 (CRC-checked, both forks) |
-| `bin` | wrapper | MacBinary I/II/III (both forks) |
+| `bin` | wrapper | MacBinary I/II (both forks); III accepted as II, II+ refused |
 | `gz`  | wrapper | gzip (multi-member; BGZF is indexed for random access) |
-| `sit` | archive | StuffIt 1.x–5.x (methods 0, 1, 2, 3, 5, 13, 15) |
+| `sit` | archive | StuffIt 1.x–5.x (methods 0, 1, 2, 3, 13, 15) |
 | `cpt` | archive | Compact Pro |
 | `zip` | archive | Zip (stored and deflate; Zip64; data descriptors; self-extracting prefixes; `__MACOSX/` AppleDouble folded back into resource forks and Finder info) |
 | `tar` | archive | tar (ustar, GNU long names, pax `path`/`size`, base-256 sizes, hard links; macOS `._` AppleDouble folded back; every member a view) |
@@ -84,15 +84,21 @@ peel_source_release(src);
   StuffIt's RLE90, LZW, Huffman (3), LZSS+Huffman (13) and Arsenic (15),
   Compact Pro's LZH and RLE, BinHex's text and RLE -- stopping wherever the
   caller's buffer fills, so a reader never re-decodes from the start and
-  never waits for more of a fork than it asked for. The fork CRC is checked
-  once the fork is complete (a BinHex fork's from the two bytes after it,
-  its decoder skipping the header and any fork before). The buffer API drains the same decoders, so both decode one way. A plain gzip stream
+  never waits for more of a fork than it asked for. A decoded fork's CRC
+  is checked once the fork is complete (a BinHex fork's from the two bytes
+  after it, its decoder skipping the header and any fork before; StuffIt
+  method 15's from the CRC-32 in its own stream; Compact Pro's per-file CRC
+  by the fork that ends its coverage). A stored fork (a zip member stored
+  without compression, a StuffIt method 0 fork) is a view of the archive and
+  is not checked. The buffer API drains the same decoders for StuffIt,
+  Compact Pro and BinHex; zip, gzip and MacBinary have their own buffer
+  paths. A plain gzip stream
   states no reliable size -- its tail ISIZE names only the last member,
   modulo 4 GiB -- so the listing shows that as a hint (as `gzip -l` does)
   and the fork's source earns its true size with one decoding pass; the
   sink is then created with `PEEL_SIZE_UNKNOWN`.
 - **Buffer API** — `peel()`, `peel_path()` and the per-format
-  `peel_hqx`/`peel_bin`/`peel_sit`/`peel_cpt`/`peel_zip`/`peel_gz`
+  `peel_hqx`/`peel_bin`/`peel_sit`/`peel_cpt`/`peel_zip`/`peel_gz`/`peel_tar`
   remain, as sugar over the structure-first API, for callers that want
   every file decoded into memory at once.
 
@@ -167,8 +173,9 @@ it with `== ""` (an empty string is true in Lua).
 Both are reachable everywhere the object model is: the interactive
 shell, headless scripts, the JavaScript bridge
 (`gsEval('files.identify', [path])`) and the inspector UI.
-`extract` is dispatched as an I/O-job leaf (`MM_IO`), so decoding and
-writing a large archive never blocks the emulator thread.
+`files.archive.extract` and `files.archive.import` are both dispatched as
+I/O-job leaves (`MM_IO`), so decoding and writing a large archive never
+blocks the emulator thread.
 
 The wrapper lives at
 [`src/core/storage/archive.c`](../../src/core/storage/archive.c) and

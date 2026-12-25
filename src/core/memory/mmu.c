@@ -140,7 +140,7 @@ static bool tt_matches(uint32_t tt, uint32_t addr, bool write, bool supervisor) 
     if ((addr_upper & ~tt_mask) != (tt_base & ~tt_mask))
         return false;
 
-    // R/W field matching (if enabled)
+    // R/W field matching (if enabled; see TT_RW in mmu.h)
     if (TT_RW(tt)) {
         // RWM: 0=match writes only, 1=match reads only
         bool match_reads = TT_RWM(tt);
@@ -283,7 +283,7 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
     for (int level = 0; level < 4; level++) {
         uint32_t index_bits = ti[level];
         if (index_bits == 0)
-            continue; // skip empty levels
+            break; // the first zero TIx field ends the tree (MC68030UM 9.7.2)
 
         // index_bits is from a 4-bit TC field so it's in [0, 15] — well clear
         // of the `1u << 32` UB threshold. Defensive guard so a future widening
@@ -617,20 +617,22 @@ void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040) {
 // Fill one 4 KiB SoA page from an already-resolved translation (68040 walker
 // entry point).  Shares host resolution, logpoint suppression, and TLB
 // tracking with the PMMU fill above.
-void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
-                       bool writable) {
-    (void)mmu; // the page table is the one physical view
-    bool host_writable;
-    uint8_t *host_ptr = phys_resolve(physical_page, &host_writable);
-    if (!host_ptr)
-        return; // unmapped physical address — leave SoA entry as zero
-
-    host_writable = host_writable && writable;
+//
+// `fill_read` = false fills the write arrays only (a write-only transparent
+// window); the read arrays are left for the tables.
+//
+// A physical page with no host memory but a device behind it is planted as
+// the device's descriptor (memory_dev_entry_install), as the PowerPC fills
+// do: later accesses dispatch from the table to the PHYSICAL device at its
+// physical offset, with no table walk.  The installation is recorded, and
+// the page tracked, so every TLB invalidation and decode change clears it.
+static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
+                               bool fill_read, bool writable) {
     uint32_t page_index = logical_page >> MEM_PAGE_SHIFT;
     if (page_index >= g_page_count)
         return;
 
-    // Memory logpoints force the slow path — see mmu_fill_soa_entry.  The
+    // Memory logpoints force the slow path (memory.md, Memory logpoints).  The
     // physical array is sized by the page table like the logical one, so a
     // physical page past it cannot be watched (and must not be indexed).
     uint32_t phys_index = physical_page >> MEM_PAGE_SHIFT;
@@ -639,19 +641,43 @@ void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physica
     if (g_mem_logpoint_phys_page_count && phys_index < g_page_count && g_mem_logpoint_phys_page_count[phys_index])
         return;
 
+    bool host_writable;
+    uint8_t *host_ptr = phys_resolve(physical_page, &host_writable);
+    if (!host_ptr) {
+        const mem_dev_desc_t *d = phys_index < g_page_count ? memory_dev_desc_for_page(phys_index) : NULL;
+        if (!d)
+            return; // unmapped physical address — leave SoA entry as zero
+        if (fill_super) {
+            if (fill_read)
+                memory_dev_entry_install(g_supervisor_read, page_index, d);
+            if (writable)
+                memory_dev_entry_install(g_supervisor_write, page_index, d);
+        }
+        if (fill_user) {
+            if (fill_read)
+                memory_dev_entry_install(g_user_read, page_index, d);
+            if (writable)
+                memory_dev_entry_install(g_user_write, page_index, d);
+        }
+        tlb_track_page(page_index);
+        return;
+    }
+
+    host_writable = host_writable && writable;
+
     uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host_ptr - logical_page);
     uintptr_t wadj = memory_write_fill(
         page_index, host_ptr, adjusted,
         host_writable ? ((fill_super ? MEM_WT_SUPER : 0u) | (fill_user ? MEM_WT_USER : 0u)) : 0u); // 0 on a code page
 
     if (fill_super) {
-        if (g_supervisor_read)
+        if (g_supervisor_read && fill_read)
             g_supervisor_read[page_index] = adjusted;
         if (g_supervisor_write && host_writable)
             g_supervisor_write[page_index] = wadj;
     }
     if (fill_user) {
-        if (g_user_read)
+        if (g_user_read && fill_read)
             g_user_read[page_index] = adjusted;
         if (g_user_write && host_writable)
             g_user_write[page_index] = wadj;
@@ -660,6 +686,12 @@ void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physica
     // populated, so the next invalidation zeroes it (or, past the tracker's
     // capacity, falls back to zeroing everything).
     tlb_track_page(page_index);
+}
+
+void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
+                       bool writable) {
+    (void)mmu; // the page table is the one physical view
+    fill_soa_page_dirs(logical_page, physical_page, fill_super, fill_user, true, writable);
 }
 
 // Invalidate the software TLB.  The memory map's population tracker zeroes
@@ -746,8 +778,13 @@ static bool mmu_handle_fault_internal(mmu_state_t *mmu, uint32_t logical_addr, b
 
     // Check transparent translation first
     if (mmu_check_tt(mmu, logical_addr, write, supervisor)) {
-        // TT match: identity mapping (logical = physical)
-        mmu_fill_soa_entry(mmu, emu_page, emu_page, false, false, supervisor, true);
+        // TT match: identity mapping (logical = physical), in the direction
+        // that matched only.  A TT register with RWM = 0 is transparent for
+        // one direction; the other goes through the tables, so it must not
+        // find a fast-path entry this match planted.
+        bool reads = mmu_check_tt(mmu, logical_addr, false, supervisor);
+        bool writes = mmu_check_tt(mmu, logical_addr, true, supervisor);
+        fill_soa_page_dirs(emu_page, emu_page, supervisor, !supervisor, reads, writes);
         // If the page table had no host page there (unmapped physical), the SoA entry
         // stays zero.  For reads, only bus error within the configured NuBus
         // expansion slot range (e.g. $F9-$FD on SE/30).  Outside that range,
@@ -905,8 +942,8 @@ bool mmu_pload(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool supervi
 
 // The MC68851 PSR for a PTEST, from the shared walker's 68030-shaped result
 // (MC68851UM 6.1.8; M68000PRM PTEST (MC68851)).  The layouts agree on B, L,
-// S, W, I and N; they differ in M (bit 9 on the 851, where the walker reports
-// the 68030 model's bit 4), the 851's G and C, and its level-0 rules: an ATC
+// S, W, I, M (bit 9 on both) and N; they differ in the 851's G and C, and its
+// level-0 rules: an ATC
 // search reports a translation the table search would refuse as an entry with
 // its bus-error bit set (B and I), and never L, S or N.  At levels 1-7, B
 // means a bus error during the search, which the walker never meets, so a
@@ -986,23 +1023,9 @@ uint16_t mmu_ptest(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool sup
 // Debug-only translation: resolve logical address to physical without side effects.
 // Returns the physical address, or logical_addr if translation fails.
 uint32_t mmu_translate_debug(mmu_state_t *mmu, uint32_t logical_addr, bool supervisor) {
-    if (!mmu || !mmu->enabled)
-        return logical_addr;
-
-    if (mmu->m040) {
-        uint32_t pa;
-        return mmu040_translate_checked(mmu, logical_addr, supervisor, &pa) ? pa : logical_addr;
-    }
-
-    if (mmu_check_tt(mmu, logical_addr, false, supervisor))
-        return logical_addr;
-
-    mmu_walk_result_t result = mmu_table_walk(mmu, logical_addr, false, supervisor, /*update_um=*/false, NULL);
-
-    if (result.valid)
-        return result.physical_addr;
-
-    return logical_addr;
+    uint32_t pa;
+    mmu_translate_checked(mmu, logical_addr, supervisor, &pa); // leaves logical_addr on failure
+    return pa;
 }
 
 // Validity-reporting sibling of mmu_translate_debug.  Same side-effect-free
@@ -1046,9 +1069,12 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
     // Transparent translation first: a match bypasses the tables.  The 030's
     // TT match does not distinguish instruction fetches from data.
     mmu_trace_step_t *ts = mmu_trace_step(trace, "tt");
-    const char *tt_name = tt_matches(mmu->tt0, logical_addr, false, supervisor)   ? "tt0"
-                          : tt_matches(mmu->tt1, logical_addr, false, supervisor) ? "tt1"
-                                                                                  : NULL;
+    // A register that matches only writes (RWM = 0, R/W = 0) still names
+    // the page here; its read half goes through the tables.
+#define TT_HITS(tt)                                                                                                    \
+    (tt_matches((tt), logical_addr, false, supervisor) || tt_matches((tt), logical_addr, true, supervisor))
+    const char *tt_name = TT_HITS(mmu->tt0) ? "tt0" : TT_HITS(mmu->tt1) ? "tt1" : NULL;
+#undef TT_HITS
     if (tt_name) {
         uint32_t tt = tt_name[2] == '0' ? mmu->tt0 : mmu->tt1;
         mmu_trace_str(ts, "name", tt_name);
@@ -1057,9 +1083,10 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
         out->phys = logical_addr;
         out->valid = true;
         out->via = "tt";
-        // A TT register with RW=1 matches one direction only; a write it does
-        // not match goes through the tables instead.
-        out->access = mmu_access(true, tt_matches(tt, logical_addr, true, supervisor));
+        // A TT register with RWM = 0 matches one direction only; the other
+        // goes through the tables instead.
+        out->access =
+            mmu_access(tt_matches(tt, logical_addr, false, supervisor), tt_matches(tt, logical_addr, true, supervisor));
         out->span_bits = 24; // TT registers match on A31-A24
         return;
     }

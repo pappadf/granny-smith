@@ -13,7 +13,7 @@
 
 // Root of every scratch file: GS_STORAGE_CACHE when set (the integration
 // runner points it at a per-test directory so no test writes beside shared
-// media and tests can run in parallel), else /tmp/gs-image-ro.
+// media and tests can run in parallel), else /tmp/gs-image-scratch.
 const char *image_scratch_dir(void);
 
 #endif // IMAGE_SCRATCH_H

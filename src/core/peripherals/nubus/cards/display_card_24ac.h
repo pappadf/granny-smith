@@ -37,17 +37,19 @@
 // Passive framebuffer VRAM at offset 0 (4 MB — covers 832×624 at 32 bpp).
 #define DISPLAY_CARD_24AC_VRAM_SIZE 0x00400000u // 4 MB
 
-// CPU-visible extent of the passive bank, and the 24-bit-mode framebuffer
-// alias.  In 24-bit Memory Manager mode the vrom driver reports the screen
-// base as slot+0x900000 (ScrnBase=$F9900000) and QuickDraw dereferences that
-// flag-tagged pointer literally, so the card mirrors its VRAM there — same as
-// the 8•24.  The visible extent is sized so the alias ends exactly at the
-// first register page (0x900000 + 0x380000 = 0xC80000 = the CLUT block) and
-// therefore never shadows a card register.  The bytes above it
-// (DISPLAY_CARD_24AC_VRAM_VISIBLE .. the engine alias) are served by the operand
-// region's passive fall-through, so the whole 4 MB bank stays addressable.
-#define DISPLAY_CARD_24AC_VRAM_VISIBLE    0x00380000u // host-mapped + aliased passive bank
-#define DISPLAY_CARD_24AC_FB_ALIAS_OFFSET 0x00900000u // 24-bit-mode framebuffer mirror
+// CPU-visible (host-mapped) extent of the passive bank.  It covers the
+// largest raster the card scans out -- 1152x870 at 32 bpp, $3D2C00 bytes --
+// rounded up to a page, and stops below the operand aperture ($3F8000 or
+// $3FE000, see below), whose page has to stay on the device path.  The bytes
+// above it (DISPLAY_CARD_24AC_VRAM_VISIBLE .. the engine alias) are served
+// by the operand region's passive fall-through, so the whole 4 MB bank stays
+// addressable.
+#define DISPLAY_CARD_24AC_VRAM_VISIBLE 0x003D3000u // host-mapped passive bank
+
+// The lowest offset the engine takes an aperture command at.  The aperture
+// always lies above the scanned raster; this floor keeps the engine's work in
+// lower VRAM a fill or copy whatever the mode.
+#define DISPLAY_CARD_24AC_APERTURE_FLOOR 0x00380000u
 
 // The engine's transforming alias of the passive bank, 4 MB higher.  A
 // write to (passiveAddr + this) is interpreted by the engine per the
@@ -62,15 +64,14 @@
 // per-slot base at init, and the choice is configuration-dependent: measured
 // with the same card and the same cdev, a IIcx uses $3FE000 and a Power
 // Macintosh 8100 uses $3F8000 (the hardware spec also documents $0FE000 for
-// a small-VRAM card).  The model therefore recognises the commit by its
-// shape — command code `4` through the alias, above VRAM_VISIBLE — and
-// latches the operand from the VRAM the driver just wrote it into, which
-// works at any base.  This constant is kept only as the value the Part-A
-// register-level test poke uses.
-#define DISPLAY_CARD_24AC_OPERAND_APERTURE 0x003FE000u
+// a small-VRAM card).  The model therefore recognises the commit by where it
+// is and its shape -- command code `4` through the alias, above the scanned
+// raster -- and latches the operand from the VRAM the driver just wrote it
+// into, which works at any base.
 
 // Engine registers, high in slot space (from the vrom RE).  All
-// display registers are byte-wide, lane-3 only (spaced by 4).
+// display registers are byte-wide; STATUS/CONFIG sit on lane 2 and
+// VIDCTL/CONTROL on lane 3 (adjacent bytes of one longword).
 //   STATUS  read  : byte at 0xD00402 — [2:0] depth/mode (cdev), [3] card
 //                   class, [4] VBL/sync busy poll (vrom video driver)
 //   VIDCTL  rw    : byte at 0xD00403 — vrom video control latch (see below)
@@ -137,7 +138,6 @@
 // === Declaration ROM ========================================================
 // display-card-24ac-d8daab87.vrom: 32 KB chip, byteLanes = $78 (lane 3 only) → 128 KB
 // of bus space at slot_base + 0xFE0000 (identical layout to the 8•24).
-#define DISPLAY_CARD_24AC_DECLROM_CHIP_SIZE  0x008000u // 32 KB raw chip data (file size)
 #define DISPLAY_CARD_24AC_DECLROM_BUS_SIZE   0x020000u // 128 KB bus-space footprint (chip × 4)
 #define DISPLAY_CARD_24AC_DECLROM_BUS_OFFSET 0xFE0000u // slot top minus 128 KB
 
@@ -145,23 +145,5 @@
 // runs Apple's declaration ROM when one is offered, else the emulator's
 // substitute (docs/internals/core/peripherals/nubus_generic_vrom.md).
 extern const nubus_card_kind_t display_card_24ac_kind;
-
-// === Engine introspection (object model — slot[N].card.engine) ==============
-// True iff `card` is a display_card_24ac.  The getters return 0/false and the
-// setter is a no-op for any other card kind, so the object-model layer can
-// call them without first knowing the card type.  `enabled` is the engine's
-// acceleration gate: clearing it forces the active-bank alias to behave as
-// plain VRAM (the software-fallback oracle).
-bool display_card_24ac_is_card(const nubus_card_t *card);
-bool display_card_24ac_engine_enabled(const nubus_card_t *card);
-void display_card_24ac_engine_set_enabled(nubus_card_t *card, bool enabled);
-uint8_t display_card_24ac_engine_mode(const nubus_card_t *card);
-uint32_t display_card_24ac_engine_operand(const nubus_card_t *card);
-// Diagnostic activity counters: how many hardware fills / copies the engine has
-// executed, and the total bytes each touched.  Exposed as engine.fill_ops etc.
-uint64_t display_card_24ac_engine_fill_ops(const nubus_card_t *card);
-uint64_t display_card_24ac_engine_fill_bytes(const nubus_card_t *card);
-uint64_t display_card_24ac_engine_copy_ops(const nubus_card_t *card);
-uint64_t display_card_24ac_engine_copy_bytes(const nubus_card_t *card);
 
 #endif // NUBUS_CARDS_DISPLAY_CARD_24AC_H

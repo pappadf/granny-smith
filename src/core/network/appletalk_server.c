@@ -332,23 +332,26 @@ static uint32_t afp_cmd_get_srvr_parms(afp_req_t *r) {
 
     WR_BE32(r->out, afp_unix_time_to_afp(time(NULL)));
     int pos = 4;
-    r->out[pos++] = (uint8_t)count;
+    int count_at = pos++;
+    int listed = 0;
     for (int i = 0; i < AFP_MAX_VOLUMES; i++) {
         if (!g_afp->vols[i].in_use)
             continue;
+        // The name is listed whole: atalk_afp_volume_add holds it to
+        // AFP_VOL_NAME_MAX, so FPOpenVol finds it under the same name.
         uint8_t name[255];
         size_t n = (size_t)afp_mac_name(g_afp->vols[i].name, name, sizeof(name));
-        if (n > AFP_MAC_NAME_MAX)
-            n = AFP_MAC_NAME_MAX; // HFS name limit
         if (pos + 2 + (int)n > r->out_max)
             break;
         r->out[pos++] = 0x00; // flags: no volume password, not configured
         r->out[pos++] = (uint8_t)n;
         memcpy(&r->out[pos], name, n);
         pos += (int)n;
+        listed++;
     }
+    r->out[count_at] = (uint8_t)listed; // the entries that follow, not the volumes held
     r->out_len = pos;
-    LOG(10, "AFP FPGetSrvrParms: numvols=%d reply=%d", count, pos);
+    LOG(10, "AFP FPGetSrvrParms: numvols=%d listed=%d reply=%d", count, listed, pos);
     return AFPERR_NoErr;
 }
 
@@ -1514,33 +1517,17 @@ static uint32_t afp_cmd_move_and_rename(afp_req_t *r) {
 // stalls the machine for as long as the host takes to copy it (forks are
 // capped at 2 GB, AFP_FORK_MAX_LENGTH).
 static uint32_t afp_copy_bytes(const char *src, const char *dst) {
-    FILE *fin = fopen(src, "rb");
-    if (!fin)
+    switch (afp_file_copy(src, dst, true)) {
+    case AFP_COPY_OK:
+        return AFPERR_NoErr;
+    case AFP_COPY_NO_SOURCE:
         return AFPERR_ObjectNotFound;
-    FILE *fout = fopen(dst, "wb");
-    if (!fout) {
-        fclose(fin);
+    case AFP_COPY_NO_DEST:
         return AFPERR_AccessDenied;
-    }
-    uint8_t buf[64 * 1024];
-    size_t n;
-    uint32_t rc = AFPERR_NoErr;
-    while ((n = fread(buf, 1, sizeof(buf), fin)) > 0) {
-        if (fwrite(buf, 1, n, fout) != n) {
-            rc = AFPERR_DiskFull;
-            break;
-        }
-    }
-    fclose(fin);
-    // A file that cannot be synced (fsync's EINVAL or ENOTSUP: a filesystem
-    // with no sync, as some FUSE and special mounts are) is not a failed copy.
-    if (rc == AFPERR_NoErr && (fflush(fout) != 0 || (fsync(fileno(fout)) != 0 && errno != EINVAL && errno != ENOTSUP)))
-        rc = AFPERR_DiskFull;
-    if (fclose(fout) != 0 && rc == AFPERR_NoErr)
-        rc = AFPERR_DiskFull;
-    if (rc != AFPERR_NoErr)
+    default:
         remove(dst);
-    return rc;
+        return AFPERR_DiskFull;
+    }
 }
 
 // FPCopyFile (0x05) — a server-side copy of both forks and all metadata.
@@ -2174,9 +2161,10 @@ typedef struct {
     uint16_t attrs;
     uint16_t attrs_mask;
     uint32_t parent;
-    uint32_t create_lo, create_hi;
-    uint32_t modify_lo, modify_hi;
-    uint32_t backup_lo, backup_hi;
+    // Dates are signed (AFP's 2000 epoch): one before 2000 is negative
+    int32_t create_lo, create_hi;
+    int32_t modify_lo, modify_hi;
+    int32_t backup_lo, backup_hi;
     uint8_t finder[AFP_META_FINDER_SIZE];
     uint8_t finder_mask[AFP_META_FINDER_SIZE];
     char name[AFP_MAX_NAME * 3 + 1]; // as a host name
@@ -2225,21 +2213,21 @@ static bool catsearch_parse_spec(const uint8_t *in, int in_len, int pos, uint32_
             break;
         case 2:
             if (second)
-                spec->create_hi = RD_BE32(f);
+                spec->create_hi = (int32_t)RD_BE32(f);
             else
-                spec->create_lo = RD_BE32(f);
+                spec->create_lo = (int32_t)RD_BE32(f);
             break;
         case 3:
             if (second)
-                spec->modify_hi = RD_BE32(f);
+                spec->modify_hi = (int32_t)RD_BE32(f);
             else
-                spec->modify_lo = RD_BE32(f);
+                spec->modify_lo = (int32_t)RD_BE32(f);
             break;
         case 4:
             if (second)
-                spec->backup_hi = RD_BE32(f);
+                spec->backup_hi = (int32_t)RD_BE32(f);
             else
-                spec->backup_lo = RD_BE32(f);
+                spec->backup_lo = (int32_t)RD_BE32(f);
             break;
         case 5:
             memcpy(second ? spec->finder_mask : spec->finder, f, AFP_META_FINDER_SIZE);
@@ -2304,17 +2292,17 @@ static bool catsearch_matches(vol_t *vol, const char *rel, const char *name, boo
     if ((request_bm & (1u << 1)) && afp_parent_cnid(vol, rel) != s1->parent)
         return false;
     if (request_bm & (1u << 2)) {
-        uint32_t v = meta.has_dates ? meta.create_date : afp_unix_time_to_afp(st->st_mtime);
+        int32_t v = (int32_t)(meta.has_dates ? meta.create_date : afp_unix_time_to_afp(st->st_mtime));
         if (v < s1->create_lo || v > s2->create_hi)
             return false;
     }
     if (request_bm & (1u << 3)) {
-        uint32_t v = afp_unix_time_to_afp(st->st_mtime);
+        int32_t v = (int32_t)afp_unix_time_to_afp(st->st_mtime);
         if (v < s1->modify_lo || v > s2->modify_hi)
             return false;
     }
     if (request_bm & (1u << 4)) {
-        uint32_t v = meta.has_dates ? meta.backup_date : AFP_DATE_NEVER;
+        int32_t v = (int32_t)(meta.has_dates ? meta.backup_date : AFP_DATE_NEVER);
         if (v < s1->backup_lo || v > s2->backup_hi)
             return false;
     }
@@ -2336,7 +2324,7 @@ static bool catsearch_matches(vol_t *vol, const char *rel, const char *name, boo
             return false;
     }
     if ((request_bm & (1u << 10)) && !is_dir) {
-        uint32_t v = afp_meta_rsrc_len(full);
+        uint32_t v = meta.rsrc_len; // read with the metadata, from the one sidecar open
         if (v < s1->rlen_lo || v > s2->rlen_hi)
             return false;
     }
@@ -2347,18 +2335,29 @@ static bool catsearch_matches(vol_t *vol, const char *rel, const char *name, boo
 // symlink cycle, which stat() follows like any directory.
 #define AFP_CATSEARCH_MAX_DEPTH 32
 
+// A child found by the adoption walk: its host name, its Mac name for the
+// sort (converted once, not per comparison), and what readdir said it is.
+typedef struct {
+    char *name;
+    uint8_t mac[AFP_MAX_NAME];
+    uint8_t mac_len;
+    unsigned char d_type;
+} catsearch_child_t;
+
 // Order host names as FPEnumerate lists them (Mac fold first, then bytes).
 static int catsearch_name_cmp(const void *a, const void *b) {
-    const char *na = *(const char *const *)a;
-    const char *nb = *(const char *const *)b;
-    int rc = afp_name_fold_cmp(na, nb);
-    return rc ? rc : strcmp(na, nb);
+    const catsearch_child_t *ca = (const catsearch_child_t *)a;
+    const catsearch_child_t *cb = (const catsearch_child_t *)b;
+    int rc = afp_fold_cmp(ca->mac, ca->mac_len, cb->mac, cb->mac_len);
+    return rc ? rc : strcmp(ca->name, cb->name);
 }
 
 // Adopt every visible entry under `dir_rel` into the catalog, so a search
 // walks the share and not only what the client happened to list before.
 // Children are adopted in FPEnumerate's name order, as enumeration does, so
-// the CNIDs a search hands out are the ones a listing would have.
+// the CNIDs a search hands out are the ones a listing would have.  Each
+// entry the walk finds is confirmed present (afp_catalog_confirm), so the
+// sweep after it need not stat it again.
 static void catsearch_adopt_tree(vol_t *vol, const char *dir_rel, int depth) {
     char full_dir[PATH_MAX];
     if (depth > AFP_CATSEARCH_MAX_DEPTH || !afp_host_path(vol, dir_rel, full_dir, sizeof(full_dir)))
@@ -2367,36 +2366,58 @@ static void catsearch_adopt_tree(vol_t *vol, const char *dir_rel, int depth) {
     if (!dir)
         return;
     size_t count = 0, cap = 0;
-    char **names = NULL;
+    catsearch_child_t *kids = NULL;
     struct dirent *dent;
-    while ((dent = readdir(dir)) != NULL) {
-        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0 || !afp_name_visible(dent->d_name))
-            continue;
-        char **tmp = gs_grow(names, &cap, count + 1, sizeof(char *), 32);
+    while ((dent = afp_readdir_visible(dir)) != NULL) {
+        catsearch_child_t *tmp = gs_grow(kids, &cap, count + 1, sizeof(*kids), 32);
         if (!tmp)
             break;
-        names = tmp;
-        names[count] = strdup(dent->d_name);
-        if (names[count])
-            count++;
+        kids = tmp;
+        catsearch_child_t *k = &kids[count];
+        k->name = strdup(dent->d_name);
+        if (!k->name)
+            continue;
+        int ml = afp_mac_name(k->name, k->mac, sizeof(k->mac));
+        k->mac_len = (uint8_t)(ml > 0 ? ml : 0);
+#ifdef DT_DIR
+        k->d_type = dent->d_type;
+#else
+        k->d_type = 0;
+#endif
+        count++;
     }
     closedir(dir);
     if (count)
-        qsort(names, count, sizeof(char *), catsearch_name_cmp);
+        qsort(kids, count, sizeof(*kids), catsearch_name_cmp);
     for (size_t i = 0; i < count; i++) {
         char child_rel[AFP_MAX_REL_PATH];
-        struct stat st;
-        // A name too long for a catalog path, or gone since the listing, is skipped.
-        if (afp_build_child_path(dir_rel, names[i], child_rel, sizeof(child_rel)) &&
-            afp_stat_path(vol, child_rel, &st)) {
-            bool is_dir = S_ISDIR(st.st_mode);
-            afp_catalog_resolve_path(vol->catalog, child_rel, true, is_dir);
-            if (is_dir)
-                catsearch_adopt_tree(vol, child_rel, depth + 1);
+        // A name too long for a catalog path, or gone since the listing, is
+        // skipped.  readdir's type saves a stat where the host fills it in; a
+        // symlink is stat'ed, since a search follows it like the listing does.
+        if (afp_build_child_path(dir_rel, kids[i].name, child_rel, sizeof(child_rel))) {
+            bool known = false, is_dir = false;
+#ifdef DT_DIR
+            if (kids[i].d_type == DT_DIR || kids[i].d_type == DT_REG) {
+                known = true;
+                is_dir = kids[i].d_type == DT_DIR;
+            }
+#endif
+            struct stat st;
+            if (!known && afp_stat_path(vol, child_rel, &st)) {
+                known = true;
+                is_dir = S_ISDIR(st.st_mode);
+            }
+            if (known) {
+                const afp_cat_entry_t *e = afp_catalog_resolve_path(vol->catalog, child_rel, true, is_dir);
+                if (e)
+                    afp_catalog_confirm(vol->catalog, e->cnid);
+                if (is_dir)
+                    catsearch_adopt_tree(vol, child_rel, depth + 1);
+            }
         }
-        free(names[i]);
+        free(kids[i].name);
     }
-    free(names);
+    free(kids);
 }
 
 static uint32_t afp_cmd_cat_search(afp_req_t *r) {
@@ -2424,6 +2445,13 @@ static uint32_t afp_cmd_cat_search(afp_req_t *r) {
     // being searched, not both (AFP_21_22 p. 42).
     if ((criteria & (1u << 0)) && file_bm && dir_bm)
         return AFPERR_BitmapErr;
+    // Nor are the fields the two kinds do not share: bit 9 is a directory's
+    // two-byte offspring count but a file's four-byte data-fork length, and
+    // bit 10 is a file's resource-fork length.  A search of both kinds is
+    // limited to the common fields; parsing them with one width mis-reads
+    // every field after.
+    if ((criteria & ((1u << 9) | (1u << 10))) && file_bm && dir_bm)
+        return AFPERR_BitmapErr;
 
     // CatPosition: a zero first word restarts the walk; otherwise it carries
     // the generation the client last saw plus the CNID it stopped at.
@@ -2440,15 +2468,19 @@ static uint32_t afp_cmd_cat_search(afp_req_t *r) {
         // the whole share: the walk below follows the catalog, which holds
         // only what the client listed, so a folder never opened was never
         // searched and System 7.5's Find File found nothing.
-        afp_catalog_sweep(vol->catalog);
+        // The walk confirms what it finds; the sweep then stats only the
+        // entries it did not (one stat per entry fewer on a large share).
+        afp_catalog_confirm_begin(vol->catalog);
         catsearch_adopt_tree(vol, "", 0);
+        afp_catalog_sweep_unconfirmed(vol->catalog);
     }
 
     bool search_dirs = dir_bm != 0;
     catsearch_spec_t s1, s2;
     memset(&s1, 0, sizeof(s1));
     memset(&s2, 0, sizeof(s2));
-    s2.create_hi = s2.modify_hi = s2.backup_hi = UINT32_MAX;
+    s2.create_hi = s2.modify_hi = s2.backup_hi = INT32_MAX;
+    s1.create_lo = s1.modify_lo = s1.backup_lo = INT32_MIN;
     s2.dlen_hi = s2.rlen_hi = UINT32_MAX;
     memset(s2.finder_mask, 0xFF, sizeof(s2.finder_mask));
     s2.attrs_mask = 0xFFFF;
@@ -2596,6 +2628,16 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
     case AFP_SetVolParms:
     case AFP_DeleteID:
     case AFP_ExchangeFiles:
+    // A comment lives in the file's own sidecar, which is file metadata; the
+    // call addresses the volume by DTRefNum, its volume ID (afp_dt_ref), at
+    // the same offset.  The desktop database proper (FPAddIcon, FPAddAPPL,
+    // FPRemoveAPPL) and FPCreateID stay allowed: they change only
+    // server-side stores (the desktop files and the CNID catalog, which
+    // lazy adoption writes on a read-only volume anyway), as AppleShare
+    // maintains a locked or CD volume's desktop -- and the Finder registers
+    // the icons it draws a read-only share's files with through them.
+    case AFP_AddComment:
+    case AFP_RmvComment:
         vol_at = 1;
         break;
     case AFP_CopyFile:
@@ -2620,7 +2662,7 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
 
 // Names the opcodes for the call events: the command table's, without "FP"
 __attribute__((constructor)) static void afp_name_commands(void) {
-    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_afp_command_handlers); i++) {
         const char *n = k_afp_command_handlers[i].name;
         s_afp_cmds[k_afp_command_handlers[i].opcode] = strncmp(n, "FP", 2) == 0 ? n + 2 : n;
     }
@@ -2630,7 +2672,7 @@ __attribute__((constructor)) static void afp_name_commands(void) {
 }
 
 static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
-    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_afp_command_handlers); i++)
         if (k_afp_command_handlers[i].opcode == opcode)
             return &k_afp_command_handlers[i];
     return NULL;
@@ -2638,7 +2680,7 @@ static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
 
 int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_count) {
     int seen = 0;
-    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_afp_command_handlers); i++) {
         uint64_t n = afp_ok_count(k_afp_command_handlers[i].opcode);
         if (!n || seen++ != index)
             continue;

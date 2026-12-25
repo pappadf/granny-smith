@@ -11,6 +11,7 @@
 #include "memory.h"
 #include "nubus.h"
 #include "rbv.h"
+#include "system_internal.h"
 #include "test_assert.h"
 
 #include <stdint.h>
@@ -24,11 +25,11 @@
 
 // === Bus stubs ===============================================================
 
-// Never reached without a slot declaration.
+// Main RAM, where the card's frame buffer is.
+static uint8_t g_ram[BUILTIN_RBV_VRAM_SIZE];
 uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram;
-    (void)addr;
-    return NULL;
+    return g_ram + addr;
 }
 
 // The VBL hook's interrupt; no test drives a VBL.
@@ -44,11 +45,14 @@ static nubus_card_t make_card(void) {
     nubus_card_t card;
     memset(&card, 0, sizeof card);
     card.ops = builtin_rbv_video_kind.ops;
-    card.kind = &builtin_rbv_video_kind; // decodes its monitor; no slot declaration: its own framebuffer
+    card.kind = &builtin_rbv_video_kind; // decodes its monitor
+    static const nubus_slot_decl_t decl = {.slot = 0xB, .kind = NUBUS_SLOT_BUILTIN, .fb_in_ram = true};
+    card.decl = &decl;
     slot_opts_t opts;
     memset(&opts, 0, sizeof opts);
     opts.sense = 6;
-    ASSERT_EQ_INT(0, card.ops->init(&card, NULL, &opts));
+    static config_t cfg; // only its memory map is asked for
+    ASSERT_EQ_INT(0, card.ops->init(&card, &cfg, &opts));
     return card;
 }
 

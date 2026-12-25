@@ -27,8 +27,8 @@ This two-chip arrangement is the design of the SE/30/IIx/IIcx generation — the
 SE/30's wiring is given in [se30.md](../machines/glue/se30.md) §"ADB Subsystem
 Wiring". Later machines folded the transceiver into a single system-management
 microcontroller with its own CPU-visible interface: Egret on the MDU-family
-machines ([egret.md](../machines/mdu/egret.md) §1) and Cuda on the AV machines
-and later ([cuda.md](../machines/av/cuda.md) §1).
+machines ([egret.md](egret.md) §1) and Cuda on the AV machines
+and later ([cuda.md](cuda.md) §1).
 
 ### Architecture Diagram
 
@@ -244,7 +244,7 @@ Bit 7  6  5  4    3  2    1  0
 | Attention | Computer | Long low pulse (800 us) marking start of every command |
 | Sync | Computer | Short high pulse (65 us) following Attention, establishes bit timing |
 | Global Reset | Computer | Bus held low for >= 3.0 ms; all devices reset |
-| Service Request | Device | Device holds bus low for 140-260 us during stop bit to request service |
+| Service Request | Device | Device extends the stop bit, holding the bus low for 300 us +/-30% in all, to request service |
 
 ### Bit Encoding
 
@@ -327,7 +327,10 @@ Each device may have up to 4 registers (0-3), each 2-8 bytes:
 ### Service Request (SRQ)
 
 When a non-active device has data, it asserts SRQ by holding the bus low during the
-stop bit of any transaction (140-260 us beyond normal duration). The transceiver
+stop bit of any transaction: 300 us +/-30% of low time in all (Guide 2e
+Table 8-14, p. 319), lengthening the stop by at least 140 us (p. 318).
+(The Guide's prose on p. 325 gives "140 to 260 us"; that is the range of the
+stop-to-start time in Table 8-14, not the Service Request low time.) The transceiver
 reflects this as VIA1 port B bit 3 going low. The ADB Manager then polls each device
 with Talk R0 until it finds the requester.
 
@@ -395,8 +398,8 @@ model gets it wrong).
 #### Bit 13 is taken from the `$00` form only
 
 `adb_device_t` carries `srq_enabled` as real per-device state, set at reset
-and written by **Listen R3 with handler `$00`** — the form Guide 2e
-`:7810-7812` names: *"To disable a device's ability to send a Service
+and written by **Listen R3 with handler `$00`** — the form the *Guide to the
+Macintosh Family Hardware*, 2nd ed., p. 326 names: *"To disable a device's ability to send a Service
 Request signal, set bit 13 in register 3 to 0 by using a Listen Register 3
 command with a Device Handler ID of `$00`… To enable the Service Request
 ability, set this bit to 1."*
@@ -431,12 +434,14 @@ momentary contact, so it is the only one that can already be down when the machi
 powered on, and the only one whose state a bus reset does not change. Granny Smith
 models both halves of that:
 
-- `adb_reset()` clears every other key but keeps a latched Caps Lock, so Register 2
-  keeps reporting it. Register 2 is the only place the latch is visible *as state*.
-- `kbd_relatch_capslock()` re-reports it as a fresh Register 0 key-down after anything
-  that clears what the keyboard last sent — **a reset and a Flush**. A matrix-scanning
-  keyboard reports changes against its own internal map, and that map is what those
-  events clear, so the next scan sees the still-closed switch as new.
+- `adb_reset()` keeps every key still held — a latched Caps Lock, a finger on a
+  key — so Register 2 keeps reporting the held modifiers. Register 2 is the only
+  place the latch is visible *as state*.
+- `kbd_rereport_held()` re-reports every held key, in the order they went down, as
+  fresh Register 0 key-downs after anything that clears what the keyboard last sent
+  — **a reset and a Flush**. A matrix-scanning keyboard reports changes against its
+  own internal map, and that map is what those events clear, so the next scan sees
+  the still-closed switches as new.
 
 The second half is what makes "latch Caps Lock, then start the machine" reach software
 at all, and the Flush is the easy one to miss: the Mac ROM's ADB init is SendReset →
@@ -451,8 +456,9 @@ tests: Copland's boot blocks pick between the NuKernel loader and an ordinary bo
 
 ### Handler IDs
 
-- Standard Keyboard: `$02` (Apple Standard), `$01` (old)
-- Extended Keyboard: `$02` default, `$03` enables separate right-hand modifier codes
+- Apple Standard Keyboard: `$01`
+- Apple Extended Keyboard: `$02` default; `$03` enables separate right-hand modifier
+  codes
 
 ## Mouse
 
@@ -498,8 +504,7 @@ The deltas are two's complement over however many bits the packet carries
 record: a 4-byte device ID, the resolution in counts per inch (word), the
 device class (`1` = mouse, `2` = trackball, ...) and the number of buttons.
 
-The Cursor Device Manager in the 1992 and later ROMs (`CrsrDev.a`,
-`CrsrDevReInit`) asks each mouse for handler `$04` after every ADB reinit,
+The Cursor Device Manager in the 1992 and later ROMs (`CrsrDevReInit`) asks each mouse for handler `$04` after every ADB reinit,
 confirms with Talk R3, reads Register 1, and from then on decodes the wide
 deltas (`CrsrDevHandleADB`).  A mouse that refuses is tried with `$02`, then
 left at `$01`.  Older ROMs' mouse drivers read two bytes only.
@@ -563,47 +568,28 @@ After startup:
 4. The responding device becomes the new active device
 5. The ROM's ADB VBL task fires every ~30 ticks (~500ms) to check device state
 
-## SE/30 OS-Level Interrupt Handler (FDBShiftInt)
+## SE/30 OS-Level Interrupt Handler
 
-The ROM ADB handler uses a coroutine-style resume mechanism. Each wait routine
-saves its return address to `ShiftIntResume($138(A3))`. When the next SR
-interrupt fires, `FDBShiftInt` jumps directly to that saved address.
+The ROM's ADB shift-register handler (`$40807002` in the `$0178` ROM) works as a coroutine. Each
+step of a transaction ends by saving its continuation address in the ADB globals and returning
+from the interrupt; the next SR interrupt resumes there.
 
-### FDBShiftInt Entry (Coroutine Dispatcher)
+### Entry (coroutine dispatcher)
 
-```
-FDBShiftInt:
-    MOVEA.L  ADBBase,A3             ; A3 → ADB globals (from low-mem $0CF8)
-    MOVEA.L  ShiftIntResume(A3),A0  ; A0 → resume address
-    BTST     #vFDBInt,vBufB(A1)     ; test bit 3 of port B (sets Z flag)
-    JMP      (A0)                   ; jump to resume handler (Z flag preserved)
-```
+On each SR interrupt the handler clears the VIA's SR flag, loads the ADB globals pointer (A3) from
+`$0CF8`, loads the saved continuation, tests port B bit 3 (vADBInt) and jumps to the continuation
+with the Z flag of that test intact:
 
-The resume handler sees the Z flag from `BTST #3`:
-- bit 3 = HIGH → Z=0 → `BNE` branches are taken
-- bit 3 = LOW → Z=1 → `BNE` branches fall through
+- bit 3 = HIGH → Z=0 → the continuation's "not equal" branches are taken
+- bit 3 = LOW → Z=1 → they fall through
 
-### Coroutine Mechanism
+### Coroutine mechanism
 
-Each handler uses `BSR` to "call" a wait routine. The wait routine pops the
-return address from the stack and saves it as `ShiftIntResume`, then does `RTS`
-to return from the ISR. When the next VIA SR interrupt fires, `FDBShiftInt`
-dispatches to the saved address, effectively resuming execution after the `BSR`.
-
-```
-; Caller:
-    BSR.W   @getNextByte        ; "call" — pushes return addr, enters getNextByte
-    ; execution resumes HERE on the next SR interrupt
-    BNE.S   @noSRQ              ; Z flag set by FDBShiftInt's BTST #3
-
-; @getNextByte:
-    MOVE.B  vSR(A1),D0          ; read the byte from VIA shift register
-    MOVE.B  D0,buffer(A3,cnt)   ; store in data buffer
-    ADDQ.B  #1,fDBCnt(A3)       ; increment byte counter
-    EOR.B   D1,vBufB(A1)        ; toggle ST bits (handshake with transceiver)
-    MOVE.L  (A7)+,ShiftIntResume(A3) ; save return addr as resume point
-    RTS                         ; return from ISR
-```
+A step "calls" a wait routine with `BSR`; the wait routine pops that return address, stores it as
+the continuation and returns from the interrupt, so execution resumes after the `BSR` on the next
+SR interrupt. The byte-fetch wait routine also reads the byte from the VIA SR, stores it in the
+reply buffer, increments the byte count and toggles the ST bits on port B (the handshake with the
+transceiver) before it exits.
 
 ### vADBInt (Bit 3) Semantics During Talk Reply
 
@@ -616,22 +602,22 @@ The emulator sets bit 3 via `set_adb_int()`:
 - **Real data byte**: `set_adb_int(true)` → bit 3 = HIGH → "more data"
 - **Dummy end-of-transfer byte**: `set_adb_int(false)` → bit 3 = LOW → "done"
 
-### Key Resume Handlers
+### Continuations in a transaction
 
-| Handler | Set By | Purpose |
-|---------|--------|---------|
-| `@SendExit` | `@sendCmd` | Awaits command byte shift completion |
-| `@waitForInput` | `@SendExit` | Awaits first reply byte; switches ACR to shift-in |
-| `@getNextByte` | `@waitForInput`, self | Reads subsequent reply bytes from SR |
-| `@sendByte` | Listen data phase | Shifts out data bytes to device |
+| Step | Waits for |
+|---------|---------|
+| send command | the command byte's shift-out to complete |
+| first reply byte | the first reply byte; switches the ACR to shift-in |
+| next byte | each following reply byte (repeats) |
+| send byte | each Listen data byte's shift-out |
 
 ### Three-Interrupt Sequence for a 2-Byte Talk Reply
 
-| Interrupt | Bit 3 | Z | Action | fDBCnt |
+| Interrupt | Bit 3 | Z | Action | Byte count (`$163(A3)`) |
 |-----------|-------|---|--------|--------|
 | 1st | 1 (data available) | 0 | Switch to shift-in mode, clear IFR_SR, toggle state; deliver byte 0 | 0 |
 | 2nd | 1 (more data) | 0 | Read byte 0 from SR, deliver byte 1, toggle state | 1 |
-| 3rd | 0 (done) | 1 | Read byte 1, exit fetch loop at `@fetchDone` | 2 |
+| 3rd | 0 (done) | 1 | Read byte 1, leave the fetch loop | 2 |
 
 The third interrupt delivers a dummy byte that is not consumed; bit 3 = 0 signals
 end of data.
@@ -663,20 +649,15 @@ every ~12 ms for the life of the machine, and no transceiver auto-poll at all.
 
 ### Data Replay Phase (Phase 2)
 
-After the completion handler processes received data, the ROM replays processed
+This phase belongs to the RAM-resident ADB manager that System 7.0.1 installs (and to the later
+ROMs, which carry the same code); the `$0178` ROM does not contain it. After the completion handler
+processes received data, the manager replays processed
 data back to the VIA SR using a separate function. This function reads from a
 buffer, writes each byte to VIA SR, and toggles EVEN/ODD on port B:
 
-```
-; Data replay function (ROM $4F466):
-    MOVEA.L  $134(A3),A0         ; buffer pointer
-    MOVE.B   (A0)+,$1400(A1)     ; write byte TO VIA SR
-    MOVE.L   A0,$134(A3)         ; update pointer
-    SUBQ.B   #1,$163(A3)         ; decrement counter
-    EOR.B    D1,(A1)             ; toggle port B state (EVEN↔ODD)
-    MOVE.L   (A7)+,$138(A3)      ; save ShiftIntResume
-    RTS                          ; coroutine exit
-```
+The function at `$4F466` takes the buffer pointer from `$134(A3)`, writes the next byte to the
+VIA SR (`$1400(A1)`), stores the advanced pointer, decrements the count at `$163(A3)`, toggles
+port B with D1 (EVEN↔ODD), saves its continuation at `$138(A3)` and returns from the interrupt.
 
 Two entry points control which ST bits are toggled:
 - Entry at $4F460: `MOVEQ #$10,D1` — toggles ST0 only
@@ -688,31 +669,13 @@ suppress byte delivery scheduling during replay (see `dummy_sent` guard below).
 
 ### State Flow
 
-```
-@sendCmd       → write cmd to SR, set ACR mode 7, transition to CMD
-@SendExit      → coroutine exit; resumes at @waitForInput on next interrupt
-@waitForInput  → switch ACR to shift-in, read SR to clear IFR_SR, toggle state bits
-@getNextByte   → read SR (clears IFR_SR), increment fDBCnt, store byte, toggle state
-@fetchLoop     → repeat until 8 bytes collected or done condition
-@fetchDone     → validate reply, check SRQ, return byte count
-```
-
-### ADB Low-Memory Globals
-
-| Address | Name | Notes |
-|---------|------|-------|
-| `$0CF8` | ADBBase | Pointer to ADB globals block (A3 base) |
-
-Offsets from A3 (ADBBase):
-
-| Offset | Name | Notes |
-|--------|------|-------|
-| `$130(A3)` | fDBCmd | Active device list pointer |
-| `$134(A3)` | Buffer pointer | Used by data replay function |
-| `$138(A3)` | ShiftIntResume | Coroutine resume address for FDBShiftInt |
-| `$15D(A3)` | (flags byte) | Bit 5 = ADB init in progress |
-| `$15E(A3)` | FDBFlag | Bit 0 = fDBQEmpty, Bit 3 = FDBInit |
-| `$163(A3)` | fDBCnt | Data byte counter for fetch/replay |
+1. Send the command: write the command byte to the SR, ACR mode 7, state CMD.
+2. On the command's completion, switch the ACR to shift-in, read the SR to clear the SR flag and
+   toggle the state bits.
+3. For each reply byte: read the SR (clearing the flag), store the byte, increment the count,
+   toggle the state.
+4. Repeat until 8 bytes are collected or bit 3 signals the end.
+5. Check the reply and the SRQ state and complete with the byte count.
 
 ## Auto-Polling (ROM-Driven)
 
@@ -723,32 +686,17 @@ initiates every transaction through VIA port B and the shift register.
 ### How the ROM Drives Auto-Poll
 
 After the boot scan's final Talk R0 completes, the ADB init code calls
-`RunADBRequest`. This function is the core of the auto-poll loop:
+`RunADBRequest`, the core of the auto-poll loop. If an explicit command is queued it runs that;
+otherwise, unless initialisation is still in progress (then it returns and the init code drives
+the commands), it resumes polling by jumping through the hardware-dependent start procedure, which:
 
-```
-RunADBRequest:
-    btst.b  #fDBQEmpty,fDBFlag(a3)    ; explicit commands queued?
-    beq.s   @runFromQueue             ; yes → run queued command
-    moveq.l #0,d2                     ; zero send byte count
-    moveq.l #-1,d3                    ; negative = "resume polling"
-    btst.b  #FDBInit,fDBFlag(a3)      ; still initializing?
-    beq.s   @resumePolling            ; no → resume auto-poll
-    rts                               ; yes → return (init drives commands)
-
-@resumePolling:
-    movea.l StartReqProc(a3),a0       ; get HW-dependent start procedure
-    jmp     (a0)                      ; start the ADB request
-```
-
-`StartReqProc` is a hardware-dependent routine that:
 1. Writes the Talk R0 command byte to VIA SR (in shift-out mode 7)
 2. Transitions port B ST bits to state 0 (CMD)
-3. Sets up `ShiftIntResume` for the first interrupt of the new transaction
+3. Sets up the continuation for the first interrupt of the new transaction
 
-The transaction completes via the normal FDBShiftInt coroutine chain. When
-the response is fully received, `ImplicitRequestDone` processes the data
-(dispatches to the device's completion routine), then calls `RunADBRequest`
-again to start the next poll cycle.
+The transaction completes through the normal coroutine chain. When the response is fully
+received, `ImplicitRequestDone` processes the data (dispatches to the device's completion
+routine), then calls `RunADBRequest` again to start the next poll cycle.
 
 ### Explicit vs Implicit Commands
 
@@ -763,16 +711,11 @@ Explicit commands take priority: if the command queue is non-empty,
 ### SRQ During Auto-Poll
 
 The ROM checks vADBInt (bit 3) after receiving each Talk response to detect
-Service Requests from other devices:
-
-```
-BSR.W   @getNextByte              ; wait for the second byte
-BNE.S   @noSRQ                    ; bit3=HIGH → Z=0 → no SRQ
-BSET    #fDBSRQ,FDBAuFlag(A3)     ; bit3=LOW → SRQ detected
-```
+Service Requests from other devices: after the wait for the second byte, bit 3 HIGH (Z=0) means
+no SRQ; bit 3 LOW sets the SRQ flag (fDBFlag bit 2, `$40807124`).
 
 When SRQ is detected, the ADB Manager polls all devices to find the requester.
-The SRQ check uses the Z flag left by FDBShiftInt's `BTST #3,vBufB(A1)`.
+The SRQ check uses the Z flag left by the entry's test of port B bit 3.
 
 ### Emulator Auto-Poll: Talks Driven by Data, Paced by the Poll Period
 
@@ -813,7 +756,7 @@ For the VIA-side transceiver, `adb_idle_talk_event` is that Talk:
    device to poll — this matches real transceiver behaviour.
 4. **Has-data path**: If `last_poll_addr` device has pending data, prepares a
    Talk R0 reply and fires IFR_SR with bit3=HIGH and a 0xFF wake-up byte in SR.
-   The ROM's `FDBShiftInt` picks up from `ShiftIntResume` and fetches actual
+   The ROM's SR handler picks up from its saved continuation and fetches actual
    reply bytes via EVEN/ODD transitions (starting from `reply_index` 0).
 5. **SRQ path**: If `last_poll_addr` device has no data but another device does,
    fires IFR_SR with bit3=LOW (SRQ). The ROM's SRQ handler then sends explicit
@@ -837,8 +780,8 @@ An earlier iteration attempted to have the GLU proactively deliver data by
 loading bytes into VIA SR and firing IFR_SR via a timer callback, without
 respecting the ROM's transaction state machine. This was incorrect:
 
-1. **ShiftIntResume is invalid between polls**: After a transaction completes,
-   `ShiftIntResume` may point to a handler that expects a specific state. Firing
+1. **The saved continuation is invalid between polls**: After a transaction completes,
+   the saved continuation may point to a handler that expects a specific state. Firing
    IFR_SR asynchronously causes the ROM to jump to an invalid or stale handler.
 
 2. **The ROM still drives the byte-fetch loop**: Even with transceiver-initiated
@@ -857,6 +800,13 @@ respecting the ROM's transaction state machine. This was incorrect:
 | SR shift duration (8 bits) | ~2.64 ms |
 
 ## Emulator Implementation Notes
+
+### Keyboard handler ID
+
+Granny Smith's keyboard answers as `$01` while sending the Extended Keyboard's key
+codes, and adopts `$01` or `$02` from Listen Register 3; it refuses `$03` (it has no
+right-hand modifier codes) and any other ID. Listen Register 2 sets its LED bits,
+which Talk Register 2 reports.
 
 ### Entry Points
 
@@ -979,7 +929,7 @@ Idle devices must timeout so the scan advances to the device with actual data.
 - The ROM switches ACR to shift-in mode (mode 3) in the ISR before reading SR.
 - Reply bytes are delivered via deferred events, not synchronously from the
   port B handler. This ensures the ISR has finished and RTE'd before the next
-  IFR_SR fires. Without this delay, the ROM reads uninitialised `ShiftIntResume`
+  IFR_SR fires. Without this delay, the ROM reads an uninitialised continuation
   pointers.
 - Cancel `adb_shift_complete_deferred` and `adb_deliver_next_byte_deferred`
   in the IDLE handler. When the ROM transitions CMD→IDLE without fetching
@@ -1000,7 +950,7 @@ dummy_sent flag, last_poll_addr.
 ### Known Emulation Issues (BUG Tracker)
 
 **BUG-003** (fixed): Delivering reply bytes synchronously from the port B handler
-caused the ROM to read uninitialised `ShiftIntResume` pointers. Fix: use deferred
+caused the ROM to read uninitialised continuation pointers. Fix: use deferred
 events with realistic ADB bus delays.
 
 **BUG-004** (fixed): The ROM sometimes writes SR while ACR is still in mode 7,
@@ -1065,23 +1015,33 @@ On real ADB, idle devices do not respond (bus timeout). This prevented the ROM's
 SRQ scan from advancing past idle devices to the one with actual data. Fix: added
 `device_has_pending_data()` check; idle devices now return no-reply (timeout).
 
-## Source References
+## ROM and RAM addresses
 
-### ROM Addresses (SE/30 Universal ROM, checksum 0x97221136)
+### ROM addresses (SE/30 ROM `$0178`, checksum $97221136)
 
 | Address | Function |
 |---------|----------|
-| `$40806D80` | ADB_BOOT_INIT — ADB initialization during boot |
-| `$40806DD8` | BTST #5,$15D(A3) — boot scan completion poll loop |
-| `$40806DE0` | JSR after poll loop — likely RunADBRequest call |
-| `$40807002` | ADB_VIA1_SR_HANDLER — shift register interrupt handler |
-| `$4F47E` | FDBShiftInt — ADB ISR entry (loads ShiftIntResume, BTST #3, JMP) |
-| `$4F3A2` | Auto-poll SRQ handler |
-| `$4F3D4` | @sendCommand — sends ADB command byte |
-| `$4F3FA` | @waitForInput — awaits first reply byte |
-| `$4F40C` | @getNextByte — reads subsequent reply bytes |
-| `$4F460` | Data replay entry (D1=$10, toggles ST0 only) |
-| `$4F464` | Data replay entry (D1=$30, toggles both ST bits) |
-| `$4F466` | Data replay body — writes buffer to VIA SR, toggles port B |
-| `$4F48C` | Completion handler — processes received ADB data |
-| `$F7B8` | VIA2 CA1 RAM handler — dispatches slot interrupts via SIQ table |
+| `$40806D80` | ADB initialisation during boot |
+| `$40806DD8` | `BTST #5,$15D(A3)` — boot-scan completion poll loop |
+| `$40806DE0` | the request-run call after the poll loop |
+| `$40807002` | the shift-register interrupt handler (Lvl1DT[2] after a ROM-only boot) |
+| `$408070DA` | sets fDBFlag bit 1, no reply |
+| `$40807100` | jumps through the completion routine at `$134(A3)` |
+| `$40807124` | sets fDBFlag bit 2, SRQ |
+
+### System 7.0.1 RAM-resident handler (observed on a 4 MB SE/30; addresses vary)
+
+After System 7.0.1 boots, Lvl1DT[2] points into RAM; on a 4 MB SE/30 the handler and its
+pieces sit at:
+
+| Address | Function |
+|---------|----------|
+| `$4F47E` | shift-register interrupt entry |
+| `$4F3A2` | auto-poll SRQ handler |
+| `$4F3D4` | sends the ADB command byte |
+| `$4F3FA` | waits for the first reply byte |
+| `$4F40C` | reads the following reply bytes |
+| `$4F460` / `$4F464` | data replay entries (D1 = `$10`: ST0 only; D1 = `$30`: both ST bits) |
+| `$4F466` | data replay body — writes the buffer to the VIA SR, toggles port B |
+| `$4F48C` | completion handler |
+| `$F7B8` | VIA2 CA1 RAM handler — dispatches slot interrupts via the SIQ table |

@@ -173,6 +173,9 @@ void image_obj_release(struct image *img);
 void image_obj_release(struct image *img) {
     if (!img)
         return;
+    for (int i = 0; i < s_n_released; i++)
+        if (s_released[i] == img)
+            return; // two objects named one image: closed once
     if (s_n_released == s_cap_released) {
         int cap = s_cap_released ? s_cap_released * 2 : 8;
         struct image **p = realloc(s_released, (size_t)cap * sizeof *p);
@@ -183,9 +186,6 @@ void image_obj_release(struct image *img) {
         s_released = p;
         s_cap_released = cap;
     }
-    for (int i = 0; i < s_n_released; i++)
-        if (s_released[i] == img)
-            return; // two objects named one image: closed once
     s_released[s_n_released++] = img;
 }
 
@@ -236,10 +236,7 @@ static const object_life_t image_life = {
     .save = image_life_save, .load = image_life_load, .has_block = image_life_has_block, .check = image_life_check};
 
 // The kind names, indexed by image_kind_t (image_kind_name spells them).
-static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = {
-    [IMAGE_KIND_NONE] = "none", [IMAGE_KIND_FLOPPY] = "floppy",   [IMAGE_KIND_HD] = "hd",
-    [IMAGE_KIND_CD] = "cd",     [IMAGE_KIND_PROFILE] = "profile",
-};
+static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = IMAGE_KIND_NAME_LIST;
 
 static DEF_GETTER(image_attr_kind) {
     return val_enum((int)image_get_kind(image_node_image(self)), IMAGE_KIND_NAMES, IMAGE_KIND_COUNT);

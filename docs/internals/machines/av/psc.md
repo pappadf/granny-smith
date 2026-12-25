@@ -26,7 +26,9 @@ but **no read may have side effects**):
   (`$80|bits` sets, `bits` clears); IFR is write-1-to-clear for latched bits
   while level sources re-derive. SInt reads the slot lines **active low**.
   Sources: SCSI on bit 3, the slot/VBL aggregate on bit 1, FDC on bit 5,
-  sound frame on bit 6. This window owns IPL 2.
+  sound frame on bit 6.  Bit 0 is not a source: it reads the SCSI chip's
+  live DREQ, which the SCSI Manager polls as the success signal of a
+  select, and it contributes to neither IER nor the aggregate. This window owns IPL 2.
 - **Level registers L3–L6** (`$130`/`$140`/`$150`/`$160` IR + `+$4` IER),
   byte-wide, sense-bit enables, IR write-back-to-clear for latched bits.
   Bit 7 of an IR reads as the OR of everything pending on that level.

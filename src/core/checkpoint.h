@@ -66,7 +66,7 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 // checkpoint_blocks.h).
 
 // Writing: start the part `name`; what is written next belongs to it, until
-// the next part begins.  A name longer than 31 bytes, or one already written,
+// the next part begins.  A name longer than 63 bytes, or one already written,
 // flags the checkpoint.  Blocks written before any part belong to an
 // unnamed one.
 void checkpoint_part_begin(checkpoint_t *checkpoint, const char *name);
@@ -258,7 +258,7 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 
 // The longest part name (an object path) a checkpoint's index holds, with
 // its NUL.
-#define CHECKPOINT_PART_NAME_MAX 64
+#define CHECKPOINT_PART_NAME_MAX 64 // the index entry's name field (scripts/lib/gscheckpoint.py reads it)
 
 // Read a uint32 count, refusing and flagging the checkpoint when it exceeds
 // `max`.  `what` names the items for the diagnostic ("images", "events").
@@ -357,14 +357,18 @@ bool checkpoint_validate_build_id(const char *filename);
 
 struct class_desc;
 
-// The quick save's publish.  checkpoint_publish_next names the file the
-// next quick save is renamed over at close; the write itself runs on the
-// I/O worker (io/io_worker.h) when there is one, and while it is in flight
-// the quick buffer is the worker's: checkpoint_quick_in_flight says so, a
-// save due meanwhile is skipped, and a caller that must see the
-// file complete (a snapshot, a load, a clear) waits with
-// checkpoint_quick_wait, bounded by that one write.
-void checkpoint_publish_next(const char *final_path);
+// The quick save's publish.  checkpoint_set_publish names, on a quick
+// checkpoint open for writing, the file it is renamed over at close and the
+// callback that hears how the write ended (on the emulator thread: from the
+// I/O worker's completion, or inline before checkpoint_close returns when
+// there is no worker).  The write itself runs on the I/O worker
+// (io/io_worker.h) when there is one, and while it is in flight the quick
+// buffer is the worker's: checkpoint_quick_in_flight says so, a save due
+// meanwhile is skipped, and a caller that must see the file complete (a
+// snapshot, a load, a clear) waits with checkpoint_quick_wait, bounded by
+// that one write.
+typedef void (*checkpoint_published_fn)(bool ok, double ms, const char *error);
+void checkpoint_set_publish(checkpoint_t *cp, const char *final_path, checkpoint_published_fn done);
 bool checkpoint_quick_in_flight(void);
 void checkpoint_quick_wait(void);
 

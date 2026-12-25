@@ -2,7 +2,8 @@
 // Copyright (c) pappadf
 
 // cpu_disasm.c
-// Motorola 68000 instruction disassembler for debugging output.
+// Motorola 68000/68020/68030/68040 (with FPU and PMMU) instruction disassembler
+// for debugging output.
 
 #include "cpu.h"
 #include "cpu_ea.h"
@@ -17,18 +18,14 @@
 
 // Read the word after the opcode at fetch_pos without advancing (a peek)
 static uint16_t disasm_peek_16(uint16_t *fetch_pos) {
-    uint16_t v = fetch_pos[1];
-
-    return v;
+    return fetch_pos[1];
 }
 
 // Read the long after the opcode at fetch_pos without advancing (a peek)
 static uint32_t disasm_peek_32(uint16_t *fetch_pos) {
     // Widen before the shift: a promoted int shifted past its sign bit is
     // undefined for any word at or above $8000.
-    uint32_t v = (uint32_t)fetch_pos[1] << 16 | fetch_pos[2];
-
-    return v;
+    return (uint32_t)fetch_pos[1] << 16 | fetch_pos[2];
 }
 
 static uint16_t disasm_fetch_16(uint16_t **fetch_pos, int offset) {
@@ -117,7 +114,7 @@ static int full_ext_word_count(uint16_t ext) {
 static const char *format_hex_signed(int32_t v) {
     if (v >= 0)
         return tmp_buf_printf("$%X", (int)v);
-    return tmp_buf_printf("-$%X", (int)(-v));
+    return tmp_buf_printf("-$%X", 0u - (uint32_t)v); // unsigned negate: INT32_MIN has no positive int
 }
 
 // Render a 68020+ full extension word EA (mode 6 or mode 7/3).
@@ -342,6 +339,14 @@ static const char *disasm_ea(int size, int mode, int reg, uint16_t **fetch_pos, 
                 // byte is padding and not part of the operand.
                 buf = tmp_buf_printf("#$%X", (int)(pos[0] & 0xFF));
                 pos++;
+            } else if (size == 8 || size == 12) {
+                // FPU double, extended and packed immediates (and FMOVEM.L of
+                // two or three control registers): the words as one hex string
+                if (size == 8)
+                    buf = tmp_buf_printf("#$%04X%04X%04X%04X", pos[0], pos[1], pos[2], pos[3]);
+                else
+                    buf = tmp_buf_printf("#$%04X%04X%04X%04X%04X%04X", pos[0], pos[1], pos[2], pos[3], pos[4], pos[5]);
+                pos += size / 2;
             } else {
                 // Unknown immediate size — return an obvious placeholder so the
                 // disassembler stays alive on malformed input rather than aborting.
@@ -411,8 +416,9 @@ static char *asm_movem(uint16_t opcode, uint16_t mask) {
 
     int i, j;
 
-    static char s[100] = ""; // 100 bytes should be plenty
+    static char s[100]; // 100 bytes should be plenty
     int n = 100;
+    s[0] = 0; // an empty mask prints nothing, not the previous call's list
 
     for (i = 0; i < 16; i++) {
 
@@ -454,22 +460,22 @@ static const char *disasm_pbcc(unsigned c) {
 }
 
 static const char *disasm_fbcc(unsigned c) {
-    static const char *fbcc[32] = {"F",   "EQ",  "OGT",  "OGE", "OLT", "OLE", "OGL", "OR",  "UN",   "UEQ", "UGT",
-                                   "UGE", "ULT", "ULE",  "NE",  "T",   "SF",  "SEQ", "GT",  "GE",   "LT",  "LE",
-                                   "GL",  "GLE", "NGLE", "NGL", "NLE", "NLT", "NGE", "NGT", "SNEQ", "ST"};
+    static const char *fbcc[32] = {"F",   "EQ",  "OGT",  "OGE", "OLT", "OLE", "OGL", "OR",  "UN",  "UEQ", "UGT",
+                                   "UGE", "ULT", "ULE",  "NE",  "T",   "SF",  "SEQ", "GT",  "GE",  "LT",  "LE",
+                                   "GL",  "GLE", "NGLE", "NGL", "NLE", "NLT", "NGE", "NGT", "SNE", "ST"};
 
     return fbcc[c & 0x1F];
 }
 
 static const char *disasm_caches(unsigned c) {
-    static const char *caches[4] = {"NC", "DC", "IC", "DC/IC"};
+    static const char *caches[4] = {"NC", "DC", "IC", "BC"};
     return caches[c & 3];
 }
 
 // format FC specifier from 5-bit PMMU encoding
 static const char *disasm_pmmu_fc(uint16_t fc5) {
     if (fc5 & 0x10)
-        return tmp_buf_printf("#%d", (int)(fc5 & 7));
+        return tmp_buf_printf("#%d", (int)(fc5 & 0xF)); // the 68030's is #0-7, the MC68851's #0-15
     if (fc5 & 0x08)
         return tmp_buf_printf("D%d", (int)(fc5 & 7));
     if (fc5 == 0)
@@ -498,10 +504,10 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
             rname = "TT1";
         else {
             snprintf(buf, cap, "PMMU");
-            *fetch_src += 1;
+            *fetch_src += 2; // the opcode and the extension word
             return;
         }
-        const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
+        const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, (ea_memory & ea_alterable));
         if (rw)
             snprintf(buf, cap, "%s\t%s,%s", mnem, rname, ea);
         else
@@ -550,7 +556,7 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
             snprintf(buf, cap, "PVALID\t%s,%s", src, ea);
         } else {
             snprintf(buf, cap, "PMMU");
-            *fetch_src += 1;
+            *fetch_src += 2; // the opcode and the extension word
         }
         break;
     }
@@ -562,11 +568,16 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
         const char *rname;
         // TC, the MC68851's DRP, SRP, CRP, then the 851's CAL, VAL, SCC, AC
         static const char *const pregs[8] = {"TC", "DRP", "SRP", "CRP", "CAL", "VAL", "SCC", "AC"};
-        // Operand sizes for an immediate source; SRP and CRP keep the listing
-        // the 68030 corpus (disasm.txt) was generated with.
-        static const uint8_t psize[8] = {4, 8, 4, 4, 1, 1, 1, 2};
         rname = pregs[preg & 7u];
-        const char *ea = disasm_ea(psize[preg & 7u], ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
+        // Memory alterable (the manual says control alterable, but a 68030
+        // runs PMOVE TC,(A7)+, see cpu_68030.c); the MC68851 also moves TC, CAL, VAL,
+        // SCC and AC to and from Dn/An (the root pointers are 64-bit).  The
+        // disassembler has no CPU model, so it lists the 851's register-direct
+        // forms for both (on a 68030 they are F-line encodings).
+        ea_mode_t modes = ea_memory & ea_alterable;
+        if (preg == 0 || preg >= 4)
+            modes |= ea_dn | ea_an;
+        const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, modes);
         if (rw)
             snprintf(buf, cap, "%s\t%s,%s", mnem, rname, ea);
         else
@@ -581,7 +592,7 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
                             : x.sel == 4 ? tmp_buf_printf("BAD%u", num)
                             : x.sel == 5 ? tmp_buf_printf("BAC%u", num)
                                          : "MMUSR";
-        const char *ea = disasm_ea(2, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
+        const char *ea = disasm_ea(2, ea_m, ea_r, fetch_src, 1, (ea_memory & ea_alterable));
         if (rw)
             snprintf(buf, cap, "PMOVE\t%s,%s", rname, ea);
         else
@@ -609,11 +620,11 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
             break;
         }
         snprintf(buf, cap, "PMMU");
-        *fetch_src += 1;
+        *fetch_src += 2; // the opcode and the extension word
         break;
     default:
         snprintf(buf, cap, "PMMU");
-        *fetch_src += 1;
+        *fetch_src += 2; // the opcode and the extension word
         break;
     }
 }
@@ -630,7 +641,8 @@ static bool disasm_pmmu_sccdbcc(uint16_t opcode, uint16_t ext, char *buf, size_t
         // PDBcc Dn,<displacement>
         int16_t disp = (int16_t)(*fetch_src)[2];
         *fetch_src += 3;
-        snprintf(buf, cap, "PDB%s\t%s,%s", pcc, dn[ea_r], format_pc_displacement(disp + 2));
+        // relative to the displacement word, instruction + 4 (as the executor)
+        snprintf(buf, cap, "PDB%s\t%s,%s", pcc, dn[ea_r], format_pc_displacement(disp + 4));
     } else if (ea_m == 7 && ea_r == 2) {
         // PTRAPcc.W #<data>
         uint16_t data = (*fetch_src)[2];
@@ -730,6 +742,39 @@ static const char *disasm_fpu_opname(unsigned op) {
         return "FCMP";
     case 0x3A:
         return "FTST";
+    // The 68040's single- and double-rounded forms
+    case 0x40:
+        return "FSMOVE";
+    case 0x44:
+        return "FDMOVE";
+    case 0x41:
+        return "FSSQRT";
+    case 0x45:
+        return "FDSQRT";
+    case 0x58:
+        return "FSABS";
+    case 0x5C:
+        return "FDABS";
+    case 0x5A:
+        return "FSNEG";
+    case 0x5E:
+        return "FDNEG";
+    case 0x60:
+        return "FSDIV";
+    case 0x64:
+        return "FDDIV";
+    case 0x62:
+        return "FSADD";
+    case 0x66:
+        return "FDADD";
+    case 0x63:
+        return "FSMUL";
+    case 0x67:
+        return "FDMUL";
+    case 0x68:
+        return "FSSUB";
+    case 0x6C:
+        return "FDSUB";
     default:
         if (op >= 0x30 && op <= 0x37)
             return "FSINCOS";
@@ -737,16 +782,16 @@ static const char *disasm_fpu_opname(unsigned op) {
     }
 }
 
-// FPU source format suffix
+// FPU format suffix; 7 is packed with a dynamic k-factor (FMOVE.P out only)
 static const char *disasm_fpu_fmt(unsigned f) {
-    static const char *fmts[] = {"L", "S", "X", "P", "W", "D", "B"};
-    return f < 7 ? fmts[f] : "?";
+    static const char *fmts[] = {"L", "S", "X", "P", "W", "D", "B", "P"};
+    return fmts[f & 7];
 }
 
-// FPU format → EA byte size (clamped to values disasm_ea can handle)
+// FPU format → operand size in bytes (what an immediate source occupies)
 static int disasm_fpu_ea_size(unsigned f) {
-    static const int sizes[] = {4, 4, 4, 4, 2, 4, 2};
-    return f < 7 ? sizes[f] : 4;
+    static const int sizes[] = {4, 4, 12, 12, 2, 8, 1, 12};
+    return sizes[f & 7];
 }
 
 // Format FPU data register list from 8-bit mask (bit 7 = FP0)
@@ -780,6 +825,13 @@ static void disasm_fpu_general(uint16_t opcode, uint16_t ext, char *buf, size_t 
     unsigned ea_m = (opcode >> 3) & 7u;
     unsigned ea_r = opcode & 7u;
 
+    // FSINCOS writes the cosine to FPc (opmode bits 2:0) and the sine to FPs
+    char dst_buf[16];
+    if (fp_op >= 0x30 && fp_op <= 0x37)
+        snprintf(dst_buf, sizeof dst_buf, "FP%u:FP%u", fp_op & 7u, dst_reg);
+    else
+        snprintf(dst_buf, sizeof dst_buf, "FP%u", dst_reg);
+
     switch (top3) {
     case 0: { // reg-to-reg: FOP.X FPs,FPd
         const char *name = disasm_fpu_opname(fp_op);
@@ -791,16 +843,16 @@ static void disasm_fpu_general(uint16_t opcode, uint16_t ext, char *buf, size_t 
         if (fp_op == 0x3A) // FTST — single operand
             snprintf(buf, cap, "%s\tFP%d", name, src_spec);
         else
-            snprintf(buf, cap, "%s\tFP%d,FP%d", name, src_spec, dst_reg);
+            snprintf(buf, cap, "%s\tFP%d,%s", name, src_spec, dst_buf);
         *fetch_src += 2;
         break;
     }
-    case 1: { // FMOVECR: load ROM constant
-        snprintf(buf, cap, "FMOVECR\t#$%02X,FP%d", fp_op, dst_reg);
-        *fetch_src += 2;
-        break;
-    }
-    case 2: { // EA-to-register: FOP.fmt <ea>,FPd
+    case 2: { // EA-to-register: FOP.fmt <ea>,FPd; source specifier 7 is FMOVECR
+        if (src_spec == 7) {
+            snprintf(buf, cap, "FMOVECR\t#$%02X,FP%d", fp_op, dst_reg);
+            *fetch_src += 2;
+            break;
+        }
         const char *name = disasm_fpu_opname(fp_op);
         const char *fmt = disasm_fpu_fmt(src_spec);
         int sz = disasm_fpu_ea_size(src_spec);
@@ -812,20 +864,26 @@ static void disasm_fpu_general(uint16_t opcode, uint16_t ext, char *buf, size_t 
         if (fp_op == 0x3A)
             snprintf(buf, cap, "%s.%s\t%s", name, fmt, ea);
         else
-            snprintf(buf, cap, "%s.%s\t%s,FP%d", name, fmt, ea, dst_reg);
+            snprintf(buf, cap, "%s.%s\t%s,%s", name, fmt, ea, dst_buf);
         break;
     }
-    case 3: { // FMOVE FPn → <ea>
+    case 3: { // FMOVE FPn → <ea>; packed takes a static (3) or dynamic (7) k-factor
         const char *fmt = disasm_fpu_fmt(src_spec);
         int sz = disasm_fpu_ea_size(src_spec);
         const char *ea = disasm_ea(sz, ea_m, ea_r, fetch_src, 1, ea_alterable);
-        snprintf(buf, cap, "FMOVE.%s\tFP%d,%s", fmt, dst_reg, ea);
+        if (src_spec == 3)
+            snprintf(buf, cap, "FMOVE.P\tFP%d,%s{#%d}", dst_reg, ea, (int)(int8_t)(uint8_t)(fp_op << 1) >> 1);
+        else if (src_spec == 7)
+            snprintf(buf, cap, "FMOVE.P\tFP%d,%s{D%u}", dst_reg, ea, (fp_op >> 4) & 7u);
+        else
+            snprintf(buf, cap, "FMOVE.%s\tFP%d,%s", fmt, dst_reg, ea);
         break;
     }
     case 4:
     case 5: { // FMOVEM control registers
         const char *crlist = disasm_fpu_crlist(src_spec);
-        const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, ea_any);
+        unsigned count = ((src_spec >> 2) & 1u) + ((src_spec >> 1) & 1u) + (src_spec & 1u);
+        const char *ea = disasm_ea(4 * (int)(count ? count : 1), ea_m, ea_r, fetch_src, 1, ea_any);
         if (top3 == 5) // CR → EA (save)
             snprintf(buf, cap, "FMOVEM.L\t%s,%s", crlist, ea);
         else // EA → CR (restore)
@@ -834,16 +892,21 @@ static void disasm_fpu_general(uint16_t opcode, uint16_t ext, char *buf, size_t 
     }
     case 6:
     case 7: { // FMOVEM data registers: dr (bit 13): 0 = mem→reg (restore), 1 = reg→mem (save)
-        uint8_t mask = (uint8_t)(ext & 0xFF);
-        // -(An) uses a reversed register list (bit i = FPi); all other modes use bit 7 = FP0
-        if (ea_m == 4) {
-            uint8_t rev = 0;
-            for (int i = 0; i < 8; i++)
-                if (mask & (1 << i))
-                    rev |= (uint8_t)(1 << (7 - i));
-            mask = rev;
+        const char *regs;
+        if (ext & 0x0800) {
+            regs = dn[(ext >> 4) & 7u]; // dynamic list: the mask is in Dn
+        } else {
+            uint8_t mask = (uint8_t)(ext & 0xFF);
+            // -(An) uses a reversed register list (bit i = FPi); all other modes use bit 7 = FP0
+            if (ea_m == 4) {
+                uint8_t rev = 0;
+                for (int i = 0; i < 8; i++)
+                    if (mask & (1 << i))
+                        rev |= (uint8_t)(1 << (7 - i));
+                mask = rev;
+            }
+            regs = disasm_fpu_reglist(mask);
         }
-        const char *regs = disasm_fpu_reglist(mask);
         const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1,
                                    top3 == 7 ? ((ea_control | ea_min_an) & ea_alterable) : (ea_control | ea_an_plus));
         if (top3 == 7) // reg → mem (save)
@@ -852,7 +915,7 @@ static void disasm_fpu_general(uint16_t opcode, uint16_t ext, char *buf, size_t 
             snprintf(buf, cap, "FMOVEM.X\t%s,%s", ea, regs);
         break;
     }
-    default:
+    default: // class 001 is no instruction
         snprintf(buf, cap, "FPU\t$%04X", (unsigned)ext);
         *fetch_src += 2;
         break;
@@ -870,7 +933,8 @@ static void disasm_fpu_sccdbcc(uint16_t opcode, uint16_t ext, char *buf, size_t 
         // FDBcc Dn,<displacement>
         int16_t disp = (int16_t)(*fetch_src)[2];
         *fetch_src += 3;
-        snprintf(buf, cap, "FDB%s\t%s,%s", fcc, dn[ea_r], format_pc_displacement(disp + 2));
+        // relative to the displacement word, instruction + 4 (as the executor)
+        snprintf(buf, cap, "FDB%s\t%s,%s", fcc, dn[ea_r], format_pc_displacement(disp + 4));
     } else if (ea_m == 7 && ea_r == 2) {
         // FTRAPcc.W #<data>
         uint16_t data = (*fetch_src)[2];
@@ -890,6 +954,29 @@ static void disasm_fpu_sccdbcc(uint16_t opcode, uint16_t ext, char *buf, size_t 
         const char *ea = disasm_ea(1, ea_m, ea_r, fetch_src, 1, ea_alterable & ea_data);
         snprintf(buf, cap, "FS%s\t%s", fcc, ea);
     }
+}
+
+// CAS2's memory pointer Rn from one of its extension words: D/A in bit 15,
+// the register in bits 14:12 (an address register, normally)
+static const char *cas2_rn(uint32_t ext) {
+    return (ext & 0x8000u) ? an[(ext >> 12) & 7] : dn[(ext >> 12) & 7];
+}
+
+// MULx.L / DIVx.L: one decode leaf each; the extension word selects signed
+// (bit 11) and the 64-bit form (bit 10).  MULx.L <ea>,Dl or <ea>,Dh:Dl;
+// DIVx.L <ea>,Dq, DIVxL.L <ea>,Dr:Dq (32-bit, Dr != Dq) or <ea>,Dr:Dq (64-bit).
+static void disasm_muldiv_l(char *buf, size_t cap, bool div, uint16_t ext, const char *ea) {
+    char s = (ext & 0x0800) ? 'S' : 'U';
+    const char *dq = dn[(ext >> 12) & 7], *dr = dn[ext & 7];
+    bool wide = (ext & 0x0400) != 0;
+    if (!div)
+        snprintf(buf, cap, wide ? "MUL%c.L\t%s,%s:%s" : "MUL%c.L\t%s,%s%s", s, ea, wide ? dr : "", dq);
+    else if (wide)
+        snprintf(buf, cap, "DIV%c.L\t%s,%s:%s", s, ea, dr, dq);
+    else if ((ext & 7) != ((ext >> 12) & 7))
+        snprintf(buf, cap, "DIV%cL.L\t%s,%s:%s", s, ea, dr, dq);
+    else
+        snprintf(buf, cap, "DIV%c.L\t%s,%s", s, ea, dq);
 }
 
 #define DISASM
@@ -963,19 +1050,14 @@ static void disasm_atrap(uint16_t opcode, char *buf, size_t cap) {
 #define AN an[opcode >> 9 & 7]
 
 #define DC dn[EXT_WORD & 7]
-#define DR dn[EXT_WORD & 7]
-#define DH dn[EXT_WORD & 7]
 #define DU dn[EXT_WORD >> 6 & 7]
 
 #define DC1 dn[EXT_LONG >> 16 & 7]
 #define DU1 dn[EXT_LONG >> 22 & 7]
-#define RN1 dn[EXT_LONG >> 28 & 7]
+#define RN1 cas2_rn((uint32_t)EXT_LONG >> 16)
 #define DC2 dn[EXT_LONG & 7]
 #define DU2 dn[EXT_LONG >> 6 & 7]
-#define RN2 dn[DST_LONG >> 12 & 7]
-
-#define DQ dn[ext_word >> 12 & 7]
-#define DL dn[ext_word >> 12 & 7]
+#define RN2 cas2_rn((uint32_t)DST_LONG)
 
 #define SRC_EXT_WORDS(size) ea_words(opcode >> 3 & 7, opcode & 7, size, ext_word)
 
@@ -1111,7 +1193,7 @@ static void disasm_atrap(uint16_t opcode, char *buf, size_t cap) {
 #define OP_CMPA_L_EA_AN       ASM("CMPA.L\t%s,%s", SRC_EA(4, 0, ea_any), AN);
 #define OP_CMPM_W_AY_AX       ASM("CMPM.W\t(%s)+,(%s)+", AY, AX);
 #define OP_DBCC_DN_LABEL      ASM("DB%s\t%s,%s", CC, DY, PC_DISP)
-#define OP_DIVS_L_EA_DR_DQ    ASM("DIVS.L\t%s,%s:%s", SRC_EA(4, 1, ea_data), DR, DQ)
+#define OP_DIVS_L_EA_DR_DQ    disasm_muldiv_l(buf, cap, true, (uint16_t)ext_word, SRC_EA(4, 1, ea_data))
 #define OP_DIVS_W_EA_DN       ASM("DIVS.W\t%s,%s", SRC_EA(2, 0, ea_data), DN)
 #define OP_DIVU_W_EA_DN       ASM("DIVU.W\t%s,%s", SRC_EA(2, 0, ea_data), DN)
 #define OP_EOR_B_DN_EA        ASM("EOR.B\t%s,%s", DN, DST_EA(1, 0, (ea_data & ea_alterable)));
@@ -1191,7 +1273,7 @@ static void disasm_atrap(uint16_t opcode, char *buf, size_t cap) {
 #define OP_MOVES_L_RN_EA    ASM("MOVES.L\t%s,%s", RN, DST_EA(4, 1, (ea_memory & ea_alterable)))
 #define OP_MOVES_W_EA_RN    ASM("MOVES.W\t%s,%s", SRC_EA(2, 1, (ea_memory & ea_alterable)), RN)
 #define OP_MOVES_W_RN_EA    ASM("MOVES.W\t%s,%s", RN, DST_EA(2, 1, (ea_memory & ea_alterable)))
-#define OP_MULS_L_EA_DH_DL  ASM("MULS.L\t%s,%s:%s", SRC_EA(4, 1, ea_data), DH, DL)
+#define OP_MULS_L_EA_DH_DL  disasm_muldiv_l(buf, cap, false, (uint16_t)ext_word, SRC_EA(4, 1, ea_data))
 #define OP_MULS_W_EA_DN     ASM("MULS.W\t%s,%s", SRC_EA(2, 0, ea_any), DN)
 #define OP_MULU_W_EA_DN     ASM("MULU.W\t%s,%s", SRC_EA(2, 0, ea_data), DN)
 #define OP_NBCD_B_EA        ASM("NBCD\t%s", DST_EA(1, 0, (ea_data & ea_alterable)))

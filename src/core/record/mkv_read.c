@@ -18,6 +18,8 @@
 
 #include "mkv_read.h"
 
+#include "mkv_ids.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,42 +29,6 @@
 // ============================================================================
 // Constants and macros
 // ============================================================================
-
-#define ID_EBML              0x1A45DFA3u
-#define ID_DOCTYPE           0x4282u
-#define ID_DOCTYPE_READ_VER  0x4285u
-#define ID_SEGMENT           0x18538067u
-#define ID_INFO              0x1549A966u
-#define ID_TIMESTAMP_SCALE   0x2AD7B1u
-#define ID_DURATION          0x4489u
-#define ID_TRACKS            0x1654AE6Bu
-#define ID_TRACK_ENTRY       0xAEu
-#define ID_TRACK_NUMBER      0xD7u
-#define ID_TRACK_TYPE        0x83u
-#define ID_CODEC_ID          0x86u
-#define ID_CODEC_PRIVATE     0x63A2u
-#define ID_DEFAULT_DURATION  0x23E383u
-#define ID_VIDEO             0xE0u
-#define ID_PIXEL_WIDTH       0xB0u
-#define ID_PIXEL_HEIGHT      0xBAu
-#define ID_DISPLAY_WIDTH     0x54B0u
-#define ID_DISPLAY_HEIGHT    0x54BAu
-#define ID_AUDIO             0xE1u
-#define ID_SAMPLING_FREQ     0xB5u
-#define ID_CHANNELS          0x9Fu
-#define ID_BIT_DEPTH         0x6264u
-#define ID_CLUSTER           0x1F43B675u
-#define ID_CLUSTER_TIMESTAMP 0xE7u
-#define ID_SIMPLE_BLOCK      0xA3u
-#define ID_BLOCK_GROUP       0xA0u
-#define ID_BLOCK             0xA1u
-#define ID_REFERENCE_BLOCK   0xFBu
-#define ID_CUES              0x1C53BB6Bu
-#define ID_CUE_POINT         0xBBu
-#define ID_CUE_TIME          0xB3u
-#define ID_CUE_TRACK_POS     0xB7u
-#define ID_CUE_TRACK         0xF7u
-#define ID_CUE_CLUSTER_POS   0xF1u
 
 #define MKV_DEFAULT_SCALE 1000000u // TimestampScale when Info does not say
 #define MKV_HEADER_MAX    (1u << 20) // the most an Info, Tracks or EBML header may hold
@@ -120,6 +86,20 @@ static int vint(const uint8_t *p, size_t end, size_t *at, bool keep_marker, int 
     *v = x;
     *at += (size_t)len;
     return 0;
+}
+
+// Whether the variable-length integer starting at p[at] (of at most
+// `max_len` bytes) is valid as far as p[..n) shows: its first byte, when
+// present, has a marker bit within max_len.  True when nothing is there yet.
+static bool vint_could_continue(const uint8_t *p, size_t n, size_t at, int max_len) {
+    if (at >= n)
+        return true;
+    if (p[at] == 0)
+        return false;
+    int len = 1;
+    while (!(p[at] & (0x80 >> (len - 1))))
+        len++;
+    return len <= max_len;
 }
 
 // The next element header in p[*at..end): its ID and body size, *at moved
@@ -182,8 +162,18 @@ static int top_header(mkv_reader_t *r, uint32_t *id, uint64_t *size, bool *unkno
         return -EIO;
     size_t at = 0;
     uint64_t i;
-    if (vint(h, n, &at, true, 4, &i, NULL) || vint(h, n, &at, false, 8, size, unknown))
-        return n < sizeof(h) ? -ENODATA : -EINVAL;
+    if (vint(h, n, &at, true, 4, &i, NULL) || vint(h, n, &at, false, 8, size, unknown)) {
+        // Cut off only when the bytes there are a valid start that the end
+        // of the file interrupts: a zero or over-long marker byte is
+        // malformed however many bytes follow (trailing garbage, padding).
+        if (n < sizeof(h) && vint_could_continue(h, n, 0, 4)) {
+            size_t a = 0;
+            if (vint(h, n, &a, true, 4, &i, NULL))
+                return -ENODATA; // the ID itself is cut off
+            return vint_could_continue(h, n, a, 8) ? -ENODATA : -EINVAL;
+        }
+        return -EINVAL;
+    }
     *id = (uint32_t)i;
     *body = r->pos + at;
     return 1;
@@ -277,7 +267,7 @@ static int parse_track_settings(mkv_track_t *t, const uint8_t *p, size_t n) {
         case ID_DISPLAY_HEIGHT:
             t->display_height = be_uint(b, sz);
             break;
-        case ID_SAMPLING_FREQ:
+        case ID_SAMPLING_FREQUENCY:
             t->sampling_frequency = be_float(b, sz);
             break;
         case ID_CHANNELS:
@@ -485,7 +475,17 @@ mkv_reader_t *mkv_read_open_file(FILE *f, int *err) {
             r->pos = r->seg_end;
             break;
         }
-        if (id == ID_INFO || id == ID_TRACKS) {
+        if (id == ID_CUES) {
+            // Cues ahead of the first cluster (mkvmerge, ffmpeg's reserved
+            // index): read them now.  Ones that do not load are no cues.
+            if (size <= MKV_CLUSTER_MAX) {
+                int lrc = 0;
+                uint8_t *cb = load(r, body, size, &lrc);
+                if (cb && parse_cues(r, cb, (size_t)size) != 0)
+                    r->ncues = 0;
+                free(cb);
+            }
+        } else if (id == ID_INFO || id == ID_TRACKS) {
             if (size > MKV_HEADER_MAX)
                 goto fail;
             b = load(r, body, size, &rc);
@@ -558,7 +558,8 @@ int mkv_read_packet(mkv_reader_t *r, mkv_packet_t *p) {
             if (id == ID_CLUSTER_TIMESTAMP) {
                 r->cl_ts = (int64_t)be_uint(b, sz);
             } else if (id == ID_SIMPLE_BLOCK) {
-                return parse_block(r, b, (size_t)sz, true, p) ?: 1;
+                int brc = parse_block(r, b, (size_t)sz, true, p);
+                return brc ? brc : 1;
             } else if (id == ID_BLOCK_GROUP) {
                 // A Block, a keyframe unless it references another.
                 const uint8_t *blk = NULL;
@@ -625,16 +626,95 @@ int mkv_read_packet(mkv_reader_t *r, mkv_packet_t *p) {
             if (push((void **)&r->clusters, &r->nclusters, &r->clusters_cap, sizeof(pos), &pos))
                 return -ENOMEM;
         } else if (id == ID_CUES) {
+            // An index too large or broken to read costs the index, not the
+            // packets: it is then no cues.
             int rc = 0;
             uint8_t *b = size <= MKV_CLUSTER_MAX ? load(r, body, size, &rc) : NULL;
-            if (!b)
-                return rc ? rc : -ENOTSUP;
-            rc = parse_cues(r, b, (size_t)size);
+            if (b && parse_cues(r, b, (size_t)size) != 0)
+                r->ncues = 0;
             free(b);
-            if (rc)
-                return rc;
         }
     }
+}
+
+// The header of the child element at `at` (before `end`): its ID and size,
+// the body's offset in *body.  0, or a negative errno.
+static int child_header(mkv_reader_t *r, uint64_t at, uint64_t end, uint32_t *id, uint64_t *size, uint64_t *body) {
+    uint8_t h[12];
+    size_t n = end - at < sizeof(h) ? (size_t)(end - at) : sizeof(h);
+    if (read_at(r, at, h, n))
+        return -EIO;
+    size_t k = 0;
+    uint64_t i;
+    bool unknown;
+    if (vint(h, n, &k, true, 4, &i, NULL) || vint(h, n, &k, false, 8, size, &unknown) || unknown ||
+        *size > end - (at + k))
+        return -EINVAL;
+    *id = (uint32_t)i;
+    *body = at + k;
+    return 0;
+}
+
+// The track number a block's body at `at` starts with; 0 when unreadable.
+static uint64_t block_track(mkv_reader_t *r, uint64_t at, uint64_t size) {
+    uint8_t b[8];
+    size_t n = size < sizeof(b) ? (size_t)size : sizeof(b), k = 0;
+    uint64_t track = 0;
+    if (read_at(r, at, b, n) || vint(b, n, &k, false, 8, &track, NULL))
+        return 0;
+    return track;
+}
+
+int mkv_read_count(mkv_reader_t *r, uint64_t track_a, uint64_t *n_a, uint64_t track_b, uint64_t *n_b) {
+    *n_a = *n_b = 0;
+    while (!r->done) {
+        uint32_t id;
+        uint64_t size, body;
+        bool unknown;
+        int h = top_header(r, &id, &size, &unknown, &body);
+        if (h <= 0) {
+            r->done = true;
+            r->truncated |= h == -ENODATA;
+            return h == -ENODATA ? 0 : h;
+        }
+        if (unknown)
+            return -ENOTSUP;
+        if (size > r->seg_end - body) {
+            r->done = true; // cut off inside this element, as mkv_read_packet sees it
+            r->truncated = true;
+            return 0;
+        }
+        r->pos = body + size;
+        if (id != ID_CLUSTER)
+            continue;
+        for (uint64_t at = body, end = body + size; at < end;) {
+            uint32_t cid;
+            uint64_t csz, cbody;
+            int rc = child_header(r, at, end, &cid, &csz, &cbody);
+            if (rc)
+                return rc;
+            at = cbody + csz;
+            uint64_t track = 0;
+            if (cid == ID_SIMPLE_BLOCK) {
+                track = block_track(r, cbody, csz);
+            } else if (cid == ID_BLOCK_GROUP) {
+                for (uint64_t g = cbody, gend = cbody + csz; g < gend;) {
+                    uint32_t gid;
+                    uint64_t gsz, gbody;
+                    if ((rc = child_header(r, g, gend, &gid, &gsz, &gbody)) != 0)
+                        return rc;
+                    if (gid == ID_BLOCK)
+                        track = block_track(r, gbody, gsz);
+                    g = gbody + gsz;
+                }
+            }
+            if (track && track == track_a)
+                (*n_a)++;
+            else if (track && track == track_b)
+                (*n_b)++;
+        }
+    }
+    return 0;
 }
 
 bool mkv_read_truncated(const mkv_reader_t *r) {

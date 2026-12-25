@@ -25,7 +25,8 @@
 // offline asset generator applies, so the PlainTalk contract is expressed
 // once, in one language, and the live path and the recorded assets arrive
 // at the guest looking alike.
-// JS is left with capture and rate conversion only.
+// JS is left with capture only: the rate conversion to the Singer's 24 kHz
+// is here too (the resampler below).
 
 #include "audio_out.h" // audio_sat16f
 #include "em.h"
@@ -202,8 +203,13 @@ void em_audio_in_init(void) {
 // The PlainTalk channel model: one-pole darkening y = (1-a)x + a*y'.
 // Calibrated against the recognizer itself:
 // the value must keep the reference voice recognized while moving flat input
-// away from the models' bright edge.  DC gain is unity and the loss at
-// 500 Hz is ~0.1 dB, so the level normaliser's target math is unaffected.
+// away from the models' bright edge.  DC gain is unity and, at 24 kHz, the
+// loss at 500 Hz is ~0.1 dB, so the level normaliser's target math is
+// unaffected.  It is a fixed per-sample coefficient applied at the
+// producer's rate, so at 44.1 or 48 kHz its corner sits about an octave
+// higher and live input reaches the guest ~1-2 dB brighter above 3 kHz than
+// the 24 kHz calibration; the recognizer was measured to accept that as
+// often as the calibrated path, so the constant is kept as tuned.
 #define GS_MIC_CHANNEL_A 0.45f
 
 // Tilt normaliser: band balance is measured around this split, and the
@@ -469,10 +475,11 @@ static void mic_condition(int16_t *s, uint32_t n, uint32_t rate) {
 
 #define GS_RS_TAPS   48 // taps per output sample (even)
 #define GS_RS_PHASES 128 // fractional positions the bank is sampled at
-// Cutoff as a fraction of the lower Nyquist.  0.90 puts 48→24's corner at
-// 10.8 kHz and the stopband inside 12 kHz, which is where it has to be:
-// the guest's own converter is already 3.4 dB down at 9 kHz, so passband
-// spent above ~11 kHz buys nothing and costs stopband.
+// Cutoff as a fraction of the lower Nyquist.  0.90 puts 48→24's corner
+// (-6 dB) at 10.8 kHz; the stopband is not reached until about 13 kHz, so
+// what lies between 12 and 13 kHz folds back to 11-12 kHz attenuated 23-73
+// dB (-23 dB at 12 kHz, -38 dB at 12.5 kHz).  The guest's own converter is
+// already 3.4 dB down at 9 kHz, so passband spent above ~11 kHz buys nothing.
 #define GS_RS_KEEP 0.90
 
 static struct {
@@ -497,8 +504,12 @@ static double rs_i0(double x) {
 }
 
 static void rs_design(uint32_t src, uint32_t dst) {
-    // beta 7.0 is about 72 dB of stopband, which puts every fold-back
-    // under the guest's own 8-bit quantisation floor.
+    // beta 7.0 is about 72 dB of stopband once the transition band is
+    // passed (see GS_RS_KEEP for the fold-back inside it).  The phase is
+    // the nearest of GS_RS_PHASES, not interpolated: at 44.1 -> 24 kHz the
+    // timing error of up to 1/128 sample costs SNR with frequency (about
+    // 70 dB at 1 kHz, 58 dB at 4 kHz, 51 dB at 9 kHz); at 48 -> 24 kHz only
+    // phase 0 is used and there is no such error.
     const double beta = 7.0;
     const int m = GS_RS_TAPS / 2;
     double fc = 0.5 * (dst < src ? (double)dst / (double)src : 1.0) * GS_RS_KEEP;
@@ -594,14 +605,19 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     uint32_t req = atomic_load_explicit(&g_mic.reset_req, memory_order_acquire);
     if (req != atomic_load_explicit(&g_mic.reset_ack, memory_order_relaxed)) {
         rd = wr;
+        // A new capture graph is a new microphone (or rate): the conditioner
+        // re-seeds gain, floor and shelf from its first block (primed is
+        // cleared with the filters' states), and the resampler forgets the
+        // old device's tail.
+        memset(&g_cond, 0, sizeof g_cond);
+        memset(g_rs.hist, 0, sizeof g_rs.hist);
         atomic_store_explicit(&g_mic.rd, rd, memory_order_release);
         atomic_store_explicit(&g_mic.reset_ack, req, memory_order_release);
     }
 
-    // How many producer samples this request consumes.  The browser is
-    // asked for the codec rate, so this is normally 1:1; the ratio covers a
-    // guest that reprograms pSndRate (32/48 kHz) without renegotiating the
-    // capture graph.
+    // How many producer samples this request consumes: the producer runs at
+    // the AudioContext's native rate (44.1 or 48 kHz, almost always), so
+    // this is the ratio the resampler below brings down to the guest's.
     uint64_t need64 = ((uint64_t)frames * producer_rate + rate / 2) / rate;
     uint32_t need = (uint32_t)(need64 > UINT32_MAX ? UINT32_MAX : need64);
 

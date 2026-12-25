@@ -106,8 +106,10 @@ SIDelete:
 	move.l	d4,(a0)                 | driver private pvBase (offset 0)
 
 SIScreen:
-	| boot screen?  MainDevice's gdRefNum names its driving driver.
-	movea.l	MainDevice,a0
+	| boot screen?  Tested, as the original card ROMs test it, on the first
+	| GDevice in the device list (DeviceList, not MainDevice): its gdRefNum
+	| names its driving driver.
+	movea.l	DeviceList,a0
 	move.l	a0,d0
 	beq.s	SIDone
 	move.l	(a0),d0

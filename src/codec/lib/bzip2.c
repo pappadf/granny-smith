@@ -82,7 +82,7 @@ typedef struct {
     uint16_t count[BZ_MAX_CODE_LEN + 1];
     uint16_t offset[BZ_MAX_CODE_LEN + 1];
     uint16_t sorted[BZ_MAX_ALPHA];
-    int min_len, max_len;
+    int max_len;
 } bz_huff_t;
 
 typedef enum { B_STREAM, B_BLOCK, B_EMIT, B_DONE } bz_state_t;
@@ -114,12 +114,9 @@ typedef struct {
 static int huff_build(bz_huff_t *h, const uint8_t *lens, int n) {
     memset(h->count, 0, sizeof(h->count));
     memset(h->fast, 0, sizeof(h->fast));
-    h->min_len = BZ_MAX_CODE_LEN;
     h->max_len = 1;
     for (int i = 0; i < n; i++) {
         h->count[lens[i]]++;
-        if (lens[i] < h->min_len)
-            h->min_len = lens[i];
         if (lens[i] > h->max_len)
             h->max_len = lens[i];
     }
@@ -330,11 +327,7 @@ static int read_block(codec_dec_t *d, bz_t *s) {
 
 // Fold the bytes emitted since the last call into the block CRC.
 static void crc_update(codec_dec_t *d, bz_t *s) {
-    const uint8_t *p;
-    for (size_t n; s->crc_at < d->ring.total; s->crc_at += n) {
-        n = ring_span(&d->ring, s->crc_at, &p);
-        s->crc = codec_crc32_msb(s->crc, p, n);
-    }
+    ring_fold(&d->ring, &s->crc_at, codec_crc32_msb, &s->crc);
 }
 
 // Emit the block's bytes while the ring has room: the transform's walk and

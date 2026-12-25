@@ -316,6 +316,7 @@ codec_dec_t *codec_dec_new(codec_id_t id, const codec_dec_opts_t *o, int *err) {
     d->exact = exact;
     d->check = o->check;
     d->check_value = o->check_value;
+    d->check_sum = o->check_init;
     if (o->in.pull) {
         d->in.pull = o->in.pull;
         d->in.pull_ctx = o->in.ctx;

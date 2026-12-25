@@ -27,6 +27,7 @@
 // hold ',' or ';'.
 
 #include "machine.h"
+#include "machine_config.h"
 
 #include "codec.h"
 #include "declrom.h"
@@ -97,11 +98,6 @@ static int sugar_slot(const hw_profile_t *p, slots_bus_t bus) {
     return 0;
 }
 
-// Copy `src` into a fixed field, failing when it does not fit.
-static bool copy_field(char *dst, size_t size, const char *src) {
-    return snprintf(dst, size, "%s", src) < (int)size;
-}
-
 // Add option key=value to an entry.  False (with *why) when the key repeats
 // or the entry has no room.
 static bool add_option(slot_opts_t *e, const char *key, const char *value, const char **why) {
@@ -114,7 +110,7 @@ static bool add_option(slot_opts_t *e, const char *key, const char *value, const
         return false;
     }
     slot_option_t *o = &e->options[e->n_options];
-    if (!copy_field(o->key, sizeof o->key, key) || !copy_field(o->value, sizeof o->value, value)) {
+    if (!machine_copy_str(o->key, sizeof o->key, key) || !machine_copy_str(o->value, sizeof o->value, value)) {
         *why = "option too long";
         return false;
     }
@@ -135,7 +131,7 @@ static int parse_slot_number(const char *s) {
     if (!isxdigit((unsigned char)*digits))
         return -1;
     long v = strtol(digits, &end, base);
-    if (!end || end == s || *end != '\0' || v <= 0 || v > 255)
+    if (!end || *end != '\0' || v <= 0 || v > 255) // a digit is there: isxdigit above
         return -1;
     return (int)v;
 }
@@ -148,6 +144,19 @@ static char *trim(char *s) {
     while (e > s && (e[-1] == ' ' || e[-1] == '\t'))
         *--e = '\0';
     return s;
+}
+
+// Split one "key=value" field in place, both sides trimmed.  False for a
+// field that is not one: no '=', or an empty key or value -- an empty field
+// included, in every key=value list (slots= and pci_option=).
+static bool split_kv(char *f, const char **key, const char **value) {
+    char *eq = strchr(f, '=');
+    if (!eq)
+        return false;
+    *eq = '\0';
+    *key = trim(f);
+    *value = trim(eq + 1);
+    return **key && **value;
 }
 
 // Parse the slots= spec into `o`.  Every slot named must exist on the model.
@@ -192,7 +201,7 @@ static value_t parse_slots(const hw_profile_t *p, slots_bus_t bus, const char *s
         }
         if (strcmp(card, "none") == 0)
             e->empty = true;
-        else if (!copy_field(e->card, sizeof e->card, card)) {
+        else if (!machine_copy_str(e->card, sizeof e->card, card)) {
             err = val_err("machine.boot: slot %d: card id '%s' is too long", slot, card);
             break;
         }
@@ -201,16 +210,9 @@ static value_t parse_slots(const hw_profile_t *p, slots_bus_t bus, const char *s
             break;
         }
         for (char *f = strsep(&rest, ","); f; f = strsep(&rest, ",")) {
-            f = trim(f);
-            char *feq = strchr(f, '=');
-            if (!feq || feq == f || !feq[1]) {
-                err = val_err("machine.boot: slot %d: '%s' is not key=value", slot, f);
-                break;
-            }
-            *feq = '\0';
-            const char *key = trim(f), *value = trim(feq + 1);
-            if (!*key || !*value) {
-                err = val_err("machine.boot: slot %d: '%s' is not key=value", slot, f);
+            const char *key, *value;
+            if (!split_kv(f, &key, &value)) {
+                err = val_err("machine.boot: slot %d: '%s' is not key=value", slot, trim(f));
                 break;
             }
             bool ok = true;
@@ -229,7 +231,7 @@ static value_t parse_slots(const hw_profile_t *p, slots_bus_t bus, const char *s
             } else if (field == e->rom && strcmp(value, "substitute") == 0)
                 e->substitute = true; // the emulator's substitute ROM, not a file
             else if (field)
-                ok = copy_field(field, field_size, value);
+                ok = machine_copy_str(field, field_size, value);
             else
                 ok = add_option(e, key, value, &why);
             if (!ok) {
@@ -297,19 +299,19 @@ static value_t apply_socket_sugar(const hw_profile_t *p, slots_bus_t bus, const 
         if (existed && (e->card[0] || e->empty))
             return val_err("machine.boot: %s= and slots= both name the card for slot %d",
                            bus == SLOTS_NUBUS ? "video_card" : "pci_card", slot);
-        if (!copy_field(e->card, sizeof e->card, card))
+        if (!machine_copy_str(e->card, sizeof e->card, card))
             return val_err("machine.boot: card id '%s' is too long", card);
     }
     if (doc->video_mode && *doc->video_mode) {
         if (e->video_mode[0])
             return val_err("machine.boot: video_mode= and slots= both set the mode of slot %d", slot);
-        if (!copy_field(e->video_mode, sizeof e->video_mode, doc->video_mode))
+        if (!machine_copy_str(e->video_mode, sizeof e->video_mode, doc->video_mode))
             return val_err("machine.boot: video_mode '%s' is too long", doc->video_mode);
     }
     if (doc->custom_mode && *doc->custom_mode) {
         if (e->custom_mode[0])
             return val_err("machine.boot: custom_mode= and slots= both set the geometry of slot %d", slot);
-        if (!copy_field(e->custom_mode, sizeof e->custom_mode, doc->custom_mode))
+        if (!machine_copy_str(e->custom_mode, sizeof e->custom_mode, doc->custom_mode))
             return val_err("machine.boot: custom_mode '%s' is too long", doc->custom_mode);
     }
     if (doc->pci_option && *doc->pci_option) {
@@ -317,18 +319,15 @@ static value_t apply_socket_sugar(const hw_profile_t *p, slots_bus_t bus, const 
         if (!buf)
             return val_err("machine.boot: out of memory");
         value_t err = val_none();
-        char *save = NULL;
-        for (char *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-            tok = trim(tok);
-            char *eq = strchr(tok, '=');
-            if (!eq || eq == tok || !eq[1]) {
-                err = val_err("machine.boot: pci_option '%s' is not key=value", tok);
+        char *rest = buf;
+        for (char *f = strsep(&rest, ","); f; f = strsep(&rest, ",")) {
+            const char *key, *value, *why = NULL;
+            if (!split_kv(f, &key, &value)) {
+                err = val_err("machine.boot: pci_option '%s' is not key=value", trim(f));
                 break;
             }
-            *eq = '\0';
-            const char *why = NULL;
-            if (!add_option(e, trim(tok), trim(eq + 1), &why)) {
-                err = val_err("machine.boot: pci_option %s: %s", tok, why);
+            if (!add_option(e, key, value, &why)) {
+                err = val_err("machine.boot: pci_option %s: %s", key, why);
                 break;
             }
         }
@@ -339,7 +338,6 @@ static value_t apply_socket_sugar(const hw_profile_t *p, slots_bus_t bus, const 
     return val_none();
 }
 
-// An unknown card id, with the nearest registered spelling when there is one.
 // vrom= / prom=: the file is the ROM of every slot whose card it provides --
 // configured or declared.  A file whose card the machine does not seat, or a
 // vrom= / prom= on a model without that bus, rejects the boot.
@@ -412,7 +410,7 @@ static value_t apply_rom_sugar(const hw_profile_t *p, slots_bus_t bus, const boo
             return val_err("machine.boot: slots= names too many slots");
         if (e->rom[0] || e->substitute)
             continue; // slots= named this slot's ROM itself
-        if (!copy_field(e->rom, sizeof e->rom, path))
+        if (!machine_copy_str(e->rom, sizeof e->rom, path))
             return val_err("machine.boot: ROM path '%s' is too long", path);
     }
     // A ROM is never a card choice: a file for a card no slot holds is a

@@ -63,16 +63,24 @@ are zero.
 
 ### formatByte
 
-This byte echoes the low-level format tag written to the disk media:
+This byte echoes the low-level format tag written to the disk media (the
+format byte of each GCR sector's address field):
 
 | Value  | Meaning                                                                  |
 |--------|--------------------------------------------------------------------------|
-| `0x12` | 400K Macintosh GCR disk                                                  |
+| `0x02` | 400K (single-sided) Macintosh GCR disk, as the Mac formats one           |
+| `0x12` | 400K Macintosh GCR disk, as DiskCopy writes the header                   |
 | `0x22` | 800K Macintosh GCR disk (also used by DiskCopy for non-800K Apple II disks) |
 | `0x24` | 800K Apple II GCR disk                                                   |
 
 DiskCopy is inconsistent about this field for Apple II images. It sometimes
 writes `0x22` for disks that are logically Apple II format.
+
+Both 400K values occur on real Macintosh media, and the Mac's floppy driver
+accepts either (`0x02` and `0x12` both mean a 400K disk; `0x22` 800K, `0x24`
+ProDOS). The header byte and the media byte of one disk can therefore
+differ: DiskCopy writes `0x12` in the header of a 400K disk whose sectors
+may carry `0x02`.
 
 ### magic (private field)
 
@@ -147,11 +155,14 @@ region — all `dataSize` bytes, starting from file offset 84.
 ### Tag Checksum Quirk
 
 The FTN specification states that the tag checksum covers "all the tag data."
-However, DiskCopy actually **skips the first 12 bytes** (sector 0's tags)
-when computing the tag checksum. The checksum is calculated over bytes 12
-through `tagSize - 1` of the tag data region, not from byte 0. This is an
-undocumented implementation detail confirmed by verifying checksums against
-images produced by DiskCopy itself.
+However, DiskCopy actually **skips the first block's tag** (12 bytes on a
+floppy) when computing the tag checksum. The checksum is calculated over
+bytes 12 through `tagSize - 1` of the tag data region, not from byte 0. This
+is an undocumented implementation detail confirmed by verifying checksums
+against images produced by DiskCopy itself. A ProFile image
+([below](#profile-hard-disk-images)) skips its first block's 20-byte tag the
+same way: the tag checksum of a real ProFile image matches only with a
+20-byte skip.
 
 If `tagSize` is zero, `tagChecksum` is zero.
 
@@ -187,7 +198,8 @@ images of the same installed disks, one pair in each order: 3,076 and
 The header fields carry no reliable marker of this variant. `dataSize` is
 the disk's size (19,456 blocks for a 10 MB ProFile, 81,920 for a 40 MB
 one), outside the four floppy sizes; `diskName` and `formatByte` are
-whatever the writing tool chose. What identifies the variant is the
+whatever the writing tool chose, and so is `diskFormat` (a real ProFile
+image carries `0x5D`, outside 0–3). What identifies the variant is the
 geometry: `tagSize` is exactly `dataSize / 512 × 20` and the block count is
 a whole number of 16-block interleave groups. No floppy image matches, since
 floppy tags are 12 bytes or absent.
@@ -200,8 +212,16 @@ A file can be identified as DiskCopy 4.2 by checking:
 2. The `dataSize` field at offset +64 is one of the four expected values
    (409600, 819200, 737280, or 1474560) — or, for a ProFile image, a
    multiple of 16 × 512 with `tagSize` equal to `dataSize / 512 × 20`.
-3. The `diskFormat` byte at offset +80 is in the range 0–3.
-4. Total file size equals `84 + dataSize + tagSize`.
+3. `tagSize` is 0 or one tag per block: `dataSize / 512 × 12` (× 20 for a
+   ProFile image).
+4. The name's length byte (offset 0) is at most 63.
+5. Total file size equals `84 + dataSize + tagSize`.
+
+For a floppy-sized image the `diskFormat` byte at offset +80 is also in the
+range 0–3, but it is no test: a ProFile image carries an arbitrary value
+there. Granny Smith applies checks 1–4, and accepts a file longer than
+`84 + dataSize + tagSize` (some tools pad; it logs the excess) — every
+DiskCopy image in its test corpus is exactly that size.
 
 Optionally, verify the `dataChecksum` against a freshly computed checksum of
 the user data region.

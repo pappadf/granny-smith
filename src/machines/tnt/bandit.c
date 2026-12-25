@@ -3,9 +3,9 @@
 
 // bandit.c
 // Bandit (343S1126), the AR-to-PCI host bridge, and Chaos (343S1155), the
-// same silicon family adapted to the display (VCI) bus.  The 7500 has one
-// Bandit; the 8500/9500 add a second at $F4000000; all three TNT machines
-// carry Chaos at $F0000000.
+// same silicon family adapted to the display (VCI) bus.  The 7500/8500 have
+// one Bandit; the 9500 (and the Network Servers) add a second at
+// $F4000000; the Macintosh TNT machines carry Chaos at $F0000000.
 //
 // This file is the family's PCI BRIDGE ADAPTER: it owns the chipset facts
 // (where the config ports live, how the address latch decodes, which

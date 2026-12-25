@@ -481,23 +481,22 @@ source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err) {
         return NULL;
     }
     m->size = tr.sectors * CM_SECTOR;
-    rc = 0;
+    // Chunk offsets are measured from the data fork, which has to lie in
+    // the file.
+    rc = (tr.data_fork_offset > dsize || tr.data_fork_length > dsize - tr.data_fork_offset) ? -EINVAL : 0;
     for (size_t t = 0; t < map->n_tables && rc == 0; t++) {
         const udif_table_t *tb = &map->tables[t];
         for (size_t j = 0; j < tb->n_chunks && rc == 0; j++) {
             const udif_chunk_t *c = &tb->chunks[j];
             if (c->type == UDIF_CHUNK_COMMENT || c->count == 0)
                 continue;
-            // Absolute position is the table's base plus the chunk's own
-            // sector, which restarts at 0 in every table; checked wrap-safe.
-            if (c->count > tr.sectors || tb->base_sector > tr.sectors - c->count ||
-                c->sector > tr.sectors - c->count - tb->base_sector) {
-                rc = -EINVAL;
+            uint64_t out_sector, in_off;
+            rc = udif_chunk_place(&tr, tb, c, &out_sector, &in_off);
+            if (rc != 0)
                 break;
-            }
-            cm_run_t r = {.out_off = (tb->base_sector + c->sector) * CM_SECTOR,
+            cm_run_t r = {.out_off = out_sector * CM_SECTOR,
                           .out_len = c->count * CM_SECTOR,
-                          .in_off = c->offset,
+                          .in_off = in_off,
                           .in_len = c->length,
                           .type = c->type};
             if (c->type == UDIF_CHUNK_ZERO || c->type == UDIF_CHUNK_IGNORE) {
@@ -603,6 +602,8 @@ static int qcow2_map_l2(cm_src_t *m, const qcow2_header_t *h, const uint8_t *l2,
             continue;
         }
         uint64_t host = e & QCOW2_OFFSET_MASK;
+        if (host & (cluster - 1))
+            return -EINVAL; // a standard cluster's host offset is cluster-aligned
         if (!ext) {
             // Zero flag (v3), or unallocated with no backing file: zeros, the gap.
             if ((h->version >= 3 && (e & QCOW2_L2_ZERO)) || host == 0)

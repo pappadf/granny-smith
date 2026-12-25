@@ -6,9 +6,8 @@
 // card, and docs/reference/hardware/nubus/cards/mac-ii-video-card.md for the
 // hardware.
 //
-// What is modelled, and where it comes from (Apple's TFBDepVideoEqu.a,
-// TFBPrimaryInit.a and TFBDriver.a describe every access the card's own
-// software makes):
+// What is modelled (every access the card's own driver and PrimaryInit
+// make):
 //
 //   * VRAM, 512 KB at the bottom of the window, as plain memory.
 //   * The TFB registers: sixteen bytes, one per long word.  The model keeps
@@ -89,9 +88,9 @@ static const pixel_format_t k_formats[4] = {PIXEL_1BPP_MSB, PIXEL_2BPP_MSB, PIXE
 // sees it, but the RAMDAC is fed the bits the TFB scans out of the inverted
 // array: a d-bit pixel p reaches the Bt453 as ~p, in the top d bits of its
 // 8-bit address with zeros below.  That is the inverse of the mapping the
-// driver uses to address an entry (TFBDriver.a, CvtIndex: the index rotated
-// into the top bits with ones below, then complemented by the bus), so entry
-// i as the driver sets it is the colour of pixel value i.
+// driver uses to address an entry (the index rotated into the top bits with
+// ones below, then complemented by the bus), so entry i as the driver sets
+// it is the colour of pixel value i.
 static void rebuild_display_clut(toby_t *t) {
     unsigned d = 1u << depth_log2(t);
     unsigned n = 1u << d, mask = n - 1u;
@@ -99,6 +98,20 @@ static void rebuild_display_clut(toby_t *t) {
         unsigned chip = ((~p & mask) << (8u - d)) & 0xFFu;
         t->clut[p] = (rgba8_t){t->ramdac[chip][0], t->ramdac[chip][1], t->ramdac[chip][2], 255};
     }
+    t->display.clut_dirty = true;
+}
+
+// One Bt453 entry changed: only the pixel values that reach it change (at
+// depth d, the values p with ~p in the top d bits equal to the entry's
+// address and zeros below -- every value congruent mod 2^d).
+static void update_display_clut(toby_t *t, uint8_t chip) {
+    unsigned d = 1u << depth_log2(t);
+    unsigned mask = (1u << d) - 1u;
+    if (d < 8 && (chip & ((1u << (8u - d)) - 1u)))
+        return; // no pixel value addresses it at this depth
+    unsigned low = ~(unsigned)(chip >> (8u - d)) & mask;
+    for (unsigned p = low; p < 256; p += mask + 1u)
+        t->clut[p] = (rgba8_t){t->ramdac[chip][0], t->ramdac[chip][1], t->ramdac[chip][2], 255};
     t->display.clut_dirty = true;
 }
 
@@ -126,8 +139,7 @@ static void apply_scanout(toby_t *t) {
 
 // A 68020/030 smears a narrow write across the byte lanes it does not drive
 // (a byte on all four, a word on both halves), which is how Apple's driver
-// reaches registers on lane 3 with byte writes at lane 0 (TFBDepVideoEqu.a,
-// <SM2>).  Return the long word as the card sees it on the bus.
+// reaches registers on lane 3 with byte writes at lane 0.  Return the long word as the card sees it on the bus.
 static uint32_t smear(uint32_t val, unsigned size) {
     if (size == 1)
         return (val & 0xFFu) * 0x01010101u;
@@ -145,7 +157,7 @@ static void ramdac_write(toby_t *t, unsigned reg, uint8_t v) {
         uint8_t idx;
         if (ramdac_seq_write(&t->ramdac_seq, v, &idx)) {
             memcpy(t->ramdac[idx], t->ramdac_seq.pending, 3);
-            rebuild_display_clut(t);
+            update_display_clut(t, idx);
         }
         break;
     }
@@ -279,21 +291,23 @@ static const memory_interface_t s_toby_iface = {
 // the slot.  The machine has a small, fixed number of host regions, so not
 // every repeat is mapped -- only those the Mac OS reaches: the window at the
 // slot base (where the 32-bit Slot Manager and A/UX address it), the one at
-// +$900000 (a 24-bit $9xxxxx pointer used as a 32-bit address, as on the
-// JMFB -- see jmfb.c), and the declaration ROM at the slot top -- and at the
-// top of the first megabyte, where a 24-bit $sFFFFF lands ($Fs0FFFFF): the
-// Macintosh II's v1 ROM scans the slots through their 24-bit windows.
+// slot offset $s00000 (the card's 24-bit window, nubus_minor_slot_base: a
+// 24-bit $Fss00000 pointer used as a 32-bit address, as on the JMFB), and the
+// declaration ROM at the slot top -- and at the top of the first megabyte,
+// where a 24-bit $sFFFFF lands ($Fs0FFFFF): the Macintosh II's v1 ROM scans
+// the slots through their 24-bit windows.
 static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     toby_t *t = card->priv;
+    uint32_t minor = nubus_minor_slot_base(card->slot);
     nubus_region_host(rs, "toby_vram", t->vram, t->slot_base, TOBY_VRAM_SIZE, true);
     nubus_region_host(rs, "toby_declrom", t->card->declrom, t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE,
                       TOBY_DECLROM_BUS_SIZE, false);
-    nubus_region_alias(rs, t->slot_base + 0x900000u, t->slot_base);
+    nubus_region_alias(rs, minor, t->slot_base);
     nubus_region_alias(rs, t->slot_base + 0x100000u - TOBY_DECLROM_BUS_SIZE,
                        t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE);
     nubus_region_device(rs, t->slot_base + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE, "TFB regs", &s_toby_iface, t);
-    nubus_region_device(rs, t->slot_base + 0x900000u + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE,
-                        "TFB regs (24-bit alias)", &s_toby_iface, t);
+    nubus_region_device(rs, minor + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE, "TFB regs (24-bit alias)",
+                        &s_toby_iface, t);
 }
 
 // The chip's power-on state: no picture until the driver programs it, the
@@ -415,8 +429,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
         return;
     system_read_checkpoint_data(cp, t->vram, TOBY_VRAM_SIZE);
     checkpoint_load_prefix(cp, t, toby_t);
-    if (t->vint_pending)
-        nubus_assert_irq(card);
+    // The slot line comes back with the card's block (card_slot_load_irq).
     apply_scanout(t);
     t->display.shape_dirty = true;
     t->display.response_dirty = true;

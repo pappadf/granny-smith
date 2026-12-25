@@ -16,11 +16,13 @@
 // for every class with a gate under P.  A process singleton, created at
 // shell init.
 
+#include "core_singletons.h" // log_class_init
 #include "log.h"
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
 #include "value.h"
+#include "vbuf.h"
 #include "watch.h"
 #include "event/event.h"
 
@@ -67,6 +69,7 @@ static struct object *resolve_object(const char *path) {
 typedef struct {
     const char *names[256];
     int n;
+    bool overflow; // a class did not fit
 } class_set_t;
 
 static bool collect_class(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
@@ -80,6 +83,8 @@ static bool collect_class(struct object *o, const member_t *via, const char *pat
             return true;
     if (set->n < (int)(sizeof set->names / sizeof set->names[0]))
         set->names[set->n++] = c->name;
+    else
+        set->overflow = true;
     return true;
 }
 
@@ -108,71 +113,36 @@ static struct object *logging_ancestor(struct object *o) {
 
 // === log.set ===================================================================
 
-// A growing text: log.set's summary, one line per gate it changed
-typedef struct {
-    char *p;
-    size_t len, cap;
-    bool failed; // out of memory: the summary is incomplete
-} summary_t;
-
-// Appends formatted text to the summary
-static void summary_printf(summary_t *t, const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(NULL, 0, fmt, ap);
-    va_end(ap);
-    if (n < 0 || t->failed)
-        return;
-    // Grow to fit the text and its terminator
-    if (t->len + (size_t)n + 1 > t->cap) {
-        size_t cap = t->cap ? t->cap : 256;
-        while (cap < t->len + (size_t)n + 1)
-            cap *= 2;
-        char *p = realloc(t->p, cap);
-        if (!p) {
-            t->failed = true;
-            return;
-        }
-        t->p = p;
-        t->cap = cap;
-    }
-    va_start(ap, fmt);
-    vsnprintf(t->p + t->len, t->cap - t->len, fmt, ap);
-    va_end(ap);
-    t->len += (size_t)n;
-}
-
-// Appends one gate's resolved settings to the summary, a line each
-static void summary_gate(summary_t *t, log_gate_t *g) {
+// Appends one gate's resolved settings to log.set's summary (a vbuf_t), a line each
+static void summary_gate(vbuf_t *t, log_gate_t *g) {
     if (t->len)
-        summary_printf(t, "\n");
-    summary_printf(t, "%s", g->classes[0] ? g->classes[0] : g->name);
+        vbuf_appendf(t, "\n");
+    vbuf_appendf(t, "%s", g->classes[0] ? g->classes[0] : g->name);
     for (int i = 1; i < LOG_GATE_MAX_CLASSES && g->classes[i]; i++)
-        summary_printf(t, ",%s", g->classes[i]);
+        vbuf_appendf(t, ",%s", g->classes[i]);
     static const char *const from[] = {"default", "role", "class"};
-    summary_printf(t, " role=%s level=%d (%s) stdout=%s file=%s format=%s ts=%s pc=%s", g->role ? g->role : "-",
-                   g->level, from[g->origin < 3 ? g->origin : 0], g->to_stdout ? "on" : "off",
-                   g->file_path ? g->file_path : "off", g->jsonl ? "jsonl" : "text", g->timestamp ? "on" : "off",
-                   g->show_pc ? "on" : "off");
+    vbuf_appendf(t, " role=%s level=%d (%s) stdout=%s file=%s format=%s ts=%s pc=%s", g->role ? g->role : "-", g->level,
+                 from[g->origin < 3 ? g->origin : 0], g->to_stdout ? "on" : "off", g->file_path ? g->file_path : "off",
+                 g->jsonl ? "jsonl" : "text", g->timestamp ? "on" : "off", g->show_pc ? "on" : "off");
 }
 
 // log.set's result: the summary as a string (the caller shows it, the
 // terminal by printing it), freed here
-static value_t summary_result(summary_t *t) {
-    value_t r = t->p && !t->failed ? val_str(t->p) : val_none();
-    free(t->p);
+static value_t summary_result(vbuf_t *t) {
+    value_t r = t->p && !t->oom ? val_str(t->p) : val_none();
+    vbuf_free(t);
     return r;
 }
 
 // The role whose gates a summary collects, and the summary
 typedef struct {
     const char *role;
-    summary_t *t;
-} role_summary_t;
+    vbuf_t *t;
+} role_vbuf_t;
 
 // log_foreach_gate callback: summarise the gates whose role matches
 static void summary_role_cb(log_gate_t *g, void *ud) {
-    role_summary_t *rs = ud;
+    role_vbuf_t *rs = ud;
     if (g->role && strcmp(g->role, rs->role) == 0)
         summary_gate(rs->t, g);
 }
@@ -209,15 +179,15 @@ static DEF_METHOD(log_method_set) {
         else {
             char *end = NULL;
             long v = strtol(argv[3].s, &end, 0);
-            if (!*argv[3].s || *end || v < 0 || v > 1000000)
-                return val_err("log.set: level must be a non-negative integer or \"inherit\"");
+            if (!*argv[3].s || *end || v < 0 || v > LOG_LEVEL_ALL)
+                return val_err("log.set: level must be 0..%d or \"inherit\"", LOG_LEVEL_ALL);
             s.level = (int)v;
         }
     } else if (argv[3].kind != VK_NONE) {
         bool ok = false;
         int64_t v = val_as_i64(&argv[3], &ok);
-        if (!ok || v < 0 || v > 1000000)
-            return val_err("log.set: level must be a non-negative integer or \"inherit\"");
+        if (!ok || v < 0 || v > LOG_LEVEL_ALL)
+            return val_err("log.set: level must be 0..%d or \"inherit\"", LOG_LEVEL_ALL);
         s.level = (int)v;
     }
     s.to_stdout = arg_tri(&argv[4]);
@@ -236,7 +206,7 @@ static DEF_METHOD(log_method_set) {
             return val_err("log.set: no class '%s' logs (log.levels all=true lists them)", cls);
         if (log_set_class(cls, &s) != 0)
             return set_error("class", cls, &s);
-        summary_t t = {0};
+        vbuf_t t = {0};
         summary_gate(&t, log_gate_for_class(cls));
         return summary_result(&t);
     }
@@ -245,8 +215,8 @@ static DEF_METHOD(log_method_set) {
             return val_err("log.set: no logging class has role '%s'", role);
         if (log_set_role(role, &s) != 0)
             return set_error("role", role, &s);
-        summary_t t = {0};
-        role_summary_t rs = {role, &t};
+        vbuf_t t = {0};
+        role_vbuf_t rs = {role, &t};
         log_foreach_gate(summary_role_cb, &rs);
         return summary_result(&t);
     }
@@ -264,10 +234,14 @@ static DEF_METHOD(log_method_set) {
         collect_class(up, NULL, NULL, false, true, &set);
     if (set.n == 0)
         return val_err("log.set: no class under '%s' logs", path);
+    // Applying only the classes that fit would silently skip the rest
+    if (set.overflow)
+        return val_err("log.set: more than %d logging classes under '%s'; set a narrower path",
+                       (int)(sizeof set.names / sizeof set.names[0]), path);
     value_t r = apply_classes(&set, &s);
     if (r.kind == VK_ERROR)
         return r;
-    summary_t t = {0};
+    vbuf_t t = {0};
     for (int i = 0; i < set.n; i++)
         summary_gate(&t, log_gate_for_class(set.names[i]));
     return summary_result(&t);
@@ -286,7 +260,7 @@ static const arg_decl_t log_set_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL,
      .doc = "An object path: every class with a gate under it, now"},
     {.name = "level",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_POLY,
      .doc = "Verbosity (0 errors only; 1 warnings; 2 state; 3 per transaction; 4+ detail), or \"inherit\""},
     {.name = "stdout", .kind = VK_BOOL, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Print to the console"},
@@ -316,17 +290,10 @@ static const arg_decl_t log_set_args[] = {
 // Marks every object under a subtree, and the gates of their classes
 static bool mark_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
     (void)via, (void)path, (void)basic, (void)first, (void)ud;
-    object_set_log_mark(o, true);
+    object_set_log_mark(o, log_filter_generation());
     const class_desc_t *c = object_class(o);
     if (c && c->name)
         log_filter_add_gate(log_gate_for_class(c->name));
-    return true;
-}
-
-// Clears every mark in the live tree
-static bool unmark_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
-    (void)via, (void)path, (void)basic, (void)first, (void)ud;
-    object_set_log_mark(o, false);
     return true;
 }
 
@@ -336,15 +303,17 @@ static bool unmark_visit(struct object *o, const member_t *via, const char *path
 static DEF_METHOD(log_method_filter) {
     const char *path = argc > 0 ? arg_str(&argv[0]) : NULL;
     if (!path) {
-        const object_visitor_t v = {.object = unmark_visit};
-        object_walk(object_root(), &v, NULL);
-        log_filter_clear();
+        log_filter_clear(); // a new generation: every mark is void
         out_printf("log filters cleared\n");
         return val_none();
     }
     struct object *start = resolve_object(path);
     if (!start)
         return val_err("log.filter: path '%s' does not resolve", path);
+    // Refuse before marking: a filter that is applied but not listed in
+    // log.levels would be invisible
+    if (log_filter_count() >= LOG_FILTER_MAX)
+        return val_err("log.filter: at most %d filter paths; clear them with log.filter()", LOG_FILTER_MAX);
     const object_visitor_t v = {.object = mark_visit};
     object_walk(start, &v, NULL);
     // An object with no class of its own that logs (a SCSI bay): the class
@@ -381,6 +350,7 @@ static value_t gate_classes(const log_gate_t *g) {
 typedef struct {
     const char *names[LIVE_CLASSES_MAX];
     int n;
+    bool overflow; // a class did not fit: `present` would be wrong
 } live_classes_t;
 
 // object_walk callback: notes the class of each object, once
@@ -390,8 +360,12 @@ static bool live_class_cb(struct object *o, const member_t *via, const char *pat
     (void)basic;
     live_classes_t *lc = ud;
     const class_desc_t *c = object_class(o);
-    if (first && c && c->name && lc->n < LIVE_CLASSES_MAX)
-        lc->names[lc->n++] = c->name;
+    if (first && c && c->name) {
+        if (lc->n < LIVE_CLASSES_MAX)
+            lc->names[lc->n++] = c->name;
+        else
+            lc->overflow = true;
+    }
     return true;
 }
 
@@ -454,8 +428,11 @@ static void role_setting_cb(const log_setting_view_t *s, void *ud) {
 static DEF_METHOD(log_method_levels) {
     static live_classes_t live;
     live.n = 0;
+    live.overflow = false;
     object_visitor_t v = {.object = live_class_cb};
     object_walk(object_root(), &v, &live);
+    if (live.overflow)
+        return val_err("log.levels: more than %d classes in the tree", LIVE_CLASSES_MAX);
     levels_acc_t a = {.all = argc > 0 && argv[0].kind == VK_BOOL && argv[0].b, .live = &live};
     log_foreach_gate(levels_cb, &a);
     roles_acc_t ra = {0};
@@ -652,13 +629,12 @@ static const member_t log_members[] = {
      .examples = EXAMPLES("log.set class=scsi_bus level=3", "log.set path=machine.scsi level=4 stdout=false",
      "log.set role=scsi_controller level=3 file=/opfs/upload/scsi.jsonl format=jsonl", "log.set class=scsi_bus level=inherit file=off"),
      .doc = "Set the level and sinks of a class, a role, or every class under a path: log.set(class=|role=|path=, "
-            "level=, stdout=, file=, format=, ts=, pc=, truncate=)", .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 10, .result = VK_STRING, .fn = log_method_set}},
+            "level=, stdout=, file=, format=, ts=, pc=, truncate=)", .method = {.ui_flags = MM_MUTATE, METHOD_ARGS(log_set_args), .result = VK_STRING, .fn = log_method_set}},
     {.kind = MK_METHOD,
      .name = "filter",
      .examples = EXAMPLES("log.filter machine.scsi.bus.device[0]", "log.filter"),
      .doc = "Limit the classes under a path to records from that subtree (repeatable); no path clears",
-     .method =
-         {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}},
+     .method = {.ui_flags = MM_MUTATE, METHOD_ARGS(log_filter_args), .result = VK_NONE, .fn = log_method_filter}},
     {.kind = MK_METHOD,
      .name = "reset",
      .doc = "Every class and role back to its default level and sinks, and the filters cleared (log.set's and "
@@ -666,7 +642,7 @@ static const member_t log_members[] = {
     {.kind = MK_METHOD,
      .name = "levels",
      .doc = "The gates with a setting or a level above 0 (all=true: every gate; present: the running machine has one), "
-            "the role settings, and the active filters", .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}},
+            "the role settings, and the active filters", .method = {METHOD_ARGS(log_levels_args), .result = VK_MAP, .fn = log_method_levels}},
     {.kind = MK_ATTR,
      .name = "events",
      .doc = "Every declared log event type: class, name, level, kind, template and typed fields",

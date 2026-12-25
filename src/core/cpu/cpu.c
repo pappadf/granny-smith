@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // cpu.c
-// CPU lifecycle, public API, and runtime dispatch for Motorola 68000.
+// CPU lifecycle, public API, and runtime dispatch for the 68000/020/030/040.
 
 #include "cpu_internal.h"
 #include "description.h"
@@ -24,7 +24,6 @@
 #include "status.h"
 #include "system.h"
 #include "system_internal.h" // config_t: the machine a build constructs into
-#include "system_internal.h"
 #include "value.h"
 
 #include <stddef.h>
@@ -185,11 +184,15 @@ void cpu_pd_prop_init(void) {
     }
 }
 
+// The traced instruction was not executed (cpu_internal.h, cpu_sprint.h)
+bool g_trace_cancel = false;
+bool g_trace_armed = false; // a traced sprint is running (cpu_sprint.h)
+
 // === Public Accessors ===
 
-// FPU presence per 68K model (see cpu.h).  An explicit switch so a non-68K
-// cpu_model can never read as "has a 68881/68882" — only the models this
-// module implements answer true.
+// FPU presence per CPU model (see cpu.h): the machine capability, true for
+// the 68K models with a paired or on-chip FPU and for the PowerPC models.
+// An explicit switch, so an unknown model never reads as having one.
 bool cpu_has_fpu(int cpu_model) {
     switch (cpu_model) {
     case CPU_MODEL_68020: // paired 68881/68882
@@ -238,53 +241,37 @@ void cpu_set_pc(cpu_t *restrict cpu, uint32_t value) {
     cpu->pc = value;
 }
 
-// The stack pointers as the programmer sees them.  The active one lives in
-// A7 and its shadow field is stale until the next mode switch saves it, so
-// each accessor reads (or writes) A7 when its stack is the active one.
-static inline bool ssp_is_a7(const cpu_t *cpu) {
-    return cpu->supervisor && !(cpu->m && CPU_IS_020PLUS(cpu));
-}
-static inline bool msp_is_a7(const cpu_t *cpu) {
-    return cpu->supervisor && cpu->m && CPU_IS_020PLUS(cpu);
-}
+// The stack pointers by name: the active one is A7 (cpu_sp_read/write
+// select it from S and M), so these always see and set the live value.
 
 // Get the supervisor (interrupt) stack pointer value
 uint32_t cpu_get_ssp(cpu_t *restrict cpu) {
-    return ssp_is_a7(cpu) ? cpu->a[7] : cpu->ssp;
+    return cpu_sp_read(cpu, CPU_SP_ISP);
 }
 
 // Set the supervisor (interrupt) stack pointer value
 void cpu_set_ssp(cpu_t *restrict cpu, uint32_t value) {
-    if (ssp_is_a7(cpu))
-        cpu->a[7] = value;
-    else
-        cpu->ssp = value;
+    cpu_sp_write(cpu, CPU_SP_ISP, value);
 }
 
-// Get the master stack pointer value (68030)
+// Get the master stack pointer value (68020+)
 uint32_t cpu_get_msp(cpu_t *restrict cpu) {
-    return msp_is_a7(cpu) ? cpu->a[7] : cpu->msp;
+    return cpu_sp_read(cpu, CPU_SP_MSP);
 }
 
-// Set the master stack pointer value (68030)
+// Set the master stack pointer value (68020+)
 void cpu_set_msp(cpu_t *restrict cpu, uint32_t value) {
-    if (msp_is_a7(cpu))
-        cpu->a[7] = value;
-    else
-        cpu->msp = value;
+    cpu_sp_write(cpu, CPU_SP_MSP, value);
 }
 
 // Get the user stack pointer value
 uint32_t cpu_get_usp(cpu_t *restrict cpu) {
-    return cpu->supervisor ? cpu->usp : cpu->a[7];
+    return cpu_sp_read(cpu, CPU_SP_USP);
 }
 
 // Set the user stack pointer value
 void cpu_set_usp(cpu_t *restrict cpu, uint32_t value) {
-    if (cpu->supervisor)
-        cpu->usp = value;
-    else
-        cpu->a[7] = value;
+    cpu_sp_write(cpu, CPU_SP_USP, value);
 }
 
 // Get the interrupt priority level
@@ -470,9 +457,13 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
     // The predecoded executors' id property table (once per process).
     cpu_pd_prop_init();
 
-    // Allocate FPU state for models that carry one (68030 paired 68882,
-    // 68040 on-chip FPU — the same datapath serves both, see fpu.c).
-    if (fpu && cpu_has_fpu(cpu->cpu_model)) {
+    // Allocate FPU state for the 68K models that carry one (68020/68030
+    // paired 68881/68882, 68040 on-chip FPU — the same datapath serves all
+    // three, see fpu.c).  cpu_has_fpu is also true for the PowerPC models,
+    // whose FPU is not this 68881-format state.
+    bool m68k_fpu_model =
+        cpu->cpu_model == CPU_MODEL_68020 || cpu->cpu_model == CPU_MODEL_68030 || cpu->cpu_model == CPU_MODEL_68040;
+    if (fpu && m68k_fpu_model) {
         cpu->fpu = fpu_init();
     }
 
@@ -564,6 +555,10 @@ void cpu_delete(cpu_t *cpu) {
         return;
     if (g_bus_fault_regfile == cpu->d)
         g_bus_fault_regfile = NULL; // set per sprint by cpu_run_sprint
+    // Set at every sprint entry and never cleared: it points at the old
+    // scheduler's sprint counter, which write_sr (a debugger SR write before
+    // the next machine's first sprint) would otherwise write through.
+    g_bus_error_instr_ptr = NULL;
     object_destroy(&cpu->mmu_object);
     object_destroy(&cpu->fpu_object);
     object_destroy(&cpu->cpu_object);
@@ -602,9 +597,28 @@ void cpu_checkpoint(cpu_t *restrict cpu, checkpoint_t *checkpoint) {
     // restore silently resumed against a zeroed FPU, so guest arithmetic came
     // back wrong rather than merely non-deterministic.  fpu_state_t is pure
     // POD (eight 80-bit registers plus four words and a flag), so it rides as
-    // one blob like the 040 MMU above.
-    if (cpu->fpu)
-        system_write_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
+    // one blob like the 040 MMU above.  The struct has padding (six bytes
+    // after every register's exponent, and after the flag) that register
+    // assignments from by-value temporaries leave indeterminate, so the blob
+    // is a field-by-field copy into a zeroed struct: same layout, but every
+    // byte determined by the guest state.
+    if (cpu->fpu) {
+        const fpu_state_t *fpu = (const fpu_state_t *)cpu->fpu;
+        fpu_state_t blob;
+        memset(&blob, 0, sizeof(blob));
+        for (int i = 0; i < 8; i++) {
+            blob.fp[i].exponent = fpu->fp[i].exponent;
+            blob.fp[i].mantissa = fpu->fp[i].mantissa;
+        }
+        blob.fpcr = fpu->fpcr;
+        blob.fpsr = fpu->fpsr;
+        blob.fpiar = fpu->fpiar;
+        blob.pre_exc_mask = fpu->pre_exc_mask;
+        blob.initialized = fpu->initialized;
+        blob.exceptional_operand.exponent = fpu->exceptional_operand.exponent;
+        blob.exceptional_operand.mantissa = fpu->exceptional_operand.mantissa;
+        system_write_checkpoint_data(checkpoint, &blob, sizeof(blob));
+    }
 }
 
 // === Runtime Dispatch ===
@@ -645,7 +659,7 @@ static void cpu_dbgif_set_pc(void *ctx, uint32_t pc) {
 // through the debug memory view (side-effect-free).  Returns bytes consumed.
 static int cpu_dbgif_disasm(void *ctx, uint32_t pc, char *buf, size_t buflen) {
     (void)ctx;
-    uint16_t words[16]; // longest 68K instruction is 10 words; decoder may peek further
+    uint16_t words[16]; // longest 68K instruction is 11 words (68020+); decoder may peek further
     for (int i = 0; i < 16; i++)
         words[i] = memory_debug_read_uint16(pc + (uint32_t)(i * 2));
     return cpu_disasm_n(words, buf, buflen) * 2;
@@ -1284,7 +1298,7 @@ static DEF_GETTER(attr_mmu_mmusr) {
     mmu_state_t *mmu = mmu_from(self);
     if (!mmu)
         return val_err("mmu not present");
-    return val_uint(4, mmu->mmusr);
+    return val_uint(2, mmu->mmusr); // a 16-bit register (MMUSR, the 851's PSR)
 }
 
 static DEF_GETTER(attr_mmu_drp_hi) {
@@ -1373,8 +1387,14 @@ static DEF_METHOD(mmu68k_method_walk) {
 }
 
 // map([start], [end], [supervisor], [fetch], [limit]) -> the mapped runs.
+// The scan steps one page: TC.PS on the 030 PMMU and the 851 (256 bytes to
+// 32 KB; below 4 KB a coarser step would call a run linear when the pages
+// between two samples map elsewhere), 4 KB otherwise (the 040's 4 or 8 KB).
 static DEF_METHOD(mmu68k_method_map) {
-    return debug_mmu_map(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), 1ull << 32, 12, argc, argv);
+    unsigned shift = 12;
+    if (g_mmu && !g_mmu->m040 && TC_PS(g_mmu->tc) >= 8 && TC_PS(g_mmu->tc) < 12)
+        shift = TC_PS(g_mmu->tc);
+    return debug_mmu_map(mmu68k_xlate, NULL, debug_cpu_is_supervisor(), 1ull << 32, shift, argc, argv);
 }
 
 // descriptor formats: the 030's two descriptor sizes; the 040's three table
@@ -1395,9 +1415,12 @@ static int desc_format(int argc, const value_t *argv, const char *const *table, 
     return dflt;
 }
 
-// descriptor(addr, [count], [format]) on the 68030: decode short (4-byte) or
-// long (8-byte) descriptors at a physical address.  A descriptor's own type
-// field says page or table; at the last level a table type means indirect.
+// descriptor(addr, [count], [format]) on the 68030 and the MC68851: decode
+// short (4-byte) or long (8-byte) descriptors at a physical address.  A
+// descriptor's own type field says page or table; at the last level a table
+// type means indirect, whose address is bits 31:2 (`indirect`), where a
+// table's is bits 31:4 (`next`).  On the 851 a page descriptor also carries
+// G and L, and a long one RAL, WAL and SG (MC68851UM 5.1.5.3).
 static DEF_METHOD(mmu030_method_descriptor) {
     if (!g_mmu)
         return val_err("mmu not present");
@@ -1405,6 +1428,7 @@ static DEF_METHOD(mmu030_method_descriptor) {
     uint32_t count = debug_mmu_desc_count(argc, argv);
     bool is_long = desc_format(argc, argv, mmu030_desc_formats, 0) == 1;
     uint32_t ps_mask = (1u << TC_PS(g_mmu->tc)) - 1; // page-address bits below the page size are unused
+    bool m851 = mmu_is_68851(g_mmu);
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (uint32_t i = 0; i < count; i++, addr += is_long ? 8 : 4) {
@@ -1421,20 +1445,31 @@ static DEF_METHOD(mmu030_method_descriptor) {
         if (dt != DESC_DT_INVALID) {
             debug_mmu_put_bool(b, "wp", (hi >> 2) & 1);
             debug_mmu_put_bool(b, "u", (hi >> 3) & 1);
-            if (is_long)
+            if (is_long) {
                 debug_mmu_put_bool(b, "s", (hi >> 8) & 1);
+                // LIMIT and L/U: a long table descriptor and a long
+                // (early-termination) page descriptor both carry them
+                val_map_put(b, "limit", val_uint(4, (hi >> 16) & 0x7FFF));
+                debug_mmu_put_bool(b, "lower_limit", (hi >> 31) & 1);
+                if (m851) {
+                    val_map_put(b, "ral", val_uint(1, (hi >> 13) & 7));
+                    val_map_put(b, "wal", val_uint(1, (hi >> 10) & 7));
+                    debug_mmu_put_bool(b, "sg", (hi >> 9) & 1);
+                }
+            }
         }
         if (dt == DESC_DT_PAGE) {
             debug_mmu_put_bool(b, "m", (hi >> 4) & 1);
             debug_mmu_put_bool(b, "ci", (hi >> 6) & 1);
+            if (m851) {
+                debug_mmu_put_bool(b, "g", (hi >> 7) & 1);
+                debug_mmu_put_bool(b, "l", (hi >> 5) & 1);
+            }
             debug_mmu_put_hex(b, "phys", lo & ~ps_mask & 0xFFFFFFFCu);
         } else if (dt != DESC_DT_INVALID) {
             debug_mmu_put_hex(b, "next", lo & 0xFFFFFFF0u);
+            debug_mmu_put_hex(b, "indirect", lo & 0xFFFFFFFCu);
             val_map_put(b, "next_format", val_str(dt == DESC_DT_TABLE8 ? "long" : "short"));
-            if (is_long) {
-                val_map_put(b, "limit", val_uint(4, (hi >> 16) & 0x7FFF));
-                debug_mmu_put_bool(b, "lower_limit", (hi >> 31) & 1);
-            }
         }
         val_list_push(&items, &len, &cap, val_map_finish(b));
     }
@@ -1640,7 +1675,11 @@ static const member_t mmu_members[] = {
 // The PMMU's registers as its block, in canonical order, for both
 // directions.  tlb_was_enabled drives mmu_invalidate_tlb's disabled ->
 // disabled early-out, so a restored machine starts from the saved transition
-// state.
+// state.  The ATC block cache and the instruction-cache hold are guest
+// state too: guests rely on ATC residency across a table change (A/UX 3.0.1
+// boot) and on the hold across PMOVE TC (the V8-family ROMs), so a
+// checkpoint taken inside either window must carry them.  The per-page SoA
+// fill is not carried: it refills from the tables.
 #define MMU030_CP_FIELDS(OP, cp, mmu)                                                                                  \
     CP_FIELD(OP, cp, (mmu)->tc);                                                                                       \
     CP_FIELD(OP, cp, (mmu)->crp);                                                                                      \
@@ -1649,7 +1688,14 @@ static const member_t mmu_members[] = {
     CP_FIELD(OP, cp, (mmu)->tt1);                                                                                      \
     CP_FIELD(OP, cp, (mmu)->mmusr);                                                                                    \
     CP_FIELD(OP, cp, (mmu)->enabled);                                                                                  \
-    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled)
+    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled);                                                                          \
+    CP_ARRAY(OP, cp, (mmu)->atc);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->atc_next);                                                                                 \
+    CP_FIELD(OP, cp, (mmu)->icache_hold);                                                                              \
+    CP_FIELD(OP, cp, (mmu)->icache_hold_pc);                                                                           \
+    CP_FIELD(OP, cp, (mmu)->icache_hold_log);                                                                          \
+    CP_FIELD(OP, cp, (mmu)->icache_hold_phys);                                                                         \
+    CP_FIELD(OP, cp, (mmu)->last_user_crp)
 
 // The MC68851's own registers (mmu.h), after the shared block: only an 851
 // carries them (the model is a construction fact, the same on both sides of
@@ -1680,6 +1726,11 @@ static void pmmu_life_load(void *self, checkpoint_t *cp) {
     if (mmu_is_68851(mmu)) {
         MMU851_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
     }
+    // A checkpoint is a user-supplied file: the cursor indexes the ATC.
+    if (mmu->atc_next < 0 || mmu->atc_next >= ATC_BLOCKS)
+        mmu->atc_next = 0;
+    if (mmu->icache_hold > 2)
+        mmu->icache_hold = 0;
 }
 static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_life_load};
 

@@ -202,6 +202,10 @@ value_t parse_integer_literal(const char **p) {
     // error: 99999999999999999999 silently read as UINT64_MAX.
     if (errno == ERANGE)
         return val_err("integer literal out of range");
+    // `-5u`: an unsigned literal has no sign.  Dropping it read the
+    // magnitude back as a different value.
+    if (negative && force_unsigned)
+        return val_err("a negative literal cannot be unsigned");
     *p = q;
 
     if (force_unsigned || (!force_signed && !negative)) {
@@ -276,6 +280,9 @@ static value_t parse_float_literal(const char **p) {
             q++;
             if (*q == '+' || *q == '-')
                 q++;
+            // An exponent needs a digit: `1e` and `1e+` are not 1.0
+            if (!isdigit((unsigned char)*q))
+                return val_err("malformed float literal (exponent has no digits)");
             while (isdigit((unsigned char)*q))
                 q++;
         }
@@ -415,6 +422,19 @@ static value_t parse_literal(const char **p, const char *const *enum_table, size
                     n = (long long)val_as_i64(&nv, NULL);
                 value_free(&nv);
                 if (have_n && n > 0 && n <= 16) {
+                    // The value must fit in N bytes (a negative one as
+                    // two's complement): `0x12345:1` is refused, not cut
+                    // to 0x45
+                    if (n < 8) {
+                        int bits = (int)n * 8;
+                        bool fits = (iv.kind == VK_INT && iv.i < 0)
+                                        ? (iv.i >> (bits - 1)) == -1
+                                        : ((iv.kind == VK_INT ? (uint64_t)iv.i : iv.u) >> bits) == 0;
+                        if (!fits) {
+                            value_free(&iv);
+                            return val_err("integer literal does not fit in %lld byte(s)", n);
+                        }
+                    }
                     *p = after;
                     uint64_t u = (iv.kind == VK_INT) ? (uint64_t)iv.i : iv.u;
                     uint8_t buf[16] = {0};

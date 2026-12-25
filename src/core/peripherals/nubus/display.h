@@ -543,6 +543,14 @@ static inline bool display_set_scanout(display_t *d, const uint8_t *buf, size_t 
     if (!d)
         return false;
 
+    // A row holds at most `stride` bytes: a width whose pixels need more
+    // would have every consumer read the last row past the span checked
+    // below, so the width is narrowed to what a row holds (the format is the
+    // descriptor's, which every producer sets before calling).
+    uint32_t bpp = display_bpp(d->format);
+    if (bpp && (uint64_t)width * bpp > (uint64_t)stride * 8u)
+        width = (uint32_t)((uint64_t)stride * 8u / bpp);
+
     // 64-bit throughout: stride comes from guest registers and can be a full
     // 32-bit value (Control's CR_PITCH), so stride * height overflows 32 bits
     // long before it stops being a plausible-looking number.

@@ -30,17 +30,10 @@ LOG_USE_CLASS(imagewriter);
 
 #define IW_PAP_OBJECT_DEFAULT "Virtual ImageWriter"
 #define IW_PAP_TYPE           "ImageWriter"
-// SendData is retried without end (Inside AppleTalk ch. 10): the workstation
-// holds it while its driver waits on an alert (the "select" light is off,
-// out of paper) for as long as the user takes, and the connection timer, not
-// the retry count, says when the workstation is gone.
-#define IW_PAP_RETRY_LIMIT -1
-// Our own Tickle: half the connection timeout, retried without end, ALO so
-// every retry reaches the workstation as a sign of life (Inside AppleTalk
-// ch. 10).  The retries of a SendData it holds do not keep it alive
-// (measured: System 6.0.8 drops the connection two minutes after our last
-// new packet).
-#define IW_PAP_TICKLE_MS 60000u
+// SendData is retried without end (PAP_SENDDATA_RETRY_FOREVER): the
+// workstation holds it while its driver waits on an alert (the "select" light
+// is off, out of paper) for as long as the user takes.  Our own Tickle is
+// pap_submit_tickle's.
 // The workstation's read credits held until the job ends
 #define IW_PAP_MAX_CREDITS 8
 
@@ -151,7 +144,7 @@ static void issue_senddata(void) {
     uint16_t seq = pap_take_seq(&g_s.next_seq);
     atp_request_callbacks_t cb = {.on_response = on_fragment, .on_complete = on_complete};
     g_s.send = pap_submit_senddata(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id, g_s.quantum, seq,
-                                   IW_PAP_RETRY_LIMIT, &cb, &g_s);
+                                   PAP_SENDDATA_RETRY_FOREVER, &cb, &g_s);
     if (!g_s.send) {
         LOG(1, "imagewriter pap: SendData could not be submitted");
         iw_pap_close(true);
@@ -234,21 +227,12 @@ static void iw_pap_close(bool notify) {
     session_reset();
 }
 
-// Tickle the workstation every IW_PAP_TICKLE_MS while connected: without it
+// Tickle the workstation every PAP_TICKLE_MS while connected: without it
 // the workstation's connection timer runs out while its driver waits on an
 // alert (the select light, paper), and its next write fails with "The
 // AppleTalk network is not responding".
 static void tickle_start(void) {
-    atp_request_params_t params = {.dest = g_s.client,
-                                   .src_socket = ATALK_HOST_IW_PAP_SOCKET,
-                                   .bitmap = 1,
-                                   .mode = ATP_TRANSACTION_ALO,
-                                   .retry_timeout_ms = IW_PAP_TICKLE_MS,
-                                   .retry_limit = -1};
-    params.user[0] = g_s.conn_id;
-    params.user[1] = PAP_FUNC_TICKLE;
-    atp_request_callbacks_t cb = {0};
-    g_s.tickle = atp_request_submit(&params, &cb, NULL);
+    g_s.tickle = pap_submit_tickle(&g_s.client, ATALK_HOST_IW_PAP_SOCKET, g_s.conn_id);
 }
 
 // An OpenConn: silent while withdrawn or malformed, busy while a job runs

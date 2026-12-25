@@ -31,10 +31,10 @@ function tab(container: HTMLElement, name: string): HTMLElement {
 
 beforeEach(() => {
   bridge.reset();
-  bridge.reply('machine.cpu.mmu.start', false);
-  bridge.reply('machine.cpu.mmu.context', 2);
-  bridge.reply('machine.cpu.mmu.translate', translateReply);
-  bridge.reply('machine.cpu.mmu.walk', (args: unknown) => ({
+  bridge.reply('machine.board.mmu.start', false);
+  bridge.reply('machine.board.mmu.context', 2);
+  bridge.reply('machine.board.mmu.translate', translateReply);
+  bridge.reply('machine.board.mmu.walk', (args: unknown) => ({
     ...(translateReply(args) as object),
     steps: [],
   }));
@@ -69,8 +69,8 @@ describe('MmuSection on a Lisa', () => {
   it('Translate passes the chosen context to the core', async () => {
     debug.mmuSubtab = 'translate';
     const { container } = render(MmuSection);
-    await waitFor(() => expect(bridge.paths()).toContain('machine.cpu.mmu.walk'));
-    const walk = bridge.calls.filter((c) => c.path === 'machine.cpu.mmu.walk');
+    await waitFor(() => expect(bridge.paths()).toContain('machine.board.mmu.walk'));
+    const walk = bridge.calls.filter((c) => c.path === 'machine.board.mmu.walk');
     // "Now" sends neither a context nor a privilege: the CPU's own choice.
     expect(walk[0].args).toEqual({ addr: 0x20000 });
     bridge.calls.length = 0;
@@ -79,9 +79,9 @@ describe('MmuSection on a Lisa', () => {
     ) as HTMLElement;
     await fireEvent.click(one);
     await waitFor(() =>
-      expect(bridge.calls.some((c) => c.path === 'machine.cpu.mmu.walk')).toBe(true),
+      expect(bridge.calls.some((c) => c.path === 'machine.board.mmu.walk')).toBe(true),
     );
-    const again = bridge.calls.find((c) => c.path === 'machine.cpu.mmu.walk');
+    const again = bridge.calls.find((c) => c.path === 'machine.board.mmu.walk');
     expect(again?.args).toEqual({ addr: 0x20000, context: 1 });
     await waitFor(() => expect(container.textContent).toContain('0003F400'));
   });
@@ -104,13 +104,13 @@ describe('MmuSection on a Lisa', () => {
     expect(rows[2][2]).toBe('$001C0A00');
     expect(rows[3][2]).toBe('$0005A800');
     const sent = bridge.calls
-      .filter((c) => c.path === 'machine.cpu.mmu.translate')
+      .filter((c) => c.path === 'machine.board.mmu.translate')
       .map((c) => (c.args as { context?: number }).context);
     expect(sent).toEqual([0, 1, 2, 3]);
   });
 
   it('Descriptors shows each segment in words, from the chosen context', async () => {
-    bridge.reply('machine.cpu.mmu.descriptor', (args: unknown) => {
+    bridge.reply('machine.board.mmu.descriptor', (args: unknown) => {
       const [seg, , ctx] = args as number[];
       return [
         {
@@ -152,7 +152,7 @@ describe('MmuSection on a Lisa', () => {
       ];
     });
     // From PC: the walk names the segment the PC is in.
-    bridge.reply('machine.cpu.mmu.walk', {
+    bridge.reply('machine.board.mmu.walk', {
       phys: 0x3f400,
       valid: true,
       via: 'segment',
@@ -163,7 +163,7 @@ describe('MmuSection on a Lisa', () => {
     debugFrame.current = { pc: 0x20000 } as never;
     const { container } = render(MmuSection);
     await waitFor(() => expect(container.querySelectorAll('.seg-row').length).toBe(3));
-    const desc = bridge.calls.find((c) => c.path === 'machine.cpu.mmu.descriptor');
+    const desc = bridge.calls.find((c) => c.path === 'machine.board.mmu.descriptor');
     expect((desc?.args as number[])[2]).toBe(1);
     const cells = (i: number) =>
       Array.from(container.querySelectorAll('.seg-row')[i].querySelectorAll('td')).map((td) =>
@@ -192,7 +192,7 @@ describe('MmuSection on a Lisa', () => {
     vi.useFakeTimers();
     machine.status = 'running';
     let ctx = 1;
-    bridge.reply('machine.cpu.mmu.context', () => ctx);
+    bridge.reply('machine.board.mmu.context', () => ctx);
     const { container } = render(MmuSection);
     await vi.waitFor(() =>
       expect(container.querySelector('[data-reg="context"] .reg-hex')?.textContent).toBe('1'),

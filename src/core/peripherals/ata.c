@@ -113,12 +113,15 @@ void ata_hard_reset(ata_channel_t *ch) {
     update_line(ch);
 }
 
-void ata_channel_init(ata_channel_t *ch, int index) {
+bool ata_channel_init(ata_channel_t *ch, int index) {
     memset(ch, 0, sizeof *ch);
     ch->index = index;
     ch->buf = (uint8_t *)calloc(1, ATA_BUF_SIZE);
+    if (!ch->buf)
+        return false; // nothing below may touch a NULL buffer
     ch->dev[0].scsi_id = ch->dev[1].scsi_id = -1;
     ata_hard_reset(ch);
+    return true;
 }
 
 void ata_channel_free(ata_channel_t *ch) {
@@ -477,6 +480,18 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
             ch->xfer = ATA_XFER_PIO_OUT;
             post_intrq(ch, d);
         }
+        return;
+    }
+
+    // A response larger than this front-end stages is refused before any of
+    // it moves, as the drive's ILLEGAL REQUEST / INVALID FIELD IN CDB (the
+    // transfer length), rather than cut off and reported as an abort with no
+    // sense.
+    uint8_t probe;
+    if (phase == scsi_data_in && scsi_peek_data_in_byte(bus, ATAPI_RESP_MAX, &probe)) {
+        LOG(1, "ch%d: PACKET $%02X: response over %u bytes refused", ch->index, ch->buf[0], ATAPI_RESP_MAX);
+        scsi_external_refuse(bus, d->scsi_id, 0x05, 0x24, 0x00);
+        atapi_complete(ch, d, 2);
         return;
     }
 
@@ -1044,6 +1059,19 @@ void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp) {
     if (ch->atapi_resp_pos > ch->atapi_resp_len) {
         // A cursor past the response is not what the save wrote
         free_resp(ch);
+        checkpoint_set_error(cp);
+    }
+    // A checkpoint is an untrusted file: the indices the data paths use
+    // (ch->buf[buf_pos], the response at buf_pos, ch->dev[cur]) must lie
+    // inside what they index before anything uses them
+    uint32_t span = (ch->atapi_resp && ch->xfer == ATA_XFER_PIO_IN) ? ch->atapi_resp_len : ATA_BUF_SIZE;
+    if (ch->cur > 1 || ch->xfer > ATA_XFER_PACKET || ch->buf_len > span || ch->buf_pos > ch->buf_len) {
+        LOG(0, "ch%d: ATA restore: cur=%u xfer=%u buf_pos=%u buf_len=%u is not valid", ch->index, ch->cur, ch->xfer,
+            ch->buf_pos, ch->buf_len);
+        free_resp(ch);
+        ch->cur = 0;
+        ch->xfer = ATA_XFER_NONE;
+        ch->buf_len = ch->buf_pos = 0;
         checkpoint_set_error(cp);
     }
     // Each device's disk is the one the restore handed its unit (the

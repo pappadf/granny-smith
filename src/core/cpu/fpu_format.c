@@ -84,9 +84,8 @@ static uint64_t fpu_to_ieee(fpu_state_t *fpu, float80_reg_t val, int mant_bits, 
         // NaN: signal SNaN and quiet it, keeping the top payload bits
         if (!(val.mantissa & 0x4000000000000000ULL))
             fpu->fpsr |= FPEXC_SNAN;
+        // (Never zero: the quiet bit lands inside frac_mask.)
         uint64_t frac = ((val.mantissa | 0x4000000000000000ULL) >> (64 - mant_bits)) & frac_mask;
-        if (frac == 0)
-            frac = 1; // preserve NaN-ness
         return sign_bit | exp_field_inf | frac;
     }
 
@@ -230,15 +229,25 @@ float80_reg_t fpu_from_int8(int8_t v) {
     return fpu_from_int32((int32_t)v);
 }
 
-// Convert float80_reg_t to int32, clamping on overflow.  A NaN delivers the
-// top bits of its own mantissa (verified against the model: FMOVE.L of the
-// QNaN $7FFF_C000000000000000 stores $C0000000, FMOVE.W stores $C000 and
-// FMOVE.B stores $C0), with OPERR set as for any unrepresentable source.
-int32_t fpu_to_int32(fpu_state_t *fpu, float80_reg_t val) {
-    if (fp80_is_nan(val)) {
-        fpu->fpsr |= FPEXC_OPERR;
-        return (int32_t)(uint32_t)(val.mantissa >> 32);
+// A NaN stored to an integer format delivers the top 8, 16 or 32 bits of
+// its mantissa (FMOVE.L of the QNaN $7FFF_C000000000000000 stores
+// $C0000000, FMOVE.W $C000, FMOVE.B $C0). A quiet NaN sets OPERR; a
+// signalling NaN sets SNAN, not OPERR, and is stored with its quiet bit set
+// (MC68881/MC68882UM 6.1.2, trap disabled results; Table 6-2 lists OPERR
+// for a non-signalling NaN only).
+static uint64_t fpu_int_nan_bits(fpu_state_t *fpu, float80_reg_t val) {
+    if (fp80_is_snan(val)) {
+        fpu->fpsr |= FPEXC_SNAN;
+        return val.mantissa | 0x4000000000000000ULL;
     }
+    fpu->fpsr |= FPEXC_OPERR;
+    return val.mantissa;
+}
+
+// Convert float80_reg_t to int32, clamping on overflow (NaN: fpu_int_nan_bits).
+int32_t fpu_to_int32(fpu_state_t *fpu, float80_reg_t val) {
+    if (fp80_is_nan(val))
+        return (int32_t)(uint32_t)(fpu_int_nan_bits(fpu, val) >> 32);
     if (fp80_is_zero(val))
         return 0;
     int sign = fp80_sign(val);
@@ -277,19 +286,11 @@ int32_t fpu_to_int32(fpu_state_t *fpu, float80_reg_t val) {
         return 0;
     }
 
-    // Shift mantissa right to get integer part
+    // Shift mantissa right to get integer part (true_exp is 0..31 here, so
+    // the shift is 32..63)
     int shift = 63 - true_exp;
-    uint64_t abs_val;
-    bool has_frac = false;
-    if (shift >= 64) {
-        abs_val = 0;
-        has_frac = true; // entire mantissa is fractional
-    } else {
-        abs_val = val.mantissa >> shift;
-        // Check if fractional bits were discarded
-        if (shift > 0 && (val.mantissa & ((1ULL << shift) - 1)))
-            has_frac = true;
-    }
+    uint64_t abs_val = val.mantissa >> shift;
+    bool has_frac = (val.mantissa & ((1ULL << shift) - 1)) != 0; // fractional bits discarded
 
     // Apply rounding per FPCR rounding mode
     if (has_frac) {
@@ -336,38 +337,27 @@ int32_t fpu_to_int32(fpu_state_t *fpu, float80_reg_t val) {
     return (int32_t)abs_val;
 }
 
+// The int32 conversion clamped to [lo, hi]: an out-of-range value is an
+// operand error (and not inexact) and stores the bound.
+static int32_t fpu_to_int_clamped(fpu_state_t *fpu, float80_reg_t val, int32_t lo, int32_t hi) {
+    int32_t v = fpu_to_int32(fpu, val);
+    if (v > hi || v < lo) {
+        fpu->fpsr = (fpu->fpsr & ~FPEXC_INEX2) | FPEXC_OPERR;
+        return v > hi ? hi : lo;
+    }
+    return v;
+}
+
 // Convert float80_reg_t to int16, clamping on overflow
 int16_t fpu_to_int16(fpu_state_t *fpu, float80_reg_t val) {
-    if (fp80_is_nan(val)) {
-        fpu->fpsr |= FPEXC_OPERR;
-        return (int16_t)(uint16_t)(val.mantissa >> 48);
-    }
-    int32_t v = fpu_to_int32(fpu, val);
-    if (v > INT16_MAX) {
-        fpu->fpsr = (fpu->fpsr & ~FPEXC_INEX2) | FPEXC_OPERR;
-        return INT16_MAX;
-    }
-    if (v < INT16_MIN) {
-        fpu->fpsr = (fpu->fpsr & ~FPEXC_INEX2) | FPEXC_OPERR;
-        return INT16_MIN;
-    }
-    return (int16_t)v;
+    if (fp80_is_nan(val))
+        return (int16_t)(uint16_t)(fpu_int_nan_bits(fpu, val) >> 48);
+    return (int16_t)fpu_to_int_clamped(fpu, val, INT16_MIN, INT16_MAX);
 }
 
 // Convert float80_reg_t to int8, clamping on overflow
 int8_t fpu_to_int8(fpu_state_t *fpu, float80_reg_t val) {
-    if (fp80_is_nan(val)) {
-        fpu->fpsr |= FPEXC_OPERR;
-        return (int8_t)(uint8_t)(val.mantissa >> 56);
-    }
-    int32_t v = fpu_to_int32(fpu, val);
-    if (v > INT8_MAX) {
-        fpu->fpsr = (fpu->fpsr & ~FPEXC_INEX2) | FPEXC_OPERR;
-        return INT8_MAX;
-    }
-    if (v < INT8_MIN) {
-        fpu->fpsr = (fpu->fpsr & ~FPEXC_INEX2) | FPEXC_OPERR;
-        return INT8_MIN;
-    }
-    return (int8_t)v;
+    if (fp80_is_nan(val))
+        return (int8_t)(uint8_t)(fpu_int_nan_bits(fpu, val) >> 56);
+    return (int8_t)fpu_to_int_clamped(fpu, val, INT8_MIN, INT8_MAX);
 }

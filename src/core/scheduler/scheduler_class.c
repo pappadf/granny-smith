@@ -70,8 +70,7 @@ static DEF_GETTER(sched_attr_events) {
         val_map_put(b, "delta", val_int(delta));
         val_map_put(b, "data", val_uint(8, e->data));
         value_t entry = val_map_finish(b);
-        if (!val_list_push(&items, &len, &cap, entry)) {
-            value_free(&entry);
+        if (!val_list_push(&items, &len, &cap, entry)) { // freed entry already
             for (size_t i = 0; i < len; i++)
                 value_free(&items[i]);
             free(items);
@@ -94,7 +93,8 @@ static DEF_SETTER(sched_attr_mode_set) {
 }
 
 static DEF_GETTER(sched_attr_cpi) {
-    return val_uint(4, sched_self_from(self)->saved.cpi);
+    scheduler_t *s = sched_self_from(self);
+    return s ? val_uint(4, s->saved.cpi) : val_err("scheduler.cpi: no scheduler");
 }
 
 // Debug override for the per-machine CPI constant. Mode-independent; changing
@@ -103,6 +103,8 @@ static DEF_GETTER(sched_attr_cpi) {
 static DEF_SETTER(sched_attr_cpi_set) {
     if (in.u < 1 || in.u > 255)
         return val_err("scheduler.cpi: value %llu out of range (1..255)", (unsigned long long)in.u);
+    if (!sched_self_from(self))
+        return val_err("scheduler.cpi: no scheduler");
     scheduler_set_cpi(sched_self_from(self), (uint32_t)in.u);
     return val_none();
 }
@@ -146,7 +148,8 @@ static DEF_SETTER(sched_attr_max_speed_set) {
 }
 
 static DEF_GETTER(sched_attr_cycles) {
-    return val_uint(8, scheduler_cpu_cycles(sched_self_from(self)));
+    scheduler_t *s = sched_self_from(self);
+    return s ? val_uint(8, scheduler_cpu_cycles(s)) : val_err("scheduler.cycles: no scheduler");
 }
 
 static DEF_GETTER(sched_attr_events_fired) {
@@ -158,12 +161,13 @@ static DEF_GETTER(sched_attr_instr_count) {
 }
 
 static DEF_GETTER(sched_attr_frequency) {
-    return val_uint(4, sched_self_from(self)->frequency);
+    scheduler_t *s = sched_self_from(self);
+    return s ? val_uint(4, s->frequency) : val_err("scheduler.frequency: no scheduler");
 }
 
-// Cumulative host user-mode CPU time consumed by this process across
-// all threads, in nanoseconds, since process start.  Read from POSIX
-// CLOCK_PROCESS_CPUTIME_ID on every query.  Sample the delta around a
+// Cumulative host CPU time (user and system: CLOCK_PROCESS_CPUTIME_ID counts
+// both) consumed by this process across all threads, in nanoseconds, since
+// process start.  Read on every query.  Sample the delta around a
 // scheduler.run call and divide instr_count delta by it for emulator
 // IPS that excludes OS scheduling jitter and I/O wait.
 static DEF_GETTER(sched_attr_host_user_ns) {
@@ -263,7 +267,7 @@ static const member_t scheduler_members[] = {
      .attr = {.type = VK_UINT, .get = sched_attr_frequency, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "host_user_ns",
-     .doc = "Process user-CPU time since daemon start, ns (POSIX CLOCK_PROCESS_CPUTIME_ID). "
+     .doc = "Process CPU time (user + system) since daemon start, ns (POSIX CLOCK_PROCESS_CPUTIME_ID). "
             "Sample before+after scheduler.run; divide instr_count delta by the time delta "
             "and multiply by 1e9 for emulator throughput in instructions per CPU-second.", .flags = M_CAT_ADVANCED,
      .attr = {.type = VK_UINT, .get = sched_attr_host_user_ns, .set = NULL}},

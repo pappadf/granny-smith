@@ -103,7 +103,7 @@ typedef struct pdm_hmc {
 // Pseudo-VIA2 / slot+device interrupt bank ($50F26000)
 typedef struct pdm_via2 {
     uint8_t slot_ifr; // $50F26002 — active-low slot levels + VBL latch; reset $7F
-    uint8_t slot_ier; // $50F26012 — enables (mask $78)
+    uint8_t slot_ier; // $50F26012 — enables (slot_irq_bits | VBL)
     uint8_t dev_ier; // $50F26013 — enables (mask $3B)
     uint8_t dev_levels; // active-high internal view of the device sources
     uint8_t misc[8]; // +0/+1/+4/+5/+10... benign byte registers
@@ -121,6 +121,9 @@ typedef struct pdm_dma_ch {
     // writes the address register at all; it relies on RST rewinding the
     // channel to its ring start for every frame.
     uint16_t xfer_off;
+    // The count last written (SCC receive channels): with RELOAD set the
+    // engine reloads it at terminal count and keeps running.
+    uint16_t count_reload;
 } pdm_dma_ch_t;
 
 // SWIM3 floppy controller ($50F16000, 16 byte-wide registers at stride
@@ -231,10 +234,10 @@ const pdm_monitor_kind_t *pdm_monitor_lookup(const char *id);
 // no knowledge of the sense strap.
 extern const builtin_video_desc_t pdm_builtin_video;
 
-// The three NuBus connectors behind BART ($C/$D/$E), shared by the 7100
+// The three NuBus connectors behind BART ($B/$C/$D), shared by the 7100
 // and the 8100 (pdm.c).  The 6100 declares NULL and no BART instead --
 // its single slot needs the optional PDS adapter, which carries the bridge.
-extern const struct nubus_slot_decl pdm_nubus_slots_cde[];
+extern const struct nubus_slot_decl pdm_nubus_slots_bcd[];
 
 // === The 8100's board, which the Workgroup Server 9150 is ==================
 // The Workgroup Server 9150 is the 8100's board in a tower case (wgs9150.c):
@@ -390,6 +393,13 @@ void pdm_amic_write(pdm_amic_t *a, uint32_t offset, uint8_t value);
 // Recompute the ICR source levels and drive the 601 EXT line (level-
 // sensitive; called after every flag/enable write).
 void pdm_amic_recompute(pdm_amic_t *a);
+// The AMIC DMA window's physical base (256 KB aligned), shared by every
+// channel and the sound engine.
+uint32_t pdm_dma_window_base(const pdm_amic_t *a);
+// The host byte a bus master reaches at physical `phys`, through the page
+// table (the 7100/8100 fixed bank windows are not host-identity): NULL
+// where no host memory decodes it (device space, ROM on a write).
+uint8_t *pdm_dma_host_ptr(uint32_t phys, bool write);
 // External source lines into the ICR
 #define PDM_ICR_VIA1 0
 #define PDM_ICR_VIA2 1

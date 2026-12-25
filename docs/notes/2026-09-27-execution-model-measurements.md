@@ -1,5 +1,9 @@
 # Execution model: the browser measurements (2026-09-27)
 
+> **Historical note.** This is a dated investigation log, frozen when it was
+> written. File paths, line references and statements about the code describe
+> the tree at that time and are not kept current.
+
 The execution-model work moved two things off the emulator thread that
 used to stall it: the background checkpoint's write, and every host copy.
 This note records what that bought, measured in a real browser on the

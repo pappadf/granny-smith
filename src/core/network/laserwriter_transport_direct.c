@@ -25,10 +25,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if GS_PLATEN
+// Built only with the interpreter (PLATEN=1, Makefile.headless): without it
+// the bridge's entry points are stubs that call no transport.
+#if !GS_PLATEN
+#error "laserwriter_transport_direct.c is built only with PLATEN=1"
+#endif
 
-// Inside the conditional: without the platen nothing here logs, and clang
-// warns about the category's unused helper.
 LOG_USE_CLASS(atalk_printer);
 
 #include "platen.h"
@@ -48,8 +50,9 @@ LOG_USE_CLASS(atalk_printer);
 // Identity entries kept from the open configuration.
 #define LASERWRITER_IDENTITY_MAX 8
 
-// Printers alive at once: the machine's, plus the one a checkpoint load
-// keeps detached until it knows whether it succeeded (laserwriter_job.h).
+// Printers alive at once.  The bridge holds one printer id at a time
+// (laserwriter_job.h, "The printer"); a retired one is freed before the next
+// is made, so one slot would do -- the rest are headroom.
 #define LASERWRITER_PRINTERS_MAX 4
 
 // ============================================================================
@@ -88,6 +91,7 @@ typedef struct {
     // Output drained from the library for the result being delivered
     byteq_t reply;
     byteq_t errors;
+    bool truncated; // some of it was dropped (LASERWRITER_OUTPUT_MAX)
 } direct_state_t;
 
 static direct_state_t g_direct;
@@ -106,8 +110,10 @@ static void direct_run_pending(void);
 // out of memory, they are dropped and logged.  The channels grew without
 // bound.
 static void direct_buf_append(byteq_t *b, const uint8_t *bytes, size_t len) {
-    if (!byteq_append(b, bytes, len, LASERWRITER_OUTPUT_MAX))
+    if (!byteq_append(b, bytes, len, LASERWRITER_OUTPUT_MAX)) {
         LOG(1, "laserwriter: dropping %zu output bytes (past %u, or out of memory)", len, LASERWRITER_OUTPUT_MAX);
+        g_direct.truncated = true; // FED says so, as the ring's does
+    }
 }
 
 // Pulls everything the library has written on both channels into the
@@ -115,6 +121,7 @@ static void direct_buf_append(byteq_t *b, const uint8_t *bytes, size_t len) {
 static void direct_drain(void) {
     uint8_t chunk[LASERWRITER_DRAIN_CHUNK];
     size_t n;
+    g_direct.truncated = false;
     byteq_clear(&g_direct.reply);
     byteq_clear(&g_direct.errors);
     while ((n = platen_job_read_replies(g_direct.job, chunk, sizeof(chunk))) > 0)
@@ -282,8 +289,8 @@ static void direct_run_feed(uint32_t job_id, uint32_t seq, const uint8_t *bytes,
     direct_drain();
     if (g_direct.cb.on_fed)
         g_direct.cb.on_fed(job_id, seq, status, platen_job_pages(g_direct.job), byteq_data(&g_direct.reply),
-                           byteq_len(&g_direct.reply), byteq_data(&g_direct.errors), byteq_len(&g_direct.errors), false,
-                           g_direct.cb_ctx);
+                           byteq_len(&g_direct.reply), byteq_data(&g_direct.errors), byteq_len(&g_direct.errors),
+                           g_direct.truncated, g_direct.cb_ctx);
 }
 
 // Executes FINISH: the program runs to completion; FINISHED carries the
@@ -476,55 +483,3 @@ void laserwriter_transport_poll(void) {
 const char *laserwriter_transport_name(void) {
     return "direct";
 }
-
-#else // !GS_PLATEN
-
-// ============================================================================
-// Stubs for builds without the interpreter
-// ============================================================================
-
-void laserwriter_transport_register_timers(struct atalk_conn *conn) {
-    (void)conn;
-}
-
-void laserwriter_transport_set_callbacks(const laserwriter_transport_callbacks_t *callbacks, void *ctx) {
-    (void)callbacks;
-    (void)ctx;
-}
-
-bool laserwriter_transport_open(uint32_t printer_id, uint32_t job_id, const laserwriter_job_config_t *cfg) {
-    (void)printer_id;
-    (void)job_id;
-    (void)cfg;
-    return false;
-}
-
-bool laserwriter_transport_feed(uint32_t job_id, uint32_t sequence, const uint8_t *bytes, size_t len) {
-    (void)job_id;
-    (void)sequence;
-    (void)bytes;
-    (void)len;
-    return false;
-}
-
-bool laserwriter_transport_finish(uint32_t job_id, const char *title) {
-    (void)job_id;
-    (void)title;
-    return false;
-}
-
-void laserwriter_transport_abandon(uint32_t job_id) {
-    (void)job_id;
-}
-
-void laserwriter_transport_printer_free(uint32_t printer_id) {
-    (void)printer_id;
-}
-
-void laserwriter_transport_poll(void) {}
-
-const char *laserwriter_transport_name(void) {
-    return "none";
-}
-
-#endif // GS_PLATEN

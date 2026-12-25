@@ -21,7 +21,7 @@ Developer Note (1994), pp. 15–23 and Table 3-7; Apple, *Guide to the
 Macintosh Family Hardware*, 2nd ed., for the GCR sector format and speed
 zones; Linux `drivers/block/swim3.c` and Open Firmware's own `swim3`
 package for how the Grand Central boards drive it. The chip's hardware
-reference page is [swim3.md](../../../reference/machines/pdm/swim3.md)
+reference page is [swim3.md](../../../reference/hardware/swim3.md)
 (section 2 for the register file, section 3 for behaviour); this document
 covers the emulator model.
 
@@ -60,7 +60,7 @@ read and write different things.
 | 0 | Data (FIFO) | Data — the Mac OS driver never uses PIO; the model has none |
 | 1 | Timer | Timer — the running count, live |
 | 2 | — | Error, **read-to-clear** |
-| 3 | ParamData (write precompensation; `$95` = nominal) | — |
+| 3 | ParamData (write precompensation, a nibble per transition pair: `$7` is nominal, no precompensation; the ROM driver writes `$95`) | — |
 | 4 | Phase — CA0/CA1/CA2/LSTRB | Phase, **reads back what was written** |
 | 5 | Setup | Setup |
 | 6 | Zeroes — clears the 1-bits of Mode | Mode |
@@ -81,8 +81,10 @@ Readback properties a driver will not get past without:
 2. **Setup reads back**, and `LoadSWIMparams` compares after writing.
 3. **IntMask is read-modify-write.**
 4. **Interrupt and Error clear on read**, often read with `tst.b` purely
-   for the side effect.  Handshake bit 1 mirrors "an enabled interrupt is
-   pending" and bit 5 mirrors "Error is non-zero".
+   for the side effect.  Handshake bit 5 mirrors "Error is non-zero".  The
+   ERS lists Handshake bit 1 as 0; the model sets it while an enabled
+   interrupt is pending, as drivers that poll it expect (observed driver
+   behaviour, not an ERS statement).
 5. **The Timer counts.**  A loaded value decrements at 1 MHz, the running
    count reads back live, and TIMER_DONE fires at zero.  The Mac OS
    driver never touches it; Copland's floppy plugin and **Open Firmware's
@@ -171,7 +173,8 @@ and a damaged image reads as a clean error.  The same trade the IIfx's
 ### Rotation is modelled
 
 The head sees one sector's worth of track per (revolution ÷
-sectors-per-track): 300 rpm in MFM, the zone's rpm (394…590) in GCR.  Two
+sectors-per-track): 300 rpm for 1.44 MB and 600 rpm for 720 KB in MFM, the
+zone's rpm (394…590) in GCR.  Two
 guest behaviours observe it: the drivers' per-sector and per-track
 timeouts, and the Mac OS GCR format routine, which self-tunes its
 intersector sync count by measuring rotational wrap.
@@ -198,9 +201,10 @@ The revolution time, the header arithmetic (nudge included) and the
 sector read/write come from the shared floppy geometry
 (`floppy_media_rev_ns`, `floppy_media_next_header`,
 `floppy_media_read_sector` / `_write_sector` in `floppy_geometry.h`),
-which the New Age model times its media by too.  SWIM3 passes 300 rpm as
-its 720 KB spindle speed (`FLOPPY_MFM_RPM`); New Age passes 600 — see the
-header for why the two are kept apart.
+which the New Age model times its media by too.  The spindle speed is the
+SuperDrive's, so both controllers see the same rotation: 720 KB at 600 rpm
+(the µPD72070 specification; at the 500 kbit/s data rate both MFM densities
+use, a 720 KB track holds half the bits of a 1.44 MB one).
 
 ### Format detection falls out of the geometry
 

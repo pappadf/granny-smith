@@ -577,7 +577,7 @@ unsigned machine_bay_type(const char *bay);
 
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.
-// Called from system_create / system_destroy.
+// Called from system_install / system_forget_machine.
 void machine_set_active_label(const char *name);
 
 #endif // GS_CORE_MACHINE_PROFILE_H

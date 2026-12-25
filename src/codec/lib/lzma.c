@@ -367,6 +367,9 @@ static int lzma_symbols(codec_dec_t *d, xz_t *x) {
 // ============================================================================
 
 #define XZ_DICT_MAX ((uint64_t)1 << 30) // the largest dictionary a ring is made for
+// The largest dictionary taken on the header's word alone, when the caller
+// states no output size to bound it (no in-tree caller does that today)
+#define XZ_DICT_UNKNOWN_MAX ((uint64_t)64 << 20)
 
 const uint8_t codec_xz_magic[6] = {0xFD, '7', 'z', 'X', 'Z', 0x00};
 
@@ -375,6 +378,8 @@ const uint8_t codec_xz_magic[6] = {0xFD, '7', 'z', 'X', 'Z', 0x00};
 static int dict_ring(codec_dec_t *d, xz_t *x, uint64_t dict) {
     if (d->out_len != CODEC_LEN_UNKNOWN && dict > d->out_len)
         dict = d->out_len;
+    if (d->out_len == CODEC_LEN_UNKNOWN && dict > XZ_DICT_UNKNOWN_MAX)
+        return codec_fail(d, CODEC_ERR_UNSUPPORTED, "xz: dictionary too large for a stream of unknown size");
     if (dict > XZ_DICT_MAX)
         return codec_fail(d, CODEC_ERR_UNSUPPORTED, "xz: dictionary too large");
     if (dict < 4096)
@@ -394,12 +399,14 @@ static int dict_ring(codec_dec_t *d, xz_t *x, uint64_t dict) {
 
 // Fold the bytes decoded since the last call into the block check.
 static void check_update(codec_dec_t *d, xz_t *x) {
+    if (x->check == 1) {
+        ring_fold(&d->ring, &x->check_at, codec_crc32, &x->crc32);
+        return;
+    }
     const uint8_t *p;
     for (size_t n; x->check_at < d->ring.total; x->check_at += n) {
         n = ring_span(&d->ring, x->check_at, &p);
-        if (x->check == 1)
-            x->crc32 = codec_crc32(x->crc32, p, n);
-        else if (x->check == 4)
+        if (x->check == 4)
             x->crc64 = codec_crc64(x->crc64, p, n);
     }
 }
@@ -414,31 +421,38 @@ static bool read_crc(codec_in_t *in, uint8_t *dst, size_t n, uint32_t *crc) {
 }
 
 // A variable-length integer (7 bits a byte, low first) from b[*at..end).
+// Byte `i` (`c`) of an xz multibyte integer into *v: 1 when another byte
+// follows, 0 when it was the last, CODEC_ERR_DATA for a tenth byte or a
+// redundant zero one.  The one decode step of varint and varint_in.
+static int varint_byte(uint8_t c, int i, uint64_t *v) {
+    *v |= (uint64_t)(c & 0x7F) << (7 * i);
+    if (c & 0x80)
+        return i + 1 < 9 ? 1 : CODEC_ERR_DATA;
+    return (c == 0 && i > 0) ? CODEC_ERR_DATA : 0; // no redundant zero bytes
+}
+
 static int varint(const uint8_t *b, size_t end, size_t *at, uint64_t *v) {
     *v = 0;
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0;; i++) {
         if (*at >= end)
             return CODEC_ERR_DATA;
-        uint8_t c = b[(*at)++];
-        *v |= (uint64_t)(c & 0x7F) << (7 * i);
-        if (!(c & 0x80))
-            return (c == 0 && i > 0) ? CODEC_ERR_DATA : 0; // no redundant zero bytes
+        int rc = varint_byte(b[(*at)++], i, v);
+        if (rc != 1)
+            return rc;
     }
-    return CODEC_ERR_DATA;
 }
 
 // The same, read from the input with the bytes added to *crc.
 static int varint_in(codec_in_t *in, uint64_t *v, uint32_t *crc) {
     *v = 0;
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0;; i++) {
         uint8_t c;
         if (!read_crc(in, &c, 1, crc))
             return CODEC_ERR_TRUNCATED;
-        *v |= (uint64_t)(c & 0x7F) << (7 * i);
-        if (!(c & 0x80))
-            return (c == 0 && i > 0) ? CODEC_ERR_DATA : 0;
+        int rc = varint_byte(c, i, v);
+        if (rc != 1)
+            return rc;
     }
-    return CODEC_ERR_DATA;
 }
 
 // Bytes in the check field for check type `t`.
@@ -650,10 +664,10 @@ static int xz_fill(codec_dec_t *d) {
     while (rc == 0) {
         switch (x->state) {
         case X_STREAM: {
-            if (x->alone) {
-                rc = 0;
-                break;
-            }
+            // A .lzma stream (alone_fill) never comes here; one that did
+            // would loop on an unchanged state
+            if (x->alone)
+                return codec_fail(d, CODEC_ERR_DATA, "lzma: internal state error");
             // Stream padding (zeros, in fours), then another stream or the end.
             if (x->streams > 0) {
                 uint64_t pad = 0;

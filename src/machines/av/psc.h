@@ -68,7 +68,7 @@ void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value);
 
 // The PSC register block at island $31000-$32FFF (level regs, UTSC, ISR,
 // sound block, DMA control + register sets), `off` its window offset.
-uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off);
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off, bool peek); // peek: an inspection, no side effect
 void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value);
 
 // The two as register ports, the register the window offset (reg_port.h).
@@ -130,6 +130,14 @@ pulse_t *av_psc_dsp(av_psc_t *psc);
 uint16_t av_psc_snd_read16(av_psc_t *psc, uint32_t off);
 uint32_t av_psc_snd_read32(av_psc_t *psc, uint32_t off);
 
+// The Singer cadence, one accessor for the play position (sndPhase) and the
+// frame engine alike: the codec rate from sndComCtl bits 9-10 (24/32/48 kHz;
+// 3 reserved reads 48), and the half-buffer size in sample frames from
+// sndSize (0 = the 240-frame power-on cadence, clamped at AV_SND_MAX_FRAMES).
+#define AV_SND_MAX_FRAMES 0x4000u
+uint32_t av_psc_snd_rate(av_psc_t *psc);
+uint32_t av_psc_snd_frames(av_psc_t *psc);
+
 // Frame overrun from the Singer engine: sets the sticky pdspFrameOvr bit
 // and asserts L5 bit 1 as a level (it re-latches until the host clears
 // the $21C bit).
@@ -170,6 +178,12 @@ bool av_psc_dma_ready(av_psc_t *psc, int chan);
 // pin) reads this before moving a byte: a transfer of the set's last byte
 // is the one the PSC terminates the count on.
 uint32_t av_psc_dma_remaining(av_psc_t *psc, int chan);
+
+// Whether the channel's active set may be transferred to/from: false (and
+// the channel's bus error raised, the channel stopped) when its address is
+// in ROM/NuBus space.  A device asks before it takes a byte or a frame out
+// of its own FIFO, so a refused transfer loses nothing.
+bool av_psc_dma_addr_ok(av_psc_t *psc, int chan);
 
 // Chain mode, the receive model of the Ethernet read channel (ENetRd, 1):
 // the active set's Addr is the physical base of a chain of `stride`-byte

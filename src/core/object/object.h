@@ -53,7 +53,7 @@ struct class_desc;
 // `none` while it is not, so its setter accepts `none` to clear it and its
 // getter may answer `none`.  Any other kind still has to match the slot.
 #define OBJ_ARG_NONE_OK 0x0080u
-// OBJ_ARG_POLY — a VK_ANY / VK_NONE argument that is intentionally
+// OBJ_ARG_POLY — a VK_ANY argument that is intentionally
 // polymorphic (a size given as a string or a count, say).  The doc lint
 // (shell.lint_members) flags an untyped argument without it.
 #define OBJ_ARG_POLY 0x0100u
@@ -91,11 +91,12 @@ struct class_desc;
 //      call time on a method-arg slot, but propagated to help text.
 typedef struct arg_decl {
     const char *name;
-    // Declared kind. VK_ANY (or, historically, VK_NONE — the two are
-    // equivalent here) accepts a value of any kind without coercion.
+    // Declared kind. VK_ANY accepts a value of any kind without coercion
+    // (VK_NONE is refused here by object_validate_class: it would read as
+    // "takes nothing").
     value_kind_t kind;
     uint8_t width; // 1/2/4/8 for VK_INT/VK_UINT range check; 0 = unconstrained
-    uint16_t validation_flags; // OBJ_ARG_OPTIONAL | OBJ_ARG_REST | OBJ_ARG_NONEMPTY | OBJ_ARG_STRICT_KIND
+    uint16_t validation_flags; // OBJ_ARG_* (OPTIONAL, REST, NONEMPTY, STRICT_KIND, TEMPLATE, GROUPED, NONE_OK, POLY)
     uint16_t presentation_flags; // VFLAG_HEX | VFLAG_DEC | VFLAG_BIN | ...
     const char *const *enum_values; // NULL-terminated table for VK_ENUM
     const value_t *default_value; // optional default for OBJ_ARG_OPTIONAL slots
@@ -556,6 +557,11 @@ void object_set_destructor(struct object *o, object_dtor_fn dtor);
 // descriptor instead.
 void object_attach(struct object *parent, struct object *child);
 
+// A counter every change to the tree's shape bumps (attach, detach, delete,
+// a class, name or logical-parent change): a cache of lookups over the tree
+// is valid while it reads the same.
+uint64_t object_tree_generation(void);
+
 // Say that `o`'s parent does not own it: something else deletes it, and a
 // delete of the parent's subtree only detaches it (a node moved under
 // another device's, a companion's bus under the companion).
@@ -598,10 +604,11 @@ const char *object_logical_key(struct object *o); // entry key, or NULL
 
 // The logger's per-object state (log.h, log_context.c): two words, the
 // object's source id and the epoch it was given in; and the instance
-// filter's mark (log.filter).
+// filter's mark (log.filter): the filter generation the object was marked
+// in, so clearing the filter (a new generation) unmarks every object at once.
 uint32_t *object_log_slot(struct object *o);
-bool object_log_marked(const struct object *o);
-void object_set_log_mark(struct object *o, bool on);
+uint32_t object_log_mark(const struct object *o);
+void object_set_log_mark(struct object *o, uint32_t generation);
 
 // Room for any canonical path (object_compute_path truncates past it).
 #define OBJ_PATH_MAX 512
@@ -991,7 +998,7 @@ void object_fire_invalidators(struct object *o);
 status_t object_validate_class(const class_desc_t *cls, char *err_buf, size_t err_size);
 
 // Documentation gaps a member declares, beside the hard errors above: a
-// basic-tier method argument with no doc, an untyped (VK_ANY / VK_NONE)
+// basic-tier method argument with no doc, an untyped (VK_ANY)
 // argument without OBJ_ARG_POLY, a VK_ANY result without result_doc.  Calls
 // report once per gap; `a` is the argument, or NULL for a member rule.
 typedef void (*object_doc_gap_fn)(const member_t *m, const arg_decl_t *a, const char *rule, void *ud);

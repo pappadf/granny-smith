@@ -70,7 +70,7 @@ value_t irq_ctrl_attr_active(struct object *self, const member_t *m);
 value_t irq_ctrl_attr_ipl(struct object *self, const member_t *m);
 value_t irq_ctrl_attr_levels(struct object *self, const member_t *m);
 
-// The five shared members, for splicing into a chip's own member table:
+// The six shared members (chip, pending, enabled, active, ipl, levels), for splicing into a chip's own member table:
 //
 //   static const member_t oss_members[] = {
 //       IRQ_CONTROLLER_MEMBERS(&oss_irq_ops)

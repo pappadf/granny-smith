@@ -56,8 +56,9 @@ per-machine descriptor block (descriptor slot `$48` = `$50F1A000`) [5].
 
 The registers are **byte-wide**, decoded by their byte offset within the window. The boot ROM
 accesses them exclusively with byte operations at the listed offsets [5]. Adjacent windows
-`$50F1C000` and `$50F1E000` belong to the BIU30/"OSS-extension" hardware and the optional RPU,
-not to the interrupt controller.
+`$50F1C000` (an OSS-extension serial shift register exercised by POST) and `$50F1E000` (the
+optional RPU) are not the interrupt controller; the BIU30's configuration window is `$50F18000`
+([iifx.md](iifx.md) §3.2).
 
 ### 2.2 Register summary
 
@@ -68,7 +69,7 @@ not to the interrupt controller.
 | `$201`       | (unknown)                   | ?      | ?         | Unestablished; see §6                                 |
 | `$202`       | pending, sources 8–15       | R/W1C  | 0 (*inf.*) | Pending bitmap, high byte; word read with `$203`      |
 | `$203`       | pending, sources 0–7        | R/W1C  | 0 (*inf.*) | Pending bitmap, low byte                              |
-| `$204`       | ROM control (`ROM_CTRL`)    | R/W    | unknown   | 5 bits; boot ROM writes `$0D` here; see §2.3          |
+| `$204`       | ROM control and power-off   | R/W    | unknown   | bits 0–4 read/write (boot ROM writes `$0D`); bit 7 write-only power-off strobe; see §2.5 |
 | `$205`       | counter control             | R/W    | unknown   | 2 bits; stops/starts the free-running counter         |
 | `$206`       | input status                | R      | ?         | Unestablished; candidate /SNDEXT bit; see §6          |
 | `$207`       | 60.15 Hz acknowledge        | R/W    | —         | Writing (any value) clears source 10's pending bit   |
@@ -83,7 +84,7 @@ Apple [1].
 One byte per interrupt source, at offset = source number. Only the low **3 bits** are stored: a
 read returns the value AND `$07`, and the ROM's POST round-trips every value 0…6 through each
 register [5] (POST phase $91, §4.2). Apple's documentation calls these registers the
-"Interrupt Mask registers" of the OSS [1] p. 222; ROM driver code names individual ones
+"Interrupt Mask registers" of the OSS [1] p. 222; individual ones are named
 `OSSMskPSwm` (offset `$006`, SWIM IOP) and `OSSMskPScc` (offset `$007`, SCC IOP).
 
 | Value | Meaning                                                    |
@@ -102,11 +103,16 @@ registers and initialising the interrupt vectors to match [1] p. 119.
 source 10's pending bit, and a write of 0 clears it. The ROM's POST interrupt-level self-test
 depends on this behaviour (§4.2) [5]. No other level register has a pending side effect [5].
 
+Two behaviours on this page are **fitted to the POST**, not documented: this level-10 pending
+pulse (needed by POST phase $92) and the Fast Memory Controller's ROM-invert flip-flop that
+`$204` bit 3 drives (exercised by POST phase $90, §2.5). Both are the smallest behaviour that lets
+the shipping POST pass; neither is described by any Apple document.
+
 ### 2.4 Pending / status registers (`$200`–`$203`)
 
 The pending state is a 16-bit bitmap, one bit per source, readable as a big-endian word at
-`$202` (Apple's internal software symbol for it: `OSSIntStat`; Apple's prose calls it the
-"Interrupt Flags register" of the OSS [1] p. 393):
+`$202` (`OSSIntStat`; Apple's documentation calls it the "Interrupt Flags register" of the OSS
+[1] p. 393):
 
 | Byte  | Bits          | Meaning                          |
 | ----- | ------------- | -------------------------------- |
@@ -124,7 +130,9 @@ control of the system software" to generate the processor interrupts [1] p. 393.
 
 ### 2.5 ROM control and counter (`$204`–`$205`, `$208`–`20F`)
 
-`$204` is a 5-bit control register (POST round-trips values 0…`$1F` with mask `$1F` [5]). The
+`$204` holds five read/write bits, 0–4 (POST round-trips values 0…`$1F` with mask `$1F` [5]),
+plus a write-only **power-off strobe in bit 7**: setting it asserts /POWEROFF, which is how
+software shuts an IIfx down (§3.7) [5]. The
 boot ROM writes `$0D` to it very early in POST, gated on the descriptor's "OSS present" bit [5].
 Bit 3 is exercised by the ROM's FMC self-test and interacts with the Fast Memory Controller's
 ROM-path behaviour; its exact function is not established from available material (§6).
@@ -183,8 +191,8 @@ Provenance, row by row:
 
 The "boot-ROM level" column is the assignment the boot ROM programs early in startup, as
 established by ROM disassembly and POST traces [5]; sources 6, 7 and 9 are independently
-confirmed by the ROM's own driver code (`OSSMskPSwm = 1`, `OSSMskPScc = 4`, source 9 = 2)
-(`iop.md` §6, §13). Sources 12 and 13 are programmed by the ROM but their wiring is unknown
+confirmed by the ROM's own driver code (SWIM IOP level 1, SCC IOP level 4, source 9 level 2)
+([scsi-dma.md](scsi-dma.md) §1.2; [iop.md](iop.md) §13). Sources 12 and 13 are programmed by the ROM but their wiring is unknown
 (§6). The whole mapping is software-configurable — A/UX was expected to use different
 priorities [2] p. 14–15 — so these are conventions of Apple's System Software, not fixed
 hardware properties.
@@ -280,8 +288,8 @@ Two requestors reach level 7, which the 68030 cannot mask:
 
 When the user chooses Shut Down, the software causes the OSS to assert the /POWEROFF signal;
 the power supply switches off within 2 ms of the assertion [1] pp. 119, 256. Apple states only
-that this is "a control register in the OSS" [1] p. 119; its offset is not established from
-the available material (§6).
+that this is "a control register in the OSS" [1] p. 119; it is bit 7 of `$204`, set by the
+ROM's shutdown path (§2.5) [5].
 
 ### 3.8 Non-interrupt functions of the OSS
 
@@ -342,7 +350,7 @@ iteration starts clean; on exit the test restores the saved `level[10]` value [5
    [1] p. 119 — i.e. the autovectors `$19`–`$1F` are each pointed at a dispatcher that polls
    the pending word for sources at that level.
 4. The SCSI Manager arms the SCSI DMA wrapper's interrupt enable once, leaving it set for the
-   lifetime of the boot (`iop.md` §6).
+   lifetime of the boot ([scsi-dma.md](scsi-dma.md) §1.2).
 
 The resulting assignment observed in the ROM's own boot-time state [5]:
 
@@ -369,14 +377,9 @@ The autovector handler for level N, as reconstructed from ROM handler code [5]:
    `$207` for the 60.15 Hz tick).
 4. Write 1s to the serviced bits at `$202`/`$203` to clear them.
 
-Concrete ROM example (SCSI bulk read, `iop.md` §6): the wrapper raises source 9 on transfer
-completion; the driver's wait loop spins on bit 9 of the pending byte at `$202`:
-
-```
-@waitForIntr
-        btst.b  #1, (a1)        ; a1 = OSS + $202; bit 1 = source 9
-        beq.s   @waitForIntr
-```
+Concrete ROM example (SCSI bulk read): the wrapper raises source 9 on transfer
+completion; the driver's wait loop spins on source 9 — bit 1 of the pending byte at `$202` — until it
+sets.
 
 IOP interrupts are the same shape: the IOP firmware raises `iopInt0Active`/`iopInt1Active` in its
 status/control register, asserting `/HINT`; the OSS bit (6 or 7) follows the line; the host
@@ -434,9 +437,8 @@ priority assignment is not documented in the available material (§6).
 1. **Source-numbering conflict.** An A/UX-header-derived numbering used by third-party
    operating-system code assigns pending bits 6–9 as sound, SCSI, ISM IOP, SCC IOP,
    contradicting the ROM-anchored numbering of §2.6 (SWIM IOP = 6, SCC IOP = 7, ASC = 8,
-   SCSI = 9). The ROM disassembly, Apple's own internal software symbols (`OSSIntIOPSWIM = 6`,
-   `OSSIntIOPSCC = 7`, `OSSIntSCSI = 9`) and the RPU's "IRQ14" all support the numbering used
-   here; the discrepancy is unresolved.
+   SCSI = 9). The ROM disassembly (`OSSIntIOPSWIM` = 6, `OSSIntIOPSCC` = 7, `OSSIntSCSI` = 9 as names) and
+   the RPU's "IRQ14" support the numbering used here; the discrepancy is unresolved.
 2. **Canonical Mac OS level assignment.** The observed boot state (§4.3) and a secondary
    reconstruction disagree on NuBus (2 vs 3), VIA1 (1 vs 6) and ASC (2 vs 5). Which set the
    shipping System 6/7 Start Manager writes on real silicon — and whether A/UX differs — is
@@ -444,9 +446,7 @@ priority assignment is not documented in the available material (§6).
 3. **Sources 12, 13 and 15.** The ROM programs levels for sources 12 and 13, but nothing in
    the available material names their wiring. Whether a 16th source (level register at `$00F`)
    exists — implied by "any one of 16 possible interrupts" [2] p. 14–15 — is unknown.
-4. **The shutdown register.** /POWEROFF is attested [1] pp. 119, 256, but its offset and trigger
-   value are not established; one reconstruction places a power-off register at `$201`, another
-   does not model one at all.
+4. *(Closed.)* **The shutdown register** is bit 7 of `$204` (§2.5).
 5. **`$204` semantics.** Five bits, boot-written `$0D`, with bit 3 involved in the ROM's FMC
    self-test — the exact function of every bit is unknown.
 6. **The free-running counter.** The register block at `$208`–`$20F` and the run/stop bit of

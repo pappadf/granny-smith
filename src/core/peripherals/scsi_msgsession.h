@@ -81,6 +81,7 @@ typedef struct {
     bool wide; // ...16-bit if true, 8-bit if the chip is narrow
     bool rejected; // the initiator sent MESSAGE REJECT
     bool abort; // the initiator sent ABORT or BUS DEVICE RESET: the target goes bus free
+    bool bdr; // ...and it was BUS DEVICE RESET: the target also resets (scsi_bus_device_reset)
     bool incomplete; // an extended message is still arriving; nothing consumed
 } scsi_msg_result_t;
 

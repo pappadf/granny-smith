@@ -17,8 +17,28 @@ struct ppc_session {
 };
 
 static struct ppc_session g_session = {.id = 0x12345}; // wider than 16 bits
+static struct ppc_session g_dial = {.id = 0x200};
+static ppc_session_state_t g_dial_state;
+static const ppc_client_t *g_dial_client;
+static void *g_dial_ctx;
 int stub_ppc_blocks;
+int stub_ppc_closes;
 const ppc_session_t *stub_ppc_last_block_session;
+
+ppc_session_t *stub_ppc_dial(void) {
+    return &g_dial;
+}
+
+void stub_ppc_dial_ready(void) {
+    g_dial_state = PPC_SESSION_OPEN;
+    if (g_dial_client && g_dial_client->on_ready)
+        g_dial_client->on_ready(g_dial_ctx, &g_dial);
+}
+
+void stub_ppc_dial_sent(void) {
+    if (g_dial_client && g_dial_client->on_sent)
+        g_dial_client->on_sent(g_dial_ctx, &g_dial);
+}
 
 ppc_session_t *stub_ppc_session(void) {
     return &g_session;
@@ -26,7 +46,10 @@ ppc_session_t *stub_ppc_session(void) {
 
 void stub_ppc_reset(void) {
     stub_ppc_blocks = 0;
+    stub_ppc_closes = 0;
     stub_ppc_last_block_session = NULL;
+    g_dial_state = PPC_SESSION_FREE;
+    g_dial_client = NULL;
 }
 
 int atalk_ppc_set_host_port(const char *name, bool enabled, char *err, size_t err_len) {
@@ -51,8 +74,12 @@ void atalk_ppc_set_inbound_client(const ppc_client_t *client, void *ctx) {
 }
 
 ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client, void *ctx, char *err, size_t err_len) {
-    (void)client;
-    (void)ctx;
+    if (port_name && !strcmp(port_name, "Finder") && g_dial_state == PPC_SESSION_FREE) {
+        g_dial_state = PPC_SESSION_CONNECTING;
+        g_dial_client = client;
+        g_dial_ctx = ctx;
+        return &g_dial;
+    }
     snprintf(err, err_len, "no port '%s' on this wire", port_name ? port_name : "");
     return NULL;
 }
@@ -70,13 +97,16 @@ int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint
 }
 
 void atalk_ppc_close(ppc_session_t *s, const char *reason) {
-    (void)s;
     (void)reason;
+    stub_ppc_closes++;
+    if (s == &g_dial) {
+        g_dial_state = PPC_SESSION_FREE;
+        g_dial_client = NULL;
+    }
 }
 
 ppc_session_state_t atalk_ppc_session_state(const ppc_session_t *s) {
-    (void)s;
-    return PPC_SESSION_OPEN;
+    return s == &g_dial ? g_dial_state : PPC_SESSION_OPEN;
 }
 
 const char *atalk_ppc_session_port(const ppc_session_t *s) {

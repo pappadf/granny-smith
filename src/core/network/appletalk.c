@@ -48,10 +48,6 @@
 // Constants and Macros
 // ============================================================================
 
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
-
 // LLAP's data field holds at most 600 bytes (Inside AppleTalk, LLAP chapter), the
 // link's own limit: the longest DDP datagram, an extended header and a full
 // 586-byte payload, fits it with a byte to spare.
@@ -152,7 +148,21 @@ struct atp_request_handle {
     void *cb_ctx;
     uint32_t span, parent; // the transaction's log span and what it runs inside
     bool one_way; // no response comes (a tickle): its span ends with its frame
+    // Responses are handed up in sequence order: next_seq is the lowest
+    // requested sequence number not yet delivered, held_mask the packets
+    // that arrived ahead of it (their bytes wait in the connection's
+    // atp_held table, indexed like atp_requests).
+    uint8_t next_seq;
+    uint8_t held_mask;
 };
+
+// A response packet that arrived ahead of a lower-numbered one it follows
+typedef struct {
+    bool eom, sts;
+    uint8_t user[4];
+    int len;
+    uint8_t data[ATP_MAX_ATP_PAYLOAD];
+} atp_held_packet_t;
 
 typedef struct {
     bool valid;
@@ -298,6 +308,7 @@ struct atalk_conn {
 
     // ATP
     atp_request_handle_t atp_requests[ATP_MAX_OUTGOING];
+    atp_held_packet_t atp_held[ATP_MAX_OUTGOING][ATP_MAX_RESPONSE_FRAGMENTS];
     atp_xo_entry_t xo_entries[ATP_MAX_XO_CACHE];
     uint32_t next_tid; // atalk_id_alloc cursor
     // Per-request retry and per-transaction XO release; many can be pending at
@@ -458,6 +469,7 @@ typedef struct {
 
 // Lower layers at top of file, higher at bottom. These prototypes resolve circular references.
 static void ddp_short_in(atalk_conn_t *c, llap_header_t *llap, const uint8_t *buf, size_t len);
+static void ddp_extended_in(atalk_conn_t *c, uint8_t port, const llap_header_t *llap, const uint8_t *buf, size_t len);
 static void ddp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_t len);
 static int elap_send_ddp(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *data, int size, tx_log_t *tx);
 static void nbp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_t len);
@@ -1348,8 +1360,13 @@ static void llap_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
         break;
 
     case LLAP_DDP_EXTENDED:
-        // LocalTalk nodes use short headers; extended DDP is for routers.
-        atalk_drop(c, ATALK_DROP_UNHANDLED, "extended DDP from %02X", (unsigned)header.src);
+        // A node may send an extended header on its own network (Inside
+        // AppleTalk p. 4-14), so a receiver takes it as well as a short one.
+        if (header.dst != ATALK_HOST_NODE && header.dst != 0xFF) {
+            atalk_drop(c, ATALK_DROP_UNHANDLED, "DDP for node %02X", (unsigned)header.dst);
+            break;
+        }
+        ddp_extended_in(c, ATALK_PORT_LOCALTALK, &header, buf + 3, len - 3);
         break;
 
     default:
@@ -1670,7 +1687,8 @@ static int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *
     // What the datagram logs above the link, logged as its frame goes out
     tx_log_t tx = s_tx;
     s_tx = (tx_log_t){0};
-    if (!header || size <= 0 || size > DDP_MAX_DATA_SIZE)
+    // A datagram with no data is legal (DDP carries 0-586 bytes)
+    if (!header || size < 0 || size > DDP_MAX_DATA_SIZE || (size > 0 && !data))
         return -1;
     pkt_new();
 
@@ -1686,7 +1704,8 @@ static int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *
     buffer[2] = header->dst_socket;
     buffer[3] = header->src_socket;
     buffer[4] = header->type;
-    memcpy(&buffer[5], data, (size_t)size);
+    if (size > 0)
+        memcpy(&buffer[5], data, (size_t)size);
 
     LOG_INDENT(4);
     log_hex(&log_gate_appletalk, NULL, 9, "DDP tx dump", buffer, length, 0);
@@ -1944,7 +1963,8 @@ static int elap_send_ddp(atalk_conn_t *c, const ddp_header_t *header, const uint
     buffer[10] = header->dst_socket;
     buffer[11] = header->src_socket;
     buffer[12] = header->type;
-    memcpy(&buffer[DDP_EXTENDED_HEADER_SIZE], data, (size_t)size);
+    if (size > 0)
+        memcpy(&buffer[DDP_EXTENDED_HEADER_SIZE], data, (size_t)size);
     c->stats.ddp_out++;
     // EtherTalk has no lapRTS and no wire time worth drawing: a request opens
     // with its frame, and an answer ends its span with it
@@ -2026,8 +2046,22 @@ static void aarp_in(atalk_conn_t *c, const uint8_t *p, size_t len) {
     elap_wire_send(c, src_hw, k_elap_snap_aarp, r, AARP_PACKET_SIZE);
 }
 
-// An extended DDP datagram from the Ethernet port.
-static void elap_ddp_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
+// The DDP checksum (Inside AppleTalk ch. 4, "DDP checksum"): every byte
+// after the checksum field, each added to a 16-bit sum that is then rotated
+// left one bit; a result of 0 is sent as $FFFF, since 0 means "none".
+static uint16_t ddp_checksum(const uint8_t *datagram, size_t len) {
+    uint16_t sum = 0;
+    for (size_t i = 4; i < len; i++) {
+        sum = (uint16_t)(sum + datagram[i]);
+        sum = (uint16_t)((sum << 1) | (sum >> 15));
+    }
+    return sum ? sum : 0xFFFF;
+}
+
+// An extended DDP datagram: from the Ethernet port, or from LocalTalk, where
+// a node may use one in place of a short header (`llap` is then its LLAP
+// header; NULL on Ethernet).
+static void ddp_extended_in(atalk_conn_t *c, uint8_t port, const llap_header_t *llap, const uint8_t *buf, size_t len) {
     if (len < DDP_EXTENDED_HEADER_SIZE) {
         atalk_drop(c, ATALK_DROP_MALFORMED, "extended DDP of %zu bytes", len);
         return;
@@ -2036,12 +2070,20 @@ static void elap_ddp_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
     memset(&ddp, 0, sizeof(ddp));
     ddp.hop = (uint8_t)((buf[0] >> 2) & 0x0F);
     ddp.len = (uint16_t)(((buf[0] & 0x03) << 8) | buf[1]);
-    // The 802.3 frame may carry padding past the datagram, never less.
-    if (ddp.len < DDP_EXTENDED_HEADER_SIZE || ddp.len > len || ddp.len > DDP_EXTENDED_HEADER_SIZE + DDP_MAX_DATA_SIZE) {
+    // The 802.3 frame may carry padding past the datagram, never less; an
+    // LLAP frame is the datagram exactly.
+    bool len_ok = port == ATALK_PORT_ETHER ? ddp.len <= len : ddp.len == len;
+    if (ddp.len < DDP_EXTENDED_HEADER_SIZE || !len_ok || ddp.len > DDP_EXTENDED_HEADER_SIZE + DDP_MAX_DATA_SIZE) {
         atalk_drop(c, ATALK_DROP_MALFORMED, "DDP length field %u in a %zu-byte datagram", (unsigned)ddp.len, len);
         return;
     }
     ddp.checksum = (uint16_t)((buf[2] << 8) | buf[3]);
+    // A datagram with a bad checksum is discarded; 0 means the sender
+    // computed none.
+    if (ddp.checksum != 0 && ddp.checksum != ddp_checksum(buf, ddp.len)) {
+        atalk_drop(c, ATALK_DROP_MALFORMED, "DDP checksum %04X does not match", (unsigned)ddp.checksum);
+        return;
+    }
     ddp.dst_net = (uint16_t)((buf[4] << 8) | buf[5]);
     ddp.src_net = (uint16_t)((buf[6] << 8) | buf[7]);
     ddp.llap.dst = buf[8];
@@ -2050,13 +2092,32 @@ static void elap_ddp_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
     ddp.dst_socket = buf[10];
     ddp.src_socket = buf[11];
     ddp.type = buf[12];
-    ddp.port = ATALK_PORT_ETHER;
-    if (ddp.llap.dst != 0xFF && !elap_is_host(c, ddp.dst_net, ddp.llap.dst)) {
-        atalk_drop(c, ATALK_DROP_UNHANDLED, "DDP for $%04X.%u", (unsigned)ddp.dst_net, (unsigned)ddp.llap.dst);
-        return;
+    ddp.port = port;
+    if (port == ATALK_PORT_LOCALTALK) {
+        // This LocalTalk has no router and its network is 0 ("this
+        // network"): a datagram for another network is not ours to take
+        // (Inside AppleTalk p. 4-15).  The answer goes back with a short
+        // header, to the frame's sender.
+        if (ddp.dst_net != 0) {
+            atalk_drop(c, ATALK_DROP_UNHANDLED, "DDP for network $%04X", (unsigned)ddp.dst_net);
+            return;
+        }
+        if (ddp.llap.dst != 0xFF && ddp.llap.dst != ATALK_HOST_NODE) {
+            atalk_drop(c, ATALK_DROP_UNHANDLED, "DDP for node %02X", (unsigned)ddp.llap.dst);
+            return;
+        }
+        ddp.llap = *llap;
+        ddp.llap.type = LLAP_DDP_SHORT; // so a reply (ddp_setup_reply) goes out short
+        ddp.src_net = 0;
+        c->ddp_port = ATALK_PORT_LOCALTALK;
+    } else {
+        if (ddp.llap.dst != 0xFF && !elap_is_host(c, ddp.dst_net, ddp.llap.dst)) {
+            atalk_drop(c, ATALK_DROP_UNHANDLED, "DDP for $%04X.%u", (unsigned)ddp.dst_net, (unsigned)ddp.llap.dst);
+            return;
+        }
+        elap_adopt_net(c, ddp.src_net);
+        c->ddp_port = ATALK_PORT_ETHER; // the guest is on the Ethernet port now
     }
-    elap_adopt_net(c, ddp.src_net);
-    c->ddp_port = ATALK_PORT_ETHER; // the guest is on the Ethernet port now
     size_t payload = (size_t)ddp.len - DDP_EXTENDED_HEADER_SIZE;
     log_ddp(ATALK_DIR_IN, &ddp, ddp.llap.src, ddp.src_net, ddp.len);
     LOG_INDENT(4);
@@ -2105,7 +2166,7 @@ void atalk_conn_ether_input(atalk_conn_t *c, const uint8_t *frame, size_t len) {
         const uint8_t *d = llc + ELAP_LLC_SIZE;
         if (field >= ELAP_LLC_SIZE + DDP_EXTENDED_HEADER_SIZE) // the sender's address is in its header
             aarp_learn(c, (uint16_t)((d[6] << 8) | d[7]), d[9], frame + 6);
-        elap_ddp_in(c, d, field - ELAP_LLC_SIZE);
+        ddp_extended_in(c, ATALK_PORT_ETHER, NULL, d, field - ELAP_LLC_SIZE);
     } else if (memcmp(llc, k_elap_snap_aarp, ELAP_LLC_SIZE) == 0) {
         c->stats.elap_rx++;
         aarp_in(c, llc + ELAP_LLC_SIZE, field - ELAP_LLC_SIZE);
@@ -2535,6 +2596,11 @@ static void nbp_handle_lookup_tuple(atalk_conn_t *c, const ddp_header_t *request
         return;
     nbp_tuple_t batch[NBP_MAX_TUPLES_PER_PACKET];
     int batch_len = 0;
+    // A reply is limited by bytes, not only by tuples: the 2-byte header and
+    // each tuple's 5 bytes plus three length-prefixed names must fit one
+    // datagram, or nbp_send refuses the whole batch.  Eight long names do
+    // not fit, so a batch is sent when the next tuple would not.
+    int batch_bytes = 2;
 
     for (int i = 0; i < NBP_MAX_ENTRIES; i++) {
         const atalk_nbp_entry_t *entry = &g_net.nbp_entries[i];
@@ -2546,10 +2612,18 @@ static void nbp_handle_lookup_tuple(atalk_conn_t *c, const ddp_header_t *request
             continue;
         if (!nbp_field_matches(entry->object, entry->object_len, query->object, query->object_len))
             continue;
+        int tuple_bytes = 5 + 3 + entry->object_len + entry->type_len + entry->zone_len;
+        if (batch_len > 0 && batch_bytes + tuple_bytes > DDP_MAX_DATA_SIZE) {
+            nbp_send_reply_batch(c, request, nbp_id, batch, batch_len);
+            batch_len = 0;
+            batch_bytes = 2;
+        }
         nbp_build_tuple_from_entry(entry, &batch[batch_len++]);
+        batch_bytes += tuple_bytes;
         if (batch_len == NBP_MAX_TUPLES_PER_PACKET) {
             nbp_send_reply_batch(c, request, nbp_id, batch, batch_len);
             batch_len = 0;
+            batch_bytes = 2;
         }
     }
     if (batch_len > 0)
@@ -2596,7 +2670,7 @@ static void nbp_parse_and_dispatch(atalk_conn_t *c, const ddp_header_t *ddp, con
     p += 2;
     rem -= 2;
 
-    for (int i = 0; i < header.tuple_count && parsed < (int)ARRAY_LEN(tuples); i++) {
+    for (int i = 0; i < header.tuple_count && parsed < (int)GS_ARRAY_COUNT(tuples); i++) {
         if (rem < 8)
             break;
         tuples[parsed].net = RD_BE16(p);
@@ -3340,6 +3414,62 @@ static atp_request_handle_t *atp_match_request(atalk_conn_t *c, const ddp_header
     return NULL;
 }
 
+// The lowest requested sequence number at or after `seq` (8 when none)
+static uint8_t atp_requested_from(const atp_request_handle_t *req, uint8_t seq) {
+    while (seq < ATP_MAX_RESPONSE_FRAGMENTS && !(req->initial_bitmap & (1u << seq)))
+        seq++;
+    return seq;
+}
+
+static void atp_hand_up(atp_request_handle_t *req, uint8_t seq, bool eom, bool sts, const uint8_t user[4],
+                        const uint8_t *data, int len) {
+    if (!req->callbacks.on_response)
+        return;
+    atp_response_fragment_t fragment = {.seq = seq,
+                                        .duplicate = false,
+                                        .eom = eom,
+                                        .sts = sts,
+                                        .bitmap_remaining = req->pending_bitmap,
+                                        .data = data,
+                                        .data_len = len};
+    memcpy(fragment.user, user, sizeof(fragment.user));
+    req->callbacks.on_response(&fragment, req->cb_ctx);
+}
+
+// Hand a new response packet to the layer above in sequence order.  ATP
+// retransmits by bitmap, so a lost packet arrives after its successors
+// (Inside AppleTalk ch. 9); the layers above append what they are given, so
+// a packet ahead of a missing one is held until the gap is filled.
+static void atp_deliver_response(atalk_conn_t *c, atp_request_handle_t *req, uint8_t seq, const atp_packet_t *atp) {
+    size_t index = (size_t)(req - c->atp_requests);
+    bool eom = (atp->ctl & ATP_CONTROL_EOM) != 0;
+    bool sts = (atp->ctl & ATP_CONTROL_STS) != 0;
+    req->next_seq = atp_requested_from(req, req->next_seq);
+    if (seq != req->next_seq) {
+        atp_held_packet_t *h = &c->atp_held[index][seq];
+        int len = atp->data_len < 0 ? 0 : atp->data_len;
+        if (len > ATP_MAX_ATP_PAYLOAD)
+            len = ATP_MAX_ATP_PAYLOAD;
+        h->eom = eom;
+        h->sts = sts;
+        memcpy(h->user, atp->user, sizeof(h->user));
+        h->len = len;
+        if (len > 0)
+            memcpy(h->data, atp->data, (size_t)len);
+        req->held_mask |= (uint8_t)(1u << seq);
+        return;
+    }
+    atp_hand_up(req, seq, eom, sts, atp->user, atp->data, atp->data_len);
+    req->next_seq = atp_requested_from(req, (uint8_t)(seq + 1));
+    while (req->in_use && req->next_seq < ATP_MAX_RESPONSE_FRAGMENTS && (req->held_mask & (1u << req->next_seq))) {
+        uint8_t s = req->next_seq;
+        req->held_mask &= (uint8_t) ~(1u << s);
+        const atp_held_packet_t *h = &c->atp_held[index][s];
+        atp_hand_up(req, s, h->eom, h->sts, h->user, h->data, h->len);
+        req->next_seq = atp_requested_from(req, (uint8_t)(s + 1));
+    }
+}
+
 static void atp_handle_response(atalk_conn_t *c, const ddp_header_t *ddp, const atp_packet_t *atp) {
     atp_request_handle_t *req = atp_match_request(c, ddp, atp);
     if (!req) {
@@ -3355,22 +3485,16 @@ static void atp_handle_response(atalk_conn_t *c, const ddp_header_t *ddp, const 
             uint8_t higher = (uint8_t)(mask - 1u);
             req->pending_bitmap &= higher;
         }
-        if (req->callbacks.on_response) {
-            atp_response_fragment_t fragment = {.seq = seq,
-                                                .duplicate = false,
-                                                .eom = (atp->ctl & ATP_CONTROL_EOM) != 0,
-                                                .sts = (atp->ctl & ATP_CONTROL_STS) != 0,
-                                                .bitmap_remaining = req->pending_bitmap,
-                                                .data = atp->data,
-                                                .data_len = atp->data_len};
-            memcpy(fragment.user, atp->user, sizeof(fragment.user));
-            req->callbacks.on_response(&fragment, req->cb_ctx);
-        }
+        atp_deliver_response(c, req, seq, atp);
+        if (!req->in_use)
+            return; // the layer above ended the request from its callback
     }
-    if (atp->ctl & ATP_CONTROL_STS) {
+    // STS asks for the outstanding packets again at once (Inside AppleTalk
+    // ch. 9); the completion test below still applies, so an STS on the
+    // last missing packet completes the request (atp_retry_request does
+    // nothing when nothing is pending).
+    if (atp->ctl & ATP_CONTROL_STS)
         atp_retry_request(c, req, false);
-        return;
-    }
     if (req->pending_bitmap == 0) {
         atp_send_trel(c, req);
         atp_request_complete(c, req, ATP_REQUEST_RESULT_OK);

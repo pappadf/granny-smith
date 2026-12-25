@@ -75,10 +75,6 @@ static void adsp_log_packet(int dir, unsigned node, const uint8_t *p, int len) {
                  (int)((desc & ADSP_DESC_EOM) != 0), (int)((desc & ADSP_DESC_ACK_REQ) != 0));
 }
 
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
-
 // ============================================================================
 // Constants and Macros
 // ============================================================================
@@ -434,8 +430,11 @@ static void adsp_consume_acked(adsp_conn_t *c, uint32_t next_recv_seq) {
 
 // Apply the acknowledgment carried by every packet from the remote end (12-7,
 // 12-8): advance the send queue and the send window, never backwards.
-static void adsp_update_send_window(adsp_stack_t *s, adsp_conn_t *c, uint32_t pkt_next, uint16_t pkt_wdw) {
+// True when units were acknowledged.
+static bool adsp_update_send_window(adsp_stack_t *s, adsp_conn_t *c, uint32_t pkt_next, uint16_t pkt_wdw) {
+    bool acked = false;
     if (seq_le(c->first_rtmt_seq, pkt_next) && seq_le(pkt_next, c->send_seq)) {
+        acked = pkt_next != c->first_rtmt_seq;
         adsp_consume_acked(c, pkt_next);
         if (c->first_rtmt_seq == c->send_seq)
             adsp_disarm(c, ADSP_TIMER_RETRANSMIT); // nothing outstanding
@@ -446,6 +445,7 @@ static void adsp_update_send_window(adsp_stack_t *s, adsp_conn_t *c, uint32_t pk
     uint32_t candidate = pkt_next + pkt_wdw - 1;
     if (seq_lt(c->send_wdw_seq, candidate))
         c->send_wdw_seq = candidate;
+    return acked;
 }
 
 // Transmit everything the window allows, splitting at end-of-message markers
@@ -787,7 +787,14 @@ void adsp_input(adsp_stack_t *s, const atalk_socket_addr_t *from, uint8_t dst_so
         return;
     }
 
-    adsp_update_send_window(s, c, pkt_next, pkt_wdw);
+    if (adsp_update_send_window(s, c, pkt_next, pkt_wdw) && c->client && c->client->on_acked) {
+        // The client may queue more (or close the end) from here
+        c->client->on_acked(c->client_ctx, c);
+        if (!adsp_conn_live(c)) {
+            adsp_rearm_host(s);
+            return;
+        }
+    }
 
     if (!control) {
         if (c->state != ADSP_STATE_OPEN) {
@@ -1143,11 +1150,6 @@ uint64_t adsp_conn_retransmits(const adsp_conn_t *c) {
     return c ? c->retransmits : 0;
 }
 
-int adsp_conn_slot_max(const adsp_stack_t *s) {
-    (void)s;
-    return ADSP_MAX_CONNECTIONS;
-}
-
 adsp_conn_t *adsp_conn_at(adsp_stack_t *s, int slot) {
     if (!s || slot < 0 || slot >= ADSP_MAX_CONNECTIONS)
         return NULL;
@@ -1402,7 +1404,7 @@ static const member_t adsp_conn_members[] = {
 static const class_desc_t adsp_conn_class = {
     .name = "adsp_connection",
     .members = adsp_conn_members,
-    .n_members = ARRAY_LEN(adsp_conn_members),
+    .n_members = GS_ARRAY_COUNT(adsp_conn_members),
 };
 
 // --- appletalk.adsp.connections ---------------------------------------------
@@ -1425,7 +1427,7 @@ static const member_t adsp_conns_members[] = {
 static const class_desc_t adsp_conns_class = {
     .name = "adsp_connections",
     .members = adsp_conns_members,
-    .n_members = ARRAY_LEN(adsp_conns_members),
+    .n_members = GS_ARRAY_COUNT(adsp_conns_members),
 };
 
 // --- appletalk.adsp.stats ----------------------------------------------------
@@ -1455,7 +1457,7 @@ static const member_t adsp_stats_members[] = {
 static const class_desc_t adsp_stats_class = {
     .name = "adsp_stats",
     .members = adsp_stats_members,
-    .n_members = ARRAY_LEN(adsp_stats_members),
+    .n_members = GS_ARRAY_COUNT(adsp_stats_members),
 };
 
 // --- appletalk.adsp ----------------------------------------------------------
@@ -1476,7 +1478,7 @@ static const member_t adsp_members[] = {
 static const class_desc_t adsp_class = {
     .name = "adsp",
     .members = adsp_members,
-    .n_members = ARRAY_LEN(adsp_members),
+    .n_members = GS_ARRAY_COUNT(adsp_members),
 };
 
 void atalk_adsp_install_objects(struct object *parent) {

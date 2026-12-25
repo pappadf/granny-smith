@@ -20,6 +20,8 @@
 --                      $A — the connector the 8100 does not have: the Slot
 --                      Manager enumerates it, its driver sets the mode and
 --                      the OS paints it as the second screen.
+--   wgs9150-24ac-slot-a-main  the same card as the only screen: its slot
+--                      interrupt (bit 1) is serviced and the cursor moves.
 --
 -- Both System versions print the generic "Power Macintosh" in About; the
 -- BoxFlag assertions carry the model identity.
@@ -90,6 +92,23 @@ mac.media_row("wgs9150-24ac-slot-a", function()
     assert(machine.screen.source.width == 640, "built-in screen width != 640")
     mac.report_row("7.6", "24ac", "nubus slot A hd-boot")
     mac.report_perf("suite-wgs9150/wgs9150-24ac-slot-a", machine.scheduler.instr_count)
+end, hd_76)
+
+-- The same card in slot $A as the ONLY screen: the cursor VBL task lives in
+-- slot $A's queue, so it runs only if the FAT AMIC's slot-$A enable (bit 1)
+-- holds.  A global move sets CrsrNew; the task clears it.
+mac.media_row("wgs9150-24ac-slot-a-main", function()
+    mac.boot_finder(mac.with(ROW, {label = "wgs9150-24ac-slot-a-main", model = "wgs9150", rom = vars.ROM, rom_id = id_80,
+        hd = hd_76, boot = {monitor = "none", slots = "10=display_card_24ac,rom=substitute"}}))
+    local c = machine.board.nubus_bridge.slot[10].card
+    assert(c.framebuffer.base == 0xFA000000, "slot $A framebuffer base != 0xFA000000")
+    assert((machine.board.amic.slot_ier & 0x02) ~= 0, "slot $A interrupt enable (bit 1) not set by the ROM")
+    for i, xy in ipairs({{200, 200}, {300, 250}, {250, 150}}) do
+        machine.input.mouse.move(xy[1], xy[2], "global")
+        mac.wait_cursor(30)
+        assert(machine.debug.mac.globals.read("CrsrNew") == 0, F"move ${i}: CrsrNew stuck (slot $A interrupt not serviced)")
+    end
+    mac.report_row("7.6", "24ac", "nubus slot A main-screen cursor")
 end, hd_76)
 
 mac.suite_done()

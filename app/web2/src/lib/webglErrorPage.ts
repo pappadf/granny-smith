@@ -95,6 +95,12 @@ const TEXT: Record<GraphicsFailure, FailureText> = {
     blurb:
       'The browser’s WebGL would not build the emulator’s display shaders, which are plain WebGL 2 code that every working browser accepts. Its graphics (GPU) process is most likely stuck.',
   },
+  'renderer-no-memory': {
+    headline: 'The emulator ran out of memory for its screen',
+    blurb:
+      'The emulator could not set aside the memory it draws its screen through. The browser tab is most likely short of memory.',
+    steps: ['Close other tabs and reload the page.'],
+  },
 };
 
 export function renderWebGLErrorPage(target: HTMLElement, result: GraphicsDiagnosis): void {

@@ -235,8 +235,9 @@ collection [4], 1 296 302 bytes:
 - Twiggy (type 4) is listed but its track map is not described, and no specimen has been found.
 - Whether any capture carries a `WRIT` chunk (defined for WOZ 2.x [2], not mentioned by [1]) is not known; a reader
   skips it.
-- The format nibble of a 400K Mac disk is given as `12` by some sources and `02` by others; only 800K specimens
-  (`22`) have been decoded here.
+- *Resolved:* the format nibble of a 400K Mac disk is `02` or `12` — both occur on real media and the Mac's
+  floppy driver accepts either (the floppy controller's hardware reference gives `02` for single-sided; Apple's
+  later driver formats 400K disks with `12`). Only 800K specimens (`22`) have been decoded here.
 
 ## Appendix A. Granny Smith implementation notes
 

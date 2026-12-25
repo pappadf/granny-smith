@@ -9,7 +9,7 @@
 // table level or page-table group consulted, in the order the hardware
 // consults them).  The translation code records the trace itself, so the
 // trace cannot drift from the translation it describes.  The object model
-// turns both into the `translate`, `walk` and `map` results (debug.c).
+// turns both into the `translate`, `walk` and `map` results (debug_mmu.c).
 //
 // Header-only: the recording helpers are static inline so the memory and
 // CPU code that fills a trace needs no extra translation unit, and a NULL

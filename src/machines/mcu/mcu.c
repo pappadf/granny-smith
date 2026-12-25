@@ -9,6 +9,7 @@
 
 #include "mcu.h"
 #include "appletalk.h"
+#include "mac_io_rows.h"
 #include "regfile.h"
 
 #include "mmu040.h"
@@ -116,8 +117,8 @@ static void mcu_bank_layout(mcu_board_state_t *st) {
     }
 
     // Power-up split: bank A at 0, the rest on their 64 MB boundaries. The ROM
-    // reprograms these to the same values before sizing (SizeMem.a
-    // @OrwellSplit) and then merges them contiguous once the sizes are known.
+    // reprograms these to the same values before sizing and then merges
+    // them contiguous once the sizes are known.
     for (int i = 0; i < ORWELL_MAX_BANKS; i++)
         st->bank_start[i] = (uint32_t)i * ORWELL_BANK_WINDOW;
     st->orwell_cfg =
@@ -143,7 +144,7 @@ static void mcu_map_ram(quadra040_t *q) {
     for (int b = 0; b < ORWELL_MAX_BANKS; b++)
         banks[b] =
             (m68k_board_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, st->bank_image_off[b]};
-    m68k_board_map_banks(q->cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(q->cfg->cpu));
+    m68k_board_map_banks(banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(q->cfg->cpu));
 }
 
 // Recompute bank starts from the staged config register and re-map.  Called
@@ -182,6 +183,9 @@ static void mcu_reg_write(void *board, unsigned reg, uint8_t value) {
 
     if (off >= ORWELL_LATCH_BASE && off < ORWELL_STATUS_BASE) {
         // A write to a latch address commits the staged config bits it owns.
+        // (Every byte lane commits: the ROM's latch strobe does not reach
+        // lane 3, so acting on lane 3 only, as memc_reg_write does, leaves
+        // the banks unlatched.)
         if ((off & ~3u) == ORWELL_LATCH_BANKS)
             mcu_orwell_latch_banks(st);
         else
@@ -223,8 +227,8 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 // in wire order (big-endian high byte first).
 //
 // Second NCR 53C96 (towers; regs at $5000F402 on 16-byte spacing and
-// pseudo-DMA at $5000F502 — UniversalTables.a OrwellDecoderTable "2nd
-// (external) SCSI96"; the pdma alias matches current MAME): rows on
+// pseudo-DMA at $5000F502, the Orwell decoder's second, external SCSI96):
+// rows on
 // BOARD_DEV_SCSI96_EXT.  The same 16-byte register stride serves the +2
 // byte lane.
 
@@ -239,67 +243,66 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 // plus the handler windows above.  Penalties follow the MDU values until the
 // JDB/Relayer per-device wait-state classes are measured.
 
-#define MCU_VIA_IO_PENALTY  16
 #define MCU_SCC_IO_PENALTY  2
 #define MCU_ASC_IO_PENALTY  2
-#define MCU_SWIM_IO_PENALTY 5 // current MAME charges 5 CPU cycles
+#define MCU_SWIM_IO_PENALTY 5
 // The handler-row chips (MAC PROM, SONIC, the MCU's own registers, the 53C96
 // and its pseudo-DMA aperture, YANCC) sit on the same island as the SCC and
 // EASC and pay the same turnaround.
 #define MCU_IO_PENALTY 2
 
+// The rows the Q700 and the towers share: the two VIAs, the Ethernet PROM
+// and SONIC, the memory controller and the internal 53C96, and the EASC.
+// The towers differ in the SCC and SWIM windows (their IOPs) and add the
+// external 53C96.
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
+// clang-format off
+#define MCU_IO_ROWS_HEAD                                                                                               \
+    MAC_IO_ROW_VIA1, MAC_IO_ROW_VIA2, QUADRA040_PROM_ROW("mac_prom", MCU_IO_PENALTY), QUADRA040_SONIC_ROW(MCU_IO_PENALTY)
+#define MCU_IO_ROWS_MEMCTL_SCSI                                                                                        \
+    {0x0E000, 0x0F000, QUADRA040_DEV_MEMCTL, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mcu", .reg_mask = 0xFFF},     \
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,       \
+     .reg_mask = 15},                                                                                                  \
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"}
+#define MCU_IO_ROW_EASC                                                                                                \
+    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF}
+// clang-format on
+
 const board_io_range_t mcu_q700_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    QUADRA040_PROM_ROW("mac_prom", MCU_IO_PENALTY),
-    QUADRA040_SONIC_ROW(MCU_IO_PENALTY),
+    MCU_IO_ROWS_HEAD,
     {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
-     .reg_mask = 3},
-    {0x0E000, 0x0F000, QUADRA040_DEV_MEMCTL, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mcu", .reg_mask = 0xFFF},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
-     .reg_mask = 15},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF},
+      .reg_mask = 3},
+    MCU_IO_ROWS_MEMCTL_SCSI,
+    MCU_IO_ROW_EASC,
     {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim", .reg_shift = 9,
-     .reg_mask = 15},
+      .reg_mask = 15},
     QUADRA040_BRIDGE_ROW("yancc", MCU_IO_PENALTY),
     {0}, // sentinel: end == 0
 };
 
 // ============================================================
-// Q900/Q950 tower I/O island decode (UniversalTables.a
-// OrwellDecoderTable — Eclipse memory map)
+// Q900/Q950 tower I/O island decode (the Orwell decoder's Eclipse memory
+// map)
 // ============================================================
 // Deltas vs the Q700: the SCC and SWIM windows route to the two Apple
 // PIC/IOP host apertures (register layout identical to the IIfx PIC —
-// iopRamAddrH $00 / L $02 / iopStatCtl $04 / iopRamData $08 / bypass $20,
-// HardwarePrivateEqu.a), and a second 53C96 serves the external SCSI bus.
+// iopRamAddrH $00 / L $02 / iopStatCtl $04 / iopRamData $08 / bypass $20),
+// and a second 53C96 serves the external SCSI bus.
 
 #define MCU_IOP_IO_PENALTY 2 // same class as the IIfx PIC apertures
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q900_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    QUADRA040_PROM_ROW("mac_prom", MCU_IO_PENALTY),
-    QUADRA040_SONIC_ROW(MCU_IO_PENALTY),
+    MCU_IO_ROWS_HEAD,
     {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc_iop", .reg_shift = 1,
-     .reg_mask = 0x1F},
-    {0x0E000, 0x0F000, QUADRA040_DEV_MEMCTL, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mcu", .reg_mask = 0xFFF},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
-     .reg_mask = 15},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+      .reg_mask = 0x1F},
+    MCU_IO_ROWS_MEMCTL_SCSI,
     {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi1_53c96", .reg_shift = 4,
-     .reg_mask = 15},
+      .reg_mask = 15},
     {0x0F500, 0x0F510, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi1_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF},
+    MCU_IO_ROW_EASC,
     {0x1E000, 0x20000, BOARD_DEV_SWIM_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim_iop", .reg_shift = 1,
-     .reg_mask = 0x1F},
+      .reg_mask = 0x1F},
     QUADRA040_BRIDGE_ROW("yancc", MCU_IO_PENALTY),
     {0}, // sentinel: end == 0
 };
@@ -326,7 +329,7 @@ const board_io_range_t mcu_q900_io_ranges[] = {
 #define MCU_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
     CP_FIELD(OP, cp, (st)->orwell_cfg);                                                                                \
     CP_ARRAY(OP, cp, (st)->bank_start);                                                                                \
-    CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
+    CP_FIELD(OP, cp, (st)->q.slot.mask);                                                                               \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_FIELD(OP, cp, (st)->scc_irq_or);                                                                                \
     CP_FIELD(OP, cp, (st)->scsi_irq_or)
@@ -436,8 +439,8 @@ static void mcu_children(const void *params, struct object_emit *e) {
     // the tower's ADB is the SWIM IOP's
     object_emit_with(e, "egret", &egret_object_class, &machine_egret_build_ops, sizeof(machine_companion_params_t),
                      &(machine_companion_params_t){0});
-    // The two Apple PIC/IOPs: the host aperture layout matches the IIfx PIC
-    // (shared HardwarePrivateEqu.a equates), so the IIfx models serve
+    // The two Apple PIC/IOPs: the host aperture layout matches the IIfx
+    // PIC's, so the IIfx models serve
     object_emit_with(e, "scc_iop", &iop_scc_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
                      &(machine_iop_params_t){.kind = SccIopNum});
     object_emit_with(e, "swim_iop", &iop_swim_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),

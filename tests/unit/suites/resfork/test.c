@@ -353,6 +353,42 @@ TEST(test_truncated_header) {
 
 // A resource length near 4 GB must not pass the bounds check by wrapping
 // (it did in wasm32's 32-bit size_t: do24 + 4 + rlen overflowed).
+// Type entries whose reference lists alias one another cannot claim more
+// references than the map holds: each list fits the map on its own, but
+// together they would multiply the allocation.
+TEST(test_aliased_ref_lists_rejected) {
+    uint8_t cc[4][4] = {
+        {'A', 'A', 'A', 'A'},
+        {'B', 'B', 'B', 'B'},
+        {'C', 'C', 'C', 'C'},
+        {'D', 'D', 'D', 'D'}
+    };
+    size_t counts[4] = {1, 1, 1, 1};
+    const uint8_t d[] = {1};
+    test_res_t res[4] = {
+        {.id = 1, .name_off = -1, .data_len = 1, .data = d},
+        {.id = 1, .name_off = -1, .data_len = 1, .data = d},
+        {.id = 1, .name_off = -1, .data_len = 1, .data = d},
+        {.id = 1, .name_off = -1, .data_len = 1, .data = d},
+    };
+    size_t fork_len;
+    uint8_t *buf = build_fork(res, 4, cc, counts, 4, NULL, &fork_len);
+    const char *err = NULL;
+    rfork_t *rf = rfork_parse(buf, fork_len, &err);
+    ASSERT_TRUE(rf != NULL); // well-formed as built
+    rfork_free(rf);
+    // Every type now claims all four references of the first type's list.
+    uint8_t *map = buf + RD_BE32(buf + 4);
+    uint16_t ref0 = RD_BE16(map + 28 + 2 + 6);
+    for (int t = 0; t < 4; t++) {
+        WR_BE16(map + 28 + 2 + 8 * t + 4, 3);
+        WR_BE16(map + 28 + 2 + 8 * t + 6, ref0);
+    }
+    rf = rfork_parse(buf, fork_len, &err);
+    ASSERT_TRUE(rf == NULL);
+    free(buf);
+}
+
 TEST(test_huge_resource_length_rejected) {
     uint8_t cc[1][4] = {
         {'B', 'I', 'G', ' '}
@@ -835,6 +871,7 @@ int main(void) {
     RUN(test_macroman_round_trips_every_byte);
     RUN(test_compressed_resource_inflates_on_lookup);
     RUN(test_inflation_is_budgeted_per_fork);
+    RUN(test_aliased_ref_lists_rejected);
     RUN(test_huge_resource_length_rejected);
     RUN(test_info_format_worst_case_name);
     fprintf(stderr, "All resfork tests passed.\n");

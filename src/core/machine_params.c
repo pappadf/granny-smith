@@ -95,11 +95,13 @@ bool slot_opts_from_value(const value_t *v, slot_opts_t *e) {
 bool machine_desc_slots(const machine_desc_t *d, const machine_resources_t *res, machine_slots_t *out) {
     machine_slots_init(out);
     const desc_node_t *root = desc_root(d);
-    out->builtin_sense = (uint8_t)desc_int(root, "builtin_sense", MACHINE_SENSE_NONE);
+    // The range test before the narrowing (259 must not pass as 3)
+    int64_t sense = desc_int(root, "builtin_sense", MACHINE_SENSE_NONE);
+    if (sense < 0 || sense > 14)
+        return false;
+    out->builtin_sense = (uint8_t)sense;
     out->builtin_connected = desc_bool(root, "builtin_connected", false);
     snprintf(out->builtin_monitor, sizeof out->builtin_monitor, "%s", desc_str(root, "builtin_monitor", ""));
-    if (out->builtin_sense > 14)
-        return false;
     // The resolver made every seat definite: the build takes them as they
     // stand
     const value_t *list = desc_get(root, "slots");
@@ -243,11 +245,11 @@ bool machine_desc_builtin_startup(const machine_desc_t *d, int *slot, uint8_t re
     *slot = 0;
     if (!s || s->kind != VK_INT || !r || r->kind != VK_STRING || !r->s || strlen(r->s) != 16)
         return false;
-    for (int i = 0; i < 8; i++) {
-        unsigned b = 0;
-        if (sscanf(r->s + 2 * i, "%2x", &b) != 1)
+    for (int i = 0; i < 8; i++) { // two hex digits each: no sign, no space
+        int hi = hex_digit((unsigned char)r->s[2 * i]), lo = hex_digit((unsigned char)r->s[2 * i + 1]);
+        if (hi < 0 || lo < 0)
             return false;
-        record[i] = (uint8_t)b;
+        record[i] = (uint8_t)(hi << 4 | lo);
     }
     *slot = (int)s->i;
     return true;

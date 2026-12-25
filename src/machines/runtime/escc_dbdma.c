@@ -62,6 +62,15 @@ static int scc_port_in(void *ctx, uint8_t *buf, int len) {
 // Lifecycle
 // ============================================================================
 
+// A byte or frame landed in a channel's receive buffer: the channel's
+// receive program, if one is waiting, takes it now (on hardware the DBDMA
+// channel serves the SCC's receive request).
+static void scc_rx_arrived_in(void *ctx, uint32_t ch) {
+    escc_dbdma_t *e = ctx;
+    if (ch < 2 && dbdma_active(e->dbdma, e->rx_base + 2 * (int)ch))
+        dbdma_kick(e->dbdma, e->rx_base + 2 * (int)ch);
+}
+
 void escc_dbdma_init(escc_dbdma_t *e, struct scc *scc, struct dbdma *dbdma, int tx_base, int rx_base) {
     e->scc = scc;
     e->dbdma = dbdma;
@@ -76,6 +85,7 @@ void escc_dbdma_init(escc_dbdma_t *e, struct scc *scc, struct dbdma *dbdma, int 
         *dbdma_chan_port(dbdma, tx_base + 2 * (int)ch) = tx;
         *dbdma_chan_port(dbdma, rx_base + 2 * (int)ch) = rx;
     }
+    pulse_connect(scc_rx_arrived(scc), scc_rx_arrived_in, e);
 }
 
 // ============================================================================
@@ -93,11 +103,11 @@ uint8_t escc_aperture_read(struct scc *scc, uint32_t off, bool peek) {
     return scc_reg_read(scc, escc_channel(off), escc_data(off), peek);
 }
 
-bool escc_aperture_write(escc_dbdma_t *e, struct scc *scc, uint32_t off, uint8_t value) {
+bool escc_aperture_write(escc_dbdma_t *e, uint32_t off, uint8_t value) {
     // Past the four channel registers nothing reaches the cell (the OT LocalTalk +$A0 stores)
     if (!escc_is_channel_reg(off))
         return false;
-    scc_reg_write(scc, escc_channel(off), escc_data(off), value);
+    scc_reg_write(e->scc, escc_channel(off), escc_data(off), value);
     scc_dma_kick_rx(e);
     return true;
 }

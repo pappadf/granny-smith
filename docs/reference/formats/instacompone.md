@@ -39,12 +39,13 @@ A tome is a plain data file. The specimen in the evidence set is named
 `'kc'` followed by what reads as a 16-bit format version, `0x0001` [2]
 (*observed*).
 
-No shipped artifact in the evidence set spells out a format name. This page
-uses the working name **InstaCompOne** — "the `'kc'` compression, version
-one" — for the version-`0x0001` container and stream format. The name is a
-label of convenience, not an attested string; whether the format names
-itself anywhere (a version resource, an Installer string table) is open
-(§5).
+The Installer's decompression extension names itself **"InstaCompOne Atom
+Extender"**: the string sits beside the `exfn` resource in Installer 4.0.6 on
+the Mac OS 7.6 install set (*observed*, disk 1). This page uses
+**InstaCompOne** for the version-`0x0001` container and stream format. The
+stream coding is that of the `'dcmp'` resource 3 decompressor of System 7's
+compressed resources, which carries the same bitstream inside a resource
+rather than a tome.
 
 Each directory entry names a stored fork and carries the Finder metadata
 needed to materialize it on the destination volume: type, creator, and the
@@ -111,7 +112,7 @@ confirmation.
 | Offset | Size | Contents |
 |---|---|---|
 | `0x0000` | 16 | File header (§2.2) |
-| `0x0010` | 72 | Unaccounted for by the extraction; undecoded (§5) |
+| `0x0010` | 112 | Not decoded; see below (§5) |
 | `0x0080` | 128 × *n* | Directory, one 128-byte entry per stored fork (§2.3) |
 | entry[0] `+0x74` | entry[0] `+0x78` | Compressed stream of the first fork (§2.4) |
 | … | … | Further streams, contiguous, in directory order |
@@ -122,8 +123,13 @@ contiguous and directory-ordered; the decoder's state block holds a
 byte-for-byte copy of the directory entry it is currently decoding; and the
 `+0x7c` checksum of the entry named "English Dialect" is exactly the value
 the Installer compares against at the end of that fork's decode (§4.4). What
-the 72 bytes between the header and the directory hold, and whether the
-`0x80` directory start is mandated or incidental, is open (§5).
+the 112 bytes between the header and the directory hold, and whether the
+`0x80` directory start is mandated or incidental, is open (§5). In the tomes
+of the Mac OS 7.6 install set (disks 6–19) those bytes have the shape of a
+directory entry's bytes `+0x10`–`+0x7F`: the 128 bytes from `0x00` read as
+one more entry, numbered 1 where the entry at `0x80` is numbered 2, with its
+name at `+0x2A` (" EM Extension" in disk 7's tome) and the header in its
+first 16 bytes (*observed*, a byte dump of each tome).
 
 ### 2.2 File header (16 bytes)
 
@@ -262,7 +268,7 @@ def bit_read(n: int) -> int:
         state.acc = ((state.acc << 8) | next_byte()) & 0xFFFFFFFF
         state.bits_avail += 8
     state.bits_avail -= n
-    return (state.acc >> state.bits_avail) & ((0xFFFFFFFF >> (32 - n)))
+    return (state.acc >> state.bits_avail) & ((1 << n) - 1)   # 0 for n = 0
 ```
 
 One property is easy to miss when replaying a bit-read trace: **literal
@@ -410,7 +416,8 @@ def match_length_code(state) -> int:
     if bucket == 2:
         return bit_read(2) + 7 if bit_read(1) else bit_read(1) + 5
     base = (11, 19, 27, 59, 123, 251, 507, 1019)[bucket - 3]
-    return bit_read(bucket + 1) + base          # widths 3,3,5,6,7,8,9,10
+    width = 3 if bucket <= 4 else bucket        # widths 3,3,5,6,7,8,9,10
+    return bit_read(width) + base
 ```
 
 ### 3.6 Distance decoding: window-class dispatch
@@ -590,8 +597,11 @@ from the trace*, not derived from the bit stream.
 The recorded session observes 25,683 tokens at the driver's per-token point
 [3] (*observed*). The aggregate measurements:
 
-- Output positions run monotonically 32,768 → 98,305: the buffer carries a
-  32 KB window prefix and the session covers exactly one 65,536-byte chunk
+- Output positions run monotonically 32,768 → 98,305. The chunk is 65,536
+  bytes, so its exclusive end is 32,768 + 65,536 = 98,304 and the recorded
+  last value is one more than that; whether the record's last position
+  counts one byte past the chunk is not established. The buffer carries a 32 KB window prefix and the session
+  covers one 65,536-byte chunk
   — the per-call quota of §3.8.
 - Every recorded distance lies within `[1, position]`, with a maximum of
   43,008; the 45 tokens whose distances exceed *bytes produced so far* are
@@ -649,7 +659,7 @@ both on record.
    the `pos ≤ 43008 / window ≤ 32768` line; what trees exist beyond it, and
    what window sizes would select them, is unknown (§3.6).
 3. **The file header past `+0x04`** — twelve bytes of counts and sizes,
-   undecoded — and the 72 bytes between the header and the directory. Is
+   undecoded — and the 112 bytes between the header and the directory (§2.1). Is
    the directory's `0x80` offset fixed or pointed to? Where is the entry
    count stored, and how does a reader know where the directory ends?
    (§2.1, §2.2)
@@ -685,10 +695,8 @@ both on record.
     but its literal decoder `sub_38D6` and the `sub_1F94` distance trees
     are not, and no method-0 stream exists in the evidence set to validate
     against. Do method numbers beyond 0 and 1 exist?
-11. **Where the format names itself.** "InstaCompOne" is this page's
-    working name; whether the `'kc'` signature, `'idcp'`/`'kakc'` types, or
-    any Installer resource carries a human-readable format name, and
-    whether other versions (a `00 02` header) exist, is unknown (§1.1).
+11. **Other versions.** The name is attested (§1.1); whether other container
+    versions (a `00 02` header) exist is unknown.
 12. **Compressed input beyond the last fork.** The refill path tolerates
     end-of-file; whether anything follows the last fork's stream in a
     tome, and whether the last chunk is expected to hit the input-exhausted
@@ -704,6 +712,13 @@ both on record.
     versions ship this code (the traced build is the `exfn` resource 241 of
     the Mac OS 7.6 `InstallSystemSoftware` script), and whether earlier or
     later tomes differ, is unknown.
+
+## Appendix A. Granny Smith implementation notes
+
+Granny Smith decodes the `'dcmp'` 3 bitstream in its codec library
+(`src/codec/lib/dcmp.c`, described in
+[codec.md](../../internals/codec/codec.md)); it does not read Installation
+Tomes.
 
 ## References
 

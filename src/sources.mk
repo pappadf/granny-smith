@@ -37,8 +37,7 @@ LUA_INCLUDES := -I$(LUA_DIR)
 # Lua reads the clock and names temporary files the POSIX way (no tmpnam).
 LUA_CFLAGS := -DLUA_USE_POSIX
 
-# Core and machine header directories.  Order matters in one place: card.h
-# exists under both nubus/ and pci/, and nubus/ must come first.
+# Core and machine header directories.
 CORE_INCLUDES := $(CODEC_INCLUDES) \
                  -I$(CORE_DIR) \
                  -I$(CORE_DIR)/lua \

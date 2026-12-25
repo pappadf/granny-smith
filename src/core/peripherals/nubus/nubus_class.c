@@ -278,13 +278,18 @@ static const member_t card_members[] = {
 };
 
 // The card's block: its own state, loaded over the card as built.
+// The card's block: its slot's interrupt request (card_slot_save_irq), which
+// a load puts back without telling the receiver, then its own state -- which
+// the card's check reads to the end of the block.
 static void card_save(void *self, checkpoint_t *cp) {
     nubus_card_t *card = self;
+    card_slot_save_irq(card->cfg, card->slot, cp);
     if (card->ops->checkpoint_save)
         card->ops->checkpoint_save(card, cp);
 }
 static void card_load(void *self, checkpoint_t *cp) {
     nubus_card_t *card = self;
+    card_slot_load_irq(card->cfg, card->slot, cp);
     if (card->ops->checkpoint_restore)
         card->ops->checkpoint_restore(card, cp);
 }
@@ -301,6 +306,8 @@ static bool card_check(const void *params, checkpoint_t *cp, const char *path, c
     (void)facts;
     const nubus_card_params_t *p = params;
     const nubus_card_ops_t *ops = p && p->kind ? p->kind->ops : NULL;
+    if (!card_slot_check_irq(cp, path))
+        return false;
     if (ops && ops->checkpoint_check)
         return ops->checkpoint_check(cp, path);
     return !checkpoint_has_error(cp);

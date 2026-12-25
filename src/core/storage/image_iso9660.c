@@ -7,12 +7,15 @@
 #include "image_iso9660.h"
 
 #include "common.h"
+#include "log.h"
 #include "macroman.h"
 #include "source.h"
 
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CLASS(image);
 
 // ============================================================================
 // Layout (ECMA-119)
@@ -49,34 +52,6 @@ struct iso_dir_iter {
     size_t len, pos;
     const uint8_t *assoc; // the associated-file record just passed, if any
 };
-
-// A run of `n` UCS-2 big-endian code units as UTF-8 (Joliet names).
-static void ucs2_to_utf8(const uint8_t *p, size_t n, char *out, size_t cap) {
-    size_t o = 0;
-    for (size_t u = 0; u < n; u++) {
-        uint32_t c = (uint32_t)p[2 * u] << 8 | p[2 * u + 1];
-        char tmp[3];
-        size_t k;
-        if (c < 0x80) {
-            tmp[0] = (char)c;
-            k = 1;
-        } else if (c < 0x800) {
-            tmp[0] = (char)(0xC0 | c >> 6);
-            tmp[1] = (char)(0x80 | (c & 0x3F));
-            k = 2;
-        } else {
-            tmp[0] = (char)(0xE0 | c >> 12);
-            tmp[1] = (char)(0x80 | ((c >> 6) & 0x3F));
-            tmp[2] = (char)(0x80 | (c & 0x3F));
-            k = 3;
-        }
-        if (o + k >= cap)
-            break;
-        memcpy(out + o, tmp, k);
-        o += k;
-    }
-    out[o] = '\0';
-}
 
 // Names as the VFS shows them: a '/' (legal in a Joliet or Rock Ridge name)
 // becomes ':', as it does for HFS.
@@ -133,7 +108,7 @@ static bool record_name(const iso_volume_t *v, const uint8_t *r, size_t rlen, ch
         }
     }
     if (v->joliet) {
-        ucs2_to_utf8(id, idlen / 2, out, cap);
+        utf16be_to_utf8(id, idlen / 2, out, cap); // Joliet: UCS-2 (UTF-16) big-endian
     } else {
         size_t k = idlen < cap - 1 ? idlen : cap - 1;
         memcpy(out, id, k);
@@ -328,8 +303,12 @@ int iso_readdir_next(iso_dir_iter_t *it, iso_dirent_t *out) {
         memset(out, 0, sizeof(*out));
         if (!record_name(it->vol, r, rlen, out->name, sizeof(out->name)))
             continue; // "." or ".."
-        if ((flags & ISO_FLAG_MULTI) || r[26] || r[27])
-            return -EIO; // multi-extent or interleaved: not supported
+        if ((flags & ISO_FLAG_MULTI) || r[26] || r[27]) {
+            // Multi-extent or interleaved: not supported.  Skipped, so the
+            // rest of the directory still lists and resolves.
+            LOG(1, "ISO 9660: '%s' is multi-extent or interleaved; not listed", out->name);
+            continue;
+        }
         out->is_dir = (flags & ISO_FLAG_DIR) != 0;
         out->extent = RD_LE32(r + 2);
         out->size = RD_LE32(r + 10);

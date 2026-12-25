@@ -118,16 +118,30 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
              ppc_set_cr_bit(p, e.a, (EXPR) & 1u))
 
 // T0 loads and stores: the access, then the cursor advance (or the
-// relookup a fault or a flushed window needs).
+// relookup a fault or a flushed window needs).  The fused fast path
+// (ppc_fast_host) serves a RAM access with one table lookup and touches
+// nothing but the registers: no exception or slow path can read the PC
+// there, and a RAM store cannot flush the fetch window (code pages have no
+// RAM write entry).  Only the slow side materializes instruction_pc/pc for
+// the exceptions and slow paths, and re-checks the window after the access.
 #define PPD_LS_BEGIN(ID)                                                                                               \
     case ID: {                                                                                                         \
         PD_AUDIT_PPC(blk, (uint32_t)(cur - blk->e));                                                                   \
         PPD_SET_IPC();                                                                                                 \
-        uint32_t ea = PPD_R(e.b) + e.c;                                                                                \
-        uint32_t xa = ea;                                                                                              \
-        uint32_t iw = blk->raw32[cur - blk->e];                                                                        \
-        p->instruction_pc = ipc;                                                                                       \
-        p->pc = ipc + 4;
+        uint32_t ea = PPD_R(e.b) + e.c;
+#define PPD_LS_FAST(SZ, STORE, INT_SPLIT, BODY)                                                                        \
+    {                                                                                                                  \
+        uint8_t *fh_ = ppc_fast_host(p, ea, SZ, STORE, INT_SPLIT);                                                     \
+        if (__builtin_expect(fh_ != NULL, 1)) {                                                                        \
+            BODY;                                                                                                      \
+            cur++;                                                                                                     \
+            goto retire_access;                                                                                        \
+        }                                                                                                              \
+    }                                                                                                                  \
+    uint32_t xa = ea;                                                                                                  \
+    uint32_t iw = blk->raw32[cur - blk->e];                                                                            \
+    p->instruction_pc = ipc;                                                                                           \
+    p->pc = ipc + 4;
 #define PPD_LS_END()                                                                                                   \
     if (__builtin_expect(g_ppc_fetch.blk != blk || g_ppc_fetch.span != MEM_PAGE_SIZE, 0))                              \
         goto retire_relookup;                                                                                          \
@@ -136,6 +150,8 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     }
 #define PPD_LOAD(ID, SZ, BITS, EXT, UPD)                                                                               \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(SZ, false, true, uint32_t fv_ = EXT((uint##BITS##_t)ppc_host_load(fh_, SZ)); if (UPD) PPD_R(e.b) = ea; \
+                PPD_R(e.a) = fv_)                                                                                      \
     uint64_t lv_ = 0;                                                                                                  \
     int lg_ = ppc_scalar_gate_int_inl(p, iw, &xa, SZ, false, &lv_);                                                    \
     if (lg_ < 0)                                                                                                       \
@@ -147,6 +163,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     PPD_LS_END()
 #define PPD_LOAD_BYTE(ID, UPD)                                                                                         \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(1, false, false, uint32_t fv_ = LOAD_BE8(fh_); if (UPD) PPD_R(e.b) = ea; PPD_R(e.a) = fv_)             \
     xa = ppc_le_ea(p, ea, 1);                                                                                          \
     if (ppc_dxlate(p, iw, &xa, false))                                                                                 \
         goto retire_relookup;                                                                                          \
@@ -157,6 +174,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     PPD_LS_END()
 #define PPD_STORE(ID, SZ, BITS, UPD)                                                                                   \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(SZ, true, true, ppc_host_store(fh_, SZ, PPD_R(e.a)); if (UPD) PPD_R(e.b) = ea)                         \
     uint64_t sv_ = PPD_R(e.a);                                                                                         \
     int sg_ = ppc_scalar_gate_int_inl(p, iw, &xa, SZ, true, &sv_);                                                     \
     if (sg_ < 0)                                                                                                       \
@@ -168,6 +186,7 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     PPD_LS_END()
 #define PPD_STORE_BYTE(ID, UPD)                                                                                        \
     PPD_LS_BEGIN(ID)                                                                                                   \
+    PPD_LS_FAST(1, true, false, STORE_BE8(fh_, PPD_R(e.a)); if (UPD) PPD_R(e.b) = ea)                                  \
     xa = ppc_le_ea(p, ea, 1);                                                                                          \
     if (ppc_dxlate(p, iw, &xa, true))                                                                                  \
         goto retire_relookup;                                                                                          \
@@ -231,7 +250,7 @@ static void PPC_PD_RUN_NAME(ppc_t *restrict p, uint32_t *instructions) {
     p->fold = 0;
     // The switch loop's bound on branches folded without a budget slot (two
     // branches folding to each other must not spin a sprint forever).
-    uint64_t folds_left = (uint64_t)*instructions * 4u;
+    uint64_t folds_left = ppc_fold_allowance(*instructions);
     ppc_poll_interrupt(p);
     pd_block_t *blk = NULL; // block of the page being executed (NULL: generic tier)
     pd_entry_t *cur = NULL; // the entry to dispatch next
@@ -266,7 +285,7 @@ irq_check:
     // T0 entries skip the test (retire_plain); every other entry gets it
     // (retire_access, and the paths through top).  An interrupt is taken on
     // exactly the boundary the switch loop takes it on.
-    if (__builtin_expect((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE), 0)) {
+    if (__builtin_expect(ppc_irq_deliverable(p), 0)) {
         p->pc = page_lo + ((uint32_t)(cur - blk->e) << 2);
         ppc_poll_interrupt(p);
         goto relookup;
@@ -346,12 +365,8 @@ redispatch:
         PPD_CASE(PPD_MFCTR, PPD_R(e.a) = p->ctr)
         PPD_CASE(PPD_MTCTR, p->ctr = PPD_R(e.a))
         PPD_CASE(PPD_MFXER, PPD_R(e.a) = p->xer)
-        // The 601's XER reserved bits (3-15, 24) read as zero (MPC601UM
-        // 2.2.5.2); the 604 keeps what was written -- as ppc_mtspr.
-        PPD_CASE(PPD_MTXER,
-                 p->xer = ppc_is_604(p)
-                              ? PPD_R(e.a)
-                              : (PPD_R(e.a) & (PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES)))
+        // The 601 drops its XER reserved bits -- as ppc_mtspr.
+        PPD_CASE(PPD_MTXER, p->xer = ppc_is_604(p) ? PPD_R(e.a) : (PPD_R(e.a) & PPC_XER_MASK_601))
         PPD_CASE(PPD_MFCR, PPD_R(e.a) = p->cr)
         PPD_CASE(PPD_MTCRF, p->cr = (PPD_R(e.a) & e.c) | (p->cr & ~e.c))
         PPD_CROP(PPD_CRAND, a & b)
@@ -364,7 +379,18 @@ redispatch:
         PPD_CROP(PPD_CRNOR, ~(a | b))
         PPD_CASE(PPD_MCRF, ppc_set_cr_field(p, e.a, ppc_get_cr_field(p, e.b)))
         PPD_CASE(PPD_NOP, (void)0)
-        PPD_CASE(PPD_ISYNC, ppc_context_sync(p))
+    case PPD_ISYNC: {
+        // Context synchronization may publish a BAT write to the fetch side
+        // and flush the window: re-resolve the block, as every other path
+        // that can change the mapping does (the relookup's same-page test
+        // makes the unchanged case cheap).
+        PD_AUDIT_PPC(blk, (uint32_t)(cur - blk->e));
+        PPD_SET_IPC();
+        p->instruction_pc = ipc;
+        p->pc = ipc + 4;
+        ppc_context_sync(p);
+        goto retire_relookup;
+    }
 
         // ---- T0: D-form loads and stores (rA != 0) ----
         // The T1 bodies (CHKA gate, XLT for bytes, update order) with the
@@ -522,44 +548,20 @@ retire_access:
     }
 
 retire:
-    // The switch loop's tail: a folded branch keeps its slot unless it is
-    // the last one; the budget decrement saturates (an I/O penalty may have
-    // zeroed it).
-    if (__builtin_expect(p->fold != 0, 0)) {
-        p->fold = 0;
-        if (*instructions > 1 && folds_left != 0) {
-            folds_left--;
-            goto top;
-        }
-    }
-    if (*instructions > 0)
-        (*instructions)--;
+    // The switch loop's tail (ppc_retire: the fold rule and the budget)
+    ppc_retire(p, instructions, &folds_left);
     goto top;
 
 retire_relookup:
-    if (__builtin_expect(p->fold != 0, 0)) {
-        p->fold = 0;
-        if (*instructions > 1 && folds_left != 0) {
-            folds_left--;
-            goto relookup;
-        }
-    }
-    if (*instructions > 0)
-        (*instructions)--;
+    ppc_retire(p, instructions, &folds_left);
     goto relookup;
 
 t2_step:
-    // Generic tier: the switch loop's iteration, verbatim.
+    // Generic tier: the switch loop's iteration (ppc_step_generic).
     g_pd_stats.generic_steps++;
-    {
-        p->instruction_pc = p->pc;
-        ipc = p->pc;
-        uint32_t iw;
-        if (!ppc_fetch(p, &iw))
-            goto relookup; // ISI (pc at the vector), or a fetch fault (burndown zeroed)
-        p->pc += 4;
-        ppc_execute(p, iw);
-    }
+    ipc = p->pc;
+    if (!ppc_step_generic(p))
+        goto relookup; // ISI (pc at the vector), or a fetch fault (burndown zeroed)
     goto retire_relookup;
 
 relookup:
@@ -587,7 +589,7 @@ relookup:
             // budget and interrupt checks.
             if (*instructions == 0)
                 goto done;
-            if ((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE))
+            if (ppc_irq_deliverable(p))
                 ppc_poll_interrupt(p);
             goto t2_step;
         }
@@ -655,7 +657,7 @@ relookup:
         // demoted page, or an unaligned PC: one generic instruction (whose
         // fetch fills the window), then look again.
     }
-    if ((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE))
+    if (ppc_irq_deliverable(p))
         ppc_poll_interrupt(p);
     goto t2_step;
 
@@ -664,20 +666,7 @@ done:
         p->pc = page_lo + ((uint32_t)(cur - blk->e) << 2);
     p->instruction_pc = ipc;
     predecode_enter(NULL, *instructions);
-    // Deferred data/fetch fault → machine check (the switch loop's epilogue).
-    if (__builtin_expect(g_bus_error_pending, 0)) {
-        g_bus_error_pending = false;
-        p->dar = g_bus_error_address;
-        LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address,
-                p->instruction_pc, p->gpr[24]);
-        if (ppc_is_604(p)) {
-            ppc_exception(p, PPC_VEC_MCHECK, 0x00040000u, p->instruction_pc);
-            p->srr1 &= ~PPC_MSR_RI;
-            p->msr &= ~PPC_MSR_ME;
-        } else {
-            ppc_exception(p, PPC_VEC_MCHECK, 0, p->instruction_pc);
-        }
-    }
+    ppc_sprint_epilogue(p); // deferred data/fetch fault → machine check
     *instructions = 0;
 }
 

@@ -28,6 +28,7 @@
 #include "display_card_824gc.h"
 
 #include "card.h"
+#include "card_buf.h"
 #include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
@@ -53,25 +54,6 @@
 LOG_USE_SHARED(mdc);
 
 static pixel_format_t format_for_bpp(int bpp); // fwd (video-mode section)
-
-// === Display-format helpers (ported from jmfb.c) ============================
-// Map the ≤8 bpp depth field in CLUTPBCR (bits 3-4) to a pixel_format_t.
-
-// Recompute stride + width from RowWords + current format (jmfb convention).
-// The JMFB-register scanout, decided in one place against the VRAM that has to
-// back it.  The port from jmfb.c brought the unbounded `val * 32 * 8 / 3` with
-// it: a 16-bit VideoBase reaches 5,592,320 bytes into a 2 MB standard-slot
-// VRAM.
-//
-// This card has TWO candidate framebuffers -- the GC OS draws into `dram` via
-// programMode (which does its own bounds work below), while these registers
-// point at `vram` -- so a write here also switches which allocation the
-// descriptor spans.  Checking against `vram` is therefore not optional: the
-// geometry that was validated for one buffer is being applied to the other.
-
-// === Display half: JMFB-family register I/O (ported from jmfb.c) ============
-// Four 256-byte blocks (0=JMFB, 1=Stopwatch, 2=CLUT, 3=Endeavor); 16-bit
-// registers live at the LOW half (+2) of a 32-bit-aligned slot.
 
 // === Accelerator: bring-up state machine ====================================
 
@@ -434,16 +416,23 @@ static bool gc_vidcomm_depth_ok(uint32_t bpp) {
 // request the DRAM cannot back.  This path used to set bits and stride
 // directly, and the renderer (and this card's own drawing engine) read and
 // wrote past the DRAM.
-static void gc_vidcomm(display_card_824gc_priv_t *p) {
+//
+// Before the GC OS has booted, the record's page still holds downloaded
+// firmware bytes (stored, never run), so a GO pattern there that does not
+// decode as a mode change is left alone (`booted` false): only the substitute
+// ROM's driver, which has no firmware to boot, publishes a real request then.
+static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
     uint32_t vc = GC824_DRAM_VIDCOMM;
     uint32_t fbbase = dram_be32(p, vc + GC824_VC_FBBASE);
     uint32_t rowbytes = dram_be32(p, vc + GC824_VC_ROWBYTES);
     uint32_t bpp = dram_be32(p, vc + GC824_VC_BPP);
     uint32_t scanlines = dram_be32(p, vc + GC824_VC_SCANLINES);
-    dram_set_be32(p, vc + GC824_VC_GO, 0); // consume the request
     uint32_t fboff = fbbase & 0x0FFFFFFFu; // card-local
     bool decodes = fboff >= GC824_DRAM_OFFSET && fboff - GC824_DRAM_OFFSET < GC824_DRAM_SIZE && rowbytes >= 8 &&
                    rowbytes <= 8192 && scanlines >= 1 && scanlines <= 2048 && gc_vidcomm_depth_ok(bpp);
+    if (!decodes && !booted)
+        return;
+    dram_set_be32(p, vc + GC824_VC_GO, 0); // consume the request
     if (decodes) {
         int b = (bpp == 24) ? 32 : (int)bpp; // programMode folds 32 -> 24
         // `scanlines` is programMode's ADJUSTED scan count (the direct modes
@@ -473,21 +462,23 @@ static void gc_vidcomm(display_card_824gc_priv_t *p) {
 // react.  Writes may be byte/word/long; the driver issues these as MOVE.L, so
 // reading the full longword back is robust.
 static void gc_check_triggers(display_card_824gc_priv_t *p) {
+    // VidComm mode-change request (geometry published + go raised).  Also
+    // before the boot handshake: the substitute ROM's driver changes depth
+    // this way and never boots the GC OS.
+    if (dram_be32(p, GC824_DRAM_VIDCOMM + GC824_VC_GO) == 0x80000000u)
+        gc_vidcomm(p, p->booted);
     if (!p->booted) {
         if (dram_be32(p, GC824_DRAM_PUBLICIN + GC824_PI_MAGIC) == GC824_BOOT_MAGIC)
             gc_boot(p);
         return;
     }
-    // VidComm mode-change request (geometry published + go raised).
-    if (dram_be32(p, GC824_DRAM_VIDCOMM + GC824_VC_GO) == 0x80000000u)
-        gc_vidcomm(p);
     // Arm: reply-mailbox address + arm magic.
     if (!p->armed && dram_be32(p, GC824_DRAM_CB + GC824_CB_STATUS) == GC824_ARM_MAGIC) {
         p->armed = true;
-        p->mailbox = dram_be32(p, GC824_DRAM_CB + GC824_CB_MAILBOX);
         if (p->state < GC_ST_ARMED)
             p->state = GC_ST_ARMED;
-        LOG_OBJ(p->card->object, 2, "8*24 GC: CB armed: reply-mailbox phys $%08x", p->mailbox);
+        LOG_OBJ(p->card->object, 2, "8*24 GC: CB armed: reply-mailbox phys $%08x",
+                dram_be32(p, GC824_DRAM_CB + GC824_CB_MAILBOX));
     }
     // Doorbell RPC.
     if (dram_be32(p, GC824_DRAM_CB + GC824_CB_DOORBELL) == 0xFFFFFFFFu)
@@ -500,23 +491,46 @@ static void gc_check_triggers(display_card_824gc_priv_t *p) {
 // === Unified device dispatcher over every region ===========================
 // `phys` is the absolute physical address (region_base + region-relative addr).
 
-// Read `width` bytes big-endian from a card RAM buffer at `off`.
-static uint32_t buf_read(const uint8_t *buf, uint32_t off, uint32_t size, unsigned width) {
-    if (width == 1)
-        return off < size ? buf[off] : 0xFFu;
-    if (width == 2)
-        return off + 2 <= size ? LOAD_BE16(buf + off) : 0xFFFFu;
-    return off + 4 <= size ? LOAD_BE32(buf + off) : 0xFFFFFFFFu;
+// The register window (card-local $04000000-$07FFFFFF) is backed as RAM so
+// the driver's write-then-read-back probes behave, but the model gives meaning
+// to about fifteen of its cells.  So it is sparse: 4 KB pages, allocated by
+// the first non-zero store into them, and a page never stored reads zero.
+static uint8_t reg_byte(const display_card_824gc_priv_t *p, uint32_t off) {
+    const uint8_t *pg = p->regs[off / GC824_REG_PAGE];
+    return pg ? pg[off % GC824_REG_PAGE] : 0;
 }
-static void buf_write(uint8_t *buf, uint32_t off, uint32_t size, uint32_t val, unsigned width) {
-    if (width == 1) {
-        if (off < size)
-            buf[off] = (uint8_t)val;
-    } else if (width == 2) {
-        if (off + 2 <= size)
-            STORE_BE16(buf + off, (uint16_t)val);
-    } else if (off + 4 <= size) {
-        STORE_BE32(buf + off, val);
+static void reg_set_byte(display_card_824gc_priv_t *p, uint32_t off, uint8_t v) {
+    uint8_t **pg = &p->regs[off / GC824_REG_PAGE];
+    if (!*pg) {
+        if (!v)
+            return; // an absent page already reads zero
+        *pg = calloc(1, GC824_REG_PAGE);
+        if (!*pg)
+            return;
+    }
+    (*pg)[off % GC824_REG_PAGE] = v;
+}
+// Read `width` bytes big-endian at `off` (as buf_read does over a buffer).
+static uint32_t reg_read(const display_card_824gc_priv_t *p, uint32_t off, unsigned width) {
+    if (off >= GC824_REGS_SIZE || width > GC824_REGS_SIZE - off)
+        return 0xFFFFFFFFu >> ((4 - width) * 8);
+    uint32_t v = 0;
+    for (unsigned i = 0; i < width; i++)
+        v = (v << 8) | reg_byte(p, off + i);
+    return v;
+}
+static void reg_write(display_card_824gc_priv_t *p, uint32_t off, uint32_t val, unsigned width) {
+    if (off >= GC824_REGS_SIZE || width > GC824_REGS_SIZE - off)
+        return;
+    for (unsigned i = 0; i < width; i++)
+        reg_set_byte(p, off + i, (uint8_t)(val >> (8 * (width - 1 - i))));
+}
+static void regs_free(display_card_824gc_priv_t *p) {
+    if (!p->regs)
+        return;
+    for (uint32_t i = 0; i < GC824_REG_PAGES; i++) {
+        free(p->regs[i]);
+        p->regs[i] = NULL;
     }
 }
 
@@ -563,11 +577,11 @@ static inline uint32_t reg_narrow(uint32_t v, unsigned width) {
 static bool gc_sense_line(display_card_824gc_priv_t *p, uint32_t reg) {
     int line = reg == GC824_REG_ALIVE_C ? 2 : reg == GC824_REG_ALIVE_B ? 1 : 0; // $44 / $48 / $4C
     uint8_t drive = 0;
-    if (buf_read(p->regs, 0x2C, GC824_REGS_SIZE, 4) || buf_read(p->regs, 0x44, GC824_REGS_SIZE, 4))
+    if (reg_read(p, 0x2C, 4) || reg_read(p, 0x44, 4))
         drive |= 4u;
-    if (buf_read(p->regs, 0x30, GC824_REGS_SIZE, 4) || buf_read(p->regs, 0x48, GC824_REGS_SIZE, 4))
+    if (reg_read(p, 0x30, 4) || reg_read(p, 0x48, 4))
         drive |= 2u;
-    if (buf_read(p->regs, 0x34, GC824_REGS_SIZE, 4) || buf_read(p->regs, 0x4C, GC824_REGS_SIZE, 4))
+    if (reg_read(p, 0x34, 4) || reg_read(p, 0x4C, 4))
         drive |= 1u;
     if (drive & (1u << line))
         return false;
@@ -594,28 +608,17 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
     // GCQD command-block window (standard slot): alias onto the DRAM CB so the
     // marshaller's doorbell/status/heartbeat/args polls hit the live engine.
     if (phys >= p->gcp_base && phys < p->gcp_base + GC824_GCP_WINDOW)
-        return buf_read(p->dram, GC824_DRAM_CB + (phys - p->gcp_base), GC824_DRAM_SIZE, width);
-    // Display registers (standard slot space).
+        return card_buf_read(p->dram, GC824_DRAM_CB + (phys - p->gcp_base), GC824_DRAM_SIZE, width);
+    // Display registers (standard slot space): the shared JMFB chip.
     uint32_t jmfb_base = p->slot_base + GC824_JMFB_BLOCK_OFFSET;
-    if (phys >= jmfb_base && phys < jmfb_base + GC824_REGISTER_SIZE) {
-        uint32_t rel = phys - jmfb_base;
-        int blk = (int)(rel >> 8);
-        uint32_t off = rel & 0xFFu;
-        uint16_t (*rd16)(jmfb_regs_t *, const jmfb_bind_t *, int, uint32_t) = peek ? jmfb_peek16 : jmfb_read16;
-        if (width == 1) {
-            uint16_t v = rd16(&p->jmfb, &p->jmfb_bind, blk, off & ~1u);
-            return (off & 1) ? (v & 0xFFu) : (v >> 8);
-        }
-        if (width == 2)
-            return rd16(&p->jmfb, &p->jmfb_bind, blk, off);
-        return ((uint32_t)rd16(&p->jmfb, &p->jmfb_bind, blk, off) << 16) | rd16(&p->jmfb, &p->jmfb_bind, blk, off + 2);
-    }
+    if (phys >= jmfb_base && phys < jmfb_base + JMFB_WINDOW_SIZE)
+        return jmfb_bus_read(&p->jmfb, &p->jmfb_bind, phys - jmfb_base, width, peek);
     // --- Super-slot space (card-local = phys - super_base) ---
     uint32_t cl = phys - p->super_base; // card-local offset
     if (cl - GC824_SRAM_OFFSET < GC824_SRAM_SIZE)
-        return buf_read(p->sram, cl - GC824_SRAM_OFFSET, GC824_SRAM_SIZE, width);
+        return card_buf_read(p->sram, cl - GC824_SRAM_OFFSET, GC824_SRAM_SIZE, width);
     if (cl >= GC824_SRAM_IALIAS_OFFSET && cl < GC824_SRAM_IALIAS_OFFSET + GC824_SRAM_SIZE)
-        return buf_read(p->sram, cl - GC824_SRAM_IALIAS_OFFSET, GC824_SRAM_SIZE, width);
+        return card_buf_read(p->sram, cl - GC824_SRAM_IALIAS_OFFSET, GC824_SRAM_SIZE, width);
     if (cl >= GC824_REGS_OFFSET && cl < GC824_REGS_OFFSET + GC824_REGS_SIZE) {
         switch (cl) {
         case GC824_REG_ALIVE_A:
@@ -648,8 +651,8 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
             // writes the value back each iteration, so a RAM cell would be
             // frozen.
             if (width != 4)
-                return buf_read(p->regs, cl - GC824_REGS_OFFSET, GC824_REGS_SIZE, width);
-            uint32_t v = buf_read(p->regs, cl - GC824_REGS_OFFSET, GC824_REGS_SIZE, 4) & ~0x80000000u;
+                return reg_read(p, cl - GC824_REGS_OFFSET, width);
+            uint32_t v = reg_read(p, cl - GC824_REGS_OFFSET, 4) & ~0x80000000u;
             if (((p->sync_hb >> 4) & 1u) != 0)
                 v |= 0x80000000u;
             if (!peek)
@@ -674,13 +677,13 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
         default:
             // Every other MFB/config/ACDC register is backed as RAM so the
             // driver's write-then-read-back hardware probes behave.
-            return buf_read(p->regs, cl - GC824_REGS_OFFSET, GC824_REGS_SIZE, width);
+            return reg_read(p, cl - GC824_REGS_OFFSET, width);
         }
     }
     if (cl >= GC824_DRAM_OFFSET && cl < GC824_DRAM_OFFSET + GC824_DRAM_SIZE)
-        return buf_read(p->dram, cl - GC824_DRAM_OFFSET, GC824_DRAM_SIZE, width);
+        return card_buf_read(p->dram, cl - GC824_DRAM_OFFSET, GC824_DRAM_SIZE, width);
     if (cl >= GC824_DRAM_MIRROR_OFFSET && cl < GC824_DRAM_MIRROR_OFFSET + GC824_DRAM_SIZE)
-        return buf_read(p->dram, cl - GC824_DRAM_MIRROR_OFFSET, GC824_DRAM_SIZE, width);
+        return card_buf_read(p->dram, cl - GC824_DRAM_MIRROR_OFFSET, GC824_DRAM_SIZE, width);
     if (!peek)
         LOG_OBJ(p->card->object, 1, "8*24 GC: read card-local $%07x (unmapped) w%u", cl, width);
     return 0xFFFFFFFFu >> ((4 - width) * 8); // NuBus unmapped reads float high
@@ -690,46 +693,32 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
     // GCQD command-block window (standard slot): write into the DRAM CB and run
     // the comm-region trigger check, exactly as a super-slot CB write would.
     if (phys >= p->gcp_base && phys < p->gcp_base + GC824_GCP_WINDOW) {
-        buf_write(p->dram, GC824_DRAM_CB + (phys - p->gcp_base), GC824_DRAM_SIZE, val, width);
+        card_buf_write(p->dram, GC824_DRAM_CB + (phys - p->gcp_base), GC824_DRAM_SIZE, val, width);
         gc_check_triggers(p);
         return;
     }
     uint32_t jmfb_base = p->slot_base + GC824_JMFB_BLOCK_OFFSET;
-    if (phys >= jmfb_base && phys < jmfb_base + GC824_REGISTER_SIZE) {
-        uint32_t rel = phys - jmfb_base;
-        int blk = (int)(rel >> 8);
-        uint32_t off = rel & 0xFFu;
-        if (width == 1)
-            jmfb_write16(&p->jmfb, &p->jmfb_bind, blk, off & ~1u, (uint16_t)(val | (val << 8)));
-        else if (width == 2)
-            jmfb_write16(&p->jmfb, &p->jmfb_bind, blk, off, (uint16_t)val);
-        else {
-            jmfb_write16(&p->jmfb, &p->jmfb_bind, blk, off, (uint16_t)(val >> 16));
-            jmfb_write16(&p->jmfb, &p->jmfb_bind, blk, off + 2, (uint16_t)val);
-        }
+    if (phys >= jmfb_base && phys < jmfb_base + JMFB_WINDOW_SIZE) {
+        jmfb_bus_write(&p->jmfb, &p->jmfb_bind, phys - jmfb_base, val, width);
         return;
     }
     // --- Super-slot space ---
     uint32_t cl = phys - p->super_base;
     if (cl - GC824_SRAM_OFFSET < GC824_SRAM_SIZE) {
-        buf_write(p->sram, cl - GC824_SRAM_OFFSET, GC824_SRAM_SIZE, val, width);
+        card_buf_write(p->sram, cl - GC824_SRAM_OFFSET, GC824_SRAM_SIZE, val, width);
         return;
     }
     if (cl >= GC824_SRAM_IALIAS_OFFSET && cl < GC824_SRAM_IALIAS_OFFSET + GC824_SRAM_SIZE) {
-        buf_write(p->sram, cl - GC824_SRAM_IALIAS_OFFSET, GC824_SRAM_SIZE, val, width);
+        card_buf_write(p->sram, cl - GC824_SRAM_IALIAS_OFFSET, GC824_SRAM_SIZE, val, width);
         return;
     }
     if (cl >= GC824_REGS_OFFSET && cl < GC824_REGS_OFFSET + GC824_REGS_SIZE) {
         // Store into the register-space RAM (so read-backs see it), then act
         // on the two semantic control registers.
-        buf_write(p->regs, cl - GC824_REGS_OFFSET, GC824_REGS_SIZE, val, width);
+        reg_write(p, cl - GC824_REGS_OFFSET, val, width);
         if (cl == GC824_REG_ATTACH) {
-            if (val == 0xFFFFFFFFu) {
-                p->attached = true;
+            if (val == 0xFFFFFFFFu)
                 LOG_OBJ(p->card->object, 2, "8*24 GC: attach ($04000028 = -1)");
-            } else if (val == 0) {
-                p->attached = false;
-            }
         } else if (cl == GC824_REG_SYNC_HB) {
             // Serial command shift register (see priv fields): every write
             // shifts bit 31 in.  The command is taken at the strobe below,
@@ -782,12 +771,12 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
         return;
     }
     if (cl >= GC824_DRAM_OFFSET && cl < GC824_DRAM_OFFSET + GC824_DRAM_SIZE) {
-        buf_write(p->dram, cl - GC824_DRAM_OFFSET, GC824_DRAM_SIZE, val, width);
+        card_buf_write(p->dram, cl - GC824_DRAM_OFFSET, GC824_DRAM_SIZE, val, width);
         gc_check_triggers(p);
         return;
     }
     if (cl >= GC824_DRAM_MIRROR_OFFSET && cl < GC824_DRAM_MIRROR_OFFSET + GC824_DRAM_SIZE) {
-        buf_write(p->dram, cl - GC824_DRAM_MIRROR_OFFSET, GC824_DRAM_SIZE, val, width);
+        card_buf_write(p->dram, cl - GC824_DRAM_MIRROR_OFFSET, GC824_DRAM_SIZE, val, width);
         gc_check_triggers(p);
         return;
     }
@@ -836,7 +825,7 @@ static pixel_format_t format_for_bpp(int bpp) {
 static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     // JMFB display defaults: power up at 1 bpp (the video driver switches
     // depth via CLUTPBCR at boot; jmfb convention).
-    p->jmfb.sw_ic = GC824_VINT_DISABLE; // VBL IRQ masked until installed
+    p->jmfb.sw_ic = JMFB_SWIC_VINT_DISABLE; // VBL IRQ masked until installed
     p->jmfb.csr = 0;
     p->jmfb.video_base = 0xA00 / 32; // $A00 byte offset (driver convention)
     p->jmfb.row_words = p->display.width ? (uint16_t)(p->display.width / 32u) : (640u / 32u);
@@ -844,6 +833,7 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     p->jmfb.clut_pbcr = 0;
     ramdac_seq_init(&p->acdc, 0);
     p->jmfb.clut_long_hi = 0;
+    p->jmfb.clut_packed = 0;
 
     // The GC decl-ROM video driver (config 0 → 640×480) brings the screen up
     // at the depth the slot PRAM selects (the video_mode seed wrote it; 1 bpp
@@ -893,9 +883,7 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     // cannot suppress it.  A slot IRQ asserted before the rebooting ROM
     // installs its SlotIQE is the interrupt-storm shape.
     p->vbl_enabled = false;
-    p->attached = false;
     p->gc_on = false;
-    p->mailbox = 0;
     p->cb_nubus = 0;
     p->expected_seq = 0;
     p->last_func = 0;
@@ -904,10 +892,7 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     p->gc_accel = false;
     p->draw_count = 0;
 
-    for (int i = 0; i < 256; i++) {
-        p->clut[i].r = p->clut[i].g = p->clut[i].b = (uint8_t)i;
-        p->clut[i].a = 255;
-    }
+    display_seed_gray_ramp(p->clut);
     // 1-bpp mono palette (Mac convention: pixel 0 = white, 1 = black).  The GC
     // OS programs the real palette into the ACDC (0x6C00000), not this clut[],
     // so seed the mono pair here so a B&W desktop reads correctly.  (Colour-
@@ -923,26 +908,39 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     display_card_824gc_priv_t *p = card->priv;
     // --- Standard slot space: VRAM, framebuffer alias, declrom, display regs.
     nubus_region_host(rs, "gc824_vram", p->vram, p->slot_base, GC824_VRAM_SIZE, /*writable*/ true);
-    nubus_region_alias(rs, p->slot_base + GC824_FB_ALIAS_OFFSET, p->slot_base);
+    // The frame buffer again in the card's 24-bit window (slot offset $s00000;
+    // see nubus_minor_slot_base), where 24-bit-mode boot drawing lands.
+    nubus_region_alias_sized(rs, nubus_minor_slot_base(card->slot), p->slot_base, NUBUS_MINOR_SLOT_SIZE);
     nubus_region_host(rs, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
                       GC824_DECLROM_BUS_SIZE, /*writable*/ false);
-    nubus_region_device(rs, p->slot_base + GC824_JMFB_BLOCK_OFFSET, GC824_REGISTER_SIZE, "gc824_jmfb_regs",
+    nubus_region_device(rs, p->slot_base + GC824_JMFB_BLOCK_OFFSET, JMFB_WINDOW_SIZE, "gc824_jmfb_regs",
                         &s_gc824_mem_iface, &p->ctx_jmfb);
-    // GCQD command-block window (standard slot, card+$16C+$8C00) — a device
-    // region so CB writes fire the trigger engine; added after the FB alias so
-    // its page-table entries win over the alias for the (unused) pages it spans.
+    // GCQD command-block window (standard slot, card+$16C+$8C00, inside the
+    // 24-bit window above) — a device region so CB writes fire the trigger
+    // engine; a register window takes precedence over a mirror.
     nubus_region_device(rs, p->gcp_base, GC824_GCP_WINDOW, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
 
-    // --- Super-slot space: one catch-all device region over the whole
-    // 256 MB slot super-space.  The driver reaches the accelerator (SRAM,
-    // DRAM+comm regions, control registers) here in 32-bit mode; the single
-    // dispatcher (gc_read/gc_write) decodes SRAM (+ instruction alias), the
-    // control-register page, the config register, and DRAM (bank 0 + mirror)
-    // from the card-local offset, and drives the bring-up/RPC state machine
-    // on comm-region writes.  A device region (not host) is required so those
-    // writes are observed; SRAM/DRAM are backed by real buffers so the guest
-    // dereferences card addresses faithfully.
+    // --- Super-slot space: a catch-all device region over the whole 256 MB
+    // slot super-space, with the card's plain memories mapped over it as
+    // host memory.  The dispatcher (gc_read/gc_write) serves the control
+    // registers, the config register, unmapped space, and the DRAM pages
+    // that hold the comm regions, whose writes drive the bring-up/RPC state
+    // machine (gc_check_triggers).  Everything else in SRAM and DRAM is plain
+    // memory nothing observes, so it is host-mapped: the decoder gives host
+    // memory precedence over a device region, and every guest pixel access
+    // to the framebuffer (DRAM + $11400) runs at memory speed.
     nubus_region_device(rs, p->super_base, 0x10000000u, "gc824_super", &s_gc824_mem_iface, &p->ctx_super);
+    nubus_region_host(rs, "gc824_sram", p->sram, p->super_base + GC824_SRAM_OFFSET, GC824_SRAM_SIZE, true);
+    nubus_region_host(rs, "gc824_sram_ialias", p->sram, p->super_base + GC824_SRAM_IALIAS_OFFSET, GC824_SRAM_SIZE,
+                      true);
+    static const uint32_t bank[2] = {GC824_DRAM_OFFSET, GC824_DRAM_MIRROR_OFFSET};
+    static const char *const lo_name[2] = {"gc824_dram_lo", "gc824_dram_mirror_lo"};
+    static const char *const hi_name[2] = {"gc824_dram_hi", "gc824_dram_mirror_hi"};
+    for (int i = 0; i < 2; i++) {
+        nubus_region_host(rs, lo_name[i], p->dram, p->super_base + bank[i], GC824_DRAM_COMM_LO, true);
+        nubus_region_host(rs, hi_name[i], p->dram + GC824_DRAM_COMM_HI, p->super_base + bank[i] + GC824_DRAM_COMM_HI,
+                          GC824_DRAM_SIZE - GC824_DRAM_COMM_HI, true);
+    }
 }
 
 static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
@@ -954,7 +952,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->slot_base = nubus_slot_base(card->slot);
     p->super_base = nubus_super_slot_base(card->slot);
     // GCQD command-block window: card+$16C = std base | (slot<<20); gcp = +$8C00.
-    p->gcp_base = (p->slot_base | ((uint32_t)card->slot << 20)) + GC824_GCP_OFFSET;
+    p->gcp_base = nubus_minor_slot_base(card->slot) + GC824_GCP_OFFSET;
 
     // The slot's video mode (checked against this card's catalog before the
     // boot began): its depth is the power-on one below.
@@ -966,7 +964,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->sram = calloc(1, GC824_SRAM_SIZE);
     p->dram = calloc(1, GC824_DRAM_SIZE);
     p->blank = calloc(1, GC824_DRAM_SIZE);
-    p->regs = calloc(1, GC824_REGS_SIZE);
+    p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
     p->gc_clipmask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
     p->gc_blitmask = calloc(1, (size_t)GC824_CLIP_STRIDE * GC824_CLIP_ROWS);
     p->gc_cliprgn = calloc(1, GC824_RGN_MAX);
@@ -1033,6 +1031,7 @@ static void card_teardown(nubus_card_t *card, config_t *cfg) {
     free(p->sram);
     free(p->dram);
     free(p->blank);
+    regs_free(p);
     free(p->regs);
     free(p->gc_clipmask);
     free(p->gc_blitmask);
@@ -1059,7 +1058,7 @@ static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
     display_card_824gc_priv_t *p = card->priv;
     if (!p)
         return;
-    if (!(p->jmfb.sw_ic & GC824_VINT_DISABLE) || p->vbl_enabled)
+    if (!(p->jmfb.sw_ic & JMFB_SWIC_VINT_DISABLE) || p->vbl_enabled)
         nubus_assert_irq(card);
     // Heartbeat + ms-tick counter (the driver watchdogs these when it spins).
     if (p->booted) {
@@ -1100,10 +1099,45 @@ static size_t card_vram(nubus_card_t *card, uint8_t **base) {
 // The scalar state is ONE range (see display_card_824gc_priv.h: field order is
 // the format).  Everything below that line is handled here, explicitly.
 //
-// `regs` is 64 MB of card-local register window and is overwhelmingly zero, so
-// it goes as non-zero 4 KB pages rather than wholesale -- 64 MB per checkpoint
-// against ~4 MB for vram+dram+sram combined would be absurd.
-#define GC824_CKPT_PAGE 4096u
+// The register window goes as its non-zero pages, in the stream form
+// checkpoint_write_sparse uses: the count, then {index, page} each.
+static void ckpt_save_regs(checkpoint_t *cp, display_card_824gc_priv_t *p) {
+    static const uint8_t zero[GC824_REG_PAGE];
+    uint32_t live = 0;
+    for (uint32_t i = 0; i < GC824_REG_PAGES; i++)
+        if (p->regs[i] && memcmp(p->regs[i], zero, GC824_REG_PAGE) != 0)
+            live++;
+    system_write_checkpoint_data(cp, &live, sizeof(live));
+    for (uint32_t i = 0; i < GC824_REG_PAGES; i++) {
+        if (!p->regs[i] || memcmp(p->regs[i], zero, GC824_REG_PAGE) == 0)
+            continue;
+        system_write_checkpoint_data(cp, &i, sizeof(i));
+        system_write_checkpoint_data(cp, p->regs[i], GC824_REG_PAGE);
+    }
+}
+
+// Read what ckpt_save_regs wrote; pages absent from the stream are zero.
+static void ckpt_restore_regs(checkpoint_t *cp, display_card_824gc_priv_t *p) {
+    regs_free(p);
+    uint32_t live = 0;
+    if (!checkpoint_read_count(cp, &live, GC824_REG_PAGES, "8*24 GC register pages"))
+        return;
+    for (uint32_t n = 0; n < live; n++) {
+        uint32_t i = 0;
+        system_read_checkpoint_data(cp, &i, sizeof(i));
+        if (checkpoint_has_error(cp))
+            return;
+        if (i >= GC824_REG_PAGES || p->regs[i] || !(p->regs[i] = malloc(GC824_REG_PAGE))) {
+            LOG_OBJ(p->card->object, 0, "8*24 GC: checkpoint register page %u refused", i);
+            checkpoint_set_error(cp);
+            return;
+        }
+        system_read_checkpoint_data(cp, p->regs[i], GC824_REG_PAGE);
+    }
+}
+#define GC824_REGS_CP(OP, cp, p)                          GC824_REGS_CP_##OP((cp), (p))
+#define GC824_REGS_CP_system_write_checkpoint_data(cp, p) ckpt_save_regs((cp), (p))
+#define GC824_REGS_CP_system_read_checkpoint_data(cp, p)  ckpt_restore_regs((cp), (p))
 
 // A host-keyed cache entry: {key, blob}.  Serialised, NOT flushed --
 // see the note in display_card_824gc_priv.h.
@@ -1157,58 +1191,6 @@ static void ckpt_restore_ent(checkpoint_t *cp, struct gc_cache_ent *e) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(display_card_824gc_priv_t, card);
 
-// Which buffer `display.bits` points into (priv.scan_store).
-typedef enum { GC_SCAN_NONE = 0, GC_SCAN_DRAM, GC_SCAN_VRAM, GC_SCAN_BLANK } gc_scan_store_t;
-
-// Record where the scanout points, as a store + offset the stream can carry.
-static void gc_scan_capture(display_card_824gc_priv_t *p) {
-    const uint8_t *b = p->display.bits;
-    p->scan_store = GC_SCAN_NONE;
-    p->scan_off = 0;
-    if (!b)
-        return;
-    if (b >= p->dram && b < p->dram + GC824_DRAM_SIZE) {
-        p->scan_store = GC_SCAN_DRAM;
-        p->scan_off = (uint32_t)(b - p->dram);
-    } else if (b >= p->vram && b < p->vram + GC824_VRAM_SIZE) {
-        p->scan_store = GC_SCAN_VRAM;
-        p->scan_off = (uint32_t)(b - p->vram);
-    } else if (p->blank && b >= p->blank && b < p->blank + GC824_DRAM_SIZE) {
-        p->scan_store = GC_SCAN_BLANK;
-        p->scan_off = (uint32_t)(b - p->blank);
-    }
-}
-
-// The inverse, after the prefix and the display head are restored.  A
-// location the restored geometry does not fit in (a corrupt stream) scans
-// nothing, as display_set_scanout does with no blank, rather than reading
-// past a buffer.
-static void gc_scan_resolve(display_card_824gc_priv_t *p) {
-    uint8_t *base = NULL;
-    size_t size = 0;
-    switch (p->scan_store) {
-    case GC_SCAN_DRAM:
-        base = p->dram, size = GC824_DRAM_SIZE;
-        break;
-    case GC_SCAN_VRAM:
-        base = p->vram, size = GC824_VRAM_SIZE;
-        break;
-    case GC_SCAN_BLANK:
-        base = p->blank, size = GC824_DRAM_SIZE;
-        break;
-    default:
-        break;
-    }
-    uint64_t span = (uint64_t)p->display.stride * p->display.height;
-    if (base && (uint64_t)p->scan_off + span <= size) {
-        p->display.bits = base + p->scan_off;
-        return;
-    }
-    p->display.bits = NULL;
-    p->display.height = 0;
-    p->display.stride = 0;
-}
-
 // The card's checkpoint, one list for save and restore: the prefix, the
 // display head, the memories, the sparse register window, the host-keyed
 // caches, and the clip/vis REGIONS (guest state: ops $6A/$6C replace them;
@@ -1219,7 +1201,7 @@ static void gc_scan_resolve(display_card_824gc_priv_t *p) {
     OP((cp), (p)->vram, GC824_VRAM_SIZE);                                                                              \
     OP((cp), (p)->sram, GC824_SRAM_SIZE);                                                                              \
     OP((cp), (p)->dram, GC824_DRAM_SIZE);                                                                              \
-    CP_SPARSE(OP, cp, (p)->regs, GC824_REGS_SIZE, GC824_CKPT_PAGE);                                                    \
+    GC824_REGS_CP(OP, cp, p);                                                                                          \
     for (int i_ = 0; i_ < 4; i_++)                                                                                     \
         GC824_PIXPAT_CP(OP, cp, &(p)->gc_pixpats[i_]);                                                                 \
     for (int i_ = 0; i_ < 8; i_++)                                                                                     \
@@ -1229,11 +1211,32 @@ static void gc_scan_resolve(display_card_824gc_priv_t *p) {
     OP((cp), (p)->gc_cliprgn, GC824_RGN_MAX);                                                                          \
     OP((cp), (p)->gc_visrgn, GC824_RGN_MAX)
 
+// The index of the cache entry whose bytes `ptr` points at, or -1.
+static int8_t cache_index(const struct gc_cache_ent *ents, int n, const uint8_t *ptr) {
+    for (int i = 0; ptr && i < n; i++)
+        if (ents[i].key && ents[i].data == ptr)
+            return (int8_t)i;
+    return -1;
+}
+
 static void card_checkpoint_save(nubus_card_t *card, checkpoint_t *cp) {
     display_card_824gc_priv_t *p = card ? card->priv : NULL;
     if (!p)
         return;
-    gc_scan_capture(p);
+    // What the host pointers point at, as plain data the range carries.
+    uint64_t off;
+    if ((off = display_guest_addr(&p->display, p->dram, GC824_DRAM_SIZE, 1)) != 0) {
+        p->scan_store = GC824_SCAN_DRAM;
+        p->scan_offset = (uint32_t)(off - 1);
+    } else if ((off = display_guest_addr(&p->display, p->vram, GC824_VRAM_SIZE, 1)) != 0) {
+        p->scan_store = GC824_SCAN_VRAM;
+        p->scan_offset = (uint32_t)(off - 1);
+    } else {
+        p->scan_store = GC824_SCAN_BLANK;
+        p->scan_offset = 0;
+    }
+    p->cur_wt_idx = cache_index(p->gc_wtabs, 4, p->gc_cur_wt);
+    p->cur_strike_idx = cache_index(p->gc_fonts, 8, p->gc_cur_strike);
     GC824_CP_FIELDS(system_write_checkpoint_data, cp, p);
 }
 
@@ -1244,25 +1247,32 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     GC824_CP_FIELDS(system_read_checkpoint_data, cp, p);
 
     // gc_cur_wt / gc_cur_strike point INTO the caches above, so they are
-    // re-resolved rather than restored -- the buffers just moved.
+    // re-resolved from the entries the save recorded -- the buffers moved.
     p->gc_cur_wt = NULL;
     p->gc_cur_strike = NULL;
-    for (int i = 0; i < 4; i++)
-        if (p->gc_wtabs[i].key && p->gc_wtabs[i].data)
-            p->gc_cur_wt = p->gc_wtabs[i].data;
-    for (int i = 0; i < 8; i++)
-        if (p->gc_fonts[i].key && p->gc_fonts[i].data) {
-            p->gc_cur_strike = p->gc_fonts[i].data;
-            break;
-        }
+    p->gc_cur_strike_size = 0;
+    if (p->cur_wt_idx >= 0 && p->cur_wt_idx < 4 && p->gc_wtabs[p->cur_wt_idx].key)
+        p->gc_cur_wt = p->gc_wtabs[p->cur_wt_idx].data;
+    if (p->cur_strike_idx >= 0 && p->cur_strike_idx < 8 && p->gc_fonts[p->cur_strike_idx].key) {
+        p->gc_cur_strike = p->gc_fonts[p->cur_strike_idx].data;
+        p->gc_cur_strike_size = p->gc_cur_strike ? p->gc_fonts[p->cur_strike_idx].size : 0;
+    }
 
-    // Re-point the scanout where it was saved.  NOT jmfb_apply_scanout: that
-    // re-derives the descriptor from the JMFB registers into the standard-slot
-    // VRAM, but this card's live screen is normally the accelerator DRAM at
-    // stride 1024 (power-on / VidComm), where the JMFB ROW_WORDS (20 at
-    // 640 px) mean nothing -- at 8 bpp it turned the restored screen into an
-    // 80x480 raster at stride 80 scanning the wrong buffer (#468).
-    gc_scan_resolve(p);
+    // The descriptor's geometry came back with its head; rebind it to the
+    // buffer it scanned at save time.  NOT jmfb_apply_scanout: that derives
+    // a VRAM descriptor from JMFB registers the GC driver never programs,
+    // while the live picture is normally in the accelerator's DRAM.
+    const uint8_t *buf = NULL;
+    size_t size = 0;
+    if (p->scan_store == GC824_SCAN_DRAM) {
+        buf = p->dram;
+        size = GC824_DRAM_SIZE;
+    } else if (p->scan_store == GC824_SCAN_VRAM) {
+        buf = p->vram;
+        size = GC824_VRAM_SIZE;
+    }
+    display_set_scanout(&p->display, buf, size, p->scan_offset, p->display.stride, p->display.width, p->display.height,
+                        p->blank, GC824_DRAM_SIZE);
     gc824_clip_rebuild(p); // masks derive from the restored regions
 
     display_mark_all_dirty(&p->display);
@@ -1323,47 +1333,59 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
     {0},
 };
 
-static nubus_card_t *node_card(struct object *self) {
-    return (nubus_card_t *)object_data(self);
+// The card's private state behind a view node (the view exists only on this
+// card's kind, card_view.h).
+static display_card_824gc_priv_t *node_priv(struct object *self) {
+    nubus_card_t *card = (nubus_card_t *)object_data(self);
+    return card ? card->priv : NULL;
 }
 
 // --- machine.nubus.slot[N].card.gc -------------------------------------------
-// This card's own views, which its KIND declares (card_view.h).  They used
-// to live in nubus_class.c behind an is_card() test, which
-// meant a core file knew this card existed.
+// This card's own views, which its KIND declares (card_view.h).
 static DEF_GETTER(gc_attr_state) {
-    return val_str(display_card_824gc_state(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_str(p ? state_name(p->state) : "");
 }
 static DEF_GETTER(gc_attr_cb) {
-    return val_uint(4, display_card_824gc_cb_addr(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_uint(4, p ? p->cb_nubus : 0);
 }
 static DEF_GETTER(gc_attr_seq) {
-    return val_uint(4, display_card_824gc_seq(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_uint(4, p ? p->expected_seq : 0);
 }
 static DEF_GETTER(gc_attr_lastfunc) {
-    return val_uint(4, display_card_824gc_lastfunc(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_uint(4, p ? p->last_func : 0);
 }
 static DEF_GETTER(gc_attr_rpc_count) {
-    return val_uint(8, display_card_824gc_rpc_count(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_uint(8, p ? p->rpc_count : 0);
 }
 static DEF_GETTER(gc_attr_queue_bytes) {
-    return val_uint(8, display_card_824gc_queue_bytes(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_uint(8, p ? p->queue_bytes : 0);
 }
 static DEF_GETTER(gc_attr_on) {
-    return val_bool(display_card_824gc_gc_on(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_bool(p && p->gc_on);
 }
 static DEF_GETTER(gc_attr_error) {
-    return val_int(display_card_824gc_error(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_int(p ? p->error : 0);
 }
 static DEF_GETTER(gc_attr_force_decline_get) {
-    return val_bool(display_card_824gc_force_decline(node_card(self)));
+    display_card_824gc_priv_t *p = node_priv(self);
+    return val_bool(p && p->force_decline);
 }
 static DEF_SETTER(gc_attr_force_decline_set) {
     if (in.kind != VK_BOOL) {
         value_free(&in);
         return val_err("gc.force_decline: expected a boolean");
     }
-    display_card_824gc_set_force_decline(node_card(self), in.b);
+    display_card_824gc_priv_t *p = node_priv(self);
+    if (p)
+        p->force_decline = in.b;
     value_free(&in);
     return val_none();
 }
@@ -1472,71 +1494,4 @@ static bool startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     const uint8_t r[8] = {0x00, 0x2C, sp_depth, row->srsrc_sister, row->srsrc_sister, 0, 0, 0};
     memcpy(rec, r, sizeof r);
     return true;
-}
-
-// === Accelerator introspection (object model) ===============================
-
-bool display_card_824gc_is_card(const nubus_card_t *card) {
-    return card && card->ops == &display_card_824gc_ops;
-}
-const char *display_card_824gc_state(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return "";
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? state_name(p->state) : "";
-}
-uint32_t display_card_824gc_cb_addr(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return 0;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->cb_nubus : 0;
-}
-uint32_t display_card_824gc_seq(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return 0;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->expected_seq : 0;
-}
-uint32_t display_card_824gc_lastfunc(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return 0;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->last_func : 0;
-}
-uint64_t display_card_824gc_rpc_count(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return 0;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->rpc_count : 0;
-}
-uint64_t display_card_824gc_queue_bytes(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return 0;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->queue_bytes : 0;
-}
-bool display_card_824gc_gc_on(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return false;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->gc_on : false;
-}
-int32_t display_card_824gc_error(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return 0;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->error : 0;
-}
-bool display_card_824gc_force_decline(const nubus_card_t *card) {
-    if (!display_card_824gc_is_card(card))
-        return false;
-    const display_card_824gc_priv_t *p = card->priv;
-    return p ? p->force_decline : false;
-}
-void display_card_824gc_set_force_decline(nubus_card_t *card, bool v) {
-    if (!display_card_824gc_is_card(card))
-        return;
-    display_card_824gc_priv_t *p = card->priv;
-    if (p)
-        p->force_decline = v;
 }

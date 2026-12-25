@@ -788,7 +788,7 @@ against the service manual's table [3].
    windows actually land in Bandit 1's space — has never been published.
 6. **The DDC wiring and its use.** DDC1 sense-only or DDC2B (or both) between the chip and the HDI-15
    connector; which chip class that implies (CR28 `$01`/`$03` on a '5430, or the integrated-DDC2B
-   production revisions of the '44); and whether AIX's `cirrusdd` reads EDID or trusts the service
+   production revisions of the '5440); and whether AIX's `cirrusdd` reads EDID or trusts the service
    manual's mode table (§4.5).
 7. **Who performs the first mode-set.** Open Firmware configures BARs and touches nothing else
    (§4.1) — so does anything ever light the VGA port before AIX's driver runs? The `screen` alias
@@ -801,7 +801,7 @@ against the service manual's table [3].
    programming, whether it uses the linear window (SR7[7:4]) or the GR9/GR9A banked map, its palette
    path (6-bit VGA or the hidden-DAC extension), and its mouse-pointer strategy.
 10. **The interrupt pin byte as read.** PCI$3C[15:8] should read `00` on this board (no MD62
-    pull-down, or a '530 with no such latch at all) (§3.7); the readback has not been recorded. A
+    pull-down, or a '5430 with no such latch at all) (§3.7); the readback has not been recorded. A
     reading of `01` would contradict Apple's "no interrupt line" sentence and re-open the die
     question in the process.
 11. **The in-BAR layout of the standard-VGA memory map.** With SR7[7:4] = 0 the chip "responds to

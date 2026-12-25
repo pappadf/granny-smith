@@ -145,6 +145,12 @@ void of_nvram_factory(uint8_t nv[OF_NVRAM_SIZE], const of_nvram_defaults_t *d) {
         for (int i = 0; i < OF_N_STRINGS; i++)
             lens[i] = d->of->strings[i] ? strlen(d->of->strings[i]) : 0;
         of_pack(nv + OF_NVRAM_OF, d->of->flags, d->of->numbers, d->of->strings, lens);
+        // The firmware's format pass also writes the $1400 page's header --
+        // magic $1275, version 1, 4 pages, its checksum, here $140A, top
+        // $1800 -- the same on OF 1.0.5 and 2.4.  Mac OS reads the page as
+        // an empty Name Registry (its first word is below $1400: nr_used).
+        static const uint8_t k_nr_header[10] = {0x12, 0x75, 0x01, 0x04, 0xC0, 0x7D, 0x14, 0x0A, 0x18, 0x00};
+        memcpy(nv + OF_NVRAM_NR, k_nr_header, sizeof k_nr_header);
     }
 }
 
@@ -167,7 +173,12 @@ of_var_kind_t of_nvram_getenv(const uint8_t nv[OF_NVRAM_SIZE], const char *name,
     }
     slot -= OF_N_BOOLS;
     if (slot < OF_N_NUMBERS) {
-        snprintf(buf, buflen, "%x", (unsigned)RD_BE32(of + OF_NUMS_OFF + 4 * slot));
+        // As printenv shows it: bare hex, and all ones as -1
+        uint32_t v = RD_BE32(of + OF_NUMS_OFF + 4 * slot);
+        if (v == 0xFFFFFFFFu)
+            snprintf(buf, buflen, "-1");
+        else
+            snprintf(buf, buflen, "%x", (unsigned)v);
         return OF_VAR_NUMBER;
     }
     slot -= OF_N_NUMBERS;
@@ -223,10 +234,14 @@ const char *of_nvram_setenv(uint8_t nv[OF_NVRAM_SIZE], const char *name, const c
         else
             err = "a boolean takes true or false";
     } else if (slot < OF_N_BOOLS + OF_N_NUMBERS) {
+        // Hex, or -1 (all ones, as printenv shows it); a value past 32 bits
+        // is refused rather than truncated
         char *end = NULL;
-        unsigned long v = strtoul(value, &end, 16);
-        if (!*value || (end && *end))
-            err = "a number takes a hex value";
+        unsigned long long v = strcmp(value, "-1") == 0                     ? 0xFFFFFFFFull
+                               : (*value && *value != '-' && *value != '+') ? strtoull(value, &end, 16)
+                                                                            : ~0ull;
+        if (!*value || (end && *end) || v > 0xFFFFFFFFull)
+            err = "a number takes a 32-bit hex value (or -1)";
         else
             numbers[slot - OF_N_BOOLS] = (uint32_t)v;
     } else {

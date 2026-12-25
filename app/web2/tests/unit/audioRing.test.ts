@@ -170,9 +170,9 @@ describe('AudioRingConsumer', () => {
     c.process(quantum());
     r.push(3000); // far deeper than the 480-frame target
     c.process(quantum());
-    // The producer reports sustained silence: the depth is cut to target at
-    // the end of the next quantum.
-    r.hdr[L.ARING_W_SILENT] = 8;
+    // The producer reports silence covering the whole depth: the depth is
+    // cut to target at the end of the next quantum.
+    r.hdr[L.ARING_W_SILENT] = 3000;
     const cut = quantum();
     c.process(cut);
     expect((r.write() - r.read()) >>> 0).toBe(480);
@@ -183,6 +183,21 @@ describe('AudioRingConsumer', () => {
     c.process(next);
     expect(next[0][0]).toBeCloseTo(cut[0][127], 6);
     expect(next[1][0]).toBeCloseTo(cut[1][127], 6);
+  });
+
+  it('does not trim while the silence is shorter than the depth', () => {
+    const r = makeRing();
+    const c = r.consumer();
+    c.process(quantum());
+    r.push(3000);
+    c.process(quantum());
+    const before = (r.write() - r.read()) >>> 0;
+    // Silence shorter than what is queued: the oldest frames may still be the
+    // tail of a sound, so nothing is skipped.
+    r.hdr[L.ARING_W_SILENT] = 1000;
+    c.process(quantum());
+    expect((r.write() - r.read()) >>> 0).toBeGreaterThan(480);
+    expect((r.write() - r.read()) >>> 0).toBeLessThanOrEqual(before);
   });
 
   // E5-06: a full-scale 1 kHz square (the Plus's beep at volume 7) came

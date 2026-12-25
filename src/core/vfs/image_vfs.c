@@ -64,10 +64,9 @@ static image_mount_t s_mounts[IMAGE_VFS_MAX_MOUNTS];
 static int s_next_serial = 0;
 static uint64_t s_use_clock;
 
-// Guards a slot's identity -- in_use, path, serial -- while a mount is
-// created or destroyed (the I/O worker mounts too, through a copy out of an
-// image) against the snapshot readers below.
-static pthread_mutex_t s_mounts_mu = PTHREAD_MUTEX_INITIALIZER;
+// The mount table, its refcounts and the resource-fork cache are guarded by
+// the VFS lock (vfs.h, "Threading"): every public image_vfs_* function and
+// every backend operation but read takes it, as the vfs_* entry points do.
 
 // A mount refuses service (-EBUSY) once an unmount is pending, and while an
 // image containing its source is attached writable: guest writes land in
@@ -256,11 +255,11 @@ static image_mount_t *find_mount_by_path(const char *path) {
 static void mount_destroy(image_mount_t *m) {
     rsrc_cache_drop_for_mount(m);
     ns_close(m->ns);
-    pthread_mutex_lock(&s_mounts_mu);
+    vfs_lock();
     free(m->key);
     free(m->path);
     memset(m, 0, sizeof(*m));
-    pthread_mutex_unlock(&s_mounts_mu);
+    vfs_unlock();
 }
 
 // A free slot: an empty one, else the least recently used idle mount's.
@@ -279,6 +278,9 @@ static image_mount_t *find_free_slot(void) {
 }
 
 // ---- Mounting -------------------------------------------------------------
+
+static int image_vfs_acquire_mount_source_unlocked(const char *path, source_t *data, source_t *rsrc,
+                                                   image_mount_t **out_mount);
 
 // Mount `path`, whose source's key `key` is an image attached writable, over
 // that image's live view: the disk as the guest has it now, read-only like
@@ -303,14 +305,15 @@ static int acquire_live(const char *path, const char *key, image_mount_t **out_m
         return err == -ENOENT ? -EBUSY : err;
     // The view is a raw disk; the file's resource fork (an NDIF's chunk
     // map) is already decoded into it.
-    int rc = image_vfs_acquire_mount_source(path, view, NULL, out_mount);
+    int rc = image_vfs_acquire_mount_source_unlocked(path, view, NULL, out_mount);
     source_release(view);
     if (rc == 0)
         (*out_mount)->live = true;
     return rc;
 }
 
-int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *rsrc, image_mount_t **out_mount) {
+static int image_vfs_acquire_mount_source_unlocked(const char *path, source_t *data, source_t *rsrc,
+                                                   image_mount_t **out_mount) {
     if (!path || !data || !out_mount)
         return -EINVAL;
     const char *key = source_key(data);
@@ -361,7 +364,7 @@ int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *r
     if (ns_list(ns, "", &root, &count) == 0)
         n_root = (uint32_t)count;
     free(root);
-    pthread_mutex_lock(&s_mounts_mu);
+    vfs_lock();
     memset(m, 0, sizeof(*m));
     m->in_use = true;
     m->key = k;
@@ -371,12 +374,20 @@ int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *r
     m->n_root = n_root;
     m->serial = s_next_serial++;
     m->used = ++s_use_clock;
-    pthread_mutex_unlock(&s_mounts_mu);
+    vfs_unlock();
     *out_mount = m;
     return 0;
 }
 
-int image_vfs_acquire_mount(const char *host_path_in, image_mount_t **out_mount) {
+// image_vfs_acquire_mount_source, under the VFS lock.
+int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *rsrc, image_mount_t **out_mount) {
+    vfs_lock();
+    int r = image_vfs_acquire_mount_source_unlocked(path, data, rsrc, out_mount);
+    vfs_unlock();
+    return r;
+}
+
+static int image_vfs_acquire_mount_unlocked(const char *host_path_in, image_mount_t **out_mount) {
     if (!host_path_in || !out_mount)
         return -EINVAL;
     // Mounts are recorded under the canonical path, so every spelling of a
@@ -390,7 +401,7 @@ int image_vfs_acquire_mount(const char *host_path_in, image_mount_t **out_mount)
     if (!host_path) {
         if (errno == ENOENT)
             return -ENOENT;
-        host_path = strdup(host_path_in);
+        host_path = gs_strdup(host_path_in);
         if (!host_path)
             return -ENOMEM;
     }
@@ -408,6 +419,14 @@ int image_vfs_acquire_mount(const char *host_path_in, image_mount_t **out_mount)
     return rc;
 }
 
+// image_vfs_acquire_mount, under the VFS lock.
+int image_vfs_acquire_mount(const char *host_path_in, image_mount_t **out_mount) {
+    vfs_lock();
+    int r = image_vfs_acquire_mount_unlocked(host_path_in, out_mount);
+    vfs_unlock();
+    return r;
+}
+
 // Drop a handle's reference; the last one out completes a pending unmount
 // or drops a stale mount.  A handle always holds one, so a zero count here
 // is a caller bug, ignored rather than wrapped.
@@ -418,7 +437,7 @@ static void mount_release(image_mount_t *m) {
         mount_destroy(m);
 }
 
-int image_vfs_unmount(const char *path) {
+static int image_vfs_unmount_unlocked(const char *path) {
     image_mount_t *m = find_mount_by_path(path);
     if (!m)
         return -ENOENT;
@@ -431,7 +450,15 @@ int image_vfs_unmount(const char *path) {
     return 0;
 }
 
-// The mount holding `serial`, or NULL.  Caller holds s_mounts_mu.
+// image_vfs_unmount, under the VFS lock.
+int image_vfs_unmount(const char *path) {
+    vfs_lock();
+    int r = image_vfs_unmount_unlocked(path);
+    vfs_unlock();
+    return r;
+}
+
+// The mount holding `serial`, or NULL.  Caller holds the VFS lock.
 static image_mount_t *mount_by_serial_locked(int serial) {
     for (int i = 0; i < IMAGE_VFS_MAX_MOUNTS; i++)
         if (s_mounts[i].in_use && s_mounts[i].serial == serial)
@@ -441,20 +468,20 @@ static image_mount_t *mount_by_serial_locked(int serial) {
 
 int image_vfs_next_serial(int prev) {
     int best = -1;
-    pthread_mutex_lock(&s_mounts_mu);
+    vfs_lock();
     for (int i = 0; i < IMAGE_VFS_MAX_MOUNTS; i++) {
         const image_mount_t *m = &s_mounts[i];
         if (m->in_use && m->serial > prev && (best < 0 || m->serial < best))
             best = m->serial;
     }
-    pthread_mutex_unlock(&s_mounts_mu);
+    vfs_unlock();
     return best;
 }
 
 bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out) {
-    pthread_mutex_lock(&s_mounts_mu);
+    vfs_lock();
     image_mount_t *m = mount_by_serial_locked(serial);
-    char key[1024] = "";
+    char *key = NULL; // the whole key: a cut-short one would answer for another file
     if (m && out) {
         out->serial = m->serial;
         snprintf(out->path, sizeof(out->path), "%s", m->path ? m->path : "");
@@ -463,25 +490,35 @@ bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out) {
         out->refcount = m->refcount;
         out->unmounting = m->unmounting;
         out->stale = m->stale;
-        snprintf(key, sizeof(key), "%s", m->key);
+        key = gs_strdup(m->key ? m->key : "");
     }
-    pthread_mutex_unlock(&s_mounts_mu);
+    vfs_unlock();
     if (!m)
         return false;
     // Asked outside the lock: it consults the image layer's open-file table.
+    // Without memory for the key, report the mount busy (the safe answer).
     if (out)
-        out->busy = out->unmounting || image_key_is_open_writable(key);
+        out->busy = out->unmounting || !key || image_key_is_open_writable(key);
+    free(key);
     return true;
 }
 
-int image_vfs_serial_for_path(const char *path) {
+static int image_vfs_serial_for_path_unlocked(const char *path) {
     if (!path)
         return -1;
     image_mount_t *m = find_mount_by_path(path);
     return m ? m->serial : -1;
 }
 
-void image_vfs_list(image_vfs_list_cb cb, void *user) {
+// image_vfs_serial_for_path, under the VFS lock.
+int image_vfs_serial_for_path(const char *path) {
+    vfs_lock();
+    int r = image_vfs_serial_for_path_unlocked(path);
+    vfs_unlock();
+    return r;
+}
+
+static void image_vfs_list_unlocked(image_vfs_list_cb cb, void *user) {
     if (!cb)
         return;
     for (int i = 0; i < IMAGE_VFS_MAX_MOUNTS; i++) {
@@ -490,6 +527,13 @@ void image_vfs_list(image_vfs_list_cb cb, void *user) {
             continue;
         cb(m->path, m->format, m->n_root, m->refcount, mount_busy(m), m->stale, user);
     }
+}
+
+// image_vfs_list, under the VFS lock.
+void image_vfs_list(image_vfs_list_cb cb, void *user) {
+    vfs_lock();
+    image_vfs_list_unlocked(cb, user);
+    vfs_unlock();
 }
 
 // ---- In-mount paths -------------------------------------------------------
@@ -795,7 +839,7 @@ static int stat_path(image_mount_t *m, const image_path_t *ip, vfs_stat_t *out) 
 }
 
 // stat: directories and files of the namespace, and the synthetic leaves.
-static int img_stat(void *ctx, const char *path, vfs_stat_t *out) {
+static int img_stat_unlocked(void *ctx, const char *path, vfs_stat_t *out) {
     image_mount_t *m = (image_mount_t *)ctx;
     if (!m || !out)
         return -EINVAL;
@@ -811,6 +855,14 @@ static int img_stat(void *ctx, const char *path, vfs_stat_t *out) {
     rc = stat_path(m, ip, out);
     free(ip);
     return rc;
+}
+
+// img_stat, under the VFS lock.
+static int img_stat(void *ctx, const char *path, vfs_stat_t *out) {
+    vfs_lock();
+    int r = img_stat_unlocked(ctx, path, out);
+    vfs_unlock();
+    return r;
 }
 
 // The synthetic part of opendir: /rsrc and /rsrc/<TYPE> list a file's
@@ -859,7 +911,7 @@ static int opendir_path(image_mount_t *m, const image_path_t *ip, image_vfs_dir_
 }
 
 // opendir: a namespace directory, or a file's resource tree.
-static int img_opendir(void *ctx, const char *path, vfs_dir_t **out) {
+static int img_opendir_unlocked(void *ctx, const char *path, vfs_dir_t **out) {
     image_mount_t *m = (image_mount_t *)ctx;
     if (!m || !out)
         return -EINVAL;
@@ -883,7 +935,15 @@ static int img_opendir(void *ctx, const char *path, vfs_dir_t **out) {
     return 0;
 }
 
-static int img_readdir(vfs_dir_t *vd, vfs_dirent_t *out) {
+// img_opendir, under the VFS lock.
+static int img_opendir(void *ctx, const char *path, vfs_dir_t **out) {
+    vfs_lock();
+    int r = img_opendir_unlocked(ctx, path, out);
+    vfs_unlock();
+    return r;
+}
+
+static int img_readdir_unlocked(vfs_dir_t *vd, vfs_dirent_t *out) {
     image_vfs_dir_t *d = as_dir(vd);
     if (!d || !out)
         return -EINVAL;
@@ -892,7 +952,9 @@ static int img_readdir(vfs_dir_t *vd, vfs_dirent_t *out) {
         if (d->next_entry >= d->n_entries)
             return 0;
         const ns_dirent_t *e = &d->entries[d->next_entry++];
-        snprintf(out->name, sizeof(out->name), "%s", e->name);
+        if (strlen(e->name) >= sizeof(out->name))
+            return -ENAMETOOLONG; // as the host backend: never a cut-short name
+        memcpy(out->name, e->name, strlen(e->name) + 1);
         to_stat(e, &out->st);
         out->has_stat = true;
         return 1;
@@ -970,7 +1032,15 @@ static int img_readdir(vfs_dir_t *vd, vfs_dirent_t *out) {
     return -EINVAL;
 }
 
-static void img_closedir(vfs_dir_t *vd) {
+// img_readdir, under the VFS lock.
+static int img_readdir(vfs_dir_t *vd, vfs_dirent_t *out) {
+    vfs_lock();
+    int r = img_readdir_unlocked(vd, out);
+    vfs_unlock();
+    return r;
+}
+
+static void img_closedir_unlocked(vfs_dir_t *vd) {
     image_vfs_dir_t *d = as_dir(vd);
     if (!d)
         return;
@@ -978,6 +1048,13 @@ static void img_closedir(vfs_dir_t *vd) {
     free(d->entries);
     mount_release(d->mount);
     free(d);
+}
+
+// img_closedir, under the VFS lock.
+static void img_closedir(vfs_dir_t *vd) {
+    vfs_lock();
+    img_closedir_unlocked(vd);
+    vfs_unlock();
 }
 
 // The synthetic part of open: Finder info (/finf), the raw resource fork
@@ -1043,7 +1120,7 @@ static int open_path(image_mount_t *m, const image_path_t *ip, image_vfs_file_t 
 }
 
 // open: a namespace file (its data fork), or a synthetic leaf.
-static int img_open(void *ctx, const char *path, vfs_file_t **out) {
+static int img_open_unlocked(void *ctx, const char *path, vfs_file_t **out) {
     image_mount_t *m = (image_mount_t *)ctx;
     if (!m || !out)
         return -EINVAL;
@@ -1065,6 +1142,14 @@ static int img_open(void *ctx, const char *path, vfs_file_t **out) {
     m->refcount++;
     *out = (vfs_file_t *)(void *)f;
     return 0;
+}
+
+// img_open, under the VFS lock.
+static int img_open(void *ctx, const char *path, vfs_file_t **out) {
+    vfs_lock();
+    int r = img_open_unlocked(ctx, path, out);
+    vfs_unlock();
+    return r;
 }
 
 // Copy [off, off+n) of an in-memory buffer of `len` bytes.
@@ -1103,7 +1188,7 @@ static int img_read(vfs_file_t *vf, uint64_t off, void *buf, size_t n, size_t *n
     return 0;
 }
 
-static void img_close(vfs_file_t *vf) {
+static void img_close_unlocked(vfs_file_t *vf) {
     image_vfs_file_t *f = as_file(vf);
     if (!f)
         return;
@@ -1111,6 +1196,13 @@ static void img_close(vfs_file_t *vf) {
     source_release(f->src);
     mount_release(f->mount);
     free(f);
+}
+
+// img_close, under the VFS lock.
+static void img_close(vfs_file_t *vf) {
+    vfs_lock();
+    img_close_unlocked(vf);
+    vfs_unlock();
 }
 
 // ---- Opening a file as a source --------------------------------------------
@@ -1140,7 +1232,7 @@ static source_t *open_source_path(image_mount_t *m, const image_path_t *ip, sour
     return s;
 }
 
-source_t *image_vfs_open_source(image_mount_t *m, const char *tail, source_fork_t fork, int *err) {
+static source_t *image_vfs_open_source_unlocked(image_mount_t *m, const char *tail, source_fork_t fork, int *err) {
     int e = 0;
     if (!err)
         err = &e;
@@ -1159,6 +1251,14 @@ source_t *image_vfs_open_source(image_mount_t *m, const char *tail, source_fork_
     source_t *s = open_source_path(m, ip, fork, err);
     free(ip);
     return s;
+}
+
+// image_vfs_open_source, under the VFS lock.
+source_t *image_vfs_open_source(image_mount_t *m, const char *tail, source_fork_t fork, int *err) {
+    vfs_lock();
+    source_t *r = image_vfs_open_source_unlocked(m, tail, fork, err);
+    vfs_unlock();
+    return r;
 }
 
 // The image backend: read-only, so the writable slots stay NULL and vfs.c

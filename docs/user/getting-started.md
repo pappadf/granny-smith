@@ -96,8 +96,8 @@ Machine dialog can be given this way — see [URL parameters](url-parameters.md)
 
 ## 5. Coming back later
 
-Granny Smith saves the running machine in the background every few
-seconds. When you reload the page or come back later, it asks **Continue
+Granny Smith saves the running machine in the background about every
+15 seconds. When you reload the page or come back later, it asks **Continue
 from saved checkpoint?** — choose **Resume** to carry on exactly where you
 left off. A machine you shut down is not kept: **Shut down** turns it off
 for good. Machines you started recently are also listed under **RECENT** on

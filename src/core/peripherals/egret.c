@@ -3,8 +3,7 @@
 
 // egret.c
 // Functional model of the Apple "Egret" companion chip (Macintosh IIsi / LC).
-// See egret.h for the public contract and OS/EgretMgr.a + OS/I2C/EgretEqu.h in
-// the Apple source mirror for the authoritative host-side protocol.
+// See egret.h for the public contract and the host-side protocol.
 //
 // We do not emulate Egret's internal 65C02; we reproduce the byte-level wire
 // protocol the host ROM/OS drives over VIA1's shift register plus the three
@@ -26,7 +25,7 @@
 //     initiation for an unsolicited tick/autopoll); the second byte follows the
 //     host asserting sysSes (PB5 0->1), the rest on each viaFull falling edge.
 //
-// Response packet layout (RespHeader, EgretEqu.h): [attn][pktType][flags][cmd]
+// Response packet layout (RespHeader): [attn][pktType][flags][cmd]
 // then any data bytes.  The host discards the attention byte.
 
 #include "egret.h"
@@ -47,7 +46,7 @@
 
 LOG_CLASS(egret);
 
-// === VIA1 port-B handshake pins (EgretEqu.h) ================================
+// === VIA1 port-B handshake pins =============================================
 
 #define PB_XCVRSES (1u << 3) // PB3 xcvrSes — Egret session (host input, active-low)
 #define PB_VIAFULL (1u << 4) // PB4 viaFull — host "byte serviced" (host output)
@@ -55,7 +54,7 @@ LOG_CLASS(egret);
 
 // Packet types and the ADB response flags are adb_mcu_link.h's (ADB_MCU_*).
 
-// === Pseudo-command codes (EgretEqu.h) ======================================
+// === Pseudo-command codes ====================================================
 
 #define CMD_NOP        0x00 // NopCmd
 #define CMD_APOLL      0x01 // APoll       — start/stop ADB autopoll
@@ -134,8 +133,8 @@ struct egret {
 
     // A response whose ATTENTION byte the host never takes is abandoned
     // after EGRET_SEND_ABANDON_NS.  Named as on the Cuda side, which runs
-    // the same protocol behind the same Apple host driver (EgretMgr.a
-    // serves both), so a future Egret/Cuda consolidation has two watchdogs
+    // the same protocol behind the same Apple host driver (the Egret
+    // Manager serves both), so a future Egret/Cuda consolidation has two watchdogs
     // of one shape to merge rather than two designs to reconcile.
     bool send_timeout_pending;
     // A response the watchdog reaped unclaimed is RE-PRESENTED once the bus
@@ -171,6 +170,8 @@ static void egret_adb_talk_event(void *source, uint64_t data);
 static void egret_adb_service(struct egret *eg);
 static void egret_send_timeout_event(void *source, uint64_t data);
 static void egret_resend_event(void *source, uint64_t data);
+static bool egret_present_parked_autopoll(egret_t *eg);
+static bool egret_try_unsolicited(egret_t *eg);
 
 // === xcvrSes / SR helpers ===================================================
 
@@ -253,8 +254,18 @@ static void egret_send_timeout_event(void *source, uint64_t data) {
         LOG_OBJ(eg->object, 1, "tick unclaimed by host - transport reset to idle, tick dropped");
         return;
     }
-    LOG_OBJ(eg->object, 1, "response unclaimed by host - transport reset to idle, parked for re-presentation");
-    eg->resend_pending = true;
+    if (eg->tx_buf[1] == ADB_MCU_PKT_ADB && (eg->tx_buf[2] & ADB_MCU_FLAG_AUTOPOLL) &&
+        eg->tx_len <= (int)sizeof(eg->ap.pkt)) {
+        // An auto-poll packet goes back to `ap`, out of tx_buf: left there,
+        // the next packet built in tx_buf -- a command reply, a tick -- would
+        // overwrite it and the ADB data in it would be lost
+        LOG_OBJ(eg->object, 1, "autopoll packet unclaimed by host - transport reset to idle, parked ahead of new data");
+        memcpy(eg->ap.pkt, eg->tx_buf, (size_t)eg->tx_len);
+        eg->ap.len = eg->tx_len;
+    } else {
+        LOG_OBJ(eg->object, 1, "response unclaimed by host - transport reset to idle, parked for re-presentation");
+        eg->resend_pending = true;
+    }
     remove_event(eg->sched, eg->ev_resend);
     scheduler_new_cpu_event(eg->sched, eg->ev_resend, 0, 0, (uint64_t)EGRET_RESEND_DELAY_NS);
 }
@@ -266,8 +277,11 @@ static void egret_send_timeout_event(void *source, uint64_t data) {
 static void egret_resend_event(void *source, uint64_t data) {
     (void)data;
     egret_t *eg = (egret_t *)source;
-    if (!eg->resend_pending)
+    if (!eg->resend_pending) {
+        if (egret_try_unsolicited(eg))
+            egret_present_parked_autopoll(eg);
         return;
+    }
     eg->resend_pending = false;
     // Every parkable packet carries the 4-byte RespHeader; the 2-byte tick
     // is the one packet that is dropped rather than parked.  Same guard as
@@ -499,12 +513,26 @@ static bool egret_try_unsolicited(egret_t *eg) {
     return eg->state == EG_IDLE;
 }
 
+// Send the auto-poll packet waiting in `ap` (see egret_adb_service).
+static bool egret_present_parked_autopoll(egret_t *eg) {
+    if (!eg->ap.len)
+        return false;
+    memcpy(eg->tx_buf, eg->ap.pkt, (size_t)eg->ap.len);
+    eg->tx_len = eg->ap.len;
+    eg->ap.len = 0;
+    LOG_OBJ(eg->object, 3, "sending the auto-poll packet (%d bytes)", eg->tx_len);
+    egret_begin_send(eg);
+    return true;
+}
+
 // 1-second tick: deliver a 2-byte [attn, tickPkt] packet that drives the OS
-// one-second timer (the job VIA1 CA2 does on classic-ADB machines).
+// one-second timer (the job VIA1 CA2 does on classic-ADB machines).  It
+// yields to a parked auto-poll packet, and to a reaped reply waiting for its
+// re-presentation (which tx_buf still holds).
 static void egret_tick_event(void *source, uint64_t data) {
     (void)data;
     egret_t *eg = (egret_t *)source;
-    if (eg->onesec_enabled && egret_try_unsolicited(eg)) {
+    if (eg->onesec_enabled && egret_try_unsolicited(eg) && !eg->resend_pending && !egret_present_parked_autopoll(eg)) {
         eg->tx_buf[0] = 0x00; // attention
         eg->tx_buf[1] = ADB_MCU_PKT_TICK;
         eg->tx_len = 2;
@@ -527,12 +555,8 @@ static void egret_adb_service(egret_t *eg) {
     if (eg->ap.len) {
         // A reaped reply waiting to be re-presented goes first; a busy link
         // leaves the packet waiting for the next call (Egret retries).
-        if (egret_try_unsolicited(eg) && !eg->resend_pending) {
-            memcpy(eg->tx_buf, eg->ap.pkt, (size_t)eg->ap.len);
-            eg->tx_len = eg->ap.len;
-            eg->ap.len = 0;
-            egret_begin_send(eg);
-        }
+        if (egret_try_unsolicited(eg) && !eg->resend_pending)
+            egret_present_parked_autopoll(eg);
         return;
     }
     adb_mcu_autopoll_arm(&eg->ap, eg->autopoll_enabled, eg->adb, eg->sched, eg->autopoll_ms, eg->ev_adb_talk);
@@ -659,10 +683,37 @@ static void egret_life_save(void *self, checkpoint_t *cp) {
 static void egret_life_load(void *self, checkpoint_t *cp) {
     egret_load((egret_t *)self, cp);
 }
-// The self-re-arming tick runs from power-on; a power cycle leaves the
-// running one alone (a restored machine's is the checkpoint's)
+// See egret.h.  The periodic tick and autopoll events stay armed: they test
+// the enable flags cleared here, exactly as after egret_init.
+void egret_host_power_cycle(egret_t *eg) {
+    if (!eg)
+        return;
+    if (eg->sched) {
+        remove_event(eg->sched, eg->ev_sendto);
+        remove_event(eg->sched, eg->ev_resend);
+        remove_event(eg->sched, eg->ev_adb_talk);
+    }
+    eg->ap.talk_pending = false;
+    eg->ap.len = 0;
+    eg->state = EG_IDLE;
+    eg->rx_len = 0;
+    eg->tx_len = 0;
+    eg->tx_idx = 0;
+    eg->send_timeout_pending = false;
+    eg->resend_pending = false;
+    eg->autopoll_enabled = false;
+    eg->onesec_enabled = false;
+    eg->last_pb = 0; // host idle: no session, no byte pending
+    egret_set_xcvr(eg, true); // xcvrSes idles high (no session)
+}
+
+// Power-on: Egret stays powered, but the host side of its handshake went
+// down (egret_host_power_cycle); the self-re-arming tick runs from power-on,
+// and a power cycle leaves the running one alone (a restored machine's is the
+// checkpoint's)
 static void egret_life_power_on(void *self) {
     egret_t *eg = self;
+    egret_host_power_cycle(eg);
     if (eg->sched && !has_event(eg->sched, eg->ev_tick))
         scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
 }

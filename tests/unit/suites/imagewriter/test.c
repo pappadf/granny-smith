@@ -215,16 +215,20 @@ TEST(test_soft_switch_masks) {
     ASSERT_EQ_INT(g_in.st.soft_b, 0x00);
 }
 
+// Horizontal tabs (Tech Ref ch. 5): columns count from the left margin, are
+// fixed as head positions when set (a later pitch or margin change leaves
+// them), ESC ( replaces the table, and a bad list clears it.
 TEST(test_tabs) {
+    const int32_t pica = IW_UNITS_PER_INCH / 10, elite = IW_UNITS_PER_INCH / 12;
     setup(IW_MODEL_IW2);
-    FEED("\x1bN\x1b(010,020,005.");
+    FEED("\x1bN\x1b(005,010,020.");
     ASSERT_EQ_INT(g_in.st.n_tabs, 3);
-    ASSERT_EQ_INT(g_in.st.tabs[0], 5);
-    ASSERT_EQ_INT(g_in.st.tabs[2], 20);
+    ASSERT_EQ_INT((int)g_in.st.tabs[0], 5 * pica);
+    ASSERT_EQ_INT((int)g_in.st.tabs[2], 20 * pica);
     FEED("\t");
-    ASSERT_EQ_INT(g_in.st.head_x, 5 * (IW_UNITS_PER_INCH / 10));
+    ASSERT_EQ_INT(g_in.st.head_x, 5 * pica);
     FEED("\t");
-    ASSERT_EQ_INT(g_in.st.head_x, 10 * (IW_UNITS_PER_INCH / 10));
+    ASSERT_EQ_INT(g_in.st.head_x, 10 * pica);
     FEED("\x1b)010.");
     ASSERT_EQ_INT(g_in.st.n_tabs, 2);
     FEED("\x1bu030");
@@ -232,6 +236,24 @@ TEST(test_tabs) {
     FEED("\x1b"
          "0");
     ASSERT_EQ_INT(g_in.st.n_tabs, 0);
+
+    // ESC ( replaces the table; it does not add to it
+    FEED("\x1b(005.\x1b(012.");
+    ASSERT_EQ_INT(g_in.st.n_tabs, 1);
+    ASSERT_EQ_INT((int)g_in.st.tabs[0], 12 * pica);
+    // A list that does not ascend, or names column 140, clears the table
+    FEED("\x1b(010,005.");
+    ASSERT_EQ_INT(g_in.st.n_tabs, 0);
+    FEED("\x1b(010.\x1b(140.");
+    ASSERT_EQ_INT(g_in.st.n_tabs, 0);
+
+    // Set in pica, used in elite: the stop stays where it was set
+    FEED("\r\x1b(010.\x1b"
+         "E\t");
+    ASSERT_EQ_INT(g_in.st.head_x, 10 * pica);
+    // From the left margin, in the pitch of the moment
+    FEED("\x1bL005\x1b(002.");
+    ASSERT_EQ_INT((int)g_in.st.tabs[0], 5 * elite + 2 * elite);
 }
 
 // --- Interpreter: dots -------------------------------------------------------------
@@ -289,6 +311,54 @@ TEST(test_can_run_recovers_truncated_graphics) {
     ASSERT_EQ_INT(g_in.st.n_marks, 0); // CAN erased the staged line
     FEED("\x1bQ");
     ASSERT_EQ_INT(g_in.st.pitch, IW_PITCH_ULTRACONDENSED);
+}
+
+// ESC F places the head nnnn dot columns from the margin, but only to the
+// right of where it is and only up to the pitch's last column (639 in pica).
+TEST(test_esc_f_moves_right_within_bounds) {
+    const int32_t dot = IW_UNITS_PER_INCH / 80;
+    setup(IW_MODEL_IW2);
+    FEED("\x1bN\x1b"
+         "F0100");
+    ASSERT_EQ_INT(g_in.st.head_x, 100 * dot);
+    FEED("\x1b"
+         "F0050"); // left of the head: ignored
+    ASSERT_EQ_INT(g_in.st.head_x, 100 * dot);
+    FEED("\x1b"
+         "F0640"); // past pica's last column: ignored
+    ASSERT_EQ_INT(g_in.st.head_x, 100 * dot);
+    FEED("\x1b"
+         "F0639");
+    ASSERT_EQ_INT(g_in.st.head_x, 639 * dot);
+}
+
+// CTRL-K on the ImageWriter II runs LF's print gate before its fixed
+// 2/144 in feed: a staged line prints where it was, then the paper moves.
+TEST(test_vt_prints_before_its_micro_feed) {
+    setup(IW_MODEL_IW2);
+    FEED("AB");
+    ASSERT_TRUE(g_in.st.n_marks > 0);
+    FEED("\x0b");
+    ASSERT_EQ_INT(g_in.st.n_marks, 0); // printed (A-7: LF prints, the default)
+    ASSERT_EQ_INT((int)g_in.st.y, 2);
+}
+
+// A restored state is checked before use: a custom character wider than its
+// 16 columns, parameters past the buffer, or too many tabs are refused.
+TEST(test_state_validation) {
+    setup(IW_MODEL_IW2);
+    ASSERT_TRUE(iw_state_valid(&g_in.st));
+    iw_state_t st = g_in.st;
+    st.custom['A'].width = 200;
+    ASSERT_TRUE(!iw_state_valid(&st));
+    st = g_in.st;
+    st.ps = IW_PS_PARAMS;
+    st.want = 4;
+    st.nparam = 9;
+    ASSERT_TRUE(!iw_state_valid(&st));
+    st = g_in.st;
+    st.n_tabs = IW_MAX_TABS + 1;
+    ASSERT_TRUE(!iw_state_valid(&st));
 }
 
 TEST(test_cr_lf_and_can) {
@@ -609,6 +679,9 @@ int main(void) {
     RUN(test_graphics_opaque);
     RUN(test_can_run_recovers_truncated_graphics);
     RUN(test_cr_lf_and_can);
+    RUN(test_state_validation);
+    RUN(test_esc_f_moves_right_within_bounds);
+    RUN(test_vt_prints_before_its_micro_feed);
     RUN(test_backspace_overprint);
     RUN(test_form_feed_and_pages);
     RUN(test_top_of_form_after_job);

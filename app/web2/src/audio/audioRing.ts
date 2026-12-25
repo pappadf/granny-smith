@@ -273,17 +273,16 @@ export class AudioRingConsumer {
     }
     // Silence-aware depth trim: during sustained silence, clamp the depth to
     // the target so latency can't grow when the emulator outruns real time.
-    // The jump is crossfaded over XFADE_FRAMES output frames from the last
-    // sample played: the skipped span is the OLDEST audio, which can still be
-    // the tail of a sound, so the cut may not land on equal samples.
+    // Only once the consecutive silent frames the producer counts cover the
+    // whole ring depth: then everything skipped is silence, however the
+    // producer batches its pushes.  The jump is still crossfaded over
+    // XFADE_FRAMES output frames from the last sample played, as a guard.
     for (let c = 0; c < oc; c++) this.lastOut[c] = out[c][frames - 1];
-    if (Atomics.load(hdr, ARING_W_SILENT) >= 8) {
-      const depth = (w2 - r) >>> 0;
-      if (depth > ts) {
-        r = (r + depth - ts) >>> 0;
-        for (let c = 0; c < oc; c++) this.xfFrom[c] = this.lastOut[c];
-        this.xfLeft = XFADE_FRAMES;
-      }
+    const depth = (w2 - r) >>> 0;
+    if (depth > ts && Atomics.load(hdr, ARING_W_SILENT) >= depth) {
+      r = (r + depth - ts) >>> 0;
+      for (let c = 0; c < oc; c++) this.xfFrom[c] = this.lastOut[c];
+      this.xfLeft = XFADE_FRAMES;
     }
     Atomics.store(hdr, ARING_W_READ, r | 0); // our index, our store
     return true;

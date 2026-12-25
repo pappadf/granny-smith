@@ -43,70 +43,38 @@
 #ifndef BYTE_FIFO_H
 #define BYTE_FIFO_H
 
+#include "ring.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
 // Declare a ring member.  `rd` is the bottom (the next byte out) and `n` the
 // count held, so all `depth` slots are usable.  POD, no pointers: safe to sit
-// in the block a checkpoint writes with offsetof().
+// in the block a checkpoint writes with offsetof().  It is ring.h's RING of
+// bytes, so the layout is the same, and the depth is limited to 255 by the
+// uint8_t cursors (refused at compile time).
 //
 //     BYTE_FIFO(16) fifo;   ->   fifo.buf[16], fifo.rd, fifo.n
-//
-// The depth is handed to the helpers as (uint8_t)sizeof buf and the cursors
-// are uint8_t, so a depth above 255 would wrap (BYTE_FIFO(256) to depth 0,
-// and a division by zero); the assertion refuses it at compile time.
-#define BYTE_FIFO(depth)                                                                                               \
-    struct {                                                                                                           \
-        uint8_t buf[depth];                                                                                            \
-        uint8_t rd, n;                                                                                                 \
-        _Static_assert((depth) > 0 && (depth) <= 255, "BYTE_FIFO depth must fit its uint8_t cursors");                 \
-    }
+#define BYTE_FIFO(depth) RING(uint8_t, depth)
 
 // Store a byte.  Returns false and stores nothing if the ring is full.
-#define byte_fifo_push(f, v) byte_fifo_push_((f)->buf, (uint8_t)sizeof(f)->buf, &(f)->rd, &(f)->n, (v))
+#define byte_fifo_push(f, v) ring_push((f), (uint8_t)(v))
 
 // Take the bottom byte into *out.  Returns false and leaves *out alone if the
 // ring is empty -- the caller decides what an empty read yields.
-#define byte_fifo_pop(f, out) byte_fifo_pop_((f)->buf, (uint8_t)sizeof(f)->buf, &(f)->rd, &(f)->n, (out))
+#define byte_fifo_pop(f, out) ring_pop((f), (out))
 
 // The byte `i` positions above the bottom, without removing it.  Reading at or
 // beyond the count yields 0.
-#define byte_fifo_peek(f, i) byte_fifo_peek_((f)->buf, (uint8_t)sizeof(f)->buf, (f)->rd, (f)->n, (i))
+#define byte_fifo_peek(f, i) ((unsigned)(i) < ring_count(f) ? ring_at((f), (i)) : (uint8_t)0)
 
 #define byte_fifo_count(f) ((f)->n)
-#define byte_fifo_full(f)  ((f)->n >= (uint8_t)sizeof(f)->buf)
-#define byte_fifo_empty(f) ((f)->n == 0)
+#define byte_fifo_full(f)  ring_full(f)
+#define byte_fifo_empty(f) ring_empty(f)
 
 // Reset the cursors.  Does NOT touch the bytes: a chip whose reset is specified
 // to clear an element does that itself, which is the 53C96's bottom-element
 // rule (same manual section as above).
-#define byte_fifo_clear(f)                                                                                             \
-    do {                                                                                                               \
-        (f)->rd = 0;                                                                                                   \
-        (f)->n = 0;                                                                                                    \
-    } while (0)
-
-static inline bool byte_fifo_push_(uint8_t *buf, uint8_t depth, uint8_t *rd, uint8_t *n, uint8_t v) {
-    if (*n >= depth)
-        return false;
-    buf[(uint8_t)((*rd + *n) % depth)] = v;
-    (*n)++;
-    return true;
-}
-
-static inline bool byte_fifo_pop_(const uint8_t *buf, uint8_t depth, uint8_t *rd, uint8_t *n, uint8_t *out) {
-    if (*n == 0)
-        return false;
-    *out = buf[*rd];
-    *rd = (uint8_t)((*rd + 1) % depth);
-    (*n)--;
-    return true;
-}
-
-static inline uint8_t byte_fifo_peek_(const uint8_t *buf, uint8_t depth, uint8_t rd, uint8_t n, uint8_t i) {
-    if (i >= n)
-        return 0;
-    return buf[(uint8_t)((rd + i) % depth)];
-}
+#define byte_fifo_clear(f) ring_clear(f)
 
 #endif // BYTE_FIFO_H

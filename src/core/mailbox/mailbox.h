@@ -214,10 +214,19 @@ typedef struct mailbox {
     // through mailbox_result_complete.
     bool serving; // inside serve_eval
     bool deferred; // the leaf being served deferred its answer
+    // A row lives from the deferral until its answer is on the ring: the
+    // text the leaf printed before deferring travels with it, and an answer
+    // that found the ring full waits in its own row (`done`), so deferred
+    // answers never share the drain's held slot.
     struct {
         uint32_t token;
         uint32_t req_id;
         uint32_t io_job; // the I/O job answering it (0: none), for REQ_CANCEL
+        char *printed; // what the leaf printed before deferring (NULL: nothing)
+        uint32_t printed_len;
+        bool done; // completed, its answer waiting for room on the ring
+        bool done_ok;
+        char *done_json;
     } defers[GS_MBX_DEFER_MAX];
     int n_defers;
     uint32_t defer_seq;

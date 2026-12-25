@@ -30,6 +30,7 @@ self-consistent with every ROM path (POST then skips the L2 test with the
 | 2–15 | DRAM timing field — all-zero (the power-on state and the ROM's `$00090000` test pattern) = slow: physical page 0 charges the board's wait-state penalty per access.  The ROM's bus-ratio measurement times a 1024×4 `lwz` loop once in this state and once with a timing bit set (`$00090100`); the delta over its add-loop timebase is the CPU:bus ratio.  The subtract order in the ROM's own arithmetic proves the zero-field run is the slow one; every production timing value leaves the field non-zero. |
 | 29–30 | SIMM_BANK_SIZE (6100 only): 0 = reset map, 1/2/3 = 2/8/32 MB banks — writing it **moves the SIMM banks** (below) |
 | 31 | motherboard bank is 4 MB (halves its alias wrap) |
+| 33 | video scan base: set = physical 0, clear = `$100000` (`pdm_video_update`) |
 
 ## RAM banks
 

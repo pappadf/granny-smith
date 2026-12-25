@@ -71,7 +71,7 @@ per-machine index (§6) carries the detail.
 |---|---|---|---|---|---|
 | Power Macintosh 7200 | Catalyst | PowerPC 601, soldered | 108 | one | §6.4 |
 | Power Macintosh 7500 | TNT | PowerPC 601 at 100 MHz, on a card | 68 | one | [pm7500.md](pm7500.md) / §6.1 |
-| Power Macintosh 8500 | TNT | PowerPC 604 at 100 MHz, on a card | 69 | two | [pm8500.md](pm8500.md) / §6.2 |
+| Power Macintosh 8500 | TNT | PowerPC 604 on a card — 100 MHz in the developer note, 120 MHz as shipped ([pm8500.md](pm8500.md) §1) | 69 | one | [pm8500.md](pm8500.md) / §6.2 |
 | Power Macintosh 9500 | TNT | PowerPC 604 at 120 or 132 MHz, on a card | 67 | two | [pm9500.md](pm9500.md) / §6.3 |
 | Power Macintosh 9500/MP | TNT | two PowerPC 604, on a card | 67 | two | §6.3 |
 | Power Macintosh 7300 | TNT | 604-family, on a card | 109 | one | §6.5 |
@@ -82,8 +82,8 @@ Membership has two edges worth stating precisely. First, the **7200 is not a Ham
 machine**: it shares this ROM, this Grand Central, a Bandit and the whole I/O stack, but its
 memory-and-video controller is **Platinum** (Apple part 343S1184), sitting at the same physical
 base as Hammerhead with a completely different register file — see [hammerhead.md](hammerhead.md)
-§1.2, and §6.4 below. The 1995 ROM's Open Firmware image does not even emit a `compatible` string
-for it (§2.6). Second, the 1997 machines reuse the 1995 identities outright — the 8600 reports
+§1.2, and §6.4 below. The 1995 ROM's Open Firmware image has no `AAPL,7200` string: the 7200
+takes the Catalyst arm and publishes `AAPL,7300` (§2.6), while a real 7300 publishes `AAPL,7500`. Second, the 1997 machines reuse the 1995 identities outright — the 8600 reports
 itself to software as an 8500 and the 9600 as a 9500, because their ROMs carry a byte-identical
 Open Firmware image with the same identity decode [5] — so the platform as the ROM defines it
 already covered them (§6.5).
@@ -139,8 +139,8 @@ covered in §5.2 and [hammerhead.md](hammerhead.md) §3.5–§3.6.
 
 The **PCI buses** run at the industry-standard 33 MHz, asynchronously to the processor bus
 [1] §"Bus Bridge" p. 17; [2] §"Bus Clock Rates" p. 11. A single Bandit (and thus a single PCI bus)
-serves the 7500 and the 7200; the 8500 and 9500 carry two Bandits and two independent PCI buses
-[2] §"Bandit Bus Bridge ICs" p. 11. The PCI slots hang directly off those buses, as does Grand
+serves the 7200, the 7500 and the 8500 [1] §"Bandit PCI Bridge IC" p. 18; the 9500 carries two
+Bandits and two independent PCI buses [2] §"Bandit Bus Bridge ICs" p. 11. The PCI slots hang directly off those buses, as does Grand
 Central; the bridge itself, its configuration ports and its byte-order translation are
 [bandit.md](bandit.md)'s subject.
 
@@ -203,9 +203,10 @@ Main memory is DRAM on 8-byte (64-bit) DIMMs. Two facts define the family contra
   bank is based on the sum of the sizes of all the lower numbered banks" [2] §"Bank Base
   Registers" p. 10. The register file that does this is [hammerhead.md](hammerhead.md) §2.10.
 
-The controller ceiling is 1.5 GB in both notes ("supports main memory sizes up to 1.5 GB"
+The controller ceiling is 1.5 GB in both notes' memory sections ("supports main memory sizes up to 1.5 GB"
 [1] p. 17; "The memory controller in the Hammerhead IC supports up to 1.5 GB of main memory"
-[2] p. 9) against a 2 GB address allocation [2] p. 9; the per-machine slot counts (8 or 12) and
+[2] p. 9), though the 9500 note's Hammerhead section says 2 GB [2] p. 10
+([hammerhead.md](hammerhead.md) §5) against a 2 GB address allocation [2] p. 9; the per-machine slot counts (8 or 12) and
 what they actually reach are in §6.
 
 The second-level cache is an optional part of the subsystem everywhere except the 9500, which
@@ -300,7 +301,9 @@ recognized identity yields `compatible = "AAPL,7500"` (or 8500, 9500) followed b
 unrecognized one yields `"AAPL,????"` and **no display nodes** [4]. The full `compatible` list
 the ROM can emit is `AAPL,7500`, `AAPL,8500`, `AAPL,9500`, `AAPL,7300`, `AAPL,????` — no
 `AAPL,7200` exists anywhere in the 1995 or 1997 firmware, even though the 7200 boots this same
-ROM and the Catalyst branch of the 68k decode identifies it by its product record
+ROM: the 7200 takes the Catalyst arm and publishes `AAPL,7300`, a 7300 takes the 7500 arm and
+publishes `AAPL,7500`, and the Catalyst branch of the 68k decode identifies the 7200 by its product
+record
 (*observed*; the absence is byte-established across all four ROM images [5], and where other
 systems' `AAPL,7200` machine entries come from is §7.1).
 
@@ -311,31 +314,42 @@ performs the hardware bring-up**. The `HWInit` component of the ROM is not hardw
 initialisation on this platform — it is a diagnostics object (POST) whose symbol table names
 `.POST`, `.L2DataCacheTest` and `.SerialTestManager` and whose entire hardware surface is the
 NVRAM log port, the Hammerhead identifier and L2 registers, and the BoxID bit-8 factory-test
-strap [4]. Everything else — probing the bridges and Grand Central, sizing memory, assigning
-PCI BARs, building the device tree, formatting NVRAM — is Open Firmware's work.
+strap [4]. Apart from the boot program's memory-timing and L2 set-up (step 3 below), everything
+else — probing the bridges and Grand Central, sizing memory, assigning PCI BARs, building the
+device tree, formatting NVRAM — is Open Firmware's work.
 
-The sequence, as established by the ROM's own code and configuration record [4]:
+The sequence, as established by the ROM's own code and by tracing a boot [4] (*observed*; a
+second boot with NVRAM kept takes the same order):
 
-1. **Reset.** The processor fetches its hardware-reset vector at `$FFF00100` — inside the ROM
-   decode, at image offset +$300100. The first instructions stash the exception state and branch
-   into the NanoKernel.
-2. **NanoKernel.** From the ROM's configuration record the kernel builds the initial BATs and
-   page table (§3.5), finds the interrupt-controller address and the external-interrupt handler
-   kind (`2` — the TNT handler, as against `1` for the first generation and `0` generic), and
-   establishes the kernel, emulator and dispatch data pages.
-3. **Open Firmware** (mapped at `$FF800000` logical, running from physical `$00400000`). It
-   reads the identity registers (§2.6), sizes memory through Hammerhead, probes the Bandit
-   bridges and Grand Central, builds the device tree, assigns the PCI devices' addresses, sets up
-   the `aliases`, `options` and `chosen` nodes, and manages the NVRAM environment. On a blank or
-   corrupted nonvolatile store it reformats the store and clears the Mac OS PRAM partition before
-   the OS ever reads it (*observed* on cold boots from zeroed NVRAM [4]).
-4. **POST** runs and logs its results into NVRAM through Grand Central's bank-select and data
-   apertures [4]; [grand-central.md](grand-central.md) §2.6.
-5. **`boot /AAPL,ROM`** — the default `boot-command`, present verbatim in the firmware [4] —
-   loads the Mac OS boot path out of the ROM itself rather than an external device, and hands the
-   PowerPC to the 68k emulator running the Toolbox half of the image. From there the classic
-   Macintosh startup proceeds: low-memory setup, product/decoder selection (§3.6), driver
-   loading, and the Start Manager's boot-device search.
+1. **Reset and the boot program.** The processor fetches its hardware-reset vector at `$FFF00100`
+   — inside the ROM decode, at image offset +$300100 — and runs the **boot program** in the
+   exception-table component.
+2. **POST.** The boot program calls the diagnostics object through a `blrl` at `$FFF04C48`,
+   entering it at `$FFF2003C` (the configuration record's HWInit offset plus `$3C`); a non-zero
+   return takes the failure branch to `$FFF03D44`. POST logs its results into NVRAM through Grand
+   Central's bank-select and data apertures ([grand-central.md](grand-central.md) §2.6), and on a
+   store that already carries its log signature it tests the BoxID bit-8 strap (§2.6).
+3. **Boot program: Hammerhead timing and L2.** Back in the boot program, the Hammerhead set-up
+   routine at `$FFF03FD4` programs the memory-timing registers from the bus-speed strap, and the
+   L2 bring-up at `$FFF03BD4` enables the cache if one is present
+   ([hammerhead.md](hammerhead.md) §2.4, §4.4).
+4. **Open Firmware.** Entered at `$FFF3003C` through a `blrl` at `$FFF04C7C` (about 1.6 M
+   instructions into the boot), then relocated to `$FF800000` logical, running from physical
+   `$00400000`. It reads the identity registers again (§2.6), probes the Bandit bridges and Grand
+   Central, builds the device tree, assigns the PCI devices' addresses, sets up the `aliases`,
+   `options` and `chosen` nodes, and manages the NVRAM environment. On a blank or corrupted
+   nonvolatile store it reformats the store and clears the Mac OS PRAM partition before the OS
+   ever reads it (*observed* on cold boots from zeroed NVRAM [4]).
+5. **NanoKernel.** **`boot /AAPL,ROM`** — the default `boot-command`, present verbatim in the
+   firmware [4] — loads the Mac OS boot path out of the ROM itself, and Open Firmware enters the
+   NanoKernel at `$FFF10000` (about 158 M instructions in). From the ROM's configuration record
+   the kernel builds the initial BATs and page table (§3.5), finds the interrupt-controller
+   address and the external-interrupt handler kind (`2` — the TNT handler, as against `1` for the
+   first generation and `0` generic), and establishes the kernel, emulator and dispatch data
+   pages.
+6. **The 68k emulator** runs the Toolbox half of the image, and the classic Macintosh startup
+   proceeds: low-memory setup, product/decoder selection (§3.6), driver loading, and the Start
+   Manager's boot-device search.
 
 Two family-level boot behaviours are worth recording because guests depend on them. The start-up
 device search honours the PRAM default boot device first and only falls back to a full walk of
@@ -372,11 +386,11 @@ offsets inside the Grand Central window are enumerated in §4 and
 | $80000000 – $8FFFFFFF | 256 MB | PCI memory space behind Bandit 1 |
 | $90000000 – $9FFFFFFF | 256 MB | PCI memory space behind Chaos (the display bus) |
 | $F0000000 – $F0FFFFFF | 16 MB | Chaos VCI bridge slice (config port at its base) |
-| $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space: Control registers, RaDACal, the VRAM aperture |
+| $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space — contents on a TNT board not established (§7 item 11); Platinum's frame buffer on the 7200. Control's registers and VRAM are at firmware-assigned BARs in `$90000000` ([bandit.md](bandit.md) §3.10), RaDACal at Grand Central `+$1B000` |
 | $F2000000 – $F2FFFFFF | 16 MB | Bandit 1 bridge slice, including its configuration ports |
-| $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI I/O-side window — **Grand Central at its base** |
-| $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (8500/9500 only) |
-| $F5000000 – $F5FFFFFF | 16 MB | Bandit 2's PCI I/O-side window |
+| $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI memory pass-through window (its PCI I/O window is the 8 MB at $F2000000) — **Grand Central at its base** |
+| $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (9500 only) |
+| $F5000000 – $F5FFFFFF | 16 MB | Bandit 2's PCI memory pass-through window (its PCI I/O window is the 8 MB at $F4000000) |
 | $F8000000 | ~2 KB | Hammerhead register window (Platinum on the 7200 — §6.4) |
 | $FF800000 – $FFBFFFFF | 4 MB | Open Firmware, logically mapped (`LA_OpenFirmware`) |
 | $FFC00000 – $FFFFFFFF | 4 MB | the boot ROM, including the reset vector at $FFF00100 |
@@ -411,8 +425,9 @@ by the `ranges` property of a real 9500's bridge node [8] §"The PCI Bus" pp. 6�
 Bandit 2's slice mirrors Bandit 1's exactly at $F4000000 [4], [8]. The one-to-one pass-through
 window is why Grand Central and every legacy cell have physical addresses inside the $F3 segment:
 the 68k decoder table reaches them all as `$F3000000 + aperture` [4]. Chaos's slice is the same
-idea for the display bus, with its own configuration ports and a device space at $F1000000 [4];
-[bandit.md](bandit.md) §3.10.
+idea for the display bus, with its own configuration ports [4]; the devices behind it are reached
+through BARs the firmware assigns in the `$90000000` segment, not through $F1000000
+([bandit.md](bandit.md) §3.10).
 
 ### 3.3 PCI memory space
 
@@ -507,10 +522,10 @@ file and behaviour. Every part number in this table comes from the ROM's device 
 |---|---|---|---|---|
 | Hammerhead — memory/cache controller | 343S1142 | `hammerhead` | $F8000000 | [hammerhead.md](hammerhead.md) |
 | Bandit 1 — PCI host bridge | 343S1126 | `bandit@F2000000`, alias `pci1` | $F2000000 | [bandit.md](bandit.md) |
-| Bandit 2 — PCI host bridge | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
+| Bandit 2 — PCI host bridge (9500 only) | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
 | Chaos — display-bus (VCI) bridge | 343S1155 | `chaos@F0000000`, alias `vci0` | $F0000000 | [bandit.md](bandit.md) §3.10 |
-| Control — display controller | 343S1154 | `control` | Chaos device space, $F1000000 | [bandit.md](bandit.md) §3.10 |
-| RaDACal — RAMDAC / video timing | — | in the Control node | Chaos device space | [bandit.md](bandit.md) §3.10 |
+| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [bandit.md](bandit.md) §3.10 |
+| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [grand-central.md](grand-central.md) §2.5; [bandit.md](bandit.md) §3.10 |
 | Plan B — video-input DBDMA engine | 343S1138 | `planb`, `device_type "video-in"` | — | [dbdma.md](dbdma.md) §1.2 |
 | Sixty6 — RGB-to-YUV convolver | 343S1168 | `sixty6` | Grand Central +$1C000 | — (AV, §6.2) |
 | Grand Central — I/O controller, interrupt collector, DBDMA host | 343S1125 | `gc`, `device_type "dbdma"` | $F3000000 | [grand-central.md](grand-central.md) |
@@ -673,7 +688,7 @@ The platform's clock set, with each value's authority:
 | MESH (internal SCSI) | 50 MHz, assumed by shipping drivers | [11] |
 | SWIM III step timer | 1 MHz countdown | [11] |
 | VIA1 timer 1 | the Mac OS `Ticks` driver; a 60.15 Hz tick is behaviorally exact on this platform | *observed* (§7.5) |
-| AWACS sample clocks | the 44.1 kHz family (44100, 29400, 22050, 17640, 14700, 11025 Hz) by rate code | [grand-central.md](grand-central.md) §3.7 |
+| AWACS sample clocks | the 44.1 kHz family (44100, 29400, 22050, 17640, 14700, 11025, 8820, 7350 Hz) by rate code | [grand-central.md](grand-central.md) §3.7 |
 | Video dot clock | 3.9064 MHz reference, rate = 3.9064 MHz × 2^P × N / M | [11] |
 
 Two clocks deserve family-level comment. The processor-bus rate is published per machine in the
@@ -721,9 +736,9 @@ hangs off its own Chaos bridge, §2.1.)
 
 The tower machine, and the family's full-AV configuration: video input *and* the second video
 output stream (the Sixty6 convolver plus the 7187 DENC, mirror or independent image, dual-stream
-with 4 MB of VRAM) [1] pp. 9, 22. As shipped: a PowerPC 604 at 100 MHz on the card, eight DIMM
-slots (1 GB), a 256 KB L2 SIMM installed, **two** Bandits — the second bridge serving three of
-the machine's PCI slots on its own bus — and 3.5-inch drive space for three devices [1] pp. 9–10.
+with 4 MB of VRAM) [1] pp. 9, 22. As documented: a PowerPC 604 at 100 MHz on the card (the developer note's pre-announcement figure; the machine shipped as the 8500/120, [pm8500.md](pm8500.md) §1), eight DIMM
+slots (1 GB), a 256 KB L2 SIMM installed, one Bandit serving the machine's three PCI slots [1] pp. 18, 49, and
+3.5-inch drive space for three devices [1] pp. 9–10.
 ROM identity: Hammerhead `+$20` bit 31, BoxID bit 11 set, `compatible = "AAPL,8500"`,
 `BoxFlag = $3F`, gestalt 69. Its AV wiring — Plan B's capture channels, the Sixty6 interrupt,
 the DAV connector's signals — is the machine page's subject; the parts themselves are §4.5's.
@@ -767,7 +782,7 @@ replace the processor card with a 604e/604ev class part (up to 200–350 MHz, wi
 the byte-identical Open Firmware image — **report the 1995 identities**: the 8600 answers
 `AAPL,8500`, the 9600 `AAPL,9500`, and software can only tell them apart by the CPU's PVR, the
 L2 configuration or the AV hardware, never by the identity registers [5], [11]. The 7300 (which
-replaced the 7200, 7600's chassis aside) drops video input. The 9600/200MP is a 9600 with a
+succeeded the 7500/100, [pm7600.md](pm7600.md) §1) drops video input. The 9600/200MP is a 9600 with a
 dual-604e card — the same three Hammerhead MP registers as the 9500/MP, and a ROM that contains
 no multiprocessing library at all: MP is entirely a system-software concern above the
 nanokernel, so the platform needs nothing new [5].
@@ -801,11 +816,13 @@ startup identification patch turns into BoxFlag $67, Gestalt 109 ([pm7300.md](pm
    none of the three was ever published. They would close the DRAM-control register gap that no
    ROM, driver or kernel in evidence has been able to.
 3. **The unconsumed bits of the identity registers.** Beyond the bytes the two decodes read
-   (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and the whole of
-   `+$30` are unattested — only their consumption is known
-   ([hammerhead.md](hammerhead.md) §2.2, §2.4 and the §6 open questions).
-4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap (set, the boot
-   detours into the ROM's serial test monitor — *observed*), but no document states it; and the
+   (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and all but the top byte
+   of `+$30` are unattested. A real 9500's `AAPL,cpu-id` gives `+$20`'s top byte (`$5x`),
+   `+$30`'s top nibble (`6`, a bus-speed timing select) and BoxID bits 15–11
+   ([hammerhead.md](hammerhead.md) §2.2–§2.4, §4.3 and the §6 open questions).
+4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap that idles high
+   (clear, on a boot with a formatted NVRAM store, POST at `$FFF201FC` detours into the ROM's
+   Serial Test Manager — *observed*), but no document states it; and the
    meaning of the register's other bits (slot power present, SCC modem-line images, strap
    pulls) is only community-attested, not established from Apple material or the ROM [4].
 5. **The VIA timer input clock.** The Mac OS `Ticks` rate is behaviorally exact at the classic

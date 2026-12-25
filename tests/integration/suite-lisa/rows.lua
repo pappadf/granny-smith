@@ -56,7 +56,7 @@ function row_lisa_los31_profile()
     -- parked.
     mac.run_until_match("goldens/lisa-los3.1-720x364x1-office.png", 112000000, 5000000)
     mac.check("goldens/lisa-los3.1-720x364x1-office.png")
-    -- Not Mac OS: no MMU32bit global to report (report_row_foreign); the
+    -- Not Mac OS: no MMU32Bit global to report (report_row_foreign); the
     -- Mac globals refuse on a Lisa running its own system (machine.debug.mac.mode).
     -- Not Mac OS either for machine.debug.mac.os: the Mac globals (DSErrCode,
     -- Ticks) would be arbitrary memory here.
@@ -265,7 +265,7 @@ function row_lisa_xenix_boot()
     -- The installed Xenix has booted to its multi-user startup prompt
     -- ("Type CONTROL-d to proceed with normal startup, / or give root password ...").
     mac.check("goldens/lisa-xenix3.0-720x364x1-startup.png")
-    -- Not Mac OS: no MMU32bit global to report (report_row_foreign).
+    -- Not Mac OS: no MMU32Bit global to report (report_row_foreign).
     -- Not Mac OS for the machine watch: under Xenix $16A and $AF0 change
     -- freely, which its Mac OS detectors reported as a crashed, hung guest.
     assert(not machine.debug.mac.os, "machine.debug.mac.os under Xenix")

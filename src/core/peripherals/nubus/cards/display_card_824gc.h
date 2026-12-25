@@ -45,11 +45,9 @@
 // the tail of a 256 KB window at the top of standard slot space.
 #define GC824_DECLROM_BUS_SIZE   0x040000u // 256 KB bus window (64 KB chip ×4)
 #define GC824_DECLROM_BUS_OFFSET 0xFC0000u // slot top minus 256 KB
-#define GC824_VROM_CRC           0xD722B053u // v1.1 Format-Block CRC (vrom.identify)
 
 // === Display half ===========================================================
-#define GC824_VRAM_SIZE       0x200000u // 2 MB standard-slot VRAM (early boot FB)
-#define GC824_FB_ALIAS_OFFSET 0x900000u // 24-bit Memory Manager ScrnBase mirror
+#define GC824_VRAM_SIZE 0x200000u // 2 MB standard-slot VRAM (early boot FB)
 // The active framebuffer lives in the card's super-slot DRAM aperture, NOT the
 // standard-slot VRAM.  System 6.0.8 has 32-bit QuickDraw, so the GC decl-ROM's
 // SecondaryInit (0x2690) swaps the video sResource to its 32-bit variant, moving
@@ -61,25 +59,9 @@
 // screen, drawn before SecondaryInit swapped the base — a red herring.  So the
 // host display surfaces p->dram + GC824_FB_OFFSET.
 #define GC824_FB_OFFSET 0x011400u
-// (legacy, unused) offsets kept for reference.
-#define GC824_FB_DRAM_OFFSET 0x010000u
-#define GC824_FB_VRAM_OFFSET 0x011400u
-// JMFB-family register blocks (verbatim from JMFBDepVideoEqu.a; see jmfb.h).
-#define GC824_JMFB_BLOCK_OFFSET 0x200000u // JMFB / Stopwatch / CLUT / Endeavor
-#define GC824_REGISTER_SIZE     0x000400u // covers all four 256-byte blocks
-// In-block offsets (four 256-byte blocks: 0=JMFB, 1=Stopwatch, 2=CLUT, 3=Endeavor).
-#define GC824_JMFBCSR       0x00u // Control & Status (sense lines at +2 bits 9-11)
-#define GC824_JMFBVIDEOBASE 0x08u // Framebuffer base in VRAM (units of 32 bytes)
-#define GC824_JMFBROWWORDS  0x0Cu // Stride encoding (depth-dependent)
-#define GC824_SWICREG       0x3Cu // Stopwatch interrupt/control (bit1 = VINT disable)
-#define GC824_SWCLRVINT     0x48u // Clear pending VBL interrupt
-#define GC824_SWSTATUSREG   0xC0u // Stopwatch status (VBL toggle bit 2)
-#define GC824_CLUTADDR      0x00u // RAMDAC palette index
-#define GC824_CLUTDATA      0x04u // RAMDAC palette data (3 writes = R,G,B)
-#define GC824_CLUTPBCR      0x08u // Pixel Bus Control (bits 3-4 = depth)
-#define GC824_VINT_DISABLE  0x0002u // Stopwatch SWICReg bit 1 (active-high mask)
-#define GC824_VRSTB         0x8000u // JMFBCSR master reset
-#define GC824_MASK_SENSE    0xF1FFu // sense bits live in bits 9-11
+// The JMFB-family register blocks (jmfb_family.h) start here in standard slot
+// space: JMFB / Stopwatch / CLUT / Endeavor.
+#define GC824_JMFB_BLOCK_OFFSET 0x200000u
 
 // === Accelerator (super-slot space; offsets are card-local & 0x0FFFFFFF) =====
 #define GC824_SRAM_OFFSET        0x0000000u // SRAM window
@@ -163,6 +145,15 @@
 // the CB window: the CB's own blit scratch lives at CB+$58.. and would corrupt
 // the lock's peer word (ctx+$C4), spinning GCQD forever.  Give it a private,
 // zero-initialized region high in DRAM, reached via the super-slot (32-bit).
+// The DRAM pages the comm regions live in: every longword gc_check_triggers
+// watches lies in [GC824_DRAM_COMM_LO, GC824_DRAM_COMM_HI), which stays on the
+// device path; the rest of DRAM is host-mapped (card_regions).
+#define GC824_DRAM_COMM_LO 0x006000u
+#define GC824_DRAM_COMM_HI 0x008000u
+_Static_assert(GC824_DRAM_PUBLICIN >= GC824_DRAM_COMM_LO && GC824_DRAM_INPARGS < GC824_DRAM_COMM_HI &&
+                   GC824_DRAM_CB >= GC824_DRAM_COMM_LO && GC824_DRAM_CB + 0x1C8u + 4u <= GC824_DRAM_COMM_HI &&
+                   GC824_DRAM_VIDCOMM + 0x20u <= GC824_DRAM_COMM_HI,
+               "the watched comm-region words must stay inside the device-mapped DRAM pages");
 #define GC824_DRAM_GCTX 0x180000u // GCQD context object (private scratch)
 #define GC824_GCTX_SIZE 0x001000u // 4 KB — ample for GCQD's context fields
 
@@ -246,24 +237,5 @@
 // runs Apple's declaration ROM when one is offered, else the emulator's
 // substitute (docs/internals/core/peripherals/nubus_generic_vrom.md).
 extern const nubus_card_kind_t display_card_824gc_kind;
-
-// === Accelerator introspection (object model — slot[N].card.gc) =============
-// True iff `card` is a display_card_824gc.  The getters return 0/false for any
-// other card kind so the object-model layer can call them uniformly.
-bool display_card_824gc_is_card(const nubus_card_t *card);
-// Bring-up state name ("reset", "downloading", "booted", "armed", "gc-on", "error").
-const char *display_card_824gc_state(const nubus_card_t *card);
-uint32_t display_card_824gc_cb_addr(const nubus_card_t *card); // published NuBus(CB), 0 if not booted
-uint32_t display_card_824gc_seq(const nubus_card_t *card); // last accepted RPC sequence
-uint32_t display_card_824gc_lastfunc(const nubus_card_t *card); // last dispatched func code
-uint64_t display_card_824gc_rpc_count(const nubus_card_t *card); // total RPCs serviced
-uint64_t display_card_824gc_queue_bytes(const nubus_card_t *card); // total Transport-B bytes drained
-bool display_card_824gc_gc_on(const nubus_card_t *card); // acceleration turned ON (Control $0D)
-int32_t display_card_824gc_error(const nubus_card_t *card); // last posted error (Control $14), 0 = none
-// Differential-test-oracle switch: when set, the drawing funcs ($2D SetPort /
-// $15 StretchBits / $30 FontDownload) decline, so the identical guest scene
-// renders via QuickDraw's ROM path — the accel-vs-ROM pixel oracle.
-bool display_card_824gc_force_decline(const nubus_card_t *card);
-void display_card_824gc_set_force_decline(nubus_card_t *card, bool v);
 
 #endif // NUBUS_CARDS_DISPLAY_CARD_824GC_H

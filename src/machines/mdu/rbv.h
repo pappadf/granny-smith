@@ -11,8 +11,7 @@
 // framebuffer itself is owned by the builtin_rbv_video NuBus card; RBV
 // only carries the depth/monitor register and the slot-0 video IRQ.
 //
-// Register names are taken verbatim from Apple's HardwarePrivateEqu.a
-// (RBV block, lines 816-916).
+// The register and bit names are Apple's.
 
 #ifndef RBV_H
 #define RBV_H
@@ -41,7 +40,7 @@ typedef enum rbv_variant {
     // The V8-lineage decoders of the low-cost 68030 boards (the LC II's V8,
     // the Classic II's Eagle, the Color Classic's Spice): no soft power-off
     // bit in register 0, the expansion register carries the RAM/VRAM decode
-    // (rbv_set_exp_callback), and a write to the slot-interrupt register
+    // (rbv_exp_written), and a write to the slot-interrupt register
     // clears the frame interrupt (the built-in video driver acknowledges its
     // VBL by writing $40 there).
     RBV_VARIANT_V8 = 2,

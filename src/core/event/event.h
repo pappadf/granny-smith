@@ -30,8 +30,8 @@ typedef enum event_kind {
 // platform overrides it with its delivery; the default drops the event.
 void event_emit(event_kind_t kind, const char *json);
 
-// printf-style event_emit.  The formatted payload is bounded by
-// GS_EVENT_MAX bytes; a longer one is dropped.
+// printf-style event_emit.  A payload of up to GS_EVENT_MAX bytes is
+// formatted on the stack; a longer one in a heap buffer of its own size.
 #define GS_EVENT_MAX 1024
 void event_emitf(event_kind_t kind, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 

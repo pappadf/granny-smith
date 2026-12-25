@@ -2853,7 +2853,7 @@ static const char *lookup_atrap(uint16_t trap) {
 // held at once never share storage.
 const char *debug_mac_atrap_name(uint16_t trap, char *buf, size_t buf_size) {
 
-    // Most flag-bit combinations are pre-expanded in the table (_BlockMove
+    // Every OS trap's flag-bit combinations are pre-expanded in the table (_BlockMove
     // appears at $A02E/$A12E/$A42E/...), so try the exact form first.
     const char *name = lookup_atrap(trap);
     if (name)

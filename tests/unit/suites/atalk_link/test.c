@@ -402,8 +402,8 @@ TEST(every_discard_is_counted_by_reason) {
     // Well-formed, but nothing here serves it.
     uint8_t ack[3] = {HOST_NODE, GUEST_NODE, LLAP_TYPE_ACK};
     expect_drop(ack, sizeof ack, 1);
-    uint8_t ext[16] = {HOST_NODE, GUEST_NODE, 0x02};
-    expect_drop(ext, sizeof ext, 1); // extended DDP
+    uint8_t ext[16] = {HOST_NODE, GUEST_NODE, 0x02, 0, 13, 0, 0, 0, 5, 0, 0, HOST_NODE, GUEST_NODE, 2, 253, 2};
+    expect_drop(ext, sizeof ext, 1); // extended DDP for another network
     uint8_t other[8] = {HOST_NODE + 1, GUEST_NODE, LLAP_TYPE_DDP_SHORT, 0, 5, 2, 253, 2};
     expect_drop(other, sizeof other, 1); // data for another node
     b = counts();
@@ -470,6 +470,103 @@ TEST(a_lookup_matching_eight_names_answers_with_eight_tuples) {
     ASSERT_EQ_INT(8, nbp_count_tuples(reply + 8, len - 8)); // ...and it carries them
     for (int i = 0; i < 8; i++)
         atalk_nbp_withdraw(&entries[i]);
+    link_delete();
+}
+
+// Eight names of 32 + 32 + 20 characters are 89 bytes a tuple, 714 for
+// eight: more than one datagram holds.  The reply goes out in as many
+// batches as fit (it was refused whole, and the Chooser saw nothing).
+TEST(long_names_are_answered_in_batches_that_fit) {
+    link_boot();
+    atalk_nbp_entry_t *entries[8] = {0};
+    char names[8][40];
+    const char *type = "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"; // 32
+    for (int i = 0; i < 8; i++) {
+        snprintf(names[i], sizeof names[i], "Object name number %d padded out", i); // 32
+        atalk_nbp_service_desc_t desc = {
+            .object = names[i], .type = type, .zone = "ZZZZZZZZZZZZZZZZZZZZ", .socket = (unsigned)(200 + i)};
+        ASSERT_EQ_INT(0, atalk_nbp_publish(&entries[i], &desc));
+    }
+    uint8_t lkup[64] = {0x21, 0x44, 0, 0, GUEST_NODE, 253, 0, 1, '=', 32};
+    size_t n = 10;
+    memcpy(lkup + n, type, 32);
+    n += 32;
+    lkup[n++] = 1;
+    lkup[n++] = '*';
+    wire_clear();
+    guest_ddp(GUEST_NODE, 2, 253, 2, lkup, n);
+    guest_advance_to(link_now_ns() + 100e6);
+    int tuples = 0, replies = 0;
+    for (int i = 0; i < wire_count(); i++) {
+        size_t len = 0;
+        const uint8_t *f = wire_frame(i, &len);
+        if (len > 9 && f[0] == GUEST_NODE && f[2] == LLAP_TYPE_DDP_SHORT && f[7] == 2 && (f[8] >> 4) == 3) {
+            replies++;
+            ASSERT_TRUE(len - 8 <= 586);
+            tuples += nbp_count_tuples(f + 8, len - 8);
+        }
+    }
+    ASSERT_EQ_INT(8, tuples);
+    ASSERT_EQ_INT(2, replies);
+    for (int i = 0; i < 8; i++)
+        atalk_nbp_withdraw(&entries[i]);
+    link_delete();
+}
+
+// DDP's checksum over an extended datagram (Inside AppleTalk ch. 4)
+static uint16_t test_ddp_checksum(const uint8_t *d, size_t len) {
+    uint16_t sum = 0;
+    for (size_t i = 4; i < len; i++) {
+        sum = (uint16_t)(sum + d[i]);
+        sum = (uint16_t)((sum << 1) | (sum >> 15));
+    }
+    return sum ? sum : 0xFFFF;
+}
+
+// A LocalTalk node may send an extended header to a node on its own network
+// (Inside AppleTalk p. 4-14): the lookup is answered, with a short header.
+// A bad checksum is discarded; a correct one, or none, is taken.
+TEST(an_extended_header_on_localtalk_is_taken) {
+    link_boot();
+    atalk_nbp_entry_t *entry = NULL;
+    atalk_nbp_service_desc_t desc = {.object = "Ext", .type = "Ext", .socket = 200};
+    ASSERT_EQ_INT(0, atalk_nbp_publish(&entry, &desc));
+    uint8_t lkup[] = {0x21, 0x45, 0, 0, GUEST_NODE, 253, 0, 1, '=', 1, '=', 1, '*'};
+    uint8_t f[3 + 13 + sizeof lkup] = {HOST_NODE, GUEST_NODE, 0x02};
+    size_t dlen = 13 + sizeof lkup;
+    uint8_t *d = f + 3;
+    d[0] = 0;
+    d[1] = (uint8_t)dlen;
+    d[8] = HOST_NODE; // dst net 0, src net 0
+    d[9] = GUEST_NODE;
+    d[10] = 2;
+    d[11] = 253;
+    d[12] = 2;
+    memcpy(d + 13, lkup, sizeof lkup);
+    for (int pass = 0; pass < 3; pass++) {
+        uint16_t ck = pass == 0 ? 0 : test_ddp_checksum(d, dlen);
+        if (pass == 2)
+            ck ^= 1; // corrupt
+        d[2] = (uint8_t)(ck >> 8);
+        d[3] = (uint8_t)ck;
+        wire_clear();
+        uint8_t rts[3] = {HOST_NODE, GUEST_NODE, LLAP_TYPE_RTS};
+        guest_frame(rts, sizeof rts);
+        counts_t before = counts();
+        guest_frame(f, 3 + dlen);
+        guest_advance_to(link_now_ns() + 10e6);
+        size_t len = 0;
+        const uint8_t *reply = wire_last_ddp(GUEST_NODE, 2, &len);
+        if (pass < 2) {
+            ASSERT_TRUE(reply != NULL);
+            ASSERT_EQ_INT(0x3, reply[8] >> 4); // LkUp-Reply
+            ASSERT_EQ_INT(253, reply[5]);
+        } else {
+            ASSERT_TRUE(reply == NULL);
+            ASSERT_EQ_INT(1, (int)(counts().malformed - before.malformed));
+        }
+    }
+    atalk_nbp_withdraw(&entry);
     link_delete();
 }
 
@@ -730,6 +827,82 @@ TEST(a_declined_xo_request_is_seen_again_on_its_retry) {
     link_delete();
 }
 
+// --- ATP requests the host sends -----------------------------------------------
+
+#define ATP_EOM 0x10
+#define ATP_STS 0x08
+static char g_resp_order[16];
+static int g_resp_count;
+static int g_resp_completions;
+static atp_request_result_t g_resp_result;
+static void collect_response(const atp_response_fragment_t *f, void *ctx) {
+    (void)ctx;
+    if (g_resp_count < (int)sizeof g_resp_order - 1 && f->data_len > 0)
+        g_resp_order[g_resp_count++] = (char)f->data[0];
+}
+static void count_completion(atp_request_handle_t *h, atp_request_result_t result, void *ctx) {
+    (void)h, (void)ctx;
+    g_resp_completions++;
+    g_resp_result = result;
+}
+
+// Send a three-packet request to the guest and return its TID.
+static uint16_t host_request(uint8_t bitmap) {
+    g_resp_count = 0;
+    g_resp_completions = 0;
+    memset(g_resp_order, 0, sizeof g_resp_order);
+    static const atp_request_callbacks_t cb = {.on_response = collect_response, .on_complete = count_completion};
+    atp_request_params_t p = {
+        .dest = {.net = 0, .node = GUEST_NODE, .socket = 200},
+        .src_socket = 61,
+        .bitmap = bitmap,
+        .mode = ATP_TRANSACTION_ALO,
+        .retry_timeout_ms = 2000,
+        .retry_limit = 3
+    };
+    wire_clear();
+    ASSERT_TRUE(atp_request_submit(&p, &cb, NULL) != NULL);
+    guest_advance_to(link_now_ns() + 5e6);
+    size_t len = 0;
+    const uint8_t *treq = wire_last_ddp(GUEST_NODE, 3, &len);
+    ASSERT_TRUE(treq != NULL);
+    return (uint16_t)((treq[10] << 8) | treq[11]);
+}
+
+static void guest_tresp(uint16_t tid, uint8_t seq, uint8_t flags, char body) {
+    uint8_t atp[9] = {(uint8_t)(ATP_TRESP | flags), seq, (uint8_t)(tid >> 8), (uint8_t)tid, 0, 0, 0, 0, (uint8_t)body};
+    guest_ddp(GUEST_NODE, 61, 200, 3, atp, sizeof atp);
+}
+
+// A packet retransmitted by bitmap arrives after its successors; the layers
+// above append what they are handed, so ATP hands them up in sequence order.
+TEST(atp_responses_are_handed_up_in_sequence_order) {
+    link_boot();
+    uint16_t tid = host_request(0x07);
+    guest_tresp(tid, 1, 0, 'b');
+    guest_tresp(tid, 2, ATP_EOM, 'c');
+    ASSERT_EQ_INT(0, g_resp_count); // held until packet 0 is in
+    guest_tresp(tid, 0, 0, 'a');
+    ASSERT_EQ_INT(3, g_resp_count);
+    ASSERT_TRUE(strcmp(g_resp_order, "abc") == 0);
+    ASSERT_EQ_INT(1, g_resp_completions);
+    ASSERT_EQ_INT((int)ATP_REQUEST_RESULT_OK, (int)g_resp_result);
+    link_delete();
+}
+
+// STS on the packet that fills the last gap: the request still completes
+// (it returned before the completion test, and the slot was never freed).
+TEST(sts_on_the_last_missing_packet_completes_the_request) {
+    link_boot();
+    uint16_t tid = host_request(0x03);
+    guest_tresp(tid, 1, ATP_EOM, 'b');
+    guest_tresp(tid, 0, ATP_STS, 'a');
+    ASSERT_EQ_INT(1, g_resp_completions);
+    ASSERT_EQ_INT((int)ATP_REQUEST_RESULT_OK, (int)g_resp_result);
+    ASSERT_TRUE(strcmp(g_resp_order, "ab") == 0);
+    link_delete();
+}
+
 // --- ASP sessions ----------------------------------------------------------------
 
 #define ASP_CLOSE_SESS 1
@@ -942,6 +1115,31 @@ TEST(two_sessions_write_at_once) {
     const uint8_t *r = last_tresp(GUEST_NODE, NULL);
     ASSERT_TRUE(r != NULL);
     ASSERT_EQ_INT((int)0xFFFFEC6Au, (int)tresp_result(r)); // MiscErr
+    link_delete();
+}
+
+// A WriteContinueReply with no data is a zero-length write (FPWrite with
+// ReqCount 0): it reaches the command and is answered with its result, not
+// with MiscErr.
+TEST(a_zero_length_write_reaches_the_command) {
+    link_boot();
+    uint8_t s1 = asp_open_session(GUEST_NODE, 100, 0x1001);
+    ASSERT_TRUE(s1 != 0);
+    wire_clear();
+    asp_write(GUEST_NODE, s1, 0x2001, 1);
+    size_t len = 0;
+    const uint8_t *wc = wire_last_ddp(GUEST_NODE, 3, &len);
+    ASSERT_TRUE(wc != NULL);
+    uint16_t wc_tid = (uint16_t)((wc[10] << 8) | wc[11]);
+    int calls = g_afp_calls;
+    wire_clear();
+    uint8_t reply[8] = {ATP_TRESP | 0x10 /* EOM */, 0, (uint8_t)(wc_tid >> 8), (uint8_t)wc_tid, 0, 0, 0, 0};
+    guest_ddp(GUEST_NODE, AFP_SOCKET, 100, 3, reply, sizeof reply);
+    guest_advance_to(link_now_ns() + 5e6);
+    ASSERT_EQ_INT(calls + 1, g_afp_calls);
+    const uint8_t *r = last_tresp(GUEST_NODE, NULL);
+    ASSERT_TRUE(r != NULL);
+    ASSERT_EQ_INT(0, (int)tresp_result(r));
     link_delete();
 }
 
@@ -1243,12 +1441,16 @@ int main(void) {
     RUN(a_malformed_ddp_frame_is_dropped_and_counted);
     RUN(every_discard_is_counted_by_reason);
     RUN(a_lookup_matching_eight_names_answers_with_eight_tuples);
+    RUN(long_names_are_answered_in_batches_that_fit);
+    RUN(an_extended_header_on_localtalk_is_taken);
     RUN(a_lookup_reply_with_eight_tuples_delivers_all_eight);
     RUN(a_published_name_goes_out_in_macroman_and_folds_by_table_d2);
     RUN(a_lookup_goes_out_in_macroman_and_its_replies_come_back_in_utf8);
     RUN(a_name_macroman_cannot_hold_is_refused);
     RUN(the_echoer_answers_requests_on_socket_4_with_a_reply);
     RUN(a_declined_xo_request_is_seen_again_on_its_retry);
+    RUN(atp_responses_are_handed_up_in_sequence_order);
+    RUN(sts_on_the_last_missing_packet_completes_the_request);
     RUN(close_sess_closes_the_session);
     RUN(open_sess_refusals_use_asp_error_codes);
     RUN(session_ids_stay_unique_across_many_opens);
@@ -1257,6 +1459,7 @@ int main(void) {
     RUN(the_server_tickles_each_session);
     RUN(a_session_waiting_on_a_deferred_command_stays_open);
     RUN(two_sessions_write_at_once);
+    RUN(a_zero_length_write_reaches_the_command);
     RUN(a_restored_connection_is_a_restarted_server);
     RUN(aarp_defends_and_resolves_the_host_address);
     RUN(an_nbp_lookup_over_ethertalk_is_answered_with_extended_ddp);

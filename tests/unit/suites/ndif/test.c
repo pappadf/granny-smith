@@ -216,6 +216,25 @@ TEST(ndif_detect_and_parse) {
     free(fork);
 }
 
+// A data offset near 4 GB plus a chunk offset is formed in 64 bits: it does
+// not wrap to a small offset that the bounds check would then accept.
+TEST(ndif_chunk_offset_does_not_wrap) {
+    uint32_t words[] = {(0u << 8) | NDIF_CHUNK_COPY, (1u << 8) | NDIF_CHUNK_END};
+    uint32_t offs[] = {0x200, 0};
+    uint32_t lens[] = {512, 0};
+    size_t blen = 0;
+    uint8_t *bcem = build_bcem(1, 0, "Big", words, offs, lens, 2, &blen);
+    WR_BE32(bcem + 0x4C, 0xFFFFFF00u); // dataOffset
+    size_t flen = 0;
+    uint8_t *fork = build_bcem_fork(bcem, blen, &flen);
+    ndif_map_t *m = NULL;
+    ASSERT_EQ_INT(0, ndif_parse(fork, flen, &m));
+    ASSERT_TRUE(m->chunks[0].offset == 0xFFFFFF00ull + 0x200);
+    ndif_map_free(m);
+    free(bcem);
+    free(fork);
+}
+
 TEST(ndif_detect_false_on_plain_fork) {
     // A fork with no 'bcem' resource is not NDIF.
     uint8_t junk[64];
@@ -369,6 +388,7 @@ int main(void) {
     RUN(adc_backref_before_start_is_error);
     RUN(adc_respects_out_cap);
     RUN(ndif_detect_and_parse);
+    RUN(ndif_chunk_offset_does_not_wrap);
     RUN(ndif_detect_false_on_plain_fork);
     RUN(ndif_decode_copy_zero_adc);
     RUN(ndif_decode_rejects_unsupported_type);

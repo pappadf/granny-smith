@@ -99,7 +99,9 @@ TEST(dom_codes_map_to_adb_raw_codes) {
     // The arrows by their RAW codes, not the virtual $7B-$7E.
     ASSERT_EQ_INT(host_keymap_dom_to_adb("ArrowLeft"), 0x3B);
     ASSERT_EQ_INT(host_keymap_dom_to_adb("ArrowUp"), 0x3E);
-    ASSERT_EQ_INT(host_keymap_dom_to_adb("F13"), -1);
+    ASSERT_EQ_INT(host_keymap_dom_to_adb("F13"), 0x69); // the Extended Keyboard's F13-F15
+    ASSERT_EQ_INT(host_keymap_dom_to_adb("F15"), 0x71);
+    ASSERT_EQ_INT(host_keymap_dom_to_adb("F16"), -1);
     ASSERT_EQ_INT(host_keymap_dom_to_adb(NULL), -1);
 }
 
@@ -202,7 +204,7 @@ TEST(every_key_a_lisa_has_survives) {
             printf("  %s: no ADB code\n", old_lisa[i].dom);
             ASSERT_TRUE(adb >= 0);
         }
-        bool took = host_keys_down(&keys, adb, sink);
+        bool took = host_keys_down(&keys, adb, false, sink);
         if (!took)
             printf("  %s: ADB $%02X refused\n", old_lisa[i].dom, adb);
         ASSERT_TRUE(took);
@@ -215,19 +217,19 @@ TEST(every_key_a_lisa_has_survives) {
 }
 
 // Option is the Final US keyboard's $7C and Backquote its `~ key, $68 -- what
-// MacWorks XL reads them as (lisa_keymap.c, S1018-60) -- and Backslash its
-// `\ |` key, $42 (E6-08).
-TEST(option_comes_from_alt_and_backslash_is_the_final_us_key) {
+// MacWorks XL reads them as (lisa_keymap.c, S1018-60); Backslash is that
+// keyboard's \| key, $42.
+TEST(option_comes_from_alt_and_backslash_is_final_us) {
     host_keys_t keys = {0};
     reset(true);
-    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("AltLeft"), sink));
+    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("AltLeft"), false, sink));
     ASSERT_EQ_INT(lisa_keycode_for_adb(delivered[0].adb), 0x7C); // Option
     reset(true);
-    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("Backquote"), sink));
+    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("Backquote"), false, sink));
     ASSERT_EQ_INT(lisa_keycode_for_adb(delivered[0].adb), 0x68); // `~
     reset(true);
-    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("Backslash"), sink));
-    ASSERT_EQ_INT(lisa_keycode_for_adb(delivered[0].adb), 0x42); // \ |
+    ASSERT_TRUE(host_keys_down(&keys, host_keymap_dom_to_adb("Backslash"), false, sink));
+    ASSERT_EQ_INT(lisa_keycode_for_adb(delivered[0].adb), 0x42); // \|
 }
 
 // --- The held-key state machine -----------------------------------------------
@@ -235,7 +237,7 @@ TEST(option_comes_from_alt_and_backslash_is_the_final_us_key) {
 TEST(control_is_retried_as_command_where_refused) {
     host_keys_t keys = {0};
     reset(true);
-    ASSERT_TRUE(host_keys_down(&keys, 0x36, sink)); // Control on a Lisa
+    ASSERT_TRUE(host_keys_down(&keys, 0x36, false, sink)); // Control on a Lisa
     ASSERT_EQ_INT(n_delivered, 1);
     ASSERT_EQ_INT(delivered[0].adb, 0x37); // went in as Command
     ASSERT_TRUE(host_keys_up(&keys, 0x36, sink));
@@ -244,25 +246,42 @@ TEST(control_is_retried_as_command_where_refused) {
 
     // A Mac takes Control as Control.
     reset(false);
-    ASSERT_TRUE(host_keys_down(&keys, 0x36, sink));
+    ASSERT_TRUE(host_keys_down(&keys, 0x36, false, sink));
     ASSERT_EQ_INT(delivered[0].adb, 0x36);
 }
 
 TEST(a_repeat_is_not_a_transition_and_every_down_gets_its_up) {
     host_keys_t keys = {0};
     reset(false);
-    ASSERT_TRUE(host_keys_down(&keys, 0x00, sink));
-    ASSERT_TRUE(host_keys_down(&keys, 0x00, sink)); // auto-repeat
+    ASSERT_TRUE(host_keys_down(&keys, 0x00, false, sink));
+    ASSERT_TRUE(host_keys_down(&keys, 0x00, true, sink)); // auto-repeat
     ASSERT_EQ_INT(n_delivered, 1);
     ASSERT_TRUE(host_keys_up(&keys, 0x00, sink));
     ASSERT_TRUE(!(host_keys_up(&keys, 0x00, sink))); // no down, no up
     ASSERT_EQ_INT(n_delivered, 2);
 }
 
+// The left and right modifiers share one code: the guest sees Shift up only
+// when both are released (the real keyboards wire them in parallel).
+TEST(both_shifts_hold_the_one_shift) {
+    host_keys_t keys = {0};
+    reset(false);
+    int shift = host_keymap_dom_to_adb("ShiftLeft");
+    ASSERT_EQ_INT(shift, host_keymap_dom_to_adb("ShiftRight"));
+    ASSERT_TRUE(host_keys_down(&keys, shift, false, sink)); // left
+    ASSERT_TRUE(host_keys_down(&keys, shift, false, sink)); // right
+    ASSERT_EQ_INT(n_delivered, 1);
+    ASSERT_TRUE(host_keys_up(&keys, shift, sink)); // left up: still held
+    ASSERT_EQ_INT(n_delivered, 1);
+    ASSERT_TRUE(host_keys_up(&keys, shift, sink)); // right up: released
+    ASSERT_EQ_INT(n_delivered, 2);
+    ASSERT_TRUE(!delivered[1].down);
+}
+
 TEST(a_refused_key_is_not_held) {
     host_keys_t keys = {0};
     reset(true);
-    ASSERT_TRUE(!(host_keys_down(&keys, 0x43, sink))); // keypad * : no Lisa key
+    ASSERT_TRUE(!(host_keys_down(&keys, 0x43, false, sink))); // keypad * : no Lisa key
     ASSERT_TRUE(!(host_keys_up(&keys, 0x43, sink)));
     ASSERT_EQ_INT(n_delivered, 0);
 }
@@ -270,9 +289,9 @@ TEST(a_refused_key_is_not_held) {
 TEST(release_all_lets_go_of_everything_but_caps_lock) {
     host_keys_t keys = {0};
     reset(false);
-    host_keys_down(&keys, 0x38, sink); // Shift
-    host_keys_down(&keys, 0x00, sink); // a
-    host_keys_down(&keys, 0x39, sink); // Caps Lock
+    host_keys_down(&keys, 0x38, false, sink); // Shift
+    host_keys_down(&keys, 0x00, false, sink); // a
+    host_keys_down(&keys, 0x39, false, sink); // Caps Lock
     n_delivered = 0;
     host_keys_release_all(&keys, sink);
     ASSERT_EQ_INT(n_delivered, 2);
@@ -290,9 +309,10 @@ int main(void) {
     RUN(dom_codes_map_to_adb_raw_codes);
     RUN(the_extended_keyboard_block_is_mapped);
     RUN(every_key_a_lisa_has_survives);
-    RUN(option_comes_from_alt_and_backslash_is_the_final_us_key);
+    RUN(option_comes_from_alt_and_backslash_is_final_us);
     RUN(control_is_retried_as_command_where_refused);
     RUN(a_repeat_is_not_a_transition_and_every_down_gets_its_up);
+    RUN(both_shifts_hold_the_one_shift);
     RUN(a_refused_key_is_not_held);
     RUN(release_all_lets_go_of_everything_but_caps_lock);
     return 0;

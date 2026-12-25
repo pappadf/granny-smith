@@ -34,7 +34,7 @@ I/O like the Macintosh IIsi [1] §"Summary of major features" pp. 1–2. The Qua
 tower packaging, five NuBus slots, four DRAM banks, dual SCSI controllers and the IIfx-style
 intelligent I/O processors [2] §"Summary of hardware features" pp. 2–3; the Quadra 950 is, in
 Apple's words, *"basically a higher-performance Macintosh Quadra 900"* — the same tower board at
-33.333 MHz with faster VRAM and a 16-bit video mode [3] §"Summary of features" p. 5, §Chapter 1 p. 1.
+33.333 MHz with faster VRAM and a 16-bit video mode [3] §"Summary of features" p. 5, Chapter 1 p. 4.
 
 The family is named after its **MCU** — Apple's *Memory Control Unit*, "a custom IC that connects
 to the system bus and controls regular and burst-mode data transfers to and from the main RAM and
@@ -203,15 +203,13 @@ book's Quadra address-map table carries the line *"Memory Control Unit controls"
 **$5000E000–$5000EFFF** [4] Table 16-5 p. 375; the developer notes' own I/O map figures show the
 same block [1] Figure 1-2 p. 9, [2] Figure 1-2 p. 12. Nothing else is documented: no register
 table, no bit definitions, no reset values appear in any Apple source in evidence. The
-reconstruction below is therefore built from two directions — the boot ROM's own programming
-(*observed*, in the boot-time access trace of the $420DBFF3 image against a logging register
-window [5]) and a bit-level reading of the ROM image's memory-sizing code — and every assignment
-that is not directly witnessed is marked. The window is byte-offsetted within $5000E000–$5000EFFF;
+layout below is the controller's; the boot ROM's own programming of it is *observed* in a
+boot-time access trace of the $420DBFF3 image against a logging register window [5]. The window is byte-offsetted within $5000E000–$5000EFFF;
 the offsets below are byte offsets.
 
 | Offset range | Function | Provenance |
 |---|---|---|
-| +$000–+$087 | the serial configuration register, one bit per longword (§2.5) | recovered from the ROM's programming; *inferred — unverified* |
+| +$000–+$087 | the serial configuration register, one bit per longword (§2.5) | *observed* programming [5] |
 | +$0A0–+$0BF | latch strobes: commit staged speed/bank/refresh selections (§2.6) | *observed*: written after every programming burst [5] |
 | +$100 and above | parity/status latches | *inferred — unverified*; never touched by the boot ROM [5] |
 
@@ -222,9 +220,9 @@ The MCU has a single configuration data pin, and its register file is arranged a
 accessed longword carries data**. A staged configuration is written one bit at a time — the ROM
 writes a longword per bit and the data rides the least significant byte lane (offset N × 4 + 3) —
 and *a staged value takes effect only when a matching latch address is poked* (§2.6). The
-recovered bit assignment, thirty-four bits wide:
+bit assignment, thirty-four bits wide:
 
-| Bits | Field (recovered) | Notes |
+| Bits | Field | Notes |
 |---|---|---|
 | 0–5 | bank B start address | count in 4 MB units; power-up value $10 → 64 MB |
 | 6–11 | bank C start address | power-up value $20 → 128 MB |
@@ -239,10 +237,10 @@ recovered bit assignment, thirty-four bits wide:
 
 Bank A is not programmable: it is always at physical address 0, which is what makes the Quadra
 700's 4 MB of soldered RAM a fixed first bank. A bank field counts 4 MB units, so the 64 MB
-physical window splits of §3.3 are the values $10/$20/$30. Every field assignment above is
-*inferred — unverified* against silicon: it is consistent with the observed programming (§2.7) and
-with the bank geometry Apple documents, but no Apple document, ROM listing or hardware capture in
-evidence states a single one of these bits outright.
+physical window splits of §3.3 are the values $10/$20/$30. The bank-start fields are confirmed
+by the observed programming (§2.7) and by the bank geometry Apple documents; the functions of
+bits 18–33 are consistent with the observed programming but are not confirmed against silicon by
+any Apple document or hardware capture in evidence.
 
 ### 2.6 Orwell: latch strobes, speed and refresh fields, status
 
@@ -265,14 +263,20 @@ The memory-sizing bring-up, recorded instruction-level against the $420DBFF3 ima
    executing from the ROM overlay at $0000315E — then, after the overlay-dropping access, reads
    the same offsets again from the ROM's normal aperture at $4080315E: the same early sequence
    runs first from the overlaid image and again from the ROM repeat at $40800000 (*observed*).
-2. **The power-up split.** One burst writes thirty-two longwords at +$000 through +$07C, then one
-   at +$084. The written values form a halving chain — $138B0810, $09C58408, $04E2C204, … down to
-   $00000000, each longword the previous one shifted right by one — and because the data bit is
-   each longword's least significant byte lane, the chain serializes exactly the configuration
-   bits 4, 11, 16, 17, 19, 23, 24, 25 and 33 (*observed*, [5]). Under the §2.5 assignment those
-   decode as bank B/C/D starts of $10/$20/$30 — the 64 MB-boundary split — plus the 80 ns DRAM
-   class, a ROM-speed field of 4, a refresh field of 3, and one page-mode/wait-state bit: the
-   machine's timing configuration stated one bit per longword.
+2. **The power-up split.** The ROM first picks its configuration word by a board sense: it loads
+   $124F0810, tests VIA port B bit 5, and if the bit is set uses $138B0810 instead ($40804852–
+   $4080486A; the Quadra 700 takes the $138B0810 branch). One burst then writes thirty-two
+   longwords at +$000 through +$07C — a halving chain, $138B0810, $09C58408, $04E2C204, … down to
+   $00000000, each longword the previous one shifted right by one — and, because the data bit is
+   each longword's least significant byte lane, the chain serializes the configuration bits 4,
+   11, 16, 17, 19, 23, 24, 25 and 28; +$080 (bit 32) is written 0 in the same burst (*observed*,
+   [5]). Under the §2.5 assignment the 700's word decodes as bank B/C/D starts of $10/$20/$30 —
+   the 64 MB-boundary split — clock select (bit 18) 0, DRAM class 1, ROM speed 4, refresh 3,
+   parity enable 0 and parity select 1 (meaningless while parity is disabled). The other branch,
+   $124F0810 ({4, 11, 16, 17, 18, 19, 22, 25, 28}), sets the clock-select bit and moves ROM speed
+   and refresh to 2/2. After the strobes of step 3 the ROM reads bit 18 back (+$048) and writes
+   +$084 (bit 33) = its complement — 1 on the 700 — committed by its own strobe $B8
+   ($40804896–$408048A8) (*observed*).
 3. **The latch strobes.** Longword writes to +$0A0–$0BC follow the burst (*observed*).
 4. **Reprogramming during sizing.** Later bursts re-write the same bank-split values, then
    progressively smaller chains (the values walk down as the sizing code walks the bank geometry),
@@ -302,12 +306,11 @@ error involving the write buffer. Software controls this interrupt by means of a
 status register in the YANCC"* [1] p. 12, [2] p. 13 — and the interrupt mapping table places that
 error at **CPU level 7, shared with the NMI** (*"NMI/YANCC err"*, [1] Table 2-7 p. 38, [2]
 Table 2-7 p. 41; §5.1). The control/status register's address is published — *"YANCC controls"*
-at **$50028000–$50029FFF** [4] Table 16-5 p. 375 — but its width and bit layout are not (§7).
-MacTest Pro's NuBus Controller test (Macintosh Tests Vol. 2 v7.0.1) shows part of the layout: it
+at **$50028000–$50029FFF** [4] Table 16-5 p. 375 — but its width and full bit layout are not (§7).
+Apple's MacTest Pro NuBus Controller test shows part of the layout [10]: it
 treats the file as one bit per longword (bit *n* in bit 0 of the long at offset 4*n*), arms bit 10,
 sets bit 7 twenty-five times and expects twenty-five level-7 interrupts, its handler clearing bit 7
-each time — so bit 7 behaves as the error flag and bit 10 as its interrupt enable. The emulator
-raises level 7 while both are set; nothing on the modelled bus sets the flag by itself.
+each time — so bit 7 behaves as the error flag and bit 10 as its interrupt enable (*observed*).
 YANCC is also the recipient of the PDS slot claim: a pseudoslot PDS card notifies *"the NuBus
 controller that it is using the NuBus space"* by asserting /PDS.SLOT.E.EN, so YANCC ignores
 accesses to slot $E [1] Table 2-3 p. 30, [4] §"Pseudoslot design guidelines" p. 376. The
@@ -350,9 +353,9 @@ p. 29. The IOPs are the IIfx parts — Apple PIC/IOP host apertures with the IIf
 direct SCC and SWIM blocks in the I/O island (§3.2).
 
 The towers also carry **Caboose**, *"a custom processor that manages the keyswitch, system power,
-the real-time clock, and parameter RAM"* [2] §"Custom ICs" p. 9 — the card-design book adds the
-sound control duty and notes it is *"used only in the Macintosh Quadra 900"* [4] Part II
-§"Macintosh Quadra-family computers" p. 20. The surviving Quadra 900 production schematic carries
+the real-time clock, and parameter RAM"* [2] §"Custom ICs" p. 9 — the card-design book notes it is *"used only in the Macintosh Quadra
+900"* [4] Part II §"Macintosh Quadra-family computers" p. 20, and the Quadra 900 note adds the sound
+control duty [2] p. 50. The surviving Quadra 900 production schematic carries
 `EGRET_*` signal names on those nets [8], so the part is Egret-protocol-compatible in its host
 interface; which exact microcontroller and firmware Apple shipped is not established (§7). The
 Q700/Q900 identity question — one ROM, two low-speed organizations — is settled by model-sense
@@ -394,8 +397,8 @@ Table 16-5 p. 375. The per-device allocation, with the two boards' differences:
 | $50000000 | $2000 | VIA1 | VIA1 | [via.md](../../hardware/via.md) |
 | $50002000 | $2000 | VIA2 | VIA2 | [via.md](../../hardware/via.md) |
 | $50004000 | $4000 | reserved for Apple | reserved for Apple | |
-| $50008000 | $2000 | Ethernet station-address PROM | Ethernet PROM | [sonic.md](../../hardware/sonic.md) §1.3 |
-| $5000A000 | $2000 | SONIC registers | SONIC registers | [sonic.md](../../hardware/sonic.md) §2.1 |
+| $50008000 | $2000 | Ethernet station-address PROM | Ethernet PROM | [4] Table 16-5 p. 375; [sonic.md](../../hardware/sonic.md) |
+| $5000A000 | $2000 | SONIC registers | SONIC registers | [4] Table 16-5 p. 375; [sonic.md](../../hardware/sonic.md) |
 | $5000C000 | $2000 | SCC (direct) | SCC IOP host aperture | [scc.md](../../hardware/scc.md), [iop.md](../iifx/iop.md) |
 | $5000E000 | $1000 | MCU/Orwell controls | MCU/Orwell controls | §2.4 |
 | $5000F000 | $400 | SCSI 0 (internal), 53C96 | SCSI 0 (internal) | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §2.1 |
@@ -435,10 +438,12 @@ for 4 to 64 MB [2] p. 11, with the 950 note listing 4 or 16 MB per bank [3] p. 5
 the populated banks sit at their 64 MB boundaries; the ROM then sizes them and programs
 contiguous logical starts into the MCU, which re-decodes so that *"the separate physical banks of
 RAM occupy contiguous addresses in logical memory space"* [1] p. 45 (the full observed sequence,
-§2.7). The behaviour of an access above the installed size but inside a bank's window —
-aliasing from unconnected address lines, or an open-bus read — is not established (§7), and
-neither is the later-system support for 256 MB-class SIMM arrangements beyond the towers'
-documented 64 MB (§7).
+§2.7). **The tower ceiling.** Apple's notes document 64 MB [2] p. 11, [3] p. 5, but the towers' board
+holds four banks of four SIMMs, and with sixteen 16 MB SIMMs both towers' ROMs size the full
+**256 MB** (*observed*). This page treats 256 MB as the board's ceiling and 64 MB as the documented
+configuration of the notes' era; the machine pages cite this paragraph. The behaviour of an access
+above the installed size but inside a bank's window — aliasing from unconnected address lines, or
+an open-bus read — is not established (§7).
 
 ### 3.4 Slot 9: built-in video
 
@@ -725,9 +730,8 @@ details are out of scope for this page (*reported*; see §7).
 
 ## 7. Open questions
 
-1. **Orwell's bit assignment on silicon.** The §2.5 table is recovered from the boot ROM's
-   programming, not from Apple or from hardware capture: no document, ROM listing or logic-analyzer
-   trace in evidence states one MCU register bit. The bank-start fields are strongly corroborated
+1. **Orwell's bit assignment on silicon.** No Apple document or logic-analyzer trace in evidence
+   states an MCU register bit. The bank-start fields of §2.5 are strongly corroborated
    by the observed split ($10/$20/$30 into 64 MB windows), but the speed, refresh and parity
    fields have only the consistency argument. Hardware readback per SIMM configuration is the
    closing experiment.
@@ -742,9 +746,9 @@ details are out of scope for this page (*reported*; see §7).
    p. 375; how many images physical boards actually decode, and whether every device shares the
    same mirror extent, is not established.
 5. **YANCC's register file.** The control/status register's address is published ($50028000) and
-   its error interrupt is in the level-7 mapping, but its width, bit layout, reset values and
-   error-address capture are unknown — nothing in evidence reads or writes it except the ROM's
-   error path.
+   its error interrupt is in the level-7 mapping; bit 7 (error flag) and bit 10 (its interrupt
+   enable) are observed through Apple's diagnostic (§2.8), but the width, the other bits,
+   reset values and error-address capture are unknown.
 6. **Relayer's watchdog timeout value**, and the per-device wait-state classes the I/O adapter
    inserts — the DCaD-era 44 µs/16 µs figures of other machines are not stated for this family.
 7. **Open-bus behaviour of reserved I/O offsets** — bus error, floating bus, or a stable value —
@@ -848,3 +852,4 @@ details are out of scope for this page (*reported*; see §7).
    1990 — the Macintosh II-family I/O conventions the Quadra I/O bus inherits (SCC on the upper
    byte of the data bus, even-addressed byte reads and odd-addressed byte writes) and the
    classic ROM-overlay and slot-space background.
+10. Apple Computer, Inc., *MacTest Pro*, Macintosh Tests Vol. 2 v7.0.1 — the NuBus Controller test's YANCC exercise: one bit per longword in the YANCC window, bit 10 armed, bit 7 set twenty-five times with twenty-five level-7 interrupts expected and the handler clearing bit 7 (*observed*).

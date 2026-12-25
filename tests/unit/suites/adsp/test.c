@@ -219,7 +219,7 @@ static adsp_conn_t *open_a_to_b(void) {
 
 // First live connection on a stack, or NULL.
 static adsp_conn_t *first_conn(adsp_stack_t *s) {
-    for (int i = 0; i < adsp_conn_slot_max(s); i++) {
+    for (int i = 0; i < ADSP_MAX_CONNECTIONS; i++) {
         adsp_conn_t *c = adsp_conn_at(s, i);
         if (c)
             return c;
@@ -229,7 +229,7 @@ static adsp_conn_t *first_conn(adsp_stack_t *s) {
 
 static int conn_count(adsp_stack_t *s) {
     int n = 0;
-    for (int i = 0; i < adsp_conn_slot_max(s); i++)
+    for (int i = 0; i < ADSP_MAX_CONNECTIONS; i++)
         if (adsp_conn_at(s, i))
             n++;
     return n;

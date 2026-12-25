@@ -3,7 +3,7 @@
 `src/core/memory/lisa_mmu.{c,h}` implements the Apple Lisa custom segment MMU,
 the first non-Motorola memory translator in the emulator. This document records
 the *implementation* decisions and the hardware facts verified against the
-rev-H boot ROM source; [docs/reference/machines/lisa/lisa.md](../../../reference/machines/lisa/lisa.md) §4–7 is the hardware reference of
+rev-H boot ROM source; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §4–7 is the hardware reference of
 record at family level, and the dedicated device page
 [docs/reference/machines/lisa/mmu.md](../../../reference/machines/lisa/mmu.md)
 (§2 for the register file, §3 for translation/START, §4 for the software's
@@ -13,9 +13,9 @@ use of it) carries the MMU end to end.
 
 The Lisa MMU is **not** the Motorola PMMU (`mmu.c`). It coexists behind the same
 `memory.c` translation seam, selected by the global `g_lisa_mmu` (non-NULL only
-while a Lisa/XL machine is active). Each `memory.c` slow-path function — the six
-CPU read/write paths plus the six side-effect-free debug read/write paths —
-begins with a predicted-not-taken `if (g_lisa_mmu) return lisa_mmu_*(...)`
+while a Lisa/XL machine is active). Each `memory.c` slow-path function — the two
+size-switched CPU delegates and the three side-effect-free debug read/write
+paths — begins with a predicted-not-taken `if (g_lisa_mmu) return lisa_mmu_*(...)`
 delegate. For every Mac-architecture machine `g_lisa_mmu` is NULL and the
 behaviour is byte-for-byte unchanged.
 
@@ -43,7 +43,8 @@ physical page number) and 12-bit **SLR** (bits 11-8 = access/space code, bits
   pages valid (a full 128 KB segment). Stack segments invert the carry sense:
   the *top* `(limit_byte + 1)` pages of the segment are valid and it grows
   downward (limit byte `$00` ⇒ 1 page valid, `$FF` ⇒ all 128 KB) — `lisa_mmu.c`
-  approximates this as `(page + limit_byte) >= 256`.
+  tests `(page + limit_byte) >= $FF` (a `>= $100` test was one page too
+  strict and faulted a real jump).
   - **The Lisa OS does exercise stack segments.** `superstkmmu = 101`
     (`source-MMPRIM.TEXT:78`, *"mmu used to map the supervisor's stack"*) makes
     **logical segment 101 (`$ca0000–$cc0000`) the supervisor stack**, mapped in
@@ -144,17 +145,14 @@ Decoded by `phys & 0x1E`:
 | `$E008` | SEG1 = 0 | `$E00A` | SEG1 = 1 |
 | `$E00C` | SEG2 = 0 | `$E00E` | SEG2 = 1 |
 | `$E010` | **START = 1** | `$E012` | **START = 0** |
+| `$E004` | DG2 = 0 | `$E006` | DG2 = 1 |
+| `$E014` | SFMSK = 0 | `$E016` | SFMSK = 1 |
 | `$E018` | VTMSK = 0 | `$E01A` | VTMSK = 1 |
+| `$E01C` | PAROFF | `$E01E` | PARON |
 
-> **Doc discrepancy (flagged).** [docs/reference/machines/lisa/lisa.md](../../../reference/machines/lisa/lisa.md) §6.1 lists `$E010` as
-> "reset SETUP/START" and `$E012` as "set" — the **reverse** of reality. The
-> rev-H ROM equates are authoritative: `SETUPON .EQU $00FCE010` ("turn SETUP
-> on") and `SETUP .EQU $00FCE012` ("turn SETUP bit off"), and `WRTMMU` does
-> `TST.B SETUPON` (enable MMU-reg access) … `CLR.B SETUP` (back to map land).
-> This module implements the ROM's polarity. docs/reference/machines/lisa/lisa.md §6.1 should be
-> corrected; the dedicated device page
-> [docs/reference/machines/lisa/mmu.md](../../../reference/machines/lisa/mmu.md)
-> records the ROM contract correctly (§3.5, §5).
+START is set by `$E010` and cleared by `$E012` — the reverse of the other
+latches' polarity, as the boot ROM's `WRTMMU` uses them ([reference
+mmu.md](../../../reference/machines/lisa/mmu.md) §3.5, §5).
 
 ## Status / video / I/O
 
@@ -168,8 +166,14 @@ Decoded by `phys & 0x1E`:
   matches the real hardware the ROM's VIDTST expects (wait bit 2 = 0 → strobe
   VTIRDIS → bit 2 = 1) and gives the OS a real-time retrace cadence. (Earlier this
   was an active-high per-read toggle — a hack that passed VIDTST but ran the OS
-  clock ~150× fast; see docs/reference/machines/lisa/lisa.md §7.4.) Other status bits read 0 for now.
-- `$F000` Memory Error Address latch (read): 0 (no error model yet).
+  clock ~150× fast; see [reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.4.) The other
+  latched bits are active-low too: bit 0 (soft error, not modelled) reads 1;
+  bit 1 (hard error) reads 0 from a parity error until the PAROFF strobe; bit 3
+  (bus timeout) reads 0 from an empty-slot timeout until the Memory Error
+  Address latch is read. Bits 4-7 read 0.
+- `$F000` Memory Error Address latch (read): A6-A20 of the last parity
+  error's address in bits 1-15, bit 0 = 0 (a CPU access; 1 would be video).
+  Reading it resets a latched bus timeout.
 - Peripheral devices (VIA/SCC/floppy/Widget) register physical I/O ranges via
   `lisa_mmu_map_io()`; unmapped I/O currently reads all-ones (a faithful
   bus-error-on-absent-I/O refinement waits until the devices land).
@@ -194,6 +198,10 @@ RS-232 loopback → COPS clock read.
 
 ### Serial-number PROM ($FE8000)
 
+The PROM answers a read in special-I/O space (a segment whose SLR type is
+`1111`) with physical bit 15 set, outside START mode; the boot ROM reaches it
+in context 0, where segment 127 is special I/O. A context that maps the same
+logical address as memory reads its memory.
 `RDSERN` reads the machine serial bit-serially from `$FE8000` (sampling bit 15
 of each word over two 56-word blocks), finds a sync byte, extracts nibbles, and
 validates a decimal checksum. lisa_mmu emits a synthetic stream — an 8-bit sync
@@ -206,11 +214,12 @@ displayed/stored number, not the boot outcome.
 
 `PARTST` forces a wrong-parity write (DG2ON) then reads it back expecting a
 **level-7 NMI** + the Memory Error Address latch. lisa_mmu marks the
-written 32-byte granule "bad" and, on a parity-detect read of it, latches the
-address and asserts the level-7 NMI (a scheduled one-shot, since the level-IPL
+written 64-byte granule (the latch's resolution) "bad" and, on a
+parity-detect read of it, latches the address, sets the hard-error status
+bit and asserts the level-7 NMI (a scheduled one-shot, since the level-IPL
 model would otherwise re-fire). This surfaced a genuine CPU bug:
 `cpu_check_interrupt` used `ipl > mask`, which blocks level 7 at mask 7 — but
-**level 7 is non-maskable** on the 68000. Fixed to `ipl > mask || ipl == 7`
+**level 7 is non-maskable** on the 68000. Fixed to `ipl > mask || (ipl == 7 && nmi_edge)` — level 7 is taken on its edge
 (regression-clean across the Mac machines).
 
 **The last gate — the boot block's sector tag — has since been cleared:** the

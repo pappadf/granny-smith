@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,24 @@ static char g_writable[PATH_MAX + 64];
 // With image.c's own rule: the key itself, or anything inside it.
 bool image_key_is_open_writable(const char *key) {
     return g_writable[0] && source_key_within(key, g_writable);
+}
+
+// The VFS lock, as vfs.c makes it (vfs.c is not linked here): recursive.
+static pthread_mutex_t g_vfs_mu;
+static pthread_once_t g_vfs_mu_once = PTHREAD_ONCE_INIT;
+static void vfs_mu_init(void) {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&g_vfs_mu, &a);
+    pthread_mutexattr_destroy(&a);
+}
+void vfs_lock(void) {
+    pthread_once(&g_vfs_mu_once, vfs_mu_init);
+    pthread_mutex_lock(&g_vfs_mu);
+}
+void vfs_unlock(void) {
+    pthread_mutex_unlock(&g_vfs_mu);
 }
 
 // The attached disk's live view, as image.c gives it: the bytes the guest
@@ -162,6 +181,56 @@ TEST(test_reads_a_data_fork_and_a_resource) {
     ASSERT_TRUE(memcmp(buf, "resource!", 9) == 0);
     unmount_volume();
 }
+#if !defined(__EMSCRIPTEN__) // the wasm32 unit build has no threads
+
+// The mount table is used from two threads at once (the shell's and the I/O
+// worker's): one opens and releases sources and resource views while the
+// other lists and stats, both through the mount.  Under the VFS lock the
+// refcounts and the resource cache stay consistent (ASan, and a final
+// refcount of zero, would show otherwise).
+static void *vfs_thread_worker(void *arg) {
+    image_mount_t *m = arg;
+    const vfs_backend_t *be = vfs_image_backend();
+    for (int i = 0; i < 300; i++) {
+        int err = 0;
+        source_t *s = image_vfs_open_source(m, "/partition1/A", GS_FORK_DATA, &err);
+        if (s)
+            source_release(s);
+        char buf[16];
+        size_t got = 0;
+        read_all(be, m, "/partition1/A/rsrc/TEXT/128", buf, sizeof(buf), &got);
+    }
+    return NULL;
+}
+
+TEST(test_two_threads_share_a_mount) {
+    static uint8_t rsrc[1024];
+    size_t rlen = text_rsrc(rsrc, sizeof(rsrc), "resource!");
+    hfsb_file_t files[] = {
+        {.name = "A", .data = (const uint8_t *)"data", .data_len = 4, .rsrc = rsrc, .rsrc_len = rlen}
+    };
+    image_mount_t *m = mount_volume(files, 1);
+    const vfs_backend_t *be = vfs_image_backend();
+    pthread_t t;
+    ASSERT_EQ_INT(0, pthread_create(&t, NULL, vfs_thread_worker, m));
+    for (int i = 0; i < 300; i++) {
+        vfs_dir_t *d = NULL;
+        if (be->opendir(m, "/partition1", &d) == 0) {
+            vfs_dirent_t e;
+            while (be->readdir(d, &e) > 0)
+                ;
+            be->closedir(d);
+        }
+        vfs_stat_t st;
+        be->stat(m, "/partition1/A/rsrc", &st);
+    }
+    pthread_join(t, NULL);
+    image_vfs_mount_info_t info;
+    ASSERT_TRUE(image_vfs_mount_info(image_vfs_serial_for_path(g_host_canon), &info));
+    ASSERT_EQ_INT(0, (int)info.refcount);
+    unmount_volume();
+}
+#endif // !__EMSCRIPTEN__
 
 // An open resource file borrows bytes from the resource-fork cache, and the
 // cache (8 entries) evicted without asking.  Open file 0's resource, touch
@@ -491,6 +560,12 @@ TEST(test_nested_volume_mounts_from_its_source) {
     char want_key[PATH_MAX + 128];
     snprintf(want_key, sizeof(want_key), "%s/partition1/Inner.img", g_host_key);
     ASSERT_TRUE(strcmp(source_key(data), want_key) == 0);
+    // Another spelling of the same file has the same key: the names the
+    // disk uses, not the ones typed
+    source_t *again = image_vfs_open_source(m, "/PARTITION1/inner.IMG", GS_FORK_DATA, &err);
+    ASSERT_TRUE(again != NULL && strcmp(source_key(again), want_key) == 0);
+    source_release(again);
+    ASSERT_TRUE(image_vfs_open_source(m, "/partition01/Inner.img", GS_FORK_DATA, &err) == NULL);
 
     image_mount_t *nm = NULL;
     ASSERT_EQ_INT(0, image_vfs_acquire_mount_source("/x/Inner.img", data, NULL, &nm));
@@ -911,6 +986,58 @@ TEST(test_mac_archive_names_are_utf8) {
     source_release(src);
 }
 
+// A Compact Pro archive of two folders, "Foo" holding the empty file "a"
+// and "foo" holding the empty file "b" (cpt.md: the 8-byte header, then the
+// directory, its CRC-32 without the final XOR).
+static size_t cpt_two_folders(uint8_t *a, size_t cap) {
+    size_t total = 8 + 7 + 2 * (6 + 2 + 45);
+    ASSERT_TRUE(total <= cap);
+    memset(a, 0, total);
+    a[0] = a[1] = 1;
+    be32(a + 4, 8);
+    be16(a + 8 + 4, 4); // four entries
+    uint8_t *e = a + 8 + 7;
+    const char *dirs[2] = {"Foo", "foo"}, *files[2] = {"a", "b"};
+    for (int i = 0; i < 2; i++) {
+        e[0] = 0x80 | 3; // a folder, 3-byte name
+        memcpy(e + 1, dirs[i], 3);
+        be16(e + 4, 1); // holding one entry
+        e += 6;
+        e[0] = 1; // a file, 1-byte name
+        e[1] = (uint8_t)files[i][0];
+        e += 2 + 45;
+    }
+    be32(a + 8, ~codec_crc32(0, a + 8 + 4, total - (8 + 4)));
+    return total;
+}
+
+// Mac archive folders are matched as names are: "Foo" and "foo" are one
+// folder, listed once and holding both files.
+TEST(test_mac_archive_folders_fold_like_names) {
+    static uint8_t a[512];
+    size_t len = cpt_two_folders(a, sizeof(a));
+    source_t *src = source_memory(a, len, false, "folders.cpt");
+    ns_t *ns = ns_open_archive(src, "cpt");
+    ASSERT_TRUE(ns != NULL);
+    ns_dirent_t *d = NULL;
+    int n = 0;
+    ASSERT_EQ_INT(0, ns_list(ns, "", &d, &n));
+    ASSERT_EQ_INT(1, n);
+    ASSERT_TRUE(strcmp(d[0].name, "Foo") == 0 && d[0].is_dir);
+    free(d);
+    ASSERT_EQ_INT(0, ns_list(ns, "FOO", &d, &n));
+    ASSERT_EQ_INT(2, n);
+    ASSERT_TRUE(strcmp(d[0].name, "a") == 0 && strcmp(d[1].name, "b") == 0);
+    free(d);
+    ns_dirent_t st;
+    ASSERT_EQ_INT(0, ns_stat(ns, "foo/B", &st));
+    ASSERT_TRUE(strcmp(st.name, "b") == 0 && !st.is_dir);
+    ASSERT_EQ_INT(-ENOTDIR, ns_list(ns, "foo/a", &d, &n));
+    ASSERT_EQ_INT(-ENOENT, ns_stat(ns, "bar", &st));
+    ns_close(ns);
+    source_release(src);
+}
+
 // Zip names are not MacRoman: a UTF-8 one lists as stored, a byte of
 // another encoding stays that byte, and both match exactly.
 TEST(test_zip_names_are_not_converted) {
@@ -941,9 +1068,13 @@ TEST(test_zip_names_are_not_converted) {
 int main(void) {
     RUN(test_mac_archive_names_are_utf8);
     RUN(test_zip_names_are_not_converted);
+    RUN(test_mac_archive_folders_fold_like_names);
     RUN(test_volume_sniff_names_each_kind);
     RUN(test_disk_detection_agrees_with_open);
     RUN(test_reads_a_data_fork_and_a_resource);
+#if !defined(__EMSCRIPTEN__)
+    RUN(test_two_threads_share_a_mount);
+#endif
     RUN(test_open_resource_survives_cache_pressure);
     RUN(test_open_resource_directory_survives_cache_pressure);
     RUN(test_all_entries_pinned_refuses_a_ninth_fork);

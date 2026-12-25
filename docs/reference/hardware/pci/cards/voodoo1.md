@@ -1251,8 +1251,9 @@ Shutdown reverses it: reset video/graphics/FIFO, disable refresh, drop the graph
 ### 4.2 DAC detection and clock programming
 
 SST-1 boards carry an external RAMDAC reachable through dacData (§2.12), and the driver
-cannot assume which part is fitted. The Glide init and the Linux driver both probe three
-families in order — TI, AT&T, ICS [5] `dac.c`, [6] `sstfb.c` — and the identification is
+cannot assume which part is fitted. Both drivers probe three families, in different
+orders — the vendor's Glide init ICS, AT&T, TI [5] `dac.c` (the same order as the
+second-generation init), the Linux driver TI, AT&T, ICS [6] `sstfb.c` — and the identification is
 concrete: AT&T parts identify with MIR = 0x84 and TI with MIR = 0x97 (both DIR = 0x09), while
 "the ICS part is identified differently, by reading its PLL registers back and comparing
 against the power-on values" (f1 = 0x55, f7 = 0x71, fB = 0x79) [6] `sstfb.h`

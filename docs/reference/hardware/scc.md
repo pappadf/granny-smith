@@ -219,16 +219,42 @@ Shared register controlling overall interrupt operation and reset.
 **Bit D4:** Status high/low - controls vector modification bit positions  
 **Bits D7-D6: Reset commands**
 - `00` - No reset
-- `01` - Reserved
-- `10` - Channel reset
-- `11` - Hardware reset
+- `01` - Channel reset B
+- `10` - Channel reset A
+- `11` - Force hardware reset
+
+A channel reset affects only its own channel (and its three pending bits in
+RR3); a hardware reset affects both. The values the registers take (Z8530
+User's Manual, Table 2-4; `x` = unchanged / undefined):
+
+| Register | Hardware reset | Channel reset |
+|---|---|---|
+| WR0 | `0000 0000` | `0000 0000` |
+| WR1 | `00x0 0x00` | `00x0 0x00` |
+| WR3 | `xxxx xxx0` | `xxxx xxx0` |
+| WR4 | `xxxx x1xx` | `xxxx x1xx` |
+| WR5 | `0xx0 000x` | `0xx0 000x` |
+| WR9 | `1100 00xx` | `xx0x xxxx` |
+| WR10 | `0000 0000` | `0xx0 0000` |
+| WR11 | `0000 1000` | `xxxx xxxx` |
+| WR14 | `xx11 0000` | `xx10 00xx` |
+| WR15 | `1111 1000` | `1111 1000` |
+| RR0 | `x1xx x100` | `x1xx x100` |
+| RR1 | `0000 011x` | `0000 011x` |
+| RR3 | `0000 0000` | `0000 0000` |
+| RR10 | `0x00 0000` | `0x00 0000` |
+
+After either reset WR4 bit 2 is set (one stop bit: asynchronous mode), every
+External/Status source is enabled in WR15 (WR1 still gates them off), and RR0
+reports Tx Underrun/EOM and Tx Buffer Empty. RR0's DCD and CTS bits follow
+the pins.
 
 #### WR10 - Miscellaneous Tx/Rx Control
 
 **Bit D0:** 6-bit/8-bit sync (0=8-bit, 1=6-bit)  
-**Bit D1:** Loop mode (internal loopback)  
+**Bit D1:** Loop mode (SDLC loop/ring mode; local loopback is WR14 D4)  
 **Bit D2:** Abort/Flag on underrun (SDLC)  
-**Bit D3:** Mark/Flag idle (0=mark idle, 1=flag idle)  
+**Bit D3:** Mark/Flag idle (0=flag idle, 1=mark idle)  
 **Bit D4:** Go active on poll (SDLC loop mode)  
 **Bits D6-D5: Data encoding**
 - `00` - NRZ
@@ -341,10 +367,11 @@ Returns the oldest character from the 3-byte receive FIFO.
 
 #### RR10 - Miscellaneous Status
 
-**Bit D0:** On loop (SDLC loop mode)  
-**Bit D1:** Loop sending  
-**Bit D2:** Two clocks missing (DPLL)  
-**Bit D3:** One clock missing (DPLL)
+**Bit D1:** On loop (SDLC loop mode)  
+**Bit D4:** Loop sending  
+**Bit D6:** Two clocks missing (DPLL)  
+**Bit D7:** One clock missing (DPLL)  
+**Bits D0, D2, D3, D5:** read 0
 
 #### RR12 - Lower Byte of BRG Time Constant
 
@@ -556,7 +583,7 @@ of it is covered in [appletalk.md](../protocols/appletalk.md) §2.
 1. Check RR0 bit D2 (Tx buffer empty)
 2. If set, write data to WR8
 3. Repeat until all data sent
-4. Issue "Reset Tx Underrun/EOM" command before last byte to disable auto-CRC
+4. In SDLC mode, issue "Reset Tx Underrun/EOM" after the first byte of a frame so that CRC is appended automatically when the transmitter underruns at the end of the frame (with Tx CRC enabled)
 
 **Interrupt method:**
 1. Enable Tx interrupt (WR1 bit D1)
@@ -603,11 +630,12 @@ write_scc(chan, 4, 0x20);           // WR4: x1 clock, SDLC mode, sync enable
 write_scc(chan, 10, 0x00);          // WR10: NRZ, CRC preset to 0
 write_scc(chan, 6, station_addr);   // WR6: Station address
 write_scc(chan, 7, 0x7E);           // WR7: SDLC flag
-write_scc(chan, 5, 0xEA);           // WR5: 8 bits/char, Tx enable, RTS, CRC enable
+write_scc(chan, 5, 0xEB);           // WR5: 8 bits/char, Tx enable, RTS, Tx CRC enable
 write_scc(chan, 3, 0xC1);           // WR3: 8 bits/char, Rx enable
 
 // Send frame
 write_scc(chan, 8, address);        // Address field
+write_scc(chan, 0, 0xC0);           // WR0: Reset Tx Underrun/EOM latch
 write_scc(chan, 8, control);        // Control field
 for (i = 0; i < info_len; i++) {
     while (!(read_scc(chan, 0) & 0x04));  // Wait for Tx buffer empty
@@ -641,6 +669,13 @@ write_scc(chan, 0, 0x30);                // Error reset command
 ```
 
 ## Emulation Implementation Notes
+
+### Reset values
+
+Granny Smith applies the reset table above except RR0 bit 6: its Tx
+Underrun/EOM latch clears on every transmit-buffer write rather than only on
+WR0 command 3, and setting the bit at reset without that change fails the
+MacTest SE/30 serial loopback test, so the two must change together.
 
 ### Receive Buffering
 
@@ -690,7 +725,7 @@ For SDLC/LocalTalk operation, consider implementing an additional frame queue to
 ### Special Modes
 
 1. **SDLC mode:** Zero insertion/deletion, flag recognition, CRC calculation, abort handling
-2. **Loop mode:** Internal loopback for testing
+2. **Loop mode (WR10 D1):** SDLC loop (ring) mode — the SCC connects TxD to RxD and goes on loop
 3. **Auto echo:** Received data automatically retransmitted
 4. **Local loopback:** Tx output connected to Rx input internally
 
@@ -717,7 +752,7 @@ To make the SCC behave more like the hardware 8530, each channel now owns a smal
 
 ### Interrupt behavior
 
-Delivery still flows through the existing `check_rx()` path, so RR0/RR1/RR3 bits and IRQ behavior remain unchanged. The only visible difference is that multiple injected frames are serialized naturally instead of being dropped. A level-5 trace (`scc:rx enqueue`, `scc:rx dequeue`, `scc:rx deliver`) now shows the lifecycle: enqueue, queued depth, dequeue, and final delivery.
+Delivery still flows through the existing `check_rx()` path, so RR0/RR1/RR3 bits and IRQ behavior remain unchanged. The only visible difference is that multiple injected frames are serialized naturally instead of being dropped. The `scc` log class shows the lifecycle: queueing at level 7, delivery at level 3.
 
 ### Design goals
 
@@ -776,28 +811,11 @@ the host touching the chip ([iop.md](../machines/iifx/iop.md) §15.3,
 
 | Call | What it does |
 |---|---|
-| `scc_set_sdlc_divert(scc, divert, ctx)` | While installed, `scc_sdlc_send` hands the network's LocalTalk frames to `divert->rx_frame` instead of the receiver, and `scc_sdlc_ready` answers `divert->ready`. The front end transmits with `scc_sdlc_divert_tx`, which delivers to the frame sink as a frame the guest sent through the chip would be. `NULL` removes it. |
-| `scc_port_tx_bytes(scc, ch, buf, len)` | A front end's serial driver sends asynchronous bytes on the channel: they reach the capture, the output file and the device exactly as bytes written to WR8 do. |
-
-The divert is the cable's, like the frame sink: a reset keeps it and a
-checkpoint does not carry it, so the front end reinstalls it when its own
-state is restored.
-
-## The far end of a port: `output` and the ready line
-
-A port can have an **output**, a host file that stands in for whatever is on
-the cable, and a **device** — today the virtual ImageWriter — that hears what
-the guest sends, answers on the receiver and says whether it is ready. The
-machine says how a ready device's **handshake line** is wired into the chip.
-
-| Call | What it does |
-|---|---|
-| `scc_set_output(scc, ch, path)` | Opens (creates or truncates) `path` and streams into it every byte the guest writes to WR8 while the channel is in asynchronous mode (WR4 stop bits non-zero), flushed as it is written. `NULL` closes it. An open output counts as a ready device on the cable. SDLC frames are not written; they go to the frame sink. |
-| `scc_set_port_ready_line(scc, ch, pin, ready_level)` | Machine glue: which input a ready device drives, and at which level. The pin is driven "not ready" at once, "ready" while an output is open, and "not ready" again when it closes. A port not wired this way has no handshake an output touches. |
-| `scc_attach_port_device(scc, ch, dev, ctx)` | Plugs a device into the channel (`NULL` unplugs). Its `tx_byte` hears every byte the guest writes to WR8 in asynchronous mode, beside an output file if both are attached; `machine.serial.<ch>.device` names it. Towards a device a character takes its time on the line (below). |
-| `scc_port_device_ready(scc, ch, ready)` | The device is (not) ready: the wired ready line follows, as it follows an open output. A device starts not ready. |
+| `scc_set_output(scc, ch, path)` | Opens (creates or truncates) `path` and streams into it every byte the guest writes to WR8 while the channel is in asynchronous mode (WR4 stop bits non-zero), flushed as it is written. `NULL` closes it. An open output counts as a ready device on the cable, so the port's wired ready input goes to its ready level while it is open. SDLC frames are not written; they go to the frame sink. |
+| `scc_wire_port_ready(scc, ch, pin, ready_level, driven_empty)` | Machine glue, made when the machine is built: which input a ready device drives, and at which level. With nothing on the cable the input is not driven, unless `driven_empty` (then it reads not ready). The input follows an open output and the port peer's lines. |
+| `scc_set_port_peer(scc, peer, ctx)` | Joins the device at the far end of both ports' cables (a printer). Its `tx_byte` hears every byte the guest transmits on a port it is present on; `name` is what `machine.scc.<ch>.device` reports. Towards a device a character takes its time on the line (below). |
+| `scc_port_present_in(rx, present)` / `scc_port_ready_in(rx, ready)` | The peer's two lines per port (`rx` = `scc_port_rx(scc, ch)`): it is on this port's cable, and it takes data. The wired ready input follows `ready`. |
 | `scc_port_rx_byte(scc, ch, byte)` | Device to guest: the byte lands in the receive FIFO with Rx Character Available and the receive interrupt, as `receive()` delivers it (a full FIFO latches Rx Overrun). |
-| `scc_unwire_port_ready_line(scc, ch)` | Undoes `scc_set_port_ready_line`: the input is no longer driven and reads as not asserted. |
 | `scc_set_input_pin(scc, ch, pin, asserted)` | The primitive underneath: a level a device drives into `/DCD`, `/SYNC` or `/CTS`. RR0 reports it as the chip does, bit set when the active-low pin is asserted: DCD bit 3, SYNC bit 4, CTS bit 5. SYNC is reported only in asynchronous mode, where RR0 bit 4 is the pin; in the synchronous modes it is the receiver's hunt state. |
 
 Pin levels and the output are the cable's, not the chip's: they live
@@ -815,7 +833,7 @@ once: Tx Buffer Empty stays set and the transmit interrupt follows the
 write. Towards a device the character takes one character time (ten bits at
 the rate WR4 and the BRG give, 9600 baud when the clocks are unknown):
 Tx Buffer Empty and All Sent clear, and set again — with the transmit
-interrupt — when it has gone (scheduler event `scc.tx`). Without that a
+interrupt — when it has gone (scheduler event `tx` of the SCC object). Without that a
 driver that sends from its transmit interrupt never services the
 lower-priority External/Status interrupt mid-write, and so never sees a busy
 printer drop CTS until its whole buffer has gone.
@@ -868,7 +886,7 @@ a garbled boot look like clean output.
 late and an assertion against the text is missing bytes rather than merely
 failing. Assert it is zero alongside whatever you assert about the text.
 
-Before this pair, serial output could only be read by turning on the `scc` log
-category (`log.set scc 5`) and reassembling `wr8 ch=0 value=0x..` lines by
+Before this pair, serial output could only be read by raising the SCC's log
+class (`log.set class=z8530 level=5`) and reassembling `wr8 ch=0 value=0x..` lines by
 eye.  That still works and remains useful for watching a boot live; `sent()` is
 what turns the same text into a script assertion.

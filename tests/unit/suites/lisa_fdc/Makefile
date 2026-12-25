@@ -12,6 +12,8 @@ TEST_HARNESS := isolated
 # that belong to subsystems this isolated suite deliberately does not link.
 EXTRA_SRCS   := ../../../../src/machines/lisa/lisa_fdc.c \
                 ../../../../src/core/storage/image.c \
+                ../../../../src/core/storage/image_kind.c \
+                ../../../../src/core/platform_hooks.c \
                 ../../../../src/core/storage/image_wrap_sniff.c \
                 ../../../../src/core/storage/image_iso9660.c \
                 ../../../../src/core/storage/image_apm.c \

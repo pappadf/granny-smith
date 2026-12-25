@@ -8,10 +8,11 @@
 -- must name the machine "Power Macintosh 7100/66", ID 112 (main-window.png).
 --
 -- Three NuBus display cards ride along so the run also covers them: a
--- Macintosh Display Card 8*24 in slot $C, a Display Card 24AC in slot $D and
--- an 8*24 GC in slot $E, each with its monitor.  MacTest Pro offers
--- Expansion Card Tests for all three ("4*8/8*24 Display Card - slot $C",
--- "24AC Display Card - slot $D", "8*24GC Display Card - slot $E").
+-- Macintosh Display Card 8*24 in slot $B, a Display Card 24AC in slot $C and
+-- an 8*24 GC in slot $D (the three connectors), each with its monitor.
+-- MacTest Pro offers Expansion Card Tests for all three ("4*8/8*24 Display
+-- Card - slot $B", "24AC Display Card - slot $C", "8*24GC Display Card -
+-- slot $D").
 --
 -- Select All picks the ten tests: the three Expansion Card tests, Floppy
 -- Drive 1 Tests, Comprehensive Hardware Info, Logic Board Components (Power
@@ -29,7 +30,7 @@
 --     at the real part's pace: the test waits for two RTC ticks out of one
 --     4096-call budget.
 --   Expansion Card / 24AC -- the card's monitor-sense register answers a
---     longword read at its odd address $D8000D byte by byte, as the bus
+--     longword read at its odd address $C8000D byte by byte, as the bus
 --     splits it; read whole, the lines said "no monitor" and the card was
 --     not offered.
 --   The 8*24 at all -- Mac OS 8.1 polls its Stopwatch status with a
@@ -48,7 +49,7 @@ local mac = dofile("../lib/mac.lua")
 local cd = "../../data/apps/mactest_pro_ppc_dec_1998.iso"
 
 if mac.have_media(cd) then
-    machine.boot{model = "pm7100", ram = 32768, slots = "12=mdc_8_24;13=display_card_24ac;14=824gc", rom = vars.ROM}
+    machine.boot{model = "pm7100", ram = 32768, slots = "11=mdc_8_24;12=display_card_24ac;13=824gc", rom = vars.ROM}
     machine.board.amic.rtc.time = "2026-10-01T12:00:00"
     assert(machine.board.amic.scsi[0].bus.attach_cdrom(cd, 3), "attach the CD at SCSI id 3")
 

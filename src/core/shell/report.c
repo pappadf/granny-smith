@@ -12,10 +12,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-// `s`, cut to `max` bytes (0: whole), as a string value.
+// `s`, cut to at most `max` bytes (0: whole), as a string value.  The cut
+// backs up to a UTF-8 character boundary, so it never splits a sequence.
 static value_t str_cut(const char *s, size_t max) {
     if (!max || strlen(s) <= max)
         return val_str(s);
+    // Continuation bytes are 10xxxxxx: step back over them to a lead byte
+    while (max > 0 && ((unsigned char)s[max] & 0xC0) == 0x80)
+        max--;
     char *cut = strndup(s, max);
     value_t v = val_str(cut ? cut : "");
     free(cut);
@@ -54,6 +58,7 @@ void script_report_error(const char *file, int line, const char *msg, const char
     // only the shortened form fits (that record says `truncated`).
     file = file ? file : "";
     msg = msg ? msg : "";
+    text = text ? text : "";
     value_t full = error_fields(file, line, msg, text, 0);
     value_t reduced = error_fields(file, line, msg, text, 512);
     bool shortened = false;

@@ -10,7 +10,7 @@
 # directly (laserwriter_transport_direct.c); the browser build compiles
 # the ring transport (laserwriter_transport_ring.c) and links NO archive —
 # the interpreter runs in a Web Worker with its own non-threaded module,
-# which part 2B builds from the Emscripten archive named below.
+# which is built from the Emscripten archive named below.
 #
 # The library comes prebuilt from EfterScript's releases, pinned by
 # PLATEN_VERSION: every tag attaches a host archive, an Emscripten archive
@@ -89,9 +89,14 @@ $(PLATEN_LIB_WASM): scripts/fetch-platen.sh
 	scripts/fetch-platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_WASM)
 endif
 
-# What a Rust staticlib needs from the system on Linux, verbatim from
-# `cargo rustc -p platen --release -- --print native-static-libs`.
+# What a Rust staticlib needs from the system, as `cargo rustc -p platen
+# --release -- --print native-static-libs` lists it for the host: the Linux
+# list names libraries macOS does not have, so a Darwin link takes its own.
+ifeq ($(PLATEN_HOST_OS),Darwin)
+PLATEN_NATIVE_LIBS := -lSystem -lc -lm
+else
 PLATEN_NATIVE_LIBS := -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc
+endif
 # Rust compiles the Emscripten target with WebAssembly exceptions on (the
 # legacy form); the final link must enable them or the archive's exception
 # tag is undefined (EfterScript's embedding guide).

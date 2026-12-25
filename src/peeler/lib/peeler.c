@@ -89,12 +89,19 @@ static peel_file_list_t wrap_single_file(const uint8_t *src, size_t len, uint8_t
     return (peel_file_list_t){.files = files, .count = 1};
 }
 
+// A file's name holds an entry's whole path (C99 has no _Static_assert).
+typedef char peel_name_holds_path[sizeof(((peel_file_meta_t *)0)->name) >= sizeof(((peel_entry_t *)0)->path) ? 1 : -1];
+
 // Extract every file of an archive through the structure-first API: open,
 // then decode both forks of each entry that has a non-empty one.  Folders
 // and empty files are not files of the result, as they never were.
+// *opened (when given) says whether the archive opened at all: a failure
+// before that is a misdetection, not a damaged archive.
 static peel_file_list_t extract_archive_keyed(const char *format, const uint8_t *src, size_t len, const char *key,
-                                              peel_err_t **err) {
+                                              bool *opened, peel_err_t **err) {
     *err = NULL;
+    if (opened)
+        *opened = false;
     peel_source_t *s = key ? peel_source_memory_keyed(src, len, false, key) : peel_source_memory(src, len, false);
     if (!s) {
         *err = make_err("out of memory");
@@ -104,6 +111,8 @@ static peel_file_list_t extract_archive_keyed(const char *format, const uint8_t 
     peel_source_release(s);
     if (!a)
         return (peel_file_list_t){0};
+    if (opened)
+        *opened = true;
 
     int n = 0;
     for (int i = 0; i < peel_count(a); i++) {
@@ -127,11 +136,8 @@ static peel_file_list_t extract_archive_keyed(const char *format, const uint8_t 
         if (e->is_dir || (e->data_len == 0 && e->rsrc_len == 0))
             continue;
         peel_file_t *f = &list.files[list.count++];
-        size_t nl = strlen(e->path); // truncated to the file name's capacity, as it always was
-        if (nl > sizeof(f->meta.name) - 1)
-            nl = sizeof(f->meta.name) - 1;
-        memcpy(f->meta.name, e->path, nl);
-        f->meta.name[nl] = '\0';
+        // The name holds any entry path whole (peel_name_holds_path).
+        memcpy(f->meta.name, e->path, strlen(e->path) + 1);
         f->meta.mac_type = e->mac_type;
         f->meta.mac_creator = e->mac_creator;
         f->meta.finder_flags = e->finder_flags;
@@ -150,7 +156,7 @@ static peel_file_list_t extract_archive_keyed(const char *format, const uint8_t 
 
 // The same, for a buffer with no name of its own.
 static peel_file_list_t extract_archive(const char *format, const uint8_t *src, size_t len, peel_err_t **err) {
-    return extract_archive_keyed(format, src, len, NULL, err);
+    return extract_archive_keyed(format, src, len, NULL, NULL, err);
 }
 
 // ============================================================================
@@ -193,7 +199,6 @@ static peel_file_list_t peel_depth(const uint8_t *src, size_t len, const char *k
 // Recursively peel extracted files whose data forks contain recognized
 // formats.  This handles archives-inside-archives (e.g. .sit containing
 // a .sit.hqx file).
-// architecture.md § "Recursive Peeling"
 static peel_file_list_t recursive_peel_files(peel_file_list_t list, int depth, peel_err_t **err) {
     if (list.count == 0) {
         return list;
@@ -302,7 +307,7 @@ fail:
 }
 
 // Detect all layers, peel wrappers, then extract the archive.
-// architecture.md § "peel Implementation Sketch"
+// architecture.md § 1 "The buffer API"
 peel_file_list_t peel(const uint8_t *src, size_t len, peel_err_t **err) {
     return peel_depth(src, len, NULL, 0, err);
 }
@@ -361,8 +366,19 @@ static peel_file_list_t peel_depth(const uint8_t *src, size_t len, const char *k
             continue;
         }
 
-        // Terminal format — extract files and return
-        peel_file_list_t result = extract_archive(fmt->name, cur, cur_len, err);
+        // Terminal format — extract files and return.  Compact Pro's
+        // signature is two bytes: when its directory was too far in for
+        // detection to check and the archive does not even open, that was a
+        // misdetection, and the input falls through to the single-file wrap
+        // like unrecognised data.  The other formats' signatures are strong,
+        // so their open errors are reported.
+        bool opened = false;
+        peel_file_list_t result = extract_archive_keyed(fmt->name, cur, cur_len, NULL, &opened, err);
+        if (*err && !opened && strcmp(fmt->name, "cpt") == 0) {
+            peel_err_free(*err);
+            *err = NULL;
+            break;
+        }
         free(owned);
         free(prev_owned);
         if (*err) {
@@ -375,7 +391,7 @@ static peel_file_list_t peel_depth(const uint8_t *src, size_t len, const char *k
     // No archive found.  A peeled wrapper's payload is that wrapper's one
     // file: its name, Finder info and both forks.
     if (last_wrapper) {
-        peel_file_list_t one = extract_archive_keyed(last_wrapper->name, prev, prev_len, prev_key, err);
+        peel_file_list_t one = extract_archive_keyed(last_wrapper->name, prev, prev_len, prev_key, NULL, err);
         if (!*err && one.count == 1) {
             free(owned);
             free(prev_owned);

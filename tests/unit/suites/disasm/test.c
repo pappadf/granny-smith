@@ -235,6 +235,72 @@ TEST(disasm_full_ext_words) {
     ASSERT_TRUE(fail == 0);
 }
 
+// MOVEM with an empty register list prints no list, not the previous
+// MOVEM's; a long base displacement of $80000000 prints as -$80000000.
+TEST(movem_empty_list_and_int32_min_disp) {
+    char got[512];
+    uint16_t full[] = {0x48E7, 0xFFFE, 0, 0};
+    cpu_disasm(full, got);
+    ASSERT_TRUE(strstr(got, "D0-A6") != NULL);
+    uint16_t empty[] = {0x48E7, 0x0000, 0, 0};
+    cpu_disasm(empty, got);
+    ASSERT_TRUE(strstr(got, "D0") == NULL);
+    // MOVE.B $80000000(A0),D0 via a full extension word: BS=0 IS=1 BD.L
+    uint16_t neg[] = {0x1030, 0x0170, 0x8000, 0x0000};
+    cpu_disasm(neg, got);
+    ASSERT_TRUE(strstr(got, "-$80000000(A0)") != NULL);
+}
+
+// 68020+, FPU and PMMU encodings the 0x4E71-filled corpus cannot reach: the
+// long multiply/divide forms, FMOVECR, FPU immediates wider than a long,
+// FDBcc/PDBcc targets, CAS2's address registers, FSINCOS, the dynamic FMOVEM
+// list, the packed k-factor, the 68040 rounded opmodes, the FBcc predicate
+// names, MC68851 register-direct PMOVE and FC immediates, unknown PMMU words.
+static const struct full_ext_case cop_cases[] = {
+    {"MULU.L 32",         {0x4C01, 0x0000},                  2, 2, "MULU.L\tD1,D0"                  },
+    {"MULU.L 64",         {0x4C01, 0x0402},                  2, 2, "MULU.L\tD1,D2:D0"               },
+    {"MULS.L 32",         {0x4C01, 0x0800},                  2, 2, "MULS.L\tD1,D0"                  },
+    {"DIVU.L 32",         {0x4C41, 0x0000},                  2, 2, "DIVU.L\tD1,D0"                  },
+    {"DIVUL.L",           {0x4C41, 0x0002},                  2, 2, "DIVUL.L\tD1,D2:D0"              },
+    {"DIVS.L 64",         {0x4C41, 0x0C02},                  2, 2, "DIVS.L\tD1,D2:D0"               },
+    {"FMOVECR",           {0xF200, 0x5C00},                  2, 2, "FMOVECR\t#$00,FP0"              },
+    {"FPU class 001",     {0xF200, 0x2000},                  2, 2, "FPU\t$2000"                     },
+    {"FMOVE.D #imm",      {0xF23C, 0x5400, 0x3FF0, 0, 0, 0}, 6, 6, "FMOVE.D\t#$3FF0000000000000,FP0"},
+    {"FDBEQ",             {0xF248, 0x0001, 0x000C},          3, 3, "FDBEQ\tD0,*+$0010"              },
+    {"CAS2.W",            {0x0CFC, 0x8080, 0x90C1},          3, 3, "CAS2.W\tD0:D1,D2:D3,(A0):(A1)"  },
+    {"FSINCOS",           {0xF200, 0x0533},                  2, 2, "FSINCOS\tFP1,FP3:FP2"           },
+    {"FMOVEM dynamic",    {0xF227, 0xE800},                  2, 2, "FMOVEM.X\tD0,-(A7)"             },
+    {"FMOVE.P static k",  {0xF210, 0x6C03},                  2, 2, "FMOVE.P\tFP0,(A0){#3}"          },
+    {"FMOVE.P dynamic k", {0xF210, 0x7C10},                  2, 2, "FMOVE.P\tFP0,(A0){D1}"          },
+    {"FSMOVE",            {0xF200, 0x0440},                  2, 2, "FSMOVE\tFP1,FP0"                },
+    {"PMOVE D0,TC (851)", {0xF000, 0x4000},                  2, 2, "PMOVE\tD0,TC"                   },
+    {"PFLUSH #9 (851)",   {0xF000, 0x3099},                  2, 2, "PFLUSH\t#9,#4"                  },
+    {"unknown PMMU",      {0xF000, 0xE000},                  2, 2, "PMMU"                           },
+};
+
+TEST(disasm_coprocessor_and_long_forms) {
+    int fail = 0;
+    for (size_t i = 0; i < sizeof(cop_cases) / sizeof(cop_cases[0]); i++) {
+        const struct full_ext_case *c = &cop_cases[i];
+        uint16_t w[16] = {0};
+        for (int k = 0; k < c->n_words; k++)
+            w[k] = c->words[k];
+        char got[512] = {0};
+        int used = cpu_disasm(w, got);
+        if (used != c->expected_used || strcmp(got, c->expected) != 0) {
+            fprintf(stderr, "[disasm_cop] %s: expected used=%d '%s', got used=%d '%s'\n", c->desc, c->expected_used,
+                    c->expected, used, got);
+            fail = 1;
+        }
+    }
+    // FBcc predicate $1E is SNE
+    uint16_t fb[16] = {0xF29E, 0x0010};
+    char got[512] = {0};
+    cpu_disasm(fb, got);
+    ASSERT_TRUE(strstr(got, "FBSNE") != NULL && strstr(got, "SNEQ") == NULL);
+    ASSERT_TRUE(fail == 0);
+}
+
 // Every opcode, with eight extension-word patterns (all zeros, all ones and
 // six seeded random runs), fits the buffers the emulator and the disasm tool
 // split its text into: the mnemonic (before the tab) under 48 -- the longest
@@ -306,6 +372,8 @@ int main(void) {
 
     RUN(disasm_all);
     RUN(disasm_full_ext_words);
+    RUN(movem_empty_list_and_int32_min_disp);
+    RUN(disasm_coprocessor_and_long_forms);
     RUN(every_opcode_fits_its_buffers);
     RUN(atrap_table_sorted);
     RUN(mac_global_lookup);

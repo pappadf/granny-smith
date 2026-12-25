@@ -4,10 +4,8 @@
 // root.c
 // Defines the `emu` root class — the top-level introspection methods
 // (objects / attributes / methods / help / time) plus a few thin
-// wrappers (quit / echo) — and orchestrates the
-// install/uninstall of the cfg-scoped stubs that hang off it: the shell
-// namespace and its children here, and each subsystem's own nodes through
-// the install hooks it registers (root_register_install).
+// wrappers (quit / echo) — and root_init, which creates the root and
+// attaches the process singletons that hang off it directly.
 
 #include "root.h"
 #include "out.h"
@@ -16,19 +14,15 @@
 #include <string.h>
 #include <time.h>
 
-#include "alias.h"
-#include "commands.h"
-#include "gs_assert.h"
-#include "log.h"
 #include "object.h"
 #include "platform_hooks.h"
 #include "ppc_jit.h"
 #include "predecode.h"
 #include "shell.h"
-#include "status.h"
-#include "system.h"
 #include "usage.h"
 #include "value.h"
+#include "value_format.h"
+#include "vbuf.h"
 
 // === Introspection root methods =============================================
 // `objects`, `attributes`, `methods`, `help`, `time`. Each accepts an
@@ -77,12 +71,8 @@ static DEF_METHOD(method_root_methods) {
 // doc and member lists.  The same text shell.usage returns.
 static DEF_METHOD(method_root_help) {
     const char *path = (argc >= 1 && argv[0].s) ? argv[0].s : "";
-    value_t v = object_usage_text(path);
-    if (v.kind == VK_ERROR) {
-        value_free(&v);
-        return val_err("help: path did not resolve");
-    }
-    return v;
+    // usage's own error says what is wrong ("names no object right now")
+    return object_usage_text(path);
 }
 
 // `find{class=, role=, root=}` — every object under `root` (the whole tree
@@ -104,18 +94,9 @@ static bool find_visit(struct object *o, const member_t *via, const char *path, 
     const class_desc_t *c = object_class(o);
     bool hit = c && ((a->cls && c->name && strcmp(c->name, a->cls) == 0) ||
                      (a->role && c->role && strcmp(c->role, a->role) == 0));
-    if (hit && !a->oom) {
-        if (a->n == a->cap) {
-            size_t cap = a->cap ? a->cap * 2 : 16;
-            value_t *t = realloc(a->items, cap * sizeof *t);
-            if (!t) {
-                a->oom = true;
-                return false;
-            }
-            a->items = t;
-            a->cap = cap;
-        }
-        a->items[a->n++] = val_obj(o);
+    if (hit && !a->oom && !val_list_push(&a->items, &a->n, &a->cap, val_obj(o))) {
+        a->oom = true;
+        return false;
     }
     return true;
 }
@@ -174,41 +155,22 @@ static DEF_METHOD(method_root_quit) {
     return val_none();
 }
 
-// `echo(...)` — print arguments separated by spaces. Mirrors the
-// classic `echo` shell command so test scripts can write the result
-// of a `$(...)` expression to stdout without going through any
-// detour. Its one declared slot is an any-kind rest, so it takes any
-// number of arguments (up to OBJ_VALIDATE_MAX_ARGS). Returns nothing: the
-// printed line is the whole answer.
+// `echo(...)` — print arguments separated by spaces, each as `${...}`
+// renders it (value_format, VFMT_TEXT): one renderer for every kind.  In a
+// script or at the terminal `echo` is the Lua global (gs_lua.c); this method
+// is what object_eval("echo", ...) reaches.  Its one declared slot is an
+// any-kind rest, so it takes any number of arguments (up to
+// OBJ_VALIDATE_MAX_ARGS).  Returns nothing: the printed line is the answer.
 static DEF_METHOD(method_root_echo) {
+    vbuf_t b = {0};
     for (int i = 0; i < argc; i++) {
         if (i > 0)
-            out_putc(' ');
-        switch (argv[i].kind) {
-        case VK_STRING:
-            out_puts(argv[i].s ? argv[i].s : "");
-            break;
-        case VK_BOOL:
-            out_puts(argv[i].b ? "true" : "false");
-            break;
-        case VK_INT:
-            out_printf("%lld", (long long)argv[i].i);
-            break;
-        case VK_UINT:
-            out_printf("%llu", (unsigned long long)argv[i].u);
-            break;
-        case VK_FLOAT:
-            out_printf("%g", argv[i].f);
-            break;
-        default:
-            // Fall back to a path-form-style label for the kinds we
-            // don't usually echo (VK_OBJECT, VK_LIST). Keeps output
-            // deterministic for diff-based regression tests.
-            out_puts("<?>");
-            break;
-        }
+            vbuf_append(&b, " ", 1);
+        value_format(&argv[i], VFMT_TEXT, &b);
     }
+    out_puts(b.p ? b.p : "");
     out_putc('\n');
+    vbuf_free(&b);
     return val_none();
 }
 
@@ -245,37 +207,37 @@ static const member_t emu_root_members[] = {
     {.kind = MK_METHOD,
      .name = "find",
      .doc = "The objects of a class, or whose class carries a role, in tree order",
-     .method = {.args = root_find_args, .nargs = 3, .result = VK_LIST, .fn = method_root_find}      },
+     .method = {METHOD_ARGS(root_find_args), .result = VK_LIST, .fn = method_root_find}      },
     {.kind = MK_METHOD,
      .name = "objects",
      .doc = "List child object names at the given path (or root)",
-     .method = {.args = root_path_args, .nargs = 1, .result = VK_LIST, .fn = method_root_objects}   },
+     .method = {METHOD_ARGS(root_path_args), .result = VK_LIST, .fn = method_root_objects}   },
     {.kind = MK_METHOD,
      .name = "attributes",
      .doc = "List attribute names of the resolved object's class",
-     .method = {.args = root_path_args, .nargs = 1, .result = VK_LIST, .fn = method_root_attributes}},
+     .method = {METHOD_ARGS(root_path_args), .result = VK_LIST, .fn = method_root_attributes}},
     {.kind = MK_METHOD,
      .name = "methods",
      .doc = "List method names of the resolved object's class",
-     .method = {.args = root_path_args, .nargs = 1, .result = VK_LIST, .fn = method_root_methods}   },
+     .method = {METHOD_ARGS(root_path_args), .result = VK_LIST, .fn = method_root_methods}   },
     {.kind = MK_METHOD,
      .name = "help",
      .doc = "Usage text of a path: signature, arguments, type, value, doc",
-     .method = {.args = root_help_args, .nargs = 1, .result = VK_STRING, .fn = method_root_help}    },
+     .method = {METHOD_ARGS(root_help_args), .result = VK_STRING, .fn = method_root_help}    },
     {.kind = MK_METHOD,
      .name = "time",
      .doc = "Wall-clock seconds since the Unix epoch",
-     .method = {.args = NULL, .nargs = 0, .result = VK_UINT, .fn = method_root_time}                },
+     .method = {.args = NULL, .nargs = 0, .result = VK_UINT, .fn = method_root_time}         },
     {.kind = MK_METHOD,
      .name = "quit",
      .doc = "Exit the emulator (headless; the browser page owns its own lifecycle and refuses)",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = method_root_quit}                },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = method_root_quit}         },
     // `assert` is Lua's own (a script's assert(cond, message)); the former
     // root method is gone.
     {.kind = MK_METHOD,
      .name = "echo",
      .doc = "Print arguments separated by spaces (final newline appended)",
-     .method = {.args = root_echo_args, .nargs = 1, .result = VK_NONE, .fn = method_root_echo}      },
+     .method = {METHOD_ARGS(root_echo_args), .result = VK_NONE, .fn = method_root_echo}      },
 };
 
 static const class_desc_t emu_root_class = {

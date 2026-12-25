@@ -31,29 +31,7 @@ static const gossamer_board_desc_t pmg3dt_board = {
 const hw_profile_t machine_pmg3dt = {
     .name = "Power Macintosh G3 Desktop",
     .id = "pmg3dt",
-
-    .cpu_model = CPU_MODEL_PPC750,
     .freq = 267280000, // bus x 4
-    .mmu_kind = MMU_PPC_604, // the architected split-BAT MMU (MPC750UM §5)
-
-    .address_bits = 32,
-    .ram_default = 0x4000000, // 64 MB (a typical well-equipped machine)
-    .ram_max = 0x30000000, // 768 MB: three 256 MB DIMMs
-    .rom_size = 0x400000, // 4 MB ($78F57389 / $79D68D63)
-
-    .ram_options = gossamer_ram_options_kb,
-    .storage = gossamer_storage,
-    .default_storage = gossamer_default_storage,
-    .appletalk = true,
-    .builtin_video = &gossamer_builtin_video,
-    .cdrom_drive = &scsi_cd_drive_applecd_sc_plus,
-    .floppy_slots = mac_floppy_slots_1hd,
-    .floppy_path = "machine.board.grackle.heathrow.floppy",
-
-    .pci_slots = gossamer_pci_slots,
-    .pci_bus_places = gossamer_pci_bus_places,
-
-    .family = &gossamer_family,
-    .of_nvram_check = of_nvram_check_g3,
+    GOSSAMER_PROFILE_COMMON,
     .board = &pmg3dt_board,
 };

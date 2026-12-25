@@ -1010,7 +1010,7 @@ for a hung guest.
 | AppleTalk | `atalk_asp` | `open`, `close`, `cmd` … `reply`, `tickle`, `attention` (3) |
 | AppleTalk | `atalk_afp` | `call` … `done` (3) |
 | Printers | `imagewriter` | `job_begin` … `job_end` (3) |
-| Printers | `atalk_printer` (the LaserWriter) | `job_begin` … `job_end` (3) |
+| Printers | `atalk_printer` (the LaserWriter) | `job_begin` … `job_end` (3), in a build with the PostScript interpreter (`PLATEN=1`); the default headless build lists the class with no events |
 | You | `host_mouse` | `mouse` (2: a button, where the pointer is), `move` (3: each pointer move) |
 | You | `host_keyboard` | `key` (2: its name, down or up) |
 | Video | `screen` | `frame` (3) |

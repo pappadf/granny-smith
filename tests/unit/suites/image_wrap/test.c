@@ -424,6 +424,21 @@ TEST(test_wrap_volume_keeps_boot_fields) {
     free(disk);
 }
 
+// A volume of 4 GiB or more is not wrapped: the driver bounds requests by
+// the partition's byte size in 32 bits, which would wrap.
+TEST(test_wrap_refuses_4gib_volumes) {
+    image_t img;
+    memset(&img, 0, sizeof img);
+    img.block_size = BLK;
+    img.raw_size = (uint64_t)0x900000 * BLK;
+    image_wrap_params_t p = {.kind = IMAGE_WRAP_BARE, .base = 0, .volume_blocks = 0x800000};
+    ASSERT_EQ_INT(-1, image_wrap_apply(&img, &p));
+    ASSERT_TRUE(img.wrap_prefix == NULL);
+    p.volume_blocks = IMAGE_WRAP_MAX_VOLUME_BLOCKS;
+    ASSERT_EQ_INT(0, image_wrap_apply(&img, &p));
+    free(img.wrap_prefix);
+}
+
 int main(void) {
     RUN(test_ddm_names_one_68k_driver);
     RUN(test_partition_map_parses_to_three_entries);
@@ -438,6 +453,7 @@ int main(void) {
     RUN(test_extended_blocks_driverless);
     RUN(test_boot_fields_are_carried);
     RUN(test_wrap_volume_keeps_boot_fields);
+    RUN(test_wrap_refuses_4gib_volumes);
     fprintf(stderr, "All image_wrap tests passed\n");
     return 0;
 }

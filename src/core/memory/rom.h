@@ -145,6 +145,16 @@ int rom_probe_file(const char *path, rom_file_info_t *out);
 // `quiet`.
 uint8_t *rom_read_file(const char *path, size_t *out_size, bool quiet);
 
+// The one reader for every ROM-like file -- the main ROM, a PCI option ROM,
+// a NuBus declaration ROM: the whole data fork of `path`, through the VFS
+// (so an archive member or a file inside a disk image as well as a host
+// file), into a fresh buffer of at most `cap` bytes the caller frees.  0, or
+// a negative errno: -EFBIG when the file is larger than `cap`.  `*out_size`
+// is the file's size whenever it could be opened (also on -EFBIG), so a
+// caller can tell "too big" from "unreadable"; an empty file reads as
+// size 0 with *out NULL.
+int rom_file_read(const char *path, size_t cap, uint8_t **out, size_t *out_size);
+
 void rom_init(void);
 
 #endif // ROM_H

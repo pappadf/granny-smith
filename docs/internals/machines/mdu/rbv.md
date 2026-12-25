@@ -1,13 +1,13 @@
 # RBV — RAM-Based Video chip
 
-The **RBV** ("RAM-Based Video", Apple part 344S1019) is the combined
-video-control + interrupt-aggregation ASIC used by the Macintosh IIci
-(and, in its *V8* variant, the IIsi / LC family). In Granny Smith it is
+The **RBV** ("RAM-Based Video", Apple part 343S1019) is the combined
+video-control + interrupt-aggregation ASIC used by the Macintosh IIci and
+the IIsi (the LC family's V8 is a different part). In Granny Smith it is
 implemented as a flat peripheral module:
 [src/machines/mdu/rbv.c](../../../../src/machines/mdu/rbv.c) /
 [rbv.h](../../../../src/machines/mdu/rbv.h). Hardware reference:
 [rbv.md](../../../reference/machines/mdu/rbv.md) (register file §2,
-the V8 variant §1.5).
+the IIsi and the V8 §1.5).
 
 On the IIci the RBV **replaces the VIA2** of the IIcx-family machines: it
 lives at physical `$50F26000`, aggregates the slot / SCSI / sound
@@ -16,7 +16,7 @@ soft-power-off and external-cache control bits, and carries the built-in
 video's monitor-sense + depth register. The framebuffer (the bottom of
 Bank A in main RAM) is scanned out by the
 [builtin_rbv_video](../../../../src/machines/mdu/builtin_rbv_video.c)
-NuBus pseudo-card through a Bt450 VDAC at `$50F24000`; the RBV only holds the
+NuBus pseudo-card through a Bt478 VDAC at `$50F24000`; the RBV only holds the
 depth/monitor register (`RvMonP`) and the slot-0 video VBL interrupt
 (`RvIRQ0`).
 
@@ -58,7 +58,8 @@ IIci kernel spun in its handler on the built-in video's VBL (`RvIRQ0`).
 2. **Built-in video VBL.** The video card asserts `RvIRQ0` (slot 0) once
    per frame; the boot ROM polls `RvSInt` bit 6 for it during video init
    and the OS VBL manager runs off it. `RvSInt` reads clear the `RvIRQ0`
-   bit (clear-on-read VBL flag — one pulse per frame); NuBus slot bits
+   bit (clear-on-read VBL flag — one pulse per frame); on the V8 variant a
+   write of `$40` to the slot register also clears it ([v8.md](../v8/v8.md)); NuBus slot bits
    (0-5) are level and not cleared on read.
 3. **Soft power-off.** Writing 0 to `RvPowerOff` (`RvDataB` bit 2) pulses
    `rbv_power_off`, which the board connects to the machine's power-off
@@ -142,8 +143,9 @@ void rbv_set_snd_irq(rbv_t *rbv, bool active);   // RvSndIRQ
 The outputs are connections (`line_t`, `pulse_t`) the board connects in
 its family's connect (`rbv_board_connect`, `mdu_connect`).
 
-The `RBV_VARIANT_V8_IISI` superset (register file identical in size and
-layout; a few bit names and the companion VDAC — Bt450 vs Bt478 — differ)
+The `RBV_VARIANT_V8_IISI` variant (the IIsi's RBV — the variant's name is
+historical; Apple names the IIsi's part RBV, and the V8 is the LC's; the
+register file is identical in size and layout and a few bit names differ)
 is carried by the IIsi ([iisi.c](../../../../src/machines/mdu/iisi.c));
 the variant gates naming/inspection and any V8-only side effects.
 

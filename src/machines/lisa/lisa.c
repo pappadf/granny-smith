@@ -60,15 +60,6 @@
 
 LOG_CLASS(lisa_board);
 
-// The two 6522 VIAs' decode: the Lisa wires RS3..RS0 to A4..A1 for VIA1
-// (stride 2) and A6..A3 for VIA2 (stride 8).  The board decodes the register
-// and calls the chip by register number.
-typedef struct lisa_via_port {
-    via_t *via; // the VIA instance
-    uint32_t reg_shift; // offset >> reg_shift = register number (1 for VIA1, 3 for VIA2)
-    bool esync; // each access waits for the next E boundary (lisa_board_desc_t.via_esync)
-} lisa_via_port_t;
-
 // The board (machine.board, class lisa_board): the board logic's own state --
 // the input latches it acts on, its I/O decode of each chip -- and the chips
 // it decodes and drives, its peers: its own children (the MMU and the video)
@@ -91,8 +82,13 @@ typedef struct lisa_state {
     bool l1_via2; // VIA2 IRQ line currently asserted
     bool l1_vbl; // video vertical-retrace interrupt currently asserted
     bool l1_floppy; // floppy FDIR (RWTS-complete / disk-insert / eject) asserted
-    lisa_via_port_t via1_map; // VIA1 (keyboard / COPS), base $00DD81, stride 2
-    lisa_via_port_t via2_map; // VIA2 (parallel disk / contrast), $D800-$D9FF window, stride 8
+    // The two 6522 VIAs' decode: the Lisa wires RS3..RS0 to A4..A1 for VIA1
+    // (stride 2) and A6..A3 for VIA2 (stride 8).  Each is one register row;
+    // whether an access waits for the next E boundary is the board's
+    // (lisa_board_desc_t.via_esync), so the rows are built with the board.
+    board_io_range_t via1_rows[2], via2_rows[2];
+    board_io_row_dev_t via1_map; // VIA1 (keyboard / COPS), base $00DD81, through lisa_via1_port
+    board_io_row_dev_t via2_map; // VIA2 (parallel disk / contrast), $D800-$D9FF window
     board_io_row_dev_t scc_decode; // the SCC's chip select: A/B on A1, D/C on A2, wide cycles open bus
     struct lisa_video *video; // the built-in video (machine.board.display)
     // Which keys the host holds down, by ADB raw code.  A repeated down (a
@@ -345,6 +341,15 @@ static void lisa_nmi_off(void *source, uint64_t data) {
     lisa_update_ipl(((lisa_state_t *)source)->cfg, 7, false);
 }
 
+// The COPS's keyboard-reset NMI (the programmed NMI key): the same
+// one-shot level-7 pulse.
+static void lisa_cops_nmi(void *rx, uint32_t word) {
+    (void)word;
+    lisa_state_t *ls = rx;
+    lisa_update_ipl(ls->cfg, 7, true);
+    scheduler_new_cpu_event(ls->cfg->scheduler, ls->ev_nmi_off, 0, 40, 0);
+}
+
 // MMU parity-error callback → CPU level-7 NMI (one-shot via scheduled clear).
 // This and the receivers below are the board's: their context is the board.
 static void lisa_parity_nmi(void *ctx, bool active) {
@@ -362,47 +367,29 @@ static void lisa_parity_nmi(void *ctx, bool active) {
 // VIA address-stride adapters + callbacks
 // ============================================================
 
-static uint8_t lisa_via_read8(void *dev, uint32_t off) {
-    lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    if (p->esync)
-        memory_io_esync_penalty(); // a VMA cycle: stall to the next E boundary
-    return via_reg_read(p->via, (off >> p->reg_shift) & 15, false);
+// VIA1 as the board sees it: the VIA's register port, plus the two COPS
+// signals the board carries.  CRDY (PB6) is sampled when the host reads port
+// B (it is a square wave of CPU time, cops_crdy_level), and an access that
+// clears IFR CA1 -- the host reading or writing ORA, or writing IFR -- tells
+// the COPS its byte was taken.
+static uint8_t lisa_via1_reg_read(void *chip, unsigned reg, bool peek) {
+    lisa_state_t *ls = chip;
+    if (reg == 0)
+        via_input(ls->via1, 1, 6, cops_crdy_level(ls->cops));
+    bool unread = (via_get_ifr(ls->via1) & 0x02) != 0;
+    uint8_t v = via_reg_port.read(ls->via1, reg, peek);
+    if (unread && !(via_get_ifr(ls->via1) & 0x02))
+        cops_host_taken(ls->cops);
+    return v;
 }
-// An inspection (lisa_mmu's I/O peek path): no E-clock stall, no side effects.
-static uint8_t lisa_via_peek8(void *dev, uint32_t off) {
-    lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    return via_reg_read(p->via, (off >> p->reg_shift) & 15, true);
+static void lisa_via1_reg_write(void *chip, unsigned reg, uint8_t value) {
+    lisa_state_t *ls = chip;
+    bool unread = (via_get_ifr(ls->via1) & 0x02) != 0;
+    via_reg_port.write(ls->via1, reg, value);
+    if (unread && !(via_get_ifr(ls->via1) & 0x02))
+        cops_host_taken(ls->cops);
 }
-static void lisa_via_write8(void *dev, uint32_t off, uint8_t v) {
-    lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    if (p->esync)
-        memory_io_esync_penalty(); // a VMA cycle: stall to the next E boundary
-    via_reg_write(p->via, (off >> p->reg_shift) & 15, v);
-}
-// The Lisa addresses its VIAs with byte accesses on odd addresses; word/long
-// forms just defer to the byte register so an unexpected wide access is safe.
-static uint16_t lisa_via_read16(void *dev, uint32_t off) {
-    return lisa_via_read8(dev, off);
-}
-static uint32_t lisa_via_read32(void *dev, uint32_t off) {
-    return lisa_via_read8(dev, off);
-}
-static void lisa_via_write16(void *dev, uint32_t off, uint16_t v) {
-    lisa_via_write8(dev, off, (uint8_t)v);
-}
-static void lisa_via_write32(void *dev, uint32_t off, uint32_t v) {
-    lisa_via_write8(dev, off, (uint8_t)v);
-}
-
-static const memory_interface_t lisa_via_iface = {
-    .read_uint8 = lisa_via_read8,
-    .read_uint16 = lisa_via_read16,
-    .read_uint32 = lisa_via_read32,
-    .write_uint8 = lisa_via_write8,
-    .write_uint16 = lisa_via_write16,
-    .write_uint32 = lisa_via_write32,
-    .peek_uint8 = lisa_via_peek8,
-};
+static const reg_port8_t lisa_via1_port = {.read = lisa_via1_reg_read, .write = lisa_via1_reg_write};
 
 // The SCC's chip select, $D000-$D3FF: only A1 (A/B) and A2 (D/C) reach the
 // chip, on every byte lane; a wide cycle reads open bus.
@@ -472,14 +459,11 @@ static const cops_host_ops_t lisa_cops_host = {.present = lisa_cops_present, .un
 // Recompute the true levels — driven pins reflect the output latch, undriven
 // pins read high — so CMD/ is only "asserted" when actively driven low (i.e.
 // after PROINIT makes PB4 an output), not during early VIA2 setup.
+// `value` is the pins' level: the port is connected with every pin pulled
+// up, so an undriven pin reads high.
 static void lisa_via2_pb(void *ctx, uint8_t value, uint8_t changed) {
-    (void)value;
     (void)changed;
-    lisa_state_t *ls = ctx;
-    uint8_t dir = via_port_direction(ls->via2, 1);
-    uint8_t out = via_port_output(ls->via2, 1);
-    uint8_t level = (uint8_t)((out & dir) | ~dir); // undriven pins pull high
-    lisa_profile_portb(ls->profile, level);
+    lisa_profile_portb(((lisa_state_t *)ctx)->profile, value);
 }
 static void lisa_via_shift_out(void *ctx, uint32_t byte) {
     (void)ctx;
@@ -511,7 +495,7 @@ static const via_strobed_port_ops_t lisa_profile_port = {.read = lisa_profile_po
 // and the idle BSY level.  Called after any attach/detach (with no disk, the
 // lines are VIA2's idle-high power-on levels).
 static void lisa_profile_update_lines(lisa_state_t *ls) {
-    bool connected = lisa_profile_connected(ls->profile);
+    bool connected = lisa_profile_attached(ls->profile);
     via_input(ls->via2, 1, 0, !connected); // PB0 = OCD/ (0 = connected)
     lisa_profile_bsy_in(ls, false); // idle: not busy
 }
@@ -706,7 +690,7 @@ static void lisa_fd_node_hold(void *dev, unsigned slot, image_t *img) {
         lisa_fdc_hold(fd->fdc, img);
 }
 
-static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image, .hold = lisa_fd_node_hold};
+static const image_node_ops_t lisa_fd_image_ops = {.hold = lisa_fd_node_hold};
 
 // `image` child of the drive: present only when loaded.
 static struct object *lisa_fd_image_lookup(struct object *self, const char *name) {
@@ -1004,7 +988,7 @@ static void lisa_hd_node_hold(void *dev, unsigned slot, image_t *img) {
         lisa_profile_hold(hd->profile, img);
 }
 
-static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image, .hold = lisa_hd_node_hold};
+static const image_node_ops_t lisa_hd_image_ops = {.hold = lisa_hd_node_hold};
 
 // `image` child of machine.disk: present only when loaded.
 static struct object *lisa_hd_image_lookup(struct object *self, const char *name) {
@@ -1252,7 +1236,7 @@ static DEF_METHOD(lisa_power_off) {
     return val_none();
 }
 
-// The COPS dropped the ON line (cops_set_power_off_handler): the machine is
+// The COPS dropped the ON line (cops_power_off, a pulse): the machine is
 // off.  The CPU executes nothing more, the run in progress ends, and the page
 // hears of it (a `power` state event), as a real Lisa goes dark and silent.
 // RAM, parameter memory and media stay as they are, for the next power-on.
@@ -1387,20 +1371,17 @@ static const class_desc_t lisa_board_class = {
     .life = &lisa_board_life,
 };
 
-// The COPS's block: its response FIFO, clock and command state.  Its
-// power-on starts the free-running CRDY toggle (cops_power_on), which a
-// power cycle of the machine leaves running: the COPS is on standby power.
+// The COPS's block: its response FIFO, clock and command state.  The COPS
+// is on standby power, so a power cycle of the machine leaves it running.
 static void lisa_cops_life_save(void *self, checkpoint_t *cp) {
     cops_checkpoint((cops_t *)self, cp);
 }
 static void lisa_cops_life_load(void *self, checkpoint_t *cp) {
     cops_load((cops_t *)self, cp);
 }
-// Power-on: the free-running CRDY toggle, and the supply is on again after
-// a soft power-off.
+// Power-on: the supply is on again after a soft power-off.
 static void lisa_cops_life_power_on(void *self) {
     cops_t *c = self;
-    cops_power_on(c);
     if (cops_powered_off(c)) {
         cops_power_restored(c); // the supply is on again
         event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"on\"}");
@@ -1496,7 +1477,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // PCLK is 4 MHz; a 3.6864 MHz oscillator drives channel B's RTxC (the
     // model has one RTxC for both channels; nothing drives RTxCA)
     object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 4000000, .rtxc_hz = 3686400});
-    machine_serial_children(e, true);
+    machine_serial_children(e);
     // The board's logic, and on it the segment MMU that decodes every access
     object_emit_child(e, "board", &lisa_board_class, NULL);
     object_emit_child_at(e, "board", "mmu", &lisa_mmu_class, &(lisa_mmu_params_t){.ram_high = board->ram_high});
@@ -1550,10 +1531,28 @@ static void lisa_setup(struct object *self, config_t *cfg) {
     // ProFile is never detected.  The &15 register decode makes the two aliases
     // identical, so widening the window leaves the existing $D9xx accesses
     // unchanged.
-    ls->via1_map = (lisa_via_port_t){.via = ls->via1, .reg_shift = 1, .esync = board->via_esync};
-    ls->via2_map = (lisa_via_port_t){.via = ls->via2, .reg_shift = 3, .esync = board->via_esync};
-    lisa_mmu_map_io(ls->mmu, 0xDD81, 16 * 2, &lisa_via_iface, &ls->via1_map);
-    lisa_mmu_map_io(ls->mmu, board->via2_base, board->via2_len, &lisa_via_iface, &ls->via2_map);
+    ls->via1_rows[0] = (board_io_range_t){.base = 0,
+                                          .end = 16 * 2,
+                                          .device = BOARD_DEV_VIA1,
+                                          .xform = BOARD_IO_REG,
+                                          .debug_name = "via1",
+                                          .esync = board->via_esync,
+                                          .reg_shift = 1,
+                                          .reg_mask = 15};
+    ls->via2_rows[0] = (board_io_range_t){.base = 0,
+                                          .end = board->via2_len,
+                                          .device = BOARD_DEV_VIA2,
+                                          .xform = BOARD_IO_REG,
+                                          .debug_name = "via2",
+                                          .esync = board->via_esync,
+                                          .reg_shift = 3,
+                                          .reg_mask = 15};
+    ls->via1_map = (board_io_row_dev_t){
+        .rows = ls->via1_rows, .mirror = ~0u, .port = &lisa_via1_port, .chip = ls, .unmapped_read = 0xFF};
+    ls->via2_map = (board_io_row_dev_t){
+        .rows = ls->via2_rows, .mirror = ~0u, .port = &via_reg_port, .chip = ls->via2, .unmapped_read = 0xFF};
+    lisa_mmu_map_io(ls->mmu, 0xDD81, 16 * 2, &board_io_row_iface, &ls->via1_map);
+    lisa_mmu_map_io(ls->mmu, board->via2_base, board->via2_len, &board_io_row_iface, &ls->via2_map);
 
     // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A: its
     // connections are the board's connect's (lisa_connect); its power-on
@@ -1626,7 +1625,8 @@ static void lisa_vbl(void *rx, uint32_t word);
 static void lisa_connect(struct object *self, config_t *cfg) {
     lisa_setup(self, cfg); // the family root keeps no state of its own
     lisa_state_t *ls = machine_built_child(cfg, self, "board");
-    port8_connect(via_port(ls->via1, 1), lisa_via1_pb, ls, via_port(ls->via1, 1)->pull);
+    // Every VIA pin is pulled up: an undriven pin reads high.
+    port8_connect(via_port(ls->via1, 1), lisa_via1_pb, ls, 0xFF);
     pulse_connect(via_sr_out(ls->via1), lisa_via_shift_out, ls);
     line_connect(via_irq(ls->via1), lisa_via1_irq, ls, NULL);
     // Port B's lines to the ProFile are open-collector and pulled up: an
@@ -1640,16 +1640,16 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     line_connect(lisa_mmu_nmi(ls->mmu), lisa_parity_nmi, ls, NULL);
     pulse_connect(lisa_mmu_vbl_ack(ls->mmu), lisa_vbl_ack, ls);
 
-    // The COPS on VIA1: CRDY on PB6 (the pin's power-on level is VIA1's
-    // parameter, the level the COPS's power-on starts from), the response
-    // bytes on port A with CA1, and the command jam -- a written pulse, not a
-    // level: the COPS latches a command on every write that drives port A
-    // whole, the same byte twice included.  The OS switching the supply off
-    // powers the machine down.
-    via_connect_pin(cops_crdy(ls->cops), ls->via1, 1, 6);
+    // The COPS on VIA1: CRDY on PB6 (sampled by the board's VIA1 decode,
+    // lisa_via1_port), the response bytes on port A with CA1, and the command
+    // jam -- a written pulse, not a level: the COPS latches a command on
+    // every write that drives port A whole, the same byte twice included.
+    // The OS switching the supply off powers the machine down; the
+    // programmed NMI key raises the level-7 NMI.
     *cops_host(ls->cops) = (cops_host_t){.ops = &lisa_cops_host, .peer = ls->via1};
     port8_connect_written(via_port(ls->via1, 0), cops_via_written, ls->cops);
     pulse_connect(cops_power_off(ls->cops), lisa_power_down, ls);
+    pulse_connect(cops_nmi(ls->cops), lisa_cops_nmi, ls);
     // The floppy controller's FDIR: VIA1 PB4 and the level-1 interrupt
     line_connect(lisa_fdc_fdir(ls->fdc), lisa_fdir_in, ls, NULL);
     // The ProFile on VIA2: port A its strobed data port, BSY back to PB1/CA1
@@ -1827,11 +1827,10 @@ const hw_profile_t machine_lisa = {
 };
 
 // Macintosh XL: the same Lisa 2 hardware sold with the "3A" boot ROM and the
-// screen-mod (square-pixel) kit, running MacWorks XL.  For the emulator it is
-// the Lisa 2 profile with a different ROM-compatibility id and name — the chip
-// models, callbacks, and 720×364 framebuffer are identical (the square-pixel
-// kit only changes the dot clock, which a frame-accurate model ignores).
-// See docs/reference/machines/lisa/lisa.md §1.1.
+// screen-mod (square-pixel) kit, running MacWorks XL.  The chip models are
+// the Lisa 2's; the board differs (macxl_board): the kit's 608×431
+// square-pixel raster, the VIA2 decode, the floppy controller's ROM id and
+// the VIA timing.  See docs/reference/machines/lisa/lisa.md §1.1.
 const hw_profile_t machine_macxl = {
     .name = "Macintosh XL",
     .id = "macxl",

@@ -6,6 +6,7 @@
 // afp_applog.h).
 
 #include "afp_applog.h"
+#include "afp_limits.h"
 #include "codec.h"
 #include "common.h"
 
@@ -19,10 +20,6 @@
 #include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 LOG_USE_CLASS(atalk_afp);
 

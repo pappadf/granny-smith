@@ -38,6 +38,7 @@
 #include "value.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_CLASS(ans_gbus);
@@ -86,7 +87,7 @@ uint32_t tnt_gbus_boxid_bits(const tnt_gbus_t *g) {
 // boards' and nothing on this machine is documented to drive it, so it
 // idles high like every other undriven line on the register.
 static uint16_t breg2_value(const tnt_gbus_t *g) {
-    return (uint16_t)(0xFFFFu & ~(g ? g->env_faults : 0u));
+    return (uint16_t)(0xFFFFu & ~g->env_faults);
 }
 
 // ============================================================
@@ -113,12 +114,12 @@ static void eprom_fill(tnt_gbus_t *g) {
         xsum ^= mac[i];
     }
     g->eprom[6] = 0xAAu; // $60: normal bit ordering
-    g->eprom[7] = (uint8_t)~xsum; // $70: inverted-XOR checksum
     g->eprom[14] = 0x55u; // $E0: reverse bit ordering
-    // The inverted copy's checksum: XOR over six inverted bytes equals the
-    // XOR over the originals (an even number of inversions cancels), so the
-    // two checksum cells necessarily agree.
-    g->eprom[15] = (uint8_t)~xsum;
+    // Each checksum covers the seven bytes above it: $70 is the XOR of the
+    // address and $AA, inverted; $F0 is the XOR of the inverted address and
+    // $55, not inverted.  Six inversions cancel, so both are xsum ^ $55.
+    g->eprom[7] = (uint8_t) ~(xsum ^ 0xAAu);
+    g->eprom[15] = (uint8_t)(xsum ^ 0x55u);
 }
 
 // Any access to the PROM's GBUS space is ALSO the interprocessor doorbell:
@@ -141,26 +142,33 @@ static void eprom_doorbell(tnt_gbus_t *g) {
 // Island dispatch
 // ============================================================
 
-// A byte read; any Ethernet PROM access rings the MP doorbell except an
+// The Ethernet PROM cell an access reaches, for every access width: cells
+// on $10 centres, so anything off-centre (or past the sixteenth cell) lands
+// on no cell and reads $FF.  Any access rings the MP doorbell except an
 // inspection's (`peek`).
+static uint8_t eprom_cell(tnt_gbus_t *g, uint32_t offset, bool peek) {
+    if (!peek)
+        eprom_doorbell(g);
+    uint32_t cell = (offset & 0xFFFu) >> 4;
+    if ((offset & 0xFu) != 0 || cell >= ANS_EPROM_CELLS) {
+        if (!peek)
+            LOG(1, "Ethernet PROM read off-centre +$%05X", offset);
+        return 0xFF;
+    }
+    LOG(4, "Ethernet PROM cell %u -> $%02X", cell, g->eprom[cell]);
+    return g->eprom[cell];
+}
+
+// A byte read.
 static uint8_t gbus_read8(tnt_gbus_t *g, uint32_t offset, bool peek) {
     switch (offset & 0x1F000u) {
-    case ANS_OFF_EPROM: {
-        if (!peek)
-            eprom_doorbell(g);
-        // Cells on $10 centres; anything off-centre lands on no cell.
-        if ((offset & 0xFu) != 0 || ((offset & 0xFFFu) >> 4) >= ANS_EPROM_CELLS) {
-            LOG(1, "Ethernet PROM read off-centre +$%05X", offset);
-            return 0xFF;
-        }
-        uint8_t v = g->eprom[(offset & 0xFFu) >> 4];
-        LOG(4, "Ethernet PROM cell %u -> $%02X", (offset & 0xFFu) >> 4, v);
-        return v;
-    }
+    case ANS_OFF_EPROM:
+        return eprom_cell(g, offset, peek);
     case ANS_OFF_BREG2: {
-        // Byte j of the little-endian halfword (the ROM reads +0 and +1).
-        uint8_t b = (uint8_t)(breg2_value(g) >> (8 * (offset & 1u)));
-        LOG(4, "Board Register 2 byte read +%u -> $%02X", offset & 1u, b);
+        // Byte j of the little-endian register (the ROM reads +0 and +1;
+        // +2/+3 read 0, as the longword's upper lanes do).
+        uint8_t b = (uint8_t)((uint32_t)breg2_value(g) >> (8 * (offset & 3u)));
+        LOG(4, "Board Register 2 byte read +%u -> $%02X", offset & 3u, b);
         return b;
     }
     default:
@@ -203,16 +211,10 @@ static uint32_t gbus_read32(tnt_gbus_t *g, uint32_t offset, bool peek) {
     case ANS_OFF_BREG2:
         LOG(4, "Board Register 2 read -> $%04X", breg2_value(g));
         return TNT_LE32(breg2_value(g));
-    case ANS_OFF_EPROM: {
+    case ANS_OFF_EPROM:
         // A byte-wide cell answering a longword cycle drives lane 0 only,
         // which on this big-endian bus is the MOST significant byte.
-        if (!peek)
-            eprom_doorbell(g);
-        uint32_t cell = (offset & 0xFFu) >> 4;
-        if (!g || (offset & 0xFu) != 0 || cell >= ANS_EPROM_CELLS)
-            return 0;
-        return (uint32_t)g->eprom[cell] << 24;
-    }
+        return (uint32_t)eprom_cell(g, offset, peek) << 24;
     default:
         LOG(1, "long read of unwired GBUS offset +$%05X", offset);
         return 0;
@@ -258,7 +260,7 @@ void tnt_gbus_tben_write(tnt_gbus_t *g, uint16_t value) {
 }
 
 uint16_t tnt_gbus_tben_read(tnt_gbus_t *g) {
-    return g ? g->tb_enable : 0;
+    return g->tb_enable;
 }
 
 // $1C030 — undocumented.  The production ROM writes $FFFF here exactly once,
@@ -273,11 +275,11 @@ void tnt_gbus_misc_write(tnt_gbus_t *g, uint16_t value) {
 }
 
 uint16_t tnt_gbus_misc_read(tnt_gbus_t *g) {
-    return g ? g->misc : 0;
+    return g->misc;
 }
 
 // ============================================================
-// machine.board — the object node
+// machine.board.pci_bridge[0].gc.gbus — the object node
 // ============================================================
 // The environmental bits are deliberately WRITABLE: they are the only way
 // to exercise the "Safe Server" path at all, POST prints a published string
@@ -286,12 +288,13 @@ uint16_t tnt_gbus_misc_read(tnt_gbus_t *g) {
 // injected fault therefore has a documented expected output.
 
 // The three positions, in the order the firmware values imply
-// ((reg >> 13) & 3): Locked = 1, Service = 2, Normal = 3.
-static const char *const keyswitch_names[] = {"locked", "service", "normal", NULL};
+// ((reg >> 13) & 3): Locked = 1, Service = 2, Unlocked (normal) = 3 -- the
+// configuration option's names (gbus.h).
+static const char *const keyswitch_names[] = {ANS_KEY_ID_LOCKED, ANS_KEY_ID_SERVICE, ANS_KEY_ID_UNLOCKED, NULL};
 
 static DEF_GETTER(board_attr_keyswitch) {
     tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    int k = g ? g->keyswitch : ANS_KEY_LOCKED;
+    int k = g->keyswitch;
     return val_enum(k, keyswitch_names, 3);
 }
 
@@ -315,12 +318,12 @@ static value_t board_attr_keyswitch_set(struct object *self, const member_t *m, 
             return val_none();
         }
     }
-    return val_err("keyswitch: want one of locked, service, normal");
+    return val_err("keyswitch: want one of locked, service, unlocked");
 }
 
 static DEF_GETTER(board_attr_rear_key) {
     tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    return val_bool(g ? g->rear_locked != 0 : true);
+    return val_bool(g->rear_locked != 0);
 }
 
 static value_t board_attr_rear_key_set(struct object *self, const member_t *m, value_t v) {
@@ -343,7 +346,7 @@ static value_t board_attr_rear_key_set(struct object *self, const member_t *m, v
     static value_t fn##_get(struct object *self, const member_t *m) {                                                  \
         (void)m;                                                                                                       \
         tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));                                                             \
-        return val_bool(g && (g->env_faults & (MASK)));                                                                \
+        return val_bool((g->env_faults & (MASK)) != 0);                                                                \
     }                                                                                                                  \
     static value_t fn##_set(struct object *self, const member_t *m, value_t v) {                                       \
         (void)m;                                                                                                       \
@@ -377,7 +380,7 @@ static DEF_GETTER(board_attr_breg2) {
 
 static DEF_GETTER(board_attr_two_supplies) {
     const tnt_gbus_t *g = object_data(self);
-    return val_bool(g && g->two_supplies);
+    return val_bool(g->two_supplies);
 }
 
 static DEF_GETTER(board_attr_parity) {
@@ -394,7 +397,7 @@ static DEF_GETTER(board_attr_bus_hz) {
 
 static DEF_GETTER(board_attr_doorbell) {
     tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    return val_uint(4, g ? g->doorbell : 0);
+    return val_uint(4, g->doorbell);
 }
 
 #define BOARD_ENV_MEMBER(attr_name, fn, attr_doc)                                                                      \
@@ -406,7 +409,7 @@ static DEF_GETTER(board_attr_doorbell) {
         }                                                                                                              \
     }
 
-// `machine.board.reset_button()` — the fail-safe red button on the logic
+// `machine.board.pci_bridge[0].gc.gbus.reset_button()` — the fail-safe red button on the logic
 // board.  Apple, Network Server Hardware Developer Notes, §2.7: "Parameter
 // RAM is a separate part of a Power Monitor IC, and this is where date, time,
 // and boot beep volume are stored.  The fail-safe red button on the logic
@@ -419,17 +422,17 @@ static DEF_METHOD(board_method_reset_button) {
     return val_bool(true);
 }
 
-// `machine.board.clear_nvram()` — pull the battery.  Deprecated: the same
+// `machine.board.pci_bridge[0].gc.gbus.clear_nvram()` — pull the battery.  Deprecated: the same
 // call as `machine.nvram.clear()`, which every TNT board has.
 static DEF_METHOD(board_method_clear_nvram) {
     tnt_nvram_clear(((tnt_gbus_t *)object_data(self))->gc);
     return val_bool(true);
 }
 
-static const member_t tnt_board_members[] = {
+static const member_t tnt_gbus_members[] = {
     {.kind = MK_ATTR,
      .name = "keyswitch",
-     .doc = "Front three-position keyswitch: locked | service | normal",
+     .doc = "Front three-position keyswitch: locked | service | unlocked",
      .attr = {.type = VK_ENUM,
               .enum_values = keyswitch_names,
               .get = board_attr_keyswitch,
@@ -505,9 +508,9 @@ static void *gbus_build_construct(struct object *self, const void *params, confi
         return NULL;
     g->desc = tnt_board(cfg);
     const char *key = machine_desc_option(cfg->desc, "keyswitch");
-    g->keyswitch = (key && strcmp(key, "locked") == 0)    ? ANS_KEY_LOCKED
-                   : (key && strcmp(key, "service") == 0) ? ANS_KEY_SERVICE
-                                                          : ANS_KEY_NORMAL;
+    g->keyswitch = (key && strcmp(key, ANS_KEY_ID_LOCKED) == 0)    ? ANS_KEY_LOCKED
+                   : (key && strcmp(key, ANS_KEY_ID_SERVICE) == 0) ? ANS_KEY_SERVICE
+                                                                   : ANS_KEY_NORMAL; // unlocked (or "normal")
     const char *psu = machine_desc_option(cfg->desc, "power_supplies");
     g->two_supplies = psu && strcmp(psu, "two") == 0;
     g->rear_locked = 1;
@@ -526,9 +529,9 @@ const class_desc_t tnt_gbus_class = {
     .build = &gbus_build,
     .life = &gbus_life,
     .name = "ans_gbus",
-    .doc = "The logic board's system registers: keyswitch, bus clock, NVRAM clear",
-    .members = tnt_board_members,
-    .n_members = sizeof(tnt_board_members) / sizeof(tnt_board_members[0]),
+    .doc = "The Network Server GBUS board registers: keyswitches, timebase enable, environmental faults",
+    .members = tnt_gbus_members,
+    .n_members = sizeof(tnt_gbus_members) / sizeof(tnt_gbus_members[0]),
 };
 
 // ============================================================
@@ -536,12 +539,12 @@ const class_desc_t tnt_gbus_class = {
 // ============================================================
 
 void tnt_gbus_reset(tnt_gbus_t *g) {
-    // Power-on: timebases running, no injected faults, PROM re-derived.
-    // The KEYSWITCHES survive — they are physical switch positions, not
-    // register state, and a reset does not turn a key.
+    // Power-on: timebases running, PROM re-derived.  The KEYSWITCHES and
+    // the injected environmental faults survive -- they are physical
+    // switch positions and input pins (a failed fan stays failed), not
+    // register state, and POST after the reset is what reports a fault.
     g->tb_enable = 0x8000u;
     g->misc = 0;
-    g->env_faults = 0;
     g->doorbell = 0;
     eprom_fill(g);
 }

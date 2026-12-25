@@ -39,8 +39,8 @@ space (§2.1). Behind that window sit four cooperating blocks:
   a block-write control register, the SCSI timing-assist ("TurboSCSI") controls and a version/test
   register (§2.2);
 - **the CRTC/timing generator** — a programmable horizontal and vertical counter set with three
-  scanline interrupts, conventionally called **Swatch** in modern reverse engineering; the name is
-  not Apple-published (§2.3);
+  scanline interrupts, called **Swatch** on this page; the name is not Apple-published
+  (§2.3);
 - **the RAMDAC** — the Apple **AC842** palette/DAC on the Quadra 700 and 900, revised as the
   **AC842a** on the Quadra 950 with its 16-bit "Thousands" mode (§2.4);
 - **the pixel-clock synthesizer** — a National Semiconductor **DP8531** programmable clock
@@ -69,7 +69,7 @@ the tower board but moves to 80 ns VRAM (against the 900's 100 ns) and runs a fa
 [3] p. 6; its depth ceilings differ because its RAMDAC does (§2.4.4, and the full depth/VRAM
 tables in [dafb-modes.md](dafb-modes.md)).
 
-The Quadra 950 is, in Apple's framing, *"basically a higher-performance Macintosh Quadra 900"*:
+The Quadra 950 is, in Apple's framing, *"basically a higher-performance Macintosh Quadra 900"* ([3] p. 4):
 the video controller *"has been reprogrammed to take advantage of the faster VRAM, speeding up
 video performance by as much as 20%*, on top of the 33 MHz processor's contribution — *"the
 cumulative increase in video performance can be as much as 50% overall"* [3] p. 6. Note what that
@@ -104,7 +104,7 @@ file drives everything from 512×384 to 1152×870, portrait, and interlaced comp
 locations that were assigned to NuBus slot $9 in earlier Macintosh models"* [1] p. 16; the 900
 note repeats the assignment [2] p. 14. Built-in video is therefore a **pseudo-slot device**: the
 Slot Manager treats it as a resident of slot 9, polling it with the expansion slots at interrupt
-time (§3.4). The conventional standard-slot decode is `$F9000000 | (9 << 24)`:
+time (§3.4). The conventional standard-slot decode is `$F0000000 | (9 << 24)`:
 
 | Range | Size | Function |
 |---|---:|---|
@@ -121,12 +121,11 @@ The 2 MB VRAM window matches the largest installable configuration; the register
 | +$200–+$2FF | AC842/AC842a RAMDAC: CLUT and pixel format |
 | +$300–+$3FF | DP8531 clock generator |
 
-Register-level facts in §2.2–§2.5 come from the modern register-level reconstruction of the part,
-cross-checked against the boot ROM's own programming, which touches every block (§4.2); Apple
-published the block functions [1][2] but no DAFB register specification (§6). Where a value's
-behaviour has been *observed* in the ROM's access trace it is marked; everything else from this
-reconstruction is marked *inferred — unverified* or listed in §6. The implemented value fields are
-12 bits wide in the reconstruction, and the ROM's writes never exceed 12 bits (*observed*, [6]).
+Apple published the block functions [1][2] but no DAFB register specification (§6). The register
+facts in §2.2–§2.5 are checked against the boot ROM's own programming, which touches every block
+(§4.2), and against the shipping display driver's use of them: where a value's behaviour has been
+*observed* it is marked; everything else is *inferred — unverified* or listed in §6. The value
+fields are 12 bits wide; the ROM's writes never exceed 12 bits (*observed*, [6]).
 
 The architectural superslot space for slot 9 ($90000000–$9FFFFFFF) exists in the address map
 [1] Figure 1-3 p. 14; whether physical DAFB decodes any useful alias there is not established
@@ -136,7 +135,7 @@ The architectural superslot space for slot 9 ($90000000–$9FFFFFFF) exists in t
 
 All offsets from $F9800000.
 
-| Offset | Name (reconstruction) | Access | Function |
+| Offset | Name (this page's) | Access | Function |
 |---:|---|---|---|
 | $000 | FB_BASE_HI | R/W | frame-buffer base, bits 20–9 |
 | $004 | FB_BASE_LO | R/W | frame-buffer base, bits 8–5; base is 32-byte aligned |
@@ -146,7 +145,7 @@ All offsets from $F9800000.
 | $014 | BLOCK_WRITE | R/W | block-write control latch; semantics unresolved (§3.7) |
 | $018 | — | R/W? | unknown |
 | $01C | MONITOR_SENSE | R/W | sense-line drive (write) and sampled lines (read) |
-| $020 | — | R/W | unknown; written by the boot ROM |
+| $020 | RESET | R/W | written by the boot ROM; reset control (*inferred*) |
 | $024 | TURBOSCSI0 | R/W | SCSI controller 0 access timing / DRQ status (§3.6) |
 | $028 | TURBOSCSI1 | R/W | SCSI controller 1, on the dual-SCSI machines (§3.6) |
 | $02C | TEST_VERSION | R | test state (low bits) + DAFB revision (upper bits) |
@@ -177,9 +176,9 @@ decoded by any source in evidence. Its placement between the stride and the conf
 registers suggests VRAM/scan timing, but that is naming-convention inference and it is **not**
 asserted as fact.
 
-**Configuration ($010).** The reconstruction assigns bit 2 = interlace and bit 3 = Apple
+**Configuration ($010).** This page assigns bit 2 = interlace and bit 3 = Apple
 convolution. Both assignments are corroborated by the trace: the ROM's second mode set writes $7C
-then $87C — bits 2 and 3 set together with bits 4–7 and 11 — and that same set programs an
+then $87C — bits 2–6 set, then the same with bit 11 — and that same set programs an
 **odd** vertical half-line total and a PCBR0 divide of 2, the signature of an interlaced,
 convoluted composite timing (§3.3, §4.2) (*observed*, [6]; the bit mapping itself is
 *inferred — unverified*). Bit 11 ($800) is set in both observed mode sets and is the register's
@@ -194,9 +193,9 @@ $800 alone before the full value in both sets (*observed*, [6]).
 **TurboSCSI ($024/$028).** See §3.6.
 
 **Version/test ($02C).** A 12-bit register whose low bits carry test state and whose upper bits
-carry the DAFB revision: the reconstruction places the version field at bits 11:9 and assigns
-values 0, 1 or 2 to the Quadra 700/900's part and 3 to the Quadra 950's (*inferred — unverified*
-— no Apple document names the field or its placement). The exact bit positions are not
+carry the DAFB revision in bits 11:9: 0 on the Quadra 700/900's part and 3 on the Quadra 950's —
+the 950's display driver shifts the register right by 9 and compares the result with 3 to decide
+whether 16 bpp is always allowed (*observed* in the driver; no Apple document names the field). The exact bit positions are not
 hardware-verified; §6. The boot ROM reads $02C during video init (*observed*, [6]) — so the
 register must answer from power-on, before any mode is programmed. Software distinguishes the
 950's video hardware from the 700/900's by machine identity (Gestalt machine type 26 vs. 20 [3]
@@ -206,7 +205,7 @@ the evidence.
 ### 2.3 Swatch CRTC registers (+$100)
 
 The timing generator occupies the second 256-byte sub-block. Its registers are 12-bit. The
-mnemonics below are the reconstruction's (Apple published none of them); the horizontal names
+mnemonics below are this page's (Apple published none of them); the horizontal names
 follow broadcast-signal practice (equalization, serration, breezeway, burst), consistent with a
 part that must generate NTSC/PAL-compatible sync.
 
@@ -239,28 +238,28 @@ part that must generate NTSC/PAL-compatible sync.
 | $160 | VFP | R/W | vertical active-display end (start of front region) |
 | $164 | VFPEQ | R/W | total vertical half-lines (end equalization point) |
 
-The geometry the reconstruction derives from these registers:
+The geometry derived from these registers:
 
 ```text
 h_total        = HPIX + 2
-visible_width  = HFP - HAL
+visible_width  = (HFP - HAL) × divide     ; divide = the AC842's pixel-clock tap, §2.4.3
 visible_height = (VFP - VAL) / 2
 v_total        = VFPEQ / 2
 ```
 
 These derivations are *inferred — unverified* as silicon specification, but they are validated
 against the boot ROM's own programming: the ROM's first mode set programs HAL = $88, HFP = $308
-(visible width 640), VAL = $44, VFP = $404 (visible height 480), VFPEQ = $408 (525-class vertical
-total) — a 640×480 timing — and HPIX = $31E (h_total 800) (*observed*, [6]). The vertical counts
+(visible width 640), VAL = $44, VFP = $404 (visible height 480), VFPEQ = $408 (516 lines) — a 640×480 timing — and HPIX = $31E (h_total 800) (*observed*, [6]). The vertical counts
 are in **half-lines**: the active height is the half-line span divided by two, and the odd/even
 parity of VHLINE carries the interlace convention (the second observed set programs VHLINE = $271,
 odd, with the interlace and convolution configuration bits set — an interlaced composite class of
 timing) (*observed*, [6]).
 
-How the horizontal counts relate to output dots at the deeper pixel-clock divides (whether a
-count unit is one dot or several) is not established by the evidence; the reconstruction treats
-the AC842's divide (§2.4.3) as scaling the dot rate rather than the counter units, and the
-evidence cannot distinguish the two models (§6).
+A horizontal count unit is **`divide` dots**: the CRTC is clocked from the RAMDAC's PixClk/1, /2
+or /4 tap that PCBR0's divide field selects, so the DAFB serialises that many pixels per tick. The
+boot ROM's per-monitor programming shows it (*observed*, Quadra 700 ROM): sense 6 (13-inch RGB)
+HFP − HAL = 640 at divide 1 → 640 pixels; sense 1 (portrait) 320 at divide 2 → 640; sense 0
+(21-inch two-page) 288 at divide 4 → 1152; sense 2 (12-inch RGB) 512 at divide 1 → 512.
 
 The interrupt registers are treated in §3.4. The two clear registers ($10C, $114) clear their
 pending bits on **access**; whether a read, a write, or both clear is not settled (§6) — the boot
@@ -274,7 +273,7 @@ The palette and pixel-format block occupies the third sub-block. Three registers
 |---:|---|---|
 | $200 | CLUT_ADDR | 8-bit CLUT entry index |
 | $210 | CLUT_DATA | palette data; sequential R, G, B components, auto-increment after blue |
-| $220 | PCBR0 | pixel depth and pixel-clock divide (reconstruction name) |
+| $220 | PCBR0 | pixel depth and pixel-clock divide (this page's name) |
 
 plus, on the Quadra 950's AC842a only, an **indirectly selected extended control register**
 (PCBR1), reached through the address register rather than a fourth mapped offset (§2.4.4).
@@ -294,7 +293,7 @@ or 21-inch monochrome monitor sensed, the Quadra 700/900 and Quadra 950 drivers 
 blue and leave red and green at 0 (at 8 bpp). That the monitor takes the blue output, rather than
 the DAC replicating it to all three, is *inferred*.
 
-#### 2.4.2 Pixel depth (PCBR0 bits 3:2 of the low byte — mask $1C)
+#### 2.4.2 Pixel depth (PCBR0 bits 4:2 — mask $1C)
 
 | PCBR0 & $1C | Storage/display mode |
 |---:|---|
@@ -304,7 +303,7 @@ the DAC replicating it to all three, is *inferred*.
 | $18 | 8 bits per pixel, indexed |
 | $1C | direct colour — 24-bit RGB in 32-bit storage (or 16-bit x555 on an AC842a with the extension enabled, §2.4.4) |
 
-The five values above are the only ones the reconstruction defines; intermediate patterns (e.g.
+The five values above are the only ones this page defines; intermediate patterns (e.g.
 the $06 the boot ROM writes during its RAMDAC probe, §4.2) are deliberately not coerced to a
 nearest mode (§5). The indexed modes pack pixels most-significant first within each byte and word
 (§3.2).
@@ -324,9 +323,12 @@ unknown) (*observed*, [6]).
 
 The Quadra 950 *"adds support for 16 bits per pixel"* — *"The 16 bit-per-pixel video displays
 provide up to 32,768 colors"*, selected by the user in the Monitors control panel [3] p. 6. At
-register level the reconstruction attributes this to the AC842a's hidden control register
-(PCBR1), selected through a special address/control sequence rather than a fixed offset
-(*inferred — unverified*). When the extension is active and PCBR0 selects direct colour, pixels
+register level it is the AC842a's second control register, PCBR1: the ACDC address register
+(`$200`) selects which control register the config port (`$220`) reaches — 0 → PCBR0, 1 → PCBR1 —
+and PCBR1 = `$C0` switches direct colour to 16-bit x555 (*observed* in the 950's display driver).
+On the plain AC842 there is no PCBR1, so a "PCBR1" write lands in PCBR0; the driver's presence
+probe relies on it: write PCBR0 = `$06`, write PCBR1 = 0, read PCBR0 back — `$06` means AC842a, 0
+means AC842 (*observed*). PCBR1's low nibble is read-only manufacturer/revision. When the extension is active and PCBR0 selects direct colour, pixels
 are big-endian 16-bit words:
 
 ```text
@@ -334,13 +336,13 @@ bit 15 ignored | bits 14–10 red | bits 9–5 green | bits 4–0 blue
 ```
 
 with 5-bit components expanded to 8-bit DAC output by bit replication (*inferred — unverified*).
-The exact indirect-selection sequence is not established from Apple's published note; §6. The
+The
 950's depth/VRAM ceiling tables are in [dafb-modes.md](dafb-modes.md).
 
 ### 2.5 DP8531 clock generator registers (+$300)
 
 The pixel clock is synthesized by a National Semiconductor DP8531 programmable clock generator
-[8], reached through the fourth sub-block. The reconstruction maps it as **sixteen 4-bit
+[8], reached through the fourth sub-block. This page maps it as **sixteen 4-bit
 registers**:
 
 - register number = `(offset >> 4) & 0xF`, i.e. register *n* at $300 + n×$10;
@@ -350,7 +352,7 @@ registers**:
   nibble set at that point, not at each nibble;
 - readback is not established (§6).
 
-The frequency arithmetic of the reconstruction:
+The frequency arithmetic:
 
 ```c
 R       = (reg[6] << 8) | (reg[5] << 4) | reg[4];        // reference divider
@@ -368,10 +370,10 @@ The formula is *inferred — unverified* as a register specification, but it is 
 part's documented synthesizer structure [8] and it reproduces a sensible pixel clock from the
 ROM's own programming: the first mode set's nibble program (reg0 = $F, reg1 = 1, reg2 = 1,
 reg3 = 0, reg4 = 9, reg5 = 3, reg6 = 0, reg9 = 2, reg10 = 5, reg11 = 6, reg12 = 4, reg13 = 1,
-reg15 = 0) (*observed*, [6]) yields ≈ 24.5 MHz — which clocks the same set's 800×516 timing at
-≈ 59 Hz, a correct 640×480-class refresh. The second set's program (reg0 = $D, reg1 = 9,
+reg15 = 0) (*observed*, [6]) yields **25.175 MHz** — the standard VGA dot clock — which clocks the
+same set's 800 × 516 timing at 61.0 Hz. The second set's program (reg0 = $D, reg1 = 9,
 reg2 = 1, reg3 = 0, reg4 = 6, reg5 = 4, reg6 = 0, reg7 = 1, reg8 = 1, reg9 = 1, reg10 = 5,
-reg11 = 6, reg12 = 0, reg13 = 1, reg15 = 0) (*observed*, [6]) commits a roughly 57.6 MHz
+reg11 = 6, reg12 = 0, reg13 = 1, reg15 = 0) (*observed*, [6]) commits a 59.0 MHz
 synthesizer output, divided by 2 by the AC842 for the composite-class mode (§4.2).
 
 An illegal program (R = 0, or a partially written nibble set) must not be trusted to produce a
@@ -421,7 +423,7 @@ software's business, applied through the palette, not by the DAC.
 
 **Direct colour (24-bit).** Each pixel occupies a full 32-bit word of storage — the "24-bit"
 modes are 32-bpp frame buffers as far as VRAM consumption is concerned (see
-[dafb-modes.md](dafb-modes.md) "The 24-bit nuance"). The reconstruction treats the pixel as RGB
+[dafb-modes.md](dafb-modes.md) "The 24-bit nuance"). This page treats the pixel as RGB
 in the low three bytes of the big-endian word; whether the unused byte leads or trails — and
 whether it is ignored or carries format state — is not established (*inferred — unverified*; §6).
 
@@ -443,7 +445,7 @@ sync/equalization/serration points at the remaining registers. The broadcast-nam
 just RGB monitor timings.
 
 The exact unit conventions — inclusive vs. exclusive endpoints, off-by-one placement of the
-sync points, how interlace splits a frame into two fields — are reconstruction-derived and have
+sync points, how interlace splits a frame into two fields — are inferred and have
 not been validated against hardware measurement (*inferred — unverified*; §6). The register
 *values* the ROM programs for its modes are directly observed and are listed in §4.2.
 
@@ -458,11 +460,11 @@ DAFB generates three scanline-positioned interrupt sources, all in the Swatch bl
 - **vertical blanking (VBL)** — raised at the start of the vertical blanking interval, derived
   from the programmed vertical timing;
 - **cursor line** — raised when the scan reaches the scanline programmed in $118;
-- **auxiliary line** — raised at the scanline programmed in $11C. The reconstruction names it an
+- **auxiliary line** — raised at the scanline programmed in $11C. This page names it an
   "animation" line; its intended use is not documented by any source in evidence (§6).
 
 Each has an enable bit ($104) and a pending bit ($108); the two clear registers ($10C, $114)
-acknowledge the cursor and VBL sources respectively. The reconstruction's rule — pending bits
+acknowledge the cursor and VBL sources respectively. This page's rule — pending bits
 set from the timing regardless of the enable mask, and the output driven by
 `status & enable` — is *inferred — unverified* in its details (whether status latches when
 disabled, and whether clears act on read, write, or either access, are all open; §6).
@@ -477,7 +479,7 @@ slot /IRQ should be **latched** so that *"once it is asserted, the interrupt han
 the card has the responsibility of clearing the interrupt"*, ensuring the line is still asserted
 when polled [1] p. 37. DAFB satisfies this by holding its output as a **level** until the Swatch
 status is acknowledged (*inferred — unverified*; consistent with the routing and Apple's latching
-guidance, and the reconstruction models it level-sensitive). The boot ROM's cursor-line exercise
+guidance, and this page models it level-sensitive). The boot ROM's cursor-line exercise
 (§4.2) — enable, wait for pending, clear — is the minimal contract: pending bits must latch, and
 clearing must drop the output.
 
@@ -503,7 +505,7 @@ The passive (three-line) codes:
 | 111 | no display — **or** an extended-protocol display (type 7) |
 
 The code assignment is the standard Macintosh sense-line scheme documented for display
-designers [7]; the reconstruction's table matches it. Codes 110 and 111 are ambiguous on three
+designers [7]; this page's table matches it. Codes 110 and 111 are ambiguous on three
 lines alone, which is why the protocol has a second stage: **extended sense**. For an
 extended-sense monitor, the host **drives one line low and reads the other two**, cycling through
 the three lines, and the monitor's internal tie matrix answers with a 6-bit code [7].
@@ -538,7 +540,7 @@ every SCSI byte itself through a pseudo-DMA data window; DAFB's contribution is 
 access timing — how many system clocks each NCR register or data access costs — and (b)
 **DRQ-gating**: the ability to hold off transfer acknowledge on a data access until the NCR
 controller asserts data request (*inferred — unverified* in its exact cycle behaviour; the bit
-assignments below are reconstruction).
+assignments below are inferred).
 
 | Bit | Modelled meaning |
 |---:|---|
@@ -548,7 +550,7 @@ assignments below are reconstruction).
 | 3 | pseudo-DMA read: 3 clocks set, 4 clocks clear |
 | 4 | pseudo-DMA write: 5 clocks (priority over bit 5) |
 | 5 | pseudo-DMA write: 3 clocks when bit 4 clear; both clear → unresolved (§6) |
-| 6 | unknown (reconstruction comment "CS PW check") |
+| 6 | unknown |
 | 7 | DRQ-check on pseudo-DMA reads: hold the access until DRQ |
 | 8 | DRQ-check on pseudo-DMA writes: hold the access until DRQ |
 | 9 | live NCR DRQ status, read-only in the readback |
@@ -570,7 +572,7 @@ operating mode of the frame buffer, and the register file has a control register
 the block-write latch. Candidate behaviours consistent with the name and the era are VRAM
 block-write cycles — one CPU access filling multiple VRAM locations, or colour-latch fill
 semantics — but **no source in evidence establishes the trigger, the source/colour fields, the
-span/stride rules, the completion condition or the supported depths**, and the reconstruction
+span/stride rules, the completion condition or the supported depths**, and this page
 deliberately does no more than store the written value (*unverified*; §6). What is established is
 the negative: DAFB has no published blitter command set, and nothing in the evidence invites
 inventing one.
@@ -608,11 +610,9 @@ artifact of that environment's sense answers (§3.5).
 1. **SCSI timing first.** Write $024 = $41 — TurboSCSI channel 0, bits 0 and 6 — before anything
    video happens.
 2. **RAMDAC probe.** $200 = 0; $220 = $06; $200 = 1; $220 = 0; $200 = 0 — address 0, a $06 pixel
-   control value, address 1, a 0, address 0 again. The reconstruction reads this as an
-   AC842/AC842a presence probe: on a RAMDAC whose extended control register is selected through
-   the address register, the $220-while-address-is-1 write is routed away from PCBR0, and reading
-   PCBR0 back distinguishes the two parts (*inferred — unverified*; an alternative reading treats
-   the same bytes as a block-write probe — §6). $06 is deliberately an *undefined* PCBR0 depth
+   control value, address 1, a 0, address 0 again. This is the
+   AC842/AC842a presence probe: on the AC842a the $220-while-address-is-1 write goes to PCBR1,
+   on the AC842 it lands in PCBR0, and reading PCBR0 back distinguishes the two parts (§2.4.4). $06 is deliberately an *undefined* PCBR0 depth
    pattern, which is safe precisely because the probe reads back rather than displays.
 3. **Read the configuration register** ($010 → 0), then write $800 (bit 11 alone).
 4. **Program the pixel clock.** All sixteen DP8531 nibbles, register 0 through 15, the commit
@@ -674,7 +674,7 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
   Software that treats DAFB as video-only misses half its register file.
 - **The "DAFB II" label conflict.** The surviving Quadra 700 main-logic-board schematic titles
   its DAFB symbol "DAFB II" [4] — yet the 700's part is functionally the *pre-revision* one
-  (reconstruction versions 0–2, no x555), and the name "II" belongs to the 950's feature set by
+  (versions 0–2, no x555), and the name "II" belongs to the 950's feature set by
   behaviour. A package/schematic-revision label, an early naming convention, or a stepping name
   — unresolved (§6). Do not read colour capability off schematic text.
 - **"24-bit" is 32 bits of storage.** Every direct-colour pixel costs a longword of VRAM
@@ -683,10 +683,9 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
 - **Undefined PCBR0 depth patterns are used by the ROM itself.** The $06 probe value (§4.2
   step 2) is not one of the five defined depth encodings; a reader must not coerce such
   patterns to a nearest mode, or the probe's readback changes.
-- **The RAMDAC probe has two live readings.** The $200/$220 byte sequence at the start of each
-  mode set (§4.2 step 2) is read either as an AC842/AC842a presence probe (address-selected
-  extended control register) or as a block-write facility probe. Both readings exist in modern
-  reconstruction; the evidence does not settle between them (§6).
+- **The RAMDAC probe relies on the AC842 aliasing PCBR1 onto PCBR0.** The $200/$220 byte
+  sequence at the start of each mode set (§4.2 step 2) tells the parts apart only because a plain
+  AC842 lets the "PCBR1" write clobber PCBR0 (§2.4.4).
 - **The sense register must not echo its own writes.** A read of $01C returns the *line states* —
   what the monitor holds — not the last drive value. A register that read back its own write
   would defeat both the passive read and the extended sweep, and the ROM would size the wrong
@@ -704,9 +703,9 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
 - **One machine, one ROM, two video personalities.** The 700 and 900 share a boot ROM image, and
   the 950 has its own [9]; the 950's Thousands capability is selected by machine identity and
   the RAMDAC's presence probe, never by the version register alone (§2.2, §2.4.4).
-- **The 512×384 active-height oddity.** Modern reconstruction reports the 12-inch 512×384
+- **The 512×384 active-height oddity.** It is reported that the 12-inch 512×384
   programming as one active line taller than the mode it declares, inconsistent with the other
-  modes' exact arithmetic (*observed in reconstruction, unresolved*) — see §6.
+  modes' exact arithmetic (*unverified*) — see §6.
 
 ## 6. Open questions
 
@@ -717,13 +716,12 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
    probe sequence (§4.2) is *this* facility's probe or the RAMDAC's (§5).
 3. **Swatch unit conventions.** Exact scaling and inclusive/exclusive endpoints of the
    horizontal and vertical counters; off-by-one placement of the sync/equalization points;
-   whether horizontal counts are dots or divided "characters" at AC842 divides above 1 (§2.3);
-   mid-frame update behaviour.
+   mid-frame update behaviour. (A horizontal count is `divide` dots, §2.3.)
 4. **Interrupt fine print.** Whether pending bits latch while their enable is clear; whether the
    clear registers act on read, write, or either; the aux-line interrupt's intended purpose; and
    the exact scanline→pending relationship for the cursor line.
-5. **The version/test register ($02C).** Exact bit placement of the version field, the meaning of
-   the low test bits, the answer each board stepping actually gives, and which software consumes
+5. **The version/test register ($02C).** The meaning of the low test bits (the version field is
+   bits 11:9, §2.2), the answer each board stepping actually gives, and which software consumes
    it.
 6. **Reset values** of the whole register file — Swatch, stride, base, PCBR0, DP8531 nibbles —
    beyond the three behaviors of §2.6.
@@ -732,7 +730,7 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
 8. **Out-of-range VRAM** behaviour above installed capacity (wrap, open bus, zero, or partial
    decode), per capacity; and the superslot-9 alias question — whether anything useful decodes
    at $90000000-class addresses.
-9. **AC842/AC842a detail.** The exact indirect-selection sequence for PCBR1; CLUT readback
+9. **AC842/AC842a detail.** CLUT readback
    support; the mono blue-intensity convention; power-on palette state; and the unused
    byte's role in 32-bit direct-colour storage (leading vs. trailing, ignored vs. format bits).
 10. **DP8531 detail.** Real readback behaviour; the exact serial/latch protocol behind the
@@ -742,8 +740,9 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
     stepping, and behaviour on contradictory extended-sense answers.
 12. **TurboSCSI loose ends.** Bits 4–5 both-clear write timing; bit 6 ("CS PW check"); the
     DRQ-check timeout duration and its error side effects.
-13. **The $020 register** and the ROM's 3-7-3-2-0 write sequence, and the $018 register's single
-    observed write of 1 — both completely undecoded.
+13. **The $020 register's bits** — the ROM's 3-7-3-2-0 write sequence around a mode set suggests a
+    reset/handshake control; the individual bits are undecoded — and the $018 register's single
+    observed write of 1.
 14. **The 12-inch 512×384 one-line discrepancy** in the ROM's active-height arithmetic (§5).
 15. **The 950's silicon identity**: new mask part or reprogrammed stepping of the same part —
     Apple's note says "reprogrammed" [3] p. 6 and nothing more; the Workgroup Server 95's video
@@ -777,6 +776,6 @@ whether CLUT updates are visible mid-scan or latched to blanking (§6).
    Technical Publications — display connector sense-line codes and the extended-sense protocol.
 8. National Semiconductor Corporation, *DP8531 Programmable Clock Generator* data sheet —
    synthesizer structure (reference divider, modulus, VCO, output divider); the register nibble
-   packing in §2.5 is reconstruction, not from the sheet.
+   packing in §2.5 is inferred, not from the sheet.
 9. Macintosh Quadra 950 boot ROM, version $3DC27823 (March 1992) — the 950's separate ROM family;
    its video driver carries the AC842a/x555 programming path.

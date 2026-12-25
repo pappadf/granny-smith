@@ -28,8 +28,8 @@
 // which self-tunes its intersector sync count by measuring rotational wrap
 // with _GetMicroSeconds and fails with fmt1Err if the disk appears to spin
 // implausibly fast.  The head therefore sees one sector's worth of track
-// per (revolution / sectors-per-track), at 300 rpm in MFM mode and at the
-// zone's rpm in GCR.
+// per (revolution / sectors-per-track), at 300 rpm for 1.44 MB and 600 rpm
+// for 720 KB in MFM mode, and at the zone's rpm in GCR.
 //
 // Sources: Apple SWIM3 ERS v1.2 (transfer sizes, escape command table, the
 // GCR converter rule, FirstSector/SectorsToXfer semantics); Apple, "Guide
@@ -97,11 +97,10 @@ bool swim3_media_is_hd(swim3_t *sw) {
 
 // === Rotation ===============================================================
 
-// One revolution, from the shared rotation model (floppy_geometry.h), with
-// every MFM medium at 300 rpm.  The speed zones and the slot arithmetic
-// used to be written out here and again in the New Age model.
+// One revolution, from the shared rotation model (floppy_geometry.h): the
+// SuperDrive's 300 rpm for 1.44 MB, 600 for 720 KB, the zone's speed in GCR.
 static double swim3_rev_ns(const swim3_media_t *m, int track) {
-    return floppy_media_rev_ns(m, track, FLOPPY_MFM_RPM);
+    return floppy_media_rev_ns(m, track);
 }
 
 // The next address header to pass under the head: its index around the
@@ -537,7 +536,7 @@ static void swim3_fail_transfer(swim3_t *sw) {
 
 // One read-mode service slot: the next address header passes under the
 // head.  While GO is set the position registers update and idIntNum fires
-// on every header (ERS §36); a header that matches FirstSector with
+// on every header (reference page §3.2); a header that matches FirstSector with
 // SectorsToXfer non-zero additionally streams its data field.
 static void swim3_read_slot(swim3_t *sw, const swim3_media_t *m) {
     int track = floppy_drive_track(sw->fd, FD);
@@ -611,7 +610,6 @@ static void swim3_format_slot(swim3_t *sw, const swim3_media_t *m) {
     int side = sw->xfer_side;
     swim3_parse_t p = {.m = m, .track = track, .side = side, .sector = -1, .format = true};
     swim3_parse_stream(sw, &p);
-    sw->fmt_sectors = (uint32_t)p.sectors_written;
     LOG_OBJ(floppy_object(sw->fd), 3, "format track %d side %d: %d sectors", track, side, p.sectors_written);
     swim3_raise(sw, SWIM3_INT_DONE);
     swim3_stop(sw);
@@ -635,7 +633,7 @@ static void swim3_engine_event(void *source, uint64_t data) {
     // Seek: the pulses have been paced, so the head lands and stepIntNum
     // fires.  GoStep and GO are never set together by the driver.
     if (sw->mode & SWIM3_M_GOSTEP) {
-        floppy_swim3_step(sw->fd, FD, sw->step_dir != 0, sw->step);
+        floppy_mech_step(sw->fd, FD, sw->step_dir != 0, sw->step);
         sw->step = 0;
         swim3_raise(sw, SWIM3_INT_STEP);
         return;
@@ -651,7 +649,7 @@ static void swim3_engine_event(void *source, uint64_t data) {
         swim3_arm(sw, 5.0e6);
         return;
     }
-    floppy_swim3_set_side(sw->fd, FD, sw->xfer_side);
+    floppy_mech_set_side(sw->fd, FD, sw->xfer_side);
 
     // Head 1 of single-sided media has no surface under it, so -- exactly as
     // above -- the head sees nothing.  Checked once here rather than per slot:

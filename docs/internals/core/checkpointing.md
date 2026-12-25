@@ -393,6 +393,21 @@ saved paused as it was. The debugger is part of the machine, so
 breakpoints, watchpoints and logpoints do not survive a load; the
 Checkpoints panel's Load counts them first and says which it removed.
 
+Two kinds of derived state are deliberately not carried, and a restored
+run starts them afresh:
+
+- **The software TLB.** The per-page fast-path fill (the SoA arrays) is
+  rebuilt from the guest's tables on the first access to each page. A
+  guest that changed a page table entry without flushing sees the new entry
+  after a restore where a continued run would still see the old one. The
+  68030 PMMU's block-descriptor cache (its ATC model), its instruction-cache
+  hold and its last user CRP are in the CPU's block, so the windows where
+  guests depend on ATC residency (the A/UX 3.0.1 boot) or on the hold (the
+  V8-family ROMs) survive a checkpoint.
+- **The sub-cycle remainder** of the scheduler's cycle accounting
+  (`cycle_frac_x256`) is reset on restore: at most one cycle of drift, and
+  none at an integer cycles-per-instruction.
+
 ## Media
 
 A medium is a child of its bay, with parameters: the bay's `image` object
@@ -520,8 +535,8 @@ Each machine owns a directory under `/opfs/checkpoints/`:
   image attached from a volatile path (`/tmp/...`) keeps its delta in the
   image layer's scratch root and does not survive a reload.
 
-**Quick save** (`system_quick_checkpoint`): the autosave every ~15 s
-(900 ticks) and when the tab is hidden (`em_main.c`, rate-limited to one per
+**Quick save** (`system_quick_checkpoint`): the autosave every 15 s
+of host time while running and when the tab is hidden (`em_main.c`, rate-limited to one per
 750 ms, skipped while the machine is stopped before its first
 instruction), and
 `checkpoint.snapshot`. The state is serialised on the emulator thread into
@@ -529,11 +544,13 @@ the buffer; the I/O worker writes it to `state.checkpoint.tmp` in 1 MB
 chunks and renames it over `state.checkpoint`, so the file is always
 complete or absent. Completion is the `checkpoint_saved` event, failure
 `checkpoint_failed` (the page toasts once per run of failures and the CP
-light stays red, its tooltip saying why, until a save works). While a publish is in flight the buffer is the
-worker's: an autosave that comes due is skipped and counted.
+light stays red, its tooltip saying why, until a save works). While a
+publish is in flight the buffer is the worker's: an autosave that comes due
+is skipped and counted.
 `checkpoint.snapshot` waits for a publish in flight, saves and waits for its
-own, and answers false when that publish failed; `checkpoint.load`, `checkpoint.clear`, `files.rm` and `files.mv` wait
-for a publish in flight first. Without the worker (`--io=sync`, the unit
+own, and answers false when that publish failed; `checkpoint.load`,
+`checkpoint.clear`, `files.rm` and `files.mv` wait for a publish in flight
+first. Without the worker (`--io=sync`, the unit
 suites) the write runs inline.
 
 **Resume on page load** (`app/web2/src/bus/checkpoint.ts`):
@@ -560,6 +577,6 @@ machine directory (`checkpoint_machine_set_dir`): writable deltas and
 `checkpoint.clear` and a path-less `checkpoint.load` work as in the browser.
 Without it no machine directory is set: a quick checkpoint (and so
 `checkpoint.snapshot`) writes nothing, and deltas go to the image layer's
-scratch root (`GS_STORAGE_CACHE`, else `/tmp/gs-image-ro/`).
+scratch root (`GS_STORAGE_CACHE`, else `/tmp/gs-image-scratch/`).
 `checkpoint.save(path)` and `checkpoint.load(path)` work either way. There
 is no autosave: `checkpoint.auto` reads false and refuses a set.

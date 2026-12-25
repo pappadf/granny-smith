@@ -11,18 +11,20 @@
 //
 // State organisation
 // ------------------
-// Most state lives in iop->ram[] because that's literally where the
-// firmware keeps it.  iop->ram covers the IOP's 32 KB shared RAM
-// view ($0000-$7FFF) so all firmware-equivalent state is automatically
-// included in the IOP checkpoint.  Specifically:
+// The host-visible protocol state lives in iop->ram[], the IOP's shared RAM
+// (64 KB here: the firmware's $0000-$7FFF view plus the vector mirror the
+// host can reach through iopRamAddr), where the host reads and writes it:
 //
-//   $0006-$0014  zero-page ADB-driver vars  (matches firmware ZP)
-//   $0200-$021F  XmtMsg state bytes + PatchReqAddr
+//   $0200-$021F  XmtMsg state bytes (+ the firmware-restart request byte)
 //   $0220-$02FF  XmtMsg slot payloads
 //   $0300-$031F  RcvMsg state bytes + IOPAliveAddr
 //   $0320-$03FF  RcvMsg slot payloads
-//   $4E00-$4E9F  message-channel & timer free lists + ADB work area
-//   $4FE0-$4FFF  *our model's bookkeeping (firmware-reserved scratch)
+//
+// The model's own state -- ADB command in flight, the drive-poll and
+// auto-poll switches, what has been announced -- is iop->swim, a C struct in
+// the PIC's checkpointed prefix, where no host RAM test or debugger write can
+// change it.  The firmware's private free lists and driver tables are not
+// reproduced: only its own code, which this model replaces, reads them.
 //
 // Channel assignments
 // -------------------
@@ -59,14 +61,12 @@
 //                          enabled by xmtReqStartPolling)
 //
 // Each trigger executes the corresponding firmware code paths translated
-// into C, operating on iop->ram[] for state.
+// into C, on the mailboxes in iop->ram[] and the model's state in iop->swim.
 //
-// For the boot's ADB device-table scan, every Talk-Reg-3 command times
-// out (no devices wired through our ADB transport yet), which produces
-// a "NoReply" response that lets the host's ADBMgr advance through all
-// 16 addresses and clear fDBInit.  When real ADB devices are added,
-// the swim_adb_response path will deliver actual data; no model change
-// needed.
+// ADB transactions go to the machine's ADB bus (adb_iop_transact): a device
+// that answers returns its data, and an address nobody answers produces the
+// "NoReply" response that lets the host's ADBMgr advance through its device
+// table scan.
 //
 // For the floppy boot path, the firmware behaviour mirrored here is:
 //   - At reset, the SWIM/ADB driver state is initialised (see $53D1
@@ -124,7 +124,7 @@ LOG_USE_SHARED(iop);
 #define SWIM_REQ_SHUTDOWN        0x02 // stop driver activity
 #define SWIM_REQ_START_POLLING   0x03 // begin autonomous drive poll
 #define SWIM_REQ_STOP_POLLING    0x04 // pause autonomous drive poll
-#define SWIM_REQ_SET_HFS_TAG     0x05 // stash host RAM addr for MFS tags
+#define SWIM_REQ_SET_HFS_TAG     0x05 // host RAM addr of HD-20 extended tag bytes
 #define SWIM_REQ_DRIVE_STATUS    0x06 // returns DriveStatus block in reply
 #define SWIM_REQ_EJECT           0x07 // eject media from drive
 #define SWIM_REQ_FORMAT          0x08 // format media (destructive)
@@ -180,7 +180,8 @@ LOG_USE_SHARED(iop);
 #define SIM_BUFFER_ADDR  4 // long: host RAM target/source address
 #define SIM_BLOCK_NUMBER 8 // long: starting block number (512-byte blocks)
 #define SIM_BLOCK_COUNT  12 // long: number of blocks to transfer
-#define SIM_MFS_TAG_DATA 16 // 12 bytes: MFS tag bytes (read/write)
+#define SIM_MFS_TAG_DATA 16 // 12 bytes: the sector tag bytes (read/write)
+#define SWIM_TAG_BYTES   12 // the tag field beside each 512-byte block
 // Format-request layout (xmtReqFormat only), overlapping the same union:
 #define SIM_FMT_KIND       4 // word: BIT NUMBER of the format kind to use
 #define SIM_FMT_HDR_BYTE   6 // byte: sector-header format byte (0 = default)
@@ -221,27 +222,6 @@ LOG_USE_SHARED(iop);
 #define ADBMSG_FLAG_SETPOLL_EN (1u << 5) // SetPollEnables: update DevMap from data
 #define ADBMSG_FLAG_POLL_EN    (1u << 6) // PollEnable: enable auto-polling
 #define ADBMSG_FLAG_EXPLICIT   (1u << 7) // host-initiated explicit command
-
-// Our model's bookkeeping in the firmware's reserved scratch area.
-// (The firmware never touches $4FE0-$4FFF, so we may stash arbitrary state
-// here without disturbing host-visible RAM.)
-#define SWIM_MODEL_BASE            0x4FE0
-#define SWIM_MODEL_ADB_BUSY        (SWIM_MODEL_BASE + 0) // 1 if ADB cmd in flight
-#define SWIM_MODEL_ADB_CMD         (SWIM_MODEL_BASE + 1) // echoed back in reply
-#define SWIM_MODEL_ADB_FLAGS       (SWIM_MODEL_BASE + 2) // request Flags saved for reply
-#define SWIM_MODEL_POLL_ENABLED    (SWIM_MODEL_BASE + 3) // drive-poll loop active
-#define SWIM_MODEL_DRIVE_PRESENT   (SWIM_MODEL_BASE + 4) // bitmap: bit N = drive N has disk last seen
-#define SWIM_MODEL_DRIVE_ANNOUNCED (SWIM_MODEL_BASE + 5) // bitmap: bit N = DiskInserted has been delivered for drive N
-#define SWIM_MODEL_ADB_DATACOUNT   (SWIM_MODEL_BASE + 6) // bytes of saved Listen data (0..8)
-// (SWIM_MODEL_BASE + 7) was the autopoll cursor.  The MRU address lives in
-// adb_t now, where the shared engine keeps it; the byte stays reserved so the
-// offsets below do not move.
-#define SWIM_MODEL_HFS_TAG_ADDR (SWIM_MODEL_BASE + 8) // long: host RAM addr for MFS tags
-#define SWIM_MODEL_ADB_DATA     (SWIM_MODEL_BASE + 12) // 8 bytes: saved Listen-side ADBData
-#define SWIM_MODEL_DEVMAP       (SWIM_MODEL_BASE + 20) // 2 bytes: SetPollEnables DevMap bitmap
-#define SWIM_MODEL_ADB_AUTOPOLL (SWIM_MODEL_BASE + 22) // 1 if Auto/SRQ polling is enabled
-// (SWIM_MODEL_BASE + 23) was the autonomous poll's host-grace count; the
-// auto-poll's own state is iop->swim_adb now.
 
 // Number of floppy drives we model (must match floppy.c NUM_DRIVES).
 #define SWIM_NUM_DRIVES 2
@@ -299,51 +279,6 @@ static void swim_ram_write_be16(iop_t *iop, uint32_t off, uint16_t v) {
     iop->ram[off + 1] = (uint8_t)v;
 }
 
-static void swim_ram_write_be32(iop_t *iop, uint32_t off, uint32_t v) {
-    iop->ram[off] = (uint8_t)(v >> 24);
-    iop->ram[off + 1] = (uint8_t)(v >> 16);
-    iop->ram[off + 2] = (uint8_t)(v >> 8);
-    iop->ram[off + 3] = (uint8_t)v;
-}
-
-// ============================================================================
-//  Free-list initialisation (mirrors $50BA InitMsgChannelList +
-//  $51D1 InitTimerSlotList + $54F5 InitADBDriver)
-// ============================================================================
-
-// $50BA InitMsgChannelList — build 4-deep free list at $4E00 stride $10.
-static void swim_init_msg_channels(iop_t *iop) {
-    for (int i = 0; i < 4; i++)
-        iop->ram[0x4E00 + i * 0x10] = (uint8_t)((i + 1) * 0x10);
-    iop->ram[0x4E50] = 0xFF; // sentinel
-    iop->ram[0x4E60] = 0x00; // free-list head = slot 0
-    iop->ram[0x4E61] = 0xFF; // in-use head = empty
-    iop->ram[0x4E62] = 0xFF; // reply-pending head = empty
-    iop->ram[0x4E63] = 0xFF; // tx-busy slot = none
-}
-
-// $51D1 InitTimerSlotList — build 3-deep free list at $4E64 stride $08.
-static void swim_init_timer_slots(iop_t *iop) {
-    for (int i = 0; i < 3; i++)
-        iop->ram[0x4E64 + i * 0x08] = (uint8_t)((i + 1) * 0x08);
-    iop->ram[0x4E7C] = 0xFF;
-    iop->ram[0x4E84] = 0x00; // free-list head = slot 0
-    iop->ram[0x4E85] = 0xFF; // in-use head = empty
-}
-
-// $54F5 InitADBDriver — alloc one timer slot, fill device priority list.
-static void swim_init_adb_driver(iop_t *iop) {
-    // Pop the first free timer slot (=$00) and stash as $09.
-    iop->ram[0x4E84] = iop->ram[0x4E64]; // advance free head
-    iop->ram[0x4E65] = 0x03; // slot.state = idle
-    iop->ram[0x4E68] = 0x00; // slot.callback_active = 0
-    iop->ram[0x09] = 0x00; // ADB driver timer slot index = 0
-    iop->ram[0x0B] = 0x0F; // bus-walk start = device 15
-    // Fill device priority table $4EA9-$4EAF with identity 1..15.
-    for (int x = 1; x <= 15; x++)
-        iop->ram[0x4EA8 + x] = (uint8_t)x;
-}
-
 // ============================================================================
 //  Main-loop heartbeat — mirrors $5029 (sentinel writes IOPAliveAddr='X')
 // ============================================================================
@@ -371,7 +306,7 @@ static void swim_drive_poll_tick(void *source, uint64_t data) {
     iop_t *iop = (iop_t *)source;
     if (!(iop->stat_ctl & iopRunBit))
         return;
-    if (!iop->ram[SWIM_MODEL_POLL_ENABLED])
+    if (!iop->swim.poll_enabled)
         return;
 
     swim_drive_poll_scan(iop);
@@ -404,7 +339,7 @@ static void swim_drive_poll_scan(iop_t *iop) {
     if (iop->ram[IOPRcvMsgBase + IOPMsgState(SWIM_SLOT)] != MsgIdle)
         return; // previous event not yet drained by host
 
-    uint8_t announced = iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED];
+    uint8_t announced = iop->swim.drive_announced;
     for (uint8_t idx = 0; idx < SWIM_NUM_DRIVES; idx++) {
         bool present = floppy_is_inserted(floppy, idx);
         bool last = (announced & (1u << idx)) != 0;
@@ -412,14 +347,14 @@ static void swim_drive_poll_scan(iop_t *iop) {
         if (present && !last) {
             if (swim_post_rcv2_event(iop, SWIM_EVT_DISK_INSERTED, drvnum)) {
                 announced |= (uint8_t)(1u << idx);
-                iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED] = announced;
+                iop->swim.drive_announced = announced;
             }
             return; // one event per tick — wait for host to drain
         }
         if (!present && last) {
             if (swim_post_rcv2_event(iop, SWIM_EVT_DISK_EJECTED, drvnum)) {
                 announced &= (uint8_t) ~(1u << idx);
-                iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED] = announced;
+                iop->swim.drive_announced = announced;
             }
             return;
         }
@@ -448,24 +383,18 @@ static bool swim_post_rcv2_event(iop_t *iop, uint8_t event, uint8_t drive) {
 static void iop_swim_on_run_start(iop_t *iop) {
     // $5000-$5028: stack init, $F020/$F028/$F032/$F035/$F010/$F011 = 0,
     // $F033/$F034 = $FF.  We model these as scheduler-event resets and
-    // clearing our bookkeeping bytes.
-    iop->ram[SWIM_MODEL_ADB_BUSY] = 0;
-    iop->ram[SWIM_MODEL_ADB_CMD] = 0;
-    iop->ram[SWIM_MODEL_POLL_ENABLED] = 0;
-    iop->ram[SWIM_MODEL_DRIVE_PRESENT] = 0;
-    iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED] = 0;
-    iop->ram[SWIM_MODEL_ADB_AUTOPOLL] = 0;
-    iop->swim_adb.talk_pending = false;
-    iop->ram[SWIM_MODEL_DEVMAP + 0] = 0;
-    iop->ram[SWIM_MODEL_DEVMAP + 1] = 0;
-    swim_ram_write_be32(iop, SWIM_MODEL_HFS_TAG_ADDR, 0);
-
-    // $50BA InitMsgChannelList
-    swim_init_msg_channels(iop);
-    // $51D1 InitTimerSlotList
-    swim_init_timer_slots(iop);
-    // $54F5 InitADBDriver (via $53D1 InitSwimDriver → $54F5)
-    swim_init_adb_driver(iop);
+    // clearing the model's state (iop->swim).  The firmware's message-channel
+    // and timer free lists and its ADB driver tables are private to its own
+    // code, which this model does not run, so nothing builds them.
+    iop->swim.adb_busy = 0;
+    iop->swim.adb_cmd = 0;
+    iop->swim.poll_enabled = 0;
+    iop->swim.drive_announced = 0;
+    iop->swim.adb_autopoll = 0;
+    iop->swim.talk_pending = false;
+    iop->swim.devmap[0] = 0;
+    iop->swim.devmap[1] = 0;
+    iop->swim.hfs_tag_addr = 0;
 
     // CRITICAL — do NOT overwrite IOPAliveAddr here.
     //
@@ -556,9 +485,9 @@ static void swim_handle_xmt_slot(iop_t *iop, int slot) {
         // XmtMsg[3] before the scheduler tick lands.
         if (count > 8)
             count = 8;
-        iop->ram[SWIM_MODEL_ADB_DATACOUNT] = count;
+        iop->swim.adb_datacount = count;
         for (uint8_t i = 0; i < count; i++)
-            iop->ram[SWIM_MODEL_ADB_DATA + i] = iop->ram[pl + ADBMSG_ADBDATA + i];
+            iop->swim.adb_data[i] = iop->ram[pl + ADBMSG_ADBDATA + i];
 
         // $550D ack: XmtMsg[3].state := MsgCompleted, raise Int0.
         iop->ram[IOPXmtMsgBase + IOPMsgState(slot)] = MsgCompleted;
@@ -635,8 +564,8 @@ static void swim_handle_initialize(iop_t *iop) {
 // events for whatever's currently in the drives, and arms the autonomous
 // drive-poll timer.
 static void swim_handle_start_polling(iop_t *iop) {
-    iop->ram[SWIM_MODEL_POLL_ENABLED] = 1;
-    iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED] = 0;
+    iop->swim.poll_enabled = 1;
+    iop->swim.drive_announced = 0;
     LOG_OBJ(iop->object, 2, "SWIM IOP: StartPolling — autonomous drive scan enabled");
 
     if (iop->scheduler) {
@@ -647,7 +576,7 @@ static void swim_handle_start_polling(iop_t *iop) {
 }
 
 static void swim_handle_stop_polling(iop_t *iop) {
-    iop->ram[SWIM_MODEL_POLL_ENABLED] = 0;
+    iop->swim.poll_enabled = 0;
     LOG_OBJ(iop->object, 2, "SWIM IOP: StopPolling — autonomous drive scan disabled");
     if (iop->scheduler)
         remove_event(iop->scheduler, iop->ev_drive_poll);
@@ -657,8 +586,11 @@ static void swim_handle_stop_polling(iop_t *iop) {
 static void swim_handle_set_hfs_tag(iop_t *iop) {
     uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
     uint32_t addr = swim_ram_read_be32(iop, pl + SIM_BUFFER_ADDR);
-    swim_ram_write_be32(iop, SWIM_MODEL_HFS_TAG_ADDR, addr);
-    LOG_OBJ(iop->object, 2, "SWIM IOP: SetHFSTagAddr — host MFS-tag buffer at $%08x", addr);
+    iop->swim.hfs_tag_addr = addr;
+    // Only the HD-20's 8 extended tag bytes would come from here (the first
+    // 12 travel in each Read/Write message); the IIfx's IOP drives no HD-20,
+    // so the address is only kept.
+    LOG_OBJ(iop->object, 2, "SWIM IOP: SetHFSTagAddr — HD-20 extended tag bytes at $%08x", addr);
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
 }
 
@@ -683,36 +615,29 @@ static bool swim_validate_drive(iop_t *iop, int *out_floppy_idx, uint8_t *out_dr
 }
 
 // CurrentFormat / FormatsAllowed for the medium in the drive (NULL = empty).
-// Bit numbering is the ERS's, not IM:VI's -- see SWIM_FMT_BIT_* above.  The
-// policy is unchanged from before the numbering fix: a disk can be reformatted
-// to any capacity its media supports, and an empty SuperDrive accepts the
-// whole floppy family.
+// Bit numbering is the ERS's, not IM:VI's -- see SWIM_FMT_BIT_* above.
 //
-// Derived from image_t::type, which is what classify_image() produced; a 720K
-// image is misclassified as a hard disk there, so it reaches this function
-// as "not a floppy" and reports no formats at all.  Fixing that belongs to
-// the image's media descriptor, not to this controller.
+// Capacity belongs to the image -- storage_t is built on a fixed
+// block_count -- so a present disk can be formatted only to the capacity it
+// already has: FormatsAllowed is CurrentFormat.  Offering the other
+// capacities its media could take on hardware (400K on an 800K disk, 800K on
+// a 1.44 MB one) let the guest format to a size the image cannot hold and be
+// told it had succeeded.  An empty SuperDrive accepts the whole floppy family.
+// A geometry this driver cannot present reports no formats at all.
 static void swim_format_masks(const image_t *img, uint16_t *current, uint16_t *allowed) {
     uint16_t cur = 0;
     uint16_t all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | SWIM_FMT_MASK(SWIM_FMT_BIT_800K) |
                    SWIM_FMT_MASK(SWIM_FMT_BIT_720K) | SWIM_FMT_MASK(SWIM_FMT_BIT_1440K);
     if (img) {
-        if (image_layout(img) == IMAGE_LAYOUT_GCR400) {
+        if (image_layout(img) == IMAGE_LAYOUT_GCR400)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_400K);
-            all = cur;
-        } else if (image_layout(img) == IMAGE_LAYOUT_GCR800) {
+        else if (image_layout(img) == IMAGE_LAYOUT_GCR800)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_800K);
-            all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | cur;
-        } else if (image_layout(img) == IMAGE_LAYOUT_MFM720) {
+        else if (image_layout(img) == IMAGE_LAYOUT_MFM720)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_720K);
-            // DD media: any DD capacity, but not 1440K -- that needs HD media.
-            all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | SWIM_FMT_MASK(SWIM_FMT_BIT_800K) | cur;
-        } else if (image_layout(img) == IMAGE_LAYOUT_MFM1440) {
+        else if (image_layout(img) == IMAGE_LAYOUT_MFM1440)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_1440K);
-            // HD media takes every floppy capacity.
-        } else {
-            all = 0; // present, but not a geometry this driver can present
-        }
+        all = cur; // a present disk keeps its capacity; 0 for an unknown geometry
     }
     if (current)
         *current = cur;
@@ -785,7 +710,7 @@ static void swim_handle_eject(iop_t *iop) {
     if (floppy && idx >= 0)
         (void)floppy_drive_eject(floppy, (unsigned)idx);
     if (idx >= 0)
-        iop->ram[SWIM_MODEL_DRIVE_ANNOUNCED] &= (uint8_t) ~(1u << idx);
+        iop->swim.drive_announced &= (uint8_t) ~(1u << idx);
     LOG_OBJ(iop->object, 3, "SWIM IOP: Eject drive=%d", drvnum);
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
 }
@@ -901,6 +826,44 @@ static int16_t swim_write_blocks(iop_t *iop, int floppy_idx, uint32_t block_numb
     return MAC_ERR_NO_ERR;
 }
 
+// The message's 12 tag bytes (+$10) after a read or verify: the tags of the
+// last block transferred (IOP SWIM Driver ERS, Read and ReadVerify: "updated
+// to reflect the tags read from the last block transferred").  An image with
+// no tags leaves zeros, as a disk without a tag area reads.
+static void swim_tags_after_read(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count) {
+    uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
+    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
+    uint8_t tags[SWIM_TAG_BYTES];
+    memset(tags, 0, sizeof tags);
+    if (img && count)
+        disk_read_tag(img, (size_t)block_number + count - 1, tags, sizeof tags);
+    memcpy(&iop->ram[pl + SIM_MFS_TAG_DATA], tags, sizeof tags);
+}
+
+// The tags a Write lays down: the message's 12 bytes for the first block, and
+// for each block after it the same with the word at tag bytes 6-7 (the file
+// block number) one higher; the message is left holding the last block's
+// tags (ERS, Write: "using Tag Data for the first block written, and updating
+// it for each successive disk block").  An image with no tag area takes none.
+static void swim_tags_for_write(iop_t *iop, int floppy_idx, uint32_t block_number, uint32_t count) {
+    uint32_t pl = IOPMsgPayload(IOPXmtMsgBase, SWIM_SLOT);
+    floppy_t *floppy = (floppy_t *)iop->bypass_device;
+    image_t *img = (floppy && floppy_idx >= 0) ? floppy_drive_image(floppy, (unsigned)floppy_idx) : NULL;
+    uint8_t tags[SWIM_TAG_BYTES];
+    memcpy(tags, &iop->ram[pl + SIM_MFS_TAG_DATA], sizeof tags);
+    uint16_t file_block = RD_BE16(&tags[6]);
+    for (uint32_t i = 0; i < count; i++) {
+        uint16_t fb = (uint16_t)(file_block + i); // mod 2^16
+        tags[6] = (uint8_t)(fb >> 8);
+        tags[7] = (uint8_t)fb;
+        if (img)
+            disk_write_tag(img, (size_t)block_number + i, tags, sizeof tags);
+    }
+    if (count)
+        memcpy(&iop->ram[pl + SIM_MFS_TAG_DATA], tags, sizeof tags);
+}
+
 static void swim_handle_read(iop_t *iop, bool verify_only) {
     int idx;
     uint8_t drvnum;
@@ -928,6 +891,8 @@ static void swim_handle_read(iop_t *iop, bool verify_only) {
     } else {
         rc = swim_read_blocks(iop, idx, blk, cnt, buf);
     }
+    if (rc == MAC_ERR_NO_ERR)
+        swim_tags_after_read(iop, idx, blk, cnt);
     LOG_OBJ(iop->object, 3, "SWIM IOP: %s drive=%d blk=%u cnt=%u buf=$%08x → %d", verify_only ? "ReadVerify" : "Read",
             drvnum, blk, cnt, buf, rc);
     swim_slot2_complete(iop, rc);
@@ -946,6 +911,8 @@ static void swim_handle_write(iop_t *iop) {
     uint32_t blk = swim_ram_read_be32(iop, pl + SIM_BLOCK_NUMBER);
     uint32_t cnt = swim_ram_read_be32(iop, pl + SIM_BLOCK_COUNT);
     int16_t rc = swim_write_blocks(iop, idx, blk, cnt, buf);
+    if (rc == MAC_ERR_NO_ERR)
+        swim_tags_for_write(iop, idx, blk, cnt);
     LOG_OBJ(iop->object, 3, "SWIM IOP: Write drive=%d blk=%u cnt=%u buf=$%08x → %d", drvnum, blk, cnt, buf, rc);
     swim_slot2_complete(iop, rc);
 }
@@ -1127,7 +1094,7 @@ static void swim_dispatch_slot2(iop_t *iop) {
 // The host's device polling mask (SetPollEnables); 0 if never set, which
 // adb_autopoll_next reads as every address.
 static uint16_t swim_adb_devmap(const iop_t *iop) {
-    return RD_BE16(&iop->ram[SWIM_MODEL_DEVMAP]);
+    return RD_BE16(iop->swim.devmap);
 }
 
 // Whether RcvMsg[3] is free for the next IOP->host message: the host has
@@ -1145,11 +1112,9 @@ static bool swim_adb_slot_free(const iop_t *iop) {
 // An explicit transaction: model the bit-bang ($5610 + $5701) as "the result
 // is ready ADB_TIMEOUT_NS later" (swim_adb_response).
 static void swim_start_adb_send(iop_t *iop, uint8_t cmd, uint8_t flags) {
-    iop->ram[SWIM_MODEL_ADB_BUSY] = 1;
-    iop->ram[SWIM_MODEL_ADB_CMD] = cmd;
-    iop->ram[SWIM_MODEL_ADB_FLAGS] = flags; // save for reply
-    // Echo the cmd into $4EA0 like $5610 does (used by the reply builder).
-    iop->ram[0x4EA0] = cmd;
+    iop->swim.adb_busy = 1;
+    iop->swim.adb_cmd = cmd;
+    iop->swim.adb_flags = flags; // save for reply
 
     if (iop->scheduler) {
         remove_event(iop->scheduler, iop->ev_adb_response);
@@ -1166,9 +1131,9 @@ static void swim_adb_request(iop_t *iop, uint8_t cmd, uint8_t flags) {
     }
     // Implicit: a new polling mask, if it carries one, and no reply until a
     // device has data.
-    if ((flags & ADBMSG_FLAG_SETPOLL_EN) && iop->ram[SWIM_MODEL_ADB_DATACOUNT] >= 2) {
-        iop->ram[SWIM_MODEL_DEVMAP + 0] = iop->ram[SWIM_MODEL_ADB_DATA + 0];
-        iop->ram[SWIM_MODEL_DEVMAP + 1] = iop->ram[SWIM_MODEL_ADB_DATA + 1];
+    if ((flags & ADBMSG_FLAG_SETPOLL_EN) && iop->swim.adb_datacount >= 2) {
+        iop->swim.devmap[0] = iop->swim.adb_data[0];
+        iop->swim.devmap[1] = iop->swim.adb_data[1];
         LOG_OBJ(iop->object, 3, "SWIM IOP: SetPollEnables — DevMap = $%04x", swim_adb_devmap(iop));
     }
     swim_adb_service(iop);
@@ -1179,12 +1144,12 @@ static void swim_adb_request(iop_t *iop, uint8_t cmd, uint8_t flags) {
 // ExplicitRequestDone), set NoReply when no device answered, and clear the
 // one-shot SetPollEnables.
 static void swim_adb_post_explicit(iop_t *iop) {
-    uint8_t cmd = iop->ram[SWIM_MODEL_ADB_CMD];
-    uint8_t req_flags = iop->ram[SWIM_MODEL_ADB_FLAGS];
-    uint8_t in_count = iop->ram[SWIM_MODEL_ADB_DATACOUNT];
+    uint8_t cmd = iop->swim.adb_cmd;
+    uint8_t req_flags = iop->swim.adb_flags;
+    uint8_t in_count = iop->swim.adb_datacount;
     if (in_count > 8)
         in_count = 8;
-    const uint8_t *in_data = &iop->ram[SWIM_MODEL_ADB_DATA];
+    const uint8_t *in_data = iop->swim.adb_data;
 
     uint8_t out_data[8] = {0};
     int out_data_len = 0;
@@ -1208,7 +1173,7 @@ static void swim_adb_post_explicit(iop_t *iop) {
     iop->ram[IOPRcvMsgBase + IOPMsgState(ADB_SLOT)] = NewMsgSent;
     iop_raise_int1(iop);
 
-    iop->ram[SWIM_MODEL_ADB_BUSY] = 0;
+    iop->swim.adb_busy = 0;
     LOG_OBJ(iop->object, 3, "SWIM IOP: RcvMsg[3] ADB reply: cmd=$%02x flags=$%02x count=%d", cmd, reply_flags,
             out_data_len);
 }
@@ -1219,10 +1184,10 @@ static void swim_adb_post_explicit(iop_t *iop) {
 static void swim_adb_response(void *source, uint64_t data) {
     (void)data;
     iop_t *iop = (iop_t *)source;
-    if (!(iop->stat_ctl & iopRunBit) || iop->ram[SWIM_MODEL_ADB_BUSY] != 1)
+    if (!(iop->stat_ctl & iopRunBit) || iop->swim.adb_busy != 1)
         return;
     if (!swim_adb_slot_free(iop)) {
-        iop->ram[SWIM_MODEL_ADB_BUSY] = 2;
+        iop->swim.adb_busy = 2;
         return;
     }
     swim_adb_post_explicit(iop);
@@ -1235,21 +1200,20 @@ static void swim_adb_response(void *source, uint64_t data) {
 static void swim_adb_service(iop_t *iop) {
     if (!(iop->stat_ctl & iopRunBit) || !iop->adb || !iop->scheduler)
         return;
-    if (iop->ram[SWIM_MODEL_ADB_BUSY] == 2) {
+    if (iop->swim.adb_busy == 2) {
         if (swim_adb_slot_free(iop))
             swim_adb_post_explicit(iop);
         return;
     }
-    if (iop->ram[SWIM_MODEL_ADB_BUSY] || !iop->ram[SWIM_MODEL_ADB_AUTOPOLL] || iop->swim_adb.talk_pending ||
-        !swim_adb_slot_free(iop))
+    if (iop->swim.adb_busy || !iop->swim.adb_autopoll || iop->swim.talk_pending || !swim_adb_slot_free(iop))
         return;
     uint64_t talk_ns = adb_autopoll_talk_ns(iop->adb, swim_adb_devmap(iop));
     if (!talk_ns)
         return; // no device has data
     double now = scheduler_time_ns(iop->scheduler);
-    uint64_t wait = adb_poll_wait_ns(now, iop->swim_adb.talk_start_ns, ADB_POLL_PERIOD_NS);
-    iop->swim_adb.talk_start_ns = now + (double)wait;
-    iop->swim_adb.talk_pending = true;
+    uint64_t wait = adb_poll_wait_ns(now, iop->swim.talk_start_ns, ADB_POLL_PERIOD_NS);
+    iop->swim.talk_start_ns = now + (double)wait;
+    iop->swim.talk_pending = true;
     scheduler_new_cpu_event(iop->scheduler, iop->ev_adb_talk, 0, 0, wait + talk_ns);
 }
 
@@ -1261,9 +1225,9 @@ static void swim_adb_service(iop_t *iop) {
 static void swim_adb_talk_event(void *source, uint64_t data) {
     (void)data;
     iop_t *iop = (iop_t *)source;
-    iop->swim_adb.talk_pending = false;
-    if (!(iop->stat_ctl & iopRunBit) || !iop->adb || !iop->ram[SWIM_MODEL_ADB_AUTOPOLL] ||
-        iop->ram[SWIM_MODEL_ADB_BUSY] || !swim_adb_slot_free(iop))
+    iop->swim.talk_pending = false;
+    if (!(iop->stat_ctl & iopRunBit) || !iop->adb || !iop->swim.adb_autopoll || iop->swim.adb_busy ||
+        !swim_adb_slot_free(iop))
         return;
 
     uint8_t talk_r0 = 0;
@@ -1287,7 +1251,7 @@ static void swim_adb_talk_event(void *source, uint64_t data) {
 // slot-3 message -- A/UX enables it with a bare PollEnable reply and then
 // waits silently for data messages.
 static void swim_adb_update_autopoll(iop_t *iop, uint8_t flags) {
-    iop->ram[SWIM_MODEL_ADB_AUTOPOLL] = (flags & ADBMSG_FLAG_POLL_EN) ? 1 : 0;
+    iop->swim.adb_autopoll = (flags & ADBMSG_FLAG_POLL_EN) ? 1 : 0;
 }
 
 // A device has new data (adb_data).
@@ -1344,7 +1308,7 @@ static void swim_handle_rcv_drain(iop_t *iop, int slot) {
         // Host drained our previous DiskInserted/Ejected event.
         iop->ram[IOPRcvMsgBase + IOPMsgState(slot)] = MsgIdle;
         LOG_OBJ(iop->object, 3, "SWIM IOP: RcvMsg[2] drained — re-running drive-poll scan");
-        if (iop->ram[SWIM_MODEL_POLL_ENABLED])
+        if (iop->swim.poll_enabled)
             swim_drive_poll_scan(iop);
         return;
     }
@@ -1377,7 +1341,7 @@ static void swim_handle_rcv_slot(iop_t *iop, int slot) {
     // auto-poll after draining a previous reply.
     if ((flags & (ADBMSG_FLAG_EXPLICIT | ADBMSG_FLAG_SETPOLL_EN)) == 0) {
         LOG_OBJ(iop->object, 3, "SWIM IOP: RcvMsg[%d] drain ack (Flags=$%02x autopoll=%d)", slot, flags,
-                iop->ram[SWIM_MODEL_ADB_AUTOPOLL]);
+                iop->swim.adb_autopoll);
         swim_adb_service(iop); // the slot is free again
         return;
     }
@@ -1389,9 +1353,9 @@ static void swim_handle_rcv_slot(iop_t *iop, int slot) {
     // commands posted via irSendRcvReply carry their data in ADBData[].
     if (count > 8)
         count = 8;
-    iop->ram[SWIM_MODEL_ADB_DATACOUNT] = count;
+    iop->swim.adb_datacount = count;
     for (uint8_t i = 0; i < count; i++)
-        iop->ram[SWIM_MODEL_ADB_DATA + i] = iop->ram[pl + ADBMSG_ADBDATA + i];
+        iop->swim.adb_data[i] = iop->ram[pl + ADBMSG_ADBDATA + i];
 
     // Process the request the same way as an XmtMsg-side request.
     swim_adb_request(iop, cmd, flags);
@@ -1418,7 +1382,7 @@ static void iop_swim_cancel_events(iop_t *iop) {
     remove_event(iop->scheduler, iop->ev_drive_poll);
     remove_event(iop->scheduler, iop->ev_adb_response);
     remove_event(iop->scheduler, iop->ev_adb_talk);
-    iop->swim_adb.talk_pending = false;
+    iop->swim.talk_pending = false;
 }
 
 const iop_behavior_t iop_swim_behavior = {

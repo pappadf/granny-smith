@@ -116,4 +116,19 @@ size_t gcr_frame_revolution_noisy(const uint8_t *bits, uint32_t nbits, const gcr
 void gcr_weak_fill(const uint8_t *bits, uint32_t nbits, const gcr_weak_run_t *runs, size_t nruns, uint64_t seed,
                    uint8_t *out);
 
+// Sectors on a Macintosh GCR track: 12 on the outermost zone, one fewer per
+// 16-track speed zone (12, 11, 10, 9, 8 for tracks 0-79).
+static inline int gcr_zone_sectors(int track) {
+    return 12 - track / 16;
+}
+
+// The splitmix64 finaliser: every input bit moves every output bit.  The
+// weak-bit generator (gcr_weak_fill) and the capture store's per-track
+// draws share it.
+static inline uint64_t gcr_mix64(uint64_t z) {
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
 #endif // GCR_H

@@ -315,6 +315,100 @@ TEST(fmove_l_int32_min_is_exact) {
     ASSERT_TRUE((fpu->fpsr & FPEXC_OPERR) != 0);
 }
 
+// --- FMOVE of a single control register to/from an address register -------
+
+// Point vector 11 (F-line) at a recognisable handler address.
+static void setup_fline_vector(cpu_t *cpu) {
+    memory_write_uint32(11 * 4, 0x00004000);
+    cpu->vbr = 0;
+    cpu->a[7] = 0x00008000;
+}
+
+TEST(fmove_fpiar_to_and_from_an) {
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    make_68030(cpu);
+    fpu_state_t *fpu = get_fpu(cpu);
+    setup_fline_vector(cpu);
+    fpu->fpiar = 0x00123456;
+    cpu->a[0] = 0x12345678;
+    exec_fmovem(cpu, 0xF208, 0xA400, NULL, 0); // FMOVE.L FPIAR,A0
+    ASSERT_EQ_INT(0x00123456, (int)cpu->a[0]);
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)cpu->pc);
+    cpu->a[1] = 0x00ABCDEF;
+    exec_fmovem(cpu, 0xF209, 0x8400, NULL, 0); // FMOVE.L A1,FPIAR
+    ASSERT_EQ_INT(0x00ABCDEF, (int)fpu->fpiar);
+    // FPCR to An is not an encoding: F-line, A0 untouched
+    cpu->a[0] = 0x11111111;
+    exec_fmovem(cpu, 0xF208, 0xB000, NULL, 0); // FMOVE.L FPCR,A0
+    ASSERT_EQ_INT(0x11111111, (int)cpu->a[0]);
+    ASSERT_EQ_INT(0x4000, (int)cpu->pc);
+}
+
+// --- undefined command words and coprocessor EAs take the F-line exception ---
+
+// Run one F-line instruction (opcode, extension words) in supervisor mode
+// with the F-line vector at $4000 and the OPERR vector at $5000; returns
+// the PC afterwards.
+static uint32_t exec_fline(cpu_t *cpu, const uint16_t *w, int n) {
+    setup_fline_vector(cpu);
+    memory_write_uint32(52 * 4, 0x00005000);
+    cpu->supervisor = 1;
+    for (int i = 0; i < n; i++)
+        memory_write_uint16(CODE_ADDR + 2 * (uint32_t)i, w[i]);
+    cpu->pc = CODE_ADDR;
+    run_one(cpu);
+    return cpu->pc;
+}
+
+TEST(undefined_fpu_command_words_take_fline) {
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    make_68030(cpu);
+    fpu_state_t *fpu = get_fpu(cpu);
+    fpu->fpsr = 0;
+    fpu->fpcr = 0;
+    fpu->pre_exc_mask = 0;
+    static const uint16_t undefined[][2] = {
+        {0xF200, 0x0005}, // opmode $05
+        {0xF200, 0x0040}, // FSMOVE: a 68040 opmode, undefined on the 68882
+        {0xF200, 0x2000}, // class 001
+    };
+    for (size_t i = 0; i < sizeof(undefined) / sizeof(undefined[0]); i++) {
+        ASSERT_EQ_INT(0x4000, (int)exec_fline(cpu, undefined[i], 2));
+        ASSERT_EQ_INT(0, (int)(fpu->fpsr & FPEXC_OPERR)); // not an operand error
+    }
+    // FMOVECR #0,FP0 (class 010, source specifier 7) still loads pi
+    static const uint16_t fmovecr[] = {0xF200, 0x5C00};
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)exec_fline(cpu, fmovecr, 2));
+    ASSERT_EQ_INT(0x4000, (int)fpu->fp[0].exponent);
+    // FSAVE D0 and FScc with a mode-7 register-5 EA are no encodings
+    static const uint16_t fsave_dn[] = {0xF300};
+    ASSERT_EQ_INT(0x4000, (int)exec_fline(cpu, fsave_dn, 1));
+    static const uint16_t fscc_bad[] = {0xF27D, 0x0000};
+    ASSERT_EQ_INT(0x4000, (int)exec_fline(cpu, fscc_bad, 2));
+}
+
+// A pending enabled exception is taken before every conditional, FBcc.L and
+// FScc included, not only FBcc.W.
+TEST(conditionals_take_pending_exception_first) {
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    make_68030(cpu);
+    fpu_state_t *fpu = get_fpu(cpu);
+    static const uint16_t fbf_l[] = {0xF2C0, 0x0000, 0x0010}; // FBF.L
+    static const uint16_t fsf_d0[] = {0xF240, 0x0000}; // FSF D0
+    static const uint16_t fbf_w[] = {0xF280, 0x0010}; // FBF.W
+    const uint16_t *codes[] = {fbf_l, fsf_d0, fbf_w};
+    const int lens[] = {3, 2, 2};
+    for (int i = 0; i < 3; i++) {
+        fpu->fpsr = FPEXC_OPERR;
+        fpu->fpcr = FPEXC_OPERR;
+        fpu->pre_exc_mask = 0;
+        ASSERT_EQ_INT(0x5000, (int)exec_fline(cpu, codes[i], lens[i]));
+    }
+    fpu->fpsr = 0;
+    fpu->fpcr = 0;
+    fpu->pre_exc_mask = 0;
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -332,6 +426,9 @@ int main(void) {
     RUN(fmove_p_load_yy_nonzero_is_in_range);
     RUN(fmove_p_store_infinity_pattern);
     RUN(fmove_l_int32_min_is_exact);
+    RUN(fmove_fpiar_to_and_from_an);
+    RUN(undefined_fpu_command_words_take_fline);
+    RUN(conditionals_take_pending_exception_first);
 
     test_harness_destroy(ctx);
     return 0;

@@ -9,6 +9,7 @@
 // the full handshake sequence, the synthesized device-info block, and a
 // write→read round-trip.  Deterministic, no emulator/ROM/MMU required.
 
+#include "image_internal.h"
 #include "image_kind.h"
 #include "lisa_profile.h"
 #include "test_assert.h"
@@ -91,12 +92,11 @@ TEST(test_attach_detection) {
     lisa_profile_t *pf = lisa_profile_init(NULL);
     line_connect(lisa_profile_bsy(pf), bsy_cb, NULL, NULL);
     ASSERT_TRUE(pf != NULL);
-    ASSERT_TRUE(!lisa_profile_connected(pf)); // nothing attached yet
+    ASSERT_TRUE(!lisa_profile_attached(pf)); // nothing attached yet
     ASSERT_TRUE(attach_blank(pf)); // blank in-memory image
-    ASSERT_TRUE(lisa_profile_connected(pf));
     ASSERT_TRUE(lisa_profile_attached(pf));
     image_close(lisa_profile_detach(pf));
-    ASSERT_TRUE(!lisa_profile_connected(pf));
+    ASSERT_TRUE(!lisa_profile_attached(pf));
     done(pf);
 }
 
@@ -221,6 +221,58 @@ TEST(test_handshake_through_strobed_register) {
     done(pf);
 }
 
+// A write whose completion handshake ($06) the host declines is not
+// written: the block lands only on the host's $55.
+TEST(test_declined_write_is_not_committed) {
+    lisa_profile_t *pf = lisa_profile_init(NULL);
+    line_connect(lisa_profile_bsy(pf), bsy_cb, NULL, NULL);
+    ASSERT_TRUE(attach_blank(pf));
+    uint8_t out[PRO_BLOCK];
+    memset(out, 0x5A, sizeof out);
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x01);
+    send_command(pf, 0x01 /*write*/, 7);
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x03);
+    for (int i = 0; i < PRO_BLOCK; i++)
+        lisa_profile_porta_write(pf, out[i], true);
+    ASSERT_EQ_INT(handshake(pf, 0x00), 0x06); // the host aborts
+    uint8_t in[PRO_RDLEN];
+    read_block(pf, 7, in, PRO_RDLEN);
+    for (int i = 4; i < PRO_RDLEN; i++)
+        ASSERT_EQ_INT(in[i], 0);
+    done(pf);
+}
+
+// A write the image refuses (a read-only disk) is reported in the status
+// bytes, not as success.
+TEST(test_refused_write_reports_failure) {
+    lisa_profile_t *pf = lisa_profile_init(NULL);
+    line_connect(lisa_profile_bsy(pf), bsy_cb, NULL, NULL);
+    ASSERT_TRUE(attach_blank(pf));
+    lisa_profile_image(pf)->writable = false;
+    uint8_t out[PRO_BLOCK];
+    memset(out, 0x5A, sizeof out);
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x01);
+    send_command(pf, 0x01 /*write*/, 7);
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x03);
+    for (int i = 0; i < PRO_BLOCK; i++)
+        lisa_profile_porta_write(pf, out[i], true);
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x06);
+    ASSERT_EQ_INT(lisa_profile_porta_read(pf, true) & 0x01, 0x01); // status byte 0: unsuccessful
+    done(pf);
+}
+
+// An opcode other than read/write moves no data: the handshake ends it.
+TEST(test_unknown_opcode_moves_no_data) {
+    lisa_profile_t *pf = lisa_profile_init(NULL);
+    line_connect(lisa_profile_bsy(pf), bsy_cb, NULL, NULL);
+    ASSERT_TRUE(attach_blank(pf));
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x01);
+    send_command(pf, 0xFF, 7);
+    (void)handshake(pf, 0x55);
+    ASSERT_EQ_INT(handshake(pf, 0x55), 0x01); // a fresh transaction
+    done(pf);
+}
+
 int main(void) {
     RUN(test_attach_detection);
     RUN(test_device_info_block);
@@ -228,6 +280,9 @@ int main(void) {
     RUN(test_unreadable_block_reports_crc_error);
     RUN(test_decline_aborts);
     RUN(test_handshake_through_strobed_register);
+    RUN(test_declined_write_is_not_committed);
+    RUN(test_refused_write_reports_failure);
+    RUN(test_unknown_opcode_moves_no_data);
     printf("[PASS] All ProFile tests passed\n");
     return 0;
 }

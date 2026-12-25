@@ -260,17 +260,21 @@ TEST(test_map_copy) {
     value_free(&cpy);
 }
 
-// Cleanup attribute (VALUE_AUTO) frees on scope exit.
-TEST(test_value_auto_cleanup) {
-    bool ran = true;
-    {
-        VALUE_AUTO v = val_str("scoped");
-        (void)v;
-        ran = (v.kind == VK_STRING);
-    }
-    ASSERT_TRUE(ran);
-    // No leak — confirmed by valgrind in CI; here we just verify the
-    // attribute is accepted by the compiler.
+// value_dup keeps the display flags for every kind (DBG-034): a duplicated
+// sensitive string must stay sensitive
+TEST(test_value_dup_keeps_flags) {
+    value_t s = val_str("secret");
+    s.flags |= VFLAG_SENSITIVE;
+    value_t d = value_dup(&s);
+    ASSERT_TRUE((d.flags & VFLAG_SENSITIVE) != 0);
+    value_free(&d);
+    value_free(&s);
+    value_t b = val_bytes("\x01\x02", 2);
+    b.flags |= VFLAG_HEX;
+    d = value_dup(&b);
+    ASSERT_TRUE((d.flags & VFLAG_HEX) != 0);
+    value_free(&d);
+    value_free(&b);
 }
 
 // === One boolean vocabulary ================================================
@@ -390,6 +394,7 @@ TEST(test_error_truncation_is_marked) {
 }
 
 int main(void) {
+    RUN(test_value_dup_keeps_flags);
     RUN(test_inline_free_is_noop);
     RUN(test_string_ownership);
     RUN(test_error_ownership);
@@ -401,7 +406,6 @@ int main(void) {
     RUN(test_map_builder);
     RUN(test_map_nested_free);
     RUN(test_map_copy);
-    RUN(test_value_auto_cleanup);
     RUN(test_parse_bool_vocabulary);
     RUN(test_parse_bool_is_case_sensitive_and_rejects_junk);
     RUN(test_bytes_invariant_holds);

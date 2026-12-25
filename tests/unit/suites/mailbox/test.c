@@ -919,18 +919,20 @@ TEST(a_deferred_result_at_the_limit_is_kept_and_one_over_is_an_error) {
     char *big = malloc(GS_MBX_RESULT_MAX + 1);
     ASSERT_TRUE(big != NULL);
 
-    // Exactly the limit: too large for this test's ring, so it is held -- all
-    // of it.
+    // Exactly the limit: too large for this test's ring, so it waits -- all
+    // of it -- in its own defers row (never in the drain's held slot, which
+    // another answer may own).
     g_defer_token = 0;
     ASSERT_TRUE(post(61, "defer", NULL));
     ASSERT_EQ_INT(mailbox_drain(&g_m, 0, NULL), 0);
     memset(big, 'x', GS_MBX_RESULT_MAX - 1);
     big[GS_MBX_RESULT_MAX - 1] = '\0';
     mailbox_result_complete(g_defer_token, true, big);
-    ASSERT_TRUE(g_m.held);
-    ASSERT_EQ_INT(g_m.out_len, GS_MBX_RESULT_MAX - 1);
-    ASSERT_EQ_INT(g_m.out_ok, 1);
-    ASSERT_TRUE(memcmp(g_m.out, big, GS_MBX_RESULT_MAX - 1) == 0 && g_m.out[GS_MBX_RESULT_MAX - 1] == '\0');
+    ASSERT_TRUE(!g_m.held);
+    ASSERT_EQ_INT(g_m.n_defers, 1);
+    ASSERT_TRUE(g_m.defers[0].done && g_m.defers[0].done_ok);
+    ASSERT_EQ_INT((int)strlen(g_m.defers[0].done_json), GS_MBX_RESULT_MAX - 1);
+    ASSERT_TRUE(memcmp(g_m.defers[0].done_json, big, GS_MBX_RESULT_MAX - 1) == 0);
 
     // One byte over: an error that names the size, delivered at once.
     fresh();

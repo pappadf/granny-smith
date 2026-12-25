@@ -429,6 +429,16 @@ nubus_card_t *nubus_slot_card(config_t *cfg, int slot) {
     return s && cfg->machine && nubus_slot_decl_find(cfg->machine->nubus_slots, slot) ? s->card : NULL;
 }
 
+// Append one region.  A card that declares more than the set holds has its
+// extra regions dropped, and the count goes one past the limit so the
+// decoder's check (decode_regions) reports it.
+static void nubus_region_add(nubus_regions_t *rs, nubus_region_t r) {
+    if (rs->n < NUBUS_REGIONS_MAX)
+        rs->r[rs->n++] = r;
+    else
+        rs->n = NUBUS_REGIONS_MAX + 1;
+}
+
 void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
                        bool writable) {
     nubus_region_host_mirrored(rs, name, host, addr, size, size, writable);
@@ -436,26 +446,33 @@ void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uin
 
 void nubus_region_host_mirrored(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
                                 uint32_t period, bool writable) {
-    if (rs->n < NUBUS_REGIONS_MAX)
-        rs->r[rs->n++] = (nubus_region_t){.kind = NUBUS_REGION_HOST,
+    // The decoder maps whole pages: a region that started or ended inside a
+    // page would map host bytes before or past its buffer there.
+    GS_ASSERTF((addr & MEM_PAGE_MASK) == 0 && (size & MEM_PAGE_MASK) == 0 && (period & MEM_PAGE_MASK) == 0,
+               "host region %s must be page-aligned", name ? name : "?");
+    nubus_region_add(rs, (nubus_region_t){.kind = NUBUS_REGION_HOST,
                                           .name = name,
                                           .addr = addr,
                                           .size = size,
                                           .period = period,
                                           .host = host,
-                                          .writable = writable};
+                                          .writable = writable});
 }
 
 void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original) {
-    if (rs->n < NUBUS_REGIONS_MAX)
-        rs->r[rs->n++] = (nubus_region_t){.kind = NUBUS_REGION_ALIAS, .addr = addr, .original = original};
+    nubus_region_alias_sized(rs, addr, original, 0);
+}
+
+void nubus_region_alias_sized(nubus_regions_t *rs, uint32_t addr, uint32_t original, uint32_t size) {
+    nubus_region_add(rs,
+                     (nubus_region_t){.kind = NUBUS_REGION_ALIAS, .addr = addr, .original = original, .size = size});
 }
 
 void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, const char *name,
                          const memory_interface_t *iface, void *ctx) {
-    if (rs->n < NUBUS_REGIONS_MAX)
-        rs->r[rs->n++] = (nubus_region_t){
-            .kind = NUBUS_REGION_DEVICE, .name = name, .addr = addr, .size = size, .iface = iface, .ctx = ctx};
+    nubus_region_add(
+        rs, (nubus_region_t){
+                .kind = NUBUS_REGION_DEVICE, .name = name, .addr = addr, .size = size, .iface = iface, .ctx = ctx});
 }
 
 // === Slot space: the holder's claims ========================================
@@ -494,8 +511,10 @@ static const nubus_regions_t *decode_regions(nubus_decode_t *d, int slot) {
         d->slot[slot].rs.n = 0;
         if (card && card->ops && card->ops->regions) {
             card->ops->regions(card, &d->slot[slot].rs);
-            GS_ASSERTF(d->slot[slot].rs.n < NUBUS_REGIONS_MAX, "slot $%X: more regions than nubus_regions_t holds",
+            GS_ASSERTF(d->slot[slot].rs.n <= NUBUS_REGIONS_MAX, "slot $%X: more regions than nubus_regions_t holds",
                        slot);
+            if (d->slot[slot].rs.n > NUBUS_REGIONS_MAX)
+                d->slot[slot].rs.n = NUBUS_REGIONS_MAX;
         }
         d->slot[slot].known = true;
     }
@@ -509,9 +528,10 @@ static const nubus_region_t *region_at(const nubus_regions_t *rs, const nubus_re
         for (int i = 0; i < rs->n; i++) {
             const nubus_region_t *o = &rs->r[i];
             if (o->kind == NUBUS_REGION_HOST && o->addr == r->original) {
-                if (a < r->addr || a - r->addr >= o->size)
+                uint32_t extent = r->size && r->size < o->size ? r->size : o->size;
+                if (a < r->addr || a - r->addr >= extent)
                     return NULL;
-                *off = a - r->addr;
+                *off = (a - r->addr) % (o->period ? o->period : o->size);
                 return o;
             }
         }
@@ -590,7 +610,8 @@ static void decode_resolve_mode24(void *owner, uint32_t page, decode_side_t *rd,
             win = r;
     }
     if (win)
-        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = win->host + k};
+        *rd = *wr =
+            (decode_side_t){.kind = DECODE_HOST, .host = win->host + k % (win->period ? win->period : win->size)};
 }
 
 void nubus_decode_mode24_resolve(nubus_decode_t *d, uint32_t page, decode_side_t *rd, decode_side_t *wr) {

@@ -5,7 +5,7 @@ ADB, PRAM, the real-time clock, the one-second tick, power control and the
 I²C bus to the video-in chips. The AV Quadras are the first Macs to carry it.
 Implementation: [src/core/peripherals/cuda.c](../../../../src/core/peripherals/cuda.c) /
 [cuda.h](../../../../src/core/peripherals/cuda.h). Hardware reference:
-[cuda.md](../../../reference/machines/av/cuda.md), cited by section below.
+[cuda.md](../../../reference/hardware/cuda.md), cited by section below.
 
 ## Behavioral, not a core — and why that is a stronger position here
 
@@ -30,7 +30,7 @@ stay per chip — they are firmware differences.
 
 ## Transport
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §2.3 for the
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §2.3 for the
 port-B bit map, §3.2 for the line states.)
 
 VIA1's shift register (Cuda is the external shift clock) plus three port-B
@@ -48,7 +48,7 @@ pulse, TIP is active-low where `sysSes` was active-high, and Cuda runs a
 
 ## The three flows
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.3–§3.5 for
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.3–§3.5 for
 the three flows, §3.6 for the packet formats.)
 
 **Host → Cuda (command packet).** The host puts the SR in output mode, writes
@@ -71,7 +71,7 @@ model disables them here.
 
 ### The delay is load-bearing
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.5 and §5 —
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.5 and §5 —
 the idle acknowledge is a real byte that must arrive late.)
 
 Cuda's idle acknowledge arrives ~25 µs after TREQ negates, and the host
@@ -97,7 +97,7 @@ starting a fresh response — therefore cancels whatever push is pending.
 
 ## Command surface
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.6 for the
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.6 for the
 packet formats, §3.7 for the pseudo-command set, §2.5 for the PRAM.)
 
 Response packets are `[attn][pktType][flags][cmd]` then data; error packets
@@ -128,26 +128,26 @@ and range-checks the page.
 
 ## Interrupt masking
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §4.6.)
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §4.6.)
 
-Cuda transactions mask only to **IPL 3**, not 7 (`CudaMgr.a <LW5>`, Radar
-#1059613). A model that assumes atomicity at IPL 7 starves the DMA, DSP and
+Cuda transactions mask only to **IPL 3**, not 7. A model that assumes atomicity at IPL 7 starves the DMA, DSP and
 MIDI interrupts that live above it. Nothing in the emulator masks on Cuda's
 behalf, so this is satisfied by construction — recorded here because it is the
 kind of thing a future "optimization" would break.
 
 ## The I²C bus — pseudo-command `$22`
 
-(Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.10.)
+(Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.10.)
 
-`$22` (`RdWrIIC`) is the only route to the video-in chips. The wire format is
-`OS/CudaMgr.a`'s: the first parameter byte is the I²C slave address and its
+`$22` (`RdWrIIC`) is the only route to the video-in chips. In the host
+driver's wire format the first parameter byte is the I²C slave address and its
 **bit 0 is the direction** (even = write, odd = read); the remaining header
 bytes are what goes on the I²C wire, which for these parts means the
 subaddress first. Writes get the ordinary 4-byte acknowledgement; reads append
-the data bytes to it. Only the two Philips slaves (`$8A`/`$8B` DMSD,
-`$B8`/`$B9` VDC) are on the bus — anything else gets an error packet and a
-warning, since the firmware's behavior for other addresses was never analysed.
+the data bytes to it. The board populates the bus: on the AV it holds the two
+Philips slaves (`$8A`/`$8B` DMSD, `$B8`/`$B9` VDC), on other machines their own
+parts (Control's synthesiser, the Gossamer's SPD EEPROMs); an address no slave
+answers gets an error packet and a warning.
 The chips themselves are [vdc.md](../../machines/av/vdc.md); the AV family puts
 them on the bus through `cuda_connect_i2c` (`av_vdc_connect`), so
 the model includes no family header.  The bus is one typed interface

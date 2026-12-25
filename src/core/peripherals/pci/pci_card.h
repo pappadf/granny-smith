@@ -160,6 +160,10 @@ struct pci_device {
     int device_num; // IDSEL AD line (11..31); -1 until seated
     int slot_index; // profile slot number; 0 for non-slot devices
     pci_cfg_state_t cfg; // live generic header state (config_space.h)
+    // The INTERRUPT_LINE the slot table gives a seated card ($3C), which every
+    // RST# puts back (pci_class.c card_reset): the firmware here never writes
+    // it, so the slot table is the register's only source.  0 = none.
+    uint8_t interrupt_line_seed;
     void *priv;
     uint8_t *rom; // expansion-ROM image (FCode), or NULL; the device owns it
     size_t rom_size;
@@ -293,7 +297,19 @@ typedef struct pci_card_kind {
     // connect_scsi_bus.
     bool brings_scsi_bus;
     void (*connect_scsi_bus)(pci_device_t *dev, struct scsi *bus, struct config *cfg);
+
+    // A pass-through card (the Voodoo2) sits between the display card and
+    // the monitor: while it answers display() it holds the output, and the
+    // monitor shows it whichever device the monitor is connected to.
+    bool passes_through_monitor;
+    // Invariants across checkpoint blocks this kind's device takes part in
+    // (object.h check_invariant_t; {0}-terminated, NULL: none).  The card
+    // class runs every registered kind's (pci_class.c).
+    const struct check_invariant *invariants;
 } pci_card_kind_t;
+
+// card_registry.c reads a kind's id as its first member
+_Static_assert(offsetof(pci_card_kind_t, id) == 0, "a registry kind starts with its id");
 
 // The card whose expansion ROM a kind uses: a variant runs the ROM of the
 // card it is a variant of (catalog entries name that card).

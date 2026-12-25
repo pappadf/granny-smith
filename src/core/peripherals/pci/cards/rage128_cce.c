@@ -83,8 +83,10 @@ LOG_USE_CLASS(rage128);
 #define C_PM4_FIFO_DATA_ODD       0x1004u
 
 // PM4_BUFFER_CNTL.
-#define PM4_MODE(v)       (((v) >> 28) & 0xFu)
-#define PM4_SIZE_L2QW(v)  ((v) & 0x1Fu)
+#define PM4_MODE(v) (((v) >> 28) & 0xFu)
+// The ring's size field, log2 of the size in quadwords less one.  Held at
+// 30: at 31, `2u << n` wraps to 0 and the ring mask becomes all ones.
+#define PM4_SIZE_L2QW(v)  (((v) & 0x1Fu) > 30u ? 30u : ((v) & 0x1Fu))
 #define PM4_NOUPDATE      0x08000000u
 #define PM4_DL_DONE       0x80000000u // in WPTR: "the stream is ending"
 #define PM4_MICRO_FREERUN 0x40000000u
@@ -261,24 +263,6 @@ static void tell_once(rage128_t *r, uint32_t op, const char *what) {
     log_status("Rage 128 CCE: type-3 opcode $%02X (%s) is not executed — skipped", op, what);
 }
 
-// Bytes per pixel of a DST_TYPE, for the colour-brush sizes (SDK appendix F, the pixel-size table).
-static uint32_t dst_bytes(uint32_t type) {
-    switch (type) {
-    case 2:
-    case 7:
-        return 1;
-    case 3:
-    case 4:
-        return 2;
-    case 5:
-        return 3;
-    case 6:
-        return 4;
-    default:
-        return 0;
-    }
-}
-
 // The SETTINGS block of a 2D packet (SDK §F.7): GUI_CONTROL goes to
 // DP_GUI_MASTER_CNTL, whose low bits say which SETUP_BODY fields follow.
 // Returns the dwords consumed, or 0 if the packet is too short for them.
@@ -332,13 +316,13 @@ static uint32_t settings(rage128_t *r, const uint32_t *b, uint32_t n) {
         break;
     case 10: {
         uint32_t dt = (gc >> 8) & 0xFu;
-        npat = 16u * (dt == 5 ? 4u : dst_bytes(dt)); // 24 bpp still takes 4 bytes a pixel here
+        npat = 16u * (dt == 5 ? 4u : r128_datatype_bytes(dt)); // 24 bpp still takes 4 bytes a pixel here
         has_fg = false;
         break;
     }
     case 11:
     case 12:
-        npat = 2u * dst_bytes((gc >> 8) & 0xFu);
+        npat = 2u * r128_datatype_bytes((gc >> 8) & 0xFu);
         has_fg = false;
         break;
     case 13:

@@ -1758,6 +1758,92 @@ static void test_604_optional_fp(void) {
     CHECK_EQ(P->pc, 0x00000700u);
 }
 
+// FPSCR bits with no storage (ppc_fpscr_nowrite): bit 20 is reserved on
+// every model, bit 29 is reserved on the 601 but NI on the 604/750.  The
+// vector format cannot name either bit, so they are pinned here.
+static void test_fpscr_reserved_bits(void) {
+    const uint32_t mtfsf_ff = (63u << 26) | (0xFFu << 17) | (2u << 11) | (711u << 1); // mtfsf 0xFF,f2
+    for (int m = 0; m < 2; m++) {
+        if (m)
+            fresh604();
+        else
+            fresh();
+        P->fpscr = 0;
+        P->fpr[2] = 0xFFFFFFFFFFFFFFFFull;
+        memory_write_uint32(0x1000, mtfsf_ff);
+        run_at(0x1000, 1);
+        memory_write_uint32(0x1000, e_x63(3, 0, 0, 583, 0)); // mffs f3
+        run_at(0x1000, 1);
+        uint32_t f = (uint32_t)P->fpr[3];
+        CHECK(!(f & PPC_FPSCR_RSVD20)); // bit 20: never stored
+        CHECK_EQ((f & PPC_FPSCR_NI) != 0, m != 0); // bit 29: NI on the 604 only
+        // mtfsb1 of a bit with no storage is a no-op (FX unchanged)
+        P->fpscr = 0;
+        memory_write_uint32(0x1000, e_x63(20, 0, 0, 38, 0)); // mtfsb1 20
+        run_at(0x1000, 1);
+        CHECK_EQ(P->fpscr, 0u);
+        memory_write_uint32(0x1000, e_x63(29, 0, 0, 38, 0)); // mtfsb1 29
+        run_at(0x1000, 1);
+        CHECK_EQ(P->fpscr, m ? PPC_FPSCR_NI : 0u);
+    }
+}
+
+// sc's SRR1[0-15]: the instruction's low half on the 601 (601UM Table
+// 5-22), cleared on the 604 (PEM Table 6-19).
+static void test_sc_srr1(void) {
+    for (int m = 0; m < 2; m++) {
+        if (m)
+            fresh604();
+        else
+            fresh();
+        memory_write_uint32(0x1000, 0x44000002u); // sc
+        run_at(0x1000, 1);
+        CHECK_EQ(P->pc, 0x00000C00u);
+        CHECK_EQ(P->srr1 >> 16, m ? 0u : 0x0002u);
+    }
+}
+
+// Machine check entry clears MSR[ME] on the 601 too (601UM Table 5-9).  With
+// ME already clear the 604 checkstops; the 601 only with HID0[CE] and
+// HID0[EM] set (601UM Table 2-22), and takes the exception otherwise.
+static void test_machine_check_me(void) {
+    fresh();
+    memory_write_uint32(0x1000, 0x60000000u); // nop
+    g_bus_error_pending = true;
+    g_bus_error_address = 0xF2000000u;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000200u);
+    CHECK(!(P->msr & PPC_MSR_ME));
+    // 601, ME clear, EM off (the hard-reset HID0): still the exception
+    fresh();
+    P->msr &= ~PPC_MSR_ME;
+    g_bus_error_pending = true;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000200u);
+    CHECK_EQ(P->dozing, 0u);
+    // 601, ME clear, CE and EM on: checkstop
+    fresh();
+    P->msr &= ~PPC_MSR_ME;
+    P->hid0 |= 0x80008000u;
+    g_bus_error_pending = true;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    CHECK_EQ(P->dozing, PPC_CHECKSTOP);
+    // 604, ME clear: checkstop, and no interrupt wakes it
+    fresh604();
+    P->msr &= ~PPC_MSR_ME;
+    g_bus_error_pending = true;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    CHECK_EQ(P->dozing, PPC_CHECKSTOP);
+    P->msr |= PPC_MSR_EE;
+    P->dec_pending = 1;
+    ppc_poll_interrupt(P);
+    CHECK_EQ(P->pc, 0x1004u);
+    fresh604(); // a reset restarts it
+    CHECK_EQ(P->dozing, 0u);
+}
+
 int main(void) {
     // 32-bit address space: 8 MB RAM at 0, 128 KB ROM at $40800000 (the
     // canonical OS base) — the harness's own init is Plus-shaped (24-bit),
@@ -1818,6 +1904,9 @@ int main(void) {
     test_604_little_endian();
     test_604_machine_check();
     test_604_optional_fp();
+    test_fpscr_reserved_bits();
+    test_sc_srr1();
+    test_machine_check_me();
 
     ppc_delete(P);
     printf("ppc: %d checks, %d failures\n", checks, failures);

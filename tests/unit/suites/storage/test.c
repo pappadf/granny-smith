@@ -316,9 +316,14 @@ TEST(storage_journal_one_preimage_per_commit) {
 
     const off_t entry = 4 + STORAGE_BLOCK_SIZE;
     struct stat st;
+    // The preimage is journaled when the held write run goes out (here
+    // forced by a write the run cannot join), not at each write.
+    uint8_t other[STORAGE_BLOCK_SIZE];
+    fill_block(40, 0x01, other);
     for (uint8_t salt = 0x02; salt < 0x06; salt++) {
         fill_block(9, salt, block);
         ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
+        ASSERT_OK(storage_write_block(storage, 40 * STORAGE_BLOCK_SIZE, other));
     }
     ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == entry);
 
@@ -326,6 +331,7 @@ TEST(storage_journal_one_preimage_per_commit) {
     ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == 0);
     fill_block(9, 0x07, block);
     ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_write_block(storage, 40 * STORAGE_BLOCK_SIZE, other));
     ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == entry);
 
     // The preimage is the last commit's data.
@@ -829,6 +835,7 @@ TEST(storage_journal_partial_tail_is_dropped) {
     uint8_t block[STORAGE_BLOCK_SIZE];
     fill_block(20, 0x40, block);
     ASSERT_OK(storage_write_block(storage, 20 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_write_block(storage, 100 * STORAGE_BLOCK_SIZE, block)); // the run goes out
     ASSERT_EQ_INT(2 * entry, file_size(JOURNAL_FILE));
     ASSERT_OK(storage_apply_rollback(storage));
     uint8_t verify[STORAGE_BLOCK_SIZE];
@@ -1424,7 +1431,7 @@ TEST(storage_write_runs_read_back) {
 
 #if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
 // A held run the delta will not take (here: the file may not grow) is an
-// error where it is written out -- a read of it, a commit -- never silent
+// error where it is written out -- a commit -- never silent
 // data loss: the run stays held, and once the file can grow it is written.
 TEST(storage_write_run_failure_is_reported_and_kept) {
     setup_sandbox();
@@ -1448,7 +1455,9 @@ TEST(storage_write_run_failure_is_reported_and_kept) {
         fill_block(lba, 0x77, block);
         ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block)); // (held)
     }
-    ASSERT_ERR(storage_read_block(storage, 40002 * STORAGE_BLOCK_SIZE, verify), STATUS_E_IO);
+    // A read is served from the held run, without writing it out.
+    ASSERT_OK(storage_read_block(storage, 40002 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(40002, 0x77, verify);
     ASSERT_TRUE(storage_clear_rollback(storage) != STATUS_OK);
     ASSERT_TRUE(setrlimit(RLIMIT_FSIZE, &old) == 0);
     signal(SIGXFSZ, prev);
@@ -1466,6 +1475,71 @@ TEST(storage_write_run_failure_is_reported_and_kept) {
 }
 #endif
 
+#if !defined(__EMSCRIPTEN__)
+#include <sys/wait.h>
+#include <time.h>
+// Write-ahead under a kill: a process rewrites committed blocks until it is
+// SIGKILLed at a random moment -- with preimages buffered, mid-journal-append,
+// between the journal's flush and the run's write, or after.  Whatever
+// reached the files, reopening and rolling back to the commit gives the
+// committed image back, byte for byte.
+TEST(storage_kill_during_rewrite_rolls_back_to_the_commit) {
+    const uint64_t blocks = 256;
+    srand((unsigned)time(NULL));
+    for (int iter = 0; iter < 200; iter++) {
+        setup_sandbox();
+        int fds[2];
+        ASSERT_TRUE(pipe(fds) == 0);
+        pid_t pid = fork();
+        ASSERT_TRUE(pid >= 0);
+        if (pid == 0) {
+            close(fds[0]);
+            storage_config_t config = make_config(NULL, DELTA_FILE, JOURNAL_FILE, blocks);
+            storage_t *st = NULL;
+            if (storage_new(&config, &st) != STATUS_OK)
+                _exit(2);
+            uint8_t b[STORAGE_BLOCK_SIZE];
+            for (uint64_t lba = 0; lba < blocks; lba++) {
+                fill_block(lba, 0x50, b);
+                if (storage_write_block(st, lba * STORAGE_BLOCK_SIZE, b) != STATUS_OK)
+                    _exit(2);
+            }
+            if (storage_clear_rollback(st) != STATUS_OK)
+                _exit(2);
+            if (write(fds[1], "c", 1) != 1)
+                _exit(2);
+            for (unsigned n = 0;; n++) {
+                uint64_t lba = (uint64_t)rand() % blocks;
+                fill_block(lba, (uint8_t)(0x60 + n), b);
+                (void)storage_write_block(st, lba * STORAGE_BLOCK_SIZE, b);
+                if (n % 7 == 0)
+                    (void)storage_read_block(st, ((uint64_t)rand() % blocks) * STORAGE_BLOCK_SIZE, b);
+            }
+        }
+        close(fds[1]);
+        char c;
+        ASSERT_TRUE(read(fds[0], &c, 1) == 1);
+        close(fds[0]);
+        usleep((useconds_t)(rand() % 3000));
+        kill(pid, SIGKILL);
+        int status = 0;
+        waitpid(pid, &status, 0);
+        ASSERT_TRUE(WIFSIGNALED(status));
+
+        storage_config_t config = make_config(NULL, DELTA_FILE, JOURNAL_FILE, blocks);
+        storage_t *st = NULL;
+        ASSERT_OK(storage_new(&config, &st));
+        ASSERT_OK(storage_rollback_to_commit(st));
+        uint8_t v[STORAGE_BLOCK_SIZE];
+        for (uint64_t lba = 0; lba < blocks; lba++) {
+            ASSERT_OK(storage_read_block(st, lba * STORAGE_BLOCK_SIZE, v));
+            expect_block(lba, 0x50, v);
+        }
+        ASSERT_OK(storage_delete(st));
+        teardown_sandbox();
+    }
+}
+#endif
 // A read view (what a browser of an attached disk reads) holds the disk as
 // it was when taken -- base and delta, the write still held in memory
 // included -- without locking the guest out: writes go on, and bump the
@@ -1539,6 +1613,9 @@ int main(void) {
     RUN(storage_read_view_sees_the_delta_without_locking);
 #if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
     RUN(storage_write_run_failure_is_reported_and_kept);
+#endif
+#if !defined(__EMSCRIPTEN__)
+    RUN(storage_kill_during_rewrite_rolls_back_to_the_commit);
 #endif
     return 0;
 }

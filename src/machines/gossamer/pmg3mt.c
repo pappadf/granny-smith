@@ -27,29 +27,7 @@ static const gossamer_board_desc_t pmg3mt_board = {
 const hw_profile_t machine_pmg3mt = {
     .name = "Power Macintosh G3 Minitower",
     .id = "pmg3mt",
-
-    .cpu_model = CPU_MODEL_PPC750,
     .freq = 300690000, // bus x 4.5
-    .mmu_kind = MMU_PPC_604,
-
-    .address_bits = 32,
-    .ram_default = 0x4000000, // 64 MB (a typical well-equipped machine)
-    .ram_max = 0x30000000,
-    .rom_size = 0x400000,
-
-    .ram_options = gossamer_ram_options_kb,
-    .storage = gossamer_storage,
-    .default_storage = gossamer_default_storage,
-    .appletalk = true,
-    .builtin_video = &gossamer_builtin_video,
-    .cdrom_drive = &scsi_cd_drive_applecd_sc_plus,
-    .floppy_slots = mac_floppy_slots_1hd,
-    .floppy_path = "machine.board.grackle.heathrow.floppy",
-
-    .pci_slots = gossamer_pci_slots,
-    .pci_bus_places = gossamer_pci_bus_places,
-
-    .family = &gossamer_family,
-    .of_nvram_check = of_nvram_check_g3,
+    GOSSAMER_PROFILE_COMMON,
     .board = &pmg3mt_board,
 };

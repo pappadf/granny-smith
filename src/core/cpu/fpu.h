@@ -2,8 +2,9 @@
 // Copyright (c) pappadf
 
 // fpu.h
-// Motorola 68882 FPU emulation: state struct, public API, and helpers.
-// The FPU is accessed by the 68030 via F-line coprocessor instructions (CpID=1).
+// Motorola 68881/68882 FPU emulation (also the 68040's on-chip FPU): state
+// struct, public API, and helpers. The 68020/68030 reach it via F-line
+// coprocessor instructions (CpID=1); the 68040 runs the same datapath.
 // Registers use native 80-bit extended precision (float80_reg_t).
 // Arithmetic uses an unpacked 128-bit mantissa format (fpu_unpacked_t).
 
@@ -138,7 +139,7 @@ typedef struct fpu_state {
 // Public API
 // ============================================================================
 
-// Initialize FPU state (called from cpu_init for 68030 model)
+// Initialize FPU state (called from cpu_init for the 68020/68030/68040 models)
 fpu_state_t *fpu_init(void);
 
 // Free FPU state
@@ -161,6 +162,10 @@ bool fpu_check_exceptions(cpu_t *cpu, fpu_state_t *fpu);
 // flag should be true for FBcc/FScc/FDBcc/FTRAPcc — these instructions
 // always trigger the check even for UNFL without INEX2.
 bool fpu_pre_instruction_check(cpu_t *cpu, fpu_state_t *fpu, bool conditional);
+
+// The shared front of FBcc/FScc/FDBcc/FTRAPcc (see fpu.c): -1 when the
+// instruction ended in an exception, else the predicate's value
+int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, unsigned cond);
 
 // FSAVE: write state frame to memory at addr. Returns frame size in bytes.
 // MC68882 idle frame: 56 bytes payload (§6.4.2.2, Figure 6-5)

@@ -38,7 +38,7 @@ What the card renders is decided per scanline from the objects active on it:
   colour — RAVE's default blend, the only one the card offers (the plug-in ignores the Blend tag) — over the
   background register.
 - **CSG**: walking the sorted layers front to back from outside every operand, a CSG operand's front face
-  sets its bit in a 5-bit inside state and its back face clears it; the state indexes the truth table in
+  sets its bit in a 5-bit inside state (a header naming operand 5-7 gets no CSG role) and its back face clears it; the state indexes the truth table in
   register `0x24` (bit *s* is the answer for state *s*, operand *n* being state bit *n*), and an operand's
   surface is kept only where the answer changes. CSG surfaces are never opaque (the plug-in does not mark
   them), so they never hide the layers behind them.
@@ -122,7 +122,9 @@ re-deciding the route per byte, which is most of what streaming a frame into VRA
 - **Active list.** Objects are appended as they are walked (the executor keeps the frame's objects and a
   list of the live ones' indices) and dropped once a rendered scanline is below
   their last; the walk order is the plug-in's (each scanline group's objects newest first), which is also
-  the order fragments of equal depth arrive in — the first one kept wins against a later opaque one.
+  the order fragments of equal depth arrive in — an opaque first layer wins against a later opaque one of
+  equal depth, but a later opaque one hides an equal-depth non-opaque layer before it (the depth test is
+  strictly nearer).
 - **Textures.** A port word written to texture memory is stored quantised to the 5-6-5 SRAM format
   (`texel_store`), after a fence, since the renderer may still be reading the SRAM; alpha is dropped. The page in a textured header is turned into a slot and a size from
   register `0x0C` and the slot-class registers, and a texel of level *L* is read from the level-base

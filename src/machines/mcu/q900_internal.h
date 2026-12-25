@@ -7,7 +7,7 @@
 // with the DAFB 3 / AC842a video revision and its own ROM + model sense.
 // Per-machine facts flow through mcu_board_desc_t (via1_pa_model,
 // dafb_version, has_ac842a) and hw_profile_t.freq (the VIA2 PB5 speed
-// sense strap: 0 = 25 MHz, 1 = 33 MHz — HardwarePrivateEqu.a v2Speed).
+// sense strap, v2Speed: 0 = 25 MHz, 1 = 33 MHz).
 
 #ifndef GS_MACHINES_MCU_Q900_INTERNAL_H
 #define GS_MACHINES_MCU_Q900_INTERNAL_H

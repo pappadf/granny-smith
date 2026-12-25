@@ -11,7 +11,7 @@
 // definition of the same name.  A default that is asked to DO something it
 // cannot answers PLATFORM_E_UNSUPPORTED ("not supported on this platform");
 // 0 is success and other negative values are failures of a platform that
-// tried.  The `gs_`
+// tried.  The `platform_`
 // prefix marks a hook of this contract (Granny Smith's platform surface);
 // core-owned functions use `system_`.
 
@@ -42,6 +42,12 @@ bool platform_path_is_volatile(const char *path);
 // default (headless: the host's own filesystem) answers true.
 bool platform_storage_persistent(void);
 
+// True when a file at `path` outlives the session, so a quick checkpoint may
+// name it rather than carry its bytes (the main ROM it was booted from).  The
+// weak default (headless): any path that is not volatile, on a persistent
+// store.  The browser: a path in OPFS, when OPFS opened.
+bool platform_path_persists(const char *path);
+
 // Background auto-checkpoint state.  The wasm platform overrides the weak
 // defaults to read/write its live flag; a platform with no auto-checkpoint
 // loop (headless) reads false and refuses the set (PLATFORM_E_UNSUPPORTED).
@@ -69,7 +75,9 @@ int platform_download(const char *path);
 //                              signal-lock status bit).
 //   platform_video_in_frame(rgba)  — fill a 640x480 RGBA8888 top-down buffer
 //                              with the current camera frame; returns 0,
-//                              or -1 when no source is connected.
+//                              1 when it was filled but may be torn (the
+//                              writer outran every copy), or -1 when no
+//                              source is connected.
 //   platform_video_in_state(active)— capture-engine on/off notification (the
 //                              guest gating the VDC clock); the browser
 //                              attaches/stops the camera track on it.

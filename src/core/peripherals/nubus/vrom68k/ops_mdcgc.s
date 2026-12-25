@@ -11,9 +11,10 @@
 | DRAM at super+0xC011400 with a FIXED 1024-byte row pitch at every
 | indexed depth (the HLE surfaces exactly that; display_card_824gc.c
 | set_poweron_defaults).  Depth selection is NOT register-programmed:
-| the card boots at the PRAM-seeded depth and runtime switches ride the
-| GC-OS VidComm channel — so SetDepth only performs the bounded cardSync
-| heartbeat wait the real driver does around mode programming.
+| a depth change rides the GC-OS VidComm channel (the mode-change record
+| in card DRAM the accelerator applies), so SetDepth publishes the new
+| geometry there and performs the bounded cardSync heartbeat wait the real
+| driver does around mode programming.
 
 | --- CPB equates -------------------------------------------------------------
 .equ GS_DRHW,          0x001D          | GC DrHW (Display_Video_Apple_MDCGC)
@@ -47,6 +48,9 @@
 
 | Super-slot registers (offsets from 0xs0000000).
 .equ GREG_SYNC_HB,     0x4C00000       | RISC video heartbeat: bit 31 toggles
+.equ GREG_VIDCOMM,     0xC007300       | VidComm mode-change record (card DRAM + 0x7300):
+                                        | +0 go, +4 ack, +8 fb base, +C rowBytes,
+                                        | +10 bpp, +14 scanlines
 
 | --- CPB data (EmitCPB <pfx>) ------------------------------------------------
 | One monitor for now: config 0 = 640x480 (the verified HLE config; the
@@ -164,10 +168,31 @@
 	move.w	#GS_BOOT_SPID,d0
 	rts
 
-| SetDepth: depth is not register-programmed on the GC (the HLE boots
-| at the PRAM-seeded depth; runtime switches ride VidComm).  Perform the
-| bounded heartbeat wait the real driver does around mode changes.
+| SetDepth: in D0.W = depth code 0..3 (1<<code bpp).  Depth is not
+| register-programmed on the GC: publish the mode in the VidComm record
+| (framebuffer = DRAM + 0x11400, the fixed 1024-byte pitch, 640x480),
+| raise GO, wait (bounded) for the card to clear the ack byte, release it,
+| and do the heartbeat wait the real driver does around mode changes.
 \pfx&SetDepth:
+	movem.l	d0-d2/a0,-(sp)
+	move.w	d0,d2                   | D2 = depth code
+	bsr	\pfx&Super
+	movea.l	d0,a0                   | A0 = super-slot base
+	add.l	#GREG_FB_SUPER,d0
+	move.l	d0,GREG_VIDCOMM+0x08(a0)        | framebuffer base
+	move.l	#1024,GREG_VIDCOMM+0x0C(a0)     | rowBytes
+	moveq	#1,d0
+	lsl.l	d2,d0
+	move.l	d0,GREG_VIDCOMM+0x10(a0)        | bpp = 1 << code
+	move.l	#480,GREG_VIDCOMM+0x14(a0)      | scan lines
+	move.l	#0x80000000,GREG_VIDCOMM(a0)    | go
+	move.w	#255,d1
+\pfx&DepthAck:                         | the card clears ack byte 0
+	tst.b	GREG_VIDCOMM+0x04(a0)
+	dbeq	d1,\pfx&DepthAck
+	moveq	#-1,d0
+	move.l	d0,GREG_VIDCOMM+0x04(a0)        | release
+	movem.l	(sp)+,d0-d2/a0
 	bsr	\pfx&CardSync
 	rts
 

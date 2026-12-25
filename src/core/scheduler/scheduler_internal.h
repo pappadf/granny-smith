@@ -22,10 +22,6 @@
 
 struct object;
 
-// Capacity of the event-type registry (names for checkpointing)
-#define MAX_EVENT_TYPES          64
-#define SCHED_SOURCE_OBJECTS_MAX 32
-
 // A single scheduled event in the priority queue
 struct event {
     event_t *next;
@@ -108,11 +104,12 @@ struct scheduler {
     void *source_key_ctx;
     // Sources that are no object's data, each with the object whose events
     // they are (scheduler_set_source_object)
-    struct {
+    // (grown as registered: no fixed cap to overflow silently)
+    struct sched_source_object {
         const void *source;
         struct object *object;
-    } source_objects[SCHED_SOURCE_OBJECTS_MAX];
-    int n_source_objects;
+    } *source_objects;
+    int n_source_objects, cap_source_objects;
 
     // These four are the pacing governor's wall-clock smoothing.  They used
     // to be inside the checkpointed block, so every checkpoint carried one
@@ -143,9 +140,10 @@ struct scheduler {
     double perf_run_ms, perf_run_ms_max;
 
     // Event type registry for checkpointing: each type is its own allocation,
-    // so a handle stays put while the table is compacted
-    event_type_t *event_types[MAX_EVENT_TYPES];
-    int num_event_types;
+    // so a handle stays put while the table is compacted (and the table grows
+    // as types are registered)
+    event_type_t **event_types;
+    int num_event_types, cap_event_types;
     sched_event_t ev_run_stop; // the run's instruction budget (unsaved)
     // The frame tick: fired once per VBL frame-unit (scheduler_run_frame),
     // received by the board that turns it into its 60.15 Hz interrupt and
@@ -229,7 +227,7 @@ void scheduler_object_delete(struct object *obj);
 
 // --- The host's pacing (pacing.c) -------------------------------------------
 // One owner for reading, validating and writing the setting: the `pacing`
-// node applies a write to the running machine (system_running_scheduler),
+// node applies a write to the running machine (system_scheduler),
 // the scheduler.* mirrors to their own.  `attr` names the attribute in the
 // error an out-of-range write returns; `s` may be NULL (no machine to apply
 // to).  pacing_write_mode takes `in` over and frees it.

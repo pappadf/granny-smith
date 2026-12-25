@@ -45,6 +45,7 @@
 #define PPC_FPSCR_C      0x00010000u // bit 15: result class descriptor
 #define PPC_FPSCR_FPCC   0x0000F000u // bits 16-19: FL/FG/FE/FU
 #define PPC_FPSCR_FPRF   0x0001F000u // bits 15-19: C + FPCC
+#define PPC_FPSCR_RSVD20 0x00000800u // bit 20: reserved on every model (no storage)
 #define PPC_FPSCR_VXSOFT 0x00000400u // bit 21: software-request invalid (not on the 601)
 #define PPC_FPSCR_VXSQRT 0x00000200u // bit 22: invalid sqrt (not on the 601)
 #define PPC_FPSCR_VXCVI  0x00000100u // bit 23: invalid integer convert
@@ -53,7 +54,8 @@
 #define PPC_FPSCR_UE     0x00000020u // bit 26: underflow exception enable
 #define PPC_FPSCR_ZE     0x00000010u // bit 27: zero-divide exception enable
 #define PPC_FPSCR_XE     0x00000008u // bit 28: inexact exception enable
-// bit 29 is reserved on the 601 (NO NI/non-IEEE mode — Table 2-1 note)
+// bit 29: non-IEEE mode on the 604/750; reserved on the 601 (Table 2-1 note)
+#define PPC_FPSCR_NI 0x00000004u
 #define PPC_FPSCR_RN 0x00000003u // bits 30-31: rounding mode
 
 // Rounding-mode encodings (FPSCR[RN])
@@ -99,6 +101,27 @@ static inline uint32_t ppc_fpscr_raise(uint32_t f, uint32_t bits) {
         f |= PPC_FPSCR_FX;
     return f | bits;
 }
+
+// === The host fast path's contract =========================================
+// Shared by ppc_softfp.c's sf_fast_arith and the translation tier's inline
+// FP (ppc_jit.c, emit_fp_inline), which emits the same algorithm as wasm:
+// both must decline on exactly the same operands to keep the FPSCR images
+// bit-identical.
+//
+// The envelope: biased exponents in [PPC_SF_FAST_ELO, PPC_SF_FAST_EHI] keep
+// every operand, product, error term and result clear of overflow and of
+// the subnormal range (the error terms of a product or quotient sit up to
+// 2^-106 below it), so each error-free transformation is exact.
+#define PPC_SF_FAST_ELO 123u // 2^-900
+#define PPC_SF_FAST_EHI 2023u // 2^1000
+// Both significands fit in 26 bits when these fraction bits are clear, so
+// their product fits a double's 53 (single-precision operands).
+#define PPC_SF_SHORT_SIG_MASK 0x7FFFFFFull
+// A double sitting exactly on a single-precision rounding tie: the fraction
+// bits below single precision equal the half-ulp pattern.  With the exact
+// value off it, rounding the double to single would round twice.
+#define PPC_SF_SINGLE_TIE_MASK 0x1FFFFFFFull
+#define PPC_SF_SINGLE_TIE      0x10000000ull
 
 // === The arithmetic kernel ==================================================
 

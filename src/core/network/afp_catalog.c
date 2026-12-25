@@ -6,6 +6,7 @@
 
 #include "afp_catalog.h"
 #include "afp_applog.h"
+#include "afp_limits.h"
 #include "common.h"
 
 #include "afp_meta.h"
@@ -19,10 +20,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 LOG_USE_CLASS(atalk_afp);
 
@@ -54,6 +51,7 @@ typedef struct {
     bool is_dir;
     bool has_file_id;
     bool dead;
+    uint32_t confirmed; // the confirm_stamp of the last walk that found it on the host
     char name[AFP_CAT_MAX_NAME];
     uint32_t child_next; // next slot+1 in its (parent, name) chain; 0 ends it
     afp_cat_entry_t pub;
@@ -71,6 +69,7 @@ struct afp_catalog {
     uint32_t generation;
     uint32_t next_cnid;
     uint32_t live;
+    uint32_t confirm_stamp; // afp_catalog_confirm_begin
     afp_applog_t *log; // <root>/.gs-afp/catalog.gsc
 };
 
@@ -433,8 +432,8 @@ bool afp_catalog_path(afp_catalog_t *cat, uint32_t cnid, char *out, size_t cap) 
     uint32_t cur = cnid;
     while (cur != AFP_CNID_ROOT && n < sizeof(parts) / sizeof(parts[0])) {
         long si = slot_of(cat, cur);
-        if (si < 0)
-            return false;
+        if (si < 0 || cat->slots[si].dead)
+            return false; // a tombstoned entry, or one under a deleted folder, has no path
         parts[n++] = cat->slots[si].name;
         cur = cat->slots[si].parent;
     }
@@ -624,12 +623,29 @@ const afp_cat_entry_t *afp_catalog_next(afp_catalog_t *cat, uint32_t after) {
     return NULL;
 }
 
-uint32_t afp_catalog_sweep(afp_catalog_t *cat) {
+void afp_catalog_confirm_begin(afp_catalog_t *cat) {
+    if (!cat)
+        return;
+    if (++cat->confirm_stamp == 0)
+        cat->confirm_stamp = 1; // 0 is "never confirmed"
+}
+
+void afp_catalog_confirm(afp_catalog_t *cat, uint32_t cnid) {
+    long si = cat ? slot_of(cat, cnid) : -1;
+    if (si >= 0 && !cat->slots[si].dead)
+        cat->slots[si].confirmed = cat->confirm_stamp;
+}
+
+// Sweep every live entry, or (`skip_confirmed`) only those the current walk
+// did not confirm.
+static uint32_t catalog_sweep(afp_catalog_t *cat, bool skip_confirmed) {
     if (!cat)
         return 0;
     uint32_t killed = 0;
     for (size_t i = 0; i < cat->len; i++) {
         if (cat->slots[i].dead || cat->slots[i].cnid == AFP_CNID_ROOT)
+            continue;
+        if (skip_confirmed && cat->confirm_stamp && cat->slots[i].confirmed == cat->confirm_stamp)
             continue;
         char rel[AFP_CAT_MAX_PATH];
         char host[PATH_MAX];
@@ -648,4 +664,12 @@ uint32_t afp_catalog_sweep(afp_catalog_t *cat) {
         LOG(2, "AFP catalog: swept %u stale entries (gen=%u)", killed, cat->generation);
     }
     return killed;
+}
+
+uint32_t afp_catalog_sweep(afp_catalog_t *cat) {
+    return catalog_sweep(cat, false);
+}
+
+uint32_t afp_catalog_sweep_unconfirmed(afp_catalog_t *cat) {
+    return catalog_sweep(cat, true);
 }

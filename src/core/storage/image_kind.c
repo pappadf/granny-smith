@@ -27,19 +27,21 @@ LOG_USE_CLASS(image);
 
 // One row per kind: everything a kind decides about the media it opens.
 typedef struct image_kind_desc {
-    const char *name; // wire name (the image node's `kind`)
     image_geometry_t geom; // the tags its sectors carry
     bool read_only; // never writable, whatever the caller asks
     bool floppy_sizes; // accepts only the four floppy sizes
 } image_kind_desc_t;
 
 static const image_kind_desc_t k_kinds[IMAGE_KIND_COUNT] = {
-    [IMAGE_KIND_NONE] = {.name = "none"},
-    [IMAGE_KIND_FLOPPY] = {.name = "floppy", .geom = {.gcr_tags = true}, .floppy_sizes = true},
-    [IMAGE_KIND_HD] = {.name = "hd"},
-    [IMAGE_KIND_CD] = {.name = "cd", .read_only = true},
-    [IMAGE_KIND_PROFILE] = {.name = "profile", .geom = {.tag_bytes = 20}},
+    [IMAGE_KIND_NONE] = {.read_only = false},
+    [IMAGE_KIND_FLOPPY] = {.geom = {.gcr_tags = true}, .floppy_sizes = true},
+    [IMAGE_KIND_HD] = {.read_only = false},
+    [IMAGE_KIND_CD] = {.read_only = true},
+    [IMAGE_KIND_PROFILE] = {.geom = {.tag_bytes = 20}},
 };
+
+// The wire names (the image node's `kind`).
+static const char *const k_kind_names[IMAGE_KIND_COUNT] = IMAGE_KIND_NAME_LIST;
 
 // The row for `kind` (IMAGE_KIND_NONE's for a value out of range).
 static const image_kind_desc_t *kind_desc(image_kind_t kind) {
@@ -68,12 +70,12 @@ bool image_kind_fits(image_kind_t kind, const image_facts_t *f) {
 }
 
 const char *image_kind_name(image_kind_t kind) {
-    return kind_desc(kind)->name;
+    return (kind >= IMAGE_KIND_NONE && kind < IMAGE_KIND_COUNT) ? k_kind_names[kind] : k_kind_names[IMAGE_KIND_NONE];
 }
 
 image_kind_t image_kind_by_name(const char *name) {
     for (int k = IMAGE_KIND_NONE + 1; name && k < IMAGE_KIND_COUNT; k++)
-        if (strcmp(name, k_kinds[k].name) == 0)
+        if (strcmp(name, k_kind_names[k]) == 0)
             return (image_kind_t)k;
     return IMAGE_KIND_NONE;
 }

@@ -25,6 +25,16 @@
 #define PAP_SENDDATA_GAP_NS 10000000ull
 // A SendData's ATP retry interval.
 #define PAP_SENDDATA_RETRY_MS 8000u
+// A SendData is retried without end (Inside AppleTalk 10-9): the workstation
+// may hold it for as long as its driver waits (an alert, a page being
+// imaged), and the connection timer, not the retry count, says when the
+// workstation is gone.
+#define PAP_SENDDATA_RETRY_FOREVER -1
+// Our Tickle's interval: half the connection timeout (Inside AppleTalk 10-9).
+// The retries of a SendData the workstation holds do not keep the connection
+// alive (measured: System 6.0.8 drops it two minutes after the printer's
+// last new packet).
+#define PAP_TICKLE_MS 60000u
 
 // The first four bytes of an OpenConnReply / Status: the server's socket,
 // its flow quantum and the result word, big-endian.  The status data follows.
@@ -58,6 +68,13 @@ bool pap_request_is_session(bool active, uint8_t conn_id, const atalk_socket_add
 atp_request_handle_t *pap_submit_senddata(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id,
                                           uint8_t quantum, uint16_t seq, int retry_limit,
                                           const atp_request_callbacks_t *cb, void *ctx);
+
+// Start the printer's Tickle to the workstation, as soon as connection
+// `conn_id` is open: an at-least-once request with PAP function Tickle,
+// retried every PAP_TICKLE_MS without end, so each retry reaches the
+// workstation as a sign of life (Inside AppleTalk 10-9).  Cancel it when
+// the connection ends.
+atp_request_handle_t *pap_submit_tickle(const atalk_socket_addr_t *client, uint8_t src_socket, uint8_t conn_id);
 
 // Ask the workstation to close connection `conn_id`.  Exactly-once, as every
 // PAP request but Tickle is: the workstation's PAP keeps the CloseConnReply

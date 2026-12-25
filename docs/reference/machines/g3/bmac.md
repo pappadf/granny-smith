@@ -224,5 +224,5 @@ The `bmac` package is built from the following words [4]:
    `arch/powerpc/platforms/powermac/feature.c` (`heathrow_bmac_enable`).
 3. NetBSD and OpenBSD, `sys/arch/macppc/dev/if_bm.c` and `if_bmreg.h`.
 4. Open Firmware 2.4 in the beige G3 Rev C ROM (`$78F57389`). The package was observed at the
-   firmware prompt, on the model: its `.properties`, its `words`, and the decompiled `xmt1`,
+   firmware prompt, with the ROM run under emulation: its `.properties`, its `words`, and the decompiled `xmt1`,
    `poll?`, `setdmadesc`, `init-bmac` and `init-enet-txrx`.

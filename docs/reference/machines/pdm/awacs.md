@@ -222,7 +222,7 @@ hardware [6], and is consistent with the ASCO 2300 status-aux field [5]:
 - `+$04` (bits 23:16) — the error-number, A/D overflow (left/right) and valid-data flags of
   the ASCO status field [5][6].
 
-The manufacturer-ID value on PDM hardware is unverified (§6).
+Apple's MacTest Pro Sound Status test requires `+$05` = `$21` — revision 2, manufacturer ID 1 — and `+$04` = `$40` (valid, error 0) on a PDM machine [8] (*observed*); no ROM path reads them.
 
 ### 2.4 Half-buffer length (`+$08`/`+$09`)
 
@@ -868,3 +868,4 @@ corroborates the AWACS register semantics used here [7] (§1.5, §2.10).
    revision values (AWACS = 2, Screamer ≥ 3) of the later Grand Central machines of the
    same codec lineage. Cited only for the codec's own register semantics; these drivers'
    host interface (five 32-bit registers at 16-byte stride, DBDMA) does not exist on PDM.
+8. Apple Computer, Inc., *MacTest Pro* diagnostic, Sound Status test — run on a Power Macintosh 8100 configuration: it passes only when codec status `+$04` reads `$40` (valid, error 0) and `+$05` reads `$21` (revision 2, manufacturer 1) (*observed*).

@@ -50,11 +50,7 @@ void adb_mcu_autopoll_arm(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb, stru
         return; // no device has data
     // The Talk starts once the host's poll period is up since the last one.
     uint64_t period = period_ms ? (uint64_t)period_ms * 1000000ULL : ADB_POLL_PERIOD_NS;
-    double now = scheduler_time_ns(sched);
-    uint64_t wait = adb_poll_wait_ns(now, ap->talk_start_ns, period);
-    ap->talk_start_ns = now + (double)wait;
-    ap->talk_pending = true;
-    scheduler_new_cpu_event(sched, talk_done, 0, 0, wait + talk_ns);
+    adb_poll_schedule(sched, talk_done, &ap->talk_start_ns, &ap->talk_pending, period, talk_ns);
 }
 
 bool adb_mcu_autopoll_collect(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb) {

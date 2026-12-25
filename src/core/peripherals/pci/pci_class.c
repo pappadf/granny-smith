@@ -33,7 +33,6 @@
 #include "object.h"
 #include "pci.h"
 #include "scsi.h"
-#include "sym53c8xx.h" // the 53C8xx invariant
 #include "system_internal.h"
 #include "value.h"
 
@@ -296,10 +295,13 @@ static const member_t card_members[] = {
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = card_attr_class}                               },
 };
 
-// The card's block: its header, then its own state.
+// The card's block: its header, its slot's interrupt request
+// (card_slot_save_irq), then its own state -- which a device's check reads to
+// the end of the block.
 static void card_save(void *self, checkpoint_t *cp) {
     pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
     system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
+    card_slot_save_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
     if (dev->ops && dev->ops->checkpoint_save)
         dev->ops->checkpoint_save(dev, cp);
 }
@@ -310,18 +312,23 @@ static void card_load(void *self, checkpoint_t *cp) {
     pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
     system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     pci_device_regions_changed(dev);
+    card_slot_load_irq(((pci_card_obj_t *)self)->cfg, dev->slot_index, cp);
     if (dev->ops && dev->ops->checkpoint_restore)
         dev->ops->checkpoint_restore(dev, cp);
 }
 
 // PCI RST#: the header returns to power-on (command clear: nothing decodes),
-// then the card's own reset.
+// then the card's own reset.  The slot table's interrupt line goes back into
+// $3C last, as on the cold path (pci_bus_seat_cards), so a card's own reset
+// value does not survive it and a restart reads what a cold boot reads.
 static void card_reset(void *self) {
     pci_card_obj_t *c = self;
     pci_cfg_reset(c->dev);
     pci_device_regions_changed(c->dev);
     if (c->dev->ops && c->dev->ops->reset)
         c->dev->ops->reset(c->dev, c->cfg);
+    if (c->dev->interrupt_line_seed)
+        c->dev->cfg.interrupt_line = c->dev->interrupt_line_seed;
 }
 
 // Pure: a card's block, of a card of `kind`: its header record, then what
@@ -332,6 +339,8 @@ static bool kind_check(const pci_card_kind_t *kind, checkpoint_t *cp, const char
         return false;
     pci_cfg_state_t hdr;
     system_read_checkpoint_data(cp, &hdr, sizeof hdr, "pci.cfg");
+    if (!card_slot_check_irq(cp, path))
+        return false;
     const pci_card_kind_t *base = kind ? pci_card_base(kind) : NULL;
     const pci_device_ops_t *ops = base ? base->ops : NULL;
     if (ops && ops->checkpoint_check)
@@ -344,9 +353,29 @@ static bool card_check(const void *params, checkpoint_t *cp, const char *path, c
     return kind_check(p ? p->kind : NULL, cp, path, facts);
 }
 
-// The invariants across blocks the cards take part in (pci_card.h).
+// The invariants across blocks the cards take part in: every registered
+// kind's own (pci_card_kind_t.invariants), each list run once however many
+// kinds share it.
+static bool kinds_invariants_hold(const check_facts_t *facts, char *why, size_t why_size) {
+    const check_invariant_t *seen[16];
+    size_t n_seen = 0;
+    for (const pci_card_kind_t *const *k = pci_card_registry(); *k; k++) {
+        const check_invariant_t *list = (*k)->invariants;
+        bool dup = false;
+        for (size_t i = 0; i < n_seen && !dup; i++)
+            dup = seen[i] == list;
+        if (!list || dup)
+            continue;
+        if (n_seen < sizeof seen / sizeof seen[0])
+            seen[n_seen++] = list;
+        for (const check_invariant_t *inv = list; inv->holds; inv++)
+            if (!inv->holds(facts, why, why_size))
+                return false;
+    }
+    return true;
+}
 static const check_invariant_t pci_card_invariants[] = {
-    {.name = "53C8xx start and select time-out vs the queue", .holds = sym53c8xx_queue_invariant},
+    {.name = "the card kinds' invariants", .holds = kinds_invariants_hold},
     {0},
 };
 
@@ -431,7 +460,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     // description carries on a restore, else the slot's file or the offers
     // (the slot's plan found one).
     rom_image_t prom = {0};
-    if (p->kind->requires_prom && !pci_card_rom_resolve(p->kind, &p->seat, &p->rom, &prom)) {
+    if (p->kind->requires_prom && !pci_card_rom_copy(&p->rom, &prom)) {
         LOG(0, "slot %d: no expansion ROM available for the %s", p->decl->slot,
             p->kind->display_name ? p->kind->display_name : p->kind->id);
         free(c);
@@ -583,13 +612,13 @@ static display_t *slot_display(card_slot_t *s) {
     return dev->ops && dev->ops->display ? dev->ops->display(dev) : NULL;
 }
 
-// A pass-through 3D card (the Voodoo2) sits between the display card and the
-// monitor and answers display() only while it holds the output: then the
-// monitor shows it, whichever device it is connected to.
+// A pass-through card (pci_card_kind_t.passes_through_monitor) answers
+// display() only while it holds the output: then the monitor shows it,
+// whichever device it is connected to.
 static bool slot_holds_monitor(card_slot_t *s) {
     pci_device_t *dev = s->card;
     const pci_card_kind_t *k = dev->kind;
-    return k && k->card_class && strcmp(k->card_class, "3d") == 0 && slot_display(s);
+    return k && k->passes_through_monitor && slot_display(s);
 }
 
 static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, const char **path) {

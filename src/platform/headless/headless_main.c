@@ -296,7 +296,8 @@ int platform_quit(void) {
 // script waits for N because the job waits for its mode; `scheduler.run`
 // returns at once and the machine runs on between statements.
 
-#define HL_MBX_RING (64u << 10)
+#define HL_DRIVE_ARG_MAX 512 // the longest drive= argument (bay:type:image)
+#define HL_MBX_RING      (64u << 10)
 
 static mailbox_t g_mbx;
 static uint8_t g_mbx_region[GS_MBX_ALIGN + GS_MBX_CTRL_WORDS * 4u + 2 * HL_MBX_RING];
@@ -582,6 +583,116 @@ int hl_run_statement(uint32_t client, const char *src) {
 // The daemon (headless_daemon.c), stdin and the REPL all feed lines to this
 // one assembler and run each statement the moment it is complete.
 
+// The length of a long bracket opening at s[i] ('[' then n '=' then '['),
+// with *level = n + 1; 0 when s[i] opens none.
+static size_t long_open(const char *s, size_t i, size_t len, int *level) {
+    size_t j = i + 1;
+    while (j < len && s[j] == '=')
+        j++;
+    if (j < len && s[j] == '[') {
+        *level = (int)(j - i - 1) + 1;
+        return j - i + 1;
+    }
+    return 0;
+}
+
+// Feed one line to the scan.  Keywords inside strings and comments do not
+// count; a line comment ends with the line.
+static void stmt_scan_line(stmt_scan_t *sc, const char *s, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        char c = s[i];
+        if (sc->long_level) {
+            // Inside [==[ ... ]==]: look for its closing bracket
+            if (c == ']') {
+                size_t j = i + 1;
+                while (j < len && s[j] == '=')
+                    j++;
+                if (j < len && s[j] == ']' && (int)(j - i - 1) + 1 == sc->long_level) {
+                    sc->long_level = 0;
+                    sc->long_comment = false;
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i++;
+            continue;
+        }
+        if (sc->quote) {
+            if (c == '\\')
+                i += 2; // an escape: the next byte is never the closing quote
+            else if (c == sc->quote) {
+                sc->quote = 0;
+                i++;
+            } else
+                i++;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            sc->quote = c;
+            i++;
+        } else if (c == '-' && i + 1 < len && s[i + 1] == '-') {
+            int level = 0;
+            size_t n = i + 2 < len && s[i + 2] == '[' ? long_open(s, i + 2, len, &level) : 0;
+            if (!n)
+                return; // a line comment: the rest of the line
+            sc->long_level = level;
+            sc->long_comment = true;
+            i += 2 + n;
+        } else if (c == '[') {
+            int level = 0;
+            size_t n = long_open(s, i, len, &level);
+            if (n) {
+                sc->long_level = level;
+                i += n;
+            } else {
+                sc->brackets++;
+                i++;
+            }
+        } else if (c == '(' || c == '{') {
+            sc->brackets++;
+            i++;
+        } else if (c == ')' || c == '}' || c == ']') {
+            sc->brackets--;
+            i++;
+        } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+            size_t j = i;
+            while (j < len && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z') ||
+                               (s[j] >= '0' && s[j] <= '9') || s[j] == '_'))
+                j++;
+            size_t n = j - i;
+            // Not a field name (t.end is not Lua; a.do would not be either)
+            bool field = i > 0 && s[i - 1] == '.' && !(i > 1 && s[i - 2] == '.');
+            if (!field) {
+                if ((n == 8 && !memcmp(s + i, "function", 8)) || (n == 2 && !memcmp(s + i, "do", 2)) ||
+                    (n == 2 && !memcmp(s + i, "if", 2)) || (n == 6 && !memcmp(s + i, "repeat", 6)))
+                    sc->blocks++;
+                else if ((n == 3 && !memcmp(s + i, "end", 3)) || (n == 5 && !memcmp(s + i, "until", 5)))
+                    sc->blocks--;
+            }
+            i = j;
+        } else {
+            i++;
+        }
+    }
+    // A short string does not run on past its line (Lua would say so)
+    sc->quote = 0;
+}
+
+// The scan's verdict: true when the statement certainly is not complete yet
+// (a block, bracket or long string still open), so the full check can wait.
+// At most every 64 lines the full check runs anyway, so a line the scan
+// misreads delays a statement by a bounded amount, never for good.
+static bool stmt_scan_incomplete(stmt_scan_t *sc) {
+    if (sc->blocks <= 0 && sc->brackets <= 0 && !sc->long_level)
+        return false;
+    if (++sc->lines_since_check >= 64) {
+        sc->lines_since_check = 0;
+        return false;
+    }
+    return true;
+}
+
 // Blank lines outside a statement are skipped.
 int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len) {
     while (len > 0 && line[len - 1] == '\r')
@@ -589,7 +700,7 @@ int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len) {
     if (len == 0 && a->len == 0)
         return 0;
     if (a->len + len + 2 > STMT_MAX) {
-        a->len = 0;
+        stmt_reset(a);
         return -1;
     }
     if (a->len + len + 2 > a->cap) {
@@ -598,7 +709,7 @@ int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len) {
             cap *= 2;
         char *grown = realloc(a->buf, cap);
         if (!grown) {
-            a->len = 0;
+            stmt_reset(a);
             return -1;
         }
         a->buf = grown;
@@ -608,12 +719,20 @@ int stmt_feed_line(stmt_asm_t *a, const char *line, size_t len) {
     a->len += len;
     a->buf[a->len++] = '\n';
     a->buf[a->len] = '\0';
+    stmt_scan_line(&a->scan, line, len);
+    // The first line always gets the full check (it may be a command line,
+    // which the scan does not understand); a Lua chunk running on is
+    // checked again only once the scan says it could be complete.
+    if (a->lines++ > 0 && stmt_scan_incomplete(&a->scan))
+        return 0;
     return gs_lua_needs_continuation(a->buf) ? 0 : 1;
 }
 
 // Empty the assembler for the next statement (keeps its buffer)
 void stmt_reset(stmt_asm_t *a) {
     a->len = 0;
+    a->lines = 0;
+    a->scan = (stmt_scan_t){0};
     if (a->buf)
         a->buf[0] = '\0';
 }
@@ -1137,6 +1256,12 @@ int main(int argc, char *argv[]) {
         if ((value = parse_arg(arg, "drive")) != NULL) {
             if (drive_count >= HL_MAX_DRIVES)
                 return too_many(argv[0], "drive= arguments", HL_MAX_DRIVES, value);
+            // Split twice below (bay:type, then the image): refused whole
+            // rather than cut short in either pass
+            if (strlen(value) >= HL_DRIVE_ARG_MAX) {
+                fprintf(stderr, "Error: drive=%s: longer than %d characters\n", value, HL_DRIVE_ARG_MAX - 1);
+                return 1;
+            }
             drive_args[drive_count++] = value;
             continue;
         }
@@ -1355,7 +1480,7 @@ int main(int argc, char *argv[]) {
     char drives_spec[1024] = "";
     for (int i = 0; i < drive_count; i++) {
         // bay:type -- the image, a third field, is attached below.
-        char one[160];
+        char one[HL_DRIVE_ARG_MAX];
         snprintf(one, sizeof one, "%s", drive_args[i]);
         char *c1 = strchr(one, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
         if (c2)
@@ -1424,7 +1549,7 @@ int main(int argc, char *argv[]) {
     // drive=bay:type:image -- the image into the drive the document now has
     // in that bay.
     for (int i = 0; i < drive_count; i++) {
-        char one[512];
+        char one[HL_DRIVE_ARG_MAX];
         snprintf(one, sizeof one, "%s", drive_args[i]);
         char *bay_path = one, *type = strchr(one, ':');
         char *image = type ? strchr(type + 1, ':') : NULL;

@@ -130,7 +130,7 @@ five GCR zones; data timing still follows the track zone.
 **PRAM.** The SE, SE FDHD and Classic ROMs validate XPRAM with 'Bugs', as
 the Plus does, and take `pram_defaults_plus`. The 128K and 512K have the
 20-byte RTC on hardware; the model uses the 256-byte chip
-(`rtc_init(..., extended = true, ...)`), which their software never
+(`rtc_params_t{.extended = true, …}`), which their software never
 addresses beyond the original 20 bytes (see §7).
 
 ## 4. Object-model / shell surface
@@ -168,9 +168,9 @@ power-on. The Plus keeps `suite-plus`.
 - vSync (SE PA3, the modem's receive clock) is ignored.
 - The SCC's RTxC is 3,672,000 Hz, the PALs' 3.672 MHz SCC clock.  Its PCLK
   is the board's (`compact_board_t.scc_pclk_hz`): C3.7M (3,672,000 Hz) on the
-  128K through the SE FDHD, as Apple's sources give it, and C8M
+  128K through the SE FDHD, as Apple's documentation gives it, and C8M
   (7,833,600 Hz) on the Classic, which Apple lists with the "newer
-  Macintoshes"; no Classic source names its PCLK directly.
+  Macintoshes"; no Classic document names its PCLK directly.
 - The SE, SE FDHD and Classic take the Plus's power-up SysParam; their own
   PRAMInit values were not measured.
 

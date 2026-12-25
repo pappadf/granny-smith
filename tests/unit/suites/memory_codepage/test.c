@@ -228,19 +228,20 @@ TEST(test_phys_write_reports) {
     ASSERT_EQ_INT(1, hook_calls);
     ASSERT_TRUE(hook_host == host + 4);
     ASSERT_EQ_INT(1, (int)hook_len);
+    // A wider store reports each byte it lands on.
     ASSERT_TRUE(memory_phys_write16(0x2828, 0x4E71));
-    ASSERT_EQ_INT(2, hook_calls);
-    ASSERT_TRUE(hook_host == host + 0x828);
-    ASSERT_EQ_INT(2, (int)hook_len);
+    ASSERT_EQ_INT(3, hook_calls);
+    ASSERT_TRUE(hook_host == host + 0x829);
+    ASSERT_EQ_INT(1, (int)hook_len);
     ASSERT_EQ_INT(0x4E, host[0x828]); // the store landed, big-endian
     ASSERT_EQ_INT(0x71, host[0x829]);
     ASSERT_TRUE(memory_phys_write32(0x2100, 0x12345678));
-    ASSERT_EQ_INT(3, hook_calls);
-    ASSERT_TRUE(hook_host == host + 0x100);
-    ASSERT_EQ_INT(4, (int)hook_len);
+    ASSERT_EQ_INT(7, hook_calls);
+    ASSERT_TRUE(hook_host == host + 0x103);
+    ASSERT_EQ_INT(1, (int)hook_len);
     // An unmarked page stays silent.
     ASSERT_TRUE(memory_phys_write32(0x6100, 1));
-    ASSERT_EQ_INT(3, hook_calls);
+    ASSERT_EQ_INT(7, hook_calls);
     memory_map_delete(mem);
 }
 

@@ -47,6 +47,8 @@ LOG_USE_CLASS(atalk_afp);
 // directory and its name.
 typedef struct {
     char name[AFP_MAX_NAME + 1];
+    uint8_t mac[AFP_MAX_NAME]; // the name in MacRoman, for the sort
+    uint8_t mac_len;
     bool is_dir;
     struct stat st;
 } enum_entry_t;
@@ -125,7 +127,9 @@ void enum_snapshots_drop(uint32_t session_id, uint32_t vol_id) {
 static int enum_entry_cmp(const void *a, const void *b) {
     const enum_entry_t *ea = (const enum_entry_t *)a;
     const enum_entry_t *eb = (const enum_entry_t *)b;
-    int rc = afp_name_fold_cmp(ea->name, eb->name);
+    // The Mac names were converted once, when the snapshot was taken: a sort
+    // converting both names on every comparison spent most of a listing there.
+    int rc = afp_fold_cmp(ea->mac, ea->mac_len, eb->mac, eb->mac_len);
     return rc ? rc : strcmp(ea->name, eb->name);
 }
 
@@ -187,14 +191,7 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
         return NULL;
     }
     struct dirent *dent;
-    while ((dent = readdir(dir)) != NULL) {
-        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0)
-            continue;
-        // Sidecars and the .gs-afp control directory, and host names MacRoman
-        // cannot hold: listed under a lossy name, such a file could never be
-        // addressed again.
-        if (!afp_name_visible(dent->d_name))
-            continue;
+    while ((dent = afp_readdir_visible(dir)) != NULL) {
         char child_rel[AFP_MAX_REL_PATH];
         struct stat child_st;
         // A child whose path is too long to address, or that cannot be
@@ -227,6 +224,8 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
         }
         enum_entry_t *e = &entries[count];
         snprintf(e->name, sizeof(e->name), "%s", dent->d_name);
+        int ml = afp_mac_name(e->name, e->mac, sizeof(e->mac));
+        e->mac_len = (uint8_t)(ml > 0 ? ml : 0);
         e->is_dir = S_ISDIR(child_st.st_mode);
         e->st = child_st;
         count++;

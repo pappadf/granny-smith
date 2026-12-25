@@ -167,7 +167,7 @@ static void install_probe(void) {
 // Run a chunk; 0 ended, 1 quit, -1 failed.
 static int run(const char *src) {
     install_probe();
-    return gs_lua_run_source(src, false);
+    return gs_lua_run_source(src);
 }
 
 // --- Tests -------------------------------------------------------------------------
@@ -251,9 +251,28 @@ TEST(test_quit_and_interactive) {
     // A quit passes through gs.try.
     ASSERT_EQ_INT(1, run("gs.try(function() quit() end, 0)"));
     install_probe();
-    ASSERT_EQ_INT(0, gs_lua_run_source("1 + 1", true));
-    ASSERT_EQ_INT(0, gs_lua_run_source("local x = 2", true));
-    ASSERT_EQ_INT(-1, gs_lua_run_source("this is not lua", true));
+    ASSERT_EQ_INT(0, gs_lua_run_lua("1 + 1"));
+    ASSERT_EQ_INT(0, gs_lua_run_lua("local x = 2"));
+    ASSERT_EQ_INT(-1, gs_lua_run_lua("this is not lua"));
+}
+
+// A table that contains itself is refused, not recursed into until the C
+// stack overflows (DBG-004); deep but finite nesting under the cap converts
+TEST(test_cyclic_table_is_refused) {
+    ASSERT_EQ_INT(0, run("local t = {}; t[1] = t; local ok, e = pcall(probe.echo_list, t); assert(not ok); "
+                         "assert(tostring(e):find('nested too deeply'), tostring(e))"));
+    ASSERT_EQ_INT(0, run("local t = {}; t.self = t; assert(not pcall(probe.map_keys, t))"));
+    ASSERT_EQ_INT(0, run("local t = {1}; for i = 1, 20 do t = {t} end; assert(probe.echo_list(t) == 1)"));
+}
+
+// A brace inside a string literal in ${...} does not close it (DBG-033);
+// distinct templates built in a loop stay bounded by the cache cap
+TEST(test_template_braces_and_cache) {
+    ASSERT_EQ_INT(0, run("assert(F'a${ \"}\" }b' == 'a}b')"));
+    ASSERT_EQ_INT(0, run("assert(F'x${ (\"{\"):len() }y' == 'x1y')"));
+    ASSERT_EQ_INT(0, run("assert(F'${ \"a:d\" }' == 'a:d')"));
+    ASSERT_EQ_INT(0, run("assert(gs.shell_template('v=${ \"}\" }')(_ENV) == 'v=}')"));
+    ASSERT_EQ_INT(0, run("for i = 1, 2000 do assert(F('row ' .. i .. ': ${i}') == 'row ' .. i .. ': ' .. i) end"));
 }
 
 TEST(test_interrupt_unwinds) {
@@ -274,6 +293,8 @@ int main(void) {
     RUN(test_proxy_identity_and_tostring);
     RUN(test_vars_and_library);
     RUN(test_quit_and_interactive);
+    RUN(test_cyclic_table_is_refused);
+    RUN(test_template_braces_and_cache);
     RUN(test_interrupt_unwinds);
     gs_lua_shutdown();
     return 0;

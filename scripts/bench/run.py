@@ -545,6 +545,18 @@ def main():
             emit(out, dict(common, metric="calib", phase="after", **c))
     out.close()
 
+    # A row the head binary could not boot while the base did measured
+    # nothing: fail the job rather than leave a gap the verdict reads as
+    # "no change".  A row no binary boots (e.g. its disk image is absent
+    # from this runner) is an environment gap, not a regression.
+    others = binaries[1:]
+    failed = [n for n in names
+              if not booted[(binaries[0].label, n)]
+              and (not others or any(booted[(b.label, n)] for b in others))]
+    if failed:
+        log("bench: boot FAILED on %s: %s" % (binaries[0].label, ", ".join(failed)))
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

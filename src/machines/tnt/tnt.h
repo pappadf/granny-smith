@@ -73,7 +73,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 // === Physical map ===========================================================
 // Chaos bridge + its device space, Bandit 1 (config ports + its 8 MB PCI
 // I/O window at the same base), the Grand Central island, Bandit 2
-// (8500/9500), Hammerhead, ROM.
+// (9500/9600 and the Network Servers), Hammerhead, ROM.
 //
 // The two 16 MB windows above each Bandit are NOT interchangeable, and a
 // real 9500's own `ranges` property (Apple TN1062) says which is which:
@@ -88,7 +88,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 #define TNT_BANDIT1_BASE   0xF2000000u // Bandit 1 bridge: config ports + PCI I/O
 #define TNT_GC_BASE        0xF3000000u // Grand Central: Bandit 1 pass-through memory
 #define TNT_GC_ISLAND_SIZE 0x00020000u // the 128 KB Grand Central decodes at that base
-#define TNT_BANDIT2_BASE   0xF4000000u // Bandit 2 bridge (8500/9500): ports + PCI I/O
+#define TNT_BANDIT2_BASE   0xF4000000u // Bandit 2 bridge (9500/9600, ANS): ports + PCI I/O
 #define TNT_HH_BASE        0xF8000000u // Hammerhead register window (2 KB)
 #define TNT_ROM_BASE       0xFFC00000u // 4 MB ROM; reset vector $FFF00100
 #define TNT_PCI_MEM1       0x80000000u // Bandit 1 PCI memory space (256 MB)
@@ -104,7 +104,7 @@ struct scsi_53c96; // the external-bus SCSI chip (core scsi_53c96.h)
 
 // Family bus numbering — what a pci_slot_decl_t's `.bus` field names.
 #define TNT_PCI_BUS_1   0 // Bandit 1 (all machines)
-#define TNT_PCI_BUS_2   1 // Bandit 2 (8500/9500)
+#define TNT_PCI_BUS_2   1 // Bandit 2 (9500/9600 and the Network Servers)
 #define TNT_PCI_BUS_VCI 2 // Chaos, the display bus
 
 // === Grand Central external-interrupt map, Network Server personality =======
@@ -169,7 +169,7 @@ typedef struct tnt_board_desc {
     uint32_t hh_id;
     uint32_t hh_r20;
     uint32_t bus_hz; // processor (AR) bus clock: 50/40/44 MHz
-    int bandit_count; // 1 (7500) or 2 (8500/9500)
+    int bandit_count; // 1 (7200/7300/7500/7600/8500/8600) or 2 (9500/9600, ANS)
 
     // === The Network Server delta (Apple, ibid., §1.1 table) ================
     tnt_board_kind_t kind; // MAC (default) or SHINER
@@ -192,8 +192,6 @@ typedef struct tnt_board_desc {
     // — 512 KB on the 500, 1 MB on the 700 (ibid., §6).  Reported through
     // Hammerhead +$E0.
     uint32_t l2_kb;
-    // TwoSuppliesH — Board Register 1 bit 15, the redundant-PSU report and
-    // the one register-level difference between a 700 and a 500 (§5.6).
 
     // Chaos (343S1155), the display-bus bridge at $F0000000 that Control
     // sits behind; every board but the 7200's.
@@ -259,6 +257,13 @@ typedef struct tnt_board_desc {
 // The fields every Hammerhead Macintosh board shares: the TNT identifier,
 // MESH and the Chaos bridge.
 #define TNT_MAC_BOARD_COMMON .hh_id = TNT_HH_ID, .kind = TNT_BOARD_MAC, .has_mesh = true, .has_chaos = true
+// ...and every Network Server board (Shiner): the BoxID's constant top
+// byte (BoxId0 = 1, BoxId1 = 0) with bit 8 idling high (ans500.c), the
+// 9500 arm of Hammerhead's +$20 selector, two Bandits, no MESH (two
+// 53C825As), no Chaos (no video bus), the GBUS island and parity DRAM.
+#define ANS_BOARD_COMMON                                                                                               \
+    .boxid = 0x0800u | TNT_BOXID_NO_TEST, .hh_id = TNT_HH_ID, .hh_r20 = TNT_HH_R20_9500, .bandit_count = 2,            \
+    .kind = TNT_BOARD_SHINER, .has_mesh = false, .has_chaos = false, .has_gbus = true, .has_parity = true
 
 // === Hammerhead state (hammerhead.c) ========================================
 // 128 x 32-bit registers on $10 centres, big-endian (processor bus — the
@@ -383,9 +388,10 @@ typedef struct tnt_gc {
     // Interrupt controller (little-endian bit numbering, bit 0 = LSB):
     // Events edge-latches source rising edges, Levels is the live source
     // picture.  Two clear modes (grand_central.c): mode 0 (power-on) has
-    // the CPU line follow ((events | levels) & mask); a Clear write with
-    // bit 31 — the NanoKernel's ifMode1Clear acknowledge — selects mode 1,
-    // where the line follows (levels & mask) alone.
+    // the CPU line follow (events & mask); a Clear write with bit 31 — the
+    // NanoKernel's ifMode1Clear acknowledge — selects mode 1, where the line
+    // follows (latch & mask), the latch set by any change of an enabled
+    // source.
     uint32_t int_events;
     uint32_t int_mask;
     uint32_t int_levels; // live source levels (mirror of the source state)
@@ -408,7 +414,6 @@ typedef struct tnt_gc {
     struct config *machine; // the machine whose slots BoxID reports (pci_slot_device)
     struct ppc *cpu; // whose external interrupt it drives
     memory_map_t *map; // the RAM its DMA masters reach
-    uint32_t ram_size;
     struct pci_bus *bus; // Bandit 1's: the island's mapping follows its lane mode
     // Its cells (typed pointers to its children): the PowerPC core's
     // low-speed chips the root moves under it, the DBDMA engine, the
@@ -418,7 +423,7 @@ typedef struct tnt_gc {
     struct dbdma *dbdma;
     struct floppy *floppy;
     struct tnt_fdc *fdc;
-    struct mace *mace; // NULL on the Network Servers
+    struct mace *mace; // the Ethernet controller (every board)
     uint32_t mace_tx_bytes; // bytes of the frame in flight on channel 2 (diagnostic, not saved)
     struct scsi_53c96 *scsi96;
     struct mesh *mesh; // NULL where the board has none
@@ -494,6 +499,10 @@ typedef struct tnt_control {
     // The pixel-clock synthesiser (Cuda I2C device $50, subaddresses 1..3):
     // divisor p0, multiplier p1, post-scale exponent p2.  Zero = unprogrammed.
     uint8_t clk[3];
+    // CPU-cycle stamp of the raster's last vertical blank (the VBL event, or
+    // the arm that schedules it): VCOUNT counts from it, so the counter and
+    // the VBL interrupt share one phase.
+    uint64_t vbl_origin;
     // The monitor on the sense lines, as the lines it straps to ground
     // (bits {A,B,C} = {2,1,0}): the built-in port's `monitor=` pick.
     uint8_t mon_grounded;
@@ -515,13 +524,12 @@ typedef struct tnt_control {
 // registry publishes and validates `monitor=` through it.
 extern const builtin_video_desc_t tnt_builtin_video;
 
-// === MESH state (mesh.c) ====================================================
+// === MESH =====================================================================
 // MESH (343S1146) — Apple's fast internal-bus SCSI cell: sixteen
 // byte-wide registers on $10 centres at island +$18000, a 16-byte FIFO
 // for the non-data phases, and DBDMA channel 10 for the data phases.
 // The register core drives the shared bus/target model through the same
 // scsi_external_* API the 53C96 front-end uses.
-#define TNT_MESH_FIFO 16
 
 // The MESH controller now lives in core/peripherals/scsi_mesh.[ch], with the
 // same shape as the 53C96: an opaque handle, its own lifecycle, its own
@@ -651,6 +659,13 @@ extern const uint32_t ans_ram_options_kb[];
     .address_bits = 32, .rom_size = 0x400000, .appletalk = true, .floppy_slots = mac_floppy_slots_1hd,                 \
     .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .family = &tnt_family,                                     \
     .of_nvram_check = of_nvram_check_tnt
+// What both Network Server profiles carry identically.
+#define ANS_PROFILE_COMMON                                                                                             \
+    TNT_CPU_604, .address_bits = 32, .ram_default = 0x4000000, .ram_max = 0x20000000, .rom_size = 0x400000,            \
+        .ram_options = ans_ram_options_kb, .floppy_slots = mac_floppy_slots_1hd,                                       \
+        .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .default_storage = ans_default_storage,                \
+        .appletalk = true, .builtin_video = &ans_builtin_video, .cdrom_drive = &scsi_cd_drive_applecd_600i,            \
+        .pci_slots = ans_pci_slots, .pci_bus_places = tnt_pci_bus_places, .family = &tnt_family
 // The processor cards.  The 1997 boards' 604e cards (7300/7600/8600/9600)
 // run on the 604 core with its default PVR ($0004), not the 604e's
 // ($0009): POST times a 604e through HID1's PLL configuration, which the
@@ -844,7 +859,7 @@ void tnt_fb_compose(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl, uint32
 uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz);
 // The scan line (0..vtotal-1) the CPU clock puts a `frame_ns` raster at;
 // false while the machine has no clock.
-bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint32_t *line);
+bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint64_t origin, uint32_t *line);
 // VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each), and the
 // clock the scan line counts against; -1, logged and with nothing held, when
 // out of memory (its record from `owner`, the chip's node, or NULL).
@@ -898,7 +913,7 @@ value_t tnt_gc_attr_control_depth(struct object *self, const struct member *m);
 value_t tnt_gc_attr_control_depth_set(struct object *self, const struct member *m, value_t in);
 // Momentary event on line n (edge-latch only; Levels untouched).
 void tnt_gc_pulse_event(tnt_gc_t *gc, int n);
-// Recompute ((events | levels) & mask) and drive the CPU external line.
+// Recompute the CPU external line for the selected clear mode (grand_central.c).
 void tnt_gc_recompute(tnt_gc_t *gc);
 // Pull the battery: the store goes back to what a new board carries
 // (blank on the Network Server).

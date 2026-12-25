@@ -1,6 +1,6 @@
 # Coding Agent Onboarding Guide
 
-Granny Smith: a browser-based Motorola 68000 Macintosh Plus–style emulator compiled to WebAssembly using Emscripten, plus a headless variant compiled with gcc/clang for native host testing.
+Granny Smith: a browser-based emulator of 68000-, 68020/030/040- and PowerPC-based Macintosh computers and the Apple Lisa (57 machine profiles, from the Lisa 2 to the Power Macintosh G3), compiled to WebAssembly using Emscripten, plus a headless variant compiled with gcc/clang for native host testing.
 
 ## Machine-local instructions
 
@@ -49,11 +49,9 @@ case there is nothing to do.
 
 Emulator modules (e.g., scsi, cpu) have `.c`/`.h` files in `src/core/*/` and documentation under `docs/internals/core/<subsystem>/` (the model) with their hardware reference pages under `docs/reference/hardware/`; machine/family docs live under `docs/internals/machines/<family>/` (the model) and `docs/reference/machines/<family>/` (the hardware).
 
-  - The `peeler` archive library now lives in-tree at `src/peeler/` (formerly a
-    `third-party/peeler` submodule), so no submodule init is needed for it.
-    `git submodule update --init --recursive` is still used for the remaining
-    submodules under `third-party/` (e.g. single-step-tests, powerpc-test,
-    m68k-test).
+Submodules: `git submodule update --init --recursive` fetches the CPU test
+corpora under `third-party/` (single-step-tests, powerpc-test, m68k-test);
+`src/peeler/` is in-tree and needs none.
 
 ## Tools and Environments
 
@@ -68,14 +66,14 @@ Emulator modules (e.g., scsi, cpu) have `.c`/`.h` files in `src/core/*/` and doc
    cd emsdk && ./emsdk install 6.0.7 && ./emsdk activate 6.0.7
    source ./emsdk_env.sh
    ```
-2. Install Node.js 18+ and npm
+2. Install Node.js 20.9+ and npm
 3. Install Playwright for e2e tests:
    ```bash
    cd tests/e2e && npm ci
    npx playwright install --with-deps chromium
    ```
 
-**Required tools:** `emcc` (6.0.7), `make`, a GCC or Clang host compiler (the C sources use GNU extensions such as `, ##__VA_ARGS__` — see `docs/guide/STYLE_GUIDE.md`, "Compiler Extensions"), `node` (18+), `python3`, `git`,
+**Required tools:** `emcc` (6.0.7), `make`, a GCC or Clang host compiler (the C sources use GNU extensions such as `, ##__VA_ARGS__` — see `docs/guide/STYLE_GUIDE.md`, "Compiler Extensions"), `node` (20.9+), `python3`, `git`,
 `binutils-m68k-linux-gnu` (2.42+; assembles the generic NuBus declaration-ROM
 68K fragments — `src/core/peripherals/nubus/vrom68k/`. Any m68k-targeted
 binutils works; override `M68K_AS`/`M68K_OBJCOPY` if yours differ. Shipped in
@@ -88,7 +86,7 @@ the devcontainer image.)
 **Build Emscripten (WASM) variant:**
 - Clean build: `make clean && make` (~30 sec)
 - Debug build: `make debug`
-- Output: `build/` directory with `index.html`, `main.mjs`, etc.
+- Output: `build/main.mjs` and its companions; the web page itself is built into `app/web2/dist/`
 
 **Build the headless variant:** `make headless` (= `make -f Makefile.headless`)
 → `build/headless/gs-headless`; `MODE=fast` builds the benchmarking profile

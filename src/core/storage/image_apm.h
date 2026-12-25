@@ -3,7 +3,7 @@
 
 // image_apm.h
 // Apple Partition Map parser. Reads the map at block 1 of a 512-byte-block
-// image and returns a table of parsed partitions. Consumed by `image partmap`
+// image and returns a table of parsed partitions. Consumed by `files.partmap`
 // (rendering) and by the VFS auto-mount cache (keying per-partition
 // filesystem state).
 

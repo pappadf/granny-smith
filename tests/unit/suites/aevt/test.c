@@ -25,7 +25,7 @@
 // A stream builder that mirrors the layout tables, so the goldens below read
 // like the document rather than like hex.
 typedef struct {
-    uint8_t b[1024];
+    uint8_t b[4096];
     int len;
 } sbuf_t;
 
@@ -776,8 +776,135 @@ TEST(fourcc_codes_pad_and_round_trip) {
     ASSERT_TRUE(fourcc_value(text) == 0x6F646F63u);
 }
 
+// Decode, render to text, parse the text and encode: the same bytes.
+static void assert_text_round_trips(const uint8_t *stream, int len) {
+    value_t ev = aevt_decode("aevt", "test", stream, len);
+    ASSERT_TRUE(!val_is_error(&ev));
+    char *text = aevt_render_text(&ev);
+    ASSERT_TRUE(text != NULL);
+    char err[192] = "";
+    value_t back = aevt_parse_text(text, err, sizeof(err));
+    if (val_is_error(&back))
+        fprintf(stderr, "text '%s' does not parse: %s\n", text, err);
+    ASSERT_TRUE(!val_is_error(&back));
+    uint8_t out[1024];
+    int n = aevt_encode(&back, out, (int)sizeof(out), err, sizeof(err));
+    if (n != len || memcmp(out, stream, (size_t)len) != 0)
+        fprintf(stderr, "text '%s' re-encodes differently (%d vs %d bytes)\n", text, n, len);
+    ASSERT_EQ_INT(len, n);
+    ASSERT_TRUE(memcmp(out, stream, (size_t)len) == 0);
+    free(text);
+    value_free(&back);
+    value_free(&ev);
+}
+
+// Text is MacRoman on the wire and UTF-8 in the map: "Café" is 43 61 66 8E.
+// A NUL inside TEXT, and any utxt, are kept as bytes, so they round-trip.
+TEST(text_is_macroman_on_the_wire) {
+    sbuf_t s = {0};
+    put_header(&s);
+    put_code(&s, ";;;;");
+    static const uint8_t cafe[] = {'C', 'a', 'f', 0x8E};
+    put_param(&s, "----", "TEXT", cafe, 4);
+    static const uint8_t nul[] = {'a', 0, 'b'};
+    put_param(&s, "nul ", "TEXT", nul, 3);
+    static const uint8_t utxt[] = {0, 'h', 0, 'i'};
+    put_param(&s, "utf ", "utxt", utxt, 4);
+    value_t ev = aevt_decode("aevt", "test", s.b, s.len);
+    ASSERT_TRUE(!val_is_error(&ev));
+    ASSERT_TRUE(strcmp(val_as_str(leaf_data(&ev, "----")), "Caf\xC3\xA9") == 0);
+    ASSERT_TRUE(value_map_get(leaf(&ev, "nul "), "hex") != NULL);
+    ASSERT_TRUE(value_map_get(leaf(&ev, "utf "), "hex") != NULL);
+    value_free(&ev);
+    assert_round_trips(s.b, s.len);
+    assert_text_round_trips(s.b, s.len);
+}
+
+// typeMagnitude is unsigned: $FFFFFFFE is 4294967294, not -2.
+TEST(magnitude_is_unsigned) {
+    sbuf_t s = {0};
+    put_header(&s);
+    put_code(&s, ";;;;");
+    static const uint8_t big[] = {0xFF, 0xFF, 0xFF, 0xFE};
+    put_param(&s, "----", "magn", big, 4);
+    value_t ev = aevt_decode("aevt", "test", s.b, s.len);
+    ASSERT_TRUE(!val_is_error(&ev));
+    ASSERT_TRUE(val_as_i64(leaf_data(&ev, "----"), NULL) == 4294967294LL);
+    value_free(&ev);
+    assert_round_trips(s.b, s.len);
+}
+
+// The text form is faithful for types with no literal of their own (it gave
+// hex(sign, "") -- a zero-length descriptor -- for sign('MACS')), and a
+// keyword with a NUL in it is neither cut short nor taken for "id".
+TEST(text_form_keeps_every_descriptor) {
+    sbuf_t s = {0};
+    put_header(&s);
+    put_code(&s, ";;;;");
+    put_param(&s, "sign", "sign", "MACS", 4);
+    static const uint8_t two[] = {0x12, 0x34};
+    put_param(&s, "shor", "shor", two, 2);
+    static const uint8_t one[] = {1};
+    put_param(&s, "bool", "bool", one, 1);
+    put_param(&s, "cstr", "cstr", "hi", 3);
+    put_param(&s, "msng", "msng", "", 0);
+    static const uint8_t k[] = {'i', 'd', 0, 0};
+    s.b[s.len++] = k[0], s.b[s.len++] = k[1], s.b[s.len++] = k[2], s.b[s.len++] = k[3];
+    put_code(&s, "long");
+    put32(&s, 4);
+    put32(&s, 7);
+    value_t ev = aevt_decode("aevt", "test", s.b, s.len);
+    ASSERT_TRUE(!val_is_error(&ev));
+    ASSERT_TRUE(value_map_get(&ev, "$69640000") != NULL);
+    ASSERT_TRUE(strcmp(val_as_str(value_map_get(&ev, "id")), "test") == 0);
+    value_free(&ev);
+    assert_round_trips(s.b, s.len);
+    assert_text_round_trips(s.b, s.len);
+}
+
+// Integers in the grammar are decimal or 0x-prefixed: 010 is ten, not eight;
+// one past a long's range is an error, not a silently truncated value.
+TEST(text_integers_are_decimal_and_checked) {
+    char err[192] = "";
+    value_t ev = aevt_parse_text("aevt/test{'----':010}", err, sizeof(err));
+    ASSERT_TRUE(!val_is_error(&ev));
+    ASSERT_TRUE(val_as_i64(leaf_data(&ev, "----"), NULL) == 10);
+    value_free(&ev);
+    ev = aevt_parse_text("aevt/test{'----':2147483648}", err, sizeof(err));
+    ASSERT_TRUE(!val_is_error(&ev));
+    uint8_t out[64];
+    ASSERT_EQ_INT(-1, aevt_encode(&ev, out, (int)sizeof(out), err, sizeof(err)));
+    value_free(&ev);
+    ev = aevt_parse_text("aevt/test{'----':99999999999999999999}", err, sizeof(err));
+    ASSERT_TRUE(val_is_error(&ev));
+    value_free(&ev);
+}
+
+// Factored lists of zero-byte items cost nothing on the wire; one event may
+// not decode to more than a bounded number of values all the same.
+TEST(an_event_decodes_to_a_bounded_number_of_values) {
+    static sbuf_t s; // 70 lists of 16 bytes: about 2 KB
+    s.len = 0;
+    put_header(&s);
+    put_code(&s, ";;;;");
+    for (int i = 0; i < 70; i++) {
+        uint8_t body[16] = {0, 0, 0x01, 0x10, 0, 0, 0, 8, 'n', 'u', 'l', 'l', 0, 0, 0, 0}; // 272 items
+        char key[5];
+        snprintf(key, sizeof key, "k%03d", i);
+        put_param(&s, key, "list", body, 16);
+    }
+    value_t ev = aevt_decode("aevt", "test", s.b, s.len);
+    ASSERT_TRUE(val_is_error(&ev)); // 19,040 values
+    value_free(&ev);
+}
+
 int main(void) {
     RUN(fourcc_codes_pad_and_round_trip);
+    RUN(text_is_macroman_on_the_wire);
+    RUN(magnitude_is_unsigned);
+    RUN(text_form_keeps_every_descriptor);
+    RUN(text_integers_are_decimal_and_checked);
+    RUN(an_event_decodes_to_a_bounded_number_of_values);
     RUN(test_decode_empty_event);
     RUN(test_decode_zero_length_stream);
     RUN(test_decode_scalars);

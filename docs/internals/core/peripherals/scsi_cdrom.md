@@ -20,13 +20,13 @@ INQUIRY header bytes are read from each drive's Apple firmware ROM.
 
 | Id | Apple drive | Mechanism | INQUIRY vendor / product / revision | Family | Default on |
 |----|-------------|-----------|-------------------------------------|--------|------------|
-| `applecd` | AppleCD SC Plus | Sony CDU-541 | `SONY` / `CD-ROM CDU-8002` / `1.8g` | SONY SCSI-1 | Plus, SE/30, II family, Quadra 700/900/950, beige G3 (external) |
-| `applecd300i` | AppleCD 300i | Sony CDU-561 | `SONY` / `CD-ROM CDU-8003A` / `1.9a` | SONY SCSI-2 caddy | Quadra 660AV, 840AV |
+| `applecd` | AppleCD SC Plus | Sony CDU-541 | `SONY` / `CD-ROM CDU-8002` / `1.8g` | SONY SCSI-1 | Plus, SE/30, II family, IIci, IIsi, IIfx, LC family, Quadra 700/900/950, beige G3 (external) |
+| `applecd300i` | AppleCD 300i | Sony CDU-561 | `SONY` / `CD-ROM CDU-8003A` / `1.9a` | SONY SCSI-2 caddy | Quadra 660AV, 840AV; Centris/Quadra 610, 650, Quadra 800; LC 475, 575, Quadra 605 |
 | `applecd300iplus` | AppleCD 300i Plus | Matsushita CR-503-K | `MATSHITA` / `CD-ROM CR-8004A` / `2.0a` | SCSI-2 tray | Power Macintosh 6100, 7100, 8100 |
-| `applecd600i` | AppleCD 600i | Matsushita CR-504-K | `MATSHITA` / `CD-ROM CR-8005A` / `4.0i` | SCSI-2 tray | Power Macintosh 7500, 8500, 9500; Network Server 500, 700 |
+| `applecd600i` | AppleCD 600i | Matsushita CR-504-K | `MATSHITA` / `CD-ROM CR-8005A` / `4.0i` | SCSI-2 tray | Power Macintosh 7200, 7500, 8500, 9500; Network Server 500, 700 |
 | `applecd600i-sony` | AppleCD 600i | Sony CDU-75S-25 | `SONY` / `CD-ROM CDU-8005` / `1.0j` | SCSI-2 tray | — |
 | `applecd1200i` | AppleCD 1200i | Matsushita CR-506-C | `MATSHITA` / `CD-ROM CR-8008` / `8.0h` | SCSI-2 tray | — |
-| `applecd1600i` | AppleCD 1600i ("12X") | Matsushita CR-507-C | `MATSHITA` / `CD-ROM CR-8012` / `1.0g` | SCSI-2 tray | — |
+| `applecd1600i` | AppleCD 1600i ("12X") | Matsushita CR-507-C | `MATSHITA` / `CD-ROM CR-8012` / `1.0g` | SCSI-2 tray | Power Macintosh 7300, 7600, 8600, 9600 |
 | `applecd24x` | AppleCD 24X | Matsushita CR-508-C | `MATSHITA` / `CD-ROM CR-8024` / `2.0e` | SCSI-2 tray | — |
 
 The 24X's Apple firmware has not been read; its identity comes from an owner's
@@ -204,9 +204,10 @@ zero as track 1's control nibble, which marks an audio track, so a plain ISO
 
 **Behavior:**
 - UNIT ATTENTION pending → CHECK CONDITION (see section 6)
-- No media → CHECK CONDITION, sense key NOT READY (`0x02`), ASC `0xB0` **Caddy not
-  inserted in drive** — the Sony vendor code, not `0x3A`.  §7 has always said so;
-  this line said `0x3A` until 2026-09-14 and contradicted it.
+- No media → CHECK CONDITION, sense key NOT READY (`0x02`), with the drive
+  family's code (§1.1): ASC `0xB0` **Caddy not inserted in drive** (the Sony
+  vendor code) on the SONY SCSI-1 family, `0x3A` MEDIUM NOT PRESENT on the
+  SCSI-2 tray drives (§6.3).
 - Media present and ready → STATUS GOOD
 
 ### 3.2 REQUEST SENSE — `0x03` (6 bytes)
@@ -232,7 +233,6 @@ zero as track 1's control nibble, which marks an audio track, so a plain ISO
 - Returns and clears the pending sense data for the requesting initiator
 - If UNIT ATTENTION is pending, returns it and clears the condition
 - If no error is pending, returns sense key NO SENSE (`0x00`)
-- Does **not** clear UNIT ATTENTION condition (only reports it; the condition is cleared after the report)
 
 ### 3.3 INQUIRY — `0x12` (6 bytes)
 
@@ -291,8 +291,8 @@ generic SCSI-2 table, which differs on the last row:
 > SCSI-2 additions. ANSI X3.131-1994 (SCSI-2) §8.2.10.4 does require a
 > rejection when saved values are unimplemented, but with additional sense code
 > **SAVING PARAMETERS NOT SUPPORTED**, not ILLEGAL VALUE IN CDB — and it does
-> not apply here, because our INQUIRY reports ANSI version `0x01`, SCSI-1, for
-> every device.
+> not apply here, because this behaviour is the SONY SCSI-1 family's, whose
+> INQUIRY reports ANSI version `0x01` (the SCSI-2 families report `0x02`, §1.1).
 >
 > Implementing the rejection would make the model less faithful, not more.
 
@@ -309,7 +309,7 @@ So a page with nothing changeable is **returned with a zero body**, not omitted.
 returned if default values are requested. The current block length is returned
 if current values are requested. A block length of `FFh FFh FFh` is returned if
 changeable values are requested." Block length *is* changeable on this drive
-(Table 5-4: 256, 512, 1024, 2048, 2336), which is why the changeable answer sets
+(Table 5-4: 256, 512, 1024, 2048, 2336, 2340), which is why the changeable answer sets
 every bit rather than none. The hard-disk path answers zero there instead — its
 MODE SELECT discards the block descriptor, so its block size genuinely cannot
 be changed.
@@ -381,7 +381,7 @@ Transfer length of 0 means no data transfer (seek only). The Apple CD-ROM driver
 | 0-3 | Last LBA | `(image_size / block_size) - 1` (big-endian) |
 | 4-7 | Block Length | `block_size` (big-endian) |
 
-The block size reflects the current logical block size (2048 default, or 512 after MODE SELECT switch). The capacity in blocks changes accordingly — a 650 MB image has 317,382 blocks at 2048 bytes or 1,331,200 blocks at 512 bytes.
+The block size reflects the current logical block size (2048 default, or 512 after MODE SELECT switch). The capacity in blocks changes accordingly — a 650 MB (681,574,400-byte) image has 332,800 blocks at 2048 bytes or 1,331,200 blocks at 512 bytes.
 
 ### 3.9 START/STOP UNIT — `0x1B` (6 bytes)
 
@@ -396,7 +396,7 @@ Where byte 4: bit 1 = LoEj (Load/Eject), bit 0 = Start.
 | 0 | 1 | Eject disc |
 | 1 | 1 | Load disc (no-op for emulator) |
 
-**Eject:** If medium removal is prevented (via PREVENT/ALLOW MEDIUM REMOVAL), return CHECK CONDITION with ILLEGAL REQUEST and ASC `0x80` PREVENT BIT SET. Otherwise, detach the image. Removal raises **no** UNIT ATTENTION — the CDU-541 manual §4.1.3 lists four causes and removal is not among them, and its UNIT ATTENTION table has no code for it. An empty bay is a persistent NOT READY / `0xB0` state instead, which is the point: a UNIT ATTENTION is a one-shot cleared by the first CHECK CONDITION. (Corrected 2026-09-14; this said `0x3A` and a unit attention, and both were wrong.)
+**Eject:** If medium removal is prevented (via PREVENT/ALLOW MEDIUM REMOVAL), return CHECK CONDITION with ILLEGAL REQUEST and the drive family's code: ASC `0x80` PREVENT BIT SET on the SONY SCSI-1 family, `0x53/0x02` MEDIUM REMOVAL PREVENTED on the SCSI-2 tray drives. Otherwise, detach the image. Removal raises **no** UNIT ATTENTION — the CDU-541 manual §4.1.3 lists four causes and removal is not among them, and its UNIT ATTENTION table has no code for it. An empty bay is a persistent NOT READY state instead (`0xB0` or `0x3A` by family), which is the point: a UNIT ATTENTION is a one-shot cleared by the first CHECK CONDITION. (Corrected 2026-09-14; this said `0x3A` and a unit attention, and both were wrong.)
 
 **Note:** The physical eject button on real AppleCD SC Plus hardware only works with Apple II computers. On Macintosh, ejection is exclusively software-controlled.
 
@@ -552,7 +552,7 @@ Mac OS polls READ SUB-CHANNEL periodically to check audio playback status. For a
 | 0 | Opcode `0x44` |
 | 1 | MSF bit (bit 1) |
 | 2-5 | LBA (big-endian) |
-| 6-8 | Reserved |
+| 6 | Reserved |
 | 7-8 | Allocation Length |
 | 9 | Control |
 
@@ -768,7 +768,7 @@ A/UX sends MODE SELECT with the Page Format bit cleared (byte 1 bit 4 = 0) durin
 
 A/UX does not set the DBD (Disable Block Descriptors) bit in MODE SENSE requests and expects the 8-byte block descriptor to be present in the response. The SCSI-2 spec allows targets to omit the block descriptor when DBD=1, but A/UX never sets it.
 
-**Implementation:** Always include the block descriptor in MODE SENSE responses for CD-ROM devices, regardless of the DBD bit value.
+**Implementation:** MODE SENSE honours DBD (SCSI-2 §8.2.10), so A/UX, which never sets it, always gets the descriptor.
 
 ### 5.5 Truncated MODE SELECT Accepted
 
@@ -867,7 +867,7 @@ gives a standard number live only in that vendor range here — an empty bay is
 ASCQ is `0x00` throughout — the CDU-541 reports only byte 12 of the sense data
 and does not qualify these with byte 13.
 
-Codes we do not currently emit (`0x22`, `0x25`, `0x81`, `0x82`, `0x84`, `0x85`,
+Codes we do not currently emit (`0x22`, `0x81`, `0x82`, `0x84`, `0x85`,
 the servo and hardware-failure set, and the whole ABORTED COMMAND group) are
 listed for completeness; they belong to conditions this model does not simulate.
 
@@ -953,6 +953,11 @@ lba = (M * 60 * 75) + (S * 75) + F - 150;
 ```
 
 The first user data on a disc starts at MSF 00:02:00 (LBA 0).
+
+An MSF address counts 2048-byte frames whatever logical block size MODE
+SELECT has set: with the drive in 512-byte mode, a logical address is divided
+by four before it becomes MSF (READ TOC, READ HEADER, the Sony C1h lead-out),
+while the LBA forms count the 512-byte blocks.
 
 ### 7.4 Supported Block Lengths
 

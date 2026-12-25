@@ -111,6 +111,11 @@ PLATFORM_SRC := $(wildcard $(PLATFORM_DIR)/*.c)
 # build (laserwriter_transport.h): headless links the platen library and
 # calls it directly; the ring transport is the browser's (Makefile).
 CORE_SRC := $(filter-out $(CORE_DIR)/network/laserwriter_transport_ring.c,$(CORE_SRC))
+# Without the interpreter the bridge never calls a transport (its entry
+# points are stubs), so the direct one is not built at all.
+ifneq ($(PLATEN),1)
+CORE_SRC := $(filter-out $(CORE_DIR)/network/laserwriter_transport_direct.c,$(CORE_SRC))
+endif
 
 # All sources
 SRC := $(CORE_SRC) $(PLATFORM_SRC) $(PEELER_SRC) $(CODEC_SRC) $(LUA_SRC)

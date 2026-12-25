@@ -63,8 +63,8 @@ static __attribute__((noinline)) void cpu_pd_step_68000(cpu_t *restrict cpu, uin
 // Saturating burn-down decrement at the end of the prologue: see
 // docs/internals/core/cpu/cores.md, "The 68K decoder prologue".
 #define CPU_DECODER_PROLOGUE                                                                                           \
-    /* Sprint entry (cpu_sprint.h): the 68000 has no trace arm, so saved_trace is 0 */                                 \
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
+    /* Sprint entry (cpu_sprint.h): with T set the sprint is one instruction */                                        \
+    m68k_sprint_enter(cpu, instructions);                                                                              \
     while (*instructions > 0) {                                                                                        \
         /* The MC68000 has a 24-bit address bus (A0-A23); bits 24-31 of the PC are                                     \
          * not driven.  Control transfers through a pointer whose high byte is a                                       \
@@ -103,7 +103,7 @@ static __attribute__((noinline)) void cpu_pd_step_68000(cpu_t *restrict cpu, uin
 #define CPU_DECODER_EPILOGUE                                                                                           \
     }                                                                                                                  \
     /* Sprint exit (cpu_sprint.h): the deferred data bus / address error */                                            \
-    m68k_sprint_exit(cpu, saved_trace)
+    m68k_sprint_exit(cpu)
 
 // MOVES does not exist on the 68000: both direction arms are OP_UNDEFINED, so
 // don't let cpu_decode.h's live extension-word read issue a bus cycle the

@@ -732,6 +732,30 @@ TEST(test_zip_round_trip) {
     free(p);
 }
 
+// Paths longer than 255 bytes come out of peel() whole: two that share
+// their first 255 bytes stay two files.
+TEST(test_peel_keeps_long_paths_whole) {
+    char a[320], b[320];
+    memset(a, 'd', 300);
+    memcpy(a + 300, "/one.txt", 9);
+    memcpy(b, a, 300);
+    memcpy(b + 300, "/two.txt", 9);
+    zt_member_t m[] = {
+        {a, (const uint8_t *)"1", 1, 0, 0},
+        {b, (const uint8_t *)"2", 1, 0, 0},
+    };
+    size_t zn;
+    uint8_t *zip = zt_zip(m, 2, 0, 0, &zn);
+    peel_err_t *err = NULL;
+    peel_file_list_t list = peel(zip, zn, &err);
+    ASSERT_TRUE(err == NULL);
+    ASSERT_EQ_INT(2, list.count);
+    ASSERT_TRUE(strcmp(list.files[0].meta.name, a) == 0 || strcmp(list.files[1].meta.name, a) == 0);
+    ASSERT_TRUE(strcmp(list.files[0].meta.name, b) == 0 || strcmp(list.files[1].meta.name, b) == 0);
+    peel_file_list_free(&list);
+    free(zip);
+}
+
 // A self-extractor stub in front, its offsets left relative to the zip:
 // the reader finds the delta from where the central directory really is.
 TEST(test_zip_prefixed_stub_is_skipped) {
@@ -1297,6 +1321,87 @@ TEST(test_tar_refuses_what_it_cannot_trust) {
     free(b.buf);
 }
 
+// A pax record whose stated length is shorter than its own "<len> " prefix
+// (or does not end in a newline) is malformed and ends the pax header; it
+// must not scan before or past the record (ASan catches the old over-read).
+TEST(test_tar_pax_short_record_is_ignored) {
+    const uint8_t data[] = "pax\n";
+    static const char *const bodies[] = {
+        "1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // length 1: shorter than "1 "
+        "2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // length 2: no room for a newline
+        "9 path=xy", // right size, no newline at its end
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        zt_buf_t b = {0};
+        tt_member(&b, "PaxHeader", 'x', (const uint8_t *)bodies[i], strlen(bodies[i]), NULL);
+        tt_member(&b, "plain.txt", '0', data, sizeof(data) - 1, NULL);
+        tt_end(&b);
+        peel_source_t *src;
+        peel_archive_t *a = tt_open(b.buf, b.n, &src);
+        tt_check(a, "plain.txt", data, sizeof(data) - 1);
+        peel_close(a);
+        peel_source_release(src);
+        free(b.buf);
+    }
+}
+
+// A zip or tar whose first member is a StuffIt archive is the zip or tar:
+// StuffIt's scan for an embedded archive runs after the anchored formats.
+TEST(test_zip_and_tar_holding_a_sit_first_are_themselves) {
+    uint8_t sit[22] = {'S', 'I', 'T', '!', 0, 0, 0, 0, 0, 22, 'r', 'L', 'a', 'u', 1};
+    zt_member_t m[] = {
+        {"inner.sit",  sit,                        sizeof(sit), 0, 0},
+        {"readme.txt", (const uint8_t *)"hello\n", 6,           0, 0},
+    };
+    size_t zn;
+    uint8_t *zip = zt_zip(m, 2, 0, 0, &zn);
+    peel_source_t *src;
+    peel_archive_t *a = zt_open(zip, zn, &src);
+    ASSERT_TRUE(strcmp(peel_format(a), "zip") == 0);
+    zt_check_members(a, m, 2);
+    peel_close(a);
+    peel_source_release(src);
+    free(zip);
+
+    zt_buf_t b = {0};
+    tt_member(&b, "inner.sit", '0', sit, sizeof(sit), NULL);
+    tt_member(&b, "readme.txt", '0', (const uint8_t *)"hello\n", 6, NULL);
+    tt_end(&b);
+    a = tt_open(b.buf, b.n, &src);
+    ASSERT_TRUE(peel_lookup(a, "readme.txt") >= 0 && peel_lookup(a, "inner.sit") >= 0);
+    peel_close(a);
+    peel_source_release(src);
+    free(b.buf);
+}
+
+// peel_lookup through its index: every one of thousands of members in many
+// folders is found, folders are synthesised once, and a name listed twice
+// finds its first entry, as the linear scan it replaced did.
+TEST(test_tar_lookup_many_members) {
+    zt_buf_t b = {0};
+    char name[64];
+    for (int i = 0; i < 3000; i++) {
+        snprintf(name, sizeof(name), "d%02d/s%d/f%05d.txt", i / 100, (i / 10) % 10, i);
+        tt_member(&b, name, '0', (const uint8_t *)"x", 1, NULL);
+    }
+    tt_member(&b, "d00/s0/f00000.txt", '0', (const uint8_t *)"yy", 2, NULL); // a later copy wins in place
+    tt_end(&b);
+    peel_source_t *src;
+    peel_archive_t *a = tt_open(b.buf, b.n, &src);
+    for (int i = 0; i < 3000; i++) {
+        snprintf(name, sizeof(name), "d%02d/s%d/f%05d.txt", i / 100, (i / 10) % 10, i);
+        int k = peel_lookup(a, name);
+        ASSERT_TRUE(k >= 0 && strcmp(peel_entry(a, k)->path, name) == 0);
+    }
+    ASSERT_EQ_INT(3000 + 30 + 300, peel_count(a)); // files, top folders, subfolders
+    ASSERT_EQ_INT(2, (int)peel_entry(a, peel_lookup(a, "/d00/s0/f00000.txt/"))->data_len);
+    ASSERT_TRUE(peel_entry(a, peel_lookup(a, "d29/s9"))->is_dir);
+    ASSERT_EQ_INT(-1, peel_lookup(a, "d30"));
+    peel_close(a);
+    peel_source_release(src);
+    free(b.buf);
+}
+
 // macOS's "._<name>" companion folds into its file: the resource fork a
 // view of the companion's bytes, the Finder info on the entry, and the
 // companion itself not listed.
@@ -1353,6 +1458,7 @@ void zipgz_tests(void) {
     RUN(test_inflate_oversubscribed_code_is_refused);
     RUN(test_zlib_wrapper_checks_its_trailer);
     RUN(test_zip_round_trip);
+    RUN(test_peel_keeps_long_paths_whole);
     RUN(test_zip_prefixed_stub_is_skipped);
     RUN(test_zip64_records_are_read);
     RUN(test_zip_crc_mismatch_is_refused);
@@ -1366,5 +1472,8 @@ void zipgz_tests(void) {
     RUN(test_tar_open_reads_headers_only);
     RUN(test_tar_names_links_and_extensions);
     RUN(test_tar_refuses_what_it_cannot_trust);
+    RUN(test_tar_pax_short_record_is_ignored);
     RUN(test_tar_folds_macos_companions);
+    RUN(test_tar_lookup_many_members);
+    RUN(test_zip_and_tar_holding_a_sit_first_are_themselves);
 }

@@ -60,7 +60,8 @@ value_t byte_store_dump(const byte_store_ops_t *ops, struct object *self, const 
         return val_err("%s", ops->missing);
     uint64_t addr = argv[0].u;
     uint64_t n = argv[1].u;
-    if (addr >= ops->size || n == 0 || addr + n > ops->size)
+    // n > size - addr, not addr + n > size: a 64-bit n would wrap the sum
+    if (addr >= ops->size || n == 0 || n > ops->size - addr)
         return val_err("%s.dump: read of %llu bytes at 0x%llX would overflow the %zu-byte store", ops->what,
                        (unsigned long long)n, (unsigned long long)addr, ops->size);
     return val_bytes(nv + addr, (size_t)n);

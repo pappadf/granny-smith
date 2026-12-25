@@ -1,6 +1,8 @@
 # Sound Subsystem
 
-This document explains the Macintosh Plus audio model and the emulator's current WebAudio implementation. It focuses on the **AudioWorklet path fed from a SharedArrayBuffer ring, with micro rate trim and silence-aware depth management** that is active today.
+This document explains the Macintosh Plus audio model, the shared host
+stream and `machine.sound` surface every sound engine uses, and the
+emulator's current WebAudio implementation. It focuses on the **AudioWorklet path fed from a SharedArrayBuffer ring, with micro rate trim and silence-aware depth management** that is active today.
 
 The platform boundary is a single parameterized stream shared by all machines —
 `platform_audio_open` / `platform_audio_push` / `platform_audio_set_rate`,
@@ -11,6 +13,8 @@ described here and the ASC producer (`asc.c`'s sample-rate drain
 event renders FIFO/wavetable frames, batches them, and pushes with the
 board's speaker mix — SE/30 sums both channels, IIx/IIcx/IIci/IIsi take
 channel A) share that stream; see [asc.md](../../../reference/hardware/asc.md) for the chip model.
+The DBDMA-fed codec of the TNT and beige G3 machines is the third engine on
+it ([davbus.md](davbus.md)); the PDM's AMIC and the AV Singer are the others.
 The ASC's interrupt output is chipset-agnostic, a line (`asc_irq`) the
 board connects: GLUE machines adapt it to VIA2 CB1, the IIci/IIsi wire it to the RBV's
 RvSndIRQ flag (bit 4), and the IIfx routes it to OSS interrupt
@@ -24,7 +28,6 @@ boots with its chime through this one pipeline.
 References: 
 - [1] Guide to the Macintosh Family Hardware (Second Edition)
 - [2] Inside Macintosh Volume IV (1986)
-- See also the large comment header in `src/core/peripherals/sound.c`
 
 Key facts:
 
@@ -73,7 +76,7 @@ Per emulated VBL:
     e03e5bea  30bc  MOVE.W    #$5A,(A0)
     ```
    - Sound data is in big-endian 16-bit words; high (even address) byte contains the sound sample, low (odd address) byte contains disk-speed information.
-2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n, volume)` → `platform_audio_push`. With sound disabled the scan still advances but emits nothing. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
+2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n, volume)` → `platform_audio_push`. With sound disabled the event chain is parked: nothing is read or emitted, and no event runs. The hardware's scan keeps moving, and its position is a function of the time since the VBL anchor, so when sound is enabled mid-frame the chain restarts at word `(now − anchor) / 352 + 1` of the frame against the anchored slot; past the frame's last word it waits for the next VBL. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
 
 Volume (0–7) is passed through unchanged; scaling to linear 0.0–1.0 happens in JS.
 
@@ -91,7 +94,7 @@ pwm_scan event chain (sound_scan_batch)          (C)
     -> platform_audio_push()                    (C, platform boundary, emulation thread)
         - Detects silence (all samples equal)
         - memcpy of the int16 frames into the shared ring (g_aring)
-        - Release-store of write_idx; stores vol; counts silent_pushes;
+        - Release-store of write_idx; stores vol; counts silent_frames;
           bumps push_seq
 
 AudioWorkletProcessor ('gs-audio-worklet', AudioRingConsumer) process()
@@ -108,8 +111,8 @@ executes per render quantum (~128 frames @ output rate):
     + volume ramp (volume 7 = 0.9 of full scale) + clamp to ±1
   - Advance fractional source position & consume ring frames traversed
   - Ring ran dry: re-arm the start gate
-  - Silence-aware depth trim: after >= 8 consecutive silent pushes,
-    trim ring depth back to the target (crossfaded)
+  - Silence-aware depth trim: once the consecutive silent frames cover the
+    whole ring depth, trim it back to the target (crossfaded)
   - Every 32 quanta: publish the fill level (fill_pm) for the governor
 ```
 
@@ -120,9 +123,9 @@ Ring buffer semantics:
 * Indices are free-running frame counts; depth (source domain):
   `(write_idx - read_idx)`, the slot an index names is `idx & mask`.
 * Underrun counter — incremented for any starvation (`have < 2`), worklet-side.
-* Consecutive silent push count (`silent_pushes`) — incremented by the push
-  side on each silent chunk, reset to 0 on non-silent. Identifies sustained
-  silence.
+* Consecutive silent frame count (`silent_frames`) — the push side adds each
+  silent chunk's frames and resets it to 0 on a non-silent chunk. Identifies
+  how much of the newest audio is silence.
 
 **Single-writer discipline**: each index has one writer — the producer owns
 `write_idx`, the worklet owns `read_idx`. A full ring is the consumer's to
@@ -167,6 +170,22 @@ Implemented in `src/platform/wasm/em_audio.c` (compiled into `build/main.mjs`); 
 Autoplay unlock: Modern browsers (especially Safari) start `AudioContext` in a suspended state until a user gesture. The audio code resumes the context on the page's first pointer or key gesture (and opportunistically when it creates the node).
 
 ## 4a. Platform Audio API & Deterministic Capture
+
+Every engine pushes through `audio_out_push`, metered by `audio_meter_push`
+(the frame count and peak `machine.sound` reports); the 68K engines (Plus
+PWM, ASC) batch 64 mono frames in an `audio_batch_t` first.
+
+### The `machine.sound` surface
+
+`sound_surface.c` makes the one `machine.sound` node every engine presents:
+the engine fills a `sound_surface_t` of callbacks (sample rate, volume, mute,
+output and input enables, frames, peak, overruns, and the setters it
+supports), and `sound_object_new_as` makes the node with the engine's class
+(`pwm_sound`, `asc`, `psc_sound`, `amic_sound`, `davbus`, or the generic
+`sound`), with the capture child (`sound.capture`) and `sound.match`.
+Chip-register detail that only one engine has hangs off a child of its own
+(`machine.sound.asc`), not on the shared node.
+
 
 The platform boundary (`src/platform/*/platform.h`) is three functions, shared
 by every machine:
@@ -219,8 +238,8 @@ for each output frame:
    i0 = floor(pos)
    i1 = i0 + 1
    frac = pos - i0
-   s0 = (src[i0]-128)/128
-   s1 = (src[i1]-128)/128
+   s0 = src[i0] / 32768.0   // int16 frames from audio_out
+   s1 = src[i1] / 32768.0
    sample = s0 + (s1 - s0) * frac
    pos += step
 ```
@@ -265,9 +284,9 @@ Parameters: `Kp = 0.005`, `Ki = 0.001`, clamp ±0.002 (±2000 ppm). The wider ±
 
 **Solution**: Two coordinated mechanisms prevent this:
 
-1. **Push side** (`platform_audio_push`): Classifies each chunk as silent/non-silent and keeps the consecutive-silent count in the ring (`silent_pushes`, reset on any non-silent push). All buffers (including silence) are always written to the ring to maintain stream continuity for the worklet's resampler and LPF.
+1. **Push side** (`platform_audio_push`): Classifies each chunk as silent/non-silent and keeps the count of consecutive silent frames in the ring (`silent_frames`, reset on any non-silent push). All buffers (including silence) are always written to the ring to maintain stream continuity for the worklet's resampler and LPF.
 
-2. **Worklet** (`process()`): After the normal output loop, if ≥ 8 consecutive silent pushes (~133ms of sustained silence), trims ring depth back to targetFrames by advancing `read_idx`, crossfading over 32 output frames from the last sample played (the skipped span is the oldest audio and can still be a sound's tail). This is safe because the entire ring content is guaranteed to be silence after that many consecutive silent VBLs (target depth ≈ 5 VBLs worth, and 8 > 5).
+2. **Worklet** (`process()`): After the normal output loop, if the ring is deeper than targetFrames and the consecutive silent frames are at least the ring's depth, trims the depth back to targetFrames by advancing `read_idx`, crossfading over 32 output frames from the last sample played.  The comparison is against the depth itself, in frames, so the whole skipped span is silence whatever size the producer's pushes are (they are 64-frame batches today, so a count of pushes would cover only a few milliseconds); the crossfade stays as a guard.
 
 **Why trim in the worklet, not the push side**: The worklet owns `read_idx`. Manipulating it from another thread races with the worklet's read-modify-write of the index during `process()`, causing the worklet to overwrite the other side's changes — which manifested as audible glitches in earlier SharedArrayBuffer-based designs.
 
@@ -301,11 +320,11 @@ Additional protection:
 
 * Detection: All samples in a chunk are identical (any DC level) → classified as silent.
 * All chunks (silent or not) are always written to the ring buffer. This maintains continuous sample flow for the worklet's resampler and LPF.
-* The consecutive silent push counter (`silent_pushes` in the ring, kept by the push side) is the signaling mechanism. It is:
-  - Incremented on each silent push.
+* The consecutive silent frame counter (`silent_frames` in the ring, kept by the push side) is the signaling mechanism. It is:
+  - Increased by each silent push's frame count (saturating).
   - Reset to 0 on any non-silent push.
   - Read by the worklet to decide whether depth trimming is safe.
-* The threshold of 8 consecutive silent pushes (~133ms at 60.15 Hz) ensures the entire ring content (target depth ~83ms) is silence before trimming.
+* The worklet trims only when that count is at least the ring's current depth, so the entire ring content is silence before trimming, whatever the push size.
 
 ---
 
@@ -362,7 +381,7 @@ Worklet path currently has minimal logging (can be expanded):
 | No sound at boot | AudioContext suspended (no user gesture) | Click/press key before or during boot |
 | Frequent early underruns then stabilize | Startup before buffer primed | Normal; start gate handles this |
 | Repeating underruns during active sound | Ring draining; host too slow | Rate trim should compensate up to ±0.2% |
-| Sound increasingly delayed over time | Silence accumulating in ring | Verify silence depth trim is active (`silent_pushes` counting up during silence) |
+| Sound increasingly delayed over time | Silence accumulating in ring | Verify silence depth trim is active (`silent_frames` counting up during silence) |
 | Click/hiccup at silence-to-sound transitions | Stream discontinuity | Ensure all buffers are written (never skipped) |
 
 ---
@@ -398,7 +417,7 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   detect silence (all samples equal)
   memcpy nframes × channels int16 samples into the ring at write_idx & mask
   release-store write_idx += nframes      // overwrites the oldest if full
-  store vol; silent_pushes = sil ? silent_pushes+1 : 0; push_seq++
+  store vol; silent_frames = sil ? silent_frames+n : 0; push_seq++
 
 === Worklet onmessage (audio thread) ===
 
@@ -431,10 +450,9 @@ Testing: headless golden-WAV capture tests (§4a) exercise the producer path det
   if the ring ran dry: started = false; r = w2
 
   // Silence depth trim
-  if silent_pushes >= 8:
-    depth = w2 - r
-    if depth > targetFrames:
-      advance r by (depth - targetFrames); crossfade 32 frames
+  depth = w2 - r
+  if depth > targetFrames and silent_frames >= depth:
+    advance r by (depth - targetFrames); crossfade 32 frames
   store read_idx = r
 ```
 

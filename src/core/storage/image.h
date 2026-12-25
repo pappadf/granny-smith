@@ -37,6 +37,10 @@ image_layout_t image_layout(const image_t *image);
 bool image_is_writable(const image_t *image);
 // Logical size in bytes (a synthesised wrapper prefix included)
 uint64_t image_get_raw_size(const image_t *image);
+// Bytes of the synthesised wrapper prefix at the start of a wrapped bare
+// volume (partition map and driver; rebuilt on every open, so writes into
+// it are refused), 0 for any other image
+uint64_t image_wrap_prefix_bytes(const image_t *image);
 // Wrapper layers peeled to reach the disk: "raw", "dc42", "bin+ndif", ...
 const char *image_get_format(const image_t *image);
 // Key of the source the image's path opened (source.h), or NULL
@@ -86,10 +90,10 @@ image_t *image_open_readonly_source(const char *name, source_t *data, source_t *
 
 // Create a new writable image instance.  The image subsystem mints an opaque
 // 16-hex-char id internally and creates two files at <delta_dir>/<id>.delta
-// and <delta_dir>/<id>.journal.  If `delta_dir` is NULL, the GS_STORAGE_CACHE
-// environment directory is used when set (the integration runner's per-test
-// sidecar routing), else the directory of `base_path` (legacy
-// adjacent-to-base layout).
+// and <delta_dir>/<id>.journal.  If `delta_dir` is NULL, the scratch root is
+// used (image_scratch_dir: GS_STORAGE_CACHE when set, the integration
+// runner's per-test sidecar routing) -- never the directory of `base_path`;
+// an instance created there is removed by image_close.
 image_t *image_create(const char *base_path, const char *delta_dir);
 
 // Reopen an existing writable image instance.  `instance_path` is the stem
@@ -105,8 +109,9 @@ const char *image_path(const image_t *image);
 // Close a disk image and release resources
 void image_close(image_t *image);
 
-// Close a writable image so that a later open of its instance with
-// image_open_opts_t.resume continues from its current state (an ejected
+// Close a writable image so that a later open of its instance as
+// IMAGE_MEDIUM_RESUME (storage_config_t.resume) continues from its current
+// state (an ejected
 // disk keeps its writes): the delta's current tables are written and the
 // delta marked closed clean, nothing is committed and the journal is kept.
 void image_close_clean(image_t *image);
@@ -121,6 +126,13 @@ bool image_has_blocks(const image_t *image);
 // base.  The key is the path the caller named, canonicalised with realpath()
 // (or taken as given when that fails), not a decoded scratch copy.
 bool image_path_is_open_writable(const char *path);
+
+// True when `path` (a file or a directory) is, or holds, the delta or the
+// journal of an image opened writable: the files whose loss loses the
+// guest's writes.  (The base is held open, so moving or removing it does
+// not take it from the image.)  What
+// files.rm and files.mv refuse to remove or move away under a device.
+bool image_path_holds_open_files(const char *path);
 
 // True while a writable image's source key is `key` or contains it (a key
 // naming something inside that image: "<key>/partition1/...", "<key>#dc42").

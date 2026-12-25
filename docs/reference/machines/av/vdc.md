@@ -75,7 +75,7 @@ per monitor, VRAM size and depth are §4.5.
 | Windowing, horizontal/vertical decimation, YUV→RGB matrix, anti-gamma, chroma keyer, format packing, output FIFO | VDC (SAA7186), I²C slaves $B8/$B9 (§2.4) |
 | The VRAM port: burst handshake timing, row stride, the VDC clock gate, the field interrupt, video/graphics VRAM partitioning | [CIVIC](civic.md) (§2.5, §3.7, §3.9) |
 | Overlay mixing, the video CLUT bank, the α/key-colour gate | Sebastian, through its PCBR control byte at $50F30820 (§3.10) |
-| The I²C bus itself — the **only** route from the CPU to either Philips part | the [Cuda](cuda.md) microcontroller, pseudo-command $22; the bus pins are on the input connector [1] Table 2-12 p. 33; see [Cuda](cuda.md) §3.10 |
+| The I²C bus itself — the **only** route from the CPU to either Philips part | the [Cuda](../../hardware/cuda.md) microcontroller, pseudo-command $22; the bus pins are on the input connector [1] Table 2-12 p. 33; see [Cuda](../../hardware/cuda.md) §3.10 |
 | Interrupt delivery to the 68040 | CIVIC raises the slot-0 line; the [PSC](psc.md) collects it in its VIA2 window at level 2 (§3.9) |
 | Address decode, machine identity, the I/O region | the platform glue (see [AV](av.md)) |
 
@@ -133,8 +133,8 @@ mapped.** The two Philips parts sit on the I²C bus that hangs off the Cuda micr
 developer note's connector table shows the bus pins brought out to the input socket itself
 ("I²C clock (Phillips serial bus)" pin 5, "I²C data (Phillips serial bus)" pin 7) [1] Table 2-12
 p. 33 — and every register access is a Cuda transaction. The 68040 reaches Cuda over the VIA1
-window inside the PSC ([Cuda](cuda.md) §2–3); the relevant Cuda facility is pseudo-command **$22**
-(`RdWrIIC`), the I²C master, whose wire format is [Cuda](cuda.md)'s subject (§3.10).
+window inside the PSC ([Cuda](../../hardware/cuda.md) §2–3); the relevant Cuda facility is pseudo-command **$22**
+(`RdWrIIC`), the I²C master, whose wire format is [Cuda](../../hardware/cuda.md)'s subject (§3.10).
 
 The two slaves, both with their IICSA address-strap pin tied low:
 
@@ -811,8 +811,8 @@ checking rejects negative coordinates with a (−1,−1,−1,−1) rect and inve
 rect, and — in 8-bpp video-in only — forces `left` even and the width a multiple of 4 [4].
 
 **Capture size limits** come from the video driver's table of maximum video-in rectangles, indexed
-by monitor sense code, VRAM size and video-in depth, "assum[ing] that the maximum video in window
-to be displayed is FF PAL: 768,576" [4]. The salient leaves: at 8 bpp the full PAL 768 × 576
+by monitor sense code, VRAM size and video-in depth, on the assumption that the largest video-in
+window to be displayed is full-frame PAL, 768 × 576 [4]. The salient leaves: at 8 bpp the full PAL 768 × 576
 window is allowed with 2 MB VRAM on every monitor that can show it; at 16 bpp with only 1 MB of
 VRAM the driver computes the height from the width against a ~512 KB video-in budget (512 tall up
 to 512 wide, 340 at full width) — and past 338 captured lines (NTSC) / 510 (PAL) on a 1 MB machine
@@ -898,7 +898,7 @@ interrupt path, as recovered from the component's slot-0 element [4]:
    VidInSize for the source stride (**1024 or 1536 bytes**), and move the field line by line from
    $50200800 to the client buffer — via a hand-rolled move routine that runs a 100-entry unrolled
    block of 68040 `MOVE16` instructions for 16-byte-aligned transfers and falls back to
-   `_BlockMoveData` otherwise, sized for "768*2 = 1536 bytes max" — the PAL full-field width in
+   `_BlockMoveData` otherwise, sized for at most 1536 bytes (768 × 2) — the PAL full-field width in
    16 bpp. If software line doubling is on, each source line is written **twice** to consecutive
    destination rows; then the client's done flag is set ($FFFF).
 3. **Field filtering and callback:** if the application installed a user interrupt, the handler

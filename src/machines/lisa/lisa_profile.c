@@ -185,18 +185,29 @@ static void pro_fill_read(lisa_profile_t *pf, uint32_t block) {
     pf->buf_idx = 0;
 }
 
-// Commit the 532-byte write buffer to `block` (lands in the delta, not the base).
-static void pro_commit_write(lisa_profile_t *pf, uint32_t block) {
+// Status byte 0 bit 0, "operation unsuccessful": one of the bits in the
+// fatal-error mask ($C140C000) both the boot ROM and the OS driver test.
+#define PRO_STAT0_FAILED 0x01
+
+// Commit the 532-byte write buffer to `block` (lands in the delta, not the
+// base).  False when nothing was written: a block out of range, or an image
+// that refuses the write (read-only, a storage error) -- which the status
+// bytes then report, rather than telling the host a lost write succeeded.
+static bool pro_commit_write(lisa_profile_t *pf, uint32_t block) {
     if (block == PRO_INFO_BLOCK) {
         LOG(1, "ignoring write to device-info block");
-        return;
+        return true;
     }
     if (!pf->image || block >= pf->nblocks) {
         LOG(1, "write block %u out of range (%u blocks)", block, pf->nblocks);
-        return;
+        return false;
     }
-    disk_write_units(pf->image, block, pf->buf, 1);
+    if (disk_write_units(pf->image, block, pf->buf, 1) != PRO_BLOCK) {
+        LOG(0, "write block %u: the image refused it (read-only or storage error)", block);
+        return false;
+    }
     LOG(3, "wrote block %u", block);
+    return true;
 }
 
 // === Command frame ==========================================================
@@ -214,12 +225,19 @@ static void pro_parse_command(lisa_profile_t *pf) {
         pf->state_byte = ST_READ;
         pf->after_hs = PH_READ;
         LOG(3, "cmd READ block %u", block);
-    } else { // write / write-verify
+    } else if (op == PRO_OP_WRITE || op == PRO_OP_WRITE_VERIFY) {
         pf->buf_len = PRO_BLOCK;
         pf->buf_idx = 0;
         pf->state_byte = ST_WRITE;
         pf->after_hs = PH_WRITE;
         LOG(3, "cmd WRITE block %u", block);
+    } else {
+        // Any other opcode moves no data: the handshake ends the transaction
+        // (the OS sends an illegal $FF on purpose after a spared block, and
+        // accepts any state in reply).
+        pf->state_byte = ST_READY;
+        pf->after_hs = PH_IDLE;
+        LOG(3, "cmd $%02x: no data", op);
     }
     pf->phase = PH_CMD_DONE;
 }
@@ -290,10 +308,18 @@ void lisa_profile_portb(lisa_profile_t *pf, uint8_t portb) {
             // unit suite drives the API with no scheduler and relies on this.
             pro_set_busy(pf, false);
             if (pf->phase == PH_HS) {
-                if (pf->reply == 0x55)
+                if (pf->reply == 0x55) {
+                    // The completion handshake of a write ($06 answered $55)
+                    // is the host's go-ahead: only now is the block written.
+                    bool wrote = true;
+                    if (pf->state_byte == ST_WRDONE && pf->after_hs == PH_RD_STATUS)
+                        wrote = pro_commit_write(pf, pro_cmd_block(pf));
                     pro_enter(pf, (pro_phase_t)pf->after_hs); // proceed
-                else
-                    pf->phase = PH_IDLE; // host declined / probe handshake
+                    if (!wrote)
+                        pf->buf[0] |= PRO_STAT0_FAILED;
+                } else {
+                    pf->phase = PH_IDLE; // host declined (a write aborts) / probe handshake
+                }
             }
         }
     }
@@ -347,7 +373,7 @@ void lisa_profile_porta_write(lisa_profile_t *pf, uint8_t value, bool handshake)
         if (pf->buf_idx < pf->buf_len) {
             pf->buf[pf->buf_idx++] = value;
             if (pf->buf_idx >= pf->buf_len) {
-                pro_commit_write(pf, pro_cmd_block(pf));
+                // Received; written once the host confirms (lisa_profile_portb)
                 pf->state_byte = ST_WRDONE;
                 pf->after_hs = PH_RD_STATUS;
                 pf->phase = PH_WRITE_DONE;
@@ -378,9 +404,6 @@ void lisa_profile_reset(lisa_profile_t *pf) {
 
 bool lisa_profile_attached(const lisa_profile_t *pf) {
     return pf && pf->image != NULL;
-}
-bool lisa_profile_connected(const lisa_profile_t *pf) {
-    return lisa_profile_attached(pf);
 }
 
 image_t *lisa_profile_image(const lisa_profile_t *pf) {

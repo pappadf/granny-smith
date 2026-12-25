@@ -21,15 +21,30 @@ __attribute__((weak)) uint32_t platform_current_client(void) {
     return 0;
 }
 
+// Formatted into a stack buffer; one longer than GS_EVENT_MAX is formatted
+// again into a heap buffer of its own size rather than dropped (the UI's
+// state events -- checkpoint_failed with an escaped error, mode_ended --
+// must arrive whole).
 void event_emitf(event_kind_t kind, const char *fmt, ...) {
     char buf[GS_EVENT_MAX];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    if (n < 0 || (size_t)n >= sizeof buf)
+    if (n < 0)
         return;
-    event_emit(kind, buf);
+    if ((size_t)n < sizeof buf) {
+        event_emit(kind, buf);
+        return;
+    }
+    char *big = malloc((size_t)n + 1);
+    if (!big)
+        return;
+    va_start(ap, fmt);
+    vsnprintf(big, (size_t)n + 1, fmt, ap);
+    va_end(ap);
+    event_emit(kind, big);
+    free(big);
 }
 
 char *event_json_text(const char *event, const char *field, const char *text) {

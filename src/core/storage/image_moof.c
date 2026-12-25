@@ -48,11 +48,6 @@ _Static_assert(MOOF_TAG_BYTES == GCR_TAG_BYTES && SECTOR_BYTES == GCR_DATA_BYTES
 #define TMAP_AT 80
 #define TRKS_AT 248
 
-// Sectors per track in each of the five speed zones (16 tracks each).
-static int zone_sectors(int track) {
-    return 12 - track / 16;
-}
-
 // ============================================================================
 // Reader
 // ============================================================================
@@ -234,7 +229,7 @@ static size_t data_field_end(const uint8_t *rev, size_t n, size_t j) {
 
 void moof_scan_track(const uint8_t *rev, size_t n, int track, int side, moof_sector_t sec[MOOF_MAX_SECTORS],
                      uint8_t *format_byte) {
-    int nsec = zone_sectors(track);
+    int nsec = gcr_zone_sectors(track);
     memset(sec, 0, sizeof(moof_sector_t) * MOOF_MAX_SECTORS);
     for (int k = 0; k < MOOF_MAX_SECTORS; k++) {
         sec[k].state = MOOF_SECTOR_MISSING;
@@ -306,7 +301,7 @@ int moof_decode(const uint8_t *f, size_t len, moof_disk_t *out) {
     out->write_protected = ix.write_protected;
     uint32_t sectors = 0;
     for (int t = 0; t < NUM_TRACKS; t++)
-        sectors += (uint32_t)(zone_sectors(t) * ix.sides);
+        sectors += (uint32_t)(gcr_zone_sectors(t) * ix.sides);
     out->sectors = sectors;
     out->data = calloc(sectors, SECTOR_BYTES);
     out->tags = calloc(sectors, MOOF_TAG_BYTES);
@@ -321,7 +316,7 @@ int moof_decode(const uint8_t *f, size_t len, moof_disk_t *out) {
     }
     uint32_t sector = 0, decoded = 0;
     for (int t = 0; t < NUM_TRACKS; t++) {
-        int nsec = zone_sectors(t);
+        int nsec = gcr_zone_sectors(t);
         for (int s = 0; s < ix.sides; s++, sector += (uint32_t)nsec) {
             const uint8_t *bits = NULL;
             uint8_t *owned = NULL, *nib = NULL;
@@ -410,7 +405,7 @@ static uint32_t zone_track_bits(int track) {
 // track's first sector.
 static void encode_track(bitbuf_t *b, int track, int side, uint8_t format_byte, const uint8_t *data,
                          const uint8_t *tags) {
-    int nsec = zone_sectors(track);
+    int nsec = gcr_zone_sectors(track);
     // 2:1 interleave: each sector two slots after the last, sliding past a
     // taken slot (0 6 1 7 2 8 ... on a twelve-sector track).
     int order[12];
@@ -473,7 +468,7 @@ int moof_encode_with(const uint8_t *data, uint32_t sectors, const uint8_t *tags,
     if (!src)
         keep = NULL; // nothing to keep tracks from
     if (!format_byte)
-        format_byte = sides == 2 ? 0x22 : 0x02;
+        format_byte = dc42_default_format_byte(sides == 2 ? 1 : 0, true);
     // Every encoded track fits in 20 blocks (the outer zone's ~76,000 bits +
     // slack); a kept one takes what its bits take.
     const uint32_t track_blocks_max = 20;
@@ -546,7 +541,7 @@ int moof_encode_with(const uint8_t *data, uint32_t sectors, const uint8_t *tags,
                 }
                 nbits = b.bits;
             }
-            sector += (uint32_t)zone_sectors(t);
+            sector += (uint32_t)gcr_zone_sectors(t);
             if (!nbits)
                 continue; // a blank track kept blank: no record
             uint32_t blocks = (nbits + MOOF_BLOCK * 8 - 1) / (MOOF_BLOCK * 8);
@@ -618,7 +613,8 @@ source_t *moof_source_open(source_t *file, int *err) {
     uint32_t tag_sum =
         dc42_checksum(0, d.tags + MOOF_TAG_BYTES, tag_len - MOOF_TAG_BYTES); // the first tag is not summed
     uint8_t disk_format = d.disk_type == MOOF_DISK_DSDD_GCR ? 1 : 0;
-    uint8_t format_byte = d.format_byte ? d.format_byte : (disk_format ? 0x22 : 0x02);
+    // The media's own byte, else the header default.
+    uint8_t format_byte = d.format_byte ? d.format_byte : dc42_default_format_byte(disk_format, false);
     dc42_build_header(img, name, (uint32_t)data_len, (uint32_t)tag_len, data_sum, tag_sum, disk_format, format_byte);
     moof_disk_free(&d);
     char *key = str_printf("%s#moof", source_key(file));

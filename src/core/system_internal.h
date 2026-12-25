@@ -2,12 +2,15 @@
 // Copyright (c) pappadf
 
 // system_internal.h
-// Private config_t struct definition for machine implementations.
+// The config_t struct definition, for any code that builds or inspects a
+// machine.
 //
-// This header exposes the full `struct config` layout to machine code
-// (src/machines/*.c) and system.c itself. Platform code (em_main.c,
-// headless_main.c) must NOT include this header — they interact with
-// config_t only through the opaque handle declared in system.h.
+// This header exposes the full `struct config` layout: the engine hands
+// `struct config *cfg` to every construct, so machine code (src/machines/)
+// and the core devices, storage, debug and memory code that a construct or
+// an object method reaches the machine through include it by design.
+// Platform code (em_main.c, headless_main.c) must NOT include it -- it
+// interacts with config_t only through the opaque handle in system.h.
 
 #ifndef SYSTEM_INTERNAL_H
 #define SYSTEM_INTERNAL_H

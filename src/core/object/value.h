@@ -158,9 +158,10 @@ value_t val_map_finish(value_map_builder_t *b);
 const value_t *value_map_get(const value_t *v, const char *key);
 
 // Append v to a growable value_t array (doubling capacity), the common
-// idiom for assembling a VK_LIST of unknown length before val_list. On
-// OOM frees v and returns false; the array so far stays valid so the
-// caller can free the partial list.
+// idiom for assembling a VK_LIST of unknown length before val_list.  Takes
+// ownership of v either way: on OOM it frees v and returns false, so the
+// caller must NOT free v again.  The array so far stays valid so the caller
+// can free the partial list.
 bool val_list_push(value_t **items, size_t *len, size_t *cap, value_t v);
 
 // === Lifetime ================================================================
@@ -174,14 +175,6 @@ void value_free(value_t *v);
 // caller can free it independently of `v`, without sharing pointer-typed
 // payloads (VK_STRING, VK_BYTES, VK_LIST, VK_MAP, VK_ERROR).
 value_t value_dup(const value_t *v);
-
-// GCC/Clang cleanup attribute helper, used as:
-//   VALUE_AUTO x = something();
-// to release on scope exit including error paths. Deliberately unguarded:
-// the project builds only with GCC and Clang (Emscripten is Clang), the
-// same requirement the GNU `, ##__VA_ARGS__` in the LOG/assert macros has.
-#define VALUE_AUTO __attribute__((cleanup(value_free_ptr))) value_t
-void value_free_ptr(value_t *v); // wrapper compatible with cleanup attribute
 
 // === Accessors ===============================================================
 

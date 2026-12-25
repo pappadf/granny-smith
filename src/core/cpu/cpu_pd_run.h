@@ -974,7 +974,7 @@ static inline void pd_movem_from_regs(cpu_t *restrict cpu, uint16_t mask, uint32
 
 void PD_RUN_NAME(cpu_t *restrict cpu, uint32_t *instructions) {
     // --- sprint entry: the switch core's prologue minus the loop (cpu_sprint.h) ---
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);
+    m68k_sprint_enter(cpu, instructions);
     pd_block_t *blk = NULL; // the block of the page being executed (NULL: generic tier)
     bool pd_held = false; // the current uncached page was declined by the pool (stay generic until it changes)
     pd_entry_t *cur = NULL; // the entry to dispatch next
@@ -1274,11 +1274,14 @@ top:
         case PDF_UNLK: {
             PD_ENTER(1);
             PD_MAT(1);
-            // Read through An before SP moves, so the register copy a fault
-            // takes still holds the original SP (exception_bus_error_retry).
+            // Read through An before SP moves, and commit only if the read
+            // did not fault, as the switch core's OP_UNLK does: the retry
+            // rollback (exception_bus_error_retry) cannot restore UNLK A7.
             uint32_t _v = READ32(PD_R(e.a));
-            PD_SP = PD_R(e.a) + 4;
-            PD_R(e.a) = _v;
+            if (__builtin_expect(!g_bus_error_pending, 1)) {
+                PD_SP = PD_R(e.a) + 4;
+                PD_R(e.a) = _v;
+            }
             PD_NEXT(1);
         }
         case PDF_LINK_W: {
@@ -1456,6 +1459,14 @@ t2_step:
             ipc = cpu->instruction_pc;
             goto done;
         }
+#else
+        if (__builtin_expect(cpu->pc & 1u, 0)) { // odd PC: address error before the instruction
+            if (*instructions > 0)
+                (*instructions)--;
+            m68k_odd_pc_address_error(cpu);
+            ipc = cpu->instruction_pc;
+            goto relookup;
+        }
 #endif
         // The switch core's fetch: the opcode, and its successor only while
         // in the page (no slow-path read of the next page's first word).
@@ -1556,7 +1567,7 @@ done:
     cpu->instruction_pc = ipc;
     predecode_enter(NULL, *instructions);
     // --- sprint exit: the switch core's epilogue (cpu_sprint.h) ---
-    m68k_sprint_exit(cpu, saved_trace);
+    m68k_sprint_exit(cpu);
 }
 
 // ============================================================================

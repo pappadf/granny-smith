@@ -292,7 +292,7 @@ static void av_nubus_slot_irq(void *board, int slot, bool active) {
 
 // The register window and Curio's rDMA pseudo-DMA port at +$100 are device
 // rows on BOARD_DEV_SCSI96 (see av_io_ranges).  The ROM's boot-time SCSI
-// Manager (SCSIMgrHWPSC.a) streams 16-bit words through the port — the engine
+// Manager streams 16-bit words through the port — the engine
 // byte-decomposes them, and byte order equals wire order.
 
 // The chip INT drives ONLY the CB2-position bit (3).  Bit 0 is nominally
@@ -340,6 +340,10 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     int moved = 0;
     while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && av_scsi_data_phase(st) && scsi_53c96_dreq(st->scsi96)) {
         uint8_t byte;
+        // Ask before taking a byte out of the chip: a bus error stops the
+        // channel and the byte stays in the FIFO.
+        if (!av_psc_dma_addr_ok(st->psc, AV_PSC_DMA_SCSI))
+            break;
         if (dir == 1) { // device → memory
             byte = scsi_53c96_pdma_read8(st->scsi96);
             if (av_psc_dma_device_in(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
@@ -431,16 +435,16 @@ void av_scc_dma_arm(void *board, uint32_t chan) {
     av_scc_tx_deliver(board, AV_PSC_DMA_SCCA_TX, 0);
 }
 
-// PSC bus-master DMA: guest-physical accesses through the page table
-// (the sonic memory-hook pattern — the CPU MMU is deliberately not in the
-// path).
-// SCC chip INT → PSC level-4 SCCA/SCCB bits.  The chip has one INT line;
-// the ROM's SccDecode handler reads SCC RR3 to find the channel, so both
-// bits track the line.
+// Curio's SCC → PSC level-4 SCCA/SCCB bits, one per channel (the PSC has
+// separate L4SCCA = 1 / L4SCCB = 2 inputs).  The ROM installs the same
+// SccDecode handler in both slots, which reads RR3 and services both
+// channels, so it does not depend on which bit is up; a per-channel guest
+// handler does.
 static void av_scc_irq(void *board, bool active) {
     av_board_state_t *st = board;
-    av_psc_level_source(st->psc, AV_PSC_L4, 1, active);
-    av_psc_level_source(st->psc, AV_PSC_L4, 2, active);
+    unsigned chans = active ? scc_irq_channels(st->core.scc) : 0;
+    av_psc_level_source(st->psc, AV_PSC_L4, 1, (chans & 1) != 0);
+    av_psc_level_source(st->psc, AV_PSC_L4, 2, (chans & 2) != 0);
 }
 
 // ============================================================
@@ -668,13 +672,18 @@ static void av_board_power_on(void *obj) {
 }
 
 // The board's share of its /RESET net: the overlay re-arms (the 040's own MMU
-// is reset with the CPU), the floppy CONTROLLER (the drive and its media are
+// is reset with the CPU), YMCA and MUNI, the floppy CONTROLLER (the drive and its media are
 // reset by their own class) and the MACE, whose registers go to their reset
 // values and its FIFOs empty (the station address RAM survives).  The CIVIC,
 // the 53C96 and the other devices on the net are reset by their own classes.
 static void av_board_reset(void *obj) {
     av_board_state_t *st = obj;
     m68k_board_overlay_arm(&st->overlay);
+    // YMCA's bank registers come up split again (the overlay holds low
+    // memory, so the decode follows when it drops), and MUNI's latches clear.
+    av_ymca_split(st);
+    st->muni_control = 0;
+    st->muni_intcntrl = 0;
     av_new_age_reset(st->fdc);
     av_enet_reset(st->enet);
 }

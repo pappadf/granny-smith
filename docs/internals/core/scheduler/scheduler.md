@@ -632,8 +632,11 @@ while (remaining_cycles > 0) {
     // 5. Debugger probe (breakpoints, logpoints, watchpoints) -- after step 4,
     //    so a breakpoint stop never leaves an overdue event queued (#419).
     //    Skipped when the sprint ran nothing (owed stall slots took it, §6.2)
-    //    and the PC did not move: the instruction there was probed already (#476)
-    if (debugger_active && (cpu_ran || pc_moved) && debug_break_and_trace()) break;
+    //    and the PC did not move: the instruction there was probed already (#476).
+    //    Without single-step (on 68K, memory logpoints and watchpoints run in
+    //    full sprints), a watchpoint that fired and ended the sprint stops here.
+    if (debugger_active ? (cpu_ran || pc_moved) && debug_break_and_trace()
+                        : debug_take_watch_hit(debugger)) break;
 }
 ```
 
@@ -931,7 +934,7 @@ statement sees the stopped machine), the browser's terminal does not.
 
 No `host_time_ms()` value ever feeds guest execution on the headless path.
 
-### 10.3 WASM: host-clock-driven, two pacing modes
+### 10.3 WASM: host-clock-driven pacing
 
 `scheduler_main_loop(config, now_msecs, pacing)` is called once per `requestAnimationFrame`
 ([em_main.c](../../../../src/platform/wasm/em_main.c)). It maps the elapsed host time onto a
@@ -1208,13 +1211,12 @@ the restore: the checkpoint is flagged and the build is discarded; the running
 machine was destroyed before the build, so none is left (`machine_shut_down`).
 Event types are registered at construction, never on first use.
 
-### 11.3 Cross-target checkpoints (headless ↔ WASM)
+### 11.3 Checkpoints do not cross builds
 
-VBL is no longer a scheduler event on any target (§10) — it is injected imperatively
-per frame-unit — so no checkpoint's queue ever contains a `vbl_tick` entry, and there
-is no VBL-source mismatch to resolve. Both targets save and restore the same set of
-event types (VIA timers, SCC, …; never the unsaved `run_stop`), so a checkpoint's event
-queue is target-agnostic with respect to VBL.
+A checkpoint is read only by the build that wrote it (the build id gates the
+load; [checkpointing.md](../checkpointing.md)), so it never crosses
+targets either. VBL is not a scheduler event on any target (§10), so no queue
+holds a VBL entry.
 
 ---
 
@@ -1225,6 +1227,9 @@ Enforced by `scheduler_check_invariants` at every API entry/exit:
 **Sprint counters:**
 - `sprint_burndown <= sprint_total` (at all times)
 - `sprint_total == 0` between sprints
+- During a sprint `sprint_total` is the sprint's size — or, once a mid-sprint reconcile
+  has run, the instructions executed so far (0 if it ran before the first instruction),
+  with `sprint_burndown` 0.
 - The derived quantities `current_cpu_cycles(s)` and `cpu_instr_count()` are monotonic
   across reconciliation and sprint boundaries.
 
@@ -1253,8 +1258,14 @@ Enforced by `scheduler_check_invariants` at every API entry/exit:
   `machine.scheduler.run N` stays byte-deterministic with aux cores live.  Aux cores
   never call `scheduler_set_*` and never own an event timestamp's meaning.
 
-All violations abort via `GS_ASSERT` / `GS_ASSERTF` (from `gs_assert.h`) with file, line,
-function, and context. There are no `printf`-based error reports in the scheduler.
+These invariants are checked by `GS_ASSERT` / `GS_ASSERTF` (`gs_assert.h`) in debug builds:
+a violation is reported with file, line, function and context, the scheduler pauses, and
+execution continues — the check is a diagnostic, not a guard. The shipped build
+(`GS_FAST`) compiles the checks out. Values read from a checkpoint are validated with real
+`if`s instead (`scheduler_restore_saved_ok`, `scheduler_restore_events`,
+`scheduler_check_block`): the CPI range, the cycle counter range and the event count
+(`MAX_SANE_EVENTS`); a violation refuses the restore. There are no `printf`-based error reports in the
+scheduler.
 
 ---
 

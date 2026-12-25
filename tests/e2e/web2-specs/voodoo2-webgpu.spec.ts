@@ -11,10 +11,10 @@
 // card in GPU mode on Chromium's software WebGPU adapter (swiftshader),
 // replays 3dfx's bring-up through the aperture, takes the monitor (the
 // edge that ENGAGES GPU mode), and runs the takeover's drawing section
-// (tests/integration/tnt-pci-voodoo2/draw-webgpu.lua): the 136-pixel
-// triangle must cover exactly 136 pixels on the GPU — the half-pixel
-// alignment that makes the GPU's centre test the walker's integer test
-// — its complement exactly 120 more with no seam, and every pixel value
+// (tests/integration/tnt-pci-voodoo2/draw-webgpu.lua): the 120-pixel
+// triangle must cover exactly 120 pixels on the GPU — the walker and the
+// GPU both test pixel centres with a top-left rule — its complement
+// exactly 136 more with no seam, and every pixel value
 // comes back through LFB reads, i.e. through readbacks of the GPU's own
 // attachments.  The sibling voodoo2-webgpu-fallback.spec.ts runs the
 // same boot in a browser WITHOUT WebGPU.

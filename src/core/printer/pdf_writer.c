@@ -14,6 +14,7 @@
 
 #include "codec.h"
 #include "common.h"
+#include "storage_util.h"
 #include "vbuf.h"
 
 #include <stdarg.h>
@@ -140,22 +141,12 @@ static void begin_object(pdf_writer_t *w, uint32_t n) {
     buf_printf(&w->out, "%u 0 obj\n", (unsigned)n);
 }
 
-// Duplicate a string, "" for NULL.
-static char *dup_str(const char *s) {
-    s = s ? s : "";
-    size_t n = strlen(s);
-    char *d = malloc(n + 1);
-    if (d)
-        memcpy(d, s, n + 1);
-    return d;
-}
-
 pdf_writer_t *pdf_writer_new(const char *title, const char *producer) {
     pdf_writer_t *w = calloc(1, sizeof(*w));
     if (!w)
         return NULL;
-    w->title = dup_str(title);
-    w->producer = dup_str(producer);
+    w->title = gs_strdup(title ? title : "");
+    w->producer = gs_strdup(producer ? producer : "");
     if (!w->title || !w->producer) {
         pdf_writer_free(w);
         return NULL;

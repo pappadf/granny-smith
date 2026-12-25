@@ -24,14 +24,15 @@ All fields are **big-endian** and frames are read **most significant bit first**
 |---|---|---|
 | 0 | 4 | `66 4C 61 43` — ASCII `fLaC` |
 
-A frame begins with the 14-bit sync code `11111111111110`, then a reserved 0 bit and the blocking-strategy bit:
+A frame begins with the 15-bit sync code `111111111111100`, then the blocking-strategy bit:
 `FF F8` for a fixed-block-size stream, `FF F9` for a variable one [1] §9.1.
 
 ### 1.3 Sizes
 
 - Block: up to 65,535 samples per channel in a frame, and at least 16 in all but the last frame of a stream [1].
   In a fixed-block-size stream every frame has STREAMINFO's block size except the last, which may be shorter.
-- Sample rate: 1..655,350 Hz as STREAMINFO's 20 bits hold it.
+- Sample rate: STREAMINFO's 20 bits hold up to 1,048,575 Hz; a frame header can state at most 655,350 Hz (rate
+  code 14: a 16-bit value in tens of hertz) [1] §9.1.
 - Channels: 1..8; bits per sample 4..32 [1] §8.2. This page covers 1 or 2 channels at 16 bits.
 
 ## 2. Layout tables

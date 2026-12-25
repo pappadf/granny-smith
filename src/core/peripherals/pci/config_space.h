@@ -98,11 +98,18 @@ typedef struct pci_config_decl {
     // the silicon does.  The ATI Rage 128's FCode reads the pointer with
     // config-b@ before anything else, so it must exist and terminate.
     uint8_t cap_ptr;
+    // $3E / $3F: the burst period the device needs and how often it needs
+    // the bus, in 250 ns units (0 = no requirement).  Open Firmware
+    // publishes them as `min-grant` / `max-latency`.
+    uint8_t min_gnt, max_lat;
+    // $2C: the subsystem vendor and device IDs (0 for a part that has none).
+    uint16_t subsystem_vendor, subsystem_id;
     pci_bar_decl_t bar[PCI_NUM_BARS];
     uint32_t rom_size; // expansion-ROM BAR ($30); 0 = absent
 } pci_config_decl_t;
 
-// Live header state.  Checkpointed verbatim by the bus controller.
+// Live header state.  Checkpointed verbatim by the card's object
+// (pci_class.c card_save), or the family device that owns the function.
 typedef struct pci_cfg_state {
     uint16_t command;
     uint16_t status;

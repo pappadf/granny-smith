@@ -12,9 +12,11 @@
 #include "machine_build.h"
 #include "memory_class.h"
 
+#include "adb.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "debug.h"
+#include "floppy.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "machine_checkpoint.h"
@@ -71,9 +73,15 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
-    // PCLK and RTxC are the board's (m68k_board_desc_t.scc_pclk_hz, .scc_rtxc_hz)
-    const uint32_t pclk_hz = desc->scc_pclk_hz ? desc->scc_pclk_hz : 7833600;
-    const uint32_t rtxc_hz = desc->scc_rtxc_hz ? desc->scc_rtxc_hz : 3686400;
+    // The SCC's clocks, the board's where its descriptor names them
+    // (m68k_board_desc_t.scc_pclk_hz, .scc_rtxc_hz).  Otherwise RTxC is the
+    // 3.672 MHz SCC clock, and PCLK is that clock on the boards before the
+    // IIci (M68K_CORE_SCC_PCLK_3672) and C8M, 7.8336 MHz, from the IIci on
+    // (Guide 2e, ch. 3 and the Figure 10-5 footnote).
+    const uint32_t pclk_hz = desc->scc_pclk_hz                   ? desc->scc_pclk_hz
+                             : (flags & M68K_CORE_SCC_PCLK_3672) ? MAC_SCC_CLOCK_HZ
+                                                                 : 7833600;
+    const uint32_t rtxc_hz = desc->scc_rtxc_hz ? desc->scc_rtxc_hz : MAC_SCC_CLOCK_HZ;
     object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = pclk_hz, .rtxc_hz = rtxc_hz});
     // The VIA clock is derived from the CPU's, never a literal divisor
     const m68k_core_vias_t none = {0};
@@ -90,7 +98,7 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
         vp.strap_low[1] = vias->via2_strap_low[1];
         object_emit_child(e, "via2", &via_class, &vp);
     }
-    machine_serial_children(e, false);
+    machine_serial_children(e);
 }
 
 void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core) {
@@ -98,7 +106,6 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
                           .via2 = machine_built_child(cfg, machine, "via2"),
                           .scc = machine_built_child(cfg, machine, "serial"),
                           .rtc = machine_built_child(cfg, machine, "rtc")};
-    g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
 }
 
 // Connect one VIA's ports, shift register and interrupt as the wiring says:
@@ -107,6 +114,11 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
 static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
                         void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
                         void (*irq_default)(void *, bool)) {
+    // The ports publish ORA & DDRA (no pull-up): with every pin pulled up
+    // here (as the compacts, the Lisa and the Cuda/Egret connects have
+    // them), a Quadra 610 booting System 7.6 from its hard disk stops in
+    // ROM, for a reason not yet found.  The receivers that care about an
+    // undriven pin test the direction register themselves.
     if (pa)
         port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
     if (pb)
@@ -174,9 +186,8 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
         mmu_invalidate_tlb(mmu);
 }
 
-void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
+void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
                           m68k_board_ram_t *ram, struct mmu_state *mmu) {
-    (void)cfg;
     m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
     int n = 0;
     for (int b = 0; b < count && n < M68K_BOARD_RAM_WINDOWS; b++) {
@@ -218,4 +229,21 @@ void m68k_board_update_ipl(config_t *cfg, int source, bool active) {
     int new_ipl = machine_irq_update(cfg, m68k_board_irq_routes(), source, active);
     LOG(3, "m68k_board_update_ipl: source=%d active=%d irq:%u->%u ipl->%d", source, active ? 1 : 0, old_irq,
         cfg->irq_router->irq, new_ipl);
+}
+
+void m68k_board_via1_head_sel(floppy_t *floppy, uint8_t port_a) {
+    floppy_set_sel_signal(floppy, (port_a & 0x20) != 0);
+}
+
+void m68k_board_via1_adb_rtc(adb_t *adb, rtc_t *rtc, uint8_t port_b) {
+    // The ADB ST-transition filter and its port-B shadow live in adb.c
+    adb_port_b_output(adb, port_b);
+    rtc_via1_pb_output(rtc, port_b);
+}
+
+void m68k_board_power_off(void *context, uint32_t word) {
+    (void)word;
+    config_t *cfg = context;
+    LOG(2, "%s soft power-off", cfg->machine->name);
+    scheduler_stop(cfg->scheduler);
 }

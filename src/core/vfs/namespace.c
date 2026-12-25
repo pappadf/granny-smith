@@ -25,18 +25,20 @@ ns_t *ns_new(const ns_ops_t *ops, void *ctx, source_t *src) {
     ns->ops = ops;
     ns->ctx = ctx;
     ns->src = source_retain(src);
-    ns->refs = 1;
+    atomic_init(&ns->refs, 1);
     return ns;
 }
 
 ns_t *ns_retain(ns_t *ns) {
     if (ns)
-        ns->refs++;
+        atomic_fetch_add_explicit(&ns->refs, 1, memory_order_relaxed);
     return ns;
 }
 
 void ns_release(ns_t *ns) {
-    if (!ns || --ns->refs > 0)
+    // The 1 -> 0 transition frees: acq_rel so every use before another
+    // thread's release happens before the free.
+    if (!ns || atomic_fetch_sub_explicit(&ns->refs, 1, memory_order_acq_rel) > 1)
         return;
     if (ns->ops && ns->ops->close)
         ns->ops->close(ns);
@@ -141,15 +143,13 @@ static struct ns *disk_open(source_t *data, source_t *rsrc) {
     return ns_open_disk(data);
 }
 
-// One registry row per peeler archive format.
+// One registry row per peeler archive format.  A row accepts what peeler's
+// own detection order picks (peel_identify), so a zip whose first member is
+// a .sit is the zip here as it is in peel_open.
 #define ARCHIVE_ROW(fmt, what)                                                                                         \
     static bool fmt##_detect(const format_probe_t *p) {                                                                \
-        int n = 0;                                                                                                     \
-        const peel_format_desc_t *d = peel_formats(&n);                                                                \
-        for (int i = 0; i < n; i++)                                                                                    \
-            if (strcmp(d[i].name, #fmt) == 0)                                                                          \
-                return d[i].detect(&p->p);                                                                             \
-        return false;                                                                                                  \
+        const peel_format_desc_t *d = peel_identify(&p->p);                                                            \
+        return d && strcmp(d->name, #fmt) == 0;                                                                        \
     }                                                                                                                  \
     static struct ns *fmt##_open(source_t *data, source_t *rsrc) {                                                     \
         (void)rsrc;                                                                                                    \

@@ -19,16 +19,13 @@
 
 #include "afp_remote.h"
 #include "appletalk.h"
+#include "common.h"
 #include "object.h"
 #include "value.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
 
 // A subsystem call's error buffer as the VK_ERROR a script sees.
 static value_t remote_err(const char *fallback, const char *buf) {
@@ -108,28 +105,28 @@ static DEF_GETTER(remote_attr_failed) {
 }
 
 static DEF_METHOD(remote_method_add_server) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_server_add(argv[0].s, err, sizeof err) < 0)
         return remote_err("cannot add the server", err);
     return val_bool(true);
 }
 
 static DEF_METHOD(remote_method_remove_server) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_server_remove(argv[0].s, err, sizeof err) != 0)
         return remote_err("cannot remove the server", err);
     return val_bool(true);
 }
 
 static DEF_METHOD(remote_method_add_volume) {
-    char err[192];
+    char err[192] = "";
     if (afp_remote_volume_add(argv[0].s, argv[1].s, argv[2].s, argv[3].s, err, sizeof err) < 0)
         return remote_err("cannot add the volume", err);
     return val_bool(true);
 }
 
 static DEF_METHOD(remote_method_remove_volume) {
-    char err[192];
+    char err[192] = "";
     if (afp_remote_volume_remove(argv[0].s, argv[1].s, err, sizeof err) != 0)
         return remote_err("cannot remove the volume", err);
     return val_bool(true);
@@ -239,7 +236,7 @@ static const class_desc_t remote_class = {
     .name = "atalk_remote",
     .doc = "Further file servers and their remote volumes (archive.org, web file indexes, host folders)",
     .members = remote_members,
-    .n_members = ARRAY_LEN(remote_members),
+    .n_members = GS_ARRAY_COUNT(remote_members),
 };
 
 void afp_remote_install_objects(struct object *parent) {

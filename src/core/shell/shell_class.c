@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // shell_class.c
-// The `Shell` class on the object root — the last subsystem to enter
+// The `shell` class on the object root — the last subsystem to enter
 // the object model. After this lands, the JS bridge's free-form-line
 // kind (pending=4) retires; every JS→C call rides on `object_eval` (kind=1),
 // either against typed paths (`cpu.pc`) or against the shell's own
@@ -206,18 +206,19 @@ static DEF_METHOD(shell_method_script_run) {
 static DEF_METHOD(shell_method_eval) {
     if (argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.eval: expected (text)");
-    if (gs_lua_run_source(argv[0].s, false) < 0)
+    if (gs_lua_run_source(argv[0].s) < 0)
         return val_err("shell.eval: script failed");
     return val_none();
 }
 
-// `shell.lua(text)` — run Lua source on the script state (gs_lua.h) with
-// the REPL's printing: an expression's results are printed.  VK_NONE on
-// success, VK_ERROR when the chunk failed (the failure has been reported).
+// `shell.lua(text)` — run Lua source exactly as the terminal runs a line it
+// classifies as Lua (gs.shell_lua): an expression's results print as the
+// terminal prints them.  VK_NONE on success, VK_ERROR when the chunk failed
+// (the failure has been reported).
 static DEF_METHOD(shell_method_lua) {
     if (argv[0].kind != VK_STRING || !argv[0].s)
         return val_err("shell.lua: expected (text)");
-    if (gs_lua_run_source(argv[0].s, true) < 0)
+    if (gs_lua_run_lua(argv[0].s) < 0)
         return val_err("shell.lua: chunk failed");
     return val_none();
 }
@@ -289,7 +290,7 @@ static DEF_METHOD(shell_method_lint_members) {
     return object_lint_members(example_resolves);
 }
 
-// `shell.keywords` — [{word, syntax}] for every keyword (object.c's table).
+// `shell.keywords` — [{word, syntax}] for every keyword (parse.c's table).
 static DEF_GETTER(shell_get_keywords) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
@@ -369,49 +370,44 @@ static const member_t shell_members[] = {
     {.kind = MK_METHOD,
      .name = "usage",
      .doc = "Usage of a path as {signature, arg_spans, text}; help prints the text",
-     .method = {.args = shell_usage_args, .nargs = 1, .result = VK_MAP, .fn = shell_method_usage}},
+     .method = {METHOD_ARGS(shell_usage_args), .result = VK_MAP, .fn = shell_method_usage}},
     {.kind = MK_METHOD,
      .name = "needs_continuation",
      .doc = "True while text is an unfinished Lua chunk",
      .method = {.ui_flags = MM_HIDDEN,
-                .args = shell_text_args,
-                .nargs = 1,
+                METHOD_ARGS(shell_text_args),
                 .result = VK_BOOL,
                 .fn = shell_method_needs_continuation}},
     {.kind = MK_METHOD,
      .name = "highlight",
      .doc = "Syntax classes of a terminal line or Lua chunk: a list of {start, end, class} spans (UTF-8 byte offsets)",
-     .method =
-         {.ui_flags = MM_HIDDEN, .args = shell_text_args, .nargs = 1, .result = VK_LIST, .fn = shell_method_highlight}},
+     .method = {.ui_flags = MM_HIDDEN, METHOD_ARGS(shell_text_args), .result = VK_LIST, .fn = shell_method_highlight}},
     {.kind = MK_METHOD,
      .name = "run",
      .doc = "Run one terminal line (a command line or Lua); returns the new prompt or VK_ERROR",
-     .method =
-         {.ui_flags = MM_HIDDEN, .args = shell_run_args, .nargs = 1, .result = VK_STRING, .fn = shell_method_run}},
+     .method = {.ui_flags = MM_HIDDEN, METHOD_ARGS(shell_run_args), .result = VK_STRING, .fn = shell_method_run}},
     {.kind = MK_METHOD,
      .name = "complete",
-     .doc = "Tab completion: {candidates, span:{start,end}} for a partial line; with detail, candidates are "
-            "{text, kind, doc} and a context says which method argument the cursor is in", .method = {.ui_flags = MM_HIDDEN,
-                .args = shell_complete_args,
-                .nargs = 3,
-                .result = VK_MAP,
-                .fn = shell_method_complete}},
+     .doc = "Tab completion: {candidates, span:{start,end}, truncated, context} for a partial line; with detail, "
+            "candidates are "
+            "{text, kind, doc} and a context says which method argument the cursor is in", .method =
+         {.ui_flags = MM_HIDDEN, METHOD_ARGS(shell_complete_args), .result = VK_MAP, .fn = shell_method_complete}},
     {.kind = MK_METHOD,
      .name = "expand",
      .doc = "Expand a template's ${expr} and $name references",
-     .method = {.args = shell_expand_args, .nargs = 1, .result = VK_STRING, .fn = shell_method_expand}},
+     .method = {METHOD_ARGS(shell_expand_args), .result = VK_STRING, .fn = shell_method_expand}},
     {.kind = MK_METHOD,
      .name = "script_run",
      .doc = "Run a Lua script file; an error aborts it",
-     .method = {.args = shell_script_run_args, .nargs = 1, .result = VK_NONE, .fn = shell_method_script_run}},
+     .method = {METHOD_ARGS(shell_script_run_args), .result = VK_NONE, .fn = shell_method_script_run}},
     {.kind = MK_METHOD,
      .name = "eval",
      .doc = "Run a (possibly multi-line) Lua chunk",
-     .method = {.args = shell_eval_args, .nargs = 1, .result = VK_NONE, .fn = shell_method_eval}},
+     .method = {METHOD_ARGS(shell_eval_args), .result = VK_NONE, .fn = shell_method_eval}},
     {.kind = MK_METHOD,
      .name = "lua",
      .doc = "Run Lua source on the script state; an expression's results are printed",
-     .method = {.args = shell_eval_args, .nargs = 1, .result = VK_NONE, .fn = shell_method_lua}},
+     .method = {METHOD_ARGS(shell_eval_args), .result = VK_NONE, .fn = shell_method_lua}},
     {.kind = MK_METHOD,
      .name = "interrupt",
      .doc = "Stop the running scheduler and cancel the caller's running script (Ctrl-C path)",
@@ -422,7 +418,7 @@ static const member_t shell_members[] = {
 };
 
 const class_desc_t shell_class = {
-    .name = "Shell",
+    .name = "shell",
     .members = shell_members,
     .n_members = sizeof(shell_members) / sizeof(shell_members[0]),
     .doc = "The shell: the terminal's lines, scripts, aliases and commands",

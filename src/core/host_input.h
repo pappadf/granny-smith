@@ -20,14 +20,15 @@
 // many key-transition bytes the machine's queue can hold before it starts
 // dropping, which its input controller declares.
 //
-// The object is also the source of the mouse trace's event (debug_mac.c), for
-// the same reason: it belongs to one machine, and a checkpoint taken with it
-// running must restore it.
+// The object is also the source of the mouse trace's event (debug_mac.c): it
+// belongs to one machine.  The trace is a debugging aid, registered unsaved,
+// so a checkpoint leaves it out.
 
 #ifndef HOST_INPUT_H
 #define HOST_INPUT_H
 
 #include "common.h"
+#include "debug_mac.h" // mouse_route_t
 
 struct config;
 struct scheduler;
@@ -49,7 +50,7 @@ void host_input_delete(host_input_t *hi);
 // The debugger's mouse trace: the host input's (unsaved) event type
 struct event_type *host_input_trace_event(host_input_t *hi);
 
-// The `mouse` child of `input` (mouse_class.c), its data `hi`.
+// The `mouse` child of `input` (host_mouse.c), its data `hi`.
 struct object;
 struct object *host_mouse_attach(struct object *input, host_input_t *hi);
 
@@ -90,5 +91,56 @@ typedef struct host_input_ops {
 
 // The running machine's input controller and its data (*self), or NULL.
 const host_input_ops_t *system_input_controller(void **self);
+
+// === Routing mode ===========================================================
+//
+// The one parser for the mouse.move / mouse.click `mode` argument, shared
+// across the machine boundary: the object methods in host_mouse.c validate
+// with it, and the machine side (system.c's system_input_mouse_*) decode with it.  It used to
+// exist twice, and the copies had already drifted apart in what they accepted.
+//
+//   "default" (or empty/NULL) -> MOUSE_ROUTE_DEFAULT  the machine's usual
+//                                path -- NOT the same operation everywhere:
+//                                on a Mac, x/y is an absolute Toolbox cursor
+//                                target; on a Lisa, x/y are deltas
+//   "relative" / "hw"         -> MOUSE_ROUTE_HW  x/y are hardware deltas, no
+//                                Toolbox help, on EVERY machine -- the
+//                                operation a host with a relative pointer
+//                                (a pointer lock) uses
+//   "global"                  -> MOUSE_ROUTE_GLOBAL  absolute screen
+//                                position (warp)
+//   "aux"                     -> MOUSE_ROUTE_AUX  A/UX MAE routing
+//
+// Returns MOUSE_ROUTE_INVALID for anything else, which callers report as a
+// bad argument.
+mouse_route_t input_mouse_mode_parse(const char *mode);
+
+// === Delta clamping =========================================================
+//
+// Clamp one mouse-axis delta to a bus's report range and return what did not
+// fit, so the caller can carry it into the next report.  Carrying is the
+// hardware-plausible model on every bus: a real mouse's counter keeps counting
+// between reports, so motion that overflows one report is not lost, it is
+// merely late.
+//
+// The LIMITS genuinely differ and must stay parameters:
+//   ADB  Register 0 packs each axis into 7 bits, so -64..+63
+//        (Guide 2e Table 8-4, "ADB transceiver register 0 in the Apple
+//        Standard Mouse" -- bits 14-8 Y, bits 6-0 X, two's complement)
+//   COPS reports a full signed byte, clamped to -127..+127 (lisa.md §11.4)
+//
+// Before this existed, adb.c carried the remainder and cops.c discarded it,
+// which meant a large synthetic `mouse.move` silently lost distance on the
+// Lisa.
+static inline int input_clamp_delta(int delta, int lo, int hi, int *remaining) {
+    int clamped = delta;
+    if (clamped > hi)
+        clamped = hi;
+    if (clamped < lo)
+        clamped = lo;
+    if (remaining)
+        *remaining = delta - clamped;
+    return clamped;
+}
 
 #endif // HOST_INPUT_H

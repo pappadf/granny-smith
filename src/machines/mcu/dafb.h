@@ -59,12 +59,11 @@ void dafb_start_frames(dafb_t *dafb);
 // /SLOTIRQ aggregate.
 line_t *dafb_irq(dafb_t *dafb);
 
-// Monitor on the sense lines, in Apple's INDEXED numbering
-// (DepVideoEqu.a's indexedSense* equates): 0..7 is the passive 3-bit code
-// (6 = 13" 640×480 RGB, the default), and 8..14 name a monitor that answers
-// the extended tie-matrix probe instead.  The extended range is Apple's own
-// convention — "we map the extended sense codes from 8" — not an invention
-// of this emulator, and it lets one `video_sense=` knob address both.
+// Monitor on the sense lines, in Apple's INDEXED numbering: 0..7 is the
+// passive 3-bit code (6 = 13" 640×480 RGB, the default), and 8..14 name a
+// monitor that answers the extended tie-matrix probe instead.  The extended
+// range starting at 8 is Apple's own convention, not an invention of this
+// emulator, and it lets one `video_sense=` knob address both.
 #define DAFB_SENSE_INDEXED_VGA  8u // 640×480 VGA
 #define DAFB_SENSE_INDEXED_PAL  9u
 #define DAFB_SENSE_INDEXED_GF   10u // "GoldFish" — Apple 16", 832×624
@@ -86,8 +85,8 @@ void dafb_set_mono(dafb_t *dafb, bool mono);
 // 16bpp-always-allowed check reads it on 33 MHz machines).  `ac842a`
 // selects the AC842a RAMDAC model: a real PCBR1 behind AddrReg==1 (the
 // PrimaryInit presence probe relies on PCBR1 writes NOT clobbering PCBR0)
-// and the x555 16-bit direct mode when PCBR1's $C0 bits are set
-// (DAFBDriver.a @SetupACDC, Apple source).
+// and the x555 16-bit direct mode when PCBR1's $C0 bits are set (the
+// DAFB driver's setup of the AC842a).
 void dafb_set_version(dafb_t *dafb, uint8_t version);
 void dafb_set_ac842a(dafb_t *dafb, bool ac842a);
 // The Antelope CLUT/DAC of the MEMC boards: an AC842a (set that too)

@@ -278,10 +278,7 @@ size_t gcr_zero_runs(const uint8_t *bits, uint32_t nbits, uint32_t min_len, gcr_
 
 // splitmix64: a small, fast generator whose whole state is one word.
 static uint64_t weak_rand(uint64_t *state) {
-    uint64_t z = (*state += 0x9E3779B97F4A7C15ull);
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-    return z ^ (z >> 31);
+    return gcr_mix64(*state += 0x9E3779B97F4A7C15ull);
 }
 
 void gcr_weak_fill(const uint8_t *bits, uint32_t nbits, const gcr_weak_run_t *runs, size_t nruns, uint64_t seed,
@@ -311,15 +308,15 @@ size_t gcr_frame_revolution_noisy(const uint8_t *bits, uint32_t nbits, const gcr
         return 0;
     if (!runs || !nruns)
         return frame_after(bits, bits, nbits, out, cap);
+    // One scratch buffer: the pre-rolled revolution, then this one.
     size_t bytes = ((size_t)nbits + 7) / 8;
-    uint8_t *pre = malloc(bytes), *cur = malloc(bytes);
-    size_t n = 0;
-    if (pre && cur) {
-        gcr_weak_fill(bits, nbits, runs, nruns, pre_seed, pre);
-        gcr_weak_fill(bits, nbits, runs, nruns, seed, cur);
-        n = frame_after(pre, cur, nbits, out, cap);
-    }
+    uint8_t *pre = malloc(2 * bytes);
+    if (!pre)
+        return 0;
+    uint8_t *cur = pre + bytes;
+    gcr_weak_fill(bits, nbits, runs, nruns, pre_seed, pre);
+    gcr_weak_fill(bits, nbits, runs, nruns, seed, cur);
+    size_t n = frame_after(pre, cur, nbits, out, cap);
     free(pre);
-    free(cur);
     return n;
 }

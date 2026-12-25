@@ -85,17 +85,19 @@ pixel_format_t ariel_depth_format(uint8_t code, pixel_format_t above) {
     }
 }
 
-// The Sonora timing sets (PDM Developer Note Table 3-10; the Sonora video
-// driver's codes).  1, 2 and 6 are the ordinary Apple sense codes; the codes
-// past 7 are Sonora's own numbering -- not sense codes, and not the same space
-// as any other part's extended set (DAFB's 9 is PAL; this 9 is GoldFish).
+// The Sonora timing sets, by the Sonora video driver's monitor codes.  1, 2
+// and 6 are the ordinary Apple sense codes; the codes past 7 are Sonora's own
+// numbering -- not sense codes, and not the same space as any other part's
+// extended set (DAFB's 9 is PAL; this 9 is GoldFish).  The raster sizes of
+// the five monitors the PDM Developer Note's Table 3-10 lists agree; codes 10
+// and 13 are not in that table.
 static const struct {
     uint8_t code;
     uint16_t width, height;
 } ariel_modes[] = {
     {1,  640, 870}, // Portrait, 75 Hz
     {2,  512, 384}, // 12" RGB (Rubik), 60.15 Hz
-    {6,  640, 480}, // 13"/14" RGB (Hi-Res), 66.67 Hz
+    {6,  640, 480}, // 13"/14" RGB (Hi-Res), 66.62 Hz
     {9,  832, 624}, // 16" RGB (GoldFish), 74.55 Hz
     {10, 560, 384}, // 12" RGB, 560-wide mode
     {11, 640, 480}, // VGA, 59.94 Hz

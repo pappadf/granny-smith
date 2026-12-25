@@ -71,7 +71,7 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
     object_emit_with_at(
         e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
         &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true, .fw240 = o->cuda_fw240});
-    machine_serial_children(e, false);
+    machine_serial_children(e);
 }
 
 void ppc_core_cells(config_t *cfg, struct object *machine, ppc_core_t *out) {

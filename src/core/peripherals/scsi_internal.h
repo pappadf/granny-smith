@@ -10,10 +10,8 @@
 #include "common.h"
 #include "image.h"
 #include "image_class.h"
-#include "memory.h"
 #include "scsi.h"
 #include "scsi_msgsession.h"
-#include "via.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,20 +20,20 @@
 // Constants and Macros
 // ============================================================================
 
-// Register offsets (NCR 5380, active-low accent notation from [5])
-#define CDR   0 // current scsi data register
-#define ODR   0 // output data register
-#define ICR   1 // initiator command register
-#define MR    2 // mode register
-#define TCR   3 // target command register
-#define CSR   4 // current scsi bus status register
-#define SER   4 // select enable register
-#define BSR   5 // bus and status register
-#define DMA   5 // start dma send
-#define TDMA  6 // start dma target receive
-#define IDR   6 // input data register
-#define IDMA  7 // start dma initiator receive
-#define RESET 7 // reset parity/interrupt
+// Register offsets (NCR 5380 design manual, section 6)
+#define NCR5380_CDR   0 // current scsi data register
+#define NCR5380_ODR   0 // output data register
+#define NCR5380_ICR   1 // initiator command register
+#define NCR5380_MR    2 // mode register
+#define NCR5380_TCR   3 // target command register
+#define NCR5380_CSR   4 // current scsi bus status register
+#define NCR5380_SER   4 // select enable register
+#define NCR5380_BSR   5 // bus and status register
+#define NCR5380_DMA   5 // start dma send
+#define NCR5380_TDMA  6 // start dma target receive
+#define NCR5380_IDR   6 // input data register
+#define NCR5380_IDMA  7 // start dma initiator receive
+#define NCR5380_RESET 7 // reset parity/interrupt
 
 // Initiator command register bits
 #define ICR_DB  0x01 // assert data bus
@@ -150,6 +148,7 @@
 #define ASC_INVALID_OPCODE       0x20
 #define ASC_LBA_OUT_OF_RANGE     0x21
 #define ASC_INVALID_FIELD_IN_CDB 0x24
+#define ASC_LUN_NOT_SUPPORTED    0x25 // LOGICAL UNIT NOT SUPPORTED
 // 26h, for a bad value inside the DATA OUT parameter list rather than the CDB.
 // X3.131-1994 S8.2.8 makes it MODE SELECT's answer to a field reported as not
 // changeable, an unsupported block descriptor value, or a page length that does
@@ -194,9 +193,9 @@
 #define SCSI_FORMAT_DEFECT_HEADER 4
 
 // Block size and buffer limits
-#define BLOCK_SIZE 512
-#define BUF_LIMIT  (BLOCK_SIZE * 256)
-// Largest CDB cmd_size() can ask for: a group 5 (twelve-byte) command.  This
+#define SCSI_BLOCK_SIZE 512
+#define BUF_LIMIT       (SCSI_BLOCK_SIZE * 256)
+// Largest CDB scsi_cmd_size() can ask for: a group 5 (twelve-byte) command.  This
 // only sizes the expected-byte count for the COMMAND phase; buf.data itself is
 // a BUF_LIMIT allocation, so the slot costs nothing.
 #define MAX_CMD_SIZE 12
@@ -208,12 +207,7 @@
 // SCSI bus phases are declared in the public scsi.h (external bus
 // masters need them for the bus-master helpers).
 
-// SCSI device type (HD vs CD-ROM)
-enum scsi_device_type {
-    scsi_dev_none = 0,
-    scsi_dev_hd,
-    scsi_dev_cdrom,
-};
+// The SCSI device type (enum scsi_device_type) is declared in scsi.h.
 
 // Forward typedef (matches scsi.h)
 typedef struct scsi scsi_t;
@@ -233,7 +227,7 @@ struct scsi {
     /* Plain POD fields first (no pointers) */
     struct {
         scsi_phase_t phase;
-        scsi_phase_t saved_phase; // phase before MESSAGE OUT (for return)
+        scsi_phase_t saved_phase; // phase before MESSAGE OUT (scsi_phase_resume returns to it)
         int initiator;
         int target;
         // REQ and BSY are bus signals, not chip state.  They used to be
@@ -246,6 +240,7 @@ struct scsi {
         // 5380 returns it from CDR, the external-initiator API reads it
         // directly, and it used to be stored in the 5380's register.
         uint8_t data;
+        uint8_t saved_data; // the status or message byte presented before MESSAGE OUT
         // A target does not turn a WRITE command into a data phase the instant
         // the last CDB byte lands: it has to prepare.  Our model used to, which
         // is the whole reason the 5380 grew a primer gate -- A/UX writes a
@@ -284,11 +279,8 @@ struct scsi {
         uint32_t tl; // transfer length
     } cmd;
 
-    /*
-     * First pointer-containing member: devices array (vendor/product
-     * strings are plain-data but each device contains an image pointer
-     * which is runtime-only). We serialize vendor/product separately.
-     */
+    // The device records: plain data (the media they hold are in
+    // device_images[], below the saved block), saved whole with the rest.
     struct {
         unsigned char vendor_id[8 + 1];
         unsigned char product_id[16 + 1];
@@ -329,15 +321,6 @@ struct scsi {
         size_t pos; // data-in read cursor: index of the next byte to deliver
     } buf;
 
-    // The NCR 5380 driving this bus, or NULL on the machines that have none.
-    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
-    // carry a full 5380 register file inside this struct and never touch it,
-    // because the chip and the wire were one allocation.
-    //
-    // This is the bus knowing what is attached to it, which is the direction
-    // the dependency should run.  The other three controllers need no such
-    // pointer: they are pure clients, driving the bus through scsi.h and
-    // reading it through scsi_get_bus_phase().
     // ---- NOT saved -------------------------------------------------------
 
     // The medium in each slot.  Held out here rather than inside devices[] so
@@ -376,6 +359,15 @@ struct scsi {
     struct scheduler *sched;
     sched_event_t ev_drq_service, ev_status_irq, ev_select_timeout; // its event types (scheduler handles)
 
+    // The NCR 5380 driving this bus, or NULL on the machines that have none.
+    // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
+    // carry a full 5380 register file inside this struct and never touch it,
+    // because the chip and the wire were one allocation.
+    //
+    // This is the bus knowing what is attached to it, which is the direction
+    // the dependency should run.  The other three controllers need no such
+    // pointer: they are pure clients, driving the bus through scsi.h and
+    // reading it through scsi_get_bus_phase().
     scsi_5380_t *chip5380;
 
     struct object *object; // top-level scsi node
@@ -400,11 +392,6 @@ struct scsi {
     } log;
 };
 
-// The controller operation running on `bus` (a 53C96 sequence command, a
-// MESH sequence, a SCRIPTS run, a DMA transfer), as the parent span of the
-// bus commands it starts; 0 when it ends
-void scsi_bus_set_op_span(scsi_t *bus, uint32_t span);
-
 // Logs a selection nobody answered (the 5380, whose driver times out itself)
 void scsi_bus_log_select_timeout(scsi_t *bus, int target);
 
@@ -421,13 +408,13 @@ struct scsi_5380 {
     // system_write_checkpoint_data() call, the same shape via_t, scc_t and
     // rtc_t use.  Adding a field here is enough to make it survive a restore;
     // adding one below the line is a deliberate statement that it should not.
+    // The stored registers.  CSR and the current data are bus state, built on
+    // read (csr_from_bus, bus.data); BSR keeps only its latched bits here.
     struct {
-        uint8_t cdr;
         uint8_t odr;
         uint8_t icr;
         uint8_t mr;
         uint8_t tcr;
-        uint8_t csr;
         uint8_t ser;
         uint8_t bsr;
     } reg;
@@ -449,6 +436,18 @@ struct scsi_5380 {
     // from MR is how it went missing.  Cleared by reading the Reset
     // Parity/Interrupt register (S6.9), like the other latches.
     bool rst_irq;
+    // The /IRQ latch (S6.9: held until the Reset Parity/Interrupt read or a
+    // chip reset).  The DMA-mode sources set it on an edge, not a level: a
+    // phase mismatch when REQ goes true (S8.5) and the end of DMA (S8.2).  The
+    // prev_* fields are the bus state at the last evaluation, from which
+    // scsi_update_irq detects those edges.
+    bool irq_latch;
+    bool prev_req;
+    bool prev_eop;
+    uint8_t prev_phase;
+    // Arbitration in progress: ICR bit 6 on a read, from MR.ARBITRATE being set
+    // until it is reset (S6.2)
+    bool aip;
     bool dma_write_armed;
     bool dma_out_engine_started;
     uint8_t cdr_pipeline[3];
@@ -463,7 +462,6 @@ struct scsi_5380 {
     // service event type is registered when the chip is attached
     // (scsi_5380_attach), on the bus's scheduler.
     scsi_t *bus;
-    memory_map_t *memory_map;
     line_t irq_line; // the /IRQ output, active high (ncr5380_irq_line)
     line_t drq_line; // the DRQ output, active high (ncr5380_drq_line)
 };
@@ -482,27 +480,27 @@ struct scsi_5380 {
 // Narrowing the first list is the measure of progress on that.
 
 // Bus internals the 5380 still reaches for.
-size_t cmd_size(uint8_t opcode);
-void command_complete(scsi_t *scsi);
-uint8_t next_byte(scsi_t *scsi);
-void phase_arbitration(scsi_t *scsi);
-void phase_command(scsi_t *scsi);
-void phase_free(scsi_t *scsi);
-void phase_message_out(scsi_t *scsi);
-const char *phase_name(int p);
-void phase_selection(scsi_t *scsi);
-void run_cmd(scsi_t *scsi);
+size_t scsi_cmd_size(uint8_t opcode);
+void scsi_command_complete(scsi_t *scsi);
+uint8_t scsi_next_byte(scsi_t *scsi);
+void scsi_phase_arbitration(scsi_t *scsi);
+void scsi_phase_command(scsi_t *scsi);
+void scsi_phase_free(scsi_t *scsi);
+void scsi_phase_message_out(scsi_t *scsi);
+void scsi_phase_resume(scsi_t *scsi);
+const char *scsi_phase_name(int p);
+void scsi_phase_selection(scsi_t *scsi);
+void scsi_run_cmd(scsi_t *scsi);
 bool scsi_buf_ensure(scsi_t *scsi, size_t bytes);
 
-// 5380 services the bus calls back into.  Three of these are the chip's
-// interrupt and DRQ wiring, which the bus pokes when a phase changes; the
-// fourth is the pseudo-DMA byte path.  A bus that did not know which chip was
-// attached would not need any of them -- see the notes in scsi_bus.c.
+// 5380 services the bus calls back into: the chip's interrupt and DRQ wiring,
+// which the bus pokes when a phase changes, its reactions to bus events, and
+// the pseudo-DMA byte path.  A bus that did not know which chip was attached
+// would not need any of them -- see the notes in scsi_bus.c.
 void scsi_cancel_drq_service(scsi_t *scsi);
 void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value);
 void scsi_update_drq(scsi_t *scsi);
 void scsi_update_irq(scsi_t *scsi);
-bool scsi_5380_dma_mode(const scsi_t *scsi);
 void scsi_5380_entered_status(scsi_t *scsi, bool from_data_in);
 void scsi_5380_entered_data_out(scsi_t *bus);
 void scsi_5380_bus_freed(scsi_t *bus);
@@ -515,25 +513,26 @@ void scsi_bus_register_events(scsi_t *bus);
 // Phase Transition Helpers (defined in scsi_bus.c, used by scsi_cdrom.c)
 // ============================================================================
 
-// Transition SCSI bus to data-in phase (target to initiator)
-// Phase names, indexed by scsi_phase_t.  Defined in scsi_bus.c; the object
-// model in scsi.c renders the enum from the same table.
+// Phase names, indexed by scsi_phase_t and NULL-terminated.  Defined in
+// scsi_bus.c; the log and the object model in scsi.c render from it.
 extern const char *const SCSI_PHASE_NAMES[];
 
-void phase_data_in(scsi_t *scsi, int bytes);
+// Transition SCSI bus to data-in phase (target to initiator)
+
+void scsi_phase_data_in(scsi_t *scsi, int bytes);
 
 // Transition SCSI bus to data-out phase (initiator to target)
-void phase_data_out(scsi_t *scsi, int bytes);
+void scsi_phase_data_out(scsi_t *scsi, int bytes);
 
 // Let a pending DATA OUT settle become visible if its time has come.  Called
 // from every point that can observe the phase or offer a byte.
 void scsi_bus_settle_poll(scsi_t *scsi);
 
 // Transition SCSI bus to status phase
-void phase_status(scsi_t *scsi, uint8_t status);
+void scsi_phase_status(scsi_t *scsi, uint8_t status);
 
 // Transition SCSI bus to message-in phase
-void phase_message_in(scsi_t *scsi, uint8_t message);
+void scsi_phase_message_in(scsi_t *scsi, uint8_t message);
 
 // Arm a DATA IN phase for a response of `have` bytes against the allocation
 // length `alloc` the CDB carried.  Returns the number of bytes armed; 0 means
@@ -577,9 +576,24 @@ int scsi_build_apple_page_30(uint8_t *buf, int page_control, const char *id, int
 // CD-ROM Device Functions (defined in scsi_cdrom.c, called from scsi.c)
 // ============================================================================
 
-// Handle MODE SENSE(6) for CD-ROM device
-void scsi_cdrom_mode_sense(scsi_t *scsi);
-void scsi_cdrom_mode_sense_10(scsi_t *scsi);
+// One MODE SENSE page a device answers: its code, whether only the 10-byte
+// command has it, and the builder that writes it at `buf` for the page control
+// value given, returning its length
+typedef int (*scsi_mode_page_fn)(scsi_t *scsi, int target, int page_control, uint8_t *buf);
+typedef struct {
+    uint8_t code;
+    bool ten_only;
+    scsi_mode_page_fn build;
+} scsi_mode_page_t;
+
+// The longest MODE SENSE response either device builds (page 3Fh)
+#define SCSI_MODE_SENSE_MAX 256
+
+// The CD-ROM's MODE SENSE pages (scsi_cdrom.c), terminated by a NULL builder
+extern const scsi_mode_page_t scsi_cdrom_mode_pages[];
+
+// MODE SENSE(6) or (10) for the addressed device (scsi_bus.c)
+void scsi_mode_sense(scsi_t *scsi, bool ten);
 
 // Handle MODE SELECT(6) for CD-ROM device
 void scsi_cdrom_mode_select(scsi_t *scsi);

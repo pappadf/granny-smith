@@ -13,11 +13,9 @@
 #include "alias.h"
 #include "cmd_complete.h"
 #include "commands.h"
-#include "cpu.h"
 #include "debug.h"
 #include "gs_lua.h"
 #include "log.h"
-#include "log_context.h"
 #include "meta.h"
 #include "object.h"
 #include "parse.h"
@@ -25,22 +23,16 @@
 #include "system.h"
 #include "usage.h"
 #include "value.h"
-#include "vfs.h"
 #include "job/job.h"
 
 #include <inttypes.h>
 
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/stat.h>
 #include <sys/types.h>
-#include <unistd.h>
 
 // Makes shell_init idempotent.  Read and written only by shell_init, on the
 // emulator thread (core_init), so a plain flag.
@@ -182,16 +174,21 @@ static bool try_print_object_table(const value_t *v) {
     }
     if (n_cols == 0)
         return false;
-    // Width pass.
+    // Format every cell once (a getter may be costly, or not idempotent),
+    // measuring the columns as it goes; then print.
+    size_t n_cells = v->list.len * (size_t)n_cols;
+    char(*cells)[TABLE_CELL_MAX] = calloc(n_cells, TABLE_CELL_MAX);
+    if (!cells)
+        return false; // the caller's inline list rendering needs no buffer
     int width[TABLE_MAX_COLS];
     for (int c = 0; c < n_cols; c++)
         width[c] = (int)strlen(cls->members[cols[c]].name);
-    char cell[TABLE_CELL_MAX];
     for (size_t i = 0; i < v->list.len; i++) {
         for (int c = 0; c < n_cols; c++) {
             const member_t *mb = &cls->members[cols[c]];
+            char *cell = cells[i * (size_t)n_cols + (size_t)c];
             value_t cv = object_attr_get(v->list.items[i].obj, mb);
-            format_cell(&cv, cell, sizeof(cell));
+            format_cell(&cv, cell, TABLE_CELL_MAX);
             value_free(&cv);
             int len = (int)strlen(cell);
             if (len > width[c])
@@ -201,15 +198,10 @@ static bool try_print_object_table(const value_t *v) {
     // Header + rows.
     for (int c = 0; c < n_cols; c++)
         out_printf("%-*s%s", width[c], cls->members[cols[c]].name, c + 1 < n_cols ? "  " : "\n");
-    for (size_t i = 0; i < v->list.len; i++) {
-        for (int c = 0; c < n_cols; c++) {
-            const member_t *mb = &cls->members[cols[c]];
-            value_t cv = object_attr_get(v->list.items[i].obj, mb);
-            format_cell(&cv, cell, sizeof(cell));
-            value_free(&cv);
-            out_printf("%-*s%s", width[c], cell, c + 1 < n_cols ? "  " : "\n");
-        }
-    }
+    for (size_t i = 0; i < v->list.len; i++)
+        for (int c = 0; c < n_cols; c++)
+            out_printf("%-*s%s", width[c], cells[i * (size_t)n_cols + (size_t)c], c + 1 < n_cols ? "  " : "\n");
+    free(cells);
     return true;
 }
 
@@ -352,8 +344,7 @@ static void format_value_print(const value_t *v) {
 // `value_begin` before it and a `value` after it carrying the value as
 // tagged JSON, so a console can render the text between them as one
 // structured entry.  The text itself does not change.
-static void print_value_here(void *p) {
-    const value_t *v = (const value_t *)p;
+void shell_print_value(const value_t *v) {
     bool annotate = v && v->kind != VK_NONE && v->kind != VK_ERROR;
     if (annotate)
         annotate = job_annotate("value_begin", NULL, NULL, NULL);
@@ -370,10 +361,6 @@ static void print_value_here(void *p) {
     job_annotate("value", &full, &reduced, NULL);
     value_free(&full);
     value_free(&reduced);
-}
-
-void shell_print_value(const value_t *v) {
-    print_value_here((void *)v);
 }
 
 // Compose the current shell prompt.  Short and state-aware:
@@ -393,11 +380,12 @@ void shell_build_prompt(char *buf, size_t buf_size) {
         return;
     }
     scheduler_t *sched = system_scheduler();
-    cpu_t *cpu = system_cpu();
-    if ((sched && scheduler_is_running(sched)) || !cpu)
+    // The main CPU through the debug interface: the 68K or the PowerPC
+    const cpu_debug_if_t *dif = system_cpu_debug_if();
+    if ((sched && scheduler_is_running(sched)) || !dif)
         snprintf(buf, buf_size, "gs %s> ", model);
     else
-        snprintf(buf, buf_size, "gs %s @%08X> ", model, cpu_get_pc(cpu));
+        snprintf(buf, buf_size, "gs %s @%08X> ", model, dif->get_pc(dif->ctx));
 }
 
 // Provider wired into the Meta class so `meta.complete(line, cursor)`

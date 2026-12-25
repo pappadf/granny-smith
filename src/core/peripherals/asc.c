@@ -2,7 +2,8 @@
 // Copyright (c) pappadf
 
 // asc.c
-// Implements the Apple Sound Chip (ASC) peripheral for the SE/30.
+// Implements the Apple Sound Chip (ASC) and the FIFO-only sound block of the
+// integrated chipsets.
 //
 // The ASC provides two audio modes:
 //   - FIFO mode (mode 1): dual-channel 8-bit PCM playback with interrupt-driven
@@ -10,7 +11,8 @@
 //   - Wavetable mode (mode 2): four-voice synthesis using 9.15 fixed-point phase
 //     accumulators into 512-byte waveform tables stored in internal SRAM.
 //
-// The SE/30 uses the original discrete ASC (344S0053, VERSION = $00).
+// The SE/30 and the Mac II family use the original discrete ASC (344S0053,
+// VERSION = $00); the Quadras' EASC is not modelled (they get this ASC).
 // Registers are byte-accessible at offsets 0x800+ from the ASC base address.
 // The internal SRAM occupies offsets 0x000-0x7FF (2048 bytes).
 //
@@ -91,9 +93,6 @@ LOG_CLASS(asc, .role = "sound");
 // Phase 0 at 0x810, Incr 0 at 0x814, Phase 1 at 0x818, etc.
 #define REG_WAVE_BASE 0x810
 
-// Total mapped size: SRAM (0x000-0x7FF) + registers (0x800-0x82F)
-#define ASC_MAPPED_SIZE 0x830
-
 // FIFO IRQ status bit positions
 #define FIFO_IRQ_A_HALF 0x01 // channel A half-empty (drained below 512 bytes)
 #define FIFO_IRQ_A_FULL 0x02 // channel A full / overflow
@@ -105,16 +104,10 @@ LOG_CLASS(asc, .role = "sound");
 #define MODE_FIFO      1
 #define MODE_WAVETABLE 2
 
-// Host-push batch size in frames. The drain event stays per-sample in
-// emulated time (FIFO pops and IRQ threshold checks are sample-exact, as the
-// ROM POST requires); only the pushes across the platform boundary are
-// batched. 64 frames ≈ 2.9 ms at 22,257 Hz — small against the worklet's
-// ~83 ms target depth.
-#define ASC_PUSH_BATCH 64
-
-// ascClockRate (0x807) → sample rate in Hz. 0 = 22,257 Hz (Mac master
-// clock/1136), 2 = 22,050 Hz, 3 = 44,100 Hz; 1 is not a documented setting
-// and falls back to the default rate.
+// ascClockRate (0x807) → sample rate in Hz. 0 = 22,257 Hz, 2 = 22,050 Hz,
+// 3 = 44,100 Hz; 1 is not a documented setting and falls back to the default
+// rate.  Rate 0 is derived from C16M: 15.6672 MHz / 704 = 22,254.5 Hz;
+// 22,257 is the spec's nominal label.
 static const uint32_t asc_rate_table[4] = {22257, 22257, 22050, 44100};
 
 // The drain event's period is 1e9 / rate ns of emulated time, which is not
@@ -161,7 +154,7 @@ struct asc {
     // so the IRQ only fires on the downward crossing (latch-on-transition)
     bool fifo_above_half[2];
 
-    // Interrupt output state (true = VIA2 CB1 driven low)
+    // Interrupt output state (true = asserted; the board maps the polarity)
     bool irq_active;
 
     // Last byte the DAC consumed per channel — the real chip repeats it on
@@ -185,13 +178,11 @@ struct asc {
     // state -- the FIFOs always drain at the sample rate.  A board fact.
     bool fifo_only;
 
-    // Producer push batch: mono int16 frames accumulated by the drain event
-    // and flushed to audio_out in blocks (transient — not checkpointed; a
-    // restore drops at most ASC_PUSH_BATCH-1 pending frames)
-    int16_t out_buf[ASC_PUSH_BATCH];
-    int out_count;
-    uint64_t frames_pushed; // host-stream statistics for machine.sound
-    int32_t peak;
+    // Producer push batch and its meter (audio_out.h).  The drain event
+    // stays per-sample in emulated time (FIFO pops and IRQ threshold checks
+    // are sample-exact, as the ROM POST requires); only the pushes across
+    // the platform boundary are batched.
+    audio_batch_t out;
 
     struct object *object; // `machine.sound` node; NULL when not attached
 };
@@ -210,8 +201,17 @@ static void asc_cancel_fifo_drain(asc_t *asc);
 // ============================================================================
 
 // Drives the chipset interrupt sink based on current FIFO IRQ status
+// The interrupt output.  The discrete ASC asserts it while a latched status
+// bit is set (latch-on-transition).  A FIFO-only block (V8) drives it from
+// the FIFO levels as well: while either FIFO holds fewer than 512 bytes in
+// FIFO mode, matching the level status its FIFO_IRQ register reports --
+// the Sound Manager on those machines starts a sound by waiting for that
+// interrupt on a FIFO that was never filled past half.
 static void asc_update_irq(asc_t *asc) {
     bool should_assert = (asc->fifo_irq_status != 0);
+    if (asc->fifo_only && asc->mode == MODE_FIFO &&
+        (asc->fifo_count[0] < FIFO_HALF_THRESHOLD || asc->fifo_count[1] < FIFO_HALF_THRESHOLD))
+        should_assert = true;
     if (should_assert == asc->irq_active)
         return; // no change
     asc->irq_active = should_assert;
@@ -222,7 +222,6 @@ static bool irq_level(void *drv) {
     return ((asc_t *)drv)->irq_active;
 }
 
-// Resets both FIFO channels to empty state (triggered by fifo_control bit 7 toggle)
 // Latch FIFO interrupt status bits: only bits not already set count as a
 // change, and only a change re-evaluates the IRQ output.  The single place
 // FIFO events latch status (the overflow path in fifo_push and the half-empty
@@ -236,6 +235,7 @@ static void fifo_irq_latch(asc_t *asc, uint8_t bits) {
     asc_update_irq(asc);
 }
 
+// Resets both FIFO channels to empty state (triggered by fifo_control bit 7 toggle)
 static void fifo_clear(asc_t *asc) {
     LOG_OBJ(asc->object, 2, "fifo_clear: resetting both FIFOs");
     for (int ch = 0; ch < 2; ch++) {
@@ -251,7 +251,7 @@ static void fifo_clear(asc_t *asc) {
 // all writes feed the circular buffer sequentially.
 static void fifo_push(asc_t *asc, int ch, uint8_t byte) {
     if (asc->fifo_count[ch] >= FIFO_SIZE) {
-        // FIFO overflow: set the full/overflow bit in FIFO_IRQ (§6.3 in docs)
+        // FIFO overflow: the byte is discarded; the full bit stays set (§6.3 in docs)
         uint8_t full_bit = (ch == 0) ? FIFO_IRQ_A_FULL : FIFO_IRQ_B_FULL;
         if (!(asc->fifo_irq_status & full_bit))
             LOG_OBJ(asc->object, 1, "fifo_push: channel %d overflow, setting full IRQ", ch);
@@ -262,10 +262,16 @@ static void fifo_push(asc_t *asc, int ch, uint8_t byte) {
     asc->ram[base + asc->fifo_wptr[ch]] = byte;
     asc->fifo_wptr[ch] = (asc->fifo_wptr[ch] + 1) & FIFO_MASK;
     asc->fifo_count[ch]++;
+    // "Full" occurs when a write fills the FIFO (ASC spec: "Fx: Occurs only
+    // when FIFO is written into"), not one byte later
+    if (asc->fifo_count[ch] == FIFO_SIZE)
+        fifo_irq_latch(asc, (ch == 0) ? FIFO_IRQ_A_FULL : FIFO_IRQ_B_FULL);
 
     // Track that this channel has been filled above the half-empty point
     if (asc->fifo_count[ch] >= FIFO_HALF_THRESHOLD)
         asc->fifo_above_half[ch] = true;
+    if (asc->fifo_only)
+        asc_update_irq(asc); // ... and every push
 }
 
 // Drains one byte from a channel's FIFO. On underflow the real chip keeps
@@ -300,6 +306,8 @@ static void fifo_check_irq(asc_t *asc) {
     }
 
     fifo_irq_latch(asc, new_flags);
+    if (asc->fifo_only)
+        asc_update_irq(asc); // the level output follows every pop
 }
 
 // Extracts the 3-bit digital volume level (0-7) from the volume register
@@ -314,24 +322,20 @@ static uint32_t asc_rate_hz(const asc_t *asc) {
 
 // Flushes the pending push batch to the shared host audio stream
 static void asc_flush(asc_t *asc) {
-    if (asc->out_count <= 0)
+    if (asc->out.count <= 0)
         return;
-    for (int i = 0; i < asc->out_count; i++) {
-        int32_t a = asc->out_buf[i] < 0 ? -(int32_t)asc->out_buf[i] : (int32_t)asc->out_buf[i];
-        if (a > asc->peak)
-            asc->peak = a;
-    }
-    asc->frames_pushed += (uint64_t)asc->out_count;
-    audio_out_push(asc->out_buf, asc->out_count, get_volume(asc));
-    asc->out_count = 0;
+    audio_out_ensure_rate(asc_rate_hz(asc)); // a power cycle or restore may have left another rate
+    audio_batch_flush(&asc->out, get_volume(asc));
 }
 
 // Produces one stereo frame of chip output in DAC units scaled to int16.
 // FIFO mode: channel A drives the left DAC; in stereo (ascChipControl bit 1)
 // channel B drives the right, in mono channel A feeds both converters.
-// Wavetable mode: voices 0+1 sum to the left channel, 2+3 to the right
-// (Guide to the Macintosh Family Hardware); each voice is scaled to half
-// full-scale so a two-voice sum spans int16 exactly.
+// Wavetable mode, stereo: voices 0+1 sum to the left channel, 2+3 to the
+// right, each voice scaled to half full-scale so a two-voice sum spans int16
+// exactly.  Mono: all four voices are summed and sent to both channels (ASC
+// spec, "Four Voice Synthesis (mono)"), scaled so the four-voice sum spans
+// int16.
 static void asc_produce_frame(asc_t *asc, int16_t *left, int16_t *right) {
     if (asc->mode == MODE_FIFO) {
         uint8_t a = fifo_pop(asc, 0);
@@ -360,8 +364,12 @@ static void asc_produce_frame(asc_t *asc, int16_t *left, int16_t *right) {
         // Advance phase accumulator by the voice's frequency increment
         asc->wave_phase[v] = (asc->wave_phase[v] + asc->wave_incr[v]) & PHASE_MASK;
     }
-    *left = audio_sat16(pair[0] << 7);
-    *right = audio_sat16(pair[1] << 7);
+    if ((asc->control >> 1) & 1) {
+        *left = audio_sat16(pair[0] << 7);
+        *right = audio_sat16(pair[1] << 7);
+    } else {
+        *left = *right = audio_sat16((pair[0] + pair[1]) << 6);
+    }
 }
 
 // Scheduler callback: the ASC sample-rate producer. One frame per tick of
@@ -385,8 +393,7 @@ static void asc_fifo_drain_callback(void *source, uint64_t data) {
     // averages rather than saturating — with the DACs' offset-binary DC bias
     // a digital sum would rail at INT16_MIN and flatten the waveform.
     int16_t mono = (asc->mix == ASC_MIX_SUM) ? (int16_t)(((int32_t)left + right) >> 1) : left;
-    asc->out_buf[asc->out_count++] = mono;
-    if (asc->out_count >= ASC_PUSH_BATCH)
+    if (audio_batch_put(&asc->out, mono))
         asc_flush(asc);
 
     // Re-schedule for the next sample period
@@ -509,11 +516,9 @@ static uint8_t asc_reg_read(asc_t *asc, uint32_t addr, bool peek) {
         int voice = reg_index / 2;
         bool is_incr = (reg_index & 1);
 
-        if (voice < WAVE_VOICE_COUNT) {
-            uint32_t val = is_incr ? asc->wave_incr[voice] : asc->wave_phase[voice];
-            int shift = (3 - byte_pos) * 8;
-            return (uint8_t)((val >> shift) & 0xFF);
-        }
+        uint32_t val = is_incr ? asc->wave_incr[voice] : asc->wave_phase[voice];
+        int shift = (3 - byte_pos) * 8;
+        return (uint8_t)((val >> shift) & 0xFF);
     }
 
     if (!peek)
@@ -603,11 +608,10 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     case REG_CLOCK_RATE:
         LOG_OBJ(asc->object, 4, "clock_rate = %d", data);
         if ((data & 3) != (asc->clock_rate & 3)) {
-            // Rate switch: flush at the old rate, retime the producer event,
-            // and restart the host stream at the new rate
+            // Rate switch: flush at the old rate and retime the producer
+            // event (the next flush moves the host stream to the new rate)
             asc_flush(asc);
             asc->clock_rate = data;
-            audio_out_set_rate(asc_rate_hz(asc));
             if (asc->mode == MODE_FIFO || asc->mode == MODE_WAVETABLE) {
                 asc_cancel_fifo_drain(asc);
                 asc_schedule_fifo_drain(asc);
@@ -639,12 +643,10 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
             int voice = reg_index / 2;
             bool is_incr = (reg_index & 1);
 
-            if (voice < WAVE_VOICE_COUNT) {
-                uint32_t *reg = is_incr ? &asc->wave_incr[voice] : &asc->wave_phase[voice];
-                write_wave_reg(reg, byte_pos, data);
-                LOG_OBJ(asc->object, 4, "wave voice %d %s byte %d = 0x%02X (val=0x%06X)", voice,
-                        is_incr ? "incr" : "phase", byte_pos, data, *reg & PHASE_MASK);
-            }
+            uint32_t *reg = is_incr ? &asc->wave_incr[voice] : &asc->wave_phase[voice];
+            write_wave_reg(reg, byte_pos, data);
+            LOG_OBJ(asc->object, 4, "wave voice %d %s byte %d = 0x%02X (val=0x%06X)", voice, is_incr ? "incr" : "phase",
+                    byte_pos, data, *reg & PHASE_MASK);
         } else {
             LOG_OBJ(asc->object, 1, "write unknown addr 0x%03X = 0x%02X", addr, data);
         }
@@ -656,7 +658,6 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
 // Lifecycle: Constructor
 // ============================================================================
 
-// Allocates and initialises an ASC instance, optionally restoring from checkpoint
 // === machine.sound surface (sound_surface.h) =================================
 //
 // The ASC's chip-register detail -- mode and the two FIFOs -- is NOT part of
@@ -686,10 +687,10 @@ static bool asc_snd_in_enabled(void *ctx) {
     return false; // the ASC is an output-only part
 }
 static uint64_t asc_snd_frames(void *ctx) {
-    return ((asc_t *)ctx)->frames_pushed;
+    return ((asc_t *)ctx)->out.meter.frames;
 }
 static int32_t asc_snd_peak(void *ctx) {
-    return ((asc_t *)ctx)->peak;
+    return ((asc_t *)ctx)->out.meter.peak;
 }
 static uint64_t asc_snd_overruns(void *ctx) {
     (void)ctx;
@@ -705,6 +706,7 @@ void asc_power_on(asc_t *asc) {
     uint8_t version = asc->version; // a silicon property, not state
     memset(asc, 0, offsetof(asc_t, scheduler));
     asc->version = version;
+    asc->out.count = 0; // frames from before the power cycle are not the new run's
     asc->fifo_last[0] = 0x80; // DAC hold-last-byte: offset-binary silence
     asc->fifo_last[1] = 0x80;
     if (asc->fifo_only) {
@@ -712,8 +714,10 @@ void asc_power_on(asc_t *asc) {
         asc_schedule_fifo_drain(asc);
     }
     // The interrupt output follows the cleared status.  irq_active was cleared
-    // with the rest, so tell the receiver explicitly.
+    // with the rest, so tell the receiver explicitly; a FIFO-only block then
+    // asserts it for its empty FIFOs.
     line_notify(&asc->irq);
+    asc_update_irq(asc);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -781,7 +785,7 @@ void asc_load(asc_t *asc, checkpoint_t *checkpoint) {
 }
 
 // ============================================================================
-// Lifecycle: Destructor
+// Register port
 // ============================================================================
 
 // The register port's entries (reg_port.h): `reg` is the offset in the
@@ -846,6 +850,7 @@ void asc_set_version(asc_t *asc, uint8_t version) {
 void asc_set_fifo_only(asc_t *asc) {
     asc->fifo_only = true;
     asc->mode = MODE_FIFO; // running from power-on (asc_power_on)
+    asc_update_irq(asc);
 }
 
 // ============================================================================
@@ -866,7 +871,8 @@ static DEF_GETTER(asc_attr_mode) {
 
 // Side-effect-free debug views of the FIFO engine, read from the model state
 // directly for stall diagnosis.  (The guest-visible FIFO-IRQ status register
-// 0x804 is read-clears; memory.peek inspects it through asc_peek_byte.)
+// 0x804 is read-clears; memory.peek inspects it through the register port's
+// peek, which leaves it standing.)
 static DEF_GETTER(asc_attr_fifo_count_a) {
     return val_uint(1, asc_self_from(self)->fifo_count[0]);
 }
@@ -882,10 +888,6 @@ static DEF_GETTER(asc_attr_fifo_armed_a) {
 static DEF_GETTER(asc_attr_fifo_armed_b) {
     return val_bool(asc_self_from(self)->fifo_above_half[1]);
 }
-
-// `sound.match(reference)` — sample-exact compare of the last capture against
-// a golden PCM WAV (delegates to the shared capture sink; same contract as
-// the Plus sound class and screen.match).
 
 // The ASC's own register view, attached as `machine.sound.asc`.  These are
 // chip internals, not the shared sound contract: a machine without an ASC has
