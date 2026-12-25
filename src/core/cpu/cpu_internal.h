@@ -375,11 +375,10 @@ static __attribute__((noinline)) uint32_t calculate_ea_slow(cpu_t *restrict cpu,
         break;
     }
     // Modes 0/1 (register direct) have no address; the read/write helpers
-    // dispatch them before getting here.  A caller that skips validation
-    // (cpu_pmmu_general's PMOVE with a Dn/An operand) lands its access at the
-    // top of the address space rather than on the vector table at 0, which is
-    // why this is not the mode-7 default's 0.  Kept as-is: neither value is
-    // what hardware does (it would trap), and changing it moves stray writes.
+    // dispatch them before getting here, and a caller that computes an
+    // address directly must validate the mode first.  One that does not lands
+    // its access at the top of the address space rather than on the vector
+    // table at 0, which is why this is not the mode-7 default's 0.
     return (uint32_t)-1;
 }
 

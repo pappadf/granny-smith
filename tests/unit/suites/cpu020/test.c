@@ -236,6 +236,27 @@ TEST(stack_pointer_accessors_follow_s_and_m) {
     cpu_set_sr(cpu, 0x2700);
 }
 
+// The 68030 implements a subset of the MC68851's instructions: the rest take
+// the F-line exception (MC68030UM 9.6), with the PC at the instruction.
+TEST(the_68030_traps_mc68851_only_encodings) {
+    static const uint16_t codes[][3] = {
+        {0xF028, 0x4400, 0x0008}, // PMOVE (8,A0),DRP
+        {0xF080, 0x0010, 0x4E71}, // PBBS.W
+        {0xF127, 0x4E71, 0x4E71}, // PSAVE -(A7)
+        {0xF000, 0x4000, 0x4E71}, // PMOVE D0,TC: register operand
+        {0xF000, 0xA000, 0x4E71}, // op class 5 (PFLUSHR)
+    };
+    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        cpu_t *cpu = make_68020();
+        cpu->cpu_model = CPU_MODEL_68030;
+        write_words(CODE_ADDR, codes[i], 3);
+        run_n(cpu, 1);
+        ASSERT_EQ_INT((int)VEC(11), (int)cpu->pc);
+        ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(cpu->a[7] + 2));
+        cpu->cpu_model = CPU_MODEL_68020;
+    }
+}
+
 TEST(movec_has_caar_but_no_mmu_registers) {
     cpu_t *cpu = make_68020();
     cpu->d[0] = 0x000000FCu;
@@ -633,6 +654,7 @@ int main(void) {
     RUN(instructions_not_executed_are_not_traced);
     RUN(the_68000_traces_too);
     RUN(stack_pointer_accessors_follow_s_and_m);
+    RUN(the_68030_traps_mc68851_only_encodings);
     RUN(movec_has_caar_but_no_mmu_registers);
     RUN(callm_rtm_type0_roundtrip);
     RUN(callm_type1_and_bad_rtm_frame_take_format_error);
