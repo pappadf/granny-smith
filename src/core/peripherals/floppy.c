@@ -645,7 +645,7 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
 
         uint8_t *data = iwm_track_data(drive, floppy->disk[drv], floppy->sel, floppy->scheduler);
         if (!data) {
-            LOG_OBJ(floppy->object, 0, "Drive %d: Write failed - no track data", drv);
+            LOG_OBJ(floppy->object, 5, "Drive %d: Write failed - no track data", drv);
             return;
         }
 
