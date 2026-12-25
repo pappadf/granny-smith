@@ -35,7 +35,7 @@ reference [R]:
 
 (Reference: [dafb.md](../../../reference/machines/mcu/dafb.md) §3.5.)
 
-Three rules, all cross-checked against the display driver [A]:
+Three rules, all cross-checked against the display driver [R]:
 
 1. drive bits are **active-low** (bit clear = drive that line low);
 2. reads return the line states **inverted** (the driver's sense read does a
@@ -61,7 +61,7 @@ The ACDC address register (`$200`) selects which PCBR the config register
 (`$220`) reaches: 0 → **PCBR0**, 1 → **PCBR1**. On the plain AC842 there
 is no PCBR1 — a "PCBR1" write clobbers PCBR0, which is exactly what
 PrimaryInit's presence probe tests (write PCBR0=`$06`, write "PCBR1"=0,
-read PCBR0 back: `$06` ⇒ AC842a, 0 ⇒ AC842) [A]. On the AC842a
+read PCBR0 back: `$06` ⇒ AC842a, 0 ⇒ AC842) [R]. On the AC842a
 (the `dafb` node's `ac842a` parameter, `dafb_set_ac842a`):
 
 - PCBR1's low nibble is read-only manufacturer/revision (0 here — the
