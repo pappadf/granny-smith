@@ -842,6 +842,8 @@ static int download_work(void *ud, char *err, size_t err_cap) {
 }
 
 // The emulator thread, per chunk: publish the buffer once, tell the page.
+static void json_field(char *out, size_t cap, const char *s);
+
 static void download_note(const char *json, void *ud) {
     download_job_t *d = (download_job_t *)ud;
     unsigned n = 0;
@@ -854,10 +856,14 @@ static void download_note(const char *json, void *ud) {
         printf("download: no transfer buffer for '%s'\n", d->name);
         return;
     }
+    // The name is the user's file's: a quote or backslash in it must not
+    // break (or add to) the event's JSON
+    char name[sizeof d->name * JSON_ESCAPE_MAX];
+    json_field(name, sizeof name, d->name);
     event_emitf(GS_EVENT_NOTIFY,
                 "{\"event\":\"download_chunk\",\"id\":%u,\"handle\":%u,\"ptr\":%u,\"len\":%u,\"last\":%d,"
                 "\"name\":\"%s\"%s}",
-                (unsigned)d->req_id, (unsigned)d->handle, (unsigned)(uintptr_t)d->buf, n, last, d->name, d->meta);
+                (unsigned)d->req_id, (unsigned)d->handle, (unsigned)(uintptr_t)d->buf, n, last, name, d->meta);
 }
 
 static void download_progress(uint64_t done, uint64_t total, void *ud) {
