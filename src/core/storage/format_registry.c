@@ -34,11 +34,27 @@ bool dc42_parse_header(const uint8_t *hdr, size_t len, uint64_t file_size, uint3
     uint16_t magic = RD_BE16(hdr + 0x52);
     if (magic != 0x0100)
         return false;
+    if (hdr[0] > DC42_NAME_MAX)
+        return false; // the name's length byte
     uint32_t ds = RD_BE32(hdr + 0x40), ts = RD_BE32(hdr + 0x44);
     if (ds == 0 || (ds % 512) != 0)
         return false;
+    // The data is one of the floppy sizes, or a ProFile image's (whole
+    // 16-block units with 20-byte tags); the tags are none or one per block
+    // -- 12 bytes on a floppy, 20 on a ProFile.  (diskFormat is not checked:
+    // the ProFile variant carries arbitrary values there.)
+    uint32_t blocks = ds / 512;
+    bool floppy = ds == 409600 || ds == 819200 || ds == 737280 || ds == 1474560;
+    bool profile = (ds % 8192) == 0 && ts == blocks * 20;
+    if (!floppy && !profile)
+        return false;
+    if (ts != 0 && ts != blocks * 12 && !(profile && ts == blocks * 20))
+        return false;
     if ((uint64_t)DISKCOPY_HEADER_SIZE + ds + ts > file_size)
         return false;
+    if ((uint64_t)DISKCOPY_HEADER_SIZE + ds + ts != file_size)
+        LOG(1, "DiskCopy 4.2: %llu bytes follow the image's data and tags; ignored",
+            (unsigned long long)(file_size - DISKCOPY_HEADER_SIZE - ds - ts));
     if (data_size)
         *data_size = ds;
     if (tag_size)
