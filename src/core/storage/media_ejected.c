@@ -52,14 +52,8 @@ bool ejected_add(machine_desc_t *d, const image_medium_t *m) {
         value_free(&v);
         return false;
     }
-    value_t *items = realloc(l->list.items, (l->list.len + 1) * sizeof *items);
-    if (!items) {
-        value_free(&v);
-        return false;
-    }
-    items[l->list.len++] = v;
-    l->list.items = items;
-    return true;
+    size_t cap = l->list.len; // the list holds exactly its entries
+    return val_list_push(&l->list.items, &l->list.len, &cap, v);
 }
 
 // Delete an instance's files, "<stem>.delta" and "<stem>.journal".

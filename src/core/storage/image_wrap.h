@@ -15,7 +15,7 @@
 // partition only).  The file is never modified: the prefix lives in memory,
 // and every block at or past it maps to the volume's own storage (base +
 // delta) unchanged.
-// See docs/core/storage/bare-volume-wrapper.md.
+// See docs/internals/core/storage/bare-volume-wrapper.md.
 
 #ifndef IMAGE_WRAP_H
 #define IMAGE_WRAP_H
@@ -34,6 +34,12 @@
 #define IMAGE_WRAP_DRIVER_START  64u
 #define IMAGE_WRAP_DRIVER_BLOCKS 32u
 #define IMAGE_WRAP_PREFIX_BLOCKS (IMAGE_WRAP_DRIVER_START + IMAGE_WRAP_DRIVER_BLOCKS)
+
+// The largest volume the GSDisk driver can address, in 512-byte blocks: it
+// bounds every request by the partition's size in bytes, held in 32 bits
+// (as dCtlPosition is), so the volume must be under 4 GiB.  A larger one is
+// not wrapped (image_wrap_volume and image_wrap_apply refuse it).
+#define IMAGE_WRAP_MAX_VOLUME_BLOCKS (0x800000u - 1u)
 
 // True when the first `len` bytes of an image (at least 1536) look like a
 // bare HFS or HFS+ volume: a volume header at 1024 ('BD' or 'H+'), and

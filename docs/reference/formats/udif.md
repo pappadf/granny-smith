@@ -82,7 +82,7 @@ number of sectors.
 | 0x160 | 4 | ChecksumType | the master checksum's type: 2 = CRC-32 |
 | 0x164 | 4 | ChecksumSize | 32 |
 | 0x168 | 128 | Checksum | first 4 bytes: the master CRC-32 |
-| 0x1E8 | 4 | ImageVariant | 1 = device image |
+| 0x1E8 | 4 | ImageVariant | 1 = device image, 2 = partition image (`hdiutil` refuses to attach a variant-1 image with no partition map; a one-table whole-volume image is variant 2) |
 | 0x1EC | 8 | SectorCount | decoded size in 512-byte sectors |
 | 0x1F4 | 12 | Reserved | zero |
 
@@ -197,8 +197,10 @@ append the property list and the trailer. Memory is one chunk and the growing en
 
 ## 5. Open questions
 
-- Whether `hdiutil` interprets `BuffersNeeded` beyond allocation sizing, and whether it requires a
-  partition-typed table name to attach a whole-disk image, has not been confirmed against `hdiutil` itself.
+- Whether `hdiutil` interprets `BuffersNeeded` beyond allocation sizing has not been confirmed against
+  `hdiutil` itself. (What it requires of a whole-disk image is known: it refuses, with error -192, a
+  variant-1 image with no partition map to read block-table IDs from, and attaches the same image marked
+  variant 2.)
 - The master checksum's definition is from the format literature [2]; it has not been reproduced on a
   multi-table image.
 

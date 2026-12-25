@@ -129,30 +129,19 @@ static DEF_METHOD(files_method_list_dir) {
     int rc = vfs_opendir(argv[0].s, &d, &be);
     if (rc < 0 || !d || !be)
         return val_list(NULL, 0); // empty list (treat unreadable dirs as no entries)
-    size_t cap = 16, n = 0;
-    value_t *items = (value_t *)calloc(cap, sizeof(value_t));
-    if (!items) {
-        be->closedir(d);
-        return val_err("files.list_dir: out of memory");
-    }
+    value_t *items = NULL;
+    size_t n = 0, cap = 0;
     vfs_dirent_t ent;
     while (be->readdir(d, &ent) > 0) {
         if (ent.name[0] == '.' && (ent.name[1] == '\0' || (ent.name[1] == '.' && ent.name[2] == '\0')))
             continue;
-        if (n >= cap) {
-            size_t new_cap = cap * 2;
-            value_t *nb = (value_t *)realloc(items, new_cap * sizeof(value_t));
-            if (!nb) {
-                for (size_t i = 0; i < n; i++)
-                    value_free(&items[i]);
-                free(items);
-                be->closedir(d);
-                return val_err("files.list_dir: out of memory");
-            }
-            items = nb;
-            cap = new_cap;
+        if (!val_list_push(&items, &n, &cap, val_str(ent.name))) {
+            for (size_t i = 0; i < n; i++)
+                value_free(&items[i]);
+            free(items);
+            be->closedir(d);
+            return val_err("files.list_dir: out of memory");
         }
-        items[n++] = val_str(ent.name);
     }
     be->closedir(d);
     return val_list(items, n);
@@ -164,10 +153,9 @@ static const arg_decl_t files_list_dir_args[] = {
 
 // === Disk-image probe / mount surface =======================================
 //
-// The methods below read or mutate the machine's tracked images and the cached
-// image-VFS mount table.
+// The methods below copy, remove and move files and images, and keep the
+// cached image-VFS mount table out of their way.
 
-// `files.cp(src, dst, [recursive])` — copy host/VFS file to a VFS path.
 // Drop the cached image-VFS mounts of `path` and of anything under it before
 // it is removed, moved or overwritten.  A mount holds its file open, and OPFS
 // refuses to remove or rename an open file (Linux allows it, so native runs
@@ -190,6 +178,7 @@ static void release_cached_mounts(const char *path) {
     }
 }
 
+// `files.cp(src, dst, [recursive])` — copy host/VFS file to a VFS path.
 static DEF_METHOD(files_method_cp) {
     const char *src = argv[0].s;
     const char *dst = argv[1].s;
@@ -895,10 +884,11 @@ static value_t answer_udif_handle(io_leaf_t *j) {
 // A message for an errno a writer returned, quota first: in the browser a
 // full origin is what ENOSPC means.
 static void udif_errmsg(io_leaf_t *j, const char *what, int rc) {
+    const char *path = j->a ? j->a : "the image"; // (a copy that ran out of memory)
     if (rc == -ENOSPC || rc == -EDQUOT)
-        snprintf(j->err, sizeof j->err, "not enough storage to %s '%s'", what, j->a);
+        snprintf(j->err, sizeof j->err, "not enough storage to %s '%s'", what, path);
     else
-        snprintf(j->err, sizeof j->err, "%s '%s' failed: %s", what, j->a, strerror(rc < 0 ? -rc : EIO));
+        snprintf(j->err, sizeof j->err, "%s '%s' failed: %s", what, path, strerror(rc < 0 ? -rc : EIO));
 }
 
 static int work_udif_open(io_leaf_t *j) {
@@ -935,6 +925,12 @@ static udif_writer_t *udif_handle(io_leaf_t *j, int h) {
     return g_udif[h];
 }
 
+// The path handle `h` writes, for messages: never NULL, even when copying
+// it ran out of memory at open.
+static const char *udif_path(int h) {
+    return g_udif_path[h] ? g_udif_path[h] : "the image being written";
+}
+
 static void udif_release(int h) {
     g_udif[h] = NULL;
     free(g_udif_path[h]);
@@ -949,7 +945,7 @@ static int work_udif_append(io_leaf_t *j) {
     int rc = udif_writer_append(w, g_xfer, (size_t)u->len);
     if (rc) {
         free(j->a);
-        j->a = gs_strdup(g_udif_path[u->handle]);
+        j->a = gs_strdup(udif_path(u->handle));
         udif_errmsg(j, "write", rc);
     }
     udif_writer_progress(w, &u->st);
@@ -962,7 +958,7 @@ static int work_udif_finish(io_leaf_t *j) {
     if (!w)
         return -EBADF;
     free(j->a);
-    j->a = gs_strdup(g_udif_path[u->handle]);
+    j->a = gs_strdup(udif_path(u->handle));
     udif_release(u->handle);
     int rc = udif_writer_finish(w, &u->st); // frees the writer either way
     if (rc)
@@ -972,12 +968,34 @@ static int work_udif_finish(io_leaf_t *j) {
 
 static int work_udif_abort(io_leaf_t *j) {
     udif_job_t *u = (udif_job_t *)j->ud;
+    if (u->handle == -1) {
+        // Every handle: the recovery for a caller that lost track of its
+        // own (a page that went away mid-upload).
+        for (int h = 0; h < FILES_UDIF_HANDLES; h++) {
+            udif_writer_t *w = g_udif[h];
+            if (w) {
+                udif_release(h);
+                udif_writer_abort(w);
+            }
+        }
+        return 0;
+    }
     udif_writer_t *w = udif_handle(j, u->handle);
     if (!w)
         return -EBADF;
     udif_release(u->handle);
     udif_writer_abort(w);
     return 0;
+}
+
+// Why `path` did not open as a disk image, into `err`: the image layer's
+// reason ("'x' is a UDIF image that ..."), or a plain "cannot open".
+static void open_error_into(char *err, size_t cap, const char *path) {
+    const char *why = image_open_error();
+    if (*why)
+        snprintf(err, cap, "'%s' is %s", path, why);
+    else
+        snprintf(err, cap, "cannot open '%s' as a disk image", path);
 }
 
 // The decoded bytes of an image the core can open, for a conversion.  A
@@ -1015,11 +1033,7 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
     format_unwrapped_free(&u);
     *img = image_open_readonly(path);
     if (!*img) {
-        const char *why = image_open_error();
-        if (*why)
-            snprintf(err, cap, "'%s' is %s", path, why);
-        else
-            snprintf(err, cap, "cannot open '%s' as a disk image", path);
+        open_error_into(err, cap, path);
         return NULL;
     }
     return image_source(*img);
@@ -1034,11 +1048,7 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
 static int work_convert_moof(io_leaf_t *j, udif_job_t *u) {
     image_t *img = image_open_readonly_with_geometry(j->a, (image_geometry_t){.gcr_tags = true});
     if (!img) {
-        const char *why = image_open_error();
-        if (*why)
-            snprintf(j->err, sizeof j->err, "'%s' is %s", j->a, why);
-        else
-            snprintf(j->err, sizeof j->err, "cannot open '%s' as a disk image", j->a);
+        open_error_into(j->err, sizeof j->err, j->a);
         return -EINVAL;
     }
     mkdir_parents(j->b);
@@ -1324,10 +1334,8 @@ static DEF_METHOD(files_method_udif_open) {
         u->chunk_kb = (uint32_t)kb;
         u->level = level;
         u->codec = codec;
-        if (argc > 3 && argv[3].kind == VK_STRING && argv[3].s && *argv[3].s)
-            u->source_name = gs_strdup(argv[3].s);
-        if (argc > 4 && argv[4].kind == VK_STRING && argv[4].s && *argv[4].s)
-            u->origin = gs_strdup(argv[4].s);
+        u->source_name = io_leaf_opt_str(argc, argv, 3);
+        u->origin = io_leaf_opt_str(argc, argv, 4);
     }
     return udif_dispatch(argv[0].s, NULL, u, work_udif_open, answer_udif_handle, "files.udif_open");
 }
@@ -1355,7 +1363,8 @@ static DEF_METHOD(files_method_udif_finish) {
     return udif_dispatch("", NULL, u, work_udif_finish, answer_udif_stats, "files.udif_finish");
 }
 
-// `files.udif_abort(handle)` -- abandon the image and remove the partial file.
+// `files.udif_abort(handle)` -- abandon the image and remove the partial file;
+// handle -1 abandons every image being written.
 static DEF_METHOD(files_method_udif_abort) {
     udif_job_t *u = calloc(1, sizeof *u);
     if (u)
@@ -1397,10 +1406,8 @@ static DEF_METHOD(files_method_convert) {
         u->codec = codec;
         u->raw = strcmp(fmt, "raw") == 0;
         u->moof = strcmp(fmt, "moof") == 0;
-        if (argc > 5 && argv[5].kind == VK_STRING && argv[5].s && *argv[5].s)
-            u->source_name = gs_strdup(argv[5].s);
-        if (argc > 6 && argv[6].kind == VK_STRING && argv[6].s && *argv[6].s)
-            u->origin = gs_strdup(argv[6].s);
+        u->source_name = io_leaf_opt_str(argc, argv, 5);
+        u->origin = io_leaf_opt_str(argc, argv, 6);
     }
     return udif_dispatch(argv[0].s, argv[1].s, u, work_convert, answer_udif_stats, "files.convert");
 }
@@ -1644,7 +1651,7 @@ static const member_t files_members[] = {
     {.kind = MK_METHOD,
      .name = "udif_abort",
      .flags = M_CAT_INTERNAL,
-     .doc = "Abandon the image being written and remove the partial file",
+     .doc = "Abandon the image being written and remove the partial file (handle -1: every one)",
      .method = {.ui_flags = MM_IO,
                 .args = files_udif_handle_args,
                 .nargs = 1,
@@ -1783,7 +1790,7 @@ static const member_t files_members[] = {
      .name = "list",
      .examples = EXAMPLES("files.list", "files.list \"/opfs/images/hd/system.img/System Folder\""),
      .doc = "List a directory, descending into disk images and archives",
-     .method = {.result_doc = "a list of {name, kind, size, expandable} maps",
+     .method = {.result_doc = "a list of {name, kind, size, mtime, expandable} maps",
                 .args = files_path_arg_optional,
                 .nargs = 1,
                 .result = VK_LIST,
@@ -1892,16 +1899,16 @@ static const member_t files_mount_members[] = {
     {.kind = MK_ATTR,
      .name = "path",
      .doc = "Canonical host path of the mounted image file",
-     .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PATH}            },
+     .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PATH}                                                                                                      },
     {.kind = MK_ATTR,
      .name = "format",
-     .doc = "Container format: APM, HFS, UFS or raw",
-     .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_FORMAT}          },
+     .doc = "What the mount reads: a volume label (HFS, HFS+, MFS, UFS, ISO 9660, ...) or an archive format (sit, zip, "
+            "...)",                                                                                      .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_FORMAT}},
     {.kind = MK_ATTR,
      .name = "partitions",
      .doc = "Partitions the mount exposes",
      .attr =
-         {.type = VK_UINT, .width = 4, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PARTITIONS}},
+         {.type = VK_UINT, .width = 4, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PARTITIONS}                                                                                          },
     {.kind = MK_ATTR,
      .name = "refcount",
      .doc = "Open handles into the mount",
@@ -1909,25 +1916,25 @@ static const member_t files_mount_members[] = {
               .width = 4,
               .get = mount_attr_get,
               .user_data = (const void *)(uintptr_t)MOUNT_REFCOUNT,
-              .presentation_flags = VFLAG_VOLATILE}                                                                  },
+              .presentation_flags = VFLAG_VOLATILE}                                                                                                                                                            },
     {.kind = MK_ATTR,
      .name = "busy",
      .doc = "True while the mount refuses service (unmount pending, or the image is attached writable)",
      .attr = {.type = VK_BOOL,
               .get = mount_attr_get,
               .user_data = (const void *)(uintptr_t)MOUNT_BUSY,
-              .presentation_flags = VFLAG_VOLATILE}                                                                  },
+              .presentation_flags = VFLAG_VOLATILE}                                                                                                                                                            },
     {.kind = MK_ATTR,
      .name = "stale",
      .doc = "True once the image file changed: a newer mount serves it, this one only its open handles",
      .attr = {.type = VK_BOOL,
               .get = mount_attr_get,
               .user_data = (const void *)(uintptr_t)MOUNT_STALE,
-              .presentation_flags = VFLAG_VOLATILE}                                                                  },
+              .presentation_flags = VFLAG_VOLATILE}                                                                                                                                                            },
     {.kind = MK_METHOD,
      .name = "unmount",
      .doc = "Drop this cached image mount",
-     .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_BOOL, .fn = mount_method_unmount}      },
+     .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_BOOL, .fn = mount_method_unmount}                                                                                                },
 };
 
 static const class_desc_t files_mount_class = {

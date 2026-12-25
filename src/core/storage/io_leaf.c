@@ -24,6 +24,12 @@ io_leaf_t *io_leaf_new(const char *a, const char *b) {
     return j;
 }
 
+char *io_leaf_opt_str(int argc, const value_t *argv, int at) {
+    if (argc <= at || argv[at].kind != VK_STRING || !argv[at].s || !*argv[at].s)
+        return NULL;
+    return strdup(argv[at].s);
+}
+
 void io_leaf_free(io_leaf_t *j) {
     if (!j)
         return;

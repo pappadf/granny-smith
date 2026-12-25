@@ -236,10 +236,7 @@ static const object_life_t image_life = {
     .save = image_life_save, .load = image_life_load, .has_block = image_life_has_block, .check = image_life_check};
 
 // The kind names, indexed by image_kind_t (image_kind_name spells them).
-static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = {
-    [IMAGE_KIND_NONE] = "none", [IMAGE_KIND_FLOPPY] = "floppy",   [IMAGE_KIND_HD] = "hd",
-    [IMAGE_KIND_CD] = "cd",     [IMAGE_KIND_PROFILE] = "profile",
-};
+static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = IMAGE_KIND_NAME_LIST;
 
 static DEF_GETTER(image_attr_kind) {
     return val_enum((int)image_get_kind(image_node_image(self)), IMAGE_KIND_NAMES, IMAGE_KIND_COUNT);

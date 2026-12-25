@@ -334,56 +334,26 @@ void udif_writer_abort(udif_writer_t *w) {
 
 // --- The property list -------------------------------------------------------
 
-typedef struct {
-    char *buf;
-    size_t len, cap;
-    bool oom;
-} sbuf_t;
-
-static void sb_put(sbuf_t *s, const char *p, size_t n) {
-    if (s->oom)
-        return;
-    if (s->len + n + 1 > s->cap) {
-        size_t ncap = s->cap ? s->cap * 2 : 4096;
-        while (ncap < s->len + n + 1)
-            ncap *= 2;
-        char *nb = realloc(s->buf, ncap);
-        if (!nb) {
-            s->oom = true;
-            return;
-        }
-        s->buf = nb;
-        s->cap = ncap;
-    }
-    memcpy(s->buf + s->len, p, n);
-    s->len += n;
-    s->buf[s->len] = '\0';
-}
-
-static void sb_str(sbuf_t *s, const char *p) {
-    sb_put(s, p, strlen(p));
-}
-
 // Text as XML character data.
-static void sb_xml(sbuf_t *s, const char *p) {
+static void sb_xml(vbuf_t *s, const char *p) {
     for (; *p; p++) {
         if (*p == '<')
-            sb_str(s, "&lt;");
+            vbuf_append_str(s, "&lt;");
         else if (*p == '>')
-            sb_str(s, "&gt;");
+            vbuf_append_str(s, "&gt;");
         else if (*p == '&')
-            sb_str(s, "&amp;");
+            vbuf_append_str(s, "&amp;");
         else if ((unsigned char)*p >= 0x20 || *p == '\t')
-            sb_put(s, p, 1);
+            vbuf_append(s, p, 1);
     }
 }
 
 // Base64, in lines of 52 characters with the plist's tab indent, as
 // hdiutil wraps them.
-static void sb_base64(sbuf_t *s, const uint8_t *d, size_t n) {
+static void sb_base64(vbuf_t *s, const uint8_t *d, size_t n) {
     static const char a[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t col = 0;
-    sb_str(s, "\t\t\t\t");
+    vbuf_append_str(s, "\t\t\t\t");
     for (size_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)d[i] << 16;
         if (i + 1 < n)
@@ -392,14 +362,14 @@ static void sb_base64(sbuf_t *s, const uint8_t *d, size_t n) {
             v |= d[i + 2];
         char q[4] = {a[(v >> 18) & 63], a[(v >> 12) & 63], i + 1 < n ? a[(v >> 6) & 63] : '=',
                      i + 2 < n ? a[v & 63] : '='};
-        sb_put(s, q, 4);
+        vbuf_append(s, q, 4);
         col += 4;
         if (col >= 52 && i + 3 < n) {
-            sb_str(s, "\n\t\t\t\t");
+            vbuf_append_str(s, "\n\t\t\t\t");
             col = 0;
         }
     }
-    sb_str(s, "\n");
+    vbuf_append_str(s, "\n");
 }
 
 // The 'mish' block table for the extents written.
@@ -444,65 +414,65 @@ static char *build_plist(const udif_writer_t *w, size_t *out_len) {
     uint8_t *mish = build_mish(w, &mlen);
     if (!mish)
         return NULL;
-    sbuf_t s = {0};
-    sb_str(&s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-               "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-               "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-               "<plist version=\"1.0\">\n<dict>\n"
-               "\t<key>resource-fork</key>\n\t<dict>\n\t\t<key>blkx</key>\n\t\t<array>\n\t\t\t<dict>\n"
-               "\t\t\t\t<key>Attributes</key>\n\t\t\t\t<string>0x0050</string>\n"
-               "\t\t\t\t<key>CFName</key>\n\t\t\t\t<string>");
-    sb_str(&s, w->table_name ? w->table_name : table_name_for(NULL, 0));
-    sb_str(&s, "</string>\n"
-               "\t\t\t\t<key>Data</key>\n\t\t\t\t<data>\n");
+    vbuf_t s = {0};
+    vbuf_append_str(&s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                        "<plist version=\"1.0\">\n<dict>\n"
+                        "\t<key>resource-fork</key>\n\t<dict>\n\t\t<key>blkx</key>\n\t\t<array>\n\t\t\t<dict>\n"
+                        "\t\t\t\t<key>Attributes</key>\n\t\t\t\t<string>0x0050</string>\n"
+                        "\t\t\t\t<key>CFName</key>\n\t\t\t\t<string>");
+    vbuf_append_str(&s, w->table_name ? w->table_name : table_name_for(NULL, 0));
+    vbuf_append_str(&s, "</string>\n"
+                        "\t\t\t\t<key>Data</key>\n\t\t\t\t<data>\n");
     sb_base64(&s, mish, mlen);
     free(mish);
-    sb_str(&s, "\t\t\t\t</data>\n"
-               "\t\t\t\t<key>ID</key>\n\t\t\t\t<string>0</string>\n"
-               "\t\t\t\t<key>Name</key>\n\t\t\t\t<string>");
-    sb_str(&s, w->table_name ? w->table_name : table_name_for(NULL, 0));
-    sb_str(&s, "</string>\n"
-               "\t\t\t</dict>\n\t\t</array>\n");
+    vbuf_append_str(&s, "\t\t\t\t</data>\n"
+                        "\t\t\t\t<key>ID</key>\n\t\t\t\t<string>0</string>\n"
+                        "\t\t\t\t<key>Name</key>\n\t\t\t\t<string>");
+    vbuf_append_str(&s, w->table_name ? w->table_name : table_name_for(NULL, 0));
+    vbuf_append_str(&s, "</string>\n"
+                        "\t\t\t</dict>\n\t\t</array>\n");
     // The 'plst' resource hdiutil writes beside 'blkx', byte for byte: 1032
     // bytes, zero but for 1s at 0x205 and 0x207.
     uint8_t plst[1032] = {0};
     plst[0x205] = 1;
     plst[0x207] = 1;
-    sb_str(&s, "\t\t<key>plst</key>\n\t\t<array>\n\t\t\t<dict>\n"
-               "\t\t\t\t<key>Attributes</key>\n\t\t\t\t<string>0x0050</string>\n"
-               "\t\t\t\t<key>Data</key>\n\t\t\t\t<data>\n");
+    vbuf_append_str(&s, "\t\t<key>plst</key>\n\t\t<array>\n\t\t\t<dict>\n"
+                        "\t\t\t\t<key>Attributes</key>\n\t\t\t\t<string>0x0050</string>\n"
+                        "\t\t\t\t<key>Data</key>\n\t\t\t\t<data>\n");
     sb_base64(&s, plst, sizeof(plst));
-    sb_str(&s, "\t\t\t\t</data>\n"
-               "\t\t\t\t<key>ID</key>\n\t\t\t\t<string>0</string>\n"
-               "\t\t\t\t<key>Name</key>\n\t\t\t\t<string></string>\n"
-               "\t\t\t</dict>\n\t\t</array>\n\t</dict>\n"
-               "\t<key>gs-profile</key>\n\t<integer>1</integer>\n");
+    vbuf_append_str(&s, "\t\t\t\t</data>\n"
+                        "\t\t\t\t<key>ID</key>\n\t\t\t\t<string>0</string>\n"
+                        "\t\t\t\t<key>Name</key>\n\t\t\t\t<string></string>\n"
+                        "\t\t\t</dict>\n\t\t</array>\n\t</dict>\n"
+                        "\t<key>gs-profile</key>\n\t<integer>1</integer>\n");
     if (w->bytes_in != w->sectors * UDIF_SECTOR_SIZE) {
         char num[32];
         snprintf(num, sizeof(num), "%llu", (unsigned long long)w->bytes_in);
-        sb_str(&s, "\t<key>gs-byte-length</key>\n\t<integer>");
-        sb_str(&s, num);
-        sb_str(&s, "</integer>\n");
+        vbuf_append_str(&s, "\t<key>gs-byte-length</key>\n\t<integer>");
+        vbuf_append_str(&s, num);
+        vbuf_append_str(&s, "</integer>\n");
     }
     if (w->source_name && *w->source_name) {
-        sb_str(&s, "\t<key>gs-source</key>\n\t<string>");
+        vbuf_append_str(&s, "\t<key>gs-source</key>\n\t<string>");
         sb_xml(&s, w->source_name);
-        sb_str(&s, "</string>\n");
+        vbuf_append_str(&s, "</string>\n");
     }
     // Where the bytes came from, as the caller put it (a URL, for one the
     // page downloaded): opaque here, reported back by udif_info.
     if (w->origin) {
-        sb_str(&s, "\t<key>gs-origin</key>\n\t<string>");
+        vbuf_append_str(&s, "\t<key>gs-origin</key>\n\t<string>");
         sb_xml(&s, w->origin);
-        sb_str(&s, "</string>\n");
+        vbuf_append_str(&s, "</string>\n");
     }
-    sb_str(&s, "</dict>\n</plist>\n");
+    vbuf_append_str(&s, "</dict>\n</plist>\n");
     if (s.oom) {
-        free(s.buf);
+        vbuf_free(&s);
         return NULL;
     }
     *out_len = s.len;
-    return s.buf;
+    return vbuf_take(&s);
 }
 
 // 16 random bytes for the segment ID (a v4 UUID).

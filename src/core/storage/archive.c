@@ -431,7 +431,6 @@ static DEF_METHOD(archive_method_extract) {
 // at `dst`, without extracting anything.  Answers {member, bytes_in,
 // stored_bytes, sectors}.
 static DEF_METHOD(archive_method_import) {
-    const char *member = (argc >= 3 && argv[2].kind == VK_STRING && argv[2].s && *argv[2].s) ? argv[2].s : NULL;
     io_leaf_t *j = io_leaf_new(argv[0].s, argv[1].s);
     import_job_t *u = calloc(1, sizeof *u);
     if (!j || !u) {
@@ -439,9 +438,8 @@ static DEF_METHOD(archive_method_import) {
         io_leaf_free(j);
         return val_err("files.archive.import: out of memory");
     }
-    u->want = member ? strdup(member) : NULL;
-    if (argc >= 4 && argv[3].kind == VK_STRING && argv[3].s && *argv[3].s)
-        u->origin = strdup(argv[3].s);
+    u->want = io_leaf_opt_str(argc, argv, 2);
+    u->origin = io_leaf_opt_str(argc, argv, 3);
     j->ud = u;
     j->work = work_archive_import;
     j->answer = answer_archive_import;

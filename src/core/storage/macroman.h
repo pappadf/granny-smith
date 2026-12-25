@@ -82,6 +82,14 @@ int macroman_name_key(const char *name, uint8_t *dst, size_t cap);
 // cannot hold equals only itself, byte for byte.
 bool macroman_name_eq(const char *a, const char *b);
 
+// === UTF-16 ==================================================================
+
+// Decode `units` UTF-16 big-endian code units (HFS+ and Joliet names) to
+// UTF-8 in `dst`, always NUL-terminated when dstcap > 0.  A surrogate pair
+// becomes its one character; a lone surrogate becomes U+FFFD.  Output is
+// truncated, never overflowed, and never ends inside a character.
+void utf16be_to_utf8(const uint8_t *src, size_t units, char *dst, size_t dstcap);
+
 // === Case =====================================================================
 
 // The uppercase equivalent of MacRoman byte `c` by Inside AppleTalk Appendix
