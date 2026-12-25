@@ -407,7 +407,7 @@ are live population, not a board constant, so an empty socket reads 0.
 That the board carries per-slot presence bits in this register is
 attested (the Network Server note's "PCIPRSNT bits unchanged" from the
 9500); the bit assignment is community-attested only, and is the model's
-choice (reference tnt.md §7 item 4).
+choice ([reference tnt.md](../../../reference/machines/tnt/tnt.md) §7 item 4).
 
 Which cards fit a socket is not declared here: it is computed from the
 card registry (`pci_card_fits_socket`).  Control is a registered kind
@@ -461,7 +461,7 @@ $FFC00000-$FFFFFFFF the 4 MB ROM (reset vector $FFF00100)
 
 ## Boot shape and verification
 
-Cold boot (traced; reference tnt.md §2.7): the boot program at the reset
+Cold boot (traced; [reference tnt.md](../../../reference/machines/tnt/tnt.md) §2.7): the boot program at the reset
 vector (`$FFF00100`) calls **POST** (`blrl` at `$FFF04C48`, entry
 `$FFF2003C`), which logs to NVRAM; back in the boot program it programs
 Hammerhead's timing row (`$FFF03FD4`) and the L2 (`$FFF03BD4`); then it
