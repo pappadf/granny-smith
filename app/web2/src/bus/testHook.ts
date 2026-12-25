@@ -12,7 +12,7 @@
 import { gsEval } from './emulator';
 import { tapPrintLines } from './logSink';
 import { showNotification, type ToastSeverity } from '@/state/toasts.svelte';
-import { showPrintedDocument } from '@/state/printer.svelte';
+import { showPrintedDocument, reopenPrintedDocument } from '@/state/printer.svelte';
 
 // The hook's shape, as a spec sees it through page.evaluate.
 export type GsEvalForTests = (
@@ -43,7 +43,11 @@ export function installUiHookForAutomation(win: Window = window): boolean {
   if (!win.navigator?.webdriver) return false;
   const hook: GsUiForTests = {
     notify: (msg, severity) => showNotification(msg, severity),
-    showPdf: (doc) => showPrintedDocument({ ...doc, pdf: new Uint8Array(doc.pdf) }),
+    // A finished document, opened from its notice (the viewer shot).
+    showPdf: (doc) => {
+      showPrintedDocument({ ...doc, pdf: new Uint8Array(doc.pdf) });
+      reopenPrintedDocument();
+    },
     tapPrint: (fn) => tapPrintLines(fn),
   };
   (win as unknown as { __gsUiForTests?: GsUiForTests }).__gsUiForTests = hook;

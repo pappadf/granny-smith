@@ -16,6 +16,7 @@
     getProfile,
     clearProfileCache,
     catalogModels,
+    catalogFamilies,
     type BlankDisk,
     type Card,
     type ConfigDocument,
@@ -66,11 +67,13 @@
   });
   // One Model entry per model/ROM pair, so every ROM a model can run is
   // directly choosable: "<model> (<variant>)" when several ROMs boot it.
-  // The core's model list (catalog.models) is in family order, oldest first;
-  // the Model menu follows it.  It used to follow the ROMs' scan order --
-  // newest checksum first -- and opened on whichever model that put first
-  // (the Macintosh XL).
+  // The Model menu groups the models by family (catalog.families: compact
+  // Macs, Macintosh II, ... Lisa), oldest first in each (E1-01).  It used to
+  // follow the ROMs' scan order -- newest checksum first -- and opened on
+  // whichever model that put first (the Macintosh XL), then the registry's.
   let modelOrder = $state<string[]>([]);
+  // model id -> its family's heading; empty when the core gave no families.
+  let familyOf = $state<Record<string, string>>({});
   const orderOf = (id: string) => {
     const i = modelOrder.indexOf(id);
     return i < 0 ? modelOrder.length : i;
@@ -84,6 +87,7 @@
           return {
             key: roms.length > 1 ? `${id}/${r.id}` : id,
             model: id,
+            family: familyOf[id] ?? '',
             rom: r,
             label: r.variant
               ? `${model} (${r.variant})`
@@ -94,6 +98,16 @@
         }),
       ),
   );
+  // The options in runs of one family, for the menu's <optgroup>s.
+  let modelGroups = $derived.by(() => {
+    const out: { family: string; options: typeof modelOptions }[] = [];
+    for (const o of modelOptions) {
+      const last = out[out.length - 1];
+      if (last && last.family === o.family) last.options.push(o);
+      else out.push({ family: o.family, options: [o] });
+    }
+    return out;
+  });
   let romsForCurrentModel = $derived(modelId ? (romsByModel[modelId] ?? []) : []);
   let currentRomId = $derived(romsForCurrentModel.find((r) => r.path === romPath)?.id ?? '');
   let profile = $derived(modelId ? profiles[modelId] : undefined);
@@ -269,8 +283,12 @@
       // A card's availability follows the card ROMs stored, which may just
       // have changed: ask the core again.
       clearProfileCache();
-      const order = await catalogModels();
+      const families = await catalogFamilies();
+      const order = families ? families.flatMap((f) => f.models) : await catalogModels();
       if (order) modelOrder = order;
+      familyOf = Object.fromEntries(
+        (families ?? []).flatMap((f) => f.models.map((m) => [m, f.label])),
+      );
       const ids = [...new Set(identified.flatMap((r) => r.compatible))].sort(
         (a, b) => orderOf(a) - orderOf(b),
       );
@@ -730,8 +748,18 @@
             }
           }
         >
-          {#each modelOptions as opt (opt.key)}
-            <option value={opt.key} data-model={opt.model}>{opt.label}</option>
+          {#each modelGroups as g, gi (gi)}
+            {#if g.family}
+              <optgroup label={g.family}>
+                {#each g.options as opt (opt.key)}
+                  <option value={opt.key} data-model={opt.model}>{opt.label}</option>
+                {/each}
+              </optgroup>
+            {:else}
+              {#each g.options as opt (opt.key)}
+                <option value={opt.key} data-model={opt.model}>{opt.label}</option>
+              {/each}
+            {/if}
           {/each}
         </Select>
       </Field>

@@ -3,7 +3,16 @@
 // out of emulator.ts, the bridge, because it is built on bus/profile.ts and
 // bus/media.ts, which are built on the bridge.
 
-import { CORE_MODE, gsEval, gsErrorText, gsOk, onCoreEvent, setRunStateMirror } from './emulator';
+import {
+  CORE_MODE,
+  gsEval,
+  gsErrorText,
+  gsOk,
+  gsReason,
+  onCoreEvent,
+  setRunStateMirror,
+} from './emulator';
+import { routePrintLine } from './logSink';
 import { getProfile } from './profile';
 import { attachMedia, insertFloppy, readMounts, type MediaResult } from './media';
 import type { MachineConfig } from './types';
@@ -26,7 +35,7 @@ import { debug, resetDebugSections } from '@/state/debug.svelte';
 import { logViews } from '@/state/logViews.svelte';
 import { refreshLogSettings } from '@/state/logSettings.svelte';
 import { formatRamKb } from '@/lib/machine';
-import { recentLabel } from '@/lib/recentMachines';
+import { recentDetail, recentLabel } from '@/lib/recentMachines';
 import { addRecentMachine } from '@/state/recent.svelte';
 
 // Read a model's capability probe from `catalog.profile().capabilities` and
@@ -159,7 +168,13 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   if (config.config) args.config = JSON.stringify(config.config);
   const ok = await gsEval('machine.boot', args);
   if (ok !== true) {
-    showNotification(`Boot failed: ${gsErrorText(ok)}`, 'error');
+    // The notice in the UI's words; the core's text in the terminal (E1-23).
+    const name = (await getProfile(config.model).catch(() => null))?.name ?? config.model;
+    routePrintLine(`machine.boot refused: ${gsErrorText(ok)}`);
+    showNotification(
+      `Could not start the ${name}: ${gsReason(ok, { [config.model]: name })}`,
+      'error',
+    );
     return;
   }
   clearMounts();
@@ -173,7 +188,7 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   for (const [bay, path] of Object.entries(config.floppies ?? {})) {
     const drive = profile?.floppies.findIndex((f) => f.path === bay) ?? -1;
     if (!path || drive < 0) continue;
-    reportMount(path, await insertFloppy(path, null, drive), `Floppy ${drive + 1}`);
+    reportMount(path, await insertFloppy(path, null, drive), `Floppy disk ${drive + 1}`);
   }
   for (const m of config.media ?? []) {
     const what = m.type === 'cd' ? 'CD-ROM' : 'Hard disk';
@@ -188,19 +203,34 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
 
 // Put a machine that just booted on the Welcome page's Recent list, labelled
 // from the running machine (its name and RAM, after reconciliation) and the
-// profile's card names.  Recorded: New Machine (and a Recent relaunch, which
-// moves it to the top), both through initEmulator, and a dropped ROM's
-// default boot (bus/upload.ts).  Not recorded: URL-media boots -- the URL
-// is the way back to those, and their media may be scratch downloads -- and
-// checkpoint loads, which restore a saved state rather than boot a
-// configuration (the Checkpoints panel keeps those).
+// profile's card names, with the whole configuration as its tooltip.
+// Recorded: New Machine (and a Recent relaunch, which moves it to the top),
+// both through initEmulator, a dropped ROM's default boot (bus/upload.ts)
+// and a machine started from a link (bus/urlMedia.ts: the link's media are
+// stored in Images, never attached from the scratch area, so the entry
+// starts the machine again from them).  Not recorded: checkpoint loads,
+// which restore a saved state rather than boot a configuration (the
+// Checkpoints panel keeps those).
 export async function recordRecentBoot(config: MachineConfig): Promise<void> {
   const profile = await getProfile(config.model).catch(() => null);
   const cards = (config.config?.cards ?? []).map(
     (c) => profile?.cards.find((p) => p.id === c.card)?.label ?? c.card,
   );
+  // Every option the document sets but memory (the RAM is on the first
+  // line), by the labels the dialog shows.
+  const options = Object.entries(config.config?.options ?? {})
+    .filter(([id]) => id !== 'memory')
+    .map(([id, v]) => {
+      const o = profile?.options.find((p) => p.id === id);
+      const value = o?.values.find((c) => c.id === v)?.label ?? v;
+      return `${o?.label ?? id}: ${value}`;
+    });
   const name = machine.model ?? profile?.name ?? config.model;
-  addRecentMachine(config, recentLabel({ name, ram: machine.ram, cards, config }));
+  addRecentMachine(
+    config,
+    recentLabel({ name, ram: machine.ram, cards, config }),
+    recentDetail({ name, ram: machine.ram, options, cards, config }),
+  );
 }
 
 // --- After a machine appears: one reconciliation, every path --------------
@@ -267,7 +297,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   if (origin === 'restore' && model) {
     if ((await gsEval('checkpoint.was_running')) === true) {
       const run = await gsEval('machine.scheduler.run');
-      if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
+      if (!gsOk(run)) showNotification(`Could not run the machine: ${gsReason(run)}`, 'error');
     }
     const running = (await gsEval('machine.scheduler.running')) === true;
     setRunStateMirror(running);
@@ -284,7 +314,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
 export async function prepareFreshMachine(): Promise<void> {
   if (machine.capsLock) await gsEval('machine.input.keyboard.down', ['capslock']);
   const run = await gsEval('machine.scheduler.run');
-  if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
+  if (!gsOk(run)) showNotification(`Could not run the machine: ${gsReason(run)}`, 'error');
 }
 
 // Shut the machine down.  machine.shutdown tears it down in the core, so no
@@ -295,7 +325,7 @@ export async function prepareFreshMachine(): Promise<void> {
 export async function shutdownEmulator(): Promise<void> {
   const res = await gsEval('machine.shutdown');
   if (res !== true) {
-    showNotification(`Shut down failed: ${gsErrorText(res)}`, 'error');
+    showNotification(`Could not shut down: ${gsReason(res)}`, 'error');
     return;
   }
   // The autosave goes before the page forgets the machine, so a view that
@@ -307,7 +337,7 @@ export async function shutdownEmulator(): Promise<void> {
   if (cleared === true) showNotification('Machine shut down', 'info');
   else
     showNotification(
-      `Machine shut down, but its saved state could not be discarded: ${gsErrorText(cleared)}`,
+      `Machine shut down, but its saved state could not be discarded: ${gsReason(cleared)}`,
       'warning',
     );
 }
@@ -384,12 +414,12 @@ export async function powerOnEmulator(): Promise<void> {
 async function powerCycleAndRun(what: string, done: string): Promise<boolean> {
   const ok = await gsEval('machine.restart');
   if (!gsOk(ok)) {
-    showNotification(`${what} failed: ${gsErrorText(ok)}`, 'error');
+    showNotification(`Could not ${what.toLowerCase()}: ${gsReason(ok)}`, 'error');
     return false;
   }
   const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) {
-    showNotification(`${done}, but could not run: ${gsErrorText(run)}`, 'error');
+    showNotification(`${done}, but could not run: ${gsReason(run)}`, 'error');
     return false;
   }
   return true;

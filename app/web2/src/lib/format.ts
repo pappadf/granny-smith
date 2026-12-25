@@ -29,3 +29,9 @@ export function formatSize(bytes: number): string {
   const text = v < 9.95 ? v.toFixed(1) : String(Math.round(v));
   return `${text} ${UNITS[u]}`;
 }
+
+// "A", "A or B", "A, B or C": choices in a sentence.
+export function orList(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+}

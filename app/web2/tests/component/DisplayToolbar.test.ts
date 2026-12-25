@@ -1,7 +1,7 @@
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import DisplayToolbar from '@/components/display/DisplayToolbar.svelte';
-import { machine } from '@/state/machine.svelte';
+import { machine, setZoom } from '@/state/machine.svelte';
 import { layout, setPanelPos } from '@/state/layout.svelte';
 import { appearance } from '@/state/appearance.svelte';
 import { closeContextMenu } from '@/components/common/ContextMenu.svelte';
@@ -71,6 +71,26 @@ describe('DisplayToolbar', () => {
     const btn = container.querySelector('button[aria-label="Run"]') as HTMLButtonElement;
     await fireEvent.click(btn);
     expect(resumeEmulator).toHaveBeenCalledTimes(1);
+  });
+
+  // E2-06: once a zoom was chosen there was no way back to the fit.
+  it('Fit returns to the automatic fit after a chosen zoom', async () => {
+    machine.status = 'running';
+    try {
+      setZoom(170);
+      const { container } = render(DisplayToolbar);
+      const fit = container.querySelector('button.zoom-fit') as HTMLButtonElement;
+      expect(fit.textContent?.trim()).toBe('Fit');
+      expect(fit.getAttribute('aria-pressed')).toBe('false');
+      await fireEvent.click(fit);
+      expect(machine.zoomFit).toBe(true);
+      expect(fit.getAttribute('aria-pressed')).toBe('true');
+      await fireEvent.click(container.querySelector('button[aria-label="Zoom in"]')!);
+      expect(machine.zoomFit).toBe(false);
+    } finally {
+      machine.zoomFit = true;
+      machine.zoom = 100;
+    }
   });
 
   it('keeps layout, theme, and fullscreen buttons enabled', () => {

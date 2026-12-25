@@ -14,6 +14,7 @@
   import { formatSize } from '@/lib/format';
   import type { IconName } from '@/lib/icons';
   import { urlBoot, dismissUrlBoot, type UrlFile } from '@/state/urlBoot.svelte';
+  import { cancelUrlBoot, retryUrlBoot } from '@/bus/urlMedia';
 
   function iconFor(slot: string): IconName {
     if (slot.startsWith('fd')) return 'floppy';
@@ -147,9 +148,16 @@
     </Card>
 
     {#if urlBoot.stage === 'failed'}
-      <Button size="lg" variant="primary" class="btn-primary" onclick={dismissUrlBoot}>
-        Go to the start screen
-      </Button>
+      <div class="actions">
+        <!-- The link again: what was stored is not downloaded twice (E1-10). -->
+        <Button size="lg" class="btn-retry" onclick={retryUrlBoot}>Try again</Button>
+        <Button size="lg" variant="primary" class="btn-primary" onclick={dismissUrlBoot}>
+          Go to the start screen
+        </Button>
+      </div>
+    {:else if urlBoot.stage === 'downloading'}
+      <!-- Stops every download, removes the partial ones, and goes Home. -->
+      <Button size="lg" class="btn-cancel" onclick={cancelUrlBoot}>Cancel</Button>
     {/if}
   </div>
 </div>
@@ -243,6 +251,10 @@
   }
   .file.skipped {
     opacity: var(--gs-opacity-skipped);
+  }
+  .actions {
+    display: flex;
+    gap: var(--gs-space-2);
   }
   /* The error lines up under the file's name, past the slot icon. */
   .file :global(.file-error) {

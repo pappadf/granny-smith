@@ -75,11 +75,11 @@ test('mid-session vROM upload is offered: "(auto)" boot content-matches it witho
   await gotoWeb2(page);
 
   // 1. Drop the JMFB vROM under a meaningless name. The classifier probes it
-  //    as a vROM by content; the toast names the card it provides (the
+  //    as a vROM by content; the toast says it is a video card ROM (the
   //    "we identified it" signal — no filenames anywhere).
   await dropOnDisplay(page, "my_weird_upload.bin", JMFB_VROM);
   await expect(
-    page.locator(".toast .msg").filter({ hasText: "Video ROM for 'mdc_8_24'" }),
+    page.locator(".toast .msg").filter({ hasText: "(a video card ROM)" }),
   ).toBeVisible({ timeout: 60_000 });
 
   // 2. Upload the IIcx ROM via the Welcome button (autoBootOnRom=false there,

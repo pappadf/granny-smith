@@ -108,8 +108,8 @@ test('a 9500 boots its factory PCI display card once its ROM is uploaded', async
     timeout: 120_000,
   });
   // A boot the core rejected leaves the Welcome layer up and raises a
-  // "Boot failed: ..." toast, so assert both directions.
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Boot failed' })).toHaveCount(0);
+  // "Could not start the ..." toast, so assert both directions.
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Could not start the' })).toHaveCount(0);
   await expect(page.locator('.welcome-layer')).toHaveCount(0);
 });
 

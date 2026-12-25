@@ -28,7 +28,7 @@
 // disk in memory, and the QCOW2 removed once the UDIF is stored.  Nothing
 // else keeps a QCOW2 -- the stored image is the UDIF.
 
-import { gsEval, gsEvalWithProgress, gsErrorText, gsOk, isGsObject } from './emulator';
+import { gsEval, gsEvalWithProgress, gsOk, gsReason, isGsObject } from './emulator';
 import { streamToOpfs } from './upload';
 import { findStoredCopy, rmPath, uniquePath } from './vfs';
 import { xferChunkBytes, xferUdifAppend, xferRead } from './xfer';
@@ -379,7 +379,7 @@ async function placeUdif(
     const { path: dest } = await uniquePath(d.persistDir, storedDmgName(name));
     const moved = await gsEval('files.mv', [part, dest]);
     if (!gsOk(moved)) {
-      showNotification(`Could not store ${name}: ${gsErrorText(moved)}`, 'error');
+      showNotification(`Could not store ${name}: ${gsReason(moved)}`, 'error');
       await rmPath(part);
       return null;
     }
@@ -424,7 +424,7 @@ async function writeUdif(
   cancelled: () => boolean,
 ): Promise<{ bytes_in: number; stored_bytes: number }> {
   const h = await gsEval('files.udif_open', [part, 64, 1, name, opts.origin ?? '']);
-  if (typeof h !== 'number' || h < 0) throw new Error(gsErrorText(h));
+  if (typeof h !== 'number' || h < 0) throw new Error(gsReason(h));
   try {
     for (;;) {
       if (cancelled()) throw new ImportCancelled();
@@ -438,7 +438,7 @@ async function writeUdif(
       stored_bytes?: number;
     } | null;
     if (!st || typeof st !== 'object' || typeof st.stored_bytes !== 'number')
-      throw new Error(gsErrorText(st));
+      throw new Error(gsReason(st));
     return { bytes_in: st.bytes_in ?? 0, stored_bytes: st.stored_bytes };
   } catch (e) {
     try {
@@ -486,7 +486,7 @@ async function settleUdif(part: string, name: string, origin?: string): Promise<
   await rmPath(part);
   if (!isGsObject(r)) {
     await rmPath(rechunked);
-    throw new Error(`${name}: ${gsErrorText(r)}`);
+    throw new Error(`${name}: ${gsReason(r)}`);
   }
   return rechunked;
 }
@@ -568,7 +568,7 @@ async function importDecoded(
             ),
         );
         // The reason names the staged copy; the user knows the file by its name.
-        if (!isGsObject(r)) throw new Error(gsErrorText(r).split(staged).join(name));
+        if (!isGsObject(r)) throw new Error(gsReason(r).split(staged).join(name));
       } finally {
         await rmPath(staged);
       }
@@ -593,7 +593,7 @@ async function importDecoded(
           opts.origin ?? '',
         ]);
         await rmPath(part);
-        if (!isGsObject(r)) throw new Error(gsErrorText(r));
+        if (!isGsObject(r)) throw new Error(gsReason(r));
         const placed = await placeUdif(dmg, shown, opts.categories, opts.unstated, opts.admit);
         if (placed) notePlaced(shown, placed);
         return outcomeOf(placed);

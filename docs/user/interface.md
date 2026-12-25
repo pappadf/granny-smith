@@ -15,7 +15,7 @@ From left to right:
 | **Run** / **Pause** | Pause the machine, or let it run again. A paused machine keeps its state; the Debug panel can inspect it. When the Mac has switched itself off (see **Powered off** below), the button is **Power on**: it starts the machine again, like its power key. |
 | **Shut down** | Turn the machine off for good and return to the Home screen. A dialog asks first, and says what goes: the machine's automatic checkpoint and everything it wrote to its disks (the stored images are never written to). It asks every time. A reload then offers no **Resume**; to keep the machine, use **Save State** or **Create Checkpoint** first. |
 | **Real · Faster · Max** | The speed mode — see §2. |
-| **Zoom out**, zoom level, **Zoom in** | Scale the screen, from 50 % to 300 % in steps of 10 % (a button is greyed at its limit). You can also type a value into the zoom field. Until you choose a zoom, the screen is fitted to the display area (up to 200 %). Where each Mac pixel covers a whole number of your display's pixels (100 % or 200 % on most displays) the picture is drawn sharp; at other zooms, such as 150 %, it is smoothed, because sharp pixels of two widths would show fine patterns as stripes. |
+| **Zoom out**, zoom level, **Zoom in**, **Fit** | Scale the screen, from 50 % to 300 % in steps of 10 % (a button is greyed at its limit). You can also type a value into the zoom field. Until you choose a zoom, the screen is fitted to the display area (§3); **Fit** (shown pressed while it applies) goes back to that after you chose one. Where each Mac pixel covers a whole number of your display's pixels (100 % or 200 % on most displays) the picture is drawn sharp; at other zooms, such as 150 %, it is smoothed, because sharp pixels of two widths would show fine patterns as stripes. |
 | **Save State** | Download the whole machine — memory, devices and disks — as one file you can open again later. See [Saving and resuming](saving-and-resuming.md). |
 | **Record** (●) | Its menu starts a recording of the screen and sound (**Start Recording**) and holds the options for the next one: the frame rate (**Full Rate (60 fps)**, **Half Rate (30 fps)**, **Quarter Rate (15 fps)**) and **Record Sound**. While recording it is a red stop button; click it to finish. See [Sound, camera and 3D](sound-and-video.md) §5. |
 | Camera, microphone | Shown only on machines with video and sound inputs (the AV Quadras). See [Sound, camera and 3D](sound-and-video.md). |
@@ -63,10 +63,11 @@ it with `speed=` ([URL parameters](url-parameters.md) §4).
 
 ## 3. Display
 
-- The Mac's screen is fitted to the display area — as large as fits, up to
-  200 %, and below 100 % (down to 50 %) for a screen bigger than the area —
-  until you choose a zoom yourself. A screen larger than the area even at
-  50 % scrolls; or use full screen.
+- The Mac's screen is fitted to the display area at the largest whole
+  zoom that fits — 100 %, 200 % or 300 %, so every Mac pixel stays sharp —
+  or at 50 % for a screen bigger than the area at 100 % — until you choose
+  a zoom yourself; **Fit** in the toolbar turns the fitting back on. A
+  screen larger than the area even at 50 % scrolls; or use full screen.
 - **Click the screen** to give the Mac the mouse and keyboard; press
   **Esc** to get them back. See [Mouse and keyboard](mouse-and-keyboard.md).
 - **Drop files** onto the display: a ROM boots a machine (when none is

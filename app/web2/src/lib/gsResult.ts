@@ -41,3 +41,39 @@ export function gsErrorText(res: unknown): string {
   if (res === null) return 'no result';
   return String(res);
 }
+
+// The reason a leaf printed for a failure ("Error: the checkpoint's image
+// x.img is gone" -> "the checkpoint's image x.img is gone"): its last
+// "Error:" line, or null when it printed none.
+export function printedError(output: string): string | null {
+  const lines = output
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^Error:/i.test(l));
+  const last = lines[lines.length - 1];
+  return last ? last.replace(/^Error:\s*/i, '') : null;
+}
+
+// A core error in the UI's words: the method and subsystem names the core
+// puts first ("machine.boot: nvram: ...") are dropped, and a model the
+// core names by id ("model 'iici'") is named as the UI does ("the
+// Macintosh IIci", from `names`).  The core's own text belongs in the
+// Terminal.
+export function plainCoreError(text: string, names: Record<string, string> = {}): string {
+  let out = text.trim();
+  // Leading "<identifier>[.<identifier>...]: " prefixes, one or several.
+  for (;;) {
+    const m = /^[a-z_][\w[\]]*(?:\.[\w[\]]+)*: /.exec(out);
+    if (!m) break;
+    out = out.slice(m[0].length);
+  }
+  return out.replace(/\bmodel '([\w-]+)'/g, (whole, id: string) =>
+    names[id] ? `the ${names[id]}` : whole,
+  );
+}
+
+// A failed gsEval result's reason in the UI's words (gsErrorText through
+// plainCoreError): for notices.  The Terminal keeps the core's own text.
+export function gsReason(res: unknown, names: Record<string, string> = {}): string {
+  return plainCoreError(gsErrorText(res), names);
+}

@@ -9,7 +9,7 @@
 // bridge slot (`pending=1`, single in-flight). See docs/guide/web.md.
 
 import { logRecordHold, pushLogRecord } from '@/state/logStore.svelte';
-import { gsErrorText, gsOk, type GsError } from '@/lib/gsResult';
+import { gsErrorText, gsOk, gsReason, type GsError } from '@/lib/gsResult';
 import {
   machine,
   setSchedulerMode,
@@ -342,7 +342,7 @@ export function isModuleReady(): boolean {
 
 // The result contract and its predicates: lib/gsResult.ts.
 export type { GsError } from '@/lib/gsResult';
-export { gsErrorText, gsOk, isGsError, isGsObject } from '@/lib/gsResult';
+export { gsErrorText, gsOk, gsReason, isGsError, isGsObject, printedError } from '@/lib/gsResult';
 
 // A bridge-level failure, distinct from an error the core returned.
 function transportError(message: string): GsError {
@@ -362,6 +362,25 @@ export async function gsEval(
   const tooLarge = requestTooLarge(path || '', argsJson);
   if (tooLarge) return { error: tooLarge };
   return executeMailboxRequest(path || '', argsJson);
+}
+
+// gsEval, and what the leaf printed while it ran (it still goes to the
+// terminal too).  For a method that answers only `false` and prints why
+// ("Error: the checkpoint's image ... is gone"): the caller can tell the
+// user the reason instead of "the operation reported failure".
+export async function gsEvalOutput(
+  path: string,
+  args?: unknown[] | Record<string, unknown>,
+): Promise<{ result: unknown; output: string }> {
+  if (bridgeDead) return { result: transportError(`emulator crashed: ${bridgeDead}`), output: '' };
+  if (!Module || !moduleReady || !mailbox)
+    return { result: transportError('emulator not ready'), output: '' };
+  const argsJson = args === undefined || args === null ? '' : JSON.stringify(args);
+  const tooLarge = requestTooLarge(path || '', argsJson);
+  if (tooLarge) return { result: { error: tooLarge }, output: '' };
+  const out = { text: '' };
+  const result = await executeMailboxRequest(path || '', argsJson, undefined, out);
+  return { result, output: out.text };
 }
 
 // gsEval for an I/O job (meta.method_info `io`: a copy, an export, an
@@ -759,6 +778,7 @@ async function executeMailboxRequest(
   path: string,
   argsJson: string,
   onProgress?: (done: number, total: number) => void,
+  printed?: { text: string },
 ): Promise<unknown> {
   if (!mailbox) return transportError('emulator not ready');
   const stopWatch = watchRequest(path);
@@ -768,6 +788,7 @@ async function executeMailboxRequest(
     // What the leaf printed goes to the terminal, as it did when stdout
     // reached it directly.
     if (r.output) routeConsole({ kind: 'output', text: r.output, job: null });
+    if (printed) printed.text = r.output ?? '';
     if (!r.json) return null;
     try {
       return JSON.parse(r.json);
@@ -1113,7 +1134,7 @@ export async function setCapsLock(on: boolean): Promise<void> {
   const r = await gsEval(on ? 'machine.input.keyboard.down' : 'machine.input.keyboard.up', [
     'capslock',
   ]);
-  if (!gsOk(r)) showNotification(`Caps Lock: ${gsErrorText(r)}`, 'warning');
+  if (!gsOk(r)) showNotification(`Caps Lock: ${gsReason(r)}`, 'warning');
 }
 
 // The status bar's engine menu: the CPU engine the next instructions run on.
@@ -1138,7 +1159,7 @@ export async function setCpuEngine(choice: CpuEngineChoice): Promise<void> {
   for (const [path, value] of steps) {
     const r = await gsEval(path, [value]);
     if (!gsOk(r)) {
-      showNotification(`CPU engine: ${gsErrorText(r)}`, 'warning');
+      showNotification(`CPU engine: ${gsReason(r)}`, 'warning');
       return;
     }
   }
@@ -1150,12 +1171,12 @@ export async function setCpuEngine(choice: CpuEngineChoice): Promise<void> {
 export async function pauseEmulator(): Promise<void> {
   const res = await gsEval('machine.scheduler.stop');
   // On success the mode_ended event reflects the new state.
-  if (!gsOk(res)) showNotification(`Pause failed: ${gsErrorText(res)}`, 'error');
+  if (!gsOk(res)) showNotification(`Could not pause: ${gsReason(res)}`, 'error');
 }
 
 export async function resumeEmulator(): Promise<void> {
   const res = await gsEval('machine.scheduler.run');
-  if (!gsOk(res)) showNotification(`Resume failed: ${gsErrorText(res)}`, 'error');
+  if (!gsOk(res)) showNotification(`Could not resume: ${gsReason(res)}`, 'error');
 }
 
 // UI mode name → core `pacing.mode` value.
@@ -1173,7 +1194,7 @@ export const CORE_MODE: Record<SchedulerMode, string> = {
 export async function applySchedulerMode(mode: SchedulerMode): Promise<void> {
   const res = await gsEval('pacing.mode', [CORE_MODE[mode]]);
   if (!gsOk(res)) {
-    showNotification(`Scheduler mode failed: ${gsErrorText(res)}`, 'warning');
+    showNotification(`Could not change the speed: ${gsReason(res)}`, 'warning');
     return;
   }
   setSchedulerMode(mode);

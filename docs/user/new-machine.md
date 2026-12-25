@@ -13,9 +13,11 @@ and so on. [Supported machines](machines.md) lists what each model offers.
 
 ## 1. Machine
 
-1. **Model** — every model whose ROM you have loaded, in family order: the compact
-   Macs, then the Macintosh II, Quadra, Power Macintosh, Network Server and G3
-   families, then the Lisa 2 and Macintosh XL. If the list is empty
+1. **Model** — every model whose ROM you have loaded, under a heading for
+   its family: Compact Macs, Macintosh II, Macintosh LC, Quadra and Centris,
+   Power Macintosh (NuBus), Power Macintosh (PCI), Power Macintosh G3,
+   Servers (the Workgroup Server 9150 and the Network Server) and Lisa (the
+   Lisa 2 and Macintosh XL); oldest first within each. If the list is empty
    ("No ROMs in storage"), go **Back** and use **Load ROM...** first, or
    drop a ROM file on the dialog: it is stored and selected here (its model,
    or the one chosen when the ROM starts it too), and nothing starts until

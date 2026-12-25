@@ -417,8 +417,9 @@ out after 30 s, not the machine. The LaserWriter's PostScript capture
 (`appletalk.printer.capture`) takes the same road, and so does every
 document the ImageWriter prints (`printer_sink_document` in `em_main.c`):
 its chunks carry `kind: "document"` and the printer's name, job, pages and
-title, and the page opens the finished bytes in the print viewer instead of
-saving them (or saves them where the browser shows no PDF inline). The
+title, and the page keeps the finished bytes for the print viewer instead of
+saving them, announcing them with a "Printed:" notice (Open, Save) rather
+than opening the viewer over the running machine (or saves them where the browser shows no PDF inline). The
 ImageWriter's status changes are `notify:printer_status` events like the
 LaserWriter's, with a `printer` field naming it.
 
@@ -899,6 +900,19 @@ Filesystem-tab worker ops reuse the same indicator ("Copying", "Moving",
 "Deleting", "Unpacking", "Saving"; a URL boot's fetch shows "Downloading"). Confirmation toasts are centralised
 in [`state/toasts.svelte.ts`](../../app/web2/src/state/toasts.svelte.ts).
 
+**Notice wording.** A notice names things as the UI does -- a model by its
+name ("Macintosh IIci", `modelName` in `bus/profile.ts`), a drive as its
+row does ("Floppy disk 1", "Hard disk 2": `slotLabel` in
+`state/urlBoot.svelte.ts`), a card ROM as what it is -- and states the
+cause in plain words.  A core error passes through `gsReason`
+(`lib/gsResult.ts`): it drops the method and subsystem prefixes
+(`machine.boot: nvram: `) and names a quoted model id as the UI does; the
+core's own text goes to the Terminal (`routePrintLine`), where a boot
+refusal is printed whole.  A method that answers only `false` and prints
+its reason (`checkpoint.load`) is called through `gsEvalOutput`, and the
+notice gives the printed `Error:` line (`printedError`), or points at the
+Terminal when there is none -- never "the operation reported failure".
+
 ## C-side surfaces the UI consumes
 
 Highlights — see [object-model.md](../internals/core/object/object-model.md) for the
@@ -1080,7 +1094,18 @@ progress; "Storing…" while the result is checked and moved in) → ✓ size, t
 "Starting the machine…" until the core reports it running, when the view
 goes (a later Shut Down shows the ordinary Welcome).  The ROM is fetched
 first; if it cannot be had, or is not a ROM, the disks are not fetched ("Not
-needed"), and the view says why and offers **Go to the start screen**.  A
+needed"), and the view says why and offers **Try again** (`retryUrlBoot`:
+the page reloads with its link, and what was stored is reused) and **Go to
+the start screen**.  While files download the view has **Cancel**
+(`cancelUrlBoot`, `bus/urlMedia.ts`): every download of the boot goes
+through `urlFetch`, whose fetch is aborted with the boot's `AbortController`;
+the staged file and an import's partial image are removed on that exit as on
+any other, nothing is booted, and the page goes back to Home.  `urlFetch`
+also fails a download that brings no data for 60 s (before the response or
+between two body chunks: the body is piped through a stream that restarts
+the clock on every chunk), with "no data for 60 seconds: the download
+stalled"; a disk that stalled gets a **Retry** action on the booted-without
+notice.  A
 failed disk does not stop the boot: one that cannot be downloaded, or is not
 valid as its slot's kind (an 800 KB floppy image given as `hd0=`), is
 rejected exactly as the same file dropped on its category is — its row and a
@@ -1173,21 +1198,26 @@ The same sequence as Module Bootstrapping above, end to end:
    canvas takes over.
 
 **Recent machines.** Every boot through `initEmulator` (the New Machine
-dialog, or a relaunch from Recent) and a dropped ROM's default boot is
-recorded by `recordRecentBoot` (`bus/boot.ts`): the exact `initEmulator`
-input — the `machine.boot` document with model id and ROM path, plus
-the floppy / hard-disk / CD images — with a label built from the running
-machine ("Macintosh IIcx · 8 MB · 8•24 GC · System_7_1.img") and the
-time. The list ([`lib/recentMachines.ts`](../../app/web2/src/lib/recentMachines.ts),
+dialog, or a relaunch from Recent), a dropped ROM's default boot and a
+URL-media boot is recorded by `recordRecentBoot` (`bus/boot.ts`): the exact
+`initEmulator` input — the `machine.boot` document with model id and ROM
+path, plus the floppy / hard-disk / CD images — with a label built from the
+running machine ("Macintosh IIcx · 8 MB · 8•24 GC · System_7_1.img ·
++1 more disk"), a tooltip with the whole configuration (options by label,
+cards, every disk by drive) and the time. A URL boot's input is its boot
+document and the media the page attached (`configFromMounts` over
+`images.mounted`): every URL medium is stored in Images before it is
+attached, never attached from the scratch area, so the entry starts the
+machine again from the stored copies; its `vrom=` is not part of it (the
+core finds that ROM among the stored ones). The list ([`lib/recentMachines.ts`](../../app/web2/src/lib/recentMachines.ts),
 [`state/recent.svelte.ts`](../../app/web2/src/state/recent.svelte.ts))
 keeps the last 8, an identical configuration moving to the top, and is
 persisted in `localStorage` as `gs-recent-machines`. The Welcome Home
 slide shows it as a Recent card when it is not empty: a click calls
 `initEmulator` with the stored input again, × forgets the entry, and an
 entry whose ROM or image is no longer in OPFS (checked with
-`opfs.list`) is disabled with a "missing: <file>" note. URL-media boots
-(the URL is the way back) and checkpoint loads (restores, kept by the
-Checkpoints panel) are not recorded.
+`opfs.list`) is disabled with a "missing: <file>" note. Checkpoint loads
+(restores, kept by the Checkpoints panel) are not recorded.
 
 ## Terminal console
 

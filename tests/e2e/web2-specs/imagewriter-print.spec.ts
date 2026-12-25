@@ -53,8 +53,14 @@ test("an ImageWriter job opens in the print viewer", async ({ page }) => {
   );
   await terminalRun(page, "machine.printer.eject");
 
+  // The finished job is announced, not opened (E5-14): the notice's Open
+  // shows the viewer.
+  const notice = page.locator(".toast", { hasText: "Printed: Print" });
+  await expect(notice).toBeVisible({ timeout: 60_000 });
   const viewer = page.locator('.modal-card.wide[role="dialog"]');
-  await expect(viewer).toBeVisible({ timeout: 60_000 });
+  await expect(viewer).toBeHidden();
+  await notice.getByRole("button", { name: "Open" }).click();
+  await expect(viewer).toBeVisible();
   await expect(viewer.locator(".modal-title")).toHaveText(
     /^ImageWriter II: Print \(1 page\)$/,
   );
