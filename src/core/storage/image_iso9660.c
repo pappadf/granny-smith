@@ -7,12 +7,15 @@
 #include "image_iso9660.h"
 
 #include "common.h"
+#include "log.h"
 #include "macroman.h"
 #include "source.h"
 
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CLASS(image);
 
 // ============================================================================
 // Layout (ECMA-119)
@@ -328,8 +331,12 @@ int iso_readdir_next(iso_dir_iter_t *it, iso_dirent_t *out) {
         memset(out, 0, sizeof(*out));
         if (!record_name(it->vol, r, rlen, out->name, sizeof(out->name)))
             continue; // "." or ".."
-        if ((flags & ISO_FLAG_MULTI) || r[26] || r[27])
-            return -EIO; // multi-extent or interleaved: not supported
+        if ((flags & ISO_FLAG_MULTI) || r[26] || r[27]) {
+            // Multi-extent or interleaved: not supported.  Skipped, so the
+            // rest of the directory still lists and resolves.
+            LOG(1, "ISO 9660: '%s' is multi-extent or interleaved; not listed", out->name);
+            continue;
+        }
         out->is_dir = (flags & ISO_FLAG_DIR) != 0;
         out->extent = RD_LE32(r + 2);
         out->size = RD_LE32(r + 10);

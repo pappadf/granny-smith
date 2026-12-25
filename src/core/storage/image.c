@@ -1325,8 +1325,10 @@ static int image_export_run_dc42(image_export_t *e, FILE *f) {
     // One tag per sector; a sector the tag area does not reach gets zeros.
     uint32_t tag_sum = 0;
     uint8_t zero[64] = {0};
+    if (tag_bytes > sizeof zero)
+        return -EINVAL; // (tags are 12 or 20 bytes)
     for (uint32_t i = 0; tag_bytes && i < sectors; i++) {
-        const uint8_t *t = (i < e->tag_count && tag_bytes <= sizeof zero) ? e->tags + (size_t)i * tag_bytes : zero;
+        const uint8_t *t = i < e->tag_count ? e->tags + (size_t)i * tag_bytes : zero;
         if (i > 0) // the first sector's tag is not summed (as DiskCopy does)
             tag_sum = dc42_checksum(tag_sum, t, tag_bytes);
         if (fwrite(t, 1, tag_bytes, f) != tag_bytes)

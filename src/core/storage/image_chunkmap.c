@@ -602,6 +602,8 @@ static int qcow2_map_l2(cm_src_t *m, const qcow2_header_t *h, const uint8_t *l2,
             continue;
         }
         uint64_t host = e & QCOW2_OFFSET_MASK;
+        if (host & (cluster - 1))
+            return -EINVAL; // a standard cluster's host offset is cluster-aligned
         if (!ext) {
             // Zero flag (v3), or unallocated with no backing file: zeros, the gap.
             if ((h->version >= 3 && (e & QCOW2_L2_ZERO)) || host == 0)
