@@ -10,10 +10,8 @@
 #include "common.h"
 #include "image.h"
 #include "image_class.h"
-#include "memory.h"
 #include "scsi.h"
 #include "scsi_msgsession.h"
-#include "via.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -233,7 +231,7 @@ struct scsi {
     /* Plain POD fields first (no pointers) */
     struct {
         scsi_phase_t phase;
-        scsi_phase_t saved_phase; // phase before MESSAGE OUT (for return)
+        scsi_phase_t saved_phase; // phase before MESSAGE OUT (phase_resume returns to it)
         int initiator;
         int target;
         // REQ and BSY are bus signals, not chip state.  They used to be
@@ -246,6 +244,7 @@ struct scsi {
         // 5380 returns it from CDR, the external-initiator API reads it
         // directly, and it used to be stored in the 5380's register.
         uint8_t data;
+        uint8_t saved_data; // the status or message byte presented before MESSAGE OUT
         // A target does not turn a WRITE command into a data phase the instant
         // the last CDB byte lands: it has to prepare.  Our model used to, which
         // is the whole reason the 5380 grew a primer gate -- A/UX writes a
@@ -284,11 +283,8 @@ struct scsi {
         uint32_t tl; // transfer length
     } cmd;
 
-    /*
-     * First pointer-containing member: devices array (vendor/product
-     * strings are plain-data but each device contains an image pointer
-     * which is runtime-only). We serialize vendor/product separately.
-     */
+    // The device records: plain data (the media they hold are in
+    // device_images[], below the saved block), saved whole with the rest.
     struct {
         unsigned char vendor_id[8 + 1];
         unsigned char product_id[16 + 1];
@@ -421,13 +417,13 @@ struct scsi_5380 {
     // system_write_checkpoint_data() call, the same shape via_t, scc_t and
     // rtc_t use.  Adding a field here is enough to make it survive a restore;
     // adding one below the line is a deliberate statement that it should not.
+    // The stored registers.  CSR and the current data are bus state, built on
+    // read (csr_from_bus, bus.data); BSR keeps only its latched bits here.
     struct {
-        uint8_t cdr;
         uint8_t odr;
         uint8_t icr;
         uint8_t mr;
         uint8_t tcr;
-        uint8_t csr;
         uint8_t ser;
         uint8_t bsr;
     } reg;
@@ -449,6 +445,18 @@ struct scsi_5380 {
     // from MR is how it went missing.  Cleared by reading the Reset
     // Parity/Interrupt register (S6.9), like the other latches.
     bool rst_irq;
+    // The /IRQ latch (S6.9: held until the Reset Parity/Interrupt read or a
+    // chip reset).  The DMA-mode sources set it on an edge, not a level: a
+    // phase mismatch when REQ goes true (S8.5) and the end of DMA (S8.2).  The
+    // prev_* fields are the bus state at the last evaluation, from which
+    // scsi_update_irq detects those edges.
+    bool irq_latch;
+    bool prev_req;
+    bool prev_eop;
+    uint8_t prev_phase;
+    // Arbitration in progress: ICR bit 6 on a read, from MR.ARBITRATE being set
+    // until it is reset (S6.2)
+    bool aip;
     bool dma_write_armed;
     bool dma_out_engine_started;
     uint8_t cdr_pipeline[3];
@@ -463,7 +471,6 @@ struct scsi_5380 {
     // service event type is registered when the chip is attached
     // (scsi_5380_attach), on the bus's scheduler.
     scsi_t *bus;
-    memory_map_t *memory_map;
     line_t irq_line; // the /IRQ output, active high (ncr5380_irq_line)
     line_t drq_line; // the DRQ output, active high (ncr5380_drq_line)
 };
@@ -489,6 +496,7 @@ void phase_arbitration(scsi_t *scsi);
 void phase_command(scsi_t *scsi);
 void phase_free(scsi_t *scsi);
 void phase_message_out(scsi_t *scsi);
+void phase_resume(scsi_t *scsi);
 const char *phase_name(int p);
 void phase_selection(scsi_t *scsi);
 void run_cmd(scsi_t *scsi);
@@ -502,7 +510,6 @@ void scsi_cancel_drq_service(scsi_t *scsi);
 void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value);
 void scsi_update_drq(scsi_t *scsi);
 void scsi_update_irq(scsi_t *scsi);
-bool scsi_5380_dma_mode(const scsi_t *scsi);
 void scsi_5380_entered_status(scsi_t *scsi, bool from_data_in);
 void scsi_5380_entered_data_out(scsi_t *bus);
 void scsi_5380_bus_freed(scsi_t *bus);

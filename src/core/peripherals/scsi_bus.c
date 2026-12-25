@@ -379,9 +379,7 @@ void phase_data_in(scsi_t *scsi, int bytes) {
     log_bus_state(scsi);
     if (!scsi->log.in_rw)
         log_data(scsi, false, (uint32_t)bytes, 0);
-    // Skip scsi_update_irq: prevents spurious phase-mismatch IRQ when
-    // run_cmd fires during pseudo-DMA ODR write with MR_DMA still set
-    // for command phase.
+    scsi_update_irq(scsi);
 }
 
 // Arm DATA IN for a response bounded by the CDB's allocation length.  See the
@@ -511,8 +509,43 @@ void phase_data_out(scsi_t *scsi, int bytes) {
 // allowing the initiator to send messages such as IDENTIFY or ABORT.
 void phase_message_out(scsi_t *scsi) {
     scsi->bus.saved_phase = scsi->bus.phase;
+    scsi->bus.saved_data = scsi->bus.data;
     scsi->bus.phase = scsi_message_out;
     // MSG + C/D + REQ + BSY, no I/O (direction is initiator → target)
+    scsi->bus.req = scsi->bus.bsy = true;
+    log_bus_state(scsi);
+    scsi_update_irq(scsi);
+}
+
+// Return from a MESSAGE OUT that needed nothing more to the phase it
+// interrupted: a target resumes its information transfer once the message is
+// handled.  A data phase whose bytes are all moved goes on to its end (STATUS,
+// or the write's completion); STATUS and MESSAGE IN present their byte again.
+// MESSAGE OUT from any other phase (the 5380 honours ATN only in these four)
+// completes the command.
+void phase_resume(scsi_t *scsi) {
+    switch (scsi->bus.saved_phase) {
+    case scsi_data_in:
+        if (scsi->buf.size == 0) {
+            phase_status(scsi, STATUS_GOOD);
+            return;
+        }
+        break;
+    case scsi_data_out:
+        if (scsi->buf.size >= scsi->buf.max) {
+            command_complete(scsi);
+            return;
+        }
+        break;
+    case scsi_status:
+    case scsi_message_in:
+        scsi->bus.data = scsi->bus.saved_data; // the byte the message interrupted
+        break;
+    default:
+        phase_status(scsi, STATUS_GOOD);
+        return;
+    }
+    scsi->bus.phase = scsi->bus.saved_phase;
     scsi->bus.req = scsi->bus.bsy = true;
     log_bus_state(scsi);
     scsi_update_irq(scsi);
@@ -562,18 +595,17 @@ void phase_status(scsi_t *scsi, uint8_t status) {
     // machine-restart row, and up to 34 KB after a CD-ROM read the initiator
     // abandoned mid-block.
     //
-    // Abandoning one is ordinary, not an error path: the Mac CD driver arms a
-    // 2048-byte read, takes 512, and drives C/D+I/O in TCR to force STATUS --
-    // 10 times in the iici-cdrom-boot row.
+    // Not every data phase is drained by its consumer: the Mac CD driver arms
+    // a 2048-byte read, takes 512, and leaves SCSIComplete to bit-bucket the
+    // rest by programmed I/O before the target reaches STATUS.
     scsi->buf.size = 0;
     scsi->buf.max = 0;
     scsi->buf.pos = 0;
 
     // Entering STATUS is a wire event; what a controller makes of it is its
     // own business.  The 5380 latches end-of-DMA here and, coming out of DATA
-    // IN under DMA, deliberately withholds the interrupt -- reasoning that
-    // belongs with the chip and used to sit in this function, reading the
-    // chip's mode register to get it.
+    // IN under DMA, evaluates its interrupt after the target's turnaround --
+    // reasoning that belongs with the chip.
     scsi_5380_entered_status(scsi, was_data_in);
 }
 
@@ -2045,7 +2077,7 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
     // driver aborts the transfer with only the first segment delivered,
     // and the rest of a multi-page read is left as stale RAM — the source
     // of the residual "bad block" garbage on large (>1 segment) reads.
-    if (scsi_5380_dma_mode(scsi)) {
+    if (scsi_get_mr_dma(scsi)) {
         if (scsi->buf.size > 0)
             scsi->bus.req = true;
         else

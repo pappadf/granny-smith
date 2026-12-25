@@ -150,6 +150,8 @@ TEST(test_dma_mode_in_bus_free_is_declined) {
     wr(scsi, MR, MR_DMA); // before the fix: SIGABRT
 
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_bus_free);
+    // "BSY must be active in order to set the DMA Mode bit" (S6.3)
+    ASSERT_TRUE((rd(scsi, MR) & MR_DMA) == 0);
     scsi_delete(scsi);
 }
 
@@ -355,17 +357,13 @@ TEST(start_dma_send_asserts_drq_in_an_out_phase) {
     scsi_delete(scsi);
 }
 
-// The Mac CD-ROM driver abandons a DATA IN transfer part-way through: it arms a
-// read, takes some of it, and drives C/D+I/O in TCR to force STATUS.  Measured
-// live -- ten times in the iici-cdrom-boot row, where a 2048-byte read gives up
-// 1536 bytes undelivered, and once at 26112 of 34816.
-//
-// Nothing READS the leftover metadata (every buf.size test is gated on the
-// phase being DATA IN, and phase_data_in assigns rather than reads), but the
-// CHECKPOINT does: it saves [0 .. pos + size) so an in-flight transfer
-// round-trips, and parked in STATUS that span is dead payload carried into the
-// image.  phase_status() owns the reset now.
-TEST(abandoning_a_read_through_tcr_leaves_no_staged_bytes) {
+// TCR is the phase the initiator expects; the target never sees it.  A driver
+// that has taken part of a DATA IN transfer and programs TCR for STATUS leaves
+// the target in DATA IN, and drains the rest itself (SCSIComplete bit-buckets
+// it by programmed I/O) -- after which the target reaches STATUS on its own,
+// with nothing left staged: phase_status() owns resetting the buffer, which
+// the checkpoint saves as [0 .. pos + size).
+TEST(tcr_write_does_not_change_the_target_phase) {
     scsi_t *scsi = attach_disk();
 
     wr(scsi, ODR, 1 << TARGET | 1 << 7);
@@ -385,19 +383,23 @@ TEST(abandoning_a_read_through_tcr_leaves_no_staged_bytes) {
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_data_in);
     ASSERT_TRUE(scsi->buf.size == 2u * BLK); // the whole transfer is staged
 
-    // Take a few bytes and walk away, which is what the driver does.
+    // Take a few bytes, then program TCR for STATUS.
     for (int i = 0; i < 4; i++) {
-        (void)rd(scsi, CSR);
+        (void)rd(scsi, CDR);
         wr(scsi, ICR, ICR_ACK);
         wr(scsi, ICR, 0);
     }
-    ASSERT_TRUE(scsi->buf.size > 0); // ...with most of it still staged
+    wr(scsi, TCR, 3); // C/D | I/O
+    ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_data_in); // the target is still sending
+    ASSERT_TRUE((rd(scsi, BSR) & BSR_PM) == 0); // ...and the chip reports the mismatch
 
-    wr(scsi, TCR, 3); // C/D | I/O: "go to STATUS"
+    // Bit-bucket the rest by PIO
+    for (int i = 4; i < 2 * BLK; i++) {
+        (void)rd(scsi, CDR);
+        wr(scsi, ICR, ICR_ACK);
+        wr(scsi, ICR, 0);
+    }
     ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_status);
-
-    // The phase is over, so the staging buffer is spent -- all three, because
-    // the checkpoint's span is pos + size and phase_command resets neither.
     ASSERT_EQ_INT((int)scsi->buf.size, 0);
     ASSERT_EQ_INT(scsi->buf.max, 0);
     ASSERT_EQ_INT((int)scsi->buf.pos, 0);
@@ -534,12 +536,150 @@ TEST(message_out_unknown_extended_message_is_rejected) {
     scsi_delete(scsi);
 }
 
+// ============================================================
+// The /IRQ latch: edges, not levels
+// ============================================================
+
+// Park the bus in `phase` with REQ and BSY up and let the chip see it, so the
+// next evaluation starts from that state.
+static void park(scsi_t *scsi, scsi_phase_t phase, uint8_t tcr) {
+    scsi->bus.phase = phase;
+    scsi->bus.req = scsi->bus.bsy = true;
+    wr(scsi, TCR, tcr);
+    wr(scsi, MR, MR_DMA);
+    scsi_update_irq(scsi);
+}
+
+// The bus going free under MR.DMA with TCR still describing the last phase: no
+// REQ goes true, so there is no phase-mismatch interrupt (S8.5).
+TEST(bus_free_under_dma_raises_no_interrupt) {
+    scsi_t *scsi = attach_disk();
+    park(scsi, scsi_status, 3); // STATUS, TCR matching
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    phase_free(scsi);
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    scsi_delete(scsi);
+}
+
+// A TCR write that creates a mismatch while REQ is already true is not an
+// edge either.
+TEST(tcr_mismatch_with_req_already_high_raises_no_interrupt) {
+    scsi_t *scsi = attach_disk();
+    park(scsi, scsi_data_in, 1); // DATA IN, TCR matching
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    wr(scsi, TCR, 3);
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    scsi_delete(scsi);
+}
+
+// REQ going true in a phase TCR does not describe latches /IRQ, and the latch
+// holds after MR.DMA is cleared until the Reset Parity/Interrupt read (S6.9).
+// Clearing MR.DMA does clear END OF DMA; the read does not (S6.7).
+TEST(mismatch_on_req_edge_latches_until_register_7_read) {
+    scsi_t *scsi = attach_disk();
+    park(scsi, scsi_command, 2); // COMMAND, TCR matching
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    phase_data_in(scsi, 4); // REQ in DATA IN while TCR says COMMAND
+    ASSERT_TRUE(scsi->chip5380->irq_active);
+    ASSERT_TRUE((rd(scsi, BSR) & BSR_INT) != 0);
+    scsi->chip5380->end_of_dma = true; // the end of DMA, while the latch is set
+    scsi_update_irq(scsi);
+    (void)rd(scsi, RESET);
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    ASSERT_TRUE((rd(scsi, BSR) & BSR_EDMA) != 0); // EDMA survives the read
+    scsi->chip5380->irq_latch = true; // latch again, then leave DMA mode
+    scsi_update_irq(scsi);
+    wr(scsi, MR, 0);
+    ASSERT_TRUE(scsi->chip5380->irq_active); // the latch survives MR.DMA=0
+    ASSERT_TRUE((rd(scsi, BSR) & BSR_EDMA) == 0); // ...EDMA does not
+    (void)rd(scsi, RESET);
+    ASSERT_TRUE(!scsi->chip5380->irq_active);
+    scsi_delete(scsi);
+}
+
+// AIP and LA are read-only status (S6.2): AIP holds from ARBITRATE until it is
+// reset, whatever the ICR writes in between; written bits 5 and 6 (DIFF ENBL,
+// TEST MODE) never read back.
+TEST(icr_aip_is_derived_not_stored) {
+    scsi_t *scsi = attach_disk();
+    wr(scsi, ICR, ICR_AIP | ICR_LA);
+    ASSERT_EQ_INT(rd(scsi, ICR) & (ICR_AIP | ICR_LA), 0);
+    wr(scsi, ODR, 1 << 7);
+    wr(scsi, MR, MR_ARBITRATE);
+    ASSERT_TRUE((rd(scsi, ICR) & ICR_AIP) != 0);
+    wr(scsi, ICR, ICR_SEL | ICR_BSY); // the next step after winning
+    ASSERT_TRUE((rd(scsi, ICR) & ICR_AIP) != 0); // still arbitrating
+    ASSERT_TRUE((rd(scsi, ICR) & ICR_LA) == 0);
+    wr(scsi, MR, 0);
+    ASSERT_TRUE((rd(scsi, ICR) & ICR_AIP) == 0);
+    scsi_delete(scsi);
+}
+
+// BSR's ACK and ATN and CSR's SEL are the bus lines this initiator drives from
+// the ICR, outside loopback too (S6.5, S6.7).
+TEST(bsr_and_csr_reflect_icr_driven_lines) {
+    scsi_t *scsi = attach_disk();
+    wr(scsi, ICR, ICR_SEL);
+    ASSERT_TRUE((rd(scsi, CSR) & CSR_SEL) != 0);
+    wr(scsi, ICR, 0);
+    ASSERT_TRUE((rd(scsi, CSR) & CSR_SEL) == 0);
+    park(scsi, scsi_data_in, 1);
+    wr(scsi, ICR, ICR_ACK | ICR_ATN);
+    uint8_t bsr = rd(scsi, BSR);
+    ASSERT_TRUE((bsr & BSR_ACK) != 0);
+    ASSERT_TRUE((bsr & BSR_ATN) != 0);
+    scsi_delete(scsi);
+}
+
+// ATN raised during DATA OUT to send NO OPERATION: the target takes the
+// message and returns to DATA OUT, and the write completes with every byte.
+TEST(message_out_during_data_out_resumes_the_transfer) {
+    scsi_t *scsi = attach_disk();
+    wr(scsi, ODR, 1 << TARGET | 1 << 7);
+    wr(scsi, ICR, ICR_SEL);
+    wr(scsi, ICR, ICR_SEL | ICR_BSY);
+    wr(scsi, ICR, ICR_SEL);
+    const uint8_t cdb[6] = {0x0A, 0x00, 0x00, 0x03, 0x01, 0x00}; // WRITE(6) LBA 3, 1 block
+    for (int i = 0; i < 6; i++) {
+        wr(scsi, ODR, cdb[i]);
+        wr(scsi, ICR, ICR_DB | ICR_ACK);
+        wr(scsi, ICR, ICR_DB);
+    }
+    ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_data_out);
+    for (int i = 0; i < 10; i++) {
+        wr(scsi, ODR, (uint8_t)(0xA0 + i));
+        wr(scsi, ICR, ICR_DB | ICR_ACK);
+        wr(scsi, ICR, ICR_DB);
+    }
+    // The eleventh byte's ACK, with ATN raised under it
+    wr(scsi, ODR, 0xAA);
+    wr(scsi, ICR, ICR_DB | ICR_ACK);
+    wr(scsi, ICR, ICR_DB | ICR_ACK | ICR_ATN);
+    ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_message_out);
+    wr(scsi, ODR, 0x08); // NO OPERATION
+    wr(scsi, ICR, ICR_DB); // ATN and ACK dropped: the message is over
+    ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_data_out);
+    for (int i = 11; i < BLK; i++) {
+        wr(scsi, ODR, (uint8_t)i);
+        wr(scsi, ICR, ICR_DB | ICR_ACK);
+        wr(scsi, ICR, ICR_DB);
+    }
+    ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_status);
+    ASSERT_EQ_INT(rd(scsi, CDR), 0x00); // GOOD
+    uint8_t blk[BLK];
+    ASSERT_TRUE(disk_read_data(scsi_device_image(scsi, TARGET), 3 * BLK, blk, BLK) == BLK);
+    ASSERT_EQ_INT(blk[0], 0xA0);
+    ASSERT_EQ_INT(blk[10], 0xAA);
+    ASSERT_EQ_INT(blk[11], 11);
+    scsi_delete(scsi);
+}
+
 int main(void) {
     make_disk();
     RUN(phase_wire_bits_match_ansi_table_5_1);
     RUN(start_dma_send_asserts_drq_only_when_there_is_a_send_to_do);
     RUN(start_dma_send_asserts_drq_in_an_out_phase);
-    RUN(abandoning_a_read_through_tcr_leaves_no_staged_bytes);
+    RUN(tcr_write_does_not_change_the_target_phase);
     RUN(a_completed_command_leaves_no_staged_bytes);
     RUN(bus_reset_raises_an_irq_that_no_mode_bit_gates);
     RUN(chip_reset_leaves_no_interrupt_behind);
@@ -555,6 +695,12 @@ int main(void) {
     RUN(message_out_abort_goes_bus_free);
     RUN(message_out_sdtr_is_collected_and_answered);
     RUN(message_out_unknown_extended_message_is_rejected);
+    RUN(bus_free_under_dma_raises_no_interrupt);
+    RUN(tcr_mismatch_with_req_already_high_raises_no_interrupt);
+    RUN(mismatch_on_req_edge_latches_until_register_7_read);
+    RUN(icr_aip_is_derived_not_stored);
+    RUN(bsr_and_csr_reflect_icr_driven_lines);
+    RUN(message_out_during_data_out_resumes_the_transfer);
     unlink(g_path);
     printf("All scsi_registers tests passed\n");
     return 0;
