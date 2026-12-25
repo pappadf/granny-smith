@@ -36,7 +36,7 @@
 // Saturating burn-down decrement at the end of the prologue: see
 // docs/internals/core/cpu/cores.md, "The 68K decoder prologue".
 #define CPU_DECODER_PROLOGUE                                                                                           \
-    /* Sprint entry (cpu_sprint.h): the 68000 has no trace arm, so saved_trace is 0 */                                 \
+    /* Sprint entry (cpu_sprint.h): with T set the sprint is one instruction */                                        \
     uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
     while (*instructions > 0) {                                                                                        \
         /* The MC68000 has a 24-bit address bus (A0-A23); bits 24-31 of the PC are                                     \

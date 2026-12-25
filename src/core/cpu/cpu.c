@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // cpu.c
-// CPU lifecycle, public API, and runtime dispatch for Motorola 68000.
+// CPU lifecycle, public API, and runtime dispatch for the 68000/020/030/040.
 
 #include "cpu_internal.h"
 #include "description.h"
@@ -24,7 +24,6 @@
 #include "status.h"
 #include "system.h"
 #include "system_internal.h" // config_t: the machine a build constructs into
-#include "system_internal.h"
 #include "value.h"
 
 #include <stddef.h>
@@ -185,11 +184,14 @@ void cpu_pd_prop_init(void) {
     }
 }
 
+// The traced instruction was not executed (cpu_internal.h, cpu_sprint.h)
+bool g_trace_cancel = false;
+
 // === Public Accessors ===
 
-// FPU presence per 68K model (see cpu.h).  An explicit switch so a non-68K
-// cpu_model can never read as "has a 68881/68882" — only the models this
-// module implements answer true.
+// FPU presence per CPU model (see cpu.h): the machine capability, true for
+// the 68K models with a paired or on-chip FPU and for the PowerPC models.
+// An explicit switch, so an unknown model never reads as having one.
 bool cpu_has_fpu(int cpu_model) {
     switch (cpu_model) {
     case CPU_MODEL_68020: // paired 68881/68882
@@ -238,34 +240,37 @@ void cpu_set_pc(cpu_t *restrict cpu, uint32_t value) {
     cpu->pc = value;
 }
 
-// Get the supervisor stack pointer value
+// The stack pointers by name: the active one is A7 (cpu_sp_read/write
+// select it from S and M), so these always see and set the live value.
+
+// Get the supervisor (interrupt) stack pointer value
 uint32_t cpu_get_ssp(cpu_t *restrict cpu) {
-    return cpu->ssp;
+    return cpu_sp_read(cpu, CPU_SP_ISP);
 }
 
-// Set the supervisor stack pointer value
+// Set the supervisor (interrupt) stack pointer value
 void cpu_set_ssp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->ssp = value;
+    cpu_sp_write(cpu, CPU_SP_ISP, value);
 }
 
-// Get the master stack pointer value (68030)
+// Get the master stack pointer value (68020+)
 uint32_t cpu_get_msp(cpu_t *restrict cpu) {
-    return cpu->msp;
+    return cpu_sp_read(cpu, CPU_SP_MSP);
 }
 
-// Set the master stack pointer value (68030)
+// Set the master stack pointer value (68020+)
 void cpu_set_msp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->msp = value;
+    cpu_sp_write(cpu, CPU_SP_MSP, value);
 }
 
 // Get the user stack pointer value
 uint32_t cpu_get_usp(cpu_t *restrict cpu) {
-    return cpu->usp;
+    return cpu_sp_read(cpu, CPU_SP_USP);
 }
 
 // Set the user stack pointer value
 void cpu_set_usp(cpu_t *restrict cpu, uint32_t value) {
-    cpu->usp = value;
+    cpu_sp_write(cpu, CPU_SP_USP, value);
 }
 
 // Get the interrupt priority level
@@ -451,9 +456,13 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
     // The predecoded executors' id property table (once per process).
     cpu_pd_prop_init();
 
-    // Allocate FPU state for models that carry one (68030 paired 68882,
-    // 68040 on-chip FPU — the same datapath serves both, see fpu.c).
-    if (fpu && cpu_has_fpu(cpu->cpu_model)) {
+    // Allocate FPU state for the 68K models that carry one (68020/68030
+    // paired 68881/68882, 68040 on-chip FPU — the same datapath serves all
+    // three, see fpu.c).  cpu_has_fpu is also true for the PowerPC models,
+    // whose FPU is not this 68881-format state.
+    bool m68k_fpu_model =
+        cpu->cpu_model == CPU_MODEL_68020 || cpu->cpu_model == CPU_MODEL_68030 || cpu->cpu_model == CPU_MODEL_68040;
+    if (fpu && m68k_fpu_model) {
         cpu->fpu = fpu_init();
     }
 
@@ -545,6 +554,10 @@ void cpu_delete(cpu_t *cpu) {
         return;
     if (g_bus_fault_regfile == cpu->d)
         g_bus_fault_regfile = NULL; // set per sprint by cpu_run_sprint
+    // Set at every sprint entry and never cleared: it points at the old
+    // scheduler's sprint counter, which write_sr (a debugger SR write before
+    // the next machine's first sprint) would otherwise write through.
+    g_bus_error_instr_ptr = NULL;
     object_destroy(&cpu->mmu_object);
     object_destroy(&cpu->fpu_object);
     object_destroy(&cpu->cpu_object);
@@ -583,9 +596,28 @@ void cpu_checkpoint(cpu_t *restrict cpu, checkpoint_t *checkpoint) {
     // restore silently resumed against a zeroed FPU, so guest arithmetic came
     // back wrong rather than merely non-deterministic.  fpu_state_t is pure
     // POD (eight 80-bit registers plus four words and a flag), so it rides as
-    // one blob like the 040 MMU above.
-    if (cpu->fpu)
-        system_write_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
+    // one blob like the 040 MMU above.  The struct has padding (six bytes
+    // after every register's exponent, and after the flag) that register
+    // assignments from by-value temporaries leave indeterminate, so the blob
+    // is a field-by-field copy into a zeroed struct: same layout, but every
+    // byte determined by the guest state.
+    if (cpu->fpu) {
+        const fpu_state_t *fpu = (const fpu_state_t *)cpu->fpu;
+        fpu_state_t blob;
+        memset(&blob, 0, sizeof(blob));
+        for (int i = 0; i < 8; i++) {
+            blob.fp[i].exponent = fpu->fp[i].exponent;
+            blob.fp[i].mantissa = fpu->fp[i].mantissa;
+        }
+        blob.fpcr = fpu->fpcr;
+        blob.fpsr = fpu->fpsr;
+        blob.fpiar = fpu->fpiar;
+        blob.pre_exc_mask = fpu->pre_exc_mask;
+        blob.initialized = fpu->initialized;
+        blob.exceptional_operand.exponent = fpu->exceptional_operand.exponent;
+        blob.exceptional_operand.mantissa = fpu->exceptional_operand.mantissa;
+        system_write_checkpoint_data(checkpoint, &blob, sizeof(blob));
+    }
 }
 
 // === Runtime Dispatch ===
@@ -625,7 +657,7 @@ static void cpu_dbgif_set_pc(void *ctx, uint32_t pc) {
 // through the debug memory view (side-effect-free).  Returns bytes consumed.
 static int cpu_dbgif_disasm(void *ctx, uint32_t pc, char *buf, size_t buflen) {
     (void)ctx;
-    uint16_t words[16]; // longest 68K instruction is 10 words; decoder may peek further
+    uint16_t words[16]; // longest 68K instruction is 11 words (68020+); decoder may peek further
     for (int i = 0; i < 16; i++)
         words[i] = memory_debug_read_uint16(pc + (uint32_t)(i * 2));
     return cpu_disasm_n(words, buf, buflen) * 2;

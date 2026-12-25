@@ -1628,9 +1628,39 @@ bool fpu_pre_instruction_check(cpu_t *cpu, fpu_state_t *fpu, bool conditional) {
     // after the handler's RTE won't re-trigger the same exception.
     fpu->pre_exc_mask |= enabled;
 
-    // Pre-instruction exception: PC points to the FPU instruction itself
+    // Pre-instruction exception: PC points to the FPU instruction itself.
+    // The instruction is not executed, so it is not traced (cpu_sprint.h).
+    g_trace_cancel = true;
     exception(cpu, vector, cpu->instruction_pc, cpu_get_sr(cpu));
     return true;
+}
+
+// The shared front of the FPU conditional instructions (FBcc, FScc, FDBcc,
+// FTRAPcc).  In order: a pending enabled exception is taken as a
+// pre-instruction exception (for a conditional, UNFL fires even without
+// INEX2); an undefined predicate ($20-$3F) is an undefined command word,
+// which takes the F-line exception; FPIAR is set; the predicate is evaluated,
+// and a BSUN it raises with BSUN enabled replaces the operation.  Returns -1
+// when the instruction ends in one of those exceptions, otherwise the
+// predicate's value (0 or 1).
+int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, unsigned cond) {
+    fpu->initialized = true;
+    if (fpu_pre_instruction_check(cpu, fpu, true))
+        return -1;
+    if (cond & 0x20) {
+        f_trap(cpu, opcode);
+        return -1;
+    }
+    fpu->fpiar = cpu->instruction_pc;
+    bool bsun = (cond & 0x10) && (fpu->fpsr & FPCC_NAN);
+    bool cc = fpu_test_condition(fpu, cond);
+    if (bsun && (fpu->fpcr & FPEXC_BSUN)) {
+        // A stale BSUN bit does not re-trap: only one this predicate raised.
+        fpu->fpsr |= FPACC_IOP;
+        fpu_check_exceptions(cpu, fpu);
+        return -1;
+    }
+    return cc ? 1 : 0;
 }
 
 // The 68040's single- and double-rounded opcodes (M68000PRM, the opmode
@@ -2390,12 +2420,6 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         a = fpu_unpack(src);
         result = fpu_op_twotox(fpu, a, src);
         fpu->fp[dst] = fpu_pack(fpu, result);
-        // 68882 suppresses INEX2 when the result exceeds the *extended*
-        // range.  The test deliberately reads the pre-pack `result`: an
-        // overflow that only fpu_pack's single/double precision control
-        // produced (exponent still <= FPU_EXP_BIAS) keeps its INEX2.
-        if ((fpu->fpsr & FPEXC_OVFL) && (result.exponent == FPU_EXP_INF || result.exponent > FPU_EXP_BIAS))
-            fpu->fpsr &= ~FPEXC_INEX2;
         fpu_update_cc(fpu, fpu->fp[dst]);
         return;
 
@@ -2403,9 +2427,6 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         a = fpu_unpack(src);
         result = fpu_op_tentox(fpu, a, src);
         fpu->fp[dst] = fpu_pack(fpu, result);
-        // Same extended-range INEX2 suppression as FTWOTOX (pre-pack test)
-        if ((fpu->fpsr & FPEXC_OVFL) && (result.exponent == FPU_EXP_INF || result.exponent > FPU_EXP_BIAS))
-            fpu->fpsr &= ~FPEXC_INEX2;
         fpu_update_cc(fpu, fpu->fp[dst]);
         return;
 
@@ -2496,10 +2517,68 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         return;
 
     default:
-        // Unimplemented operation
+        // Unreachable: fpu_general_op takes the F-line exception for every
+        // opmode fpu_opmode_defined rejects, before touching any state.
         LOG(1, "fpu: unimplemented op $%02X", op);
-        fpu->fpsr |= FPEXC_OPERR;
         return;
+    }
+}
+
+// The 6888x opmodes fpu_execute_op implements: every defined command word
+// of the 68881/68882 general set (the 68040's FSxxx/FDxxx are remapped onto
+// their base opmodes first). Anything else is an undefined command word,
+// which the FPU reports as an F-line pre-instruction exception
+// (MC68881/MC68882UM 4.7.1.7, 6.1.11).
+static bool fpu_opmode_defined(unsigned op) {
+    switch (op) {
+    case 0x00:
+    case 0x01:
+    case 0x02:
+    case 0x03:
+    case 0x04:
+    case 0x06: // FMOVE FINT FSINH FINTRZ FSQRT FLOGNP1
+    case 0x08:
+    case 0x09:
+    case 0x0A:
+    case 0x0C:
+    case 0x0D:
+    case 0x0E:
+    case 0x0F: // FETOXM1 FTANH FATAN FASIN FATANH FSIN FTAN
+    case 0x10:
+    case 0x11:
+    case 0x12:
+    case 0x14:
+    case 0x15:
+    case 0x16: // FETOX FTWOTOX FTENTOX FLOGN FLOG10 FLOG2
+    case 0x18:
+    case 0x19:
+    case 0x1A:
+    case 0x1C:
+    case 0x1D:
+    case 0x1E:
+    case 0x1F: // FABS FCOSH FNEG FACOS FCOS FGETEXP FGETMAN
+    case 0x20:
+    case 0x21:
+    case 0x22:
+    case 0x23:
+    case 0x24:
+    case 0x25:
+    case 0x26:
+    case 0x27:
+    case 0x28: // FDIV..FSUB
+    case 0x30:
+    case 0x31:
+    case 0x32:
+    case 0x33:
+    case 0x34:
+    case 0x35:
+    case 0x36:
+    case 0x37: // FSINCOS
+    case 0x38:
+    case 0x3A: // FCMP FTST
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -2540,13 +2619,22 @@ void fpu_general_op(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16_t ext_
     unsigned op = ext_word & 0x7F;
 
     // FSxxx/FDxxx are 68040 additions; on the 68881/68882 those opmodes are
-    // not defined and fall through to the unimplemented-opcode path below.
+    // not defined and take the F-line exception below.
     // FMOVECR (top3 = 2, source specifier 7) keeps its 7-bit ROM offset.
+    bool arith = top3 == 0 || (top3 == 2 && src_spec != 7);
     unsigned op_prec = 0;
-    if (CPU_IS_68040(cpu) && (top3 == 0 || (top3 == 2 && src_spec != 7))) {
+    if (CPU_IS_68040(cpu) && arith) {
         unsigned base;
         if (fpu_op_rounded_040(op, &base, &op_prec))
             op = base;
+    }
+
+    // An undefined command word -- an opmode outside the defined set, or the
+    // unused class 001 -- is an F-line pre-instruction exception: nothing
+    // (FPIAR, the status byte, the operand) is touched.
+    if ((arith && !fpu_opmode_defined(op)) || top3 == 1) {
+        f_trap(cpu, opcode);
+        return;
     }
 
     // Update FPIAR for exception-generating operations (top3 < 4)
@@ -2569,23 +2657,10 @@ void fpu_general_op(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, uint16_t ext_
         break;
     }
 
-    case 1: // 001: FMOVECR (bit 13 set, rm=0 dir=0)
-    {
-        fpu_unpacked_t val = fpu_rom_constant(op);
-        fpu->fp[dst_reg] = fpu_pack(fpu, val);
-        fpu_update_cc(fpu, fpu->fp[dst_reg]);
-        // Transcendental and large-power constants are inexact in extended
-        if (op == 0x00 || (op >= 0x0B && op <= 0x0E) || op == 0x30 || op == 0x31 || op >= 0x38)
-            fpu->fpsr |= FPEXC_INEX2;
-        break;
-    }
-
     case 2: // 010: EA->FPn operation (memory source) OR FMOVECR
     {
-        // Bug 2 fix: detect FMOVECR when src_spec=7 and dir bit (14)=1
-        // FMOVECR encoding: ext_word bits [15:10] = 010111
-        unsigned dir = (ext_word >> 14) & 1;
-        if (dir && src_spec == 7) {
+        // FMOVECR: ext_word bits [15:10] = 010111
+        if (src_spec == 7) {
             // FMOVECR: load ROM constant, apply FPCR rounding
             fpu_unpacked_t val = fpu_rom_constant(op);
             fpu->fp[dst_reg] = fpu_pack(fpu, val);

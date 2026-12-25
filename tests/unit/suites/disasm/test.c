@@ -235,6 +235,22 @@ TEST(disasm_full_ext_words) {
     ASSERT_TRUE(fail == 0);
 }
 
+// MOVEM with an empty register list prints no list, not the previous
+// MOVEM's; a long base displacement of $80000000 prints as -$80000000.
+TEST(movem_empty_list_and_int32_min_disp) {
+    char got[512];
+    uint16_t full[] = {0x48E7, 0xFFFE, 0, 0};
+    cpu_disasm(full, got);
+    ASSERT_TRUE(strstr(got, "D0-A6") != NULL);
+    uint16_t empty[] = {0x48E7, 0x0000, 0, 0};
+    cpu_disasm(empty, got);
+    ASSERT_TRUE(strstr(got, "D0") == NULL);
+    // MOVE.B $80000000(A0),D0 via a full extension word: BS=0 IS=1 BD.L
+    uint16_t neg[] = {0x1030, 0x0170, 0x8000, 0x0000};
+    cpu_disasm(neg, got);
+    ASSERT_TRUE(strstr(got, "-$80000000(A0)") != NULL);
+}
+
 // Every opcode, with eight extension-word patterns (all zeros, all ones and
 // six seeded random runs), fits the buffers the emulator and the disasm tool
 // split its text into: the mnemonic (before the tab) under 48 -- the longest
@@ -306,6 +322,7 @@ int main(void) {
 
     RUN(disasm_all);
     RUN(disasm_full_ext_words);
+    RUN(movem_empty_list_and_int32_min_disp);
     RUN(every_opcode_fits_its_buffers);
     RUN(atrap_table_sorted);
     RUN(mac_global_lookup);

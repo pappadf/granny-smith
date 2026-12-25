@@ -218,8 +218,8 @@ static void cpu_cache_op(cpu_t *cpu, uint16_t opcode) {
         (void)cpu_move16_copy(abs_, A(EA_REG));                                                                        \
     })
 // (Ax)+,(Ay)+: destination register in bits 14:12 of the extension word.
-// When Ax == Ay the register takes both increments (net +32), matching the
-// PRM's two independent post-increments.
+// When Ax == Ay the line is copied over itself and the register is
+// incremented once (MC68040UM instruction summary, MOVE16 note).
 #undef OP_MOVE16_AN_P_AN_P
 #define OP_MOVE16_AN_P_AN_P                                                                                            \
     OP({                                                                                                               \
@@ -227,7 +227,8 @@ static void cpu_cache_op(cpu_t *cpu, uint16_t opcode) {
         uint32_t ay_ = (ext_ >> 12) & 7u;                                                                              \
         if (cpu_move16_copy(A(EA_REG), A(ay_))) {                                                                      \
             A(EA_REG) += 16;                                                                                           \
-            A(ay_) += 16;                                                                                              \
+            if (ay_ != EA_REG)                                                                                         \
+                A(ay_) += 16;                                                                                          \
         }                                                                                                              \
     })
 

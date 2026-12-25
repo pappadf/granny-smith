@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // cpu_decode.h
-// Instruction decoder for MC68000 opcodes.
+// Instruction decoder for the 68000/68020/68030/68040 opcode space.
 // Note: this header is a template intended for multiple inclusion with
 // different macro parameters; it intentionally has no include guard. Current
 // includers: cpu_68000.c, cpu_68030.c, cpu_68040.c, cpu_disasm.c (which reuses the same

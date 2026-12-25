@@ -1274,11 +1274,14 @@ top:
         case PDF_UNLK: {
             PD_ENTER(1);
             PD_MAT(1);
-            // Read through An before SP moves, so the register copy a fault
-            // takes still holds the original SP (exception_bus_error_retry).
+            // Read through An before SP moves, and commit only if the read
+            // did not fault, as the switch core's OP_UNLK does: the retry
+            // rollback (exception_bus_error_retry) cannot restore UNLK A7.
             uint32_t _v = READ32(PD_R(e.a));
-            PD_SP = PD_R(e.a) + 4;
-            PD_R(e.a) = _v;
+            if (__builtin_expect(!g_bus_error_pending, 1)) {
+                PD_SP = PD_R(e.a) + 4;
+                PD_R(e.a) = _v;
+            }
             PD_NEXT(1);
         }
         case PDF_LINK_W: {

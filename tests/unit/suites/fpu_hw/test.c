@@ -79,6 +79,10 @@
 #define OP_FTENTOX 0x12u
 #define OP_FCOSH   0x19u
 #define OP_FACOS   0x1Cu
+#define OP_FSIN    0x0Eu
+#define OP_FLOGN   0x14u
+#define OP_FLOG10  0x15u
+#define OP_FLOG2   0x16u
 
 static cpu_t *g_cpu;
 static fpu_state_t *g_fpu;
@@ -156,6 +160,19 @@ static const float80_reg_t NEG_UNNORM_ZERO = {0xBFFF, 0};
 static const float80_reg_t UNNORM_ONE = {0x403E, 1}; // 1 * 2^(63-63)
 static const float80_reg_t ONE = {0x3FFF, 0x8000000000000000ULL};
 static const float80_reg_t PI = {0x4000, 0xC90FDAA22168C235ULL};
+
+// The value of an extended register as a host double (finite values only)
+static double to_double(float80_reg_t r) {
+    double m = (double)r.mantissa;
+    int e = (int)(r.exponent & 0x7FFF) - 16383 - 63;
+    double v = __builtin_ldexp(m, e);
+    return (r.exponent & 0x8000) ? -v : v;
+}
+
+static bool close_to(double got, double want, double tol) {
+    double d = got - want;
+    return (d < 0 ? -d : d) <= tol;
+}
 
 // ---------------------------------------------------------------------------
 // Unnormal operands
@@ -590,6 +607,115 @@ TEST(frame_displays_unnormals_and_rounds_without_touching_fpsr) {
     g_fpu->fpcr = 0;
 }
 
+// ---------------------------------------------------------------------------
+// Transcendentals: large-argument trig reduction, logarithms at the edges
+// ---------------------------------------------------------------------------
+
+// FSIN/FCOS of large arguments (|X| >= 2^29: REDUCEX runs several
+// iterations). The reduction rounds N with the sign of the running
+// remainder; references are sin/cos of X rem the FPSP's own 66-bit pi/2.
+static const struct {
+    uint16_t se;
+    uint64_t mant;
+    double sin_ref, cos_ref;
+} TRIG_BIG[] = {
+    {0xC07F, 0xA32FA1DFF37EA7EDULL, 1.39489141264503153e-01,  -9.90223600743433852e-01},
+    {0x401C, 0xB504F333F9DE6484ULL, 3.91740978547712781e-01,  -9.20075543488946601e-01},
+    {0x401C, 0xE1C2F8B6A4D30215ULL, -1.79989755255911599e-01, 9.83668484807212362e-01 },
+    {0xC01C, 0xB504F333F9DE6484ULL, -3.91740978547712781e-01, -9.20075543488946601e-01},
+    {0xC01C, 0xE1C2F8B6A4D30215ULL, 1.79989755255911599e-01,  9.83668484807212362e-01 },
+    {0x403F, 0xB504F333F9DE6484ULL, -2.58061940190384941e-02, -9.99666964718876616e-01},
+    {0x403F, 0xE1C2F8B6A4D30215ULL, 4.24174508722895638e-01,  -9.05580469174159131e-01},
+    {0xC03F, 0xB504F333F9DE6484ULL, 2.58061940190384941e-02,  -9.99666964718876616e-01},
+    {0xC03F, 0xE1C2F8B6A4D30215ULL, -4.24174508722895638e-01, -9.05580469174159131e-01},
+    {0x40C7, 0xB504F333F9DE6484ULL, 9.90775763228961104e-01,  1.35511575144227514e-01 },
+    {0x40C7, 0xE1C2F8B6A4D30215ULL, 2.29166515650012975e-01,  9.73387234406139279e-01 },
+    {0xC0C7, 0xB504F333F9DE6484ULL, -9.90775763228961104e-01, 1.35511575144227514e-01 },
+    {0xC0C7, 0xE1C2F8B6A4D30215ULL, -2.29166515650012975e-01, 9.73387234406139279e-01 },
+    {0x7FFE, 0xB504F333F9DE6484ULL, -3.68306837879097626e-01, -9.29704293402746518e-01},
+    {0x7FFE, 0xE1C2F8B6A4D30215ULL, -9.50517975464722276e-01, 3.10669564519033048e-01 },
+    {0xFFFE, 0xB504F333F9DE6484ULL, 3.68306837879097626e-01,  -9.29704293402746518e-01},
+    {0xFFFE, 0xE1C2F8B6A4D30215ULL, 9.50517975464722276e-01,  3.10669564519033048e-01 },
+};
+
+TEST(trig_of_large_arguments_reduces_with_remainder_sign) {
+    for (size_t i = 0; i < sizeof(TRIG_BIG) / sizeof(TRIG_BIG[0]); i++) {
+        float80_reg_t x = x80(TRIG_BIG[i].se, TRIG_BIG[i].mant);
+        double s = to_double(run_op(OP_FSIN, RN, x, ONE));
+        double c = to_double(run_op(OP_FCOS, RN, x, ONE));
+        if (!close_to(s, TRIG_BIG[i].sin_ref, 1e-15) || !close_to(c, TRIG_BIG[i].cos_ref, 1e-15)) {
+            fprintf(stderr, "case %zu: sin %.17g (want %.17g) cos %.17g (want %.17g)\n", i, s, TRIG_BIG[i].sin_ref, c,
+                    TRIG_BIG[i].cos_ref);
+            ASSERT_TRUE(0);
+        }
+    }
+}
+
+// FLOG2 of a negative power of two is an operand error (FPSP slog2), not
+// the exponent.
+TEST(flog2_of_negative_power_of_two_is_operr) {
+    float80_reg_t r = run_op(OP_FLOG2, RN, x80(0xC002, 0x8000000000000000ULL), ONE); // -8
+    ASSERT_TRUE((r.exponent & 0x7FFF) == 0x7FFF && r.mantissa != 0); // NaN
+    ASSERT_TRUE(exc() & FPEXC_OPERR);
+    r = run_op(OP_FLOG2, RN, x80(0x4002, 0x8000000000000000ULL), ONE); // +8
+    assert_reg(r, 0x4000, 0xC000000000000000ULL); // 3
+}
+
+// The logarithms of a denormal: K is the unpacked exponent (FPSP slognd),
+// so log(2^-16399) is -16399 ln 2, not -16400 ln 2.
+TEST(logs_of_denormal_use_true_exponent) {
+    float80_reg_t den = x80(0x0000, 0x0000800000000000ULL); // 2^-16399
+    double ln = to_double(run_op(OP_FLOGN, RN, den, ONE));
+    double l2 = to_double(run_op(OP_FLOG2, RN, den, ONE));
+    double l10 = to_double(run_op(OP_FLOG10, RN, den, ONE));
+    ASSERT_TRUE(close_to(ln, -11366.92061400254313, 1e-9));
+    ASSERT_TRUE(close_to(l2, -16399.0, 1e-9));
+    ASSERT_TRUE(close_to(l10, -4936.5908988936276205, 1e-9));
+}
+
+// FMOVE.L/W/B of a signalling NaN sets SNAN (not OPERR) and stores the top
+// bits with the quiet bit set; a quiet NaN keeps OPERR (881UM 6.1.2,
+// Table 6-2).
+TEST(integer_store_of_snan_sets_snan_and_quiets) {
+    float80_reg_t snan = x80(0x7FFF, 0x8000000000001234ULL);
+    ASSERT_EQ_INT((int)0xC0000000u, (int)store_fp1(0, RN, snan)); // .L
+    ASSERT_EQ_INT((int)FPEXC_SNAN, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+    store_fp1(4, RN, snan); // .W
+    ASSERT_EQ_INT(0xC000, (int)(memory_read_uint32(DATA_ADDR) >> 16));
+    ASSERT_EQ_INT((int)FPEXC_SNAN, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+    store_fp1(6, RN, snan); // .B
+    ASSERT_EQ_INT(0xC0, (int)(memory_read_uint32(DATA_ADDR) >> 24));
+    ASSERT_EQ_INT((int)FPEXC_SNAN, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+    float80_reg_t qnan = x80(0x7FFF, 0xC000000000001234ULL);
+    ASSERT_EQ_INT((int)0xC0000000u, (int)store_fp1(0, RN, qnan));
+    ASSERT_EQ_INT((int)FPEXC_OPERR, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+}
+
+// Overflow of FETOX/FTWOTOX/FTENTOX/FSINH/FCOSH sets OVFL and INEX2 alike
+// (FPSP t_ovfl): +inf in RN, the largest finite number in RZ.
+TEST(exp_family_overflow_sets_ovfl_and_inex2) {
+    static const struct {
+        unsigned op;
+        uint16_t se;
+        uint64_t mant;
+    } cases[] = {
+        {OP_FETOX,   0x400D, 0xB27D000000000000ULL},
+        {OP_FTWOTOX, 0x400E, 0x8100000000000000ULL},
+        {OP_FTENTOX, 0x400E, 0x8100000000000000ULL},
+        {OP_FSINH,   0x400E, 0x8100000000000000ULL},
+        {OP_FCOSH,   0x400E, 0x8100000000000000ULL},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float80_reg_t x = x80(cases[i].se, cases[i].mant);
+        float80_reg_t r = run_op(cases[i].op, RN, x, ONE);
+        assert_reg(r, 0x7FFF, 0);
+        ASSERT_EQ_INT((int)(FPEXC_OVFL | FPEXC_INEX2), (int)(exc() & (FPEXC_OVFL | FPEXC_INEX2 | FPEXC_UNFL)));
+        r = run_op(cases[i].op, RZ, x, ONE);
+        assert_reg(r, 0x7FFE, 0xFFFFFFFFFFFFFFFFULL);
+        ASSERT_EQ_INT((int)(FPEXC_OVFL | FPEXC_INEX2), (int)(exc() & (FPEXC_OVFL | FPEXC_INEX2 | FPEXC_UNFL)));
+    }
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -635,6 +761,11 @@ int main(void) {
     RUN(fdiv_final_remainder_bit_is_sticky);
     RUN(fdiv_wide_divisor_is_correctly_rounded);
     RUN(frame_displays_unnormals_and_rounds_without_touching_fpsr);
+    RUN(trig_of_large_arguments_reduces_with_remainder_sign);
+    RUN(flog2_of_negative_power_of_two_is_operr);
+    RUN(logs_of_denormal_use_true_exponent);
+    RUN(integer_store_of_snan_sets_snan_and_quiets);
+    RUN(exp_family_overflow_sets_ovfl_and_inex2);
 
     test_harness_destroy(ctx);
     printf("[fpu_hw] all tests passed\n");

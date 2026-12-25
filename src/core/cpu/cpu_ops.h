@@ -1859,7 +1859,9 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 
 // --- BKPT: Software Breakpoint (generate BKPT trap = vector 4 illegal instruction) ---
 // Push the opcode's own address, not the advanced pc.
-#define OP_BKPT_DATA OP(EXC_ILLEGAL())
+// Not illegal_instruction(): BKPT is a group-2 exception (part of the
+// instruction's execution), so a traced BKPT is still traced.
+#define OP_BKPT_DATA OP(exception(cpu, M68K_VEC_ILLEGAL, cpu->instruction_pc, GET_SR()))
 
 // --- MOVE CCR,<ea>: read CCR into EA as a word (not privileged on 68010+) ---
 #define OP_MOVE_B_CCR_EA OP(VALID_EA(ea_data &ea_alterable); STORE_EA(16, READ_CCR()))
@@ -1881,42 +1883,17 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         }                                                                                                              \
     })
 
-// --- MMU branch conditionals: stub as not-taken (MMU conditions always false) ---
-#define OP_PBCC_W OP(PC += 2) // skip branch displacement, never branch
-#define OP_PBCC_L OP(PC += 4) // skip long branch displacement, never branch
-
-// --- MMU PSAVE / PRESTORE: save/restore PMMU internal state ---
+// --- PBcc, PSAVE, PRESTORE: MC68851 instructions the MC68030 does not have ---
 //
-// On real MC68030 hardware PSAVE/PRESTORE are not supported (they F-trap);
-// they are MC68851 PMMU instructions that survived into the shared CpID=0
-// opcode space. Most 68030 OSes (including A/UX 3.0.1) save/restore the
-// externally-visible MMU registers (TC, SRP, CRP, TT0, TT1) via PMOVE and
-// never execute PSAVE/PRESTORE on the 030. Implementing them as no-ops
-// used to work but creates a silent correctness hazard the moment any
-// code path does reach them.
-//
-// Since the emulator's MMU is always in a synchronous idle state between
-// instructions (no mid-table-walk abort to preserve), PSAVE writes a 4-byte
-// null-idle frame (V=0, LEN=0) — the MC68851 "null frame" format — and
-// PRESTORE reads it back and drops it. Both address EAs are fully updated
-// for predecrement/postincrement per the real instructions' operand modes.
-//
-// EA modes accepted:
-//   PSAVE:    control alterable + predecrement   ((ea_control|ea_min_an) & ea_alterable)
-//   PRESTORE: control            + postincrement   (ea_control|ea_an_plus)
-#define OP_PSAVE_EA                                                                                                    \
-    OP(SUPER({                                                                                                         \
-        VALID_EA((ea_control | ea_min_an) & ea_alterable);                                                             \
-        uint32_t ea_ = GET_EA;                                                                                         \
-        WRITE32(ea_, 0);                                                                                               \
-    }))
-
-#define OP_PRESTORE_EA                                                                                                 \
-    OP(SUPER({                                                                                                         \
-        VALID_EA(ea_control | ea_an_plus);                                                                             \
-        uint32_t ea_ = GET_EA;                                                                                         \
-        (void)READ32(ea_);                                                                                             \
-    }))
+// They share the CpID=0 opcode space with the 68030's own MMU instructions,
+// but the 68030 takes the F-line exception for them (MC68030UM 9.6, like
+// PScc/PDBcc/PTRAPcc and PVALID/PFLUSHR/PFLUSHS), and an OS tells a 68030
+// from a 68020 + 68851 by that trap.  cpu_68020.c binds the real MC68851
+// versions when an 851 is fitted.
+#define OP_PBCC_W      OP(EXC_FTRAP())
+#define OP_PBCC_L      OP(EXC_FTRAP())
+#define OP_PSAVE_EA    OP(EXC_FTRAP())
+#define OP_PRESTORE_EA OP(EXC_FTRAP())
 
 // --- CpID=0 type=0: 68030 MMU general instruction (PMOVE/PFLUSH/PTEST/PLOAD) ---
 // Decodes the extension word to determine the specific MMU operation.
@@ -1984,28 +1961,22 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         }                                                                                                              \
     })
 
-// FScc/FDBcc/FTRAPcc (type=1)
+// FScc/FDBcc/FTRAPcc (type=1).  Mode 1 is FDBcc, mode 7 with register 2-4
+// FTRAPcc; mode 7 with register 5-7 is no encoding of either (FScc has no
+// PC-relative or immediate destination), so it takes the F-line exception.
+// fpu_conditional_begin is the shared front of the four conditionals.
 #undef OP_FPU_SCCDBCC
 #define OP_FPU_SCCDBCC                                                                                                 \
     OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
+        unsigned mode_ = (opcode >> 3) & 7;                                                                            \
+        unsigned reg_ = opcode & 7;                                                                                    \
+        if (!cpu->fpu || (mode_ == 7 && reg_ >= 5)) {                                                                  \
             EXC_FTRAP();                                                                                               \
         } else {                                                                                                       \
-            fpu_state_t *fpu_ = (fpu_state_t *)cpu->fpu;                                                               \
-            fpu_->initialized = true;                                                                                  \
-            unsigned mode_ = (opcode >> 3) & 7;                                                                        \
-            unsigned reg_ = opcode & 7;                                                                                \
             uint16_t ext_ = FETCH16();                                                                                 \
-            unsigned cond_ = ext_ & 0x3F;                                                                              \
-            fpu_->fpiar = cpu->instruction_pc;                                                                         \
-            bool bsun_ = (cond_ & 0x10) && (fpu_->fpsr & FPCC_NAN);                                                    \
-            bool cc_ = fpu_test_condition(fpu_, cond_);                                                                \
-            /* BSUN raised by THIS predicate (non-aware, NAN set) with BSUN enabled:                                   \
-             * the exception replaces the operation, as in FBcc.  Nothing else a                                       \
-             * conditional can raise, so stale enabled EXC bits do not trap. */                                        \
-            if (bsun_ && (fpu_->fpcr & FPEXC_BSUN)) {                                                                  \
-                fpu_->fpsr |= FPACC_IOP;                                                                               \
-                fpu_check_exceptions(cpu, fpu_);                                                                       \
+            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, opcode, ext_ & 0x3F);                        \
+            if (cc_ < 0) {                                                                                             \
+                /* the instruction ended in an exception */                                                            \
             } else if (mode_ == 1) {                                                                                   \
                 /* FDBcc: decrement Dn, branch if !cc && Dn != -1 */                                                   \
                 int16_t disp_ = (int16_t)FETCH16();                                                                    \
@@ -2030,58 +2001,23 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
         }                                                                                                              \
     })
 
-// FBcc.W: branch on FPU condition with 16-bit displacement
-#undef OP_FBCC_W_DISPLACEMENT
-#define OP_FBCC_W_DISPLACEMENT                                                                                         \
+// FBcc.W / FBcc.L: branch on FPU condition; the displacement is relative to
+// the first extension word (instruction + 2) in both sizes.
+#define FBCC_BODY(disp_type, fetch)                                                                                    \
     OP({                                                                                                               \
         if (!cpu->fpu) {                                                                                               \
             EXC_FTRAP();                                                                                               \
         } else {                                                                                                       \
-            fpu_state_t *fpu_ = (fpu_state_t *)cpu->fpu;                                                               \
-            fpu_->initialized = true;                                                                                  \
-            int16_t disp_ = (int16_t)FETCH16();                                                                        \
-            unsigned cond_ = opcode & 0x3F;                                                                            \
-            fpu_->fpiar = cpu->instruction_pc;                                                                         \
-            /* Pre-instruction exception check (MC68882UM §6.1.4) */                                                  \
-            if (fpu_pre_instruction_check(cpu, fpu_, true))                                                            \
-                break;                                                                                                 \
-            /* BSUN raised by THIS predicate (non-aware, NAN set) and enabled: the  */                                 \
-            /* exception replaces the branch; a stale BSUN bit does not re-trap.    */                                 \
-            bool bsun_ = (cond_ & 0x10) && (fpu_->fpsr & FPCC_NAN);                                                    \
-            bool cc_ = fpu_test_condition(fpu_, cond_);                                                                \
-            if (bsun_ && (fpu_->fpcr & FPEXC_BSUN)) {                                                                  \
-                fpu_->fpsr |= FPACC_IOP;                                                                               \
-                fpu_check_exceptions(cpu, fpu_);                                                                       \
-            } else if (cc_) {                                                                                          \
+            disp_type disp_ = (disp_type)fetch;                                                                        \
+            int cc_ = fpu_conditional_begin(cpu, (fpu_state_t *)cpu->fpu, opcode, opcode & 0x3F);                      \
+            if (cc_ > 0)                                                                                               \
                 PC = cpu->instruction_pc + 2 + (int32_t)disp_;                                                         \
-            }                                                                                                          \
         }                                                                                                              \
     })
-
-// FBcc.L: branch on FPU condition with 32-bit displacement
+#undef OP_FBCC_W_DISPLACEMENT
+#define OP_FBCC_W_DISPLACEMENT FBCC_BODY(int16_t, FETCH16())
 #undef OP_FBCC_L_DISPLACEMENT
-#define OP_FBCC_L_DISPLACEMENT                                                                                         \
-    OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
-            EXC_FTRAP();                                                                                               \
-        } else {                                                                                                       \
-            fpu_state_t *fpu_ = (fpu_state_t *)cpu->fpu;                                                               \
-            fpu_->initialized = true;                                                                                  \
-            int32_t disp_ = (int32_t)FETCH32();                                                                        \
-            unsigned cond_ = opcode & 0x3F;                                                                            \
-            fpu_->fpiar = cpu->instruction_pc;                                                                         \
-            /* BSUN raised by THIS predicate (non-aware, NAN set) and enabled: the  */                                 \
-            /* exception replaces the branch; a stale BSUN bit does not re-trap.    */                                 \
-            bool bsun_ = (cond_ & 0x10) && (fpu_->fpsr & FPCC_NAN);                                                    \
-            bool cc_ = fpu_test_condition(fpu_, cond_);                                                                \
-            if (bsun_ && (fpu_->fpcr & FPEXC_BSUN)) {                                                                  \
-                fpu_->fpsr |= FPACC_IOP;                                                                               \
-                fpu_check_exceptions(cpu, fpu_);                                                                       \
-            } else if (cc_) {                                                                                          \
-                PC = cpu->instruction_pc + 2 + disp_;                                                                  \
-            }                                                                                                          \
-        }                                                                                                              \
-    })
+#define OP_FBCC_L_DISPLACEMENT FBCC_BODY(int32_t, FETCH32())
 
 // The FPU frame functions FSAVE/FRESTORE are written against, and the size of
 // the frame a -(An) FSAVE pushes: the 6888x frames here; cpu_68040.c binds the
@@ -2092,11 +2028,17 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define FPU_FSAVE_PREDEC_SIZE(fpu) ((fpu)->initialized ? (4 + FSAVE_IDLE_SIZE) : 4)
 #endif
 
-// FSAVE: write idle or null state frame (supervisor only)
+// The opcode's EA field is one of `modes`.  An FSAVE/FRESTORE with any other
+// mode is no encoding: the F-line exception, taken before the privilege check
+// (as the generic cpSAVE/cpRESTORE arm of OP_FTRAP does).
+#define FPU_EA_OK(modes) (((modes) & (1u << (EA_MODE + (EA_MODE == 7 ? EA_REG : 0)))) != 0)
+
+// FSAVE: write idle or null state frame (supervisor only); control alterable
+// or predecrement EA
 #undef OP_FSAVE_EA
 #define OP_FSAVE_EA                                                                                                    \
     OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
+        if (!cpu->fpu || !FPU_EA_OK((ea_control & ea_alterable) | ea_min_an)) {                                        \
             EXC_FTRAP();                                                                                               \
         } else                                                                                                         \
             SUPER({                                                                                                    \
@@ -2122,11 +2064,12 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             })                                                                                                         \
     })
 
-// FRESTORE: restore FPU state from frame (supervisor only)
+// FRESTORE: restore FPU state from frame (supervisor only); control or
+// postincrement EA
 #undef OP_FRESTORE_EA
 #define OP_FRESTORE_EA                                                                                                 \
     OP({                                                                                                               \
-        if (!cpu->fpu) {                                                                                               \
+        if (!cpu->fpu || !FPU_EA_OK(ea_control | ea_an_plus)) {                                                        \
             EXC_FTRAP();                                                                                               \
         } else                                                                                                         \
             SUPER({                                                                                                    \

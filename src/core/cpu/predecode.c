@@ -84,7 +84,12 @@ bool predecode_enabled(void) {
 
 void predecode_set_enabled(bool on) {
     g_pd_enabled = on;
-    memset(g_pd_tcache, 0, sizeof(g_pd_tcache)); // a disabled pool hands out no blocks
+    // A disabled pool hands out no blocks and holds none: detaching them also
+    // unmarks their code pages, so stores there stop taking the invalidation
+    // path while the switch core runs (an honest A/B comparison).
+    if (!on)
+        predecode_reset();
+    memset(g_pd_tcache, 0, sizeof(g_pd_tcache));
 }
 
 int predecode_elide_level(void) {

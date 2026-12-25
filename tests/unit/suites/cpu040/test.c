@@ -162,18 +162,19 @@ TEST(move16_pair_postinc) {
     ASSERT_EQ_INT((int)cpu->pc, (int)(CODE_ADDR + 4));
 }
 
-TEST(move16_pair_same_register_double_increment) {
+TEST(move16_pair_same_register_single_increment) {
     cpu_t *cpu = test_get_cpu(test_get_active_context());
     make_68040(cpu);
     reset_cpu_state(cpu);
     fill_line(DATA_SRC, 0xA0);
     cpu->a[4] = DATA_SRC;
-    // MOVE16 (A4)+,(A4)+: both post-increments apply (net +32)
+    // MOVE16 (A4)+,(A4)+: the line is copied over itself and A4 is
+    // incremented once (MC68040UM instruction summary, MOVE16 note)
     uint16_t code[] = {(uint16_t)(0xF620 | 4), (uint16_t)(0x8000 | (4 << 12))};
     write_words(CODE_ADDR, code, 2);
     run_n(cpu, 1);
     ASSERT_TRUE(line_matches(DATA_SRC, 0xA0)); // copy onto itself
-    ASSERT_EQ_INT((int)cpu->a[4], (int)(DATA_SRC + 32));
+    ASSERT_EQ_INT((int)cpu->a[4], (int)(DATA_SRC + 16));
 }
 
 // ============================================================================
@@ -523,7 +524,7 @@ int main(void) {
     RUN(move16_an_to_abs_no_increment);
     RUN(move16_abs_to_an_no_increment);
     RUN(move16_pair_postinc);
-    RUN(move16_pair_same_register_double_increment);
+    RUN(move16_pair_same_register_single_increment);
     RUN(movec_040_register_set_roundtrip);
     RUN(movec_tc_enable_bit_tracks_mmu_state);
     RUN(movec_caar_illegal_on_040);

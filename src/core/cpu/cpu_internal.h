@@ -3,9 +3,10 @@
 
 // cpu_internal.h
 // CPU struct definition and shared helper functions for decoder instantiation.
-// Included by cpu.c (lifecycle), cpu_68000.c (68000 decoder), and future
-// cpu_68030.c (68030 decoder). All helpers are static inline to ensure
-// inlining within each translation unit.
+// Included by cpu.c (lifecycle), the four decoders (cpu_68000.c,
+// cpu_68020.c, cpu_68030.c, cpu_68040.c), the FPU and the sprint/predecode
+// headers. All helpers are static inline to ensure inlining within each
+// translation unit.
 
 #ifndef CPU_INTERNAL_H
 #define CPU_INTERNAL_H
@@ -374,11 +375,10 @@ static __attribute__((noinline)) uint32_t calculate_ea_slow(cpu_t *restrict cpu,
         break;
     }
     // Modes 0/1 (register direct) have no address; the read/write helpers
-    // dispatch them before getting here.  A caller that skips validation
-    // (cpu_pmmu_general's PMOVE with a Dn/An operand) lands its access at the
-    // top of the address space rather than on the vector table at 0, which is
-    // why this is not the mode-7 default's 0.  Kept as-is: neither value is
-    // what hardware does (it would trap), and changing it moves stray writes.
+    // dispatch them before getting here, and a caller that computes an
+    // address directly must validate the mode first.  One that does not lands
+    // its access at the top of the address space rather than on the vector
+    // table at 0, which is why this is not the mode-7 default's 0.
     return (uint32_t)-1;
 }
 
@@ -433,6 +433,11 @@ static inline __attribute__((always_inline)) uint32_t calculate_ea(cpu_t *restri
 // Only the 68000 core's own translation unit compiles the check
 // unconditionally; the shared units (fpu.c, cpu.c) test the model, since the
 // same helpers serve every core there.
+// Set by the raisers of the exceptions of an instruction that was not
+// executed (illegal, line A, line F, privilege violation, FPU pre-instruction):
+// such an instruction is not traced.  Cleared at the start of a traced sprint
+// (cpu_sprint.h, which explains the rule).
+extern bool g_trace_cancel;
 extern uint32_t g_m68k_fault_regs[16]; // the 68000 register file at an address error
 extern uint8_t g_m68k_fault_ccr;
 #if defined(CPU_DECODER_IS_68030)
@@ -1059,6 +1064,8 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
     //       RTS/RTD's pop (SP = addr; the op went on to SP += 4 and jumped to
     //       the fill value, which the decoders never execute: the fault ends
     //       the sprint before the next instruction);
+    //       RTR's two pops (the CCR word at SP = addr, or the PC long at
+    //       SP = addr - 2; the retried RTR rewrites the CCR);
     //       LINK's push (SP = addr + 4 after the push's own rollback; the op
     //       then set An = SP and added the displacement);
     //       UNLK's pop (An = addr, read before SP moves; the op then set
@@ -1082,6 +1089,9 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
         if (op == 0x4E75u || op == 0x4E74u) { // RTS / RTD
             if (snap[15] == fault_addr)
                 cpu->a[7] = fault_addr;
+        } else if (op == 0x4E77u) { // RTR: CCR word, then PC long
+            if (snap[15] == fault_addr)
+                cpu->a[7] = g_bus_fault_size == 4 ? fault_addr - 2 : fault_addr;
         } else if ((op & 0xFFF8u) == 0x4E58u) { // UNLK An
             if (r != 7 && snap[8 + r] == fault_addr) {
                 cpu->a[r] = fault_addr;
@@ -1279,6 +1289,37 @@ static inline void m68k_bus_error_latch_settle(cpu_t *restrict cpu, uint32_t *in
     }
 }
 
+// The three stack pointers. The active one lives in A7 and its register
+// holds a stale copy until the next mode change (write_sr, exception entry);
+// the other two live in their registers. USP is active in user mode, ISP
+// (cpu->ssp) in supervisor mode with M = 0, MSP with M = 1. Every reader
+// and writer of a stack pointer by name (MOVEC, the debugger) goes through
+// these two, so none of them sees or writes the stale copy.
+typedef enum { CPU_SP_USP, CPU_SP_ISP, CPU_SP_MSP } cpu_sp_t;
+
+static inline bool cpu_sp_is_active(const cpu_t *cpu, cpu_sp_t which) {
+    if (which == CPU_SP_USP)
+        return !cpu->supervisor;
+    return cpu->supervisor && (which == CPU_SP_MSP) == (cpu->m != 0);
+}
+
+static inline uint32_t cpu_sp_read(const cpu_t *cpu, cpu_sp_t which) {
+    if (cpu_sp_is_active(cpu, which))
+        return cpu->a[7];
+    return which == CPU_SP_USP ? cpu->usp : which == CPU_SP_MSP ? cpu->msp : cpu->ssp;
+}
+
+static inline void cpu_sp_write(cpu_t *cpu, cpu_sp_t which, uint32_t val) {
+    if (cpu_sp_is_active(cpu, which))
+        cpu->a[7] = val;
+    else if (which == CPU_SP_USP)
+        cpu->usp = val;
+    else if (which == CPU_SP_MSP)
+        cpu->msp = val;
+    else
+        cpu->ssp = val;
+}
+
 static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     bool new_s = (sr >> 13) & 1;
 
@@ -1395,6 +1436,7 @@ static inline void trapv(cpu_t *restrict cpu) {
 }
 static inline void privilege_violation(cpu_t *restrict cpu) {
     // MC68030UM 8.1.6: the saved PC is the first word of the violating instruction.
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_PRIV, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 static inline void trap(cpu_t *restrict cpu, int trap_num) {
@@ -1402,6 +1444,7 @@ static inline void trap(cpu_t *restrict cpu, int trap_num) {
 }
 static inline void a_trap(cpu_t *restrict cpu) {
     // MC68030UM 8.1.5: the saved PC is the address of the unimplemented instruction.
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_LINEA, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 // MC68000 code-fetch bus error: the prefetch that faulted left the PC advanced
@@ -1521,6 +1564,7 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
         return;
     }
     // MC68030UM 8.1.5: the saved PC is the address of the F-line instruction.
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_LINEF, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 
@@ -1576,6 +1620,7 @@ static inline void skip_ea_extension_words(cpu_t *restrict cpu, int mode, int re
 // Raise illegal instruction exception (vector 4).
 // Stacked PC points to the first word of the illegal instruction (per M68000 PRM).
 static inline void illegal_instruction(cpu_t *restrict cpu) {
+    g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_ILLEGAL, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 

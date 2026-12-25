@@ -281,7 +281,7 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
     for (int level = 0; level < 4; level++) {
         uint32_t index_bits = ti[level];
         if (index_bits == 0)
-            continue; // skip empty levels
+            break; // the first zero TIx field ends the tree (MC68030UM 9.7.2)
 
         // index_bits is from a 4-bit TC field so it's in [0, 15] — well clear
         // of the `1u << 32` UB threshold. Defensive guard so a future widening

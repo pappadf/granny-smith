@@ -115,6 +115,82 @@ static void detach_mmu(cpu_t *cpu, mmu_state_t *mmu) {
 }
 
 // ============================================================================
+// Trace (MC68030UM 8.1.7, Table 8-5): T1 when the instruction begins decides;
+// a forced exception is processed first and the trace follows it; an
+// instruction that was not executed is not traced.
+// ============================================================================
+
+// Run one traced instruction (SR = $A700: T1, S, mask 7)
+static void run_traced(cpu_t *cpu, const uint16_t *code, int n) {
+    write_words(CODE_ADDR, code, n);
+    g_bus_error_instr_ptr = NULL; // the last sprint's counter is gone; T1 ends "the sprint"
+    cpu_set_sr(cpu, 0xA700);
+    run_n(cpu, 1);
+}
+
+TEST(trace_follows_a_forced_trap) {
+    cpu_t *cpu = make_68020();
+    uint16_t code[] = {0x4E40}; // TRAP #0
+    run_traced(cpu, code, 1);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc); // the trace handler runs first
+    // Trace frame (format $2) on top: the trap handler's entry PC and SR
+    ASSERT_EQ_INT(2, (int)frame_format(cpu));
+    ASSERT_EQ_INT(9, (int)frame_vector(cpu));
+    ASSERT_EQ_INT(0x2700, (int)memory_read_uint16(cpu->a[7]));
+    ASSERT_EQ_INT((int)VEC(32), (int)memory_read_uint32(cpu->a[7] + 2));
+    ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(cpu->a[7] + 8));
+    // Below it the trap's own format $0 frame: SR with T1, PC after the TRAP
+    uint32_t trap_frame = cpu->a[7] + 12;
+    ASSERT_EQ_INT(0xA700, (int)memory_read_uint16(trap_frame));
+    ASSERT_EQ_INT((int)(CODE_ADDR + 2), (int)memory_read_uint32(trap_frame + 2));
+    ASSERT_EQ_INT(32, (int)((memory_read_uint16(trap_frame + 6) & 0xFFFu) / 4u));
+    ASSERT_EQ_INT((int)(STACK_TOP - 20), (int)cpu->a[7]);
+}
+
+TEST(trace_taken_after_an_sr_write_that_clears_t1) {
+    cpu_t *cpu = make_68020();
+    uint16_t code[] = {0x027C, 0x7FFF}; // ANDI #$7FFF,SR
+    run_traced(cpu, code, 2);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc);
+    ASSERT_EQ_INT(9, (int)frame_vector(cpu));
+    ASSERT_EQ_INT(0x2700, (int)memory_read_uint16(cpu->a[7]));
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)memory_read_uint32(cpu->a[7] + 2));
+}
+
+TEST(traced_stop_traces_and_does_not_stop) {
+    cpu_t *cpu = make_68020();
+    uint16_t code[] = {0x4E72, 0x2700}; // STOP #$2700
+    run_traced(cpu, code, 2);
+    ASSERT_EQ_INT(0, (int)cpu->stopped);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)memory_read_uint32(cpu->a[7] + 2));
+}
+
+TEST(instructions_not_executed_are_not_traced) {
+    cpu_t *cpu = make_68020();
+    uint16_t illegal[] = {0x4AFC};
+    run_traced(cpu, illegal, 1);
+    ASSERT_EQ_INT((int)VEC(4), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(STACK_TOP - 8), (int)cpu->a[7]);
+    cpu = make_68020();
+    uint16_t aline[] = {0xA000};
+    run_traced(cpu, aline, 1);
+    ASSERT_EQ_INT((int)VEC(10), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(STACK_TOP - 8), (int)cpu->a[7]);
+}
+
+TEST(the_68000_traces_too) {
+    cpu_t *cpu = make_68020();
+    cpu->cpu_model = CPU_MODEL_68000;
+    uint16_t code[] = {0x4E71}; // NOP
+    run_traced(cpu, code, 1);
+    ASSERT_EQ_INT((int)VEC(9), (int)cpu->pc);
+    ASSERT_EQ_INT((int)(STACK_TOP - 6), (int)cpu->a[7]); // 68000 frame: SR + PC
+    ASSERT_EQ_INT((int)(CODE_ADDR + 2), (int)memory_read_uint32(cpu->a[7] + 2));
+    cpu->cpu_model = CPU_MODEL_68020;
+}
+
+// ============================================================================
 // The 68020 itself
 // ============================================================================
 
@@ -125,6 +201,78 @@ TEST(cacr_stores_only_e_and_f) {
     write_words(CODE_ADDR, code, 4);
     run_n(cpu, 2);
     ASSERT_EQ_INT((int)cpu->d[1], 3); // C and CE read back zero, bits 31:4 reserved
+}
+
+// The stack pointers by name read and write the live A7 for the active one
+// (selected by S and M), the register for the others.
+TEST(stack_pointer_accessors_follow_s_and_m) {
+    cpu_t *cpu = make_68020();
+    cpu->ssp = 0x1111; // stale copy of the active ISP
+    cpu->msp = 0x3000;
+    ASSERT_EQ_INT((int)STACK_TOP, (int)cpu_get_ssp(cpu));
+    ASSERT_EQ_INT((int)(STACK_TOP - 0x400), (int)cpu_get_usp(cpu));
+    ASSERT_EQ_INT(0x3000, (int)cpu_get_msp(cpu));
+    cpu_set_ssp(cpu, 0x5000);
+    ASSERT_EQ_INT(0x5000, (int)cpu->a[7]);
+    cpu_set_usp(cpu, 0x4000);
+    ASSERT_EQ_INT(0x4000, (int)cpu->usp);
+    ASSERT_EQ_INT(0x5000, (int)cpu->a[7]);
+    cpu_set_sr(cpu, 0x3700); // M = 1: the MSP becomes A7, the ISP is stored
+    ASSERT_EQ_INT(0x3000, (int)cpu->a[7]);
+    ASSERT_EQ_INT(0x5000, (int)cpu_get_ssp(cpu));
+    cpu_set_msp(cpu, 0x3100);
+    ASSERT_EQ_INT(0x3100, (int)cpu->a[7]);
+    // MOVEC MSP,D0 / MOVEC ISP,D1 agree with the accessors
+    uint16_t code[] = {0x4E7A, 0x0803, 0x4E7A, 0x1804};
+    write_words(CODE_ADDR, code, 4);
+    run_n(cpu, 2);
+    ASSERT_EQ_INT(0x3100, (int)cpu->d[0]);
+    ASSERT_EQ_INT(0x5000, (int)cpu->d[1]);
+    cpu_set_sr(cpu, 0x0000); // user mode: A7 is the USP
+    ASSERT_EQ_INT(0x4000, (int)cpu_get_usp(cpu));
+    ASSERT_EQ_INT(0x3100, (int)cpu_get_msp(cpu));
+    cpu_set_usp(cpu, 0x4100);
+    ASSERT_EQ_INT(0x4100, (int)cpu->a[7]);
+    cpu_set_sr(cpu, 0x2700);
+}
+
+// The 68030 implements a subset of the MC68851's instructions: the rest take
+// the F-line exception (MC68030UM 9.6), with the PC at the instruction.
+TEST(the_68030_traps_mc68851_only_encodings) {
+    static const uint16_t codes[][3] = {
+        {0xF028, 0x4400, 0x0008}, // PMOVE (8,A0),DRP
+        {0xF080, 0x0010, 0x4E71}, // PBBS.W
+        {0xF127, 0x4E71, 0x4E71}, // PSAVE -(A7)
+        {0xF000, 0x4000, 0x4E71}, // PMOVE D0,TC: register operand
+        {0xF000, 0xA000, 0x4E71}, // op class 5 (PFLUSHR)
+    };
+    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        cpu_t *cpu = make_68020();
+        cpu->cpu_model = CPU_MODEL_68030;
+        write_words(CODE_ADDR, codes[i], 3);
+        run_n(cpu, 1);
+        ASSERT_EQ_INT((int)VEC(11), (int)cpu->pc);
+        ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(cpu->a[7] + 2));
+        cpu->cpu_model = CPU_MODEL_68020;
+    }
+}
+
+// The TC consistency check adds the TIx fields up to the first zero one:
+// TIB = 0 makes a stale TIC irrelevant (MC68030UM 9.7.2).
+TEST(the_68030_tc_check_stops_at_the_first_zero_tix) {
+    cpu_t *cpu = make_68020();
+    cpu->cpu_model = CPU_MODEL_68030;
+    mmu_state_t *mmu = attach_mmu(cpu, MMU_PMMU_68030);
+    // E, PS = 12, IS = 8, TIA = 12, TIB = 0, TIC = 5 (ignored), TID = 0
+    memory_write_uint32(DATA_ADDR, 0x80C8C050u);
+    cpu->a[0] = DATA_ADDR;
+    uint16_t code[] = {0xF010, 0x4000}; // PMOVE (A0),TC
+    write_words(CODE_ADDR, code, 2);
+    run_n(cpu, 1);
+    ASSERT_TRUE(mmu->enabled); // no configuration exception
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)cpu->pc);
+    detach_mmu(cpu, mmu);
+    cpu->cpu_model = CPU_MODEL_68020;
 }
 
 TEST(movec_has_caar_but_no_mmu_registers) {
@@ -518,6 +666,14 @@ int main(void) {
     }
 
     RUN(cacr_stores_only_e_and_f);
+    RUN(trace_follows_a_forced_trap);
+    RUN(trace_taken_after_an_sr_write_that_clears_t1);
+    RUN(traced_stop_traces_and_does_not_stop);
+    RUN(instructions_not_executed_are_not_traced);
+    RUN(the_68000_traces_too);
+    RUN(stack_pointer_accessors_follow_s_and_m);
+    RUN(the_68030_traps_mc68851_only_encodings);
+    RUN(the_68030_tc_check_stops_at_the_first_zero_tix);
     RUN(movec_has_caar_but_no_mmu_registers);
     RUN(callm_rtm_type0_roundtrip);
     RUN(callm_type1_and_bad_rtm_frame_take_format_error);

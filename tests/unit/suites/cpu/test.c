@@ -261,9 +261,6 @@ static const uint8_t *decode_test(const uint8_t *ptr, test_case_t *test) {
 // Test memory buffer for full 24-bit address space
 static uint8_t *test_memory_buffer = NULL;
 
-// True when CPU_TEST_MODEL=68030 points the vectors at the 68030 core.
-static bool g_test_model_is_68030 = false;
-
 // CPU_TEST_EXCEPTIONS=1: replay the exception-taking tests too.
 static bool g_test_exceptions = false;
 
@@ -661,10 +658,10 @@ static int run_test_file(const char *filepath, test_context_t *ctx, test_stats_t
             continue;
         }
 
-        // The vectors were generated for a 68000 and do not model the trace
-        // exception a T1-flagged instruction takes on a 68030 (the 68030
-        // core delivers it, the 68000 core does not): skip them there.
-        if (g_test_model_is_68030 && (test.initial.sr & 0x8000)) {
+        // The vectors stop at the end of the instruction's own processing and
+        // never contain the trace exception a T1-flagged instruction takes
+        // after it (every core delivers it): skip them.
+        if (test.initial.sr & 0x8000) {
             continue;
         }
 
@@ -799,10 +796,9 @@ TEST(cpu_single_step_tests) {
 }
 
 int main(void) {
-    // CPU_TEST_MODEL=68030 (read by the harness too): trace-flagged vectors are skipped there.
+    // CPU_TEST_MODEL=68030 is read by the harness; trace-flagged vectors are
+    // skipped on every model.
     {
-        const char *model_env = getenv("CPU_TEST_MODEL");
-        g_test_model_is_68030 = model_env && strcmp(model_env, "68030") == 0;
         const char *exc_env = getenv("CPU_TEST_EXCEPTIONS");
         g_test_exceptions = exc_env && exc_env[0] == '1';
     }

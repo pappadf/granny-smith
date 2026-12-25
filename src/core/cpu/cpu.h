@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // cpu.h
-// Public interface for Motorola 68000 CPU emulation.
+// Public interface for the Motorola 68000/68020/68030/68040 CPU emulation.
 
 #ifndef CPU_H
 #define CPU_H
@@ -28,11 +28,11 @@
 // unit in the machines we emulate: the 68000 compacts have none; the 68020
 // and 68030 Macs pair with an external 68881/68882 on the coprocessor
 // interface (a board without one sets the profile's fpu_absent), and the
-// 68040 integrates one on-chip.  This is the single source of truth the machine capability
-// probe derives `fpu` from.  Implemented in cpu.c as an explicit 68K model
-// switch (not a `>=` compare) so a non-68K cpu_model — e.g. the PPC 601 —
-// can never satisfy it and allocate a 68881-format fpu_t by accident; the
-// PPC core answers FPU presence in its own module.
+// 68040 and the PowerPC models integrate one on-chip.  This is the single
+// source of truth the machine capability probe derives `fpu` from, for 68K
+// and PowerPC machines alike.  Implemented in cpu.c as an explicit model
+// switch (not a `>=` compare); cpu_init_fpu allocates the 68881-format FPU
+// state for the 68K models only, so a PowerPC model never gets one.
 bool cpu_has_fpu(int cpu_model);
 
 // Condition Code Register (CCR) bit masks
