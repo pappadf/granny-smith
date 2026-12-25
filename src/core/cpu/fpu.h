@@ -163,6 +163,10 @@ bool fpu_check_exceptions(cpu_t *cpu, fpu_state_t *fpu);
 // always trigger the check even for UNFL without INEX2.
 bool fpu_pre_instruction_check(cpu_t *cpu, fpu_state_t *fpu, bool conditional);
 
+// The shared front of FBcc/FScc/FDBcc/FTRAPcc (see fpu.c): -1 when the
+// instruction ended in an exception, else the predicate's value
+int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, unsigned cond);
+
 // FSAVE: write state frame to memory at addr. Returns frame size in bytes.
 // MC68882 idle frame: 56 bytes payload (§6.4.2.2, Figure 6-5)
 #define FSAVE_IDLE_SIZE 0x38

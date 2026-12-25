@@ -215,14 +215,17 @@ The 7-bit opcode in the extension word selects from ~40 operations including:
 The top-level entry point for type 0 instructions:
 
 1. Pre-instruction exception check (MC68882UM §6.1.4)
-2. Clear per-operation exception status bits in FPSR
-3. Dispatch on `top3`:
-   - **0/2**: Read source operand (from FPn or EA), call `fpu_execute_op()` with 7-bit opcode
-   - **1**: FMOVECR — load ROM constant to FPd
+2. An undefined command word takes the F-line exception before anything
+   else is touched (MC68881/MC68882UM §4.7.1.7, §6.1.11): an opmode
+   outside the defined set (`fpu_opmode_defined`; on a 68881/68882 this
+   includes the 68040's FSxxx/FDxxx), and the unused class `001`
+3. Clear per-operation exception status bits in FPSR
+4. Dispatch on `top3`:
+   - **0/2**: Read source operand (from FPn or EA), call `fpu_execute_op()` with 7-bit opcode; class `010` with source specifier 7 is FMOVECR — load ROM constant to FPd
    - **3**: FMOVE FPn→memory — convert and store to EA
    - **4/5**: FMOVEM control registers
    - **6/7**: FMOVEM data registers
-4. Post-instruction exception check (for FMOVE to memory only)
+5. Post-instruction exception check (for FMOVE to memory only)
 
 FPIAR is updated only for instructions that can generate FPU exceptions (arithmetic, FMOVE, FCMP, FTST, FMOVECR). FMOVEM, FSAVE, and FRESTORE do not update FPIAR.
 
@@ -324,7 +327,7 @@ After each FPU arithmetic operation, the operation sets exception status bits in
 
 Per MC68882UM §6.1.4, before each FPU instruction (except FSAVE/FRESTORE), enabled exceptions pending from a previous operation are checked. The `pre_exc_mask` field in `fpu_state_t` tracks which exceptions have already been taken as pre-instruction exceptions, preventing re-firing after a handler acknowledges them.
 
-For conditional instructions (FBcc, FScc, FDBcc, FTRAPcc), the check always fires even for UNFL without INEX2.
+For conditional instructions (FBcc, FScc, FDBcc, FTRAPcc), the check always fires even for UNFL without INEX2. All four share one front, `fpu_conditional_begin`: the pre-instruction check, then the F-line exception for an undefined predicate ($20–$3F), then FPIAR, the predicate and a BSUN it raises with BSUN enabled. FSAVE, FRESTORE and FScc check their addressing mode first (control alterable or predecrement; control or postincrement; no mode-7 register 5–7): any other mode takes the F-line exception.
 
 ### Post-Instruction Exception Check
 
