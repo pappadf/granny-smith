@@ -1301,6 +1301,14 @@ void pdm_amic_take_core(pdm_amic_t *a, const ppc_core_t *core, const char *model
 }
 
 void pdm_amic_reset(pdm_amic_t *a) {
+    // The register file goes back to power-on, so no DMA engine is running:
+    // drop their pending events (the VBL raster keeps its cadence).
+    remove_event(a->sched, a->ev_scsi_pump);
+    remove_event(a->sched, a->ev_scc_tx_a);
+    remove_event(a->sched, a->ev_scc_tx_b);
+    remove_event(a->sched, a->ev_scc_rx_a);
+    remove_event(a->sched, a->ev_scc_rx_b);
+    remove_event(a->sched, a->ev_sndout);
     memset(a, 0, PDM_AMIC_SAVED);
     a->via2.slot_ifr = 0x7Fu; // active-low: nothing asserted, unused bits high
     a->vid_mode = 0x9Fu; // blanked + invalid mode code

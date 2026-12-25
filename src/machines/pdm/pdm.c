@@ -253,6 +253,9 @@ static void pdm_board_reset(void *self) {
     swim3_reset(a->swim3);
     pdm_hmc_reset(b->hmc);
     pdm_video_update(a->video); // blanked power-on raster follows the reset regs
+    // Drive the CPU line from the reset state, as the TNT and Gossamer resets
+    // do: a source pending before the reset must not leave it asserted.
+    pdm_amic_recompute(a);
 }
 
 static const object_life_t pdm_board_life = {.reset = pdm_board_reset};
