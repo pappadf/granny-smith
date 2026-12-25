@@ -117,7 +117,7 @@ static int full_ext_word_count(uint16_t ext) {
 static const char *format_hex_signed(int32_t v) {
     if (v >= 0)
         return tmp_buf_printf("$%X", (int)v);
-    return tmp_buf_printf("-$%X", (int)(-v));
+    return tmp_buf_printf("-$%X", 0u - (uint32_t)v); // unsigned negate: INT32_MIN has no positive int
 }
 
 // Render a 68020+ full extension word EA (mode 6 or mode 7/3).
@@ -411,8 +411,9 @@ static char *asm_movem(uint16_t opcode, uint16_t mask) {
 
     int i, j;
 
-    static char s[100] = ""; // 100 bytes should be plenty
+    static char s[100]; // 100 bytes should be plenty
     int n = 100;
+    s[0] = 0; // an empty mask prints nothing, not the previous call's list
 
     for (i = 0; i < 16; i++) {
 
