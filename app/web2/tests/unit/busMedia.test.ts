@@ -13,6 +13,7 @@ const {
   mountImage,
   deviceLabel,
   noDriveFor,
+  romInUseUnder,
 } = await import('@/bus/media');
 const { getProfile, clearProfileCache } = await import('@/bus/profile');
 
@@ -267,6 +268,20 @@ describe('bus/media: one attach helper over the core verbs', () => {
     expect(await noDriveFor('cdrom', '/x.iso')).toMatch(/no CD-ROM drive: not stored/);
     expect(await noDriveFor('hd', '/x.img')).toMatch(/takes no new hard disk: not stored/);
     expect(await noDriveFor('rom', '/x.rom')).toBeNull();
+  });
+
+  // E4-01: the running machine's ROM file (machine.config's root params).
+  it("finds the running machine's ROM under a path", async () => {
+    bridge.reply('machine.config', {
+      class: 'machine',
+      params: { rom: { path: '/opfs/images/rom/4d1f8172', path2: '' } },
+      children: [],
+    });
+    expect(await romInUseUnder(['/opfs/images/rom/4d1f8172'])).toBe('/opfs/images/rom/4d1f8172');
+    expect(await romInUseUnder(['/opfs/images'])).toBe('/opfs/images');
+    expect(await romInUseUnder(['/opfs/images/rom/other'])).toBeNull();
+    bridge.reply('machine.config', { error: 'no machine' });
+    expect(await romInUseUnder(['/opfs/images/rom/4d1f8172'])).toBeNull();
   });
 
   it("ejects with the bay's own eject, wherever the mount put it", async () => {

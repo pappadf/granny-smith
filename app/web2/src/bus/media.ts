@@ -326,7 +326,9 @@ export async function imageInUseUnder(paths: string[]): Promise<string | null> {
 export async function machineRomPaths(): Promise<string[]> {
   const cfg = await gsEval('machine.config');
   if (!isGsObject(cfg)) return [];
-  const rom = (cfg as { rom?: { path?: unknown; path2?: unknown } }).rom;
+  // The description's root: {class, params, children}; the ROM is a param.
+  type Rom = { path?: unknown; path2?: unknown };
+  const rom = (cfg as { params?: { rom?: Rom } }).params?.rom;
   return [rom?.path, rom?.path2].filter((p): p is string => typeof p === 'string' && p !== '');
 }
 
