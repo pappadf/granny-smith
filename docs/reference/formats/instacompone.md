@@ -112,7 +112,7 @@ confirmation.
 | Offset | Size | Contents |
 |---|---|---|
 | `0x0000` | 16 | File header (§2.2) |
-| `0x0010` | 72 | Unaccounted for by the extraction; undecoded (§5) |
+| `0x0010` | 112 | Not decoded; see below (§5) |
 | `0x0080` | 128 × *n* | Directory, one 128-byte entry per stored fork (§2.3) |
 | entry[0] `+0x74` | entry[0] `+0x78` | Compressed stream of the first fork (§2.4) |
 | … | … | Further streams, contiguous, in directory order |
@@ -123,8 +123,13 @@ contiguous and directory-ordered; the decoder's state block holds a
 byte-for-byte copy of the directory entry it is currently decoding; and the
 `+0x7c` checksum of the entry named "English Dialect" is exactly the value
 the Installer compares against at the end of that fork's decode (§4.4). What
-the 72 bytes between the header and the directory hold, and whether the
-`0x80` directory start is mandated or incidental, is open (§5).
+the 112 bytes between the header and the directory hold, and whether the
+`0x80` directory start is mandated or incidental, is open (§5). In the tomes
+of the Mac OS 7.6 install set (disks 6–19) those bytes have the shape of a
+directory entry's bytes `+0x10`–`+0x7F`: the 128 bytes from `0x00` read as
+one more entry, numbered 1 where the entry at `0x80` is numbered 2, with its
+name at `+0x2A` (" EM Extension" in disk 7's tome) and the header in its
+first 16 bytes (*observed*, a byte dump of each tome).
 
 ### 2.2 File header (16 bytes)
 
@@ -654,7 +659,7 @@ both on record.
    the `pos ≤ 43008 / window ≤ 32768` line; what trees exist beyond it, and
    what window sizes would select them, is unknown (§3.6).
 3. **The file header past `+0x04`** — twelve bytes of counts and sizes,
-   undecoded — and the 72 bytes between the header and the directory. Is
+   undecoded — and the 112 bytes between the header and the directory (§2.1). Is
    the directory's `0x80` offset fixed or pointed to? Where is the entry
    count stored, and how does a reader know where the directory ends?
    (§2.1, §2.2)
