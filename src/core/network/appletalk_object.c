@@ -8,6 +8,7 @@
 // the program-linking layers (adsp, ppc, aevt) install their own subtrees.
 
 #include "appletalk.h"
+#include "common.h" // GS_ARRAY_LEN
 
 #include "afp_remote.h"
 #include "appletalk_adsp.h"
@@ -21,10 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
 
 static const class_desc_t atalk_class;
 static const class_desc_t atalk_stats_class;
@@ -235,7 +232,7 @@ static const member_t atalk_stats_members[] = {
 static const class_desc_t atalk_stats_class = {
     .name = "atalk_stats",
     .members = atalk_stats_members,
-    .n_members = ARRAY_LEN(atalk_stats_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_stats_members),
 };
 
 // --- appletalk.nbp ---------------------------------------------------------
@@ -290,7 +287,7 @@ static const member_t atalk_nbp_entry_members[] = {
 static const class_desc_t atalk_nbp_entry_class = {
     .name = "atalk_nbp_entry",
     .members = atalk_nbp_entry_members,
-    .n_members = ARRAY_LEN(atalk_nbp_entry_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_nbp_entry_members),
 };
 
 static struct object *atalk_nbp_get(struct object *self, int index) {
@@ -323,7 +320,7 @@ static const member_t atalk_nbp_collection_members[] = {
 static const class_desc_t atalk_nbp_collection_class = {
     .name = "atalk_nbp",
     .members = atalk_nbp_collection_members,
-    .n_members = ARRAY_LEN(atalk_nbp_collection_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_nbp_collection_members),
 };
 
 // --- appletalk.afp.volumes.[i] ---------------------------------------------
@@ -404,7 +401,7 @@ static const member_t atalk_volume_members[] = {
 static const class_desc_t atalk_volume_class = {
     .name = "atalk_volume",
     .members = atalk_volume_members,
-    .n_members = ARRAY_LEN(atalk_volume_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_volume_members),
 };
 
 // --- appletalk.afp.volumes -------------------------------------------------
@@ -488,7 +485,7 @@ static const class_desc_t atalk_volumes_collection_class = {
     .name = "atalk_volumes",
     .doc = "Host directories exported as AFP volumes",
     .members = atalk_volumes_collection_members,
-    .n_members = ARRAY_LEN(atalk_volumes_collection_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_volumes_collection_members),
 };
 
 // --- appletalk.afp.sessions ------------------------------------------------
@@ -548,7 +545,7 @@ static const member_t atalk_session_members[] = {
 static const class_desc_t atalk_session_class = {
     .name = "atalk_session",
     .members = atalk_session_members,
-    .n_members = ARRAY_LEN(atalk_session_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_session_members),
 };
 
 static struct object *atalk_sessions_get(struct object *self, int index) {
@@ -569,7 +566,7 @@ static const member_t atalk_sessions_collection_members[] = {
 static const class_desc_t atalk_sessions_collection_class = {
     .name = "atalk_sessions",
     .members = atalk_sessions_collection_members,
-    .n_members = ARRAY_LEN(atalk_sessions_collection_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_sessions_collection_members),
 };
 
 // --- appletalk.afp.stats ---------------------------------------------------
@@ -617,7 +614,7 @@ static const member_t atalk_afp_stats_members[] = {
 static const class_desc_t atalk_afp_stats_class = {
     .name = "atalk_afp_stats",
     .members = atalk_afp_stats_members,
-    .n_members = ARRAY_LEN(atalk_afp_stats_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_afp_stats_members),
 };
 
 // --- appletalk.afp ---------------------------------------------------------
@@ -692,7 +689,7 @@ static const class_desc_t atalk_afp_class = {
     .name = "atalk_afp",
     .doc = "The host AFP file server: exported volumes, server name and message",
     .members = atalk_afp_members,
-    .n_members = ARRAY_LEN(atalk_afp_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_afp_members),
 };
 
 // --- appletalk.printer -----------------------------------------------------
@@ -765,7 +762,7 @@ static const member_t atalk_printer_stats_members[] = {
 static const class_desc_t atalk_printer_stats_class = {
     .name = "atalk_printer_stats",
     .members = atalk_printer_stats_members,
-    .n_members = ARRAY_LEN(atalk_printer_stats_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_printer_stats_members),
 };
 
 static const member_t atalk_printer_members[] = {
@@ -826,7 +823,7 @@ static const class_desc_t atalk_printer_class = {
     .name = "atalk_printer",
     .doc = "The emulated LaserWriter: status, captured documents, last job",
     .members = atalk_printer_members,
-    .n_members = ARRAY_LEN(atalk_printer_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_printer_members),
 };
 
 // --- appletalk root --------------------------------------------------------
@@ -895,6 +892,6 @@ static const member_t atalk_members[] = {
 static const class_desc_t atalk_class = {
     .name = "appletalk",
     .members = atalk_members,
-    .n_members = ARRAY_LEN(atalk_members),
+    .n_members = (int)GS_ARRAY_LEN(atalk_members),
     .doc = "Simulated AppleTalk network: file server, printer, program linking",
 };
