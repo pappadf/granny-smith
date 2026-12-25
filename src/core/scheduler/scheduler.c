@@ -1729,15 +1729,14 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         if (s->cpu_events != NULL)
             GS_ASSERT(s->cpu_events->timestamp >= s->saved.cpu_cycles);
 
-        // Handle debugger single-step
-        if (debugger_active) {
-            if (debug_break_and_trace()) {
-                remaining_cycles = 0;
-                if (s->running)
-                    s->stop_reason = SCHED_STOP_BREAKPOINT;
-                s->running = false;
-                break;
-            }
+        // Handle debugger single-step; without it, a watchpoint that fired
+        // inside the sprint (which it ended) still stops the machine here
+        if (debugger_active ? debug_break_and_trace() : debug_take_watch_hit(debugger)) {
+            remaining_cycles = 0;
+            if (s->running)
+                s->stop_reason = SCHED_STOP_BREAKPOINT;
+            s->running = false;
+            break;
         }
 
         if (!s->running) {

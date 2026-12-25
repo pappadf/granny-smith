@@ -207,7 +207,15 @@ int debug_trace_is_active(void);
 // for the breakpoint resume skip (see debug.c).
 void debug_note_pc(void);
 
+// True when the scheduler must single-step and probe after every
+// instruction (an enabled breakpoint, a PC logpoint, ...; see debug.c).
+// Disabled entries, and on 68K memory logpoints and watchpoints, need no
+// probe: those run in full-length sprints.
 bool debug_active(debug_t *debug);
+
+// After a sprint run without probes: true, once, when a watchpoint fired in
+// it (the hook already ended the sprint after the accessing instruction).
+bool debug_take_watch_hit(debug_t *debug);
 
 // Check if prompt/status line is enabled (IMP-308)
 bool debug_prompt_enabled(void);

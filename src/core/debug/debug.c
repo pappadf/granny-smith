@@ -1115,6 +1115,17 @@ static bool current_access_is_supervisor(void) {
     return g_active_write == g_supervisor_write;
 }
 
+// True when memory logpoints and watchpoints can run inside full-length
+// sprints.  The 68K cores (switch and predecoded) materialise the PC before
+// every instruction that can reach memory, so the hook's `pc` is the same in
+// a long sprint as in a single step, and a watchpoint ends the sprint after
+// the accessing instruction itself (debug_memory_logpoint_hook).  The
+// PowerPC JIT gives no such guarantee, so PowerPC machines keep stepping.
+static bool mem_hook_runs_free(void) {
+    const cpu_debug_if_t *dif = system_cpu_debug_if();
+    return dif && dif->arch && strcmp(dif->arch, "m68k") == 0;
+}
+
 // Hook invoked from the memory slow path for every access on a logpoint page.
 // Walks the memory-logpoint chain and emits a log line for each one that
 // matches this access.  Cost is O(num memory logpoints) per access on logged
@@ -1190,6 +1201,11 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
                 out_printf("watchpoint #%d hit: %s $%08X.%c value=$%0*X pc=$%08X\n", lp->id,
                            is_write ? "WRITE" : "READ", addr, access_width_letter(size), (int)(size * 2), value, pc);
                 debug->watch_hit = true;
+                // End the sprint once this instruction completes, so the
+                // scheduler stops there even when it is not single-stepping
+                // (a 68K core counts the instruction off at its fetch)
+                if (mem_hook_runs_free())
+                    memory_end_sprint(g_sprint_io.burndown);
             }
             continue;
         }
@@ -1368,6 +1384,15 @@ void debug_note_pc(void) {
         debug->prev_pc = dif->get_pc(dif->ctx);
 }
 
+// After a sprint that ran without per-instruction probes: true (and the
+// flag cleared) when a watchpoint fired inside it, so the machine stops.
+bool debug_take_watch_hit(debug_t *debug) {
+    if (!debug || !debug->watch_hit)
+        return false;
+    debug->watch_hit = false;
+    return true;
+}
+
 // Check if execution should break and trace current instruction
 int debug_break_and_trace(void) {
     debug_t *debug = system_debug();
@@ -1518,8 +1543,12 @@ bool debug_active(debug_t *debug) {
     bool probe = debug->trace_buffer != NULL || debug->pc_logpoints != NULL || debug->lp_calls_pending > 0;
     for (breakpoint_t *bp = debug->breakpoints; bp && !probe; bp = bp->next)
         probe = !bp->disabled;
-    for (logpoint_t *lp = debug->mem_logpoints; lp && !probe; lp = lp->kind_next)
-        probe = !lp->disabled;
+    // Memory logpoints and watchpoints fire from the memory hook, which needs
+    // no per-instruction probe where the core keeps its PC exact at every
+    // memory access (mem_hook_runs_free); elsewhere they step as before.
+    if (!probe && !mem_hook_runs_free())
+        for (logpoint_t *lp = debug->mem_logpoints; lp && !probe; lp = lp->kind_next)
+            probe = !lp->disabled;
     // Not probing: a pending resume skip has nothing left to protect
     if (!probe)
         debug->skip_pending = false;
