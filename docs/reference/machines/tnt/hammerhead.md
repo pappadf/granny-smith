@@ -255,8 +255,7 @@ A byte register named outright by MkLinux's multiprocessor plug-in header [5]:
 ```
 
 The header's own comment gives one known value: **$02 = `TwoCPU`** — a second processor is
-present. Open Firmware cites the same address inside the construction of the `/chosen` node [4],
-which is where a boot-time CPU count belongs. Whether the register is read-only status, a
+present. At boot, the boot program reads `WhoAmI` (`$FFF031F4`) and reads `ArbConfig` and writes it back unchanged (`$FFF04018`/`$FFF0401C`); Open Firmware reads `ArbConfig` while building `/chosen` and, only if `TwoCPU` is set, writes 0 to `IntReg`. Nothing reads `IntReg`, and the NanoKernel and Mac OS never access +$90, +$B0 or +$C0 [4] (*observed*). Whether the register is read-only status, a
 configuration latch, or both is not established by the surviving uses (§6.10).
 
 ### 2.6 `WhoAmI` (+$B0)
@@ -269,8 +268,8 @@ answers $10 is not stated by any source; the natural reading is that it does (*i
 
 ### 2.7 `IntReg` (+$C0)
 
-A byte register — MkLinux reads it as `*(unsigned char *)(hammerh + IntReg)` [5] — cited by the
-firmware's `/chosen` node construction alongside +$90 [4]. The header pairs the constant $80
+A byte register — MkLinux reads it as `*(unsigned char *)(hammerh + IntReg)` [5] — written by
+the firmware's `/chosen` node construction (0, and only when `TwoCPU` is set, §2.5) [4]. The header pairs the constant $80
 with the name `SecInt`: **signalling the secondary processor**. The write direction is the
 natural reading of the name and of the Network Server's boot description — the secondary comes
 out of reset and "will enter a spin-wait for an interprocessor interrupt" [3] §3 — but no
@@ -608,7 +607,7 @@ operating system runs, and every operating system then takes memory size, clock 
 presence and CPU count from the Open Firmware device tree rather than from the chip [4]. The
 `/memory` node's `reg` property is the single source of truth for RAM size; the CPU node carries
 `clock-frequency`, `bus-frequency` and `timebase-frequency`; the `l2-cache` node carries the
-cache geometry; `/chosen` and the CPU-count logic consume +$90/+0xC0 [4]. The one operating
+cache geometry; `/chosen` reads +$90 and, on a two-CPU board, clears +$C0 (§2.5) [4]. The one operating
 system codebase known to touch Hammerhead registers at all is MkLinux's multiprocessor plug-in
 (§4.5) [5].
 
