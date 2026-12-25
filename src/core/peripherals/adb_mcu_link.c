@@ -6,6 +6,8 @@
 
 #include "adb_mcu_link.h"
 
+#include <string.h>
+
 int adb_mcu_put_header(uint8_t *tx, uint8_t pkt_type, uint8_t flags, uint8_t cmd) {
     tx[0] = 0x00; // attention byte (discarded by the host)
     tx[1] = pkt_type;
@@ -67,4 +69,33 @@ bool adb_mcu_autopoll_collect(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb) 
         ap->len = n;
     }
     return true;
+}
+
+int adb_mcu_autopoll_take(adb_mcu_autopoll_t *ap, uint8_t *tx) {
+    int n = ap->len;
+    if (!n)
+        return 0;
+    memcpy(tx, ap->pkt, (size_t)n);
+    memcpy(ap->pkt, ap->behind, (size_t)ap->behind_len);
+    ap->len = ap->behind_len;
+    ap->behind_len = 0;
+    return n;
+}
+
+void adb_mcu_autopoll_requeue(adb_mcu_autopoll_t *ap, const uint8_t *pkt, int len) {
+    if (len <= 0 || len > ADB_MCU_AP_MAX)
+        return;
+    // At most one was built while the unclaimed one was out: collect
+    // builds none while a packet waits.  It keeps its place behind.
+    if (ap->len) {
+        memcpy(ap->behind, ap->pkt, (size_t)ap->len);
+        ap->behind_len = ap->len;
+    }
+    memcpy(ap->pkt, pkt, (size_t)len);
+    ap->len = len;
+}
+
+void adb_mcu_autopoll_drop(adb_mcu_autopoll_t *ap) {
+    ap->len = 0;
+    ap->behind_len = 0;
 }

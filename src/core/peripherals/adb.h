@@ -79,6 +79,9 @@ bool adb_mouse_input_pending(const adb_t *adb);
 
 // True while key transitions wait in the keyboard's queue for a Talk R0.
 bool adb_keyboard_input_pending(const adb_t *adb);
+// True while a key transition waits for the host, a prepared but unfetched
+// Talk R0 reply included
+bool adb_keyboard_report_waiting(const adb_t *adb);
 
 // === Auto-poll, as the host sees it =======================================
 //

@@ -252,6 +252,36 @@ TEST(test_address_zero_is_polled) {
     adb_delete(adb);
 }
 
+// keyboard.type holds its next transition while the keyboard has one the
+// host has not read: adb_keyboard_report_waiting.  Two queued transitions
+// share a Talk R0 (the register holds two); after that report, nothing waits.
+TEST(test_a_report_carries_two_transitions_and_then_nothing_waits) {
+    adb_t *adb = setup();
+    ASSERT_TRUE(!adb_keyboard_report_waiting(adb));
+    uint8_t out[8];
+    int n = 0;
+    adb_keyboard_event(adb, key_down, 0x38); // Shift down, read on its own
+    ASSERT_TRUE(adb_keyboard_report_waiting(adb));
+    ASSERT_TRUE(adb_iop_transact(adb, TALK_R0(2), NULL, 0, out, &n));
+    ASSERT_EQ_INT(0x38, out[0]);
+    adb_keyboard_event(adb, key_up, 0x38); // Shift up
+    ASSERT_TRUE(adb_keyboard_report_waiting(adb));
+    adb_keyboard_event(adb, key_down, 0x0E); // e down
+    ASSERT_TRUE(adb_iop_transact(adb, TALK_R0(2), NULL, 0, out, &n));
+    ASSERT_EQ_INT(2, n);
+    ASSERT_EQ_INT(0xB8, out[0]); // bit 7 set: up
+    ASSERT_EQ_INT(0x0E, out[1]);
+    ASSERT_TRUE(!adb_keyboard_report_waiting(adb));
+    // One transition: the second byte is the $FF pad
+    adb_keyboard_event(adb, key_down, 0x00);
+    ASSERT_TRUE(adb_keyboard_report_waiting(adb));
+    ASSERT_TRUE(adb_iop_transact(adb, TALK_R0(2), NULL, 0, out, &n));
+    ASSERT_EQ_INT(0x00, out[0]);
+    ASSERT_EQ_INT(0xFF, out[1]);
+    ASSERT_TRUE(!adb_keyboard_report_waiting(adb));
+    adb_delete(adb);
+}
+
 // ERS clause 1: "poll the most recently used device ... until it receives
 // data".  A mouse in continuous motion is re-polled, not round-robined
 // past.
@@ -774,6 +804,7 @@ int main(void) {
     RUN(test_an_st_change_still_lands_under_rtc_traffic);
     RUN(test_the_shadow_starts_idle);
     RUN(test_address_zero_is_polled);
+    RUN(test_a_report_carries_two_transitions_and_then_nothing_waits);
     RUN(test_the_most_recently_used_device_is_polled_again);
     RUN(test_another_device_with_data_interrupts_the_re_poll);
     RUN(test_the_enable_mask_is_honoured);

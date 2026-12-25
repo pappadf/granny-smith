@@ -25,9 +25,9 @@ local mac = dofile("mac.lua") -- NOTE: no direct mac.lua include (this file is i
 -- --- Keys ---------------------------------------------------------------------
 
 -- One ADB key, down and up in separate auto-polls.  Not keyboard.press()
--- (both transitions in one Talk R0 packet) and not keyboard.type() (4 ms
--- spacing, inside one 11 ms poll): NT's ADB path acts on the first
--- transition of a packet and drops the rest.  Codes are the Apple Extended
+-- (both transitions in one Talk R0 packet): NT's ADB path acts on the first
+-- transition of a packet and drops the rest.  (keyboard.type now gives each
+-- transition a report of its own; these helpers predate that.)  Codes are the Apple Extended
 -- Keyboard's on the wire — the arrows in particular are 0x3B-0x3E, not the
 -- 0x7B-0x7E virtual codes the Mac OS uses, which NT does not map.
 function nt_key(code)

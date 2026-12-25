@@ -47,14 +47,25 @@ LOG_EVENT_EX(move_ev, host_mouse, 3, "move", LOG_INSTANT,
              "mouse move to {x},{y} by {dx},{dy} ({mode})", F_I32(x), F_I32(y), F_I32(dx), F_I32(dy), F_BOOL(known),
              F_STR(mode))
 
-// Spacing between the key events keyboard.type() queues, in nanoseconds.
-// A real keyboard reports two key transitions in one Talk R0 only when both
-// happened inside one poll interval; a typist's Shift-down and the key it
-// shifts never do.  Queued back to back they would, and a guest that reads
-// one transition per report (the Network Server Diagnostic Utility does)
-// then sees Shift go down and never come up.  4 ms per event is a brisk
-// 125 events/s — faster than any typist, slower than any poll loop.
+// Spacing between the key events keyboard.type() queues, in nanoseconds:
+// the least time between two transitions.  On an ADB machine that is not
+// all -- see KEY_TYPE_RECHECK.
 #define KEY_TYPE_SPACING ((uint64_t)4 * 1000 * 1000)
+
+// An ADB keyboard's register 0 holds two key transitions, so a report
+// carries two whenever both happened within one poll period (11 ms by
+// default under Cuda, Egret and the transceivers' auto-poll; whatever the
+// host chooses otherwise).  A typist never releases Shift and presses the
+// next key that close together, and some guests rely on it: Windows NT's
+// ADB path and the Network Server Diagnostic Utility act on the first
+// transition of a report only.  At 4 ms the line also ran ahead of the
+// polls (three transitions per poll, two per report), so what a report
+// carried depended on the poll phase.  So a typed transition that comes
+// due while the keyboard still holds one the host has not read waits, and
+// the rest of the line waits with it, rechecking this often: each typed
+// transition gets a report of its own, whatever the poll rate.  (Machines whose keyboard
+// sends one byte per transition -- the Plus, the Lisa -- are not held.)
+#define KEY_TYPE_RECHECK ((uint64_t)1 * 1000 * 1000)
 
 // The default key-queue budget, in key-transition bytes: the ADB ring and the
 // Plus's M0110A queue are both 128 and a character costs two of them (four
@@ -81,7 +92,14 @@ struct host_input {
 // keycode and a direction bit, which is all a transition is now that key
 // identity is machine-independent (machine_profile.h).
 static void host_typed_key(void *source, uint64_t data) {
-    (void)source;
+    host_input_t *hi = (host_input_t *)source;
+    if (hi && hi->sched && system_keyboard_report_waiting()) {
+        // The previous report is unread: hold this transition and the rest
+        // of the line back (KEY_TYPE_RECHECK), keeping their spacing
+        scheduler_delay_events(hi->sched, hi->ev_typed, KEY_TYPE_RECHECK);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, data, 0, KEY_TYPE_RECHECK);
+        return;
+    }
     system_input_key((int)((data >> 1) & 0x7F), (data & 1u) != 0);
 }
 
@@ -201,7 +219,8 @@ static value_t keyboard_method_raw(struct object *self, const member_t *m, int a
 // holding Shift for the characters that need it.  Newline and tab in the
 // string type Return and Tab, so a whole command line ends itself.
 //
-// The transitions are paced in guest time (KEY_TYPE_SPACING apart), but a
+// The transitions are paced in guest time (KEY_TYPE_SPACING apart, and on
+// ADB no closer than one report each -- KEY_TYPE_RECHECK), but a
 // guest that stops taking keys -- busy, or not reading the keyboard yet --
 // leaves everything in flight to pile up in the machine's keyboard queue,
 // whose drop-oldest overflow would silently lose the line's head.  So what

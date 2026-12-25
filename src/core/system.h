@@ -153,6 +153,9 @@ void system_mouse_update(bool button, int dx, int dy);
 bool system_mouse_input_pending(void);
 // True while key transitions still wait in the machine's keyboard queue
 bool system_keyboard_input_pending(void);
+// True while an ADB keyboard holds a transition the host has not read
+// (keyboard.type's pacing; false on non-ADB machines)
+bool system_keyboard_report_waiting(void);
 bool system_mouse_move(int dx, int dy);
 bool system_mouse_pending_adb(int *dx, int *dy);
 void system_keyboard_update(key_event_t event, int key);

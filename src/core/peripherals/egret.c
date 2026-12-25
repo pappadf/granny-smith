@@ -260,8 +260,7 @@ static void egret_send_timeout_event(void *source, uint64_t data) {
         // the next packet built in tx_buf -- a command reply, a tick -- would
         // overwrite it and the ADB data in it would be lost
         LOG_OBJ(eg->object, 1, "autopoll packet unclaimed by host - transport reset to idle, parked ahead of new data");
-        memcpy(eg->ap.pkt, eg->tx_buf, (size_t)eg->tx_len);
-        eg->ap.len = eg->tx_len;
+        adb_mcu_autopoll_requeue(&eg->ap, eg->tx_buf, eg->tx_len); // ahead of one built meanwhile
     } else {
         LOG_OBJ(eg->object, 1, "response unclaimed by host - transport reset to idle, parked for re-presentation");
         eg->resend_pending = true;
@@ -406,7 +405,7 @@ static void egret_process_pseudo(egret_t *eg) {
     case CMD_RESET:
         eg->autopoll_enabled = false;
         eg->onesec_enabled = false;
-        eg->ap.len = 0; // a waiting auto-poll packet is asynchronous data: dropped
+        adb_mcu_autopoll_drop(&eg->ap); // a waiting auto-poll packet is asynchronous data: dropped
         break;
     case CMD_WRDFAC:
     case CMD_NOP:
@@ -517,9 +516,7 @@ static bool egret_try_unsolicited(egret_t *eg) {
 static bool egret_present_parked_autopoll(egret_t *eg) {
     if (!eg->ap.len)
         return false;
-    memcpy(eg->tx_buf, eg->ap.pkt, (size_t)eg->ap.len);
-    eg->tx_len = eg->ap.len;
-    eg->ap.len = 0;
+    eg->tx_len = adb_mcu_autopoll_take(&eg->ap, eg->tx_buf);
     LOG_OBJ(eg->object, 3, "sending the auto-poll packet (%d bytes)", eg->tx_len);
     egret_begin_send(eg);
     return true;
@@ -694,7 +691,7 @@ void egret_host_power_cycle(egret_t *eg) {
         remove_event(eg->sched, eg->ev_adb_talk);
     }
     eg->ap.talk_pending = false;
-    eg->ap.len = 0;
+    adb_mcu_autopoll_drop(&eg->ap);
     eg->state = EG_IDLE;
     eg->rx_len = 0;
     eg->tx_len = 0;

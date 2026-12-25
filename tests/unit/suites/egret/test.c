@@ -23,6 +23,7 @@
 #include "egret.h"
 
 #include "adb.h"
+#include "adb_mcu_link.h"
 #include "checkpoint.h"
 #include "object.h"
 #include "rtc.h"
@@ -372,6 +373,35 @@ TEST(test_an_unclaimed_response_does_not_wedge_the_transport) {
     egret_delete(eg);
 }
 
+// The auto-poll queue (adb_mcu_link.c, Egret's and Cuda's): a packet the
+// host left unclaimed goes back AHEAD of one the next Talk built meanwhile,
+// and that one is kept, not overwritten.  Overwriting it lost a
+// [Shift-up, e-down] report under Quake III on Mac OS 9 (Cuda): Shift stuck,
+// the e gone.
+TEST(test_an_unclaimed_auto_poll_packet_goes_back_ahead_of_a_newer_one) {
+    adb_mcu_autopoll_t ap = {0};
+    const uint8_t older[6] = {0x00, 0x00, 0x40, 0x2C, 0x27, 0xA7}; // ' down, ' up
+    const uint8_t newer[6] = {0x00, 0x00, 0x40, 0x2C, 0xB8, 0x0E}; // Shift up, e down
+    uint8_t tx[ADB_MCU_AP_MAX];
+
+    // The newer one waits for the link, the older one comes back unclaimed
+    adb_mcu_autopoll_requeue(&ap, newer, 6);
+    adb_mcu_autopoll_requeue(&ap, older, 6);
+
+    ASSERT_EQ_INT(6, adb_mcu_autopoll_take(&ap, tx));
+    ASSERT_EQ_INT(0x27, tx[4]); // the older first
+    ASSERT_EQ_INT(6, adb_mcu_autopoll_take(&ap, tx));
+    ASSERT_EQ_INT(0xB8, tx[4]); // then the newer, whole
+    ASSERT_EQ_INT(0x0E, tx[5]);
+    ASSERT_EQ_INT(0, adb_mcu_autopoll_take(&ap, tx));
+
+    // A sync drops both
+    adb_mcu_autopoll_requeue(&ap, newer, 6);
+    adb_mcu_autopoll_requeue(&ap, older, 6);
+    adb_mcu_autopoll_drop(&ap);
+    ASSERT_EQ_INT(0, adb_mcu_autopoll_take(&ap, tx));
+}
+
 // Auto-poll runs on data, not on a clock: nothing is scheduled while no
 // device has data, and a Talk runs as soon as one does.
 TEST(test_auto_poll_runs_on_data_not_on_a_clock) {
@@ -489,6 +519,7 @@ TEST(test_restore_arms_no_events) {
 int main(void) {
     RUN(test_an_unclaimed_response_does_not_wedge_the_transport);
     RUN(test_auto_poll_runs_on_data_not_on_a_clock);
+    RUN(test_an_unclaimed_auto_poll_packet_goes_back_ahead_of_a_newer_one);
     RUN(test_a_reaped_response_is_re_presented);
     RUN(test_a_reaped_tick_is_dropped_not_re_presented);
     RUN(test_host_engagement_cancels_the_watchdog);

@@ -1214,6 +1214,45 @@ static void remove_matching_events(struct scheduler *restrict s, sched_event_t e
     CHECK_INVARIANTS(s);
 }
 
+// Move every queued event of type `ev` `ns` later, keeping their order among
+// themselves (they are re-inserted in queue order, and an insert goes after
+// equal timestamps).  Only later, never sooner, so the sprint in progress
+// needs no shortening: at worst it ends at an instant where nothing is due.
+void scheduler_delay_events(struct scheduler *restrict s, sched_event_t ev, uint64_t ns) {
+    GS_ASSERT(s != NULL);
+    if (!ev || ns == 0)
+        return;
+    if (s->queue_frozen)
+        queue_frozen_violation("delay", ev);
+    uint64_t cycles = (ns / NS_PER_SEC) * s->frequency + (ns % NS_PER_SEC) * s->frequency / NS_PER_SEC;
+    if (cycles == 0)
+        cycles = 1;
+
+    // Unlink the matching events, in queue order
+    event_t *moved = NULL, **tail = &moved;
+    event_t **q = &s->cpu_events;
+    while (*q != NULL) {
+        event_t *e = *q;
+        if (e->type == ev) {
+            *q = e->next;
+            e->next = NULL;
+            *tail = e;
+            tail = &e->next;
+        } else {
+            q = &e->next;
+        }
+    }
+    // And put them back, later
+    while (moved != NULL) {
+        event_t *e = moved;
+        moved = e->next;
+        e->next = NULL;
+        e->timestamp += cycles;
+        s->cpu_events = insert_event_queue(s->cpu_events, e);
+    }
+    CHECK_INVARIANTS(s);
+}
+
 // Cancel every pending event of type `ev`
 void remove_event(struct scheduler *restrict s, sched_event_t ev) {
     remove_matching_events(s, ev, false, 0);

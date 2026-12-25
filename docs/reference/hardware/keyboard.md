@@ -94,6 +94,24 @@ that takes one transition per report (the Network Server Diagnostic Utility)
 saw Shift go down and never come up, so every key after a `*` arrived
 shifted.
 
+4 ms is still inside one ADB poll period (11 ms by default under Cuda,
+Egret and the transceivers' auto-poll), so on an ADB machine the spacing
+alone let a report carry two typed transitions, and the line ran ahead of
+the polls (three transitions per poll, two per report), so which pairs
+shared a report depended on the poll phase. Mac OS takes both transitions
+of a report, in either order, and so does Quake III on Mac OS 9; Windows
+NT's ADB path and the Network Server Diagnostic Utility act on the first
+only. So a typed transition that comes due while the keyboard still holds
+one the host has not read — queued, or in a prepared Talk R0 reply not yet
+fetched (`adb_keyboard_report_waiting`) — waits, and the rest of the line
+waits with it (`scheduler_delay_events`, rechecked every 1 ms,
+`KEY_TYPE_RECHECK`). Each typed transition gets a report of its own
+whatever the poll rate, as a typist's would; a typed character costs about
+two poll periods (four when shifted). The Plus's M0110A and the Lisa's COPS
+send one byte per transition and are not held.
+`press`, `down` and `up` act at once and are not paced: `press` puts the
+down and the up in one report.
+
 "Whatever a previous call left in flight" is read off the scheduler
 (`scheduler_last_event_ns`) rather than remembered in a field, so there is
 nothing to go stale and the answer survives a checkpoint restore for free —

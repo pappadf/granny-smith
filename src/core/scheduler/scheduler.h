@@ -216,6 +216,11 @@ int scheduler_count_events(const struct scheduler *s, sched_event_t ev);
 // the same instant.
 double scheduler_last_event_ns(struct scheduler *restrict s, sched_event_t ev);
 
+// Move every queued event of type `ev` `ns` nanoseconds later, keeping their
+// order and spacing.  keyboard.type uses it to hold its remaining
+// transitions back while the keyboard still has an unread report.
+void scheduler_delay_events(struct scheduler *restrict s, sched_event_t ev, uint64_t ns);
+
 // Arm an event to fire after `cycles` CPU cycles or `ns` nanoseconds.  Exactly
 // one of the two must be non-zero; a delay in ns is converted to cycles at the
 // machine's clock (truncating, except that a sub-cycle delay rounds up to one
