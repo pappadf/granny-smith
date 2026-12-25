@@ -297,6 +297,12 @@ typedef struct dsp3210 {
     void *hook_ctx;
     dsp3210_bio_fn bio_fn; // BIO output-transition callback (may be NULL)
     void *bio_ctx;
+    // The prefetched word may stand in for the next fetch: set where the
+    // prefetch is captured, cleared when dsp3210_step or dsp3210_run
+    // returns.  Between bursts the host can write DSP memory over a whole
+    // quantum, far wider than silicon's one-instruction prefetch, so a word
+    // is never reused across them (and never needs saving).
+    int prefetch_fresh;
 } dsp3210_t;
 
 // Checkpoint boundary: everything before `mem` is plain data.

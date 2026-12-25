@@ -1197,6 +1197,34 @@ static void test_ps_ir_mirror(void) {
 
 /* dsp3210_run: a dead sleep leaves the budget unspent (park); a sleep with
  * the timer ticking consumes it and wakes on vector 9; bkpt halts. */
+/* The prefetched word stands in for the next fetch only inside a burst: a
+ * burst that ends between an instruction and its successor, with the
+ * successor's word rewritten meanwhile (the host writing DSP memory between
+ * bursts), fetches the new word. */
+static void test_prefetch_across_bursts(void) {
+    const uint32_t p[] = {
+        e_add3(0, RC(1), RC(0), 1), /* r1 = 1 */
+        e_add3(0, RC(2), RC(0), 2), /* r2 = 2 (rewritten below) */
+        E_NOP,
+    };
+    uint32_t budget = 1;
+    prog(p, 3);
+    dsp3210_run(&S, &budget);
+    CHECK(S.r[1] == 1);
+    dsp3210_poke(&S, 4, 4, e_add3(0, RC(3), RC(0), 3)); /* r3 = 3 instead */
+    budget = 1;
+    dsp3210_run(&S, &budget);
+    CHECK(S.r[2] == 0);
+    CHECK(S.r[3] == 3);
+    /* the same through dsp3210_step */
+    prog(p, 3);
+    steps(1);
+    dsp3210_poke(&S, 4, 4, e_add3(0, RC(3), RC(0), 3));
+    steps(1);
+    CHECK(S.r[2] == 0);
+    CHECK(S.r[3] == 3);
+}
+
 static void test_run_idle_contract(void) {
     /* waiti with nothing to wake on: parked, budget unspent */
     const uint32_t p[] = {
@@ -1364,6 +1392,7 @@ int main(void) {
     test_bio_doorbell();
     test_ps_ir_mirror();
     test_run_idle_contract();
+    test_prefetch_across_bursts();
     test_bootstrap_mock_bus();
 
     if (failures) {

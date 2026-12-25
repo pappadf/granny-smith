@@ -2092,7 +2092,9 @@ static int exec_insn(dsp3210_t *s, uint32_t w) {
 /* ------------------------------------------------------------------ */
 /* step                                                                */
 
-int dsp3210_step(dsp3210_t *s) {
+// One instruction (or the blocked state); dsp3210_step and dsp3210_run
+// wrap it.
+static int step_core(dsp3210_t *s) {
     uint32_t w, addr;
     int st;
 
@@ -2135,12 +2137,16 @@ int dsp3210_step(dsp3210_t *s) {
     } else {
         addr = s->pc;
         s->cur_insn = addr;
-        s->in_fetch = 1;
-        if (mem_read(s, addr, 4, &w)) {
+        if (s->prefetch_fresh && s->prefetch_addr == addr) {
+            w = s->prefetch; /* fetched by the previous instruction, this burst */
+        } else {
+            s->in_fetch = 1;
+            if (mem_read(s, addr, 4, &w)) {
+                s->in_fetch = 0;
+                return DSP3210_STEP_OK;
+            }
             s->in_fetch = 0;
-            return DSP3210_STEP_OK;
         }
-        s->in_fetch = 0;
 
         s->pc = s->npc;
         s->npc = s->pc + 4;
@@ -2152,7 +2158,8 @@ int dsp3210_step(dsp3210_t *s) {
          * irsh if an interrupt hits at the next boundary */
         s->prefetch_addr = s->pc;
         if (safe_read(s, s->pc, 4, &s->prefetch))
-            s->prefetch_addr = 1;
+            s->prefetch_addr = 1; /* odd: the next fetch reads (and faults) for real */
+        s->prefetch_fresh = 1;
 
         st = exec_insn(s, w);
     }
@@ -2186,6 +2193,12 @@ int dsp3210_step(dsp3210_t *s) {
     return st;
 }
 
+int dsp3210_step(dsp3210_t *s) {
+    int st = step_core(s);
+    s->prefetch_fresh = 0; /* the caller may write memory before the next step */
+    return st;
+}
+
 /* ------------------------------------------------------------------ */
 /* burn-down execution (the aux-core sprint ABI, cores.md)             */
 
@@ -2195,12 +2208,14 @@ static int timer_running(const dsp3210_t *s) {
     return timer_ticks_per_insn(s) > 0;
 }
 
-void dsp3210_run(dsp3210_t *s, uint32_t *instructions) {
+// The burst loop (step_core per slot); dsp3210_run drops the prefetch's
+// freshness when it returns.
+static void run_burst(dsp3210_t *s, uint32_t *instructions) {
     while (*instructions > 0) {
         int st;
         if (s->halted || s->level == DSP3210_LVL_DERROR)
             return; /* crashed: budget unspent */
-        st = dsp3210_step(s);
+        st = step_core(s);
         if (st == DSP3210_STEP_WAITI) {
             if (!timer_running(s))
                 return; /* parked: budget unspent */
@@ -2215,6 +2230,11 @@ void dsp3210_run(dsp3210_t *s, uint32_t *instructions) {
         if (st == DSP3210_STEP_BKPT || st == DSP3210_STEP_DERROR)
             return;
     }
+}
+
+void dsp3210_run(dsp3210_t *s, uint32_t *instructions) {
+    run_burst(s, instructions);
+    s->prefetch_fresh = 0; /* the host may write DSP memory before the next burst */
 }
 
 int dsp3210_is_idle(const dsp3210_t *s) {
