@@ -93,6 +93,10 @@ static uint32_t g_trace; // jit.trace: print every entry and exit (debugging)
 
 #include <emscripten.h>
 
+#include "log.h"
+
+LOG_USE_SHARED(ppc_cpu);
+
 // The translator's classifier: the predecoded tier's T0 shapes plus the
 // translator's own, from the decode tree (ppc_jit_classify.h)
 #include "ppc_jit_classify.h"
@@ -3732,13 +3736,19 @@ static uint32_t translate(void) {
 // Compile and instantiate synchronously against this module's memory;
 // install the export in the function table (in a freed slot, or a new one)
 // and return its index, which is the function pointer.
+// 0 when the engine refuses the module (it is invalid, or uses a feature
+// the engine lacks): the error must not unwind through the C stack.
 EM_JS(uint32_t, jit_instantiate, (const uint8_t *p, uint32_t n, uint32_t slot), {
-    var table = wasmExports['__indirect_function_table'];
-    var mod = new WebAssembly.Module(HEAPU8.slice(p, p + n));
-    var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
-    var idx = slot;
-    table.set(idx, inst.exports.f);
-    return idx;
+    try {
+        var table = wasmExports['__indirect_function_table'];
+        var mod = new WebAssembly.Module(HEAPU8.slice(p, p + n));
+        var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
+        var idx = slot;
+        table.set(idx, inst.exports.f);
+        return idx;
+    } catch (e) {
+        return 0;
+    }
 });
 // The asynchronous path (jit.async): compile off the core thread, install
 // from the promise's callback, which runs on the core thread between its
@@ -3758,10 +3768,14 @@ EM_JS(uint32_t, jit_install_async, (uint32_t token, uint32_t slot), {
     if (!mod)
         return 0;
     mods.delete(token);
-    var table = wasmExports['__indirect_function_table'];
-    var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
-    table.set(slot, inst.exports.f);
-    return slot;
+    try {
+        var table = wasmExports['__indirect_function_table'];
+        var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
+        table.set(slot, inst.exports.f);
+        return slot;
+    } catch (e) {
+        return 0;
+    }
 });
 EM_JS(void, jit_drop_async, (uint32_t token), {
     if (globalThis.__gsJitMods)
@@ -3770,8 +3784,28 @@ EM_JS(void, jit_drop_async, (uint32_t token), {
 EM_JS(int, jit_host_is_node, (void), {
     return (typeof process !== 'undefined' && process.versions && process.versions.node) ? 1 : 0;
 });
+// The table's old size (the first new slot), or -1 when it cannot grow
 EM_JS(uint32_t, jit_table_grow, (uint32_t n), {
-    return wasmExports['__indirect_function_table'].grow(n);
+    try {
+        return wasmExports['__indirect_function_table'].grow(n);
+    } catch (e) {
+        return -1;
+    }
+});
+// Whether the engine runs what the tier generates: a module whose one
+// function ends in return_call_indirect (wasm tail calls)
+EM_JS(int, jit_engine_ok, (void), {
+    try {
+        return WebAssembly.validate(new Uint8Array([
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic, version
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+            0x03, 0x02, 0x01, 0x00, // one function of type 0
+            0x04, 0x04, 0x01, 0x70, 0x00, 0x01, // a funcref table of 1
+            0x0a, 0x09, 0x01, 0x07, 0x00, 0x41, 0x00, 0x13, 0x00, 0x00, 0x0b // i32.const 0; return_call_indirect 0 0
+        ])) ? 1 : 0;
+    } catch (e) {
+        return 0;
+    }
 });
 EM_JS(void, jit_release_slot, (uint32_t slot), {
     wasmExports['__indirect_function_table'].set(slot, null);
@@ -4137,17 +4171,35 @@ static jit_region_t *region_get(uint32_t key) {
 // one call with a zero budget has the engine compile the function now, not
 // at its first real entry (every block's guard leaves at once on a scratch
 // state).  0 if the module is gone.
+// The engine refused this many modules: the tier turns itself off (an
+// engine without a feature the modules use, or an emitter bug)
+#define JIT_FAILURES_MAX 8u
+static uint32_t g_failures;
+static void install_failed(void) {
+    if (++g_failures == JIT_FAILURES_MAX) {
+        g_ppc_jit_on = false;
+        LOG_OBJ(NULL, 1, "jit: the engine refused %u translations; the translation tier is off", g_failures);
+    }
+}
+
 static uint32_t install_fn(uint32_t token, uint32_t msr) {
     if (!g_nfree) {
         uint32_t base = jit_table_grow(64);
+        if (base == UINT32_MAX) {
+            install_failed();
+            return 0; // the table cannot grow
+        }
         for (uint32_t t = 64; t-- > 0;)
             release_fn(base + t);
+        if (!g_nfree)
+            return 0; // (out of memory for the free list)
     }
     uint32_t slot = g_free_slots[--g_nfree];
     double t0 = emscripten_get_now();
     uint32_t fn = token ? jit_install_async(token, slot) : jit_instantiate(g_buf, g_len, slot);
     if (!fn) {
         g_free_slots[g_nfree++] = slot;
+        install_failed();
         return 0;
     }
     double t1 = emscripten_get_now();
@@ -4161,7 +4213,19 @@ static uint32_t install_fn(uint32_t token, uint32_t msr) {
 }
 
 static void pending_add(uint32_t token, jit_region_t *R, uint32_t ci, uint32_t msr) {
-    uint32_t i = token % JIT_PENDING; // a slot reused before its compile lands drops that one
+    uint32_t i = token % JIT_PENDING;
+    // A slot reused before its compile lands drops that one: its chunk
+    // waits for it no longer and is translated again at the region's next
+    // compile (the landing finds the token gone and counts it dropped)
+    if (g_pending[i].token) {
+        jit_region_t *oR = g_pending[i].R;
+        jit_chunk_t *och = &oR->chunk[g_pending[i].ci];
+        if (och->pending == g_pending[i].token) {
+            och->pending = 0;
+            och->sig = 0;
+            oR->want = true;
+        }
+    }
     g_pending[i].token = token;
     g_pending[i].R = R;
     g_pending[i].ci = ci;
@@ -4190,6 +4254,10 @@ void ppc_jit_ready(uint32_t token) {
     double t0 = emscripten_get_now();
     ch->pending = 0;
     ch->fn = install_fn(token, g_pending[i].msr);
+    if (!ch->fn) { // refused: translated again at the region's next compile
+        ch->sig = 0;
+        g_pending[i].R->want = true;
+    }
     if (ch->dead) { // written while it compiled: not entered until it is retranslated
         ch->fn_dead = ch->fn;
         ch->fn = 0;
@@ -4489,8 +4557,11 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     U.slot_page = slot_page;
     U.n = n;
     uint32_t nchunks = 0;
+    // (a chunk with a compile in flight counts too: one that lost its words
+    // meanwhile is cleared below, before its landing can install past
+    // nchunks, where no teardown would release the table slot)
     for (uint32_t ci = 0; ci < JIT_MAX_CHUNKS; ci++)
-        if (used[ci] || (ci < R->nchunks && (R->chunk[ci].fn || R->chunk[ci].fn_dead)))
+        if (used[ci] || (ci < R->nchunks && (R->chunk[ci].fn || R->chunk[ci].fn_dead)) || R->chunk[ci].pending)
             nchunks = ci + 1;
     R->nchunks = nchunks;
     g_prof[2] += emscripten_get_now() - tp, tp = emscripten_get_now();
@@ -4921,6 +4992,11 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         return false;
     if (!g_inited) {
         g_inited = true;
+        if (!jit_engine_ok()) { // no tail calls: the generated code cannot run here
+            g_ppc_jit_on = false;
+            LOG_OBJ(p->cpu_object, 1, "jit: this engine lacks wasm tail calls; the translation tier is off");
+            return false;
+        }
         g_mapgen = g_mem_map_generation;
         g_decodegen = g_ppc_decode_gen;
         if (!g_async_set) // a script under Node never returns to the event loop
@@ -5684,8 +5760,8 @@ static value_t jit_attr_get(struct object *self, const member_t *m) {
     case JA_INLINE:
         return val_uint(4, g_inl);
 #ifdef __EMSCRIPTEN__
-    case JA_AVAILABLE:
-        return val_uint(1, 1);
+    case JA_AVAILABLE: // (a build with the tier, on an engine that runs its code)
+        return val_uint(1, jit_engine_ok() ? 1 : 0);
     case JA_REGIONS:
         return val_uint(8, g_st.regions);
     case JA_COMPILES:
