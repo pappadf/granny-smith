@@ -84,9 +84,15 @@ peel_source_release(src);
   StuffIt's RLE90, LZW, Huffman (3), LZSS+Huffman (13) and Arsenic (15),
   Compact Pro's LZH and RLE, BinHex's text and RLE -- stopping wherever the
   caller's buffer fills, so a reader never re-decodes from the start and
-  never waits for more of a fork than it asked for. The fork CRC is checked
-  once the fork is complete (a BinHex fork's from the two bytes after it,
-  its decoder skipping the header and any fork before). The buffer API drains the same decoders, so both decode one way. A plain gzip stream
+  never waits for more of a fork than it asked for. A decoded fork's CRC
+  is checked once the fork is complete (a BinHex fork's from the two bytes
+  after it, its decoder skipping the header and any fork before; StuffIt
+  method 15's from the CRC-32 in its own stream; Compact Pro's per-file CRC
+  by the fork that ends its coverage). A stored fork (a zip member stored
+  without compression, a StuffIt method 0 fork) is a view of the archive and
+  is not checked. The buffer API drains the same decoders for StuffIt,
+  Compact Pro and BinHex; zip, gzip and MacBinary have their own buffer
+  paths. A plain gzip stream
   states no reliable size -- its tail ISIZE names only the last member,
   modulo 4 GiB -- so the listing shows that as a hint (as `gzip -l` does)
   and the fork's source earns its true size with one decoding pass; the

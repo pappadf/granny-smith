@@ -177,6 +177,10 @@ typedef struct {
     codec_check_t check;
     uint32_t check_value;
     int check_stored;
+    // The checksum of bytes before this stream that the stated value also
+    // covers (Compact Pro's per-file CRC spans the resource fork, then the
+    // data fork): the running checksum starts here.  0 for none.
+    uint32_t check_init;
 } codec_dec_opts_t;
 
 typedef struct codec_dec codec_dec_t;

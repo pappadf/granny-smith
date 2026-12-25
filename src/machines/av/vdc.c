@@ -262,8 +262,8 @@ static void vdc_fill_frame(av_vdc_t *vdc) {
         memset(vdc->frame, 0, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
         break;
     case VDC_SRC_HOST:
-        if (platform_video_in_frame(vdc->frame) == 0)
-            break;
+        if (platform_video_in_frame(vdc->frame) >= 0)
+            break; // a possibly torn frame (1) is still the camera's
         memset(vdc->frame, 0, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
         break;
     default:

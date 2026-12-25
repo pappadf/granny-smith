@@ -184,14 +184,17 @@ bool iw_page_serialise(const iw_page_t *p, uint8_t **out, size_t *out_len) {
     WR_BE32(hdr + 1, p->dots);
     bool ok = put(&buf, &len, &cap, hdr, sizeof(hdr));
     size_t plane_len = (size_t)p->stride * p->h;
-    size_t zcap = codec_enc_bound(CODEC_ZLIB, plane_len);
+    // The checkpoint's own run-length coding, not deflate: this runs at
+    // every checkpoint taken mid-job, on the emulator thread, and GSRLE is
+    // 10-40x faster on a sheet's planes (most of a sheet is blank runs).
+    size_t zcap = codec_enc_bound(CODEC_GSRLE, plane_len);
     uint8_t *z = malloc(zcap);
     ok = ok && z;
-    // Each allocated plane: index, compressed length, zlib stream
+    // Each allocated plane: index, coded length, GSRLE stream
     for (int i = 0; ok && i < 4; i++) {
         if (!p->plane[i])
             continue;
-        int64_t zl = codec_encode(CODEC_ZLIB, 6, p->plane[i], plane_len, z, zcap);
+        int64_t zl = codec_encode(CODEC_GSRLE, 0, p->plane[i], plane_len, z, zcap);
         if (zl < 0) {
             ok = false;
             break;
@@ -229,14 +232,18 @@ bool iw_page_deserialise(iw_page_t *p, const uint8_t *data, size_t len) {
             iw_page_clear(p);
             return false;
         }
-        int64_t got = codec_decode(CODEC_ZLIB, data + off, zl, p->plane[i], plane_len);
-        if (got != (long)plane_len) {
+        int64_t got = codec_decode(CODEC_GSRLE, data + off, zl, p->plane[i], plane_len);
+        if (got != (int64_t)plane_len) {
             iw_page_clear(p);
             return false;
         }
         off += zl;
     }
+    if (off != len) { // bytes after the last plane: not a sheet this wrote
+        iw_page_clear(p);
+        return false;
+    }
     p->inks = inks;
     p->dots = dots;
-    return off == len;
+    return true;
 }

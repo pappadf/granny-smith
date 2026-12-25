@@ -47,9 +47,6 @@
 #define ZIP_METHOD_STORED  0
 #define ZIP_METHOD_DEFLATE 8
 
-// The largest AppleDouble companion folded in at open (they are read then).
-#define ZIP_MAX_APPLEDOUBLE (16u * 1024u * 1024u)
-
 // ============================================================================
 // Types
 // ============================================================================
@@ -235,48 +232,56 @@ static int zip_locate_cd(peel_archive_t *a, const peel_probe_t *p, uint64_t *cd_
     return 0;
 }
 
+// A "__MACOSX/<dir>/._<name>" companion of "<dir>/<name>".
+static bool zip_ad_target(const peel_entry_t *e, char *out, size_t cap) {
+    if (strncmp(e->path, "__MACOSX/", 9) != 0)
+        return false;
+    const char *rest = e->path + 9;
+    const char *base = strrchr(rest, '/');
+    base = base ? base + 1 : rest;
+    if (strncmp(base, "._", 2) != 0)
+        return false;
+    snprintf(out, cap, "%.*s%s", (int)(base - rest), rest, base + 2);
+    return true;
+}
+
+// A member may be compressed: decoded whole.
+static uint8_t *zip_ad_read(peel_archive_t *a, int i, size_t *len) {
+    peel_err_t *err = NULL;
+    peel_buf_t buf = peel_read_fork(a, i, PEEL_FORK_DATA, &err);
+    if (err) {
+        peel_err_free(err);
+        peel_free(&buf);
+        return NULL;
+    }
+    *len = buf.size;
+    return buf.data;
+}
+
+// The resource fork in memory: the file's slot keeps the companion's bytes.
+static bool zip_ad_attach(peel_archive_t *a, int t, int i, uint8_t *buf, const ad_file_t *ad) {
+    (void)i;
+    zip_priv_t *z = a->priv;
+    peel_entry_t *te = &a->entries[t];
+    zip_slot_t *ts = &z->slots[t];
+    free(ts->ad_buf);
+    ts->ad_buf = buf; // owned now
+    ts->rsrc = ad->rsrc;
+    te->rsrc_len = te->rsrc_packed = ad->rsrc ? ad->rsrc_len : 0;
+    te->rsrc_off = UINT64_MAX; // in memory, not a range of the archive
+    te->rsrc_tier = PEEL_TIER_RANDOM;
+    return true;
+}
+
 // Fold "__MACOSX/<dir>/._<name>" companions into their files.
 static void zip_fold_appledouble(peel_archive_t *a, zip_priv_t *z) {
-    for (int i = 0; i < a->count; i++) {
-        peel_entry_t *e = &a->entries[i];
-        if (e->is_dir || strncmp(e->path, "__MACOSX/", 9) != 0)
-            continue;
-        const char *rest = e->path + 9;
-        const char *base = strrchr(rest, '/');
-        base = base ? base + 1 : rest;
-        if (strncmp(base, "._", 2) != 0)
-            continue;
-        char target[512];
-        snprintf(target, sizeof(target), "%.*s%s", (int)(base - rest), rest, base + 2);
-        int t = peel_lookup(a, target);
-        if (t < 0 || a->entries[t].is_dir || e->data_len > ZIP_MAX_APPLEDOUBLE)
-            continue;
-        peel_err_t *err = NULL;
-        peel_buf_t buf = peel_read_fork(a, i, PEEL_FORK_DATA, &err);
-        if (err) {
-            peel_err_free(err);
-            continue;
-        }
-        ad_file_t ad;
-        if (!buf.data || !ad_detect(buf.data, buf.size) || ad_parse(buf.data, buf.size, &ad) != 0) {
-            peel_free(&buf);
-            continue;
-        }
-        peel_entry_t *te = &a->entries[t];
-        zip_slot_t *ts = &z->slots[t];
-        peel_entry_set_finder(te, &ad);
-        free(ts->ad_buf);
-        ts->ad_buf = buf.data; // owned now
-        ts->rsrc = ad.rsrc;
-        te->rsrc_len = te->rsrc_packed = ad.rsrc ? ad.rsrc_len : 0;
-        te->rsrc_off = UINT64_MAX; // in memory, not a range of the archive
-        te->rsrc_tier = PEEL_TIER_RANDOM;
-    }
+    static const peel_fold_ops_t ops = {zip_ad_target, zip_ad_read, zip_ad_attach};
+    peel_archive_fold_appledouble(a, &ops);
     // Hide the companions (and the __MACOSX tree) from the listing.
     int w = 0;
     for (int i = 0; i < a->count; i++) {
         const char *p = a->entries[i].path;
-        if (strcmp(p, "__MACOSX") == 0 || strncmp(p, "__MACOSX/", 9) == 0) {
+        if (!p[0] || strcmp(p, "__MACOSX") == 0 || strncmp(p, "__MACOSX/", 9) == 0) { // folded, or the tree
             free(z->slots[i].ad_buf);
             continue;
         }
@@ -286,6 +291,7 @@ static void zip_fold_appledouble(peel_archive_t *a, zip_priv_t *z) {
     }
     a->count = w;
     z->n_slots = w;
+    peel_archive_reindex(a);
 }
 
 static int zip_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {

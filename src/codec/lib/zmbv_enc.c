@@ -46,21 +46,6 @@ struct codec_zmbv_enc {
 // Static helpers
 // ============================================================================
 
-// Bytes per pixel of a format, or 0 for one not written here.
-static int format_bpp(int format) {
-    switch (format) {
-    case CODEC_ZMBV_FMT_8BPP:
-        return 1;
-    case CODEC_ZMBV_FMT_15BPP:
-    case CODEC_ZMBV_FMT_16BPP:
-        return 2;
-    case CODEC_ZMBV_FMT_32BPP:
-        return 4;
-    default:
-        return 0;
-    }
-}
-
 // True if any of `n` bytes at `p` is non-zero.
 static bool any_set(const uint8_t *p, size_t n) {
     // Word at a time over the aligned middle: most rows of a delta are zero.
@@ -174,7 +159,7 @@ codec_zmbv_enc_t *codec_zmbv_enc_new(int width, int height, int format, int bloc
     if (!err)
         err = &e0;
     *err = CODEC_ERR_ARG;
-    int bpp = format_bpp(format);
+    int bpp = codec_zmbv_format_bpp(format);
     if (block_w == 0)
         block_w = CODEC_ZMBV_BLOCK;
     if (block_h == 0)

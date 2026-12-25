@@ -246,6 +246,16 @@ TEST(mkv_round_trip) {
     }
     mkv_read_close(r);
 
+    // Counting from the headers alone finds the same packets per track.
+    r = mkv_read_open(path, &err);
+    ASSERT_TRUE(r != NULL);
+    uint64_t nv = 0, na = 0;
+    ASSERT_EQ_INT(0, mkv_read_count(r, 1, &nv, 2, &na));
+    ASSERT_EQ_INT(per[0], (int)nv);
+    ASSERT_EQ_INT(per[1], (int)na);
+    ASSERT_TRUE(!mkv_read_truncated(r));
+    mkv_read_close(r);
+
     // The 1.5 MB frame sits in a cluster of its own beyond the 1 MB mark:
     // the packets after it still come back (checked by read_back above).
     free_sent();
@@ -332,6 +342,14 @@ TEST(mkv_truncated_mid_cluster) {
         got++;
     ASSERT_EQ_INT(0, rc);
     ASSERT_EQ_INT(in_first3, got);
+    ASSERT_TRUE(mkv_read_truncated(r));
+    mkv_read_close(r);
+    // The header count agrees, truncation included
+    r = mkv_read_open(cut, &err);
+    ASSERT_TRUE(r != NULL);
+    uint64_t nv = 0, na = 0;
+    ASSERT_EQ_INT(0, mkv_read_count(r, 1, &nv, 2, &na));
+    ASSERT_EQ_INT(in_first3, (int)(nv + na)); // every packet of the complete clusters
     ASSERT_TRUE(mkv_read_truncated(r));
     mkv_read_close(r);
     // Cut inside the header: the file does not open, or opens and has

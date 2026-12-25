@@ -7,10 +7,13 @@
 //   header version 8 + dcmp 0   DonnBits (Donn Denman, 1990-1991)
 //   header version 9 + dcmp 2   GreggyBits (Greg Marriott, 1990-1991)
 //   header version 9 + dcmp 3   InstaCompOne (undocumented; see its section)
-// For dcmp 0 and 2, the constant-word emit tables, the opcode dispatch, the
-// variable-table mechanics and GreggyBits' static table are the formats'
-// own constants and rules, as Apple's decompressors apply them.  Other dcmp ids (1, 7, 8, the custom ones extensions
-// ship) and dcmp 0 in a version-9 header are CODEC_ERR_UNSUPPORTED, so a caller can keep the raw bytes.
+// dcmp 0 and 2 follow the behaviour of the System 7 decompressors exactly:
+// the constant words each opcode emits, the opcode dispatch, the variable
+// table's mechanics and GreggyBits' static table are the decompressors'
+// own values, and their control flow is expressed as a C switch.  Other
+// dcmp ids (1, 7, 8, the custom ones extensions ship) and
+// dcmp 0 in a version-9 header are CODEC_ERR_UNSUPPORTED, so a caller can
+// keep the raw bytes.
 //
 // A resource is at most CODEC_DCMP_MAX_SIZE decoded (a fork's data offsets
 // are 24 bits) and its decoders address the whole output, so this one
@@ -168,7 +171,7 @@ static int oc_put_n(oc_t *oc, const uint8_t *src, size_t n) {
 
 // ---- GetEncodedValue ------------------------------------------------------
 //
-// Variable-length signed-integer encoding, lifted from DeCompressCommon.A:
+// The decompressors' variable-length signed-integer encoding:
 //   Tag         Range            Bytes consumed
 //   0..127      0..127           1
 //   128..254    -16384..16127    2  (signed 16-bit, packed)
@@ -201,8 +204,8 @@ static int get_encoded(ic_t *ic, int32_t *out) {
 
 // ---- Variable table -------------------------------------------------------
 //
-// Layout (the decompressor's own, so a comparison against a disassembly of
-// the shipped 'dcmp' 0 resource lines up):
+// Layout (the decompressor's own, so its table and this one hold the same
+// bytes at every step):
 //   +0..1  next-slot index (byte offset within the table where the
 //          NEXT VarsList[] entry will be written; starts at 4)
 //   +2..3  VarsList[0] = initial sentinel = table size (so the first
@@ -621,7 +624,8 @@ static int unpack_loop(ic_t *ic, oc_t *oc, vt_t *vt) {
 //        verbatim.  The final run may be shorter than 8 words (size mod
 //        8); odd `actual_size` adds a final literal byte as above.
 
-// The 256-entry static byte->word table of the GreggyBits format.  Each byte index
+// The 256-entry static byte->word table GreggyBits decompresses with.
+// Each byte index
 // produces one 16-bit big-endian output word; the table holds the most
 // common 16-bit values in 68k code (small constants,
 // frequent 68k opcodes, common A-line traps).
@@ -919,10 +923,11 @@ static int32_t dc3_decode(codec_in_t *br, const dc3_code_t *tbl, size_t n) {
 //   prefix 11  -> a step ladder keyed on `mag`, so the encoder spends only as
 //                 many bits as the current output length can possibly need.
 //
-// The ladder is genuinely irregular — some steps repeat a width, and one
-// threshold in band 0xA80 reproduces an off-by-one in Apple's original
-// encoder.  It therefore cannot be reduced to a closed form; the table in
-// dcmp3_tables.h is the specification.
+// The ladder follows the closed form {5·2^n + 2^i, i, 5·2^n + 1} except for
+// two thresholds the original decompressor has: 1644 in band 0xA80 (not
+// 1664) and 8204 in band 0x54000 (not 82048).  Both are on rungs no `mag`
+// in their band reaches, so the table in dcmp3_tables.h, not the closed
+// form, is the specification.  The last rung of each band has no compare.
 static int64_t dc3_distance(codec_in_t *br, uint32_t mag) {
     if (mag == 0)
         return -1;
@@ -948,11 +953,12 @@ static int64_t dc3_distance(codec_in_t *br, uint32_t mag) {
         return (int64_t)bitr_get(br, b->t0_bits) + b->t0_base;
     if (bitr_get(br, 1) == 0)
         return (int64_t)bitr_get(br, b->t1_bits) + b->t1_base;
-    for (uint8_t j = 0; j < b->nsteps; j++) {
-        if (mag <= b->steps[j].max)
-            return (int64_t)bitr_get(br, b->steps[j].bits) + b->steps[j].base;
-    }
-    return -1;
+    // Every rung but the last compares; the last is the fall-through, taken
+    // whatever `mag` is (its `max` is not a bound).
+    uint8_t j = 0;
+    while (j + 1 < b->nsteps && mag > b->steps[j].max)
+        j++;
+    return (int64_t)bitr_get(br, b->steps[j].bits) + b->steps[j].base;
 }
 
 // Token loop.  `after_literal` overloads length code 0: false means "a

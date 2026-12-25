@@ -70,6 +70,14 @@ void mac_name_to_vfs(const uint8_t *mac, size_t len, char *out, size_t cap);
 // the same length in UTF-8, so names still compare byte for byte.
 bool mac_name_eq(const char *a, const char *b);
 
+// mac_name_eq over the `al` bytes at `a` and the `bl` at `b` (no NULs needed).
+bool mac_name_eqn(const char *a, size_t al, const char *b, size_t bl);
+
+// The folded form of the `len` bytes at `name` into `out` (`len` bytes, not
+// terminated): two names are mac_name_eq exactly when their folded forms
+// are the same bytes, so the folded form can key a hash table.
+void mac_name_fold_into(const char *name, size_t len, char *out);
+
 // The comparison key of the VFS name `name` (UTF-8, ':' for a Mac '/') on
 // a classic HFS or MFS volume: its MacRoman bytes, each upper-cased by
 // macroman_fold -- the File Manager's rule (RelString / UprString: a-z and

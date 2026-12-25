@@ -1,15 +1,17 @@
 # Peeler
 
 **Peeler** is Granny Smith's in-tree C library for unpacking legacy
-Macintosh archive and wrapper formats: StuffIt (`.sit`, methods 0, 1, 2, 3,
-13 and 15), Compact Pro (`.cpt`), BinHex 4.0 (`.hqx`), MacBinary (`.bin`),
-gzip, Zip and tar. Its compression methods and checksums are the codec
+Macintosh archive and wrapper formats: StuffIt (`.sit` and `.sea`, classic
+and StuffIt 5 archives; methods 0, 1, 2, 3, 13 and 15), Compact Pro
+(`.cpt`), BinHex 4.0 (`.hqx`), MacBinary (`.bin`), gzip, Zip and tar. Its compression methods and checksums are the codec
 library's (`src/codec/`).
 
 The library's documentation — API, emulator integration, build and tests —
 is [`docs/guide/peeler.md`](../../docs/guide/peeler.md). The code follows
 the project's [style guide](../../docs/guide/STYLE_GUIDE.md). The format
-specifications the decoders were written from are in [`docs/`](docs/).
+specifications the decoders were written from are in [`docs/`](docs/);
+[`docs/architecture.md`](docs/architecture.md) gives the library's
+conventions (errors, ownership).
 
 Build the stand-alone `peeler` tool with `make` here (it lands in `build/`),
 and run its tests with `cd test && ./run_tests.sh`.

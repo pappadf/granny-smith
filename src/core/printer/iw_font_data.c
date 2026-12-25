@@ -5,8 +5,9 @@
 // Glyph shapes of the ImageWriter II's and the original ImageWriter's
 // built-in fonts (codes $20-$7F, MouseText, the alternate-language characters),
 // re-encoded as per-glyph tables of 9-bit dot columns (bit 0 = wire 1, the
-// top).  Draft columns are half dot columns apart: draft never fires a wire
-// in two neighbouring half columns.  Near letter quality prints two passes
+// top).  Draft columns are half dot columns apart, and a wire rarely fires
+// in two neighbouring half columns (only in some MouseText glyphs; nothing
+// in the renderer depends on it).  Near letter quality prints two passes
 // of half columns, the second 1/144 in below the first; the proportional
 // sets give each glyph its own width in proportional columns.  Generated;
 // do not edit.

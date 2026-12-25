@@ -18,6 +18,8 @@
 
 #include "source.h"
 
+#include <stdatomic.h>
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -53,7 +55,7 @@ struct ns {
     const ns_ops_t *ops;
     void *ctx;
     source_t *src; // the source it was opened on (retained)
-    int refs; // the opener's, plus one per source it has handed out
+    atomic_int refs; // the opener's, plus one per source it has handed out (released on any thread)
 };
 
 // Allocate a namespace over `src` (retained), with one reference.  NULL on

@@ -228,7 +228,7 @@ length and occupies no space in the archive.
 ## 4  Checksums (CRC-32)
 
 Compact Pro uses the standard IEEE CRC-32 (reflected polynomial) in two
-places, with **different finalization**.
+places, both stored **without the final XOR**.
 
 ### 4.1  Common CRC-32 Parameters
 
@@ -239,8 +239,8 @@ places, with **different finalization**.
 | Input reflection | Yes (table-driven reflected arithmetic) |
 | Storage | Big-endian 32-bit |
 
-This is the same CRC-32 used by Ethernet, zlib, and countless other formats —
-the only variation is whether a final XOR is applied.
+This is the same CRC-32 used by Ethernet, zlib, and countless other formats,
+except that the final XOR is not applied.
 
 ### 4.2  Directory CRC-32
 
@@ -262,16 +262,15 @@ value.
 
 ### 4.3  Per-File Data CRC-32
 
-**Finalization:** XOR the final accumulator with `0xFFFFFFFF`.  Equivalently,
-the stored value equals the bitwise NOT of the raw accumulator.
+**Finalization:** None, as for the directory CRC.  The raw accumulator
+(initialized to `0xFFFFFFFF`) is compared directly with the stored value,
+which is therefore the bitwise NOT of the usual (zlib) CRC-32.  Both Compact
+Pro archives of the test corpus (versions 1.33 and 1.52) store every file's
+CRC this way.
 
 **Coverage:** The uncompressed resource fork bytes followed immediately by the
 uncompressed data fork bytes.  If a fork has zero length, it is simply omitted
 (contributes zero bytes to the CRC input).
-
-**Important:** The two CRC checks use different finalization.  The directory
-CRC has no final XOR; the per-file CRC does.  Mixing these up is a common
-implementation bug.
 
 ---
 
@@ -863,9 +862,11 @@ within each file entry.
 
 ### 9.6  CRC Validation
 
-Directory and per-file CRC-32 validation, while recommended, is optional in
-a minimal implementation.  If skipped, be aware that corrupt archives may
-produce wrong output silently.
+peeler verifies both CRCs: the directory CRC when the archive is opened (a
+mismatch is an error, and detection uses it when the directory is within the
+detection budget), and the per-file CRC once the fork that ends its coverage
+(the data fork, or the resource fork when the data fork is empty) has been
+decoded.
 
 ---
 
@@ -989,7 +990,7 @@ A quick-reference for implementers:
 - [ ] Fork order in archive: resource fork first, then data fork.
 - [ ] Data fork offset = file data offset + resource fork compressed length.
 - [ ] Directory CRC: init `0xFFFFFFFF`, **no** final XOR.
-- [ ] Per-file CRC: init `0xFFFFFFFF`, **final XOR** `0xFFFFFFFF`, over
+- [ ] Per-file CRC: init `0xFFFFFFFF`, **no** final XOR, over
       uncompressed resource ‖ data.
 - [ ] LZH pipeline: LZH output is RLE-encoded; must RLE-decode after LZH.
 - [ ] LZH bit order: MSB-first.

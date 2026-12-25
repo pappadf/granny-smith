@@ -133,6 +133,7 @@ static void archive_unref(peel_archive_t *a) {
         a->fmt->close(a);
     peel_source_release(a->src);
     free(a->entries);
+    free(a->hash);
     free(a);
 }
 
@@ -210,6 +211,61 @@ const peel_entry_t *peel_entry(const peel_archive_t *a, int i) {
     return (a && i >= 0 && i < a->count) ? &a->entries[i] : NULL;
 }
 
+// FNV-1a of `n` bytes of `s`.
+static uint32_t path_hash(const char *s, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ (uint8_t)s[i]) * 16777619u;
+    return h;
+}
+
+// True when entry `i`'s path is the `pl` bytes at `path`.
+static bool path_is(const peel_archive_t *a, int i, const char *path, size_t pl) {
+    const char *p = a->entries[i].path;
+    return strncmp(p, path, pl) == 0 && p[pl] == '\0';
+}
+
+// Index entries [hashed, count): each path's first entry is the one found,
+// as the linear scan it replaces found it.  False when out of memory.
+static bool index_entries(peel_archive_t *a) {
+    if (a->hashed == a->count)
+        return true;
+    if ((int64_t)a->count * 2 > a->hash_cap) {
+        int ncap = a->hash_cap ? a->hash_cap : 64;
+        while ((int64_t)a->count * 2 > ncap)
+            ncap *= 2;
+        int *nh = calloc((size_t)ncap, sizeof(*nh));
+        if (!nh)
+            return false;
+        free(a->hash);
+        a->hash = nh;
+        a->hash_cap = ncap;
+        a->hashed = 0; // rehash everything into the larger table
+    }
+    for (int i = a->hashed; i < a->count; i++) {
+        const char *p = a->entries[i].path;
+        size_t pl = strlen(p);
+        uint32_t m = (uint32_t)a->hash_cap - 1;
+        for (uint32_t k = path_hash(p, pl) & m;; k = (k + 1) & m) {
+            if (a->hash[k] == 0) {
+                a->hash[k] = i + 1;
+                break;
+            }
+            if (path_is(a, a->hash[k] - 1, p, pl))
+                break; // an earlier entry has this path
+        }
+    }
+    a->hashed = a->count;
+    return true;
+}
+
+void peel_archive_reindex(peel_archive_t *a) {
+    if (a->hash)
+        memset(a->hash, 0, (size_t)a->hash_cap * sizeof(*a->hash));
+    a->hashed = 0;
+    a->parents_done[0] = '\0';
+}
+
 int peel_lookup(const peel_archive_t *a, const char *path) {
     if (!a || !path)
         return -1;
@@ -218,8 +274,19 @@ int peel_lookup(const peel_archive_t *a, const char *path) {
     size_t pl = strlen(path);
     while (pl > 0 && path[pl - 1] == '/')
         pl--;
-    for (int i = 0; i < a->count; i++)
-        if (strlen(a->entries[i].path) == pl && strncmp(a->entries[i].path, path, pl) == 0)
+    // The index is a cache: building it does not change what is found.
+    peel_archive_t *w = (peel_archive_t *)a;
+    if (index_entries(w)) {
+        if (!a->hash)
+            return -1; // no entries yet
+        uint32_t m = (uint32_t)a->hash_cap - 1;
+        for (uint32_t k = path_hash(path, pl) & m; a->hash[k]; k = (k + 1) & m)
+            if (path_is(a, a->hash[k] - 1, path, pl))
+                return a->hash[k] - 1;
+        return -1;
+    }
+    for (int i = 0; i < a->count; i++) // no memory for the index
+        if (path_is(a, i, path, pl))
             return i;
     return -1;
 }
@@ -242,6 +309,14 @@ peel_entry_t *peel_archive_add(peel_archive_t *a) {
 int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_add)(void *ctx), void *ctx) {
     char buf[512];
     snprintf(buf, sizeof(buf), "%s", path);
+    // Members usually come folder by folder: one in the same folder as the
+    // last has all its ancestors listed already.
+    char *last = strrchr(buf, '/');
+    if (!last)
+        return 0;
+    size_t dl = (size_t)(last - buf);
+    if (strncmp(a->parents_done, buf, dl) == 0 && a->parents_done[dl] == '\0' && a->parents_done[0])
+        return 0;
     for (char *slash = strchr(buf, '/'); slash; slash = strchr(slash + 1, '/')) {
         *slash = '\0'; // buf is now this ancestor's path
         if (peel_lookup(a, buf) < 0) {
@@ -255,7 +330,36 @@ int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_ad
         }
         *slash = '/';
     }
+    if (dl < sizeof(a->parents_done)) {
+        memcpy(a->parents_done, buf, dl);
+        a->parents_done[dl] = '\0';
+    }
     return 0;
+}
+
+void peel_archive_fold_appledouble(peel_archive_t *a, const peel_fold_ops_t *ops) {
+    for (int i = 0; i < a->count; i++) {
+        peel_entry_t *e = &a->entries[i];
+        char target[512];
+        if (e->is_dir || e->data_len > PEEL_MAX_APPLEDOUBLE || !ops->target(e, target, sizeof(target)))
+            continue;
+        int t = peel_lookup(a, target);
+        if (t < 0 || a->entries[t].is_dir)
+            continue;
+        size_t len = 0;
+        uint8_t *buf = ops->read(a, i, &len);
+        if (!buf)
+            continue;
+        ad_file_t ad;
+        if (!ad_detect(buf, len) || ad_parse(buf, len, &ad) != 0) {
+            free(buf);
+            continue;
+        }
+        peel_entry_set_finder(&a->entries[t], &ad);
+        if (!ops->attach(a, t, i, buf, &ad))
+            free(buf);
+        a->entries[i].path[0] = '\0'; // folded
+    }
 }
 
 void peel_entry_set_finder(peel_entry_t *e, const ad_file_t *ad) {

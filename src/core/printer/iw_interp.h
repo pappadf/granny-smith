@@ -165,7 +165,7 @@ typedef struct {
     int32_t left_margin; // IW units
     int32_t head_x; // IW units from column 0
     uint8_t n_tabs;
-    uint16_t tabs[IW_MAX_TABS]; // character columns, ascending
+    uint32_t tabs[IW_MAX_TABS]; // head positions, IW units, ascending (fixed when set)
     bool unidirectional; // ESC > (no effect on the page)
     bool bs_pending; // CTRL-H: the next glyph backs up by its own advance
     // --- vertical (1/144 in) ---
@@ -188,7 +188,8 @@ typedef struct {
     uint8_t nparam, want;
     uint32_t gfx_left; // graphics columns still to come
     uint16_t tab_value; // ESC ( / ESC ): the number being read
-    bool tab_digits; // a digit has been read for tab_value
+    uint8_t tab_digits; // digits read for tab_value
+    uint8_t tab_count; // ESC ( / ESC ): values read in this list
     // --- custom characters ---
     bool custom_wide; // ESC +: 16-dot maximum (else 8)
     uint8_t custom_key, custom_left;
@@ -197,6 +198,7 @@ typedef struct {
     bool selected; // CTRL-Q / CTRL-S, front panel
     // --- line buffer ---
     uint32_t n_marks;
+    int32_t line_right; // the rightmost staged dot (0: none), kept as marks are staged
     iw_mark_t marks[IW_LINE_MARKS];
     bool line_has_text; // the staged line holds printable characters
     // --- counters ---
@@ -232,6 +234,11 @@ void iw_interp_free(iw_interp_t *in);
 // custom characters cleared, the print line becomes top of form.  A sheet
 // in progress is dropped.
 void iw_interp_power_on(iw_interp_t *in);
+
+// Whether `st` (read from a checkpoint) keeps the interpreter's invariants:
+// every count, index and length within the array it governs, every
+// enumeration in range.  A restore refuses a state that does not.
+bool iw_state_valid(const iw_state_t *st);
 
 // The configuration changed (paper, resolution): re-set the sheet.  A sheet
 // in progress is dropped.
