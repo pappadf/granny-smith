@@ -49,6 +49,7 @@
 #define REG_ORA_NH 15
 #define REG_T1C_L  4
 #define REG_T1C_H  5
+#define REG_T1L_H  7
 #define REG_T2C_L  8
 #define REG_T2C_H  9
 #define REG_ACR    11
@@ -663,6 +664,43 @@ TEST(test_t1_pb7_free_run_toggles) {
     via_delete(via);
 }
 
+// ORB bit 7 is its own latch: with the timer on PB7 an ORB write does not
+// move the pin, and clearing ACR bit 7 hands the pin back to ORB bit 7.
+TEST(test_t1_pb7_keeps_orb7_separate) {
+    via_t *via = make_via(CA2_INPUT_NEG);
+    wr(via, REG_DDRB, 0x80);
+    wr(via, REG_ORB, 0x80); // ORB7 high
+    wr(via, REG_ACR, 0x80); // one-shot, PB7 output (timer level low)
+    ASSERT_EQ_INT(0x00, s_pb_last);
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00);
+    wr(via, REG_ORB, 0x00); // does not reach the pin while the timer owns it
+    s_cycles += 0x11;
+    fire_armed(); // timeout: PB7 high
+    ASSERT_EQ_INT(0x80, s_pb_last);
+    ASSERT_EQ_INT(0x80, rd(via, REG_ORB) & 0x80);
+    wr(via, REG_ORB, 0x80);
+    wr(via, REG_ACR, 0x00); // pin back to ORB7
+    ASSERT_EQ_INT(0x80, s_pb_last);
+    wr(via, REG_ORB, 0x00);
+    ASSERT_EQ_INT(0x00, s_pb_last);
+    via_delete(via);
+}
+
+// R6522 "Timer 1 Free-Run Mode": writing T1L-H clears the T1 flag.
+TEST(test_t1l_h_write_clears_t1_flag) {
+    via_t *via = make_via(CA2_INPUT_NEG);
+    wr(via, REG_ACR, 0x40);
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00);
+    s_cycles += 0x11;
+    fire_armed();
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_T1) != 0);
+    wr(via, REG_T1L_H, 0x00);
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_T1) == 0);
+    via_delete(via);
+}
+
 // The flag must not be set a second time by the counter wrapping again: the
 // datasheet requires a rewrite of T1C-H first, and scheduling no follow-up
 // event is what enforces it.
@@ -816,6 +854,8 @@ int main(void) {
     RUN(test_t1_one_shot_does_not_refire);
     RUN(test_t1_pb7_one_shot_publishes_changes_only);
     RUN(test_t1_pb7_free_run_toggles);
+    RUN(test_t1_pb7_keeps_orb7_separate);
+    RUN(test_t1l_h_write_clears_t1_flag);
     RUN(test_t1_free_run_rearms);
     RUN(test_peek_reports_without_clearing);
     RUN(test_register_select_is_four_bits);

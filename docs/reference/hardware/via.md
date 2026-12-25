@@ -154,7 +154,7 @@ T1 is a flexible timer used primarily by the Sound Driver in the Macintosh Plus.
 - **Read**: Reads the latch value. Does **not** clear interrupt flag (unlike reading register 4).
 
 **Register 7 (T1L-H)** - T1 High-Order Latch:
-- **Write**: Loads value into T1L-H latch. No effect on running counter or countdown.
+- **Write**: Loads value into T1L-H latch and clears the T1 interrupt flag (IFR bit 6). No effect on running counter or countdown.
 - **Read**: Reads the latch value.
 
 #### Modes of Operation
