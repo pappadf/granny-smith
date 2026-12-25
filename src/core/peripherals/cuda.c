@@ -210,6 +210,7 @@ struct cuda {
     // (the RTC's store).
     line_t treq;
     pulse_t sr_out;
+    pulse_t power_off; // PwrDown: the board's soft power-off, where it has one
     rtc_store_t rtc;
     struct adb *adb;
     struct scheduler *sched;
@@ -571,7 +572,11 @@ static void cuda_process_pseudo(cuda_t *cuda) {
                 cuda->onesec_enabled ? "on" : "off");
         break;
     case CMD_PWRDOWN:
-        LOG_OBJ(cuda->object, 2, "Cuda PwrDown (accept-and-log; no soft power model)");
+        // The supply switches off where the board connects the output (a
+        // soft-power machine); elsewhere the OS goes on to its "It is now
+        // safe to switch off" box
+        LOG_OBJ(cuda->object, 2, "Cuda PwrDown");
+        pulse_fire(&cuda->power_off, 0);
         break;
     case CMD_RESET:
         // RESET SYSTEM.  Cuda's own state goes back to power-on, and then
@@ -1218,6 +1223,9 @@ line_t *cuda_treq(cuda_t *cuda) {
 }
 pulse_t *cuda_sr_out(cuda_t *cuda) {
     return &cuda->sr_out;
+}
+pulse_t *cuda_power_off(cuda_t *cuda) {
+    return &cuda->power_off;
 }
 rtc_store_t *cuda_rtc_store(cuda_t *cuda) {
     return &cuda->rtc;

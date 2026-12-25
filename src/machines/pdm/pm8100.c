@@ -39,6 +39,8 @@ static const pdm_board_desc_t pm8100_board = {
 const hw_profile_t machine_pm8100 = {
     .name = "Power Macintosh 8100",
     .id = "pm8100",
+    .menu_family = "Power Macintosh (NuBus)",
+    .menu_order = 3,
 
     PDM_8100_PROFILE_COMMON, // the ROM: $9FEB69B3
     .freq = 80000000, // 80 MHz

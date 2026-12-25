@@ -28,9 +28,9 @@
 // disk in memory, and the QCOW2 removed once the UDIF is stored.  Nothing
 // else keeps a QCOW2 -- the stored image is the UDIF.
 
-import { gsEval, gsEvalWithProgress, gsErrorText, gsOk, isGsObject } from './emulator';
+import { gsEval, gsEvalWithProgress, gsOk, gsReason, isGsObject } from './emulator';
 import { streamToOpfs } from './upload';
-import { rmPath, uniquePath } from './vfs';
+import { findStoredCopy, rmPath, uniquePath } from './vfs';
 import { xferChunkBytes, xferUdifAppend, xferRead } from './xfer';
 import { showNotification } from '@/state/toasts.svelte';
 import { bumpImagesRevision } from '@/state/images.svelte';
@@ -79,6 +79,10 @@ export interface ImportOptions {
   // (ImportOutcome.archive) instead of being removed, so a download is not
   // fetched a second time to be unpacked.
   keepArchive?: boolean;
+  // A drop onto a running machine: why it has no drive for a disk of the
+  // category the image validated as (bus/media.ts noDriveFor), or null.  A
+  // disk refused here is not stored, and the user is told why.
+  admit?: (category: DiskCategory, path: string) => Promise<string | null>;
 }
 
 export interface ImportOutcome {
@@ -89,6 +93,8 @@ export interface ImportOutcome {
   // when nothing was stored (the user has been told why).
   path: string | null;
   category?: DiskCategory;
+  // The same disk was stored already: `path` is that copy, nothing new kept.
+  already?: boolean;
   // With keepArchive, when handled is false: the archive, staged whole; the
   // caller's to remove.
   archive?: string;
@@ -320,12 +326,33 @@ export function storedAsSuffix(name: string, path: string): string {
   return stored && stored !== storedDmgName(name) ? ` as '${stored}'` : '';
 }
 
+// Say what came of a placed import: "<name> stored" (with `sizes`, the
+// disk's size and what it was stored in), or "already stored" when the same
+// disk was stored before and that copy is the one kept.
+function notePlaced(
+  shown: string,
+  placed: { path: string; already?: boolean },
+  sizes?: { bytes_in?: number; stored_bytes?: number },
+): void {
+  const stored = placed.path.split('/').pop() ?? '';
+  if (placed.already) {
+    const as = stored && stored !== storedDmgName(shown) ? ` (as '${stored}')` : '';
+    showNotification(`${shown} already stored${as}`, 'info');
+  } else if (sizes?.bytes_in && sizes.stored_bytes)
+    showNotification(
+      `${shown}: ${formatSize(sizes.bytes_in)} disk stored in ${formatSize(sizes.stored_bytes)}${storedAsSuffix(shown, placed.path)}`,
+      'info',
+    );
+  else showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
+}
+
 async function placeUdif(
   part: string,
   name: string,
   categories: DiskCategory[],
   unstated = false,
-): Promise<{ path: string; category: DiskCategory } | null> {
+  admit?: ImportOptions['admit'],
+): Promise<{ path: string; category: DiskCategory; already?: boolean } | null> {
   let reject: string | undefined;
   for (const cat of categories) {
     const d = MEDIA_TYPES[cat];
@@ -334,19 +361,25 @@ async function placeUdif(
       reject ??= v.reject;
       continue;
     }
-    await gsEval('files.mkdir', [d.persistDir]);
-    // The same image imported again is the one stored already; a different
-    // one of that name is stored beside it ("name 2.dmg").
-    const { path: dest, same } = await uniquePath(d.persistDir, storedDmgName(name), {
-      sameAs: part,
-    });
-    if (same) {
+    const refused = admit ? await admit(cat, part) : null;
+    if (refused) {
       await rmPath(part);
-      return { path: dest, category: cat };
+      showNotification(`'${name}' ${refused}`, 'error');
+      return null;
     }
+    await gsEval('files.mkdir', [d.persistDir]);
+    // The same disk imported again, under whatever name and from wherever,
+    // is the one stored already (its decoded content, findStoredCopy); a
+    // different one of that name is stored beside it ("name 2.dmg").
+    const copy = await findStoredCopy(d.persistDir, part);
+    if (copy) {
+      await rmPath(part);
+      return { path: copy, category: cat, already: true };
+    }
+    const { path: dest } = await uniquePath(d.persistDir, storedDmgName(name));
     const moved = await gsEval('files.mv', [part, dest]);
     if (!gsOk(moved)) {
-      showNotification(`Could not store ${name}: ${gsErrorText(moved)}`, 'error');
+      showNotification(`Could not store ${name}: ${gsReason(moved)}`, 'error');
       await rmPath(part);
       return null;
     }
@@ -361,6 +394,18 @@ async function placeUdif(
   // decode), in place of the bare verdict.
   showNotification(`'${name}' ${reject ?? `is not a valid ${what}`}`, 'error');
   return null;
+}
+
+// What placeUdif came to, as the outcome of an import.
+function outcomeOf(
+  placed: { path: string; category: DiskCategory; already?: boolean } | null,
+): ImportOutcome {
+  return {
+    handled: true,
+    path: placed?.path ?? null,
+    category: placed?.category,
+    ...(placed?.already ? { already: true } : {}),
+  };
 }
 
 interface Pump {
@@ -379,7 +424,7 @@ async function writeUdif(
   cancelled: () => boolean,
 ): Promise<{ bytes_in: number; stored_bytes: number }> {
   const h = await gsEval('files.udif_open', [part, 64, 1, name, opts.origin ?? '']);
-  if (typeof h !== 'number' || h < 0) throw new Error(gsErrorText(h));
+  if (typeof h !== 'number' || h < 0) throw new Error(gsReason(h));
   try {
     for (;;) {
       if (cancelled()) throw new ImportCancelled();
@@ -393,7 +438,7 @@ async function writeUdif(
       stored_bytes?: number;
     } | null;
     if (!st || typeof st !== 'object' || typeof st.stored_bytes !== 'number')
-      throw new Error(gsErrorText(st));
+      throw new Error(gsReason(st));
     return { bytes_in: st.bytes_in ?? 0, stored_bytes: st.stored_bytes };
   } catch (e) {
     try {
@@ -441,7 +486,7 @@ async function settleUdif(part: string, name: string, origin?: string): Promise<
   await rmPath(part);
   if (!isGsObject(r)) {
     await rmPath(rechunked);
-    throw new Error(`${name}: ${gsErrorText(r)}`);
+    throw new Error(`${name}: ${gsReason(r)}`);
   }
   return rechunked;
 }
@@ -523,13 +568,13 @@ async function importDecoded(
             ),
         );
         // The reason names the staged copy; the user knows the file by its name.
-        if (!isGsObject(r)) throw new Error(gsErrorText(r).split(staged).join(name));
+        if (!isGsObject(r)) throw new Error(gsReason(r).split(staged).join(name));
       } finally {
         await rmPath(staged);
       }
-      const placed = await placeUdif(part, shown, opts.categories, opts.unstated);
-      if (placed) showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
-      return { handled: true, path: placed?.path ?? null, category: placed?.category };
+      const placed = await placeUdif(part, shown, opts.categories, opts.unstated, opts.admit);
+      if (placed) notePlaced(shown, placed);
+      return outcomeOf(placed);
     }
     if (isUdif) {
       await writeExact(part, pump, opts, cancelled);
@@ -548,26 +593,21 @@ async function importDecoded(
           opts.origin ?? '',
         ]);
         await rmPath(part);
-        if (!isGsObject(r)) throw new Error(gsErrorText(r));
-        const placed = await placeUdif(dmg, shown, opts.categories, opts.unstated);
-        if (placed)
-          showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
-        return { handled: true, path: placed?.path ?? null, category: placed?.category };
+        if (!isGsObject(r)) throw new Error(gsReason(r));
+        const placed = await placeUdif(dmg, shown, opts.categories, opts.unstated, opts.admit);
+        if (placed) notePlaced(shown, placed);
+        return outcomeOf(placed);
       }
       const settled = await settleUdif(part, name, opts.origin);
-      const placed = await placeUdif(settled, shown, opts.categories, opts.unstated);
-      if (placed) showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
-      return { handled: true, path: placed?.path ?? null, category: placed?.category };
+      const placed = await placeUdif(settled, shown, opts.categories, opts.unstated, opts.admit);
+      if (placed) notePlaced(shown, placed);
+      return outcomeOf(placed);
     }
 
     const st = await writeUdif(part, name, pump, opts, cancelled);
-    const placed = await placeUdif(part, shown, opts.categories, opts.unstated);
-    if (placed)
-      showNotification(
-        `${shown}: ${formatSize(st.bytes_in)} disk stored in ${formatSize(st.stored_bytes)}${storedAsSuffix(shown, placed.path)}`,
-        'info',
-      );
-    return { handled: true, path: placed?.path ?? null, category: placed?.category };
+    const placed = await placeUdif(part, shown, opts.categories, opts.unstated, opts.admit);
+    if (placed) notePlaced(shown, placed, st);
+    return outcomeOf(placed);
   } finally {
     // Gone already when it was placed; left by a failure or a cancel otherwise.
     await rmPath(part);
@@ -621,13 +661,10 @@ async function importMacArchive(
         ? await validateUnstated(cat, part, gsEval)
         : await MEDIA_TYPES[cat].validate(part, gsEval);
       if (v.valid) {
-        const placed = await placeUdif(part, shown, [cat], opts.unstated);
-        if (placed && r.bytes_in && r.stored_bytes)
-          showNotification(
-            `${shown}: ${formatSize(r.bytes_in)} disk stored in ${formatSize(r.stored_bytes)}${storedAsSuffix(shown, placed.path)}`,
-            'info',
-          );
-        return { handled: true, path: placed?.path ?? null, category: placed?.category };
+        const placed = await placeUdif(part, shown, [cat], opts.unstated, opts.admit);
+        if (placed && (placed.already || (r.bytes_in && r.stored_bytes)))
+          notePlaced(shown, placed, r);
+        return outcomeOf(placed);
       }
     }
     // Not a disk (a floppy, a ROM, an application): the staged flow.

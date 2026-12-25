@@ -381,6 +381,9 @@ static DEF_METHOD(files_method_rm) {
         return val_err("files.rm: refusing to remove '%s'", path ? path : "(null)");
     if (image_path_holds_open_files(path))
         return val_err("files.rm: '%s' is (or holds) a disk attached to a device (E_BUSY)", path);
+    if (system_path_holds_rom(path))
+        return val_err("files.rm: '%s' is (or holds) the running machine's ROM: shut the machine down first (E_BUSY)",
+                       path);
     if (path_inside_image(path))
         return val_err("files.rm: cannot remove '%s': %s", path, strerror(EROFS));
     // Nothing there is an error, as for any rm: a mistyped name must not
@@ -414,6 +417,9 @@ static DEF_METHOD(files_method_mv) {
         return val_err("files.mv: refusing to move '%s'", src);
     if (image_path_holds_open_files(src))
         return val_err("files.mv: '%s' is (or holds) a disk attached to a device (E_BUSY)", src);
+    if (system_path_holds_rom(src))
+        return val_err("files.mv: '%s' is (or holds) the running machine's ROM: shut the machine down first (E_BUSY)",
+                       src);
     // Moving a directory into its own subtree would recurse forever in the
     // copy fallback (the copy lists the source after creating dst inside it).
     size_t sl = strlen(src);

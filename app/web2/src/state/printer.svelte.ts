@@ -3,6 +3,11 @@
 // printers report here: the LaserWriter on the AppleTalk network and the
 // machine's ImageWriter; each status and document names its printer.
 //
+// A finished document does not open the viewer by itself: it would take
+// the pointer lock and the clicks of whatever the user is doing in the
+// guest (E5-14).  It is announced with a notice, "Printed: <document>",
+// whose Open shows the viewer and whose Save downloads the PDF.
+//
 // The activity comes from the core: the PAP layer announces its status
 // string on every change (a `printer_status` event, appletalk_printer.c), in
 // the form a workstation reads it -- "status: idle", "status: starting up",
@@ -11,6 +16,9 @@
 // comes from the interpreter worker (printer/platen.ts), which posts each
 // finished PDF to the page; an ImageWriter document comes from the core
 // itself, as a download marked `kind: "document"` (bus/download.ts).
+
+import { showNotification, dismissToast } from '@/state/toasts.svelte';
+import { saveBlob } from '@/lib/saveBlob';
 
 export type PrinterActivity = 'idle' | 'starting' | 'busy' | 'printing' | 'error';
 
@@ -83,18 +91,23 @@ export function setPrinterStatus(status: string, name = 'LaserWriter'): void {
   }
 }
 
-// Opens the viewer.  A document usually lands while the user is still in
-// the emulated machine, with the pointer locked to the screen (em_main.c
-// locks it on a click), which would leave them no cursor to use the viewer
-// with.  So the lock is let go first; the core's pointerlockchange handler
+// Opens the viewer (asked for: the notice's Open, the status bar).  The
+// pointer may still be locked to the screen (em_main.c locks it on a
+// click), which would leave no cursor to use the viewer with.  So the lock
+// is let go first; the core's pointerlockchange handler
 // then releases the guest's button and keys, as for Esc.
 function openViewer(): void {
   if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock();
   printer.viewerOpen = true;
 }
 
-// A finished document from the interpreter worker: kept, and shown in the
-// viewer.  The previous document's URL is released.
+// The "Printed: ..." notice still on screen, 0 when none.
+let noticeId = 0;
+
+// A finished document from the interpreter worker or the core: kept, and
+// announced with a notice offering Open and Save.  The viewer does not
+// open by itself, so the pointer lock and the guest's clicks stay.  The
+// previous document's URL is released.
 export function showPrintedDocument(doc: {
   printer?: string;
   name: string;
@@ -102,7 +115,8 @@ export function showPrintedDocument(doc: {
   pages: number;
   pdf: Uint8Array;
 }): void {
-  const url = URL.createObjectURL(new Blob([doc.pdf as BlobPart], { type: 'application/pdf' }));
+  const blob = new Blob([doc.pdf as BlobPart], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
   if (printer.document) URL.revokeObjectURL(printer.document.url);
   printer.document = {
     printer: doc.printer ?? 'LaserWriter',
@@ -111,12 +125,26 @@ export function showPrintedDocument(doc: {
     pages: doc.pages,
     url,
   };
-  openViewer();
+  if (noticeId) dismissToast(noticeId);
+  const name = doc.name;
+  noticeId = showNotification(`Printed: ${doc.title || name}`, 'info', [
+    { label: 'Open', action: reopenPrintedDocument },
+    {
+      label: 'Save',
+      action: () => {
+        if (!saveBlob(blob, name)) showNotification(`Could not save ${name}`, 'error');
+      },
+    },
+  ]);
 }
 
-// Shows the last document again (the status bar's button).
+// Shows the last document (the notice's Open, the status bar's button).
+// The notice has done its job once the viewer is open.
 export function reopenPrintedDocument(): void {
-  if (printer.document) openViewer();
+  if (!printer.document) return;
+  if (noticeId) dismissToast(noticeId);
+  noticeId = 0;
+  openViewer();
 }
 
 // Closes the viewer.  The document stays, so the status bar can reopen it;
@@ -130,6 +158,8 @@ export function closePrintedDocument(): void {
 // offer the old one's document.
 export function forgetPrinter(): void {
   if (printer.document) URL.revokeObjectURL(printer.document.url);
+  if (noticeId) dismissToast(noticeId);
+  noticeId = 0;
   printer.name = 'LaserWriter';
   printer.activity = 'idle';
   printer.job = '';

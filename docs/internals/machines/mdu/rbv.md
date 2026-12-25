@@ -63,7 +63,7 @@ IIci kernel spun in its handler on the built-in video's VBL (`RvIRQ0`).
    (0-5) are level and not cleared on read.
 3. **Soft power-off.** Writing 0 to `RvPowerOff` (`RvDataB` bit 2) pulses
    `rbv_power_off`, which the board connects to the machine's power-off
-   (the IIci stops the scheduler). An
+   (`system_power_off`: the machine is off until a power cycle). An
    IIcx-style arm/debounce ignores the bit-low state the ROM leaves
    before the OS first drives it.
 4. **Depth changes.** Writing the `RvMonP` depth field (bits 0-2) pulses

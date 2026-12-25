@@ -7,7 +7,8 @@ AppleTalk ImageWriter `machine.appletalk.printer`: an ImageWriter II with the
 LocalTalk Option card, always on the network beside the LaserWriter (#345).
 Both are the same model (`iw_printer.c`); only the front end differs.
 Each job becomes a PDF that the platform keeps: headless writes it to
-`--print-dir`, the browser opens it in the print viewer. The hardware it
+`--print-dir`, the browser announces it with a "Printed:" notice whose Open
+shows it in the print viewer. The hardware it
 models is [reference/hardware/imagewriter.md](../../../reference/hardware/imagewriter.md).
 
 **Contents:** 1. Shape · 2. The interpreter · 3. Sheets and the PDF ·
@@ -224,7 +225,8 @@ the page's `documentName` mirrors; unit suite `printer_sink`:
   `_` per character, `My__Doc`); the bytes go to the page over the download path
   (I/O job, transfer buffer, `download_chunk` events) with
   `kind: "document"`, the printer's name, job, pages and title;
-  `bus/download.ts` opens them in the print viewer, or saves them where the
+  `bus/download.ts` hands them to the print viewer (announced with a
+  notice, `state/printer.svelte.ts`), or saves them where the
   browser shows no PDF inline. Status changes are the LaserWriter's
   `printer_status` event with a `printer` field (docs/guide/web.md).
 
@@ -290,7 +292,7 @@ by its own path.
 | `imagewriter-handshake` | a scripted host fills the simulated 2 KB buffer through the SCC and waits on CTS each time the printer goes busy; nothing is lost |
 | `imagewriter-checkpoint` | a checkpoint mid-job restores to the same PDF |
 | `imagewriter-config` | the configuration's `imagewriter` option plugs the chosen printer into the port AppleTalk leaves free (Plus, Lisa) |
-| e2e `imagewriter-print` | a job opens in the browser's print viewer |
+| e2e `imagewriter-print` | a job is announced with a notice whose Open shows the print viewer |
 
 The goldens are CRCs (`last_pdf_crc`): every output is deterministic.
 

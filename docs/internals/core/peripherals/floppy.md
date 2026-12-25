@@ -102,6 +102,17 @@ the step settle. Motor spin-up from rest takes `MOTOR_SPINUP_TIME_NS`
 media — 400K and 800K GCR, 720K and 1440K MFM — and refuses anything else,
 whatever the caller validated before it.
 
+Before that, the insert (`do_insert_fd`, `system.c`) refuses a disk the
+drive cannot read: drive N is the profile's floppy position N (positions
+fill in order), and its `floppy_kind_t` names the largest disk it reads —
+a 400K drive reads 400K GCR, an 800K drive 400K and 800K GCR, a
+SuperDrive all four layouts. A 1.4 MB disk in a Plus's 800K drive used to
+go in, and the Mac ejected it at once. The insert answers false and the
+console line gives the reason ("this drive reads 400K and 800K disks
+only"); the page checks the same rule first (`floppyFitRefusal`,
+`lib/media.ts`) to say why. The guest's own formats are not checked here:
+an 800K disk the SuperDrive's guest reformats as 720K MFM stays in.
+
 ## Ejecting a disk
 
 Every eject ends in `floppy_drive_eject`: the IWM/SWIM eject command, the

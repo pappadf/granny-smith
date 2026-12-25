@@ -54,7 +54,7 @@ test('?rom= boots the identified machine without going through Welcome', async (
 
   // The ROM is fetched, identified, and the Plus boots straight to a running
   // machine — the Welcome layer never blocks.
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted plus from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh Plus from the link' }))
     .toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.welcome-layer')).toHaveCount(0);
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Running', {
@@ -97,7 +97,7 @@ test('a URL boot shows download progress and no start-up dialogs', async ({ page
   await expect(page.getByText('Granny Smith — preview build')).toHaveCount(0);
 
   release();
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted plus from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh Plus from the link' }))
     .toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Running', {
     timeout: 15_000,
@@ -120,7 +120,7 @@ test('?fd0= media is persisted to /opfs/images/fd and inserted from there', asyn
   await page.waitForFunction(() => (window as { __gsReady?: boolean }).__gsReady === true, undefined, {
     timeout: 60_000,
   });
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted plus from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh Plus from the link' }))
     .toBeVisible({ timeout: 60_000 });
   // First visit shows the "preview build" notice, whose backdrop takes
   // every click until it is dismissed (see helpers/web2-fs.ts gotoWeb2).
@@ -148,7 +148,7 @@ test('?fd0= naming a floppy inside a Mac archive is stored and inserted', async 
   await page.goto(
     `/index.html?rom=url-plus.rom&model=plus&fd0=${encodeURIComponent('url-mactest.sit.hqx/MacTest Disk.image')}`,
   );
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted plus from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh Plus from the link' }))
     .toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.toast .msg').filter({ hasText: /Failed to save|could not be stored/ })).toHaveCount(0);
   const STORED = /\/opfs\/images\/fd\/MacTest Disk(?: \d+)?\.image$/;
@@ -168,11 +168,11 @@ test('?hd0= that is not a hard disk is rejected, and the machine boots without i
 
   await page.goto('/index.html?rom=url-plus.rom&model=plus&hd0=url-floppy-as-hd.img');
   await expect(
-    page.locator('.toast .msg').filter({ hasText: /HD0: 'url-floppy-as-hd\.img' is not a valid Hard Disk image/ }),
+    page.locator('.toast .msg').filter({ hasText: /^Hard disk 1: 'url-floppy-as-hd\.img' is not a valid Hard Disk image/ }),
   ).toBeVisible({ timeout: 60_000 });
   // The boot's own message names the disk it went without.
   await expect(
-    page.locator('.toast .msg').filter({ hasText: /Booted plus without Hard disk 1: 'url-floppy-as-hd\.img'/ }),
+    page.locator('.toast .msg').filter({ hasText: /Started the Macintosh Plus without Hard disk 1: 'url-floppy-as-hd\.img'/ }),
   ).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Running', {
     timeout: 15_000,
@@ -192,7 +192,7 @@ test('?vrom= goes in the boot document: the card runs the URL’s declaration RO
   await routeRom(page, 'url-card.vrom', JMFB_VROM);
 
   await page.goto('/index.html?rom=url-iicx.rom&model=iicx&vrom=url-card.vrom');
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted iicx from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh IIcx from the link' }))
     .toBeVisible({ timeout: 60_000 });
   expect(await gsEvalInPage(page, 'machine.nubus.slot[9].card.id')).toBe('mdc_8_24');
   expect(await gsEvalInPage(page, 'machine.nubus.slot[9].card.declrom.path')).toBe(
@@ -213,7 +213,7 @@ test('?addressing= and ?monitor=/?mode= configure the machine the URL boots', as
   await page.goto(
     '/index.html?rom=url-iicx.rom&model=iicx&addressing=32-bit&monitor=21in_rgb&mode=1152x870x8&appletalk=off',
   );
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted iicx from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh IIcx from the link' }))
     .toBeVisible({ timeout: 60_000 });
   await expect(
     page.locator('.toast .msg').filter({ hasText: /^appletalk=off: AppleTalk is one of Active, Inactive/ }),
@@ -238,12 +238,12 @@ test('?vrom= that is not a declaration ROM is left out of the boot, which says s
 
   await page.goto('/index.html?rom=url-plus.rom&model=plus&vrom=url-not-a.vrom');
   await expect(
-    page.locator('.toast .msg').filter({ hasText: /VROM: 'url-not-a\.vrom' is not a valid Video ROM image/ }),
+    page.locator('.toast .msg').filter({ hasText: /Video card ROM: 'url-not-a\.vrom' is not a valid Video ROM image/ }),
   ).toBeVisible({ timeout: 60_000 });
   await expect(
-    page.locator('.toast .msg').filter({ hasText: "Booting plus without the URL's video ROM" }),
+    page.locator('.toast .msg').filter({ hasText: 'Starting the Macintosh Plus without the link’s video card ROM' }),
   ).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.toast .msg').filter({ hasText: /Booted plus without .*'url-not-a\.vrom'/ }))
+  await expect(page.locator('.toast .msg').filter({ hasText: /Started the Macintosh Plus without .*'url-not-a\.vrom'/ }))
     .toBeVisible({ timeout: 60_000 });
   expect((await opfsFiles(page)).filter((p) => p.startsWith('/opfs/images/vrom/'))).toEqual([]);
 });
@@ -266,7 +266,7 @@ test('config= nvram sets Open Firmware variables before a G3 first runs', async 
   await page.waitForFunction(() => (window as { __gsReady?: boolean }).__gsReady === true, undefined, {
     timeout: 60_000,
   });
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted pmg3dt from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Power Macintosh G3 Desktop from the link' }))
     .toBeVisible({ timeout: 60_000 });
   const env = async (name: string) => gsEvalInPage(page, 'machine.board.grackle.heathrow.nvram.getenv', [name]);
   expect(await env('auto-boot?')).toBe('false');
@@ -296,7 +296,7 @@ test('?config= decides which bus ?hd0= lands on', async ({ page }) => {
   await page.waitForFunction(() => (window as { __gsReady?: boolean }).__gsReady === true, undefined, {
     timeout: 60_000,
   });
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Booted pmg3dt from URL parameters' }))
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Started the Power Macintosh G3 Desktop from the link' }))
     .toBeVisible({ timeout: 60_000 });
   // The one hard disk is the configuration's, ata0's master, with the image in.
   const ata = 'machine.board.grackle.heathrow.ata';

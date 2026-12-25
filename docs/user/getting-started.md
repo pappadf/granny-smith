@@ -83,13 +83,14 @@ Machine dialog can be given this way — see [URL parameters](url-parameters.md)
 ![The emulator with a running Macintosh IIci](images/overview.png)
 
 - **Toolbar** (top): run/pause, shut down, speed (**Real**, **Faster**,
-  **Max**), zoom, **Save State**, appearance, screen mode, panel position.
+  **Max**), zoom and **Fit**, **Save State**, **Record**, appearance, screen
+  mode, panel position.
 - **Display** (middle): the Mac's screen. Click it to give the Mac your
   mouse and keyboard; press **Esc** to take them back.
 - **Panel** (bottom by default): **Terminal**, **System**, **Filesystem**,
   **Images**, **Checkpoints**, **Debug** and **Logs**.
-- **Status bar** (bottom): machine state, speed, drive activity lights, and
-  the model and memory size.
+- **Status bar** (bottom): machine state, drive activity lights, speed,
+  MIPS, CPU engine, and the model and memory size.
 
 [The interface](interface.md) describes each part in detail, and
 [Mouse and keyboard](mouse-and-keyboard.md) the key map.
@@ -97,7 +98,8 @@ Machine dialog can be given this way — see [URL parameters](url-parameters.md)
 ## 5. Coming back later
 
 Granny Smith saves the running machine in the background about every
-15 seconds. When you reload the page or come back later, it asks **Continue
+15 seconds (a machine with more than 128 MB of memory excepted: save it
+yourself). When you reload the page or come back later, it asks **Continue
 from saved checkpoint?** — choose **Resume** to carry on exactly where you
 left off. A machine you shut down is not kept: **Shut down** turns it off
 for good. Machines you started recently are also listed under **RECENT** on

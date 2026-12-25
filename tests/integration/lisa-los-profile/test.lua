@@ -180,6 +180,10 @@ mac.check("expected_desktop.png")
 machine.cops.power.off()
 mac.run_until_match("expected_poweroff.png", 40000000, 5000000)
 mac.check("expected_poweroff.png")
+-- Switched off as every soft-power machine is (system_power_off): the web
+-- UI's status bar says "Powered off" and its Run button is Power on
+assert(machine.powered_off, "after the Office System's power-off: machine.powered_off is false")
+assert(machine.cops.power.state == "off", "the COPS's supply is not off")
 
 -- Save the cleanly-unmounted, self-contained single-file image (flat 532-byte
 -- blocks) as the bootable LOS-on-HD artifact (suite-lisa's lisa-los31-profile row consumes it).

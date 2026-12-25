@@ -105,6 +105,50 @@ describe('Open Checkpoint...', () => {
     bridge.reply('checkpoint.load', { error: 'wrong machine' });
     pickerAnswers(checkpoint());
     await pickAndLoadCheckpoint();
-    expect(toasts.active.some((t) => /Checkpoint load failed/.test(t.msg))).toBe(true);
+    expect(
+      toasts.active.some((t) => /Could not load the checkpoint .*: wrong machine/.test(t.msg)),
+    ).toBe(true);
+  });
+
+  // E4-12: a Save State opened where its ROM is not stored stores the ROM it
+  // carries, by content id, like a loaded ROM.
+  it('stores the ROM the checkpoint carries when this browser lacks it', async () => {
+    const stored = new Set<string>();
+    bridge.reply('machine.rom.id', '4d1f8172');
+    bridge.reply('machine.rom.name', 'Macintosh Plus');
+    bridge.reply('files.path_exists', (args: unknown) => stored.has((args as [string])[0]));
+    bridge.reply('machine.rom.save', true);
+    bridge.reply('machine.rom.identify', {
+      recognised: true,
+      supported: true,
+      intact: true,
+      id: '4d1f8172',
+      name: 'Macintosh Plus',
+    });
+    bridge.reply('files.mkdir', true);
+    bridge.reply('files.mv', (args: unknown) => {
+      stored.add((args as [string, string])[1]);
+      return null;
+    });
+    pickerAnswers(checkpoint());
+    await pickAndLoadCheckpoint();
+    const save = bridge.calls.find((c) => c.path === 'machine.rom.save');
+    expect(save?.args?.[0]).toMatch(/^\/opfs\/upload\/\.scratch\/.*4d1f8172/);
+    const mv = bridge.calls.find((c) => c.path === 'files.mv');
+    expect(mv?.args).toEqual([save?.args?.[0], '/opfs/images/rom/4d1f8172']);
+    expect(
+      toasts.active.some((t) =>
+        /Checkpoint loaded .*its ROM \(Macintosh Plus\) is now stored/.test(t.msg),
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves a ROM that is stored already alone', async () => {
+    bridge.reply('machine.rom.id', '4d1f8172');
+    bridge.reply('files.path_exists', true);
+    pickerAnswers(checkpoint());
+    await pickAndLoadCheckpoint();
+    expect(bridge.paths()).not.toContain('machine.rom.save');
+    expect(toasts.active.some((t) => /is now stored/.test(t.msg))).toBe(false);
   });
 });

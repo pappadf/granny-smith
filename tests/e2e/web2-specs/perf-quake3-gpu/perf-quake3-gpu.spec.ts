@@ -241,7 +241,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   // The G3 ROM and the Rage 128's expansion ROM, through Load ROM...
   for (const [file, toast] of [
     [ROM, "pmg3dt-pmg3mt-78f57389.rom added"],
-    [PROM, "PCI expansion ROM for 'rage128'"],
+    [PROM, "rage128-nexus128-103-35b433aa.prom (a PCI card ROM)"],
   ] as const) {
     await uploadRomViaWelcome(page, file);
     await expect(

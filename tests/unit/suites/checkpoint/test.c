@@ -494,6 +494,63 @@ TEST(large_block_round_trips_across_rle_pieces) {
     cp_unlink();
 }
 
+// What a streamed quick save's publish reported (checkpoint_set_publish).
+static int s_published_calls;
+static bool s_published_ok;
+static void note_published(bool ok, double ms, const char *error) {
+    (void)ms;
+    (void)error;
+    s_published_calls++;
+    s_published_ok = ok;
+}
+
+// E7-09: a large machine's quick checkpoint streams to its file -- the RAM
+// block never goes through the quick buffer, so a 768 MB machine needs no
+// second RAM-sized allocation -- and is renamed over the file its publish
+// names, reporting through the same callback a buffered one does.
+TEST(streamed_quick_checkpoint_skips_the_buffer) {
+    cp_unlink();
+    const char *tmp = CP_PATH ".tmp";
+    remove(tmp);
+    size_t cap_before = checkpoint_quick_buffer_capacity();
+    size_t n = (size_t)24 * 1024 * 1024; // three times the buffer's start size
+    uint8_t *big = (uint8_t *)malloc(n);
+    uint8_t *back = (uint8_t *)malloc(n);
+    ASSERT_TRUE(big && back);
+    for (size_t i = 0; i < n; i++)
+        big[i] = (uint8_t)(i * 2654435761u >> 24);
+    checkpoint_t *cp = checkpoint_open_write_streamed(tmp);
+    ASSERT_TRUE(cp != NULL);
+    s_published_calls = 0;
+    checkpoint_set_publish(cp, CP_PATH, note_published);
+    uint32_t after = BLOCK_A;
+    system_write_checkpoint_data(cp, big, n);
+    system_write_checkpoint_data(cp, &after, sizeof(after));
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    ASSERT_TRUE(checkpoint_close(cp));
+    // Published inline, through the callback, and never in flight
+    ASSERT_EQ_INT(s_published_calls, 1);
+    ASSERT_TRUE(s_published_ok);
+    ASSERT_TRUE(!checkpoint_quick_in_flight());
+    ASSERT_TRUE(checkpoint_quick_buffer_capacity() == cap_before);
+    FILE *gone = fopen(tmp, "rb");
+    ASSERT_TRUE(gone == NULL);
+
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    ASSERT_EQ_INT((int)checkpoint_get_kind(cp), (int)CHECKPOINT_KIND_QUICK);
+    uint32_t got = 0;
+    system_read_checkpoint_data(cp, back, n);
+    system_read_checkpoint_data(cp, &got, sizeof(got));
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    ASSERT_TRUE(memcmp(big, back, n) == 0);
+    ASSERT_TRUE(got == BLOCK_A);
+    checkpoint_close(cp);
+    free(big);
+    free(back);
+    cp_unlink();
+}
+
 // A truncated large block is refused, not decoded into a partial buffer.
 TEST(truncated_large_block_is_refused) {
     cp_unlink();
@@ -1099,6 +1156,7 @@ int main(void) {
     cp_unlink();
     RUN(consolidated_round_trip);
     RUN(quick_round_trip);
+    RUN(streamed_quick_checkpoint_skips_the_buffer);
     RUN(foreign_build_id_is_refused);
     RUN(load_method_says_a_foreign_build_saved_it);
     RUN(truncated_stream_sets_error_not_garbage);

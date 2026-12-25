@@ -32,6 +32,8 @@ static const pdm_board_desc_t pm6100_board = {
 const hw_profile_t machine_pm6100 = {
     .name = "Power Macintosh 6100",
     .id = "pm6100",
+    .menu_family = "Power Macintosh (NuBus)",
+    .menu_order = 1,
 
     .cpu_model = CPU_MODEL_PPC601,
     .freq = 60000000, // 60 MHz

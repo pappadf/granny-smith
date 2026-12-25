@@ -52,6 +52,9 @@ function writeEnvelope<T>(key: string, data: T): void {
 // Read persisted values once, before mount, and apply them to the state
 // modules. Called from main.ts.
 export function loadPersistedState(): void {
+  // Shut down always asks now: drop a stored "Don't ask again" (state/powerConfirm.ts).
+  writeLS(KEYS.confirmPowerOff, null);
+
   // A skin this build does not know (one removed since), or none, is the
   // default.
   const savedSkin = readLS(KEYS.skin);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { safeFileName, sanitizeName, slug } from '@/lib/fileName';
+import { blankDiskDefaultName, safeFileName, sanitizeName, slug } from '@/lib/fileName';
 import { blankDiskName } from '@/lib/blankMedia';
 
 // Stored names come out of these (blank disks, checkpoint downloads, the
@@ -28,5 +28,13 @@ describe('lib/fileName', () => {
   it('slugs a folder name', () => {
     expect(slug('My Server (2)', 'volume')).toBe('My-Server-2');
     expect(slug('***', 'volume')).toBe('volume');
+  });
+
+  it("offers a blank disk's default name by its size", () => {
+    expect(blankDiskDefaultName(21411840, '20 MB (HD20SC)')).toBe('Untitled 20 MB');
+    expect(blankDiskDefaultName(19448 * 512, '10 MB Widget (19448 blocks)')).toBe('Untitled 10 MB');
+    expect(blankDiskDefaultName(40061952)).toBe('Untitled 38 MB');
+    expect(blankDiskDefaultName(800 * 1024)).toBe('Untitled 800 KB');
+    expect(blankDiskDefaultName(1440 * 1024)).toBe('Untitled 1.4 MB');
   });
 });

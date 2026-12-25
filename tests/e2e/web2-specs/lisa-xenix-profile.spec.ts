@@ -101,11 +101,13 @@ test('create a blank ProFile from the config dialog', async ({ page }) => {
   await expect(dlg.getByText('5 MB ProFile')).toBeVisible();
   await expect(dlg.getByText('10 MB Widget')).toBeVisible();
 
-  // Create the 10 MB Widget; the dialog closes and the new image is selected in
-  // the ProFile row (files.create wrote a raw 19448×532 ProFile image, which
-  // the OPFS rescan now lists).
+  // Create the 10 MB Widget under the name the dialog offers for it; the
+  // dialog closes and the new image is selected in the ProFile row
+  // (files.create wrote a raw 19448×532 ProFile image, which the OPFS rescan
+  // now lists).
   await dlg.getByText('10 MB Widget').click();
+  await expect(dlg.getByLabel('Name')).toHaveValue('Untitled 10 MB');
   await dlg.getByRole('button', { name: 'Create' }).click();
   await expect(dlg).toBeHidden();
-  await expect(hd).toHaveValue(/^blank_profile_10MB_\d+\.image$/, { timeout: 30_000 });
+  await expect(hd).toHaveValue(/^Untitled 10 MB( \d+)?\.image$/, { timeout: 30_000 });
 });

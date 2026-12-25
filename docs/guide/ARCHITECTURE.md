@@ -564,7 +564,11 @@ The repository is organized as follows:
 
 The emulator runs fifty-seven machine profiles, from the `lisa` and the
 `mac128k` to the `pmg3dt` (the registry is `builtin_machines[]` in
-`src/machines/machine.c`; `catalog.models` lists them) — on one shared
+`src/machines/machine.c`; `catalog.models` lists them, and
+`catalog.families` groups them by family for the New Machine dialog's Model
+menu, from each profile's own `menu_family` and `menu_order`, in the order
+of `family_labels[]` beside the registry — a new machine names its family,
+or the `catalog-families` row fails) — on one shared
 core. Hardware is
 shared **by subsystem**, not by cloning a file per machine, across three
 layers. (The precedent is the NuBus card subsystem: a static descriptor that

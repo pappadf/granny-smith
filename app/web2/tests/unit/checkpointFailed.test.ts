@@ -4,6 +4,8 @@ import {
   noteCheckpointFailed,
   resetCheckpointState,
   setCheckpointSaved,
+  setCheckpointAuto,
+  checkpointAutoOffText,
   CHECKPOINT_FAILURE_REPEAT_MS,
 } from '@/state/machine.svelte';
 import { toasts, _resetForTests } from '@/state/toasts.svelte';
@@ -56,5 +58,32 @@ describe('autosave failure toast', () => {
     expect(machine.checkpointFailed).toBeNull();
     // and the next machine's first failure is said
     expect(noteCheckpointFailed('x', 2000)).toBe(true);
+  });
+});
+
+// E7-09 / C3: a machine with more RAM than the core's limit starts with its
+// automatic checkpoints off; the page says so once, when it starts, and the
+// CP light's tooltip keeps saying so.
+describe('automatic checkpoints off for a large machine', () => {
+  beforeEach(() => {
+    _resetForTests();
+    setCheckpointAuto(true, false, 128, true);
+  });
+
+  it('says it once when such a machine starts', () => {
+    setCheckpointAuto(false, true, 128, true);
+    expect(toasts.active).toHaveLength(1);
+    expect(toasts.active[0].msg).toMatch(/off for this machine: it has more than 128 MB/);
+    expect(checkpointAutoOffText(machine.checkpointAuto)).toMatch(/more than 128 MB of memory/);
+  });
+
+  it('is quiet for a small machine, and when the setting changes', () => {
+    setCheckpointAuto(false, false, 128, false);
+    expect(toasts.active).toHaveLength(0);
+    expect(checkpointAutoOffText(machine.checkpointAuto)).toMatch(
+      /^Automatic checkpoints are off \(/,
+    );
+    setCheckpointAuto(true, false, 128, false);
+    expect(checkpointAutoOffText(machine.checkpointAuto)).toBeNull();
   });
 });

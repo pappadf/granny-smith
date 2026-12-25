@@ -396,8 +396,12 @@ local function phase6_publish()
 
     -- The map both tools built between them.
     files.partmap(F"${vars.WORK_DIR}/mklinux-single-macos.img")
-    local parts = files.list(F"${vars.WORK_DIR}/mklinux-single-macos.img")
-    assert(#parts == 8, F"the drive has ${#parts} partitions, want 8 (map + 2 drivers + patches + HFS + root + swap + free)")
+    -- A listing names only the partitions it can read; every map entry is
+    -- a path, so the map's size is the last partitionN that answers.
+    local disk = F"${vars.WORK_DIR}/mklinux-single-macos.img"
+    assert(files.path_exists(F"${disk}/partition8") and not gs.truthy(function()
+        return files.path_exists(F"${disk}/partition9")
+    end), "the drive does not have 8 partitions (map + 2 drivers + patches + HFS + root + swap + free)")
 
     -- Partition 5 is the Mac OS volume, and it carries a blessed System Folder
     -- with all five files where README_DR3 puts them.  Asserted by membership

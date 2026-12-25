@@ -27,7 +27,8 @@ local roots = ""
 for _, e in ipairs(files.list(hy)) do
     roots = F"${roots}|${e.name}"
 end
-assert(roots == "|partition1|partition2|iso9660", F"the map's partitions, then the ISO side (got ${roots})")
+-- (partition1, the map itself, holds no file system, so it is not listed)
+assert(roots == "|partition2|iso9660", F"the map's HFS partition, then the ISO side (got ${roots})")
 assert(files.path_compare(F"${hy}/partition2/Hello.txt", "config.mk") == -1, "the HFS side reads")
 assert(files.path_compare(F"${hy}/ISO9660/Read Me.txt", "config.mk") == -1, "the ISO side reads (name matched without case)")
 assert(not gs.truthy(function() return files.path_exists(F"${iso}/iso9660") end), "a disc that is only ISO has no iso9660 entry")

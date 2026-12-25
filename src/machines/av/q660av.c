@@ -50,6 +50,8 @@ static const struct aux_cpu_slot q660av_aux_cpus[] = {
 const hw_profile_t machine_q660av = {
     .name = "Macintosh Centris 660AV / Quadra 660AV",
     .id = "q660av",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 8,
 
     .cpu_model = 68040,
     .freq = 25000000, // 25 MHz

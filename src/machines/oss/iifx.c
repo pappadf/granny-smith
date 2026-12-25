@@ -1092,7 +1092,7 @@ static void iifx_oss_control(void *context, uint32_t word) {
     iifx_state_t *st = context;
     if (value & 0x80u) {
         LOG_OBJ(st->board_object, 2, "IIfx soft power-off (OSS ROM control bit 7)");
-        scheduler_stop(st->cfg->scheduler);
+        system_power_off();
     }
     bool new_bit3 = (value & 0x08u) != 0;
     if (new_bit3 && !st->fmc_prev_bit3 && !st->fmc_invert_spent && !st->fmc_rom_invert) {
@@ -1532,6 +1532,8 @@ static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 
 const hw_profile_t machine_iifx = {
     .name = "Macintosh IIfx",
     .id = "iifx",
+    .menu_family = "Macintosh II",
+    .menu_order = 7,
 
     .cpu_model = 68030,
     .freq = 40000000,

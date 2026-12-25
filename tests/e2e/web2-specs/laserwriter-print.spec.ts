@@ -164,10 +164,14 @@ test('a print job from the guest ends as a PDF in the viewer', async ({ page }) 
   expect(text.replace(/\n/g, '')).toContain('permanent=1');
   expect(line).toContain("outcome='ok'");
 
-  // The document opened in the viewer: the PDF in a frame, and a download
-  // under the job's name.
+  // The document is announced with a notice (E5-14); its Open shows the
+  // viewer: the PDF in a frame, and a download under the job's name.
+  const notice = page.locator('.toast', { hasText: 'Printed: ' });
+  await expect(notice).toBeVisible({ timeout: 60_000 });
   const viewer = page.locator('.modal-card.wide[role="dialog"]');
-  await expect(viewer).toBeVisible({ timeout: 60_000 });
+  await expect(viewer).toBeHidden();
+  await notice.getByRole('button', { name: 'Open' }).click();
+  await expect(viewer).toBeVisible();
   await expect(viewer.locator('.modal-title')).toHaveText(/^LaserWriter: .+ \(1 page\)$/);
   await expect(viewer.locator('iframe.pdf-frame')).toHaveAttribute('src', /^blob:/);
   const download = page.waitForEvent('download', { timeout: 30_000 });

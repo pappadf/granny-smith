@@ -74,6 +74,8 @@ static const tnt_board_desc_t pm7200_board = {
 const hw_profile_t machine_pm7200 = {
     .name = "Power Macintosh 7200",
     .id = "pm7200",
+    .menu_family = "Power Macintosh (PCI)",
+    .menu_order = 4,
 
     TNT_MAC_PROFILE_COMMON, // the ROM: $96CD923D / $9630C68B
     TNT_CPU_601,

@@ -86,7 +86,7 @@ test('a 9500 boots its factory PCI display card once its ROM is uploaded', async
   // The toast naming the card is the "we identified it" signal.  Before the
   // store directory existed this read "Failed to save ..." instead.
   await expect(
-    page.locator('.toast .msg').filter({ hasText: "PCI expansion ROM for 'mach64_gx'" }),
+    page.locator('.toast .msg').filter({ hasText: 'mach64-gx-104-437584e0.prom (a PCI card ROM)' }),
   ).toBeVisible({ timeout: 60_000 });
 
   // --- The factory card is in the default configuration now. --------------
@@ -108,8 +108,8 @@ test('a 9500 boots its factory PCI display card once its ROM is uploaded', async
     timeout: 120_000,
   });
   // A boot the core rejected leaves the Welcome layer up and raises a
-  // "Boot failed: ..." toast, so assert both directions.
-  await expect(page.locator('.toast .msg').filter({ hasText: 'Boot failed' })).toHaveCount(0);
+  // "Could not start the ..." toast, so assert both directions.
+  await expect(page.locator('.toast .msg').filter({ hasText: 'Could not start the' })).toHaveCount(0);
   await expect(page.locator('.welcome-layer')).toHaveCount(0);
 });
 
@@ -123,7 +123,7 @@ test('an uploaded .prom is still offered after a reload', async ({ page }) => {
   ).toBeVisible({ timeout: 60_000 });
   await uploadRomViaWelcome(page, MACH64_PROM);
   await expect(
-    page.locator('.toast .msg').filter({ hasText: "PCI expansion ROM for 'mach64_gx'" }),
+    page.locator('.toast .msg').filter({ hasText: 'mach64-gx-104-437584e0.prom (a PCI card ROM)' }),
   ).toBeVisible({ timeout: 60_000 });
 
   // Reload: the ingest-time offer is gone with the old page, so from here the

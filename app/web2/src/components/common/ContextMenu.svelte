@@ -8,7 +8,8 @@
   // a check mark column; `disabled` greys it out and skips it; `icon` and
   // `shortcut` sit before and after the label, and `badge` (a pill, tinted
   // by `badgeIntent`) after it.  `title` is its tooltip (why a disabled
-  // entry is disabled).
+  // entry is disabled).  A `heading` is a group's title (a select's
+  // <optgroup>), never highlighted or chosen.
   export type ContextMenuItem =
     | {
         label: string;
@@ -22,7 +23,8 @@
         badge?: string;
         badgeIntent?: BadgeIntent;
       }
-    | { sep: true };
+    | { sep: true }
+    | { heading: string };
 
   export type BadgeIntent = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
@@ -124,7 +126,7 @@
   function activableIndices(): number[] {
     const out: number[] = [];
     items.forEach((it, i) => {
-      if (!('sep' in it) && !it.disabled) out.push(i);
+      if ('action' in it && !it.disabled) out.push(i);
     });
     return out;
   }
@@ -142,11 +144,11 @@
   }
 
   // Whether any entry is checkable: then every entry keeps a check column.
-  const hasChecks = $derived(items.some((it) => !('sep' in it) && it.checked !== undefined));
-  const hasIcons = $derived(items.some((it) => !('sep' in it) && !!it.icon));
+  const hasChecks = $derived(items.some((it) => 'action' in it && it.checked !== undefined));
+  const hasIcons = $derived(items.some((it) => 'action' in it && !!it.icon));
 
   function activate(item: ContextMenuItem): void {
-    if ('sep' in item || item.disabled) return;
+    if (!('action' in item) || item.disabled) return;
     onClose();
     item.action();
   }
@@ -218,6 +220,8 @@
   {#each items as item, i (i)}
     {#if 'sep' in item}
       <div class="gs-menu__separator sep" role="separator"></div>
+    {:else if 'heading' in item}
+      <div class="gs-menu__heading" role="presentation">{item.heading}</div>
     {:else}
       <div
         class="gs-menu__item item"
@@ -311,6 +315,13 @@
   }
   .gs-menu__item.highlight .gs-menu__shortcut {
     color: inherit;
+  }
+  .gs-menu__heading {
+    padding: var(--gs-space-1-5) var(--gs-menu-item-padding-x) var(--gs-space-0-5);
+    color: var(--gs-text-muted);
+    font-size: var(--gs-font-size-sm);
+    font-weight: var(--gs-font-weight-semibold);
+    white-space: nowrap;
   }
   .gs-menu__separator {
     height: var(--gs-border-width);

@@ -169,6 +169,8 @@ static const glue_board_t maciifdhd_board = {
 const hw_profile_t machine_iix = {
     .name = "Macintosh IIx",
     .id = "iix",
+    .menu_family = "Macintosh II",
+    .menu_order = 3,
 
     .cpu_model = 68030,
     .mmu_kind = MMU_68030_PMMU,
@@ -192,6 +194,8 @@ static const floppy_slot_t macii_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "
 const hw_profile_t machine_macii = {
     .name = "Macintosh II",
     .id = "macii",
+    .menu_family = "Macintosh II",
+    .menu_order = 1,
 
     .cpu_model = 68020,
     .mmu_kind = MMU_NONE, // the AMU is board logic (amu.h), not an MMU the CPU sees
@@ -208,6 +212,8 @@ const hw_profile_t machine_macii = {
 const hw_profile_t machine_macii_pmmu = {
     .name = "Macintosh II (68851 PMMU)",
     .id = "macii_pmmu",
+    .menu_family = "Macintosh II",
+    .menu_order = 2,
 
     .cpu_model = 68020,
     .mmu_kind = MMU_68851,
@@ -223,6 +229,8 @@ const hw_profile_t machine_macii_pmmu = {
 const hw_profile_t machine_maciifdhd = {
     .name = "Macintosh II FDHD",
     .id = "maciifdhd",
+    .menu_family = "Macintosh II",
+    .menu_order = 4,
 
     .cpu_model = 68020,
     .mmu_kind = MMU_NONE, // the AMU (amu.h)

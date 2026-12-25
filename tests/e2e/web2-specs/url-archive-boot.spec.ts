@@ -133,7 +133,7 @@ test('archive.org ROM-in-zip + bare HD0 image boots the IIci off the wrapped vol
 
   // Straight into a running machine: no Welcome, no configuration dialog.
   await expect(
-    page.locator('.toast .msg').filter({ hasText: 'Booted iici from URL parameters' }),
+    page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh IIci from the link' }),
   ).toBeVisible({ timeout: 120_000 });
   await expect(page.locator('.welcome-layer')).toHaveCount(0);
 
@@ -185,7 +185,7 @@ test('a second boot of the same link uses the stored disk, not a new download', 
   await page.goto(`/index.html${q}`);
   await waitReady(page);
   await expect(
-    page.locator('.toast .msg').filter({ hasText: 'Booted iici from URL parameters' }),
+    page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh IIci from the link' }),
   ).toBeVisible({ timeout: 120_000 });
   expect(asked).toEqual([ROM_MEMBER_URL, HD_CORS_URL]);
 
@@ -194,7 +194,7 @@ test('a second boot of the same link uses the stored disk, not a new download', 
   await page.goto(`/index.html${q}`);
   await waitReady(page);
   await expect(
-    page.locator('.toast .msg').filter({ hasText: 'Booted iici from URL parameters' }),
+    page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh IIci from the link' }),
   ).toBeVisible({ timeout: 120_000 });
   expect(asked).toEqual([ROM_MEMBER_URL]);
   await expect.poll(() => macGlobal(page, 'BootDrive'), { timeout: 240_000, intervals: [2000] }).toBeGreaterThan(0);
@@ -214,7 +214,7 @@ test('a zip member path picks that member, not the first file', async ({ page })
   await page.goto(`/index.html?Rom=${encodeURIComponent(rom)}`);
   await waitReady(page);
   await expect(
-    page.locator('.toast .msg').filter({ hasText: 'Booted iici from URL parameters' }),
+    page.locator('.toast .msg').filter({ hasText: 'Started the Macintosh IIci from the link' }),
   ).toBeVisible({ timeout: 60_000 });
 });
 
@@ -281,7 +281,7 @@ test('a Lisa boots Office System from archive.org: two ROM chips + a ProFile zip
   await page.goto(`/index.html${q}`);
   await waitReady(page);
   await expect(
-    page.locator('.toast .msg').filter({ hasText: 'Booted lisa from URL parameters' }),
+    page.locator('.toast .msg').filter({ hasText: 'Started the Lisa 2 from the link' }),
   ).toBeVisible({ timeout: 120_000 });
   expect(asked).toEqual([LISA_ODD_URL, LISA_EVEN_URL, LISA_HD_URL]);
   // The interleaved pair is the verified Rev H ROM.

@@ -98,6 +98,16 @@ assert(files.identify(F"${vars.WORK_DIR}/ident-fd.img").kind == "floppy", "the f
 -- The slot's type survives an eject -- scsi_eject_device clears
 -- `present` and the image pointer, never the type -- so insert() asks it.
 
+-- Once the machine has run, its hard disk stays in: the Mac may have it
+-- mounted, and pulling it out from under it crashed it (E4-07).  A machine
+-- that has not run yet (being configured) gives it up, so the round trip
+-- runs on a fresh one.
+local ok, err = pcall(function() return machine.scsi.bus.device[0].eject() end)
+assert(not ok and tostring(err):find("shut the machine down first"), F"a running machine's hard disk came out: ${err}")
+assert(machine.scsi.bus.device[0].present, "the refused eject took the disk")
+machine.boot{model = "plus", rom = F"${vars.TEST_DATA}/roms/plus-v3-4d1f8172.rom"}
+assert(machine.attach_hd(F"${vars.WORK_DIR}/ident-hd.img", 0), "attach_hd on the fresh machine")
+
 -- Hard disk: out and back in as a hard disk.
 assert(machine.scsi.bus.device[0].type == "hd", "slot 0 should start as a hard disk")
 local tracked = #find{role = "image"}

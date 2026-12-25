@@ -152,6 +152,7 @@ static enum vrom_id_result vrom_identify_image(const uint8_t *img, size_t size, 
         {0x05FA, "display_card_24ac" },
         {0x002C, "824gc"             },
         {0x000C, "builtin_se30_video"},
+        {0x0005, "mac_ii_video_card" },
     };
     uint16_t board_id = 0;
     if (declrom_identify_vendor(img, size, "granny-smith", &board_id)) {

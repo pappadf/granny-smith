@@ -245,8 +245,7 @@ void m68k_board_via1_adb_rtc(adb_t *adb, rtc_t *rtc, uint8_t port_b) {
 }
 
 void m68k_board_power_off(void *context, uint32_t word) {
+    (void)context;
     (void)word;
-    config_t *cfg = context;
-    LOG(2, "%s soft power-off", cfg->machine->name);
-    scheduler_stop(cfg->scheduler);
+    system_power_off(); // the machine is off until it is switched on again
 }

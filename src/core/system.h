@@ -104,6 +104,19 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
 // id, size, CRC-64, checksum id, and the file(s) it came from as a hint).
 void system_describe_rom(machine_desc_t *d, const rom_image_t *rom);
 
+// True when a machine exists and its ROM was loaded from the file at `path`
+// (absolute, normalised) or from one under it -- either chip of a Lisa
+// pair.  files.rm and files.mv refuse such a path: a checkpoint names the
+// ROM's file, and Resume needs it (E4-01).
+bool system_path_holds_rom(const char *path);
+
+// Why a hard disk cannot come out of its bay now, or NULL when it can: once
+// the machine has run an instruction its guest may have the disk mounted,
+// and pulling it out from under the Mac crashes it (E4-07).  Before the
+// first instruction (a machine being configured) the bay's eject is the
+// host's detach.  A disc and a floppy are the guest's to eject (and lock).
+const char *system_hd_eject_refusal(void);
+
 // Replacing the machine: announce machine_replacing, stop the running
 // machine and destroy it (no-op with none).  Called once everything that can
 // be checked without a machine has been; a recording carries over.
@@ -176,6 +189,18 @@ void system_machine_reset(void);
 // non-volatile stores, the RTC counter, mounted media and latched switches
 // survive for the hardware's own reason: nothing destroyed them.
 void system_machine_power_cycle(void);
+
+// The machine switches its own supply off (soft power: Shut Down through the
+// board's power pin, the Egret's or Cuda's PwrDown, the Lisa's COPS): the CPU
+// executes nothing more, the run in progress ends, and the page hears of it
+// (a `power` state event) and says "Powered off".  RAM, PRAM and the media
+// stay as they are; system_machine_power_cycle (machine.restart, the page's
+// Power on) switches it on again.  system_power_off_pulse is the same as a
+// pulse receiver, for a board to connect to its power-off output.
+void system_power_off(void);
+void system_power_off_pulse(void *context, uint32_t word);
+// True while the machine is switched off (system_power_off)
+bool system_powered_off(void);
 
 // Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: each
 // object of the machine's tree on the net reset by its own lifecycle
@@ -258,6 +283,13 @@ display_t *system_display_synced(void);
 display_t *system_display(void);
 // The same for machine `cfg` (NULL: none), and with its pixels made current.
 display_t *system_display_of(config_t *cfg);
+
+// Why the last boot left a display card's seat empty (the line the resolver
+// printed: a card whose ROM is not offered), or "" when it left none.  Set by
+// the slot resolver (machine_slots.c), read by a platform that shows a
+// machine with no screen.
+void system_set_display_note(const char *note);
+const char *system_display_note(void);
 display_t *system_display_synced_of(config_t *cfg);
 
 // Check if emulator is initialized and running

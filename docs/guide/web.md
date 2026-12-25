@@ -323,14 +323,14 @@ callbacks is emitted at its source too; the page's subscribers handle each
 
 | Event | Emitted by | Payload |
 |---|---|---|
-| `state:power` | the Lisa's soft power switch: off when the machine powers itself down, on when it is switched back on | `{state}`, `on` or `off` |
+| `state:power` | soft power (`system_power_off`): off when the guest switches the machine off (Shut Down on a soft-power Mac, the Lisa's COPS), on when a power cycle switches it back on; the status bar says "Powered off" and the toolbar's Run button is Power on meanwhile | `{state}`, `on` or `off` |
 | `state:perf_every` | `log.perf_every` when it is set; the page's own monitor follows it | `{seconds}` |
 | `state:speed` | the scheduler, whenever the effective speed changes (governor step, pin, mode switch) | `{x256}` |
 | `state:breakpoint_hit` | the debugger, at the hit | `{pc, addr}` |
 | `state:assert_failed`, `state:assert_expr` | the failure hook | `{where}`, `{expr}` |
 | `state:perf` | the tick, ~1 Hz; the sample that would straddle a machine change is skipped | `{mips, tps, tick_max_ms, tick_p50_ms, poll_max_ms, engine, jit_pct, jit_sup, jit_regions, jit_kb, ppc}`: `engine` is `interpreter` (predecode off), `predecoded` or `jit` (the PowerPC translation tier on, a PowerPC machine); `jit_pct` the share of the sample's instructions that ran translated |
 | `state:renderer` | the core thread's display update, once, after the render thread gave up: no WebGL 2 context, one lost while it came up, one lost later (checked every animation frame, before any GL call), or display shaders the driver would not build; the page replaces the UI with the graphics error page | `{status, detail}`, `status` one of `no_context`, `context_dead`, `context_lost`, `shader_failed` |
-| `state:screen` | the renderer, where it consumes a shape change, and once when a machine is attached (boot or restore, before any frame) | `{width, height, par_w, par_h}` |
+| `state:screen` | the renderer, where it consumes a shape change, once when a machine is attached (boot or restore, before any frame), and when a running machine gains or loses its display | `{present: true, width, height, par_w, par_h}`; for a machine with no display at all, `{present: false, why}` -- `why` the boot's note on a display card's seat it left empty (`system_display_note`), or `""`. The page shows a "No display" placeholder in the canvas's place and does not grab the pointer |
 | `state:machine_replacing` | `system_replace_begin`: a `machine.boot` or `checkpoint.load` that passed validation is about to destroy the running machine; exactly one of `machine_booted` or `machine_shut_down` follows | `{}` |
 | `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing); the page re-reads the machine's name, RAM and capabilities on it (`followMachineChanges`, `bus/boot.ts`), so a machine replaced from the Terminal shows too | `{model, restored}` |
 | `state:machine_shut_down` | `system_shut_down` (`machine.shutdown`), or a replace whose build failed (`system_replace_failed`): the machine is gone and none replaces it | `{}` |
@@ -417,8 +417,9 @@ out after 30 s, not the machine. The LaserWriter's PostScript capture
 (`appletalk.printer.capture`) takes the same road, and so does every
 document the ImageWriter prints (`printer_sink_document` in `em_main.c`):
 its chunks carry `kind: "document"` and the printer's name, job, pages and
-title, and the page opens the finished bytes in the print viewer instead of
-saving them (or saves them where the browser shows no PDF inline). The
+title, and the page keeps the finished bytes for the print viewer instead of
+saving them, announcing them with a "Printed:" notice (Open, Save) rather
+than opening the viewer over the running machine (or saves them where the browser shows no PDF inline). The
 ImageWriter's status changes are `notify:printer_status` events like the
 LaserWriter's, with a `printer` field naming it.
 
@@ -546,7 +547,9 @@ The Svelte app is organised under
   FPU + Memory + MMU + Breakpoints + Watchpoints + Call Stack).
 - **Status bar** ([`status-bar/`](../../app/web2/src/components/status-bar/))
   — machine state, the recording indicator, drive activity, in-flight
-  upload progress. The HD /
+  upload progress, and the CPU-engine button (the engine the core names in
+  each perf push; its menu sets `predecode.enabled`, `jit.enabled` and
+  `jit.supervisor` through `setCpuEngine` in `bus/emulator.ts`). The HD /
   FD / CD lights are real: the core counts every drive read and write on
   the image (`<bay>.image.reads` / `.writes`), the worker tick sums
   them per kind and emits a `drive_activity` event only when
@@ -718,7 +721,14 @@ Enter commits and Esc cancels. A commit takes one of two paths:
   `machine.cpu.d0 = 0x1234`). An error shows under the field and the value
   reverts.
 - **Anything else**, and integers above 2^53: runs as the console statement
-  `<path> = <text>`.
+  `<path> = <text>` (`consoleRun`, which answers the error the job
+  printed); a refused one shows its error under the field as well and the
+  value reverts.
+
+The console says what a line did to the run (state/console.svelte.ts): a
+line that leaves a machine that was running paused, other than a `stop`,
+prints `machine paused — run to continue`, and a Ctrl-C that stops the
+run the terminal started prints `^C  break (paused)`.
 
 **Context menu.**
 - Runs the node's methods. A destructive one asks for confirmation first.
@@ -780,7 +790,9 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    (`files.identify`'s `archive`: StuffIt, Compact Pro, Zip, BinHex, MacBinary,
    gzip, tar — by content, not name) is not extracted: its members are probed in
    place through the archive's VFS path, and only the first medium that
-   validates is copied out into its store. A disk image in a single-file
+   validates is copied out into its store -- except ROMs: when the first is
+   a ROM, every other ROM member is stored too (`moreRoms`; a ROM set is
+   commonly one zip, E1-02) and one message lists them. A disk image in a single-file
    wrapper (`lib/media.ts` `isWrappedDisk`: a MacBinary NDIF, `encoding`
    `bin+ndif`, or a wrapped disk with a Mac OS volume or ISO 9660) is no
    such archive: it is stored as it is, wrapper and all (a hard disk, or a
@@ -789,7 +801,13 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    A floppy goes into the first empty drive the
    model has, a CD into the model's CD bay (`bus/media.ts`; an occupied
    bay is refused, not overwritten); ROMs trigger a full cold boot via
-   `maybeBootFromRom`.  **Several files in one drop** each run that
+   `maybeBootFromRom` -- unless the drop lands on the New Machine form
+   (`layout.welcomeSlide === 'configuration'` with no machine): then the
+   ROM is stored without booting and the form selects it
+   (`requestConfigRom`, E1-18).  A drop onto a **running** machine stores
+   only what it has a drive for (`bus/media.ts` `noDriveFor`, passed as the
+   import's `admit`): a hard disk, a CD with no CD-ROM drive, or a floppy
+   no drive reads is refused before it is stored (E1-13).  **Several files in one drop** each run that
    single-file flow on their own (`acceptOne`: stage, probe, store or
    reject, discard; a large one streamed as below), and the drop ends with
    one summary instead of a message per file — "3 stored (2 floppies,
@@ -820,6 +838,17 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    wraps each section in a drop host. Drop calls
    `acceptFilesAsCategory(files, mediaIdFor(cat))`. Same strict
    per-category validation as path 1.
+
+**One stored copy per disk.** Every way in stores through `persist` /
+`persistCompact` (`bus/upload.ts`) or `placeUdif` (`bus/importImage.ts`),
+and each first asks `findStoredCopy` (`bus/vfs.ts`) for a file of the same
+content in the target store: a UDIF by its decoded disk (`files.udif_info`'s
+`bytes` and `crc`, read from the trailer, never the chunks -- a stored
+`.dmg` records its origin and name, so two imports of one disk never match
+byte for byte), anything else byte for byte against the files of its size.
+A match is the answer: nothing new is stored, and the message says
+"already stored" (E6-05, E7-07).  A different file of a stored name goes in
+beside it (`uniquePath`, "name 2.dmg").
 
 **Large disk images are imported streamed, never staged expanded.** The
 browser charges a file's logical length against the origin's quota, zeros
@@ -870,6 +899,19 @@ operations. The verb is general — uploads show "Loading", and the
 Filesystem-tab worker ops reuse the same indicator ("Copying", "Moving",
 "Deleting", "Unpacking", "Saving"; a URL boot's fetch shows "Downloading"). Confirmation toasts are centralised
 in [`state/toasts.svelte.ts`](../../app/web2/src/state/toasts.svelte.ts).
+
+**Notice wording.** A notice names things as the UI does -- a model by its
+name ("Macintosh IIci", `modelName` in `bus/profile.ts`), a drive as its
+row does ("Floppy disk 1", "Hard disk 2": `slotLabel` in
+`state/urlBoot.svelte.ts`), a card ROM as what it is -- and states the
+cause in plain words.  A core error passes through `gsReason`
+(`lib/gsResult.ts`): it drops the method and subsystem prefixes
+(`machine.boot: nvram: `) and names a quoted model id as the UI does; the
+core's own text goes to the Terminal (`routePrintLine`), where a boot
+refusal is printed whole.  A method that answers only `false` and prints
+its reason (`checkpoint.load`) is called through `gsEvalOutput`, and the
+notice gives the printed `Error:` line (`printedError`), or points at the
+Terminal when there is none -- never "the operation reported failure".
 
 ## C-side surfaces the UI consumes
 
@@ -1052,7 +1094,18 @@ progress; "Storing…" while the result is checked and moved in) → ✓ size, t
 "Starting the machine…" until the core reports it running, when the view
 goes (a later Shut Down shows the ordinary Welcome).  The ROM is fetched
 first; if it cannot be had, or is not a ROM, the disks are not fetched ("Not
-needed"), and the view says why and offers **Go to the start screen**.  A
+needed"), and the view says why and offers **Try again** (`retryUrlBoot`:
+the page reloads with its link, and what was stored is reused) and **Go to
+the start screen**.  While files download the view has **Cancel**
+(`cancelUrlBoot`, `bus/urlMedia.ts`): every download of the boot goes
+through `urlFetch`, whose fetch is aborted with the boot's `AbortController`;
+the staged file and an import's partial image are removed on that exit as on
+any other, nothing is booted, and the page goes back to Home.  `urlFetch`
+also fails a download that brings no data for 60 s (before the response or
+between two body chunks: the body is piped through a stream that restarts
+the clock on every chunk), with "no data for 60 seconds: the download
+stalled"; a disk that stalled gets a **Retry** action on the booted-without
+notice.  A
 failed disk does not stop the boot: one that cannot be downloaded, or is not
 valid as its slot's kind (an 800 KB floppy image given as `hd0=`), is
 rejected exactly as the same file dropped on its category is — its row and a
@@ -1145,21 +1198,26 @@ The same sequence as Module Bootstrapping above, end to end:
    canvas takes over.
 
 **Recent machines.** Every boot through `initEmulator` (the New Machine
-dialog, or a relaunch from Recent) and a dropped ROM's default boot is
-recorded by `recordRecentBoot` (`bus/boot.ts`): the exact `initEmulator`
-input — the `machine.boot` document with model id and ROM path, plus
-the floppy / hard-disk / CD images — with a label built from the running
-machine ("Macintosh IIcx · 8 MB · 8•24 GC · System_7_1.img") and the
-time. The list ([`lib/recentMachines.ts`](../../app/web2/src/lib/recentMachines.ts),
+dialog, or a relaunch from Recent), a dropped ROM's default boot and a
+URL-media boot is recorded by `recordRecentBoot` (`bus/boot.ts`): the exact
+`initEmulator` input — the `machine.boot` document with model id and ROM
+path, plus the floppy / hard-disk / CD images — with a label built from the
+running machine ("Macintosh IIcx · 8 MB · 8•24 GC · System_7_1.img ·
++1 more disk"), a tooltip with the whole configuration (options by label,
+cards, every disk by drive) and the time. A URL boot's input is its boot
+document and the media the page attached (`configFromMounts` over
+`images.mounted`): every URL medium is stored in Images before it is
+attached, never attached from the scratch area, so the entry starts the
+machine again from the stored copies; its `vrom=` is not part of it (the
+core finds that ROM among the stored ones). The list ([`lib/recentMachines.ts`](../../app/web2/src/lib/recentMachines.ts),
 [`state/recent.svelte.ts`](../../app/web2/src/state/recent.svelte.ts))
 keeps the last 8, an identical configuration moving to the top, and is
 persisted in `localStorage` as `gs-recent-machines`. The Welcome Home
 slide shows it as a Recent card when it is not empty: a click calls
 `initEmulator` with the stored input again, × forgets the entry, and an
 entry whose ROM or image is no longer in OPFS (checked with
-`opfs.list`) is disabled with a "missing: <file>" note. URL-media boots
-(the URL is the way back) and checkpoint loads (restores, kept by the
-Checkpoints panel) are not recorded.
+`opfs.list`) is disabled with a "missing: <file>" note. Checkpoint loads
+(restores, kept by the Checkpoints panel) are not recorded.
 
 ## Terminal console
 

@@ -25,6 +25,8 @@ typedef enum gsvrom_personality {
     GSVROM_BOOGIE, // Display Card 24AC register model
     GSVROM_MDCGC, // 8•24 GC register model
     GSVROM_SE30, // SE/30 built-in video (framebuffer only)
+    GSVROM_TOBY, // Macintosh II Video Card (TFB) register model
+    GSVROM_PERSONALITIES // count
 } gsvrom_personality_t;
 
 // The spliced 68K code blocks, one set per personality.

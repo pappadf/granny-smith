@@ -27,6 +27,7 @@ vi.mock('@/bus/logSink', () => ({
 vi.mock('@/bus/media', () => ({
   insertFloppy: vi.fn(async () => ({ ok: true, mount: { drive: 0 } })),
   mountImage: vi.fn(async () => ({ ok: true, mount: {} })),
+  noDriveFor: vi.fn(async () => null),
 }));
 
 const { acceptFiles, acceptFilesRaw, acceptFilesIntoCategory, dropSummary } =
@@ -67,8 +68,8 @@ if (!Blob.prototype.stream) {
   } as typeof Blob.prototype.stream;
 }
 
-// An 800 KB floppy image.
-const floppy = (name: string) => new File([new Uint8Array(819200).fill(0xa5)], name);
+// An 800 KB floppy image (of `fill` bytes: two of one fill are the same disk).
+const floppy = (name: string, fill = 0xa5) => new File([new Uint8Array(819200).fill(fill)], name);
 const notes = () => new File([new TextEncoder().encode('just some notes\n')], 'notes.txt');
 const checkpoint = () =>
   new File([new TextEncoder().encode('GSCHKPT3'), new Uint8Array(100)], 'state.checkpoint');
@@ -129,7 +130,7 @@ const toastText = () => [...toasts.active, ...toasts.queued].map((t) => t.msg);
 
 describe('a drop of several files', () => {
   it('stores each valid file, rejects the other with its reason, and leaves no scratch file', async () => {
-    await acceptFiles([rom('plus.rom', 1), floppy('a.dsk'), floppy('b.dsk'), notes()]);
+    await acceptFiles([rom('plus.rom', 1), floppy('a.dsk'), floppy('b.dsk', 0xa6), notes()]);
     expect([...files.keys()].sort()).toEqual([
       '/opfs/images/fd/a.dsk',
       '/opfs/images/fd/b.dsk',
@@ -148,7 +149,7 @@ describe('a drop of several files', () => {
   });
 
   it("boots the drop's only ROM and mounts only the first floppy, into an empty drive", async () => {
-    await acceptFiles([floppy('a.dsk'), rom('plus.rom', 1), floppy('b.dsk')]);
+    await acceptFiles([floppy('a.dsk'), rom('plus.rom', 1), floppy('b.dsk', 0xa6)]);
     const boots = bridge.calls.filter((c) => c.path === 'machine.boot');
     expect(boots.map((c) => c.args)).toEqual([{ model: 'plus', rom: '/opfs/images/rom/ROM1' }]);
     // A dropped ROM's boot goes on the Welcome page's Recent list.
@@ -284,7 +285,9 @@ describe('a drop into the Filesystem tab', () => {
 describe('a drop of several files on an Images section', () => {
   it('stores every file, and inserts only the first', async () => {
     machine.status = 'running'; // with no machine the files are only stored
-    expect(await acceptFilesIntoCategory([floppy('a.dsk'), floppy('b.dsk')], 'fd')).toBe(true);
+    expect(await acceptFilesIntoCategory([floppy('a.dsk'), floppy('b.dsk', 0xa6)], 'fd')).toBe(
+      true,
+    );
     expect([...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort()).toEqual([
       '/opfs/images/fd/a.dsk',
       '/opfs/images/fd/b.dsk',
@@ -546,7 +549,13 @@ describe('a dropped disk image in a MacBinary wrapper', () => {
     wrapped('ndif');
     await acceptFiles([file()]);
     expect(stored()).toEqual(['/opfs/images/hd/SDK.img_.bin']);
-    expect(bridge.paths()).not.toContain('files.list');
+    // The store's own directory is listed (is the disk there already?);
+    // the wrapper is not searched.
+    expect(
+      bridge.calls.filter(
+        (c) => c.path === 'files.list' && !(c.args as string[])[0].startsWith('/opfs/images/'),
+      ),
+    ).toEqual([]);
     expect(toastText().some((m) => /no mountable media/.test(m))).toBe(false);
     expect(scratchLeft()).toEqual([]);
   });
@@ -562,5 +571,59 @@ describe('a dropped disk image in a MacBinary wrapper', () => {
     await acceptFiles([file()]);
     expect(stored()).toEqual([]);
     expect(toastText()).toContain("'SDK.img_.bin' has no mountable media inside");
+  });
+});
+
+// E6-05 / E7-07: the same disk loaded again, under another name or from
+// another place, is the copy stored already -- nothing new is stored, and the
+// user is told so.
+describe('a disk stored already under another name', () => {
+  it('is reused, and said to be stored already', async () => {
+    await acceptFilesIntoCategory([floppy('sys.dsk')], 'fd');
+    await acceptFilesIntoCategory([floppy('System 6.dsk')], 'fd');
+    expect([...files.keys()].filter((p) => p.startsWith('/opfs/images/'))).toEqual([
+      '/opfs/images/fd/sys.dsk',
+    ]);
+    expect(toastText().some((m) => /System 6\.dsk already stored \(as 'sys\.dsk'\)/.test(m))).toBe(
+      true,
+    );
+    expect(scratchLeft()).toEqual([]);
+  });
+});
+
+// E1-02: a zip of several ROMs stored the first and said nothing of the rest.
+describe('an archive of several ROMs', () => {
+  it('stores every ROM in it and lists them', async () => {
+    const archive = new File([new TextEncoder().encode('PK not really')], 'roms.zip');
+    const isArchive = (p: string) => /roms\.zip$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      return isArchive(p) ? { ...fakeIdentify(p), opens: false, archive: 'zip' } : fakeIdentify(p);
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      if (!isArchive(dir)) return [];
+      const se = new Uint8Array(64 * 1024).fill(0x52);
+      se[1] = 1;
+      const classic = new Uint8Array(64 * 1024).fill(0x52);
+      classic[1] = 2;
+      files.set(`${dir}/se.rom`, se);
+      files.set(`${dir}/classic.rom`, classic);
+      files.set(`${dir}/notes.txt`, new TextEncoder().encode('notes'));
+      return [
+        { name: 'se.rom', kind: 'file' },
+        { name: 'classic.rom', kind: 'file' },
+        { name: 'notes.txt', kind: 'file' },
+      ];
+    });
+    await acceptFiles([archive], { autoBootOnRom: false });
+    expect([...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort()).toEqual([
+      '/opfs/images/rom/ROM1',
+      '/opfs/images/rom/ROM2',
+    ]);
+    expect(
+      toastText().some((m) => m === "'roms.zip' holds 2 ROMs, all stored: se.rom, classic.rom"),
+    ).toBe(true);
+    expect(bridge.paths()).not.toContain('machine.boot');
   });
 });
