@@ -243,7 +243,7 @@ Current sizes:
 
 | | 68K | PowerPC |
 |---|---|---|
-| T1 leaves | 313 | 216 |
+| T1 leaves | 311 | 214 |
 | T0 ids | family list in `cpu_pd_ids.h`; roughly 2,000 ids, mostly MOVE (6 destination families × 7 source shapes × 2 × 3 sizes) | 94 (`PPC_PD_T0` in `ppc_pd_ids.h`) |
 
 **68K T0 families** (`PD_FAMILIES` in `cpu_pd_ids.h`).  A family is one
@@ -1512,7 +1512,7 @@ Measured, then reverted; recorded so they are not retried blind:
    Rev. 1, 1992): condition-code semantics per instruction (§3.8), effective
    addressing modes (§3.3).
 2. Motorola, *MC68030 Enhanced 32-Bit Microprocessor User's Manual*
-   (MC68030UM/AD, 3rd ed., 1990): ATC and table-walk U/M updates, MMUSR
+   (MC68030UM/AD, 3rd ed., 1992): ATC and table-walk U/M updates, MMUSR
    (§3.15).
 3. IBM / Motorola, *PowerPC Microprocessor Family: The Programming
    Environments for 32-Bit Microprocessors* (MPCFPE32B/AD, Rev. 1, 1997):

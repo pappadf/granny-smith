@@ -77,8 +77,12 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
     // rest -- PMOVE of the registers it does not have (DRP, CAL, VAL, SCC,
     // AC, BAD, BACx, PCSR), and the op classes it does not define -- take
     // the F-line exception (MC68030UM 9.6), so that an OS can emulate them or
-    // tell a 68030 from a 68020 + 68851 by the trap.  Every PMOVE operand is
-    // control alterable: a register or PC-relative operand is no encoding.
+    // tell a 68030 from a 68020 + 68851 by the trap.  A PMOVE operand is in
+    // memory: a register-direct one (Dn/An) is no encoding.  The manual lists
+    // control alterable modes only, but the 68030 runs postincrement too: the
+    // Mac II-family ROMs probe the MMU with PMOVE TC,(A7)+ under a temporary
+    // F-line handler and take a trap to mean "no PMMU" (the IIx/IIcx/SE/30
+    // ROM then Sad-Macs in POST), so every memory mode is accepted.
     bool pmove = x.op == PMMU_OP_PMOVE_TT || x.op == PMMU_OP_PMOVE_ROOT || x.op == PMMU_OP_PMOVE_MMUSR;
     bool supported;
     switch (x.op) {
@@ -100,7 +104,7 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
         break;
     }
     if (supported && pmove)
-        supported = ((ea_control & ea_alterable) & (1u << (ea_mode + (ea_mode == 7 ? ea_reg : 0)))) != 0;
+        supported = ea_mode >= 2;
     if (!supported) {
         f_trap(cpu, opcode);
         return;

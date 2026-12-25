@@ -91,7 +91,7 @@ the opcode jump-table base. You cannot estimate this by reading the diff.
 
 **The mechanism already exists.** `g_bus_error_instr_ptr` points at the live
 burn-down counter; the memory slow paths, `lisa_mmu.c` and the exception
-helpers all zero it through that pointer (28 sites). `OP_STOP_DATA` uses the
+helpers all zero it through that pointer (`memory_end_sprint`). `OP_STOP_DATA` uses the
 same idiom to halt, and the trace arming in `write_sr` uses it to end a sprint
 so the next one begins with the new T1 — deliberately, instead of re-sampling
 `cpu->trace` per instruction, which measured +2.17% on an SE/30 row.
