@@ -55,11 +55,12 @@ LOG_CLASS(amic_sound, .role = "sound");
 #define AWACS_STAT_ID    0x21u
 
 // Codec sample rate for the whole engine, from the shared rate field in the
-// OUTPUT control register (+$10 bits 2:1): the drivers program %10 = 44 100
-// and %00 = 22 050, and read it back as `(+$10 & $FE) == $04 ? 44100 :
-// 22050` — the model implements exactly that predicate.
+// OUTPUT control register (+$10 bits 2:1): %00 = 22 050, %01 = 29 400,
+// %10 = 44 100.  Mac OS programs only %10/%00; MkLinux also programs %01.
+// %11 is undefined: it plays at 22 050.
 static uint32_t awacs_rate(const pdm_amic_t *a) {
-    return ((a->snd[0x10] >> 1) & 3u) == 2u ? 44100u : 22050u;
+    static const uint32_t rates[4] = {22050u, 29400u, 44100u, 22050u};
+    return rates[(a->snd[0x10] >> 1) & 3u];
 }
 
 // Half-buffer length in frames (+$08/+$09; 0 selects the full 2048-frame
