@@ -5,8 +5,8 @@
 
 #include "card_registry.h"
 
+#include "card_monitor.h"
 #include "monitor_catalog.h" // MONITOR_NONE
-#include "nubus/card.h" // nubus_monitor_t
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -17,7 +17,8 @@
 // Static Helpers
 // ============================================================================
 
-// The id of registry entry `kind`: its first member.
+// The id of registry entry `kind`: its first member (each kind type
+// asserts that offsetof(kind, id) is 0, beside its definition).
 static const char *kind_id(const void *kind) {
     return *(const char *const *)kind;
 }
@@ -115,32 +116,32 @@ bool card_refuse(char *why, size_t len, const char *fmt, ...) {
     return false;
 }
 
-bool card_monitor_check(const nubus_monitor_t *rows, const char *monitor) {
+bool card_monitor_check(const card_monitor_t *rows, const char *monitor) {
     if (!monitor[0] || strcmp(monitor, MONITOR_NONE) == 0)
         return true;
-    for (const nubus_monitor_t *m = rows; m && m->id; m++)
+    for (const card_monitor_t *m = rows; m && m->id; m++)
         if (strcmp(m->id, monitor) == 0)
             return true;
     return false;
 }
 
-const nubus_monitor_t *card_monitor_row(const nubus_monitor_t *rows, const char *monitor) {
+const card_monitor_t *card_monitor_row(const card_monitor_t *rows, const char *monitor) {
     if (!rows || !rows->id || strcmp(monitor, MONITOR_NONE) == 0)
         return NULL;
     if (!monitor[0])
         return rows;
-    for (const nubus_monitor_t *m = rows; m->id; m++)
+    for (const card_monitor_t *m = rows; m->id; m++)
         if (strcmp(m->id, monitor) == 0)
             return m;
     return NULL;
 }
 
-void card_entry_set_monitor(slot_opts_t *e, const nubus_monitor_t *row) {
+void card_entry_set_monitor(slot_opts_t *e, const card_monitor_t *row) {
     snprintf(e->monitor, sizeof e->monitor, "%s", row ? row->id : MONITOR_NONE);
     e->sense = row ? row->sense_code : MACHINE_SENSE_NONE;
 }
 
-uint8_t card_monitor_ext_sense(const nubus_monitor_t *row) {
+uint8_t card_monitor_ext_sense(const card_monitor_t *row) {
     if (!row)
         return 0x3Fu; // no cable: every line floats high in every configuration
     if (row->ext_sense)

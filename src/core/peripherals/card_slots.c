@@ -6,6 +6,7 @@
 #include "card_slots.h"
 
 #include "card_view.h"
+#include "log.h"
 #include "machine_profile.h"
 #include "nubus.h" // nubus_slot_decl_t: a NuBus machine's slots that take no card
 #include "system_internal.h"
@@ -13,6 +14,8 @@
 
 #include <stddef.h>
 #include <string.h>
+
+LOG_CLASS(card_slots);
 
 // ============================================================================
 // Operations
@@ -83,8 +86,10 @@ const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *
     for (int i = 0; i < g_n_card_classes; i++)
         if (g_card_classes[i].members == base->members && strcmp(g_card_classes[i].name, name) == 0)
             return &g_card_classes[i];
-    if (g_n_card_classes == CARD_CLASSES_MAX)
+    if (g_n_card_classes == CARD_CLASSES_MAX) {
+        LOG(0, "card class table full (%d): \"%s\" gets the base class \"%s\"", CARD_CLASSES_MAX, name, base->name);
         return base;
+    }
     class_desc_t *c = &g_card_classes[g_n_card_classes++];
     *c = *base;
     c->name = name;
@@ -109,13 +114,15 @@ DEF_GETTER(card_slot_attr_empty) {
 }
 
 // One attached child of a card node: its own view (deleted with its subtree),
-// or an object the engine built (left to the engine).
+// or an object the engine built (left to the engine).  Collects up to
+// DELETE_BATCH views per walk.
+#define DELETE_BATCH 16
 static void delete_view(struct object *parent, struct object *child, void *ud) {
     (void)parent;
     struct object **views = ud;
     if (object_owned_elsewhere(child))
         return;
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < DELETE_BATCH; i++)
         if (!views[i]) {
             views[i] = child;
             return;
@@ -125,10 +132,16 @@ static void delete_view(struct object *parent, struct object *child, void *ud) {
 void card_slot_delete_views(struct object *card_node) {
     if (!card_node)
         return;
-    struct object *views[17] = {0};
-    object_each_attached(card_node, delete_view, views);
-    for (int i = 0; views[i]; i++)
-        object_delete_tree(views[i]);
+    // Walk, delete, and walk again until no view is left: a card with more
+    // views than one batch loses them all
+    for (;;) {
+        struct object *views[DELETE_BATCH + 1] = {0};
+        object_each_attached(card_node, delete_view, views);
+        if (!views[0])
+            return;
+        for (int i = 0; views[i]; i++)
+            object_delete_tree(views[i]);
+    }
 }
 
 // --- The machine's slots ------------------------------------------------------
