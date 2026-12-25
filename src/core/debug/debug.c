@@ -79,6 +79,9 @@ typedef struct trace_log_msg {
     char *text; // Log message text (owned)
 } trace_log_msg_t;
 
+// Entries the exception trace ring keeps (struct debug)
+#define EXC_TRACE_RING_SIZE 256
+
 // Debugger state (opaque outside this file; see debug.h)
 struct debug {
     bool active;
@@ -141,6 +144,13 @@ struct debug {
     // machine.cpu, cached for the exception events (an A-trap rate lookup);
     // cleared by the object's invalidator when it is deleted
     struct object *exc_cpu;
+    // The exception trace ring (debug.exceptions): this machine's last
+    // EXC_TRACE_RING_SIZE exceptions, so a new machine starts empty
+    exc_trace_entry_t exc_ring[EXC_TRACE_RING_SIZE];
+    uint32_t exc_head; // next write slot
+    uint64_t exc_count; // total events ever recorded
+    // debug.mac.mode: auto, or the Macintosh views forced on or off
+    int mac_mode;
 };
 
 struct breakpoint {
@@ -246,6 +256,8 @@ struct logpoint {
     bool stops;
     // A disabled watchpoint is kept but ignored (the entry's `enabled`).
     bool disabled;
+    // Its page refcounts are released (lp_release_pages)
+    bool pages_released;
 
     // Sparse stable id and the per-entry object_t. Same shape as the
     // breakpoint struct above.
@@ -760,7 +772,10 @@ static void format_logpoint_message(char *buf, size_t buf_size, const char *msg,
 static void free_logpoint_now(logpoint_t *lp);
 
 // Logpoint hits being handled (nesting depth), and the logpoints deleted
-// meanwhile.  A hit's templates run Lua, which may delete logpoints --
+// meanwhile.  Process-wide rather than in debug_t on purpose: a hit can tear
+// its own machine (and debug_t) down, and the queue must outlive that; the
+// machine-specific part of a free (the page refcounts) is done at teardown
+// instead (debug_cleanup).  A hit's templates run Lua, which may delete logpoints --
 // the one firing included (machine.debug.logpoints.clear() in a message) --
 // while the hit still uses its event, entry object and list links; those
 // are freed once the outermost hit is done.
@@ -873,12 +888,6 @@ static void lp_check_returns(debug_t *debug, uint32_t pc) {
 // ============================================================================
 // Exception trace ring
 // ============================================================================
-
-#define EXC_TRACE_RING_SIZE 256
-
-static exc_trace_entry_t s_exc_trace_ring[EXC_TRACE_RING_SIZE];
-static uint32_t s_exc_trace_head = 0; // next write slot
-static uint64_t s_exc_trace_count = 0; // total events ever recorded
 
 // The exception events (log.h): one per CPU class, so a record is the CPU's
 // and `log.set class=m68030 level=3` turns them on.  A 68K `exception` names
@@ -1003,8 +1012,13 @@ static inline bool exc_68k_on(void) {
 // how PPC reuses them).
 static void exc_trace_push(uint8_t arch, uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, uint32_t fault_addr,
                            uint32_t rw, uint32_t vbr, uint16_t sr, uint16_t format_frame, int double_fault_kind) {
-    uint32_t idx = s_exc_trace_head % EXC_TRACE_RING_SIZE;
-    exc_trace_entry_t *e = &s_exc_trace_ring[idx];
+    // The ring of the machine the exception happened on (none while no
+    // debugger exists, e.g. mid-build)
+    debug_t *debug = system_debug();
+    if (!debug)
+        return;
+    uint32_t idx = debug->exc_head % EXC_TRACE_RING_SIZE;
+    exc_trace_entry_t *e = &debug->exc_ring[idx];
     e->ts = cpu_instr_count();
     e->faulting_pc = faulting_pc;
     e->saved_pc = saved_pc;
@@ -1016,8 +1030,8 @@ static void exc_trace_push(uint8_t arch, uint32_t vector, uint32_t faulting_pc, 
     e->rw = (uint8_t)rw;
     e->double_fault_kind = (uint8_t)double_fault_kind;
     e->arch = arch;
-    s_exc_trace_head = (s_exc_trace_head + 1) % EXC_TRACE_RING_SIZE;
-    s_exc_trace_count++;
+    debug->exc_head = (debug->exc_head + 1) % EXC_TRACE_RING_SIZE;
+    debug->exc_count++;
 }
 
 void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, uint32_t fault_addr, uint32_t rw,
@@ -1085,20 +1099,23 @@ void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, ui
 //   filter=1: skip TRAP #0..15 ($080-$0BC), Line 1010 ($028), Line 1111 ($02C)
 //             and interrupt autovectors ($060-$07C)
 void debug_exc_trace_dump(int filter) {
-    uint32_t total = (uint32_t)s_exc_trace_count;
-    uint32_t count = total < EXC_TRACE_RING_SIZE ? total : EXC_TRACE_RING_SIZE;
-    out_printf("=== Exception trace ring (%u total events, showing %u%s) ===\n", total, count,
+    debug_t *debug = system_debug();
+    // 64-bit: hours of A-traps pass 2^32, and a truncated count would pick
+    // the wrong start index below
+    uint64_t total = debug ? debug->exc_count : 0;
+    uint32_t count = total < EXC_TRACE_RING_SIZE ? (uint32_t)total : EXC_TRACE_RING_SIZE;
+    out_printf("=== Exception trace ring (%llu total events, showing %u%s) ===\n", (unsigned long long)total, count,
                filter ? ", routine traps/IRQs filtered" : "");
     if (count == 0) {
         out_printf("(empty)\n");
         return;
     }
-    // Walk from oldest to newest. With s_exc_trace_count <= ring size, oldest is at idx 0.
-    // Otherwise oldest is at (s_exc_trace_head) which is the next-write slot (= oldest live).
-    uint32_t start_idx = (total <= EXC_TRACE_RING_SIZE) ? 0 : (s_exc_trace_head % EXC_TRACE_RING_SIZE);
+    // Walk from oldest to newest. With exc_count <= ring size, oldest is at idx 0.
+    // Otherwise oldest is at exc_head, the next-write slot (= oldest live).
+    uint32_t start_idx = (total <= EXC_TRACE_RING_SIZE) ? 0 : (debug->exc_head % EXC_TRACE_RING_SIZE);
     for (uint32_t i = 0; i < count; i++) {
         uint32_t idx = (start_idx + i) % EXC_TRACE_RING_SIZE;
-        exc_trace_entry_t *e = &s_exc_trace_ring[idx];
+        exc_trace_entry_t *e = &debug->exc_ring[idx];
         if (filter) {
             // Filter routine: TRAP #N ($080-$0BC), Line 1010/1111 ($028, $02C),
             // interrupt autovectors ($060-$07C), trace ($024)
@@ -2264,10 +2281,12 @@ void debug_set_prompt_default(bool enabled) {
 // Logpoint management (IMP-604)
 // ============================================================================
 
-// Frees one logpoint node, releasing memory-logpoint page refcounts too
-static void free_logpoint_now(logpoint_t *lp) {
-    if (!lp)
+// Releases a memory logpoint's page refcounts in the current machine's
+// memory map, once (a PC logpoint holds none)
+static void lp_release_pages(logpoint_t *lp) {
+    if (lp->pages_released)
         return;
+    lp->pages_released = true;
     if (lp->kind != LP_KIND_PC) {
         if (lp->space == ADDR_SPACE_LOGICAL) {
             uint32_t start_page = lp->addr >> MEM_PAGE_SHIFT;
@@ -2279,6 +2298,13 @@ static void free_logpoint_now(logpoint_t *lp) {
         if (lp->has_phys_pages)
             memory_logpoint_uninstall_phys(lp->start_phys_page, lp->end_phys_page);
     }
+}
+
+// Frees one logpoint node, releasing memory-logpoint page refcounts too
+static void free_logpoint_now(logpoint_t *lp) {
+    if (!lp)
+        return;
+    lp_release_pages(lp);
     if (lp->entry_object) {
         object_delete(lp->entry_object);
         lp->entry_object = NULL;
@@ -2425,10 +2451,15 @@ void debug_cleanup(debug_t *debug) {
     }
     debug->breakpoints = NULL;
 
-    // Free all logpoints (including their messages and memory-page refcounts)
+    // Free all logpoints (including their messages and memory-page refcounts).
+    // The pages are released now, against this machine's memory map: when the
+    // teardown runs inside a logpoint's template the rest of the free is
+    // deferred to the end of that hit (lp_release), by which time another
+    // machine may be current.
     logpoint_t *lp = debug->logpoints;
     while (lp) {
         logpoint_t *next = lp->next;
+        lp_release_pages(lp);
         free_logpoint(lp);
         lp = next;
     }
@@ -3898,12 +3929,17 @@ static const class_desc_t debug_class = {
 // globals) apply.  "auto" decides per machine (debug_mac_world).
 static const char *const mac_mode_names[] = {"auto", "on", "off", NULL};
 enum { MAC_MODE_AUTO, MAC_MODE_ON, MAC_MODE_OFF, MAC_MODE_COUNT };
-static int g_mac_mode = MAC_MODE_AUTO;
+
+// The running machine's debug.mac.mode (auto with no machine)
+static int mac_mode(void) {
+    debug_t *debug = system_debug();
+    return debug ? debug->mac_mode : MAC_MODE_AUTO;
+}
 
 // The emulator's g_debug_mac_world_fn (debug_mac.h).
 static bool debug_mac_world(void) {
-    if (g_mac_mode != MAC_MODE_AUTO)
-        return g_mac_mode == MAC_MODE_ON;
+    if (mac_mode() != MAC_MODE_AUTO)
+        return mac_mode() == MAC_MODE_ON;
     return !g_lisa_mmu || lisa_mmu_runs_macworks();
 }
 
@@ -3930,8 +3966,8 @@ static bool debug_mac_world(void) {
 // A Lisa runs Mac OS only under MacWorks, from a RAM copy of a Macintosh ROM
 // (lisa_mmu_runs_macworks).
 bool debug_mac_os_running(void) {
-    if (g_mac_mode != MAC_MODE_AUTO)
-        return g_mac_mode == MAC_MODE_ON;
+    if (mac_mode() != MAC_MODE_AUTO)
+        return mac_mode() == MAC_MODE_ON;
     if (g_lisa_mmu)
         return lisa_mmu_runs_macworks();
     memory_map_t *mem = system_memory();
@@ -3979,7 +4015,7 @@ static value_t mac_not_here(const char *who) {
 }
 
 static DEF_GETTER(mac_attr_mode_get) {
-    return val_enum(g_mac_mode, mac_mode_names, MAC_MODE_COUNT);
+    return val_enum(((debug_t *)object_data(self))->mac_mode, mac_mode_names, MAC_MODE_COUNT);
 }
 
 static DEF_SETTER(mac_attr_mode_set) {
@@ -3987,7 +4023,7 @@ static DEF_SETTER(mac_attr_mode_set) {
         value_free(&in);
         return val_err("debug.mac.mode: expected auto, on or off");
     }
-    g_mac_mode = in.enm.idx;
+    ((debug_t *)object_data(self))->mac_mode = in.enm.idx;
     value_free(&in);
     return val_none();
 }
