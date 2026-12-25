@@ -110,6 +110,9 @@ typedef struct {
     void (*on_attention)(void *ctx, adsp_conn_t *c, uint16_t code, const uint8_t *data, int len);
     // The connection end is gone; `reason` is a human-readable phrase.
     void (*on_close)(void *ctx, adsp_conn_t *c, const char *reason);
+    // The remote end acknowledged data: send space grew (adsp_send_space),
+    // and adsp_conn_unacked may have reached 0.
+    void (*on_acked)(void *ctx, adsp_conn_t *c);
 } adsp_client_t;
 
 // === Host interface =========================================================

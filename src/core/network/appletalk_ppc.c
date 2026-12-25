@@ -95,6 +95,11 @@ struct ppc_session {
     uint8_t *rx;
     int rx_len;
 
+    // An outbound block (header and payload) not yet all in the ADSP send
+    // queue: it is fed in as acknowledgements free space (ppc_tx_pump).
+    uint8_t *tx;
+    int tx_len, tx_off;
+
     // Browse bookkeeping.
     int ports_collected;
 
@@ -291,6 +296,9 @@ static void ppc_session_release(ppc_session_t *s, const char *reason, bool notif
     LOG(4, "PPC: session %u to '%s' ended — %s", (unsigned)s->id, s->port_name, reason ? reason : "closed");
     free(s->rx);
     s->rx = NULL;
+    free(s->tx);
+    s->tx = NULL;
+    s->tx_len = s->tx_off = 0;
     s->in_use = false;
     s->state = PPC_SESSION_FREE;
     s->conn = NULL;
@@ -363,30 +371,57 @@ static int ppc_write_list_request(ppc_session_t *s) {
     return ppc_write_message(s, blk, sizeof(blk));
 }
 
+// Feed the pending outbound block into the ADSP send queue as far as it has
+// room; the EOM goes with the last byte.  -1 if the connection refuses.
+static int ppc_tx_pump(ppc_session_t *s) {
+    if (!s->tx || !s->conn)
+        return 0;
+    adsp_stack_t *stack = atalk_adsp_stack();
+    int left = s->tx_len - s->tx_off;
+    int space = adsp_send_space(s->conn);
+    bool last = space >= left + 1; // the EOM marker takes a sequence number too
+    int n = last ? left : space - 1;
+    if (n <= 0 && !last)
+        return 0; // wait for an acknowledgement
+    if (adsp_write(stack, s->conn, s->tx + s->tx_off, n, last) < 0)
+        return -1;
+    s->tx_off += n;
+    s->bytes_out += (uint64_t)n;
+    if (last) {
+        free(s->tx);
+        s->tx = NULL;
+        s->tx_len = s->tx_off = 0;
+        g_ppc->stats.blocks_out++;
+    }
+    return 0;
+}
+
 int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint32_t user_data, const uint8_t *payload,
                          int len) {
-    if (!s || !s->in_use || s->state != PPC_SESSION_OPEN)
+    if (!s || !s->in_use || s->state != PPC_SESSION_OPEN || s->tx)
         return -1;
     if (len < 0 || len > PPC_MAX_MESSAGE - PPC_BLOCK_HEADER_SIZE)
         return -1;
-    uint8_t hdr[PPC_BLOCK_HEADER_SIZE];
-    WR_BE32(&hdr[0], creator);
-    WR_BE32(&hdr[4], type);
-    WR_BE32(&hdr[8], user_data);
-
     // Header and payload are one client message, so they must not be split by
-    // an EOM in between (§4.7).
-    // Check the whole message fits first, so a full send queue cannot leave
-    // the header queued without its payload and EOM.
-    adsp_stack_t *stack = atalk_adsp_stack();
-    if (adsp_send_space(s->conn) < PPC_BLOCK_HEADER_SIZE + len + 1)
+    // an EOM in between (§4.7).  A block larger than the send queue (32 KB
+    // against 8 KB) is held and fed in as the far side acknowledges.
+    uint8_t *blk = (uint8_t *)malloc((size_t)(PPC_BLOCK_HEADER_SIZE + len));
+    if (!blk)
         return -1;
-    if (adsp_write(stack, s->conn, hdr, PPC_BLOCK_HEADER_SIZE, false) < 0)
+    WR_BE32(&blk[0], creator);
+    WR_BE32(&blk[4], type);
+    WR_BE32(&blk[8], user_data);
+    if (len > 0)
+        memcpy(blk + PPC_BLOCK_HEADER_SIZE, payload, (size_t)len);
+    s->tx = blk;
+    s->tx_len = PPC_BLOCK_HEADER_SIZE + len;
+    s->tx_off = 0;
+    if (ppc_tx_pump(s) != 0) {
+        free(s->tx);
+        s->tx = NULL;
+        s->tx_len = s->tx_off = 0;
         return -1;
-    if (adsp_write(stack, s->conn, payload, len, true) < 0)
-        return -1;
-    s->bytes_out += (uint64_t)(PPC_BLOCK_HEADER_SIZE + len);
-    g_ppc->stats.blocks_out++;
+    }
     return 0;
 }
 
@@ -755,6 +790,21 @@ static void ppc_adsp_data(void *ctx, adsp_conn_t *c, const uint8_t *data, int le
     free(msg);
 }
 
+// The far side acknowledged data: feed more of a pending block, and tell the
+// client once everything written is through.
+static void ppc_adsp_acked(void *ctx, adsp_conn_t *c) {
+    (void)ctx;
+    ppc_session_t *s = ppc_session_for_conn(c);
+    if (!s)
+        return;
+    if (ppc_tx_pump(s) != 0) {
+        ppc_session_release(s, "the connection would not take the rest of a message", true);
+        return;
+    }
+    if (!s->tx && adsp_conn_unacked(c) == 0 && s->state == PPC_SESSION_OPEN && s->client && s->client->on_sent)
+        s->client->on_sent(s->client_ctx, s);
+}
+
 static void ppc_adsp_close(void *ctx, adsp_conn_t *c, const char *reason) {
     (void)ctx;
     ppc_session_t *s = ppc_session_for_conn(c);
@@ -802,6 +852,7 @@ static const adsp_client_t g_listen_client = {
     .on_open = ppc_adsp_open_inbound,
     .on_data = ppc_adsp_data,
     .on_close = ppc_adsp_close,
+    .on_acked = ppc_adsp_acked,
 };
 
 // Connections we open ourselves.
@@ -809,6 +860,7 @@ static const adsp_client_t g_dial_client = {
     .on_open = ppc_adsp_open,
     .on_data = ppc_adsp_data,
     .on_close = ppc_adsp_close,
+    .on_acked = ppc_adsp_acked,
 };
 
 // ============================================================================

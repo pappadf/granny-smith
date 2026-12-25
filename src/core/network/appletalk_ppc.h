@@ -83,6 +83,9 @@ typedef struct {
     void (*on_block)(void *ctx, ppc_session_t *s, uint32_t creator, uint32_t type, uint32_t user_data,
                      const uint8_t *payload, int len);
     void (*on_closed)(void *ctx, ppc_session_t *s);
+    // Optional: every block written on the session has been acknowledged by
+    // the far side (nothing queued, nothing in flight).
+    void (*on_sent)(void *ctx, ppc_session_t *s);
 } ppc_client_t;
 
 // === Lifecycle ==============================================================
@@ -134,7 +137,9 @@ bool atalk_ppc_browse_in_flight(void);
 // not usable until `on_ready` fires.
 ppc_session_t *atalk_ppc_open(const char *port_name, const ppc_client_t *client, void *ctx, char *err, size_t err_len);
 
-// Write one message block (§4.7).  Returns 0 on success.
+// Write one message block (§4.7).  Returns 0 on success.  A block larger than
+// the ADSP send queue is streamed into it as the far side acknowledges what
+// went before; until it is all queued the session takes no other block.
 int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint32_t user_data, const uint8_t *payload,
                          int len);
 
