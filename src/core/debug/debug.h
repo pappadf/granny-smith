@@ -252,7 +252,7 @@ void exc_trace_record(uint32_t vector, uint32_t faulting_pc, uint32_t saved_pc, 
                       uint32_t vbr, uint16_t sr, uint16_t format_frame, int double_fault_kind);
 
 // Record one PowerPC exception (called from ppc.c's exception entry)
-void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr);
+void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t dar, uint32_t msr);
 
 // The CPU's `irq` event (a state): a 68K's interrupt level changed (cpu.c),
 // a PowerPC's external interrupt line (ppc.c, with its CPU object)

@@ -1054,11 +1054,13 @@ void debug_irq_level_ppc(struct object *cpu, uint32_t level) {
 
 // The PowerPC exception entry: MSR goes in the vbr slot, DAR in fault_addr
 // and the vector offset in format_frame, and the entry dumps in PPC form.
-void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr) {
-    exc_trace_push(EXC_ARCH_PPC, vector, resume_pc, srr0, dar, 0, msr, 0, (uint16_t)vector, 0);
+// SRR0 is the resume address by construction (ppc_exception), so it fills
+// both PC slots.
+void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t dar, uint32_t msr) {
+    exc_trace_push(EXC_ARCH_PPC, vector, resume_pc, resume_pc, dar, 0, msr, 0, (uint16_t)vector, 0);
     if (log_event_on(&exc_ev_ppc))
         log_event_emit(&exc_ev_ppc, exc_cpu_object(), 0, 0, (unsigned)vector, (unsigned)dar, (unsigned)resume_pc,
-                       (unsigned)srr0, (unsigned)msr);
+                       (unsigned)resume_pc, (unsigned)msr);
 }
 
 // Dump the exception trace ring buffer (most recent EXC_TRACE_RING_SIZE entries)
