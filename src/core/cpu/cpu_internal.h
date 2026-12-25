@@ -1065,6 +1065,8 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
     //       RTS/RTD's pop (SP = addr; the op went on to SP += 4 and jumped to
     //       the fill value, which the decoders never execute: the fault ends
     //       the sprint before the next instruction);
+    //       RTR's two pops (the CCR word at SP = addr, or the PC long at
+    //       SP = addr - 2; the retried RTR rewrites the CCR);
     //       LINK's push (SP = addr + 4 after the push's own rollback; the op
     //       then set An = SP and added the displacement);
     //       UNLK's pop (An = addr, read before SP moves; the op then set
@@ -1088,6 +1090,9 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
         if (op == 0x4E75u || op == 0x4E74u) { // RTS / RTD
             if (snap[15] == fault_addr)
                 cpu->a[7] = fault_addr;
+        } else if (op == 0x4E77u) { // RTR: CCR word, then PC long
+            if (snap[15] == fault_addr)
+                cpu->a[7] = g_bus_fault_size == 4 ? fault_addr - 2 : fault_addr;
         } else if ((op & 0xFFF8u) == 0x4E58u) { // UNLK An
             if (r != 7 && snap[8 + r] == fault_addr) {
                 cpu->a[r] = fault_addr;
