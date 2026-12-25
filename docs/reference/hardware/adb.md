@@ -662,7 +662,9 @@ every ~12 ms for the life of the machine, and no transceiver auto-poll at all.
 
 ### Data Replay Phase (Phase 2)
 
-After the completion handler processes received data, the ROM replays processed
+This phase belongs to the RAM-resident ADB manager that System 7.0.1 installs (and to the later
+ROMs, which carry the same code); the `$0178` ROM does not contain it. After the completion handler
+processes received data, the manager replays processed
 data back to the VIA SR using a separate function. This function reads from a
 buffer, writes each byte to VIA SR, and toggles EVEN/ODD on port B:
 
@@ -704,14 +706,20 @@ suppress byte delivery scheduling during replay (see `dummy_sent` guard below).
 
 Offsets from A3 (ADBBase):
 
-| Offset | Name | Notes |
-|--------|------|-------|
-| `$130(A3)` | fDBCmd | Active device list pointer |
-| `$134(A3)` | Buffer pointer | Used by data replay function |
-| `$138(A3)` | ShiftIntResume | Coroutine resume address for FDBShiftInt |
-| `$15D(A3)` | (flags byte) | Bit 5 = ADB init in progress |
-| `$15E(A3)` | FDBFlag | Bit 0 = fDBQEmpty, Bit 3 = FDBInit |
-| `$163(A3)` | fDBCnt | Data byte counter for fetch/replay |
+In the SE/30 ROM (`$0178`) (*observed* in the ROM's handler at `$40807000`–`$408072A0`):
+
+| Offset | Use in the ROM |
+|--------|------|
+| `$130(A3)` | reply-buffer pointer (set from `$164(A3)`, read at `$408070A2`) |
+| `$134(A3)` | completion routine (`MOVEA.L $134(A3),A0 / JMP (A0)` at `$40807100`) |
+| `$138(A3)` | completion data pointer |
+| `$15D(A3)` | bit 5 = ADB initialisation in progress (`$40807028`, `$408070E0`); bit 3 = SRQ rescan pending (`$4080712A`, tested at `$40807184`) |
+| `$15E(A3)` | fDBFlag: bit 1 = no reply (`$408070DA`), bit 2 = SRQ (`$40807124`); bits 4–7 a state nibble (`$30`/`$70`/`$B0`) |
+| `$15F(A3)` | bits 0–3 = transfer phase |
+| `$163(A3)` | byte count (set to 8) |
+
+The RAM-resident ADB manager that System 7.0.1 installs uses the same block differently (`$134`
+the buffer pointer, `$138` a coroutine resume address).
 
 ## Auto-Polling (ROM-Driven)
 
@@ -1066,21 +1074,31 @@ SRQ scan from advancing past idle devices to the one with actual data. Fix: adde
 
 ## Source References
 
-### ROM Addresses (SE/30 Universal ROM, checksum 0x97221136)
+### ROM addresses (SE/30 ROM `$0178`, checksum $97221136)
 
 | Address | Function |
 |---------|----------|
-| `$40806D80` | ADB_BOOT_INIT — ADB initialization during boot |
-| `$40806DD8` | BTST #5,$15D(A3) — boot scan completion poll loop |
-| `$40806DE0` | JSR after poll loop — likely RunADBRequest call |
-| `$40807002` | ADB_VIA1_SR_HANDLER — shift register interrupt handler |
-| `$4F47E` | FDBShiftInt — ADB ISR entry (loads ShiftIntResume, BTST #3, JMP) |
-| `$4F3A2` | Auto-poll SRQ handler |
-| `$4F3D4` | @sendCommand — sends ADB command byte |
-| `$4F3FA` | @waitForInput — awaits first reply byte |
-| `$4F40C` | @getNextByte — reads subsequent reply bytes |
-| `$4F460` | Data replay entry (D1=$10, toggles ST0 only) |
-| `$4F464` | Data replay entry (D1=$30, toggles both ST bits) |
-| `$4F466` | Data replay body — writes buffer to VIA SR, toggles port B |
-| `$4F48C` | Completion handler — processes received ADB data |
-| `$F7B8` | VIA2 CA1 RAM handler — dispatches slot interrupts via SIQ table |
+| `$40806D80` | ADB initialisation during boot |
+| `$40806DD8` | `BTST #5,$15D(A3)` — boot-scan completion poll loop |
+| `$40806DE0` | the request-run call after the poll loop |
+| `$40807002` | the shift-register interrupt handler (Lvl1DT[2] after a ROM-only boot) |
+| `$408070DA` | sets fDBFlag bit 1, no reply |
+| `$40807100` | jumps through the completion routine at `$134(A3)` |
+| `$40807124` | sets fDBFlag bit 2, SRQ |
+
+### System 7.0.1 RAM-resident handler (observed on a 4 MB SE/30; addresses vary)
+
+After System 7.0.1 boots, Lvl1DT[2] points into RAM; on a 4 MB SE/30 the handler and its
+pieces sit at:
+
+| Address | Function |
+|---------|----------|
+| `$4F47E` | shift-register interrupt entry |
+| `$4F3A2` | auto-poll SRQ handler |
+| `$4F3D4` | sends the ADB command byte |
+| `$4F3FA` | waits for the first reply byte |
+| `$4F40C` | reads the following reply bytes |
+| `$4F460` / `$4F464` | data replay entries (D1 = `$10`: ST0 only; D1 = `$30`: both ST bits) |
+| `$4F466` | data replay body — writes the buffer to the VIA SR, toggles port B |
+| `$4F48C` | completion handler |
+| `$F7B8` | VIA2 CA1 RAM handler — dispatches slot interrupts via the SIQ table |
