@@ -1608,55 +1608,6 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
     exception(cpu, M68K_VEC_LINEF, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 
-// Advance cpu->pc past EA extension words (68030 exception path only).
-// Called when an invalid EA mode is detected, to ensure the exception PC
-// reflects the words that real hardware would have prefetched.
-// op_size is the operand size in bytes (only needed for #imm; 0 = default word).
-static inline void skip_ea_extension_words(cpu_t *restrict cpu, int mode, int reg, int op_size) {
-    if (mode == 5 || (mode == 7 && reg == 2)) {
-        // (d16,An) or (d16,PC): word displacement
-        cpu->pc += 2;
-    } else if (mode == 6 || (mode == 7 && reg == 3)) {
-        // (d8,An,Xn) or (d8,PC,Xn): brief or full extension word
-        uint16_t ext = memory_read_uint16(cpu->pc);
-        cpu->pc += 2;
-        if (ext & 0x0100) {
-            // Full extension word — skip base and outer displacements.  The
-            // reserved BD size 0 counts as "no BD": this only positions the
-            // stacked PC for the illegal-instruction exception being raised.
-            int bd_size = (ext >> 4) & 3;
-            if (bd_size == 2)
-                cpu->pc += 2; // word BD
-            else if (bd_size == 3)
-                cpu->pc += 4; // long BD
-            int iis = ext & 7;
-            if (!(ext & 0x0040)) {
-                // Index not suppressed
-                if (iis == 2 || iis == 6)
-                    cpu->pc += 2; // word OD
-                else if (iis == 3 || iis == 7)
-                    cpu->pc += 4; // long OD
-            } else {
-                // Index suppressed
-                if (iis == 2)
-                    cpu->pc += 2; // word OD
-                else if (iis == 3)
-                    cpu->pc += 4; // long OD
-            }
-        }
-    } else if (mode == 7 && reg == 0) {
-        // (xxx).W: word absolute address
-        cpu->pc += 2;
-    } else if (mode == 7 && reg == 1) {
-        // (xxx).L: long absolute address
-        cpu->pc += 4;
-    } else if (mode == 7 && reg == 4) {
-        // #imm: byte/word = 1 word, long = 2 words
-        cpu->pc += (op_size <= 2) ? 2 : 4;
-    }
-    // Modes 0-4 (Dn, An, (An), (An)+, -(An)): no extension words
-}
-
 // Raise illegal instruction exception (vector 4).
 // Stacked PC points to the first word of the illegal instruction (per M68000 PRM).
 static inline void illegal_instruction(cpu_t *restrict cpu) {

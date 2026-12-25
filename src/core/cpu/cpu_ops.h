@@ -115,39 +115,20 @@ static inline int quick_data(uint16_t op) {
 }
 
 // EA-mode validation.  VALID_EA(modes) checks the opcode's own EA field;
-// VALID_EA_MOVE the MOVE destination field; both go through the per-model
+// VALID_EA_MOVE the MOVE destination field; both go through
 // VALIDATE_EA_MODE_REG, which raises the illegal-instruction exception and
 // ends the instruction.  These expand to `continue`, so they MUST be used
 // inside the decoder's while-loop (cpu_decode.h), as every op macro is: a
 // `break` would only leave the innermost switch (cores.md, "The interpreter
 // loop has exactly one exit").
-#ifdef CPU_DECODER_IS_68030
-// 68030 EA validation: skip extension words before illegal instruction.
-// On 68030, the CPU prefetches EA extension words before detecting invalid
-// modes. This override advances cpu->pc past those words on the exception
-// path only — zero cost on the normal (non-exception) fast path.
-#define VALIDATE_EA_68030(supported_modes, mode, reg, sz)                                                              \
-    if (!((supported_modes) & 1u << ((mode) + ((mode) == 7 ? (reg) : 0)))) {                                           \
-        skip_ea_extension_words(cpu, (mode), (reg), (sz));                                                             \
-        EXC_ILLEGAL();                                                                                                 \
-        continue;                                                                                                      \
-    }
-#define VALIDATE_EA_MODE_REG(supported_modes, mode, reg) VALIDATE_EA_68030(supported_modes, mode, reg, 0)
-// Override LOAD_EA to pass correct operand size for immediate mode skipping
-#define LOAD_EA(bits, x, modes)                                                                                        \
-    VALIDATE_EA_68030(modes, EA_MODE, EA_REG, (bits) / 8);                                                             \
-    UINT(bits) x = READ_EA(bits, opcode, false)
-#else
-#define VALIDATE_EA_68000(supported_modes, mode, reg)                                                                  \
+#define VALIDATE_EA_MODE_REG(supported_modes, mode, reg)                                                               \
     if (!((supported_modes) & 1u << ((mode) + ((mode) == 7 ? (reg) : 0)))) {                                           \
         EXC_ILLEGAL();                                                                                                 \
         continue;                                                                                                      \
     }
-#define VALIDATE_EA_MODE_REG(supported_modes, mode, reg) VALIDATE_EA_68000(supported_modes, mode, reg)
 #define LOAD_EA(bits, x, modes)                                                                                        \
     VALID_EA(modes);                                                                                                   \
     UINT(bits) x = READ_EA(bits, opcode, false)
-#endif
 #define VALID_EA(modes)              VALIDATE_EA_MODE_REG(modes, EA_MODE, EA_REG)
 #define VALID_EA_MOVE(modes)         VALIDATE_EA_MODE_REG(modes, (opcode >> 6) & 7, (opcode >> 9) & 7)
 #define LOAD_EA_WITH_UPDATE(bits, x) UINT(bits) x = READ_EA(bits, opcode, true)
@@ -241,73 +222,45 @@ static inline int quick_data(uint16_t op) {
     SUB(bits, dst, (UINT(bits))DN, res);                                                                               \
     STORE_EA(bits, res);
 
-// On 68000: validate EA before immediate fetch so illegal_instruction() stacks the
-// correct PC (cpu->pc - 2 = instruction address, before immediate was consumed).
-// On 68030: fetch immediate first so skip_ea_extension_words() has correct PC.
+// The immediate forms validate the EA before fetching the immediate, so an
+// illegal mode raises its exception without touching the instruction stream
+// past the opcode (illegal_instruction stacks the opcode's address).
+#define SUBI(bits)                                                                                                     \
+    VALID_EA((ea_data & ea_alterable));                                                                                \
+    LOAD_IMM(bits, src);                                                                                               \
+    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
+    SUB(bits, dst, src, res);                                                                                          \
+    STORE_EA(bits, res);
+
+// ORI/ANDI/EORI.[BWL] #<data>,<ea>
+#define IMM_LOGICAL(bits, op)                                                                                          \
+    VALID_EA((ea_data & ea_alterable));                                                                                \
+    LOAD_IMM(bits, src);                                                                                               \
+    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
+    UINT(bits) res = dst op src;                                                                                       \
+    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
+    STORE_EA(bits, res);
+
+// ADDI.[BWL] #<data>,<ea>
+#define ADDI(bits)                                                                                                     \
+    VALID_EA((ea_data & ea_alterable));                                                                                \
+    LOAD_IMM(bits, src);                                                                                               \
+    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
+    ADD(bits, dst, src, res);                                                                                          \
+    STORE_EA(bits, res);
+
+// CMPI.[BWL] #<data>,<ea>: PC-relative destinations are 68020+ (M68000PRM CMPI)
 #ifdef CPU_DECODER_IS_68030
-#define SUBI(bits)                                                                                                     \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    SUB(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// ORI/ANDI/EORI.[BWL] #<data>,<ea>
-#define IMM_LOGICAL(bits, op)                                                                                          \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_EA(bits, res);
-
-// ADDI.[BWL] #<data>,<ea>
-#define ADDI(bits)                                                                                                     \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// CMPI.[BWL] #<data>,<ea>
-// 68030: PC-relative modes supported; fetch immediate first for correct exception PC.
-#define CMPI(bits)                                                                                                     \
-    LOAD_IMM(bits, src);                                                                                               \
-    VALID_EA(ea_data & ~ea_xxx);                                                                                       \
-    LOAD_EA_WITH_UPDATE(bits, dst);                                                                                    \
-    uint##bits##_t res;                                                                                                \
-    GENERIC_SUB(dst, src, res);
+#define CMPI_MODES (ea_data & ~ea_xxx)
 #else
-#define SUBI(bits)                                                                                                     \
-    VALID_EA((ea_data & ea_alterable));                                                                                \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    SUB(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// ORI/ANDI/EORI.[BWL] #<data>,<ea>
-#define IMM_LOGICAL(bits, op)                                                                                          \
-    VALID_EA((ea_data & ea_alterable));                                                                                \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    UINT(bits) res = dst op src;                                                                                       \
-    UPDATE_NZ_CLEAR_CV(res);                                                                                           \
-    STORE_EA(bits, res);
-
-// ADDI.[BWL] #<data>,<ea>
-#define ADDI(bits)                                                                                                     \
-    VALID_EA((ea_data & ea_alterable));                                                                                \
-    LOAD_IMM(bits, src);                                                                                               \
-    LOAD_EA(bits, dst, (ea_data & ea_alterable));                                                                      \
-    ADD(bits, dst, src, res);                                                                                          \
-    STORE_EA(bits, res);
-
-// CMPI.[BWL] #<data>,<ea>
-// 68000: PC-relative modes not supported; validate before immediate fetch.
+#define CMPI_MODES (ea_data - ea_xxx - ea_d16_pc - ea_d8_pc_xn)
+#endif
 #define CMPI(bits)                                                                                                     \
-    VALID_EA(ea_data - ea_xxx - ea_d16_pc - ea_d8_pc_xn);                                                              \
+    VALID_EA(CMPI_MODES);                                                                                              \
     LOAD_IMM(bits, src);                                                                                               \
     LOAD_EA_WITH_UPDATE(bits, dst);                                                                                    \
     uint##bits##_t res;                                                                                                \
     GENERIC_SUB(dst, src, res);
-#endif
 
 // SUBQ.[BWL] #<data>,<ea>
 #define SUBQ(bits)                                                                                                     \
@@ -1032,6 +985,10 @@ static inline int quick_data(uint16_t op) {
 // ============================================================
 // CPU-specific instruction definitions
 // ============================================================
+// MOVEM registers to memory (every model)
+#define OP_MOVEM_W_LIST_EA OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 16))
+#define OP_MOVEM_L_LIST_EA OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 32))
+
 #ifdef CPU_DECODER_IS_68030
 
 // OP_UNDEFINED: the saved PC is the instruction's own address (MC68030UM 8.1.5).
@@ -1415,31 +1372,6 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 
 #define OP_CAS2_W_DC_DU_RN OP({CAS2(16)})
 #define OP_CAS2_L_DC_DU_RN OP({CAS2(32)})
-
-// --- MOVEM reg->mem: skip register list word before EA extensions on illegal ---
-// Instruction stream: opcode(2) + reglist(2) + EA_extension_words.
-// On invalid EA, real hardware consumes reglist + EA extensions before exception.
-#define OP_MOVEM_W_LIST_EA                                                                                             \
-    OP({                                                                                                               \
-        if (!((((ea_control) & (ea_alterable)) | (ea_min_an)) & (1u << (EA_MODE + (EA_MODE == 7 ? EA_REG : 0))))) {    \
-            cpu->pc += 2; /* skip register list word */                                                                \
-            skip_ea_extension_words(cpu, EA_MODE, EA_REG, 0);                                                          \
-            EXC_ILLEGAL();                                                                                             \
-            continue;                                                                                                  \
-        }                                                                                                              \
-        MOVEM_FROM_REGISTER(opcode, 16);                                                                               \
-    })
-
-#define OP_MOVEM_L_LIST_EA                                                                                             \
-    OP({                                                                                                               \
-        if (!((((ea_control) & (ea_alterable)) | (ea_min_an)) & (1u << (EA_MODE + (EA_MODE == 7 ? EA_REG : 0))))) {    \
-            cpu->pc += 2; /* skip register list word */                                                                \
-            skip_ea_extension_words(cpu, EA_MODE, EA_REG, 0);                                                          \
-            EXC_ILLEGAL();                                                                                             \
-            continue;                                                                                                  \
-        }                                                                                                              \
-        MOVEM_FROM_REGISTER(opcode, 32);                                                                               \
-    })
 
 // --- MOVE SR,<ea>: privileged on 68030 ---
 #define OP_MOVE_W_SR_EA OP(VALID_EA(ea_data &ea_alterable); SUPER(STORE_EA(16, GET_SR())))
@@ -2147,10 +2079,6 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_MOVES_B_EA_RN       OP_UNDEFINED
 #define OP_MOVES_W_EA_RN       OP_UNDEFINED
 #define OP_MOVES_L_EA_RN       OP_UNDEFINED
-
-// MOVEM reg->mem: 68000 version
-#define OP_MOVEM_W_LIST_EA     OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 16))
-#define OP_MOVEM_L_LIST_EA     OP(VALID_EA((ea_control & ea_alterable) | ea_min_an); MOVEM_FROM_REGISTER(opcode, 32))
 
 // MOVE SR,<ea>: not privileged on 68000
 #define OP_MOVE_W_SR_EA        OP(VALID_EA((ea_data & ea_alterable)); STORE_EA(16, GET_SR()))
