@@ -40,19 +40,20 @@ typedef struct {
     int32_t column; // IW units per character column (margins, tabs)
     bool proportional;
     const char *name;
+    uint16_t last_f; // the last dot column ESC F accepts (the ROM's per-pitch bound)
 } iw_pitch_desc_t;
 
 // Fixed pitches print 8 dot columns per character; a proportional pitch's
 // character column (for margins and tabs) is its pica or elite width.
 static const iw_pitch_desc_t pitches[IW_PITCH_COUNT] = {
-    [IW_PITCH_EXTENDED] = {IW_UNITS_PER_INCH / 72,      IW_UNITS_PER_INCH / 9,        false, "extended"          },
-    [IW_PITCH_PICA] = {IW_UNITS_PER_INCH / 80,      IW_UNITS_PER_INCH / 10,       false, "pica"              },
-    [IW_PITCH_ELITE] = {IW_UNITS_PER_INCH / 96,      IW_UNITS_PER_INCH / 12,       false, "elite"             },
-    [IW_PITCH_SEMICONDENSED] = {IW_UNITS_PER_INCH / 536 * 5, IW_UNITS_PER_INCH / 536 * 40, false, "semicondensed"     },
-    [IW_PITCH_CONDENSED] = {IW_UNITS_PER_INCH / 120,     IW_UNITS_PER_INCH / 15,       false, "condensed"         },
-    [IW_PITCH_ULTRACONDENSED] = {IW_UNITS_PER_INCH / 136,     IW_UNITS_PER_INCH / 17,       false, "ultracondensed"    },
-    [IW_PITCH_PROP_PICA] = {IW_UNITS_PER_INCH / 144,     IW_UNITS_PER_INCH / 10,       true,  "proportional pica" },
-    [IW_PITCH_PROP_ELITE] = {IW_UNITS_PER_INCH / 160,     IW_UNITS_PER_INCH / 12,       true,  "proportional elite"},
+    [IW_PITCH_EXTENDED] = {IW_UNITS_PER_INCH / 72,      IW_UNITS_PER_INCH / 9,        false, "extended",           575 },
+    [IW_PITCH_PICA] = {IW_UNITS_PER_INCH / 80,      IW_UNITS_PER_INCH / 10,       false, "pica",               639 },
+    [IW_PITCH_ELITE] = {IW_UNITS_PER_INCH / 96,      IW_UNITS_PER_INCH / 12,       false, "elite",              767 },
+    [IW_PITCH_SEMICONDENSED] = {IW_UNITS_PER_INCH / 536 * 5, IW_UNITS_PER_INCH / 536 * 40, false, "semicondensed",      855 },
+    [IW_PITCH_CONDENSED] = {IW_UNITS_PER_INCH / 120,     IW_UNITS_PER_INCH / 15,       false, "condensed",          959 },
+    [IW_PITCH_ULTRACONDENSED] = {IW_UNITS_PER_INCH / 136,     IW_UNITS_PER_INCH / 17,       false, "ultracondensed",     1087},
+    [IW_PITCH_PROP_PICA] = {IW_UNITS_PER_INCH / 144,     IW_UNITS_PER_INCH / 10,       true,  "proportional pica",  1151},
+    [IW_PITCH_PROP_ELITE] = {IW_UNITS_PER_INCH / 160,     IW_UNITS_PER_INCH / 12,       true,  "proportional elite", 1279},
 };
 
 const char *iw_pitch_name(unsigned pitch) {
@@ -188,6 +189,7 @@ static void commit_line(iw_interp_t *in) {
         }
     }
     st->n_marks = 0;
+    st->line_right = 0;
     st->line_has_text = false;
 }
 
@@ -203,6 +205,8 @@ static void stage(iw_interp_t *in, int64_t x, uint16_t col, uint8_t step, int8_t
     iw_mark_t *m = &st->marks[st->n_marks++];
     memset(m, 0, sizeof(*m));
     m->x = (int32_t)x;
+    if (m->x > st->line_right)
+        st->line_right = m->x;
     m->col = col;
     m->mask = st->color_mask;
     m->step = step;
@@ -228,12 +232,18 @@ static bool auto_lf(const iw_interp_t *in) {
     return (in->cfg->dip1 & IW_DIP1_AUTO_LF) != 0;
 }
 
-static void do_lf(iw_interp_t *in) {
+// LF's path, feeding `amount` (1/144 in): print the staged line when A-7
+// says LF prints, back to the margin when CR comes before LF, then feed.
+static void lf_feed(iw_interp_t *in, int32_t amount) {
     if (lf_prints(in))
         commit_line(in);
     if (in->st.cr_before_lf)
         in->st.head_x = in->st.left_margin;
-    line_motion(in, in->st.line_spacing);
+    line_motion(in, amount);
+}
+
+static void do_lf(iw_interp_t *in) {
+    lf_feed(in, in->st.line_spacing);
 }
 
 static void do_cr(iw_interp_t *in) {
@@ -383,26 +393,40 @@ static void put_graphics(iw_interp_t *in, uint8_t b) {
 
 // --- Tabs --------------------------------------------------------------------------
 
-static void tab_add(iw_state_t *st, uint16_t col) {
-    if (col == 0)
-        return;
+// The largest column a tab may name: the printer refuses 140 and over.
+#define IW_TAB_COLUMN_MAX 139
+
+// Column `col` as the head position a tab stop keeps: counted from the left
+// margin, in the pitch in force now.  The printer converts a column when the
+// tab is set, so later pitch or margin changes leave the stop where it was.
+// -1 when the column is out of range or off the carriage.
+static int64_t tab_position(const iw_interp_t *in, uint32_t col) {
+    const iw_state_t *st = &in->st;
+    if (col > IW_TAB_COLUMN_MAX)
+        return -1;
+    int64_t pos = (int64_t)st->left_margin + (int64_t)col * pitches[st->pitch].column;
+    return pos < right_limit(in) ? pos : -1;
+}
+
+// Insert stop `pos` (IW units), kept ascending, at most IW_MAX_TABS.
+static void tab_add(iw_state_t *st, uint32_t pos) {
     for (int i = 0; i < st->n_tabs; i++)
-        if (st->tabs[i] == col)
+        if (st->tabs[i] == pos)
             return;
     if (st->n_tabs >= IW_MAX_TABS)
         return;
     int i = st->n_tabs++;
     // Kept ascending
-    while (i > 0 && st->tabs[i - 1] > col) {
+    while (i > 0 && st->tabs[i - 1] > pos) {
         st->tabs[i] = st->tabs[i - 1];
         i--;
     }
-    st->tabs[i] = col;
+    st->tabs[i] = pos;
 }
 
-static void tab_remove(iw_state_t *st, uint16_t col) {
+static void tab_remove(iw_state_t *st, uint32_t pos) {
     for (int i = 0; i < st->n_tabs; i++) {
-        if (st->tabs[i] != col)
+        if (st->tabs[i] != pos)
             continue;
         memmove(&st->tabs[i], &st->tabs[i + 1], (size_t)(st->n_tabs - i - 1) * sizeof(st->tabs[0]));
         st->n_tabs--;
@@ -410,13 +434,12 @@ static void tab_remove(iw_state_t *st, uint16_t col) {
     }
 }
 
+// HT: to the first stop right of the head.
 static void do_ht(iw_interp_t *in) {
     iw_state_t *st = &in->st;
-    int32_t colw = pitches[st->pitch].column;
-    int32_t cur = st->head_x / colw;
     for (int i = 0; i < st->n_tabs; i++) {
-        if (st->tabs[i] > cur) {
-            st->head_x = st->tabs[i] * colw;
+        if ((int64_t)st->tabs[i] > st->head_x) {
+            st->head_x = (int32_t)st->tabs[i];
             return;
         }
     }
@@ -576,6 +599,24 @@ void iw_interp_init(iw_interp_t *in, const iw_config_t *cfg, const iw_interp_hoo
 
 void iw_interp_free(iw_interp_t *in) {
     iw_page_clear(&in->page);
+}
+
+bool iw_state_valid(const iw_state_t *st) {
+    if (st->n_marks > IW_LINE_MARKS || st->pitch >= IW_PITCH_COUNT || st->quality > IW_QUALITY_NLQ)
+        return false;
+    if (st->ps > IW_PS_VTAB || st->want > IW_PARAM_MAX || st->nparam > st->want)
+        return false;
+    if (st->n_tabs > IW_MAX_TABS || st->tab_digits > 3 || st->tab_count > IW_MAX_TABS)
+        return false;
+    if (st->n_evfu > IW_EVFU_LINES || st->evfu_lines > IW_EVFU_LINES)
+        return false;
+    for (int i = 0; i < IW_CUSTOM_CODES; i++)
+        if (st->custom[i].width > sizeof(st->custom[i].cols))
+            return false;
+    // ESC I's columns still to come fit the character being defined
+    if (st->ps == IW_PS_CUSTOM_DATA && st->custom_left > st->custom[st->custom_key].width)
+        return false;
+    return true;
 }
 
 void iw_interp_reconfigure(iw_interp_t *in) {
@@ -784,15 +825,24 @@ static void exec_esc(iw_interp_t *in) {
     case 'L':
         st->left_margin = (int32_t)digits(p, 3) * pitches[st->pitch].column;
         break;
-    case 'u':
-        tab_add(st, (uint16_t)digits(p, 3));
+    case 'u': {
+        int64_t pos = tab_position(in, (uint32_t)digits(p, 3));
+        if (pos >= 0)
+            tab_add(st, (uint32_t)pos);
         break;
+    }
     case '0':
         st->n_tabs = 0;
         break;
-    case 'F':
-        st->head_x = st->left_margin + (int32_t)digits(p, 4) * pitches[st->pitch].dot;
+    case 'F': {
+        // Ignored past the pitch's last dot column, and the head moves only
+        // to the right: the printer never backs up for ESC F.
+        uint32_t col = digits(p, 4);
+        int32_t target = st->left_margin + (int32_t)col * pitches[st->pitch].dot;
+        if (col <= pitches[st->pitch].last_f && target > st->head_x)
+            st->head_x = target;
         break;
+    }
     case 'R': {
         uint32_t n = digits(p, 3);
         uint8_t c = p[3];
@@ -910,7 +960,7 @@ static void control(iw_interp_t *in, uint8_t b) {
         break;
     case VT:
         if (is_iw2(in))
-            line_motion(in, 2); // a fixed 2/144 in micro-feed
+            lf_feed(in, 2); // LF's print gate and line reset, with a fixed 2/144 in micro-feed
         else
             evfu_tab(in, IW_EVFU_B); // the next B tab stop
         break;
@@ -941,6 +991,7 @@ static void control(iw_interp_t *in, uint8_t b) {
     case CAN:
         // Erase the line not yet printed
         st->n_marks = 0;
+        st->line_right = 0;
         st->line_has_text = false;
         st->head_x = st->left_margin;
         break;
@@ -1039,7 +1090,10 @@ static void feed_byte(iw_interp_t *in, uint8_t b) {
         st->nparam = 0;
         if (b == '(' || b == ')') {
             st->tab_value = 0;
-            st->tab_digits = false;
+            st->tab_digits = 0;
+            st->tab_count = 0;
+            if (b == '(')
+                st->n_tabs = 0; // a line of tabs replaces the table
             st->ps = IW_PS_TABLIST;
             return;
         }
@@ -1055,25 +1109,44 @@ static void feed_byte(iw_interp_t *in, uint8_t b) {
         exec_esc(in);
         return;
     }
-    case IW_PS_TABLIST:
+    case IW_PS_TABLIST: {
+        // "nnn,nnn,....nnn." -- up to three digits each.  Any fault (a
+        // fourth digit, a column of 140 or more, one off the carriage, a
+        // line not strictly ascending, or a terminator other than ',' or
+        // '.') ends the list and clears the whole table, as the printer does.
         if (b >= '0' && b <= '9') {
+            if (st->tab_digits >= 3)
+                goto tab_fault;
             st->tab_value = (uint16_t)(st->tab_value * 10 + (b - '0'));
-            st->tab_digits = true;
+            st->tab_digits++;
             return;
         }
         if (b == ' ')
             return;
-        if (st->tab_digits) {
-            if (st->cmd == '(')
-                tab_add(st, st->tab_value);
-            else
-                tab_remove(st, st->tab_value);
+        if ((b != ',' && b != '.') || !st->tab_digits)
+            goto tab_fault;
+        int64_t pos = tab_position(in, st->tab_value);
+        if (pos < 0)
+            goto tab_fault;
+        if (st->cmd == '(') {
+            if (st->n_tabs && (int64_t)st->tabs[st->n_tabs - 1] >= pos)
+                goto tab_fault;
+            if (st->n_tabs < IW_MAX_TABS)
+                st->tabs[st->n_tabs++] = (uint32_t)pos;
+        } else {
+            tab_remove(st, (uint32_t)pos);
         }
         st->tab_value = 0;
-        st->tab_digits = false;
-        if (b != ',')
-            st->ps = IW_PS_NORMAL; // '.' ends the list (anything else too)
+        st->tab_digits = 0;
+        // '.' ends the list; so does the 32nd comma
+        if (b == '.' || ++st->tab_count >= IW_MAX_TABS)
+            st->ps = IW_PS_NORMAL;
         return;
+    tab_fault:
+        st->n_tabs = 0;
+        st->ps = IW_PS_NORMAL;
+        return;
+    }
     case IW_PS_GS:
         evfu_program(in, b);
         return;

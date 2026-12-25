@@ -185,8 +185,11 @@ MacRoman characters, MacRoman-encodable. The shared rename helper
 A job starts with the first byte after idle. It ends after `idle_timeout_ms`
 (default 5000) of guest time with no serial input — drivers rarely end with a
 form feed — at the PAP EOF, on `eject()`, or when the connection changes.
-A run of 16 CANs at the start of a line on a job that has printed starts a new
-job (the Office System opens every job that way). A job that put nothing on
+A run of 16 CANs on a job that has printed starts a new job (the Office
+System opens every job that way). A CAN counts only when the interpreter
+takes it as a command: inside `ESC G` graphics data or a command's
+arguments it is data, so a ruled line of `0x18` columns does not split a
+job. A job that put nothing on
 paper (the Macintosh driver's lone `ESC ?`) makes no document and gives its
 number to the next job. The interpreter's settings persist from job to job,
 as a printer keeps them until reset.
