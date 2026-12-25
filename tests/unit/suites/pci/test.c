@@ -192,6 +192,13 @@ void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) 
     for (uint32_t i = 0; i < len; i++)
         memory_write_uint8_slow(addr + i, bytes[i]);
 }
+// The code-cache invalidation a bus-master write into RAM reports: the last
+// range, as an offset into the DMA RAM.
+static uint32_t g_written_at, g_written_len;
+void memory_host_written(const uint8_t *host, uint32_t len) {
+    g_written_at = (uint32_t)(host - g_dma_ram);
+    g_written_len = len;
+}
 
 // The machine's slots are exercised by the integration suites, not here.
 card_slot_t *card_slot_find(struct config *cfg, int number) {
@@ -1160,6 +1167,9 @@ TEST(test_bus_master_dma) {
     ASSERT_EQ_INT((int)pci_dma_write(&g_dev, 0x200u, pattern, 4), 4);
     ASSERT_TRUE(g_dma_ram[0x200] == 0xDEu && g_dma_ram[0x203] == 0xEFu);
     ASSERT_EQ_INT(g_slow_reads + g_slow_writes, 0);
+    // ...and reports the write, so code cached from those bytes is dropped.
+    ASSERT_EQ_INT((int)g_written_at, 0x200);
+    ASSERT_EQ_INT((int)g_written_len, 4);
 
     // Outside RAM (a device, unmapped space): the slow path, byte by byte.
     ASSERT_EQ_INT((int)pci_dma_read(&g_dev, 0xF3000010u, buf, 4), 4);
@@ -1181,6 +1191,8 @@ TEST(test_bus_master_dma) {
     ASSERT_TRUE(buf[0] == 0x07u && buf[7] == 0x00u);
     ASSERT_EQ_INT((int)pci_dma_write(&g_dev, 0x400u, pattern, 4), 4);
     ASSERT_TRUE(g_dma_ram[0x407] == 0xDEu && g_dma_ram[0x404] == 0xEFu);
+    ASSERT_EQ_INT((int)g_written_at, 0x400); // the whole doubleword the bytes land in
+    ASSERT_EQ_INT((int)g_written_len, 8);
     g_slow_writes = 0;
     ASSERT_EQ_INT((int)pci_dma_write(&g_dev, 0xF3000000u, pattern, 1), 1);
     ASSERT_TRUE(g_slow_last_addr == 0xF3000007u);

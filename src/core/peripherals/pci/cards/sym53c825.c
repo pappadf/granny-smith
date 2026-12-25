@@ -120,6 +120,11 @@ static const pci_config_decl_t sym825_decl = {
     .header_type = 0x00u,
     .interrupt_pin = 1u, // INTA; the board straps it to Grand Central EXT2/EXT6
     .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER,
+    // DEVSEL medium: "In the LSI53C825A, 0b01 is supported" (TM v3.1, Status).
+    .status_reset = 0x0200u,
+    // "The LSI53C825A sets [Min_Gnt] to 0x11" / "...sets [Max_Lat] to 0x40".
+    .min_gnt = 0x11u,
+    .max_lat = 0x40u,
     .bar =
         {
               [SYM825_BAR_IO] = {.size = SYM825_REG_SPAN, .kind = PCI_BAR_IO},
@@ -278,11 +283,13 @@ static uint8_t reg_read(sym53c8xx_t *s, uint32_t reg, bool peek) {
         return v;
     }
     case SYM825_GPREG:
-        // GPIO[3:0] are INPUT pins at power-up; what a read returns is what
-        // the board drives onto them, not what software last wrote.  Only
-        // the bits GPCNTL declares as outputs read back the latch.
-        return (uint8_t)((s->reg[SYM825_GPREG] & s->reg[SYM825_GPCNTL]) |
-                         (s->gpio_strap & (uint8_t)~s->reg[SYM825_GPCNTL]));
+        // A GPCNTL bit SET makes its pin an input (LSI53C825A TM v3.1,
+        // GPCNTL: "These bits power-up set, causing the GPIO1 and GPIO0 pins
+        // to become inputs"; reset value $0F): an input reads what the board
+        // drives onto the pin, an output reads back the latch.  GPIO[4:0].
+        return (uint8_t)(((s->reg[SYM825_GPREG] & (uint8_t)~s->reg[SYM825_GPCNTL]) |
+                          (s->gpio_strap & s->reg[SYM825_GPCNTL])) &
+                         0x1Fu);
     case SYM825_CTEST2:
         // Bit 6 mirrors ISTAT's SIGP, and reading the register CLEARS it —
         // "Reading this register clears the SIGP bit in the ISTAT register"
@@ -359,15 +366,23 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
         // INTF is write-ONE-to-clear, and it is the one bit here a driver
         // acknowledges rather than sets: a plain store of the value it just
         // read would re-arm the very interrupt it is dismissing.
+        // Only ABRT, SRST, SIGP and SEM are writable; CON, SIP and DIP are
+        // the chip's to report, and CON in particular is held by the model
+        // (publish_phase) -- a doorbell write must not disconnect it.
         uint8_t intf = (uint8_t)(s->reg[SYM825_ISTAT] & SYM825_ISTAT_INTF);
         if (value & SYM825_ISTAT_INTF)
             intf = 0;
-        s->reg[reg] = (uint8_t)((value & (uint8_t)~SYM825_ISTAT_INTF) | intf);
+        const uint8_t writable = SYM825_ISTAT_ABRT | SYM825_ISTAT_SRST | SYM825_ISTAT_SIGP | SYM825_ISTAT_SEM;
+        const uint8_t chip = SYM825_ISTAT_CON | SYM825_ISTAT_SIP | SYM825_ISTAT_DIP;
+        s->reg[reg] = (uint8_t)((value & writable) | (s->reg[reg] & chip) | intf);
         // A software reset clears the chip but not the PCI header (that is
-        // RST#'s job) — SRST is self-clearing.
+        // RST#'s job).  SRST is not self-clearing (TM v3.1, ISTAT: "it must
+        // be cleared to clear the reset condition"): the chip is held reset,
+        // and the engine will not start, until the driver clears it.
         if ((value & SYM825_ISTAT_SRST) && !from_script) {
             LOG_OBJ(s->dev->object, 2, "software reset (ISTAT SRST)");
             sym53c8xx_chip_reset(s);
+            s->reg[SYM825_ISTAT] |= SYM825_ISTAT_SRST;
             return;
         }
         // ABRT is the driver's escape from an operation that is not going
@@ -409,10 +424,15 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
         // Writing the HIGH byte of DSP begins execution (LSI TM v3.1: "When
         // writing this register eight bits at a time, writing the upper
         // eight bits begins execution of SCSI SCRIPTS").  The register file
-        // is little-endian within the chip, so byte 3 is the top.
+        // is little-endian within the chip, so byte 3 is the top.  Not in
+        // manual-start mode (DMODE.MAN): then only DCNTL.STD starts it.
         s->reg[reg] = value;
-        if (!from_script)
+        if (!from_script && !(s->reg[SYM825_DMODE] & SYM825_DMODE_MAN))
             sym53c8xx_start(s);
+        return;
+    case SYM825_MACNTL:
+        // TYP[7:4] is the chip type, read only.
+        s->reg[reg] = (uint8_t)((s->reg[reg] & 0xF0u) | (value & 0x0Fu));
         return;
     default:
         s->reg[reg] = value;
@@ -432,12 +452,11 @@ void sym53c8xx_reg_write(sym53c8xx_t *s, uint32_t reg, uint8_t value, bool from_
 
 // `peek`: an inspection (memory_interface_t.peek_*), reading what the guest
 // would without its read side effects (reg_read).
+// The operating registers answer in both 128-byte halves of the 256-byte
+// space (TM v3.1 §2: "available in both the upper and lower 128-byte
+// portions"), which is why every register heading reads "0x39 (0xB9)".
 static uint8_t regs_rd8(sym53c8xx_t *s, uint32_t offset, bool peek) {
-    if (offset >= SYM825_REGS) {
-        if (!peek)
-            LOG_OBJ(s->dev->object, 1, "read above the implemented register file +$%02X -> 0", offset);
-        return 0;
-    }
+    offset &= SYM825_REGS - 1u;
     uint8_t v = reg_read(s, offset, peek);
     if (!peek)
         LOG_OBJ(s->dev->object, 4, "ch%d read +$%02X -> $%02X", s->channel, offset, v);
@@ -446,10 +465,7 @@ static uint8_t regs_rd8(sym53c8xx_t *s, uint32_t offset, bool peek) {
 
 static void regs_write8(void *ctx, uint32_t offset, uint8_t value) {
     sym53c8xx_t *s = (sym53c8xx_t *)ctx;
-    if (offset >= SYM825_REGS) {
-        LOG_OBJ(s->dev->object, 1, "write above the implemented register file +$%02X = $%02X ignored", offset, value);
-        return;
-    }
+    offset &= SYM825_REGS - 1u; // both halves of the space (regs_rd8)
     LOG_OBJ(s->dev->object, 4, "ch%d write +$%02X = $%02X", s->channel, offset, value);
     sym53c8xx_reg_write(s, offset, value, false);
 }
@@ -608,8 +624,8 @@ static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     pci_bar_backing_iface(dev, SYM825_BAR_MEM, &s->regs_if, s);
     pci_bar_backing_iface(dev, SYM825_BAR_RAM, &s->ram_if, s);
 
-    LOG(2, "seated in slot %d as fast/wide channel %d (revision $%02X, %s-endian strapping)", slot_index, channel,
-        SYM825_REVISION, s->big_endian ? "big" : "little");
+    LOG(2, "seated in slot %d as fast/wide channel %d (revision $%02X, little-endian strapping)", slot_index, channel,
+        SYM825_REVISION);
     return 0;
 }
 
@@ -649,8 +665,15 @@ static const event_decl_t sym825_events[] = {
     {NULL,             false}
 };
 
+// The 53C8xx's cross-block invariant (scripts53c8xx.c), run by the card class.
+static const check_invariant_t sym825_invariants[] = {
+    {.name = "53C8xx start and select time-out vs the queue", .holds = sym53c8xx_queue_invariant},
+    {0},
+};
+
 const pci_card_kind_t sym53c825_ch0_kind = {
     .events = sym825_events,
+    .invariants = sym825_invariants,
     .id = "sym53c825_0",
     .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 0)",
@@ -665,6 +688,7 @@ const pci_card_kind_t sym53c825_ch0_kind = {
 
 const pci_card_kind_t sym53c825_ch1_kind = {
     .events = sym825_events,
+    .invariants = sym825_invariants,
     .id = "sym53c825_1",
     .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 1)",
@@ -690,6 +714,7 @@ static int sym825_socket_init(pci_device_t *dev, config_t *cfg, const rom_image_
 
 const pci_card_kind_t sym53c825_kind = {
     .events = sym825_events,
+    .invariants = sym825_invariants,
     .id = "sym53c825",
     .display_name = "Symbios 53C825A SCSI card",
     .attach = PCI_ATTACH_PCI,

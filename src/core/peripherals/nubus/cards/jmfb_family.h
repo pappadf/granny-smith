@@ -31,6 +31,7 @@
 #include "display.h"
 #include "display_ramdac.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -64,10 +65,26 @@ struct nubus_card;
 #define JMFB_REG_CLUT_DATA 0x04u // RAMDAC palette data (three longs = R, G, B)
 #define JMFB_REG_CLUT_PBCR 0x08u // Pixel Bus Control (bits 3-4 select depth)
 
-#define JMFB_CSR_MASK_SENSE 0xF1FFu // sense bits live in bits 9-11
-#define JMFB_CSR_VRSTB      0x8000u // Master reset
-#define JMFB_CSR_REFEN      0x2000u // Refresh enable
-#define JMFB_CSR_VIDGO      0x1000u // Video transfer enable
+// CSR (low half) bits.  The sense field (bits 9-11) is read-only: it reports
+// the monitor's lines, so a write keeps only the bits outside it.
+#define JMFB_CSR_MASK_SENSE 0xF1FFu // the software bits: everything but the sense field
+#define JMFB_CSR_REFEN      0x0008u // Refresh enable
+#define JMFB_CSR_VIDGO      0x0040u // Video transfer cycle enable
+#define JMFB_CSR_PIXSEL1    0x2000u // Endeavor reset / pixel-clock source
+#define JMFB_CSR_VRSTB      0x8000u // Master reset, active low: 1 = running
+
+// Stopwatch SWICReg bits.  Bit 1 is an active-HIGH mask: clear = the card
+// raises its slot IRQ on every VBL, set = masked (the driver's
+// InstallSlotInterrupt writes $5, RemoveSlotInterrupt writes $7).
+#define JMFB_SWIC_SRST         0x0001u // soft reset
+#define JMFB_SWIC_VINT_DISABLE 0x0002u // VBL interrupt mask
+
+// CLUTPBCR bit 1: the RAMDAC's direct (24 bpp, bypass) mode, on top of the
+// 8 bpp depth field.
+#define JMFB_PBCR_DIRECT 0x0002u
+
+// The register window: four 256-byte blocks from the block base.
+#define JMFB_WINDOW_SIZE 0x400u
 
 // --- Chip state -------------------------------------------------------------
 // PLAIN DATA ONLY.  Both cards checkpoint a contiguous scalar block of their
@@ -87,10 +104,15 @@ typedef struct jmfb_regs {
     ramdac_seq_t clut_seq; // palette index, and which of the three longs comes next
     uint8_t sense_code; // 0..7, read back through CSR bits 9-11
     uint8_t blanked; // out of /RESET: sync off, VRAM not scanned until VideoBase is written
+    uint8_t clut_packed; // the CLUT write protocol last seen: 1 = packed (clut_finalize_entry)
 } jmfb_regs_t;
 
 // What this instance's registers act on.  Rebuilt at init and after a restore,
 // never checkpointed.
+//
+// The Endeavor PLL block (block 3) is the caller's: `endeavor_read16` /
+// `endeavor_write16` serve it with `endeavor_ctx`, and NULL hooks leave the
+// block unanswered (reads 0, writes dropped).
 typedef struct jmfb_bind {
     display_t *display;
     uint8_t *store; // the scanout store the registers address
@@ -100,6 +122,9 @@ typedef struct jmfb_bind {
     rgba8_t *clut; // 256 entries
     struct nubus_card *card; // for the Stopwatch interrupt acknowledge
     const char *tag; // log prefix ("JMFB" / "8*24 GC")
+    uint16_t (*endeavor_read16)(void *ctx, uint32_t off);
+    void (*endeavor_write16)(void *ctx, uint32_t off, uint16_t val);
+    void *endeavor_ctx;
 } jmfb_bind_t;
 
 // --- The chip ---------------------------------------------------------------
@@ -124,5 +149,14 @@ uint16_t jmfb_read16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off
 // The same register as an inspection (memory_interface_t.peek_*): the value
 // jmfb_read16 would return, with none of its side effects (the VBL toggle).
 uint16_t jmfb_peek16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off);
+
+// The whole register window as the bus sees it: `rel` is the offset from the
+// JMFB block base (0 .. JMFB_WINDOW_SIZE-1), `width` 1, 2 or 4 bytes.  A long
+// is two 16-bit register halves; a byte is the lane of its half, except the
+// CLUT address and data ports, which take a byte in their own lane.  Block 3
+// goes to the bind's Endeavor hooks.  A read with `peek` set has no side
+// effects (memory_interface_t.peek_*).
+uint32_t jmfb_bus_read(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, unsigned width, bool peek);
+void jmfb_bus_write(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, uint32_t val, unsigned width);
 
 #endif // JMFB_FAMILY_H

@@ -397,11 +397,8 @@ typedef struct voodoo2 {
     // (pins the analytic-timing invariant) or thread (the worker).
     v2_raster_t *raster;
 
-    // Swap bookkeeping: swaps pending count until the frame boundary
-    // after issue retires them (status[30:28], fbiSwapHistory), at which
-    // point the displayed buffer flips (status[11:10]).
-    uint32_t swaps_pending;
-    uint64_t swap_issue_frame;
+    // The displayed buffer (status[11:10]).  A swapbufferCMD completes at
+    // issue (see R_SWAPBUFCMD), so no swap is ever pending.
     uint32_t displayed_buffer; // physical colour buffer being scanned
 
     // The display face (milestone 3d).  The card presents
@@ -573,9 +570,9 @@ static bool v2_in_vretrace(const voodoo2_t *v) {
 // ============================================================
 // The synchronous model's answer to the idle contract: the PCI FIFO is
 // always empty ($3F free), the memory FIFO always empty, and every busy
-// bit reads 0 — work completed when it was issued.  The one live field
-// besides the FIFO constants is the retrace bit, and the swap-pending
-// count which retires at the frame boundary after issue.
+// bit reads 0 — work completed when it was issued.  The live fields besides
+// the FIFO constants are the retrace bit and the displayed buffer; the
+// swap-pending count (bits 30:28) is 0, since a swap completes at issue.
 
 static uint32_t v2_status(voodoo2_t *v) {
     uint32_t s = 0x3Fu; // PCI FIFO free space: empty
@@ -2831,8 +2828,6 @@ static void v2_reset(pci_device_t *dev, config_t *cfg) {
     v->clut[32] = 0xFFFFFFu;
     v->clut_written = false;
     v->clut_dirty = true;
-    v->swaps_pending = 0;
-    v->swap_issue_frame = 0;
     v->displayed_buffer = 0;
     // PCI RST# hands the monitor back: fbiInit0[0] returns to its
     // pass-through strap, so the predicate reads false and Control (or
@@ -3116,8 +3111,6 @@ typedef struct v2_ckpt {
     uint8_t dac_pll_wr_addr, dac_pll_rd_addr, dac_pll_wr_phase, dac_pll_rd_phase;
     uint8_t dac_read_latch;
     uint8_t pad[3];
-    uint32_t swaps_pending;
-    uint64_t swap_issue_frame;
     uint32_t displayed_buffer;
     uint8_t driving;
     uint8_t clut_written;
@@ -3150,8 +3143,6 @@ typedef struct v2_ckpt {
     OP((c)->dac_pll_wr_phase, (v)->dac_pll_wr_phase);                                                                  \
     OP((c)->dac_pll_rd_phase, (v)->dac_pll_rd_phase);                                                                  \
     OP((c)->dac_read_latch, (v)->dac_read_latch);                                                                      \
-    OP((c)->swaps_pending, (v)->swaps_pending);                                                                        \
-    OP((c)->swap_issue_frame, (v)->swap_issue_frame);                                                                  \
     OP((c)->displayed_buffer, (v)->displayed_buffer);                                                                  \
     OP##_BOOL((c)->driving, (v)->driving);                                                                             \
     OP##_BOOL((c)->clut_written, (v)->clut_written);                                                                   \
@@ -3563,27 +3554,16 @@ static DEF_GETTER(video_attr_drives) {
     voodoo2_t *v = node_card(self);
     return val_bool(v && v2_drives_monitor(v));
 }
-static DEF_GETTER(video_attr_swaps_pending) {
-    voodoo2_t *v = node_card(self);
-    if (!v)
-        return val_uint(4, 0);
-    // Always 0: swaps complete at issue (see R_SWAPBUFCMD).
-    return val_uint(4, v->swaps_pending);
-}
 
 static const member_t video_members[] = {
     {.kind = MK_ATTR,
      .name = "drives_monitor",
      .doc = "The pass-through predicate: true while the Voodoo drives the monitor "
-            "(fbiInit0[0] set, video running, unblanked, outputs driven)",   .attr = {.type = VK_BOOL, .get = video_attr_drives}},
-    {.kind = MK_ATTR,
-     .name = "swaps_pending",
-     .doc = "swapbufferCMDs issued and not yet retired at a frame boundary",
-     .attr = {.type = VK_UINT, .get = video_attr_swaps_pending}                                                                 },
+            "(fbiInit0[0] set, video running, unblanked, outputs driven)", .attr = {.type = VK_BOOL, .get = video_attr_drives}},
     {.kind = MK_ATTR,
      .name = "displayed_buffer",
      .doc = "Physical colour buffer being scanned (status[11:10])",
-     .attr = {.type = VK_UINT, .get = video_attr_displayed}                                                                     },
+     .attr = {.type = VK_UINT, .get = video_attr_displayed}                                                                   },
 };
 static const class_desc_t v2_video_class = {
     .name = "voodoo2_video",
@@ -3925,6 +3905,7 @@ const pci_card_kind_t voodoo2_kind = {
     .requires_prom = false, // no expansion ROM exists for this card
     .card_class = "3d", // NOT "display" — a pass-through 3D card must
                         // never retire a machine's builtin-fallback video
+    .passes_through_monitor = true,
     .monitors = NULL, // it drives a monitor, but it is not the machine's
                       // display device
     .ops = &v2_ops,
@@ -3943,6 +3924,7 @@ const pci_card_kind_t voodoo2_webgpu_kind = {
     .attach = PCI_ATTACH_PCI,
     .requires_prom = false,
     .card_class = "3d",
+    .passes_through_monitor = true,
     .monitors = NULL,
     .views = v2_views,
     .offered = platform_gpu_available,

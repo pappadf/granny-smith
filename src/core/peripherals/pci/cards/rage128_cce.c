@@ -83,8 +83,10 @@ LOG_USE_CLASS(rage128);
 #define C_PM4_FIFO_DATA_ODD       0x1004u
 
 // PM4_BUFFER_CNTL.
-#define PM4_MODE(v)       (((v) >> 28) & 0xFu)
-#define PM4_SIZE_L2QW(v)  ((v) & 0x1Fu)
+#define PM4_MODE(v) (((v) >> 28) & 0xFu)
+// The ring's size field, log2 of the size in quadwords less one.  Held at
+// 30: at 31, `2u << n` wraps to 0 and the ring mask becomes all ones.
+#define PM4_SIZE_L2QW(v)  (((v) & 0x1Fu) > 30u ? 30u : ((v) & 0x1Fu))
 #define PM4_NOUPDATE      0x08000000u
 #define PM4_DL_DONE       0x80000000u // in WPTR: "the stream is ending"
 #define PM4_MICRO_FREERUN 0x40000000u

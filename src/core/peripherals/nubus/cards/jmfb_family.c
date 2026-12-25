@@ -68,20 +68,35 @@ void jmfb_apply_scanout(jmfb_regs_t *r, const jmfb_bind_t *b) {
 }
 
 // Decode the three completed long writes into one palette entry.  Two
-// protocols share the register: at 24 bpp the driver puts all three components
-// in the last long, otherwise each long's LSB is one component.
+// protocols share the register, and the driver picks one per monitor:
+//
+//   * per component: each long's low byte is one component, R, G, B in turn
+//     (the 12"/13" RGB and Kong modes: the driver writes $00BBGGRR, then the
+//     same shifted right by 8, twice);
+//   * packed: two cleared longs, then all three components as $00BBGGRR in
+//     the last one (the Portrait modes).
+//
+// Neither the RAMDAC's mode bits nor the register state the driver leaves
+// says which one is in use (a Portrait at 8 bpp has CLUTPBCR $B8, the 13" RGB
+// $98, and bit 1 -- direct mode -- is clear in both), so the protocol is read
+// from the entries, and an entry the values cannot decide takes the protocol
+// the last decidable entry used.  Packed pure red ($0, $0, $000000RR) and a
+// per-component (0, 0, B) are the same three longs; the latch tells them
+// apart wherever the driver has loaded any other entry first.
 static void clut_finalize_entry(jmfb_regs_t *r, const jmfb_bind_t *b, uint8_t idx) {
     uint32_t w0 = r->clut_pending[0];
     uint32_t w1 = r->clut_pending[1];
     uint32_t w2 = r->clut_pending[2];
+    if (w0 != 0 || w1 != 0)
+        r->clut_packed = 0; // a component in an early long: per-component
+    else if ((w2 & 0xFFFFFF00u) != 0)
+        r->clut_packed = 1; // components above the low byte: packed
     rgba8_t e;
-    if (w0 == 0 && w1 == 0 && (w2 & 0xFFFFFF00u) != 0) {
-        // 24bpp variant: w2 carries 0x00BBGGRR all in one long.
+    if (r->clut_packed) {
         e.r = (uint8_t)(w2 & 0xFFu);
         e.g = (uint8_t)((w2 >> 8) & 0xFFu);
         e.b = (uint8_t)((w2 >> 16) & 0xFFu);
     } else {
-        // 8/16bpp variant: each long's LSB is one component (R, G, B).
         e.r = (uint8_t)(w0 & 0xFFu);
         e.g = (uint8_t)(w1 & 0xFFu);
         e.b = (uint8_t)(w2 & 0xFFu);
@@ -116,22 +131,25 @@ static void jmfb_block_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t of
         // High 16 bits of the 32-bit CSR.  No documented soft-controlled bits
         // modelled here -- accept-and-ignore.
         return;
-    case JMFB_REG_CSR + 2:
-        // Low 16 bits -- software-writable control bits live here.
-        r->csr = (uint16_t)((val & ~JMFB_CSR_MASK_SENSE) | (r->csr & JMFB_CSR_MASK_SENSE));
-        if (val & JMFB_CSR_VRSTB) {
-            // Master reset clears software-controlled bits and stops the
-            // RAMDAC sub-counter.  Sense lines are a hardware property and are
-            // NOT cleared.
-            r->csr &= JMFB_CSR_MASK_SENSE;
+    case JMFB_REG_CSR + 2: {
+        // Low 16 bits: the software control bits.  The ROM builds the
+        // register up by read-modify-write (PIXSEL1, then VRSTB, then REFEN),
+        // so every bit it writes is kept; the sense field is the monitor's and
+        // is not writable.  VRSTB is an active-low reset level: the chip is
+        // held in reset while it reads 0, and it is the 1 -> 0 edge that
+        // resets the RAMDAC's R/G/B phase.
+        uint16_t old = r->csr;
+        r->csr = (uint16_t)(val & JMFB_CSR_MASK_SENSE);
+        if ((old & JMFB_CSR_VRSTB) && !(val & JMFB_CSR_VRSTB)) {
             ramdac_seq_set_waddr(&r->clut_seq, ramdac_seq_addr(&r->clut_seq));
-            LOG_OBJ(b->card->object, 2, "%s CSR: VRSTB master reset", b->tag);
+            LOG_OBJ(b->card->object, 2, "%s CSR: VRSTB low (master reset)", b->tag);
         }
-        if (val & JMFB_CSR_REFEN)
+        if ((val & ~old) & JMFB_CSR_REFEN)
             LOG_OBJ(b->card->object, 4, "%s CSR: REFEN set", b->tag);
-        if (val & JMFB_CSR_VIDGO)
+        if ((val & ~old) & JMFB_CSR_VIDGO)
             LOG_OBJ(b->card->object, 4, "%s CSR: VIDGO set (video transfer enabled)", b->tag);
         return;
+    }
     case JMFB_REG_LSR:
     case JMFB_REG_VIDEO_BASE:
     case JMFB_REG_ROW_WORDS:
@@ -208,7 +226,7 @@ static void stopwatch_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off
         // Bit 1 = VINT_DISABLE (active-high mask): cleared = VBL IRQ on every
         // VBL, set = masked.  The card's on_vbl hook gates on this.
         r->sw_ic = val;
-        if (val & 0x0001u)
+        if (val & JMFB_SWIC_SRST)
             LOG_OBJ(b->card->object, 2, "%s SWICReg: soft reset", b->tag);
         return;
     case JMFB_REG_SW_CLR_INT + 2:
@@ -293,7 +311,7 @@ static void clut_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t off, uin
         r->clut_pbcr = val;
         pixel_format_t f = jmfb_depth_to_format(val);
         // Bit 1 = 24 bpp packed (RAMDAC bypass) on top of the depth=3 case.
-        if ((val & 0x0002u) && f == PIXEL_8BPP)
+        if ((val & JMFB_PBCR_DIRECT) && f == PIXEL_8BPP)
             f = PIXEL_32BPP_XRGB;
         if (b->display && b->display->format != f) {
             b->display->format = f;
@@ -366,4 +384,91 @@ uint16_t jmfb_read16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off
 
 uint16_t jmfb_peek16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off) {
     return jmfb_access16(r, b, blk, off, true);
+}
+
+// --- The bus side -----------------------------------------------------------
+//
+// The card sees the CPU's access width.  A long is two 16-bit register halves
+// (the high half first), a word is one register half, and a byte is one lane
+// of its half -- except at the CLUT ports, which take bytes directly: Linux's
+// macfb (mdc_setpalette) stores the index as one byte at the address port's
+// high lane ($200200) and each component as one byte at the data port's low
+// lane ($200207).  The index byte loads the palette index wherever it lands
+// in the slot; a data byte arrives in its own lane of the long, so the low
+// lane presents $000000vv (the component), not the byte copied into both
+// halves of a word.
+
+static uint16_t bus_read16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, bool peek) {
+    int blk = (int)(rel >> 8);
+    uint32_t off = rel & 0xFFu;
+    uint16_t v;
+    if (blk == JMFB_BLK_ENDEAVOR)
+        v = b->endeavor_read16 ? b->endeavor_read16(b->endeavor_ctx, off) : 0;
+    else
+        v = jmfb_access16(r, b, blk, off, peek);
+    // Register-level trace (`log.set class=mdc level=5`): every guest access.
+    if (!peek)
+        LOG_OBJ(b->card->object, 5, "%s rd %d:%02x = %04x", b->tag, blk, off, v);
+    return v;
+}
+
+static void bus_write16(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, uint16_t val) {
+    int blk = (int)(rel >> 8);
+    uint32_t off = rel & 0xFFu;
+    LOG_OBJ(b->card->object, 5, "%s wr %d:%02x = %04x", b->tag, blk, off, val);
+    if (blk == JMFB_BLK_ENDEAVOR) {
+        if (b->endeavor_write16)
+            b->endeavor_write16(b->endeavor_ctx, off, val);
+        return;
+    }
+    jmfb_write16(r, b, blk, off, val);
+}
+
+uint32_t jmfb_bus_read(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, unsigned width, bool peek) {
+    if (!r || !b || rel >= JMFB_WINDOW_SIZE)
+        return 0;
+    if (width == 1) {
+        uint16_t v = bus_read16(r, b, rel & ~1u, peek);
+        return (rel & 1) ? (v & 0xFFu) : (uint32_t)(v >> 8);
+    }
+    if (width == 2)
+        return bus_read16(r, b, rel, peek);
+    return ((uint32_t)bus_read16(r, b, rel, peek) << 16) | bus_read16(r, b, rel + 2, peek);
+}
+
+void jmfb_bus_write(jmfb_regs_t *r, const jmfb_bind_t *b, uint32_t rel, uint32_t val, unsigned width) {
+    if (!r || !b || rel >= JMFB_WINDOW_SIZE)
+        return;
+    if (width == 4) {
+        bus_write16(r, b, rel, (uint16_t)(val >> 16));
+        bus_write16(r, b, rel + 2, (uint16_t)val);
+        return;
+    }
+    if (width == 2) {
+        bus_write16(r, b, rel, (uint16_t)val);
+        return;
+    }
+    uint8_t v = (uint8_t)val;
+    if ((rel >> 8) == JMFB_BLK_CLUT) {
+        uint32_t slot = rel & 0xFCu, lane = rel & 3u;
+        if (slot == JMFB_REG_CLUT_ADDR) {
+            LOG_OBJ(b->card->object, 5, "%s wr8 %d:%02x = %02x", b->tag, JMFB_BLK_CLUT, rel & 0xFFu, v);
+            ramdac_seq_set_waddr(&r->clut_seq, v);
+            return;
+        }
+        if (slot == JMFB_REG_CLUT_DATA) {
+            // The byte in its own lane of the long, the other lanes zero.
+            uint32_t full = (uint32_t)v << (8u * (3u - lane));
+            if (lane < 2) {
+                r->clut_long_hi = (uint16_t)(full >> 16); // the high half; the low half completes it
+                return;
+            }
+            r->clut_long_hi = 0;
+            bus_write16(r, b, (rel & ~3u) + 2, (uint16_t)full);
+            return;
+        }
+    }
+    // Any other register: the byte on both lanes of its 16-bit half, as the
+    // 68020/030 drives a byte store.
+    bus_write16(r, b, rel & ~1u, (uint16_t)((uint16_t)v | ((uint16_t)v << 8)));
 }

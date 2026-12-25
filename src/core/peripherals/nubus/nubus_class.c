@@ -278,15 +278,19 @@ static const member_t card_members[] = {
 };
 
 // The card's block: its own state, loaded over the card as built.
+// The card's block: its own state, then its slot's interrupt request
+// (card_slot_save_irq), which a load puts back without telling the receiver.
 static void card_save(void *self, checkpoint_t *cp) {
     nubus_card_t *card = self;
     if (card->ops->checkpoint_save)
         card->ops->checkpoint_save(card, cp);
+    card_slot_save_irq(card->cfg, card->slot, cp);
 }
 static void card_load(void *self, checkpoint_t *cp) {
     nubus_card_t *card = self;
     if (card->ops->checkpoint_restore)
         card->ops->checkpoint_restore(card, cp);
+    card_slot_load_irq(card->cfg, card->slot, cp);
 }
 
 // NuBus /RESET: the card's externally-visible registers to power-on.

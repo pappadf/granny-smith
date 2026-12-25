@@ -7,7 +7,7 @@
 TEST_NAME    := dafb
 TEST_SRCS    := test.c
 TEST_HARNESS := isolated
-OMIT_STUBS   := shell memory debugger peripherals assert
-STUBS        := display_class
+OMIT_STUBS   := shell memory debugger peripherals
+STUBS        := display_class assert
 EXTRA_SRCS   := ../../../../src/machines/mcu/dafb.c
 include ../../common.mk

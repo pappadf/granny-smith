@@ -6,6 +6,7 @@
 #include "card_slots.h"
 
 #include "card_view.h"
+#include "checkpoint.h"
 #include "machine_profile.h"
 #include "nubus.h" // nubus_slot_decl_t: a NuBus machine's slots that take no card
 #include "system_internal.h"
@@ -44,6 +45,19 @@ void card_slot_restore_irq(struct config *cfg, int number, bool level) {
     card_slot_t *s = card_slot_find(cfg, number);
     if (s)
         line_restore(&s->irq, level);
+}
+
+void card_slot_save_irq(struct config *cfg, int number, struct checkpoint *cp) {
+    card_slot_t *s = cfg ? card_slot_find(cfg, number) : NULL;
+    uint8_t level = s && s->irq.level ? 1 : 0;
+    system_write_checkpoint_data(cp, &level, sizeof level);
+}
+
+void card_slot_load_irq(struct config *cfg, int number, struct checkpoint *cp) {
+    uint8_t level = 0;
+    system_read_checkpoint_data(cp, &level, sizeof level);
+    if (cfg && !checkpoint_has_error(cp))
+        card_slot_restore_irq(cfg, number, level != 0);
 }
 
 // A slot's request reached its receiver: tell it which slot.

@@ -48,7 +48,7 @@ const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t 
 }
 
 // === Per-personality identity + mode rules ==================================
-// The values the assembled images carried (tools/vrom history): board identity
+// Board identity
 // (byte-authentic where Mac-side software matches on them), video sResource
 // names the OS pattern-matches, and each card's framebuffer window geometry.
 
@@ -190,7 +190,7 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
         ok = ok && declrom_add_video_srsrc(b, m->srsrc_sister, &v);
         if (ok && p == GSVROM_MDCGC) {
             // The GC's 32-bit sister family: same modes, framebuffer in
-            // super-slot DRAM (gsvrom.s VSA0GC).
+            // super-slot DRAM.
             v.flags = 2 | 4; // fOpenAtStart + f32BitMode
             v.use_major = true;
             v.base = 0xC000000 + GC_FB_OFFSET;

@@ -68,28 +68,10 @@ static const struct nubus_monitor *monitor_for_sense(uint8_t sense);
 typedef struct {
     rgba8_t clut[256];
 
-    // RAMDAC sub-state for CLUT writes — three sequential long writes
-    // to CLUTDataReg load one palette entry.  After the third write,
-    // the palette index auto-increments.  Apple's JMFB driver uses
-    // TWO protocols here, picked at runtime via bit $C of
-    // driver_private+$10 (the JMFB driver's Control case 2):
-    //
-    //   * 8/16bpp variant (12"/13"/16" RGB monitors):  three long
-    //     writes to (A3) where D2 = 0x00BBGGRR is shifted right by
-    //     8 between writes.  The RAMDAC reads byte 0 (LSB) of each
-    //     long, yielding R, G, B in that order.
-    //
-    //   * "24bpp" variant (Portrait B&W, 21" Color, NTSC/PAL):  two
-    //     CLR.L (A3) writes followed by one MOVE.L D2,(A3) where
-    //     D2 = 0x00BBGGRR.  The RAMDAC reads bytes 0/1/2 of that
-    //     single long simultaneously as R/G/B; the two zero writes
-    //     are discarded.
-    //
-    // Protocol detection: track the three full 32-bit values of an
-    // entry-update window.  If pending[0] == 0 AND pending[1] == 0
-    // AND the upper 24 bits of pending[2] are non-zero, treat
-    // pending[2] as a packed triplet; otherwise read byte 0 of each
-    // pending[N] as one component.  See clut_finalize_entry below.
+    // RAMDAC sub-state for CLUT writes -- three sequential long writes to
+    // CLUTDataReg load one palette entry, then the index auto-increments.
+    // The driver uses one of two write protocols per monitor; see
+    // clut_finalize_entry in jmfb_family.c.
     // The JMFB chip's own registers, modelled once for both cards that carry
     // it (jmfb_family.h).  Plain data, so it rides this struct's checkpointed
     // scalar range exactly as the loose fields it replaced did.
@@ -119,75 +101,13 @@ typedef struct {
 _Static_assert(offsetof(jmfb_priv_t, display) < offsetof(jmfb_priv_t, card),
                "jmfb checkpoint range must end before the pointer block");
 
-// === Helpers ================================================================
-
-// Map the ≤8 bpp depth field in CLUTPBCR (bits 3-4) to a pixel_format_t.
-
-// Recompute display.stride from JMFBRowWords + current format.  The Apple
-// driver clears JMFBRowWords to 0 during chip-reset sequences before
-// programming the real value; treating raw 0 as stride=0 zeros our
-// display and breaks the renderer / PNG / checksum paths.  Keep the
-// previous stride value across 0 writes — the next non-zero write fixes
-// it.
-// Bits-per-pixel for storage (not visible-colour-depth) of the
-// current display format.  PIXEL_32BPP_XRGB returns 32 because the
-// framebuffer stores 4 bytes/pixel; the RAMDAC bypass mode discards
-// one of those bytes during scan but the storage layout is XRGB.
-// Recompute display.stride AND display.width every time row_words or
-// the pixel format changes.  Width is a pure function of (row_words,
-// bpp); height is a property of the chosen monitor, fixed at JMFB
-// factory time from sense_code and not derived here.
-//
-// Two stride formulas, picked by depth:
-//
-//   ≤8 bpp:    stride = row_words * 4
-//              width  = stride * 8 / bpp = row_words * 32 / bpp
-//
-//   24 bpp:    stride = row_words * 32 / 3
-//              width  = stride / 4
-//
-// The 24bpp ("PIXEL_32BPP_XRGB") path stores 4 bytes per pixel on the
-// JMFB — Mac OS sets PixMap.pixelSize=32 / rowBytes=2560 (= 4 × 640)
-// and writes XRGB values; the RAMDAC ignores the X byte during scan
-// (per the Designing Cards & Drivers "8•24 24-bit selection: bit 1
-// of CLUTPBCR enters RAMDAC bypass and consumes all three colour
-// bytes" passage — three of four written, one discarded).  The
-// driver's TFBM30Parms encodes rowWords as 240 from
-// `(TFBM30RB * 3 / 4) / 4 / 2`; inverted, that gives stride =
-// row_words * 32 / 3 = 2560 — the *storage* stride, not the
-// 1920-byte RAMDAC scan stride.
-// Re-derive the whole scanout from the two registers that describe it, and let
-// display_set_scanout decide whether VRAM can back it.
-//
-// VideoBase and RowWords arrive in separate register writes, so before this
-// existed each handler updated its own half of the descriptor and nothing ever
-// compared the result against the 2 MB allocation: a 16-bit VideoBase yields
-// an offset of up to 5,592,320 bytes, 2.7x past the end.  Both handlers now
-// call this, so `bits` and `stride * height` are always decided together.
-//
-// No blank buffer: the JMFB has only its VRAM, so a refused descriptor scans
-// nothing at all (height 0, bits NULL) and every consumer already guards on
-// that.  A guest that programs an impossible base gets a black screen, which
-// is the honest answer -- the alternative is showing it some other part of
-// VRAM and calling that a picture.
-
 // === Memory interface (register window I/O) =================================
 
-// Translate the relative address handed to our I/O dispatcher (relative
-// to slot_base + JMFB_BLOCK_OFFSET — i.e. the address `memory_map_add`
-// passes back to its dev callback) into a (block, in-block-offset) pair.
-// Returns -1 if the offset is outside the four-block register window.
-static int classify(uint32_t rel_addr, uint32_t slot_base, uint32_t *out_off) {
-    (void)slot_base; // kept in the signature to clarify the convention; unused
-    if (rel_addr >= 0x400u)
-        return -1;
-    *out_off = rel_addr & 0xFFu; // each of the four blocks is 256 bytes wide
-    return (int)(rel_addr >> 8); // 0=JMFB, 1=Stopwatch, 2=CLUT, 3=Endeavor
-}
-
-static void handle_endeavor_write16(jmfb_priv_t *p, uint32_t off, uint16_t val) {
-    // Endeavor PLL registers are 16-bit-in-32-bit-slot too — meaningful
-    // value lands at slot+2 when the driver writes them with `move.l`.
+// The Endeavor PLL block, this card's own (jmfb_family.h): the bind's hooks.
+// Its registers are 16-bit-in-32-bit-slot too -- the meaningful value lands at
+// slot+2 when the driver writes them with `move.l`.
+static void endeavor_write16(void *ctx, uint32_t off, uint16_t val) {
+    jmfb_priv_t *p = ctx;
     switch (off) {
     case EndeavorM:
     case EndeavorN:
@@ -213,7 +133,8 @@ static void handle_endeavor_write16(jmfb_priv_t *p, uint32_t off, uint16_t val) 
     LOG_OBJ(p->card->object, 4, "JMFB: Endeavor +%02x = %04x (accept-and-log)", off, val);
 }
 
-static uint16_t handle_endeavor_read16(jmfb_priv_t *p, uint32_t off) {
+static uint16_t endeavor_read16(void *ctx, uint32_t off) {
+    jmfb_priv_t *p = ctx;
     switch (off) {
     case EndeavorM:
     case EndeavorN:
@@ -234,89 +155,44 @@ static uint16_t handle_endeavor_read16(jmfb_priv_t *p, uint32_t off) {
     }
 }
 
-// Dispatch table.  Each call checks the block id then forks into
-// per-block per-width handlers.
-
-// One register read: the guest's (`peek` false) or an inspection's, which
-// leaves the Stopwatch VBL toggle where it is (memory_interface_t.peek_*).
-static uint16_t reg_read16(jmfb_priv_t *p, uint32_t addr, bool peek) {
-    uint32_t off;
-    int blk = classify(addr, p->slot_base, &off);
-    if (blk < 0)
-        return 0;
-    // Blocks 0-2 are the shared chip model; the Endeavor PLL is this card's
-    // own (jmfb_family.h).
-    uint16_t v = blk == JMFB_BLK_ENDEAVOR ? handle_endeavor_read16(p, off)
-                 : peek                   ? jmfb_peek16(&p->regs, &p->bind, blk, off)
-                                          : jmfb_read16(&p->regs, &p->bind, blk, off);
-    // Register-level trace (`log.set class=mdc level=5`): every guest access, block:offset.
-    if (!peek)
-        LOG_OBJ(p->card->object, 5, "JMFB rd %d:%02x = %04x", blk, off, v);
-    return v;
-}
-
-// 8-bit register reads aren't issued by the Apple driver but are tolerated:
-// the byte of the underlying 16-bit value.
-static uint8_t reg_read8(jmfb_priv_t *p, uint32_t addr, bool peek) {
-    uint16_t v = reg_read16(p, addr & ~1u, peek);
-    return (uint8_t)((addr & 1) ? (v & 0xFFu) : (v >> 8));
-}
-
+// The register window: the shared chip's bus side (jmfb_bus_read/write), with
+// the address relative to the block base.  A peek is an inspection
+// (memory_interface_t.peek_*), which leaves the Stopwatch VBL toggle alone.
 static uint8_t io_read8(void *dev, uint32_t addr) {
-    return reg_read8(dev, addr, false);
+    jmfb_priv_t *p = dev;
+    return (uint8_t)jmfb_bus_read(&p->regs, &p->bind, addr, 1, false);
 }
 static uint16_t io_read16(void *dev, uint32_t addr) {
-    return reg_read16(dev, addr, false);
+    jmfb_priv_t *p = dev;
+    return (uint16_t)jmfb_bus_read(&p->regs, &p->bind, addr, 2, false);
 }
 static uint32_t io_read32(void *dev, uint32_t addr) {
-    return ((uint32_t)reg_read16(dev, addr, false) << 16) | reg_read16(dev, addr + 2, false);
+    jmfb_priv_t *p = dev;
+    return jmfb_bus_read(&p->regs, &p->bind, addr, 4, false);
 }
 static uint8_t io_peek8(void *dev, uint32_t addr) {
-    return reg_read8(dev, addr, true);
+    jmfb_priv_t *p = dev;
+    return (uint8_t)jmfb_bus_read(&p->regs, &p->bind, addr, 1, true);
 }
 static uint16_t io_peek16(void *dev, uint32_t addr) {
-    return reg_read16(dev, addr, true);
+    jmfb_priv_t *p = dev;
+    return (uint16_t)jmfb_bus_read(&p->regs, &p->bind, addr, 2, true);
 }
 static uint32_t io_peek32(void *dev, uint32_t addr) {
-    return ((uint32_t)reg_read16(dev, addr, true) << 16) | reg_read16(dev, addr + 2, true);
+    jmfb_priv_t *p = dev;
+    return jmfb_bus_read(&p->regs, &p->bind, addr, 4, true);
 }
-
-static void io_write16(void *dev, uint32_t addr, uint16_t val);
-
 static void io_write8(void *dev, uint32_t addr, uint8_t val) {
     jmfb_priv_t *p = dev;
-    uint32_t off;
-    // A byte store anywhere in the CLUT address register's long slot loads
-    // the palette index.  Linux's macfb (mdc_setpalette, unchanged from 2.2
-    // to 6.x) writes the index as one byte at slot+$200200 -- the slot's
-    // high lane -- and the data bytes at slot+$200207; promoted to a
-    // high-half word, the index was dropped, every X palette entry landed
-    // at a stale index, and an X session on a Display Card 8*24 came up
-    // black on black.
-    if (classify(addr, p->slot_base, &off) == JMFB_BLK_CLUT && (off & ~3u) == CLUTAddrReg) {
-        ramdac_seq_set_waddr(&p->regs.clut_seq, val);
-        return;
-    }
-    // Otherwise the same treatment as io_read8 — promote to a 16-bit write.
-    io_write16(dev, addr & ~1u, (uint16_t)((uint16_t)val | ((uint16_t)val << 8)));
+    jmfb_bus_write(&p->regs, &p->bind, addr, val, 1);
 }
-
 static void io_write16(void *dev, uint32_t addr, uint16_t val) {
     jmfb_priv_t *p = dev;
-    uint32_t off;
-    int blk = classify(addr, p->slot_base, &off);
-    if (blk < 0)
-        return;
-    LOG_OBJ(p->card->object, 5, "JMFB wr %d:%02x = %04x", blk, off, val);
-    if (blk == JMFB_BLK_ENDEAVOR)
-        handle_endeavor_write16(p, off, val);
-    else
-        jmfb_write16(&p->regs, &p->bind, blk, off, val);
+    jmfb_bus_write(&p->regs, &p->bind, addr, val, 2);
 }
-
 static void io_write32(void *dev, uint32_t addr, uint32_t val) {
-    io_write16(dev, addr, (uint16_t)(val >> 16));
-    io_write16(dev, addr + 2, (uint16_t)(val & 0xFFFFu));
+    jmfb_priv_t *p = dev;
+    jmfb_bus_write(&p->regs, &p->bind, addr, val, 4);
 }
 
 static const memory_interface_t s_jmfb_mem_iface = {
@@ -379,20 +255,18 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     nubus_region_host(rs, "jmfb_vram", p->vram, p->slot_base, JMFB_VRAM_SIZE, /*writable*/ true);
     nubus_region_host(rs, "jmfb_declrom", p->card->declrom, p->slot_base + JMFB_DECLROM_BUS_OFFSET,
                       JMFB_DECLROM_BUS_SIZE, /*writable*/ false);
-    nubus_region_device(rs, p->slot_base + JMFB_BLOCK_OFFSET, JMFB_REGISTER_SIZE, "JMFB regs", &s_jmfb_mem_iface, p);
+    nubus_region_device(rs, p->slot_base + JMFB_BLOCK_OFFSET, JMFB_WINDOW_SIZE, "JMFB regs", &s_jmfb_mem_iface, p);
 
-    // VRAM mirror at slot+$900000 — the Mac IIcx ROM, when running in
-    // 24-bit Memory Manager Mode, builds framebuffer pointers with the
-    // high byte holding master-pointer flags ($F9_______ for slot $9).
-    // Apple QuickDraw inner loops dereference these pointers without
-    // first calling _StripAddress, so the access goes to the literal
-    // 32-bit address $F9900xxx.  Real Mac IIcx hardware: the card's
-    // 16 MB slot allocation is decoded such that VRAM is reachable from
-    // multiple base offsets; the slot $900000 region is one of those
-    // aliases.  Without this mirror, ScrnBase = $F9900A00 reads land in
-    // unmapped memory and QuickDraw bus-errors.
-    nubus_region_alias(rs, p->slot_base + 0x900000u, p->slot_base);
+    // The frame buffer again in the card's 24-bit window, slot offset
+    // $s00000 (nubus_minor_slot_base).  In 24-bit mode the Slot Manager gives
+    // the driver the base $Fss00000, and the ROM's MMU setup sends
+    // supervisor writes through it to NuBus unchanged, so QuickDraw's early
+    // drawing lands at that slot offset until the base is rewritten to the
+    // 32-bit form later in the boot.
+    nubus_region_alias_sized(rs, nubus_minor_slot_base(card->slot), p->slot_base, NUBUS_MINOR_SLOT_SIZE);
 }
+
+static void reset_registers(jmfb_priv_t *p);
 
 // The power-on picture: registers at PrimaryInit's starting point (1 bpp,
 // the sensed monitor's raster), the /RESET blank buffer, a black cold-boot
@@ -426,8 +300,6 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
     // boot flash this blank exists to prevent) and every consumer sheared its
     // rows walking width=1152 over a stride-80 row.
     jmfb_apply_scanout(&p->regs, &p->bind);
-    // Cold boot scans out black, not the white an all-zero 1 bpp buffer gives.
-    display_blank_raster(&p->display);
     p->display.clut = p->clut;
     p->display.clut_len = 256;
     p->display.shape_dirty = true;
@@ -467,7 +339,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->slot_base = nubus_slot_base(card->slot);
     // VBL IRQ starts masked — bit 1 is active-high disable.  Mac OS's
     // InstallSlotInterrupt clears it once the SlotIQE is installed.
-    p->regs.sw_ic = VINT_DISABLE;
+    p->regs.sw_ic = JMFB_SWIC_VINT_DISABLE;
 
     p->vram = calloc(1, JMFB_VRAM_SIZE);
     if (!p->vram) {
@@ -484,7 +356,10 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
                             .store_size = JMFB_VRAM_SIZE,
                             .clut = p->clut,
                             .card = card,
-                            .tag = "JMFB"};
+                            .tag = "JMFB",
+                            .endeavor_read16 = endeavor_read16,
+                            .endeavor_write16 = endeavor_write16,
+                            .endeavor_ctx = p};
 
     // A custom resolution overrides the default monitor's geometry: the card
     // senses its default 13" RGB monitor, but that monitor's video sResource
@@ -514,6 +389,12 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
 
     init_power_on_state(p, monitor, mon_w, mon_h, substitute);
 
+    // A cold start is a power cycle (nubus_class.c slot_power_cycle): the
+    // chip out of /RESET, sync off and the blank scanned, VRAM zero.  The
+    // guest can read VRAM, so the two must leave the same bytes there.
+    reset_registers(p);
+    display_blank_raster(&p->display);
+
     card->priv = p;
     return 0;
 }
@@ -539,18 +420,13 @@ static void card_teardown(nubus_card_t *card, config_t *cfg) {
 // interrupt enabled, the card kept asserting its slot line, and the next
 // start-up took that interrupt before POST had a handler (a IIfx failed phase
 // $92 on it).
-static void card_reset(nubus_card_t *card, config_t *cfg) {
-    (void)cfg;
-    jmfb_priv_t *p = card->priv;
-    if (!p)
-        return;
-    nubus_deassert_irq(card); // drop any pending slot VBL request
+static void reset_registers(jmfb_priv_t *p) {
     uint8_t sense = p->regs.sense_code;
     uint32_t raster_h = p->regs.raster_h;
     memset(&p->regs, 0, sizeof(p->regs));
     p->regs.sense_code = sense;
     p->regs.raster_h = raster_h;
-    p->regs.sw_ic = VINT_DISABLE;
+    p->regs.sw_ic = JMFB_SWIC_VINT_DISABLE;
     p->regs.video_base = 0xA00 / 32;
     p->regs.row_words = p->poweron_row_words;
     p->regs.blanked = 1;
@@ -560,12 +436,21 @@ static void card_reset(nubus_card_t *card, config_t *cfg) {
     p->display.fb_dirty = true;
 }
 
+static void card_reset(nubus_card_t *card, config_t *cfg) {
+    (void)cfg;
+    jmfb_priv_t *p = card->priv;
+    if (!p)
+        return;
+    nubus_deassert_irq(card); // drop any pending slot VBL request
+    reset_registers(p);
+}
+
 static void card_on_vbl(nubus_card_t *card, config_t *cfg) {
     (void)cfg;
     jmfb_priv_t *p = card->priv;
     if (!p)
         return;
-    if (!(p->regs.sw_ic & VINT_DISABLE))
+    if (!(p->regs.sw_ic & JMFB_SWIC_VINT_DISABLE))
         nubus_assert_irq(card);
     // Mark the framebuffer dirty every VBL so the renderer re-uploads.
     // CPU writes to VRAM happen directly through the host_region mapping
@@ -665,12 +550,13 @@ static const nubus_card_ops_t mdc_8_24_ops = {
 // Monitor types the Rev B ROM supports (the mode catalog Apple ships in
 // chip[$4000..$502B] of the JMFB VROM).
 //
-// `depths` lists the supported bit-depths that are PRAM-reachable on
-// this card — i.e. modes the user could pick in the Monitors control
-// panel and have survive a reboot.  24 bpp is *not* listed: its
-// spDepth4 entry only exists in the INACTIVE Ax-pair sister sResources
-// and `_SlotManager $06 sReadFHeader` rejects them at boot.  Apple's
-// "Millions of Colors" mode was runtime-only on this card.
+// `depths` lists the boot depths offered: 1/2/4/8 bpp.  The 24 bpp mode
+// (spDepth4, mode $84) lives in the $Ax sister sResources -- $A6, the 13"
+// RGB's boot sister, among them.  Whether a boot reaches it depends on the
+// machine's ROM: a IIci (32-bit QuickDraw in ROM) boots a saved $84 at
+// 32 bpp, while the IIcx's PrimaryInit rewrites it to $80 and boots 1 bpp.
+// At run time cscSetMode reaches it on both, and the model switches.
+// Offering it as a boot mode is an open choice, so the table stops at 8.
 //
 // `sense_code` is the value the card's monitor-sense lines report
 // when this display is connected.  `srsrc_sister` is the top-level
@@ -719,9 +605,7 @@ static const nubus_monitor_t mdc_8_24_monitors[] = {
 // Map the JMFB's 3-bit raw monitor sense to the (width, height) the
 // JMFB driver's PrimaryInit will configure once it scans the sense
 // lines and picks the matching mode-list sRsrc out of the declaration
-// ROM.  The table is a literal transcription of the comment block at
-// JMFBPrimaryInit.a:78-95 ("Sense(2:0) Raw / Reformatted Sense /
-// Monitor Type"):
+// ROM.  The raw sense codes and the monitors they name:
 //
 //   000 = RGB Workstation (Kong)        — 21" RGB,  1152x870
 //   001 = B/W Full Page (Portrait)      — 15" Mono, 640x870

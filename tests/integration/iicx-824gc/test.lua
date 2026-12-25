@@ -143,6 +143,17 @@ assert(machine.memory.peek.b(0x9C012804) == 0x00, "arc row 5 != 00")
 assert(machine.memory.peek.b(0x9C012C04) == 0x00, "arc row 6 != 00")
 assert(machine.memory.peek.b(0x9C013004) == 0x00, "arc row 7 != 00")
 
+-- --- A checkpoint restores the scanout it saved: the accelerator's DRAM
+-- frame buffer, not a descriptor re-derived from JMFB registers the GC driver
+-- never programs (that came back 80 pixels wide over the standard-slot VRAM).
+local base, stride, width = machine.screen.source.base, machine.screen.source.stride, machine.screen.source.width
+assert(checkpoint.save(F"${vars.WORK_DIR}/824gc.checkpoint"), "checkpoint save")
+assert(checkpoint.load(F"${vars.WORK_DIR}/824gc.checkpoint"), "checkpoint load")
+assert(machine.screen.source.base == base, "restore: scanout base moved")
+assert(machine.screen.source.stride == stride, "restore: stride changed")
+assert(machine.screen.source.width == width, "restore: width changed")
+assert(machine.memory.peek.b(0x9C011400) == 0x3C, "restore: oval row 0 != 3C")
+
 -- --- The 16" (832x624) monitor: power-on takes both axes from the monitor
 -- (#153: the width was pinned to 640, giving an impossible 640x624). ---
 machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_832x624_8bpp", rom = vars.ROM}

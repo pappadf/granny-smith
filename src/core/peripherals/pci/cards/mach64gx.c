@@ -412,7 +412,10 @@ static const char *mach64_traj_name(mach64_traj_t t) {
 // --- CONFIG_CHIP_ID (RRG p. 3-8) -------------------------------------------
 // CFG_CHIP_TYPE 15:0 = 'GX' = $00D7, CFG_CHIP_CLASS 23:16 = 0,
 // CFG_CHIP_REV 31:24 = 2 (GX-2, the revision with the monitor-ID pins).
-#define MACH64_CHIP_ID 0x020000D7u
+// The largest frame mach64_update presents (2048 x 1536 at 32 bpp): what
+// the black blank has to cover, however much VRAM the card has.
+#define MACH64_BLANK_MAX (2048u * 1536u * 4u)
+#define MACH64_CHIP_ID   0x020000D7u
 
 // --- CONFIG_CNTL (RRG p. 3-9) ----------------------------------------------
 #define CFG_MEM_AP_SIZE   0x0003u // 0 = disabled, 1 = 4 MB, 2 = 8 MB
@@ -578,6 +581,7 @@ typedef struct mach64 {
     display_t display;
     rgba8_t clut_view[256];
     uint8_t *blank;
+    size_t blank_size; // the largest frame mach64_update presents, or the VRAM if less
     uint8_t *compose;
     // The cursor registers as the last frame latched them, and whether
     // `compose` still has to be built from them (mach64_compose)
@@ -908,18 +912,12 @@ static void mach64_reg_write(mach64_t *m, int dw, uint32_t value) {
 
 // What the three pins read back with `dir` selecting the driven pin.
 static uint8_t mach64_mon_id_state_dir(const mach64_t *m, uint8_t dir) {
-    uint8_t ext01 = (m->mon_ext >> 4) & 3u; // drive pin 2, read (pin1, pin0)
-    uint8_t ext02 = (m->mon_ext >> 2) & 3u; // drive pin 1, read (pin2, pin0)
-    uint8_t ext12 = m->mon_ext & 3u; // drive pin 0, read (pin2, pin1)
     switch (dir) {
     case 0: // all three tri-stated: the primary code
-        return m->mon_primary;
-    case 1: // pin 0 driven: read (pin2, pin1)
-        return (uint8_t)((((ext12 >> 1) & 1u) << 2) | ((ext12 & 1u) << 1));
-    case 2: // pin 1 driven: read (pin2, pin0)
-        return (uint8_t)((((ext02 >> 1) & 1u) << 2) | (ext02 & 1u));
-    case 4: // pin 2 driven: read (pin1, pin0)
-        return ext01;
+    case 1: // one pin driven: the other two give a step of the extended code
+    case 2:
+    case 4:
+        return card_monitor_sense_read(m->mon_primary, m->mon_ext, dir);
     default:
         // Two or three pins driven at once is reserved (RRG p. 3-31).  Real
         // silicon would report whatever the drivers won; say "all high" and
@@ -1528,7 +1526,11 @@ typedef struct mach64_op {
 } mach64_op_t;
 
 static void mach64_op_gather(mach64_t *m, mach64_op_t *op) {
+    // At packed 24 bpp the engine draws in 8 bpp (with its own rotations,
+    // not modelled): a byte a pixel.
     op->bpp = mach64_bytes_per_pixel(m);
+    if (op->bpp == 3)
+        op->bpp = 1;
     op->dst = mach64_surface(m, DW_DST_OFF_PITCH, op->bpp);
     op->src = mach64_surface(m, DW_SRC_OFF_PITCH, op->bpp);
     op->frgd_sel = DP_FRGD_SRC(m->reg[DW_DP_SRC]);
@@ -2881,6 +2883,7 @@ static uint32_t mach64_bytes_per_pixel(const mach64_t *m) {
     case CRTC_PIX_16BPP:
         return 2;
     case CRTC_PIX_24BPP:
+        return 3; // packed RGB888 (GX register guide, CRTC_PIX_WIDTH 5)
     case CRTC_PIX_32BPP:
         return 4;
     case CRTC_PIX_8BPP:
@@ -3068,9 +3071,17 @@ static void mach64_update(mach64_t *m) {
     case CRTC_PIX_15BPP:
         format = PIXEL_16BPP_555; // the Mac "thousands of colours" mode
         break;
-    case CRTC_PIX_24BPP:
     case CRTC_PIX_32BPP:
         format = PIXEL_32BPP_XRGB;
+        break;
+    case CRTC_PIX_24BPP:
+        // Packed 24 bpp: three bytes a pixel, which no pixel_format_t
+        // describes, so the raster is not presented (the screen blanks) --
+        // as the Rage 128 does.  Mac drivers use 32 bpp (code 6).
+        if (!m->pix_width_warned) {
+            m->pix_width_warned = true;
+            LOG_OBJ(m->dev->object, 1, "Mach64: packed 24 bpp is not presented; the screen blanks");
+        }
         break;
     case CRTC_PIX_16BPP:
         // 5,6,5.  Mac OS never selects it, but the depth is real on this
@@ -3080,8 +3091,10 @@ static void mach64_update(mach64_t *m) {
     case 0:
         // The power-on state: nothing is programmed yet, so there is no
         // mode to derive and nothing has gone wrong.  Present the black
-        // stub and say nothing — a cold boot passes through here.
-        m->display.bits = m->blank;
+        // stub (the geometry brought within what it holds) and say nothing
+        // — a cold boot passes through here.
+        display_set_scanout(&m->display, NULL, 0, 0, m->display.stride, m->display.width, m->display.height, m->blank,
+                            m->blank_size);
         return;
     default:
         // 4 bpp, or a reserved encoding.  Same rule as 5,6,5 above.
@@ -3116,7 +3129,8 @@ static void mach64_update(mach64_t *m) {
     // it clear, and the real machine shows its Open Firmware console on
     // this chip with exactly that value; the Mac OS ndrv later sets both.
     bool on = m->gp ? (m->reg[DW_CRTC_GEN_CNTL] & CRTC_EXT_DISP_EN) != 0 : (m->reg[DW_CRTC_GEN_CNTL] & CRTC_EN) != 0;
-    bool blanked = !on || (m->reg[DW_CRTC_GEN_CNTL] & CRTC_DISPLAY_DIS) || stride == 0;
+    bool blanked =
+        !on || (m->reg[DW_CRTC_GEN_CNTL] & CRTC_DISPLAY_DIS) || stride == 0 || mach64_pix_width(m) == CRTC_PIX_24BPP;
 
     // A scan that runs off the end of VRAM blanks too -- and the geometry and
     // the buffer are settled TOGETHER, which is the part this used to get
@@ -3125,10 +3139,10 @@ static void mach64_update(mach64_t *m) {
     // clamped the MEMSET to vram_size, and then left display.stride x height at
     // the large value over a vram_size buffer -- so every consumer still read
     // what the producer advertised.  display_set_scanout decides both, and
-    // `blank` is vram_size, so a refused descriptor falls back to a raster the
-    // blank buffer can actually serve.
+    // a refused descriptor falls back to a raster the blank buffer can
+    // actually serve.
     display_set_scanout(&m->display, blanked ? NULL : m->vram, m->vram_size, base, stride ? stride : width * bpp, width,
-                        height, m->blank, m->vram_size);
+                        height, m->blank, m->blank_size);
     blanked = m->display.bits == m->blank;
     m->scan_base = base;
     m->scan_blanked = blanked;
@@ -3269,20 +3283,12 @@ static const pci_config_decl_t ragepro_decl = {
     .interrupt_pin = 1,
     .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER | 0x0080u,
     .status_reset = 0x0280u,
+    .min_gnt = 8, // the node's `min-grant 8`; MAX_LAT 0
     .bar = {[MACH64_BAR_APER] = {.size = MACH64_APER_SIZE, .kind = PCI_BAR_MEM},
             [RAGEPRO_BAR_IO] = {.size = RAGEPRO_IO_SIZE, .kind = PCI_BAR_IO},
             [RAGEPRO_BAR_AUX] = {.size = RAGEPRO_AUX_SIZE, .kind = PCI_BAR_MEM}},
     .rom_size = 0,
 };
-
-// $3C-$3F: MIN_GNT = 8 (the node's `min-grant 8`), MAX_LAT = 0.  The
-// generic header has no field for either, so the dword is answered here.
-static bool ragepro_cfg_read(pci_device_t *dev, uint32_t reg, uint32_t *out) {
-    if (reg != 0x3Cu)
-        return false;
-    *out = (8u << 16) | ((uint32_t)dev->decl->interrupt_pin << 8) | dev->cfg.interrupt_line;
-    return true;
-}
 
 // PCI RST#: the chip returns to its power-on straps.  VRAM survives, as
 // real DRAM does across a warm restart.
@@ -3321,6 +3327,7 @@ static void mach64_reset(pci_device_t *dev, config_t *cfg) {
     m->host_blit_warned = false;
     m->mix_warned = false;
     m->bres_warned = false;
+    m->pix_width_warned = false;
     m->host_op.active = false;
     // The scissor powers up wide open, so an operation from a driver that
     // never programs it is not clipped to a single pixel at the origin.
@@ -3367,6 +3374,10 @@ typedef struct mach64_ckpt {
     uint8_t clut[256][3];
     uint32_t reg1[256]; // Rage Pro block 1
     uint8_t pll[64]; // Rage Pro PLL file
+    // A host-data operation fed partway: without it the rest of the glyph or
+    // image the guest goes on writing to HOST_DATA is dropped.
+    uint8_t host_active;
+    uint32_t host_x0, host_y0, host_w, host_h, host_col, host_row, host_pixel;
 } mach64_ckpt_t;
 
 // The fields staged through mach64_ckpt_t, one list for both directions
@@ -3387,7 +3398,15 @@ typedef struct mach64_ckpt {
     OP((c)->dac_indexed, (m)->dac_indexed);                                                                            \
     OP((c)->clut, (m)->clut);                                                                                          \
     OP((c)->reg1, (m)->reg1);                                                                                          \
-    OP((c)->pll, (m)->pll)
+    OP((c)->pll, (m)->pll);                                                                                            \
+    OP##_BOOL((c)->host_active, (m)->host_op.active);                                                                  \
+    OP((c)->host_x0, (m)->host_op.x0);                                                                                 \
+    OP((c)->host_y0, (m)->host_op.y0);                                                                                 \
+    OP((c)->host_w, (m)->host_op.w);                                                                                   \
+    OP((c)->host_h, (m)->host_op.h);                                                                                   \
+    OP((c)->host_col, (m)->host_op.col);                                                                               \
+    OP((c)->host_row, (m)->host_op.row);                                                                               \
+    OP((c)->host_pixel, (m)->host_op.pixel)
 
 static void mach64_checkpoint_save(pci_device_t *dev, checkpoint_t *cp) {
     mach64_t *m = (mach64_t *)dev->priv;
@@ -3442,7 +3461,6 @@ static const pci_device_ops_t ragepro_ops = {
     .fb_base = mach64_fb_base,
     .vram = mach64_vram,
     .on_vbl = mach64_on_vbl,
-    .cfg_read = ragepro_cfg_read,
     .checkpoint_save = mach64_checkpoint_save,
     .checkpoint_restore = mach64_checkpoint_restore,
 };
@@ -3527,7 +3545,8 @@ static const class_desc_t mach64_monitor_class = {.name = "mach64_monitor",
                                                   .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
 
 static DEF_GETTER(regs_attr_chip_id) {
-    return val_uint(4, MACH64_CHIP_ID);
+    mach64_t *c = node_card(self);
+    return val_uint(4, c && c->gp ? RAGEPRO_CHIP_ID : MACH64_CHIP_ID); // what CONFIG_CHIP_ID reads
 }
 static DEF_GETTER(regs_attr_config_cntl) {
     mach64_t *c = node_card(self);
@@ -3707,7 +3726,8 @@ static int mach64_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
 
     m->vram_size = pci_card_option_payload(mach64_options, opts, "vram", MACH64_VRAM_2MB);
     m->vram = (uint8_t *)calloc(1, m->vram_size);
-    m->blank = (uint8_t *)calloc(1, m->vram_size);
+    m->blank_size = m->vram_size < MACH64_BLANK_MAX ? m->vram_size : MACH64_BLANK_MAX;
+    m->blank = (uint8_t *)calloc(1, m->blank_size);
     m->compose = (uint8_t *)calloc(1, m->vram_size);
     if (!m->vram || !m->blank || !m->compose) {
         free(m->vram);
@@ -3780,7 +3800,8 @@ static int ragepro_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom
     // depends on having less.
     m->vram_size = RAGEPRO_VRAM;
     m->vram = (uint8_t *)calloc(1, m->vram_size);
-    m->blank = (uint8_t *)calloc(1, m->vram_size);
+    m->blank_size = m->vram_size < MACH64_BLANK_MAX ? m->vram_size : MACH64_BLANK_MAX;
+    m->blank = (uint8_t *)calloc(1, m->blank_size);
     m->compose = (uint8_t *)calloc(1, m->vram_size);
     if (!m->vram || !m->blank || !m->compose) {
         free(m->vram);

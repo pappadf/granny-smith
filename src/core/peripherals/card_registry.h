@@ -82,6 +82,14 @@ void card_entry_set_monitor(slot_opts_t *e, const struct nubus_monitor *row);
 // strapped level).  NULL -- no cable -- reads $3F, every line high.
 uint8_t card_monitor_ext_sense(const struct nubus_monitor *row);
 
+// What Apple's three sense lines read (bit 2 = line 2 .. bit 0 = line 0;
+// 1 = high) when the card drives the lines in `driven` low: nothing driven
+// reads the monitor's `primary` code; one line driven reads low and the
+// other two give that step of the `ext` extended code (drive line 2: lines
+// 1,0 = ext bits 5,4; line 1: lines 2,0 = bits 3,2; line 0: lines 2,1 =
+// bits 1,0).  Two or more driven is no step of the probe: all high.
+uint8_t card_monitor_sense_read(uint8_t primary, uint8_t ext, uint8_t driven);
+
 // Formats a slot-check refusal into `why` and returns false.
 __attribute__((format(printf, 3, 4))) bool card_refuse(char *why, size_t len, const char *fmt, ...);
 

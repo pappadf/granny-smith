@@ -185,9 +185,6 @@ static bool r128_monitor_pad(const rage128_t *r, uint32_t pad, uint32_t driven) 
         return r128_apple_sense(mon) ? (r->reg[R_CRTC_V_SYNC_STRT_WID / 4] & CRTC_V_SYNC_POL) != 0 : true;
     if (!r128_apple_sense(mon))
         return true; // VGA: the sense lines are not tied
-    uint8_t ext01 = (r->mon_ext >> 4) & 3u; // SENSE2 driven low: (SENSE1, SENSE0)
-    uint8_t ext02 = (r->mon_ext >> 2) & 3u; // SENSE1 driven low: (SENSE2, SENSE0)
-    uint8_t ext12 = r->mon_ext & 3u; // SENSE0 driven low: (SENSE2, SENSE1)
     // Pads -> logical sense lines: MONID0 = SENSE0, MONID2 = SENSE1,
     // MONID1 = SENSE2.
     static const uint8_t sense_of_pad[3] = {0, 2, 1};
@@ -196,18 +193,9 @@ static bool r128_monitor_pad(const rage128_t *r, uint32_t pad, uint32_t driven) 
     for (uint32_t p = 0; p < 3; p++)
         if (driven & (1u << p))
             drv |= 1u << sense_of_pad[p];
-    switch (drv & ~(1u << s)) {
-    case 0: // nothing else driven: the strap
-        return (mon->sense_code >> s) & 1u;
-    case 4: // SENSE2 driven: (SENSE1, SENSE0) = ext01
-        return s == 1 ? (ext01 >> 1) & 1u : ext01 & 1u;
-    case 2: // SENSE1 driven: (SENSE2, SENSE0) = ext02
-        return s == 2 ? (ext02 >> 1) & 1u : ext02 & 1u;
-    case 1: // SENSE0 driven: (SENSE2, SENSE1) = ext12
-        return s == 2 ? (ext12 >> 1) & 1u : ext12 & 1u;
-    default:
-        return true; // two lines driven: not a step the Apple walk takes
-    }
+    // The other lines' drive decides what this one reads (two driven is not
+    // a step the Apple walk takes, and reads high).
+    return (card_monitor_sense_read(mon->sense_code, r->mon_ext, (uint8_t)(drv & ~(1u << s))) >> s) & 1u;
 }
 
 // The pads the card itself is driving low: EN = 1 and A = 0.
@@ -981,8 +969,13 @@ bool r128_cursor_image(rage128_t *r, uint32_t img[64 * 64], int32_t *x, int32_t 
 // touches VRAM.
 static void r128_present_body(rage128_t *r);
 
-// Prepares the scanout, its host time counted for the status line
+// Prepares the scanout, its host time counted for the status line (the
+// clock read only while a status or perf line is being printed)
 static void r128_present(rage128_t *r) {
+    if (!watch_get_interval() && !watch_get_perf_interval()) {
+        r128_present_body(r);
+        return;
+    }
     double t0 = host_time_ms();
     r128_present_body(r);
     r->diag.ms_scan += host_time_ms() - t0;
@@ -1051,8 +1044,10 @@ static void r128_update(rage128_t *r) {
         format = PIXEL_32BPP_XRGB;
         break;
     case 0:
-        // Power-on: nothing programmed, nothing wrong.
-        r->display.bits = r->blank;
+        // Power-on: nothing programmed, nothing wrong.  The blank, with the
+        // geometry brought within what it holds.
+        display_set_scanout(&r->display, NULL, 0, 0, r->display.stride, r->display.width, r->display.height, r->blank,
+                            r->blank_size);
         return;
     default:
         // 4 bpp, packed 24 bpp, or reserved: not depths a Mac driver sets.
@@ -1083,7 +1078,7 @@ static void r128_update(rage128_t *r) {
     r->display.par_h = 0;
     r->display.crt_response = r128_crt_response;
     display_set_scanout(&r->display, blanked ? NULL : r->vram, r->vram_size, base, stride ? stride : width * bpp, width,
-                        height, r->blank, r->vram_size);
+                        height, r->blank, r->blank_size);
     r->scan_blanked = r->display.bits == r->blank;
     r->scan_base = base;
     r->scan_swap = bpp > 1;
@@ -1221,9 +1216,11 @@ static const pci_config_decl_t rage128_decl = {
     .header_type = 0x00u,
     .interrupt_pin = 1,
     .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER,
+    .command_reset = 0x0080u, // AD_STEPPING, hardwired on
     // CAP_LIST | PCI_66_EN | FAST_BACK_CAPABLE | DEVSEL medium (RRG §4.1).
     .status_reset = 0x02B0u,
     .cap_ptr = CFG_CAP_AGP,
+    .min_gnt = CFG_MIN_GNT,
     .bar =
         {
               [R128_BAR_APER] = {.size = R128_APER_SIZE, .kind = PCI_BAR_MEM_PREFETCH},
@@ -1233,17 +1230,10 @@ static const pci_config_decl_t rage128_decl = {
     .rom_size = R128_ROM_SIZE,
 };
 
-// Configuration space beyond the generic header: the command register's
-// hardwired AD_STEPPING, MIN_GNT, and the capability list.
+// Configuration space beyond the generic header: the capability list.
 static bool r128_cfg_read(pci_device_t *dev, uint32_t reg, uint32_t *out) {
     rage128_t *r = (rage128_t *)dev->priv;
     switch (reg) {
-    case PCI_CFG_COMMAND:
-        *out = ((uint32_t)dev->cfg.status << 16) | dev->cfg.command | 0x80u; // AD_STEPPING
-        return true;
-    case PCI_CFG_INTERRUPT:
-        *out = (CFG_MIN_GNT << 16) | ((uint32_t)dev->decl->interrupt_pin << 8) | dev->cfg.interrupt_line;
-        return true;
     case CFG_CAP_AGP:
         *out = AGP_CAP_VALUE;
         return true;
@@ -1723,7 +1713,11 @@ static int r128_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     r->vram_size = pci_card_option_payload(r128_options, opts, "memory", R128_VRAM_16MB);
     r->vram = (uint8_t *)calloc(1, r->vram_size);
-    r->blank = (uint8_t *)calloc(1, r->vram_size);
+    // The blank covers the largest frame r128_update presents (2048 x 1536
+    // at 32 bpp), not the whole VRAM: a 32 MB card would commit 32 MB of
+    // zeros for it.
+    r->blank_size = r->vram_size < 2048u * 1536u * 4u ? r->vram_size : 2048u * 1536u * 4u;
+    r->blank = (uint8_t *)calloc(1, r->blank_size);
     r->compose = (uint8_t *)calloc(1, r->vram_size);
     if (!r->vram || !r->blank || !r->compose) {
         free(r->vram);

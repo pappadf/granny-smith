@@ -90,8 +90,9 @@ NuBus never had — no card repeats `base + offset` arithmetic against
 `cfg->memory_map`.
 
 v1 offers **one** backing kind: the device's own `memory_interface_t`,
-dispatched by the owning bridge window. That costs a short linear probe
-per access and buys correct fault semantics for free, no memory-map churn
+dispatched by the owning bridge window, whose decode is cached per page
+(`window_resolve_page`), so every access is a device call but finds its
+device without a search. It buys correct fault semantics for free, no memory-map churn
 (so goldens and determinism are safe), and support for non-linear
 apertures — Control's banked VRAM view has a *hole* between its banks that
 the sizing probe depends on, which no flat host mapping can express.

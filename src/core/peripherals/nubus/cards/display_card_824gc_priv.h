@@ -31,6 +31,15 @@
 #define GC824_CLIP_ROWS   480
 #define GC824_RGN_MAX     4096
 
+// The register window's sparse backing: GC824_REGS_SIZE in 4 KB pages.
+#define GC824_REG_PAGE  4096u
+#define GC824_REG_PAGES (GC824_REGS_SIZE / GC824_REG_PAGE)
+
+// Which buffer the display scans, recorded in the checkpoint so a restore
+// rebuilds the descriptor against the same one (the two candidate stores are
+// the accelerator DRAM and the standard-slot VRAM).
+enum { GC824_SCAN_BLANK = 0, GC824_SCAN_DRAM = 1, GC824_SCAN_VRAM = 2 };
+
 // === Bring-up state (for the object model + logging) ========================
 typedef enum {
     GC_ST_RESET = 0, // power-on; no firmware
@@ -83,9 +92,7 @@ struct display_card_824gc_priv {
     gc_state_t state;
     bool booted; // boot handshake completed (CB published)
     bool armed; // CB armed
-    bool attached; // Control $05 attach observed ($04000028 = -1)
     bool gc_on; // Control $0D observed ($04000050 kick)
-    uint32_t mailbox; // host reply-mailbox physical address (CB+0x0C)
     uint32_t cb_nubus; // published NuBus(CB) address
     uint32_t expected_seq; // next RPC sequence expected
     uint32_t last_func; // last dispatched func code
@@ -123,7 +130,6 @@ struct display_card_824gc_priv {
                            // the low byte at 8 bpp
     uint32_t gc_hilite; // hilite PIXEL (op $70 rgbHiliteColor; default low-mem
                         // HiliteRGB $0DA0) — the $32/$3A bk↔hilite swap
-    uint32_t gc_op_color; // opColor PIXEL (op $70 rgbOpColor, resolved)
     uint16_t gc_op_rgb[3]; // opColor raw RGB — the blend weight / pin value
                            // for the arithmetic modes (pin EQU weight)
     int16_t gc_pen_x, gc_pen_y; // pen location (opPenLoc $68), GLOBAL coords
@@ -142,11 +148,16 @@ struct display_card_824gc_priv {
     uint32_t gc_cur_strike_size;
     uint8_t gc_font_info[26]; // op $67 font-info block (style/scale fields)
 
-    int16_t gc_clip_t, gc_clip_l, gc_clip_b, gc_clip_r; // clip ∩ vis bounding box
     uint32_t gc_cliprgn_len, gc_visrgn_len;
     int16_t gc_rgn_ox, gc_rgn_oy; // port origin the stored regions carry
     uint64_t draw_count; // primitives rasterized (introspection)
     bool gc_accel; // func $2D accepted the port → interpret its queue
+    // Written by card_checkpoint_save just before the range goes out, read
+    // back by the restore: what the host pointers below pointed at.
+    uint8_t scan_store; // GC824_SCAN_*: the buffer display.bits points into
+    uint32_t scan_offset; // display.bits' offset in that buffer
+    int8_t cur_wt_idx; // gc_wtabs entry gc_cur_wt points at, -1 = none
+    int8_t cur_strike_idx; // gc_fonts entry gc_cur_strike points at, -1 = none
 
     // ==================================================================
     // NOT in the checkpoint range above.  Handled explicitly, or not at all:
@@ -157,7 +168,8 @@ struct display_card_824gc_priv {
     //     believes the card still holds it.  gc824_font_caches_flush() is for
     //     GC-OS bring-up and PQDInit fault recovery, where the host KNOWS the
     //     caches are gone; a checkpoint restore is not such a moment.
-    //   * gc_cur_wt / gc_cur_strike -- point INTO those caches; recomputed
+    //   * gc_cur_wt / gc_cur_strike -- point INTO those caches; restored from
+    //     cur_wt_idx / cur_strike_idx
     //   * display / card / ctx_* -- embed pointers card_init rebuilds
     //   * blank / mon_w -- allocated / fixed at card_init
     //   * force_decline -- a harness switch, not guest state (see below)
@@ -180,7 +192,8 @@ struct display_card_824gc_priv {
     // --- Accelerator (super-slot space) ---
     uint8_t *sram; // GC824_SRAM_SIZE (firmware code sink; plain RAM)
     uint8_t *dram; // GC824_DRAM_SIZE (firmware data + comm regions)
-    uint8_t *regs; // GC824_REGS_SIZE — MFB / config / ACDC register space
+    uint8_t **regs; // GC824_REG_PAGES page pointers (NULL = a page never stored,
+                    // reads zero) over the MFB / config / ACDC register space
     // Type-5 cache: PixPats downloaded via func $0C (CachePixPat), keyed by
     // the HOST PixPat Handle (the card keys its cache the same way — the
     // host passes no card address and consumes none back).  The tile is

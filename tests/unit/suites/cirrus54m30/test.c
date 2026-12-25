@@ -688,6 +688,37 @@ TEST(checkpoint_keeps_the_port_latches) {
     s_cp_buf = NULL;
 }
 
+// The hidden DAC register rides the checkpoint: a guest that switched the
+// palette to 8-bit restores with 8-bit entries, not their low six bits.
+#define P_DAC_MASK 0x16u // $3C6
+TEST(checkpoint_keeps_the_hidden_dac) {
+    s_cp_buf = (uint8_t *)malloc(CP_CAP);
+    ASSERT_TRUE(s_cp_buf != NULL);
+    s_cp_len = s_cp_pos = 0;
+
+    pci_device_t *a = seat();
+    for (int i = 0; i < 4; i++)
+        port_in(P_DAC_MASK);
+    port_out(P_DAC_MASK, 0x02); // hidden DAC: 8-bit palette
+    port_out(P_DAC_WINDEX, 5);
+    port_out(P_DAC_DATA, 0xC0);
+    port_out(P_DAC_DATA, 0x80);
+    port_out(P_DAC_DATA, 0x41);
+    a->ops->checkpoint_save(a, TEST_CP);
+    unseat(a);
+
+    pci_device_t *b = seat();
+    b->ops->checkpoint_restore(b, TEST_CP);
+    ASSERT_TRUE(s_cp_pos == s_cp_len);
+    port_out(P_DAC_RINDEX, 5);
+    ASSERT_EQ_INT(port_in(P_DAC_DATA), 0xC0);
+    ASSERT_EQ_INT(port_in(P_DAC_DATA), 0x80);
+    ASSERT_EQ_INT(port_in(P_DAC_DATA), 0x41);
+    unseat(b);
+    free(s_cp_buf);
+    s_cp_buf = NULL;
+}
+
 // The latches are file content.  attr_index and dac_phase index fixed arrays
 // (attr[32], dac[256][3]), so a restored value out of range must be brought
 // back into it the way the live write paths keep it, not used as stored.
@@ -797,6 +828,7 @@ int main(void) {
     RUN(checkpoint_round_trips_the_mode);
     RUN(checkpoint_keeps_the_port_latches);
     RUN(checkpoint_latches_out_of_range_are_contained);
+    RUN(checkpoint_keeps_the_hidden_dac);
     RUN(framebuffer_base_is_bar0_plus_the_start);
     RUN(framebuffer_base_is_the_scanout_start);
     return 0;

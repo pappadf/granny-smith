@@ -190,6 +190,19 @@ void pci_deassert_irq(struct pci_device *dev) {
 // The engine consults its bridge's byte-lane mode before every host access;
 // the mock bus here is a plain big-endian one, so lanes are never reversed.
 struct pci_bus;
+// A chip on a bus masters it through these; the mock chip has no bus
+// (s->dev NULL), so they are never reached.
+uint32_t pci_dma_read(struct pci_device *dev, uint32_t phys, void *buf, uint32_t len);
+uint32_t pci_dma_read(struct pci_device *dev, uint32_t phys, void *buf, uint32_t len) {
+    (void)dev, (void)phys, (void)buf;
+    return len;
+}
+uint32_t pci_dma_write(struct pci_device *dev, uint32_t phys, const void *buf, uint32_t len);
+uint32_t pci_dma_write(struct pci_device *dev, uint32_t phys, const void *buf, uint32_t len) {
+    (void)dev, (void)phys, (void)buf;
+    return len;
+}
+
 bool pci_bus_lane_reverse(const struct pci_bus *bus);
 bool pci_bus_lane_reverse(const struct pci_bus *bus) {
     (void)bus;
@@ -572,8 +585,9 @@ TEST(test_block_move_sfbr) {
 }
 
 // NEGATIVE: the script asks for a phase the target is not presenting.  The
-// instruction must NOT execute, DSP must point AT it (not past it) so the
-// driver can resume, and the cause is SIST0's MA bit.
+// instruction must NOT execute, DSP stays at the NEXT instruction as the
+// fetch left it (a driver finds the Block Move at DSP - 8), and the cause is
+// SIST0's MA bit.
 TEST(test_block_move_phase_mismatch) {
     setup();
     put_insn_word(0x1000, IO_SELECT(3, 0));
@@ -584,7 +598,7 @@ TEST(test_block_move_phase_mismatch) {
 
     run_at(0x1000);
 
-    ASSERT_EQ_INT((int)reg32(SYM825_DSP), 0x1008); // rewound to the instruction
+    ASSERT_EQ_INT((int)reg32(SYM825_DSP), 0x1010); // past the instruction, as fetched
     ASSERT_TRUE(s_c->reg[SYM825_SIST0] & SYM825_SIST0_MA);
     ASSERT_EQ_INT(s_mem[0x3000], 0xEE); // nothing moved
     ASSERT_EQ_INT((int)reg32(SYM825_DBC) & 0x00FFFFFF, 4); // the count it wanted
@@ -716,7 +730,7 @@ TEST(test_io_set_clear) {
     put_insn_word(0x1008, TC(3, 0));
     put_insn_word(0x100C, 0);
     run_at(0x1000);
-    ASSERT_TRUE(s_c->reg[SYM825_SCNTL1] & 0x04u);
+    ASSERT_TRUE(s_c->carry);
     ASSERT_TRUE(s_c->reg[SYM825_SOCL] & 0x08u);
 
     // The program above ended on INT, which latches DSTAT[SIR].  A fatal cause
@@ -726,7 +740,7 @@ TEST(test_io_set_clear) {
 
     put_insn_word(0x1000, IO_CLEAR(IO_BIT_CARRY | IO_BIT_ATN));
     run_at(0x1000);
-    ASSERT_TRUE(!(s_c->reg[SYM825_SCNTL1] & 0x04u));
+    ASSERT_TRUE(!s_c->carry);
     ASSERT_TRUE(!(s_c->reg[SYM825_SOCL] & 0x08u));
 }
 
@@ -864,7 +878,7 @@ TEST(test_read_write_alu) {
     put_insn_word(0x1014, 0);
     run_at(0x1000);
     ASSERT_EQ_INT(s_c->reg[SYM825_SCRATCHA], 0x10);
-    ASSERT_TRUE(s_c->reg[SYM825_SCNTL1] & 0x04u); // carry set
+    ASSERT_TRUE(s_c->carry); // carry set
 
     // Shift left THROUGH the carry, which is the documented behaviour.  Service
     // the previous program's INT first -- a fatal cause holds the engine until
@@ -998,13 +1012,22 @@ TEST(test_transfer_control_conditions) {
 
     // Carry test.
     setup();
-    s_c->reg[SYM825_SCNTL1] |= 0x04u;
+    s_c->carry = 1;
     put_insn_word(0x1000, TC(0, TC_CARRY | TC_IF_TRUE));
     put_insn_word(0x1004, 0x1800);
     put_insn_word(0x1800, TC(3, 0));
     put_insn_word(0x1804, 0x66666666u);
     run_at(0x1000);
     ASSERT_EQ_INT((int)reg32(SYM825_DSPS), 0x66666666);
+    // The carry is the ALU's own bit: SCNTL1 bit 2 (AESP) is not it.
+    ASSERT_TRUE(!(s_c->reg[SYM825_SCNTL1] & 0x04u));
+
+    // A carry test together with a compare is an illegal instruction.
+    setup();
+    put_insn_word(0x1000, TC(0, TC_CARRY | TC_CMP_DATA | TC_IF_TRUE));
+    put_insn_word(0x1004, 0x1800);
+    run_at(0x1000);
+    ASSERT_TRUE(take_dstat() & SYM825_DSTAT_IID);
 }
 
 // Interrupt-on-the-fly does NOT halt the processor: it sets its own ISTAT
@@ -1534,7 +1557,53 @@ TEST(test_check_facts_and_queue_invariant) {
     s_c->start_pending = false;
 }
 
+// The host's side of the register file: GPCNTL's reset value and polarity,
+// ISTAT's read-only bits, SRST held until cleared, DMODE's manual start.
+TEST(test_host_register_semantics) {
+    setup();
+    // GPCNTL powers up $0F: GPIO[3:0] are inputs and read the strap, whatever
+    // the latch holds; a cleared bit makes the pin an output, read from the latch.
+    ASSERT_EQ_INT(s_c->reg[SYM825_GPCNTL], 0x0F);
+    s_c->gpio_strap = 0x01u;
+    sym53c8xx_reg_write(s_c, SYM825_GPREG, 0x00, false);
+    ASSERT_EQ_INT(sym53c8xx_reg_read(s_c, SYM825_GPREG) & 1, 1);
+    sym53c8xx_reg_write(s_c, SYM825_GPCNTL, 0x0E, false);
+    ASSERT_EQ_INT(sym53c8xx_reg_read(s_c, SYM825_GPREG) & 1, 0);
+    // The documented reset values.
+    ASSERT_EQ_INT(s_c->reg[SYM825_SCNTL0], 0xC0);
+    ASSERT_EQ_INT(s_c->reg[SYM825_MACNTL] & 0xF0, 0x60);
+
+    // A doorbell write does not disconnect: CON is the chip's.
+    s_c->reg[SYM825_ISTAT] = SYM825_ISTAT_CON;
+    sym53c8xx_reg_write(s_c, SYM825_ISTAT, SYM825_ISTAT_SIGP, false);
+    ASSERT_TRUE(s_c->reg[SYM825_ISTAT] & SYM825_ISTAT_CON);
+    ASSERT_TRUE(s_c->reg[SYM825_ISTAT] & SYM825_ISTAT_SIGP);
+
+    // SRST is not self-clearing, and the chip will not run while it is set.
+    sym53c8xx_reg_write(s_c, SYM825_ISTAT, SYM825_ISTAT_SRST, false);
+    ASSERT_TRUE(s_c->reg[SYM825_ISTAT] & SYM825_ISTAT_SRST);
+    put_insn_word(0x1000, TC(3, 0));
+    put_insn_word(0x1004, 0x77777777u);
+    run_at(0x1000);
+    ASSERT_TRUE(!(take_dstat() & SYM825_DSTAT_SIR));
+    sym53c8xx_reg_write(s_c, SYM825_ISTAT, 0, false);
+    run_at(0x1000);
+    ASSERT_TRUE(take_dstat() & SYM825_DSTAT_SIR);
+
+    // Manual start: writing DSP does not start SCRIPTS, DCNTL.STD does.
+    setup();
+    put_insn_word(0x1000, TC(3, 0));
+    put_insn_word(0x1004, 0x77777777u);
+    sym53c8xx_reg_write(s_c, SYM825_DMODE, SYM825_DMODE_MAN, false);
+    for (int b = 0; b < 4; b++)
+        sym53c8xx_reg_write(s_c, SYM825_DSP + (uint32_t)b, (uint8_t)(0x1000u >> (8 * b)), false);
+    ASSERT_TRUE(!(take_dstat() & SYM825_DSTAT_SIR));
+    sym53c8xx_reg_write(s_c, SYM825_DCNTL, SYM825_DCNTL_STD, false);
+    ASSERT_TRUE(take_dstat() & SYM825_DSTAT_SIR);
+}
+
 int main(void) {
+    RUN(test_host_register_semantics);
     RUN(test_check_facts_and_queue_invariant);
     RUN(test_block_move_full_command);
     RUN(test_io_wait_disconnect_is_not_unexpected);
