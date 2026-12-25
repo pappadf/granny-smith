@@ -311,31 +311,42 @@ performs the hardware bring-up**. The `HWInit` component of the ROM is not hardw
 initialisation on this platform — it is a diagnostics object (POST) whose symbol table names
 `.POST`, `.L2DataCacheTest` and `.SerialTestManager` and whose entire hardware surface is the
 NVRAM log port, the Hammerhead identifier and L2 registers, and the BoxID bit-8 factory-test
-strap [4]. Everything else — probing the bridges and Grand Central, sizing memory, assigning
-PCI BARs, building the device tree, formatting NVRAM — is Open Firmware's work.
+strap [4]. Apart from the boot program's memory-timing and L2 set-up (step 3 below), everything
+else — probing the bridges and Grand Central, sizing memory, assigning PCI BARs, building the
+device tree, formatting NVRAM — is Open Firmware's work.
 
-The sequence, as established by the ROM's own code and configuration record [4]:
+The sequence, as established by the ROM's own code and by tracing a boot [4] (*observed*; a
+second boot with NVRAM kept takes the same order):
 
-1. **Reset.** The processor fetches its hardware-reset vector at `$FFF00100` — inside the ROM
-   decode, at image offset +$300100. The first instructions stash the exception state and branch
-   into the NanoKernel.
-2. **NanoKernel.** From the ROM's configuration record the kernel builds the initial BATs and
-   page table (§3.5), finds the interrupt-controller address and the external-interrupt handler
-   kind (`2` — the TNT handler, as against `1` for the first generation and `0` generic), and
-   establishes the kernel, emulator and dispatch data pages.
-3. **Open Firmware** (mapped at `$FF800000` logical, running from physical `$00400000`). It
-   reads the identity registers (§2.6), sizes memory through Hammerhead, probes the Bandit
-   bridges and Grand Central, builds the device tree, assigns the PCI devices' addresses, sets up
-   the `aliases`, `options` and `chosen` nodes, and manages the NVRAM environment. On a blank or
-   corrupted nonvolatile store it reformats the store and clears the Mac OS PRAM partition before
-   the OS ever reads it (*observed* on cold boots from zeroed NVRAM [4]).
-4. **POST** runs and logs its results into NVRAM through Grand Central's bank-select and data
-   apertures [4]; [grand-central.md](grand-central.md) §2.6.
-5. **`boot /AAPL,ROM`** — the default `boot-command`, present verbatim in the firmware [4] —
-   loads the Mac OS boot path out of the ROM itself rather than an external device, and hands the
-   PowerPC to the 68k emulator running the Toolbox half of the image. From there the classic
-   Macintosh startup proceeds: low-memory setup, product/decoder selection (§3.6), driver
-   loading, and the Start Manager's boot-device search.
+1. **Reset and the boot program.** The processor fetches its hardware-reset vector at `$FFF00100`
+   — inside the ROM decode, at image offset +$300100 — and runs the **boot program** in the
+   exception-table component.
+2. **POST.** The boot program calls the diagnostics object through a `blrl` at `$FFF04C48`,
+   entering it at `$FFF2003C` (the configuration record's HWInit offset plus `$3C`); a non-zero
+   return takes the failure branch to `$FFF03D44`. POST logs its results into NVRAM through Grand
+   Central's bank-select and data apertures ([grand-central.md](grand-central.md) §2.6), and on a
+   store that already carries its log signature it tests the BoxID bit-8 strap (§2.6).
+3. **Boot program: Hammerhead timing and L2.** Back in the boot program, the Hammerhead set-up
+   routine at `$FFF03FD4` programs the memory-timing registers from the bus-speed strap, and the
+   L2 bring-up at `$FFF03BD4` enables the cache if one is present
+   ([hammerhead.md](hammerhead.md) §2.4, §4.4).
+4. **Open Firmware.** Entered at `$FFF3003C` through a `blrl` at `$FFF04C7C` (about 1.6 M
+   instructions into the boot), then relocated to `$FF800000` logical, running from physical
+   `$00400000`. It reads the identity registers again (§2.6), probes the Bandit bridges and Grand
+   Central, builds the device tree, assigns the PCI devices' addresses, sets up the `aliases`,
+   `options` and `chosen` nodes, and manages the NVRAM environment. On a blank or corrupted
+   nonvolatile store it reformats the store and clears the Mac OS PRAM partition before the OS
+   ever reads it (*observed* on cold boots from zeroed NVRAM [4]).
+5. **NanoKernel.** **`boot /AAPL,ROM`** — the default `boot-command`, present verbatim in the
+   firmware [4] — loads the Mac OS boot path out of the ROM itself, and Open Firmware enters the
+   NanoKernel at `$FFF10000` (about 158 M instructions in). From the ROM's configuration record
+   the kernel builds the initial BATs and page table (§3.5), finds the interrupt-controller
+   address and the external-interrupt handler kind (`2` — the TNT handler, as against `1` for the
+   first generation and `0` generic), and establishes the kernel, emulator and dispatch data
+   pages.
+6. **The 68k emulator** runs the Toolbox half of the image, and the classic Macintosh startup
+   proceeds: low-memory setup, product/decoder selection (§3.6), driver loading, and the Start
+   Manager's boot-device search.
 
 Two family-level boot behaviours are worth recording because guests depend on them. The start-up
 device search honours the PRAM default boot device first and only falls back to a full walk of
@@ -372,7 +383,7 @@ offsets inside the Grand Central window are enumerated in §4 and
 | $80000000 – $8FFFFFFF | 256 MB | PCI memory space behind Bandit 1 |
 | $90000000 – $9FFFFFFF | 256 MB | PCI memory space behind Chaos (the display bus) |
 | $F0000000 – $F0FFFFFF | 16 MB | Chaos VCI bridge slice (config port at its base) |
-| $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space: Control registers, RaDACal, the VRAM aperture |
+| $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space — contents on a TNT board not established (§7 item 11); Platinum's frame buffer on the 7200. Control's registers and VRAM are at firmware-assigned BARs in `$90000000` ([bandit.md](bandit.md) §3.10), RaDACal at Grand Central `+$1B000` |
 | $F2000000 – $F2FFFFFF | 16 MB | Bandit 1 bridge slice, including its configuration ports |
 | $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI memory pass-through window — **Grand Central at its base** |
 | $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (9500 only) |
@@ -411,8 +422,9 @@ by the `ranges` property of a real 9500's bridge node [8] §"The PCI Bus" pp. 6�
 Bandit 2's slice mirrors Bandit 1's exactly at $F4000000 [4], [8]. The one-to-one pass-through
 window is why Grand Central and every legacy cell have physical addresses inside the $F3 segment:
 the 68k decoder table reaches them all as `$F3000000 + aperture` [4]. Chaos's slice is the same
-idea for the display bus, with its own configuration ports and a device space at $F1000000 [4];
-[bandit.md](bandit.md) §3.10.
+idea for the display bus, with its own configuration ports [4]; the devices behind it are reached
+through BARs the firmware assigns in the `$90000000` segment, not through $F1000000
+([bandit.md](bandit.md) §3.10).
 
 ### 3.3 PCI memory space
 
@@ -509,8 +521,8 @@ file and behaviour. Every part number in this table comes from the ROM's device 
 | Bandit 1 — PCI host bridge | 343S1126 | `bandit@F2000000`, alias `pci1` | $F2000000 | [bandit.md](bandit.md) |
 | Bandit 2 — PCI host bridge (9500 only) | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
 | Chaos — display-bus (VCI) bridge | 343S1155 | `chaos@F0000000`, alias `vci0` | $F0000000 | [bandit.md](bandit.md) §3.10 |
-| Control — display controller | 343S1154 | `control` | Chaos device space, $F1000000 | [bandit.md](bandit.md) §3.10 |
-| RaDACal — RAMDAC / video timing | — | in the Control node | Chaos device space | [bandit.md](bandit.md) §3.10 |
+| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [bandit.md](bandit.md) §3.10 |
+| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [grand-central.md](grand-central.md) §2.5; [bandit.md](bandit.md) §3.10 |
 | Plan B — video-input DBDMA engine | 343S1138 | `planb`, `device_type "video-in"` | — | [dbdma.md](dbdma.md) §1.2 |
 | Sixty6 — RGB-to-YUV convolver | 343S1168 | `sixty6` | Grand Central +$1C000 | — (AV, §6.2) |
 | Grand Central — I/O controller, interrupt collector, DBDMA host | 343S1125 | `gc`, `device_type "dbdma"` | $F3000000 | [grand-central.md](grand-central.md) |

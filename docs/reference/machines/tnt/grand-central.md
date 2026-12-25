@@ -584,7 +584,7 @@ DB DMA architecture" [3] §2.2.1 p. 5) applied on top:
 Two behaviors are pinned by the firmware's own use rather than by any prose. First, **a channel parks *on* its STOP
 descriptor**: after Open Firmware's boot program ends in STOP, the channel sits with CommandPtrLo still pointing at the
 STOP, run still set and active clear [5] (*observed*; §4.6). Second, **command descriptors are fetched through the full
-physical map**: the firmware's own boot-beep program and its sample data live in the ROM at `$FFE00090`-class addresses,
+physical map**: the firmware's own boot-beep program and its sample data live in the ROM at `$FFE00060`-class addresses,
 and the engine fetches them there [5] (*observed*) — there is no RAM-only path in the descriptor fetch.
 
 The `i` modifier is how a channel signals completion: an interrupt is requested at command completion per the `i` field,
@@ -731,21 +731,21 @@ handler at the level its source number implies [5]. In operation:
 ### 4.6 A worked example: the firmware boot beep
 
 The clearest single demonstration of the DMA engine is the beep Open Firmware plays at every cold boot. Its channel
-program is built into the ROM image itself, at ROM logical `$FFE00090`, and decodes as [5] (*observed* on the shipping
+program is built into the ROM image itself, at ROM logical `$FFE00060`–`$FFE0009F`, and decodes as [5] (*observed* on the shipping
 firmware's boot path):
 
 ```
-$FFE00090:  OUTPUT_MORE   key STREAM0, reqCount $8000, address $FFE200A0
-$FFE000A0:  OUTPUT_MORE   key STREAM0, reqCount $8000, address $FFE280A0
-$FFE000B0:  OUTPUT_LAST   key STREAM0, reqCount $2B60, address $FFE300A0
-$FFE000C0:  STOP
+$FFE00060:  OUTPUT_MORE   key STREAM0, reqCount $8000, address $FFE200A0
+$FFE00070:  OUTPUT_MORE   key STREAM0, reqCount $8000, address $FFE280A0
+$FFE00080:  OUTPUT_LAST   key STREAM0, reqCount $2B60, address $FFE300A0
+$FFE00090:  STOP
 ```
 
 Three OUTPUTs moving 76,640 sample bytes out of ROM, then STOP — meaningful only under the §2.4 command encoding, and
 (note the addresses) fetched and read by the engine from ROM physical space. The firmware loads channel 8's CommandPtrLo
 with the program's address, starts it with a single ChannelControl write of `$F0008000` (mask run|pause|flush|wake,
 value run), and polls the channel to completion; the boot does not proceed until the channel completes [5]. Afterwards
-the channel sits parked *on* the STOP descriptor — CommandPtrLo unchanged, run still set, active clear (§3.6) — which is
+the channel sits parked *on* the STOP descriptor — CommandPtrLo `$FFE00090`, run still set, active clear (§3.6) — which is
 the state the Mac OS sound driver later finds and (apparently) writes over (§4.5).
 
 ## 5. Quirks & errata
@@ -888,7 +888,7 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
    Catalyst variants); the HWInit/POST blob (BoxID read with `lwbrx`, bit-8 test, NVRAM logging through `+$1D000`/
    `+$1F000`); the `InterruptTreeTNT` native library and its level-tree symbol set; the native sound driver's channel-8
    literals; the System 7.6-era Control video driver's Grand Central mask writes (source 26) alongside its video
-   interrupt-enable dance; the boot-beep DBDMA program and its ROM-resident descriptors at `$FFE00090` with the
+   interrupt-enable dance; the boot-beep DBDMA program and its ROM-resident descriptors at `$FFE00060`–`$FFE0009F` with the
    `$F0008000` channel-start write; the XPRam trap path's 16-bit byte-swapped bank-select write.
 6. Apple Computer, Inc., SuperMario Macintosh ROM project source snapshot, internal, dated 1994-02-09 — <!-- lint-allow: SuperMario -->
    `Internal/Asm/GrandCentralPriv.a` (the prototype Grand Central equates: interrupt-register offsets `+$20/24/28/2C`,

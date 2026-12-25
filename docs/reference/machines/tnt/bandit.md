@@ -322,8 +322,10 @@ shipped Mac OS sets it, and whether the bit is clear at power-on or cleared by O
 not established. Second, the byte-order control is documented as a read/write bit that *enables*
 big-endian mode [9], and the platform's contract is that "The PowerPC microprocessor and the PCI
 host bridges are set for big-endian addressing when running a big-endian operating system such as
-Mac OS" [3] p. 61 — the configuration the machines actually run in. Nothing else about the
-power-on image of the header, the address port or the special-cycle port is attested.
+Mac OS" [3] p. 61 — the configuration the machines actually run in. Bit 0 is **set at power-on**:
+the 2.26NT firmware reads it back and clears it (`... 0fe and ...`) when it enters a little-endian
+client, and nothing earlier sets it [11] (*observed*). Nothing else about the power-on image of the
+header, the address port or the special-cycle port is attested.
 
 ## 3. Behaviour
 
@@ -489,6 +491,14 @@ makes the PCI book send drivers to the PowerPC byte-reversed load and store inst
 themselves are exempt: "the Macintosh system always transfers addresses as unbroken 32-bit
 quantities" [3] p. 61. The bridge's own mode bit is the MkLinux-documented `PCI_MS_BYTESWAP`
 ("Enable Big Endian mode", read/write) in mode select [9] (§2.6).
+
+With the bit **clear** the bridge reverses its eight byte lanes for everything it forwards: the
+pass-through Grand Central window, the PCI memory and I/O windows, bus-master DMA on its way to host
+memory, and its own configuration address and data ports. That reversal cancels the 604's
+little-endian address munge, so a little-endian client reaches every PCI-side device with plain
+loads and stores. Apple's 2.26NT firmware relies on it: it clears the bit when it enters Windows NT,
+then stores a natural one-hot configuration address with the byte-flipping store, which flips only
+in big-endian mode, and keeps its serial console across the little-endian reboot [11] (*observed*).
 
 Two consequences for driver writers, both from the PCI book: data in "PCI control, status, and
 configuration registers for PCI video cards on Power Macintosh computers must be in little-endian
@@ -984,3 +994,4 @@ register before any of this runs [5].
    `powermac_is_coherent()`; `MPPlugIn.h` for the Hammerhead multiprocessor registers covering
    the Power Macintosh 9500/MP and the Apple Network Server.
 10. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and fails unless the vendor field is Apple's `$106B`.
+11. Apple Computer, Inc., Power Macintosh Open Firmware 2.26NT (the Windows NT boot firmware for the 9500 class) — the little-endian client entry path, which clears mode-select bit 0 (`cdata xb@ 0fe and cdata xb!`) and keeps its serial console across the mandatory little-endian reboot (*observed*).
