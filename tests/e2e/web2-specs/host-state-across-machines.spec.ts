@@ -93,18 +93,22 @@ test("?speed= reaches the core before a machine, and the machine runs under it",
 
 // Without ?speed= the page starts in the pacing the next machine gets --
 // Faster -- rather than the core's paced default: Home used to show Real
-// and the machine then started in Faster (E8-12).
-test("before the first machine the pacing is the one a machine starts in", async ({
-  page,
-}) => {
-  test.setTimeout(3 * 60 * 1000);
-  await gotoWeb2(page);
-  await expect
-    .poll(async () => enumAt(page, "pacing.mode"), { timeout: 30_000 })
-    .toBe("accelerated");
-  await stageOpfsFile(page, ROM_OPFS, ROM);
-  await boot(page, "se30");
-  expect(await enumAt(page, "machine.scheduler.mode")).toBe("accelerated");
+// and the machine then started in Faster (E8-12).  No ?speed= here: the
+// fixture's turbo would be a choice.
+test.describe("no ?speed=", () => {
+  test.use({ gsSpeed: null });
+  test("before the first machine the pacing is the one a machine starts in", async ({
+    page,
+  }) => {
+    test.setTimeout(3 * 60 * 1000);
+    await gotoWeb2(page);
+    await expect
+      .poll(async () => enumAt(page, "pacing.mode"), { timeout: 30_000 })
+      .toBe("accelerated");
+    await stageOpfsFile(page, ROM_OPFS, ROM);
+    await boot(page, "se30");
+    expect(await enumAt(page, "machine.scheduler.mode")).toBe("accelerated");
+  });
 });
 
 test("the screen follows each machine the page builds", async ({ page }) => {
