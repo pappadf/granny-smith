@@ -11,13 +11,32 @@
 
 #include <stdio.h>
 
-void slot_irq_source(via_t *via2, uint8_t *mask, int pa_bit, bool active) {
+void slot_irq_init(slot_irq_t *s) {
+    s->mask = 0;
+    for (int i = 0; i < 7; i++)
+        s->pin[i] = (line_t){.level = true, .idle = true};
+    s->irq = (line_t){.level = true, .idle = true};
+}
+
+void slot_irq_connect(slot_irq_t *s, via_t *via2) {
+    for (int i = 0; i < 7; i++)
+        via_connect_pin(&s->pin[i], via2, 0, i);
+    via_connect_ctl(&s->irq, via2, 0, 0);
+}
+
+void slot_irq_source(slot_irq_t *s, int pa_bit, bool active) {
     if (pa_bit < 0 || pa_bit > 6)
         return;
     uint8_t bit = (uint8_t)(1u << pa_bit);
-    *mask = active ? (*mask | bit) : (*mask & (uint8_t)~bit);
-    via_input(via2, /*port A*/ 0, pa_bit, active ? 0 : 1); // active-low line
-    via_input_c(via2, /*CA1*/ 0, 0, *mask ? 0 : 1); // /SLOTIRQ = OR of sources
+    s->mask = active ? (s->mask | bit) : (s->mask & (uint8_t)~bit);
+    line_set(&s->pin[pa_bit], !active); // active-low line
+    line_set(&s->irq, s->mask == 0); // /SLOTIRQ = OR of sources
+}
+
+void slot_irq_loaded(slot_irq_t *s) {
+    for (int i = 0; i < 7; i++)
+        line_restore(&s->pin[i], !(s->mask & (1u << i)));
+    line_restore(&s->irq, s->mask == 0);
 }
 
 uint8_t slot_irq_mask_from_via(const via_t *via2) {

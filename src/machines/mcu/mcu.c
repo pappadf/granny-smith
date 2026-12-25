@@ -326,7 +326,7 @@ const board_io_range_t mcu_q900_io_ranges[] = {
 #define MCU_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
     CP_FIELD(OP, cp, (st)->orwell_cfg);                                                                                \
     CP_ARRAY(OP, cp, (st)->bank_start);                                                                                \
-    CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
+    CP_FIELD(OP, cp, (st)->q.slot.mask);                                                                               \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_FIELD(OP, cp, (st)->scc_irq_or);                                                                                \
     CP_FIELD(OP, cp, (st)->scsi_irq_or)

@@ -45,6 +45,26 @@ static void glue_scsi_drq(void *rx, bool level) {
     via_input_c((via_t *)rx, 0, 1, !level);
 }
 
+// Split an installed RAM total into the GLUE's two SIMM banks: each holds 1,
+// 4, 16 or 64 MB (four equal SIMMs), and bank A the larger.  A total that is
+// no such pair is presented as one bank.
+static void glue_split_ram_banks(uint32_t total, uint32_t *bank_a, uint32_t *bank_b) {
+    static const uint32_t legal[] = {64u << 20, 16u << 20, 4u << 20, 1u << 20}; // descending
+    for (size_t i = 0; i < sizeof legal / sizeof legal[0]; i++) {
+        if (legal[i] > total)
+            continue;
+        uint32_t rem = total - legal[i];
+        for (size_t j = i; j < sizeof legal / sizeof legal[0]; j++)
+            if (rem == 0 || rem == legal[j]) {
+                *bank_a = legal[i];
+                *bank_b = rem;
+                return;
+            }
+    }
+    *bank_a = total;
+    *bank_b = 0;
+}
+
 // The GLUE family's memory layout — RAM, ROM and the I/O dispatcher.
 //
 // The SE/30, IIcx and IIx are one motherboard design with one GLUE, so this
@@ -66,20 +86,28 @@ void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc) {
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
     uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size); // ROM follows RAM in the flat buffer
 
-    // --- RAM, with the SIMM address-line wrap the ROM's test depends on ---
+    // --- RAM: the two SIMM banks as the GLUE decodes them ---
     //
-    // SIMMs ignore address bits above their capacity, so the byte at
-    // <ram_size> is the same cell as the byte at 0.  The ROM's
-    // ram_address_test writes to the top-of-RAM address and checks whether the
-    // pattern appears at a lower alias; without the mirror the write falls
-    // into unmapped space and the test reports a spurious address-bus error.
-    //
-    // Its table has two kinds of row: "BMI" rows (alias = $FFFFFFFF) that
-    // expect NO aliasing, and non-BMI rows that expect the wrap.  BMI rows are
-    // 1, 4 and 16 MB; every other total (2, 5, 8, 32, 64 …) expects the wrap,
-    // so those get one extra mirror.
-    bool standard_bank = (ram_size == 1 * 1024 * 1024 || ram_size == 4 * 1024 * 1024 || ram_size == 16 * 1024 * 1024);
-    memory_claim_host(cfg->memory_map, 0, standard_bank ? ram_size : 2 * ram_size, ram_base, ram_size, true, 1, "RAM");
+    // A bank is four SIMMs of one size, so a populated bank holds 1, 4, 16
+    // or 64 MB, and the larger SIMMs go in bank A (Guide 2e, ch. 5).  The
+    // RAM-size bits the ROM programs into VIA2 PA6-PA7 give bank A's size,
+    // and "determine the physical address at which the GLUE IC stops
+    // selecting bank A and starts selecting bank B" (ch. 4, Table 4-10): bank
+    // A decodes [0, A) and bank B [A, 2A), each mirroring its own SIMMs
+    // within its window.  The model fixes that window at bank A's installed
+    // size, the value the ROM programs once it has sized the RAM; it does
+    // not follow the bits while the ROM sizes.  With bank B populated the
+    // two-bank pattern repeats once more above 2A -- the wrap the ROM's
+    // address test expects of every two-bank total (2, 5, 8, 32, 128 MB);
+    // with bank B empty nothing answers above bank A, as that test expects
+    // of 1, 4, 16 and 64 MB.
+    uint32_t bank_a, bank_b;
+    glue_split_ram_banks(ram_size, &bank_a, &bank_b);
+    for (uint32_t base = 0; base < (bank_b ? 4 * bank_a : bank_a); base += 2 * bank_a) {
+        memory_claim_host(cfg->memory_map, base, bank_a, ram_base, bank_a, true, 1, "RAM bank A");
+        if (bank_b)
+            memory_claim_host(cfg->memory_map, base + bank_a, bank_a, ram_base + bank_a, bank_b, true, 1, "RAM bank B");
+    }
 
     // --- ROM, mirrored across the board's window (read-only) ---
     if (rom_size > 0)
@@ -122,7 +150,7 @@ void glue_via2_pb_power(void *context, uint8_t level, uint8_t changed) {
 // restore re-derives none of them from a VIA.
 #define GLUE_BOARD_CP_FIELDS(OP, cp, st)                                                                               \
     CP_FIELD(OP, cp, (st)->overlay.armed);                                                                             \
-    CP_FIELD(OP, cp, (st)->slot_pa_mask);                                                                              \
+    CP_FIELD(OP, cp, (st)->slot.mask);                                                                                 \
     CP_FIELD(OP, cp, (st)->soft_power_armed)
 
 // Save the board's block (glue_board_load reads the same fields).
@@ -137,9 +165,10 @@ static void glue_board_load(void *self, checkpoint_t *cp) {
     glue_state_t *st = self;
     bool armed = true;
     CP_FIELD(system_read_checkpoint_data, cp, armed);
-    CP_FIELD(system_read_checkpoint_data, cp, st->slot_pa_mask);
+    CP_FIELD(system_read_checkpoint_data, cp, st->slot.mask);
     CP_FIELD(system_read_checkpoint_data, cp, st->soft_power_armed);
     m68k_board_overlay_loaded(&st->overlay, armed);
+    slot_irq_loaded(&st->slot);
 }
 
 // The board's share of its /RESET net: VIA1 goes back to power-on and pulls
@@ -213,6 +242,7 @@ static void *glue_board_construct(struct object *self, const void *params, confi
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
         return NULL;
     }
+    slot_irq_init(&st->slot);
     st->cfg = cfg;
     st->board_object = self;
     st->amu = machine_built_child(cfg, self, "amu");
@@ -332,7 +362,8 @@ static void glue_connect(struct object *self, config_t *cfg) {
     line_connect(asc_irq(st->asc), via_ctl_in_low, via_ctl(st->core.via2, 1, 0), NULL);
     machine_connect_rtc_via1(st->core.rtc, st->core.via1);
     machine_connect_adb_via1(st->adb, st->core.via1);
-    st->slot_check = (slot_irq_check_t){.via2 = &st->core.via2, .mask = &st->slot_pa_mask};
+    slot_irq_connect(&st->slot, st->core.via2);
+    st->slot_check = (slot_irq_check_t){.via2 = &st->core.via2, .mask = &st->slot.mask};
     consistency_add_check(cfg, slot_irq_consistent, &st->slot_check, "GLUE /SLOTIRQ mask vs VIA2 port A");
     card_slots_connect_irq(cfg, glue_nubus_slot_irq, st); // the slots' /NMRQ lines
     pulse_connect(scheduler_frame(cfg->scheduler), glue_vbl, st); // the frame tick
@@ -350,7 +381,7 @@ static void glue_connect(struct object *self, config_t *cfg) {
 // built-in video is the same shape.  A bus that cannot see every contributor
 // cannot compute the edge.  The OR itself is shared with the MCU (slot_irq.h).
 void glue_slot_irq_source(glue_state_t *st, int pa_bit, bool active) {
-    slot_irq_source(st->core.via2, &st->slot_pa_mask, pa_bit, active);
+    slot_irq_source(&st->slot, pa_bit, active);
 }
 
 static inline const glue_board_t *glue_board(config_t *cfg) {

@@ -269,9 +269,7 @@ void quadra040_board_init(quadra040_t *q, config_t *cfg, const m68k_board_desc_t
     q->common = common;
     q->mac_prom = mac_prom;
     q->map_ram = map_ram;
-    for (int i = 0; i < 7; i++)
-        q->slot_pin[i] = (line_t){.level = true, .idle = true};
-    q->slot_irq = (line_t){.level = true, .idle = true};
+    slot_irq_init(&q->slot);
     // The island's table; the devices on it are bound when the family
     // connects them.  The 256 KiB island at $50000000: the published map
     // repeats it through $53FFFFFF, and the mirror mask folds accesses.
@@ -293,9 +291,7 @@ void quadra040_board_loaded(quadra040_t *q, bool armed) {
     m68k_board_overlay_loaded(&q->overlay, armed);
     if (!armed)
         q->map_ram(q);
-    for (int i = 0; i < 7; i++)
-        line_restore(&q->slot_pin[i], !(q->slot_pa_mask & (1u << i)));
-    line_restore(&q->slot_irq, q->slot_pa_mask == 0);
+    slot_irq_loaded(&q->slot);
 }
 
 // Built-in video interrupt -> VIA2 PA6 (active-low) through the /SLOTIRQ
@@ -356,10 +352,8 @@ void quadra040_connect(quadra040_t *q, struct object *machine, const m68k_board_
     line_connect(dafb_irq(q->dafb), quadra040_dafb_irq, q, NULL);
     if (q->yancc)
         line_connect(&q->yancc->err, quadra040_yancc_irq, q, NULL);
-    for (int i = 0; i < 7; i++)
-        via_connect_pin(&q->slot_pin[i], q->core.via2, 0, i);
-    via_connect_ctl(&q->slot_irq, q->core.via2, 0, 0);
-    q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot_pa_mask};
+    slot_irq_connect(&q->slot, q->core.via2);
+    q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot.mask};
     consistency_add_check(cfg, slot_irq_consistent, &q->slot_check, "/SLOTIRQ mask vs VIA2 port A");
 }
 
@@ -435,12 +429,7 @@ static void quadra040_vbl(void *rx, uint32_t word) {
 // (video = PA6, SONIC = PA0, NuBus slots A-E = PA1-PA5).
 
 void quadra040_slot_irq_source(quadra040_t *q, int pa_bit, bool active) {
-    if (pa_bit < 0 || pa_bit > 6)
-        return;
-    uint8_t bit = (uint8_t)(1u << pa_bit);
-    q->slot_pa_mask = active ? (q->slot_pa_mask | bit) : (q->slot_pa_mask & (uint8_t)~bit);
-    line_set(&q->slot_pin[pa_bit], !active); // active-low line
-    line_set(&q->slot_irq, q->slot_pa_mask == 0); // /SLOTIRQ = OR of sources
+    slot_irq_source(&q->slot, pa_bit, active);
 }
 
 // The receiver of the NuBus slots' /NMRQ lines (card_slots_connect_irq): a

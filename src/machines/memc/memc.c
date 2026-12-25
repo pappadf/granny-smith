@@ -457,7 +457,7 @@ static uint32_t memcjr_video_peek32(void *ctx, uint32_t addr) {
 // decode stale, and a dropped overlay's RAM decodes from the loaded banks.
 #define MEMC_PRIVATE_CP_FIELDS(OP, cp, st)                                                                             \
     CP_ARRAY(OP, cp, (st)->memc_regs);                                                                                 \
-    CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
+    CP_FIELD(OP, cp, (st)->q.slot.mask);                                                                               \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_ARRAY(OP, cp, (st)->jr_bank_hi)
 

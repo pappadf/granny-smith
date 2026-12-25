@@ -211,22 +211,24 @@ static void clear_ifr(void) {
 // edge; CA1 rises only when the last one withdraws.
 TEST(test_aggregate_is_the_or_of_every_source) {
     via_t *via = make_via2();
-    uint8_t mask = 0;
-    slot_irq_source(via, &mask, 0, true);
-    ASSERT_EQ_INT(mask, 0x01);
+    slot_irq_t s;
+    slot_irq_init(&s);
+    slot_irq_connect(&s, via);
+    slot_irq_source(&s, 0, true);
+    ASSERT_EQ_INT(s.mask, 0x01);
     ASSERT_EQ_INT(via_port_input(via, 0) & 0x01, 0); // active-low line
     ASSERT_TRUE(ca1_flagged());
     clear_ifr();
-    slot_irq_source(via, &mask, 5, true);
+    slot_irq_source(&s, 5, true);
     ASSERT_TRUE(!ca1_flagged()); // already low: no second edge
-    slot_irq_source(via, &mask, 5, false);
-    slot_irq_source(via, &mask, 5, true);
+    slot_irq_source(&s, 5, false);
+    slot_irq_source(&s, 5, true);
     ASSERT_TRUE(!ca1_flagged()); // PA0 still holds /SLOTIRQ low throughout
-    slot_irq_source(via, &mask, 5, false);
-    slot_irq_source(via, &mask, 0, false);
-    ASSERT_EQ_INT(mask, 0);
+    slot_irq_source(&s, 5, false);
+    slot_irq_source(&s, 0, false);
+    ASSERT_EQ_INT(s.mask, 0);
     ASSERT_EQ_INT(via_port_input(via, 0) & 0x7F, 0x7F);
-    slot_irq_source(via, &mask, 0, true);
+    slot_irq_source(&s, 0, true);
     ASSERT_TRUE(ca1_flagged()); // a fresh assert from idle is an edge again
     via_delete(via);
 }
@@ -234,10 +236,12 @@ TEST(test_aggregate_is_the_or_of_every_source) {
 // A source outside PA0-PA6 changes nothing.
 TEST(test_out_of_range_source_is_ignored) {
     via_t *via = make_via2();
-    uint8_t mask = 0;
-    slot_irq_source(via, &mask, 7, true);
-    slot_irq_source(via, &mask, -1, true);
-    ASSERT_EQ_INT(mask, 0);
+    slot_irq_t s;
+    slot_irq_init(&s);
+    slot_irq_connect(&s, via);
+    slot_irq_source(&s, 7, true);
+    slot_irq_source(&s, -1, true);
+    ASSERT_EQ_INT(s.mask, 0);
     ASSERT_TRUE(!ca1_flagged());
     via_delete(via);
 }
@@ -246,20 +250,22 @@ TEST(test_out_of_range_source_is_ignored) {
 // what the consistency pass asserts after a load: a load re-drives nothing.
 TEST(test_mask_matches_the_via2_pins) {
     via_t *via = make_via2();
-    uint8_t mask = 0;
-    slot_irq_check_t check = {.via2 = &via, .mask = &mask};
+    slot_irq_t s;
+    slot_irq_init(&s);
+    slot_irq_connect(&s, via);
+    slot_irq_check_t check = {.via2 = &via, .mask = &s.mask};
     char why[128];
     ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
-    slot_irq_source(via, &mask, 0, true); // SONIC (PA0)
-    slot_irq_source(via, &mask, 6, true); // DAFB (PA6)
+    slot_irq_source(&s, 0, true); // SONIC (PA0)
+    slot_irq_source(&s, 6, true); // DAFB (PA6)
     ASSERT_EQ_INT(slot_irq_mask_from_via(via), 0x41);
     ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
     uint8_t stale = 0; // a mask that missed a source
     check.mask = &stale;
     ASSERT_TRUE(!slot_irq_consistent(&check, why, sizeof why));
-    slot_irq_source(via, &mask, 0, false);
-    slot_irq_source(via, &mask, 6, false);
-    check.mask = &mask;
+    slot_irq_source(&s, 0, false);
+    slot_irq_source(&s, 6, false);
+    check.mask = &s.mask;
     ASSERT_EQ_INT(slot_irq_mask_from_via(via), 0);
     ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
     via_delete(via);

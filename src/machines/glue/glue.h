@@ -53,7 +53,7 @@ typedef struct glue_state {
     // input of VIA2."  It is a LEVEL, and it can include sources the bus
     // knows nothing about -- which is why the bus's `umbrella_edge` was the
     // wrong abstraction.  Saved with the board (glue_board).
-    uint8_t slot_pa_mask;
+    slot_irq_t slot;
     slot_irq_check_t slot_check; // the consistency pass's view of it (slot_irq.h)
 
     bool soft_power_armed; // VIA2 PB2 soft-power detect (II, IIx, IIcx; unused on the SE/30)
