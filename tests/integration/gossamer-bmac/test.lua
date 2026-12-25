@@ -6,8 +6,11 @@
 --     publishes it as `local-mac-address`: it must be the address the
 --     model's EEPROM holds, and `cell-id` the Rev C cell's $B1.
 -- B2  Receive.  The package's own words, interpreted inside it after
---     `dev enet`: `init-bmac` programs the cell (transceiver interface,
---     FIFOs, filter, receive configuration), `setrxdma` arms one INPUT_LAST
+--     `dev enet`: `reset-enet-heathrow` turns the cell on in Heathrow's
+--     feature control register and pulses its reset (the FCR leaves it off
+--     at the prompt, and an off cell ignores its registers), `init-bmac`
+--     programs the cell (transceiver interface, FIFOs, filter, receive
+--     configuration), `setrxdma` arms one INPUT_LAST
 --     on channel 3, `poll?` reads the descriptor's resCount.  A broadcast
 --     frame offered on the wire must end that descriptor early; poll?
 --     answers its length (60: the frame without FCS or the status
@@ -42,6 +45,9 @@ assert(gs.contains(p, "local-mac-address       00050247 5301"), "B1: local-mac-a
 assert(gs.contains(p, "cell-id                 000000B1"), "B1: cell-id $B1")
 
 -- --- B2: receive ---------------------------------------------------------------
+gos_send("reset-enet-heathrow")
+p = gos_go()
+assert(machine.board.grackle.heathrow.fcr & 0xE0000000 == 0x60000000, "B2: the BMAC cell is enabled and out of reset")
 gos_send("init-bmac")
 p = gos_go()
 gos_send("create fb 600 allot")
