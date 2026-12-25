@@ -75,12 +75,11 @@ static const tnt_board_desc_t ans500_board = {
     // sends it into the ROM's serial diagnostic monitor (`>` on ttya,
     // T/A/Q commands, no timeout) instead of Open Firmware.  A Network
     // Server that boots is a Network Server whose bit 8 reads set.
-    .boxid = 0x0800u | 0x0100u, // BoxId0 = 1, BoxId1 = 0; bit 8 high
-    .hh_id = 0x39000000u, // $39 first byte = the TNT identification path
-    // The ANS ROM is built from the 9500 v2 codebase and takes the 9500
-    // arm of Hammerhead's +$20 selector (bit 30 SET); machine identity
-    // proper comes from the 53C825A probe that sets `?esb`, not from here.
-    .hh_r20 = 0x40000000u,
+    // (ANS_BOARD_COMMON: BoxId0 = 1, BoxId1 = 0, bit 8 high.)  The ANS ROM is
+    // built from the 9500 v2 codebase and takes the 9500 arm of Hammerhead's
+    // +$20 selector (bit 30 SET); machine identity proper comes from the
+    // 53C825A probe that sets `?esb`, not from here.
+    ANS_BOARD_COMMON,
     // "The system clock is provided by the CPU card" and 40-50 MHz is
     // supported (ibid., §6).  The 700/150's 50 MHz is ATTESTED — the
     // machine prints "150 MHz 604, 50 MHz Bus" on its own LCD.  The
@@ -89,43 +88,20 @@ static const tnt_board_desc_t ans500_board = {
     // the 3:1 ratio the 132 MHz card implies; treat it as a fitted
     // constant until the ladder shows which path the ROM takes.
     .bus_hz = 44000000u,
-    .bandit_count = 2,
-    .kind = TNT_BOARD_SHINER,
-    .has_mesh = false, // delta #4: MESH is gone; two 53C825As replace it
-    .has_chaos = true, // the display-bus bridge
-    .has_gbus = true, // delta #6/#9: LCD, board registers, Ethernet PROM
-    .has_parity = true, // delta #7: parity DRAM, and it selects 60 ns timing
+    // Deltas: #4 MESH gone (two 53C825As), #6/#9 the GBUS island (LCD,
+    // board registers, Ethernet PROM), #7 parity DRAM (60 ns timing); no
+    // video bus -- Apple's map marks the Bandit 0 slice not implemented.
     .l2_kb = 512u, // 512 KB cache DIMM (8500-compatible slot)
 };
 
 const hw_profile_t machine_ans500 = {
     .name = "Apple Network Server 500",
     .id = "ans500",
-
-    .cpu_model = CPU_MODEL_PPC604,
     .freq = 132000000, // 132 MHz 604 processor card
-    .mmu_kind = MMU_PPC_604,
-
-    .address_bits = 32,
-    .ram_default = 0x4000000, // 64 MB (a typical well-equipped machine)
-    .ram_max = 0x20000000, // 512 MB — the ROM's decode ceiling, not the chipset's
-    .rom_size = 0x400000, // 4 MB ($962F6C13 production / $49B2BE8F prototype)
-
     // Eight DIMM slots in four interleaved bank pairs, 512 MB the ROM's
-    // decode ceiling (tnt.c, ans_ram_options_kb)
-    .ram_options = ans_ram_options_kb,
-    .floppy_slots = mac_floppy_slots_1hd,
-    .floppy_path = "machine.board.pci_bridge[0].gc.floppy",
+    // decode ceiling, not the chipset's (tnt.c, ans_ram_options_kb)
+    ANS_PROFILE_COMMON,
     .storage = ans500_storage,
-    .default_storage = ans_default_storage,
-    .appletalk = true,
     .options = ans500_options,
-    .builtin_video = &ans_builtin_video,
-    .cdrom_drive = &scsi_cd_drive_applecd_600i,
-
-    .pci_slots = ans_pci_slots,
-    .pci_bus_places = tnt_pci_bus_places,
-
-    .family = &tnt_family,
     .board = &ans500_board,
 };

@@ -268,11 +268,16 @@ static void gossamer_pci_slot_irq(void *rx, int slot, bool active) {
 // The board's storage: the MESH SCSI bus (the internal 50-pin cable and the
 // external DB-25 on one bus, with no named bay) and Heathrow's two ATA
 // buses.  A stock machine has its hard disk and CD-ROM drive on ATA; the
-// default configuration keeps them on SCSI until the ROM's expected ATA
-// placement is checked.  An ATA bus takes hard disks and ATAPI CD-ROM
-// drives: the Mac OS X 10.0 install CD boots and installs from the secondary
-// bus's master (Open Firmware's ide@21000/@0).  The startup record names a
-// SCSI ID, so only the SCSI bus can hold the startup device.
+// default configuration still puts them on SCSI (no ATAPI drive identity is
+// declared for the profile yet).  An ATA bus takes hard disks and ATAPI
+// CD-ROM drives, and every bus can hold the startup device: the ROM's ATA
+// Manager boots an installed ATA disk, and the Mac OS X 10.0 install CD boots
+// and installs from the secondary bus's master (Open Firmware's
+// ide@21000/@0).
+// The two ATA buses' paths, for the storage table and the bus lookup.
+#define GOS_ATA0_PATH "machine.board.grackle.heathrow.ata.channel[0]"
+#define GOS_ATA1_PATH "machine.board.grackle.heathrow.ata.channel[1]"
+
 const storage_bus_decl_t gossamer_storage[] = {
     {.path = "machine.board.grackle.heathrow.scsi.bus",
      .label = "SCSI",
@@ -283,13 +288,13 @@ const storage_bus_decl_t gossamer_storage[] = {
      .external_connector = true,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
-    {.path = "machine.board.grackle.heathrow.ata.channel[0]",
+    {.path = GOS_ATA0_PATH,
      .label = "Primary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
-    {.path = "machine.board.grackle.heathrow.ata.channel[1]",
+    {.path = GOS_ATA1_PATH,
      .label = "Secondary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
@@ -437,9 +442,9 @@ static const char *const gos_osx_patch[][2] = {
 
 // The Open Firmware node of each ATA bus's controller, by the bus's path.
 static const char *gos_ata_of_node(const char *bus) {
-    if (strcmp(bus, "machine.board.grackle.heathrow.ata.channel[0]") == 0)
+    if (strcmp(bus, GOS_ATA0_PATH) == 0)
         return "/pci@80000000/mac-io@10/ide@20000";
-    if (strcmp(bus, "machine.board.grackle.heathrow.ata.channel[1]") == 0)
+    if (strcmp(bus, GOS_ATA1_PATH) == 0)
         return "/pci@80000000/mac-io@10/ide@21000";
     return NULL;
 }

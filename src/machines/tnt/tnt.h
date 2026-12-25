@@ -662,6 +662,13 @@ extern const uint32_t ans_ram_options_kb[];
     .address_bits = 32, .rom_size = 0x400000, .appletalk = true, .floppy_slots = mac_floppy_slots_1hd,                 \
     .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .family = &tnt_family,                                     \
     .of_nvram_check = of_nvram_check_tnt
+// What both Network Server profiles carry identically.
+#define ANS_PROFILE_COMMON                                                                                             \
+    TNT_CPU_604, .address_bits = 32, .ram_default = 0x4000000, .ram_max = 0x20000000, .rom_size = 0x400000,            \
+        .ram_options = ans_ram_options_kb, .floppy_slots = mac_floppy_slots_1hd,                                       \
+        .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .default_storage = ans_default_storage,                \
+        .appletalk = true, .builtin_video = &ans_builtin_video, .cdrom_drive = &scsi_cd_drive_applecd_600i,            \
+        .pci_slots = ans_pci_slots, .pci_bus_places = tnt_pci_bus_places, .family = &tnt_family
 // The processor cards.  The 1997 boards' 604e cards (7300/7600/8600/9600)
 // run on the 604 core with its default PVR ($0004), not the 604e's
 // ($0009): POST times a 604e through HID1's PLL configuration, which the

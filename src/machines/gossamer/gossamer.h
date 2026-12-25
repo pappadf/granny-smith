@@ -451,4 +451,17 @@ uint8_t gos_ata_peek8(gos_ata_t *a, uint32_t off);
 uint16_t gos_ata_peek16(gos_ata_t *a, uint32_t off);
 uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off);
 
+// What both G3 profiles (pmg3dt, pmg3mt) carry identically: the 750 on
+// the architected split-BAT MMU (MPC750UM §5), a 32-bit bus, 64 MB of the
+// three DIMM slots' 768 MB, the 4 MB ROM ($78F57389 / $79D68D63), the
+// board's storage, slots and built-in video, LocalTalk, one SuperDrive.
+// A model file includes of_nvram.h and slot_tables.h for the names.
+#define GOSSAMER_PROFILE_COMMON                                                                                        \
+    .cpu_model = CPU_MODEL_PPC750, .mmu_kind = MMU_PPC_604, .address_bits = 32, .ram_default = 0x4000000,              \
+    .ram_max = 0x30000000, .rom_size = 0x400000, .ram_options = gossamer_ram_options_kb, .storage = gossamer_storage,  \
+    .default_storage = gossamer_default_storage, .appletalk = true, .builtin_video = &gossamer_builtin_video,          \
+    .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .floppy_slots = mac_floppy_slots_1hd,                               \
+    .floppy_path = "machine.board.grackle.heathrow.floppy", .pci_slots = gossamer_pci_slots,                           \
+    .pci_bus_places = gossamer_pci_bus_places, .family = &gossamer_family, .of_nvram_check = of_nvram_check_g3
+
 #endif // GS_MACHINES_GOSSAMER_H
