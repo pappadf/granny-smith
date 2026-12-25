@@ -91,8 +91,8 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 // and the busy heartbeat is bumped between pieces.
 #define RLE_PIECE_BYTES ((size_t)4 * 1024 * 1024)
 
-// Persistent write buffer for quick checkpoints (allocated once, reused,
-// freed by checkpoint_delete).  A quick write borrows it at open and hands
+// Persistent write buffer for quick checkpoints (allocated once, reused;
+// given back by checkpoint_open_read when it has grown past the default).  A quick write borrows it at open and hands
 // it back -- grown, if buf_append had to -- at close, so its capacity is
 // what the largest save so far needed: a machine larger than 8 MB pays one
 // regrow on its first save, not on every save.

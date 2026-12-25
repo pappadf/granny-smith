@@ -78,8 +78,7 @@ static void machine_nodes_destroy(config_t *cfg);
 // the config it names -- and every reader is expected to run on the emulator
 // thread, so no barrier is needed today (nothing enforces this; a reader on
 // another thread needs a real publication protocol first).  A constructor
-// never reads it (it uses the cfg it was given; the system_*() accessors
-// assert this).
+// never reads it (it uses the cfg it was given; nothing checks this).
 static config_t *global_emulator = NULL;
 
 // The running machine's input devices, found by role: its ADB bus, else the

@@ -11,7 +11,7 @@
 // definition of the same name.  A default that is asked to DO something it
 // cannot answers PLATFORM_E_UNSUPPORTED ("not supported on this platform");
 // 0 is success and other negative values are failures of a platform that
-// tried.  The `gs_`
+// tried.  The `platform_`
 // prefix marks a hook of this contract (Granny Smith's platform surface);
 // core-owned functions use `system_`.
 

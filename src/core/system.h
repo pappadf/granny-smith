@@ -139,10 +139,11 @@ bool system_mouse_move(int dx, int dy);
 bool system_mouse_pending_adb(int *dx, int *dy);
 void system_keyboard_update(key_event_t event, int key);
 
-// The reset levels (machine_profile.h).  These three are declared without
-// __attribute__((weak)): the attribute sits on their definitions in system.c,
-// so a test that links a stub (tests/unit/support/stub_system.c) overrides
-// them with an ordinary strong definition.
+// The reset levels (machine_profile.h).  Declared without
+// __attribute__((weak)): system_machine_reset and system_reset_devices carry
+// it on their definitions in system.c, so a test that links a stub
+// (tests/unit/support/stub_system.c) overrides them with an ordinary strong
+// definition; system_machine_power_cycle is a plain definition.
 //
 // Level 2 -- a machine reset: the board's /RESET net plus the CPU back to its
 // reset vector.  The reset button, machine.reset(), Finder > Restart, the
@@ -165,8 +166,8 @@ void system_reset_devices(void);
 // Accessors for the ACTIVE machine's subsystems.  Naming convention: an
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),
 // an action is a verb phrase (system_machine_reset, system_install) -- no
-// get_ prefix.  Each answers NULL when no machine is active and asserts when
-// called while a machine is being constructed (a constructor uses its cfg).
+// get_ prefix.  Each answers NULL when no machine is active.  A constructor
+// uses the cfg it was given, not these (nothing checks it).
 
 // System-level scheduler accessor: returns the current scheduler object
 scheduler_t *system_scheduler(void);

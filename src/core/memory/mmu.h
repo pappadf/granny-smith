@@ -313,8 +313,8 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
 // user-process address space (e.g. MAE under A/UX) regardless of which
 // process is currently scheduled.  Returns true on success and writes the
 // physical address to `*pa_out`; false on translation failure or if
-// `crp_root == 0`.  Side-effect-free: temporarily swaps and restores
-// `mmu->crp` around the walk; SoA tables are not touched.
+// `crp_root == 0`.  Side-effect-free: the walk starts from `crp_root`,
+// leaving `mmu->crp` untouched; SoA tables are not touched.
 bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, uint32_t *pa_out);
 
 // Attach a 68040 register file (the CPU's) to this MMU state: translation
