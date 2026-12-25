@@ -111,9 +111,9 @@ enum vrom_id_result {
 // TestPattern, look the CRC up in the catalog, else recognise one of our own
 // generated images by its board sResource.
 static enum vrom_id_result vrom_identify_image(const uint8_t *img, size_t size, vrom_id_t *out, uint32_t *out_crc) {
-    // Declaration-ROM chips come in two sizes: 32 KB (SE/30, JMFB, 24AC, the
-    // 8•24 GC v1.0 / alpha) and 64 KB (the 8•24 GC v1.1).  The Format Block +
-    // CRC live in the trailing bytes either way, so accept both.
+    // Declaration-ROM chips come in three sizes: 4 KB, 32 KB (SE/30, JMFB,
+    // 24AC, the 8•24 GC v1.0 / alpha) and 64 KB (the 8•24 GC v1.1).  The
+    // Format Block + CRC live in the trailing bytes either way, so accept all.
     if (size != VROM_CHIP_4K && size != VROM_CHIP_32K && size != VROM_CHIP_64K)
         return VROM_ID_WRONG_SIZE;
     // Only the trailing Format Block matters for identity.
@@ -346,16 +346,16 @@ static const arg_decl_t vrom_path_arg[] = {
 static const member_t vrom_members[] = {
     {.kind = MK_ATTR,
      .name = "size",
-     .doc = "Expected VROM size in bytes (32 KB)",
-     .attr = {.type = VK_UINT, .get = vrom_attr_size, .set = NULL}                              },
+     .doc = "The common declaration-ROM chip size in bytes (32 KB); chips are 4, 32 or 64 KB (identify reports each "
+            "one's)",                                                          .attr = {.type = VK_UINT, .get = vrom_attr_size, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "offer",
      .doc = "Offer a candidate VROM file; true iff recognised and registered",
-     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_BOOL, .fn = vrom_method_offer}  },
+     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_BOOL, .fn = vrom_method_offer}                                              },
     {.kind = MK_METHOD,
      .name = "identify",
      .doc = "Typed map: {recognised, card_id?, compatible?, size, crc}.",
-     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_MAP, .fn = vrom_method_identify}},
+     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_MAP, .fn = vrom_method_identify}                                            },
 };
 
 static const class_desc_t vrom_class = {

@@ -62,6 +62,19 @@ void offer_registry_add(offer_registry_t *r, const char *path) {
     LOG(2, "%s: '%s' provides card '%s' (key $%012llX)", r->tag, path, e->card_id, (unsigned long long)e->key);
 }
 
+// Whether `key` is some catalogue row's.
+static bool key_in_catalog(const offer_registry_t *r, uint64_t key) {
+    for (size_t row = 0; row < r->catalog.count; row++) {
+        const char *row_card = NULL;
+        uint64_t row_key = 0;
+        bool preferred = false;
+        r->catalog.row(row, &row_card, &row_key, &preferred);
+        if (row_key == key)
+            return true;
+    }
+    return false;
+}
+
 const char *offer_registry_find(const offer_registry_t *r, const char *card_id, int idx, size_t *out_size,
                                 uint64_t *out_key) {
     if (!r || !card_id)
@@ -89,6 +102,21 @@ const char *offer_registry_find(const offer_registry_t *r, const char *card_id, 
                     return r->entries[i].path;
                 }
             }
+        }
+    }
+    // Then the offers whose key is no row's, by the card they were
+    // identified as: an image recognised by its structure rather than a
+    // catalogued checksum (a dump of a generated declaration ROM).
+    for (size_t i = 0; i < r->count; i++) {
+        const offer_entry_t *e = &r->entries[i];
+        if (!e->card_id || strcmp(e->card_id, card_id) != 0 || key_in_catalog(r, e->key))
+            continue;
+        if (idx-- == 0) {
+            if (out_size)
+                *out_size = e->size;
+            if (out_key)
+                *out_key = e->key;
+            return e->path;
         }
     }
     return NULL;

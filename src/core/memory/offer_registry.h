@@ -68,7 +68,9 @@ void offer_registry_add_dir(offer_registry_t *r, const char *dir, const char *ex
 
 // The idx'th candidate path for `card_id`, or NULL past the end.  Pick order:
 // catalog rows with the `preferred` bit, then the remaining rows in catalog
-// order.  All content-based -- no filename ever enters the comparison.
+// order, then offers whose key is no row's (identified by structure, such as
+// a dump of a generated declaration ROM), in offer order.  All content-based
+// -- no filename ever enters the comparison.
 // `out_size` / `out_key` (optional) receive the identified size and key.
 const char *offer_registry_find(const offer_registry_t *r, const char *card_id, int idx, size_t *out_size,
                                 uint64_t *out_key);
