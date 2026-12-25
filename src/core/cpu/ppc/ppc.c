@@ -269,6 +269,58 @@ void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tic
     // the checkpoint's.
 }
 
+// === Time-derived SPR writes ================================================
+// Shared by mtspr and the `machine.cpu` register pokes: each stores the
+// written value as the register's rebase-instant value and restarts its
+// tick base, so a read right after returns what was written.
+
+// DEC write (mtdec; the dec poke).  On the 601 the seven low-order bits are
+// not implemented (601UM §2.3.3.5.1: "Bit 24 changes every 128 nS").
+static void ppc_write_dec(ppc_t *p, uint32_t v) {
+    uint32_t old = ppc_dec_now(p);
+    p->dec = ppc_is_604(p) ? v : (v & ~0x7Fu);
+    p->dec_base_ticks = ppc_ticks_now(p);
+    // A write never cancels a latched request: it stays pending until
+    // the decrementer exception is taken (PEM §6.4.9; 601UM §2.3.3.5.1),
+    // and only delivery (ppc_poll_interrupt) clears it.  A write that
+    // itself turns bit 0 from 0 to 1 signals the request, as the
+    // counter's own transition does (PEM §6.4.9).  The Mac OS 9
+    // NanoKernel's idle path counts on that: it reads an expired
+    // (negative) DEC, writes $7FFF0000, and writes the old value back to
+    // re-post the expiry; without the signal its timer queue never fires
+    // again and the boot hangs at the first timed wait.
+    p->dec_pending |= (!(old & 0x80000000u) && (p->dec & 0x80000000u)) ? 1u : 0u;
+    ppc_dec_arm(p);
+}
+
+// 601 RTCU write (SPR 20): RTCL keeps its live phase across the rebase.
+static void ppc_write_rtcu(ppc_t *p, uint32_t v) {
+    p->rtcl = ppc_rtcl_now(p);
+    p->rtcu = v;
+    p->rtc_base_ticks = ppc_ticks_now(p);
+}
+
+// 601 RTCL write (SPR 21): bits 25-31 and 0-1 read as zero.
+static void ppc_write_rtcl(ppc_t *p, uint32_t v) {
+    p->rtcu = ppc_rtcu_now(p);
+    p->rtcl = v & 0x3FFFFF80u;
+    p->rtc_base_ticks = ppc_ticks_now(p);
+}
+
+// 604/750 TBL write (SPR 284): TBU keeps counting across the rebase.
+static void ppc_write_tbl(ppc_t *p, uint32_t v) {
+    p->rtcu = (uint32_t)(ppc_tb_now(p) >> 32);
+    p->rtcl = v;
+    p->rtc_base_ticks = ppc_ticks_now(p);
+}
+
+// 604/750 TBU write (SPR 285).
+static void ppc_write_tbu(ppc_t *p, uint32_t v) {
+    p->rtcl = (uint32_t)ppc_tb_now(p);
+    p->rtcu = v;
+    p->rtc_base_ticks = ppc_ticks_now(p);
+}
+
 // === SPR file (mfspr/mtspr Tables 10-4/10-5) ================================
 
 // Common privilege gate: a supervisor-level SPR touched from user mode takes
@@ -543,38 +595,20 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
             goto undefined;
         if (spr_priv_fault(p, iw))
             return false;
-        p->rtcl = ppc_rtcl_now(p); // keep RTCL's live phase across the rebase
-        p->rtcu = v;
-        p->rtc_base_ticks = ppc_ticks_now(p);
+        ppc_write_rtcu(p, v);
         break;
     case 21:
         if (ppc_is_604(p))
             goto undefined;
         if (spr_priv_fault(p, iw))
             return false;
-        p->rtcu = ppc_rtcu_now(p);
-        p->rtcl = v & 0x3FFFFF80u; // RTCL: bits 25-31 and 0-1 read as zero
-        p->rtc_base_ticks = ppc_ticks_now(p);
+        ppc_write_rtcl(p, v);
         break;
-    case 22: {
+    case 22:
         if (spr_priv_fault(p, iw))
             return false;
-        uint32_t old = ppc_dec_now(p);
-        p->dec = v;
-        p->dec_base_ticks = ppc_ticks_now(p);
-        // A write never cancels a latched request: it stays pending until
-        // the decrementer exception is taken (PEM §6.4.9; 601UM §2.3.3.5.1),
-        // and only delivery (ppc_poll_interrupt) clears it.  A write that
-        // itself turns bit 0 from 0 to 1 signals the request, as the
-        // counter's own transition does (PEM §6.4.9).  The Mac OS 9
-        // NanoKernel's idle path counts on that: it reads an expired
-        // (negative) DEC, writes $7FFF0000, and writes the old value back to
-        // re-post the expiry; without the signal its timer queue never fires
-        // again and the boot hangs at the first timed wait.
-        p->dec_pending |= (!(old & 0x80000000u) && (v & 0x80000000u)) ? 1u : 0u;
-        ppc_dec_arm(p);
+        ppc_write_dec(p, v);
         break;
-    }
     case 25:
         if (spr_priv_fault(p, iw))
             return false;
@@ -588,18 +622,14 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
             goto undefined;
         if (spr_priv_fault(p, iw))
             return false;
-        p->rtcu = (uint32_t)(ppc_tb_now(p) >> 32); // TBU keeps counting across the rebase
-        p->rtcl = v;
-        p->rtc_base_ticks = ppc_ticks_now(p);
+        ppc_write_tbl(p, v);
         break;
     case 285: // TBU write (604)
         if (!ppc_is_604(p))
             goto undefined;
         if (spr_priv_fault(p, iw))
             return false;
-        p->rtcl = (uint32_t)ppc_tb_now(p);
-        p->rtcu = v;
-        p->rtc_base_ticks = ppc_ticks_now(p);
+        ppc_write_tbu(p, v);
         break;
     case 528:
     case 529:
@@ -1144,6 +1174,13 @@ static ppc_t *ppc_from(struct object *self) {
     return (ppc_t *)object_data(self);
 }
 
+// An FPSCR poke (machine.cpu.fpscr, machine.cpu.fpu.fpscr): the bits the
+// model has no storage for stay clear and FEX/VX are re-derived, so the
+// trap check never trusts a summary inconsistent with its conditions.
+static void ppc_poke_fpscr(ppc_t *p, uint32_t v) {
+    p->fpscr = ppc_fpscr_derive(v & ~(ppc_fpscr_nowrite(p) & ~PPC_FPSCR_UNWRITABLE));
+}
+
 // Uniform hex attribute plumbing: user_data selects the field.
 enum ppc_attr_id {
     PA_PC = 0,
@@ -1250,10 +1287,29 @@ static DEF_SETTER(attr_ppc_set) {
     if (p->reset_pending)
         ppc_reset(p); // a write to a machine not yet run: take its reset first
     int id = (int)(uintptr_t)m->attr.user_data;
+    uint32_t v = (uint32_t)in.u;
+    // The time-derived SPRs and the FPSCR go through the instruction path's
+    // writers: a poke rebases and re-arms like mtspr, and the FPSCR's
+    // summary bits stay derived (as machine.cpu.fpu.fpscr).
+    if (id == PA_RTCU || id == PA_RTCL) {
+        if (ppc_is_604(p))
+            (id == PA_RTCU ? ppc_write_tbu : ppc_write_tbl)(p, v);
+        else
+            (id == PA_RTCU ? ppc_write_rtcu : ppc_write_rtcl)(p, v);
+        return val_none();
+    }
+    if (id == PA_DEC) {
+        ppc_write_dec(p, v);
+        return val_none();
+    }
+    if (id == PA_FPSCR) {
+        ppc_poke_fpscr(p, v);
+        return val_none();
+    }
     uint32_t *slot = ppc_attr_slot(p, id);
     if (!slot)
         return val_err("bad register id");
-    *slot = (uint32_t)in.u;
+    *slot = v;
     // An MSR poke must keep the SoA maps coherent (ppc_update_active_maps);
     // SR/BAT/SDR1 pokes invalidate the translation caches like their
     // instruction-level counterparts do.
@@ -1679,7 +1735,7 @@ static DEF_SETTER(attr_fpr_set) {
         ppc_reset(p); // a write to a machine not yet run: take its reset first
     int idx = (int)(uintptr_t)m->attr.user_data;
     if (idx == 32)
-        p->fpscr = ppc_fpscr_derive((uint32_t)in.u); // FEX/VX stay derived
+        ppc_poke_fpscr(p, (uint32_t)in.u); // FEX/VX stay derived
     else
         p->fpr[idx] = in.u;
     return val_none();
