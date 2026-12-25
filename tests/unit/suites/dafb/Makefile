@@ -3,7 +3,8 @@
 # Swatch geometry derivation from the ROM's observed mode-set values,
 # AC842 CLUT component phase, DP8531 commit, monitor-sense protocol,
 # frame-buffer base/stride decode, the monitor models (the response curve of
-# the 16" and 21" RGB), and interrupt-clear side effects.
+# the 16" and 21" RGB, blue as gray on the monochrome ones), and
+# interrupt-clear side effects.
 
 TEST_NAME    := dafb
 TEST_SRCS    := test.c

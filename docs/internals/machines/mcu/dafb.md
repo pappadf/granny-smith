@@ -86,6 +86,12 @@ chosen in the Monitors control panel changes the picture. `machine.screen.save`
 captures the DAC's bytes, cream included (`display.h`); `recorder.snapshot`
 captures the picture on the monitor.
 
+A **monochrome** monitor (the 15-inch Portrait and the 21-inch Two-Page) has one
+video input, on the blue output: the driver loads its grays into the blue
+channel and leaves red and green at 0. Its display reads a second palette,
+`mono_clut`, with blue in all three channels; the guest still reads back what
+it wrote.
+
 The direct modes go past the CLUT in this model (`clut` is NULL), so they carry
 no correction and get no response.
 

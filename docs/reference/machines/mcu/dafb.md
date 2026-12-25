@@ -289,8 +289,10 @@ boundaries) (*observed*, [6]). Reads are modelled as walking the same component 
 readback support on real silicon is not established (§6).
 
 The reconstruction also carries a monochrome convention: on monochrome display profiles the blue
-component is used as the intensity and replicated to all three DAC outputs, matching Macintosh
-monochrome DAC wiring (*inferred — unverified*).
+component is used as the intensity. The driver side of it is *observed*: with a 15-inch Portrait
+or 21-inch monochrome monitor sensed, the Quadra 700/900 and Quadra 950 drivers load the grays into
+blue and leave red and green at 0 (at 8 bpp). That the monitor takes the blue output, rather than
+the DAC replicating it to all three, is *inferred*.
 
 #### 2.4.2 Pixel depth (PCBR0 bits 3:2 of the low byte — mask $1C)
 

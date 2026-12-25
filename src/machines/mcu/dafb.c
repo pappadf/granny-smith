@@ -95,7 +95,12 @@ struct dafb {
     // (display_class.h).
     display_fb_node_t fb_node;
     struct object *video_node;
-    rgba8_t clut[256];
+    rgba8_t clut[256]; // the RAMDAC's entries as loaded
+    // A monochrome monitor has one video input, on the blue output: the driver
+    // loads its grays into that channel and leaves red and green at 0.  The
+    // palette such a monitor shows, derived from `clut` (dafb_refresh_mono).
+    bool mono;
+    rgba8_t mono_clut[256];
 
     // AC842 palette port: index + RGB component phase (the partial
     // triplet is real state and checkpoints with the device).
@@ -211,6 +216,17 @@ static bool depth_format(const dafb_t *dafb, pixel_format_t *fmt, uint32_t *bpp)
     }
 }
 
+// Derive entry `i` of a monochrome monitor's palette: blue as luminance.
+static void dafb_refresh_mono(dafb_t *dafb, uint32_t i) {
+    uint8_t y = dafb->clut[i].b;
+    dafb->mono_clut[i] = (rgba8_t){y, y, y, 255};
+}
+
+// The palette the attached monitor shows.
+static const rgba8_t *dafb_shown_clut(const dafb_t *dafb) {
+    return dafb->mono ? dafb->mono_clut : dafb->clut;
+}
+
 // Put the monitor's response on the display for the format it now scans.  In
 // the direct modes this model sends the frame buffer's bytes past the CLUT, so
 // they do not carry the driver's correction and there is nothing to invert.
@@ -286,7 +302,7 @@ static void reconfigure(dafb_t *dafb) {
     dafb->display.stride = stride;
     dafb->display.format = fmt;
     dafb->display.bits = dafb->vram + fb_base;
-    dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : dafb->clut;
+    dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : dafb_shown_clut(dafb);
     dafb->display.clut_len = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? 0 : 256;
     dafb_apply_response(dafb);
     dafb->display.shape_dirty = true;
@@ -447,6 +463,7 @@ static void ac842_write(dafb_t *dafb, uint32_t reg, uint8_t value) {
         if (ramdac_seq_write(&dafb->dac, value, &idx)) {
             const uint8_t *c = dafb->dac.pending;
             dafb->clut[idx] = (rgba8_t){c[0], c[1], c[2], 255};
+            dafb_refresh_mono(dafb, idx);
             dafb->display.clut_dirty = true;
         }
         break;
@@ -709,13 +726,14 @@ static void dafb_poweron_display(dafb_t *dafb, bool cold) {
     dafb->display.bits = dafb->vram + 0x1000;
     if (cold) // cold boot scans out black, not the white an all-zero 1 bpp buffer gives
         display_blank_raster(&dafb->display);
-    dafb->display.clut = dafb->clut;
+    dafb->display.clut = dafb_shown_clut(dafb);
     dafb->display.clut_len = 256;
     dafb_apply_response(dafb);
     display_mark_all_dirty(&dafb->display);
     for (int i = 0; i < 256; i++) {
         dafb->clut[i].r = dafb->clut[i].g = dafb->clut[i].b = (uint8_t)i;
         dafb->clut[i].a = 255;
+        dafb_refresh_mono(dafb, (uint32_t)i);
     }
 }
 
@@ -780,6 +798,8 @@ dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor) {
 // Load a saved DAFB over one as built, then what derives from it.
 void dafb_load(dafb_t *dafb, checkpoint_t *cp) {
     DAFB_CP_FIELDS(system_read_checkpoint_data, cp, dafb);
+    for (uint32_t i = 0; i < 256; i++)
+        dafb_refresh_mono(dafb, i);
     // Still between a /RESET and the ROM's mode set: stay blanked rather
     // than letting reconfigure() un-blank on registers half programmed.
     if (dafb->blanked)
@@ -861,6 +881,7 @@ uint8_t dafb_monitor(const dafb_t *dafb) {
 
 static void dafb_set_monitor_sense(dafb_t *dafb, uint8_t code) {
     dafb->monitor = code;
+    dafb->mono = code == 1u || code == 3u; // the 15" portrait and the 21" two-page
     if (code >= DAFB_SENSE_INDEXED_VGA && code < DAFB_SENSE_INDEXED_MAX) {
         // Extended monitor: the pins read as no-connect ($7), which is what
         // makes the ROM run the tie-matrix probe in the first place.

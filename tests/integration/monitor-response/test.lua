@@ -37,6 +37,9 @@ row("q700-21in", {golden = "quadra-21in", model = "q700", rom = q700, bus = scsi
     config = builtin("21in_rgb", 1152, 870), corrected = true})
 row("q950-21in", {golden = "quadra-21in", model = "q950", rom = "q950-3dc27823.rom", bus = scsi0, budget = 200000000, width = 1152, height = 870,
     config = builtin("21in_rgb", 1152, 870), corrected = false})
+-- A monochrome monitor: the driver loads the blue output only, and that is gray.
+row("q700-portrait", {golden = "q700-portrait", model = "q700", rom = q700, bus = scsi0, budget = 200000000,
+    width = 640, height = 870, config = builtin("15in_portrait", 640, 870), corrected = false})
 row("iici-mdc824-21in", {golden = "iici-mdc824-21in", model = "iici", rom = "iici-368cadfe.rom", bus = function() return machine.scsi.bus end,
     budget = 200000000, width = 1152, height = 870, corrected = true,
     config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"21in_rgb\",\"mode\":\"1152x870x8\"}}}"})

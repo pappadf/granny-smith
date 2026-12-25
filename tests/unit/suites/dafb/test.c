@@ -270,6 +270,29 @@ TEST(other_monitors_have_no_response) {
     dafb_delete(d);
 }
 
+// A monochrome monitor (15" portrait, 21" two-page) shows the blue output as
+// gray; the driver leaves red and green at 0.  Readback is the DAC's own bytes.
+TEST(mono_monitors_show_blue_as_gray) {
+    static const uint8_t monos[] = {1, 3};
+    for (size_t m = 0; m < sizeof monos; m++) {
+        dafb_t *d = make_dafb_monitor(monos[m]);
+        program_640x480(d);
+        w32(d, 0x220, 0x18); // 8 bpp
+        load_clut(d, 7, 0, 0, 163);
+        rgba8_t c = shown(d, 7);
+        ASSERT_EQ_INT(163, c.r);
+        ASSERT_EQ_INT(163, c.g);
+        ASSERT_EQ_INT(163, c.b);
+        w32(d, 0x200, 7);
+        ASSERT_EQ_INT(0, (int)(r32(d, 0x210) & 0xFF));
+        dafb_delete(d);
+    }
+    dafb_t *d = make_dafb(); // a colour monitor shows all three
+    load_clut(d, 7, 0, 0, 163);
+    ASSERT_EQ_INT(0, shown(d, 7).r);
+    dafb_delete(d);
+}
+
 TEST(swatch_interrupt_clears) {
     dafb_t *d = make_dafb();
     // Seed pending bits as the frame event would.
@@ -291,6 +314,7 @@ int main(void) {
     RUN(sense_protocol_extended_16in);
     RUN(page_white_monitors_show_neutral);
     RUN(other_monitors_have_no_response);
+    RUN(mono_monitors_show_blue_as_gray);
     RUN(swatch_interrupt_clears);
     printf("[dafb] all tests passed\n");
     return 0;
