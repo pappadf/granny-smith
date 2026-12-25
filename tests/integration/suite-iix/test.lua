@@ -247,10 +247,13 @@ local function sweep_cell(sense, sister, spid, w, h, settle, golden)
     machine.rtc.pram.poke(0x46, sister)
     -- The budget is per-cell and MEASURED: the Welcome splash is a transient
     -- (bare desktop before, gone again after), so a budget outside a cell's
-    -- window silently captures a bare desktop. 48..52M is inside every cell's
-    -- window today (1 M-step sweep); under the old wait bypass three cells came ~5x
-    -- later than their siblings. Runs are bit-reproducible, so a fixed instant
-    -- is exact; re-measure every cell whenever boot timing changes.
+    -- window silently captures a bare desktop. 51..55M is inside every cell's
+    -- window today (1 M-step sweep, re-measured when the drives came up with
+    -- their motors off and the latch preset on /ENBL high added a spin-up to
+    -- the boot: the windows moved from 48..52M); under the old wait bypass
+    -- three cells came ~5x later than their siblings. Runs are
+    -- bit-reproducible, so a fixed instant is exact; re-measure every cell
+    -- whenever boot timing changes.
     machine.scheduler.run(settle)
     assert(machine.screen.source.width == w, F"jmfb-sweep ${golden}: width != ${w}")
     assert(machine.screen.source.height == h, F"jmfb-sweep ${golden}: height != ${h}")
@@ -274,7 +277,7 @@ end
 
 local function row_iix_jmfb_sweep()
     -- 15" Portrait B&W, sense $1, 640x870.
-    sweep_cell(1, gs.bytes(0x002780a1a1000000, 8), 0x80, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-1bpp.png")
+    sweep_cell(1, gs.bytes(0x002780a1a1000000, 8), 0x80, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-1bpp.png")
     -- golden-collision-ok: iix-jmfb-15in_bw-640x870-1bpp.png iix-jmfb-15in_bw-640x870-2bpp.png iix-6.0.3-640x870x1-welcome.png
     -- - three-way, and all three are the same ROM-stage Welcome splash at
     -- 640x870. 1 bpp vs 2 bpp: the splash is black-and-white, so it scans out
@@ -282,16 +285,16 @@ local function row_iix_jmfb_sweep()
     -- vs iix-portrait-603's golden: that row seeds the identical sense and
     -- sPRAMRec and checks the same pre-System frame, so it cannot differ — its
     -- 6.0.3-specific work is the desktop-geometry assertions that follow it.
-    sweep_cell(1, gs.bytes(0x002781a1a1000000, 8), 0x81, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-2bpp.png")
-    sweep_cell(1, gs.bytes(0x002782a1a1000000, 8), 0x82, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-4bpp.png")
-    sweep_cell(1, gs.bytes(0x002783a1a1000000, 8), 0x83, 640, 870, 50000000, "goldens/iix-jmfb-15in_bw-640x870-8bpp.png")
+    sweep_cell(1, gs.bytes(0x002781a1a1000000, 8), 0x81, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-2bpp.png")
+    sweep_cell(1, gs.bytes(0x002782a1a1000000, 8), 0x82, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-4bpp.png")
+    sweep_cell(1, gs.bytes(0x002783a1a1000000, 8), 0x83, 640, 870, 53000000, "goldens/iix-jmfb-15in_bw-640x870-8bpp.png")
     -- 21" RGB (Kong), sense $0, 1152x870. References at >= 2 bpp carry Kong's
     -- gamma pre-distortion — see iicx-video-modes' header for why that is
     -- correct for a pre-CRT-response capture.
-    sweep_cell(0, gs.bytes(0x002780a7a7000000, 8), 0x80, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-1bpp.png")
-    sweep_cell(0, gs.bytes(0x002781a7a7000000, 8), 0x81, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-2bpp.png")
-    sweep_cell(0, gs.bytes(0x002782a7a7000000, 8), 0x82, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-4bpp.png")
-    sweep_cell(0, gs.bytes(0x002783a7a7000000, 8), 0x83, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-8bpp.png")
+    sweep_cell(0, gs.bytes(0x002780a7a7000000, 8), 0x80, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-1bpp.png")
+    sweep_cell(0, gs.bytes(0x002781a7a7000000, 8), 0x81, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-2bpp.png")
+    sweep_cell(0, gs.bytes(0x002782a7a7000000, 8), 0x82, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-4bpp.png")
+    sweep_cell(0, gs.bytes(0x002783a7a7000000, 8), 0x83, 1152, 870, 53000000, "goldens/iix-jmfb-21in_rgb-1152x870-8bpp.png")
     mac.report_perf("suite-iix/iix-jmfb-sweep", machine.scheduler.instr_count)
 end
 

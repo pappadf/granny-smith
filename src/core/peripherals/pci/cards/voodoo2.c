@@ -3360,7 +3360,7 @@ static DEF_SETTER(regs_attr_gpu_present_set) {
 }
 static DEF_GETTER(regs_attr_gpu_stats) {
     voodoo2_t *v = node_card(self);
-    static char buf[1024];
+    static char buf[2048];
     if (!v)
         return val_str("");
     return val_str(v2_raster_gpu_stats(v->raster, buf, sizeof(buf)));

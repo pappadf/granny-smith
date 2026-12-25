@@ -291,7 +291,7 @@ TEST(test_mmu_slow_write_lands) {
     mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
     g_mmu = mmu;
     // Transparent translation of the whole space (TT0: all addresses, any FC).
-    mmu->tt0 = 0x00FF8043u;
+    mmu->tt0 = 0x00FF8143u; // RWM = 1: both directions
     mmu->enabled = true;
     g_active_read = g_supervisor_read;
     g_active_write = g_supervisor_write;
@@ -356,7 +356,7 @@ TEST(test_read_only_fill_drops_refused_record) {
     ASSERT_TRUE(!memory_write_refused(0x20, true));
     ASSERT_TRUE(!memory_write_refused(0x20, false));
     // A store under the MMU (transparent translation) leaves the ROM alone.
-    mmu->tt0 = 0x00FF8043u;
+    mmu->tt0 = 0x00FF8143u; // RWM = 1: both directions
     mmu->enabled = true;
     g_active_read = g_supervisor_read;
     g_active_write = g_supervisor_write;

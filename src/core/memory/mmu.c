@@ -141,14 +141,8 @@ static bool tt_matches(uint32_t tt, uint32_t addr, bool write, bool supervisor) 
         return false;
 
     // R/W field matching (if enabled; see TT_RW in mmu.h)
-    if (TT_RW(tt)) {
-        // RWM: 0=match writes only, 1=match reads only
-        bool match_reads = TT_RWM(tt);
-        if (match_reads && write)
-            return false;
-        if (!match_reads && !write)
-            return false;
-    }
+    if (!TT_RWM(tt) && TT_RW(tt) != (uint32_t)!write)
+        return false;
 
     return true;
 }

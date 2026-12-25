@@ -124,6 +124,14 @@ async function shot(
     await page.addStyleTag({
       content: `${hidden} { visibility: hidden !important; }`,
     });
+  // The emulated screen is out of scope and its picture varies (the paused
+  // Plus stops wherever the wall clock left it, and a WebGL canvas reads
+  // back black or the last frame depending on when it was presented).  The
+  // `style` option below never took effect, so the baselines show the
+  // canvas black: blank it to that black here, for every capture.
+  await page.addStyleTag({
+    content: `#screen, #screen3d, #screen3d-r128 { filter: brightness(0) !important; }`,
+  });
   // The pointer rests over the empty display background, hovering nothing.
   await page.mouse.move(1279, 60);
   await page.waitForTimeout(400);
@@ -136,9 +144,6 @@ async function shot(
     animations: "disabled",
     caret: "hide",
     mask: [...masks(page), ...extra],
-    // The emulated screen is out of scope (and its picture varies): hide it
-    // instead of masking it, since a mask covers whatever lies on top.
-    style: `#screen, #screen3d, #screen3d-r128${hidden ? `, ${hidden}` : ""} { visibility: hidden !important; }`,
   });
 }
 

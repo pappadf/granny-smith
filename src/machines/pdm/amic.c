@@ -631,7 +631,10 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
         any_running = true;
         bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
         int moved = 0;
-        while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(a) && scsi_53c96_dreq(c96)) {
+        // A short read's tail is still payload after the target has moved
+        // on: the chip holds it in its FIFO and keeps DREQ up
+        while (moved < PDM_SCSI_PUMP_MAX && (pdm_scsi_data_phase(a) || scsi_53c96_dma_read_tail(c96)) &&
+               scsi_53c96_dreq(c96)) {
             uint8_t *host = pdm_dma_host_ptr(ch->addr, !mem_to_scsi);
             if (!host)
                 break; // window points outside RAM (or at ROM): drop the request

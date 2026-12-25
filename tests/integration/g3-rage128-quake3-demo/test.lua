@@ -70,35 +70,6 @@ local function q3_ended(lo, hi)
     end
     return false
 end
--- Type a console line whose only shifted character is the double quote.
--- keyboard.type paces transitions 4 ms apart, inside one 11 ms Cuda
--- auto-poll period, so a Talk R0 can carry Shift-up together with the next
--- key's down; Quake then lost that report (the line arrived as
--- `set nextdemo "CHO GSDEMOEND"`, Shift stuck, `e` gone), depending on
--- where the poll phase fell.  Each quote is typed as a person would: every
--- transition on its own, well over a poll period apart.
-local function q3_type_line(text)
-    local function settle() machine.scheduler.run(20000000) end
-    local first = true
-    for part in (text .. "\""):gmatch("([^\"]*)\"") do
-        if not first then
-            machine.input.keyboard.down(0x38)  -- Shift
-            settle()
-            machine.input.keyboard.down(0x27)  -- ' (Shift: ")
-            settle()
-            machine.input.keyboard.up(0x27)
-            settle()
-            machine.input.keyboard.up(0x38)
-            settle()
-        end
-        first = false
-        if #part > 0 then
-            machine.input.keyboard.type(part)
-            machine.scheduler.run(300000000)
-        end
-    end
-end
-
 -- Thousandths as d.ddd
 local function milli(x)
     return (F"${x // 1000}.${x % 1000:03d}")
@@ -148,7 +119,7 @@ local function q3_run()
     machine.scheduler.run(60000000)
     machine.input.keyboard.up(0x32)
     machine.scheduler.run(1500000000)
-    q3_type_line("set nextdemo \"echo gsdemoend\"")
+    machine.input.keyboard.type("set nextdemo \"echo gsdemoend\"")
     machine.scheduler.run(1000000000)
     machine.input.keyboard.press("return")
     machine.scheduler.run(1000000000)

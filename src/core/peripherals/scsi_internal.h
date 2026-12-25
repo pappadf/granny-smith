@@ -48,6 +48,7 @@
 // Mode register bits
 #define MR_ARBITRATE 0x01
 #define MR_DMA       0x02
+#define MR_EOP_INT   0x08 // bit 3: ENABLE EOP INTERRUPT (S6.3, S8.2)
 #define MR_TARGET    0x40 // target mode
 
 // Target command register bits (NCR 5380 S6.4, register 3).  The manual spells

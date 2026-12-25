@@ -1525,6 +1525,59 @@ TEST(test_last_event_ns_reports_the_furthest_pending) {
     teardown(s);
 }
 
+// scheduler_delay_events: keyboard.type holds the rest of a line back while
+// the keyboard still has an unread report.  Every event of the type moves by
+// the same amount, keeps its order and its spacing, and the others stay put.
+static uint64_t g_delay_fired[8];
+static uint64_t g_delay_at[8];
+static int g_delay_n;
+static scheduler_t *g_delay_sched;
+static void delay_cb(void *src, uint64_t data) {
+    (void)src;
+    if (g_delay_n < 8) {
+        g_delay_fired[g_delay_n] = data;
+        g_delay_at[g_delay_n] = scheduler_cpu_cycles(g_delay_sched);
+        g_delay_n++;
+    }
+}
+
+TEST(test_delay_events_keeps_order_and_spacing) {
+    int src = 0, other = 0; // two sources: a type is its (source, callback)
+    g_host.now = 1000.0;
+    scheduler_t *s = test_scheduler_new();
+    scheduler_set_frequency(s, 1000000); // 1 cycle == 1 us
+    g_delay_sched = s;
+    g_delay_n = 0;
+    sched_event_t ev_k = scheduler_new_event_type(s, &src, "k", delay_cb);
+    sched_event_t ev_o = scheduler_new_event_type(s, &other, "o", delay_cb);
+
+    scheduler_new_cpu_event(s, ev_k, 1, 100, 0);
+    scheduler_new_cpu_event(s, ev_k, 2, 140, 0);
+    scheduler_new_cpu_event(s, ev_k, 3, 180, 0);
+    scheduler_new_cpu_event(s, ev_o, 9, 150, 0);
+    // 300 us: 300 cycles at 1 MHz.  The last moves from 180 to 480 cycles
+    // out (its deadline, read back in ns), the other type not at all.
+    double last0 = scheduler_last_event_ns(s, ev_k), other0 = scheduler_last_event_ns(s, ev_o);
+    scheduler_delay_events(s, ev_k, 300000);
+    ASSERT_EQ_INT(scheduler_count_events(s, ev_k), 3);
+    ASSERT_TRUE(scheduler_last_event_ns(s, ev_k) - last0 > 299999.0);
+    ASSERT_TRUE(scheduler_last_event_ns(s, ev_k) - last0 < 300001.0);
+    ASSERT_TRUE(scheduler_last_event_ns(s, ev_o) == other0);
+
+    scheduler_run_instructions(s, 2000);
+    ASSERT_EQ_INT(g_delay_n, 4);
+    // The other type fires where it was; the delayed ones after it, in order
+    ASSERT_EQ_INT((int)g_delay_fired[0], 9);
+    ASSERT_EQ_INT((int)g_delay_fired[1], 1);
+    ASSERT_EQ_INT((int)g_delay_fired[2], 2);
+    ASSERT_EQ_INT((int)g_delay_fired[3], 3);
+    // none before its new deadline (dispatch itself is sprint-granular)
+    ASSERT_TRUE(g_delay_at[1] >= 400);
+    ASSERT_TRUE(g_delay_at[2] >= 440);
+    ASSERT_TRUE(g_delay_at[3] >= 480);
+    scheduler_delete(s);
+}
+
 TEST(test_forget_source_drops_events_and_types) {
     scheduler_t *s = fresh_scheduler(false);
     int victim = 0, bystander = 0;
@@ -2181,6 +2234,7 @@ int main(void) {
     RUN(test_governor_max_speed_cap);
     RUN(test_governor_pin_unpin);
     RUN(test_last_event_ns_reports_the_furthest_pending);
+    RUN(test_delay_events_keeps_order_and_spacing);
     RUN(test_forget_source_drops_events_and_types);
     RUN(test_checkpoint_carries_no_host_timing);
     RUN(test_restore_refuses_zero_cpi);

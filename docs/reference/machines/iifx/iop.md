@@ -601,6 +601,17 @@ currently prefers bypass mode or firmware-driven mode. `IOPMgr`
 exposes `SCCIOPBypass` and `SCCIOPHwInit` entry points for the OS to
 toggle between the two.
 
+The Serial Switch control panel's setting is XPRAM `$89` bit 0. Set
+("Compatible"), the IOP Manager leaves the SCC IOP in bypass. Clear
+("Faster", the default), it sends `ByPass` off at boot (client `$FF`,
+the reset owner), and from then on the `$50F04020-3F` window is dead:
+reads return open bus and writes are dropped. AppleTalk then takes
+driver B. Software that drives the Z8530 directly and never talks to the
+IOP kernel, Linux among them, needs "Compatible". Linux's
+`arch/m68k/mac/iop.c` says so, and so do Penguin's system requirements.
+On a real Quadra 950 set to "Faster", Linux hangs silently. The model does
+the same: the `q950-debian-bookworm` row sets the bit.
+
 Bit interactions specific to the SCC IOP:
 
 - `iopInBypassMode` (read-only on host side): 1 while the firmware is

@@ -747,6 +747,9 @@ end
 --                             Block" and Mac OS row (the clock comes first)
 M.ABOUT_EXCL = {
   ["640x480"] = {133, 440, 148, 490, 152, 250, 166, 490},
+  -- System 7.5's About window has one more line above the memory figures:
+  -- the same rectangles, 14 rows lower.
+  ["640x480 System 7.5"] = {147, 440, 162, 490, 166, 250, 180, 490},
   ["512x384"] = {122, 376, 136, 426, 140, 186, 154, 426},
   ["512x342"] = {100, 376, 114, 426, 118, 186, 132, 426},
   ["512x384 Disk Tools 7.6"] = {108, 376, 124, 426, 126, 186, 142, 426},

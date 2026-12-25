@@ -73,11 +73,17 @@ any transfer the guest left half-done. `rtc_deselect` models that edge
 (it is the RTC's `reset` operation, which the /RESET walk,
 `object_reset_tree`, reaches): the
 command and shift state go back to waiting for a command byte, the data
-line is released, and the chip's idea of the clock line goes back to low.
-That last part matters — `rtc_input` acts only on a rising clock edge, so a
-chip still remembering the guest's last HIGH swallows the ROM's first
-clock pulse after the reset, frames every later bit one place off, and the
-ROM's own RTC test fails.
+line is released, and the chip's idea of the clock line goes to high: the
+clock line floats to its pull-up like `/CE` and the data line, and the board
+publishes undriven port-B pins as high (pull `0xFF`). That last part matters
+— `rtc_input` acts only on a rising clock edge, so the chip must hold the
+level the pin really shows. A chip holding LOW while the pin floats HIGH
+takes the first port-B write after the reset as a rising edge: the ROM
+drives `/CE` low with the clock still undriven, the chip clocks in a bit
+nobody sent, and the ROM's first transaction is framed one place off (a
+Quadra 610 read command `$DF` instead of the ROM's own on every warm
+restart; before the `/CE` abort, that left the 7.6 hard-disk boot at the
+blinking question mark).
 
 ## The PRAM store
 

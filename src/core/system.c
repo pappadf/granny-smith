@@ -115,6 +115,15 @@ bool system_keyboard_input_pending(void) {
     return keyboard && keyboard_input_pending(keyboard);
 }
 
+// True while an ADB keyboard holds a key transition the host has not read
+// yet (a prepared Talk R0 reply included).  Only ADB reports carry two
+// transitions; the Plus's M0110A and the Lisa's COPS send one byte per
+// transition, so they answer false.
+bool system_keyboard_report_waiting(void) {
+    adb_t *adb = input_adb();
+    return adb && adb_keyboard_report_waiting(adb);
+}
+
 // True while host mouse input still waits for the guest to take it (ADB:
 // motion or a button change not yet reported, or events queued behind one;
 // quadrature: motion counts still to play out).  Lisa and machines without

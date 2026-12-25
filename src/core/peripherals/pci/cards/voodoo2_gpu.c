@@ -123,6 +123,18 @@ struct v2_gpu {
     uint32_t draw_off; // record start (ring offset, masked)
     v2gpu_draw_hdr_t draw_hdr;
     uint32_t draw_uniform[V2GPU_U_WORDS];
+    uint32_t draw_u_ver; // u_ver of the block the open draw holds (0: another block)
+    // The uniform block of the last triangle or pipeline LFB pixel and the
+    // per-draw inputs it was built from.  A command on the draw-state slot
+    // of the command before it reads the same snapshot (the producer only
+    // ever moves on to the NEXT slot, rq_state_advance), so with the same
+    // inputs the block is the same: neither rebuilt nor compared against
+    // the open draw again.  u_live drops when a command arrives on another
+    // slot; u_ver counts the builds.
+    uint32_t u_last[V2GPU_U_WORDS];
+    uint32_t u_key[7];
+    uint32_t u_ver, cmd_slot;
+    bool u_live;
     // The open bypass-upload run: consecutive LFB pixels on one row.
     bool run_open;
     uint32_t run_off, run_tid, run_x, run_y, run_n;
@@ -134,6 +146,12 @@ struct v2_gpu {
     uint32_t *page_gen[V2_RASTER_TMUS];
     uint32_t gen;
     uint32_t bound[V2_RASTER_TMUS]; // the last resolved texture per TMU (for the stats)
+    // The last resolve per TMU: consecutive draws of one texture skip the
+    // cache scan and the page check while no texture write intervened.
+    struct {
+        v2gpu_tex_t *e; // the entry (valid while e->id == id)
+        uint32_t id, gen, lo, hi;
+    } memo[V2_RASTER_TMUS];
     // The gamma ramp, assembled from its chunks.
     uint8_t gamma[3 * 256];
     // Readback storm detection.
@@ -146,6 +164,13 @@ struct v2_gpu {
     uint64_t n_tex_create, n_tex_upload, n_tex_upload_bytes, n_tex_evict;
     uint64_t n_fallback[V2GPU_FB_COUNT];
     uint64_t n_resync;
+    // Translator per-command overhead (V2G-028): texture resolves, those
+    // the per-TMU memo answered, the cache slots the scans visited, the
+    // misses (a new entry), the texture-RAM pages the staleness check
+    // visited; uniform blocks built, compared against the open draw, and
+    // matched.
+    uint64_t n_resolve, n_resolve_memo, n_resolve_steps, n_resolve_miss, n_resolve_pages;
+    uint64_t n_uniform_build, n_uniform_cmp, n_uniform_eq;
 };
 
 // ============================================================
@@ -526,6 +551,8 @@ static void v2gpu_engage_ex(v2_gpu_t *g, const v2_draw_state_t *st, bool announc
     for (int t = 0; t < V2_RASTER_TMUS; t++)
         memset(g->page_gen[t], 0, V2GPU_MAX_PAGES * sizeof(uint32_t));
     g->gen = 1;
+    memset(g->memo, 0, sizeof(g->memo)); // its generations are of the old count
+    g->u_live = false;
     g->bands_this_frame = 0;
     // The page shows the overlay only after the first present that
     // follows this record (the worker holds it back), so what appears
@@ -639,6 +666,7 @@ static uint32_t v2gpu_range_gen(v2_gpu_t *g, int tmu, uint32_t mask, uint32_t lo
     uint32_t p0 = (lo & mask) >> V2GPU_PAGE_SHIFT;
     uint32_t p1 = ((lo + len - 1u) & mask) >> V2GPU_PAGE_SHIFT;
     uint32_t last = mask >> V2GPU_PAGE_SHIFT;
+    g->n_resolve_pages += p1 >= p0 ? p1 - p0 + 1u : last - p0 + 1u + p1 + 1u;
     if (p1 >= p0) {
         for (uint32_t p = p0; p <= p1; p++)
             if (g->page_gen[tmu][p] > newest)
@@ -721,6 +749,13 @@ static bool v2gpu_tex_upload_level(v2_gpu_t *g, const v2_tmu_state_t *tm, int tm
     return true;
 }
 
+// Does cache entry `c` hold the texture TMU `tmu` names under `tm`?
+static inline bool v2gpu_tex_is(const v2gpu_tex_t *c, const v2_tmu_state_t *tm, int tmu, uint32_t pal_gen) {
+    return c->tmu == tmu && c->fmt == tm->fmt && c->ncc == tm->ncc_table && c->pal_gen == pal_gen &&
+           c->mask == tm->mask && c->lod_w0 == tm->lod_w[0] && c->lod_h0 == tm->lod_h[0] &&
+           memcmp(c->lod_base, tm->lod_base, sizeof(c->lod_base)) == 0;
+}
+
 // Resolve the GPU texture for one TMU under the snapshot: find the
 // cache entry by identity, (re)create it when its base level must
 // drop, and bring every level the draw can sample up to date.
@@ -728,12 +763,6 @@ static bool v2gpu_tex_upload_level(v2_gpu_t *g, const v2_tmu_state_t *tm, int tm
 static uint32_t v2gpu_tex_resolve(v2_gpu_t *g, const v2_draw_state_t *st, int tmu, uint32_t *base_level_out) {
     const v2_tmu_state_t *tm = &st->tmu[tmu];
     uint32_t pal_gen = v2gpu_fmt_uses_tables(tm->fmt) ? g->tgt->pal_gen[tmu] : 0u;
-    uint32_t hash = v2gpu_hash32(0x811C9DC5u, (uint32_t)tmu);
-    hash = v2gpu_hash32(hash, tm->fmt | (tm->ncc_table << 4) | (tm->mask << 8));
-    hash = v2gpu_hash32(hash, pal_gen);
-    for (int l = 0; l < V2_RASTER_LODS; l++)
-        hash = v2gpu_hash32(hash, tm->lod_base[l]);
-    hash = v2gpu_hash32(hash, tm->lod_w[0] | ((uint32_t)tm->lod_h[0] << 16));
     // The levels the draw can reach: lodmin..lodmax in whole levels,
     // one more for the split-texture parity snap, never past 8.
     uint32_t lo = (uint32_t)(tm->lodmin < 0 ? 0 : tm->lodmin) >> 2;
@@ -746,10 +775,31 @@ static uint32_t v2gpu_tex_resolve(v2_gpu_t *g, const v2_draw_state_t *st, int tm
         hi = 8u;
     if (hi < lo)
         hi = lo;
+    g->n_resolve++;
+    // The same texture as this TMU's last resolve, with no texture write
+    // since (g->gen unchanged: no page can be newer than the levels the
+    // last resolve checked or uploaded) and the same reachable levels:
+    // nothing to find and nothing to upload.
+    v2gpu_tex_t *m = g->memo[tmu].e;
+    if (m && m->id == g->memo[tmu].id && g->memo[tmu].gen == g->gen && g->memo[tmu].lo == lo && g->memo[tmu].hi == hi &&
+        v2gpu_tex_is(m, tm, tmu, pal_gen)) {
+        g->n_resolve_memo++;
+        m->last_use = g->frame;
+        *base_level_out = m->base_level;
+        g->bound[tmu] = m->id;
+        return m->id;
+    }
+    uint32_t hash = v2gpu_hash32(0x811C9DC5u, (uint32_t)tmu);
+    hash = v2gpu_hash32(hash, tm->fmt | (tm->ncc_table << 4) | (tm->mask << 8));
+    hash = v2gpu_hash32(hash, pal_gen);
+    for (int l = 0; l < V2_RASTER_LODS; l++)
+        hash = v2gpu_hash32(hash, tm->lod_base[l]);
+    hash = v2gpu_hash32(hash, tm->lod_w[0] | ((uint32_t)tm->lod_h[0] << 16));
     v2gpu_tex_t *e = NULL;
     v2gpu_tex_t *free_slot = NULL;
     v2gpu_tex_t *oldest = NULL;
-    for (int i = 0; i < V2GPU_MAX_TEX; i++) {
+    int i;
+    for (i = 0; i < V2GPU_MAX_TEX; i++) {
         v2gpu_tex_t *c = &g->tex[i];
         if (!c->id) {
             if (!free_slot)
@@ -758,13 +808,14 @@ static uint32_t v2gpu_tex_resolve(v2_gpu_t *g, const v2_draw_state_t *st, int tm
         }
         if (!oldest || c->last_use < oldest->last_use)
             oldest = c;
-        if (c->hash != hash || c->tmu != tmu || c->fmt != tm->fmt || c->ncc != tm->ncc_table || c->pal_gen != pal_gen ||
-            c->mask != tm->mask || c->lod_w0 != tm->lod_w[0] || c->lod_h0 != tm->lod_h[0] ||
-            memcmp(c->lod_base, tm->lod_base, sizeof(c->lod_base)) != 0)
+        if (c->hash != hash || !v2gpu_tex_is(c, tm, tmu, pal_gen))
             continue;
         e = c;
         break;
     }
+    g->n_resolve_steps += (uint64_t)(e ? i + 1 : i);
+    if (!e)
+        g->n_resolve_miss++;
     if (e && lo < e->base_level) {
         // The chain must start higher than it was built: rebuild.
         v2gpu_tex_free(g, e);
@@ -816,6 +867,11 @@ static uint32_t v2gpu_tex_resolve(v2_gpu_t *g, const v2_draw_state_t *st, int tm
     }
     *base_level_out = e->base_level;
     g->bound[tmu] = e->id;
+    g->memo[tmu].e = e;
+    g->memo[tmu].id = e->id;
+    g->memo[tmu].gen = g->gen;
+    g->memo[tmu].lo = lo;
+    g->memo[tmu].hi = hi;
     return e->id;
 }
 
@@ -922,6 +978,28 @@ static void v2gpu_build_uniform(uint32_t *u, const v2_draw_state_t *st, uint32_t
     }
 }
 
+// The uniform block of a triangle or pipeline LFB pixel drawn into `ct`
+// (g->u_last): rebuilt only when the snapshot or the per-draw inputs
+// changed since the last one.
+static const uint32_t *v2gpu_uniform(v2_gpu_t *g, const v2_draw_state_t *st, uint32_t flags, const v2gpu_target_t *ct,
+                                     const uint32_t base_level[2], const bool bound[2], uint32_t stipple) {
+    const uint32_t key[7] = {
+        flags, ct->w, ct->h, base_level[0], base_level[1], (uint32_t)bound[0] | ((uint32_t)bound[1] << 1), stipple};
+    bool same = g->u_live;
+    for (int i = 0; same && i < 7; i++)
+        same = key[i] == g->u_key[i];
+    if (same)
+        return g->u_last;
+    v2gpu_build_uniform(g->u_last, st, flags, 0, (float)ct->w, (float)ct->h, base_level, bound);
+    g->u_last[V2GPU_U_STIPPLE] = stipple;
+    memcpy(g->u_key, key, sizeof(key));
+    g->u_live = true;
+    if (++g->u_ver == 0) // 0 means "another block" in draw_u_ver
+        g->u_ver = 1;
+    g->n_uniform_build++;
+    return g->u_last;
+}
+
 // Open a DRAW record (closing the previous one) with the given header
 // and uniform block; vertices are appended by the caller.
 static bool v2gpu_open_draw(v2_gpu_t *g, const v2gpu_draw_hdr_t *hdr, const uint32_t *uniform) {
@@ -935,12 +1013,13 @@ static bool v2gpu_open_draw(v2_gpu_t *g, const v2gpu_draw_hdr_t *hdr, const uint
     g->draw_hdr = *hdr;
     g->draw_hdr.n_verts = 0;
     memcpy(g->draw_uniform, uniform, V2GPU_U_BYTES);
+    g->draw_u_ver = uniform == g->u_last ? g->u_ver : 0u;
     memcpy(v2gpu_payload(g, at) + sizeof(v2gpu_draw_hdr_t), uniform, V2GPU_U_BYTES);
     return true;
 }
 
 // Can `n` more vertices under this header/uniform join the open record?
-static bool v2gpu_draw_matches(const v2_gpu_t *g, const v2gpu_draw_hdr_t *hdr, const uint32_t *uniform, uint32_t n) {
+static bool v2gpu_draw_matches(v2_gpu_t *g, const v2gpu_draw_hdr_t *hdr, const uint32_t *uniform, uint32_t n) {
     if (!g->draw_open || g->draw_hdr.n_verts + n > V2GPU_MAX_VERTS)
         return false;
     const v2gpu_draw_hdr_t *o = &g->draw_hdr;
@@ -948,7 +1027,14 @@ static bool v2gpu_draw_matches(const v2_gpu_t *g, const v2gpu_draw_hdr_t *hdr, c
         o->tex_id[1] != hdr->tex_id[1] || o->pipe_key != hdr->pipe_key || o->sx0 != hdr->sx0 || o->sy0 != hdr->sy0 ||
         o->sx1 != hdr->sx1 || o->sy1 != hdr->sy1)
         return false;
-    return memcmp(g->draw_uniform, uniform, V2GPU_U_BYTES) == 0;
+    if (uniform == g->u_last && g->draw_u_ver == g->u_ver)
+        return true; // the very block the draw was opened or last matched with
+    g->n_uniform_cmp++;
+    bool eq = memcmp(g->draw_uniform, uniform, V2GPU_U_BYTES) == 0;
+    g->n_uniform_eq += eq;
+    if (eq && uniform == g->u_last)
+        g->draw_u_ver = g->u_ver;
+    return eq;
 }
 
 static float *v2gpu_vertex_ptr(v2_gpu_t *g) {
@@ -1227,9 +1313,7 @@ static void v2gpu_triangle(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *
     bool tie_row = tie_y != INT32_MIN && tie_top;
     if (hdr.sx0 >= hdr.sx1 || hdr.sy0 >= hdr.sy1)
         return;
-    uint32_t uniform[V2GPU_U_WORDS];
-    v2gpu_build_uniform(uniform, st, flags, 0, (float)ct->w, (float)ct->h, base_level, bound);
-    uniform[V2GPU_U_STIPPLE] = tgt->stipple;
+    const uint32_t *uniform = v2gpu_uniform(g, st, flags, ct, base_level, bound, tgt->stipple);
     if (!v2gpu_draw_matches(g, &hdr, uniform, tie_row ? 9u : 3u)) {
         if (!v2gpu_open_draw(g, &hdr, uniform))
             return;
@@ -1419,11 +1503,9 @@ static void v2gpu_lfb_pixel(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t 
     if (hdr.sx0 >= hdr.sx1 || hdr.sy0 >= hdr.sy1)
         return;
     uint32_t flags = V2GPU_F_LFB_PIXEL | (flip ? V2GPU_F_Y_FLIP : 0u);
-    uint32_t uniform[V2GPU_U_WORDS];
     uint32_t base_level[2] = {0, 0};
     bool bound[2] = {false, false};
-    v2gpu_build_uniform(uniform, st, flags, 0, (float)ct->w, (float)ct->h, base_level, bound);
-    uniform[V2GPU_U_STIPPLE] = tgt->stipple;
+    const uint32_t *uniform = v2gpu_uniform(g, st, flags, ct, base_level, bound, tgt->stipple);
     uint16_t z16 = cmd->u.lfb.has_z ? cmd->u.lfb.z : (uint16_t)(st->zacolor & 0xFFFFu);
     uint16_t wsrc = (st->lfbmode & 0x4000u) ? (uint16_t)(st->zacolor & 0xFFFFu) : z16;
     float z = (float)z16, w = (float)((int64_t)wsrc << 14) / 1073741824.0f;
@@ -1545,6 +1627,10 @@ static void v2gpu_readback_range(v2_gpu_t *g, uint32_t addr, uint32_t len, bool 
 
 void v2_gpu_execute(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t *tgt, const v2_cmd_t *cmd) {
     bool on = atomic_load(&g->engaged) != 0;
+    if (cmd->state != g->cmd_slot) { // another snapshot: the last uniform block is no longer known to match it
+        g->cmd_slot = cmd->state;
+        g->u_live = false;
+    }
     switch ((v2_cmd_kind_t)cmd->kind) {
     // The draws.  A translation that cannot complete has lost the device
     // (every other "cannot translate" exit is closed by the geometry key);
@@ -1646,24 +1732,33 @@ const char *v2_gpu_stats(v2_gpu_t *g, char *buf, size_t n) {
             buf[0] = 0;
         return buf;
     }
-    snprintf(buf, n,
-             "engaged=%d lost=%d engages=%llu disengages=%llu storms=%llu resyncs=%llu tris=%llu draws=%llu "
-             "fills=%llu lfb_runs=%llu lfb_pipe=%llu presents=%llu readback_bands=%llu readback_rows=%llu "
-             "tex_create=%llu tex_upload=%llu tex_upload_bytes=%llu tex_evict=%llu tex_bytes=%llu "
-             "fallback_stipple=%llu fallback_dstfog=%llu fallback_zacmp=%llu gpu_frames=%u gpu_draws=%u "
-             "gpu_flushes=%u gpu_pipelines=%u gpu_readbacks=%u",
-             atomic_load(&g->engaged), g->lost ? 1 : 0, (unsigned long long)g->n_engage,
-             (unsigned long long)g->n_disengage, (unsigned long long)g->n_storm, (unsigned long long)g->n_resync,
-             (unsigned long long)g->n_tris, (unsigned long long)g->n_draws, (unsigned long long)g->n_fills,
-             (unsigned long long)g->n_lfb_runs, (unsigned long long)g->n_lfb_pipe, (unsigned long long)g->n_presents,
-             (unsigned long long)g->n_readback_bands, (unsigned long long)g->n_readback_rows,
-             (unsigned long long)g->n_tex_create, (unsigned long long)g->n_tex_upload,
-             (unsigned long long)g->n_tex_upload_bytes, (unsigned long long)g->n_tex_evict,
-             (unsigned long long)g->tex_bytes, (unsigned long long)g->n_fallback[V2GPU_FB_STIPPLE],
-             (unsigned long long)g->n_fallback[V2GPU_FB_DSTFOG], (unsigned long long)g->n_fallback[V2GPU_FB_ZACMP],
-             g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_FRAMES) : 0u, g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_DRAWS) : 0u,
-             g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_FLUSHES) : 0u, g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_PIPELINES) : 0u,
-             g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_READBACKS) : 0u);
+    uint32_t live = 0;
+    for (int i = 0; i < V2GPU_MAX_TEX; i++)
+        live += g->tex[i].id != 0;
+    snprintf(
+        buf, n,
+        "engaged=%d lost=%d engages=%llu disengages=%llu storms=%llu resyncs=%llu tris=%llu draws=%llu "
+        "fills=%llu lfb_runs=%llu lfb_pipe=%llu presents=%llu readback_bands=%llu readback_rows=%llu "
+        "tex_create=%llu tex_upload=%llu tex_upload_bytes=%llu tex_evict=%llu tex_bytes=%llu "
+        "fallback_stipple=%llu fallback_dstfog=%llu fallback_zacmp=%llu gpu_frames=%u gpu_draws=%u "
+        "gpu_flushes=%u gpu_pipelines=%u gpu_readbacks=%u resolves=%llu resolve_memo=%llu "
+        "resolve_steps=%llu resolve_miss=%llu resolve_pages=%llu uniform_build=%llu uniform_cmp=%llu uniform_eq=%llu "
+        "tex_live=%u",
+        atomic_load(&g->engaged), g->lost ? 1 : 0, (unsigned long long)g->n_engage, (unsigned long long)g->n_disengage,
+        (unsigned long long)g->n_storm, (unsigned long long)g->n_resync, (unsigned long long)g->n_tris,
+        (unsigned long long)g->n_draws, (unsigned long long)g->n_fills, (unsigned long long)g->n_lfb_runs,
+        (unsigned long long)g->n_lfb_pipe, (unsigned long long)g->n_presents, (unsigned long long)g->n_readback_bands,
+        (unsigned long long)g->n_readback_rows, (unsigned long long)g->n_tex_create,
+        (unsigned long long)g->n_tex_upload, (unsigned long long)g->n_tex_upload_bytes,
+        (unsigned long long)g->n_tex_evict, (unsigned long long)g->tex_bytes,
+        (unsigned long long)g->n_fallback[V2GPU_FB_STIPPLE], (unsigned long long)g->n_fallback[V2GPU_FB_DSTFOG],
+        (unsigned long long)g->n_fallback[V2GPU_FB_ZACMP], g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_FRAMES) : 0u,
+        g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_DRAWS) : 0u, g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_FLUSHES) : 0u,
+        g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_PIPELINES) : 0u, g->ctrl ? v2gpu_load(g, V2GPU_C_STAT_READBACKS) : 0u,
+        (unsigned long long)g->n_resolve, (unsigned long long)g->n_resolve_memo, (unsigned long long)g->n_resolve_steps,
+        (unsigned long long)g->n_resolve_miss, (unsigned long long)g->n_resolve_pages,
+        (unsigned long long)g->n_uniform_build, (unsigned long long)g->n_uniform_cmp,
+        (unsigned long long)g->n_uniform_eq, live);
     return buf;
 }
 
@@ -1680,6 +1775,7 @@ v2_gpu_t *v2_gpu_create(v2_target_t *tgt) {
     if (!g)
         return NULL;
     g->tgt = tgt;
+    g->cmd_slot = UINT32_MAX; // no command yet
     g->tex = (v2gpu_tex_t *)calloc(V2GPU_MAX_TEX, sizeof(v2gpu_tex_t));
     for (int t = 0; t < V2_RASTER_TMUS; t++)
         g->page_gen[t] = (uint32_t *)calloc(V2GPU_MAX_PAGES, sizeof(uint32_t));

@@ -114,15 +114,18 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
 static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
                         void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
                         void (*irq_default)(void *, bool)) {
-    // The ports publish ORA & DDRA (no pull-up): with every pin pulled up
-    // here (as the compacts, the Lisa and the Cuda/Egret connects have
-    // them), a Quadra 610 booting System 7.6 from its hard disk stops in
-    // ROM, for a reason not yet found.  The receivers that care about an
-    // undriven pin test the direction register themselves.
+    // Every pin of a Mac VIA is pulled up: an undriven one reads high.  The
+    // receivers here take only pins that run to a peripheral's input -- VIA1
+    // PA5 SEL, PA4 Overlay (II/IIx/IIcx/SE/30), PB0-PB2 the RTC, PB4-PB5 the
+    // ADB ST lines, SE/30 PB6 vSyncEnA, VIA2 PB2 v2PowerOff and PB3 the II's
+    // vFC3 (AMU mode) -- so 0xFF is the level they see whenever the VIA lets go,
+    // after a reset included.  The RTC holds its clock HIGH across a reset to
+    // match (rtc_deselect); holding it LOW is what turned this pull into a
+    // misframed RTC transaction on every warm restart (Quadra 610, 7.6).
     if (pa)
-        port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
+        port8_connect(via_port(via, 0), pa, ctx, 0xFF);
     if (pb)
-        port8_connect(via_port(via, 1), pb, ctx, via_port(via, 1)->pull);
+        port8_connect(via_port(via, 1), pb, ctx, 0xFF);
     if (sr)
         pulse_connect(via_sr_out(via), sr, ctx);
     if (irq)

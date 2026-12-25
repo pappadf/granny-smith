@@ -111,8 +111,7 @@ static void macii_via2_pb(void *context, uint8_t output, uint8_t changed) {
     glue_state_t *st = context;
     glue_via2_soft_power(st, output);
     if (st->amu) // no AMU with an 851 fitted
-        // Undriven (the port publishes ORA & DDRA) is the pull-up: high
-        amu_set_line(st->amu, !(via_port_direction(st->core.via2, 1) & 0x08) || (output & 0x08) != 0);
+        amu_set_line(st->amu, (output & 0x08) != 0); // the pin's level: undriven reads high
 }
 
 // The Macintosh II's share of the memory layout is the IIx's, the cards'
