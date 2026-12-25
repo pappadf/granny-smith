@@ -3,7 +3,8 @@
 
 // appletalk_asp.h
 // ASP, the AppleTalk Session Protocol (Inside AppleTalk ch. 11): the server
-// end of sessions on the AFP sockets (8, and 54 for compatibility).  ASP owns
+// end of sessions on the AFP sockets: 8, and 54, a second listening socket
+// for the same service (a session's own socket, the SSS, is 8).  ASP owns
 // the sessions, their tickle expiry, attentions and the two-transaction
 // SPWrite; what a command means belongs to the client -- the AFP server -- which
 // registers itself here.  The public session view (atalk_asp_*) is in

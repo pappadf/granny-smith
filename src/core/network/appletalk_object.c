@@ -189,13 +189,16 @@ void atalk_install_objects(void) {
 //
 // The tree published here:
 //
-//   appletalk            enabled / node_id / stats / nbp
+//   appletalk            enabled / node_id / capture() / capturing / stats / nbp
+//     llap, atp, asp     the protocols' event objects (structured log)
 //     afp                enabled / name / message / versions
 //       volumes          add(name, path) -> the created volume, remove(name), count
 //       sessions         one entry per live ASP session, count
 //       stats            commands_served / bytes moved / errors
 //     remote             further servers and remote volumes (afp_remote_object.c)
-//     printer            enabled / name / capture / status / documents
+//     printer            enabled / name / status / interpreter / capture /
+//                        documents / last_pages / last_outcome /
+//                        interpreter_jobs / interpreter_permanent_jobs / restart()
 //       stats            jobs / aborts / bytes / captures / last_capture
 //     adsp               connections, stats        (appletalk_adsp.c)
 //     ppc                ports, sessions, browse(), stats  (appletalk_ppc.c)
@@ -385,7 +388,7 @@ static const member_t atalk_volume_members[] = {
      .attr = {.type = VK_UINT, .width = 4, .get = atalk_volume_attr_sessions_using}    },
     {.kind = MK_ATTR,
      .name = "catalog_generation",
-     .doc = "CNID catalog generation; bumped by compaction and tombstone sweeps",
+     .doc = "CNID catalog generation; bumped by removals and tombstone sweeps (not by compaction)",
      .attr = {.type = VK_UINT, .width = 4, .get = atalk_volume_attr_catalog_generation}},
     {.kind = MK_ATTR,
      .name = "cnid_count",
