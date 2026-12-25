@@ -320,10 +320,11 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   // is not offered, and cannot clear or overwrite, the other tab's state.
   const { identity: id, shared } = await claimMachine();
   await gsEval('machine.register', [id.id, id.created]);
+  // Each tab is its own machine by design: a neutral note, not a warning.
   if (shared)
     showNotification(
-      'The emulator is already open in another tab. This tab runs a separate machine with its own saved state, and leaves the other tab’s alone.',
-      'warning',
+      'This tab runs a separate machine, with its own saved state. The emulator open in another tab keeps its own.',
+      'info',
     );
 
   // Resolve the public ready signal — the console (and anyone else

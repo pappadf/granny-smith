@@ -40,7 +40,8 @@ A page opened from a link with a `rom=` parameter boots that link's
 machine instead and does not ask.
 
 **Two tabs.** Each browser tab runs its own machine. If the emulator is
-already open in another tab, the new tab says so and starts without that
+already open in another tab, the new tab notes that it runs a separate
+machine, and starts without that
 tab's machine: it does not offer to resume it, and nothing it does (Start
 fresh included) changes the other tab's saved state. The new tab keeps an
 automatic checkpoint of its own, which a reload of that tab resumes. The
