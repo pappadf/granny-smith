@@ -587,7 +587,9 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
     uint32_t afp_result;
     uint8_t afp_out[ATP_MAX_ATP_PAYLOAD];
     int afp_len = 0;
-    if (result != ATP_REQUEST_RESULT_OK || w->write_len <= 0) {
+    // A WriteContinueReply with no data is a zero-length write (FPWrite with
+    // ReqCount 0, an empty FPAddIcon): legal, and the command decides.
+    if (result != ATP_REQUEST_RESULT_OK) {
         LOG(2, "ASP WriteContinue failed: result=%d write_len=%d", (int)result, w->write_len);
         afp_result = AFPERR_MiscErr;
     } else {
@@ -595,7 +597,7 @@ static void asp_wc_on_complete(atp_request_handle_t *handle, atp_request_result_
         // Both lengths are bounded by their buffers (578 + 4624 bytes), so
         // the sum cannot overflow; it is sized as size_t all the same.
         size_t combined_len = (size_t)w->afp_params_len + (size_t)w->write_len;
-        uint8_t *combined = (uint8_t *)malloc(combined_len);
+        uint8_t *combined = (uint8_t *)malloc(combined_len ? combined_len : 1);
         if (!combined) {
             afp_result = AFPERR_MiscErr;
         } else {
@@ -943,6 +945,8 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
         return;
     }
     case ASP_WRITE:
+        if (s->service != svc)
+            return; // as for Command: a session is addressed on its own server's socket
         asp_write(s, ddp, atp);
         return;
     default:
@@ -966,7 +970,7 @@ static void asp_reset(asp_link_t *link) {
 // ATP's question before a new request's treq is written: the span id of
 // the command it carries, which asp_in opens with it (atp->parent).  Only
 // the requests asp_in opens a command for: a Command on its session's own
-// server that is not a deferred one's retransmission, and a Write.
+// server that is not a deferred one's retransmission, and a Write on it.
 static uint32_t asp_log_parent(const ddp_header_t *ddp, const atp_packet_t *atp, void *ctx) {
     asp_service_t *svc = (asp_service_t *)ctx;
     if (!g_asp || !svc || !svc->in_use || !log_event_on(&asp_ev_cmd))
@@ -975,7 +979,7 @@ static uint32_t asp_log_parent(const ddp_header_t *ddp, const atp_packet_t *atp,
     if (func != ASP_COMMAND && func != ASP_WRITE)
         return 0;
     asp_session_t *s = asp_find(atp->user[1], ddp);
-    if (!s || (func == ASP_COMMAND && (s->service != svc || asp_is_deferred(ddp, atp))))
+    if (!s || s->service != svc || (func == ASP_COMMAND && asp_is_deferred(ddp, atp)))
         return 0;
     return log_span_new();
 }
