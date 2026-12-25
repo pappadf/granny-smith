@@ -63,6 +63,12 @@ bool dc42_parse_header(const uint8_t *hdr, size_t len, uint64_t file_size, uint3
     return true;
 }
 
+uint8_t dc42_default_format_byte(uint8_t disk_format, bool media) {
+    if (disk_format == 0)
+        return media ? 0x02 : 0x12;
+    return 0x22;
+}
+
 uint32_t dc42_checksum(uint32_t sum, const uint8_t *p, size_t n) {
     for (size_t i = 0; i + 1 < n; i += 2) {
         sum += RD_BE16(p + i); // add the big-endian word

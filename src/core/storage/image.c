@@ -1147,9 +1147,8 @@ static bool export_prepare_dc42(image_export_t *e, const image_t *image, char *e
         return false;
     }
     e->disk_format = (uint8_t)fmt;
-    // The source's (or a machine's) format byte, else the Mac's: $12 for a
-    // 400K disk, $22 for the rest.
-    e->format_byte = image->dc42_format_byte ? image->dc42_format_byte : (fmt == 0 ? 0x12 : 0x22);
+    // The source's (or a machine's) format byte, else the header default.
+    e->format_byte = image->dc42_format_byte ? image->dc42_format_byte : dc42_default_format_byte((uint8_t)fmt, false);
     if (image->dc42_name[0]) {
         memcpy(e->dc42_name, image->dc42_name, DC42_NAME_FIELD);
     } else {

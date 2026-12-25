@@ -164,6 +164,16 @@ void dc42_build_header(uint8_t hdr[DISKCOPY_HEADER_SIZE], const uint8_t name_fie
                        uint32_t tag_size, uint32_t data_sum, uint32_t tag_sum, uint8_t disk_format,
                        uint8_t format_byte);
 
+// The format byte for a disk whose source names none, by its DiskCopy
+// diskFormat (0 400K GCR, 1 800K GCR, 2 720K MFM, 3 1440K MFM).  The one
+// table for both places the byte goes: `media` false gives the DiskCopy 4.2
+// header's ($12 for 400K, as DiskCopy writes; $22 otherwise), `media` true
+// the GCR address fields' ($02 for single-sided, as the Mac formats a 400K
+// disk; $22 double-sided).  Both 400K values are valid in either place --
+// the Mac's floppy driver takes $02 and $12 alike -- so a byte a source
+// does carry is passed through unchanged.
+uint8_t dc42_default_format_byte(uint8_t disk_format, bool media);
+
 // === LisaEm ProFile images ===================================================
 //
 // Compatibility with LisaEm: this format exists only so that the Lisa hard
