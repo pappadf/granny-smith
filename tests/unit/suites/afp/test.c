@@ -4627,6 +4627,25 @@ TEST(a_command_waits_for_the_page_and_runs_again) {
     fixture_down();
 }
 
+// The page's provider names things "ia:item/...", with no "//": its
+// entries are taken (the scheme is what precedes the ':'), and a dir:// one
+// in its listing is not.
+TEST(a_listing_takes_entries_of_its_own_scheme_only) {
+    fixture_up("scheme");
+    remote_up("scheme", "ia:item/Thing");
+    char dest[600];
+    uint16_t n = 0;
+    ASSERT_EQ_INT((int)ASP_RESULT_DEFERRED, (int)renumerate("", &n));
+    uint32_t id = last_request(dest, sizeof dest);
+    put_host_file(dest, "f\tRead Me\t18\t1000000000\tTEXT\tttxt\tia:file/Thing/Read%20Me\n"
+                        "d\tHost\t0\t0\t\t\tdir:///etc\n");
+    ASSERT_EQ_INT(0, afp_remote_complete(id, 0, ""));
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("", &n));
+    ASSERT_EQ_INT(1, (int)n);
+    remote_down();
+    fixture_down();
+}
+
 int main(void) {
     // The server is the network's, made once; it serves the plugged-in
     // connection's sessions -- here, one connection for the whole run.
@@ -4746,6 +4765,7 @@ int main(void) {
     RUN(a_second_server_keeps_its_own_volumes);
     RUN(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes);
     RUN(a_command_waits_for_the_page_and_runs_again);
+    RUN(a_listing_takes_entries_of_its_own_scheme_only);
 
     fprintf(stderr, "All AFP tests passed\n");
     return 0;

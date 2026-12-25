@@ -32,6 +32,7 @@
 #include "event/event.h"
 #include "io/io_worker.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -411,10 +412,16 @@ static void listing_names_free(listing_names_t *ln) {
     free(ln->text);
 }
 
-// The length of a URI's scheme ("dir" in "dir:///x"), or 0 when it has none
+// The length of a URI's scheme -- "dir" in "dir:///x", "ia" in
+// "ia:item/x" (the page's provider uses no "//") -- or 0 when it has none:
+// a letter, then letters, digits, '+', '-' or '.', up to the ':'.
 static size_t uri_scheme_len(const char *uri) {
-    const char *sep = strstr(uri, "://");
-    return sep ? (size_t)(sep - uri) : 0;
+    if (!isalpha((unsigned char)uri[0]))
+        return 0;
+    size_t n = 1;
+    while (isalnum((unsigned char)uri[n]) || uri[n] == '+' || uri[n] == '-' || uri[n] == '.')
+        n++;
+    return uri[n] == ':' ? n : 0;
 }
 
 // Whether a listed entry's URI has its volume root's scheme.  The core serves
