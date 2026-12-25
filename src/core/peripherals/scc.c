@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // scc.c
-// Zilog SCC (Serial Communications Controller) emulation for Mac Plus.
+// Zilog Z8530 SCC (Serial Communications Controller) emulation.
 
 #include "scc.h"
 #include "description.h"
@@ -264,6 +264,7 @@ struct scc {
 #define RR0_SYNC_HUNT         0x10
 #define RR0_DCD               0x08
 #define RR0_TX_BUFFER_EMPTY   0x04
+#define RR0_ZERO_COUNT        0x02
 #define RR0_RX_CHAR_AVAILABLE 0x01
 
 // special receive condition status
@@ -461,7 +462,11 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
     // Reload counter from time constant
     ch->brg.counter = ch->brg.time_constant;
 
-    // If zero count interrupt is enabled, generate External/Status interrupt
+    // With its WR15 enable, the zero count shows in RR0 bit 1 (until Reset
+    // Ext/Status Interrupts reopens the latches) and is an External/Status
+    // source
+    if (ch->wr[15] & WR15_ZERO_COUNT_IE)
+        ch->rr[0] |= RR0_ZERO_COUNT;
     ext_status_change(ch, WR15_ZERO_COUNT_IE);
 
     // Reschedule next BRG event if zero-count interrupts are still wanted
@@ -704,6 +709,15 @@ static void scc_schedule_rx_if_ready(scc_channel_t *ch) {
     check_rx(ch);
 }
 
+// The vector with a status code (V3..V1 form, bits 3..1) merged in: in
+// V3..V1, or with Status High mirrored into V4..V6.
+static uint8_t merge_status(uint8_t vec, uint8_t v, bool high) {
+    if (!high)
+        return (uint8_t)((vec & ~0x0E) | v);
+    uint8_t hi = (uint8_t)(((v >> 3 & 1) << 4) | ((v >> 2 & 1) << 5) | ((v >> 1 & 1) << 6));
+    return (uint8_t)((vec & ~0x70) | hi);
+}
+
 // interrupt vector
 static uint8_t rr2(scc_t *scc, int ch) {
     // there should only be 1 shared wr9
@@ -719,25 +733,16 @@ static uint8_t rr2(scc_t *scc, int ch) {
         return scc->ch[0].wr[2];
     }
 
-    // Channel B: vector always includes status. We currently only model the
-    // "status low" placement (bits 0-2); WR9 bit 4 is guest-controllable so
-    // log and continue rather than aborting.
-    if (scc->ch[0].wr[9] & WR9_STATUS_HIGH)
-        LOG_OBJ(scc->object, 1, "scc: WR9.STATUS_HIGH set but only STATUS_LOW is modeled");
+    // Channel B: the vector always includes status, in V3..V1 or, with
+    // WR9 Status High (bit 4), in V4..V6 (Table 5-6: V4 takes V3's bit, V5
+    // V2's, V6 V1's).
+    bool status_high = (scc->ch[0].wr[9] & WR9_STATUS_HIGH) != 0;
 
     // The vector the guest programmed into WR2, with ONLY the status field
     // replaced.  Z8530 UM §5.3.3: "RR2 contains the interrupt vector written
     // into WR2 ... When this register is accessed in Channel B, the vector
     // returned includes status information in bits 1, 2 and 3 or in bits 6, 5
     // and 4."  Figure 5-21 shows D7..D0 as V7..V0 -- ordinary vector bits.
-    //
-    // This used to return the bare 3-bit status code and DISCARD V7, V6, V5,
-    // V4 and V0 entirely, so any driver dispatching on RR2B read a wrong
-    // vector.  The `(rr[2] & 0xC0) == 0` assert that used to sit here was a
-    // vestige of a version that did merge, and was guest-reachable besides:
-    // wr2 writes land straight in rr[2] (see scc_reg_write case 2), so a
-    // guest writing WR2 = $C0 and then reading RR2B would have aborted the
-    // emulator.  Fixing the merge removes the need for it.
     uint8_t vec = scc->ch[0].wr[2];
 
     // RR3 has exactly six defined bits, the RR3_CHANNEL_* masks above; D7 and
@@ -755,9 +760,9 @@ static uint8_t rr2(scc_t *scc, int ch) {
         GS_ASSERT(irq >= 0 && irq < 6);
 
         // [x] table 4-2 or 7-4: status encoded in the vector
-        int irq_status[6] = {0x02, 0x00, 0x04, 0x0A, 0x08, 0x0C};
+        static const uint8_t irq_status[6] = {0x02, 0x00, 0x04, 0x0A, 0x08, 0x0C};
 
-        int v = irq_status[irq];
+        uint8_t v = irq_status[irq];
         // A latched Special Receive Condition upgrades the rx status code
         // (Ch B 010 -> 011, Ch A 110 -> 111; Z8530 UM Table 5-6) — this is
         // how an RR2B-dispatching driver reaches its end-of-frame handler.
@@ -765,11 +770,11 @@ static uint8_t rr2(scc_t *scc, int ch) {
             v = 0x06;
         else if (irq == 5 && scc->ch[0].rx_special)
             v = 0x0E;
-        return (uint8_t)((vec & ~0x0E) | v);
+        return merge_status(vec, v, status_high);
     }
     // No interrupts pending: V3,V2,V1 = 011 (UM §5.3.3).  The vector is merged
     // here too -- this branch discarded it as well.
-    return (uint8_t)((vec & ~0x0E) | 0x06);
+    return merge_status(vec, 0x06, status_high);
 }
 
 // A character leaves the receive FIFO: in mode 1 it is the one that raised
@@ -986,6 +991,7 @@ static void wr0(scc_channel_t *ch, uint8_t value) {
         break;
 
     case 2: // reset ext/status interrupts
+        ch->rr[0] &= (uint8_t)~RR0_ZERO_COUNT; // not latched: re-read the counter
         ip_clear(ch, IP_EXT);
         break;
 
@@ -1211,12 +1217,29 @@ uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
 
     switch (reg) {
 
+    // On the NMOS Z8530 the Macs fit, RR4-RR7 are images of RR0-RR3, RR9 of
+    // RR13, RR11 of RR15 and RR14 of RR10 (Z8530 UM 5.3)
     case 0x02:
+    case 0x06:
         return rr2(scc, ch);
 
     case 0x03:
+    case 0x07:
         // only exist in ch a - always read as 0 in ch b
         return ch ? 0 : scc->ch[ch].rr[3];
+
+    case 0x04:
+    case 0x05:
+        return scc->ch[ch].rr[reg - 4];
+
+    case 0x09:
+        return scc->ch[ch].wr[13];
+
+    case 0x0B:
+        return scc->ch[ch].wr[15];
+
+    case 0x0E:
+        return scc->ch[ch].rr[10];
 
     case 0x08:
         return rr8(&scc->ch[ch]);
@@ -1284,7 +1307,6 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
 
     case 0x02:
         scc->ch[0].wr[2] = scc->ch[1].wr[2] = value;
-        scc->ch[0].rr[2] = scc->ch[1].rr[2] = value;
         break;
 
     case 0x03:
@@ -1380,9 +1402,6 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
                     brg_stop(&scc->ch[ch]);
             }
         }
-        // WR5: update loopback signal lines when DTR/RTS change
-        if (reg == 0x05)
-            update_loopback_signals(scc, ch);
         // WR4 picks the mode, which decides what RR0 bit 4 reports: leaving
         // asynchronous mode hands it back to the receiver's hunt logic
         if (reg == 0x04) {
@@ -2105,8 +2124,8 @@ static DEF_METHOD(scc_method_reset) {
 
 // --- Channel attributes -----------------------------------------------------
 //
-// One getter per logical attribute, dispatched by `m->attr.user_data` holding
-// the channel index (cast through uintptr_t). Three small channel attrs
+// One getter per logical attribute; the channel comes from the node's
+// instance data (ch_from, see the block comment above). Three small channel attrs
 // exposed for now — the three things existing code already encapsulates
 // (`scc_channel_*`). Heavier per-channel views (BRG, baud, sync mode) can land
 // later once a real consumer needs them.

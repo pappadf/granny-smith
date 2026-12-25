@@ -696,7 +696,25 @@ TEST(test_rx_mode1_first_char_rearm) {
     scc_delete(scc);
 }
 
+// NMOS register images: RR4-RR7 read RR0-RR3, RR9 RR13, RR11 RR15; and
+// WR9 Status High moves the RR2B status into V4..V6.
+TEST(test_register_images_and_status_high) {
+    scc_t *scc = make_async();
+    wr(scc, CH_A_CTL, 13, 0x5A);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 9), 0x5A);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 11), rd(scc, CH_A_CTL, 15));
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 4), rd(scc, CH_A_CTL, 0));
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 5), rd(scc, CH_A_CTL, 1));
+    wr(scc, CH_A_CTL, 2, 0x81);
+    ASSERT_EQ_INT(rd(scc, CH_B_CTL, 2), 0x87); // nothing pending: status 011 in V3..V1
+    ASSERT_EQ_INT(rd(scc, CH_B_CTL, 6), 0x87);
+    wr(scc, CH_A_CTL, 9, 0x18); // MIE, Status High
+    ASSERT_EQ_INT(rd(scc, CH_B_CTL, 2), 0xE1); // 011 -> V4=0, V5=1, V6=1
+    scc_delete(scc);
+}
+
 int main(void) {
+    RUN(test_register_images_and_status_high);
     RUN(test_rx_mode2_ip_follows_fifo);
     RUN(test_rx_mode2_one_char_per_interrupt);
     RUN(test_rx_mode3_plain_char_no_ip);
