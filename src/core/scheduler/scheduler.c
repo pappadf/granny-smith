@@ -775,6 +775,8 @@ void scheduler_delete(struct scheduler *s) {
     }
     for (int i = 0; i < s->num_event_types; i++)
         free(s->event_types[i]);
+    free(s->event_types);
+    free(s->source_objects);
 
     free(s);
 }
@@ -790,7 +792,7 @@ void scheduler_checkpoint(struct scheduler *restrict s, checkpoint_t *checkpoint
     GS_ASSERT(s->pacing.mode == schedule_paced || s->pacing.mode == schedule_unthrottled ||
               s->pacing.mode == schedule_accelerated);
     GS_ASSERT(s->saved.cpu_cycles < (1ULL << 60));
-    GS_ASSERT(s->num_event_types >= 0 && s->num_event_types <= MAX_EVENT_TYPES);
+    GS_ASSERT(s->num_event_types >= 0 && s->num_event_types <= s->cap_event_types);
 
     validate_cpu_events(s);
 
@@ -809,14 +811,26 @@ void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, v
 
 // What a saved event of type `t` names its source by: the path of the object
 // whose state the source is.  False (buf "") when the source is no object's.
+// The source's key into `buf`: false when it has none, or when it does not
+// fit `size` (a key cut short could name another object, or none).
 static bool event_source_key(const struct scheduler *s, const event_type_t *t, char *buf, size_t size) {
-    buf[0] = '\0';
-    for (int i = 0; i < s->n_source_objects; i++)
+    char full[OBJ_PATH_MAX];
+    full[0] = '\0';
+    bool found = false;
+    for (int i = 0; i < s->n_source_objects && !found; i++)
         if (s->source_objects[i].source == t->source) {
-            object_compute_path(s->source_objects[i].object, buf, size);
-            return buf[0] != '\0';
+            object_compute_path(s->source_objects[i].object, full, sizeof full);
+            found = true;
         }
-    return s->source_key && s->source_key(s->source_key_ctx, t->source, buf, size) && buf[0];
+    if (!found && !(s->source_key && s->source_key(s->source_key_ctx, t->source, full, sizeof full)))
+        full[0] = '\0';
+    size_t n = strlen(full);
+    if (n == 0 || n >= size) {
+        buf[0] = '\0';
+        return false;
+    }
+    memcpy(buf, full, n + 1);
+    return true;
 }
 
 void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object) {
@@ -827,9 +841,18 @@ void scheduler_set_source_object(struct scheduler *s, const void *source, struct
             s->source_objects[i].object = object;
             return;
         }
-    GS_ASSERTF(s->n_source_objects < SCHED_SOURCE_OBJECTS_MAX, "too many event sources named by object");
-    if (s->n_source_objects < SCHED_SOURCE_OBJECTS_MAX)
-        s->source_objects[s->n_source_objects++] = (typeof(s->source_objects[0])){.source = source, .object = object};
+    if (s->n_source_objects == s->cap_source_objects) {
+        int cap = s->cap_source_objects ? s->cap_source_objects * 2 : 32;
+        struct sched_source_object *n = realloc(s->source_objects, (size_t)cap * sizeof *n);
+        if (!n) {
+            // Logged in every build: its events would not checkpoint
+            LOG_OBJ(s->object, 0, "Error: out of memory naming an event source by object");
+            return;
+        }
+        s->source_objects = n;
+        s->cap_source_objects = cap;
+    }
+    s->source_objects[s->n_source_objects++] = (struct sched_source_object){.source = source, .object = object};
 }
 
 bool scheduler_event_source(struct scheduler *s, sched_event_t ev, char *buf, size_t size) {
@@ -1098,12 +1121,21 @@ static sched_event_t new_event_type(struct scheduler *s, void *source, const cha
     for (int i = 0; i < s->num_event_types; i++)
         GS_ASSERTF(s->event_types[i]->source != source || strcmp(s->event_types[i]->event_name, event_name) != 0,
                    "one source has two event types named %s", event_name);
-    GS_ASSERTF(s->num_event_types < MAX_EVENT_TYPES, "too many event types (registering %s)", event_name);
-    if (s->num_event_types >= MAX_EVENT_TYPES)
-        return NULL;
+    if (s->num_event_types == s->cap_event_types) {
+        int cap = s->cap_event_types ? s->cap_event_types * 2 : 64;
+        event_type_t **n = realloc(s->event_types, (size_t)cap * sizeof *n);
+        if (!n) {
+            LOG_OBJ(s->object, 0, "Error: out of memory registering event type %s", event_name);
+            return NULL;
+        }
+        s->event_types = n;
+        s->cap_event_types = cap;
+    }
     event_type_t *et = (event_type_t *)calloc(1, sizeof(*et));
-    if (!et)
+    if (!et) {
+        LOG_OBJ(s->object, 0, "Error: out of memory registering event type %s", event_name);
         return NULL;
+    }
     et->source = source;
     strncpy(et->event_name, event_name, sizeof(et->event_name) - 1);
     et->event_name[sizeof(et->event_name) - 1] = '\0';
