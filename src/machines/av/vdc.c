@@ -145,11 +145,17 @@ static uint8_t vdc_vdc_status(av_vdc_t *vdc) {
     return (uint8_t)(0x10 | ((vdc->field_parity & 1) << 1) | svp);
 }
 
+// The DMSD answers at $8A/$8B and the VDC at $B8/$B9: the R/W bit selects
+// the direction, not the chip.
+static bool vdc_is_dmsd(uint8_t slave) {
+    return (slave & 0xFEu) == 0x8Au;
+}
+
 void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len) {
     if (!vdc || len < 1)
         return; // no subaddress byte — nothing to latch
-    uint8_t *regs = (slave == 0x8A) ? vdc->dmsd : vdc->vdc;
-    int nregs = (slave == 0x8A) ? DMSD_REGS : VDC_REGS;
+    uint8_t *regs = vdc_is_dmsd(slave) ? vdc->dmsd : vdc->vdc;
+    int nregs = vdc_is_dmsd(slave) ? DMSD_REGS : VDC_REGS;
     uint8_t sub = data[0];
     // Subaddress auto-increment, exactly the chips' multi-byte write rule.
     for (int i = 1; i < len; i++) {
@@ -159,7 +165,7 @@ void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len
             break;
         }
         regs[r] = data[i];
-        LOG_OBJ(vdc->object, 4, "%s[$%02X] = $%02X", slave == 0x8A ? "DMSD" : "VDC", r, data[i]);
+        LOG_OBJ(vdc->object, 4, "%s[$%02X] = $%02X", vdc_is_dmsd(slave) ? "DMSD" : "VDC", r, data[i]);
     }
 }
 
@@ -169,14 +175,14 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
     if (!has_sub) {
         // The status registers — the only reads real hardware ever serves
         // (shadowed register reads normally never reach the wire).
-        out[0] = (slave == 0x8B) ? vdc_dmsd_status(vdc) : vdc_vdc_status(vdc);
-        LOG_OBJ(vdc->object, 4, "%s status read = $%02X", slave == 0x8B ? "DMSD" : "VDC", out[0]);
+        out[0] = vdc_is_dmsd(slave) ? vdc_dmsd_status(vdc) : vdc_vdc_status(vdc);
+        LOG_OBJ(vdc->object, 4, "%s status read = $%02X", vdc_is_dmsd(slave) ? "DMSD" : "VDC", out[0]);
         return 1;
     }
     // Subaddressed read: serve the register file from `sub` up (the Enabler
     // 088 'i2c ' build disables its shadow cache, so these DO reach us).
-    const uint8_t *regs = (slave == 0x8B) ? vdc->dmsd : vdc->vdc;
-    int nregs = (slave == 0x8B) ? DMSD_REGS : VDC_REGS;
+    const uint8_t *regs = vdc_is_dmsd(slave) ? vdc->dmsd : vdc->vdc;
+    int nregs = vdc_is_dmsd(slave) ? DMSD_REGS : VDC_REGS;
     int n = 0;
     for (int r = sub; r < nregs && n < maxlen; r++)
         out[n++] = regs[r];
