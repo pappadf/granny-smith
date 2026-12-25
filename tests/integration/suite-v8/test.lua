@@ -85,5 +85,27 @@ mac.row("lcii-12in-checkpoint", function()
     mac.report_perf("suite-v8/lcii-12in-checkpoint", machine.scheduler.instr_count)
 end)
 
+-- A Sound Manager sound on the V8's FIFO-only block: the LC II's System 7.1
+-- starts a sound by waiting for the sound interrupt on an empty FIFO, which
+-- the block asserts while a FIFO holds fewer than 512 bytes.  With an
+-- interrupt that only fired on a downward crossing every SysBeep was silent.
+-- Cmd-F opens the Finder's modal Find dialog; a click outside it beeps.
+mac.row("lcii-71-sysbeep", function()
+    mac.boot_finder(fill{label = "lcii-71-sysbeep", model = "lcii", hd = hd_71, w = 640, h = 480})
+    machine.input.keyboard.down(0x37)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.press(0x03)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.up(0x37)
+    machine.scheduler.run(60000000)
+    machine.sound.capture.start()
+    mac.click(40, 440)
+    machine.scheduler.run(60000000)
+    machine.sound.capture.stop()
+    local peak = machine.sound.capture.peak
+    echo(F"lcii-71-sysbeep: ${machine.sound.capture.frames} frames, peak ${peak}")
+    assert(peak > 0, "lcii-71-sysbeep: the beep is silent")
+end)
+
 mac.suite_done()
 quit()

@@ -209,7 +209,10 @@ local function row_iicx_gc_beep()
     -- one more device): 5423 frames, the same waveform one sample later.
     -- Re-captured again when the second floppy select stopped answering for a
     -- drive the machine does not have (/DRVIN high): 5426 frames.
-    mac.check_sound("goldens/iicx-gc-beep.wav", 5426)
+    -- Re-captured again when wavetable mono mode summed all four voices
+    -- into both channels and the VIA timers took their N + 1.5 / N + 2
+    -- periods: 5424 frames.
+    mac.check_sound("goldens/iicx-gc-beep.wav", 5424)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
     -- Loudness does NOT appear in the capture: the sink is pre-volume, and the
@@ -237,7 +240,7 @@ local function row_iicx_gc_beep()
     machine.input.mouse.click(false)
     machine.scheduler.run(40000000)
 
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5423)
     -- The pre-volume waveform is the first beep's (up to the timing-phase
     -- effect below): the Sound Manager re-renders the same table and no state
     -- leaks between beeps.  The second beep is

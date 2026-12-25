@@ -670,6 +670,13 @@ write_scc(chan, 0, 0x30);                // Error reset command
 
 ## Emulation Implementation Notes
 
+### Reset values
+
+Granny Smith applies the reset table above except RR0 bit 6: its Tx
+Underrun/EOM latch clears on every transmit-buffer write rather than only on
+WR0 command 3, and setting the bit at reset without that change fails the
+MacTest SE/30 serial loopback test, so the two must change together.
+
 ### Receive Buffering
 
 The SCC hardware contains a 3-byte receive FIFO with corresponding error status for each byte. An accurate emulation must:
