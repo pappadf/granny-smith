@@ -21,6 +21,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "json_escape.h"
 #include "log.h"
 #include "platform_clock.h" // host_time_ms
 
@@ -686,48 +687,21 @@ _Static_assert(sizeof(k_indent_spaces) == LOG_MAX_INDENT_SPACES + 1, "indent sou
 // === JSON ==================================================================================
 
 size_t log_json_escape(char *out, const char *s, size_t n) {
-    static const char hex[] = "0123456789abcdef";
+    // The project's one escape set (json_escape.h), here in a two-pass form:
+    // measure with out == NULL, then write
     size_t o = 0;
     for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        char esc = 0;
-        switch (c) {
-        case '"':
-            esc = '"';
-            break;
-        case '\\':
-            esc = '\\';
-            break;
-        case '\n':
-            esc = 'n';
-            break;
-        case '\r':
-            esc = 'r';
-            break;
-        case '\t':
-            esc = 't';
-            break;
-        default:
-            break;
-        }
-        if (esc) {
-            if (out) {
-                out[o] = '\\';
-                out[o + 1] = esc;
-            }
-            o += 2;
-        } else if (c < 0x20) {
-            if (out) {
-                memcpy(out + o, "\\u00", 4);
-                out[o + 4] = hex[c >> 4];
-                out[o + 5] = hex[c & 15];
-            }
-            o += 6;
-        } else {
+        char esc[JSON_ESCAPE_MAX];
+        size_t k = json_escape_char((unsigned char)s[i], esc);
+        if (!k) {
             if (out)
-                out[o] = (char)c;
+                out[o] = s[i];
             o++;
+            continue;
         }
+        if (out)
+            memcpy(out + o, esc, k);
+        o += k;
     }
     return o;
 }

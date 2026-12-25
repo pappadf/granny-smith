@@ -21,6 +21,7 @@
 #include "object_order.h"
 #include "out.h"
 #include "value.h"
+#include "vbuf.h"
 #include "watch.h"
 #include "event/event.h"
 
@@ -111,71 +112,36 @@ static struct object *logging_ancestor(struct object *o) {
 
 // === log.set ===================================================================
 
-// A growing text: log.set's summary, one line per gate it changed
-typedef struct {
-    char *p;
-    size_t len, cap;
-    bool failed; // out of memory: the summary is incomplete
-} summary_t;
-
-// Appends formatted text to the summary
-static void summary_printf(summary_t *t, const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(NULL, 0, fmt, ap);
-    va_end(ap);
-    if (n < 0 || t->failed)
-        return;
-    // Grow to fit the text and its terminator
-    if (t->len + (size_t)n + 1 > t->cap) {
-        size_t cap = t->cap ? t->cap : 256;
-        while (cap < t->len + (size_t)n + 1)
-            cap *= 2;
-        char *p = realloc(t->p, cap);
-        if (!p) {
-            t->failed = true;
-            return;
-        }
-        t->p = p;
-        t->cap = cap;
-    }
-    va_start(ap, fmt);
-    vsnprintf(t->p + t->len, t->cap - t->len, fmt, ap);
-    va_end(ap);
-    t->len += (size_t)n;
-}
-
-// Appends one gate's resolved settings to the summary, a line each
-static void summary_gate(summary_t *t, log_gate_t *g) {
+// Appends one gate's resolved settings to log.set's summary (a vbuf_t), a line each
+static void summary_gate(vbuf_t *t, log_gate_t *g) {
     if (t->len)
-        summary_printf(t, "\n");
-    summary_printf(t, "%s", g->classes[0] ? g->classes[0] : g->name);
+        vbuf_appendf(t, "\n");
+    vbuf_appendf(t, "%s", g->classes[0] ? g->classes[0] : g->name);
     for (int i = 1; i < LOG_GATE_MAX_CLASSES && g->classes[i]; i++)
-        summary_printf(t, ",%s", g->classes[i]);
+        vbuf_appendf(t, ",%s", g->classes[i]);
     static const char *const from[] = {"default", "role", "class"};
-    summary_printf(t, " role=%s level=%d (%s) stdout=%s file=%s format=%s ts=%s pc=%s", g->role ? g->role : "-",
-                   g->level, from[g->origin < 3 ? g->origin : 0], g->to_stdout ? "on" : "off",
-                   g->file_path ? g->file_path : "off", g->jsonl ? "jsonl" : "text", g->timestamp ? "on" : "off",
-                   g->show_pc ? "on" : "off");
+    vbuf_appendf(t, " role=%s level=%d (%s) stdout=%s file=%s format=%s ts=%s pc=%s", g->role ? g->role : "-", g->level,
+                 from[g->origin < 3 ? g->origin : 0], g->to_stdout ? "on" : "off", g->file_path ? g->file_path : "off",
+                 g->jsonl ? "jsonl" : "text", g->timestamp ? "on" : "off", g->show_pc ? "on" : "off");
 }
 
 // log.set's result: the summary as a string (the caller shows it, the
 // terminal by printing it), freed here
-static value_t summary_result(summary_t *t) {
-    value_t r = t->p && !t->failed ? val_str(t->p) : val_none();
-    free(t->p);
+static value_t summary_result(vbuf_t *t) {
+    value_t r = t->p && !t->oom ? val_str(t->p) : val_none();
+    vbuf_free(t);
     return r;
 }
 
 // The role whose gates a summary collects, and the summary
 typedef struct {
     const char *role;
-    summary_t *t;
-} role_summary_t;
+    vbuf_t *t;
+} role_vbuf_t;
 
 // log_foreach_gate callback: summarise the gates whose role matches
 static void summary_role_cb(log_gate_t *g, void *ud) {
-    role_summary_t *rs = ud;
+    role_vbuf_t *rs = ud;
     if (g->role && strcmp(g->role, rs->role) == 0)
         summary_gate(rs->t, g);
 }
@@ -236,7 +202,7 @@ static DEF_METHOD(log_method_set) {
             return val_err("log.set: no class '%s' logs (log.levels all=true lists them)", cls);
         if (log_set_class(cls, &s) != 0)
             return set_error("class", cls, &s);
-        summary_t t = {0};
+        vbuf_t t = {0};
         summary_gate(&t, log_gate_for_class(cls));
         return summary_result(&t);
     }
@@ -245,8 +211,8 @@ static DEF_METHOD(log_method_set) {
             return val_err("log.set: no logging class has role '%s'", role);
         if (log_set_role(role, &s) != 0)
             return set_error("role", role, &s);
-        summary_t t = {0};
-        role_summary_t rs = {role, &t};
+        vbuf_t t = {0};
+        role_vbuf_t rs = {role, &t};
         log_foreach_gate(summary_role_cb, &rs);
         return summary_result(&t);
     }
@@ -271,7 +237,7 @@ static DEF_METHOD(log_method_set) {
     value_t r = apply_classes(&set, &s);
     if (r.kind == VK_ERROR)
         return r;
-    summary_t t = {0};
+    vbuf_t t = {0};
     for (int i = 0; i < set.n; i++)
         summary_gate(&t, log_gate_for_class(set.names[i]));
     return summary_result(&t);
