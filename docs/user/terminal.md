@@ -32,6 +32,12 @@ things, and the only way to do some.
 Right-click the output for **Copy**, **Copy output**, **Copy as commands**,
 **Copy value as JSON**, **Paste**, **Select all** and **Clear**.
 
+The output keeps the last 5 000 lines. Past that the oldest go, and the
+first line says how many: `[1234 earlier lines no longer shown: …]`. Log
+lines that come faster than the Terminal can take are skipped the same way,
+with a line saying how many (see [Logs](logs.md)); the Logs panel receives
+every record, and `log.set … file=` writes them all to a file.
+
 ## 2. Finding your way
 
 Everything is a path of names separated by dots, rooted at a few objects:

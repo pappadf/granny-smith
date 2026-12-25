@@ -148,6 +148,15 @@ struct display_card_824gc_priv {
     uint64_t draw_count; // primitives rasterized (introspection)
     bool gc_accel; // func $2D accepted the port → interpret its queue
 
+    // Where `display.bits` points, so a restore can re-derive the pointer
+    // (the descriptor's head -- width/height/stride/format -- rides the
+    // stream, the pointer cannot).  The scanout can live in the accelerator
+    // DRAM (power-on, VidComm), the standard-slot VRAM (a JMFB register
+    // write), the blank raster (a refused VidComm mode), or nowhere.
+    // Refreshed by card_checkpoint_save just before the range is written.
+    uint8_t scan_store; // gc_scan_store_t
+    uint32_t scan_off; // byte offset of display.bits into that store
+
     // ==================================================================
     // NOT in the checkpoint range above.  Handled explicitly, or not at all:
     //   * vram / sram / dram / regs -- CONTENTS saved beside the range

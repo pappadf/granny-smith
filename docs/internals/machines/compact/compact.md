@@ -166,6 +166,11 @@ power-on. The Plus keeps `suite-plus`.
 - The SE/SE FDHD external floppy port and a third (external) drive are
   not modelled; the floppy controller has two drive positions.
 - vSync (SE PA3, the modem's receive clock) is ignored.
+- The SCC's RTxC is 3,672,000 Hz, the PALs' 3.672 MHz SCC clock.  Its PCLK
+  is the board's (`compact_board_t.scc_pclk_hz`): C3.7M (3,672,000 Hz) on the
+  128K through the SE FDHD, as Apple's sources give it, and C8M
+  (7,833,600 Hz) on the Classic, which Apple lists with the "newer
+  Macintoshes"; no Classic source names its PCLK directly.
 - The SE, SE FDHD and Classic take the Plus's power-up SysParam; their own
   PRAMInit values were not measured.
 

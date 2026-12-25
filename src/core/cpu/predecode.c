@@ -327,8 +327,7 @@ static uint64_t s_prof_trans_x[PD_PROF_NTHRESH], s_prof_covered_x[PD_PROF_NTHRES
 static uint64_t s_prof_visit_hist[33][2]; // log2(visit length): visits, instructions
 static uint64_t s_prof_sprint_hist[33][2]; // log2(sprint budget): sprints, budget
 static uint64_t s_prof_slow0, s_prof_generic0;
-// At the last transition: the instruction count and g_sprint_io's counters
-// of slots that were not instructions.
+// The instruction count at the last transition.
 static uint64_t s_prof_count;
 // Page entries that follow a visit of another page in the same sprint, and
 // how many of those stay within the same 64 KB and the same 1 MB of guest
@@ -336,7 +335,6 @@ static uint64_t s_prof_count;
 // inside one call).
 static uint32_t s_prof_last_guest = 1; // guest page of the last visit (odd: none this sprint)
 static uint64_t s_prof_hops, s_prof_hops_64k, s_prof_hops_1m;
-static uint32_t s_prof_phantom, s_prof_unrun;
 uint64_t g_pd_prof_slow_in_block;
 uint64_t *g_pd_prof_exec;
 
@@ -370,15 +368,13 @@ static pd_prof_page_t *prof_page(const pd_block_t *blk) {
 
 void pd_prof_mark(void) {
     s_prof_count = cpu_instr_count();
-    s_prof_phantom = g_sprint_io.phantom_instructions;
-    s_prof_unrun = g_sprint_io.unrun_slots;
 }
 
 // `slots` (the budget the visit consumed) also counts slots the scheduler
 // took off the sprint when an earlier event arrived (reconcile_sprint), so
-// the visit's length comes from the instruction count instead: slots
-// consumed, less the ones I/O stalls burned and the ones an ended sprint
-// left unrun.
+// the visit's length comes from the instruction count instead (which
+// already leaves out the slots I/O stalls burned and the ones an ended
+// sprint left unrun).
 void pd_prof_entry(const pd_block_t *blk) {
     if (s_prof_last_guest & 1)
         return;
@@ -389,9 +385,8 @@ void pd_prof_entry(const pd_block_t *blk) {
 
 void pd_prof_visit(const pd_block_t *blk, uint32_t slots) {
     (void)slots;
-    uint64_t consumed = cpu_instr_count() - s_prof_count;
-    uint32_t not_run = (g_sprint_io.phantom_instructions - s_prof_phantom) + (g_sprint_io.unrun_slots - s_prof_unrun);
-    uint32_t n = not_run < consumed ? (uint32_t)(consumed - not_run) : 0;
+    uint64_t now = cpu_instr_count();
+    uint32_t n = now > s_prof_count ? (uint32_t)(now - s_prof_count) : 0;
     if (!n)
         return;
     pd_prof_page_t *pp = prof_page(blk);

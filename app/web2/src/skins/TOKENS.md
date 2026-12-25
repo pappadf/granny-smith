@@ -242,8 +242,8 @@ One component's knobs, defaulting to semantic or scale tokens; a skin may overri
 | `--gs-toast-bg` | color | `var(--gs-surface-overlay)` | toasts |
 | `--gs-toast-fg` | color | `var(--gs-text)` | toast text |
 | `--gs-popover-offset-top` | length | `80px` | a popover card below the top edge |
-| `--gs-toast-offset-bottom` | length | `calc(var(--gs-size-statusbar) + 3px)` | the toast stack above the status bar |
-| `--gs-toast-offset-right` | length | `3px` | the toast stack from the right edge |
+| `--gs-toast-offset-bottom` | length | `3px` | the toast stack from the display area's bottom edge |
+| `--gs-toast-offset-right` | length | `3px` | the toast stack from the display area's right edge |
 | `--gs-tree-indent` | length | `var(--gs-size-indent)` | tree indent per level |
 | `--gs-tree-indent-base` | length | `var(--gs-size-indent-base)` | tree indent before the first level |
 | `--gs-checkpoints-col-machine` | length | `110px` | the checkpoints table's machine column |

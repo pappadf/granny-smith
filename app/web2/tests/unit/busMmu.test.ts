@@ -12,6 +12,8 @@ const {
   readMmuState,
   translateContexts,
   translateMany,
+  translateManyAnyContext,
+  addrLabel,
   MAP_LIMIT,
 } = await import('@/bus/mmu');
 
@@ -144,6 +146,39 @@ describe('bus/mmu against the machine.cpu.mmu methods', () => {
     const all = await translateContexts(0x20000);
     expect(all.map((t) => t?.valid)).toEqual([false, true, true, true]);
     expect(all.map((t) => t?.phys)).toEqual([undefined, 0x1000, 0x2000, 0x3000]);
+  });
+
+  // #464: a breakpoint in a user program reads INVALID while the machine
+  // stops in the operating system's context 0; it is translated in the
+  // context that maps it (the latch context first) and marked with it.
+  it('translates an address the CPU context does not map in the context that does', async () => {
+    bridge.reply('machine.cpu.mmu.context', 2);
+    bridge.reply('machine.cpu.mmu.translate', (args: unknown) => {
+      const { addr, context } = args as { addr: number; context?: number };
+      if (addr === 0x400) return { phys: 0x400, valid: true, via: 'segment', space: 'ram' };
+      return context === 2 || context === 3
+        ? { phys: 0x1000 * context, valid: true, via: 'segment', space: 'ram' }
+        : { valid: false, via: 'segment' };
+    });
+    const m = await translateManyAnyContext([0x8a3d40, 0x400, 0x8a3d40]);
+    expect(m[0x400]).toMatchObject({ valid: true, phys: 0x400 });
+    expect(m[0x400].context).toBeUndefined();
+    expect(m[0x8a3d40]).toMatchObject({ valid: true, phys: 0x2000, context: 2 });
+    expect(addrLabel(0x8a3d40, m[0x8a3d40])).toBe('L:$008A3D40  P:$00002000  SEGMENT ram  CTX 2');
+    // The CPU's own translation, then the latch context: no further ones.
+    expect(bridge.calls.map((c) => c.args)).toEqual([
+      { addr: 0x8a3d40 },
+      { addr: 0x400 },
+      undefined,
+      { addr: 0x8a3d40, context: 2 },
+    ]);
+  });
+
+  it('keeps INVALID when no context maps the address', async () => {
+    bridge.reply('machine.cpu.mmu.translate', { valid: false, via: 'segment' });
+    const m = await translateManyAnyContext([0x8a3d40]);
+    expect(addrLabel(0x8a3d40, m[0x8a3d40])).toBe('L:$008A3D40  INVALID');
+    expect(bridge.calls.filter((c) => c.path === 'machine.cpu.mmu.translate').length).toBe(5);
   });
 
   it('offers each kind its own descriptor formats', () => {

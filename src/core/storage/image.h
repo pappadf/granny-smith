@@ -127,6 +127,18 @@ bool image_path_is_open_writable(const char *path);
 // The VFS asks this of every mount, whatever path reached it.
 bool image_key_is_open_writable(const char *key);
 
+// Emulator thread: a read-only view of the open-writable image whose source
+// key is exactly `key` -- its disk as the guest has it now, base and delta
+// (storage_read_view_begin), the bytes a mount of the file would read, tags
+// and any wrapper prefix left out.  The same view (retained) while the disk
+// is unchanged, a new one once it changed; each has a key of its own
+// ("live:<n>:<key>"), never one inside `key`, so a cache keyed on one view
+// never serves another and the view is not itself "open writable".  The
+// guest may be mid-update: a reader must expect an inconsistent volume.
+// NULL with *err (may be NULL) -ENOENT when no such image is open, -EIO when
+// the view cannot be taken.
+source_t *image_live_source(const char *key, int *err);
+
 // The bare-volume wrapper's parameters (image_wrap.h): what the attach
 // found by sniffing the disk, kept with the image so a checkpoint records
 // them and a restore wraps the disk again without looking at it.

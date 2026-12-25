@@ -2,7 +2,7 @@
   import Toolbar from '@/components/ui/Toolbar.svelte';
   import IconButton from '@/components/ui/IconButton.svelte';
   import { machine } from '@/state/machine.svelte';
-  import { continueExec, pauseExec, stepInto, stopMachine, restart } from '@/bus/debug';
+  import { continueExec, pauseExec, stepInto, stepOver, stopMachine, restart } from '@/bus/debug';
   import { confirmThen } from '@/state/powerConfirm';
 
   const isRunning = $derived(machine.status === 'running');
@@ -46,6 +46,15 @@
     label="Step Into"
     disabled={stepDisabled}
     onclick={() => stepInto(1)}
+  />
+  <IconButton
+    class="tb-btn"
+    tone="panel"
+    icon="step-over"
+    iconSize="md"
+    label="Step Over"
+    disabled={stepDisabled}
+    onclick={() => stepOver()}
   />
   <IconButton
     class="tb-btn"

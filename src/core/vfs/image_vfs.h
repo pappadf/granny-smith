@@ -18,6 +18,13 @@
 //
 // Read-only: the backend is flagged VFS_BE_RDONLY, so vfs.c refuses
 // mkdir/unlink/rename with -EROFS before reaching it.
+//
+// A file attached writable to the running machine (a disk the guest is
+// using) is mounted over the disk's live view (image_live_source, image.h):
+// what the guest has written, read-only like everything here, refreshed on
+// the emulator thread whenever the guest has written since.  The guest may
+// be mid-update, so a listing can see an inconsistent volume; the
+// namespaces fail such reads, they never trust them.
 
 #pragma once
 
@@ -47,10 +54,12 @@ const vfs_backend_t *vfs_image_backend(void);
 
 // Mount the host file `host_path` (or return the existing mount).  0 and
 // *out_mount, or: -ENOTDIR when it is no image or archive; -EBUSY while an
-// image containing it is attached writable (image_key_is_open_writable) or
-// an unmount is pending; -ENOSPC when the table is full of busy mounts; or
-// another negated errno.  Every backend call on an existing mount refuses
-// with -EBUSY the same way.
+// unmount is pending, for a file inside an image attached writable that is
+// not itself that image, or off the emulator thread for an attached image
+// no call on that thread has mounted yet; -ENOSPC when the table is full of
+// busy mounts; or another negated errno.  An attached image itself is
+// mounted over its live view (above).  Every backend call on an existing
+// mount of a file attached since refuses with -EBUSY.
 int image_vfs_acquire_mount(const char *host_path, image_mount_t **out_mount);
 
 // Mount forks already open (a file inside another mount).  `path` is the

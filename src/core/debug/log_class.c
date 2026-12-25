@@ -4,7 +4,7 @@
 // log_class.c
 // The root `log` node: logging configuration as objects.
 //
-//   log.set(class=|role=|path=, level=, stdout=, file=, format=, ts=, pc=)
+//   log.set(class=|role=|path=, level=, stdout=, file=, format=, ts=, pc=, truncate=)
 //   log.filter(path)          limit the classes under `path` to its records
 //   log.levels([all])         the gates with a setting or a level above 0
 //   log.events                every declared event type and its fields
@@ -193,7 +193,7 @@ static value_t apply_classes(const class_set_t *set, const log_setting_t *s) {
     return val_none();
 }
 
-// `log.set(class=|role=|path=, level=, stdout=, file=, format=, ts=, pc=)`
+// `log.set(class=|role=|path=, level=, stdout=, file=, format=, ts=, pc=, truncate=)`
 static DEF_METHOD(log_method_set) {
     const char *cls = arg_str(&argv[0]);
     const char *role = arg_str(&argv[1]);
@@ -227,6 +227,9 @@ static DEF_METHOD(log_method_set) {
         s.jsonl = argv[6].enm.idx == 1;
     s.timestamp = arg_tri(&argv[7]);
     s.show_pc = arg_tri(&argv[8]);
+    s.truncate = arg_tri(&argv[9]);
+    if (s.truncate > 0 && (!s.file || strcmp(s.file, "off") == 0 || !*s.file))
+        return val_err("log.set: truncate=true needs a file=");
 
     if (cls) {
         if (!log_gate_for_class(cls))
@@ -291,7 +294,7 @@ static const arg_decl_t log_set_args[] = {
      .kind = VK_STRING,
      .presentation_flags = VFLAG_PATH,
      .validation_flags = OBJ_ARG_OPTIONAL,
-     .doc = "Append to this path; \"off\" closes it"},
+     .doc = "Append to this path (truncate=true empties it first); \"off\" closes it"},
     {.name = "format",
      .kind = VK_ENUM,
      .enum_values = log_format_values,
@@ -302,6 +305,10 @@ static const arg_decl_t log_set_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL,
      .doc = "Stamp each line with the instruction count"},
     {.name = "pc", .kind = VK_BOOL, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Stamp each line with the guest PC"},
+    {.name = "truncate",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Empty file= when setting it, instead of appending to it"},
 };
 
 // === log.filter ================================================================
@@ -645,7 +652,7 @@ static const member_t log_members[] = {
      .examples = EXAMPLES("log.set class=scsi_bus level=3", "log.set path=machine.scsi level=4 stdout=false",
      "log.set role=scsi_controller level=3 file=/opfs/upload/scsi.jsonl format=jsonl", "log.set class=scsi_bus level=inherit file=off"),
      .doc = "Set the level and sinks of a class, a role, or every class under a path: log.set(class=|role=|path=, "
-            "level=, stdout=, file=, format=, ts=, pc=)", .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 9, .result = VK_STRING, .fn = log_method_set}},
+            "level=, stdout=, file=, format=, ts=, pc=, truncate=)", .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 10, .result = VK_STRING, .fn = log_method_set}},
     {.kind = MK_METHOD,
      .name = "filter",
      .examples = EXAMPLES("log.filter machine.scsi.bus.device[0]", "log.filter"),

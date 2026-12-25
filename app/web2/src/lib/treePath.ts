@@ -13,14 +13,14 @@ export type TreePath = readonly string[];
 // Separator is the ASCII Unit Separator (U+001F): it can't occur in a
 // filesystem path or an object-model path, so keys are lossless even for
 // in-image names that contain spaces ("System Folder") or other punctuation.
-const SEP = '\x1f';
+export const PATH_SEP = '\x1f';
 
 export function pathKey(path: TreePath): string {
-  return path.join(SEP);
+  return path.join(PATH_SEP);
 }
 
 export function pathKeyToArray(key: string): string[] {
-  return key.length === 0 ? [] : key.split(SEP);
+  return key.length === 0 ? [] : key.split(PATH_SEP);
 }
 
 // True iff `descendant` is the same path as `ancestor` or a strict descendant.

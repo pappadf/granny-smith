@@ -31,10 +31,13 @@ struct job {
     int rc;
     uint32_t mode_id; // the mode a call of this job started (0: none)
     // Output the job printed and the drain has not yet delivered: a growable
-    // buffer, cut at JOB_OUTPUT_MAX.
+    // buffer, bounded by JOB_OUTPUT_MAX.  Past that, output is dropped
+    // (out_cut) and counted (out_dropped) until the buffer has room again or
+    // the job ends; a "[truncated: N bytes dropped]" line marks the gap.
     char *out;
     size_t out_len, out_cap;
     bool out_cut;
+    uint64_t out_dropped;
     // Bytes of output already written to the ring: out[0] is byte
     // out_base of everything the job has printed.
     uint64_t out_base;
@@ -49,7 +52,11 @@ struct job_annot {
     char *json;
     struct job_annot *next;
 };
-#define JOB_OUTPUT_MAX (1u << 20)
+// The most output a job may have pending (printed, not yet drained to the
+// ring).  One call can print a lot before the drain runs -- an echo of a
+// multi-megabyte string -- so this is generous; beyond it text is dropped
+// with an explicit marker, never silently.
+#define JOB_OUTPUT_MAX (64u << 20)
 // Room an output record needs besides its escaped text: the record header
 // and the {"event":"output","id":…,"client":…,"text":"…"} envelope.
 #define JOB_RECORD_OVERHEAD 128u
@@ -112,28 +119,60 @@ static void done_push(job_t *j) {
 
 // --- output ------------------------------------------------------------------
 
-static void job_append(job_t *j, const char *text, size_t len) {
-    if (j->out_cut)
-        return;
-    if (j->out_len + len > JOB_OUTPUT_MAX) {
-        len = JOB_OUTPUT_MAX - j->out_len;
-        j->out_cut = true;
-    }
-    if (j->out_len + len + 4 > j->out_cap) {
+// Appends `len` bytes to the job's buffer, growing it; false when out of
+// memory.  Does not look at JOB_OUTPUT_MAX.
+static bool job_buf_put(job_t *j, const char *text, size_t len) {
+    size_t need = j->out_len + len;
+    if (need > j->out_cap) {
         size_t cap = j->out_cap ? j->out_cap : 4096;
-        while (cap < j->out_len + len + 4)
+        while (cap < need)
             cap *= 2;
         char *n = (char *)realloc(j->out, cap);
         if (!n)
-            return;
+            return false;
         j->out = n;
         j->out_cap = cap;
     }
     memcpy(j->out + j->out_len, text, len);
     j->out_len += len;
+    return true;
+}
+
+// Closes a gap of dropped output: writes the line that says how much was
+// dropped, and output resumes.
+static void job_mark_dropped(job_t *j) {
+    if (!j->out_cut)
+        return;
+    char mark[80];
+    bool line_start = j->out_len == 0 || j->out[j->out_len - 1] == '\n';
+    int n = snprintf(mark, sizeof(mark), "%s[truncated: %llu bytes dropped]\n", line_start ? "" : "\n",
+                     (unsigned long long)j->out_dropped);
+    if (n > 0)
+        job_buf_put(j, mark, (size_t)n);
+    j->out_cut = false;
+    j->out_dropped = 0;
+}
+
+static void job_append(job_t *j, const char *text, size_t len) {
     if (j->out_cut) {
-        memcpy(j->out + j->out_len, "...", 3);
-        j->out_len += 3;
+        // Still no room: this goes too.
+        if (j->out_len + len > JOB_OUTPUT_MAX) {
+            j->out_dropped += len;
+            return;
+        }
+        // The drain made room: mark the gap and go on.
+        job_mark_dropped(j);
+    }
+    if (j->out_len + len > JOB_OUTPUT_MAX) {
+        size_t keep = j->out_len < JOB_OUTPUT_MAX ? JOB_OUTPUT_MAX - j->out_len : 0;
+        j->out_dropped += len - keep;
+        j->out_cut = true;
+        len = keep;
+    }
+    if (len && !job_buf_put(j, text, len)) {
+        // Out of memory: as good as no room.
+        j->out_dropped += len;
+        j->out_cut = true;
     }
 }
 
@@ -226,7 +265,7 @@ bool job_annotate(const char *kind, const value_t *fields, const value_t *reduce
     if (used_reduced)
         *used_reduced = false;
     job_t *j = job_current();
-    // Nothing to attach it to, or past the 1 MiB cut: dropped.
+    // Nothing to attach it to, or output is being dropped: dropped.
     if (!j || j->out_cut)
         return false;
     vbuf_t kjson = {0};
@@ -541,6 +580,7 @@ static void step_active(struct mailbox *m) {
     m->client = prev_client;
     if (finished) {
         j->rc = j->cancel ? -1 : rc;
+        job_mark_dropped(j); // output dropped at the very end still gets its marker
         g_active = NULL;
         // A deferral the task left behind (it unwound while waiting) is
         // answered into nothing.

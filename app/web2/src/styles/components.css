@@ -225,7 +225,7 @@
     --gs-toast-radius: var(--gs-radius-md);
     --gs-toast-padding: var(--gs-space-2-5) var(--gs-space-3);
     --gs-toast-min-width: 260px;
-    --gs-toast-offset-bottom: calc(var(--gs-size-statusbar) + 3px);
+    --gs-toast-offset-bottom: 3px;
     --gs-toast-offset-right: 3px;
 
     /* Rows (ui/TreeItem.svelte, ui/ListRow.svelte): the regular and the

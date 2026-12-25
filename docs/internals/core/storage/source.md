@@ -75,7 +75,10 @@ check can compare sources that were reached by different routes.
 
 `image_key_is_open_writable(key)` answers *true* for a key equal to, or
 inside, the key of an image attached writable, which is what keeps the VFS
-from serving a stale base while the guest writes to its delta.
+from serving a stale base while the guest writes to its delta: it mounts
+the image's live view instead (`image_live_source`), whose key,
+`live:<n>:<key>`, is deliberately not inside the image's, and new for
+every view, so no cache keyed on one serves another's bytes.
 
 ### 3.2 Tiers
 

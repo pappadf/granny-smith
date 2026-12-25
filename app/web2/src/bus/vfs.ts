@@ -1,7 +1,8 @@
 // VFS bus — structured listing of paths that descend into a guest disk image
 // or an archive (partitions, then the HFS / UFS volume contents; an
 // archive's members; any nesting of them). Wraps the C-side `files.list`
-// object-model method, which returns [{name, kind, size, mtime, expandable}].
+// object-model method, which returns [{name, kind, size, rsrc_size, mtime,
+// expandable}].
 // The Filesystem tree uses this for descent; plain OPFS paths keep going
 // through opfs.ts, with the core asked which of their files are expandable.
 // Also the path helpers every store route shares: uniquePath (the one
@@ -18,6 +19,7 @@ interface VfsRawEntry {
   name: string;
   kind: 'file' | 'directory';
   size: number;
+  rsrc_size?: number;
   mtime?: number;
   expandable?: boolean;
 }
@@ -30,7 +32,7 @@ interface VfsRawEntry {
 // genuinely empty directory so the tree doesn't cache them as permanent
 // emptiness.
 export async function vfsList(dir: string): Promise<OpfsEntry[]> {
-  // files.list returns a native array of {name, kind, size, mtime, expandable}
+  // files.list returns a native array of {name, kind, size, rsrc_size, mtime, expandable}
   // objects (VK_LIST of VK_MAP through the gsEval bridge) — no inner JSON.parse.
   const parsed = await gsEval('files.list', [dir]);
   if (!Array.isArray(parsed)) throw new Error(gsErrorText(parsed));
@@ -44,6 +46,7 @@ export async function vfsList(dir: string): Promise<OpfsEntry[]> {
       kind: e.kind === 'directory' ? 'directory' : 'file',
       expandable,
       size: e.size,
+      ...(e.rsrc_size ? { rsrcSize: e.rsrc_size } : {}),
       mtime: e.mtime ?? 0,
     };
   });
