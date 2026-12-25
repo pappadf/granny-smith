@@ -338,7 +338,9 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     bool running = dir >= 0;
     bool mem_to_scsi = dir == 0;
     int moved = 0;
-    while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && av_scsi_data_phase(st) && scsi_53c96_dreq(st->scsi96)) {
+    // A short read's tail is still payload after the target has moved on
+    while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && (av_scsi_data_phase(st) || scsi_53c96_dma_read_tail(st->scsi96)) &&
+           scsi_53c96_dreq(st->scsi96)) {
         uint8_t byte;
         // Ask before taking a byte out of the chip: a bus error stops the
         // channel and the byte stays in the FIFO.

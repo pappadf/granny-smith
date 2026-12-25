@@ -78,9 +78,15 @@ void scsi_53c96_set_bus_master(scsi_53c96_t *c, bool bus_master);
 
 // Live DRQ output (for the TurboSCSI DRQ-status bit).
 bool scsi_53c96_dreq(scsi_53c96_t *c);
+
 // The same as a computed line, for a receiver that pulls it (the DAFB's
 // TurboSCSI readback, the IOSB's VIA2 IFR shadow, the AV's PSC).
 const line_t *scsi_53c96_dreq_line(scsi_53c96_t *c);
+
+// True while the last bytes of a short DMA read sit in the FIFO with the target
+// already past DATA IN: payload a DMA engine still moves, though the bus phase
+// no longer says so.
+bool scsi_53c96_dma_read_tail(const scsi_53c96_t *c);
 
 // The target left the data phase with a DMA read still armed — a short
 // transfer.  For a bus master the phase change is visible before the chip is
