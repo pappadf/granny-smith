@@ -29,13 +29,18 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 | | Quick (`CHECKPOINT_KIND_QUICK`) | Consolidated (`CHECKPOINT_KIND_CONSOLIDATED`) |
 |---|---|---|
 | Made by | The browser's autosave, `checkpoint.snapshot(label)` | `checkpoint.save(path)` |
-| Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint` | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
+| Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint`; a large machine's streamed to `state.checkpoint.tmp` and renamed (below) | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
-| Main ROM | Named by its path when that path is under `/opfs/` (it persists); carried otherwise | Always carried |
+| Main ROM | Named by its path when that path persists (under `/opfs/` in the browser) and still holds the ROM; carried otherwise | Always carried |
 | A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, at that commit, at restore | Every block of the disk, its image object's block |
 | A read-only disk | Nothing: its base is named | Every block of the disk, once, as a file of the checkpoint (`medium.<id>`) |
 
-Card ROMs are always carried. A quick save commits every writable disk's
+Card ROMs are always carried. Whether the main ROM's path holds it is read
+and compared once per path and ROM, then only checked to be the same file
+(size and modification time) at each save (`rom_hint_holds`, `system.c`): a
+machine restored from a file that carries its ROM keeps the saved machine's
+path as its hint, which in another browser holds nothing, so its autosave
+carries the ROM (E4-12). A quick save commits every writable disk's
 delta (`storage_clear_rollback`) and records the delta's new **commit
 generation** (`storage_generation`, kept in the delta's header) in the
 disk's description entry: the checkpoint's disk is the delta at that
@@ -111,6 +116,18 @@ index         one entry per part: name (an object path), offset, size, flags
   4,096 records. A quick write's buffer starts at 8 MB and is kept between saves
   (doubling while small, past 64 MB growing by a sixteenth); opening a
   checkpoint for reading frees a grown idle buffer first.
+- **A large machine's quick checkpoint streams.** Built in the buffer, a
+  quick save needs a second, contiguous, RAM-sized allocation: about 860 MB
+  for a 768 MB G3, which the browser's 2 GB heap often cannot give once
+  other machines have run in the page (E7-09). A machine with more RAM than
+  `CHECKPOINT_LARGE_RAM_BYTES` (128 MB, `checkpoint.h`) has its quick save
+  written straight to `state.checkpoint.tmp` on the emulator thread
+  (`checkpoint_open_write_streamed`) and renamed over `state.checkpoint` in
+  `checkpoint_close`, which then calls the publish callback as the worker's
+  completion would. The guest waits for the write (about a second for
+  800 MB); headless, a 768 MB G3's snapshot peaks at 828 MB resident where
+  the buffered one took 1602 MB. A consolidated save already streams and
+  costs no RAM-sized buffer either way.
 
 ## The description
 
@@ -536,7 +553,9 @@ Each machine owns a directory under `/opfs/checkpoints/`:
   image layer's scratch root and does not survive a reload.
 
 **Quick save** (`system_quick_checkpoint`): the autosave every 15 s
-of host time while running and when the tab is hidden (`em_main.c`, rate-limited to one per
+of host (wall-clock) time while running, whatever speed the guest runs at,
+counted from when a machine attaches, and when the tab is hidden
+(`em_main.c`, rate-limited to one per
 750 ms, skipped while the machine is stopped before its first
 instruction), and
 `checkpoint.snapshot`. The state is serialised on the emulator thread into
@@ -547,6 +566,14 @@ complete or absent. Completion is the `checkpoint_saved` event, failure
 light stays red, its tooltip saying why, until a save works). While a
 publish is in flight the buffer is the worker's: an autosave that comes due
 is skipped and counted.
+A machine with more RAM than `CHECKPOINT_LARGE_RAM_BYTES` starts with its
+autosave off (each would copy and write all its memory every 15 s):
+`checkpoint.auto` reads false for it until it is set true, which turns
+the autosave on for that machine until the next one attaches. The page
+hears the state as `checkpoint_auto` (`on`, `large_ram`, `limit_mb`,
+`attached`), says it once when such a machine starts, and the CP light's
+tooltip keeps saying it. Its on-demand saves (`checkpoint.snapshot`,
+Create Checkpoint, Save State) work as for any machine.
 `checkpoint.snapshot` waits for a publish in flight, saves and waits for its
 own, and answers false when that publish failed; `checkpoint.load`,
 `checkpoint.clear`, `files.rm` and `files.mv` wait for a publish in flight
@@ -564,7 +591,13 @@ snapshot, then a consolidated `checkpoint.save` into
 `/opfs/checkpoints/saved/<machine_id>-<now>/state.checkpoint` with a copy of
 the machine's manifest carrying a `label`. Save State (the toolbar
 download) is a consolidated `checkpoint.save` into the OPFS scratch area,
-then `files.download`. The panel also lists a checkpoint file saved
+then `files.download`. After a checkpoint is loaded from a file (Open
+Checkpoint, a drop, the panel's Load), the page stores the ROM it carried
+when the ROM store has no file of its content id (`storeCarriedRom`,
+`bus/upload.ts`: `machine.rom.save` to the scratch area, then stored like an
+upload); card ROMs are not stored, as every checkpoint carries them. The
+machine directory's `manifest.json` is written at every install, a restore
+included, so the panel names the model of a machine opened from a file. The panel also lists a checkpoint file saved
 straight into `/opfs/checkpoints/` (a file that starts with the
 signature), as a self-contained row named after the file; an autosave
 row's name and date are its `state.checkpoint`'s last write.

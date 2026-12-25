@@ -90,6 +90,10 @@ interface MachineState {
   // once one succeeds.  The CP light says so in its tooltip, so a failure
   // stays visible after its one toast has gone.
   checkpointFailed: string | null;
+  // Whether automatic checkpoints are on for this machine, and whether its
+  // memory (more than limitMb) is why they are off (the core's
+  // checkpoint_auto push, em_main.c).  The CP light says so.
+  checkpointAuto: { on: boolean; largeRam: boolean; limitMb: number };
   scheduler: SchedulerMode;
   // Caps Lock latch. Caps Lock is a mechanically locking key on the emulated
   // keyboards, and booting Copland D11E4 requires it latched across a
@@ -151,6 +155,7 @@ export const machine: MachineState = $state({
   drives: { hd: false, fd: false, cd: false },
   checkpoint: null,
   checkpointFailed: null,
+  checkpointAuto: { on: true, largeRam: false, limitMb: 128 },
   scheduler: 'live',
   capsLock: false,
   cpuSpeed: 1,
@@ -282,6 +287,39 @@ export function resetCheckpointState(): void {
   machine.checkpoint = null;
   machine.checkpointFailed = null;
   checkpointFailureToastAt = null;
+}
+
+// Core-pushed automatic-checkpoint state (the checkpoint_auto event): when
+// a machine attaches, and when checkpoint.auto is set.  A machine that
+// starts with them off for its memory size is said once, at its start: a
+// reload then has nothing to resume unless the user saves it.
+export function setCheckpointAuto(
+  on: boolean,
+  largeRam: boolean,
+  limitMb: number,
+  attached: boolean,
+): void {
+  machine.checkpointAuto = { on, largeRam, limitMb };
+  if (attached && !on && largeRam)
+    showNotification(
+      `Automatic checkpoints are off for this machine: it has more than ${limitMb} MB of memory. ` +
+        'Use Save State or Create Checkpoint to keep its state; a reload without one starts fresh.',
+      'info',
+    );
+}
+
+// The CP light's words for automatic checkpoints that are off, or null when
+// they are on.
+export function checkpointAutoOffText(a: {
+  on: boolean;
+  largeRam: boolean;
+  limitMb: number;
+}): string | null {
+  if (a.on) return null;
+  return a.largeRam
+    ? `Automatic checkpoints are off for this machine (more than ${a.limitMb} MB of memory): ` +
+        'Save State or Create Checkpoint keeps its state, and checkpoint.auto = true in the Terminal turns them on.'
+    : 'Automatic checkpoints are off (checkpoint.auto = true in the Terminal turns them on).';
 }
 
 // Core-pushed quick-checkpoint (autosave) failure: the save was not written,

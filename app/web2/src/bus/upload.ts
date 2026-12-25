@@ -1069,6 +1069,33 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
   return true;
 }
 
+// A checkpoint opened from a file carries its ROM (Save State, Create
+// Checkpoint), so it runs in a browser that holds none (E4-12).  Store that
+// ROM like a loaded one when this browser does not have it, so the Images
+// tab, New Machine and Recent can use it.  Its autosaves carry the ROM
+// whether or not this works.  Returns the ROM's name when it was stored
+// now, else null (stored already, no ROM, or it could not be stored).
+export async function storeCarriedRom(): Promise<string | null> {
+  const id = await gsEval('machine.rom.id');
+  if (typeof id !== 'string' || !id) return null;
+  if (await pathExists(`${ROMS_DIR}/${id}`)) return null;
+  const staged = scratchPath(`rom-${id}`);
+  try {
+    if ((await gsEval('machine.rom.save', [staged])) !== true) return null;
+    const stored = await persistAs(staged, id, 'rom', { quiet: true });
+    if (!stored.ok || stored.already) return null;
+    const name = await gsEval('machine.rom.name');
+    return typeof name === 'string' && name ? name : id;
+  } finally {
+    await rmPath(staged);
+  }
+}
+
+// What a load's message adds when it stored the checkpoint's ROM.
+export function carriedRomText(rom: string | null): string {
+  return rom ? `; its ROM (${rom}) is now stored in this browser too` : '';
+}
+
 async function loadCheckpointFile(file: File): Promise<void> {
   // Staged like any upload, a chunk at a time, in the scratch area, and
   // deleted once loaded.  It used to be read whole into memory and written
@@ -1094,7 +1121,8 @@ async function loadCheckpointFile(file: File): Promise<void> {
   }
   if (res === true) {
     await reconcileUiWithMachine('restore');
-    showNotification(`Checkpoint loaded (${file.name})`, 'info');
+    const rom = await storeCarriedRom();
+    showNotification(`Checkpoint loaded (${file.name})${carriedRomText(rom)}`, 'info');
   } else {
     showNotification(`Checkpoint load failed: ${gsErrorText(res)}`, 'error');
   }

@@ -91,7 +91,7 @@ it with `speed=` ([URL parameters](url-parameters.md) §4).
 | CPU engine | How the processor is emulated: **Predecoded** (the default on 68K machines), **Interpreter**, or on a PowerPC machine **JIT** with the share of the last second's instructions that ran as translated code (for example **JIT 85%**, the default there). Click it for a menu to switch engines at any time: **Interpreter**, **Predecoded**, and on PowerPC **JIT (user code)** and **JIT + kernel code**. All give the same results; the predecoded engine and the JIT are faster, and the plain interpreter is there for comparison or to rule the faster engines out when something misbehaves. Hover over it for details. |
 | Recording | While recording: a red dot, the time recorded (the Mac's own time: it stands still, marked **paused**, while the machine is paused), the file's size, and how many frames were dropped because your computer could not keep up, when any were. |
 | **HD**, **FD**, **CD** | Hard disk, floppy and CD-ROM activity lights; shown only for drives the machine has. |
-| **CP** | Flashes on each automatic checkpoint (every ~15 seconds); hover to see when the last one was taken. |
+| **CP** | Flashes on each automatic checkpoint (every ~15 seconds of real time; off for a machine with more than 128 MB of memory); hover to see when the last one was taken. |
 | **Caps Lock** (⇪) | The Mac's Caps Lock key. It follows your keyboard's Caps Lock; click it to latch Caps Lock on a keyboard without one. |
 | Printer | While printing, the job and page; afterwards a button that reopens the last printed document. |
 | Activity | Long operations (downloads, imports) with their progress, and a **×** to cancel when possible. |

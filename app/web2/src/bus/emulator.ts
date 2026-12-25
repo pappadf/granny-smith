@@ -16,6 +16,7 @@ import {
   setCpuSpeed,
   setCheckpointSaved,
   noteCheckpointFailed,
+  setCheckpointAuto,
   setDriveActivity,
   setPerfStats,
   type SchedulerMode,
@@ -929,6 +930,14 @@ function routeCoreEvent(ev: CoreEvent): void {
       break;
     case 'notify:checkpoint_saved':
       setCheckpointSaved(num(d.elapsed_ms));
+      break;
+    case 'notify:checkpoint_auto':
+      setCheckpointAuto(
+        d.on === true,
+        d.large_ram === true,
+        num(d.limit_mb) || 128,
+        d.attached === true,
+      );
       break;
     case 'notify:checkpoint_failed':
       // An autosave that did not happen; once per run of failures.

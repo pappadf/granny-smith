@@ -7,9 +7,19 @@ automatically, and you can also save a machine to a file.
 ## 1. Automatic checkpoints
 
 While a machine runs, the emulator saves its complete state in the
-background about every 15 seconds, and again when you switch to another
-browser tab. The **CP** light in the status bar flashes each time; hover
-over it to see when the last one was taken.
+background about every 15 seconds of real time — however fast or slow the
+machine runs — and again when you switch to another browser tab. Nothing is
+saved while the machine is paused. The **CP** light in the status bar
+flashes each time; hover over it to see when the last one was taken.
+
+**Machines with more than 128 MB of memory** start with automatic
+checkpoints off: each one would copy and write all of the machine's memory
+every 15 seconds. A message says so when the machine starts, and the **CP**
+light's tooltip repeats it. Keep such a machine with **Create Checkpoint**
+(§4) or **Save State** (§5), which work for any memory size; a reload
+without one starts fresh. To turn automatic checkpoints on for it anyway,
+type `checkpoint.auto = true` in the Terminal (again after each start or
+Resume).
 
 If an automatic checkpoint cannot be saved (the browser's storage is full,
 or the machine's memory is too large to copy), a message says so once, and
@@ -109,8 +119,10 @@ computer, or to share it:
 
 1. Click **Save State** in the toolbar (the download arrow).
 2. The browser downloads `saved-state-<date>-<time>.bin`. It is
-   self-contained: it includes the machine's disks in full, so it can be
-   large (a Power Mac with a 500 MB disk makes a file of a few hundred MB).
+   self-contained: it includes the machine's ROM, the ROMs of its expansion
+   cards and its disks in full, so it can be large (a Power Mac with a
+   500 MB disk makes a file of a few hundred MB), and it opens in a browser
+   that holds none of them.
 
 To restore it:
 
@@ -123,6 +135,10 @@ To restore it:
    emulator (§6), is refused with a message saying so; a machine already
    running (a checkpoint loaded from the Checkpoints panel) is left as it
    was.
+4. If this browser did not have the machine's ROM, it is now stored too
+   (the message says so): it appears in the **Images** tab, and New Machine
+   can use it. The machine's automatic checkpoints keep working, so a
+   reload resumes it as usual.
 
 ## 6. What is kept, and for how long
 

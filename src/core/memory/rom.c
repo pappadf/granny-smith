@@ -15,6 +15,7 @@
 #include "rom.h"
 #include "out.h"
 #include "source.h"
+#include "storage_util.h" // file_write_atomic
 
 #include "machine_profile.h"
 #include "memory.h"
@@ -475,6 +476,21 @@ static DEF_METHOD(rom_method_identify) {
     return val_map_finish(b);
 }
 
+// rom.save(path) → write the running ROM's bytes, as the machine has them in
+// memory, to `path` (replacing a file there).  The page stores the ROM a
+// checkpoint opened from a file carries, so the ROM store holds it like any
+// loaded ROM.  True on success.
+static DEF_METHOD(rom_method_save) {
+    memory_map_t *mem = system_memory();
+    const uint8_t *bytes = mem ? memory_rom_bytes(mem) : NULL;
+    uint32_t size = mem ? memory_rom_size(mem) : 0;
+    if (!bytes || !size)
+        return val_err("rom.save: no ROM is loaded");
+    if (file_write_atomic(argv[0].s, bytes, size) != 0)
+        return val_err("rom.save: cannot write '%s'", argv[0].s);
+    return val_bool(true);
+}
+
 static const arg_decl_t rom_path_arg[] = {
     {.name = "path", .kind = VK_STRING, .presentation_flags = VFLAG_PATH, .doc = "ROM file path"},
 };
@@ -508,6 +524,10 @@ static const member_t rom_members[] = {
      .name = "identify",
      .doc = "Return a typed info map for a ROM file (recognised/supported/compatible/name/"
             "variant/size/kind/id/intact/reason/lisa_chip/expected_name/expected_size)",    .method = {.args = rom_path_arg, .nargs = 1, .result = VK_MAP, .fn = rom_method_identify}},
+    {.kind = MK_METHOD,
+     .name = "save",
+     .doc = "Write the running ROM's bytes to a file",
+     .method = {.args = rom_path_arg, .nargs = 1, .result = VK_BOOL, .fn = rom_method_save}                                                                                          },
 };
 
 static const class_desc_t rom_class = {
