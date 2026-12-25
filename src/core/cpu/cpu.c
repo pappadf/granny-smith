@@ -24,7 +24,6 @@
 #include "status.h"
 #include "system.h"
 #include "system_internal.h" // config_t: the machine a build constructs into
-#include "system_internal.h"
 #include "value.h"
 
 #include <stddef.h>
@@ -548,6 +547,10 @@ void cpu_delete(cpu_t *cpu) {
         return;
     if (g_bus_fault_regfile == cpu->d)
         g_bus_fault_regfile = NULL; // set per sprint by cpu_run_sprint
+    // Set at every sprint entry and never cleared: it points at the old
+    // scheduler's sprint counter, which write_sr (a debugger SR write before
+    // the next machine's first sprint) would otherwise write through.
+    g_bus_error_instr_ptr = NULL;
     object_destroy(&cpu->mmu_object);
     object_destroy(&cpu->fpu_object);
     object_destroy(&cpu->cpu_object);
