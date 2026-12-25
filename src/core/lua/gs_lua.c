@@ -186,10 +186,10 @@ bad:
 
 static void push_value(lua_State *L, value_t *v);
 
-// Resolve `path` and push what it names: a proxy for an object, a child or
-// a method; the value for an attribute.  Raises when nothing is there.
-static int push_path(lua_State *L, const char *path) {
-    node_t nd = object_resolve(object_root(), path);
+// Push what the already-resolved node `nd` at `path` names: a proxy for an
+// object, a child or a method; the value for an attribute.  Raises when
+// nothing is there.  The caller resolved it once; this does not again.
+static int push_resolved(lua_State *L, const char *path, node_t nd) {
     if (!node_valid(nd)) {
         lua_pushfstring(L, "no such path '%s'", path);
         return raise_text(L, lua_tostring(L, -1));
@@ -217,6 +217,11 @@ static int push_path(lua_State *L, const char *path) {
     value_t v = node_get(nd);
     push_value(L, &v);
     return 1;
+}
+
+// Resolve `path` and push what it names (push_resolved)
+static int push_path(lua_State *L, const char *path) {
+    return push_resolved(L, path, object_resolve(object_root(), path));
 }
 
 // --- Tree calls that may suspend the task ------------------------------------
@@ -288,13 +293,19 @@ static int node_index(lua_State *L) {
     char path[OBJ_PATH_MAX];
     if (!child_path(L, nd->path, 2, path, sizeof path))
         return raise_text(L, lua_tostring(L, -1));
-    if (lua_type(L, 2) == LUA_TSTRING && !node_valid(object_resolve(object_root(), path))) {
+    // One resolve, its result handed on: the probe used to resolve the path
+    // and push_path then resolved it again
+    node_t res = object_resolve(object_root(), path);
+    if (lua_type(L, 2) == LUA_TSTRING && !node_valid(res)) {
         char keyed[OBJ_PATH_MAX];
         int n = snprintf(keyed, sizeof keyed, "%s[\"%s\"]", nd->path, lua_tostring(L, 2));
-        if (n > 0 && (size_t)n < sizeof keyed && node_valid(object_resolve(object_root(), keyed)))
-            return push_path(L, keyed);
+        if (n > 0 && (size_t)n < sizeof keyed) {
+            node_t kres = object_resolve(object_root(), keyed);
+            if (node_valid(kres))
+                return push_resolved(L, keyed, kres);
+        }
     }
-    return push_path(L, path);
+    return push_resolved(L, path, res);
 }
 
 static bool to_value(lua_State *L, int idx, value_t *out);
@@ -1042,7 +1053,7 @@ static int globals_index(lua_State *L) {
         lua_pushnil(L);
         return 1;
     }
-    return push_path(L, name);
+    return push_resolved(L, name, n);
 }
 
 // _G[name] = v: refused when the name is a root child.
