@@ -103,9 +103,10 @@ function glide_play(golden, raster, perf_row)
     -- ...detected the ICS5342 and — the query no longer stalls anywhere, so
     -- by this point grSstWinOpen has already run — programmed the FULL
     -- graphics clock (the 16 MHz bring-up clock was an earlier step of the
-    -- same guest-driven PLL sequence)...
+    -- same guest-driven PLL sequence) — 50 + fbiInit7[7:2] MHz from the
+    -- read-only fb_data straps, the ~90 MHz core of the strapped board...
     local GKHZ = machine.board.pci_bridge[0].slot[1].card.dac.graphics_khz
-    assert(GKHZ > 40000 and GKHZ < 60000, "the DAC runs the full graphics clock grSstWinOpen programmed")
+    assert(GKHZ > 80000 and GKHZ < 100000, "the DAC runs the full graphics clock grSstWinOpen programmed")
     -- ...and ran its render-based self-tests through the rasteriser: the
     -- dither calibration (256 flat triangles, unique un-dither sums), the
     -- TMU census (send-config triangles) and both TMUs' memory sensing.
