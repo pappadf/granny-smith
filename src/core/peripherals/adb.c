@@ -132,7 +132,7 @@ typedef struct {
     uint8_t address;
     uint8_t handler;
     // Register 3 bit 13, Service Request enable.  Real per-device state, not
-    // a constant: Guide 2e :7810-7812 -- "To disable a device's ability to
+    // a constant: Guide 2e p. 326 -- "To disable a device's ability to
     // send a Service Request signal, set bit 13 in register 3 to 0 by using a
     // Listen Register 3 command with a Device Handler ID of $00... To enable
     // the Service Request ability, set this bit to 1."  Powers up set
@@ -812,7 +812,7 @@ static void prepare_mouse_reply(adb_t *adb) {
         adb->mouse_data_pending = false;
 }
 
-// Populates reply_buf with Register 3 (Guide 2e Table 8-15, :7726-7739):
+// Populates reply_buf with Register 3 (Guide 2e Table 8-15, p. 322):
 //
 //   15    reserved, must be 0
 //   14    exceptional event, device specific; always 1 if not used
@@ -969,7 +969,7 @@ static void apply_listen_data(adb_t *adb) {
             switch (cmd_byte) {
             case 0x00:
                 // The $00 form is the one the Guide ties bit 13 to
-                // (:7810-7812): "To disable a device's ability to send a
+                // (p. 326): "To disable a device's ability to send a
                 // Service Request signal, set bit 13 in register 3 to 0 by
                 // using a Listen Register 3 command with a Device Handler ID
                 // of $00... To enable the Service Request ability, set this
@@ -982,7 +982,7 @@ static void apply_listen_data(adb_t *adb) {
             case 0xFE:
                 // The collision-safe move.  Bit 13 is DELIBERATELY not taken
                 // from this form.  Nothing in the Guide ties bit 13 to $FE --
-                // :7810-7812 names $00 and only $00 -- and the two readings
+                // p. 326 names $00 and only $00 -- and the two readings
                 // are not symmetric in cost: if a host moves a device with
                 // $FE and a bare address in bits 11-8, taking bit 13 from it
                 // would silently switch that device's Service Request off and

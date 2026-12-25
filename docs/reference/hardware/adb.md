@@ -244,7 +244,7 @@ Bit 7  6  5  4    3  2    1  0
 | Attention | Computer | Long low pulse (800 us) marking start of every command |
 | Sync | Computer | Short high pulse (65 us) following Attention, establishes bit timing |
 | Global Reset | Computer | Bus held low for >= 3.0 ms; all devices reset |
-| Service Request | Device | Device holds bus low for 140-260 us during stop bit to request service |
+| Service Request | Device | Device extends the stop bit, holding the bus low for 300 us +/-30% in all, to request service |
 
 ### Bit Encoding
 
@@ -327,7 +327,10 @@ Each device may have up to 4 registers (0-3), each 2-8 bytes:
 ### Service Request (SRQ)
 
 When a non-active device has data, it asserts SRQ by holding the bus low during the
-stop bit of any transaction (140-260 us beyond normal duration). The transceiver
+stop bit of any transaction: 300 us +/-30% of low time in all (Guide 2e
+Table 8-14, p. 319), lengthening the stop by at least 140 us (p. 318).
+(The Guide's prose on p. 325 gives "140 to 260 us"; that is the range of the
+stop-to-start time in Table 8-14, not the Service Request low time.) The transceiver
 reflects this as VIA1 port B bit 3 going low. The ADB Manager then polls each device
 with Talk R0 until it finds the requester.
 
@@ -395,8 +398,8 @@ model gets it wrong).
 #### Bit 13 is taken from the `$00` form only
 
 `adb_device_t` carries `srq_enabled` as real per-device state, set at reset
-and written by **Listen R3 with handler `$00`** — the form Guide 2e
-`:7810-7812` names: *"To disable a device's ability to send a Service
+and written by **Listen R3 with handler `$00`** — the form the *Guide to the
+Macintosh Family Hardware*, 2nd ed., p. 326 names: *"To disable a device's ability to send a Service
 Request signal, set bit 13 in register 3 to 0 by using a Listen Register 3
 command with a Device Handler ID of `$00`… To enable the Service Request
 ability, set this bit to 1."*
