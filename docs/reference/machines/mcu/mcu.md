@@ -248,8 +248,14 @@ The latch area at +$0A0 is a set of write-only strobes: an access there commits 
 configuration bits it owns. The boot trace shows the ROM writing +$0A0-class addresses with
 full-width data patterns ($0000FFFF, $FFFFFFFF, $FF00FFFF) immediately after each configuration
 burst — the data value is irrelevant to a strobe, and the important fact is the address and its
-ordering (*observed*, [5]). The recovered grouping is: banks at +$0A0, speed selections at +$0A4,
-refresh at +$0A8, and further strobes through +$0BC (*inferred — unverified*). Reads of the latch
+ordering (*observed*, [5]). The strobe does not depend on which byte lanes the access drives: the
+sizing code commits each bank it places with a byte write, `MOVE.B #$FF` to +$0A0
+($4084BD58), which drives only D31–D24 — on a 68040 byte write to A1:A0 = 00 the other three
+lanes carry undefined data (MC68040 UM Table 7-1) — while the bursts' strobes are longword
+writes. Lane 3 (D7–D0), the configuration data pin's lane, is therefore not part of the strobe
+decode (*observed*: a model that commits only when lane 3 is written leaves the sized banks
+uncommitted and the Quadra 700 does not boot). The recovered grouping is: banks at +$0A0, speed
+selections at +$0A4, refresh at +$0A8, and further strobes through +$0BC (*inferred — unverified*). Reads of the latch
 area do not return data. At +$100 and above sit parity-status and error latches the boot ROM never
 touches [5] (*observed* by absence) — the DRAM parity wiring visible on the schematic [7] is
 presumably what they report, but no software in evidence reads them (§7).
@@ -280,9 +286,10 @@ The memory-sizing bring-up, recorded instruction-level against the $420DBFF3 ima
 3. **The latch strobes.** Longword writes to +$0A0–$0BC follow the burst (*observed*).
 4. **Reprogramming during sizing.** Later bursts re-write the same bank-split values, then
    progressively smaller chains (the values walk down as the sizing code walks the bank geometry),
-   each followed by its +$0A0 strobe — the *"stitches"* of [4] p. 28 in action, ending with the
-   discovered bank starts programmed contiguously (*observed*, [5]; absolute values are
-   configuration-dependent — the trace is the 8 MB machine).
+   each followed by its +$0A0 strobe (a longword write after the split, a byte write after each
+   bank placed; §2.6) — the *"stitches"* of [4] p. 28 in action, ending with the discovered bank
+   starts programmed contiguously (*observed*, [5]; absolute values are configuration-dependent —
+   the trace is the 8 MB machine).
 
 The sequence is the family's RAM bring-up contract: a re-implementation that ignores the window
 entirely and presents flat RAM will boot supported configurations, but it cannot reproduce the

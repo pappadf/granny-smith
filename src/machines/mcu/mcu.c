@@ -147,14 +147,22 @@ static void mcu_map_ram(quadra040_t *q) {
     m68k_board_map_banks(banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(q->cfg->cpu));
 }
 
-// Recompute bank starts from the staged config register and re-map.  Called
-// when the ROM pokes OrLoadBanks ($A0).
+// Commit the staged bank fields (OrLoadBanks, +$0A0) and re-map if a bank
+// moved.  The strobe is an address decode: the ROM commits with longword
+// writes after its programming bursts but with a byte write (MOVE.B #$FF,
+// lane 0 only) after each bank the sizing code places, so every lane of the
+// latch longword commits.  A long write therefore commits four times; the
+// three repeats find the banks where the first put them and leave the map
+// (and the MMU's translation cache) alone.
 static void mcu_orwell_latch_banks(mcu_board_state_t *st) {
-    st->bank_start[0] = 0; // bank A is not programmable
+    uint32_t start[ORWELL_MAX_BANKS] = {0}; // bank A is not programmable
     for (int b = 1; b < ORWELL_MAX_BANKS; b++) {
         uint32_t field = (uint32_t)((st->orwell_cfg >> ((b - 1) * ORWELL_BANK_BITS)) & ((1u << ORWELL_BANK_BITS) - 1));
-        st->bank_start[b] = field * ORWELL_BANK_UNIT;
+        start[b] = field * ORWELL_BANK_UNIT;
     }
+    if (!memcmp(start, st->bank_start, sizeof(start)))
+        return;
+    memcpy(st->bank_start, start, sizeof(start));
     LOG(2, "Orwell latch banks: A=$%08X B=$%08X C=$%08X D=$%08X (pc=%08X)", st->bank_start[0], st->bank_start[1],
         st->bank_start[2], st->bank_start[3], cpu_get_pc(st->q.cfg->cpu));
     mcu_map_ram(&st->q);
@@ -182,10 +190,8 @@ static void mcu_reg_write(void *board, unsigned reg, uint8_t value) {
     uint32_t off = reg & 0xFFFu;
 
     if (off >= ORWELL_LATCH_BASE && off < ORWELL_STATUS_BASE) {
-        // A write to a latch address commits the staged config bits it owns.
-        // (Every byte lane commits: the ROM's latch strobe does not reach
-        // lane 3, so acting on lane 3 only, as memc_reg_write does, leaves
-        // the banks unlatched.)
+        // A write to a latch address commits the staged config bits it owns,
+        // whatever lanes it drives (see mcu_orwell_latch_banks).
         if ((off & ~3u) == ORWELL_LATCH_BANKS)
             mcu_orwell_latch_banks(st);
         else
