@@ -442,8 +442,8 @@ During the acknowledge cycle the slave reports status on /TM0–/TM1 [1] Table 3
 | H | L | Bus time-out error |
 | H | H | Try again later |
 
-The error and try-again-later codes "terminate the transaction in a normal manner, and
-the bus master has the responsibility for handling the error condition reported"; a
+On an Error the transaction "terminates in a normal manner", and the bus master has the
+responsibility for handling the error condition reported [1] p. 63; a
 master receiving try-again-later should retry, and "slaves should be designed so that a
 large number of retries are not required" [1] p. 63.
 
@@ -501,8 +501,9 @@ lines then carry the attention coding [1] Table 3-3 p. 64:
 
 Attention-null reinitiates arbitration — "the new bus owner must generate an
 attention-null cycle" if it wins the bus and decides not to transfer data — and
-terminates a locked tenure; during any attention cycle the /ADx lines are ignored and no
-data may be transferred [1] p. 64. Three implementation rules make the dual-purpose
+terminates a locked tenure; during attention-null and attention-resource-lock cycles the
+/ADx lines are ignored and no data is transferred, while in an attention-cache cycle "the
+master drives the /ADx and /TMx lines with the desired address" [1] p. 64. Three implementation rules make the dual-purpose
 lines safe: masters must drive /ACK high during their start cycle; a master's first
 /ACK must terminate its transaction; and "slaves must qualify /START with the logical
 complement of /ACK to decode a start cycle. Otherwise, an attention cycle could be
@@ -574,8 +575,8 @@ cannot support 2X block transfers, the slave issues an immediate acknowledgment 
 with a bus-transfer complete status code" [1] p. 73. A block transfer may also be cut
 short at any word by an error acknowledge [1] p. 70.
 
-The Quadra-family machines "allow double-rate block transfers between NuBus cards, but
-they do not support double-rate transfers to or from the main memory" [1] p. 71. Later
+The Quadra-family machines allow double-rate block transfers between NuBus cards, but they do
+not support double-rate transfers to or from main memory [1] p. 180. Later
 bridges re-generalized block transfers to main memory behind per-slot enables — the
 MUNI's BlkAttmpt register and `_SlotBlockXferCtl` ([av.md](../../machines/av/av.md) §5.4)
 and BART's per-slot burst bytes ([bart.md](../../machines/pdm/bart.md) §2.6, §4.4).
@@ -609,9 +610,9 @@ interrupt request line on VIA2. Each of the NuBus slot interrupt lines is also c
 to a data input of VIA2. When the main processor receives an interrupt, it polls the
 Interrupt Flag register in VIA2 to determine the source and, if the interrupt was caused
 by a NuBus slot, the main processor then polls VIA2 Data register A to determine which
-slot was the source" [2] p. 102. The IIci folds the GLUE into the RBV and the IIfx uses
-the OSS, each "performing both the recording of the interrupts from the individual slots
-and the OR operation" [2] pp. 102, 157. The SE/30 — a PDS machine — provides its first
+slot was the source" [2] p. 102. In the IIci "the functions of the GLUE are
+incorporated into the RBV"; the IIfx uses the OSS, "performing both the recording of the
+interrupts from the individual slots and the OR operation" [2] pp. 102, 157. The SE/30 — a PDS machine — provides its first
 three slot-interrupt lines to the PDS connector "so an expansion card can emulate a NuBus
 card in any of the first three NuBus slots (slots $9, $A, or $B)," while its built-in
 video "emulates a NuBus card in slot $E" on the last line [2] p. 102. The later platforms
@@ -686,8 +687,8 @@ specifically so a card can perform this /PFW power-on ([q900.md](../../machines/
 The electrical contract for everything else: unasserted (H) is above 2.0 V and asserted
 (L) below 0.8 V at the receiver [1] Table 5-1 p. 108; each card input may present up to
 18 pF of AC load (2 pF of it the connector) [1] Table 5-2 p. 109; and the per-slot power
-allowance is 2.0 A at +5 V, 0.175 A at +12 V and 0.150 A at −12 V — the famous 13.3 W
-per card, with recommended filter capacitance of 1513 µF (+5), 536 µF (+12) and 698 µF
+allowance is 2.0 A at +5 V, 0.175 A at +12 V and 0.150 A at −12 V (13.9 W) and, stated
+separately, 13.3 W per card [1] p. 115, with recommended filter capacitance of 1513 µF (+5), 536 µF (+12) and 698 µF
 (−12) [1] Table 5-7 p. 114, §"Recommended Heat Dissipation Guidelines" p. 127. The
 Quadra 900 breaks the budget: its supply "has enough power to support a total of two 25 W
 cards and three 15 W cards," total not to exceed 95 W, and if the cards exceed it "the
@@ -811,8 +812,9 @@ onboard accelerator) declares its 64 KB declaration ROM on **byte lane 0 only** 
 ByteLanes `$E1`, not the lane-3 `$78` of its non-GC siblings — so its 64 KB chip occupies
 a 256 KB bus footprint [4]. Its driver reaches the card entirely through standard slot
 space: the video driver programs card registers through the standard-slot window, and
-the QuickDraw marshaller's fixed "gcp" command window sits at `card + $16C + $8C00`
-(`$F9908C00` for a card in slot $9) — a standard-slot address inside minor-adjacent
+the QuickDraw marshaller's fixed "gcp" command window sits at `$Fss08C00` (the card's
+24-bit-form base `$Fs000000 | s << 20`, stored at `card + $16C`, plus `$8C00`; `$F9908C00` for a
+card in slot $9) — a standard-slot address inside minor-adjacent
 space, chosen so the card works the same in any slot [4]. The card was exercised seated
 in slot $9 of a Macintosh IIcx, where its declaration ROM is found by the standard
 search of §4.1 (*observed* in recorded IIcx boot sessions, System 6.0.8 and 7.x [4]).
@@ -892,7 +894,7 @@ standard slot space, keeping the 24-bit-compatible window the universal meeting 
   against the rest of the family's ascending order [1] p. 128. Addressing never cares;
   people reading a chassis do.
 - **13.3 W per slot is a hard budget** — exceeded only by borrowing adjacent slots, by
-  oversized Quadra-900 cards (19 W per slot, 95 W total), and never on the single-slot
+  the Quadra 900's budget for two 25 W and three 15 W cards (95 W total), and never on the single-slot
   IIsi [1] pp. 114–115.
 - **Slot $0's I/O corner is off-limits by policy.** The alias window $F0000000–$F070FFFF
   is marked "Do not access from a slot card" [1] Table 7-3 p. 135, and Apple warns that

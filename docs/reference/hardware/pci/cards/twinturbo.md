@@ -192,7 +192,7 @@ either witness it is stated, otherwise the table just records that the register 
 | $60 | STGCTL | cosmo_stgctl | scan timing generator control: bit 0 (cleared at init [3]), bit 1 (cleared while reprogramming [2]), bits 4/5 (horizontal/vertical sync outputs [3]), bits 7–9 ($380 — cleared for monitor sensing and blanking, restored after [2] [3]) |
 | $64 | SSR | cosmo_ssr | screen start row — panning; written 0 at mode set, then the pan offset in 8-byte units [2] [3] |
 | $68 | HRIR | cosmo_hrir | written $0100 (half-SAM boards) / $0200 (full-SAM) at mode set [2] [3] |
-| $6C | SPR | cosmo_spr | screen pitch — display width in 64-bit units: width/4, halved again on 8 MB boards [2] [3] |
+| $6C | SPR | cosmo_spr | screen pitch — width/4 (32-bit units at 8 bpp); on 8 MB boards width/8 (64-bit units) [2] [3] |
 | $70 | CMR | cosmo_cmr | written $FF (half-SAM) / $1FF at mode set [2] [3] |
 | $74 | SRGCTL | cosmo_srgctl | screen refresh generator control — the version/EDO-dependent init values of §4.2, then $03 (+$40 half-SAM) at mode set [2] [3] |
 | $78 | RRCIV | cosmo_rrciv | RAM refresh control — written 1 [2] [3] |
@@ -204,7 +204,7 @@ either witness it is stated, otherwise the table just records that the register 
 | $90 | SSTATUS | cosmo_sstatus | status: bit 7 busy, bit 6 blit-complete (§3.2); bits 11:8 the chip version (§2.4) [2] [3] |
 | $94 | PRC | cosmo_prc | card configuration straps (§2.4) [2] [3] |
 
-Offsets $7C/$88: the driver's enumeration places RRCSC at $7C and RRCR at $88, leaving $84's
+Offsets $7C/$88: the driver's enumeration places RRSC at $7C and RRCR at $88, leaving $84's
 neighbour $80/$84 for the GPIO pair — the FCode constants confirm every one of these addresses
 independently [2]. The engine group ($00–$28) is *never touched by the FCode* — Open Firmware draws
 the boot screen with plain CPU fills through the linear framebuffer [2] — so everything known about
@@ -537,8 +537,8 @@ The open sequence, decoded from both ROMs [2]:
     1, SRGCTL bit 3 and RRCR bit 1 (quiesce); program the clocks (§3.4); write the eight scan
     timing registers from the mode entry; `HCIV = 1`, `VCIV = 1`, `TCDR = 4`; `VIL = VSB`; `SSR =
     0`; the HRIR/CMR pair by memory type ($100/$FF half-SAM, $200/$1FF otherwise); `SRGCTL = $03`
-    (+$40 half-SAM); `RRCIV = 1`, `RRSC = $980`; `STGCTL = $1381`; `SPR` = width/4, halved on
-    8 MB boards; `SCR` = $15098 (M8A) or $D098 (M2), OR the board bits; `RRCR = $11`; `GIOE = 0`;
+    (+$40 half-SAM); `RRCIV = 1`, `RRSC = $980`; `STGCTL = $1381`; `SPR` = width/4 (width/8 on
+    8 MB boards); `SCR` = $15098 (M8A) or $D098 (M2), OR the board bits; `RRCR = $11`; `GIOE = 0`;
     pixel mask $FF; and on the M8A the TVP true-colour ($80) and multiplex ($4D) controls.
 11. **`erasescreen`** — a plain `fill` of the framebuffer through the linear aperture [2].
 12. **`set_sog`** with flag 0 — sync-on-green off by default (§3.3).
@@ -730,7 +730,7 @@ path from a non-Apple operating system [3] — the same hardware contract a Powe
   so a partial engine model boots the card fine and only fails under an operating-system driver.
 - **The hardware cursor exists on both DACs and is initialized off** by every witness
   (CURSCTL 0 [3]); no Mac OS driver path in the evidence set enables it.
-- **`SPR` is width in 64-bit units and halves on 8 MB boards** (width/8 vs width/4) [2] — pitch
+- **`SPR` is width/4 — 32-bit units at 8 bpp — and halves on 8 MB boards** (width/8, 64-bit units) [2] — pitch
   is not a byte count, and the 8-column boards change the divisor again through SCR bit $04.
 
 ## 6. Open questions

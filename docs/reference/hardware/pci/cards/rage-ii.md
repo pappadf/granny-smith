@@ -947,7 +947,7 @@ installer drops the ATI MPEG Accelerator extension into the Extensions folder; t
 installer disk image; and the universal installers and OS-bundled ATI extension sets that
 carry the same driver family to the mach64-era cards. One system-interaction note is on record:
 Xclaim 3D users on an Apple 7200 with sound corruption must additionally install the ATI Sound
-Catal extension [7] — a driver-level workaround, not silicon behaviour, and the one observed
+Catalyst extension [7] — a driver-level workaround, not silicon behaviour, and the one observed
 trace of the Xclaim 3D population inside the Catalyst-generation machines.
 
 ### 4.7 The 3D and video paths under Mac OS

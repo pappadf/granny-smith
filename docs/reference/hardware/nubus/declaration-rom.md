@@ -707,8 +707,8 @@ The final state in `seStatus` is stored in
 
 ## 9. SecondaryInit — patch-aware second pass
 
-`SecondaryInit` is run by version 1+ of the Slot Manager (Mac IIci, IIfx,
-and any later machine), but only on slots whose `PrimaryInit` returned
+`SecondaryInit` is run by the new Slot Manager — version 1 (RAM-patched) or
+version 2 (in ROM: Mac IIci, IIfx and later) — *Designing Cards and Drivers*, 3rd ed., p. 179 — but only on slots whose `PrimaryInit` returned
 a non-fatal status — including the `$8001` "defer" status. The runtime
 environment is much friendlier than `PrimaryInit`'s:
 

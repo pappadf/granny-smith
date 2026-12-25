@@ -745,7 +745,7 @@ supports [1].
 
 ### 4.3 SecondaryInit
 
-SecondaryInit (the second SExecBlock, run by Slot Manager version 2+ after 32-bit
+SecondaryInit (the second SExecBlock, run by the new Slot Manager — version 1, RAM-patched, or version 2, in ROM — after 32-bit
 QuickDraw is available; [declaration-rom.md](../declaration-rom.md) §9) restores the user's
 preferred mode across the PrimaryInit defaulting [1] (chip $0B94–$0EE5):
 

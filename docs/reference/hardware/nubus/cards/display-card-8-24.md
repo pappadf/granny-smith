@@ -116,7 +116,7 @@ restores it after [4]):
 |---|---|---|
 | $000000–$0FFFFF | VRAM, first megabyte | the minor-slot-space footprint; aliased across the slot (§3.3) |
 | $200000–$2003FF | the four register blocks | §2.2–§2.5; all accesses longword-wide |
-| $FE0000–$FFFFF8 | declaration-ROM bus footprint | 128 KB sparse footprint of the 32 KB chip, byte lane 3 (§4.1; [declaration-rom.md](../declaration-rom.md) §1.2) |
+| $FE0003–$FFFFFF | declaration-ROM bus footprint | 128 KB sparse footprint of the 32 KB chip, byte lane 3 (§4.1; [declaration-rom.md](../declaration-rom.md) §1.2) |
 
 Registers are longword-spaced: the driver addresses them as 32-bit quantities with the
 meaningful data in the low word (writes are zero-extended words; reads extract bitfields from
