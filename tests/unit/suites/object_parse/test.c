@@ -10,6 +10,7 @@
 #include "value.h"
 #include <stdint.h>
 
+#include <stdio.h>
 #include <string.h>
 
 static value_t parse_str(const char *s) {
@@ -181,6 +182,32 @@ TEST(test_bytes_int_suffix) {
     ASSERT_EQ_INT(0xAD, v.bytes.p[1]);
     ASSERT_EQ_INT(0xBE, v.bytes.p[2]);
     ASSERT_EQ_INT(0xEF, v.bytes.p[3]);
+    value_free(&v);
+}
+
+// Literal edge cases that used to be silently reinterpreted (DBG-014)
+TEST(test_literal_edge_cases_are_errors) {
+    const char *bad[] = {"-5u", "1e", "1e+", "2.5e-", "0x12345:1", "256:1", "0x1_0000:2", "-129:1"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        value_t v = parse_str(bad[i]);
+        if (!val_is_error(&v))
+            printf("  '%s' parsed\n", bad[i]);
+        ASSERT_TRUE(val_is_error(&v));
+        value_free(&v);
+    }
+    // ...while the in-range forms still parse
+    value_t v = parse_str("255:1");
+    ASSERT_EQ_INT(VK_BYTES, v.kind);
+    value_free(&v);
+    v = parse_str("-1:2");
+    ASSERT_EQ_INT(VK_BYTES, v.kind);
+    ASSERT_EQ_INT(0xFF, v.bytes.p[0]);
+    value_free(&v);
+    v = parse_str("1e3");
+    ASSERT_EQ_INT(VK_FLOAT, v.kind);
+    value_free(&v);
+    v = parse_str("5u");
+    ASSERT_EQ_INT(VK_UINT, v.kind);
     value_free(&v);
 }
 
@@ -366,6 +393,7 @@ int main(void) {
     RUN(test_strings);
     RUN(test_string_unterminated);
     RUN(test_bytes_int_suffix);
+    RUN(test_literal_edge_cases_are_errors);
     RUN(test_enum_lookup);
     RUN(test_reserved_word_check);
     RUN(test_name_length_limit);
