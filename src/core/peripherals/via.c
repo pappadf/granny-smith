@@ -149,9 +149,6 @@ struct via {
     port8_t out[2];
     // The IRQ output: a computed line (IFR bit 7), its receiver the board.
     line_t irq;
-    // Whether the shift register shifts out under an external clock (ACR
-    // mode 7): a computed line a shift-register peer pulls (via_sr_ext_out).
-    line_t sr_ext_out;
 
     // The shift register's output: each byte shifted out, to the device on
     // the far end of CB2 (the keyboard, Egret, Cuda).
@@ -222,11 +219,6 @@ static uint8_t port_output(const via_t *restrict via, int port) {
 
 static void publish(via_t *restrict via, int port) {
     port8_publish(&via->out[port], port_output(via, port), via->ports[port].direction);
-}
-
-// The external-clock shift-out line's level: ACR mode 7.
-static bool sr_ext_out_level(void *drv) {
-    return ((((via_t *)drv)->acr >> 2) & 7) == 7;
 }
 
 // A mode the model does not implement (SR modes 1, 2, 4, 5, 6; CA2/CB2
@@ -928,7 +920,6 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
 
     // Every connection starts unconnected (a no-op); the board connects them
     via->irq = (line_t){.compute = irq_level, .drv = via};
-    via->sr_ext_out = (line_t){.compute = sr_ext_out_level, .drv = via};
     via->strobed = (via_strobed_port_t){.ops = &strobed_none};
     for (int p = 0; p < 2; p++) {
         for (int b = 0; b < 8; b++)
@@ -1115,10 +1106,6 @@ port8_t *via_port(via_t *via, unsigned port) {
 
 line_t *via_irq(via_t *via) {
     return &via->irq;
-}
-
-const line_t *via_sr_ext_out(via_t *via) {
-    return &via->sr_ext_out;
 }
 
 pulse_t *via_sr_out(via_t *via) {
