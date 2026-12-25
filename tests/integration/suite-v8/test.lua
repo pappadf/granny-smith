@@ -43,6 +43,7 @@ row{label = "lcii-701-fd", model = "lcii", fd = sys_701, system = "7.0.1", box =
 row{label = "lcii-71-hd", model = "lcii", hd = hd_71, system = "7.1", box = 31, w = 640, h = 480, d = 1,
     finder = "goldens/lcii-71-hd-640x480x1-finder.png", about = "goldens/lcii-71-hd-640x480x1-about.png"}
 row{label = "lcii-753-hd", model = "lcii", hd = hd_753, system = "7.5.3", box = 31, w = 640, h = 480, d = 4, clock = true,
+    about_layout = "640x480 System 7.5",
     finder = "goldens/lcii-753-hd-640x480x4-finder.png", about = "goldens/lcii-753-hd-640x480x4-about.png"}
 row{label = "clii-701-fd", model = "classicii", fd = sys_701, system = "7.0.1", box = 17, w = 512, h = 342, d = 1,
     finder = "goldens/clii-701-fd-512x342x1-finder.png", about = "goldens/clii-701-fd-512x342x1-about.png"}
