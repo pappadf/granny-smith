@@ -395,21 +395,24 @@ answer on the fly:
 
 ```c
 // scheduler.c
-static uint64_t current_cpu_cycles(struct scheduler *s) {
-    uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // instr executed so far in this sprint
-    return s->cpu_cycles + in_sprint * avg_cycles_per_instr(s);
+static inline uint64_t current_cpu_cycles(struct scheduler *s) {
+    uint64_t in_sprint = s->sprint_total - s->sprint_burndown; // slots consumed so far in this sprint
+    return s->saved.cpu_cycles + ((in_sprint * s->cpi_eff_x256 + s->cycle_frac_x256) >> 8);
 }
 ```
 
 ```c
 // scheduler.c
-uint64_t cpu_instr_count(void) {
-    return s->total_instructions + s->sprint_total - s->sprint_burndown;
+uint64_t scheduler_instr_count(struct scheduler *s) {
+    return s->saved.total_instructions + s->sprint_total - s->sprint_burndown;
 }
 ```
 
 Both formulas use the same quantity — instructions consumed in the current sprint —
-but scale it two different ways (by CPI for cycles, untouched for instructions).
+but scale it two different ways: by the *effective* CPI in x256 fixed point, with
+the sprint's carried sub-cycle remainder, for cycles (§2.2: the effective CPI moves
+with the governor and the accelerated mode, so a plain average would be wrong), and
+untouched for instructions.
 
 **Why this scheme?** It lets the CPU decoder hot-loop decrement a single `uint32_t`
 (`sprint_burndown`) per instruction without having to touch `cpu_cycles`,
@@ -726,12 +729,14 @@ After sprint finalization, `process_event_queue(&queue, cpu_cycles)` drains ever
 with `timestamp <= cpu_cycles`:
 
 ```c
-// scheduler.c
+// scheduler.c (abridged)
 while (*queue != NULL && (*queue)->timestamp <= current_time) {
     event_t *e = *queue;
     *queue = e->next;
+    if (e->periodic)                              // the next occurrence goes in first (§5.2)
+        *queue = insert_event_queue(*queue, next_occurrence(e));
     e->type->callback(e->type->source, e->data);  // callback may schedule more events
-    free(e);
+    event_free(e);                                // back to the event pool
 }
 ```
 
@@ -900,12 +905,12 @@ No `host_time_ms()` value ever feeds guest execution on the headless path.
 ([em_main.c](../../../../src/platform/wasm/em_main.c)). It maps the elapsed host time onto a
 whole number of frame-units and runs that many via `scheduler_run_frame()`:
 
-- **`schedule_paced`** (default; "Real-Time" in the web2 toolbar): a wall-clock
+- **`schedule_paced`** (default; "Real" in the web2 toolbar): a wall-clock
   accumulator. Elapsed host time accumulates in `vbl_acc_error`; each whole
   `MAC_VBL_PERIOD` earns one frame-unit, capped at `PACED_MAX_CATCHUP` (4) per tick.
   At a ~60 Hz host this is 1 frame-unit per tick in steady state (one repeat/skip
   every ~7 s of oscillator drift — imperceptible); on 59.94/75/120/144 Hz and VRR
-  displays the long-term rate converges to 60.147 Hz exactly. The cap prevents the
+  displays the long-term rate converges to 60.15 Hz exactly (`MAC_VBL_FREQUENCY`). The cap prevents the
   catch-up death-spiral on a slow host: without it, `floor(vbl_acc_error / P)` is
   unbounded and each oversized burst lengthens the next tick's period — positive
   feedback that could pile ~60 frame-units into one tick. Under a host whose
@@ -922,7 +927,7 @@ whole number of frame-units and runs that many via `scheduler_run_frame()`:
   renderer) wants. By default the adaptive governor (§2.3) picks the speed from
   the measured per-frame host cost, evaluated right here in the main loop's
   timing-update tail.
-- **`schedule_unthrottled`** ("Fast-Forward"): as many frame-units as fit in the
+- **`schedule_unthrottled`** ("Max" in the web2 toolbar): as many frame-units as fit in the
   turbo slice set by `scheduler_set_turbo_slice` (web2: 16 ms; its loop re-enters
   at once in turbo, with the canvas drawn on a render thread of its own), or,
   with no slice set, in `TURBO_HOST_HEADROOM` (70%) of the smoothed host loop
@@ -1193,7 +1198,7 @@ Enforced by `scheduler_check_invariants` at every API entry/exit:
 
 **Cycle counter:**
 - `cpu_cycles` is monotonically non-decreasing.
-- `cpu_cycles < 2^60` (sanity bound — ~4.7 million years at 7.8 MHz).
+- `cpu_cycles < 2^60` (sanity bound — about 4,700 years at 7.8 MHz).
 
 **Event queue:**
 - Every event has a type with a non-null callback.
@@ -1216,8 +1221,10 @@ Enforced by `scheduler_check_invariants` at every API entry/exit:
   `machine.scheduler.run N` stays byte-deterministic with aux cores live.  Aux cores
   never call `scheduler_set_*` and never own an event timestamp's meaning.
 
-All violations abort via `GS_ASSERT` / `GS_ASSERTF` (from `gs_assert.h`) with file, line,
-function, and context. There are no `printf`-based error reports in the scheduler.
+Violations are reported through `GS_ASSERT` / `GS_ASSERTF` (from `gs_assert.h`) with
+file, line, function, and context. Their handlers pause the scheduler and return —
+execution continues past the check — and under `GS_FAST` (the shipped build) the
+checks are compiled out. There are no `printf`-based error reports in the scheduler.
 
 ---
 
@@ -1237,6 +1244,10 @@ The scheduler is an object-model citizen (`machine.scheduler.*` paths in the typ
 | `machine.scheduler.max_speed`       | Cap on the accelerated multiplier (1.0 .. 8.0, default 8): the governor's ceiling, and pinned speeds clamp to it. The host's setting (`pacing.max_speed`). |
 | `machine.scheduler.running`         | True while executing (useful for scripts).                 |
 | `machine.scheduler.cycles` / `.instr_count` | Cycle / instruction counters.                      |
+| `machine.scheduler.events_fired`    | Events dispatched since process start.                     |
+| `machine.scheduler.frequency`       | The machine's CPU clock, Hz.                               |
+| `machine.scheduler.host_user_ns`    | Process CPU time (user + system, `CLOCK_PROCESS_CPUTIME_ID`), ns. |
+| `machine.scheduler.host_wall_ns`    | Host monotonic wall-clock time, ns.                        |
 | `machine.scheduler.events`  | The pending event queue: `{source, event, when, delta, data}` per entry. |
 
 The pacing setting itself is the host's, not the machine's: `pacing.mode`,

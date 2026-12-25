@@ -383,6 +383,11 @@ to physical addresses. The page table serves as the translation layer:
   invalidation or a decode change clears it. In 24-bit mode, where every I/O
   access is a translation onto a mirror (logical `$50F0xxxx` → physical
   `$500xxxxx`), the device therefore sees its physical offset.
+- **Transparent translation does not tell fetches from data.** The fast path has
+  one read table for instruction fetch and data, so the 68030's TT match treats
+  every access as data (FC 1 or 5) and the 68040 consults all four TTRs for any
+  access. Mac OS programs ITTx = DTTx; a guest that maps data transparently but
+  keeps code translated is not modelled.
 - For the Plus (no MMU), the SoA is populated lazily from the identity map and
   changes only when a device window or logpoint is installed.
 
@@ -419,8 +424,13 @@ implementation must not slow down unrelated accesses, so the design is:
   incremented and **its SoA fast-path entries (`g_supervisor_read`,
   `g_supervisor_write`, `g_user_read`, `g_user_write`) zeroed**. Subsequent
   accesses to those pages take the slow path.
-- `mmu_fill_soa_entry()` (called from MMU TLB misses) checks the same refcount
-  and skips the fill, so the page stays slow-path even after the MMU re-walks.
+- `mmu_fill_soa_page()` (every 68K MMU fill from a TLB miss goes through it)
+  checks the same refcount and skips the fill, so the page stays slow-path even
+  after the MMU re-walks.
+- **Physical-space logpoints** (`memory_logpoint_install_phys`) count the
+  physical pages they cover in `g_mem_logpoint_phys_page_count[]`; a fill whose
+  physical page is counted is skipped the same way, so a physical watch fires
+  whichever logical address (or MMU context) reaches the page.
 - The slow-path functions detect this case (the page has host memory and the
   refcount is non-zero), perform the access directly through the side the access takes, then
   invoke the registered logpoint hook. The hook lives in `debug.c` and walks
@@ -495,7 +505,7 @@ without a check on the fast path.
 
 | Writer | Where | Hook call |
 |---|---|---|
-| `memory.write` / debug pokes | `memory_debug_write_*` (memory.c) | after the store |
+| `memory.poke.b/w/l` (debug pokes) | `memory_debug_write_*` (memory.c) | after the store |
 | ROM installation | `memory_map_init` (memory.c), before the map's first instruction | a new map is a new code region (`memory_map_select`) |
 | Checkpoint restore of the image | a restore builds a new map (`memory_map_init`), selected when the machine is installed | generation bump (`g_mem_map_generation`) resets the pool |
 | PowerPC HTAB R/C write-back | `ppc_mmu.c` | `memory_host_written` |
@@ -519,9 +529,10 @@ call `memory_host_written(host, len)` after the copy.  The debug-build
 audit in the executors (`PD_AUDIT_*`) traps on the first stale entry a
 missing call would leave behind.
 
-Counters: `g_mem_code_write_count` (stores that reached a marked page),
-`g_mem_slowpath_count` (every slow-path access; the elision level-2
-guard), both visible through `machine.memory`.
+Counters: `g_mem_code_write_count` (stores that reached a marked page;
+an attribute of the predecode node), and `g_mem_slowpath_count` (every
+slow-path access; the elision level-2 guard), which `machine.memory` shows
+as `slowpath_count`, beside the per-address-bucket `slowpath_hist`.
 
 ## Key Files
 

@@ -630,7 +630,7 @@ static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bo
     if (page_index >= g_page_count)
         return;
 
-    // Memory logpoints force the slow path — see mmu_fill_soa_entry.  The
+    // Memory logpoints force the slow path (memory.md, Memory logpoints).  The
     // physical array is sized by the page table like the logical one, so a
     // physical page past it cannot be watched (and must not be indexed).
     uint32_t phys_index = physical_page >> MEM_PAGE_SHIFT;
