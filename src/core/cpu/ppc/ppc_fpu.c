@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_fpu.c
-// PPC (MPC601) floating-point bodies: the FPR file's load/store format
+// PPC (MPC601/MPC604/MPC750) floating-point bodies: the FPR file's load/store format
 // conversions, compares, the FPSCR-instruction semantics, and the arithmetic
 // surface — thin wrappers over the integer-only kernel in ppc_softfp.c (values,
 // rounding, and every status bit computed in integer code; see ppc_softfp.h for
@@ -113,24 +113,29 @@ void ppc_fp_trap_check(ppc_t *p) {
         ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_FPENABLED, p->instruction_pc);
 }
 
-// The A-form arithmetic surface: kernel call + writeback + CR1 + trap.
-void ppc_fp_arith(ppc_t *p, uint32_t iw, int op, bool single) {
-    uint64_t frt;
-    if (ppc_sf_arith((ppc_sf_op_t)op, p->fpr[PPC_RA(iw)], p->fpr[PPC_RB(iw)], p->fpr[PPC_FRC(iw)], single, &p->fpscr,
-                     &frt))
+// The tail every FPSCR-updating arithmetic instruction shares: frD written
+// unless the kernel suppressed the result, CR1 for the record form, then
+// the enabled-exception check.
+static void ppc_fp_finish(ppc_t *p, uint32_t iw, int wrote, uint64_t frt) {
+    if (wrote)
         p->fpr[PPC_RT(iw)] = frt;
     if (PPC_RC(iw))
         ppc_set_cr_field(p, 1, p->fpscr >> 28);
     ppc_fp_trap_check(p);
 }
 
+// The A-form arithmetic surface: kernel call + writeback + CR1 + trap.
+void ppc_fp_arith(ppc_t *p, uint32_t iw, int op, bool single) {
+    uint64_t frt;
+    int wrote = ppc_sf_arith((ppc_sf_op_t)op, p->fpr[PPC_RA(iw)], p->fpr[PPC_RB(iw)], p->fpr[PPC_FRC(iw)], single,
+                             &p->fpscr, &frt);
+    ppc_fp_finish(p, iw, wrote, frt);
+}
+
 void ppc_do_frsp(ppc_t *p, uint32_t iw) {
     uint64_t frt;
-    if (ppc_sf_frsp(p->fpr[PPC_RB(iw)], &p->fpscr, &frt))
-        p->fpr[PPC_RT(iw)] = frt;
-    if (PPC_RC(iw))
-        ppc_set_cr_field(p, 1, p->fpscr >> 28);
-    ppc_fp_trap_check(p);
+    int wrote = ppc_sf_frsp(p->fpr[PPC_RB(iw)], &p->fpscr, &frt);
+    ppc_fp_finish(p, iw, wrote, frt);
 }
 
 // === The 604 optional-FP group (PEM fselx/fresx/frsqrtex pages) =============
@@ -147,29 +152,20 @@ void ppc_do_fsel(ppc_t *p, uint32_t iw) {
 
 void ppc_do_fres(ppc_t *p, uint32_t iw) {
     uint64_t frt;
-    if (ppc_sf_fres(p->fpr[PPC_RB(iw)], &p->fpscr, &frt))
-        p->fpr[PPC_RT(iw)] = frt;
-    if (PPC_RC(iw))
-        ppc_set_cr_field(p, 1, p->fpscr >> 28);
-    ppc_fp_trap_check(p);
+    int wrote = ppc_sf_fres(p->fpr[PPC_RB(iw)], &p->fpscr, &frt);
+    ppc_fp_finish(p, iw, wrote, frt);
 }
 
 void ppc_do_frsqrte(ppc_t *p, uint32_t iw) {
     uint64_t frt;
-    if (ppc_sf_frsqrte(p->fpr[PPC_RB(iw)], &p->fpscr, &frt))
-        p->fpr[PPC_RT(iw)] = frt;
-    if (PPC_RC(iw))
-        ppc_set_cr_field(p, 1, p->fpscr >> 28);
-    ppc_fp_trap_check(p);
+    int wrote = ppc_sf_frsqrte(p->fpr[PPC_RB(iw)], &p->fpscr, &frt);
+    ppc_fp_finish(p, iw, wrote, frt);
 }
 
 void ppc_do_fctiw(ppc_t *p, uint32_t iw, bool round_to_zero) {
     uint64_t frt;
-    if (ppc_sf_fctiw(p->fpr[PPC_RB(iw)], round_to_zero, &p->fpscr, &frt))
-        p->fpr[PPC_RT(iw)] = frt;
-    if (PPC_RC(iw))
-        ppc_set_cr_field(p, 1, p->fpscr >> 28);
-    ppc_fp_trap_check(p);
+    int wrote = ppc_sf_fctiw(p->fpr[PPC_RB(iw)], round_to_zero, &p->fpscr, &frt);
+    ppc_fp_finish(p, iw, wrote, frt);
 }
 
 // fcmpu/fcmpo shared body (601UM folios 10-61/10-62): SNaN raises VXSNAN

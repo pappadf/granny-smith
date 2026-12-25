@@ -2,22 +2,24 @@
 // Copyright (c) pappadf
 
 // ppc_jit.c
-// The PowerPC translation tier (ppc_jit.h).  Three parts:
+// The PowerPC translation tier (ppc_jit.h).  Four parts:
 //   1. a WebAssembly byte writer;
-//   2. the translator: a region's member pages -> one wasm module whose one
-//      function runs the region's blocks;
-//   3. the tier manager: regions, entry, invalidation, instantiation.
+//   2. the translator: a chunk of a region's member pages -> one wasm
+//      module whose function runs the chunk's blocks;
+//   3. the tier manager: regions, entry, invalidation, instantiation;
+//   4. the `jit` node (its tunables and counters).
 // Parts 2 and 3 exist only in the wasm build (they bake linear-memory
-// addresses into the code); native builds keep the stubs at the end.
+// addresses into the code); native builds keep the stubs before part 4.
 //
 // The translated function:
 //   (param p budget entry folds) (result budget)
 //   - the registers the region names live in wasm locals, loaded at entry
 //     and stored at every exit;
-//   - the blocks of all member pages, in address order, nested inside one
-//     loop and entered through a br_table: a branch to a block of the
-//     region is `idx = b; br $loop`, an indirect one (blr, bctr) looks its
-//     target up in the region's maps;
+//   - the blocks of the chunk's pages, in address order, nested inside one
+//     loop and entered through a br_table: a forward branch to a block of
+//     the chunk is a br to its label (jit.direct), a backward one
+//     `idx = b; br $loop`, an indirect one (blr, bctr) looks its target up
+//     in the chunk's maps;
 //   - each block first checks that it is still valid (a store into a word
 //     it translated clears its flag) and that the budget and fold
 //     allowance fit it with a slot to spare (the predecoded tier's fold
@@ -67,7 +69,8 @@ bool g_ppc_jit_on;
 
 // Tunables (the `jit` node; settable in every build so scripts run anywhere)
 static uint32_t g_threshold = 300000; // instructions run in a page (predecoded) before it joins its region
-static uint32_t g_cooldown = 64; // entries between two compiles of a region (0: none)
+static uint32_t g_cooldown =
+    64; // entries between two compiles of a region (0: no initial wait; the backoff still doubles)
 static uint32_t g_quiet = 64; // entries after which a region with invalidated blocks is retranslated
 static uint32_t g_supervisor = 1; // jit.supervisor: translate supervisor code that runs with data translation on
 static uint32_t g_chunk_cap = 1024; // instructions per translated function (a region may have several)
@@ -92,6 +95,10 @@ static uint32_t g_trace; // jit.trace: print every entry and exit (debugging)
 #ifdef __EMSCRIPTEN__
 
 #include <emscripten.h>
+
+#include "log.h"
+
+LOG_USE_SHARED(ppc_cpu);
 
 // The translator's classifier: the predecoded tier's T0 shapes plus the
 // translator's own, from the decode tree (ppc_jit_classify.h)
@@ -127,7 +134,8 @@ static void uleb(uint32_t v) {
         put(v ? (b | 0x80) : b);
     } while (v);
 }
-static void sleb(int32_t v) {
+// Signed LEB128 of a 64-bit value (an i32 immediate is its sign extension)
+static void sleb64(int64_t v) {
     for (;;) {
         uint8_t b = v & 0x7F;
         v >>= 7;
@@ -137,6 +145,9 @@ static void sleb(int32_t v) {
         }
         put(b | 0x80);
     }
+}
+static void sleb(int32_t v) {
+    sleb64(v);
 }
 
 // clang-format off
@@ -151,7 +162,7 @@ enum {
     W_I64_SHR_U = 0x88, W_WRAP = 0xA7, W_EXTEND_S = 0xAC, W_EXTEND_U = 0xAD,
     W_EXT8_S = 0xC0, W_EXT16_S = 0xC1,
     W_I64_LOAD = 0x29, W_I64_STORE = 0x37, W_I64_CONST = 0x42, W_I64_AND = 0x83, W_I64_OR = 0x84,
-    W_I64_SHL = 0x86, W_I64_EQZ = 0x50, W_F64_PROMOTE = 0xBB, W_I64_REINTERPRET = 0xBD, W_F32_REINTERPRET = 0xBE,
+    W_I64_SHL = 0x86, W_I64_ROTL = 0x89, W_I64_EQZ = 0x50, W_F64_PROMOTE = 0xBB, W_I64_REINTERPRET = 0xBD, W_F32_REINTERPRET = 0xBE,
     W_I64_EQ = 0x51, W_I64_XOR = 0x85, W_F64_CONST = 0x44, W_F64_NE = 0x62, W_F64_LT = 0x63, W_F64_GT = 0x64, W_F64_GE = 0x66, W_F64_TRUNC = 0x9D, W_I32_TRUNC_F64_S = 0xAA,
     W_F64_ABS = 0x99, W_F64_NEG = 0x9A, W_F64_ADD = 0xA0, W_F64_SUB = 0xA1, W_F64_MUL = 0xA2, W_F32_DEMOTE = 0xB6,
     W_F64_REINTERPRET = 0xBF,
@@ -171,16 +182,7 @@ static void iconst(uint32_t v) {
 }
 static void i64const(uint64_t v) {
     put(W_I64_CONST);
-    int64_t x = (int64_t)v;
-    for (;;) { // signed LEB128, 64-bit
-        uint8_t b = x & 0x7F;
-        x >>= 7;
-        if ((x == 0 && !(b & 0x40)) || (x == -1 && (b & 0x40))) {
-            put(b);
-            return;
-        }
-        put(b | 0x80);
-    }
+    sleb64((int64_t)v);
 }
 static void lget(uint32_t l) {
     put(W_LGET);
@@ -292,6 +294,7 @@ static struct {
     jt_page_t *pages;
     uint32_t n;
     int16_t slot[JIT_REGION_PAGES]; // region page -> index in pages, or -1
+    const uint32_t *slot_page; // index in pages -> region page (slot's inverse)
     uint32_t lbase; // the region's logical base
     bool it, pr; // the fetch mode it runs under (MSR[IT], MSR[PR])
     const jt_ref_t *refs; // the region's refs (indirect branches)
@@ -338,6 +341,31 @@ static uint32_t depth_chain(void) {
 }
 static uint32_t depth_out(void) {
     return depth_loop() + 2;
+}
+// Structured control inside a block: these own g_depth, the number of
+// labels open since the block's start, which every depth-relative br is
+// computed from (g_depth - a captured depth, depth_loop()...).  A construct
+// that nothing inside branches out of by depth counts all the same, so the
+// question "does this one count" cannot be answered wrongly.  (The
+// function-level labels -- $out, $chain, $loop and the per-block labels
+// the dispatcher's br_table targets -- are outside any block and are
+// accounted for by depth_loop() instead.)
+static void emit_block(uint8_t bt) {
+    op(W_BLOCK);
+    put(bt);
+    g_depth++;
+}
+static void emit_if(uint8_t bt) {
+    op(W_IF);
+    put(bt);
+    g_depth++;
+}
+static void emit_else(void) {
+    op(W_ELSE);
+}
+static void emit_end(void) {
+    op(W_END);
+    g_depth--;
 }
 static uint32_t g_deopt_depth; // g_depth inside the block's $deopt
 static uint32_t g_tail_n; // the instructions of the block whose deopt tail is being emitted
@@ -423,13 +451,40 @@ static void emit_fetch_check(uint32_t target, uint32_t host_adjust) {
     iconst(host_adjust);
     op(W_NE);
     op(W_OR);
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     emit_giveback();
     exit_const(target);
-    op(W_END);
-    g_depth--;
+    emit_end();
+}
+
+// Push 1 when the fetch TLB does not map L_NPC's page, for the unit's
+// privilege, to the host page whose host_adjust is the i32 at `hadj_off`
+// past local `hadj_base`; `tmp` is a scratch i32 local.  The test the
+// chain stub and the indirect branches make before entering a block.
+static void emit_ftlb_mismatch(uint32_t tmp, uint32_t hadj_base, uint32_t hadj_off) {
+    lget(L_NPC);
+    iconst(MEM_PAGE_SHIFT);
+    op(W_SHR_U);
+    iconst(PPC_FTLB_SIZE - 1);
+    op(W_AND);
+    iconst(sizeof(ppc_ftlb_entry_t));
+    op(W_MUL);
+    iconst(addr_of(g_ppc_ftlb));
+    op(W_ADD);
+    ltee(tmp);
+    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
+    lget(L_NPC);
+    iconst(~(uint32_t)MEM_PAGE_MASK);
+    op(W_AND);
+    iconst((U.pr ? 2u : 0u) | 1u);
+    op(W_OR);
+    op(W_NE);
+    lget(tmp);
+    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
+    lget(hadj_base);
+    mem(W_LOAD, 2, hadj_off);
+    op(W_NE);
+    op(W_OR);
 }
 
 // The function's chain stub, after $chain (the registers stored, the
@@ -497,13 +552,14 @@ static void emit_chain_stub(void) {
     op(W_BR_IF);
     uleb(0);
     lget(L_T2);
+    mem(W_LOAD, 2, U.chunk_maps); // its maps (allocated: it has a function)
     lget(L_T0);
     iconst(MEM_PAGE_SHIFT);
     op(W_SHR_U);
     iconst(2);
     op(W_SHL);
     op(W_ADD);
-    mem(W_LOAD, 2, U.chunk_maps);
+    mem(W_LOAD, 2, 0);
     ltee(L_EA); // its map of the page
     op(W_EQZ);
     op(W_BR_IF);
@@ -522,29 +578,7 @@ static void emit_chain_stub(void) {
     op(W_BR_IF);
     uleb(0);
     if (U.it) {
-        lget(L_NPC);
-        iconst(MEM_PAGE_SHIFT);
-        op(W_SHR_U);
-        iconst(PPC_FTLB_SIZE - 1);
-        op(W_AND);
-        iconst(sizeof(ppc_ftlb_entry_t));
-        op(W_MUL);
-        iconst(addr_of(g_ppc_ftlb));
-        op(W_ADD);
-        ltee(L_T2);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
-        lget(L_NPC);
-        iconst(~(uint32_t)MEM_PAGE_MASK);
-        op(W_AND);
-        iconst((U.pr ? 2u : 0u) | 1u);
-        op(W_OR);
-        op(W_NE);
-        lget(L_T2);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
-        lget(L_T1);
-        mem(W_LOAD, 2, U.slot_hadj);
-        op(W_NE);
-        op(W_OR);
+        emit_ftlb_mismatch(L_T2, L_T1, U.slot_hadj); // the slot's mapping
         op(W_BR_IF);
         uleb(0);
     }
@@ -632,9 +666,7 @@ static void emit_goto(uint32_t target) {
 // refs and maps, re-checking the fetch mapping; otherwise leave
 static void emit_goto_npc(void) {
     emit_giveback();
-    op(W_BLOCK); // $miss
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $miss
     lget(L_NPC);
     iconst(U.lbase);
     op(W_SUB);
@@ -657,32 +689,20 @@ static void emit_goto_npc(void) {
     op(W_BR_IF);
     uleb(0);
     if (U.it) {
-        // the fetch TLB entry for the target page
-        lget(L_NPC);
-        iconst(MEM_PAGE_SHIFT);
-        op(W_SHR_U);
-        iconst(PPC_FTLB_SIZE - 1);
-        op(W_AND);
-        iconst(sizeof(ppc_ftlb_entry_t));
-        op(W_MUL);
-        iconst(addr_of(g_ppc_ftlb));
-        op(W_ADD);
-        ltee(L_T3);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
+        // A target on the block's own logical page needs no fetch-TLB
+        // probe: translated code leaves at every MSR or segment change, so
+        // the page's mapping cannot change under a running block (and
+        // straight-line code on the page is not re-checked either).
         lget(L_NPC);
         iconst(~(uint32_t)MEM_PAGE_MASK);
         op(W_AND);
-        iconst((U.pr ? 2u : 0u) | 1u);
-        op(W_OR);
+        iconst(U.pages[g_cur_page].lpage);
         op(W_NE);
-        lget(L_T3);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
-        lget(L_T1);
-        mem(W_LOAD, 2, offsetof(jt_ref_t, host_adjust));
-        op(W_NE);
-        op(W_OR);
+        emit_if(BT_VOID);
+        emit_ftlb_mismatch(L_T3, L_T1, offsetof(jt_ref_t, host_adjust)); // the ref's mapping
         op(W_BR_IF);
-        uleb(0);
+        uleb(1); // $miss, past this if
+        emit_end();
     }
     lget(L_T2);
     lget(L_T0);
@@ -702,8 +722,7 @@ static void emit_goto_npc(void) {
     lset(L_IDX);
     op(W_BR);
     uleb(depth_loop());
-    op(W_END); // $miss: another chunk's, or leave with L_NPC
-    g_depth--;
+    emit_end(); // $miss: another chunk's, or leave with L_NPC
     emit_chain();
 }
 
@@ -741,8 +760,7 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         lget(L_IDX);
         iconst(brpos[j]);
         op(W_GT_U);
-        op(W_IF); // that branch ran: its fold is spent, and it took no slot
-        put(BT_VOID);
+        emit_if(BT_VOID); // that branch ran: its fold is spent, and it took no slot
         lget(L_BUDGET);
         iconst(1);
         op(W_ADD);
@@ -751,7 +769,7 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         iconst(1);
         op(W_SUB);
         lset(L_FOLDS);
-        op(W_END);
+        emit_end();
     }
     iconst(addr_of(&g_ppc_jit_exit));
     iconst(PPC_JIT_EXIT_DEOPT);
@@ -768,40 +786,63 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         lget(L_IDX);
         iconst(ord);
         op(W_GE_U);
-        op(W_IF);
-        put(BT_VOID);
+        emit_if(BT_VOID);
         lget(L_IDX);
         iconst(2);
         op(W_SHL);
         iconst(U.pages[seg[j].page].lpage + 4u * seg[j].start - 4u * ord);
         op(W_ADD);
         lset(L_NPC);
-        op(W_END);
+        emit_end();
     }
     emit_flush();
     op(W_BR);
     uleb(depth_out());
 }
 
-// Big-endian <-> little-endian of the i32 on the stack (wasm has no bswap)
-static void emit_bswap32(void) {
-    ltee(L_T2);
+// Big-endian <-> little-endian of the i64 on the stack, through the i64
+// temporary local `tmp`: swap the bytes of each halfword, the halfwords of
+// each word, then the words
+static void emit_bswap64(uint32_t tmp) {
+    static const uint64_t masks[2] = {0x00FF00FF00FF00FFull, 0x0000FFFF0000FFFFull};
+    for (int i = 0; i < 2; i++) {
+        uint64_t sh = 8u << i;
+        ltee(tmp);
+        i64const(masks[i]);
+        op(W_I64_AND);
+        i64const(sh);
+        op(W_I64_SHL);
+        lget(tmp);
+        i64const(sh);
+        op(W_I64_SHR_U);
+        i64const(masks[i]);
+        op(W_I64_AND);
+        op(W_I64_OR);
+    }
+    i64const(32);
+    op(W_I64_ROTL);
+}
+
+// Big-endian <-> little-endian of the i32 on the stack (wasm has no bswap),
+// through the i32 temporary local `tmp`
+static void emit_bswap32(uint32_t tmp) {
+    ltee(tmp);
     iconst(8);
     op(W_ROTL);
     iconst(0x00FF00FFu);
     op(W_AND);
-    lget(L_T2);
+    lget(tmp);
     iconst(8);
     op(W_ROTR);
     iconst(0xFF00FF00u);
     op(W_AND);
     op(W_OR);
 }
-static void emit_bswap16(void) { // low 16 bits, upper zero
-    ltee(L_T2);
+static void emit_bswap16(uint32_t tmp) { // low 16 bits in, upper zero; upper zero out
+    ltee(tmp);
     iconst(8);
     op(W_SHL);
-    lget(L_T2);
+    lget(tmp);
     iconst(8);
     op(W_SHR_U);
     op(W_OR);
@@ -857,8 +898,8 @@ static void emit_access_test(uint32_t size, bool store) {
     }
 }
 
-// The store helpers every module defines after its function (index 3,
-// after the three imported helpers): the fast path of a store, called from
+// The store helpers every 604/750 module defines after its function
+// (index 5 on: after the four imported helpers and the translation): the fast path of a store, called from
 // each store instead of repeated at it, with the slow path a store from
 // user code needs -- ppc_jit_code_store, a store into a code page -- out of
 // line.  Inline, that path was most of a store's code, and the engine
@@ -869,7 +910,9 @@ static void emit_access_test(uint32_t size, bool store) {
 // a supervisor region is 1.  The 601 keeps its stores inline: its T=1 test
 // reads a local of the function.
 //   (ea, value, table, address mask) -> status
-enum { JH_ST8, JH_ST16, JH_ST32, JH_N };
+// JH_ST32LE stores the word's bytes as they are (stwbrx: the byte-reversed
+// word, which a raw little-endian store of the big-endian value is).
+enum { JH_ST8, JH_ST16, JH_ST32, JH_ST32LE, JH_N };
 #define JH_FN(h) (5u + (h)) // after the four imports and the translation
 static uint32_t jh_store(uint32_t size) {
     return size == 4 ? JH_ST32 : size == 2 ? JH_ST16 : JH_ST8;
@@ -878,7 +921,8 @@ static uint32_t jh_store(uint32_t size) {
 // One helper's code entry (locals: the parameters, then the masked
 // address, the table entry and a byte-swap temporary)
 static void emit_helper(uint32_t h) {
-    uint32_t size = h == JH_ST32 ? 4 : h == JH_ST16 ? 2 : 1;
+    bool le = h == JH_ST32LE;
+    uint32_t size = (h == JH_ST32 || le) ? 4 : h == JH_ST16 ? 2 : 1;
     enum { ea, val, tab, amask, t0, t1, t2 };
     uint32_t at = g_len;
     for (int i = 0; i < 5; i++)
@@ -915,6 +959,8 @@ static void emit_helper(uint32_t h) {
     if (U.pr) { // a code page, the 604's alignment, ...: ppc_jit_code_store
         lget(t0);
         lget(val);
+        if (le) // ppc_jit_code_store takes the big-endian value
+            emit_bswap32(t2);
         iconst(size);
         op(W_CALL);
         uleb(0);
@@ -927,29 +973,15 @@ static void emit_helper(uint32_t h) {
     lget(t0);
     op(W_ADD);
     lget(val);
-    if (size == 4) {
-        ltee(t2);
-        iconst(8);
-        op(W_ROTL);
-        iconst(0x00FF00FFu);
-        op(W_AND);
-        lget(t2);
-        iconst(8);
-        op(W_ROTR);
-        iconst(0xFF00FF00u);
-        op(W_AND);
-        op(W_OR);
+    if (le) {
+        mem(W_STORE, 0, 0);
+    } else if (size == 4) {
+        emit_bswap32(t2);
         mem(W_STORE, 0, 0);
     } else if (size == 2) {
-        ltee(t2);
-        iconst(8);
-        op(W_SHL);
-        lget(t2);
-        iconst(8);
-        op(W_SHR_U);
-        iconst(0xFF);
+        iconst(0xFFFF);
         op(W_AND);
-        op(W_OR);
+        emit_bswap16(t2);
         mem(W_STORE16, 0, 0);
     } else {
         mem(W_STORE8, 0, 0);
@@ -959,31 +991,35 @@ static void emit_helper(uint32_t h) {
     close_sized(at);
 }
 
-// Load: EA on the stack -> value on the stack (zero- or sign-extended)
-static void emit_load(uint32_t size, bool sign) {
+// Load: EA on the stack -> value on the stack (zero- or sign-extended).
+// `swap` false reads a word's bytes as they lie (lwbrx: a raw
+// little-endian load of the big-endian bytes is the byte-reversed word).
+static void emit_load_ex(uint32_t size, bool sign, bool swap) {
     lset(L_EA);
     emit_access_test(size, false);
-    op(W_IF);
-    put(BT_I32);
-    g_depth++;
+    emit_if(BT_I32);
     emit_deopt(); // stack-polymorphic after the branch: the i32 is satisfied
-    op(W_ELSE);
+    emit_else();
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
     if (size == 4) {
         mem(W_LOAD, 0, 0);
-        emit_bswap32();
+        if (swap)
+            emit_bswap32(L_T2);
     } else if (size == 2) {
         mem(W_LOAD16U, 0, 0);
-        emit_bswap16();
+        emit_bswap16(L_T2);
         if (sign)
             op(W_EXT16_S);
     } else {
         mem(W_LOAD8U, 0, 0);
     }
-    op(W_END);
-    g_depth--;
+    emit_end();
+}
+
+static void emit_load(uint32_t size, bool sign) {
+    emit_load_ex(size, sign, true);
 }
 
 // Leave after the current instruction, which completed: give back the
@@ -1002,12 +1038,15 @@ static void emit_exit_after(void) {
     exit_const(g_cur_addr + 4);
 }
 
-// Store: EA on the stack, value in L_T3.  `helper`: a store that misses the
-// fast path may still complete through ppc_jit_code_store (a code page,
-// user mode, the 604), and the function goes on -- or leaves right after it
-// when the store invalidated translated code (an update form's rA, upd_reg,
-// updated first; -1: none).
-static void emit_store(uint32_t size, bool helper, int upd_reg) {
+// Store: EA on the stack, value in L_T3.  On the 604 and 750 through the
+// module's store helper: a store that misses the fast path may still
+// complete through ppc_jit_code_store (a code page, user mode), and the
+// function goes on -- or leaves right after it when the store invalidated
+// translated code (an update form's rA, upd_reg, updated first; -1: none).
+// The 601 stores inline (its T=1 test reads a local of the function) and
+// leaves at the store on every miss.  `raw` (a word only) stores the
+// value's bytes as they are (stwbrx).
+static void emit_store_ex(uint32_t size, int upd_reg, bool raw) {
     if (!U.is601) {
         // status 0: on; 1: leave at the store; 2: stored into translated
         // code, leave after it -- the deopt tail at the next instruction
@@ -1017,20 +1056,17 @@ static void emit_store(uint32_t size, bool helper, int upd_reg) {
         lget(L_WTAB);
         lget(L_AMASK);
         op(W_CALL);
-        uleb(JH_FN(jh_store(size)));
+        uleb(JH_FN(raw ? JH_ST32LE : jh_store(size)));
         ltee(L_T2);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         if (upd_reg >= 0) {
             lget(L_T2);
             iconst(2);
             op(W_EQ);
-            op(W_IF);
-            put(BT_VOID);
+            emit_if(BT_VOID);
             lget(L_EA);
             lset(GPR(upd_reg));
-            op(W_END);
+            emit_end();
         }
         lget(L_T2);
         iconst(g_cur_ord - 1);
@@ -1038,62 +1074,35 @@ static void emit_store(uint32_t size, bool helper, int upd_reg) {
         lset(L_IDX);
         op(W_BR);
         uleb(g_depth - g_deopt_depth);
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     }
     lset(L_EA);
     emit_access_test(size, true);
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
-    if (helper && U.pr && !U.is601) {
-        lget(L_T0);
-        lget(L_T3);
-        iconst(size);
-        op(W_CALL);
-        uleb(0);
-        ltee(L_T2);
-        op(W_IF); // 1: not completed, leave at the store; 2: completed, leave after it
-        put(BT_VOID);
-        g_depth++;
-        lget(L_T2);
-        iconst(1);
-        op(W_EQ);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
-        emit_deopt();
-        op(W_END);
-        g_depth--;
-        if (upd_reg >= 0) { // the update form completes before it leaves
-            lget(L_EA);
-            lset(GPR(upd_reg));
-        }
-        emit_exit_after();
-        op(W_END);
-        g_depth--;
-    } else {
-        emit_deopt();
-    }
-    op(W_ELSE);
+    emit_if(BT_VOID);
+    emit_deopt();
+    emit_else();
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
     lget(L_T3);
     if (size == 4) {
-        emit_bswap32();
+        if (!raw)
+            emit_bswap32(L_T2);
         mem(W_STORE, 0, 0);
     } else if (size == 2) {
         iconst(0xFFFF);
         op(W_AND);
-        emit_bswap16();
+        emit_bswap16(L_T2);
         mem(W_STORE16, 0, 0);
     } else {
         mem(W_STORE8, 0, 0);
     }
-    op(W_END);
-    g_depth--;
+    emit_end();
+}
+
+static void emit_store(uint32_t size, int upd_reg) {
+    emit_store_ex(size, upd_reg, false);
 }
 
 // === Floating point (JX_LFS .. JX_FP) ===
@@ -1101,12 +1110,9 @@ static void emit_store(uint32_t size, bool helper, int upd_reg) {
 // Leave at the instruction (the predecoded loop's) when the i32 on the
 // stack is nonzero
 static void emit_deopt_if(void) {
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     emit_deopt();
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // An FP load or store runs here only with MSR[FP] set and MSR[LE] clear:
@@ -1158,9 +1164,7 @@ static void emit_lfs(uint32_t frt, int upd_reg) {
     op(W_AND);
     iconst(0x7F800000u);
     op(W_EQ);
-    op(W_IF);
-    put(BT_I64);
-    g_depth++;
+    emit_if(BT_I64);
     lget(L_T3); // sign << 63 | 0x7FF << 52 | fraction << 29
     iconst(0x80000000u);
     op(W_AND);
@@ -1176,13 +1180,12 @@ static void emit_lfs(uint32_t frt, int upd_reg) {
     op(W_I64_OR);
     i64const(0x7FF0000000000000ull);
     op(W_I64_OR);
-    op(W_ELSE);
+    emit_else();
     lget(L_T3); // exact for every finite single, denormals included
     op(W_F32_REINTERPRET);
     op(W_F64_PROMOTE);
     op(W_I64_REINTERPRET);
-    op(W_END);
-    g_depth--;
+    emit_end();
     lset(L_D0);
     emit_fpr_set_from(frt, L_D0);
 }
@@ -1192,28 +1195,15 @@ static void emit_lfd(uint32_t frt, int upd_reg) {
     lset(L_EA);
     emit_align_gate();
     emit_access_test(8, false);
-    op(W_IF);
-    put(BT_I64);
-    g_depth++;
+    emit_if(BT_I64);
     emit_deopt(); // stack-polymorphic after the branch: the i64 is satisfied
-    op(W_ELSE);
+    emit_else();
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
-    lset(L_T3);
-    lget(L_T3);
-    mem(W_LOAD, 2, 0);
-    emit_bswap32();
-    op(W_EXTEND_U);
-    i64const(32);
-    op(W_I64_SHL);
-    lget(L_T3);
-    mem(W_LOAD, 2, 4);
-    emit_bswap32();
-    op(W_EXTEND_U);
-    op(W_I64_OR);
-    op(W_END);
-    g_depth--;
+    mem(W_I64_LOAD, 2, 0); // one bounds check for the doubleword (in-page: the access test)
+    emit_bswap64(L_D1);
+    emit_end();
     lset(L_D0);
     if (upd_reg >= 0) {
         lget(L_EA);
@@ -1296,15 +1286,12 @@ static void emit_stfd(void) {
     lget(L_T2);
     lget(L_T3);
     op(W_OR); // 2: leave after the instruction, through the deopt tail
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     iconst(g_cur_ord + 1u);
     lset(L_IDX);
     op(W_BR);
     uleb(g_depth - g_deopt_depth);
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // === Inline FP arithmetic (JX_FP's common cases) ===
@@ -1345,7 +1332,8 @@ static void f64const(double d) {
 }
 
 // 1 when the i64 local's biased exponent is outside the fast path's
-// envelope (sf_fast_ok: [123, 2023], so a zero, denormal, inf or NaN)
+// envelope (sf_fast_ok: [PPC_SF_FAST_ELO, PPC_SF_FAST_EHI], so a zero,
+// denormal, inf or NaN)
 static void emit_outside(uint32_t local) {
     lget(local);
     i64const(52);
@@ -1353,9 +1341,9 @@ static void emit_outside(uint32_t local) {
     op(W_WRAP);
     iconst(0x7FFu);
     op(W_AND);
-    iconst(123);
+    iconst(PPC_SF_FAST_ELO);
     op(W_SUB);
-    iconst(2023 - 123);
+    iconst(PPC_SF_FAST_EHI - PPC_SF_FAST_ELO);
     op(W_GT_U);
 }
 // 1 when the i64 local is +0 or -0
@@ -1417,12 +1405,8 @@ static void emit_fp_inline(uint32_t iw, int fop) {
     bool has_b = fop != PPC_SF_MUL, has_c = fop != PPC_SF_ADD && fop != PPC_SF_SUB;
     if (g_trace == 17)
         emit_fp_check(iw, 2);
-    op(W_BLOCK); // $done
-    put(BT_VOID);
-    g_depth++;
-    op(W_BLOCK); // $slow
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $done
+    emit_block(BT_VOID); // $slow
     g_fp_slow = g_depth;
     // MSR[FP] set and FE0/FE1 clear; round to nearest and XE clear
     lget(L_P);
@@ -1446,7 +1430,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         lget(L_D0); // short significands only (sf_short_product)
         lget(L_D2);
         op(W_I64_OR);
-        i64const(0x7FFFFFFull);
+        i64const(PPC_SF_SHORT_SIG_MASK);
         op(W_I64_AND);
         op(W_I64_EQZ);
         op(W_EQZ);
@@ -1517,9 +1501,9 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         f64const(0.0);
         op(W_F64_NE);
         lget(L_D3);
-        i64const(0x1FFFFFFFull);
+        i64const(PPC_SF_SINGLE_TIE_MASK);
         op(W_I64_AND);
-        i64const(0x10000000ull);
+        i64const(PPC_SF_SINGLE_TIE);
         op(W_I64_EQ);
         op(W_AND);
         br_slow_if();
@@ -1545,9 +1529,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         lget(L_F5);
         lget(L_F3);
         op(W_F64_NE);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         iconst(1);
         lset(L_T0);
         lget(L_F5);
@@ -1556,7 +1538,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         op(W_F64_ABS);
         op(W_F64_GT);
         lset(L_T1);
-        op(W_ELSE);
+        emit_else();
     }
     lget(L_F4);
     f64const(0.0);
@@ -1572,8 +1554,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
     op(W_AND);
     lset(L_T1);
     if (single) {
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_F5);
         op(W_I64_REINTERPRET);
         lset(L_D3);
@@ -1630,16 +1611,14 @@ static void emit_fp_inline(uint32_t iw, int fop) {
     mem(W_STORE, 2, offsetof(ppc_t, fpscr));
     op(W_BR); // to $done
     uleb(1);
-    op(W_END); // $slow: the helper
-    g_depth--;
+    emit_end(); // $slow: the helper
     iconst(iw);
     iconst(0);
     iconst(0);
     op(W_CALL);
     uleb(2);
     emit_deopt_if();
-    op(W_END); // $done
-    g_depth--;
+    emit_end(); // $done
     if (g_trace == 17)
         emit_fp_check(iw, 3);
 }
@@ -1655,12 +1634,8 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
     bool sel = kind == JF_FSEL;
     if (!sel && kind != JF_FMR && kind != JF_FNEG && kind != JF_FABS && kind != JF_FNABS)
         return false;
-    op(W_BLOCK); // $done
-    put(BT_VOID);
-    g_depth++;
-    op(W_BLOCK); // $slow
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $done
+    emit_block(BT_VOID); // $slow
     g_fp_slow = g_depth;
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -1697,16 +1672,14 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
     mem(W_I64_STORE, 3, offsetof(ppc_t, fpr) + 8u * PPC_RT(iw));
     op(W_BR); // to $done
     uleb(1);
-    op(W_END); // $slow: the helper
-    g_depth--;
+    emit_end(); // $slow: the helper
     iconst(iw);
     iconst(0);
     iconst(0);
     op(W_CALL);
     uleb(2);
     emit_deopt_if();
-    op(W_END); // $done
-    g_depth--;
+    emit_end(); // $done
     return true;
 }
 
@@ -1722,12 +1695,8 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
 static bool emit_fctiwz_inline(uint32_t kind, uint32_t iw) {
     if (kind != JF_FCTIWZ)
         return false;
-    op(W_BLOCK); // $done
-    put(BT_VOID);
-    g_depth++;
-    op(W_BLOCK); // $slow
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $done
+    emit_block(BT_VOID); // $slow
     g_fp_slow = g_depth;
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -1789,16 +1758,14 @@ static bool emit_fctiwz_inline(uint32_t kind, uint32_t iw) {
     mem(W_STORE, 2, offsetof(ppc_t, fpscr));
     op(W_BR); // to $done
     uleb(1);
-    op(W_END); // $slow: the helper
-    g_depth--;
+    emit_end(); // $slow: the helper
     iconst(iw);
     iconst(0);
     iconst(0);
     op(W_CALL);
     uleb(2);
     emit_deopt_if();
-    op(W_END); // $done
-    g_depth--;
+    emit_end(); // $done
     return true;
 }
 
@@ -1866,12 +1833,10 @@ static void emit_add_carry(uint32_t a_local, uint32_t b_local, uint32_t cin, uin
     op(W_EXTEND_U);
     op(W_I64_ADD);
     if (cin) {
-        put(0x42); // i64.const
-        sleb((int32_t)cin);
+        i64const((uint64_t)(int64_t)(int32_t)cin);
         op(W_I64_ADD);
     }
-    put(0x42);
-    sleb(32);
+    i64const(32);
     op(W_I64_SHR_U);
     op(W_WRAP);
 }
@@ -1942,9 +1907,7 @@ static bool emit_bo_test(uint32_t bo, uint32_t bi) {
 // this instruction" condition on the stack, trade the fold the block
 // counted for the slot it reserved
 static void emit_self_branch_refund(void) {
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     lget(L_BUDGET);
     iconst(1);
     op(W_SUB);
@@ -1953,8 +1916,7 @@ static void emit_self_branch_refund(void) {
     iconst(1);
     op(W_ADD);
     lset(L_FOLDS);
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // Nonzero on the stack when a BAT was written since the last context
@@ -1987,10 +1949,8 @@ static bool translatable(uint16_t id, uint32_t iw, uint32_t ipc) {
         return !U.is601; // (the 601 has no time base: illegal)
     if (id == PPD_ISYNC)
         return true; // (a no-op unless BATs were written since: then it leaves)
-    if (id == JX_BC) { // not to itself (a slot, not a fold)
-        int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-        return ((iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd) != ipc;
-    }
+    if (id == JX_BC) // not to itself (a slot, not a fold)
+        return ppc_bc_target(iw, ipc) != ipc;
     if (id >= JX_BCLR && id < JX_END)
         return true;
     if (id <= PPD_FIRST || id >= PPD_END)
@@ -1999,21 +1959,15 @@ static bool translatable(uint16_t id, uint32_t iw, uint32_t ipc) {
     case PPD_B_IN:
     case PPD_B_OUT:
     case PPD_BL_IN:
-    case PPD_BL_OUT: {
-        int32_t li = ((int32_t)(iw << 6) >> 6) & ~3;
-        uint32_t t = (iw & 2u) ? (uint32_t)li : ipc + (uint32_t)li;
-        return t != ipc;
-    }
+    case PPD_BL_OUT:
+        return ppc_b_target(iw, ipc) != ipc;
     case PPD_BDNZ_IN:
     case PPD_BDNZ_OUT:
     case PPD_BC_T_IN:
     case PPD_BC_T_OUT:
     case PPD_BC_F_IN:
-    case PPD_BC_F_OUT: {
-        int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-        uint32_t t = (iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd;
-        return t != ipc;
-    }
+    case PPD_BC_F_OUT:
+        return ppc_bc_target(iw, ipc) != ipc;
     default:
         return true;
     }
@@ -2025,12 +1979,7 @@ static bool is_branch_id(uint16_t id) {
 
 // A direct branch's target, from the raw word
 static uint32_t branch_target(uint16_t id, uint32_t iw, uint32_t ipc) {
-    if (id <= PPD_BL_OUT) {
-        int32_t li = ((int32_t)(iw << 6) >> 6) & ~3;
-        return (iw & 2u) ? (uint32_t)li : ipc + (uint32_t)li;
-    }
-    int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-    return (iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd;
+    return id <= PPD_BL_OUT ? ppc_b_target(iw, ipc) : ppc_bc_target(iw, ipc);
 }
 
 // GPRs an entry names (a superset of the ones it reads or writes)
@@ -2410,7 +2359,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
     case PPD_MTXER:
         lget(RD(a));
         if (U.is601) {
-            iconst(PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES);
+            iconst(PPC_XER_MASK_601);
             op(W_AND);
         }
         lset(L_XER);
@@ -2511,7 +2460,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(RD(a));
         lset(L_T3);
         emit_ea_d(b, c);
-        emit_store(size, true, upd ? (int)(b >> 2) : -1);
+        emit_store(size, upd ? (int)(b >> 2) : -1);
         if (upd) { // after the store: rS == rA stores the old value
             lget(L_EA);
             lset(RD(b));
@@ -2545,12 +2494,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(1);
         op(W_SUB);
         ltee(L_CTR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_goto(branch_target(id, iw, ipc));
-        op(W_END);
-        g_depth--;
+        emit_end();
         return; // not taken: falls through (still folded)
     case PPD_BC_T_IN:
     case PPD_BC_T_OUT:
@@ -2563,12 +2509,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         op(W_AND);
         if (id == PPD_BC_F_IN || id == PPD_BC_F_OUT)
             op(W_EQZ);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_goto(branch_target(id, iw, ipc));
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     case PPD_BLR:
     case PPD_BCTR:
@@ -2618,12 +2561,12 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         return;
     case JX_MTMSR: {
         // OP_MTMSR in place when only bits nothing translated depends on
-        // change (EE, RI, FP, ME, FE0/FE1, PM): the maps, the fetch mode and
-        // the region stay.  Any other change (IR, DR, PR, LE, SE, ...), POW
-        // (doze) or a pending BAT write (the context synchronization) leaves
-        // for the predecoded loop.
-        const uint32_t free_bits =
-            PPC_MSR_EE | PPC_MSR_RI | PPC_MSR_FP | PPC_MSR_ME | PPC_MSR_FE0 | PPC_MSR_FE1 | PPC_MSR_PM;
+        // change (EE, RI, FP, ME, PM): the maps, the fetch mode and the
+        // region stay.  Any other change (IR, DR, PR, LE, SE, ...), FE0/FE1
+        // (enabling them with FPSCR[FEX] set raises a program exception:
+        // ppc_fe_enable_check), POW (doze) or a pending BAT write (the
+        // context synchronization) leaves for the predecoded loop.
+        const uint32_t free_bits = PPC_MSR_EE | PPC_MSR_RI | PPC_MSR_FP | PPC_MSR_ME | PPC_MSR_PM;
         lget(RD(a));
         iconst(U.msr_mask);
         op(W_AND);
@@ -2640,12 +2583,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         op(W_OR);
         emit_bat_pending();
         op(W_OR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         // EE set with an interrupt pending (the inputs change only between
         // sprints): leave after it, for the predecoded loop to take it
         lget(L_T3);
@@ -2664,12 +2604,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(L_P);
         lget(L_T3);
         mem(W_STORE, 2, offsetof(ppc_t, msr));
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_exit_after();
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     }
     case JX_MFTB: // ppc_do_mftb, with the scheduler's burndown brought up to this instruction
@@ -2697,18 +2634,15 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(3);
         op(W_AND);
         op(W_OR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         if (!st) {
             lget(L_T1);
             lget(L_T0);
             op(W_ADD);
             mem(W_LOAD, 0, 0);
-            emit_bswap32();
+            emit_bswap32(L_T2);
             lset(L_T3);
             lget(L_P);
             iconst(1);
@@ -2732,21 +2666,18 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lset(L_T3); // CR0 = SO
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, reserve));
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         lget(L_T1);
         lget(L_T0);
         op(W_ADD);
         lget(RD(a));
-        emit_bswap32();
+        emit_bswap32(L_T2);
         mem(W_STORE, 0, 0);
         lget(L_T3);
         iconst(0x20000000u); // EQ: stored
         op(W_OR);
         lset(L_T3);
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_T3);
         lset(L_CR);
         lget(L_P);
@@ -2788,8 +2719,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lget(RD(src));
             op(kind == XK_MULHW ? W_EXTEND_S : W_EXTEND_U);
             op(W_I64_MUL);
-            put(0x42); // i64.const
-            sleb(32);
+            i64const(32);
             op(W_I64_SHR_U);
             op(W_WRAP);
             break;
@@ -2859,12 +2789,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(MEM_PAGE_SIZE - 4 * n);
         op(W_GT_U);
         op(W_OR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_T1);
         lget(L_T0);
         op(W_ADD);
@@ -2874,12 +2801,12 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             if (store) {
                 lget(L_EA);
                 lget(GPR(reg));
-                emit_bswap32();
+                emit_bswap32(L_T2);
                 mem(W_STORE, 0, 4 * k);
             } else if (b == JX_RA0 || reg != (b >> 2u)) { // rA in range is skipped (ppc_do_lmw)
                 lget(L_EA);
                 mem(W_LOAD, 0, 4 * k);
-                emit_bswap32();
+                emit_bswap32(L_T2);
                 lset(GPR(reg));
             }
         }
@@ -2890,12 +2817,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         // pending (the copies equal the BATs) it changes nothing; otherwise
         // the predecoded loop runs it
         emit_bat_pending();
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     }
     case JX_BC: { // a = BO, b = BI, c = the raw word (ppc_do_bc)
@@ -2905,14 +2829,11 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lset(L_LR);
         }
         if (test) {
-            op(W_IF);
-            put(BT_VOID);
-            g_depth++;
+            emit_if(BT_VOID);
         }
         emit_goto(branch_target(id, c, ipc));
         if (test) {
-            op(W_END);
-            g_depth--;
+            emit_end();
         }
         return; // not taken: falls through (still folded)
     }
@@ -2930,9 +2851,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lset(L_LR);
         }
         if (test) {
-            op(W_IF);
-            put(BT_VOID);
-            g_depth++;
+            emit_if(BT_VOID);
         }
         // taken: a branch to itself takes a slot instead of folding
         lget(L_NPC);
@@ -2941,8 +2860,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         emit_self_branch_refund();
         emit_goto_npc();
         if (test) {
-            op(W_END);
-            g_depth--;
+            emit_end();
         }
         return; // not taken: falls through (still folded)
     }
@@ -3000,8 +2918,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
                 lget(L_T2);
                 op(W_EXTEND_U);
                 op(W_I64_ADD);
-                put(0x42);
-                sleb(32);
+                i64const(32);
                 op(W_I64_SHR_U);
                 op(W_WRAP);
                 emit_set_ca();
@@ -3073,7 +2990,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(RD(a));
         lset(L_T3);
         emit_ea_x(b, c);
-        emit_store(size, true, upd ? (int)(b >> 2) : -1);
+        emit_store(size, upd ? (int)(b >> 2) : -1);
         if (upd) { // after the store: rS == rA stores the old value
             lget(L_EA);
             lset(RD(b));
@@ -3125,7 +3042,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lset(L_EA);
         emit_align_gate();
         lget(L_EA);
-        emit_store(4, true, upd ? (int)(b >> 2) : -1);
+        emit_store(4, upd ? (int)(b >> 2) : -1);
         if (upd) {
             lget(L_EA);
             lset(RD(b));
@@ -3149,18 +3066,16 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         op(W_ADD);
         emit_stfd();
         return;
-    case JX_LWBRX: // the word, little-endian
+    case JX_LWBRX: // the word, little-endian: its bytes as they lie
         emit_ea_x(b, c);
-        emit_load(4, false);
-        emit_bswap32();
+        emit_load_ex(4, false, false);
         lset(RD(a));
         return;
     case JX_STWBRX:
         lget(RD(a));
-        emit_bswap32();
         lset(L_T3);
         emit_ea_x(b, c);
-        emit_store(4, true, -1);
+        emit_store_ex(4, -1, true);
         return;
     case JX_DCBZ: // ppc_jit_dcbz(ea): 1 when it did nothing (leave at the instruction)
         emit_ea_x(b, c);
@@ -3191,12 +3106,8 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         // +0), FPSCR[FPCC] = c, CR field = c; nothing else changes (FPCC is
         // no exception bit, so the summary bits stay as derived).  A NaN
         // operand takes the helper (VXSNAN / VXVC).
-        op(W_BLOCK); // $done
-        put(BT_VOID);
-        g_depth++;
-        op(W_BLOCK); // $slow
-        put(BT_VOID);
-        g_depth++;
+        emit_block(BT_VOID); // $done
+        emit_block(BT_VOID); // $slow
         g_fp_slow = g_depth;
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -3245,8 +3156,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         mem(W_STORE, 2, offsetof(ppc_t, fpscr));
         op(W_BR); // to $done, with the CR merge below it
         uleb(1);
-        op(W_END); // $slow: the helper
-        g_depth--;
+        emit_end(); // $slow: the helper
         iconst(c);
         iconst(1);
         iconst(0);
@@ -3256,8 +3166,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(1);
         op(W_EQ);
         emit_deopt_if();
-        op(W_END); // $done: the field in L_T3 either way
-        g_depth--;
+        emit_end(); // $done: the field in L_T3 either way
         lget(L_CR);
         iconst(~(0xFu << sh));
         op(W_AND);
@@ -3290,23 +3199,18 @@ typedef struct jt_block {
 
 static jt_block_t *g_blocks;
 static uint32_t g_blocks_cap;
-static pd_entry_t *g_ents; // classified entries, per unit word
-static uint16_t *g_ids;
-static uint32_t g_ents_cap;
 
 // Translate the unit in U into a module in g_buf.  Returns the number of
 // blocks (0: nothing translatable; no module).
 static uint32_t translate(void) {
     // Classify every leader-reachable word, find the blocks
     uint32_t words = U.n * JIT_PAGE_INSNS;
-    if (words > g_ents_cap) {
-        g_ents_cap = words;
-        g_ents = realloc(g_ents, words * sizeof *g_ents);
-        g_ids = realloc(g_ids, words * sizeof *g_ids);
-    }
     if (words + 1 > g_blocks_cap) {
+        jt_block_t *nbl = realloc(g_blocks, (words + 1) * sizeof *g_blocks);
+        if (!nbl)
+            return 0; // out of memory: nothing translated
+        g_blocks = nbl;
         g_blocks_cap = words + 1;
-        g_blocks = realloc(g_blocks, g_blocks_cap * sizeof *g_blocks);
     }
     uint32_t nb = 0;
     g_nsegs = 0;
@@ -3323,27 +3227,20 @@ static uint32_t translate(void) {
         if (!own)
             continue;
         for (uint32_t i = 0; i < JIT_PAGE_INSNS; i++) {
-            uint32_t x = k * JIT_PAGE_INSNS + i;
-            g_ids[x] = pg->ids[i];
-            g_ents[x] = pg->ents[i];
-        }
-        for (uint32_t i = 0; i < JIT_PAGE_INSNS; i++) {
             if (pg->leader[i] != 1)
                 continue; // (2: a leader of another chunk: a block stops there, none starts)
-            uint32_t x0 = k * JIT_PAGE_INSNS + i;
-            if (!translatable(g_ids[x0], pg->words[i], pg->lpage + 4 * i))
+            if (!translatable(pg->ids[i], pg->words[i], pg->lpage + 4 * i))
                 continue; // the predecoded loop runs it: no block
             if (nb >= NONE16)
                 break;
             uint32_t n = 0, nbr = 0;
             for (uint32_t j = i; j < JIT_PAGE_INSNS; j++) {
-                uint32_t x = k * JIT_PAGE_INSNS + j;
                 if (j > i && pg->leader[j])
                     break;
-                if (!translatable(g_ids[x], pg->words[j], pg->lpage + 4 * j))
+                if (!translatable(pg->ids[j], pg->words[j], pg->lpage + 4 * j))
                     break;
                 n++;
-                if (is_branch_id(g_ids[x])) {
+                if (is_branch_id(pg->ids[j])) {
                     nbr++;
                     break;
                 }
@@ -3352,8 +3249,12 @@ static uint32_t translate(void) {
             for (uint32_t j = i; j < i + n; j++)
                 pg->cov[j] = (uint16_t)nb;
             if (g_nsegs + JIT_INL_SEGS + 1 > g_segs_cap) {
-                g_segs_cap = g_segs_cap ? 2 * g_segs_cap : 4096;
-                g_segs = realloc(g_segs, g_segs_cap * sizeof *g_segs);
+                uint32_t cap = g_segs_cap ? 2 * g_segs_cap : 4096;
+                jt_seg_t *ns = realloc(g_segs, cap * sizeof *g_segs);
+                if (!ns)
+                    return 0; // out of memory: nothing translated
+                g_segs = ns;
+                g_segs_cap = cap;
             }
             uint32_t seg0 = g_nsegs, nseg = 1;
             g_segs[g_nsegs++] = (jt_seg_t){(uint16_t)k, (uint16_t)i, (uint16_t)n};
@@ -3480,10 +3381,12 @@ static uint32_t translate(void) {
     put(0x00);
     uleb(0);
     close_sized(s);
-    // Functions: the translation, then the store helpers (all type 0)
+    // Functions: the translation, then the store helpers (all type 0; the
+    // 601 stores inline, so its modules carry none)
+    uint32_t nhelpers = U.is601 ? 0 : JH_N;
     s = open_section(3);
-    uleb(1 + JH_N);
-    for (uint32_t h = 0; h <= JH_N; h++)
+    uleb(1 + nhelpers);
+    for (uint32_t h = 0; h <= nhelpers; h++)
         uleb(0);
     close_sized(s);
     s = open_section(7);
@@ -3493,7 +3396,7 @@ static uint32_t translate(void) {
     uleb(4); // after the four imported helpers
     close_sized(s);
     s = open_section(10);
-    uleb(1 + JH_N);
+    uleb(1 + nhelpers);
     uint32_t body = g_len;
     for (int i = 0; i < 5; i++)
         put(0);
@@ -3618,12 +3521,9 @@ static uint32_t translate(void) {
             op(W_LT_U);
             op(W_OR);
         }
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         exit_const(addr0);
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_BUDGET);
         iconst(slots);
         op(W_SUB);
@@ -3658,11 +3558,9 @@ static uint32_t translate(void) {
         // The body, inside $end (its way on) and $deopt (its accesses
         // that miss the fast path leave through the block's deopt tail)
         if (access) {
-            op(W_BLOCK);
-            put(BT_VOID); // $end
-            op(W_BLOCK);
-            put(BT_VOID); // $deopt
-            g_depth = g_deopt_depth = 2;
+            emit_block(BT_VOID); // $end
+            emit_block(BT_VOID); // $deopt
+            g_deopt_depth = g_depth; // (2: the block's own labels are the only ones open)
         }
         for (uint32_t i = 0; i < bl->n; i++) {
             g_cur_page = opage[i];
@@ -3697,12 +3595,10 @@ static uint32_t translate(void) {
         }
         g_jb[JB_WAYOUT] += g_len - len0, len0 = g_len;
         if (access) {
-            op(W_END); // $deopt
-            g_depth = 1;
+            emit_end(); // $deopt
             g_tail_n = bl->n;
             emit_deopt_tail(slots, nbr, brpos, seg, bl->nseg);
-            op(W_END); // $end
-            g_depth = 0;
+            emit_end(); // $end
         }
         g_jb[JB_DEOPT] += g_len - len0, len0 = g_len;
         if (here)
@@ -3740,7 +3636,7 @@ static uint32_t translate(void) {
     g_jb[JB_PROLOGUE] += g_len - len_end;
     close_sized(body);
     uint32_t len_h = g_len;
-    for (uint32_t h = 0; h < JH_N; h++)
+    for (uint32_t h = 0; h < nhelpers; h++)
         emit_helper(h);
     g_jb[JB_PROLOGUE] += g_len - len_h;
     close_sized(s);
@@ -3768,13 +3664,19 @@ static uint32_t translate(void) {
 // Compile and instantiate synchronously against this module's memory;
 // install the export in the function table (in a freed slot, or a new one)
 // and return its index, which is the function pointer.
+// 0 when the engine refuses the module (it is invalid, or uses a feature
+// the engine lacks): the error must not unwind through the C stack.
 EM_JS(uint32_t, jit_instantiate, (const uint8_t *p, uint32_t n, uint32_t slot), {
-    var table = wasmExports['__indirect_function_table'];
-    var mod = new WebAssembly.Module(HEAPU8.slice(p, p + n));
-    var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
-    var idx = slot;
-    table.set(idx, inst.exports.f);
-    return idx;
+    try {
+        var table = wasmExports['__indirect_function_table'];
+        var mod = new WebAssembly.Module(HEAPU8.slice(p, p + n));
+        var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
+        var idx = slot;
+        table.set(idx, inst.exports.f);
+        return idx;
+    } catch (e) {
+        return 0;
+    }
 });
 // The asynchronous path (jit.async): compile off the core thread, install
 // from the promise's callback, which runs on the core thread between its
@@ -3794,10 +3696,14 @@ EM_JS(uint32_t, jit_install_async, (uint32_t token, uint32_t slot), {
     if (!mod)
         return 0;
     mods.delete(token);
-    var table = wasmExports['__indirect_function_table'];
-    var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
-    table.set(slot, inst.exports.f);
-    return slot;
+    try {
+        var table = wasmExports['__indirect_function_table'];
+        var inst = new WebAssembly.Instance(mod, { e: { m: wasmMemory, s: wasmExports['ppc_jit_code_store'], b: wasmExports['ppc_jit_tb'], f: wasmExports['ppc_jit_fp'], z: wasmExports['ppc_jit_dcbz'], t: table } });
+        table.set(slot, inst.exports.f);
+        return slot;
+    } catch (e) {
+        return 0;
+    }
 });
 EM_JS(void, jit_drop_async, (uint32_t token), {
     if (globalThis.__gsJitMods)
@@ -3806,8 +3712,28 @@ EM_JS(void, jit_drop_async, (uint32_t token), {
 EM_JS(int, jit_host_is_node, (void), {
     return (typeof process !== 'undefined' && process.versions && process.versions.node) ? 1 : 0;
 });
+// The table's old size (the first new slot), or -1 when it cannot grow
 EM_JS(uint32_t, jit_table_grow, (uint32_t n), {
-    return wasmExports['__indirect_function_table'].grow(n);
+    try {
+        return wasmExports['__indirect_function_table'].grow(n);
+    } catch (e) {
+        return -1;
+    }
+});
+// Whether the engine runs what the tier generates: a module whose one
+// function ends in return_call_indirect (wasm tail calls)
+EM_JS(int, jit_engine_ok, (void), {
+    try {
+        return WebAssembly.validate(new Uint8Array([
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic, version
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+            0x03, 0x02, 0x01, 0x00, // one function of type 0
+            0x04, 0x04, 0x01, 0x70, 0x00, 0x01, // a funcref table of 1
+            0x0a, 0x09, 0x01, 0x07, 0x00, 0x41, 0x00, 0x13, 0x00, 0x00, 0x0b // i32.const 0; return_call_indirect 0 0
+        ])) ? 1 : 0;
+    } catch (e) {
+        return 0;
+    }
 });
 EM_JS(void, jit_release_slot, (uint32_t slot), {
     wasmExports['__indirect_function_table'].set(slot, null);
@@ -3880,8 +3806,11 @@ typedef struct jit_chunk {
     uint32_t fn_dead; // the function while the chunk is dead (fn 0): revalidated or released later
     bool guarded; // translated with per-block valid-flag tests: it was invalidated before
     bool dead; // a code write hit it since its translation and its blocks carry no tests: not entered
-    jt_ref_t refs[JIT_REGION_PAGES]; // read by the function: its maps of the member pages
-    uint16_t *maps[JIT_REGION_PAGES]; // per member page: block per leader word (NONE16)
+    // Allocated when the chunk is first translated (JIT_REGION_PAGES entries
+    // each) and freed with the region: a region holds 255 chunks and a
+    // typical one uses a handful, so inline arrays cost 0.8 MB per region.
+    jt_ref_t *refs; // read by the function: its maps of the member pages
+    uint16_t **maps; // per member page: block per leader word (NONE16)
     uint8_t *bvalid; // per block, 1 = valid
     uint32_t bcap; // bvalid's size
     uint32_t nb; // blocks
@@ -3912,14 +3841,10 @@ typedef struct jit_region {
 // jit.inline: the chunk being translated holds a copy of word `i` of the
 // unit's page `u`
 static void jit_note_dep(uint32_t u, uint32_t i) {
-    for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
-        if (U.slot[k] == (int16_t)u) {
-            jit_slot_t *s = U.R->slot[k];
-            s->copied[i >> 3] |= (uint8_t)(1u << (i & 7));
-            s->deps[U.ci >> 3] |= (uint8_t)(1u << (U.ci & 7));
-            s->has_deps = true;
-            return;
-        }
+    jit_slot_t *s = U.R->slot[U.slot_page[u]]; // (unit page -> region page: compile_region's inverse table)
+    s->copied[i >> 3] |= (uint8_t)(1u << (i & 7));
+    s->deps[U.ci >> 3] |= (uint8_t)(1u << (U.ci & 7));
+    s->has_deps = true;
 }
 
 // Stop the chunks that hold copies of the page's words: they are generated
@@ -4023,8 +3948,12 @@ static void release_fn(uint32_t fn) {
         return;
     jit_release_slot(fn);
     if (g_nfree == g_free_cap) {
-        g_free_cap = g_free_cap ? 2 * g_free_cap : 64;
-        g_free_slots = realloc(g_free_slots, g_free_cap * sizeof *g_free_slots);
+        uint32_t cap = g_free_cap ? 2 * g_free_cap : 64;
+        uint32_t *nf = realloc(g_free_slots, cap * sizeof *g_free_slots);
+        if (!nf)
+            return; // out of memory: the slot is not reused
+        g_free_slots = nf;
+        g_free_cap = cap;
     }
     g_free_slots[g_nfree++] = fn;
 }
@@ -4033,20 +3962,35 @@ static uint32_t host_hash(const uint8_t *host) {
     return (uint32_t)(((uintptr_t)host >> MEM_PAGE_SHIFT) * 2654435761u) % JIT_HOST_HASH;
 }
 
+// A chunk with no code: both functions released, nothing pending, no
+// blocks, no signature (translated afresh next time), no refs
+static void chunk_clear(jit_chunk_t *ch) {
+    release_fn(ch->fn);
+    release_fn(ch->fn_dead);
+    ch->fn = ch->fn_dead = 0;
+    ch->guarded = ch->dead = false;
+    ch->pending = 0;
+    ch->nb = 0;
+    ch->sig = 0;
+    ch->empty = false;
+    if (ch->refs)
+        memset(ch->refs, 0, JIT_REGION_PAGES * sizeof *ch->refs);
+}
+
+// A chunk's refs and maps arrays, allocated on first use; false when out
+// of memory
+static bool chunk_tables(jit_chunk_t *ch) {
+    if (!ch->refs)
+        ch->refs = calloc(JIT_REGION_PAGES, sizeof *ch->refs);
+    if (!ch->maps)
+        ch->maps = calloc(JIT_REGION_PAGES, sizeof *ch->maps);
+    return ch->refs && ch->maps;
+}
+
 // Drop a region's functions (its members stay)
 static void region_drop_code(jit_region_t *R) {
-    for (uint32_t c = 0; c < R->nchunks; c++) {
-        jit_chunk_t *ch = &R->chunk[c];
-        release_fn(ch->fn);
-        release_fn(ch->fn_dead);
-        ch->fn = ch->fn_dead = 0;
-        ch->guarded = ch->dead = false;
-        ch->pending = 0;
-        ch->nb = 0;
-        ch->sig = 0;
-        ch->empty = false;
-        memset(ch->refs, 0, sizeof ch->refs);
-    }
+    for (uint32_t c = 0; c < R->nchunks; c++)
+        chunk_clear(&R->chunk[c]);
     R->nchunks = 0;
     for (uint32_t k = 0; k < JIT_REGION_PAGES; k++) {
         jit_slot_t *s = R->slot[k];
@@ -4079,9 +4023,13 @@ void ppc_jit_reset(void) {
             jit_region_t *nx = r->next;
             region_drop_code(r);
             for (uint32_t c = 0; c < JIT_MAX_CHUNKS; c++) {
-                for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
-                    free(r->chunk[c].maps[k]);
-                free(r->chunk[c].bvalid);
+                jit_chunk_t *ch = &r->chunk[c];
+                if (ch->maps) // (only the chunks ever translated have them)
+                    for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
+                        free(ch->maps[k]);
+                free(ch->maps);
+                free(ch->refs);
+                free(ch->bvalid);
             }
             for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
                 if (r->slot[k]) {
@@ -4103,8 +4051,24 @@ void ppc_jit_reset(void) {
     g_decodegen = g_ppc_decode_gen;
 }
 
+// The region key of a pc in the fetch mode of msr: logical megabyte |
+// MSR[IT] << 1 | MSR[PR]
+static uint32_t jit_region_key(uint32_t pc, uint32_t msr) {
+    return (pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((msr & PPC_MSR_IT) ? 2u : 0u) |
+           ((msr & PPC_MSR_PR) ? 1u : 0u);
+}
+// The region hash and the lookup cache's slot: both mix in the mode bits,
+// so a megabyte's supervisor-real and user-translated regions (the
+// kernel's megabyte 0, every exception entry) do not evict each other
+static uint32_t jit_region_hash(uint32_t key) {
+    return ((key >> JIT_REGION_SHIFT) * 31u + (key & 3u) * 7u) % JIT_HASH;
+}
+static uint32_t jit_rcache_slot(uint32_t key) {
+    return ((key >> JIT_REGION_SHIFT) ^ ((key & 3u) << 4)) & (JIT_RCACHE - 1);
+}
+
 static jit_region_t *region_find(uint32_t key) {
-    uint32_t h = (key >> JIT_REGION_SHIFT) * 31u % JIT_HASH;
+    uint32_t h = jit_region_hash(key);
     for (jit_region_t *r = g_regions[h]; r; r = r->next)
         if (r->key == key)
             return r;
@@ -4114,10 +4078,10 @@ static jit_region_t *region_get(uint32_t key) {
     jit_region_t *r = region_find(key);
     if (r)
         return r;
-    uint32_t h = (key >> JIT_REGION_SHIFT) * 31u % JIT_HASH;
     r = calloc(1, sizeof *r);
     if (!r)
         return NULL;
+    uint32_t h = jit_region_hash(key);
     r->key = key;
     r->next = g_regions[h];
     g_regions[h] = r;
@@ -4135,17 +4099,35 @@ static jit_region_t *region_get(uint32_t key) {
 // one call with a zero budget has the engine compile the function now, not
 // at its first real entry (every block's guard leaves at once on a scratch
 // state).  0 if the module is gone.
+// The engine refused this many modules: the tier turns itself off (an
+// engine without a feature the modules use, or an emitter bug)
+#define JIT_FAILURES_MAX 8u
+static uint32_t g_failures;
+static void install_failed(void) {
+    if (++g_failures == JIT_FAILURES_MAX) {
+        g_ppc_jit_on = false;
+        LOG_OBJ(NULL, 1, "jit: the engine refused %u translations; the translation tier is off", g_failures);
+    }
+}
+
 static uint32_t install_fn(uint32_t token, uint32_t msr) {
     if (!g_nfree) {
         uint32_t base = jit_table_grow(64);
+        if (base == UINT32_MAX) {
+            install_failed();
+            return 0; // the table cannot grow
+        }
         for (uint32_t t = 64; t-- > 0;)
             release_fn(base + t);
+        if (!g_nfree)
+            return 0; // (out of memory for the free list)
     }
     uint32_t slot = g_free_slots[--g_nfree];
     double t0 = emscripten_get_now();
     uint32_t fn = token ? jit_install_async(token, slot) : jit_instantiate(g_buf, g_len, slot);
     if (!fn) {
         g_free_slots[g_nfree++] = slot;
+        install_failed();
         return 0;
     }
     double t1 = emscripten_get_now();
@@ -4159,7 +4141,19 @@ static uint32_t install_fn(uint32_t token, uint32_t msr) {
 }
 
 static void pending_add(uint32_t token, jit_region_t *R, uint32_t ci, uint32_t msr) {
-    uint32_t i = token % JIT_PENDING; // a slot reused before its compile lands drops that one
+    uint32_t i = token % JIT_PENDING;
+    // A slot reused before its compile lands drops that one: its chunk
+    // waits for it no longer and is translated again at the region's next
+    // compile (the landing finds the token gone and counts it dropped)
+    if (g_pending[i].token) {
+        jit_region_t *oR = g_pending[i].R;
+        jit_chunk_t *och = &oR->chunk[g_pending[i].ci];
+        if (och->pending == g_pending[i].token) {
+            och->pending = 0;
+            och->sig = 0;
+            oR->want = true;
+        }
+    }
     g_pending[i].token = token;
     g_pending[i].R = R;
     g_pending[i].ci = ci;
@@ -4188,6 +4182,10 @@ void ppc_jit_ready(uint32_t token) {
     double t0 = emscripten_get_now();
     ch->pending = 0;
     ch->fn = install_fn(token, g_pending[i].msr);
+    if (!ch->fn) { // refused: translated again at the region's next compile
+        ch->sig = 0;
+        g_pending[i].R->want = true;
+    }
     if (ch->dead) { // written while it compiled: not entered until it is retranslated
         ch->fn_dead = ch->fn;
         ch->fn = 0;
@@ -4207,15 +4205,37 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     g_regen = g_regen_new = 0;
     static jt_page_t pages[JIT_REGION_PAGES];
     static uint32_t slot_page[JIT_REGION_PAGES]; // unit index -> region page
-    static uint8_t leader[JIT_REGION_PAGES][JIT_PAGE_INSNS];
-    static uint8_t reached[JIT_REGION_PAGES][JIT_PAGE_INSNS];
+    // The work arrays (3.6 MB together) are allocated at the first compile,
+    // not carried in the module's data segment from start-up
+#define JIT_STACK_N (2u * JIT_REGION_PAGES * JIT_PAGE_INSNS)
+    static uint8_t(*leader)[JIT_PAGE_INSNS], (*reached)[JIT_PAGE_INSNS];
     // A word the walk stopped at without reaching it (rewritten, or never
     // decoded): expanded once, or every branch into a run of them would walk
     // the whole run again (quadratic: 227 M pushes, seconds, on Quake III)
-    static uint8_t walked[JIT_REGION_PAGES][JIT_PAGE_INSNS];
-    static uint8_t cleader[JIT_REGION_PAGES][JIT_PAGE_INSNS]; // one chunk's leaders
-    static uint16_t ccov[JIT_REGION_PAGES][JIT_PAGE_INSNS]; // one chunk's coverage
-    static uint32_t stack[2 * JIT_REGION_PAGES * JIT_PAGE_INSNS];
+    static uint8_t(*walked)[JIT_PAGE_INSNS];
+    static uint8_t(*cleader)[JIT_PAGE_INSNS]; // one chunk's leaders
+    static uint16_t(*ccov)[JIT_PAGE_INSNS]; // one chunk's coverage
+    static uint32_t *stack;
+    if (!stack) {
+        leader = malloc(JIT_REGION_PAGES * sizeof *leader);
+        reached = malloc(JIT_REGION_PAGES * sizeof *reached);
+        walked = malloc(JIT_REGION_PAGES * sizeof *walked);
+        cleader = malloc(JIT_REGION_PAGES * sizeof *cleader);
+        ccov = malloc(JIT_REGION_PAGES * sizeof *ccov);
+        stack = malloc(JIT_STACK_N * sizeof *stack);
+        if (!leader || !reached || !walked || !cleader || !ccov || !stack) {
+            free(leader);
+            free(reached);
+            free(walked);
+            free(cleader);
+            free(ccov);
+            free(stack);
+            leader = reached = walked = cleader = NULL;
+            ccov = NULL;
+            stack = NULL;
+            return; // out of memory: no translation
+        }
+    }
     static const pd_entry_t *ran[JIT_REGION_PAGES]; // per unit page: the predecoded entries, or NULL
     double t0 = emscripten_get_now();
     uint32_t lbase = R->key & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1);
@@ -4308,7 +4328,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     do {                                                                                                               \
         uint32_t a_ = (addr_), o_ = a_ - lbase;                                                                        \
         if (!(a_ & 3) && o_ < (JIT_REGION_PAGES << MEM_PAGE_SHIFT) && U.slot[o_ >> MEM_PAGE_SHIFT] >= 0 &&             \
-            sp < sizeof stack / sizeof stack[0]) {                                                                     \
+            sp < JIT_STACK_N) {                                                                                        \
             uint32_t s_ = (uint32_t)U.slot[o_ >> MEM_PAGE_SHIFT], i_ = (o_ & MEM_PAGE_MASK) >> 2;                      \
             leader[s_][i_] = 1;                                                                                        \
             if (!reached[s_][i_] && !walked[s_][i_])                                                                   \
@@ -4462,10 +4482,14 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     U.slot_owner = offsetof(jit_slot_t, owner);
     U.slot_hadj = offsetof(jit_slot_t, host_adjust);
     U.pages = pages;
+    U.slot_page = slot_page;
     U.n = n;
     uint32_t nchunks = 0;
+    // (a chunk with a compile in flight counts too: one that lost its words
+    // meanwhile is cleared below, before its landing can install past
+    // nchunks, where no teardown would release the table slot)
     for (uint32_t ci = 0; ci < JIT_MAX_CHUNKS; ci++)
-        if (used[ci] || (ci < R->nchunks && (R->chunk[ci].fn || R->chunk[ci].fn_dead)))
+        if (used[ci] || (ci < R->nchunks && (R->chunk[ci].fn || R->chunk[ci].fn_dead)) || R->chunk[ci].pending)
             nchunks = ci + 1;
     R->nchunks = nchunks;
     g_prof[2] += emscripten_get_now() - tp, tp = emscripten_get_now();
@@ -4505,20 +4529,17 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
 #undef MIX
 #undef MIXW
     R->ncompiles++;
+    // Every member page gets the tier's code-page mark before any chunk is
+    // installed (the words were read above, in this same call), so stores
+    // reach the tier even when a chunk below fails to allocate
+    for (uint32_t u = 0; u < n; u++)
+        memory_code_page_mark_owner(R->slot[slot_page[u]]->host, MEM_CODE_JIT);
     for (uint32_t ci = 0; ci < nchunks; ci++) {
         jit_chunk_t *ch = &R->chunk[ci];
         uint64_t sig = sigs[ci];
         uint32_t words = nwords[ci];
         if (!used[ci]) { // no pages any more
-            release_fn(ch->fn);
-            release_fn(ch->fn_dead);
-            ch->fn = ch->fn_dead = 0;
-            ch->guarded = ch->dead = false;
-            ch->pending = 0;
-            ch->empty = false;
-            ch->nb = 0;
-            ch->sig = 0;
-            memset(ch->refs, 0, sizeof ch->refs);
+            chunk_clear(ch);
             continue;
         }
         // Only new leaders inside it (new code branching into the middle of
@@ -4568,7 +4589,12 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         ch->dead = ch->dep_killed = false;
         ch->nb = 0;
         ch->sig = sig;
-        memset(ch->refs, 0, sizeof ch->refs);
+        if (!chunk_tables(ch)) {
+            ch->sig = 0; // (translated again next time)
+            break; // out of memory
+        }
+        memset(ch->refs, 0, JIT_REGION_PAGES * sizeof *ch->refs);
+        bool oom = false;
         for (uint32_t u = 0; u < n; u++) {
             uint32_t k = slot_page[u];
             jit_slot_t *s = R->slot[k];
@@ -4583,20 +4609,26 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
                 }
             if (own && !ch->maps[k])
                 ch->maps[k] = malloc(JIT_PAGE_INSNS * sizeof(uint16_t));
-            if (own && !ch->maps[k])
-                return;
+            if (own && !ch->maps[k]) {
+                oom = true;
+                break;
+            }
             pages[u] = (jt_page_t){s->lpage,   s->words,       cleader[u], own ? ch->maps[k] : NULL,
                                    ccov[u],    s->host_adjust, s->ids,     s->ents,
                                    reached[u], s->owner,       s->churny};
         }
-        if (words + 1 > ch->bcap) { // at most one block per word
+        if (!oom && words + 1 > ch->bcap) { // at most one block per word
             free(ch->bvalid);
             ch->bcap = words + 1;
             ch->bvalid = malloc(ch->bcap);
             if (!ch->bvalid) {
                 ch->bcap = 0;
-                return;
+                oom = true;
             }
+        }
+        if (oom) { // out of memory: the chunk stays empty-handed, translated again next time
+            ch->sig = 0;
+            break;
         }
         memset(ch->bvalid, 1, words + 1);
         U.refs = ch->refs;
@@ -4664,8 +4696,6 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
             ch->refs[k].host_adjust = R->slot[k]->host_adjust;
         }
     }
-    for (uint32_t u = 0; u < n; u++)
-        memory_code_page_mark_owner(R->slot[slot_page[u]]->host, MEM_CODE_JIT);
     g_prof[3] += emscripten_get_now() - tp;
     if (g_trace == 6)
         printf("jit:   -> %u chunks regenerated (%u new), %llu bytes\n", g_regen, g_regen_new,
@@ -4712,7 +4742,7 @@ static bool region_entry(jit_region_t *R, jit_slot_t *s, uint32_t k, uint32_t id
     if (c == NONE8 || c >= R->nchunks)
         return false;
     jit_chunk_t *ch = &R->chunk[c];
-    if (!ch->fn || !ch->maps[k])
+    if (!ch->fn || !ch->maps || !ch->maps[k])
         return false;
     uint16_t b = ch->maps[k][idx];
     if (b == NONE16 || !ch->bvalid[b])
@@ -4726,7 +4756,7 @@ static bool region_entry(jit_region_t *R, jit_slot_t *s, uint32_t k, uint32_t id
 // prints it and clears it), to see why translated runs end
 #define JIT_XH_SIZE 4096
 static ppc_t *g_last_p;
-static ppc_t *g_wa_p; // the CPU, for jit.trace = 11's writer pcs
+static ppc_t *g_wa_p; // the CPU every helper the generated code calls works on (and jit.trace = 11's writer pcs)
 static uint64_t g_xh_tail, g_xh_budget_sum, g_xh_calls;
 static uint64_t g_xh_kind[5]; // exits: deopt, same chunk, other chunk, other region, other // exits with < 32 slots
                               // left; entry budgets
@@ -4747,9 +4777,7 @@ static void exit_hist_add(uint32_t pc, bool deopt, uint32_t ea) {
 }
 // The EA of a D-form access at p->pc (the deopt histogram)
 static uint32_t deopt_ea(ppc_t *p) {
-    uint32_t key = (p->pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((p->msr & PPC_MSR_IT) ? 2u : 0u) |
-                   ((p->msr & PPC_MSR_PR) ? 1u : 0u);
-    jit_region_t *R = region_get(key);
+    jit_region_t *R = region_find(jit_region_key(p->pc, p->msr)); // (a diagnostic creates no region)
     jit_slot_t *s = R ? R->slot[(p->pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
     if (!s)
         return 0;
@@ -4764,9 +4792,7 @@ static void exit_kind(ppc_t *p, jit_region_t *R, jit_chunk_t *ch) {
         g_xh_kind[0]++;
         return;
     }
-    uint32_t key = (p->pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((p->msr & PPC_MSR_IT) ? 2u : 0u) |
-                   ((p->msr & PPC_MSR_PR) ? 1u : 0u);
-    jit_region_t *T = region_find(key);
+    jit_region_t *T = region_find(jit_region_key(p->pc, p->msr));
     jit_slot_t *s = T ? T->slot[(p->pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
     uint8_t o = s ? s->owner[(p->pc & MEM_PAGE_MASK) >> 2] : NONE8;
     if (!s || o == NONE8)
@@ -4795,9 +4821,7 @@ static void exit_hist_dump(ppc_t *p) {
     uint32_t msr = p->msr;
     for (uint32_t j = 0; j < 40 && g_xh[j].n; j++) {
         uint32_t pc = g_xh[j].pc;
-        uint32_t key = (pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((msr & PPC_MSR_IT) ? 2u : 0u) |
-                       ((msr & PPC_MSR_PR) ? 1u : 0u);
-        jit_region_t *R = region_get(key);
+        jit_region_t *R = region_find(jit_region_key(pc, msr)); // (a diagnostic creates no region)
         jit_slot_t *s = R ? R->slot[(pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
         const char *why = "no member";
         uint32_t w = 0;
@@ -4880,7 +4904,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     if ((msr & PPC_MSR_LE) ||
         ((msr & (PPC_MSR_DT | PPC_MSR_PR)) == PPC_MSR_DT && (!g_supervisor || g_active_read == g_supervisor_read)))
         return false;
-    if ((p->ext_irq | p->dec_pending) && (msr & PPC_MSR_EE))
+    if (ppc_irq_deliverable(p))
         return false;
     uint32_t budget = *instructions;
     // The page the last entry declined: what the predecoded loop ran there
@@ -4896,6 +4920,11 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         return false;
     if (!g_inited) {
         g_inited = true;
+        if (!jit_engine_ok()) { // no tail calls: the generated code cannot run here
+            g_ppc_jit_on = false;
+            LOG_OBJ(p->cpu_object, 1, "jit: this engine lacks wasm tail calls; the translation tier is off");
+            return false;
+        }
         g_mapgen = g_mem_map_generation;
         g_decodegen = g_ppc_decode_gen;
         if (!g_async_set) // a script under Node never returns to the event loop
@@ -4906,14 +4935,13 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         g_model = (uint32_t)p->cpu_model;
     }
     uint32_t pc = p->pc;
-    uint32_t key = (pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((msr & PPC_MSR_IT) ? 2u : 0u) |
-                   ((msr & PPC_MSR_PR) ? 1u : 0u);
-    jit_region_t *R = g_rcache[(key >> JIT_REGION_SHIFT) & (JIT_RCACHE - 1)];
+    uint32_t key = jit_region_key(pc, msr);
+    jit_region_t *R = g_rcache[jit_rcache_slot(key)];
     if (!R || R->key != key) {
         R = region_get(key);
         if (!R)
             return false;
-        g_rcache[(key >> JIT_REGION_SHIFT) & (JIT_RCACHE - 1)] = R;
+        g_rcache[jit_rcache_slot(key)] = R;
     }
     uint32_t k = (pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1);
     uint32_t idx = (pc & MEM_PAGE_MASK) >> 2;
@@ -5660,8 +5688,8 @@ static value_t jit_attr_get(struct object *self, const member_t *m) {
     case JA_INLINE:
         return val_uint(4, g_inl);
 #ifdef __EMSCRIPTEN__
-    case JA_AVAILABLE:
-        return val_uint(1, 1);
+    case JA_AVAILABLE: // (a build with the tier, on an engine that runs its code)
+        return val_uint(1, jit_engine_ok() ? 1 : 0);
     case JA_REGIONS:
         return val_uint(8, g_st.regions);
     case JA_COMPILES:
@@ -5822,7 +5850,9 @@ static const member_t jit_members[] = {
     JIT_ATTR("available", JA_AVAILABLE, "1 when this build can generate code", NULL),
     JIT_ATTR("threshold", JA_THRESHOLD,
              "instructions the predecoded tier runs in a page before it joins its region's translation", jit_attr_set),
-    JIT_ATTR("cooldown", JA_COOLDOWN, "entries between two translations of one region (0: none)", jit_attr_set),
+    JIT_ATTR("cooldown", JA_COOLDOWN,
+             "entries between two translations of one region, doubling per translation (0: no initial wait)",
+             jit_attr_set),
     JIT_ATTR("quiet", JA_QUIET, "entries after a code write before its region is retranslated", jit_attr_set),
     JIT_ATTR("supervisor", JA_SUPERVISOR,
              "1 = also translate supervisor code running with data translation on (Mac OS X's kernel)", jit_attr_set),

@@ -109,6 +109,25 @@ static inline uint32_t sf_set_fprf(uint32_t fpscr, uint64_t result) {
     return (fpscr & ~PPC_FPSCR_FPRF) | sf_fprf_of(result);
 }
 
+// The instruction surface's two result tails.  An exact special result
+// (NaN, infinity, a zero from a valid special case): FR/FI cleared, FPRF
+// from the value, FEX/VX derived, frD written.  Returns 1 (frD written).
+static inline int sf_deliver(uint32_t f, uint64_t x, uint32_t *fpscr, uint64_t *frt) {
+    f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
+    f = sf_set_fprf(f, x);
+    *fpscr = ppc_fpscr_derive(f);
+    *frt = x;
+    return 1;
+}
+
+// A suppressed result (an enabled invalid or zero-divide, 601UM folio
+// 5-37/5-40): frD and FPRF unchanged, FR/FI cleared.  Returns 0.
+static inline int sf_suppress(uint32_t f, uint32_t *fpscr) {
+    f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
+    *fpscr = ppc_fpscr_derive(f);
+    return 0;
+}
+
 // ============================================================================
 // Rounding and packing
 // ============================================================================
@@ -428,28 +447,18 @@ static uint64_t sf_div(const sf_val_t *a, const sf_val_t *b, int single, uint32_
 // participates).  eff_sign_b is the addend sign after msub inversion.
 static uint64_t sf_madd(const sf_val_t *a, const sf_val_t *c, const sf_val_t *b, int eff_sign_b, int single,
                         uint32_t *fpscr) {
+    // Addend zero: the result is just the product, rounded once (the
+    // add-rule sign cannot arise: the operands are nonzero, so the product
+    // is too).
+    if (b->cls == SF_ZERO)
+        return sf_mul(a, c, single, fpscr);
+
     // Exact product: 106 bits, value = p * 2^(pexp - 105)
     uint64_t ma = a->sig >> 10, mc = c->sig >> 10;
     unsigned __int128 p = (unsigned __int128)ma * mc;
     int psign = a->sign ^ c->sign;
     int32_t pexp = a->exp + c->exp + ((p >> 105) ? 1 : 0);
     int pmsb = (p >> 105) ? 105 : 104;
-
-    if (b->cls == SF_ZERO) {
-        // Addend zero: the result is just the product (plus the add-rule
-        // sign if the product is also exactly zero — impossible here
-        // since operands are nonzero).
-        int sticky = 0;
-        uint64_t hi;
-        if (pmsb == 105) {
-            hi = (uint64_t)(p >> 43);
-            sticky = ((uint64_t)p & ((1ull << 43) - 1u)) != 0;
-        } else {
-            hi = (uint64_t)(p >> 42);
-            sticky = ((uint64_t)p & ((1ull << 42) - 1u)) != 0;
-        }
-        return sf_round_pack(psign, pexp, hi, sticky, single, fpscr);
-    }
 
     // Work in a 128-bit accumulator: product placed with MSB at bit 125,
     // giving 20+ guard bits under the round position — the same jam
@@ -492,9 +501,8 @@ static uint64_t sf_madd(const sf_val_t *a, const sf_val_t *c, const sf_val_t *b,
 
     // Normalize the accumulator to MSB at bit 125, then narrow to a
     // 63-bit sig + sticky for round_pack.
-    int msb = 127;
-    while (msb >= 0 && !(acc >> msb))
-        msb--; // acc != 0 here
+    uint64_t acc_hi = (uint64_t)(acc >> 64); // acc != 0 here
+    int msb = acc_hi ? 127 - __builtin_clzll(acc_hi) : 63 - __builtin_clzll((uint64_t)acc);
     exp += msb - 125;
     // Narrow: keep top 63 bits.
     int drop = msb - 62;
@@ -552,12 +560,8 @@ static inline uint64_t sf_nan_single(uint64_t nan) {
 #pragma GCC optimize("fp-contract=off")
 #endif
 
-// The envelope: biased exponents in [SF_FAST_ELO, SF_FAST_EHI] keep every
-// operand, product, error term and result clear of overflow and of the
-// subnormal range (the error terms of a product or quotient sit up to
-// 2^-106 below it), so each transformation below is exact.
-#define SF_FAST_ELO 123u // 2^-900
-#define SF_FAST_EHI 2023u // 2^1000
+// The envelope and the masks are the fast path's contract with the
+// translation tier (ppc_softfp.h, PPC_SF_FAST_ELO...).
 
 static inline double sf_f64(uint64_t x) {
     union {
@@ -577,14 +581,14 @@ static inline uint64_t sf_u64(double d) {
 
 // Inside the envelope (also rejects zero, denormal, inf, NaN).
 static inline int sf_fast_ok(uint64_t x) {
-    return ((uint32_t)(x >> 52) & 0x7FFu) - SF_FAST_ELO <= SF_FAST_EHI - SF_FAST_ELO;
+    return ((uint32_t)(x >> 52) & 0x7FFu) - PPC_SF_FAST_ELO <= PPC_SF_FAST_EHI - PPC_SF_FAST_ELO;
 }
 
 // Both significands fit in 26 bits (the low 27 fraction bits clear), so
 // their product fits a double's 53: single-precision operands, which is
 // what lfs loads and the single-precision arithmetic leaves.
 static inline int sf_short_product(uint64_t a, uint64_t c) {
-    return ((a | c) & 0x7FFFFFFull) == 0;
+    return ((a | c) & PPC_SF_SHORT_SIG_MASK) == 0;
 }
 
 // Sign of an exact error term: -1, 0, +1.
@@ -718,7 +722,7 @@ static inline __attribute__((always_inline)) int sf_fast_arith(ppc_sf_op_t op, u
     if (single) {
         // r is RN(exact); RN_single(r) == RN_single(exact) unless r sits on
         // a single-precision tie with exact off it (double rounding).
-        if (es != 0 && (result & 0x1FFFFFFFull) == 0x10000000ull)
+        if (es != 0 && (result & PPC_SF_SINGLE_TIE_MASK) == PPC_SF_SINGLE_TIE)
             return 0;
         float s = (float)r;
         uint32_t se = (sf_u64((double)s) >> 52) & 0x7FFu;
@@ -815,9 +819,7 @@ __attribute__((noinline)) int ppc_sf_arith_soft(ppc_sf_op_t op, uint64_t a, uint
         if (f & PPC_FPSCR_VE) {
             // Enabled invalid: suppressed — frD and FPRF unchanged,
             // FR/FI cleared (601UM folio 5-40).
-            f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-            *fpscr = ppc_fpscr_derive(f);
-            return 0;
+            return sf_suppress(f, fpscr);
         }
     }
 
@@ -838,21 +840,13 @@ __attribute__((noinline)) int ppc_sf_arith_soft(ppc_sf_op_t op, uint64_t a, uint
             goto numeric; // NaN only in a non-participating operand slot
         if (single)
             nan = sf_nan_single(nan);
-        f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-        f = sf_set_fprf(f, nan);
-        *fpscr = ppc_fpscr_derive(f);
-        *frt = nan;
-        return 1;
+        return sf_deliver(f, nan, fpscr, frt);
     }
     if (vx) {
         // Invalid without NaN operands (∞-∞, ∞*0, ∞/∞, 0/0): the
         // generated default QNaN (601UM folio 2-67).
         uint64_t nan = SF_DEFAULT_QNAN;
-        f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-        f = sf_set_fprf(f, nan);
-        *fpscr = ppc_fpscr_derive(f);
-        *frt = nan;
-        return 1;
+        return sf_deliver(f, nan, fpscr, frt);
     }
 
 numeric:;
@@ -861,16 +855,10 @@ numeric:;
     if (is_div && vb.cls == SF_ZERO) { // va is finite nonzero here
         f = ppc_fpscr_raise(f, PPC_FPSCR_ZX);
         if (f & PPC_FPSCR_ZE) {
-            f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-            *fpscr = ppc_fpscr_derive(f);
-            return 0;
+            return sf_suppress(f, fpscr);
         }
         result = ((uint64_t)(va.sign ^ vb.sign) << 63) | 0x7FF0000000000000ull;
-        f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-        f = sf_set_fprf(f, result);
-        *fpscr = ppc_fpscr_derive(f);
-        *frt = result;
-        return 1;
+        return sf_deliver(f, result, fpscr, frt);
     }
 
     // --- infinities (valid combinations are exact; §2.5.2.6) ---
@@ -912,19 +900,11 @@ numeric:;
             result = ((uint64_t)inf_sign << 63) | 0x7FF0000000000000ull;
             if (negate)
                 result ^= 0x8000000000000000ull;
-            f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-            f = sf_set_fprf(f, result);
-            *fpscr = ppc_fpscr_derive(f);
-            *frt = result;
-            return 1;
+            return sf_deliver(f, result, fpscr, frt);
         }
         if (is_zero) { // finite / inf
             result = (uint64_t)zero_sign << 63;
-            f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-            f = sf_set_fprf(f, result);
-            *fpscr = ppc_fpscr_derive(f);
-            *frt = result;
-            return 1;
+            return sf_deliver(f, result, fpscr, frt);
         }
     }
 
@@ -992,26 +972,16 @@ int ppc_sf_frsp(uint64_t b, uint32_t *fpscr, uint64_t *frt) {
         if (vb.cls == SF_SNAN) {
             f = ppc_fpscr_raise(f, PPC_FPSCR_VXSNAN);
             if (f & PPC_FPSCR_VE) {
-                f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-                *fpscr = ppc_fpscr_derive(f);
-                return 0;
+                return sf_suppress(f, fpscr);
             }
         }
         // Quiet, truncate the payload to single precision (low 29
         // fraction bits cleared; AUTHORITY-PENDING, Appendix F absent).
         uint64_t nan = sf_nan_single(sf_quiet(b));
-        f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-        f = sf_set_fprf(f, nan);
-        *fpscr = ppc_fpscr_derive(f);
-        *frt = nan;
-        return 1;
+        return sf_deliver(f, nan, fpscr, frt);
     }
     if (vb.cls == SF_INF || vb.cls == SF_ZERO) {
-        f &= ~(PPC_FPSCR_FR | PPC_FPSCR_FI);
-        f = sf_set_fprf(f, b);
-        *fpscr = ppc_fpscr_derive(f);
-        *frt = b;
-        return 1;
+        return sf_deliver(f, b, fpscr, frt);
     }
     *frt = sf_round_pack(vb.sign, vb.exp, vb.sig, 0, 1, &f);
     *fpscr = ppc_fpscr_derive(f);

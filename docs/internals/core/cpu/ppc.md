@@ -33,15 +33,20 @@ drift out of sync and each cross-checks the other.
 | File | Contents |
 |---|---|
 | `ppc.h` | public surface: `ppc_t` (opaque), init/reset/run, sched-if and debug-if adapters, external-interrupt line |
-| `ppc_internal.h` | the `ppc_t` state (POD, pointers last), MSR/XER/vector constants, field macros, shared inline helpers |
+| `ppc_internal.h` | the `ppc_t` state (POD, pointers last), MSR/XER/vector constants, shared inline helpers (the fused load/store fast path, the interrupt predicate) |
+| `ppc_fields.h` | the instruction-field macros and branch-target decode, dependency-free (shared with the standalone disassembler) |
 | `ppc.c` | lifecycle, checkpoint, exception machinery, SPR file, `machine.cpu` object class, `$` aliases |
 | `ppc_spr.h` | **the SPR table**: one X-macro row per SPR number (name, what mfspr and mtspr do with it, its `ppc_t` field, privilege, models); `ppc_mfspr`/`ppc_mtspr`'s plain arms, the disassembler's SPR names, the translator's SPR set and the SPR attributes' slots are generated from it, and the `ppc_750` suite checks the rows against the hand-written arms; dependency-free |
 | `ppc_decode.h` | **the shared decode tree** — an include-guard-free template configured via `PPC_DECODER_*` macros with one `OP_`-prefixed leaf per instruction; carries the validity rules (BO forms, the reserved fields of the rows that check them, `sc` and its 601-only POWER forms) so both includers agree by construction |
 | `ppc_ops.h` | the emulator's overloads: factored bodies (carry/overflow, compares, branch conditions, alignment) + the one-liner `OP_` table |
 | `ppc_ops_fp.h` | the FP register-to-register `OP_` leaves (moves, FPSCR moves, compares, arithmetic), included by `ppc_ops.h` and again by `ppc_run.c` for `ppc_execute_fp` |
-| `ppc_run.c` | multi-statement instruction bodies (branches, divides, strings), the `ppc_execute` instantiation, sprint loop, the predecoded loop and classifier, and `ppc_execute_fp` (the tree with only the FP leaves live, for the translation tier's FP helper) |
+| `ppc_run.c` | multi-statement instruction bodies (branches, divides, strings), the `ppc_execute` instantiation, the sprint loop and the mechanics both loops share (retire, generic step, machine-check epilogue), the predecoded loop's and classifier's instantiations, and `ppc_execute_fp` (the tree with only the FP leaves live, for the translation tier's FP helper) |
+| `ppc_pd_run.h` | the predecoded sprint loop (one function, included once by `ppc_run.c`) |
+| `ppc_pd_classify.h` | the decode tree's classifier instantiation: a word to its predecoded entry (T0 id, or the T1 leaf) |
+| `ppc_pd_ids.h` | the predecoded tier's T0 ids |
+| `ppc_jit.c`, `ppc_jit.h` | the translation tier (wasm builds only; the `jit` node in every build), see [ppc/ppc_jit.md](ppc/ppc_jit.md) |
 | `ppc_jit_classify.h` | the tree's fourth instantiation: the translation tier's classifier (`ppc_jit.c`, see [ppc/ppc_jit.md](ppc/ppc_jit.md)); host code, so the `ppc_jit_classify` unit suite runs it natively |
-| `ppc_mmu.c` | the 601 MMU front end: T=1 segments, 601 BATs, hashed page table search, the translation caches and their invalidation (see below) |
+| `ppc_mmu.c` | the 601/604/750 MMU front end: T=1 segments, the 601 BATs and the 604's split BAT files, hashed page table search, the translation caches and their invalidation (see below) |
 | `ppc_fpu.c` | FP bodies: single↔double conversions, compares, the FPSCR-instruction write rules, and the arithmetic wrappers (writeback/CR1/precise-trap delivery) |
 | `ppc_softfp.c/.h` | **the FPU arithmetic kernel**: integer-only IEEE 754 with the full FPSCR status model — pure functions of (operands, FPSCR), dependency-free (the `ppc_disasm` precedent) |
 | `ppc_disasm.c/.h` | the second instantiation of the same tree with sprintf-style `ASM(…)` overloads; dependency-free (`tools/disasm --arch ppc`) |
@@ -225,6 +230,8 @@ high-bit quieting, VE/ZE suppression (frD and FPRF untouched, FR/FI
 cleared), FX only on 0→1 transitions, FEX/VX always derived and never
 writable, and the FEX & MSR[FE0|FE1] program exception delivered
 precisely (SRR0 = the causing instruction, SRR1[11]; the 601 ORs FE0/FE1).
+An `mtmsr` or `rfi` that turns FE0/FE1 on from 00 while FEX is already set
+takes the same exception with SRR0 at the next instruction (PEM Table 6-14).
 `fctiw[z]` stores the 601's `$FFF80000` high word and leaves FPRF
 untouched (architecturally undefined — deterministic choice).  Corner
 cases whose full RTL lived in the manual's absent Appendix F are marked
@@ -363,11 +370,13 @@ precedent).  The deltas, each keyed on `cpu_model`:
 - **Object model**: `machine.cpu` adds `dbat0u..dbat3l` and `tbu`/`tbl`
   (aliases of the rtcu/rtcl storage); the members are static per class,
   so they exist — inert — on the 601 too.
-- **Disassembler**: the union of both models decodes; `is_power` flags the
-  601-only encodings, `is_604` the 604-only ones, and
-  `ppc_disassemble_model(word, addr, 601|604, out)` applies one model's
-  validity view (`.long` for the other model's exclusives — matching the
-  runtime trap and `objdump -m powerpc:<model>`).  `tools/disasm` grows
+- **Disassembler**: the union of the models decodes; `is_power` flags the
+  601-only encodings, `is_604` the 604-class ones, and
+  `ppc_disassemble_model(word, addr, 601|604|750, out)` applies one model's
+  validity view: `.long` for the other model's exclusives and for an
+  `mfspr`/`mtspr` of an SPR the 604 or 750 lacks (the SPR table's model
+  column), matching the runtime trap and `objdump -m powerpc:<model>`; the
+  601 no-ops such an SPR, so it prints the number.  `tools/disasm` grows
   `--arch ppc604` (`ppc`/`ppc601` keep the 601 view).
 
 ## The 750 model

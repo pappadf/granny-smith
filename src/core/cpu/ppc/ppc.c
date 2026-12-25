@@ -108,7 +108,7 @@ void ppc_exception(ppc_t *p, uint32_t vector, uint32_t srr1_hi, uint32_t resume_
 // Level-sensitive: called before each instruction and from the sched-if
 // poll hook (the just-re-enabled case after rfi/mtmsr).
 void ppc_poll_interrupt(ppc_t *p) {
-    if (!(p->msr & PPC_MSR_EE))
+    if (!(p->msr & PPC_MSR_EE) || p->dozing == PPC_CHECKSTOP)
         return;
     if (p->ext_irq) {
         ppc_exception(p, PPC_VEC_EXTERNAL, 0, p->pc);
@@ -575,10 +575,7 @@ bool ppc_mtspr(ppc_t *p, uint32_t iw) {
 #undef MT_NO
         // The rest: arms of their own
     case 1:
-        // MPC601UM 2.2.5.2: the 601's XER reserved bits (3-15, 24) read as
-        // zero.  The 604 leaves them implementation-defined (PEM), so it
-        // keeps what was written.
-        p->xer = ppc_is_604(p) ? v : (v & (PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES));
+        p->xer = ppc_is_604(p) ? v : (v & PPC_XER_MASK_601);
         break;
     case 20: // RTC writes use SPR 20/21 (supervisor); reads use 4/5; 601-only
         if (ppc_is_604(p))

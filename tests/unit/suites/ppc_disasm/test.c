@@ -318,6 +318,36 @@ static void test_model_validity(void) {
     expect_model(0x7C642A14u, 601, 0, "ok"); // add
     expect_model(0x7C642A14u, 604, 0, "ok");
     expect_model(0x7C642A14u, 750, 0, "ok");
+    // SPRs per the SPR table's model column (ppc_spr.h): the 604/750 trap
+    // an SPR they lack, the 601 no-ops it
+    expect_model(0x7C6602A6u, 604, 1, "ok"); // mfspr r3,6: the POWER DEC read
+    expect_model(0x7C6602A6u, 601, 0, "ok");
+    expect_model(0x7C71FBA6u, 604, 1, "ok"); // mtspr 1009 (hid1): 601 and 750 only
+    expect_model(0x7C71FBA6u, 750, 0, "ok");
+    expect_model(0x7C7FFAA6u, 750, 1, "ok"); // mfspr r3,1023 (pir): not on the 750
+    expect_model(0x7C7FFAA6u, 604, 0, "ok");
+    expect_model(0x7C68FAA6u, 604, 1, "ok"); // mfspr r3,1000: no model has it
+    ppc_disassemble_model(0x7C7882A6u, 0x1000u, 601, &ins); // mfspr r3,536: no DBATs on the 601
+    checks++;
+    if (ins.status != PPC_DIS_OK || strcmp(ins.text, "mfspr\tr3,536") != 0) {
+        printf("FAIL 7C7882A6 under 601: \"%s\"\n", ins.text);
+        failures++;
+    }
+    // An invalidated word carries none of the union decode's flags
+    ppc_disassemble_model(0x44000003u, 0x1000u, 604, &ins); // POWER sc form
+    checks++;
+    if (ins.status != PPC_DIS_INVALID || ins.is_branch || ins.has_target || ins.is_power) {
+        printf("FAIL 44000003 under 604: flags survive invalidation\n");
+        failures++;
+    }
+}
+
+// BO's y bit: the static-prediction hint, as objdump prints it
+static void test_prediction_hint(void) {
+    expect(0x00002000u, 0x41A20010u, "beq+ $00002010"); // forward, y = 1: predicted taken
+    expect(0x00002000u, 0x41A2FFF0u, "beq- $00001FF0"); // backward, y = 1: predicted not taken
+    expect(0x00002000u, 0x4DA20020u, "beqlr+");
+    expect(0x00002000u, 0x42200010u, "bdnz+ $00002010");
 }
 
 int main(void) {
@@ -326,6 +356,7 @@ int main(void) {
     test_targets();
     test_power_flag();
     test_model_validity();
+    test_prediction_hint();
     printf("ppc_disasm: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

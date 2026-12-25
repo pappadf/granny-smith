@@ -225,24 +225,14 @@ static int da_operand(sb *s, unsigned f, int is_z) {
     return 1;
 }
 
-/*
- * "No write" Z encodings: the manual's examples use p=0000,i=111 (0x07),
- * but Apple's assembler output (ROM '3210' segments, enabler dspf
- * modules) uses p=1111,i=111 (0x7F).  Since p=1111 cannot address
- * memory, treat i=111 with a non-pointer p as "no write" as well.
- */
-static int da_z_is_write(unsigned z) {
-    unsigned p = (z >> 3) & 15, i = z & 7;
-    if (i == 7 && (p == 0 || p == 15))
-        return 0;
-    return p != 0;
-}
-
 /* ------------------------------------------------------------------ */
 /* DA (floating point) decode                                          */
 
-static const char *const da_gfunc[16] = {"ic",      "oc",    "float16", "int16", "round", "ifalt", "ifaeq", "ifagt",
-                                         "float32", "int32", 0,         0,       "ieee",  "dsp",   "seed",  0};
+static const char *const da_gfunc[16] = {
+#define X(n_, id_, name_) [n_] = name_,
+    DSP3210_GFUNCS(X)
+#undef X
+};
 
 static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
     unsigned fmt = bits(w, 31, 29); /* 1, 2 or 3 */
@@ -253,10 +243,14 @@ static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
     unsigned z = bits(w, 6, 0);
     unsigned fs = bits(w, 24, 24); /* adder-input sign  (0=+ 1=-) */
     unsigned ss = bits(w, 23, 23); /* product sign      (0=+ 1=-) */
-    int zw = da_z_is_write(z);
+    int zw = dsp3210_da_z_is_write(z);
     int ok = 1;
 
     ins->klass = DSP3210_CLASS_DA;
+    /* A register-direct Z (p = 0000) documents only i = 111 ("no write");
+     * any other i is reserved [IM Table 10-3]. */
+    if (((z >> 3) & 15) == 0 && (z & 7) != 7)
+        ins->status = DSP3210_RESERVED;
 
     /* Z with p=1111: undocumented "through Y" spelling ([IM] calls
      * p=1111 not allowed; Apple's assembler emits it throughout the AV
@@ -268,7 +262,7 @@ static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
     if (((z >> 3) & 15) == 15) {
         unsigned yp = (y >> 3) & 15;
         z = (yp != 0 && yp != 15) ? ((yp << 3) | (z & 7)) : 0x07u;
-        zw = da_z_is_write(z);
+        zw = dsp3210_da_z_is_write(z);
     }
 
     /* Format 5 — special functions: [Z =] aN = g(Y)  (031111 GGGG NN) */
@@ -277,6 +271,8 @@ static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
         const char *gn = da_gfunc[g];
 
         n = bits(w, 22, 21);
+        if (bits(w, 20, 14)) /* format 5's X field is all zeros [IM Table 10-1] */
+            ins->status = DSP3210_RESERVED;
         if (zw) {
             ok &= da_operand(s, z, 1);
             sb_puts(s, " = ");
@@ -393,6 +389,15 @@ static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
     }
 }
 
+/* A destination register code's name.  A write to pc is a branch -- the
+ * interpreter implements it as an immediate branch -- so it is flagged as
+ * one. */
+static const char *dest_reg(dsp3210_insn *ins, unsigned code) {
+    if (k_dsp_rc[code & 31].kind == RK_PC)
+        ins->is_branch = 1;
+    return k_dsp_rc[code & 31].name;
+}
+
 /* ------------------------------------------------------------------ */
 /* CA ALU (formats 6a-6d)                                              */
 
@@ -451,7 +456,7 @@ static void dis_ca_alu_reg(uint32_t w, dsp3210_insn *ins, sb *s) {
         return;
     }
 
-    sb_fmt(s, "%s = %s", k_dsp_rc[rd].name, size);
+    sb_fmt(s, "%s = %s", dest_reg(ins, rd), size);
 
     switch (f) {
     case F_ADD:
@@ -520,7 +525,7 @@ static void dis_ca_alu_imm(uint32_t w, dsp3210_insn *ins, sb *s) {
         return;
     }
 
-    sb_fmt(s, "%s = %s", k_dsp_rc[rd].name, size);
+    sb_fmt(s, "%s = %s", dest_reg(ins, rd), size);
 
     switch (f) {
     case F_RSUB: /* rD = N - rD */
@@ -565,7 +570,7 @@ static void dis_ca_move(uint32_t w, dsp3210_insn *ins, sb *s) {
             return;
         }
         if (t == 0)
-            sb_fmt(s, "%s = %s*0x%x", k_dsp_rc[rh].name, kw, l);
+            sb_fmt(s, "%s = %s*0x%x", dest_reg(ins, rh), kw, l);
         else
             sb_fmt(s, "*0x%x = %s%s", l, kw, k_dsp_rc[rh].name);
         return;
@@ -576,23 +581,25 @@ static void dis_ca_move(uint32_t w, dsp3210_insn *ins, sb *s) {
         unsigned ior = bits(w, 4, 0);
         const char *in = ior_name(ior, tmp, sizeof tmp);
 
-        /* spc pseudo-instructions: stores of r0 to spc (ior10) */
-        if (t == 1 && rh == RC_R0 && ior == 10) {
-            if (wsz == 7) {
-                sb_puts(s, "waiti");
-                return;
+        /* spc pseudo-instructions: stores to spc (ior10), decided by the
+         * store's size as the interpreter decides them.  The canonical
+         * words store r0 with W = 111 / 011 / 000; any other spelling is
+         * shown with its store and marked reserved. */
+        if (t == 1 && ior == 10) {
+            static const char *const spc_name[] = {
+                [DSP3210_SPC_SFTRST] = "sftrst", [DSP3210_SPC_BKPT] = "bkpt", [DSP3210_SPC_WAITI] = "waiti"};
+            static const unsigned spc_w[] = {[DSP3210_SPC_SFTRST] = 0, [DSP3210_SPC_BKPT] = 3, [DSP3210_SPC_WAITI] = 7};
+            int op = dsp3210_spc_op(dsp3210_w_size(wsz));
+            if (rh == RC_R0 && wsz == spc_w[op]) {
+                sb_puts(s, spc_name[op]);
+            } else {
+                ins->status = DSP3210_RESERVED;
+                sb_fmt(s, "%s ; %s = %s%s", spc_name[op], in, kw, k_dsp_rc[rh].name);
             }
-            if (wsz == 3) {
-                sb_puts(s, "bkpt");
-                return;
-            }
-            if (wsz == 0) {
-                sb_puts(s, "sftrst");
-                return;
-            }
+            return;
         }
         if (t == 0)
-            sb_fmt(s, "%s = %s%s", k_dsp_rc[rh].name, kw, in);
+            sb_fmt(s, "%s = %s%s", dest_reg(ins, rh), kw, in);
         else
             sb_fmt(s, "%s = %s%s", in, kw, k_dsp_rc[rh].name);
         return;
@@ -602,7 +609,10 @@ static void dis_ca_move(uint32_t w, dsp3210_insn *ins, sb *s) {
     {
         unsigned rp = bits(w, 15, 11);
         unsigned ri = bits(w, 4, 0);
-        const char *regn = io ? ior_name(rh, tmp, sizeof tmp) : k_dsp_rc[rh].name;
+        const char *regn = io ? ior_name(rh, tmp, sizeof tmp) : t == 0 ? dest_reg(ins, rh) : k_dsp_rc[rh].name;
+
+        if (io && bits(w, 10, 10)) /* format 7d has bit 10 clear [IM Table 10-1] */
+            ins->status = DSP3210_RESERVED;
 
         if (t == 0) {
             sb_fmt(s, "%s = %s", regn, kw);
@@ -617,21 +627,6 @@ static void dis_ca_move(uint32_t w, dsp3210_insn *ins, sb *s) {
 /* ------------------------------------------------------------------ */
 /* main decoder                                                        */
 
-static int opcode_is_illegal(unsigned op6) {
-    switch (op6) {
-    case 0x00:
-    case 0x01:
-    case 0x02: /* reserved formats 0a/1a/2a */
-    case 0x0F: /* DA format 1, M = 111 */
-    case 0x16:
-    case 0x17: /* DA format 2, M = 11x */
-    case 0x22: /* reserved format 2b */
-        return 1;
-    default:
-        return 0;
-    }
-}
-
 int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
     sb s;
     unsigned op6 = w >> 26;
@@ -642,7 +637,7 @@ int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
     ins->addr = addr;
     sb_init(&s, ins->text, sizeof ins->text);
 
-    if (opcode_is_illegal(op6)) {
+    if (dsp3210_opcode_is_illegal(op6)) {
         ins->status = DSP3210_ILLEGAL;
         sb_fmt(&s, ".word 0x%08x ; illegal opcode 0x%02x", w, op6);
         return ins->status;
@@ -651,7 +646,7 @@ int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
     /* DA class: top three bits 001/010/011 (illegal M values filtered) */
     if ((w >> 29) >= 1 && (w >> 29) <= 3) {
         dis_da(w, ins, &s);
-        return ins->status;
+        goto done;
     }
 
     switch (op6) {
@@ -675,7 +670,7 @@ int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
         unsigned rd = bits(w, 25, 21), rs3 = bits(w, 20, 16);
         const char *size = (op6 & 0x20) ? "" : "(short) ";
         int32_t n = sext16(w);
-        sb_fmt(&s, "%s = %s", k_dsp_rc[rd].name, size);
+        sb_fmt(&s, "%s = %s", dest_reg(ins, rd), size);
         if (rs3 == RC_R0) { /* SET: rD = (short) N */
             sb_imm(&s, n);
         } else if (n == 0) {
@@ -739,7 +734,7 @@ int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
     }
     case 0x24: { /* 4b: rD = rS <<| N */
         unsigned rd = bits(w, 25, 21), rs = bits(w, 20, 16);
-        sb_fmt(&s, "%s = %s <<| 0x%x", k_dsp_rc[rd].name, k_dsp_rc[rs].name, (unsigned)bits(w, 15, 0));
+        sb_fmt(&s, "%s = %s <<| 0x%x", dest_reg(ins, rd), k_dsp_rc[rs].name, (unsigned)bits(w, 15, 0));
         break;
     }
     case 0x28:
@@ -777,7 +772,7 @@ int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
     case 0x37: { /* 8b: rD=(ushort24)M */
         unsigned rd = bits(w, 20, 16);
         uint32_t m = ((bits(w, 28, 21)) << 16) | bits(w, 15, 0);
-        sb_fmt(&s, "%s = (ushort24) 0x%x", k_dsp_rc[rd].name, m);
+        sb_fmt(&s, "%s = (ushort24) 0x%x", dest_reg(ins, rd), m);
         break;
     }
     case 0x38:
@@ -802,6 +797,11 @@ int dsp3210_disassemble(uint32_t w, uint32_t addr, dsp3210_insn *ins) {
         sb_fmt(&s, ".word 0x%08x", w);
         break;
     }
+done:
+    /* A reserved register, condition, I/O register or size code prints as
+     * a '?' name [IM Tables 10-2/10-3]: such a word is reserved. */
+    if (ins->status == DSP3210_OK && strchr(ins->text, '?'))
+        ins->status = DSP3210_RESERVED;
     return ins->status;
 }
 

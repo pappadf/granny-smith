@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_decode.h
-// Instruction decoder for the PPC (MPC601 / MPC604) core.
+// Instruction decoder for the PPC (MPC601 / MPC604 / MPC750) core.
 // Note: this header is a template intended for multiple inclusion with
 // different macro parameters; it intentionally has no include guard (the
 // cpu_decode.h pattern).

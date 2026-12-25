@@ -43,8 +43,9 @@ uint16_t ppc_pd_classify_word(uint32_t iw, uint32_t ipc, uint32_t page_lo, pd_en
 //                       c = LK
 //   JX_MFMSR .. JX_ARITH  the MSR and time base moves, lwarx/stwcx., and
 //                       the divides, high multiplies, eqv and sraw (the
-//                       Mac OS X kernel's untranslated core; fields at
-//                       their enum entries)
+//                       Mac OS X kernel's untranslated core): their fields
+//                       are given at their enum entries; every other id's
+//                       are given here only
 //   JX_LMW, JX_STMW     load/store multiple word: a = rT/rS (the number),
 //                       b = rA offset (JX_RA0: rA = 0), c = the displacement
 //   JX_LWZX ..          the X-form loads and stores: a = rT/rS offset,

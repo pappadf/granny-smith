@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_run.c
-// The PPC (MPC601/MPC604) interpreter: instantiates the shared decode tree
+// The PPC (MPC601/MPC604/MPC750) interpreter: instantiates the shared decode tree
 // (ppc_decode.h) with the execution OP_ table (ppc_ops.h) to generate
 // ppc_execute(), and wraps it in the main-CPU sprint loop.  Fixed-width
 // 32-bit fetch through the global fast-path memory accessors — this core
@@ -61,9 +61,7 @@ void ppc_illegal_op(ppc_t *p, uint32_t iw) {
 // === Branches ===============================================================
 
 static inline void ppc_do_b(ppc_t *p, uint32_t iw) {
-    int32_t li = (int32_t)(iw << 6) >> 6; // sign-extend the 26-bit field
-    li &= ~3;
-    uint32_t target = (iw & 2u) ? (uint32_t)li : p->instruction_pc + (uint32_t)li;
+    uint32_t target = ppc_b_target(iw, p->instruction_pc);
     if (iw & 1u)
         p->lr = p->pc;
     p->pc = target;
@@ -72,8 +70,7 @@ static inline void ppc_do_b(ppc_t *p, uint32_t iw) {
 
 static inline void ppc_do_bc(ppc_t *p, uint32_t iw) {
     bool taken = ppc_branch_taken(p, PPC_RT(iw), PPC_RA(iw), true);
-    int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
-    uint32_t target = (iw & 2u) ? (uint32_t)bd : p->instruction_pc + (uint32_t)bd;
+    uint32_t target = ppc_bc_target(iw, p->instruction_pc);
     if (iw & 1u)
         p->lr = p->pc;
     if (taken)
@@ -619,6 +616,95 @@ static inline bool ppc_fetch(ppc_t *p, uint32_t *iw) {
 
 #include "ppc_decode.h"
 
+// === Sprint mechanics shared by the switch and predecoded loops ===========
+
+// Bound on how many branches a sprint may fold without consuming a budget
+// slot.  Two branches that fold to each other (A: b B / B: b A -- neither
+// is a self-branch, so neither is excluded) otherwise spin a sprint forever:
+// 100% host CPU with no timer, no interrupt and no debugger break, because
+// ext_irq and dec_pending are only set BETWEEN sprints and scheduler.c
+// stops emulated time at a sprint boundary.  Reachable from ordinary guest
+// memory corruption -- two mutually-returning blrs after a smashed LR fold
+// exactly the same way -- which is precisely when the debugger needs to
+// answer.  The multiplier keeps the bound far above any real code: folds
+// available = 4x budget, folds required = budget * f/(1-f), so it cannot
+// bind below 80% sustained branch density, where 1x would bind at 50% and
+// perturb the CPI of ordinary branch-dense loops.
+static inline uint64_t ppc_fold_allowance(uint32_t instructions) {
+    return (uint64_t)instructions * 4u;
+}
+
+// Retire one instruction.  601 branch folding: b/bc/bclr/bcctr issue to the
+// branch unit in parallel and retire in zero cycles — the reason HWInit's
+// timed 8-addi + bdnz measurement loop really runs at CPI 1.0.  The
+// handlers record the classification in p->fold (self-branch excluded
+// there), keeping the opcode test off the every-instruction path.  The last
+// budget slot never folds — a folded branch there would run the branch AND
+// its target in one nominal instruction, which breaks single-step and makes
+// PC breakpoints/logpoints skip branch targets.  The budget decrement
+// saturates (an I/O penalty may have zeroed it).
+static inline __attribute__((always_inline)) void ppc_retire(ppc_t *restrict p, uint32_t *instructions,
+                                                             uint64_t *folds_left) {
+    if (__builtin_expect(p->fold != 0, 0)) {
+        p->fold = 0;
+        if (*instructions > 1 && *folds_left != 0) {
+            (*folds_left)--;
+            return; // folded: no budget slot consumed
+        }
+    }
+    if (*instructions > 0)
+        (*instructions)--;
+}
+
+// One generic step: fetch and execute the instruction at p->pc.  False when
+// the fetch raised ISI (pc now at the vector) or bus-errored (the burndown
+// was zeroed): no instruction ran, and the redirect deliberately consumes
+// no slot -- the handler's first instruction does (the single-step
+// semantics the ISI-vector test pins down).  The ISI cannot recur: MPC601UM
+// Table 5-11 clears MSR[IT] on entry and the IT == 0 arm of ppc_fetch_fill
+// always succeeds.
+static inline __attribute__((always_inline)) bool ppc_step_generic(ppc_t *restrict p) {
+    p->instruction_pc = p->pc;
+    uint32_t iw;
+    if (!ppc_fetch(p, &iw))
+        return false;
+    p->pc += 4;
+    ppc_execute(p, iw);
+    return true;
+}
+
+// The sprint epilogue: a deferred data or fetch fault becomes a machine
+// check (601UM §5.4.2 / 604UM §4.5.2: the TEA path; the bus errors of the
+// PDM family's AMIC/BART -- and the TNT family's Bandit windows -- arrive
+// this way).  Entry clears MSR[ME] on every model (601UM Table 5-9; 604UM
+// Table 4-8).  With ME already clear the core checkstops instead (604UM
+// §4.5.2.2) -- on the 601 only while HID0's master checkstop enable (CE)
+// and machine check checkstop enable (EM) are set (601UM Table 2-22; EM is
+// off after a hard reset).
+static void ppc_sprint_epilogue(ppc_t *restrict p) {
+    if (__builtin_expect(!g_bus_error_pending, 1))
+        return;
+    g_bus_error_pending = false;
+    p->dar = g_bus_error_address;
+    LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address, p->instruction_pc,
+            p->gpr[24]);
+    bool checkstop_enabled = ppc_is_604(p) || ((p->hid0 & 0x80000000u) && (p->hid0 & 0x00008000u));
+    if (!(p->msr & PPC_MSR_ME) && checkstop_enabled) {
+        LOG_OBJ(p->cpu_object, 1, "checkstop: machine check with MSR[ME] clear at pc $%08X", p->instruction_pc);
+        p->dozing = PPC_CHECKSTOP;
+        return;
+    }
+    if (ppc_is_604(p)) {
+        // 604UM Table 4-8: SRR1[13] flags the TEA cause and SRR1[30] (the
+        // RI copy) reads zero.
+        ppc_exception(p, PPC_VEC_MCHECK, 0x00040000u, p->instruction_pc);
+        p->srr1 &= ~PPC_MSR_RI;
+    } else {
+        ppc_exception(p, PPC_VEC_MCHECK, 0, p->instruction_pc);
+    }
+    p->msr &= ~PPC_MSR_ME;
+}
+
 // === The sprint loop (main-CPU seam ABI) ====================================
 
 // The predecoded loop (ppc_pd_run.h, instantiated at the end of this file).
@@ -634,75 +720,19 @@ void ppc_run(ppc_t *restrict p, uint32_t *instructions) {
     // decoder precedent in cpu_68000.c/cpu_68030.c).
     g_bus_error_instr_ptr = instructions;
     p->fold = 0; // no stale classification from a prior sprint
-    // Bound on how many branches this sprint may fold without consuming a
-    // budget slot.  Two branches that fold to each other (A: b B / B: b A --
-    // neither is a self-branch, so neither is excluded) otherwise spin here
-    // forever: 100% host CPU with no timer, no interrupt and no debugger
-    // break, because ext_irq and dec_pending are only set BETWEEN sprints and
-    // scheduler.c:131 stops emulated time at a sprint boundary.  Reachable
-    // from ordinary guest memory corruption -- two mutually-returning blrs
-    // after a smashed LR fold exactly the same way -- which is precisely when
-    // the debugger needs to answer.  The multiplier keeps the bound far above
-    // any real code: folds available = 4x budget, folds required = budget *
-    // f/(1-f), so it cannot bind below 80% sustained branch density, where 1x
-    // would bind at 50% and perturb the CPI of ordinary branch-dense loops.
-    uint64_t folds_left = (uint64_t)*instructions * 4u;
+    uint64_t folds_left = ppc_fold_allowance(*instructions);
     ppc_poll_interrupt(p);
     while (*instructions > 0) {
         // Level-sensitive interrupt inputs re-checked at every boundary —
         // this is what makes the "loop until all flags clear" dispatch and
         // post-rfi redelivery work.
-        if ((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE))
+        if (ppc_irq_deliverable(p))
             ppc_poll_interrupt(p);
-        p->instruction_pc = p->pc;
-        uint32_t iw;
-        // ISI raised; pc now at the vector, and the redirect deliberately
-        // consumes no slot -- the handler's first instruction does (the
-        // single-step semantics the ISI-vector test pins down).  Consuming a
-        // slot here as a second liveness guard is not needed, as the ISI cannot
-        // recur: MPC601UM Table 5-11 clears MSR[IT] on entry and the IT == 0
-        // arm of ppc_fetch_fill always succeeds.  The fold budget above is the
-        // bound that was actually missing.
-        if (!ppc_fetch(p, &iw))
+        if (!ppc_step_generic(p))
             continue; // a fetch bus error zeroed the burndown: the loop ends here
-        p->pc += 4;
-        ppc_execute(p, iw);
-        // 601 branch folding: b/bc/bclr/bcctr issue to the branch unit in
-        // parallel and retire in zero cycles — the reason HWInit's timed
-        // 8-addi + bdnz measurement loop really runs at CPI 1.0.  The
-        // handlers record the classification in p->fold (self-branch excluded
-        // there), keeping the opcode test off the every-instruction path.
-        // The last budget slot never folds — a folded branch there would run
-        // the branch AND its target in one nominal instruction, which breaks
-        // single-step and makes PC breakpoints/logpoints skip branch targets.
-        if (__builtin_expect(p->fold != 0, 0)) {
-            p->fold = 0;
-            if (*instructions > 1 && folds_left != 0) {
-                folds_left--;
-                continue; // folded: no budget slot consumed
-            }
-        }
-        if (*instructions > 0) // saturating (I/O penalty may have zeroed it)
-            (*instructions)--;
+        ppc_retire(p, instructions, &folds_left);
     }
-    // Deferred data/fetch fault → machine check (601UM §5.4.2 / 604UM
-    // §4.5.2: the TEA path; the bus errors of the PDM family's AMIC/BART —
-    // and the TNT family's Bandit windows — arrive this way).
-    if (__builtin_expect(g_bus_error_pending, 0)) {
-        g_bus_error_pending = false;
-        p->dar = g_bus_error_address;
-        LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address,
-                p->instruction_pc, p->gpr[24]);
-        if (ppc_is_604(p)) {
-            // 604UM Table 4-8: SRR1[13] flags the TEA cause, SRR1[30] (the
-            // RI copy) reads zero, and the exception clears MSR[ME].
-            ppc_exception(p, PPC_VEC_MCHECK, 0x00040000u, p->instruction_pc);
-            p->srr1 &= ~PPC_MSR_RI;
-            p->msr &= ~PPC_MSR_ME;
-        } else {
-            ppc_exception(p, PPC_VEC_MCHECK, 0, p->instruction_pc);
-        }
-    }
+    ppc_sprint_epilogue(p);
     *instructions = 0;
 }
 

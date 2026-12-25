@@ -62,6 +62,10 @@
 #define PPC_XER_CA      0x20000000u
 #define PPC_XER_BYTES   0x0000007Fu // string byte count, XER[25-31]
 #define PPC_XER_CMPBYTE 0x0000FF00u // lscbx compare byte, XER[16-23]
+// The XER bits the 601 implements: its reserved bits (3-15, 24) read as zero
+// (MPC601UM 2.2.5.2).  The 604 leaves them implementation-defined (PEM), so
+// it keeps what was written.
+#define PPC_XER_MASK_601 (PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES)
 
 // === Exception vector offsets (Table 5-2) ===
 #define PPC_VEC_RESET     0x00100u
@@ -98,9 +102,9 @@
 
 // === Instruction state ===
 
-// The 601 core state.  Plain data first; pointer fields last — the whole
-// struct is written to the checkpoint stream and the pointers are nulled and
-// re-planted on restore (the cpu.c double-free precedent).
+// The core state of every model (601, 604, 750).  Plain data first; pointer
+// fields last — the checkpoint stream carries the prefix up to the first
+// pointer (CHECKPOINT_PREFIX in ppc.c), and the pointers stay the build's.
 struct ppc {
     // --- user register file ---
     uint32_t gpr[32];
@@ -117,10 +121,10 @@ struct ppc {
     uint32_t srr0, srr1;
     uint32_t sprg[4];
     uint32_t dsisr, dar;
-    uint32_t dec; // decrementer value (time derivation lands with the PDM family)
+    uint32_t dec; // decrementer value at its rebase instant (ppc_dec_now derives the live count)
     uint32_t sdr1;
     uint32_t ear;
-    uint32_t pvr; // $00010001, read-only
+    uint32_t pvr; // processor version, read-only (the model default, or the profile's part)
     uint32_t hid0, hid1, iabr, dabr, pir; // HID group: store-and-readback (hid1: 601 R/W, 750 read-only PLL_CFG)
     // 750-only implementation registers (750UM Tables 2-48/2-49).  L2CR is
     // stored as written except L2IP (bit 31), which is derived from
@@ -168,6 +172,8 @@ struct ppc {
     // The scheduler's is_stopped path then sleeps emulated time to the next
     // event instead of running the idle loop, as the 68K core does for
     // STOP.  Any exception entry clears it.
+    // PPC_CHECKSTOP: a machine check with MSR[ME] clear stopped the core
+    // for good; only a reset (which zeroes the field) restarts it.
     uint32_t dozing;
     // A power-on's reset not yet taken: set by power_on and taken when the
     // core next runs (ppc_reset, which clears it), after the board's /RESET
@@ -215,6 +221,16 @@ struct ppc {
 static inline uint32_t ppc_ra0(ppc_t *p, uint32_t iw) {
     uint32_t a = PPC_RA(iw);
     return a ? p->gpr[a] : 0;
+}
+
+// ppc_t.dozing's checkstop value (any nonzero value stops the core).
+#define PPC_CHECKSTOP 2u
+
+// A deliverable interrupt: an input pending (external or decrementer) and
+// MSR[EE] set.  The boundary test every tier makes before
+// ppc_poll_interrupt.
+static inline bool ppc_irq_deliverable(const ppc_t *p) {
+    return (p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE);
 }
 
 // Model discrimination (the cpu.c 68000/030/040 pattern).  ppc_is_604 is
@@ -593,6 +609,17 @@ static inline bool ppc_fp_check(ppc_t *p) {
         return true;
     }
     return false;
+}
+
+// An instruction that enables FP exceptions (MSR[FE0|FE1] from 00) while
+// FPSCR[FEX] is already set takes the FP-enabled program exception before
+// the next instruction, with SRR0 pointing at that instruction (PEM Table
+// 6-14, SRR0 row).  Called by mtmsr and rfi after the MSR update, with
+// p->pc at the next instruction.
+static inline void ppc_fe_enable_check(ppc_t *p, uint32_t old_msr) {
+    const uint32_t fe = PPC_MSR_FE0 | PPC_MSR_FE1;
+    if ((p->fpscr & PPC_FPSCR_FEX) && (p->msr & fe) && !(old_msr & fe))
+        ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_FPENABLED, p->pc);
 }
 
 // Scalar access gate shared by the CHKA_LD/CHKA_ST macros (ppc_run.c):

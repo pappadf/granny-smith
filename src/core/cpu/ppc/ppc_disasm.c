@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // ppc_disasm.c
-// Dependency-free MPC601/MPC604 disassembler: the second instantiation of
+// Dependency-free MPC601/MPC604/MPC750 disassembler: the second instantiation of
 // the shared decode tree (ppc_decode.h), with the OP_ leaves overloaded by
 // sprintf-style printing macros — the cpu_disasm.c pattern.  Because this is
 // literally the same decode tree the interpreter runs, the two cannot drift.
@@ -32,8 +32,13 @@ static void emitf(ppc_insn *o, const char *fmt, ...) {
     va_end(ap);
 }
 
+// An invalid word: `.long` text, and none of the union decode's flags
+// (an illegal word is no control transfer and no model's exclusive).
 static void invalid(ppc_insn *o) {
     o->status = PPC_DIS_INVALID;
+    o->is_power = o->is_604 = 0;
+    o->is_branch = o->has_target = 0;
+    o->target = 0;
     snprintf(o->text, sizeof(o->text), ".long\t$%08X", (unsigned)o->word);
 }
 
@@ -49,6 +54,26 @@ static const char *spr_name(uint32_t n) {
 #undef X
     default:
         return NULL;
+    }
+}
+
+// The models (PPC_SPR_M601/M604/M750 bits) that decode SPR n in the given
+// direction, from the same table; 0 for an SPR no model has that way.
+static uint32_t spr_models(uint32_t n, int is_mf) {
+    switch (n) {
+#define SPR_DIR_PLAIN 1
+#define SPR_DIR_OWN   1
+#define SPR_DIR_NO    0
+#define X(n_, name_, mf_, mt_, field_, flags_, models_)                                                                \
+    case n_:                                                                                                           \
+        return (is_mf ? SPR_DIR_##mf_ : SPR_DIR_##mt_) ? (uint32_t)(models_) : 0u;
+        PPC_SPRS(X)
+#undef X
+#undef SPR_DIR_PLAIN
+#undef SPR_DIR_OWN
+#undef SPR_DIR_NO
+    default:
+        return 0;
     }
 }
 
@@ -69,8 +94,7 @@ static void dis_bcond(ppc_insn *o, uint32_t w, uint32_t addr, int kind) {
     char tgt[24];
     tgt[0] = '\0';
     if (kind == 0) {
-        int32_t bd = (int32_t)(int16_t)(w & 0xFFFCu);
-        o->target = (w & 2u) ? (uint32_t)bd : addr + (uint32_t)bd;
+        o->target = ppc_bc_target(w, addr);
         o->has_target = 1;
         snprintf(tgt, sizeof(tgt), "$%08X", (unsigned)o->target);
     }
@@ -88,9 +112,15 @@ static void dis_bcond(ppc_insn *o, uint32_t w, uint32_t addr, int kind) {
             emitf(o, "%s", mnem);
         return;
     }
+    // BO's y bit (BO[4]) reverses the static prediction (backward bc
+    // taken, everything else not taken): printed as objdump does, + for
+    // predicted taken, - for predicted not taken.
+    const char *hint = "";
+    if (bo & 1u)
+        hint = (kind == 0 && (int16_t)(w & 0xFFFCu) < 0) ? "-" : "+";
     if ((bo & 0x1Cu) == 0x0Cu || (bo & 0x1Cu) == 0x04u) { // condition test, no CTR
         const char *cond = ((bo & 8u) ? t_names : f_names)[bi & 3u];
-        snprintf(mnem, sizeof(mnem), "b%s%s%s%s", cond, tail, lk, aa);
+        snprintf(mnem, sizeof(mnem), "b%s%s%s%s%s", cond, tail, lk, aa, hint);
         if (bi >= 4 && tgt[0])
             emitf(o, "%s\tcr%u,%s", mnem, bi >> 2, tgt);
         else if (bi >= 4)
@@ -102,7 +132,7 @@ static void dis_bcond(ppc_insn *o, uint32_t w, uint32_t addr, int kind) {
         return;
     }
     if (((bo & 0x16u) == 0x10u || (bo & 0x16u) == 0x12u) && bi == 0) { // CTR-only
-        snprintf(mnem, sizeof(mnem), "%s%s%s%s", (bo & 2u) ? "bdz" : "bdnz", tail, lk, aa);
+        snprintf(mnem, sizeof(mnem), "%s%s%s%s%s", (bo & 2u) ? "bdz" : "bdnz", tail, lk, aa, hint);
         if (tgt[0])
             emitf(o, "%s\t%s", mnem, tgt);
         else
@@ -117,11 +147,9 @@ static void dis_bcond(ppc_insn *o, uint32_t w, uint32_t addr, int kind) {
 }
 
 static void dis_b(ppc_insn *o, uint32_t w, uint32_t addr) {
-    int32_t li = (int32_t)(w << 6) >> 6;
-    li &= ~3;
     o->is_branch = 1;
     o->has_target = 1;
-    o->target = (w & 2u) ? (uint32_t)li : addr + (uint32_t)li;
+    o->target = ppc_b_target(w, addr);
     emitf(o, "b%s%s\t$%08X", (w & 1u) ? "l" : "", (w & 2u) ? "a" : "", (unsigned)o->target);
 }
 
@@ -151,8 +179,8 @@ static void dis_spr(ppc_insn *o, uint32_t w, int is_mf) {
         emitf(o, "%s%s\tr%u", is_mf ? "mf" : "mt", name, (unsigned)PPC_RT(w));
         return;
     }
-    if (n == 0 || n == 4 || n == 5 || n == 20 || n == 21)
-        o->is_power = 1; // MQ/RTC encodings are 601-specific (the 604 traps them)
+    if (spr_models(n, is_mf) == PPC_SPR_M601)
+        o->is_power = 1; // the MQ/RTC/POWER DEC encodings are 601-specific (the 604 and 750 trap them)
     if (is_mf) {
         if (name)
             emitf(o, "mfspr\tr%u,%s", (unsigned)PPC_RT(w), name);
@@ -480,7 +508,27 @@ int ppc_disassemble_model(uint32_t word, uint32_t addr, int model, ppc_insn *out
     // The other model's exclusives trap as illegal there — render them
     // the way any invalid word renders.
     // The 750 shares the 604's instruction-set view (750UM §2.3).
-    if ((model != 601 && out->is_power) || (model == 601 && out->is_604))
+    if ((model != 601 && out->is_power) || (model == 601 && out->is_604)) {
         invalid(out);
+        return out->status;
+    }
+    // mfspr/mtspr of an SPR the model does not have (the SPR table's model
+    // column, ppc_spr.h): the 604 and 750 decode the SPR field fully and
+    // take the illegal-instruction program exception; the 601 treats the
+    // access as a no-op, so the word stays valid and prints the number.
+    uint32_t xo = PPC_XO10(word);
+    if (out->status == PPC_DIS_OK && PPC_OPCD(word) == 31 && (xo == 339 || xo == 467)) {
+        int is_mf = xo == 339;
+        uint32_t n = PPC_SPR_NUMBER(word);
+        uint32_t bit = model == 601 ? PPC_SPR_M601 : model == 750 ? PPC_SPR_M750 : PPC_SPR_M604;
+        if (!(spr_models(n, is_mf) & bit)) {
+            if (model != 601)
+                invalid(out);
+            else if (is_mf)
+                emitf(out, "mfspr\tr%u,%u", (unsigned)PPC_RT(word), (unsigned)n);
+            else
+                emitf(out, "mtspr\t%u,r%u", (unsigned)n, (unsigned)PPC_RT(word));
+        }
+    }
     return out->status;
 }
