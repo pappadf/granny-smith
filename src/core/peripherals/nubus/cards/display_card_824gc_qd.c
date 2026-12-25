@@ -712,10 +712,10 @@ static void gc_frame_rrect(display_card_824gc_priv_t *p, int t, int l, int b, in
     }
 }
 // === Ovals & arcs (opOval $03 / opArc $02) — ROM DrawArc port =================
-// QuickDraw/DrawArc.a is the single curve engine: ovals and arcs are rrects
-// whose corner-oval radii are the RECT DIMENSIONS (Ovals.a:97-128, Arcs.a:107-
-// 131), so every row's span bounds come from the same conic gc_rrect_inset
-// evaluates.  Arcs add the wedge machinery (DrawArc.a:286-447, 727-907): each
+// QuickDraw has a single curve engine (DrawArc): ovals and arcs are rrects
+// whose corner-oval radii are the RECT DIMENSIONS, so every row's span bounds
+// come from the same conic gc_rrect_inset evaluates.  Arcs add the wedge
+// machinery: each
 // of start/stop angle becomes a line through the rect centre whose horizontal
 // coordinate at the rect top is LINE = midH·64K − slope·(height div 2), bumped
 // by slope every row; slope = FixMul(SlopeFromAngle(angle), FixRatio(w,h)).
@@ -724,7 +724,7 @@ static void gc_frame_rrect(display_card_824gc_priv_t *p, int t, int l, int b, in
 // wedge edges only CLIP each row's spans (frame strokes just the curve band;
 // paint fills the wedge to the centre) — they are never stroked themselves.
 
-// SlopeFromAngle (QuickDraw/Angles.a): Fixed −65536·tan(angle), angle mod 180.
+// SlopeFromAngle: Fixed −65536·tan(angle), angle mod 180.
 // Table-driven exactly like the ROM so the wedge edges land on the ROM's
 // pixels: fraction words for 0°..90° (45°+ get an integer part: +1 for
 // 45..63, the byte table for 64..90; 90° yields the ±$7FFFFFFF/$80000001
@@ -740,7 +740,7 @@ static const uint16_t gc_slope_frac[91] = {
     0xB462, 0x2501, 0xABD9, 0x5051, 0x1D88, 0x24F3, 0x83AD, 0x6E17, 0x4CF5, 0x14BD, 0xA2D7, 0x4A30, 0xFFFF,
 };
 static const uint8_t gc_slope_int[28] = {
-    // integer part of tan(a) for a = 63..90 (Angles.a byte table)
+    // integer part of tan(a) for a = 63..90 (the ROM's byte table)
     0x01, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03, 0x04,
     0x04, 0x04, 0x05, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0B, 0x0E, 0x13, 0x1C, 0x39, 0xFF,
 };
@@ -748,7 +748,7 @@ static int32_t gc_slope_from_angle(int angle) {
     int a = angle % 180;
     if (a < 0)
         a += 180;
-    int neg = 1; // 0..90 → negative result (the $8000 flag in Angles.a)
+    int neg = 1; // 0..90 → negative result (the ROM's $8000 flag)
     if (a > 90) {
         neg = 0;
         a = 180 - a;
@@ -763,7 +763,7 @@ static int32_t gc_slope_from_angle(int angle) {
     return neg ? -(int32_t)mag : (int32_t)mag;
 }
 // FixMul: middle 32 bits of the 64-bit product, rounded with the 33rd bit
-// (FixMathAsm.a header).  Overflow wraps (the only overflowing input is the
+// (as QuickDraw's FixMul rounds).  Overflow wraps (the only overflowing input is the
 // 90° sentinel, whose product is never consumed).
 static int32_t gc_fix_mul(int32_t a, int32_t b) {
     return (int32_t)(uint32_t)(((int64_t)a * b + 0x8000) >> 16);
@@ -777,15 +777,15 @@ static int32_t gc_fix_ratio(int n, int d) {
 }
 
 // The DrawArc body: fill/frame the arc of the oval inscribed in (t,l,b,r) from
-// `start` spanning `arc` degrees (oval = 0/360).  Faithful transcription of
-// DrawArc.a's DOARC/HARC/SARC/SOVAL/HOVAL row cases; span bounds and LINE
+// `start` spanning `arc` degrees (oval = 0/360).  Follows the ROM's
+// DOARC/HARC/SARC/SOVAL/HOVAL row cases; span bounds and LINE
 // comparisons use the 16-bit-wrapped high word exactly like the ROM's .W
 // arithmetic.  Rows outside the clip are masked per-pixel by gc_px (the ROM
 // pre-clips via MINRECT — same pixels).
 static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r, int start, int arc, int frame) {
     if (r <= l || b <= t)
         return; // empty dst rect
-    // Angle normalization (DrawArc.a:286-297): quit on 0, flip negative arcs.
+    // Angle normalization: quit on 0, flip negative arcs.
     if (arc == 0)
         return;
     if (arc < 0) {
@@ -798,7 +798,7 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
     if (arcflag) {
         start %= 360;
         if (start < 0)
-            start += 360; // DIVS remainder fixup (DrawArc.a:304-311)
+            start += 360; // DIVS remainder fixup
         int stop = start + arc;
         if (stop >= 360)
             stop -= 360; // single subtract suffices: start+arc < 720
@@ -819,9 +819,9 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
             skip = (flag1 >= 0 && flag2 >= 0);
     }
     int midv = (t + b) >> 1;
-    int ovW = r - l, ovH = b - t; // radii = rect dims (Ovals.a:97-103)
+    int ovW = r - l, ovH = b - t; // radii = rect dims
     // Inner oval (frame): rect inset by the pen, radii shrunk by 2·pen; an
-    // empty inner rect degenerates to a solid fill (DrawArc.a:482-510).
+    // empty inner rect degenerates to a solid fill.
     int pw = p->gc_pen_w ? p->gc_pen_w : 1, ph = p->gc_pen_h ? p->gc_pen_h : 1;
     int it = t + ph, il = l + pw, ib = b - ph, ir = r - pw;
     int hollow = frame && il < ir && it < ib;
@@ -840,7 +840,7 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
     }
     gc_cursor_shield(p, t, l, b, r);
     for (int y = t; y < b; y++) {
-        // Mid-crossing (DrawArc.a:727-757): negate the flags, recompute
+        // Mid-crossing: negate the flags, recompute
         // SKIPFLAG (arc==180 keys on start==270 here — the top-half wedge is
         // finished), quit if it trips, then swap the line/slope/flag pairs.
         if (arcflag && y == midv) {
@@ -918,7 +918,7 @@ static void gc_draw_arc(display_card_824gc_priv_t *p, int t, int l, int b, int r
                 }
             }
         }
-        line1 += slope1; // bumped EVERY row, drawn or not (DrawArc.a NODRAW)
+        line1 += slope1; // bumped EVERY row, drawn or not (even NODRAW rows)
         line2 += slope2;
     }
 }
@@ -1059,12 +1059,11 @@ static void gc_fill_rgn(display_card_824gc_priv_t *p, uint32_t off, int ox, int 
 }
 
 // === Polygons (opPoly $07) — ROM DrawPoly/PaintVector port ====================
-// Fill = the vector scan converter of QuickDraw/QuickPolys.a ("does not use
-// QuickDraw regions"): one {upperPoint, dy, dx} vector per NON-horizontal edge
-// (QuickPolys.a:1009-1026), auto-closed if the poly is open (1028-1049), sorted
-// by (y,x); then an X-sorted active-edge-list walk per row with hard-wired
-// even-odd toggling.  Edges enter with the PutLine bias — "excerpted from the
-// PutLine code … to match the old polygon code precisely" (630-653):
+// Fill = QuickDraw's vector polygon scan converter (no regions): one
+// {upperPoint, dy, dx} vector per NON-horizontal edge, auto-closed if the
+// poly is open, sorted by (y,x); then an X-sorted active-edge-list walk per
+// row with hard-wired even-odd toggling.  Edges enter with PutLine's bias, so
+// the fill matches the older polygon code pixel for pixel:
 //   XValue = (x<<16) + $8000 + slope/2,  slope = FixRatio(dx,dy)
 //   + slope  if 0 <= slope < 1.0
 //   + 1.0    if slope < -1.0
@@ -1417,7 +1416,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             break;
         }
         case 0x74: { // opRGBPat: {which.w at +4, RGB at +6} — MakeRGBPat's
-            // 2x2 ordered dither (Patterns.a PatDither): each component is
+            // 2x2 ordered dither (QuickDraw's PatDither): each component is
             // quantized to 13 levels (>= 8 bpp; 5 below) and cell pixel k
             // takes column k of the dither table, then the card's
             // Color2Index resolves each cell to a device pixel.
@@ -1552,7 +1551,7 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count) {
             p->gc_pen_x = (int16_t)((int16_t)dram_be16(p, off + 0x10) + ox);
             if (frame) {
                 // FrPoly: one pen line per edge, pen := last vertex — the same
-                // line engine as op $01; no auto-close (Polygons.a:421-454).
+                // line engine as op $01; no auto-close.
                 for (int i = 1; i < npts; i++)
                     gc_line_to(p, (int16_t)dram_be16(p, off + 0x10 + 4 * i) + ox,
                                (int16_t)dram_be16(p, off + 0x0E + 4 * i) + oy);

@@ -84,7 +84,6 @@ BASELINE = {
     ("src/core/network/afp_wire.h", "Apple source file"): 1,
     ("src/core/network/appletalk_server.c", "Apple source file"): 1,
     ("src/core/peripherals/iop_swim.c", "Apple source file"): 2,
-    ("src/core/peripherals/nubus/cards/display_card_824gc_qd.c", "Apple source file"): 16,
     ("src/core/peripherals/nubus/vrom68k/ops_jmfb.s", "Apple source file"): 1,
     ("src/core/peripherals/scsi_53c96.c", "Apple source file"): 1,
 }
