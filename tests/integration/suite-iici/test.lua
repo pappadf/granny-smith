@@ -201,8 +201,10 @@ local function row_iici_75_hd_accel()
             machine.scsi.bus.attach_hd(hd_75, 0)
             pacing.mode = "accelerated"
             pacing.speed = speed
-            machine.scheduler.run(300000000)
-            mac.wait_stable(2500000000)
+            -- To the Finder, not just a still screen: at 8x the extension
+            -- parade's real-time pauses are long runs of instructions with
+            -- nothing drawn, which a stability wait takes for the desktop.
+            mac.wait_desktop(2500000000)
             local e = machine.debug.mac.globals.read("DSErrCode")
             assert(e == 0, F"iici-75-hd-accel: DSErrCode ${e} at ${speed}x (want 0)")
             mac.check_ex("goldens/iici-7.5-640x480x1-finder.png", 0, 440, 20, 640)
