@@ -130,6 +130,14 @@ pulse_t *av_psc_dsp(av_psc_t *psc);
 uint16_t av_psc_snd_read16(av_psc_t *psc, uint32_t off);
 uint32_t av_psc_snd_read32(av_psc_t *psc, uint32_t off);
 
+// The Singer cadence, one accessor for the play position (sndPhase) and the
+// frame engine alike: the codec rate from sndComCtl bits 9-10 (24/32/48 kHz;
+// 3 reserved reads 48), and the half-buffer size in sample frames from
+// sndSize (0 = the 240-frame power-on cadence, clamped at AV_SND_MAX_FRAMES).
+#define AV_SND_MAX_FRAMES 0x4000u
+uint32_t av_psc_snd_rate(av_psc_t *psc);
+uint32_t av_psc_snd_frames(av_psc_t *psc);
+
 // Frame overrun from the Singer engine: sets the sticky pdspFrameOvr bit
 // and asserts L5 bit 1 as a level (it re-latches until the host clears
 // the $21C bit).

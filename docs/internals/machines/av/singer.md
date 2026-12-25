@@ -40,9 +40,12 @@ its window (`(frame+1) & 1`):
   detector's running cepstral mean.
 - **Frame interrupt** (`pFrmIntEn`): latch PSC-VIA2 IFR bit 6
   (`PSCSNDFRM`) **and** pulse DSP EXT1 — the same gated tick.
-  If the previous EXT1 is still latched unserviced, that is a frame
-  overrun: sticky `pdspFrameOvr` + L5 bit 1 (level until the host
-  clears the $21C bit — B3). (Completion and interrupt signalling:
+  A tick that finds the previous EXT1 still latched is a category-one
+  overrun (the DSP's own business); the second such tick in a row is
+  category two, raised to the host: sticky `pdspFrameOvr` + L5 bit 1
+  (level until the host clears the $21C bit — B3).  Ticks are scheduled
+  in whole cycles at the ceiling of each frame boundary, and a cadence
+  change re-arms the next boundary on the new grid. (Completion and interrupt signalling:
   [singer.md](../../../reference/machines/av/singer.md) §3.5; the DSP side of the tick is
   [dsp3210-board.md](../../../reference/machines/av/dsp3210-board.md) §3.4.)
 

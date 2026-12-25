@@ -52,7 +52,7 @@ LOG_CLASS(av_audio_in, .role = "audio_in");
 
 // Largest half-buffer the engine will stage per frame (the shipped driver
 // always programs 240; the register is 16-bit).
-#define SINGER_MAX_FRAMES 0x4000u
+#define SINGER_MAX_FRAMES AV_SND_MAX_FRAMES
 
 // Largest WAV the microphone source loads, in stereo frames (an hour at
 // 48 kHz): the bound a checkpoint restore holds the stored length to.
@@ -165,22 +165,14 @@ static const class_desc_t av_audioin_capture_class;
 
 static void singer_frame_event(void *source, uint64_t data);
 
-// Codec rate from sndComCtl bits 9-10 (24/32/48 kHz; 3 reserved → 48).
+// Codec rate and half-buffer size: the PSC's accessors, which sndPhase uses
+// too, so the play position and the frame interrupts share one grid.
 static uint32_t singer_rate(av_singer_t *s) {
-    static const uint32_t rates[4] = {24000, 32000, 48000, 48000};
-    // Before the PSC connects it, sndComCtl's power-on zero
-    return rates[s->psc ? (av_psc_snd_read16(s->psc, 0x00) >> 9) & 3 : 0];
+    return s->psc ? av_psc_snd_rate(s->psc) : 24000u; // before the PSC connects: power-on zero
 }
 
-// Half-buffer size in sample frames; the power-on default cadence is the
-// 240-frame (10 ms) value the shipped driver always programs.
 static uint32_t singer_size(av_singer_t *s) {
-    uint32_t n = av_psc_snd_read16(s->psc, 0x18);
-    if (n == 0)
-        n = 240;
-    if (n > SINGER_MAX_FRAMES)
-        n = SINGER_MAX_FRAMES;
-    return n;
+    return s->psc ? av_psc_snd_frames(s->psc) : 240u;
 }
 
 // ============================================================
@@ -611,17 +603,41 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
     }
 }
 
+// The frame grid in CPU cycles: boundary f lies at f * size * freq / rate
+// cycles from time zero (phase-locked to sndPhase).  Events are scheduled
+// in whole cycles at the CEILING of a boundary, so the firing time is never
+// before it and the frame index derived from it is exactly f.
+static uint64_t singer_frame_at(av_singer_t *s, uint64_t cycles) {
+    uint64_t per = (uint64_t)singer_size(s) * s->cfg->machine->freq;
+    return cycles * singer_rate(s) / per;
+}
+
+// Arm the event for the next boundary of the current grid.
+static void singer_arm_next(av_singer_t *s) {
+    uint64_t now = scheduler_cpu_cycles(s->cfg->scheduler);
+    uint64_t rate = singer_rate(s);
+    uint64_t per = (uint64_t)singer_size(s) * s->cfg->machine->freq;
+    uint64_t next = singer_frame_at(s, now) + 1;
+    uint64_t target = (next * per + rate - 1) / rate; // ceiling: never early
+    scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, target > now ? target - now : 1, 0);
+}
+
+void av_singer_cadence_changed(av_singer_t *s) {
+    if (!has_event(s->cfg->scheduler, s->ev_frame))
+        return; // not started yet: the start arms on the new grid
+    remove_event(s->cfg->scheduler, s->ev_frame);
+    singer_arm_next(s);
+}
+
 static void singer_frame_event(void *source, uint64_t data) {
     (void)data;
     av_singer_t *s = (av_singer_t *)source;
-    uint32_t rate = singer_rate(s);
     uint32_t size = singer_size(s);
+    uint32_t rate = singer_rate(s);
     uint16_t com = av_psc_snd_read16(s->psc, 0x00);
 
-    // The frame index this boundary begins (phase-locked to sndPhase).
-    double now_ns = scheduler_time_ns(s->cfg->scheduler);
-    uint64_t sample = (uint64_t)(now_ns * (double)rate / 1e9);
-    uint64_t frame = sample / size;
+    // The frame index this boundary begins.
+    uint64_t frame = singer_frame_at(s, scheduler_cpu_cycles(s->cfg->scheduler));
     // The half that just FINISHED playing/recording.  Hardware touches
     // samples progressively across the frame; emitting the half at the
     // END of its window reads the state the guest had staged while it
@@ -1294,7 +1310,7 @@ void av_singer_set_dsp(av_singer_t *s, av_dsp_t *dsp) {
 void av_singer_start_frames(av_singer_t *s) {
     // First boundary of the absolute formula
     if (!has_event(s->cfg->scheduler, s->ev_frame))
-        scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
+        singer_arm_next(s);
 }
 
 // The audio input the construct makes under the sound node: the source of

@@ -262,12 +262,23 @@ const reg_port8_t av_psc_via2_port = {.read = psc_via2_port_read, .write = psc_v
 // Free-running sndPhase: offset (frames into the 2*sndSize double buffer)
 // in bits 6-21, 1/64-frame fraction in bits 0-5, derived from emulated time
 // at the programmed codec rate.
-static uint32_t psc_snd_phase(av_psc_t *psc) {
+uint32_t av_psc_snd_rate(av_psc_t *psc) {
     static const uint32_t rates[4] = {24000, 32000, 48000, 48000};
-    uint32_t com = RD_BE16(psc->snd); // sndComCtl
-    uint32_t rate = rates[(com >> 9) & 3];
-    uint32_t snd_size = RD_BE16(psc->snd + 0x18);
-    uint32_t wrap = snd_size ? 2 * snd_size : 0x10000; // frames per pass
+    return rates[(RD_BE16(psc->snd) >> 9) & 3]; // sndComCtl
+}
+
+uint32_t av_psc_snd_frames(av_psc_t *psc) {
+    uint32_t n = RD_BE16(psc->snd + 0x18); // sndSize
+    if (n == 0)
+        n = 240;
+    if (n > AV_SND_MAX_FRAMES)
+        n = AV_SND_MAX_FRAMES;
+    return n;
+}
+
+static uint32_t psc_snd_phase(av_psc_t *psc) {
+    uint32_t rate = av_psc_snd_rate(psc);
+    uint32_t wrap = 2 * av_psc_snd_frames(psc); // frames per pass: the engine's grid
     double ns = scheduler_time_ns(psc->cfg->scheduler);
     uint64_t total_64ths = (uint64_t)(ns * (double)rate * 64.0 / 1e9);
     uint32_t offset = (uint32_t)((total_64ths >> 6) % wrap);
@@ -616,6 +627,16 @@ uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
     }
 }
 
+// The guest touched channel `n`'s registers: wake whatever sits on it.
+static void psc_chan_touched(av_psc_t *psc, int n) {
+    if (n == AV_PSC_DMA_SCSI)
+        pulse_fire(&psc->scsi_touch, (uint32_t)n);
+    if (psc_is_scc_chan(n))
+        pulse_fire(&psc->scc_touch, (uint32_t)n);
+    if (psc_is_enet_chan(n))
+        pulse_fire(&psc->enet_touch, (uint32_t)n);
+}
+
 void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
     config_t *cfg = psc->cfg;
 
@@ -652,39 +673,39 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
         uint32_t sub = off & 0xF;
         if (sub < 2)
             psc_ctrl_write(psc, n, sub, value);
-        if (n == AV_PSC_DMA_SCSI)
-            pulse_fire(&psc->scsi_touch, (uint32_t)n);
-        if (psc_is_scc_chan(n))
-            pulse_fire(&psc->scc_touch, (uint32_t)n);
-        if (psc_is_enet_chan(n))
-            pulse_fire(&psc->enet_touch, (uint32_t)n);
+        psc_chan_touched(psc, n);
         return;
     }
     if (off >= 0x1000 && off < 0x1000 + 0x20 * AV_PSC_DMA_CHANNELS) {
         int n = (int)((off - 0x1000) >> 5);
         int s = (int)((off >> 4) & 1);
         psc_set_write(psc, n, s, off & 0xF, value);
-        if (n == AV_PSC_DMA_SCSI)
-            pulse_fire(&psc->scsi_touch, (uint32_t)n);
-        if (psc_is_scc_chan(n))
-            pulse_fire(&psc->scc_touch, (uint32_t)n);
-        if (psc_is_enet_chan(n))
-            pulse_fire(&psc->enet_touch, (uint32_t)n);
+        psc_chan_touched(psc, n);
         return;
     }
 
     switch (off & ~3u) {
-    case 0x200:
+    case 0x200: {
+        uint32_t rate = av_psc_snd_rate(psc);
         psc->snd[off & 0x1F] = value;
         if ((off & 3) == 1) // second lane of the sndComCtl word landed
             LOG_OBJ(psc->object, 2, "sndComCtl = $%04X (pc=%08X)", av_psc_snd_read16(psc, 0), cpu_get_pc(cfg->cpu));
+        if (rate != av_psc_snd_rate(psc) && psc->sound)
+            av_singer_cadence_changed(psc->sound); // the frame grid moved
         return;
+    }
+    case 0x218: {
+        uint32_t frames = av_psc_snd_frames(psc);
+        psc->snd[off & 0x1F] = value;
+        if (frames != av_psc_snd_frames(psc) && psc->sound)
+            av_singer_cadence_changed(psc->sound); // the frame grid moved
+        return;
+    }
     case 0x204:
     case 0x208:
     case 0x20C: // sndPhase is read-only; latch the bytes anyway (harmless)
     case 0x210:
     case 0x214:
-    case 0x218:
         psc->snd[off & 0x1F] = value;
         return;
     case 0x21C:
