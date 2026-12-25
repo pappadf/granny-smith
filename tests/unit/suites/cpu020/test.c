@@ -257,6 +257,24 @@ TEST(the_68030_traps_mc68851_only_encodings) {
     }
 }
 
+// The TC consistency check adds the TIx fields up to the first zero one:
+// TIB = 0 makes a stale TIC irrelevant (MC68030UM 9.7.2).
+TEST(the_68030_tc_check_stops_at_the_first_zero_tix) {
+    cpu_t *cpu = make_68020();
+    cpu->cpu_model = CPU_MODEL_68030;
+    mmu_state_t *mmu = attach_mmu(cpu, MMU_PMMU_68030);
+    // E, PS = 12, IS = 8, TIA = 12, TIB = 0, TIC = 5 (ignored), TID = 0
+    memory_write_uint32(DATA_ADDR, 0x80C8C050u);
+    cpu->a[0] = DATA_ADDR;
+    uint16_t code[] = {0xF010, 0x4000}; // PMOVE (A0),TC
+    write_words(CODE_ADDR, code, 2);
+    run_n(cpu, 1);
+    ASSERT_TRUE(mmu->enabled); // no configuration exception
+    ASSERT_EQ_INT((int)(CODE_ADDR + 4), (int)cpu->pc);
+    detach_mmu(cpu, mmu);
+    cpu->cpu_model = CPU_MODEL_68020;
+}
+
 TEST(movec_has_caar_but_no_mmu_registers) {
     cpu_t *cpu = make_68020();
     cpu->d[0] = 0x000000FCu;
@@ -655,6 +673,7 @@ int main(void) {
     RUN(the_68000_traces_too);
     RUN(stack_pointer_accessors_follow_s_and_m);
     RUN(the_68030_traps_mc68851_only_encodings);
+    RUN(the_68030_tc_check_stops_at_the_first_zero_tix);
     RUN(movec_has_caar_but_no_mmu_registers);
     RUN(callm_rtm_type0_roundtrip);
     RUN(callm_type1_and_bad_rtm_frame_take_format_error);

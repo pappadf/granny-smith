@@ -153,10 +153,15 @@ static void pmove_tc(cpu_t *cpu, mmu_state_t *mmu, uint32_t ea_mode, uint32_t ea
         mmu_icache_hold(mmu, cpu->pc, cpu->supervisor);
     mmu->tc = val;
     mmu->enabled = TC_ENABLE(val) != 0;
-    // Validate TC configuration: IS+PS+TIA+TIB+TIC+TID must equal 32
+    // Validate TC configuration: IS + PS + the TIx fields up to the first zero
+    // one must equal 32 (MC68030UM 9.7.2: "The TIx fields are added together
+    // until a zero field is reached"; the fields after it are ignored).
     // PS field (bits 23:20) holds the page size exponent directly (valid: 8–15)
     if (mmu->enabled) {
-        uint32_t sum = TC_IS(val) + TC_PS(val) + TC_TIA(val) + TC_TIB(val) + TC_TIC(val) + TC_TID(val);
+        uint32_t sum = TC_IS(val) + TC_PS(val);
+        const uint32_t tix[4] = {TC_TIA(val), TC_TIB(val), TC_TIC(val), TC_TID(val)};
+        for (int i = 0; i < 4 && tix[i]; i++)
+            sum += tix[i];
         // MC68030UM 9.7.5.3: the consistency check fails if the
         // sum is not 32, AND separately if PS holds one of the
         // reserved values $0-$7.  Only the sum was checked.
