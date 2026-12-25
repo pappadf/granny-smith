@@ -132,8 +132,9 @@ regardless, so its walk shows that one step.
 
 `map` sweeps `[start, end)` (`end` defaults to the end of the space: 4 GB,
 or 16 MB on the Lisa) one region at a time. Each step covers the
-answer's `span_bits` region, or one page (4 KB; 512 bytes on the Lisa)
-when the answer gives none. The sweep merges adjacent valid regions into
+answer's `span_bits` region, or one page (4 KB; TC.PS on a 68030 or
+MC68851 set to pages under 4 KB; 512 bytes on the Lisa) when the answer
+gives none. The sweep merges adjacent valid regions into
 a run while `phys` stays linear and `via`/`access`/`space` stay equal,
 and lists at most `limit` runs (default 512). To continue, call `map`
 again from the last run's end.
@@ -161,7 +162,7 @@ through `descriptor`, not `map`.
 
 | MMU | `format` | Decoded |
 |---|---|---|
-| 68030 | `short` (default), `long` | `dt`, `type` (`page` / `table`; at the last level a table type means indirect), `wp`, `u`, `s` (long), `m`, `ci`, `phys` or `next` + `next_format`, `limit` (long). The page-address mask follows TC.PS. |
+| 68030, MC68851 | `short` (default), `long` | `dt`, `type` (`page` / `table`; at the last level a table type means indirect), `wp`, `u`, `s` (long), `m`, `ci`, `phys`, or `next` (bits 31:4) + `indirect` (bits 31:2, the address if this is an indirect descriptor) + `next_format`; `limit` and `lower_limit` (long table and long page descriptors). On the MC68851 also `g` and `l` (page) and `ral`, `wal`, `sg` (long). The page-address mask follows TC.PS. |
 | 68040 | `page` (default), `pointer`, `root` | the level decides how a 4-byte word reads: `table` + `next`, or `page` (`wp`, `u`, `m`, `s`, `g`, `cm`, `phys`), or `indirect` + `next` |
 | PowerPC | `pte` | `vsid`, `h`, `api`, `phys`, `r`, `c`, `wimg`, `pp`, and `ea` (see below) |
 | Lisa | — (third argument is the `context`) | `segment`, `context`, `base`, `sor`, `slr`, `type`, `limit`, `stack`/`ro` (memory segments), `phys` (the segment's first page), `first_page` and `pages` (the valid page window the limit decodes to: `[0, B]` growing up, `[B, 255]` for a stack, `B = $FF − limit`) |
