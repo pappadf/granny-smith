@@ -218,8 +218,8 @@ static void cpu_cache_op(cpu_t *cpu, uint16_t opcode) {
         (void)cpu_move16_copy(abs_, A(EA_REG));                                                                        \
     })
 // (Ax)+,(Ay)+: destination register in bits 14:12 of the extension word.
-// When Ax == Ay the register takes both increments (net +32), matching the
-// PRM's two independent post-increments.
+// When Ax == Ay the line is copied over itself and the register is
+// incremented once (MC68040UM instruction summary, MOVE16 note).
 #undef OP_MOVE16_AN_P_AN_P
 #define OP_MOVE16_AN_P_AN_P                                                                                            \
     OP({                                                                                                               \
@@ -227,7 +227,8 @@ static void cpu_cache_op(cpu_t *cpu, uint16_t opcode) {
         uint32_t ay_ = (ext_ >> 12) & 7u;                                                                              \
         if (cpu_move16_copy(A(EA_REG), A(ay_))) {                                                                      \
             A(EA_REG) += 16;                                                                                           \
-            A(ay_) += 16;                                                                                              \
+            if (ay_ != EA_REG)                                                                                         \
+                A(ay_) += 16;                                                                                          \
         }                                                                                                              \
     })
 
@@ -325,9 +326,14 @@ void cpu_reset_to_vector_68040(cpu_t *restrict cpu) {
 #define CPU_DECODER_RETURN_TYPE void
 #define CPU_DECODER_PROLOGUE                                                                                           \
     /* Sprint entry (cpu_sprint.h): reset after a double bus fault, T1 sampling */                                     \
-    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
+    m68k_sprint_enter(cpu, instructions);                                                                              \
     /* Saturating burn-down decrement: see cores.md, "The 68K decoder prologue" */                                     \
     while (*instructions > 0) {                                                                                        \
+        if (__builtin_expect(cpu->pc & 1u, 0)) { /* odd PC: address error before the instruction */                    \
+            (*instructions)--;                                                                                         \
+            m68k_odd_pc_address_error(cpu);                                                                            \
+            continue;                                                                                                  \
+        }                                                                                                              \
         uint32_t fetch = memory_read_prefetch32(cpu->pc);                                                              \
         uint16_t opcode = fetch >> 16;                                                                                 \
         cpu->instruction_pc = cpu->pc;                                                                                 \
@@ -337,7 +343,7 @@ void cpu_reset_to_vector_68040(cpu_t *restrict cpu) {
 #define CPU_DECODER_EPILOGUE                                                                                           \
     }                                                                                                                  \
     /* Sprint exit (cpu_sprint.h): deferred bus error (Format $7), trace */                                            \
-    m68k_sprint_exit(cpu, saved_trace)
+    m68k_sprint_exit(cpu)
 
 #include "cpu_decode.h"
 #undef CPU_DECODER_NAME

@@ -14,12 +14,14 @@
 // live card state" enforced by the linker rather than by discipline.
 //
 // Register truth: 3dfx, *Voodoo2 Graphics Specification* rev 1.16 —
-// cited "[V2 p.N]"; the fill convention is CHOSEN (voodoo2.md).  The
+// cited "[V2 p.N]"; the fill convention is the Glide guide's (pixel
+// centres, top-left; see the walker below and voodoo2.md).  The
 // per-pixel semantics here are exactly the milestone-3c walker's; every
 // rung of the walker-optimization ladder (voodoo2.md) is bit-exact
 // against it by construction, and the goldens are the oracle.
 
 #include "voodoo2_raster.h"
+#include "raster_float.h"
 #include "voodoo2_gpu.h"
 #include "voodoo2_raster_priv.h"
 
@@ -61,7 +63,7 @@ typedef struct v2_pix {
     int64_t z_raw, w_raw; // unclamped iterators (float depth, fog)
     uint32_t w8; // clamped W byte for the ACU/fog
     uint32_t tex_argb; // TMU0 chain output (0 when texture disabled)
-    bool have_tex;
+    uint32_t dst_buf; // the colour buffer the pixel is stored to (0 front, 1 back)
 } v2_pix_t;
 
 // ============================================================
@@ -156,17 +158,25 @@ V2_INLINE void v2_fb_store(const v2_draw_state_t *st, v2_target_t *tgt, uint32_t
 // ENCODING, not a byte address: {TREX[22:21], LOD[20:17], T[16:9],
 // S[8:2], 0[1:0]} — two 16-bit or four 8-bit texels per 32-bit write,
 // with S right-aligned to bit 2 and T to bit 9 for smaller maps.
-static void v2_tex_write(const v2_draw_state_t *st, v2_target_t *tgt, uint32_t off, uint32_t le_value) {
+//
+// `dis` holds byte-lane disables (bit n = lane n, 1 = not written) for a
+// packet-5 partial word; they travel with their bytes through the swizzle
+// and the word swap.
+static void v2_tex_write(const v2_draw_state_t *st, v2_target_t *tgt, uint32_t off, uint32_t le_value, uint32_t dis) {
     int tmu = (off >> 21) & 3u;
     if (tmu >= V2_RASTER_TMUS)
         tmu &= 1; // only two Bruces are populated; the third select aliases
     const v2_tmu_state_t *tm = &st->tmu[tmu];
     // tLOD[25]/[26]: the texture path's own swizzle and word swap, in
     // that order (swizzle first — V2 p.83).
-    if (tm->tlod & (1u << 25))
+    if (tm->tlod & (1u << 25)) {
         le_value = __builtin_bswap32(le_value);
-    if (tm->tlod & (1u << 26))
+        dis = ((dis & 1u) << 3) | ((dis & 2u) << 1) | ((dis & 4u) >> 1) | ((dis & 8u) >> 3);
+    }
+    if (tm->tlod & (1u << 26)) {
         le_value = (le_value >> 16) | (le_value << 16);
+        dis = ((dis & 3u) << 2) | ((dis >> 2) & 3u);
+    }
     uint32_t lod = (off >> 17) & 0xFu;
     if (lod >= V2_RASTER_LODS)
         lod = V2_RASTER_LODS - 1u; // the address field can name levels past the chain
@@ -183,8 +193,10 @@ static void v2_tex_write(const v2_draw_state_t *st, v2_target_t *tgt, uint32_t o
                 continue; // narrow maps inhibit the upper texels
             uint32_t at = v2_texel_addr(tm, (int)lod, s, t) & mask;
             uint16_t px = (uint16_t)(le_value >> (16u * half));
-            ram[at] = (uint8_t)px;
-            ram[(at + 1u) & mask] = (uint8_t)(px >> 8);
+            if (!(dis & (1u << (2u * half))))
+                ram[at] = (uint8_t)px;
+            if (!(dis & (2u << (2u * half))))
+                ram[(at + 1u) & mask] = (uint8_t)(px >> 8);
         }
     } else if (tm->mode & (1u << 31)) {
         // seq_8_downld (textureMode[31]): four sequential 8-bit texels
@@ -202,7 +214,7 @@ static void v2_tex_write(const v2_draw_state_t *st, v2_target_t *tgt, uint32_t o
         uint32_t s0 = ((off >> 2) & 0x7Fu) << 2;
         for (uint32_t i = 0; i < 4u; i++) {
             uint32_t s = s0 + i;
-            if (s >= w)
+            if (s >= w || (dis & (1u << i)))
                 continue;
             ram[v2_texel_addr(tm, (int)lod, s, t) & mask] = (uint8_t)(le_value >> (8u * i));
         }
@@ -213,7 +225,7 @@ static void v2_tex_write(const v2_draw_state_t *st, v2_target_t *tgt, uint32_t o
         uint32_t s0 = ((off >> 3) & 0x3Fu) << 2;
         for (uint32_t i = 0; i < 4u; i++) {
             uint32_t s = s0 + i;
-            if (s >= w)
+            if (s >= w || (dis & (1u << i)))
                 continue;
             ram[v2_texel_addr(tm, (int)lod, s, t) & mask] = (uint8_t)(le_value >> (8u * i));
         }
@@ -355,7 +367,7 @@ V2_INLINE uint32_t v2_tmu_sample_t(const v2_tmu_state_t *tm, v2_target_t *tgt, i
     uint32_t w = tm->lod_w[lod], h = tm->lod_h[lod];
     const uint32_t *lut = tm->is8 ? v2_expand_lut(tm, tgt, tmu) : NULL;
     if (!bilinear) {
-        int32_t si = (int32_t)floor(s), ti = (int32_t)floor(t);
+        int32_t si = (int32_t)raster_f2i64(floor(s)), ti = (int32_t)raster_f2i64(floor(t));
         uint32_t sa = v2_tex_coord(si, w, tm->clamp_s), ta = v2_tex_coord(ti, h, tm->clamp_t);
         uint32_t raw = v2_texel_raw(tm, tgt, tmu, lod, sa, ta);
         uint32_t argb = lut ? lut[raw] : v2_texel_expand(tm, tgt, tmu, raw);
@@ -366,10 +378,14 @@ V2_INLINE uint32_t v2_tmu_sample_t(const v2_tmu_state_t *tm, v2_target_t *tgt, i
     }
     // Bilinear: the four closest texels blended by the fractions of the
     // sample point relative to texel centres.
-    double fs = s - 0.5, ft = t - 0.5;
-    int32_t s0 = (int32_t)floor(fs), t0 = (int32_t)floor(ft);
-    uint32_t frac_s = (uint32_t)((fs - s0) * 256.0) & 0xFFu;
-    uint32_t frac_t = (uint32_t)((ft - t0) * 256.0) & 0xFFu;
+    // One floor per axis in 24.8: floor((s - 0.5) * 256) carries the
+    // texel index in its high bits and the truncated 8-bit fraction in
+    // its low byte — the same values as floor() plus (fs - s0) * 256,
+    // since scaling by a power of two is exact.
+    int64_t s8 = raster_f2i64(floor((s - 0.5) * 256.0)), t8 = raster_f2i64(floor((t - 0.5) * 256.0));
+    int32_t s0 = (int32_t)(s8 >> 8), t0 = (int32_t)(t8 >> 8);
+    uint32_t frac_s = (uint32_t)s8 & 0xFFu;
+    uint32_t frac_t = (uint32_t)t8 & 0xFFu;
     uint32_t sa = v2_tex_coord(s0, w, tm->clamp_s), sb = v2_tex_coord(s0 + 1, w, tm->clamp_s);
     uint32_t ta = v2_tex_coord(t0, h, tm->clamp_t), tb = v2_tex_coord(t0 + 1, h, tm->clamp_t);
     uint32_t r00 = v2_texel_raw(tm, tgt, tmu, lod, sa, ta), r10 = v2_texel_raw(tm, tgt, tmu, lod, sb, ta);
@@ -439,9 +455,10 @@ V2_INLINE uint32_t v2_combine(uint32_t other, uint32_t local, uint32_t m, uint32
     return invert ? ((uint32_t)o ^ 0xFFu) : (uint32_t)o;
 }
 
-// Ordered-dither matrices.  The spec names 4x4 and 2x2 ordered dither
-// (fbzMode[8]/[11]) but does not print the matrices; these are the
-// classic Bayer orders, and the rule below is CHOSEN (documented in
+// Ordered-dither matrices (fbzMode[8]/[11]): the classic Bayer orders.
+// The 4x4 one is attested — the fog unit's dither matrix on V2 p.42,
+// bit3 = y0^x0, bit2 = y0, bit1 = y1^x1, bit0 = y1, is exactly this
+// table.  The colour threshold rule below is CHOSEN (documented in
 // voodoo2.md's divergence list): threshold on the truncated remainder,
 // monotonic and mean-preserving.
 static const uint8_t v2_dither4[4][4] = {
@@ -479,8 +496,8 @@ static void v2_dither_tables_init(void) {
 V2_INLINE uint16_t v2_pack565(const v2_draw_state_t *st, int32_t x, int32_t y, uint32_t r, uint32_t g, uint32_t b) {
     uint32_t r5, g6, b5;
     if (st->fbz & 0x100u) { // dithering enabled
-        // Linear-rescale ordered dither (CHOSEN — the spec names the
-        // modes but not the matrices; voodoo2.md's divergence list).
+        // Linear-rescale ordered dither (the threshold rule is CHOSEN —
+        // voodoo2.md's divergence list; the 4x4 matrix is V2 p.42's).
         // The rule must keep the SUM over one 4x4 tile strictly
         // increasing in the input value with no plateau at either end:
         // Glide calibrates its un-dither tables by rendering each of
@@ -504,23 +521,34 @@ V2_INLINE uint16_t v2_pack565(const v2_draw_state_t *st, int32_t x, int32_t y, u
     return (uint16_t)((r5 << 11) | (g6 << 5) | b5);
 }
 
-// The chosen 1/W -> 4.12 inverted-mantissa float (fbzMode[3]); the exact
-// hardware normalisation is not in our material, so this is documented
-// as chosen: exponent counts leading zeros below 1.0, mantissa is the
-// next 12 bits inverted so integer comparisons keep their sense.
-V2_INLINE uint16_t v2_depth_float(int64_t val) {
-    if (val <= 0)
+// The 4.12 floating-point form of a 16.32 iterator value (V2 p.48
+// diagram): exponent = leading zeros of bits 31:16, mantissa the 12 bits
+// below the leading one taken from bits 30:16 (lower bits are not used),
+// stored inverted so integer comparisons keep their sense.  Returned as
+// the depth adder sees it, carry-in included: 0 on underflow (a value
+// >= 1.0 or negative, bits 47:32 nonzero — the adder's {1,1,$FFFF} + 1
+// wraps to 0), $FFFF for a value below 2^-16 (mantissa 1, exponent $F,
+// plus the carry), else the 16-bit code + 1.  Callers clamp to $FFFF.
+V2_INLINE int32_t v2_wfloat(uint64_t v48) {
+    if ((v48 >> 32) & 0xFFFFu)
         return 0;
-    if (val >= (1ll << 30))
-        return 0;
-    uint64_t m = (uint64_t)val;
-    int e = 0;
-    while (m < (1ull << 29) && e < 15) {
-        m <<= 1;
-        e++;
-    }
-    uint16_t mant = (uint16_t)((m >> 17) & 0xFFFu);
-    return (uint16_t)(((uint32_t)e << 12) | (~mant & 0xFFFu));
+    uint32_t f = (uint32_t)(v48 >> 16) & 0xFFFFu;
+    if (!f)
+        return 0xFFFE + 1;
+    int e = __builtin_clz(f) - 16; // find_first_one over bits 31:16
+    uint32_t mant = ((f << e) >> 3) & 0xFFFu;
+    return (int32_t)(((uint32_t)e << 12) | (~mant & 0xFFFu)) + 1;
+}
+
+// The W iterator (2.30, sign-extended) as the chip's 16.32 value.
+V2_INLINE uint64_t v2_w48(int64_t w_raw) {
+    return ((uint64_t)w_raw << 2) & 0xFFFFFFFFFFFFull;
+}
+
+// The Z iterator for floating-point Z-buffering (fbzMode[21]): its 32
+// bits "treated as a 4.28 value", lined up with the 16.32 W term.
+V2_INLINE uint64_t v2_z48(int64_t z_raw) {
+    return (uint64_t)(uint32_t)z_raw << 4;
 }
 
 // One alpha-blend factor (V2 §5.19.2), per channel where needed.
@@ -625,12 +653,22 @@ V2_INLINE bool v2_pixel_pipe_t(const v2_draw_state_t *st, v2_target_t *tgt, v2_p
         uint32_t c = (oc_r << 16) | (oc_g << 8) | oc_b;
         bool match;
         if (st->chromarange & (1u << 28)) {
-            // Range compare: key..range inclusive per channel (the
-            // mode bits select in/out of range; the inclusive band is
-            // the modelled behaviour).
+            // Range compare [V2 §5.29 p.60]: each channel's band is
+            // key..range inclusive.  An inclusive channel (bits 24 blue,
+            // 25 green, 26 red clear) prohibits colours inside its band,
+            // an exclusive one colours outside it; bit 27 blocks the
+            // pixel when ANY channel prohibits (union), else only when
+            // ALL do (intersection).
             uint32_t hi = st->chromarange & 0xFFFFFFu;
-            match = oc_b >= (key & 0xFFu) && oc_b <= (hi & 0xFFu) && oc_g >= ((key >> 8) & 0xFFu) &&
-                    oc_g <= ((hi >> 8) & 0xFFu) && oc_r >= ((key >> 16) & 0xFFu) && oc_r <= ((hi >> 16) & 0xFFu);
+            uint32_t cv[3] = {oc_b, oc_g, oc_r};
+            int prohib = 0;
+            for (int ch = 0; ch < 3; ch++) {
+                uint32_t lo_c = (key >> (8 * ch)) & 0xFFu, hi_c = (hi >> (8 * ch)) & 0xFFu;
+                bool inside = lo_c <= cv[ch] && cv[ch] <= hi_c;
+                bool excl = (st->chromarange >> (24 + ch)) & 1u;
+                prohib += excl ? !inside : inside;
+            }
+            match = (st->chromarange & (1u << 27)) ? prohib > 0 : prohib == 3;
         } else {
             match = c == key;
         }
@@ -734,9 +772,12 @@ V2_INLINE bool v2_pixel_pipe_t(const v2_draw_state_t *st, v2_target_t *tgt, v2_p
 
     uint32_t prefog_r = out_r, prefog_g = out_g, prefog_b = out_b;
 
-    // Fog (fogMode; V2 §5.18).  The table indexing normalisation is
-    // chosen (documented): 4-bit exponent of 1/W below 1.0, next two
-    // bits of mantissa.
+    // Fog (fogMode; V2 §5.18 and the p.42 diagram).  The table is
+    // addressed by the 4.12 float of iterated W (the p.48 conversion):
+    // {exponent, mantissa[11:10]} picks one of 64 entries, and
+    // mantissa[9:2] blends towards the next through the entry's 6.2
+    // delta — optionally negated (fogzones, by the delta's bit 1) and
+    // with the product's fraction dithered into a carry (fogdither).
     uint32_t fog = st->fogmode;
     if (fog & 1u) {
         uint32_t fa; // fog alpha
@@ -751,41 +792,47 @@ V2_INLINE bool v2_pixel_pipe_t(const v2_draw_state_t *st, v2_target_t *tgt, v2_p
             fa = p->w8;
             break;
         default: {
-            int64_t w = p->w_raw;
-            uint32_t idx = 0;
-            if (w > 0 && w < (1ll << 30)) {
-                uint64_t m = (uint64_t)w;
-                int e = 0;
-                while (m < (1ull << 29) && e < 15) {
-                    m <<= 1;
-                    e++;
-                }
-                idx = ((uint32_t)e << 2) | (uint32_t)((m >> 27) & 3u);
-                if (idx > 63u)
-                    idx = 63u;
-            }
-            // Two entries per fogTable word; the alpha is the entry's
-            // high byte, the low byte its 6.2 delta (interpolation not
-            // modelled — chosen).
+            int32_t wf = v2_wfloat(v2_w48(p->w_raw));
+            uint32_t wfl = wf > 0xFFFF ? 0xFFFFu : (uint32_t)wf;
+            uint32_t idx = wfl >> 10, frac = (wfl >> 2) & 0xFFu;
+            // Two entries per fogTable word: alpha in the high byte, the
+            // 6.2 delta in the low byte of each half.
             uint32_t word = st->fogtable[idx >> 1];
-            fa = ((idx & 1u) ? (word >> 24) : (word >> 8)) & 0xFFu;
+            uint32_t entry = (idx & 1u) ? (word >> 16) : word;
+            uint32_t falpha = (entry >> 8) & 0xFFu, delta = entry & 0xFFu;
+            int32_t prod = (int32_t)((delta >> 2) * frac); // 6.0 x 0.8 = 6.8
+            if ((fog & 0x80u) && (delta & 2u)) // fogzones
+                prod = -prod;
+            int32_t d74 = prod >> 4; // the 11 MSBs: 7.4
+            int32_t sum = (int32_t)falpha + (d74 >> 4);
+            if (fog & 0x40u) // fogdither: the 0.4 fraction plus the matrix carries
+                sum += (int32_t)(((uint32_t)d74 & 0xFu) + v2_dither4[p->y & 3][p->x & 3]) >> 4;
+            fa = sum < 0 ? 0u : (sum > 255 ? 255u : (uint32_t)sum);
             break;
         }
         }
         uint32_t fr = (st->fogcolor >> 16) & 0xFFu;
         uint32_t fg = (st->fogcolor >> 8) & 0xFFu;
         uint32_t fb = st->fogcolor & 0xFFu;
-        bool fogadd_zero = (fog >> 1) & 1u; // 1 = add zero instead of fog colour
-        bool fogmult_zero = (fog >> 2) & 1u; // 1 = multiply zero instead of Cin
-        uint32_t add_r2 = fogadd_zero ? 0u : v2_blend_mul(fr, fa);
-        uint32_t add_g2 = fogadd_zero ? 0u : v2_blend_mul(fg, fa);
-        uint32_t add_b2 = fogadd_zero ? 0u : v2_blend_mul(fb, fa);
-        uint32_t mul_r = fogmult_zero ? 0u : v2_blend_mul(out_r, 255u - fa);
-        uint32_t mul_g = fogmult_zero ? 0u : v2_blend_mul(out_g, 255u - fa);
-        uint32_t mul_b = fogmult_zero ? 0u : v2_blend_mul(out_b, 255u - fa);
-        out_r = mul_r + add_r2 > 255u ? 255u : mul_r + add_r2;
-        out_g = mul_g + add_g2 > 255u ? 255u : mul_g + add_g2;
-        out_b = mul_b + add_b2 > 255u ? 255u : mul_b + add_b2;
+        if (fog & 0x20u) {
+            // fogconstant takes precedence over bits 4:3: fogColor is
+            // added to the incoming colour (V2 §5.18 p.42).
+            out_r = out_r + fr > 255u ? 255u : out_r + fr;
+            out_g = out_g + fg > 255u ? 255u : out_g + fg;
+            out_b = out_b + fb > 255u ? 255u : out_b + fb;
+        } else {
+            bool fogadd_zero = (fog >> 1) & 1u; // 1 = add zero instead of fog colour
+            bool fogmult_zero = (fog >> 2) & 1u; // 1 = multiply zero instead of Cin
+            uint32_t add_r2 = fogadd_zero ? 0u : v2_blend_mul(fr, fa);
+            uint32_t add_g2 = fogadd_zero ? 0u : v2_blend_mul(fg, fa);
+            uint32_t add_b2 = fogadd_zero ? 0u : v2_blend_mul(fb, fa);
+            uint32_t mul_r = fogmult_zero ? 0u : v2_blend_mul(out_r, 255u - fa);
+            uint32_t mul_g = fogmult_zero ? 0u : v2_blend_mul(out_g, 255u - fa);
+            uint32_t mul_b = fogmult_zero ? 0u : v2_blend_mul(out_b, 255u - fa);
+            out_r = mul_r + add_r2 > 255u ? 255u : mul_r + add_r2;
+            out_g = mul_g + add_g2 > 255u ? 255u : mul_g + add_g2;
+            out_b = mul_b + add_b2 > 255u ? 255u : mul_b + add_b2;
+        }
     }
     if (dbg && tgt->watch_now)
         LOG(V2_LOG_WATCH,
@@ -836,15 +883,17 @@ V2_INLINE bool v2_pixel_pipe_t(const v2_draw_state_t *st, v2_target_t *tgt, v2_p
     // Depth test (fbzMode[7:3], [16], [20], [21]; V2 §5.20.1).
     uint32_t depth_write = p->z16;
     if (fbz & 0x10u) {
-        uint32_t src;
+        // The p.48 depth adder: the floating-point form (carry-in
+        // included) or the clamped Z, plus the sign-extended zaColor
+        // bias, clamped to 0..$FFFF.
+        int32_t pre;
         if (fbz & 8u)
-            src = v2_depth_float((fbz & 0x200000u) ? p->z_raw : p->w_raw);
+            pre = v2_wfloat((fbz & 0x200000u) ? v2_z48(p->z_raw) : v2_w48(p->w_raw));
         else
-            src = p->z16;
-        if (fbz & 0x10000u) { // depth bias, signed zaColor[15:0]
-            int32_t biased = (int32_t)src + (int16_t)(st->zacolor & 0xFFFFu);
-            src = biased < 0 ? 0u : (biased > 0xFFFF ? 0xFFFFu : (uint32_t)biased);
-        }
+            pre = (int32_t)p->z16;
+        if (fbz & 0x10000u) // depth bias, signed zaColor[15:0]
+            pre += (int16_t)(st->zacolor & 0xFFFFu);
+        uint32_t src = pre < 0 ? 0u : (pre > 0xFFFF ? 0xFFFFu : (uint32_t)pre);
         depth_write = src;
         uint32_t cmp_src = (fbz & 0x100000u) ? (st->zacolor & 0xFFFFu) : src;
         uint32_t dst = v2_fb_load(st, tgt, 3u, p->x, p->y);
@@ -881,9 +930,9 @@ V2_INLINE bool v2_pixel_pipe_t(const v2_draw_state_t *st, v2_target_t *tgt, v2_p
         }
     }
 
-    uint32_t draw_buf = (fbz >> 14) & 3u;
-    if (draw_buf > 1u)
-        draw_buf = 0;
+    // The colour buffer: fbzMode[15:14] for triangles, lfbMode[5:4] for
+    // pipeline-processed LFB writes (the caller resolved it).
+    uint32_t draw_buf = p->dst_buf;
 
     // Alpha blend (alphaMode[4], factors [23:8]).
     if (amode & 0x10u) {
@@ -894,6 +943,18 @@ V2_INLINE bool v2_pixel_pipe_t(const v2_draw_state_t *st, v2_target_t *tgt, v2_p
         dr = display_expand5(dr);
         dg = display_expand6(dg);
         db = display_expand5(db);
+        if ((fbz & 0x80000u) && (fbz & 0x100u)) {
+            // Dither subtraction (fbzMode[19]): take the dither the
+            // destination was written with back out before blending, so
+            // repeated blends do not accumulate its bias (V2 p.49) — the
+            // matrix value at (x, y) in the 8-bit channel's units (an LSB
+            // of a 5-bit channel is 8, of the 6-bit green 4; the matrix
+            // is in sixteenths of it), clamped at 0.
+            uint32_t d = (fbz & 0x800u) ? v2_dither2[p->y & 1][p->x & 1] * 4u : v2_dither4[p->y & 3][p->x & 3];
+            dr = dr > (d >> 1) ? dr - (d >> 1) : 0u;
+            dg = dg > (d >> 2) ? dg - (d >> 2) : 0u;
+            db = db > (d >> 1) ? db - (d >> 1) : 0u;
+        }
         uint32_t dst_a = 255; // destination alpha planes not enabled
         uint32_t sf = (amode >> 8) & 0xFu, df = (amode >> 12) & 0xFu;
         uint32_t nr = v2_blend_mul(out_r, v2_blend_factor(sf, true, out_a, dst_a, dr, 0)) +
@@ -925,13 +986,16 @@ static bool v2_pixel_pipe_dbg(const v2_draw_state_t *st, v2_target_t *tgt, v2_pi
 // ============================================================
 // The software walker — the normative rasteriser backend
 // ============================================================
-// THE FILL CONVENTION IS CHOSEN, NOT KNOWN (V2 §7.2 defers the walk to
-// the SST-1 Programming Guide nobody holds):
-// sample points at pixel integer coordinates, half-open top-left edge
-// inclusion, orientation from the command's area sign (a sign that
-// disagrees with the geometry draws nothing), and parameter iteration
-// from vertex A's truncated position.  Goldens record what THIS
-// rasteriser draws.
+// The fill convention is 3dfx's own (Glide 2.4 Programming Guide pp.22,
+// 38): sample points at pixel centres (x + 0.5, y + 0.5), "left edges
+// are in, right edges are out; horizontal edges with the smaller y
+// value are in, those with a larger y value are out" — the half-open
+// top-left rule.  Orientation comes from the command's area sign (a
+// sign that disagrees with the geometry draws nothing here; on SST-1
+// hardware it is an infinite rendering loop, so no client issues one),
+// and the parameters iterate from vertex A's truncated position — the
+// start values are taken there unless sub-pixel correction
+// (fbzColorPath[26]) has moved them to the centre of A's pixel.
 
 // Clamp/wrap of an accumulated 12.12 colour iterator (V2 p.40).
 V2_INLINE uint32_t v2_iter_rgba(int64_t it, bool clamp) {
@@ -961,22 +1025,26 @@ V2_INLINE uint32_t v2_iter_z(int64_t it, bool clamp) {
     return (uint32_t)(it >> 12) & 0xFFFFu;
 }
 
-// Clamped W byte for the ACU/fog inputs (2.30 iterator; V2 pp.40-41).
+// Clamped W byte for the ACU/fog inputs (V2 §5.17 pp.40-41): the integer
+// bits 39:32 of the 16.32 iterator, clamped to [0, $FF] with
+// fbzColorPath[28], else wrapped by the spec's formula on bits 47:32.
 V2_INLINE uint32_t v2_iter_w8(int64_t it, bool clamp) {
-    if (clamp) {
-        int64_t i = it >> 30;
-        if (i < 0)
-            return 0u;
-        return it >= (1ll << 30) ? 0xFFu : (uint32_t)((it >> 22) & 0xFFu);
-    }
-    return (uint32_t)((it >> 22) & 0xFFu);
+    int64_t i = it >> 30; // the integer part (16.32 bits 47:32, signed)
+    if (clamp)
+        return i < 0 ? 0u : (i > 255 ? 255u : (uint32_t)i);
+    uint32_t hi = (uint32_t)i & 0xFFFFu;
+    if (hi == 0xFFFFu)
+        return 0u;
+    if (hi == 0x0100u)
+        return 0xFFu;
+    return (uint32_t)i & 0xFFu;
 }
 
 // The texture chain for one pixel: TMU1 samples and combines first, its
 // output feeding TMU0's c_other (single-pass multitexture).
 V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_t *tgt, const voodoo2_tri_t *T,
                                            const int64_t *s_its, const int64_t *t_its, const int64_t *w_its,
-                                           bool skip_tmu1, const bool dbg) {
+                                           bool skip_tmu1, int32_t px, int32_t py, const bool dbg) {
     uint32_t chain = 0; // most-upstream c_other is zero
     for (int tmu = V2_RASTER_TMUS - 1; tmu >= 0; tmu--) {
         const v2_tmu_state_t *tm = &st->tmu[tmu];
@@ -989,7 +1057,7 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
             continue;
         uint32_t mode = tm->mode;
         uint32_t trex1 = tm->trex1;
-        if (trex1 & (1u << 18)) {
+        if (tm->send_config) {
             // "Send config": the TMU outputs its configuration word as
             // colour instead of texels — the only way software can ask
             // how many TMUs a board has (Glide's getTmuConfigData
@@ -1016,9 +1084,9 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
         // The sample point (s,t): the perspective divide, or the plain
         // 14.18 unscale.
         double s, t;
-        bool w_clamped = (mode & 8u) && w_it < 0; // tclampw
+        bool w_clamped = tm->tclampw && w_it < 0;
         double w = w_it ? (double)w_it : 1.0;
-        if (mode & 1u) { // perspective correct
+        if (tm->persp) { // perspective correct
             if (w_clamped) {
                 s = t = 0.0;
             } else {
@@ -1046,7 +1114,7 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
             magnify = false; // moot: bilin_min == bilin_mag
         } else {
             double s1, t1, s2, t2;
-            if (mode & 1u) {
+            if (tm->persp) {
                 if (w_clamped) {
                     s1 = t1 = s2 = t2 = 0.0;
                 } else {
@@ -1067,10 +1135,20 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
             double stepy = (s2 - s) * (s2 - s) + (t2 - t) * (t2 - t);
             double step2 = stepx > stepy ? stepx : stepy;
             lod4 = 0;
-            if (step2 > 1.0)
-                lod4 = (int32_t)(2.0 * log2(step2)); // 0.5*log2 in 4.2 units
+            if (step2 > 1.0) {
+                // floor(2*log2(step2)) — 0.5*log2 in 4.2 units — without
+                // log2: step2 = m * 2^e with 2m in [1, 2), so the value is
+                // 2(e - 1), plus one when 2*log2(2m) >= 1, i.e. 2m >= sqrt 2.
+                int e;
+                double m2 = 2.0 * frexp(step2, &e);
+                lod4 = 2 * (e - 1) + (m2 >= M_SQRT2 ? 1 : 0);
+            }
             lod4 += tm->lodbias;
-            magnify = lod4 <= tm->lodmin;
+            if (mode & 0x10u) // tloddither: + 0..3 in 4.2 (an average of 3/8, V2 p.80)
+                lod4 += v2_dither4[py & 3][px & 3] >> 2;
+            // tminfilter applies when LOD >= LODmin, tmagfilter below it
+            // (V2 p.80; the p.83 diagram's open end is at LODmin).
+            magnify = lod4 < tm->lodmin;
             lod4 = lod4 < tm->lodmin ? tm->lodmin : (lod4 > tm->lodmax ? tm->lodmax : lod4);
             if (dbg && tgt->xcheck && tm->lod_pinned) {
                 // The shortcut's claim, checked: the pinned level and the
@@ -1094,8 +1172,9 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
         uint32_t lr = (texel >> 16) & 0xFFu, lg = (texel >> 8) & 0xFFu, lb = texel & 0xFFu, lA = texel >> 24;
         uint32_t or_ = (chain >> 16) & 0xFFu, og = (chain >> 8) & 0xFFu, ob = chain & 0xFFu, oA = chain >> 24;
         uint32_t m_r, m_g, m_b, m_a;
-        uint32_t lodfrac = (uint32_t)(lod4 & 3u) << 6;
-        switch ((mode >> 14) & 7u) {
+        // The LOD fraction; lod_zerofrac (tLOD[23]) forces it to 0.
+        uint32_t lodfrac = (tm->tlod & (1u << 23)) ? 0u : (uint32_t)(lod4 & 3u) << 6;
+        switch (tm->tc_msel) {
         case 1:
             m_r = lr;
             m_g = lg;
@@ -1108,7 +1187,7 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
             m_r = m_g = m_b = lA;
             break;
         case 4:
-            m_r = m_g = m_b = 0xFFu; // detail factor: not modelled, full
+            m_r = m_g = m_b = 0xFFu; // detail factor (tDetail): not modelled, full — divergence list
             break;
         case 5:
             m_r = m_g = m_b = lodfrac;
@@ -1117,7 +1196,7 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
             m_r = m_g = m_b = 0;
             break;
         }
-        switch ((mode >> 23) & 7u) {
+        switch (tm->tca_msel) {
         case 1:
         case 3:
             m_a = lA;
@@ -1135,19 +1214,25 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
             m_a = 0;
             break;
         }
-        uint32_t tc_ctl = ((mode >> 12) & 3u) | (((mode >> 17) & 1u) << 2) | (((mode >> 20) & 1u) << 3);
-        uint32_t tca_ctl = ((mode >> 21) & 3u) | (((mode >> 26) & 1u) << 2) | (((mode >> 29) & 1u) << 3);
+        uint32_t tc_ctl = tm->tc_ctl, tca_ctl = tm->tca_ctl;
+        if ((mode & (1u << 30)) && (level & 1)) {
+            // Trilinear (textureMode[30]): the blend factor inverts on odd
+            // LOD levels — alpha_inv = !reverse_blend XOR (trilinear AND
+            // LODB[0]) on the p.82 combine diagram.
+            tc_ctl ^= 4u;
+            tca_ctl ^= 4u;
+        }
         uint32_t tc_add_r, tc_add_g, tc_add_b;
-        if ((mode >> 19) & 1u) {
+        if (tm->tc_add == 2u) {
             tc_add_r = tc_add_g = tc_add_b = lA; // tc_add_alocal
-        } else if ((mode >> 18) & 1u) {
+        } else if (tm->tc_add == 1u) {
             tc_add_r = lr;
             tc_add_g = lg;
             tc_add_b = lb; // tc_add_clocal
         } else {
             tc_add_r = tc_add_g = tc_add_b = 0;
         }
-        uint32_t tca_add = (((mode >> 28) & 1u) || ((mode >> 27) & 1u)) ? lA : 0u;
+        uint32_t tca_add = tm->tca_add ? lA : 0u;
         uint32_t rr = v2_combine(or_, lr, m_r, tc_ctl, tc_add_r);
         uint32_t rg = v2_combine(og, lg, m_g, tc_ctl, tc_add_g);
         uint32_t rb = v2_combine(ob, lb, m_b, tc_ctl, tc_add_b);
@@ -1158,24 +1243,25 @@ V2_INLINE uint32_t v2_texture_chain_full_t(const v2_draw_state_t *st, v2_target_
 }
 static uint32_t v2_texture_chain_full_plain(const v2_draw_state_t *st, v2_target_t *tgt, const voodoo2_tri_t *T,
                                             const int64_t *s_its, const int64_t *t_its, const int64_t *w_its,
-                                            bool skip_tmu1) {
-    return v2_texture_chain_full_t(st, tgt, T, s_its, t_its, w_its, skip_tmu1, false);
+                                            bool skip_tmu1, int32_t px, int32_t py) {
+    return v2_texture_chain_full_t(st, tgt, T, s_its, t_its, w_its, skip_tmu1, px, py, false);
 }
 static uint32_t v2_texture_chain_full_dbg(const v2_draw_state_t *st, v2_target_t *tgt, const voodoo2_tri_t *T,
                                           const int64_t *s_its, const int64_t *t_its, const int64_t *w_its,
-                                          bool skip_tmu1) {
-    return v2_texture_chain_full_t(st, tgt, T, s_its, t_its, w_its, skip_tmu1, true);
+                                          bool skip_tmu1, int32_t px, int32_t py) {
+    return v2_texture_chain_full_t(st, tgt, T, s_its, t_its, w_its, skip_tmu1, px, py, true);
 }
 
 // The texture chain for one pixel, with the dead-TMU shortcut — and,
 // under the cross-check (tgt->xcheck), the unshortened chain beside it.
 V2_INLINE uint32_t v2_texture_chain(const v2_draw_state_t *st, v2_target_t *tgt, const voodoo2_tri_t *T,
-                                    const int64_t *s_its, const int64_t *t_its, const int64_t *w_its, const bool dbg) {
+                                    const int64_t *s_its, const int64_t *t_its, const int64_t *w_its, int32_t px,
+                                    int32_t py, const bool dbg) {
     if (!dbg)
-        return v2_texture_chain_full_plain(st, tgt, T, s_its, t_its, w_its, st->skip_tmu1);
-    uint32_t chain = v2_texture_chain_full_dbg(st, tgt, T, s_its, t_its, w_its, st->skip_tmu1);
+        return v2_texture_chain_full_plain(st, tgt, T, s_its, t_its, w_its, st->skip_tmu1, px, py);
+    uint32_t chain = v2_texture_chain_full_dbg(st, tgt, T, s_its, t_its, w_its, st->skip_tmu1, px, py);
     if (tgt->xcheck && st->skip_tmu1) {
-        uint32_t full = v2_texture_chain_full_dbg(st, tgt, T, s_its, t_its, w_its, false);
+        uint32_t full = v2_texture_chain_full_dbg(st, tgt, T, s_its, t_its, w_its, false, px, py);
         if (full != chain)
             v2_xcheck_fail("texture chain (TMU1 skip)", chain, full);
     }
@@ -1232,7 +1318,11 @@ V2_INLINE void v2_sw_triangle_t(const v2_draw_state_t *st, v2_target_t *tgt, con
         {T->cx, T->cy, T->ax, T->ay}
     };
     // The three edge functions val_e(x,y) = dxe*(sy - ey1) - dye*(sx - ex0)
-    // with sx = x<<4, oriented by o: affine in the pixel coordinates,
+    // at the pixel centre, sx = (x<<4) + 8, sy = (y<<4) + 8 in 12.4
+    // (Glide 2.4 Programming Guide p.22: "(0.5, 0.5) represents the exact
+    // center of the first visible pixel"; p.38: pixels are rendered "if
+    // and only if their center lies within the triangle"), oriented by o:
+    // affine in the pixel coordinates,
     // so along a row each steps by -16*o*dye per pixel.  The inclusion
     // rule is on the sign: > 0 inside, < 0 outside, == 0 by top-left.
     int64_t e_dxe[3], e_dye[3], e_stepx[3];
@@ -1267,15 +1357,18 @@ V2_INLINE void v2_sw_triangle_t(const v2_draw_state_t *st, v2_target_t *tgt, con
     bool uses_tex = st->uses_tex || (dbg && tgt->xcheck); // the soak run computes everything
     bool y_flip = (st->fbz >> 17) & 1u;
     int32_t ax_i = T->ax >> 4, ay_i = T->ay >> 4;
+    uint32_t draw_buf = (st->fbz >> 14) & 3u; // fbzMode's draw buffer
+    if (draw_buf > 1u)
+        draw_buf = 0;
 
     for (int32_t y = y0; y < y1; y++) {
-        int32_t sy = y << 4;
+        int32_t sy = (y << 4) + 8;
         // Edge values at the row's first candidate pixel, closed form.
         int64_t ev[3];
         for (int e = 0; e < 3; e++)
-            ev[e] = o * (e_dxe[e] * (sy - ex[e][1]) - e_dye[e] * ((int64_t)(x0 << 4) - ex[e][0]));
+            ev[e] = o * (e_dxe[e] * (sy - ex[e][1]) - e_dye[e] * ((int64_t)(x0 << 4) + 8 - ex[e][0]));
         int32_t dy = y - ay_i;
-        int32_t py = y_flip ? (int32_t)st->screen_h - 1 - y : y;
+        int32_t py = y_flip ? (int32_t)st->y_sub - y : y;
         v2_iters_t it;
         bool in_run = false; // the row's inside pixels form ONE interval
         for (int32_t x = x0; x < x1; x++) {
@@ -1290,7 +1383,7 @@ V2_INLINE void v2_sw_triangle_t(const v2_draw_state_t *st, v2_target_t *tgt, con
                 // The reference test, pixel by pixel.
                 bool ref = true;
                 for (int e = 0; e < 3 && ref; e++) {
-                    int64_t val = e_dxe[e] * (sy - ex[e][1]) - e_dye[e] * ((int64_t)(x << 4) - ex[e][0]);
+                    int64_t val = e_dxe[e] * (sy - ex[e][1]) - e_dye[e] * ((int64_t)(x << 4) + 8 - ex[e][0]);
                     int64_t t = o * val;
                     if (t > 0)
                         continue;
@@ -1330,13 +1423,13 @@ V2_INLINE void v2_sw_triangle_t(const v2_draw_state_t *st, v2_target_t *tgt, con
             p.z16 = v2_iter_z(p.z_raw, clamp);
             p.w_raw = it.w;
             p.w8 = v2_iter_w8(p.w_raw, clamp);
-            p.have_tex = tex_on;
+            p.dst_buf = draw_buf;
             if (dbg)
                 tgt->watch_now = v2_watch_find(tgt, p.x, p.y) != NULL;
             // The chain runs only when the pipeline reads its output
             // (uses_tex) — or the watch wants to print it.
             p.tex_argb = (tex_on && (uses_tex || (dbg && tgt->watch_now)))
-                             ? v2_texture_chain(st, tgt, T, it.s, it.t, it.tw, dbg)
+                             ? v2_texture_chain(st, tgt, T, it.s, it.t, it.tw, p.x, p.y, dbg)
                              : 0u;
             if (dbg)
                 v2_pixel_pipe_dbg(st, tgt, &p);
@@ -1363,10 +1456,15 @@ V2_INLINE void v2_sw_fastfill_t(const v2_draw_state_t *st, v2_target_t *tgt, con
     uint32_t cb = st->color1 & 0xFFu;
     uint16_t za = (uint16_t)(st->zacolor & 0xFFFFu);
     for (int32_t y = y0; y < y1; y++) {
-        int32_t py = y_flip ? (int32_t)st->screen_h - 1 - y : y;
+        int32_t py = y_flip ? (int32_t)st->y_sub - y : y;
+        // The row's colour repeats with the dither period (x & 3): pack
+        // it four times, not once per pixel.
+        uint16_t pk[4];
+        for (int32_t k = 0; k < 4; k++)
+            pk[k] = v2_pack565(st, k, py, cr, cg, cb);
         for (int32_t x = x0; x < x1; x++) {
             if (fbz & 0x200u)
-                v2_fb_store(st, tgt, draw_buf, x, py, v2_pack565(st, x, py, cr, cg, cb), dbg);
+                v2_fb_store(st, tgt, draw_buf, x, py, pk[x & 3], dbg);
             if (fbz & 0x400u)
                 v2_fb_store(st, tgt, 3u, x, py, za, dbg);
         }
@@ -1389,12 +1487,16 @@ V2_INLINE void v2_lfb_pixel_t(const v2_draw_state_t *st, v2_target_t *tgt, const
     }
     // Pipeline-processed: the Y origin is fbzMode[17]'s, clipping
     // applies, and depth/alpha default to zaColor when the format
-    // carried none.
+    // carried none.  The clip rectangle is in the current origin's space
+    // — tested BEFORE the flip, as for triangles and FASTFILL: Glide's
+    // grSstOrigin "sets the y origin for all triangle operations, fast
+    // fill, and clipping rectangles", and its driver writes the clip
+    // registers unflipped.
     int32_t px = (int32_t)x, py = (int32_t)y;
-    if ((st->fbz >> 17) & 1u)
-        py = (int32_t)st->screen_h - 1 - py;
     if (px < st->clip_x0 || px >= st->clip_x1 || py < st->clip_y0 || py >= st->clip_y1)
         return;
+    if ((st->fbz >> 17) & 1u)
+        py = (int32_t)st->y_sub - py;
     v2_pix_t p;
     p.x = px;
     p.y = py;
@@ -1409,8 +1511,10 @@ V2_INLINE void v2_lfb_pixel_t(const v2_draw_state_t *st, v2_target_t *tgt, const
     uint16_t wsrc = (mode & 0x4000u) ? (uint16_t)(st->zacolor & 0xFFFFu) : (uint16_t)p.z16;
     p.w_raw = (int64_t)wsrc << 14;
     p.w8 = v2_iter_w8(p.w_raw, (st->fcp >> 28) & 1u);
+    // lfbMode[5:4] selects the buffer an LFB write goes to, pipeline or
+    // not (V2 §5.21 p.51); fbzMode's draw buffer is for triangles.
+    p.dst_buf = buffer > 1u ? 0u : buffer;
     p.tex_argb = 0;
-    p.have_tex = false;
     if (dbg)
         v2_pixel_pipe_dbg(st, tgt, &p);
     else
@@ -1425,12 +1529,21 @@ V2_INLINE void v2_lfb_pixel_t(const v2_draw_state_t *st, v2_target_t *tgt, const
 static void v2_blt_fill(v2_target_t *tgt, const v2_cmd_t *cmd) {
     uint32_t base = cmd->u.blt.base, x0 = cmd->u.blt.x0, y0 = cmd->u.blt.y0;
     uint16_t color = cmd->u.blt.color;
+    uint8_t le[2] = {(uint8_t)color, (uint8_t)(color >> 8)};
     for (uint32_t r = 0; r < cmd->u.blt.rows; r++) {
-        uint32_t addr = base + (y0 + r) * 4096u + x0 * 8u;
-        for (uint32_t i = 0; i < cmd->u.blt.units * 4u; i++) { // four 565 pixels per unit
+        uint32_t addr = (base + (y0 + r) * 4096u + x0 * 8u) & V2_FB_MASK;
+        uint32_t n = cmd->u.blt.units * 4u; // four 565 pixels per unit
+        if (addr + 2u * n <= V2_RASTER_FB_SIZE) {
+            // The common case: one contiguous run of 16-bit stores.
+            uint8_t *p = tgt->fb + addr;
+            for (uint32_t i = 0; i < n; i++)
+                memcpy(p + 2u * i, le, 2);
+            continue;
+        }
+        for (uint32_t i = 0; i < n; i++) { // a run that wraps the 4 MB framebuffer
             uint32_t a = (addr + i * 2u) & V2_FB_MASK;
-            tgt->fb[a] = (uint8_t)color;
-            tgt->fb[(a + 1u) & V2_FB_MASK] = (uint8_t)(color >> 8);
+            tgt->fb[a] = le[0];
+            tgt->fb[(a + 1u) & V2_FB_MASK] = le[1];
         }
     }
 }
@@ -1452,6 +1565,13 @@ V2_INLINE void v2_raster_execute_t(const v2_draw_state_t *st, v2_target_t *tgt, 
     case V2_CMD_LFB_PIXEL:
         v2_lfb_pixel_t(st, tgt, cmd, dbg);
         break;
+    case V2_CMD_LFB_SPAN:
+        for (uint32_t i = 0; i < cmd->u.span.n; i++) {
+            v2_cmd_t px;
+            v2_lfb_span_pixel(cmd, i, &px);
+            v2_lfb_pixel_t(st, tgt, &px, dbg);
+        }
+        break;
     case V2_CMD_FB_STORE16: {
         uint32_t at = v2_fb_addr(st, cmd->u.store.buffer, cmd->u.store.x, cmd->u.store.y);
         tgt->fb[at] = (uint8_t)cmd->u.store.px;
@@ -1459,8 +1579,10 @@ V2_INLINE void v2_raster_execute_t(const v2_draw_state_t *st, v2_target_t *tgt, 
         break;
     }
     case V2_CMD_TEX_WRITE:
-        for (uint32_t i = 0; i < cmd->u.tex.n; i++)
-            v2_tex_write(st, tgt, cmd->u.tex.off + 4u * i, cmd->u.tex.words[i]);
+        for (uint32_t i = 0; i < cmd->u.tex.n; i++) {
+            uint32_t dis = (i == 0 ? cmd->u.tex.dis_first : 0u) | (i + 1u == cmd->u.tex.n ? cmd->u.tex.dis_last : 0u);
+            v2_tex_write(st, tgt, cmd->u.tex.off + 4u * i, cmd->u.tex.words[i], dis);
+        }
         break;
     case V2_CMD_PALETTE:
         tgt->palette[cmd->u.pal.tmu][cmd->u.pal.index] = cmd->u.pal.rgb;
@@ -1737,6 +1859,7 @@ void v2_raster_gamma(v2_raster_t *r, const uint8_t lut[3][256]) {
         cmd.kind = V2_CMD_GPU_GAMMA;
         cmd.u.tex.off = chunk;
         cmd.u.tex.n = V2_TEX_WRITE_MAX_WORDS;
+        cmd.u.tex.dis_first = cmd.u.tex.dis_last = 0;
         memcpy(cmd.u.tex.words, bytes + chunk * 192u, 192u);
         v2_raster_submit(r, &cmd);
     }

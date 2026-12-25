@@ -136,7 +136,7 @@ int ndif_parse(const uint8_t *rfork, size_t rfork_len, ndif_map_t **out) {
         chunks[nc].sector = sector;
         chunks[nc].count = (next_sector > sector) ? (next_sector - sector) : 0;
         chunks[nc].type = type;
-        chunks[nc].offset = RD_BE32(e + 4) + data_offset;
+        chunks[nc].offset = (uint64_t)RD_BE32(e + 4) + data_offset;
         chunks[nc].length = RD_BE32(e + 8);
         nc++;
     }

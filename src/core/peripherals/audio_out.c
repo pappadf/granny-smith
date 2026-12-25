@@ -47,6 +47,7 @@ typedef struct audio_stream {
     bool have_capture; // a stopped capture is available for match
     bool rate_changed; // rate switched mid-capture (invalidates the capture)
     bool channels_changed; // stream re-opened with another channel count mid-capture (ditto)
+    bool truncated; // the capture buffer could not grow: recording stopped, the stream went on
     uint32_t cap_rate; // rate latched at capture start
     int cap_channels; // channels latched at capture start
     int16_t *samples; // interleaved samples (frames * channels)
@@ -112,7 +113,7 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
     if (!frames || nframes <= 0)
         return;
 
-    if (s.active && !s.channels_changed) {
+    if (s.active && !s.channels_changed && !s.truncated) {
         size_t add = (size_t)nframes * (size_t)s.cap_channels;
         if (s.nsamples + add > s.max_samples) {
             // Grow geometrically; start at ~1s of stereo audio
@@ -121,16 +122,20 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
             while (cap < want)
                 cap *= 2;
             int16_t *grown = (int16_t *)realloc(s.samples, cap * sizeof(int16_t));
-            if (!grown) {
-                LOG(0, "capture: out of memory at %zu samples, stopping", s.nsamples);
-                s.active = false;
-                return;
+            if (grown) {
+                s.samples = grown;
+                s.max_samples = cap;
+            } else {
+                // Keep what was recorded and the capture usable (stop and
+                // match report the truncation); the live stream goes on
+                LOG(0, "capture: out of memory at %zu samples, recording stopped", s.nsamples);
+                s.truncated = true;
             }
-            s.samples = grown;
-            s.max_samples = cap;
         }
-        memcpy(s.samples + s.nsamples, frames, add * sizeof(int16_t));
-        s.nsamples += add;
+        if (!s.truncated) {
+            memcpy(s.samples + s.nsamples, frames, add * sizeof(int16_t));
+            s.nsamples += add;
+        }
     }
 
     // The recorder places the push on its own timeline, volume and all
@@ -152,10 +157,6 @@ int audio_out_channels(void) {
 // WAV I/O (PCM int16 only)
 // ============================================================================
 
-// Appends a 32-bit little-endian value to a byte buffer
-// Appends a 16-bit little-endian value to a byte buffer
-// Reads a 32-bit little-endian value from a byte buffer
-// Reads a 16-bit little-endian value from a byte buffer
 // Writes an interleaved int16 sample buffer as a canonical 44-byte-header
 // PCM WAV file. Returns 0 on success, -1 on I/O error.
 //
@@ -214,6 +215,21 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
         return -1;
     }
 
+    // The file's length bounds every chunk: a size field is untrusted input,
+    // and on a 32-bit `long` (wasm32) a seek by a huge size goes backwards
+    if (fseek(f, 0, SEEK_END) != 0) {
+        snprintf(errbuf, errlen, "'%s': cannot seek", path);
+        fclose(f);
+        return -1;
+    }
+    long flen = ftell(f);
+    if (flen < 12 || fseek(f, 12, SEEK_SET) != 0) {
+        snprintf(errbuf, errlen, "'%s': cannot seek", path);
+        fclose(f);
+        return -1;
+    }
+    uint64_t pos = 12; // bytes read so far
+
     bool have_fmt = false;
     uint16_t fmt_channels = 0;
     uint32_t fmt_rate = 0;
@@ -225,7 +241,18 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
         uint8_t ch[8];
         if (fread(ch, 1, 8, f) != 8)
             break; // end of file
+        pos += 8;
         uint32_t size = RD_LE32(ch + 4);
+        if ((uint64_t)size > (uint64_t)flen - pos) {
+            snprintf(errbuf, errlen, "'%s': chunk size %u runs past the end of the file", path, size);
+            fclose(f);
+            free(data);
+            return -1;
+        }
+        // Chunks are word-aligned: an odd-sized one is followed by a pad byte
+        uint64_t skip = (uint64_t)size + (size & 1);
+        if (skip > (uint64_t)flen - pos)
+            skip = (uint64_t)flen - pos; // a pad byte missing at the very end
         if (memcmp(ch, "fmt ", 4) == 0 && size >= 16) {
             uint8_t fmt[16];
             if (fread(fmt, 1, 16, f) != 16)
@@ -241,10 +268,11 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
                 return -1;
             }
             have_fmt = true;
-            // Skip any fmt-chunk extension bytes
-            if (size > 16 && fseek(f, (long)(size - 16), SEEK_CUR) != 0)
+            // Skip any fmt-chunk extension bytes and the pad
+            if (skip > 16 && fseek(f, (long)(skip - 16), SEEK_CUR) != 0)
                 break;
         } else if (memcmp(ch, "data", 4) == 0) {
+            free(data); // a second data chunk replaces the first
             data = (uint8_t *)malloc(size ? size : 1);
             if (!data || fread(data, 1, size, f) != size) {
                 snprintf(errbuf, errlen, "'%s': truncated data chunk", path);
@@ -253,11 +281,14 @@ int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32
                 return -1;
             }
             data_bytes = size;
+            if (skip > size && fseek(f, (long)(skip - size), SEEK_CUR) != 0)
+                break;
         } else {
-            // Unknown chunk: skip payload (chunks are word-aligned)
-            if (fseek(f, (long)(size + (size & 1)), SEEK_CUR) != 0)
+            // Unknown chunk: skip payload and pad
+            if (fseek(f, (long)skip, SEEK_CUR) != 0)
                 break;
         }
+        pos += skip;
         if (have_fmt && data)
             break;
     }
@@ -300,6 +331,7 @@ bool audio_out_capture_start(void) {
     s.have_capture = false;
     s.rate_changed = false;
     s.channels_changed = false;
+    s.truncated = false;
     s.cap_rate = s.rate;
     s.cap_channels = s.channels ? s.channels : 1;
     s.active = true;
@@ -348,6 +380,8 @@ value_t audio_out_match_value(const char *golden_wav) {
         write_actual(golden_wav);
         return val_err("sound.match: sample rate changed mid-capture");
     }
+    if (s.truncated)
+        return val_err("sound.match: the capture was truncated (out of memory)");
     if (s.channels_changed) {
         write_actual(golden_wav);
         return val_err("sound.match: channel count changed mid-capture");

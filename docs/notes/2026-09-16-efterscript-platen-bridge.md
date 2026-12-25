@@ -1,5 +1,9 @@
 # EfterScript platen bridge — the emulated LaserWriter's PostScript path
 
+> **Historical note.** This is a dated investigation log, frozen when it was
+> written. File paths, line references and statements about the code describe
+> the tree at that time and are not kept current.
+
 *Dated investigation log; not reference. The reference is
 `docs/internals/core/network/laserwriter_job.md` and `laserwriter-session.md` §5.*
 

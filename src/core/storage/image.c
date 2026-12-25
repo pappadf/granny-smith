@@ -13,6 +13,7 @@
 
 #include "checkpoint.h"
 #include "format_registry.h"
+#include "gcr.h"
 #include "gs_assert.h"
 #include "image_capture.h"
 #include "image_internal.h"
@@ -113,6 +114,35 @@ bool image_path_is_open_writable(const char *path) {
     for (const image_t *im = g_open_writable; im; im = im->next_writable)
         if (strcmp(im->source_canon, canon) == 0 || strcmp(im->source_canon, path) == 0)
             return true;
+    return false;
+}
+
+// Whether `p` is `dir` or lies under it.
+static bool path_within(const char *p, const char *dir) {
+    if (!p || !dir)
+        return false;
+    size_t n = strlen(dir);
+    while (n > 1 && dir[n - 1] == '/')
+        n--;
+    return strncmp(p, dir, n) == 0 && (p[n] == '\0' || p[n] == '/' || (n == 1 && dir[0] == '/'));
+}
+
+bool image_path_holds_open_files(const char *path) {
+    if (!path || !*path)
+        return false;
+    char canon[PATH_MAX];
+    image_canonicalise(path, canon, sizeof(canon));
+    // The delta and journal only: losing them loses the guest's writes.  The
+    // base is held open (a host file descriptor), so the image keeps reading
+    // it wherever it is moved, or after it is removed, natively -- and OPFS
+    // refuses to move or remove an open file itself.  Removing an attached
+    // base is how a test shows a consolidated checkpoint restores without it.
+    for (const image_t *im = g_open_writable; im; im = im->next_writable) {
+        const char *files[] = {im->delta_path, im->journal_path};
+        for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+            if (path_within(files[i], canon) || path_within(files[i], path))
+                return true;
+    }
     return false;
 }
 
@@ -268,6 +298,7 @@ source_t *image_live_source(const char *key, int *err) {
 void image_close_clean(image_t *image) {
     if (!image)
         return;
+    image->scratch_instance = false; // closed to be reopened: its files stay
     if (image->storage) {
         storage_close_clean(image->storage);
         image->storage = NULL;
@@ -290,9 +321,12 @@ void image_close(image_t *image) {
     free(image->wrap_prefix);
     source_release(image->capture_src);
     image_capture_release(image->capture);
-    // Ghost (read-only) instances were placed in a scratch dir; remove their
-    // delta+journal so we don't leave clutter behind.
-    if (image->ghost_instance) {
+    // Ghost (read-only) instances, and writable ones created in the scratch
+    // root (no machine directory named one: nothing records the random id,
+    // so no later process could reopen them), go with the image rather
+    // than pile up as orphans.  A clean close (image_close_clean, which
+    // keeps an instance to reopen) leaves them.
+    if (image->ghost_instance || image->scratch_instance) {
         if (image->delta_path)
             unlink(image->delta_path);
         if (image->journal_path)
@@ -390,25 +424,57 @@ static int64_t tagged_read(source_t *s, uint64_t off, void *buf, size_t len) {
         return 0;
     if (len > size - off)
         len = (size_t)(size - off);
-    uint8_t block[STORAGE_MAX_BLOCK_SIZE];
+    // The sectors the request touches, their data and their tags read a run
+    // at a time (one read of each, not two per sector), then interleaved.
+    enum { RUN = 64 };
+    uint8_t *data = malloc((size_t)RUN * STORAGE_BLOCK_SIZE);
+    uint8_t *tags = malloc((size_t)RUN * (m->t ? m->t : 1));
+    if (!data || !tags) {
+        free(data);
+        free(tags);
+        return -ENOMEM;
+    }
     size_t done = 0;
+    int rc = 0;
     while (done < len) {
         uint64_t pos = off + done;
-        uint64_t sector = pos / unit;
-        uint32_t within = (uint32_t)(pos % unit);
-        // Assemble the sector's block: its tag, then its data.
-        memset(block, 0, m->t);
-        int rc = m->tags ? source_read_exact(m->tags, m->tags_at + sector * m->t, block, m->t) : 0;
+        uint64_t first = pos / unit;
+        uint64_t last = (off + len - 1) / unit;
+        uint64_t n = last - first + 1;
+        if (n > RUN)
+            n = RUN;
+        memset(tags, 0, (size_t)n * m->t);
+        rc = m->tags ? source_read_exact(m->tags, m->tags_at + first * m->t, tags, (size_t)n * m->t) : 0;
         if (!rc)
-            rc = source_read_exact(m->data, sector * STORAGE_BLOCK_SIZE, block + m->t, STORAGE_BLOCK_SIZE);
+            rc = source_read_exact(m->data, first * STORAGE_BLOCK_SIZE, data, (size_t)n * STORAGE_BLOCK_SIZE);
         if (rc)
-            return done ? (int64_t)done : rc;
-        size_t n = unit - within;
-        if (n > len - done)
-            n = len - done;
-        memcpy((uint8_t *)buf + done, block + within, n);
-        done += n;
+            break;
+        for (uint64_t i = 0; i < n && done < len; i++) {
+            uint64_t sector = first + i;
+            uint32_t within = (uint32_t)((off + done) - sector * unit);
+            while (within < unit && done < len) {
+                // The tag, then the data.
+                size_t k;
+                const uint8_t *from;
+                if (within < m->t) {
+                    from = tags + i * m->t + within;
+                    k = m->t - within;
+                } else {
+                    from = data + i * STORAGE_BLOCK_SIZE + (within - m->t);
+                    k = unit - within;
+                }
+                if (k > len - done)
+                    k = len - done;
+                memcpy((uint8_t *)buf + done, from, k);
+                done += k;
+                within += (uint32_t)k;
+            }
+        }
     }
+    free(data);
+    free(tags);
+    if (rc)
+        return done ? (int64_t)done : rc;
     return (int64_t)done;
 }
 
@@ -540,41 +606,80 @@ size_t disk_write_units(image_t *disk, uint64_t first, const uint8_t *buf, size_
     return count * disk->block_size;
 }
 
+// Sectors a tagged read or write moves per storage call.
+#define TAGGED_RUN_SECTORS 64
+
 // The data plane of a tagged image: whole 512-byte sectors at `offset`,
 // each the data half of its block.  A read past the end is blank media.
+// The blocks are read a run at a time and split in memory.
 static size_t tagged_read_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    uint8_t block[STORAGE_MAX_BLOCK_SIZE];
-    for (size_t done = 0; done < size; done += STORAGE_BLOCK_SIZE) {
+    uint64_t sectors = tagged_sectors(disk);
+    uint8_t *run = malloc((size_t)TAGGED_RUN_SECTORS * disk->block_size);
+    if (!run)
+        return 0;
+    size_t done = 0;
+    while (done < size) {
         uint64_t sector = (offset + done) / STORAGE_BLOCK_SIZE;
-        if (sector >= tagged_sectors(disk)) {
+        if (sector >= sectors) {
             memset(buf + done, 0, size - done);
             break;
         }
-        if (storage_read_block(disk->storage, sector * disk->block_size, block) != STATUS_OK) {
-            note_read_error(disk, offset + done, STORAGE_BLOCK_SIZE);
+        uint64_t n = (size - done) / STORAGE_BLOCK_SIZE;
+        if (n > TAGGED_RUN_SECTORS)
+            n = TAGGED_RUN_SECTORS;
+        if (n > sectors - sector)
+            n = sectors - sector;
+        if (n == 0)
+            break; // (callers move whole sectors)
+        if (storage_read_blocks(disk->storage, sector * disk->block_size, run, (size_t)n) != STATUS_OK) {
+            note_read_error(disk, offset + done, (size_t)n * STORAGE_BLOCK_SIZE);
+            free(run);
             return 0;
         }
-        memcpy(buf + done, block + disk->tag_bytes, STORAGE_BLOCK_SIZE);
+        for (uint64_t i = 0; i < n; i++)
+            memcpy(buf + done + i * STORAGE_BLOCK_SIZE, run + i * disk->block_size + disk->tag_bytes,
+                   STORAGE_BLOCK_SIZE);
+        done += (size_t)n * STORAGE_BLOCK_SIZE;
     }
+    free(run);
     return size;
 }
 
 // ...and its writes: each sector's data replaces the data half of its block,
-// whose tag stays as it was.  A write past the end is dropped.
+// whose tag stays as it was.  A write past the end is dropped.  The blocks
+// are read a run at a time, patched, and written back.
 static size_t tagged_write_data(image_t *disk, uint64_t offset, const uint8_t *buf, size_t size) {
-    uint8_t block[STORAGE_MAX_BLOCK_SIZE];
-    for (size_t done = 0; done < size; done += STORAGE_BLOCK_SIZE) {
+    uint64_t sectors = tagged_sectors(disk);
+    uint8_t *run = malloc((size_t)TAGGED_RUN_SECTORS * disk->block_size);
+    if (!run)
+        return 0;
+    size_t done = 0;
+    while (done < size) {
         uint64_t sector = (offset + done) / STORAGE_BLOCK_SIZE;
-        if (sector >= tagged_sectors(disk))
+        if (sector >= sectors)
             break;
-        uint64_t at = sector * disk->block_size;
-        if (storage_read_block(disk->storage, at, block) != STATUS_OK)
-            return done;
-        memcpy(block + disk->tag_bytes, buf + done, STORAGE_BLOCK_SIZE);
-        if (storage_write_block(disk->storage, at, block) != STATUS_OK)
-            return done;
+        uint64_t n = (size - done) / STORAGE_BLOCK_SIZE;
+        if (n > TAGGED_RUN_SECTORS)
+            n = TAGGED_RUN_SECTORS;
+        if (n > sectors - sector)
+            n = sectors - sector;
+        if (n == 0)
+            break; // (callers move whole sectors)
+        if (storage_read_blocks(disk->storage, sector * disk->block_size, run, (size_t)n) != STATUS_OK)
+            break;
+        uint64_t i = 0;
+        for (; i < n; i++) {
+            uint8_t *block = run + i * disk->block_size;
+            memcpy(block + disk->tag_bytes, buf + done + i * STORAGE_BLOCK_SIZE, STORAGE_BLOCK_SIZE);
+            if (storage_write_block(disk->storage, (sector + i) * disk->block_size, block) != STATUS_OK)
+                break;
+        }
+        done += (size_t)i * STORAGE_BLOCK_SIZE;
+        if (i < n)
+            break;
     }
-    return size;
+    free(run);
+    return done < size && (offset + done) / STORAGE_BLOCK_SIZE < sectors ? done : size;
 }
 
 // Scratch sidecars -- read-only deltas and blank-image deltas -- live under
@@ -622,7 +727,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     // does not decode -- its magic is unambiguous.  (DiskCopy 4.2 and
     // peeler's wrappers detect from content that a raw disk can also carry,
     // so their failure leaves the bytes as they are.)
-    if (u.failed_format && strcmp(u.failed_format, "moof") == 0) {
+    if (u.failed_format && (u.failed_flags & GS_FMT_IS_CAPTURE)) {
         snprintf(t_open_error, sizeof t_open_error, "a MOOF image that cannot be decoded (%s)",
                  u.failed_rc == -ENOTSUP ? "only 400K and 800K GCR disks are read; this is a 1.44 MB MFM or Twiggy disk"
                  : u.failed_rc == -EINVAL ? "it holds no readable Macintosh GCR sector"
@@ -633,8 +738,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         errno = frc == -ENOTSUP ? ENOTSUP : EINVAL;
         return NULL;
     }
-    if (u.failed_format && (strcmp(u.failed_format, "udif") == 0 || strcmp(u.failed_format, "ndif") == 0 ||
-                            strcmp(u.failed_format, "qcow2") == 0)) {
+    if (u.failed_format && (u.failed_flags & GS_FMT_FAILURE_IS_FATAL)) {
         bool qcow2 = strcmp(u.failed_format, "qcow2") == 0;
         snprintf(t_open_error, sizeof t_open_error, "a %s image that cannot be read in place (%s)",
                  strcmp(u.failed_format, "udif") == 0   ? "UDIF"
@@ -724,6 +828,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         char id[17];
         mint_random_hex_id(id);
         image->instance_path = str_printf("%s/%s", dir, id);
+        image->scratch_instance = strcmp(dir, image_scratch_dir()) == 0;
     } else {
         // A read-only mount's delta+journal are ghosts in the scratch root,
         // so they never land beside the media (a NULL path is caught below),
@@ -908,6 +1013,7 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
         char id[17];
         mint_random_hex_id(id);
         image->instance_path = str_printf("%s/%s", delta_dir, id);
+        image->scratch_instance = strcmp(delta_dir, image_scratch_dir()) == 0;
     }
     image->delta_path = image->instance_path ? str_printf("%s.delta", image->instance_path) : NULL;
     image->journal_path = image->instance_path ? str_printf("%s.journal", image->instance_path) : NULL;
@@ -1036,16 +1142,14 @@ size_t disk_write_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size
     GS_ASSERT((size % disk->block_size) == 0);
     uint64_t pre = wrap_bytes(disk);
     if (offset < pre) {
-        // A write into the wrapper's prefix (a partitioning tool rewriting
-        // the map) lands in the in-memory prefix only: the volume file is
-        // never given a partition map, and the prefix is rebuilt on reopen.
-        size_t n = pre - offset < size ? (size_t)(pre - offset) : size;
-        memcpy(disk->wrap_prefix + offset, buf, n);
-        LOG(1, "disk_write_data: %zu-byte write into the wrapper prefix at %llu kept in memory only", n,
+        // The wrapper's prefix (partition map and driver) is synthesised
+        // from the volume and rebuilt on every open, so a write into it (a
+        // partitioning tool rewriting the map) could not persist: it is
+        // refused, as a write-protected range.  The SCSI layer refuses it
+        // with DATA PROTECT before it gets here; this is the backstop.
+        LOG(1, "disk_write_data: %zu-byte write into the wrapper prefix at %llu refused", size,
             (unsigned long long)offset);
-        if (n == size)
-            return size;
-        return n + storage_write_range(disk, 0, buf + n, size - n);
+        return 0;
     }
     return storage_write_range(disk, offset - pre, buf, size);
 }
@@ -1068,9 +1172,17 @@ static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, 
     size_t transferred = 0;
     while (transferred < backed) {
         status_t rc = storage_write_block(disk->storage, disk->wrap_base + offset + transferred, buf + transferred);
-        GS_ASSERTF(rc == STATUS_OK, "storage_write_block failed (%d)", rc);
-        if (rc != STATUS_OK)
-            return transferred; // genuine in-bounds backing-store failure
+        // A refused write (the drive is being exported) or a host failure
+        // (the delta cannot grow) is the guest's write error to see -- a
+        // short count -- never a halt; only this function's own arithmetic
+        // can produce the other two.
+        GS_ASSERTF(rc != STATUS_E_INVAL && rc != STATUS_E_RANGE, "storage_write_block failed (%d)", rc);
+        if (rc != STATUS_OK) {
+            if (disk->write_errors++ == 0)
+                LOG(0, "%s: write at offset %llu failed (status %d); the guest sees a write error",
+                    disk->filename ? disk->filename : "image", (unsigned long long)(offset + transferred), rc);
+            return transferred;
+        }
         transferred += disk->block_size;
     }
     // Accepted the write; any portion past EOF was intentionally dropped.
@@ -1213,9 +1325,8 @@ static bool export_prepare_dc42(image_export_t *e, const image_t *image, char *e
         return false;
     }
     e->disk_format = (uint8_t)fmt;
-    // The source's (or a machine's) format byte, else the Mac's: $12 for a
-    // 400K disk, $22 for the rest.
-    e->format_byte = image->dc42_format_byte ? image->dc42_format_byte : (fmt == 0 ? 0x12 : 0x22);
+    // The source's (or a machine's) format byte, else the header default.
+    e->format_byte = image->dc42_format_byte ? image->dc42_format_byte : dc42_default_format_byte((uint8_t)fmt, false);
     if (image->dc42_name[0]) {
         memcpy(e->dc42_name, image->dc42_name, DC42_NAME_FIELD);
     } else {
@@ -1391,8 +1502,10 @@ static int image_export_run_dc42(image_export_t *e, FILE *f) {
     // One tag per sector; a sector the tag area does not reach gets zeros.
     uint32_t tag_sum = 0;
     uint8_t zero[64] = {0};
+    if (tag_bytes > sizeof zero)
+        return -EINVAL; // (tags are 12 or 20 bytes)
     for (uint32_t i = 0; tag_bytes && i < sectors; i++) {
-        const uint8_t *t = (i < e->tag_count && tag_bytes <= sizeof zero) ? e->tags + (size_t)i * tag_bytes : zero;
+        const uint8_t *t = i < e->tag_count ? e->tags + (size_t)i * tag_bytes : zero;
         if (i > 0) // the first sector's tag is not summed (as DiskCopy does)
             tag_sum = dc42_checksum(tag_sum, t, tag_bytes);
         if (fwrite(t, 1, tag_bytes, f) != tag_bytes)
@@ -1433,7 +1546,7 @@ static void export_moof_keep(const image_export_t *e, const uint8_t *data, const
         return; // every track re-encoded: still a faithful sector image
     uint32_t block = 0;
     for (int t = 0; t < 80; t++) {
-        int nsec = 12 - t / 16;
+        int nsec = gcr_zone_sectors(t);
         for (int s = 0; s < sides && block + (uint32_t)nsec <= sectors; s++, block += (uint32_t)nsec) {
             uint8_t *nib = NULL;
             image_capture_track(e->capture, t, s, &nib, sec);

@@ -29,19 +29,12 @@
 // register (e.g. $50F12008 and $50F12009 both hit iopRamData).
 // ============================================================================
 
-// Bus-byte offsets within the PIC's $2000-byte aperture (the
-// "$20 addressing-mode trick" used in the System ROM stripped).
-#define iopRamAddrH 0x00 // high byte of the 16-bit shared-RAM pointer
-#define iopRamAddr  0x01 // word view of the pointer (hi at $01, lo at $02)
-#define iopRamAddrL 0x02 // low byte of the shared-RAM pointer
-#define iopStatCtl  0x04 // status/control (R: status, W: command)
-#define iopRamData  0x08 // R/W at iopRamAddr; auto-increments if iopIncEnable
-
-// Peripheral-passthrough aperture (bypass-mode only).  Sixteen byte-wide
-// slots at +$20..+$3F that bypass the firmware and pass directly through
-// to the front-side device (Z8530 SCC / SWIM1).
-#define iopBypassBase 0x20
-#define iopBypassEnd  0x3F
+// The registers themselves are iopRamAddrH/L (the 16-bit shared-RAM
+// pointer), iopStatCtl (R: status, W: command), iopRamData (R/W at the
+// pointer, auto-incrementing if iopIncEnable) and the front-side device map
+// (bypass mode only), which pass directly through to the Z8530 SCC or the
+// SWIM.  iop.c decodes them from the PIC's register-select pins
+// (iop_select); the board wires those pins to address lines.
 
 // ============================================================================
 //  iopStatCtl bit shifts
@@ -53,7 +46,8 @@
 //     the 65C02 and clears immediately.
 //   - iopInt0Active / iopInt1Active are write-1-to-clear.
 //   - iopIncEnable is stored.
-//   - The bypass / passthrough bits are read-only on the host side.
+//   - The bypass and peripheral-interrupt bits are read-only on the host
+//     side (iop.c computes them from the PIC's state).
 // ============================================================================
 
 #define iopInBypassMode 0 // 1 = IOP is in bypass mode (mirrored from on-die $F030 bit 0)
@@ -74,35 +68,5 @@
 #define iopInt1ActiveBit   ((uint8_t)(1u << iopInt1Active))
 #define iopBypassIntReqBit ((uint8_t)(1u << iopBypassIntReq))
 #define iopSCCWrReqBit     ((uint8_t)(1u << iopSCCWrReq))
-
-// ============================================================================
-//  Named command bytes for iopStatCtl
-//
-// The IOP Manager writes these canonical values to iopStatCtl at various
-// boot / runtime points (firmware load, RUN release, interrupt ack, etc.).
-// ============================================================================
-
-// $06 — enable address-pointer auto-increment, keep IOP running
-#define setIopIncEnable ((uint8_t)(iopIncEnableBit | iopRunBit))
-
-// $04 — disable auto-increment, keep IOP running
-#define clrIopIncEnable ((uint8_t)(iopRunBit))
-
-// $16 — ack iopInt0Active, keep IOP running with auto-increment
-#define clrIopInt0 ((uint8_t)(iopInt0ActiveBit | iopRunBit | iopIncEnableBit))
-
-// $26 — ack iopInt1Active, keep IOP running with auto-increment
-#define clrIopInt1 ((uint8_t)(iopInt1ActiveBit | iopRunBit | iopIncEnableBit))
-
-// $0E — kick the IOP (host-side host-kick interrupt; bit 3 is edge-only)
-#define setIopGenInt ((uint8_t)(iopGenInterruptBit | iopRunBit | iopIncEnableBit))
-
-// $32 — hold IOP in reset, clear pending host ints, auto-increment on
-//       (used at the start of firmware load)
-#define resetIopRun ((uint8_t)(iopInt0ActiveBit | iopInt1ActiveBit | iopIncEnableBit))
-
-// $36 — release IOP from reset, clear pending host ints, auto-increment on
-//       (used at the end of firmware load)
-#define setIopRun ((uint8_t)(iopRunBit | iopInt0ActiveBit | iopInt1ActiveBit | iopIncEnableBit))
 
 #endif // IOP_REGS_H

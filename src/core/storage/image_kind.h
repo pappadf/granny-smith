@@ -29,6 +29,16 @@ typedef enum image_kind {
     IMAGE_KIND_COUNT
 } image_kind_t;
 
+// The kinds' wire names, indexed by image_kind_t: the one spelling, as an
+// initializer for a `const char *const [IMAGE_KIND_COUNT]` (image_kind_name
+// and the image node's `kind` enum both use it).
+#define IMAGE_KIND_NAME_LIST                                                                                           \
+    {[IMAGE_KIND_NONE] = "none",                                                                                       \
+     [IMAGE_KIND_FLOPPY] = "floppy",                                                                                   \
+     [IMAGE_KIND_HD] = "hd",                                                                                           \
+     [IMAGE_KIND_CD] = "cd",                                                                                           \
+     [IMAGE_KIND_PROFILE] = "profile"}
+
 // The floppy layout a medium's size implies, whatever kind it was opened as:
 // what a floppy drive presents it as until the guest lays another format
 // down.  IMAGE_LAYOUT_NONE for any size that is not a floppy's.

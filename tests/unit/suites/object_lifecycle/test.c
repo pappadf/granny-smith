@@ -378,6 +378,59 @@ TEST(test_meta_members) {
     object_delete(o);
 }
 
+// === Life-cycle walks reach collection entries ============================
+//
+// object_power_on_tree and object_reset_tree visit an object, the entries of
+// its collections and what hangs beneath them, then its attached children:
+// power_on used to skip the entries (DBG-035), so a Grand Central under the
+// TNT's pci_bridge[0] was never power-cycled.
+
+static int g_power_ons, g_resets;
+static void count_power_on(void *self) {
+    (void)self;
+    g_power_ons++;
+}
+static void count_reset(void *self) {
+    (void)self;
+    g_resets++;
+}
+static const object_life_t counting_life = {.power_on = count_power_on, .reset = count_reset};
+static const class_desc_t counted_class = {.name = "counted", .life = &counting_life};
+
+static struct object *g_slot;
+static struct object *slot_get(struct object *self, int i) {
+    (void)self;
+    return i == 0 ? g_slot : NULL;
+}
+static int slot_next(struct object *self, int prev) {
+    (void)self;
+    return prev < 0 ? 0 : -1;
+}
+static const collection_desc_t slot_entries = {
+    .name = "slots",
+    .doc = "Slots",
+    .entries_doc = "A slot",
+    .entry = &toy_class,
+    .by_index = {.get = slot_get, .next = slot_next}
+};
+
+TEST(test_life_walks_reach_collection_entries) {
+    struct object *top = object_new(&toy_class, NULL, "top");
+    struct object *bridge = object_collection_new(&slot_entries, NULL, "bridge");
+    object_attach(top, bridge);
+    g_slot = object_new(&toy_class, NULL, NULL);
+    // Something with a life hangs beneath the entry, not attached to top
+    int dummy = 0;
+    object_attach(g_slot, object_new(&counted_class, &dummy, "gc"));
+    g_power_ons = g_resets = 0;
+    object_power_on_tree(top, NULL, NULL);
+    ASSERT_EQ_INT(1, g_power_ons);
+    object_reset_tree(top, NULL, NULL);
+    ASSERT_EQ_INT(1, g_resets);
+    object_delete(g_slot);
+    object_delete(top);
+}
+
 int main(void) {
     RUN(test_destructor_runs_on_delete);
     RUN(test_cascade_post_order);
@@ -387,5 +440,6 @@ int main(void) {
     RUN(test_member_metadata);
     RUN(test_meta_label_category);
     RUN(test_meta_members);
+    RUN(test_life_walks_reach_collection_entries);
     return 0;
 }

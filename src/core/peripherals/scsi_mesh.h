@@ -38,7 +38,7 @@ typedef struct mesh {
     // struct scsi, scsi_5380_t, scsi_53c96_t and sym53c8xx_t use.
     //
     // This struct had NO pointers before the move, so tnt.c could save it with
-    // sizeof() and get away with it.  Adding the bus and the two callbacks is
+    // sizeof() and get away with it.  Adding the bus and the two pulses is
     // exactly what makes that unsafe -- it is how host addresses once got
     // into the 53C96's checkpoint -- so the bound is explicit from the start.
 

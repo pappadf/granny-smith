@@ -52,8 +52,9 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   partition must itself pass the bare-volume sniff. It is clipped to the file
   if the map claims more.
 
-It is called only on the SCSI hard-disk attach path (`system_media_open` in
-`system.c`):
+It is called on the SCSI hard-disk attach path (`system_media_open` in
+`system.c`), and by `files.identify` on its own private copy of the image (to
+number the volumes as an attached machine would see them):
 
 - **CD-ROM attaches are not wrapped.** The Apple CD-ROM driver reads bare HFS
   itself, and a CD presents 2048-byte blocks that a 512-byte map would
@@ -141,9 +142,10 @@ starts `wrap_base` bytes into the image's storage (0 for a bare volume, the
   keeps the storage's own size;
 - `files.export_raw` and checkpoints' consolidated data carry the file's
   shape: the bare volume, or the whole partitioned disk;
-- a write into the prefix (a partitioning tool rewriting the map) changes the
-  in-memory copy and is logged; it is not persisted, and the prefix is rebuilt
-  on the next open.
+- a write into the prefix (a partitioning tool rewriting the map) is refused:
+  the SCSI layer answers DATA PROTECT before it reaches the image, and
+  `disk_write_data` refuses one that gets there anyway (logged at level 1).
+  Such a write could not persist: the prefix is rebuilt on every open.
 
 **Checkpoints.** The wrapper's parameters are facts the attach recorded:
 `image_wrap_volume` sniffs the disk once, at attach, into an
@@ -219,9 +221,13 @@ pre-native drivers; ~1.9 KB (4 blocks).
   (read-modify-write). Each READ(10)/WRITE(10) goes through one of two SCSI
   APIs (below) and is retried up to 8 times on a busy bus or bad status (the
   first command after a reset reports a unit attention). Synchronous:
-  completes through IODone (or RTS for an immediate call).
-- **Control**: kill, verify, format, eject → no error (a preformatted,
-  non-removable disk); 21/22 → the driver's own drive icon; **65 (`accRun`)**
+  completes through IODone (or RTS for an immediate call). The DCE's
+  `dCtlPosition` is loaded before the drive is looked up, so a call for a
+  drive that is not ours (`nsDrvErr`) stores back the position it found.
+- **Control**: `killCode` (1) returns `noErr` by RTS, never through IODone,
+  as *Inside Macintosh* II requires of KillIO (nothing is ever in progress:
+  the driver is synchronous); verify, format, eject → no error (a
+  preformatted, non-removable disk); 21/22 → the driver's own drive icon; **65 (`accRun`)**
   → announce drives (below); anything else `controlErr`.
 - **Status**: 8 (drive status) → the drive's flag bytes and queue element;
   anything else `statusErr`.
@@ -234,10 +240,11 @@ completion routine, polled transfer, autosense off). Everywhere else it uses
 the original polled `_SCSIDispatch` calls (Get, Select, Cmd, Read/Write with
 an `scInc`/`scStop` TIB, Complete). Install decides once:
 
-- `_SCSIAtomic` (`$A089`) counts as present only when the ROM has separate
-  OS and Toolbox trap tables (`_InitGraf` and its 512-entry alias `$AA6E`
-  differ; on the Plus and SE an OS trap number aliases a Toolbox entry) and
-  its `_GetOSTrapAddress` is not `_Unimplemented`'s.
+- `_SCSIAtomic` (`$A089`) counts as present only when the ROM's Toolbox
+  trap table has more than 512 entries (`_InitGraf` and its 512-entry alias
+  `$AA6E` differ: equal on the Plus and SE, whose 128K ROM has separate OS
+  and Toolbox tables but a 512-entry Toolbox one, and where SCSI Manager 4.3
+  never exists) and its `_GetOSTrapAddress` is not `_Unimplemented`'s.
 - `SCSIGetVirtualIDInfo` (`$80`) turns the original-API SCSI ID into the
   device's `DeviceIdent` (bus, target, LUN), `SCSIBusInquiry` (`$03`) on that
   bus gives the `SCSIExecIOPB` size the bus wants (at least 176 bytes), and
@@ -326,9 +333,14 @@ fallback when the assembler is missing. The sniffs and sizing live in
   it (the RTC's `pram.boot_device`, `find{role = 'rtc'}[1].pram.boot_device`:
   `machine.board.amic.rtc` on the PDM boards).
 - The volume must be < 4 GB (the driver computes byte positions in 32 bits,
-  as the Device Manager does).
+  as the Device Manager does). `image_wrap_volume` and `image_wrap_apply`
+  refuse a larger one (`IMAGE_WRAP_MAX_VOLUME_BLOCKS`), and the attach fails
+  with a message saying so.
 - Up to 4 `Apple_HFS` partitions per disk (the wrapper makes one). A
   driverless disk with more than one `Apple_HFS` partition is not wrapped:
   showing only one would hide the others.
-- The prefix is not persisted: tools that rewrite the partition map (HD SC
-  Setup's "Update") see their change until the disk is reopened.
+- The prefix is synthesised and rebuilt on every open, so it is
+  write-protected: a SCSI WRITE that starts in it, or a FORMAT UNIT of a
+  wrapped disk, ends in CHECK CONDITION, DATA PROTECT / WRITE PROTECTED
+  (tools that rewrite the partition map, such as HD SC Setup's "Update",
+  are refused rather than told they succeeded).

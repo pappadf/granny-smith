@@ -20,6 +20,13 @@ int debug_break_and_trace(void) {
 
 void debug_note_pc(void) {}
 
+// No watchpoints in unit builds
+struct debug;
+bool debug_take_watch_hit(struct debug *debug) {
+    (void)debug;
+    return false;
+}
+
 // No breakpoints here, so no resume skip for a PC write to drop
 void debug_pc_written(uint32_t pc) {
     (void)pc;
@@ -73,10 +80,9 @@ void debug_irq_level_ppc(struct object *cpu, uint32_t level) {
 }
 
 // PPC flavour of the exception trace ring stub (ppc.c's exception entry).
-void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t srr0, uint32_t dar, uint32_t msr) {
+void exc_trace_record_ppc(uint32_t vector, uint32_t resume_pc, uint32_t dar, uint32_t msr) {
     (void)vector;
     (void)resume_pc;
-    (void)srr0;
     (void)dar;
     (void)msr;
 }
@@ -113,7 +119,11 @@ void debug_view_end(int prev) {
 #include "debug.h"
 // The `space` argument's values, which the member tables name.
 const char *const debug_space_values[] = {"logical", "physical", NULL};
-const arg_decl_t debug_frame_args[DEBUG_FRAME_NARGS] = {{.name = "addr"}, {.name = "count"}, {.name = "before"}};
+const arg_decl_t debug_frame_args[DEBUG_FRAME_NARGS] = {
+    {.name = "addr",   .kind = VK_INT, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Start address"     },
+    {.name = "count",  .kind = VK_INT, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Number of rows"    },
+    {.name = "before", .kind = VK_INT, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Rows before the PC"},
+};
 value_t debug_frame_build(const cpu_debug_if_t *dif, const char *who, int argc, const value_t *argv) {
     (void)dif;
     (void)who;

@@ -8,9 +8,10 @@
 // and culled by the walker's own code in rage128_raster.c — become
 // vertex-buffer entries under a pipeline key and a uniform block of the
 // snapshot's registers; the colour and Z buffers they render into live
-// on the GPU as SURFACES; textures become r32uint atlases of raw texels
-// converted from VRAM, cached by VRAM page generation; the 2D engine's
-// solid fills of a surface become GPU fills; and the vertical blank
+// on the GPU as SURFACES; textures become rg32uint atlases (each texel
+// converted and raw, for the colour key) read from VRAM, cached by VRAM
+// page generation; the 2D engine's solid fills of a surface become GPU
+// fills; and the vertical blank
 // presents the scanned-out surface through the display table onto an
 // overlay canvas.
 //
@@ -39,6 +40,7 @@
 #include "log.h"
 #include "platform_hooks.h"
 #include "rage128_gpu_protocol.h"
+#include "raster_float.h"
 #include "system.h"
 #include "mailbox/mailbox_ring.h"
 
@@ -46,7 +48,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 LOG_USE_CLASS(rage128);
 
@@ -153,7 +154,7 @@ struct r128_gpu {
     uint32_t draw_off;
     r128gpu_draw_hdr_t draw_hdr;
     uint32_t draw_uni[R128GPU_U_WORDS];
-    uint32_t draw_uni_ver; // uni_ver when it opened: equal, the uniforms are
+    uint32_t draw_uni_ver; // uni_ver when it opened: equal, the uniforms are unchanged
     // Textures.
     gtex_t *tex;
     // The entry a texture key last resolved to, by the key's hash: checked
@@ -705,48 +706,13 @@ static bool wants_engage(r128_gpu_t *g, const st_t *s) {
 // Textures
 // ============================================================
 
-static uint32_t tex_bits(uint32_t fmt) {
-    return r128_3d_texel_bits(fmt);
-}
-
-// Level `lev` of unit `u`: its VRAM/AGP byte base, size and dimensions.
+// Level `lev` of unit `u`: its VRAM/AGP byte base, size and dimensions,
+// from the per-map table the walker addresses texels by (r128_tex_levels).
 static void tex_level(const tex_unit_t *u, uint32_t lev, uint32_t *base, uint32_t *bytes, uint32_t *w, uint32_t *h) {
-    uint32_t lw = u->lpitch > lev ? u->lpitch - lev : 0, lh = u->lheight > lev ? u->lheight - lev : 0;
-    int32_t idx = (int32_t)(u->lsize - u->lmin) - (int32_t)lev;
-    if (idx < 0)
-        idx = 0;
-    if (idx > 10)
-        idx = 10;
-    *base = u->off[idx] & 0x3FFFFFFu;
-    *w = 1u << lw;
-    *h = 1u << lh;
-    *bytes = ((*w) * (*h) * tex_bits(u->fmt) + 7u) / 8u;
-}
-
-static uint32_t tex_mem(rage128_t *r, uint32_t addr, uint32_t bytes) {
-    if (!(addr & 0x2000000u)) {
-        if (addr + bytes > r->vram_size)
-            return 0;
-        uint32_t v = 0;
-        for (uint32_t i = 0; i < bytes; i++)
-            v |= (uint32_t)r->vram[addr + i] << (8u * i);
-        return v;
-    }
-    uint32_t w;
-    if (!r128_card_read(r, addr & ~3u, &w, 1))
-        return 0;
-    return (w >> (8u * (addr & 3u))) & (bytes >= 4 ? 0xFFFFFFFFu : ((1u << (8u * bytes)) - 1u));
-}
-
-// The raw texel at (tx, ty) of a level, as texel() in rage128_raster.c
-// reads it.
-static uint32_t tex_raw(rage128_t *r, uint32_t fmt, uint32_t base, uint32_t lw, uint32_t tx, uint32_t ty) {
-    uint32_t bits = tex_bits(fmt);
-    uint32_t bit = (ty * (1u << lw) + tx) * bits;
-    uint32_t v = bits ? tex_mem(r, base + bit / 8u, bits >= 8 ? bits / 8u : 1u) : 0;
-    if (bits == 4)
-        v = (v >> ((bit & 4u) ? 4 : 0)) & 0xFu;
-    return v;
+    *base = u->lev_base[lev];
+    *w = 1u << u->lev_lw[lev];
+    *h = 1u << u->lev_lh[lev];
+    *bytes = ((*w) * (*h) * u->bits + 7u) / 8u;
 }
 
 static uint64_t tex_hash(rage128_t *r, const tex_unit_t *u, uint32_t top) {
@@ -755,7 +721,7 @@ static uint64_t tex_hash(rage128_t *r, const tex_unit_t *u, uint32_t top) {
         uint32_t base, bytes, w, hh;
         tex_level(u, lev, &base, &bytes, &w, &hh);
         for (uint32_t a = 0; a < bytes; a += 4) {
-            h ^= tex_mem(r, base + a, bytes - a >= 4 ? 4 : bytes - a);
+            h ^= r128_tex_mem(r, base + a, bytes - a >= 4 ? 4 : bytes - a, false);
             h *= FNV1A64_PRIME;
         }
     }
@@ -768,7 +734,7 @@ static uint32_t tex_newest_gen(r128_gpu_t *g, const tex_unit_t *u, uint32_t top)
     for (uint32_t lev = 0; lev <= top; lev++) {
         uint32_t base, bytes, w, h;
         tex_level(u, lev, &base, &bytes, &w, &h);
-        if (base & 0x2000000u || !bytes)
+        if (base & R128_AGP_SPACE || !bytes)
             continue;
         for (uint32_t p = base >> R128GPU_PAGE_SHIFT; p <= ((base + bytes - 1u) >> R128GPU_PAGE_SHIFT) && p <= last;
              p++)
@@ -813,7 +779,7 @@ static bool tex_upload(r128_gpu_t *g, const tex_unit_t *u, uint32_t top, gtex_t 
     for (uint32_t lev = 0; lev <= top; lev++) {
         uint32_t base, bytes, w, h;
         tex_level(u, lev, &base, &bytes, &w, &h);
-        if (!(base & 0x2000000u))
+        if (!(base & R128_AGP_SPACE))
             r128_vram_access(r, base, bytes, false);
     }
     if (g->lost)
@@ -828,7 +794,6 @@ static bool tex_upload(r128_gpu_t *g, const tex_unit_t *u, uint32_t top, gtex_t 
     for (uint32_t lev = 0; lev <= top; lev++) {
         uint32_t base, bytes, w, h;
         tex_level(u, lev, &base, &bytes, &w, &h);
-        uint32_t lw = u->lpitch > lev ? u->lpitch - lev : 0;
         for (uint32_t y = 0; y < h; y += rows_per) {
             uint32_t n = h - y < rows_per ? h - y : rows_per;
             uint32_t at = reserve(g, R128GPU_R_TEX_UPLOAD, 8u + 16u + w * n * 8u);
@@ -845,7 +810,7 @@ static bool tex_upload(r128_gpu_t *g, const tex_unit_t *u, uint32_t top, gtex_t 
             // raw, for the colour key.
             for (uint32_t k = 0; k < n; k++)
                 for (uint32_t x = 0; x < w; x++) {
-                    uint32_t raw = tex_raw(r, u->fmt, base, lw, x, y + k);
+                    uint32_t raw = r128_tex_raw(r, u, lev, x, y + k, false);
                     *t++ = r128_3d_texel_argb(NULL, u->fmt, raw, true);
                     *t++ = raw;
                 }
@@ -867,7 +832,7 @@ static uint32_t tex_resolve(r128_gpu_t *g, const tex_unit_t *u) {
     for (uint32_t i = 0; i < 11; i++)
         offs[i] = i <= top ? u->off[i] & 0x3FFFFFFu : 0;
     for (uint32_t i = 0; i <= top; i++)
-        agp |= (offs[i] & 0x2000000u) != 0;
+        agp |= (offs[i] & R128_AGP_SPACE) != 0;
     gtex_t *e = NULL, *free_slot = NULL;
 #define TEX_KEY_MATCHES(t)                                                                                             \
     ((t)->id && (t)->fmt == u->fmt && (t)->lpitch == u->lpitch && (t)->lheight == u->lheight && (t)->top == top &&     \
@@ -1125,9 +1090,8 @@ bool r128_gpu_batch_begin(r128_gpu_t *g, st_t *s, uint32_t prim, const r128_vert
         if (isfinite(y) && y > ymax)
             ymax = y;
     }
-    int32_t need = (int32_t)ceil(ymax) + 1;
-    if (need > s->sc_b + 1)
-        need = s->sc_b + 1;
+    int32_t need = raster_f2i32(ceil(ymax)); // guest vertices: anything finite
+    need = need < s->sc_b ? need + 1 : s->sc_b + 1;
     const display_t *d = &g->r->display;
     if (wants_engage(g, s) && d->height && need < (int32_t)d->height)
         need = (int32_t)d->height; // a screen-shaped surface holds a screen
@@ -1136,9 +1100,21 @@ bool r128_gpu_batch_begin(r128_gpu_t *g, st_t *s, uint32_t prim, const r128_vert
     surf_t *bc = surf_get(g, s->dst_base, s->dst_stride, s->dst_bpp, s->dst_type, false, (uint32_t)need);
     surf_t *bd = NULL;
     if (bc && (key & R128GPU_PK_DEPTH)) {
+        // surf_get frees any surface of another geometry that overlaps
+        // the range it is asked for, and may reuse its slot: a lookup can
+        // invalidate the surface the previous one returned (colour and Z
+        // overlapping, as wrapped buffers on a 16 MB board can).  Each
+        // pointer is re-validated by its id after the other lookup.
+        uint32_t bc_id = bc->id;
         bd = surf_get(g, s->z_base, s->z_stride, 2, 0, true, bc->h);
-        if (bd && bd->h > bc->h)
+        if (bd && (bc->id != bc_id || bc == bd))
+            bc = NULL;
+        if (bc && bd && bd->h > bc->h) {
+            uint32_t bd_id = bd->id;
             bc = surf_get(g, s->dst_base, s->dst_stride, s->dst_bpp, s->dst_type, false, bd->h);
+            if (bc && (bd->id != bd_id || bc == bd))
+                bc = NULL;
+        }
         if (!bd || !bc || bd->w != bc->w || bd->h != bc->h) {
             g->n_fallback[FB_SIZE]++;
             return false;
@@ -1229,8 +1205,7 @@ static void put_vertex(float *o, const svtx_t *v) {
     o[17] = o[18] = o[19] = 0.0f;
 }
 
-void r128_gpu_tri(r128_gpu_t *g, const st_t *s, const svtx_t *a, const svtx_t *b, const svtx_t *c) {
-    (void)s;
+void r128_gpu_tri(r128_gpu_t *g, const svtx_t *a, const svtx_t *b, const svtx_t *c) {
     if (g->batch_empty || g->lost)
         return;
     if (!(g->draw_current && g->draw_open && g->draw_hdr.n_verts + 3u <= R128GPU_MAX_VERTS)) {
@@ -1244,7 +1219,7 @@ void r128_gpu_tri(r128_gpu_t *g, const st_t *s, const svtx_t *a, const svtx_t *b
     for (int i = 0; i < 3; i++) {
         put_vertex(o + i * R128GPU_VERTEX_FLOATS, vv[i]);
         double y = vv[i]->y;
-        int32_t yi = (int32_t)floor(y);
+        int32_t yi = raster_f2i32(floor(y));
         if (yi < g->by0)
             g->by0 = yi;
         if (yi > g->by1)
@@ -1254,8 +1229,7 @@ void r128_gpu_tri(r128_gpu_t *g, const st_t *s, const svtx_t *a, const svtx_t *b
     g->n_tris++;
 }
 
-void r128_gpu_batch_end(r128_gpu_t *g, const st_t *s) {
-    (void)s;
+void r128_gpu_batch_end(r128_gpu_t *g) {
     if (g->lost || g->batch_empty || g->by1 < g->by0)
         return;
     int32_t y0 = g->by0 < g->sc_y0 ? g->sc_y0 : g->by0;

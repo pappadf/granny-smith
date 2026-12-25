@@ -120,8 +120,10 @@ typedef struct ata_channel {
     int index; // channel number, for logs
 } ata_channel_t;
 
-// Build / destroy a channel (registers at their power-on values).
-void ata_channel_init(ata_channel_t *ch, int index);
+// Build / destroy a channel (registers at their power-on values).  False
+// when its sector buffer cannot be had (the channel is then unusable; free
+// it as usual).
+bool ata_channel_init(ata_channel_t *ch, int index);
 void ata_channel_free(ata_channel_t *ch);
 
 line_t *ata_irq(ata_channel_t *ch); // the interrupt output, active high (line.h)

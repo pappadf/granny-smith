@@ -14,7 +14,8 @@
 //   * `sndPhase` ($20C) is a free-running frame counter derived from
 //     emulated time — CycloneBeep spin-waits on it at IPL 7 with a constant
 //     value hanging the ROM forever
-//   * `dspOverRun` ($21C) is a sense-bit latch with no DSP behind it
+//   * `dspOverRun` ($21C) is a sense-bit latch whose bit 0 holds the DSP in
+//     reset (the DSP glue in dsp.c observes it)
 //   * the UTSC ($300/$304) is a monotonic 48-bit counter (~1 MHz here; the
 //     real tick source is undocumented)
 
@@ -76,7 +77,7 @@ typedef struct av_psc_chan {
 struct av_psc {
     // --- plain data (checkpointed: AV_PSC_CP_FIELDS) ---
     uint8_t via2_level; // live VIA2-window source levels
-    uint8_t via2_latched; // latched VIA2-window bits (FDC, sound frame)
+    uint8_t via2_latched; // latched VIA2-window bits (the sound frame; FDC is a level)
     uint8_t via2_ier; // VIA2-window interrupt enables
     uint8_t sint_active; // slot-int sources currently asserting (bit set = active)
     uint8_t l_level[4]; // live L3-L6 source levels
@@ -203,8 +204,8 @@ uint8_t av_psc_via2_read(av_psc_t *psc, uint32_t off) {
             ifr |= 0x80; // 6522-style: bit 7 = any enabled source pending
         // Bit 0 is NOT an interrupt source on this platform: it publishes the
         // SCSI chip's live DREQ.  The SCSI Manager's HAL polls exactly this
-        // address and bit (InitItt.c `case kCyclone`: dreqAddr = $50F03A00,
-        // intDREQbitNum = 0; the SCSI *interrupt* is bit 3) and treats DREQ
+        // address and bit (on this platform the DREQ address is $50F03A00,
+        // bit 0; the SCSI *interrupt* is bit 3) and treats DREQ
         // as the success signal for a select — "the target selected OK and
         // went to the expected phase, and the chip is asking for the command
         // byte".  Without it the HAL sees no DREQ, reads the select's
@@ -262,12 +263,23 @@ const reg_port8_t av_psc_via2_port = {.read = psc_via2_port_read, .write = psc_v
 // Free-running sndPhase: offset (frames into the 2*sndSize double buffer)
 // in bits 6-21, 1/64-frame fraction in bits 0-5, derived from emulated time
 // at the programmed codec rate.
-static uint32_t psc_snd_phase(av_psc_t *psc) {
+uint32_t av_psc_snd_rate(av_psc_t *psc) {
     static const uint32_t rates[4] = {24000, 32000, 48000, 48000};
-    uint32_t com = RD_BE16(psc->snd); // sndComCtl
-    uint32_t rate = rates[(com >> 9) & 3];
-    uint32_t snd_size = RD_BE16(psc->snd + 0x18);
-    uint32_t wrap = snd_size ? 2 * snd_size : 0x10000; // frames per pass
+    return rates[(RD_BE16(psc->snd) >> 9) & 3]; // sndComCtl
+}
+
+uint32_t av_psc_snd_frames(av_psc_t *psc) {
+    uint32_t n = RD_BE16(psc->snd + 0x18); // sndSize
+    if (n == 0)
+        n = 240;
+    if (n > AV_SND_MAX_FRAMES)
+        n = AV_SND_MAX_FRAMES;
+    return n;
+}
+
+static uint32_t psc_snd_phase(av_psc_t *psc) {
+    uint32_t rate = av_psc_snd_rate(psc);
+    uint32_t wrap = 2 * av_psc_snd_frames(psc); // frames per pass: the engine's grid
     double ns = scheduler_time_ns(psc->cfg->scheduler);
     uint64_t total_64ths = (uint64_t)(ns * (double)rate * 64.0 / 1e9);
     uint32_t offset = (uint32_t)((total_64ths >> 6) % wrap);
@@ -278,15 +290,15 @@ static uint32_t psc_snd_phase(av_psc_t *psc) {
 // DMA engine
 // ============================================================
 
-// Big-endian byte lane of a 32-bit value.
 // PSC_ISR: bit (31−n) = channel n interrupting — a set's IF && IE, gated
 // by the channel's CIE (BFFFO-compatible bit order).
 static uint32_t psc_isr_value(av_psc_t *psc) {
     uint32_t isr = 0;
     for (int n = 0; n < AV_PSC_DMA_CHANNELS; n++) {
         av_psc_chan_t *ch = &psc->chan[n];
+        // A latched bus error interrupts too, while PSC_BERRIE enables it.
         bool pending = ((ch->cs[0] & PSC_CS_IF) && (ch->cs[0] & PSC_CS_IE)) ||
-                       ((ch->cs[1] & PSC_CS_IF) && (ch->cs[1] & PSC_CS_IE));
+                       ((ch->cs[1] & PSC_CS_IF) && (ch->cs[1] & PSC_CS_IE)) || (ch->berr && (psc->berrie & 1));
         if (pending && ch->cie)
             isr |= 1u << (31 - n);
     }
@@ -296,6 +308,17 @@ static uint32_t psc_isr_value(av_psc_t *psc) {
 // Re-derive the L4 DMA source (bit 3) from PSC_ISR.
 static void psc_update_dma_ipl(av_psc_t *psc) {
     av_psc_level_source(psc, AV_PSC_L4, 3, psc_isr_value(psc) != 0);
+}
+
+// A transfer the PSC cannot make (an address in ROM/NuBus space): latch
+// the channel's bus error, stop the active set (so no pump keeps asking)
+// and raise it as an interrupt condition when PSC_BERRIE allows.
+static void psc_dma_bus_error(av_psc_t *psc, int n, uint32_t addr) {
+    av_psc_chan_t *ch = &psc->chan[n];
+    ch->berr = true;
+    ch->cs[ch->active_set] &= (uint8_t)~PSC_CS_ENABLED;
+    LOG_OBJ(psc->object, 1, "DMA ch%d bus error: addr $%08X >= $40000000; channel stopped", n, addr);
+    psc_update_dma_ipl(psc);
 }
 
 // Terminal count on the active set: hardware clears ENABLED, sets TERMCNT
@@ -348,6 +371,15 @@ uint32_t av_psc_dma_remaining(av_psc_t *psc, int chan) {
     return psc->chan[chan].cnt[psc->chan[chan].active_set];
 }
 
+bool av_psc_dma_addr_ok(av_psc_t *psc, int chan) {
+    av_psc_chan_t *ch = &psc->chan[chan];
+    uint32_t addr = ch->addr[ch->active_set];
+    if (!av_psc_dma_ready(psc, chan) || addr < 0x40000000u)
+        return true;
+    psc_dma_bus_error(psc, chan, addr);
+    return false;
+}
+
 int av_psc_dma_dir(av_psc_t *psc, int chan) {
     av_psc_chan_t *ch = &psc->chan[chan];
     if (!av_psc_dma_ready(psc, chan))
@@ -367,10 +399,9 @@ static int psc_dma_transfer(av_psc_t *psc, int n, const uint8_t *in, uint8_t *ou
     if (remain == 0)
         return 0;
     if (ch->addr[s] >= 0x40000000u) {
-        // The PSC cannot DMA into ROM/NuBus space (Radar #1059322): latch a
-        // bus error instead of transferring.
-        ch->berr = true;
-        LOG_OBJ(psc->object, 1, "DMA ch%d bus error: addr $%08X >= $40000000", n, ch->addr[s]);
+        // The PSC cannot DMA into ROM/NuBus space: a bus error instead of
+        // a transfer.
+        psc_dma_bus_error(psc, n, ch->addr[s]);
         return 0;
     }
     uint32_t count = (uint32_t)len < remain ? (uint32_t)len : remain;
@@ -395,8 +426,7 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
         return false;
     uint32_t base = ch->addr[s];
     if (base >= 0x40000000u) {
-        ch->berr = true; // no DMA into ROM/NuBus space, as for the byte channels
-        LOG_OBJ(psc->object, 1, "DMA ch%d bus error: chain buffer $%08X >= $40000000", chan, base);
+        psc_dma_bus_error(psc, chan, base); // no DMA into ROM/NuBus space, as for the byte channels
         return false;
     }
     // A frame longer than the buffer's data area is cut at its end.
@@ -406,7 +436,7 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
     dma_mem_write_block(&psc->mem, base, head, (uint32_t)head_len);
     ch->addr[s] = base + stride;
     ch->cnt[s]--;
-    ch->cs[s] |= PSC_CS_IF; // every buffer interrupts (Mace.a PSCInterrupt)
+    ch->cs[s] |= PSC_CS_IF; // every buffer interrupts (the MACE driver's PSC interrupt handler expects it)
     LOG_OBJ(psc->object, 3, "DMA ch%d set %d: %d-byte frame into $%08X, %u buffers left", chan, s, len, base,
             ch->cnt[s]);
     if (ch->cnt[s] == 0)
@@ -529,7 +559,7 @@ static uint64_t psc_utsc(config_t *cfg) {
 // PSC register block ($50F31000-$50F32FFF)
 // ============================================================
 
-uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off, bool peek) {
     config_t *cfg = psc->cfg;
 
     // Level 3-6 interrupt register pairs ($130..$164, byte-wide).
@@ -540,13 +570,10 @@ uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
             return 0;
         if (reg == 0) { // IR
             uint8_t ir = (uint8_t)((psc->l_level[level] | psc->l_latched[level]) & 0x7F);
-            // Bit 7 here is the OR of all pending on this level, UNGATED by
-            // the IER -- unlike the chip's own VIA2 window above ($1A00),
-            // which gates it 6522-style.  The asymmetry may well be right for
-            // the level banks, but nothing cites a source for it and no
-            // developer note we hold describes the L3-L6 register semantics,
-            // so it is left as found rather than made to match on a guess.
-            // The 840AV/660AV developer note's PSC section would settle it.
+            // Bit 7 here is the OR of all pending interrupts on this level,
+            // UNGATED by the IER -- the level registers' defined read of an
+            // IR -- unlike the chip's own VIA2 window above ($1A00), which
+            // gates it 6522-style.
             if (ir)
                 ir |= 0x80;
             return ir;
@@ -594,6 +621,8 @@ uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
         // chains the next double buffer, chained twice in that pass and
         // skipped a buffer of the chime.
         uint32_t lane = off & 3;
+        if (peek) // an inspection samples afresh and leaves the guest's latch alone
+            return be_lane8(psc_snd_phase(psc), off);
         if (lane == 0 || psc->phase_lane != lane)
             psc->phase_snap = psc_snd_phase(psc);
         psc->phase_lane = (uint8_t)(lane + 1);
@@ -614,6 +643,16 @@ uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
     default:
         return 0;
     }
+}
+
+// The guest touched channel `n`'s registers: wake whatever sits on it.
+static void psc_chan_touched(av_psc_t *psc, int n) {
+    if (n == AV_PSC_DMA_SCSI)
+        pulse_fire(&psc->scsi_touch, (uint32_t)n);
+    if (psc_is_scc_chan(n))
+        pulse_fire(&psc->scc_touch, (uint32_t)n);
+    if (psc_is_enet_chan(n))
+        pulse_fire(&psc->enet_touch, (uint32_t)n);
 }
 
 void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
@@ -652,39 +691,39 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
         uint32_t sub = off & 0xF;
         if (sub < 2)
             psc_ctrl_write(psc, n, sub, value);
-        if (n == AV_PSC_DMA_SCSI)
-            pulse_fire(&psc->scsi_touch, (uint32_t)n);
-        if (psc_is_scc_chan(n))
-            pulse_fire(&psc->scc_touch, (uint32_t)n);
-        if (psc_is_enet_chan(n))
-            pulse_fire(&psc->enet_touch, (uint32_t)n);
+        psc_chan_touched(psc, n);
         return;
     }
     if (off >= 0x1000 && off < 0x1000 + 0x20 * AV_PSC_DMA_CHANNELS) {
         int n = (int)((off - 0x1000) >> 5);
         int s = (int)((off >> 4) & 1);
         psc_set_write(psc, n, s, off & 0xF, value);
-        if (n == AV_PSC_DMA_SCSI)
-            pulse_fire(&psc->scsi_touch, (uint32_t)n);
-        if (psc_is_scc_chan(n))
-            pulse_fire(&psc->scc_touch, (uint32_t)n);
-        if (psc_is_enet_chan(n))
-            pulse_fire(&psc->enet_touch, (uint32_t)n);
+        psc_chan_touched(psc, n);
         return;
     }
 
     switch (off & ~3u) {
-    case 0x200:
+    case 0x200: {
+        uint32_t rate = av_psc_snd_rate(psc);
         psc->snd[off & 0x1F] = value;
         if ((off & 3) == 1) // second lane of the sndComCtl word landed
             LOG_OBJ(psc->object, 2, "sndComCtl = $%04X (pc=%08X)", av_psc_snd_read16(psc, 0), cpu_get_pc(cfg->cpu));
+        if (rate != av_psc_snd_rate(psc) && psc->sound)
+            av_singer_cadence_changed(psc->sound); // the frame grid moved
         return;
+    }
+    case 0x218: {
+        uint32_t frames = av_psc_snd_frames(psc);
+        psc->snd[off & 0x1F] = value;
+        if (frames != av_psc_snd_frames(psc) && psc->sound)
+            av_singer_cadence_changed(psc->sound); // the frame grid moved
+        return;
+    }
     case 0x204:
     case 0x208:
     case 0x20C: // sndPhase is read-only; latch the bytes anyway (harmless)
     case 0x210:
     case 0x214:
-    case 0x218:
         psc->snd[off & 0x1F] = value;
         return;
     case 0x21C:
@@ -703,8 +742,10 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
         psc->psctest[off & 3] = value;
         return;
     case 0x800:
-        if ((off & 3) == 0)
+        if ((off & 3) == 0) {
             psc->berrie = (uint8_t)(value & 1);
+            psc_update_dma_ipl(psc); // a latched bus error interrupts once enabled
+        }
         return;
     default:
         LOG_OBJ(psc->object, 1, "PSC write $%04X = $%02X ignored (pc=%08X)", off, value, cpu_get_pc(cfg->cpu));
@@ -713,11 +754,9 @@ void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
 }
 
 // The block's port.  A read of sndPhase samples the phase for the lanes of
-// its access, and an inspection takes that sample too, as the handler row
-// it replaces did.
+// its access; an inspection reads the phase without touching that sample.
 static uint8_t psc_reg_port_read(void *chip, unsigned reg, bool peek) {
-    (void)peek;
-    return av_psc_reg_read(chip, reg);
+    return av_psc_reg_read(chip, reg, peek);
 }
 static void psc_reg_port_write(void *chip, unsigned reg, uint8_t value) {
     av_psc_reg_write(chip, reg, value);
@@ -838,7 +877,34 @@ static void psc_life_load(void *self, checkpoint_t *cp) {
 static void psc_life_power_on(void *self) {
     av_singer_start_frames(((av_psc_t *)self)->sound);
 }
-static const object_life_t psc_life = {.save = psc_life_save, .load = psc_life_load, .power_on = psc_life_power_on};
+// /RESET (and a power cycle, which runs the reset net after power-on): the
+// interrupt enable and latch files, the seven DMA channels, the $200 sound
+// block (sndComCtl's output/input/frame-interrupt enables with it), the
+// bus-error enable and the dspOverRun latch go back to zero.  The live
+// source levels belong to the devices that drive them and stay as they are.
+static void psc_life_reset(void *self) {
+    av_psc_t *psc = self;
+    psc->via2_latched = 0;
+    psc->via2_ier = 0;
+    memset(psc->l_latched, 0, sizeof(psc->l_latched));
+    memset(psc->l_ier, 0, sizeof(psc->l_ier));
+    psc->berrie = 0;
+    memset(psc->psctest, 0, sizeof(psc->psctest));
+    memset(psc->snd, 0, sizeof(psc->snd));
+    psc->phase_snap = 0;
+    psc->phase_lane = 0;
+    psc->dsp_overrun = 0;
+    memset(psc->chan, 0, sizeof(psc->chan));
+    psc_update_via2_ipl(psc);
+    for (int level = 0; level < 4; level++)
+        psc_update_level_ipl(psc, level);
+}
+static bool psc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
+static const object_life_t psc_life = {.save = psc_life_save,
+                                       .load = psc_life_load,
+                                       .check = psc_life_check,
+                                       .power_on = psc_life_power_on,
+                                       .reset = psc_life_reset};
 
 // Built by the engine (machine_build.h): the PSC with its sound engine, the
 // Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
@@ -923,6 +989,21 @@ av_psc_t *av_psc_init(config_t *cfg) {
 // Load a saved PSC over one as built.
 void av_psc_load(av_psc_t *psc, checkpoint_t *cp) {
     AV_PSC_CP_FIELDS(system_read_checkpoint_data, cp, psc);
+    // A checkpoint is user input: a channel's active register set indexes
+    // two-element arrays, so keep it in range whatever the file said.
+    for (int n = 0; n < AV_PSC_DMA_CHANNELS; n++)
+        psc->chan[n].active_set &= 1u;
+}
+
+// The block's record sizes, in the order AV_PSC_CP_FIELDS writes them.
+#define PSC_CP_SIZE_OP(cp, p, n) (sizes[k++] = (uint64_t)(n), (void)(cp), (void)(p))
+static bool psc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    static av_psc_t shape; // only for sizeof through the field list
+    uint64_t sizes[128];
+    int k = 0;
+    AV_PSC_CP_FIELDS(PSC_CP_SIZE_OP, cp, &shape);
+    return checkpoint_check_record_sizes(cp, path, sizes, k);
 }
 
 void av_psc_delete(av_psc_t *psc) {

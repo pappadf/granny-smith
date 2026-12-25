@@ -37,7 +37,7 @@
 #define ENC_MATCH_MAX   273 // the longest match LZMA codes
 #define ENC_CHUNK_PACK  65536 // LZMA2: coded bytes per chunk at most
 #define ENC_CHUNK_RAW   (1u << 21) // LZMA2: decoded bytes per chunk at most
-#define ENC_SYMBOL_MAX  64 // more than one symbol can add to the coder (~50 bits at ~6 bits each)
+#define ENC_SYMBOL_MAX  64 // the most one symbol adds to the coder's output: at most 48 coded decisions, one byte each
 #define ENC_STORED_MAX  65536 // LZMA2: bytes per stored chunk at most
 #define ENC_PROPS       (3 + 9 * (0 + 5 * 2)) // lc 3, lp 0, pb 2
 #define ENC_CHECK_CRC64 0x04 // the xz check type written

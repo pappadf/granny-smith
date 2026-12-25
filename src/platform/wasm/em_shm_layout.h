@@ -67,7 +67,7 @@
 #define GS_ARING_W_WRITE     4 // producer (emulator) index, free-running: its only writer
 #define GS_ARING_W_READ      5 // consumer (worklet) index, free-running: its only writer
 #define GS_ARING_W_VOL       6 // 0..7, the latest producer volume
-#define GS_ARING_W_SILENT    7 // consecutive all-equal pushes (silence-aware depth trim)
+#define GS_ARING_W_SILENT    7 // consecutive all-equal frames pushed (silence-aware depth trim)
 #define GS_ARING_W_FILL_PM   8 // worklet -> producer: fill against target depth, per mille
 #define GS_ARING_W_PUSH_SEQ  9 // bumped per push: the worklet's quiet-stream detector
 #define GS_ARING_W_RESET_GEN 10 // producer: bump to ask the consumer to drop the backlog

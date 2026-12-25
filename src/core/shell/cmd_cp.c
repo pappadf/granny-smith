@@ -5,8 +5,15 @@
 // Recursive `cp` command built on the VFS.  Copying between any two
 // backends works because both source reads and destination writes go
 // through vfs_* — copying out of an auto-mounted image into OPFS or the
-// host filesystem is the primary use.  Destination is always the host
-// backend in v1 (image writes return -EROFS structurally).
+// host filesystem is the primary use.  The destination is written with host
+// stdio, so it is a host path (in the browser, the Emscripten filesystem:
+// /opfs, /tmp, …); a path inside an image is not writable.
+//
+// Safety rules: a file is never copied onto itself, a directory is never
+// copied into itself, a file's bytes go to a temporary name that is renamed
+// over the destination only once the copy (and its final flush) succeeded,
+// and the directory walk is depth-capped (it runs on the I/O worker, whose
+// stack is small).
 //
 // Fork handling: a file copied OUT of an image that carries a resource fork
 // and/or non-trivial Finder Info is materialised as an AppleDouble pair — the
@@ -31,6 +38,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+// Deepest directory nesting a recursive copy descends into.  Each level costs
+// one small frame (paths live on the heap), so this is far inside the I/O
+// worker's stack; it also stops a runaway walk through a self-containing tree.
+#define CP_MAX_DEPTH 256
 
 // Per-run counters so the final summary is useful at scale.
 struct cp_stats {
@@ -179,9 +191,72 @@ static int maybe_write_fork_sidecar(const char *src, const char *dst, struct cp_
     return 0;
 }
 
+// True when `a` and `b` name the same file: equal once normalised, or the
+// same host inode (a hard link, a symlink, or two spellings of one path).
+static bool same_file(const char *a, const char *b) {
+    char na[VFS_PATH_MAX], nb[VFS_PATH_MAX];
+    if (vfs_normalise_path(a, na, sizeof na) == 0 && vfs_normalise_path(b, nb, sizeof nb) == 0 && strcmp(na, nb) == 0)
+        return true;
+    struct stat sa, sb;
+    // Both must exist on the host; a path inside an image never aliases one
+    return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+// True when `inner` is `outer` or lies below it (lexically, after
+// normalisation).  Used to refuse copying a directory into itself.
+static bool path_within(const char *inner, const char *outer) {
+    char ni[VFS_PATH_MAX], no[VFS_PATH_MAX];
+    if (vfs_normalise_path(inner, ni, sizeof ni) < 0 || vfs_normalise_path(outer, no, sizeof no) < 0)
+        return false;
+    size_t n = strlen(no);
+    // The root contains everything; otherwise require a separator after the prefix
+    if (n == 1 && no[0] == '/')
+        return true;
+    return strncmp(ni, no, n) == 0 && (ni[n] == '\0' || ni[n] == '/');
+}
+
+// Build the temporary name a file's bytes are written to before the rename
+// onto `dst`: ".<basename>.cp-tmp" beside it.  False when it does not fit.
+static bool temp_name(const char *dst, char *out, size_t cap) {
+    const char *slash = strrchr(dst, '/');
+    int n = slash ? snprintf(out, cap, "%.*s/.%s.cp-tmp", (int)(slash - dst), dst, slash + 1)
+                  : snprintf(out, cap, ".%s.cp-tmp", dst);
+    return n >= 0 && (size_t)n < cap;
+}
+
+// Create `path` for writing.  On WasmFS a dangling cached inode from an
+// out-of-band OPFS removal makes "wb" fail with EIO even though the path is
+// recreatable — drop the stale entry and retry once.  Gated on EIO and never
+// applied to directories, so genuine failures (EISDIR, EACCES, quota) report
+// cleanly with the existing file intact.
+static FILE *create_for_write(const char *path) {
+    FILE *out = fopen(path, "wb");
+    if (!out && errno == EIO) {
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            remove(path);
+            out = fopen(path, "wb");
+        }
+    }
+    return out;
+}
+
 // Copy bytes from a single source file to a single destination path.
 // Returns 0 on success, a negative errno on failure.  Writes counters.
+// The bytes go to a temporary file renamed over `dst` on success, so a
+// failed copy leaves neither a partial file nor a damaged earlier `dst`.
 static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
+    // Opening `dst` for writing would truncate the source before a byte is read
+    if (same_file(src, dst)) {
+        snprintf(s->detail, sizeof(s->detail), "'%.140s' and '%.140s' are the same file", src, dst);
+        return -EINVAL;
+    }
+    char tmp[VFS_PATH_MAX];
+    if (!temp_name(dst, tmp, sizeof tmp)) {
+        snprintf(s->detail, sizeof(s->detail), "destination path too long: '%.250s'", dst);
+        return -ENAMETOOLONG;
+    }
+
     vfs_file_t *in = NULL;
     const vfs_backend_t *in_be = NULL;
     int rc = vfs_open(src, &in, &in_be);
@@ -190,19 +265,7 @@ static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
         return rc;
     }
 
-    FILE *out = fopen(dst, "wb");
-    if (!out && errno == EIO) {
-        // WasmFS stale-inode recovery: a dangling cached inode from an
-        // out-of-band OPFS removal makes "wb" fail with EIO even though the
-        // path is recreatable — drop the stale entry and retry once. Gated on
-        // EIO and never applied to directories, so genuine failures (EISDIR,
-        // EACCES, quota) report cleanly with the existing destination intact.
-        struct stat st;
-        if (stat(dst, &st) != 0 || !S_ISDIR(st.st_mode)) {
-            remove(dst);
-            out = fopen(dst, "wb");
-        }
-    }
+    FILE *out = create_for_write(tmp);
     if (!out) {
         int e = errno;
         snprintf(s->detail, sizeof(s->detail), "cannot create '%s': %s", dst, strerror(e));
@@ -224,16 +287,12 @@ static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
     vfs_stat_t st = {0};
     uint64_t total = vfs_stat(src, &st) == 0 ? st.size : 0;
     uint64_t off = 0;
+    rc = 0;
     for (;;) {
         if (io_check_cancelled()) {
-            // A cancelled copy leaves no partial destination behind.
-            fclose(out);
-            in_be->close(in);
-            remove(dst);
-            if (buf != small)
-                free(buf);
             snprintf(s->detail, sizeof(s->detail), "cancelled");
-            return -ECANCELED;
+            rc = -ECANCELED;
+            break;
         }
         size_t got = 0;
         rc = in_be->read(in, off, buf, chunk, &got);
@@ -242,12 +301,9 @@ static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
             // browser/OPFS issues can be told apart from image-read issues.
             snprintf(s->detail, sizeof(s->detail), "read error on '%s' at offset %llu: %s", src,
                      (unsigned long long)off, strerror(-rc));
-            fclose(out);
-            in_be->close(in);
-            if (buf != small)
-                free(buf);
-            return rc;
+            break;
         }
+        // End of file is a read that returns nothing (a short read is not)
         if (got == 0)
             break;
         // fwrite need not set errno on a short write, so clear it first: a
@@ -257,23 +313,41 @@ static int copy_file(const char *src, const char *dst, struct cp_stats *s) {
             int e = errno ? errno : EIO;
             snprintf(s->detail, sizeof(s->detail), "write error on '%s' at offset %llu: %s", dst,
                      (unsigned long long)off, strerror(e));
-            fclose(out);
-            in_be->close(in);
-            if (buf != small)
-                free(buf);
-            return e ? -e : -EIO;
+            rc = -e;
+            break;
         }
         off += got;
         io_report_progress(s->bytes_copied + off, s->files_copied == 0 ? total : 0);
-        if (got < chunk)
-            break;
         // Let the filesystem's proxy serve the guest between chunks.
         sched_yield();
     }
     if (buf != small)
         free(buf);
-    fclose(out);
     in_be->close(in);
+    // The final flush is where a full disk (or OPFS quota) shows up
+    errno = 0;
+    if (fclose(out) != 0 && rc == 0) {
+        int e = errno ? errno : EIO;
+        snprintf(s->detail, sizeof(s->detail), "write error on '%s' at close: %s", dst, strerror(e));
+        rc = -e;
+    }
+    if (rc == 0 && rename(tmp, dst) != 0) {
+        int e = errno ? errno : EIO;
+        // A stale WasmFS entry at `dst` can refuse the rename; clear it once
+        struct stat dst_st;
+        if (e == EIO && (stat(dst, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) && remove(dst) == 0 &&
+            rename(tmp, dst) == 0)
+            e = 0;
+        if (e) {
+            snprintf(s->detail, sizeof(s->detail), "cannot create '%s': %s", dst, strerror(e));
+            rc = -e;
+        }
+    }
+    if (rc < 0) {
+        // No partial destination is left behind, whatever stopped the copy
+        remove(tmp);
+        return rc;
+    }
     s->files_copied++;
     s->bytes_copied += off;
 
@@ -307,9 +381,75 @@ static void name_list_free(char **names, size_t n) {
     free(names);
 }
 
+// List the names in directory `src` (without "." and "..") into a fresh
+// list.  Collecting first and recursing after matters: some backends can't
+// tolerate interleaved readdir across nested opens.  A name holding a
+// separator is refused — an image or archive may hold anything, and such a
+// name would write outside the destination.  Kept out of line so the
+// recursion's frame does not carry a vfs_dirent_t.
+static __attribute__((noinline)) int list_dir_names(const char *src, char ***names, size_t *n, struct cp_stats *s) {
+    *names = NULL;
+    *n = 0;
+    size_t cap = 0;
+    vfs_dir_t *d = NULL;
+    const vfs_backend_t *be = NULL;
+    int rc = vfs_opendir(src, &d, &be);
+    if (rc < 0) {
+        snprintf(s->detail, sizeof(s->detail), "cannot open '%.250s': %s", src, strerror(-rc));
+        return rc;
+    }
+    vfs_dirent_t e;
+    int r;
+    while ((r = be->readdir(d, &e)) > 0) {
+        if (strcmp(e.name, ".") == 0 || strcmp(e.name, "..") == 0)
+            continue;
+        if (strchr(e.name, '/')) {
+            snprintf(s->detail, sizeof(s->detail), "refusing entry '%s' in '%s': not a single name", e.name, src);
+            r = -EINVAL;
+            break;
+        }
+        if (!name_list_push(names, n, &cap, e.name)) {
+            r = -ENOMEM;
+            break;
+        }
+    }
+    be->closedir(d);
+    if (r < 0) {
+        name_list_free(*names, *n);
+        *names = NULL;
+        *n = 0;
+        return r;
+    }
+    return 0;
+}
+
+static int copy_recursive(const char *src, const char *dst, struct cp_stats *s, int depth);
+
+// Copy every entry of the listed directory `src` into the directory `dst`.
+// Child paths are built in one heap buffer pair, so a level of the walk
+// costs a few dozen bytes of stack.
+static int copy_entries(const char *src, const char *dst, char **names, size_t n, struct cp_stats *s, int depth) {
+    char *sub_src = (char *)malloc(2 * VFS_PATH_MAX);
+    if (!sub_src)
+        return -ENOMEM;
+    char *sub_dst = sub_src + VFS_PATH_MAX;
+    int rc = 0;
+    for (size_t i = 0; i < n && rc == 0; i++) {
+        if (!path_join(sub_src, VFS_PATH_MAX, src, names[i]) || !path_join(sub_dst, VFS_PATH_MAX, dst, names[i])) {
+            snprintf(s->detail, sizeof(s->detail), "path too long below '%.250s'", src);
+            rc = -ENAMETOOLONG;
+            break;
+        }
+        rc = copy_recursive(sub_src, sub_dst, s, depth + 1);
+    }
+    free(sub_src);
+    return rc;
+}
+
 // Recursive copy.  src may be a file or a directory.  dst is the final
-// path to write (not a container).
-static int copy_recursive(const char *src, const char *dst, struct cp_stats *s) {
+// path to write (not a container).  `depth` counts the directory levels
+// already entered; past CP_MAX_DEPTH the walk stops with an error.
+static int copy_recursive(const char *src, const char *dst, struct cp_stats *s, int depth) {
     vfs_stat_t st = {0};
     int rc = vfs_stat(src, &st);
     if (rc < 0)
@@ -318,71 +458,48 @@ static int copy_recursive(const char *src, const char *dst, struct cp_stats *s) 
     if (!(st.mode & VFS_MODE_DIR))
         return copy_file(src, dst, s);
 
-    // Create dst as a directory (ignore "already exists").
-    rc = vfs_mkdir(dst);
-    if (rc < 0 && rc != -EEXIST)
-        return rc;
-    if (rc == 0)
-        s->dirs_created++;
+    if (depth >= CP_MAX_DEPTH) {
+        snprintf(s->detail, sizeof(s->detail), "'%.250s': directories nested more than %d levels deep", src,
+                 CP_MAX_DEPTH);
+        return -ELOOP;
+    }
 
-    vfs_dir_t *d = NULL;
-    const vfs_backend_t *be = NULL;
-    rc = vfs_opendir(src, &d, &be);
+    // List before creating dst, so a destination that is (unexpectedly)
+    // inside the source cannot appear in its own listing.
+    char **names = NULL;
+    size_t n = 0;
+    rc = list_dir_names(src, &names, &n, s);
     if (rc < 0)
         return rc;
 
-    // Collect entries first, then recurse — some backends can't tolerate
-    // interleaved readdir across nested opens.
-    char **names = NULL;
-    size_t n = 0, cap = 0;
-    vfs_dirent_t e;
-    int r;
-    while ((r = be->readdir(d, &e)) > 0) {
-        if (strcmp(e.name, ".") == 0 || strcmp(e.name, "..") == 0)
-            continue;
-        // A name is one component: an image or archive may hold anything,
-        // and a separator in one would write outside `dst`.
-        if (strchr(e.name, '/')) {
-            snprintf(s->detail, sizeof(s->detail), "refusing entry '%s' in '%s': not a single name", e.name, src);
-            rc = -EINVAL;
-            goto done;
-        }
-        if (!name_list_push(&names, &n, &cap, e.name)) {
-            rc = -ENOMEM;
-            goto done;
-        }
-    }
-    if (r < 0) {
-        rc = r;
-        goto done;
-    }
-    be->closedir(d);
-    d = NULL;
-
-    for (size_t i = 0; i < n; i++) {
-        char sub_src[VFS_PATH_MAX];
-        char sub_dst[VFS_PATH_MAX];
-        if (!path_join(sub_src, sizeof(sub_src), src, names[i]) ||
-            !path_join(sub_dst, sizeof(sub_dst), dst, names[i])) {
-            rc = -ENAMETOOLONG;
-            goto done;
-        }
-        rc = copy_recursive(sub_src, sub_dst, s);
-        if (rc < 0)
-            goto done;
-    }
-    rc = 0;
-done:
-    if (d)
-        be->closedir(d);
+    // Create dst as a directory (ignore "already exists").
+    rc = vfs_mkdir(dst);
+    if (rc == 0)
+        s->dirs_created++;
+    if (rc == -EEXIST)
+        rc = 0;
+    if (rc == 0)
+        rc = copy_entries(src, dst, names, n, s, depth);
     name_list_free(names, n);
     return rc;
+}
+
+// Refuse a directory copy whose destination lies inside its source: the walk
+// would copy its own output.  Fills the error buffer; true when refused.
+static bool refuse_into_itself(const char *src, const char *dst, char *err_buf, size_t err_cap) {
+    if (!path_within(dst, src))
+        return false;
+    if (err_buf && err_cap)
+        snprintf(err_buf, err_cap, "cp: cannot copy '%.200s' into itself ('%.200s')", src, dst);
+    return true;
 }
 
 int shell_cp_contents(const char *src, const char *dst, uint64_t *files, uint64_t *bytes, char *err_buf,
                       size_t err_cap) {
     if (err_buf && err_cap)
         err_buf[0] = '\0';
+    if (refuse_into_itself(src, dst, err_buf, err_cap))
+        return -EINVAL;
     // The writes are plain host calls: a relative destination is made
     // absolute against the current directory, as the source's reads are.
     char dst_abs[VFS_PATH_MAX];
@@ -390,42 +507,16 @@ int shell_cp_contents(const char *src, const char *dst, uint64_t *files, uint64_
         dst = dst_abs;
     struct cp_stats s = {0};
     // Descend: `src` may be an image or archive file, whose root is listed.
-    vfs_dir_t *d = NULL;
-    const vfs_backend_t *be = NULL;
-    int rc = vfs_opendir(src, &d, &be);
-    if (rc < 0) {
-        if (err_buf && err_cap)
-            snprintf(err_buf, err_cap, "cannot open '%s': %s", src, strerror(-rc));
-        return rc;
-    }
     char **names = NULL;
-    size_t n = 0, cap = 0;
-    vfs_dirent_t e;
-    int r;
-    while ((r = be->readdir(d, &e)) > 0) {
-        if (strcmp(e.name, ".") == 0 || strcmp(e.name, "..") == 0)
-            continue;
-        if (!name_list_push(&names, &n, &cap, e.name)) {
-            r = -ENOMEM;
-            break;
-        }
+    size_t n = 0;
+    int rc = list_dir_names(src, &names, &n, &s);
+    if (rc == 0) {
+        rc = vfs_mkdir(dst);
+        if (rc == -EEXIST)
+            rc = 0;
     }
-    be->closedir(d);
-    rc = r < 0 ? r : 0;
-    rc = rc == 0 ? vfs_mkdir(dst) : rc;
-    if (rc == -EEXIST)
-        rc = 0;
-    for (size_t i = 0; i < n && rc == 0; i++) {
-        if (strchr(names[i], '/')) {
-            snprintf(s.detail, sizeof(s.detail), "refusing entry '%s': not a single name", names[i]);
-            rc = -EINVAL;
-            break;
-        }
-        char sub_src[VFS_PATH_MAX], sub_dst[VFS_PATH_MAX];
-        path_join(sub_src, sizeof(sub_src), src, names[i]);
-        path_join(sub_dst, sizeof(sub_dst), dst, names[i]);
-        rc = copy_recursive(sub_src, sub_dst, &s);
-    }
+    if (rc == 0)
+        rc = copy_entries(src, dst, names, n, &s, 0);
     name_list_free(names, n);
     if (files)
         *files = s.files_copied;
@@ -472,12 +563,17 @@ int shell_cp_to_host(const char *src, const char *dst, bool recursive, char *err
     if (vfs_stat(dst, &dst_st) == 0 && (dst_st.mode & VFS_MODE_DIR)) {
         char base[256];
         path_basename(src, base, sizeof(base));
-        if (base[0])
-            path_join(final_dst, sizeof(final_dst), dst, base);
+        if (base[0] && !path_join(final_dst, sizeof(final_dst), dst, base)) {
+            if (err_buf && err_cap)
+                snprintf(err_buf, err_cap, "cp: destination path too long");
+            return -ENAMETOOLONG;
+        }
     }
+    if ((src_st.mode & VFS_MODE_DIR) && refuse_into_itself(src, final_dst, err_buf, err_cap))
+        return -EINVAL;
 
     struct cp_stats s = {0};
-    rc = copy_recursive(src, final_dst, &s);
+    rc = copy_recursive(src, final_dst, &s, 0);
     if (rc < 0) {
         if (err_buf && err_cap) {
             if (s.detail[0])

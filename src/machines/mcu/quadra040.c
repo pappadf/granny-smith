@@ -46,17 +46,15 @@ LOG_USE_CLASS(mcu_board);
 // Construction
 // ============================================================
 
-// The bridge's block: the YANCC / Kiwi register file and the log-once bitmap
-// that guards it (the board re-derives the error request).
+// The bridge's block: the YANCC / Kiwi register file (the board re-derives
+// the error request; the log-once bitmap is logging state, not the chip's).
 static void part_save_yancc(void *obj, checkpoint_t *cp) {
     yancc_t *y = obj;
     CP_ARRAY(system_write_checkpoint_data, cp, y->regs);
-    CP_FIELD(system_write_checkpoint_data, cp, y->touched);
 }
 static void part_load_yancc(void *obj, checkpoint_t *cp) {
     yancc_t *y = obj;
     CP_ARRAY(system_read_checkpoint_data, cp, y->regs);
-    CP_FIELD(system_read_checkpoint_data, cp, y->touched);
 }
 // The bridge is on the NuBus /RESET: its register file clears, and an error
 // request pending at reset no longer holds level 7.
@@ -273,9 +271,7 @@ void quadra040_board_init(quadra040_t *q, config_t *cfg, const m68k_board_desc_t
     q->common = common;
     q->mac_prom = mac_prom;
     q->map_ram = map_ram;
-    for (int i = 0; i < 7; i++)
-        q->slot_pin[i] = (line_t){.level = true, .idle = true};
-    q->slot_irq = (line_t){.level = true, .idle = true};
+    slot_irq_init(&q->slot);
     // The island's table; the devices on it are bound when the family
     // connects them.  The 256 KiB island at $50000000: the published map
     // repeats it through $53FFFFFF, and the mirror mask folds accesses.
@@ -297,9 +293,7 @@ void quadra040_board_loaded(quadra040_t *q, bool armed) {
     m68k_board_overlay_loaded(&q->overlay, armed);
     if (!armed)
         q->map_ram(q);
-    for (int i = 0; i < 7; i++)
-        line_restore(&q->slot_pin[i], !(q->slot_pa_mask & (1u << i)));
-    line_restore(&q->slot_irq, q->slot_pa_mask == 0);
+    slot_irq_loaded(&q->slot);
 }
 
 // Built-in video interrupt -> VIA2 PA6 (active-low) through the /SLOTIRQ
@@ -360,10 +354,8 @@ void quadra040_connect(quadra040_t *q, struct object *machine, const m68k_board_
     line_connect(dafb_irq(q->dafb), quadra040_dafb_irq, q, NULL);
     if (q->yancc)
         line_connect(&q->yancc->err, quadra040_yancc_irq, q, NULL);
-    for (int i = 0; i < 7; i++)
-        via_connect_pin(&q->slot_pin[i], q->core.via2, 0, i);
-    via_connect_ctl(&q->slot_irq, q->core.via2, 0, 0);
-    q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot_pa_mask};
+    slot_irq_connect(&q->slot, q->core.via2);
+    q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot.mask};
     consistency_add_check(cfg, slot_irq_consistent, &q->slot_check, "/SLOTIRQ mask vs VIA2 port A");
 }
 
@@ -439,12 +431,7 @@ static void quadra040_vbl(void *rx, uint32_t word) {
 // (video = PA6, SONIC = PA0, NuBus slots A-E = PA1-PA5).
 
 void quadra040_slot_irq_source(quadra040_t *q, int pa_bit, bool active) {
-    if (pa_bit < 0 || pa_bit > 6)
-        return;
-    uint8_t bit = (uint8_t)(1u << pa_bit);
-    q->slot_pa_mask = active ? (q->slot_pa_mask | bit) : (q->slot_pa_mask & (uint8_t)~bit);
-    line_set(&q->slot_pin[pa_bit], !active); // active-low line
-    line_set(&q->slot_irq, q->slot_pa_mask == 0); // /SLOTIRQ = OR of sources
+    slot_irq_source(&q->slot, pa_bit, active);
 }
 
 // The receiver of the NuBus slots' /NMRQ lines (card_slots_connect_irq): a
@@ -461,17 +448,14 @@ static void quadra040_nubus_slot_irq(void *board, int slot, bool active) {
 void quadra040_via1_pa(void *board, uint8_t output, uint8_t changed) {
     (void)changed;
     quadra040_t *q = board;
-    floppy_set_sel_signal(q->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(q->floppy, output);
     // No overlay bit here: the overlay is access-triggered.
 }
 
 void quadra040_via1_pb(void *board, uint8_t output, uint8_t changed) {
     (void)changed;
     quadra040_t *q = board;
-    // Bits 4-5: ADB state lines (ST0/ST1) -> the ADB controller; the
-    // ST-transition filter and its port-B shadow live in adb.c.
-    adb_port_b_output(q->adb, output);
-    rtc_via1_pb_output(q->core.rtc, output);
+    m68k_board_via1_adb_rtc(q->adb, q->core.rtc, output);
 }
 
 void quadra040_scsi96_irq(void *board, bool active) {
@@ -483,7 +467,7 @@ void quadra040_scsi96_irq(void *board, bool active) {
 // ============================================================
 
 // --- Ethernet MAC-address PROM ($08000) ---
-// The Apple presentation the SONIC driver consumes (SonicEnet.a @GetAddr):
+// The presentation Apple's SONIC driver consumes:
 // bytes 0-5 hold the station address with each byte BIT-REVERSED (the
 // driver's NormAddr undoes it), and the XOR of all eight bytes must equal
 // $FF (checksum probed before the address is trusted).  The eight bytes
@@ -504,10 +488,10 @@ static void quadra040_prom_write(void *board, unsigned reg, uint8_t value) {
 static const reg_port8_t quadra040_prom_port = {.read = quadra040_prom_read, .write = quadra040_prom_write};
 
 // --- SONIC ($0A000; 16-bit registers on 4-byte spacing) ---
-// The register value rides the LOW half of the 32-bit slot (current MAME
-// maps it the same way); the engine byte-decomposes wider accesses, so reads
-// serve bytes 2-3 of each slot and a write COMMITS when byte 3 lands (the
-// Quadra driver/tests use 32-bit accesses throughout -- SonicEqu.a SONIC32).
+// The register value rides the LOW half of the 32-bit slot; the engine
+// byte-decomposes wider accesses, so reads serve bytes 2-3 of each slot and a
+// write COMMITS when byte 3 lands (the Quadra driver and tests use 32-bit
+// accesses throughout).
 // Bytes 0-1 read as zero and their writes are ignored.
 
 static uint8_t quadra040_sonic_read(void *board, unsigned reg, bool peek) {

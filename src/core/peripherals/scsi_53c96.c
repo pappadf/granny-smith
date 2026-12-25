@@ -55,10 +55,14 @@ LOG_EVENT_EX(ncr96_ev_op_end, ncr53c96, 3, "op_end", LOG_END, (.doc = "The inter
 // extension: the counter is flatly two bytes, "Writing a zero to this register
 // sets a maximum transfer count of 65536 bytes".
 //
-// This file used to declare R_CONFIG4 0xD ("53C96 only") and R_TC_HIGH 0xE
-// ("24-bit count extension (Config 2 feature)").  Both describe the later
-// NCR/Emulex FAS216 family, not the part Apple shipped -- the Quadra 900
-// developer note names it: "two NCR 53C96 ICs".
+// Config 4 ($0D) and the counter-high / chip-ID register ($0E) exist only on
+// the fast variant, the NCR 53CF96-2, which is the Power Macintosh 8100's
+// fast internal-bus controller; the plain NCR 53C96 (the Quadras' "two NCR
+// 53C96 ICs") and the AMD Am53C96 inside Curio have no registers there.  This
+// model is the plain part on every board, the 8100's fast bus included, so it
+// answers $0E with 0 -- right for the plain parts, and what makes Apple's
+// driver, which detects the CF96-2 by its chip ID, treat the 8100's fast
+// controller as one of them.
 //
 // 0x0F is real and unmodelled: NCR calls it "Reserve FIFO byte (refer to
 // Config 2 Bit 7)", the AMD datasheet calls the same register DALREG, the Data
@@ -118,6 +122,10 @@ struct scsi_53c96 {
     uint32_t xfer_residual; // bytes held back in the FIFO at INT time (odd = 1)
     uint8_t xfer_int_done; // completion INT already posted for this transfer
     uint8_t msg_skip; // ATN message bytes of a DMA select still to come through the aperture
+    // Locked after a hard reset or Reset Chip until a NOP is written: the
+    // reset command still sits at the top of the command FIFO (ch. 2, "Chip
+    // Reset"), and other commands are not executed
+    bool locked;
 
     // ---- not saved: construction parameters and wiring ----
     struct scheduler *sched;
@@ -158,6 +166,7 @@ static void pdma_out_byte(scsi_53c96_t *c, uint8_t value);
 static void push_data_out(scsi_53c96_t *c, uint8_t value);
 static uint8_t pdma_in_byte(scsi_53c96_t *c);
 static uint8_t pdma_in_peek(const scsi_53c96_t *c, unsigned n);
+static void pdma_finish(scsi_53c96_t *c);
 
 // Drive the INT output (and Status bit 7 mirror).
 static void set_int(scsi_53c96_t *c, bool active) {
@@ -254,8 +263,12 @@ static uint8_t fifo_pop(scsi_53c96_t *c) {
     return v;
 }
 
-// Chip reset: same effect as hardware reset (ch. 5).  Time-out, transfer
-// count, destination ID, and clock conversion survive per ch. 4.
+// Chip reset: same effect as hardware reset (ch. 2 "Chip Reset", ch. 4).
+// Config 1's mode bits, Config 2 and Config 3 clear; Config 1's My Bus ID
+// (bits 2-0) "is not changed by any reset" (Config 1 register description,
+// data manual p. 33); the clock conversion factor returns to 2, the
+// synchronous period to 5; time-out, transfer count and destination ID
+// survive.  The chip then stays locked until a NOP is written.
 static void chip_reset(scsi_53c96_t *c) {
     fifo_flush(c);
     c->status = 0;
@@ -263,9 +276,11 @@ static void chip_reset(scsi_53c96_t *c) {
     c->seq_step = 0;
     c->sync_period = 5; // defaults to 5 after reset (write addr 06)
     c->sync_offset = 0; // cleared by reset (write addr 07)
-    c->config1 &= 0x07; // My Bus ID survives? [U] — keep the ID bits, clear modes
+    c->config1 &= 0x07; // My Bus ID survives every reset; the mode bits clear
     c->config2 = 0;
     c->config3 = 0;
+    c->clock_conv = 2; // reset value of the clock conversion factor
+    c->locked = true; // until a NOP
     c->sel_enabled = false;
     c->xfer_mode = XFER_IDLE;
     if (c->bus)
@@ -301,8 +316,16 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
         }
     }
 
+    // After a reset the chip executes nothing but a NOP (which unlocks it) and
+    // another Reset Chip
+    if (c->locked && code != 0x00 && code != 0x02) {
+        LOG_OBJ(scsi_bus_controller_object(c->bus), 1, "53C96 command $%02X ignored: chip locked until a NOP", cmd);
+        return;
+    }
+
     switch (code) {
     case 0x00: // NOP
+        c->locked = false;
         if (dma) {
             c->xfer_counter = c->xfer_count; // DMA NOP loads the counter
             c->status &= (uint8_t)~ST_TC; // loading clears terminal count
@@ -367,7 +390,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
             post_interrupt(c, IR_FUNC_COMPLETE | IR_BUS_SERVICE);
             break;
         }
-        // CDB from the FIFO; run_cmd dispatches on the full CDB and moves
+        // CDB from the FIFO; scsi_run_cmd dispatches on the full CDB and moves
         // the bus out of COMMAND phase.
         while (byte_fifo_count(&c->fifo) > 0 && scsi_get_bus_phase(c->bus) == scsi_command)
             scsi_push_data_out_byte(c->bus, fifo_pop(c));
@@ -430,10 +453,14 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
                     // the counted bytes through the aperture — each aperture
                     // read decrements the counter, exactly as a real DACK
                     // does on the DMA-side of the chip's FIFO.  DRQ is
-                    // asserted (Terminal Count is reported up front because
-                    // the count is latched and the FIFO is ready) so the
-                    // ROM's polled drain loop, which checks TC BEFORE its
-                    // MOVE.W drain, proceeds.  The completion interrupt is
+                    // asserted, and Terminal Count is reported up front: the
+                    // ROM's polled drain loop checks TC BEFORE its MOVE.W
+                    // drain and the model has no DREQ timing.  The manual sets
+                    // TC only when the counter reaches zero (Status bit 4);
+                    // reporting it late on the bus-master boards stalled the
+                    // PDM's Mac OS 8.1 CD boot (MacTest Pro), whose driver
+                    // waits on it before the AMIC moves the data, so the early
+                    // bit stays on every board -- a known deviation.  The completion interrupt is
                     // posted from pdma_in_byte when the counter reaches the
                     // FIFO residual: the 53C96 reserves the trailing odd byte
                     // in its FIFO, so for an odd-length transfer the completion
@@ -469,6 +496,10 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
                     // it off the count before writing it.
                     while (byte_fifo_count(&c->fifo) > 0 && scsi_get_bus_phase(c->bus) == scsi_data_out)
                         push_data_out(c, fifo_pop(c));
+                    // A preload that was the whole payload ends the transfer
+                    // here: no aperture write will come to finish it
+                    if (scsi_get_bus_phase(c->bus) != scsi_data_out)
+                        pdma_finish(c);
                 } else {
                     while (byte_fifo_count(&c->fifo) > 0 && scsi_get_bus_phase(c->bus) == scsi_data_out)
                         push_data_out(c, fifo_pop(c));
@@ -706,8 +737,9 @@ void scsi_53c96_delete(scsi_53c96_t *c) {
     if (!c)
         return;
     // Drop everything the scheduler still holds for this object before any
-    // of it is torn down.
-    scheduler_forget_source(c->sched, c);
+    // of it is torn down (a unit-test chip has no scheduler).
+    if (c->sched)
+        scheduler_forget_source(c->sched, c);
     // Any time-out this chip armed is queued on the BUS now, so it must be
     // cancelled through the bus: an event outliving its source is the class of
     // bug this destructor exists to avoid.
@@ -825,6 +857,7 @@ static uint8_t pdma_in_byte(scsi_53c96_t *c) {
         }
         c->counter_live = 0;
         c->xfer_counter = 0;
+        c->status |= ST_TC; // the counter has reached zero
         scsi_external_data_in_complete(c->bus);
         refresh_phase(c);
         c->xfer_mode = XFER_IDLE;

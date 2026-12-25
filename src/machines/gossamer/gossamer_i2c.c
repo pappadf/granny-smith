@@ -68,7 +68,7 @@ static const dimm_type_t k_dimm_types[] = {
     {256, 2, 12, 10}, // 2 x 128 MB (128-Mbit parts)
     {128, 2, 12, 9 }, // 2 x 64 MB (64-Mbit x8)
     {64,  1, 12, 9 }, // 1 x 64 MB
-    {32,  1, 12, 8 }, // 1 x 32 MB (64-Mbit x16)
+    {32,  1, 12, 8 }, // 1 x 32 MB (reported as x8 parts, like the others: spd[13])
 };
 
 // Bytes per side of a geometry: 2^(rows+cols) locations x 4 banks x 8 bytes.
@@ -161,7 +161,7 @@ static void build_spd(uint8_t *spd, const gos_dimm_t *d) {
 // their SPD bytes, the TDA7433 at unity, the PERCH EEPROM image.
 static void gos_i2c_init(gos_i2c_t *bus, config_t *cfg) {
     carve_dimms(bus, cfg);
-    bus->ptr = 0;
+    memset(bus->ptr, 0, sizeof(bus->ptr));
     for (unsigned k = 0; k < GOS_DIMMS; k++) {
         gos_dimm_t *d = bus->dimm[k];
         memset(d->spd, 0, sizeof(d->spd));
@@ -216,6 +216,15 @@ static const uint8_t *eeprom_at(const gos_i2c_t *bus, uint8_t addr8) {
     return NULL;
 }
 
+// The address counter of the EEPROM an 8-bit address names (the DIMMs in
+// slot order, then the PERCH card); call only for an address eeprom_at answers.
+static uint8_t *eeprom_ptr(gos_i2c_t *bus, uint8_t addr8) {
+    uint8_t a = addr8 & 0xFEu;
+    if (a >= SPD_ADDR0 && a < SPD_ADDR0 + 2u * GOS_DIMMS)
+        return &bus->ptr[(a - SPD_ADDR0) >> 1];
+    return &bus->ptr[GOS_DIMMS];
+}
+
 int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max) {
     gos_i2c_t *bus = (gos_i2c_t *)ctx;
     const uint8_t *rom = eeprom_at(bus, addr8);
@@ -223,8 +232,9 @@ int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *o
         LOG(3, "read $%02X: no device (NAK)", addr8);
         return -1;
     }
+    uint8_t *ptr = eeprom_ptr(bus, addr8);
     if (has_sub)
-        bus->ptr = sub;
+        *ptr = sub;
     // An EEPROM streams sequentially from its pointer (wrapping at 256)
     // for as long as the master keeps clocking; the host stops the Cuda
     // transfer once it has its count.  Serve as much as the reply buffer
@@ -232,20 +242,30 @@ int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *o
     // treats a short reply as a missing card.
     int n = max < GOS_SPD_SIZE ? max : GOS_SPD_SIZE;
     for (int i = 0; i < n; i++)
-        out[i] = rom[(uint8_t)(bus->ptr + i)];
-    LOG(3, "read $%02X sub $%02X -> $%02X $%02X $%02X $%02X", addr8, bus->ptr, out[0], n > 1 ? out[1] : 0,
-        n > 2 ? out[2] : 0, n > 3 ? out[3] : 0);
+        out[i] = rom[(uint8_t)(*ptr + i)];
+    if (n > 0)
+        LOG(3, "read $%02X sub $%02X -> $%02X $%02X $%02X $%02X", addr8, *ptr, out[0], n > 1 ? out[1] : 0,
+            n > 2 ? out[2] : 0, n > 3 ? out[3] : 0);
+    *ptr = (uint8_t)(*ptr + n); // the counter advances with every byte clocked out
     return n;
 }
 
 bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     gos_i2c_t *bus = (gos_i2c_t *)ctx;
     if ((addr8 & 0xFEu) == TDA7433_ADDR) {
-        if (len >= 2 && (data[0] & 7u) < sizeof(bus->tda7433->reg))
-            bus->tda7433->reg[data[0] & 7u] = data[1];
-        if (len >= 2)
-            LOG(3, "TDA7433 reg %u = $%02X%s", data[0] & 7u, data[1], len > 2 ? " (+more)" : "");
-        else
+        // Subaddress bits 0-2 select the register; bit 4 set makes the
+        // following data bytes auto-increment through the file.
+        bool autoinc = (data[0] & 0x10u) != 0;
+        for (int i = 1; i < len; i++) {
+            unsigned reg = (data[0] + (autoinc ? (unsigned)(i - 1) : 0u)) & 7u;
+            bus->tda7433->reg[reg] = data[i];
+            LOG(3, "TDA7433 reg %u = $%02X", reg, data[i]);
+            if (!autoinc && len > 2) {
+                LOG(3, "TDA7433: %d more bytes without auto-increment dropped", len - 2);
+                break;
+            }
+        }
+        if (len < 2)
             LOG(3, "TDA7433 write (%d bytes)", len);
         return true;
     }
@@ -258,7 +278,7 @@ bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     // boot program's lone write — $E2 into register 3 of device $A0 at ROM
     // $FFF03334 — lands here and changes nothing.
     if (len >= 1)
-        bus->ptr = data[0];
+        *eeprom_ptr(bus, addr8) = data[0];
     LOG(1, "write $%02X sub $%02X (%d data bytes ignored: write-protected)", addr8, len >= 1 ? data[0] : 0,
         len > 1 ? len - 1 : 0);
     return true;
@@ -346,7 +366,7 @@ static const class_desc_t gos_tda7433_class = {
     .doc = "The TDA7433 audio processor between the codec and the speaker",
 };
 
-// The bus's byte pointer.
+// The EEPROMs' address counters.
 static void i2c_life_save(void *self, checkpoint_t *cp) {
     CP_FIELD(system_write_checkpoint_data, cp, ((gos_i2c_t *)self)->ptr);
 }

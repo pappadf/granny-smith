@@ -91,11 +91,11 @@ functions it contains. The split, from the developer note's chip inventory [1] p
 | I/O-region address decode; the 16-bit, 5-address-line I/O bus (§3.3) | the PSC |
 | CPU-bus arbitration between processor, PSC, [MUNI](av.md) and DSP; DRAM/ROM control; bus timeout (16 µs / 32 µs) | the MCA [1] pp. 13, 18–19 |
 | NuBus | the MUNI [1] p. 14 |
-| Ethernet MAC, the external SCSI controller (53C96) and the SCC serial controller | the **Curio** IC — "a multipurpose I/O chip that contains a Media Access Controller for Ethernet (MACE), a SCSI controller, and a Serial Communications Controller (SCC)", with 8-byte FIFOs on both SCC data streams [1] p. 16 — all reached across the PSC's I/O bus and all DMA'd by PSC channels; see [MACE](mace.md) |
+| Ethernet MAC, the external SCSI controller (53C96) and the SCC serial controller | the **Curio** IC — "a multipurpose I/O chip that contains a Media Access Controller for Ethernet (MACE), a SCSI controller, and a Serial Communications Controller (SCC)", with 8-byte FIFOs on both SCC data streams [1] p. 16 — all reached across the PSC's I/O bus and all DMA'd by PSC channels; see [MACE](../../hardware/mace.md) |
 | Floppy (SuperDrive, GCR and DOS-format MFM) | the **New Age** controller, "based upon Industry Standard 765" [1] p. 5, at $50F2A000; see [New Age](new-age.md) |
 | Sound codec | the **Singer** codec, serially attached to the PSC's dedicated sound-DMA engine (§3.5); see [Singer](singer.md) |
 | DSP host control (reset, frame-overrun) | the PSC's `$21C` register (§2.7); the DSP3210 itself and its program interface — [DSP3210](../../hardware/dsp3210.md), [DSP board](dsp3210-board.md) |
-| ADB, PRAM, real-time clock, power-on, soft power | the **Cuda** microcontroller, transported through the PSC's VIA1 window — [Cuda](cuda.md) |
+| ADB, PRAM, real-time clock, power-on, soft power | the **Cuda** microcontroller, transported through the PSC's VIA1 window — [Cuda](../../hardware/cuda.md) |
 | Graphics and video-in framebuffers, video timing | CIVIC, Sebastian and the video-in chain [1] pp. 14, 16 — their *interrupts* still arrive through the PSC's VIA2 window (§2.8) |
 | Memory-map strapping, machine identity | the YMCA decoder [av.md](av.md) |
 
@@ -405,7 +405,7 @@ drivers that read them [3] [4]:
 - **Port A bits 0/1** — read at power-on self-test as a burn-in jumper.
 - **Port B bits 3–5** — the Cuda handshake: bit 3 the transaction request (input), bits 4 and 5
   byte-acknowledge and transaction-in-progress (outputs, both idle-high) [3]; the transport is
-  [Cuda](cuda.md)'s.
+  [Cuda](../../hardware/cuda.md)'s.
 - **PCR/ACR** — CA1 on a negative edge (the 60 Hz-class retrace line), CB1 and CB2 on negative
   edges (the Cuda clock and data), the shift register enabled for Cuda [3].
 
@@ -897,14 +897,14 @@ the driver code ships in the same ROM) owns channels 1 and 2 plus the level-3 MA
   slots, enable L3 bit 0 and the L4 DMA bit, and release the channels.
 - **Receive (channel 1, chain mode)**: Addr = the physical base of a chain of 2048-byte buffers,
   Cnt = the number of buffers in the chain; the channel consumes one buffer per received frame,
-  decrementing Cnt and stepping Addr; the driver tracks occupancy as primed-minus-current [3] [5].
+  decrementing Cnt and stepping Addr; the driver tracks occupancy as primed-minus-current [3].
   The per-buffer layout leaves a 16-byte status granule at offset 0 that the channel back-fills
   after the MACE emits end-of-frame status — the only arrangement consistent with the codec
   emitting status *after* data (the mechanism is *inferred*, §6). **IF is set per frame**: the
   handler clears IF and IE on a set whose chain is not full and the deferred task re-enables IE
   when it has drained the buffers, while the buffer that takes Cnt to 0 is the set's terminal
-  count and the channel goes on in the other set's chain [5]. DIR is never written on channel 1
-  or 2 [5].
+  count and the channel goes on in the other set's chain [3]. DIR is never written on channel 1
+  or 2 [3].
 - **Transmit (channel 2)**: one frame per set: Addr = the packet's physical address masked to a
   16-byte boundary, Cnt = the frame length, armed with SENSE | IE | ENABLED; both sets are kept
   armed so the next frame is already primed when the current one completes [3].
@@ -1039,7 +1039,7 @@ by a PDS card" but must not be driven [1] Table 3-22 p. 49.
     SCC-visible registers never program a transmit request, yet the channel runs (§4.5). The
     request is presumably an internal Curio-to-PSC signal.
 13. **Ethernet chain-mode hardware semantics.** The driver's buffer-chain behavior is pinned
-    (§4.6), including the per-frame IF and the chain-full switch [5]; how the channel skips the
+    (§4.6), including the per-frame IF and the chain-full switch [3]; how the channel skips the
     status granule, back-fills it after end-of-frame, and handles an end-of-frame arriving
     mid-granule is inferred, not documented. So is the FIFO depth behind DMAFLUSH on this
     channel, which the driver flushes only with the receiver disabled.
@@ -1098,12 +1098,3 @@ by a PDS card" but must not be driven [1] Table 3-22 p. 49.
    `$8200` with the self-clear poll); the UTSC reader $1BE0 and its call sites $0D10 and $17CA;
    the completion handlers $1A00/$1AC0/$1B00; the special-condition handler $1840; the
    `$1FFFC` transfer cap at $0628.
-5. Apple Computer, Inc., SuperMario Macintosh ROM project source snapshot, internal, dated 1994-02-09 — <!-- lint-allow: SuperMario -->
-   the AV Ethernet driver, `DeclData/DeclNet/Mace/`: `Mace.a` (`RecvBuff` — `MaceStat DS.b 8`, `DS.b 8 ; fill,
-   PSC DMAs quad-lw chunks`, `Packet`, `ALIGN 2048`; `InitRecv` writing the chain's Limit into Cnt with
-   `SENSE|IE|ENABLED` and never DIR; `PrimeRecv`/`PrimeXmitRS`; `PSCInterrupt`'s per-set IF/IE handling and its
-   chain-full test `Cnt == 0`; `MaceRecv`'s `In = Limit - Cnt` and the IE re-enable at its exit; `GetPkt`'s
-   status decode; `RecvBusErr` reading Addr as "addr that caused bus error"; `MaceInterrupt`), `MaceEnet.a` (the
-   open: `'ecfg'` by machine type, the address-PROM XOR check, the three loopback tests) and
-   `DeclData/DeclNet/Loopback.c` (`LOOPBACKTEST`: EAttachPH `$809B`, the self-addressed frame, the 3-second
-   poll); `Internal/Asm/PSCEqu.a` (channel register sets and CmdStat bits).

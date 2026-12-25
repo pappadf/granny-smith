@@ -43,9 +43,24 @@ int hl_run_statement(uint32_t client, const char *src);
 
 #define STMT_MAX (1u << 20) // 1 MB
 
+// A cheap scan of the Lua text so far, kept line by line, so the full
+// (Lua) completeness check runs only when the statement could be complete:
+// re-checking the whole buffer after every line made a block of n lines
+// cost O(n^2).  It is a filter, never the authority.
+typedef struct {
+    int blocks; // function/do/if/repeat opened minus end/until closed
+    int brackets; // ( { [ opened minus closed
+    char quote; // inside a short string: its quote, else 0
+    int long_level; // inside a long string or comment: its '=' count + 1, else 0
+    bool long_comment; // ... and it is a comment
+    int lines_since_check; // lines the full check was skipped for
+} stmt_scan_t;
+
 typedef struct stmt_asm {
     char *buf;
     size_t len, cap;
+    size_t lines; // lines in the statement so far
+    stmt_scan_t scan;
 } stmt_asm_t;
 
 // Feed one line (no newline).  1: a.buf holds a complete statement (run it,

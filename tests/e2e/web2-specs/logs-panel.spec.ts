@@ -42,6 +42,7 @@ test.describe("Logs panel", () => {
       )
       .toBe(true);
     const texts = await rows.allTextContents();
+    expect(texts.length).toBeGreaterThan(0);
     expect(texts.every((t) => t.includes("scsi"))).toBe(true);
     expect(texts.some((t) => /select \d+ -> \d+: timeout/.test(t))).toBe(true);
 

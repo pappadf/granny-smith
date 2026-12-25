@@ -48,8 +48,10 @@ typedef struct {
     uint64_t blk_byte_start; // input bytes consumed when its data began
 } cp_lzh_t;
 
-// Walk a tree to a leaf: its symbol, or -1 (the input ran out, or a branch
-// leads nowhere).
+#define CP_EXHAUSTED (-2) // htree_decode: the input ran out inside a code
+
+// Walk a tree to a leaf: its symbol; -1 when a branch leads nowhere, or
+// CP_EXHAUSTED when the input runs out inside the code.
 static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
     int node = root;
     for (;;) {
@@ -57,7 +59,7 @@ static int htree_decode(const codec_htree_t *t, int root, codec_in_t *in) {
         if (sym != CODEC_HTREE_NOSYM)
             return sym;
         if (!msb_avail(in, 1))
-            return -1;
+            return CP_EXHAUSTED;
         node = codec_htree_child(t, node, (int)msb_get(in, 1));
         if (node < 0)
             return -1;
@@ -111,8 +113,14 @@ static int lzh_fill(codec_dec_t *d) {
         }
         if (!msb_avail(in, 1))
             return CODEC_END; // the end, where a token would begin
+        // The format ends mid-token: the last block's trailing pad bits are
+        // read as a token (cpt.md § 6.7), so running out of input inside a
+        // literal, a match length, an offset symbol or the 6 raw offset bits
+        // is the end of the stream.  An invalid code stays an error.
         if (msb_get(in, 1)) {
             int sym = htree_decode(&z->lit, z->lit_root, in);
+            if (sym == CP_EXHAUSTED)
+                return CODEC_END;
             if (sym < 0)
                 return codec_fail(d, CODEC_ERR_DATA, "cpt-lzh: bad literal code");
             ring_put(r, (uint8_t)sym);
@@ -120,8 +128,10 @@ static int lzh_fill(codec_dec_t *d) {
             continue;
         }
         int mlen = htree_decode(&z->len, z->len_root, in);
-        int off_sym = mlen < 0 ? -1 : htree_decode(&z->off, z->off_root, in);
-        if (off_sym < 0 || !msb_avail(in, 6))
+        int off_sym = mlen < 0 ? mlen : htree_decode(&z->off, z->off_root, in);
+        if (off_sym == CP_EXHAUSTED || (off_sym >= 0 && !msb_avail(in, 6)))
+            return CODEC_END;
+        if (off_sym < 0)
             return codec_fail(d, CODEC_ERR_DATA, "cpt-lzh: bad match");
         unsigned offset = (unsigned)off_sym << 6 | msb_get(in, 6); // at most 8191
         // Offset 0 is a whole window back: the field is 13 bits, so 8192

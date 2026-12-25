@@ -7,6 +7,7 @@
 #include "appletalk.h"
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
+#include "mac_io_rows.h"
 #include "machine.h"
 #include "machine_build.h"
 #include "slot_tables.h"
@@ -19,7 +20,7 @@
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
 #include "cpu.h"
-#include "cpu_internal.h"
+#include "cpuid_page.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -27,7 +28,6 @@
 #include "log.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
-#include "mmu.h"
 #include "nubus.h"
 #include "oss.h"
 #include "pram_defaults.h"
@@ -61,10 +61,10 @@ LOG_GATE(iifx_scsi_dma); // the SCSI DMA wrapper's register sites
 #define IIFX_FMC_INVERT_BASE 0x40008000u
 #define IIFX_FMC_INVERT_SIZE 0x00008000u
 #define IIFX_IO_BASE         0x50000000UL
-#define IIFX_IO_SIZE         0x10000000UL
+#define IIFX_CPUID_VALUE     0xA55A000Du // the machine-ID register at $5FFFFFFC
 
 // IIfx I/O devices mirror through the canonical 0x50Fxxxxx island.
-#define IIFX_IO_MIRROR 0x0003ffffUL
+#define IIFX_IO_MIRROR MAC_IO_MIRROR
 
 // Compact I/O offsets after IIfx mirroring.
 #define IO_VIA1           0x00000
@@ -128,8 +128,7 @@ LOG_GATE(iifx_scsi_dma); // the SCSI DMA wrapper's register sites
 #define IIFX_OSS_60HZ  10
 #define IIFX_OSS_VIA1  11
 
-// I/O bus wait-state penalties.
-#define IIFX_VIA_IO_PENALTY  16
+// I/O bus wait-state penalties (the VIA row's is the shared one).
 #define IIFX_IOP_IO_PENALTY  2
 #define IIFX_SCSI_IO_PENALTY 2
 #define IIFX_ASC_IO_PENALTY  2
@@ -294,6 +293,7 @@ typedef struct iifx_state {
 
     memory_interface_t io_interface;
     board_io_t iifx_io; // device context for the shared board_io engine
+    cpuid_page_t cpuid; // the machine-ID register page at $5FFFF000
 
     config_t *cfg; // the machine the board is (its lifecycle's way back)
     struct object *board_object; // machine.board
@@ -301,9 +301,6 @@ typedef struct iifx_state {
 
 // The machine's board (machine.board), for what is handed the machine -- the
 // island's handler rows; NULL before it is built.
-static iifx_state_t *iifx_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
-}
 
 // Forward declarations for profile callbacks.
 static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots);
@@ -400,7 +397,7 @@ static void iifx_vbl(void *rx, uint32_t word);
 // inverter logic are functional.
 //
 // Used by the phase-$90 invert mechanism (`iifx_oss_control()`).
-static void iifx_apply_fmc_rom_invert(iifx_state_t *st, bool enable) {
+static void iifx_apply_fmc_rom_invert(iifx_state_t *st) {
     config_t *cfg = st->cfg;
     uint32_t rom_size = cfg->machine->rom_size;
     if (rom_size == 0)
@@ -424,7 +421,7 @@ static void iifx_apply_fmc_rom_invert(iifx_state_t *st, bool enable) {
         for (uint32_t i = 0; i < rom_size; i++)
             st->fmc_inverted_rom[i] = (uint8_t)~rom_data[i];
     }
-    (void)enable; // the flag is the caller's; the overlay's claim reads it (iifx_fmc_image)
+    // The flag is the caller's; the overlay's claim reads it (iifx_fmc_image)
     // Pages $40008000-$4000FFFF (8 pages × 4 KB = 32 KB) decode afresh.
     memory_decode_changed(cfg->memory_map, IIFX_FMC_INVERT_BASE, IIFX_FMC_INVERT_SIZE);
 }
@@ -572,7 +569,7 @@ static void iifx_scsidma_reset_chip_only(iifx_state_t *st) {
 }
 
 // The SCSI DMA wrapper as construction leaves it: no transfer, no latches,
-// every register zero.  A power cycle's half (iifx_power_on).
+// every register zero: a power cycle's half.
 static void iifx_scsidma_power_on(iifx_state_t *st) {
     iifx_scsidma_reset_chip_only(st);
     st->dma->ctrl = 0;
@@ -619,8 +616,6 @@ static uint32_t iifx_scsidma_read_ctrl_status(const iifx_state_t *st, scsi_t *sc
 // if DMAEN cleared, abort active DMA; if ARBEN cleared, clear
 // WONARB latch.
 static void iifx_scsidma_write_ctrl(iifx_state_t *st, uint32_t data) {
-    uint32_t prev = st->dma->ctrl;
-
     if (data & SCSIDMA_RESET)
         iifx_scsidma_reset_chip_only(st);
 
@@ -645,15 +640,10 @@ static void iifx_scsidma_write_ctrl(iifx_state_t *st, uint32_t data) {
         st->dma->wonarb_latch = true;
 
     // INTREN rising edge with chip /IRQ already asserted: the wrapper's
-    // IRQ output is level-sensitive through the enable gate. If the
-    // chip /IRQ is high when the gate transitions 0->1, propagate.
+    // IRQ output is level-sensitive through the enable gate, so the
+    // recompute below propagates it.
     // (A/UX arms SDMA with INTREN=0, waits for chip EOP, then enables
     //  INTREN once the request is fully recorded.)
-    bool intren_rising = !(prev & SCSIDMA_INTREN) && (st->dma->ctrl & SCSIDMA_INTREN);
-    bool timeen_rising = !(prev & SCSIDMA_TIMEEN) && (st->dma->ctrl & SCSIDMA_TIMEEN);
-    (void)intren_rising;
-    (void)timeen_rising;
-
     iifx_scsidma_update_int(st);
     iifx_scsidma_pump(st);
 }
@@ -870,17 +860,10 @@ static void iifx_scsidma_write_uint8(iifx_state_t *st, uint32_t offset, uint8_t 
 }
 
 // ── Bus-master pump (spec §15, §16) ───────────────────────────────
-// Maps a DMA address counter value onto the bus address the hardware would
-// actually drive.  Mac OS 7.6 runs the IIfx in 24-bit addressing mode, and a
-// Memory Manager master pointer carries lock/purge/resource flags in its high
-// byte — a locked handle reaches a driver as $80xxxxxx.  Real hardware drives
-// only 24 address lines, so those flag bits never reach the DMA controller;
-// strip them here too, exactly as swim_host_dma_ptr does for the SWIM IOP
-// (see src/core/peripherals/iop_swim.c).  Without this the transfer lands outside
-// RAM and the data silently goes nowhere.
+// The bus address the engine drives is its address counter: a DMA master
+// cannot see the CPU's translation control.  Mac OS never enables the bus
+// master (it moves SCSI data by pseudo-DMA); A/UX does, in 32-bit mode.
 static inline uint32_t iifx_scsidma_bus_addr(uint32_t addr) {
-    if (g_mmu && g_mmu->enabled && TC_IS(g_mmu->tc) == 8)
-        return addr & 0x00FFFFFFu;
     return addr;
 }
 
@@ -977,64 +960,60 @@ static void iifx_scsidma_pump(iifx_state_t *st) {
 
 // --- Handler-rows -----------------------------------------------------------
 
+// The handler rows are owner rows: the island's owner is the board
+// (board_io_set_owner), and each handler gets its window-relative offset.
+
 // SCSI-DMA engine ($08000).
-static uint8_t iifx_io_scsidma_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    return iifx_scsidma_read_uint8(iifx_board_of(cfg), (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, false);
+static uint8_t iifx_io_scsidma_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return iifx_scsidma_read_uint8(owner, win_off, false);
 }
-static uint8_t iifx_io_scsidma_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off;
-    return iifx_scsidma_read_uint8(iifx_board_of(cfg), (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, true);
+static uint8_t iifx_io_scsidma_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return iifx_scsidma_read_uint8(owner, win_off, true);
 }
-static void iifx_io_scsidma_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    iifx_scsidma_write_uint8(iifx_board_of(cfg), (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, value);
+static void iifx_io_scsidma_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)addr;
+    iifx_scsidma_write_uint8(owner, win_off, value);
 }
 
 // BIU ($18000): reads 0, writes ignored.
-static uint8_t iifx_io_biu_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    (void)cfg;
-    (void)addr;
+static uint8_t iifx_io_biu_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)owner, (void)win_off, (void)addr;
     return 0;
 }
-static void iifx_io_biu_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    (void)cfg;
-    (void)addr;
-    (void)value;
+static void iifx_io_biu_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)owner, (void)win_off, (void)addr, (void)value;
 }
 
 // OSS extension / serial-shift register ($1c000-$1ffff).  Offset 0 is a 16-bit
 // right-shifting serial register (POST phase $8F: writes insert at bit 15,
 // reads take bit 0 and shift right); the rest is a plain R/W backing array.
-static uint8_t ossext_read(iifx_state_t *st, uint32_t addr, bool peek) {
-    uint32_t offset = addr & IIFX_IO_MIRROR;
-    if (offset == IO_OSS_EXT_SHIFT) {
+static uint8_t ossext_read(iifx_state_t *st, uint32_t win_off, bool peek) {
+    if (win_off == IO_OSS_EXT_SHIFT - IO_OSS_EXT_START) {
         uint8_t v = (uint8_t)(st->oss_ext_shift & 1u);
         if (!peek)
             st->oss_ext_shift >>= 1;
         return v;
     }
-    return st->oss_ext[offset - IO_OSS_EXT_START];
+    return st->oss_ext[win_off];
 }
-static uint8_t iifx_io_ossext_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    return ossext_read(iifx_board_of(cfg), addr, false);
+static uint8_t iifx_io_ossext_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return ossext_read(owner, win_off, false);
 }
-static uint8_t iifx_io_ossext_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off;
-    return ossext_read(iifx_board_of(cfg), addr, true);
+static uint8_t iifx_io_ossext_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return ossext_read(owner, win_off, true);
 }
-static void iifx_io_ossext_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    iifx_state_t *st = iifx_board_of(cfg);
-    uint32_t offset = addr & IIFX_IO_MIRROR;
-    if (offset == IO_OSS_EXT_SHIFT) {
+static void iifx_io_ossext_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)addr;
+    iifx_state_t *st = owner;
+    if (win_off == IO_OSS_EXT_SHIFT - IO_OSS_EXT_START) {
         st->oss_ext_shift = (uint16_t)((st->oss_ext_shift >> 1) | ((value & 1u) << 15));
         return;
     }
-    st->oss_ext[offset - IO_OSS_EXT_START] = value;
+    st->oss_ext[win_off] = value;
 }
 
 // --- The IIfx I/O window table ----------------------------------------------
@@ -1044,33 +1023,32 @@ static void iifx_io_ossext_write(config_t *cfg, uint32_t win_off, uint32_t addr,
 //   base           end                device              penalty              xform              rd  wr
 //   read_fn/write_fn                       name
 static const board_io_range_t iifx_io_ranges_tbl[] = {
-    {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
+    MAC_IO_ROW_VIA1,
     {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc_iop",
-     .reg_shift = 1, .reg_mask = 0x1F},
-    {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_scsidma_read,
-     iifx_io_scsidma_write, "scsi_dma", .peek_fn = iifx_io_scsidma_peek},
+      .reg_shift = 1, .reg_mask = 0x1F},
+    {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "scsi_dma",
+      .read_at = iifx_io_scsidma_read, .write_at = iifx_io_scsidma_write, .peek_at = iifx_io_scsidma_peek},
     {IO_SCSI_REG, IO_SCSI_REG_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_reg",
-     .reg_shift = 4, .reg_mask = 7},
+      .reg_shift = 4, .reg_mask = 7},
     // The two pseudo-DMA windows: a /DACK read cycle in one, a /DACK write
     // cycle in the other.
     {IO_SCSI_DRQ_R, IO_SCSI_DRQ_R_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_r",
-     .dir = BOARD_IO_DIR_READ},
+      .dir = BOARD_IO_DIR_READ},
     {IO_SCSI_DRQ_W, IO_SCSI_DRQ_W_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_w",
-     .dir = BOARD_IO_DIR_WRITE},
+      .dir = BOARD_IO_DIR_WRITE},
     {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF},
     {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim_iop",
-     .reg_shift = 1, .reg_mask = 0x1F},
-    {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_biu_read, iifx_io_biu_write,
-     "biu"},
+      .reg_shift = 1, .reg_mask = 0x1F},
+    {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "biu",
+      .read_at = iifx_io_biu_read, .write_at = iifx_io_biu_write},
     {IO_OSS, IO_OSS_END, BOARD_DEV_OSS, IIFX_OSS_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "oss", .reg_mask = 0x1FFF},
     // FMC ($24000) + RPU-probe ($1e000): no chip present -- the engine
     // bus-errors like the real BIU30 does when the parity controller / RPU
     // is absent, reporting the address.  The two windows charge nothing on
     // purpose: the cycle is aborted, so there is no turnaround to pay for.
     {IO_RPU_PROBE, IO_RPU_PROBE_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "rpu_probe", .berr = 1},
-    {IO_OSS_EXT_START, IO_OSS_EXT_END, BOARD_DEV_VIA1, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_ossext_read,
-     iifx_io_ossext_write, "oss_ext", .peek_fn = iifx_io_ossext_peek},
+    {IO_OSS_EXT_START, IO_OSS_EXT_END, BOARD_DEV_VIA1, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "oss_ext",
+      .read_at = iifx_io_ossext_read, .write_at = iifx_io_ossext_write, .peek_at = iifx_io_ossext_peek},
     {IO_FMC_BERR, IO_FMC_BERR_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "fmc_berr", .berr = 1},
     {0}, // sentinel
 };
@@ -1079,32 +1057,13 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
 // table.
 static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const m68k_board_desc_t *desc) {
     m68k_board_io_install(io, cfg, desc);
+    board_io_set_owner(io, st); // the handler rows' context
     board_io_bind_port(io, BOARD_DEV_VIA1, st->core.via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
     board_io_bind_port(io, BOARD_DEV_SCSI, st->scsi, &ncr5380_reg_port);
     board_io_bind_port(io, BOARD_DEV_ASC, st->asc, &asc_reg_port);
     board_io_bind_port(io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
     board_io_bind_port(io, BOARD_DEV_OSS, st->oss, &oss_reg_port);
-}
-
-// Read entry-points: the machine-ID register sits above the I/O mirror, so it
-// is resolved here before delegating to the shared engine.  Writes have no such
-// special case and use the engine directly (see the family registration).
-static uint8_t iifx_io_read_uint8(void *ctx, uint32_t addr) {
-    if (addr >= 0x0ffffffc) // machine-ID register at the top of the I/O space
-        return be_lane8(0xa55a000d, addr);
-    return board_io_read_uint8(ctx, addr);
-}
-static uint8_t iifx_io_peek_uint8(void *ctx, uint32_t addr) {
-    if (addr >= 0x0ffffffc)
-        return be_lane8(0xa55a000d, addr);
-    return board_io_peek_uint8(ctx, addr); // wider peeks compose
-}
-static uint16_t iifx_io_read_uint16(void *ctx, uint32_t addr) {
-    return (uint16_t)(((uint16_t)iifx_io_read_uint8(ctx, addr) << 8) | iifx_io_read_uint8(ctx, addr + 1));
-}
-static uint32_t iifx_io_read_uint32(void *ctx, uint32_t addr) {
-    return ((uint32_t)iifx_io_read_uint16(ctx, addr) << 16) | iifx_io_read_uint16(ctx, addr + 2);
 }
 
 // Recomputes the CPU IPL from OSS state.  This and the receivers below are
@@ -1139,12 +1098,12 @@ static void iifx_oss_control(void *context, uint32_t word) {
     if (new_bit3 && !st->fmc_prev_bit3 && !st->fmc_invert_spent && !st->fmc_rom_invert) {
         // The first 0 → 1 transition since power-on: the invert comes on
         st->fmc_rom_invert = true;
-        iifx_apply_fmc_rom_invert(st, true);
+        iifx_apply_fmc_rom_invert(st);
     } else if (!new_bit3 && st->fmc_rom_invert) {
         // Bit 3 cleared: the invert goes off, for good
         st->fmc_rom_invert = false;
         st->fmc_invert_spent = true;
-        iifx_apply_fmc_rom_invert(st, false);
+        iifx_apply_fmc_rom_invert(st);
     }
     st->fmc_prev_bit3 = new_bit3;
 }
@@ -1177,7 +1136,7 @@ static void iifx_scc_irq(void *context, bool active) {
 // VIA1 port A: the floppy head select
 static void iifx_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    floppy_set_sel_signal(((iifx_state_t *)context)->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(((iifx_state_t *)context)->floppy, output);
 }
 
 // VIA1 port B: the RTC
@@ -1270,19 +1229,13 @@ static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots
     st->overlay.aperture_image = iifx_fmc_image;
     m68k_board_overlay_claim(&st->overlay);
 
-    // Reads keep the machID pre-check (above the mirror) then delegate to the
-    // shared engine; writes go straight to the engine.  ctx is the engine's
-    // board_io_t (bound below, once the device interfaces are cached).
-    st->io_interface = (memory_interface_t){
-        .read_uint8 = iifx_io_read_uint8,
-        .read_uint16 = iifx_io_read_uint16,
-        .read_uint32 = iifx_io_read_uint32,
-        .write_uint8 = board_io_write_uint8,
-        .write_uint16 = board_io_write_uint16,
-        .write_uint32 = board_io_write_uint32,
-        .peek_uint8 = iifx_io_peek_uint8,
-    };
-    memory_map_add(cfg->memory_map, IIFX_IO_BASE, IIFX_IO_SIZE, "I/O", &st->io_interface, &st->iifx_io);
+    // The I/O space through the shared engine (its board_io_t is bound
+    // below, once the device interfaces are cached), and its last page, the
+    // CPU-ID register page ($A55A000D at $5FFFFFFC: the IIfx's machine ID).
+    board_io_fill_interface(&st->io_interface);
+    memory_map_add(cfg->memory_map, IIFX_IO_BASE, CPUID_PAGE_BASE - IIFX_IO_BASE, "I/O", &st->io_interface,
+                   &st->iifx_io);
+    cpuid_page_install(&st->cpuid, cfg->memory_map, IIFX_CPUID_VALUE);
 
     // The Mode-24 slot windows above installed RAM, which machine.nubus
     // decodes (as on the IIcx: iicx.c).
@@ -1314,7 +1267,7 @@ static void iifx_board_power_on(void *self) {
     iifx_scsidma_power_on(st);
     if (st->fmc_rom_invert) {
         st->fmc_rom_invert = false; // "initially false at reset"
-        iifx_apply_fmc_rom_invert(st, false);
+        iifx_apply_fmc_rom_invert(st);
     }
     st->fmc_prev_bit3 = false;
     st->fmc_invert_spent = false;
@@ -1434,7 +1387,7 @@ static void iifx_board_load(void *self, checkpoint_t *cp) {
     m68k_board_overlay_loaded(&st->overlay, armed);
     if (invert != st->fmc_rom_invert) {
         st->fmc_rom_invert = invert;
-        iifx_apply_fmc_rom_invert(st, invert);
+        iifx_apply_fmc_rom_invert(st);
     }
 }
 

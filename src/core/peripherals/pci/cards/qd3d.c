@@ -195,6 +195,7 @@ typedef struct qd3d {
     q3_raster_t *raster; // where the renderer runs: sw, null or thread
     uint64_t frame_pixels, frame_objects; // work of the last frame (pacing)
     uint32_t frame_lines, frame_records;
+    bool dma_failed; // a bus-master read was refused since the walk began
 } qd3d_t;
 
 // ============================================================
@@ -207,10 +208,13 @@ static float f32_bits(uint32_t bits) {
     return f;
 }
 
-// One host word over the bus (big-endian in host memory).
+// One host word over the bus (big-endian in host memory).  A refused
+// read (bus mastering off, or nothing at the address) returns all-ones and
+// sets q->dma_failed, which ends the control-program walk.
 static uint32_t dma_word(qd3d_t *q, uint32_t phys) {
     uint8_t b[4];
-    pci_dma_read(q->dev, phys, b, 4);
+    if (pci_dma_read(q->dev, phys, b, 4) != 4)
+        q->dma_failed = true;
     return RD_BE32(b);
 }
 
@@ -535,6 +539,7 @@ static void frame_walk(qd3d_t *q) {
     q3_cmd_t c;
     c.kind = Q3_CMD_FRAME;
     q3_raster_submit(q->raster, &c);
+    q->dma_failed = false;
     for (uint32_t rec = q->reg[REG_GO >> 2]; rec; records++) {
         if (records >= QD3D_MAX_RECORDS) {
             LOG_OBJ(q->dev->object, 1, "control program runs past %u records: frame abandoned", QD3D_MAX_RECORDS);
@@ -543,6 +548,12 @@ static void frame_walk(qd3d_t *q) {
         uint32_t next = dma_word(q, rec + 4u * me);
         uint32_t w = rec + 4u * n;
         uint32_t header = dma_word(q, w);
+        if (q->dma_failed) {
+            // All-ones is no record: stop at the first refused read
+            // instead of walking millions of phantom ones.
+            LOG_OBJ(q->dev->object, 1, "control program read at $%08X refused: frame abandoned", rec);
+            break;
+        }
         if ((header >> HDR_OPCODE_SHIFT) == 3u) {
             if (obj_decode(q, w, header, &c.u.obj)) {
                 c.kind = Q3_CMD_OBJECT;
@@ -667,8 +678,10 @@ static void port_write(qd3d_t *q, uint32_t w) {
         internal_write(q, q->port_addr, w);
         return;
     case PORT_COUNT:
+        // The count word holds the block length minus one; $FFFFFFFF
+        // wraps to zero words — no block, not a 2^32-word one.
         q->port_count = w + 1u;
-        q->port_state = PORT_BLOCK;
+        q->port_state = q->port_count ? PORT_BLOCK : PORT_HEADER;
         return;
     case PORT_BLOCK:
         internal_write(q, q->port_addr, w);
@@ -823,6 +836,11 @@ static void qd3d_checkpoint_save(pci_device_t *dev, checkpoint_t *cp) {
         system_write_checkpoint_data(cp, q->tgt.out, len);
 }
 
+// The most output bytes a frame can hold: 8192 scan lines (RegY's 13-bit
+// integer part) of at most 8192 pixels at 4 bytes.  A larger count in a
+// checkpoint is a damaged file, not a frame.
+#define QD3D_OUT_MAX (8192u * 8192u * 4u)
+
 static void qd3d_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     qd3d_t *q = (qd3d_t *)dev->priv;
     uint32_t len = 0;
@@ -831,20 +849,21 @@ static void qd3d_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &len, sizeof(len));
     q->tgt.out_len = 0;
     q->tgt.out_failed = false;
-    if (len && q3_target_reserve(&q->tgt, len)) {
+    if (len > QD3D_OUT_MAX || (len && !q3_target_reserve(&q->tgt, len))) {
+        // The pixels are one record of `len` bytes: with no room for them
+        // the stream cannot be kept in step, so the restore fails here
+        // rather than at the next record.
+        LOG_OBJ(q->dev->object, 0, "checkpoint frame output of %u bytes refused", len);
+        checkpoint_set_error(cp);
+        return;
+    }
+    if (len) {
         system_read_checkpoint_data(cp, q->tgt.out, len);
         q->tgt.out_len = len;
-    } else if (len) {
-        // Keep the stream in step even without room for the pixels.
-        uint8_t sink[4096];
-        for (uint32_t done = 0; done < len; done += (uint32_t)sizeof(sink))
-            system_read_checkpoint_data(cp, sink, len - done < sizeof(sink) ? len - done : sizeof(sink));
-        q->tgt.out_failed = true;
     }
     q3_raster_state_dirty(q->raster);
-    // The request's level is the restored latch; the receiver restores its
-    // own, so nothing is told.
-    pci_restore_irq(q->dev, q->irq != 0);
+    // The slot's interrupt request comes back with the card's block
+    // (card_slot_load_irq); the receiver restores its own latch.
 }
 
 static const pci_device_ops_t qd3d_ops = {

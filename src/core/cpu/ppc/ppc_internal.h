@@ -62,6 +62,10 @@
 #define PPC_XER_CA      0x20000000u
 #define PPC_XER_BYTES   0x0000007Fu // string byte count, XER[25-31]
 #define PPC_XER_CMPBYTE 0x0000FF00u // lscbx compare byte, XER[16-23]
+// The XER bits the 601 implements: its reserved bits (3-15, 24) read as zero
+// (MPC601UM 2.2.5.2).  The 604 leaves them implementation-defined (PEM), so
+// it keeps what was written.
+#define PPC_XER_MASK_601 (PPC_XER_SO | PPC_XER_OV | PPC_XER_CA | PPC_XER_CMPBYTE | PPC_XER_BYTES)
 
 // === Exception vector offsets (Table 5-2) ===
 #define PPC_VEC_RESET     0x00100u
@@ -98,9 +102,9 @@
 
 // === Instruction state ===
 
-// The 601 core state.  Plain data first; pointer fields last — the whole
-// struct is written to the checkpoint stream and the pointers are nulled and
-// re-planted on restore (the cpu.c double-free precedent).
+// The core state of every model (601, 604, 750).  Plain data first; pointer
+// fields last — the checkpoint stream carries the prefix up to the first
+// pointer (CHECKPOINT_PREFIX in ppc.c), and the pointers stay the build's.
 struct ppc {
     // --- user register file ---
     uint32_t gpr[32];
@@ -117,10 +121,10 @@ struct ppc {
     uint32_t srr0, srr1;
     uint32_t sprg[4];
     uint32_t dsisr, dar;
-    uint32_t dec; // decrementer value (time derivation lands with the PDM family)
+    uint32_t dec; // decrementer value at its rebase instant (ppc_dec_now derives the live count)
     uint32_t sdr1;
     uint32_t ear;
-    uint32_t pvr; // $00010001, read-only
+    uint32_t pvr; // processor version, read-only (the model default, or the profile's part)
     uint32_t hid0, hid1, iabr, dabr, pir; // HID group: store-and-readback (hid1: 601 R/W, 750 read-only PLL_CFG)
     // 750-only implementation registers (750UM Tables 2-48/2-49).  L2CR is
     // stored as written except L2IP (bit 31), which is derived from
@@ -168,6 +172,8 @@ struct ppc {
     // The scheduler's is_stopped path then sleeps emulated time to the next
     // event instead of running the idle loop, as the 68K core does for
     // STOP.  Any exception entry clears it.
+    // PPC_CHECKSTOP: a machine check with MSR[ME] clear stopped the core
+    // for good; only a reset (which zeroes the field) restarts it.
     uint32_t dozing;
     // A power-on's reset not yet taken: set by power_on and taken when the
     // core next runs (ppc_reset, which clears it), after the board's /RESET
@@ -217,6 +223,16 @@ static inline uint32_t ppc_ra0(ppc_t *p, uint32_t iw) {
     return a ? p->gpr[a] : 0;
 }
 
+// ppc_t.dozing's checkstop value (any nonzero value stops the core).
+#define PPC_CHECKSTOP 2u
+
+// A deliverable interrupt: an input pending (external or decrementer) and
+// MSR[EE] set.  The boundary test every tier makes before
+// ppc_poll_interrupt.
+static inline bool ppc_irq_deliverable(const ppc_t *p) {
+    return (p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE);
+}
+
 // Model discrimination (the cpu.c 68000/030/040 pattern).  ppc_is_604 is
 // the OEA-class test — "a 604 or anything built on its programming model":
 // true for the 604 and the 750, whose MMU, timebase/DEC, exception vectors,
@@ -256,8 +272,15 @@ static inline uint32_t ppc_msr_mask(const ppc_t *p) {
 // causes no 0->1 transition and therefore does NOT set FX.  The 604 keeps
 // both bits — the 604UM has no FPSCR table of its own and defers to the
 // architecture, where bits 21 and 22 are ordinary sticky bits.
+//
+// The same argument covers two more bits.  Bit 20 is reserved on every
+// model (MPCFPE32B Table 2-4; 601UM Table 2-1), so no model stores it.
+// Bit 29 is "Reserved" on the 601 (601UM Table 2-1) but is NI, the
+// non-IEEE mode bit, on the 604 and 750 (604UM/750UM "non-IEEE mode"), so
+// only the 601 drops it.
 static inline uint32_t ppc_fpscr_nowrite(const ppc_t *p) {
-    return PPC_FPSCR_UNWRITABLE | (ppc_is_604(p) ? 0u : (PPC_FPSCR_VXSOFT | PPC_FPSCR_VXSQRT));
+    return PPC_FPSCR_UNWRITABLE | PPC_FPSCR_RSVD20 |
+           (ppc_is_604(p) ? 0u : (PPC_FPSCR_VXSOFT | PPC_FPSCR_VXSQRT | PPC_FPSCR_NI));
 }
 
 // MSR bits an exception entry preserves: ME and EP on both models, plus PM
@@ -437,8 +460,9 @@ void ppc_mmu_caches_unknown(void); // the memory map was selected: the fill trac
 void ppc_set_sr(ppc_t *p, uint32_t n, uint32_t v);
 
 // Publish pending BAT writes to the fetch side.  Called from every
-// context-synchronizing event (isync, rfi, mtmsr, exception entry, reset,
-// checkpoint restore) — see the ibatu_cs comment in ppc_t.
+// context-synchronizing event (isync, rfi, mtmsr, exception entry, reset)
+// — see the ibatu_cs comment in ppc_t.  A checkpoint restore keeps the
+// saved fetch-side view instead (ppc_load).
 void ppc_context_sync(ppc_t *p);
 
 // Side-effect-free translation for the debug surfaces (no R/C update, no
@@ -620,6 +644,72 @@ static inline int ppc_scalar_gate_int_inl(ppc_t *p, uint32_t iw, uint32_t *addr,
         __builtin_expect(!(ea & (size - 1u)) || (ppc_is_604(p) && (ea & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size), 1))
         return ppc_dxlate(p, iw, addr, store) ? -1 : 0;
     return ppc_scalar_gate(p, iw, addr, size, store, val);
+}
+
+// The fused fast path of a load or store: the conjunction of the inline
+// gate's fast case (ppc_scalar_gate_inl, or ppc_scalar_gate_int_inl with
+// int_split) and the memory accessor's RAM case, decided with one table
+// lookup.  Returns the host address of the access, or NULL to take the
+// unchanged slow chain (gate -> ppc_dxlate_slow -> memory_*), which then
+// decides exactly as before:
+//   - MSR[LE] clear, and the access naturally aligned -- or, for the
+//     integer D-forms on the 604/750 (int_split), misaligned inside its
+//     page;
+//   - DT=1 with the logical maps active (the physical view under
+//     translation needs the walk), or DT=0 outside the 601's T=1 segments;
+//   - the active table's entry is RAM and the access stays in its page.
+// The PowerPC machines' address mask is all ones, so the masked index the
+// memory accessor uses is the EA's page, as ppc_dxlate's test is.
+static inline __attribute__((always_inline)) uint8_t *ppc_fast_host(const ppc_t *p, uint32_t ea, uint32_t size,
+                                                                    bool store, bool int_split) {
+    uint32_t msr = p->msr;
+    if (__builtin_expect(msr & PPC_MSR_LE, 0))
+        return NULL;
+    if ((ea & (size - 1u)) && !(int_split && ppc_is_604(p) && (ea & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size))
+        return NULL;
+    if (msr & PPC_MSR_DT) {
+        if (g_active_read == g_supervisor_read)
+            return NULL;
+    } else if (p->sr_t_mask & (1u << (ea >> 28))) {
+        return NULL;
+    }
+    uint32_t masked = ea & g_address_mask;
+    uintptr_t e = (store ? g_active_write : g_active_read)[masked >> MEM_PAGE_SHIFT];
+    if (!MEM_ENTRY_IS_RAM(e) || (masked & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size)
+        return NULL;
+    return MEM_ENTRY_HOST(e, masked);
+}
+
+// Big-endian load / store of a constant size at a host address the fused
+// fast path returned.
+static inline __attribute__((always_inline)) uint64_t ppc_host_load(const uint8_t *h, uint32_t size) {
+    switch (size) {
+    case 1:
+        return LOAD_BE8(h);
+    case 2:
+        return LOAD_BE16(h);
+    case 4:
+        return LOAD_BE32(h);
+    default:
+        return ((uint64_t)LOAD_BE32(h) << 32) | LOAD_BE32(h + 4);
+    }
+}
+static inline __attribute__((always_inline)) void ppc_host_store(uint8_t *h, uint32_t size, uint64_t v) {
+    switch (size) {
+    case 1:
+        STORE_BE8(h, v);
+        break;
+    case 2:
+        STORE_BE16(h, (uint16_t)v);
+        break;
+    case 4:
+        STORE_BE32(h, (uint32_t)v);
+        break;
+    default:
+        STORE_BE32(h, (uint32_t)(v >> 32));
+        STORE_BE32(h + 4, (uint32_t)v);
+        break;
+    }
 }
 
 // Multi-statement instruction bodies (ppc_run.c) referenced by the OP_

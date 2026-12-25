@@ -42,16 +42,16 @@ static inline bool movec_common_read(const cpu_t *cpu, uint16_t rc, uint32_t *va
         *val = cpu->dfc;
         return true;
     case 0x800:
-        *val = cpu->usp;
+        *val = cpu_sp_read(cpu, CPU_SP_USP);
         return true;
     case 0x801:
         *val = cpu->vbr;
         return true;
     case 0x803:
-        *val = cpu->m ? cpu->a[7] : cpu->msp;
+        *val = cpu_sp_read(cpu, CPU_SP_MSP);
         return true;
     case 0x804:
-        *val = cpu->m ? cpu->ssp : cpu->a[7];
+        *val = cpu_sp_read(cpu, CPU_SP_ISP);
         return true;
     default:
         return false;
@@ -69,22 +69,16 @@ static inline bool movec_common_write(cpu_t *cpu, uint16_t rc, uint32_t val) {
         cpu->dfc = val & 7u;
         return true;
     case 0x800:
-        cpu->usp = val;
+        cpu_sp_write(cpu, CPU_SP_USP, val);
         return true;
     case 0x801:
         cpu->vbr = val;
         return true;
     case 0x803:
-        if (cpu->m)
-            cpu->a[7] = val;
-        else
-            cpu->msp = val;
+        cpu_sp_write(cpu, CPU_SP_MSP, val);
         return true;
     case 0x804:
-        if (!cpu->m)
-            cpu->a[7] = val;
-        else
-            cpu->ssp = val;
+        cpu_sp_write(cpu, CPU_SP_ISP, val);
         return true;
     default:
         return false;

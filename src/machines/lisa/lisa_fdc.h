@@ -13,14 +13,15 @@
 // (the controller RAM sits on the odd bytes of the 68000 bus; the ROM uses
 // MOVEP).  Verified against the rev-H boot ROM (RM248.B.TEXT):
 //   byte 0  command-issue register ($81 execute, $83 seek, $85 clear-status,
-//           $86/$87 int-mask, $88 cold-start, $89 loop); reads 0 once taken
-//   byte 1  RWTS command (0/1 read, 2 unclamp/eject, 3 format, …)
-//   byte 2  drive ($00 = drive 2, $80 = drive 1)
+//           $86/$87 int-mask, $88 wait-in-ROM, $89 loop); reads 0 once taken
+//   byte 1  RWTS command (0 read, 1 write, 2 unclamp/eject, 3 format, …)
+//   byte 2  drive ($00 = drive 0, the upper; $80 = drive 80, the lower)
 //   byte 3  side, byte 4 sector, byte 5 track, byte 6 speed, byte 7 confirm
 //   byte 8  error status (0 = OK)
 //   bytes 500-511  sector tag/header (DSKBUFF)
 //   bytes 512-1023 the 512-byte data sector (DSKDATA)
-// Completion is signalled by raising FDIR (VIA1 PB4); the ROM polls it.
+// An RWTS completion sets bit 6 of the interrupt status and raises FDIR
+// (VIA1 PB4) if the drive is enabled; the ROM polls it.
 
 #ifndef LISA_FDC_H
 #define LISA_FDC_H

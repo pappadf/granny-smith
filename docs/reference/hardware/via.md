@@ -1,711 +1,473 @@
-# Rockwell R6522/Synertek SY6522 VIA in the Macintosh Plus
+# 6522 Versatile Interface Adapter (VIA)
+
+## Contents
+
+1. Overview
+2. Register file
+3. Behaviour
+4. Programming model: the compact Macintosh wiring
+5. Quirks & errata
+6. Open questions
+- References
+
+## 1. Overview
+
+The 6522 Versatile Interface Adapter is a general-purpose peripheral chip:
+two 8-bit bidirectional ports (A and B) with four control lines (CA1, CA2,
+CB1, CB2), two 16-bit timer/counters (T1 and T2), an 8-bit shift register
+(SR) and an interrupt concentrator that drives one open-drain `/IRQ`
+output [1] "Description", "Features". Rockwell (R6522), Synertek (SY6522)
+and VTI made the part [2] p. 159; [3] p. III-39.
+
+Every Macintosh from the 128K to the Quadra carries a 6522 or an ASIC
+copy of its register bank. This page specifies the part itself (§2, §3)
+and the wiring of the compact Macintosh 128K/512K/Plus, where one VIA does
+all of the system-control and level-1 interrupt work (§4). Other families
+wire it differently and document that on their own pages: the compact
+family as a whole in [compact.md](../machines/compact/compact.md) §5.2;
+the II-generation VIA1/VIA2 pair in [glue.md](../machines/glue/glue.md)
+§3.4, §4.2; the IIsi-generation RBV, which folds VIA2's slot interrupts
+into a custom register bank, in [rbv.md](../machines/mdu/rbv.md) §2; and
+the IIfx, which routes interrupts through its OSS, in
+[iifx.md](../machines/iifx/iifx.md) §2.2.
+
+## 2. Register file
+
+### 2.1 Register map
+
+The chip decodes four register-select inputs RS3–RS0 into sixteen
+registers [1] Table 1. A register is selected when CS1 is high and `/CS2`
+is low; R/`W` gives the direction [1] "Chip Selects", "Read/Write".
+
+| # | RS3–RS0 | Name | Write | Read |
+|---|---|---|---|---|
+| 0 | 0000 | ORB/IRB | Output register B | Input register B |
+| 1 | 0001 | ORA/IRA | Output register A (with handshake) | Input register A (with handshake) |
+| 2 | 0010 | DDRB | Data direction register B | Data direction register B |
+| 3 | 0011 | DDRA | Data direction register A | Data direction register A |
+| 4 | 0100 | T1C-L | T1 low-order latch | T1 low-order counter |
+| 5 | 0101 | T1C-H | T1 high-order latch, then start (§2.3) | T1 high-order counter |
+| 6 | 0110 | T1L-L | T1 low-order latch | T1 low-order latch |
+| 7 | 0111 | T1L-H | T1 high-order latch | T1 high-order latch |
+| 8 | 1000 | T2C-L | T2 low-order latch | T2 low-order counter |
+| 9 | 1001 | T2C-H | T2 high-order counter, then start (§2.3) | T2 high-order counter |
+| 10 | 1010 | SR | Shift register | Shift register |
+| 11 | 1011 | ACR | Auxiliary control register | Auxiliary control register |
+| 12 | 1100 | PCR | Peripheral control register | Peripheral control register |
+| 13 | 1101 | IFR | Interrupt flag register (1 bits clear flags) | Interrupt flag register |
+| 14 | 1110 | IER | Interrupt enable register (bit 7 selects set/clear) | Interrupt enable register |
+| 15 | 1111 | ORA/IRA | Output register A, no handshake | Input register A, no handshake |
+
+Registers 1 and 15 reach the same port-A register; only register 1 runs
+the CA2 handshake and clears the CA1/CA2 flags [1] Table 1 note, Figure 29.
+
+### 2.2 Port registers (ORA/IRA, ORB/IRB, DDRA, DDRB)
+
+Each port has a data direction register: a 0 bit makes the pin an input
+(high impedance), a 1 bit an output driven from the matching output-register
+bit [1] "Port A and Port B Operation", Figures 7–8. A write to an output
+register bit whose pin is an input is stored and takes effect when the pin
+is later made an output [1] Figures 5–6.
+
+Reads differ between the ports [1] "Port A and Port B Operation",
+Figures 5–6:
+
+| Port | Pin is | Latching off (ACR0/1 = 0) | Latching on (ACR0/1 = 1) |
+|---|---|---|---|
+| A | input or output | level on the pin | pin level at the last CA1 active edge |
+| B | output | the ORB bit, whatever the pin's loading | the ORB bit |
+| B | input | level on the pin | pin level at the last CB1 active edge |
+
+So a port-A output pin that external loading pulls the other way reads
+back the pin level, not what was written; a port-B output always reads
+back the programmed ORB bit.
+
+### 2.3 Timer registers
+
+T1 has a 16-bit counter and two 8-bit latches; T2 has a 16-bit counter and
+one write-only 8-bit low-order latch [1] Figures 12, 13, 17.
+
+| Register | Write | Read |
+|---|---|---|
+| 4 T1C-L | low-order latch (same as register 6) | low-order counter; clears IFR6 |
+| 5 T1C-H | high-order latch; both latches then copy into the counter, the count starts, and IFR6 clears | high-order counter |
+| 6 T1L-L | low-order latch | low-order latch; IFR6 unchanged |
+| 7 T1L-H | high-order latch; no latch-to-counter transfer; IFR6 clears | high-order latch |
+| 8 T2C-L | low-order latch | low-order counter; clears IFR5 |
+| 9 T2C-H | high-order counter; the low-order latch copies into the low-order counter, the count starts, and IFR5 clears | high-order counter |
+
+The processor never writes T1C-L directly: the low-order counter is loaded
+from the low-order latch when T1C-H is written [1] "Timer 1 Operation".
+A T1L-H write also clears IFR6; the data sheet states it in its free-run
+section [1] "Timer 1 Free-Run Mode".
 
-## Overview
+### 2.4 Shift register (SR)
 
-The Macintosh Plus incorporates a single **Synertek SY6522 Versatile Interface Adapter (VIA)**, also manufactured by Rockwell and VTI (as the R6522), as a critical component for I/O and system control. This chip manages a wide array of functions, acting as the interface between the MC68000 processor and various hardware components like the keyboard, mouse, real-time clock, and sound circuitry.
+An 8-bit register shifted through the CB2 pin, most significant bit first,
+counted by an internal modulo-8 counter [1] "Shift Register Operation".
+Shifting out, bit 7 leaves first and is rotated back into bit 0; shifting
+in, bits enter at bit 0 and move toward bit 7 [1] Figure 20. Reading or
+writing the SR clears IFR2 [1] Figure 29.
+
+### 2.5 Auxiliary control register (ACR)
 
-**Key Features:**
-- Two 8-bit bidirectional I/O ports (Port A and Port B)
-- Two 16-bit programmable timer/counters (T1 and T2)
-- Serial bidirectional peripheral I/O (Shift Register)
-- TTL compatible peripheral control lines (CA1, CA2, CB1, CB2)
-- Input data latching capability on both ports
-- Comprehensive interrupt control system
+[1] Figure 14.
 
-For emulator development, it's important to note that while direct hardware access was possible, Macintosh software was strongly encouraged to use **Macintosh Toolbox calls** for hardware control to ensure forward compatibility.
+| Bits | Field | Values |
+|---|---|---|
+| 7–6 | T1 control | `00` one interrupt per T1C-H load, PB7 disabled; `01` continuous interrupts, PB7 disabled; `10` one interrupt per load, one-shot pulse on PB7; `11` continuous interrupts, square wave on PB7 |
+| 5 | T2 control | 0 timed interrupt; 1 count negative pulses on PB6 |
+| 4–2 | SR control | mode 0–7, §3.5 |
+| 1 | PB latch enable | 1 latches port B on the CB1 active edge |
+| 0 | PA latch enable | 1 latches port A on the CA1 active edge |
 
-This page describes the discrete 6522 as the compact Macs wire it. The same
-part (or its ASIC equivalents) appears across the whole Macintosh line: the
-compact family's wiring is [compact.md](../machines/compact/compact.md) §5.2,
-the II-generation machines share a different VIA1/VIA2 wiring
-([glue.md](../machines/glue/glue.md) §4.2, §3.4), the IIsi-generation RBV
-consolidates VIA2's slot interrupts into a custom register bank
-([rbv.md](../machines/mdu/rbv.md) §2), and the IIfx routes everything through
-its OSS instead ([iifx.md](../machines/iifx/iifx.md) §2.2).
+### 2.6 Peripheral control register (PCR)
 
-## Accessing the VIA
-
-The VIA is a memory-mapped device, meaning the processor communicates with it by reading from and writing to specific memory addresses.
-
-### Address and Timing
-
-* **Base Address**: The VIA's 16 internal registers are accessed in a 4 KB block of memory. The base address is available in the global variable VIA and through the assembly-language constant vBase, which is **$EFE1FE**.  
-* **Bus and Timing**: The VIA resides on the **upper byte** of the data bus, so software must use **even-addressed byte accesses only**. Communications are synchronized to the **E clock** (Φ2 clock), a 783.36 kHz signal from the processor. This makes VIA access relatively slow, averaging about **1.0 µs** per operation.
-* **Chip Selects**: The VIA is selected when CS1 is high and !CS2 is low. The R/!W line controls read/write direction.
-
-### Reset Behavior
-
-When RESET (!RES) is asserted, the VIA:
-- Clears all internal registers **except** T1 and T2 counters/latches and the Shift Register
-- Places all peripheral interface lines (PA and PB) in the input state (high impedance)
-- Disables the Timers (T1 and T2), Shift Register, and interrupt logic
-
-### Register Map
-
-The table below summarizes the addresses of the internal registers as offsets from vBase. The operating system sets up the Data Direction Registers (DDRA and DDRB) at startup.
-
-| Register \# | Hex Offset | Symbolic Offset | Register Name | Write Operation | Read Operation |
-| :---- | :---- | :---- | :---- | :---- | :---- |
-| 0 | $000 | vBufB | **ORB / IRB** | Output Register B | Input Register B |
-| 1 | $200 | vBufA | **ORA / IRA (Handshake)** | Output Register A | Input Register A |
-| 2 | $400 | vDirB | **DDRB** | Data Direction Register B | Data Direction Register B |
-| 3 | $600 | vDirA | **DDRA** | Data Direction Register A | Data Direction Register A |
-| 4 | $800 | vT1C | **T1C-L** | T1 Low-Order Latches | T1 Low-Order Counter |
-| 5 | $A00 | vT1CH | **T1C-H** | T1 High-Order Counter | T1 High-Order Counter |
-| 6 | $C00 | vT1L | **T1L-L** | T1 Low-Order Latches | T1 Low-Order Latches |
-| 7 | $E00 | vT1LH | **T1L-H** | T1 High-Order Latches | T1 High-Order Latches |
-| 8 | $1000 | vT2C | **T2C-L** | T2 Low-Order Latches | T2 Low-Order Counter |
-| 9 | $1200 | vT2CH | **T2C-H** | T2 High-Order Counter | T2 High-Order Counter |
-| 10 | $1400 | vSR | **SR** | Shift Register | Shift Register |
-| 11 | $1600 | vACR | **ACR** | Auxiliary Control Register | Auxiliary Control Register |
-| 12 | $1800 | vPCR | **PCR** | Peripheral Control Register | Peripheral Control Register |
-| 13 | $1A00 | vIFR | **IFR** | Interrupt Flag Register (write clears) | Interrupt Flag Register |
-| 14 | $1C00 | vIER | **IER** | Interrupt Enable Register | Interrupt Enable Register |
-| 15 | $1E00 | vBufA | **ORA / IRA (No Handshake)** | Output Register A | Input Register A |
-
-## Peripheral Ports A and B
-
-The VIA features two 8-bit bidirectional ports, Port A and Port B. Each pin can be independently configured as an input or an output on a pin-by-pin basis.
-
-### Data Direction Registers (DDRA and DDRB)
-
-Located at vBase+vDirA (register 3) and vBase+vDirB (register 2), these registers control the direction of each pin on the corresponding port.
-
-* Writing a **0** to a bit configures the corresponding pin as an **input** (high impedance).  
-* Writing a **1** to a bit configures the corresponding pin as an **output**.
-* Direction can be selected on a line-by-line basis with intermixed input and output lines within the same port.
-
-### Output Registers (ORA and ORB)
-
-**Writing to Output Registers:**
-- When a pin is configured as an output (DDR bit = 1), writing a 1 or 0 to the corresponding bit in the Output Register (ORA or ORB) sets the pin's voltage level high or low.
-- Writing to a bit whose pin is configured as an input (DDR bit = 0) stores the value in the output register but has no immediate effect on the pin. The value will take effect if the pin is later reconfigured as an output.
-
-### Input Registers (IRA and IRB)
-
-**Reading from Port Registers:**
-
-Reading from the port address transfers the contents of the Input Register (IRA or IRB) to the processor. However, the two ports behave differently:
-
-#### Port A (IRA) - Pin-Level Reading
-
-* **For input pins (DDRA bit = 0)**: Reading reflects the actual voltage level on the pin.
-* **For output pins (DDRA bit = 1)**: Reading **still reflects the actual voltage level on the pin**, not necessarily the value written to ORA.
-  * **Critical for emulation**: If an output pin is heavily loaded and cannot drive the intended voltage level, the read value might not match the value written to ORA.
-  * This behavior can cause problems in practice but is useful for detecting hardware faults.
-
-#### Port B (IRB) - Mixed Reading
- Port A Register (vBufA) - Macintosh Plus Assignments
-
-This register controls various output functions and monitors the SCC Wait/Request line.
-
-| Bit | Name | Direction | Description |
-| :---- | :---- | :---- | :---- |
-| **7** | vSCCWrReq | Input | Monitors the SCC's Wait/Request line. 1=Wait, 0=Request. Used to manage serial I/O when interrupts are off. |
-| **6** | vPage2 | Output | Selects the screen buffer: 1=Main Buffer, 0=Alternate Buffer. |
-| **5** | vHeadSel | Output | The **SEL** line to the floppy disk drive. Selects the read/write head on double-sided drives. |
-| **4** | vOverlay | Output | When set (1), switches to the ROM overlay address map. **This is used only during system startup.** |
-| **3** | vSndPg2 | Output | Selects the sound/disk-speed buffer: 1=Main Buffer, 0=Alternate Buffer. |
-| **2-0** | vSound | Output | A 3-bit value controlling sound volume (111=Loudest, 000=Muted). |
-
-**Data Direction (DDRA) typical startup value**: `0x7F` (bit 7 input, bits 6-0 output)
-
-### Port B Register (vBufB) - Macintosh Plus Assignments
-
-This register is primarily used for input from the mouse and for interfacing with the Real-Time Clock (RTC).
-
-| Bit | Name | Direction | Description |
-| :---- | :---- | :---- | :---- |
-| **7** | vSndEnb | Output | Enables sound: 0=Sound Enabled, 1=Sound Disabled. This bit can be toggled automatically by Timer 1\. |
-| **6** | vH4 | Input | Monitors the horizontal blanking signal from the video circuits. 1 indicates the blanking period. |
-| **5** | vY2 | Input | Reads the mouse's vertical (Y-axis) quadrature signal for direction detection. |
-| **4** | vX2 | Input | Reads the mouse's horizontal (X-axis) quadrature signal for direction detection. |
-| **3** | vSW | Input | Reads the mouse button state: 0=Pressed, 1=Released. |
-| **2** | rTCEnb | Output | Enables the Real-Time Clock serial interface: 0=Enabled. |
-| **1** | rTCClk | Output | Provides the data clock signal for the RTC serial interface. |
-|  Event Timers (T1 and T2)
-
-The VIA has two independent 16-bit counter/timers that decrement at the E clock (Φ2) rate, meaning each count corresponds to **1.2766 µs** on the Macintosh Plus (783.36 kHz clock). Both can generate interrupts upon timeout.
-
-**Important Emulation Note**: When setting a timer's 16-bit value, software must perform **two separate 8-bit byte writes** (one for the high-order byte and one for the low-order byte). A single 16-bit word write will not work correctly.
-
-### Timer 1 (T1)
-
-T1 is a flexible timer used primarily by the Sound Driver in the Macintosh Plus. It is the most feature-rich timer in the VIA.
-
-#### Architecture
-
-* **16-bit Counter**: T1C-H (high byte) and T1C-L (low byte)
-* **16-bit Latch**: T1L-H (high byte) and T1L-L (low byte)
-* The processor does **not** write directly into T1C-L. Instead, the low-order counter is automatically loaded from T1L-L when the processor writes to T1C-H.
-
-#### Register Operations
-
-**Register 4 (T1C-L)** - T1 Low-Order Counter:
-- **Write**: Loads value into T1L-L latch only. The latch contents transfer to the counter when T1C-H is written (register 5).
-- **Read**: Transfers current counter value to CPU. **Also clears the T1 interrupt flag (IFR bit 6).**
-
-**Register 5 (T1C-H)** - T1 High-Order Counter:
-- **Write**: Loads value into T1C-H directly and simultaneously transfers T1L-L into T1C-L, starting the countdown. **Also clears the T1 interrupt flag (IFR bit 6).**
-- **Read**: Transfers current counter value to CPU. Does not affect interrupt flag.
-
-**Register 6 (T1L-L)** - T1 Low-Order Latch:
-- **Write**: Loads value into T1L-L latch. No effect on running counter or countdown.
-- **Read**: Reads the latch value. Does **not** clear interrupt flag (unlike reading register 4).
-
-**Register 7 (T1L-H)** - T1 High-Order Latch:
-- **Write**: Loads value into T1L-H latch. No effect on running counter or countdown.
-- **Read**: Reads the latch value.
-
-#### Modes of Operation
- Shift Register (SR)
-
-The VIA includes an 8-bit Shift Register for serial communication. The Macintosh Plus uses it exclusively for the **keyboard interface**.
-
-### Hardware Interface
-
-* **CB2**: Bidirectional serial data line
-* **CB1**: Serial clock (can be input or output depending on mode)
-
-### Register 10 - Shift Register
-
-**Shift Direction:**
-- **Shift Out**: Bit 7 is shifted out first (MSB first), and is simultaneously rotated back into bit 0.
--  Control Registers
-
-### Auxiliary Control Register (ACR) - Register 11
-
-Located at vBase+vACR, this register controls the operating modes of the timers, shift register, and input latching.
-
-**Register Bit Map:**
-
-| Bits | Function | Description |
-| :---- | :---- | :---- |
-| **7-6** | **T1 Control** | Timer 1 operating mode |
-| **5** | **T2 Control** | Timer 2 operating mode |
-| **4-2** | **Shift Register Control** | Shift register mode (8 modes) |
-| **1** | **PB Latching** | Port B input latching enable |
-| **0** | **PA Latching** | Port A input latching enable |
-
-**T1 Timer Control (Bits 7, 6):**
-
-|  Interrupt System
-
-The VIA is the source of all **level 1** processor interrupts on the Macintosh Plus. It consolidates seven internal interrupt sources into a single !IRQ line to the MC68000.
-
-### Interrupt Architecture
-
-**!IRQ Output:**
-- Open-drain (open-collector) output that can be wire-ORed with other devices.
-- Goes low when any enabled interrupt flag is set.
-- Controlled by the logical OR of all enabled interrupt conditions:
-
-  `IRQ = (IFR6 × IER6) + (IFR5 × IER5) + (IFR4 × IER4) + (IFR3 × IER3) + (IFR2 × IER2) + (IFR1 × IER1) + (IFR0 × IER0)`
-
-  where × = AND, + = OR
-
-### Interrupt Flag Register (IFR) - Register 13
-
-Located at vBase+vIFR, this register's bits are set to 1 when a specific interrupt condition occurs.
-
-**Register Bit Map:**
-
-| Bit | Interrupt Source | Macintosh Plus Assignment | Set When | Cleared By |
-|-----|------------------|---------------------------|----------|------------|
-| **7** | **IRQ Status** | Master interrupt status | Any enabled interrupt flag (bits 0-6) is set | All active flags cleared |
-| **6** | **Timer 1** | Sound/General timing | T1 underflows ($0000 → $FFFF) | Read T1C-L or Write T1C-H or Write 1 to IFR bit 6 |
-| **5** | **Timer 2** | Disk I/O timing | T2 underflows ($0000 → $FFFF) | Read T2C-L or Write T2C-H or Write 1 to IFR bit 5 |
-| **4** | **CB1** | Keyboard clock | Active transition on CB1 | Read or Write ORB or Write 1 to IFR bit 4 |
-| **3** | **CB2** | Keyboard data | Active transition on CB2 | Read or Write ORB (unless independent mode) or Write 1 to IFR bit 3 |
-| **2** | **Shift Register** | Keyboard data ready | 8 shifts completed | Read or Write SR or Write 1 to IFR bit 2 |
-| **1** | **CA1** | Vertical blanking | Active transition on CA1 (from /VSYNC) | Read or Write ORA or Write 1 to IFR bit 1 |
-| **0** | **CA2** | One-second tick | Active transition on CA2 (from RTC) | Read or Write ORA (unless independent mode) or Write 1 to IFR bit 0 |
-
-**IFR Bit 7 (IRQ Status):**
-- This bit is **not a flag** and cannot be directly set or cleared.
-- When read, it returns 1 if any interrupt condition is active (any enabled flag in bits 0-6 is set).
-- It automatically becomes 0 when all active interrupt flags are cleared or all active interrupts are disabled.
-
-#### Reading IFR
-
-- Reading IFR returns the current state of all interrupt flags.
-- Bit 7 reflects the overall interrupt status (!IRQ line state).
-
-#### Writing to IFR (Clearing Flags)
-
-Flags can be cleared in two ways:
-
-1. **Specific clearing action** (as listed in the table above)
-2. **Writing 1 to the flag bit** in IFR:
-   - Writing a 1 to a bit position clears that flag.
-   - Writing a 0 to a bit position has no effect (leaves the flag unchanged).
-   - **Common technique**: Read IFR, then write the same value back to clear all currently active flags.
-
-**Example:**
-```assembly
-; Clear all active interrupt flags
-MOVE.B  vIFR(A0),D0     ; Read current flags
-MOVE.B  D0,vIFR(A0)     ; Write back to clear them all
-```
-
-#### Independent Interrupt Input Mode Exception
-
-When CA2 or CB2 is configured as an "independent interrupt input" (PCR bits set to x01 or x11 for that control line):
-- Reading or writing the port register (ORA/ORB) does **NOT** clear the CA2/CB2 interrupt flag.
-- The flag must be cleared by writing a 1 to IFR bit 0 or 3.
-
-### Interrupt Enable Register (IER) - Register 14
-
-Located at vBase+vIER, this register enables or disables each of the seven interrupt sources.
-
-**Function:**
-- An interrupt flag in the IFR will only trigger !IRQ if its corresponding bit in the IER is set to 1.
-- This allows selective control of which interrupt sources can actually interrupt the processor.
-
-**Register Bit Map:**
-
-| Bit | Interrupt Source | Function |
-|-----|------------------|----------|
-| **7** | **Set/Clear Control** | Write: 1=enable bits, 0=disable bits<br>Read: Always returns 1 |
-| **6** | **Timer 1** | T1 interrupt enable |
-| **5** | **Timer 2** | T2 interrupt enable |
-| **4** | **CB1** | CB1 interrupt enable |
-| **3** | **CB2** | CB2 interrupt enable |
-| **2** | **Shift Register** | SR interrupt enable |
-| **1** | **CA1** | CA1 interrupt enable |
-| **0** | **CA2** | CA2 interrupt enable |
-
-#### Writing to IER
-
-The IER has a special write protocol to allow selective setting and clearing of individual bits:
-
-**To Enable Interrupts:**
-- Write a byte with bit 7 = 1.
-- Each bit in positions 0-6 that is set to 1 will **enable** the corresponding interrupt.
-- Each bit in positions 0-6 that is set to 0 will be **left unchanged**.
-
-**To Disable Interrupts:**
-- Write a byte with bit 7 = 0.
-- Each bit in positions 0-6 that is set to 1 will **disable** the corresponding interrupt.
-- Each bit in positions 0-6 that is set to 0 will be **left unchanged**.
-
-**Examples:**
-```assembly
-; Enable Timer 1 and CA1 interrupts without affecting others
-MOVE.B  #$C2,vIER(A0)    ; Bit 7=1 (enable), bit 6=1 (T1), bit 1=1 (CA1)
-
-; Disable Timer 2 interrupt without affecting others
-MOVE.B  #$20,vIER(A0)    ; Bit 7=0 (disable), bit 5=1 (T2)
-
-; Enable all interrupts
-MOVE.B  #$FF,vIER(A0)    ; Bit 7=1, all other bits=1
-
-; Disable all interrupts
-MOVE.B  #$7F,vIER(A0)    ; Bit 7=0, all other bits=1
-```
-
-#### Reading from IER
-
-- When read, the IER returns the current enable state for each interrupt source in bits 0-6.
-- **Bit 7 will always be read as 1** (regardless of what was written).
-
-### Interrupt Priority and Service
-
-**Hardware Priority:**
-- The VIA does not have hardware-prioritized interrupt vectors.
-- All seven interrupt sources share a single !IRQ output.
-
-**Software Priority:**
-- The processor must read the IFR to determine which interrupt source(s) caused the interrupt.
-- Software typically checks flags in order from highest to lowest priority.
-
-**Typical Macintosh Plus Priority Order:**
-1. VBL (CA1) - Highest priority
-2. One-second tick (CA2)
-3. Timer 1 (sound)
-4. Timer 2 (disk)
-5. Keyboard (CB1, CB2, SR) - Lowest priority
-|-----|------|---------|-----------|
-| 1 | PB | 0 | Latching disabled |
-| 1 | PB | 1 | Latching enabled (triggered by CB1 active edge) |
-| 0 | PA | 0 | Latching disabled |
-| 0 | PA | 1 | Latching enabled (triggered by CA1 active edge) |
-
-### Peripheral Control Register (PCR) - Register 12
-
-Located at vBase+vPCR, this register configures the behavior of the four control lines (CA1, CA2, CB1, CB2) for handshaking and interrupt generation.
-
-**Important**: Changing these bits from their OS-defined startup values is not recommended in Macintosh software.
-
-**Register Bit Map:**
-
-| Bits | Function | Description |
-|------|----------|-------------|
-| **7-5** | **CB2 Control** | CB2 operating mode (8 modes) |
-| **4** | **CB1 Control** | CB1 active edge select |
-| **3-1** | **CA2 Control** | CA2 operating mode (8 modes) |
-| **0** | **CA1 Control** | CA1 active edge select |
-
-**CB2 Control (Bits 7, 6, 5):**
-
-| PCR7 | PCR6 | PCR5 | Mode |
-|------|------|------|------|
-| 0 | 0 | 0 | Input mode - interrupt on negative edge |
-| 0 | 0 | 1 | Independent interrupt input - negative edge* |
-| 0 | 1 | 0 | Input mode - interrupt on positive edge |
-| 0 | 1 | 1 | Independent interrupt input - positive edge* |
-| 1 | 0 | 0 | Handshake output |
-| 1 | 0 | 1 | Pulse output |
-| 1 | 1 | 0 | Low output (manual control) |
-| 1 | 1 | 1 | High output (manual control) |
-
-**CB1 Control (Bit 4):**
-
-| PCR4 | CB1 Active Edge | Latching Behavior |
-|------|-----------------|-------------------|
-| 0 | Negative edge | IRB latches on negative edge of CB1 (if ACR1=1) |
-| 1 | Positive edge | IRB latches on positive edge of CB1 (if ACR1=1) |
-
-**CA2 Control (Bits 3, 2, 1):**
-
-| PCR3 | PCR2 | PCR1 | Mode |
-|------|------|------|------|
-| 0 | 0 | 0 | Input mode - interrupt on negative edge |
-| 0 | 0 | 1 | Independent interrupt input - negative edge* |
-| 0 | 1 | 0 | Input mode - interrupt on positive edge |
-| 0 | 1 | 1 | Independent interrupt input - positive edge* |
-| 1 | 0 | 0 | Handshake output |
-| 1 | 0 | 1 | Pulse output |
-| 1 | 1 | 0 | Low output (manual control) |
-| 1 | 1 | 1 | High output (manual control) |
-
-**CA1 Control (Bit 0):**
-
-| PCR0 | CA1 Active Edge | Latching Behavior |
-|------|-----------------|-------------------|
-| 0 | Negative edge | IRA latches on negative edge of CA1 (if ACR0=1) |
-| 1 | Positive edge | IRA latches on positive edge of CA1 (if ACR0=1) |
-
-**\*Independent Interrupt Input Mode:**
-
-When CA2 or CB2 is configured as an "independent interrupt input" (PCR bits x01 or x11):
-- The interrupt flag is set on the specified edge of the control line.
-- **The flag is NOT automatically cleared** by reading/writing the corresponding port register (ORA/ORB).
-- Instead, the flag must be cleared manually by writing a 1 to the appropriate bit in the IFR.
-- This mode is useful when the control line is used purely as an interrupt input and not for handshaking.
-
-### Handshake Control
-
-The VIA supports automatic handshaking for data transfers between the processor and peripheral devices.
-
-#### Read Handshaking (Port A Only)
-
-**Automatic read handshaking** is available only on Port A:
-
-1. **CA1**: Accepts "Data Ready" signal from peripheral (input)
-2. **CA2**: Generates "Data Taken" signal to peripheral (output in handshake mode)
-
-**Sequence:**
-1. Peripheral asserts CA1 ("Data Ready"), setting the CA1 interrupt flag.
-2. Processor reads Port A (IRA), which clears the CA1 flag.
-3. VIA automatically asserts CA2 ("Data Taken").
-4. CA2 can operate as either a pulse or a level signal (controlled by PCR).
-
-#### Write Handshaking (Port A or Port B)
-
-**Write handshaking** is available on both ports:
-
-1. **CA2 or CB2**: Generates "Data Ready" signal to peripheral (output in handshake or pulse mode)
-2. **CA1 or CB1**: Accepts "Data Taken" signal from peripheral (input)
-
-**Sequence:**
-1. Processor writes to Port A or B (ORA or ORB).
-2. VIA automatically asserts CA2 or CB2 ("Data Ready").
-3. Peripheral responds by asserting CA1 or CB1 ("Data Taken").
-4. The control line interrupt flag is set, and the "Data Ready" output is cleared.
-
-#### Handshake Output Modes (CA2/CB2 in Output Mode)
-
-**Handshake Mode (PCR bits x00):**
-- Output goes low when the processor writes to the port register.
-- Output goes high when the control input (CA1/CB1) receives the "Data Taken" signal.
-
-**Pulse Mode (PCR bits x01):**
-- Output generates a single negative pulse (one clock cycle wide) when the processor writes to the port register.
-- The pulse occurs regardless of the control input state
-| 1 | 0 | 1 | **Mode 5** | Shift out under control of T2 |
-| 1 | 1 | 0 | **Mode 6** | Shift out under control of Φ2 (system clock) |
-| 1 | 1 | 1 | **Mode 7** | Shift out under control of external clock (CB1) |
-
-#### Mode 0 - Shift Register Interrupt Disabled
-
-- The SR interrupt flag is disabled (held at 0).
-- The processor can still read/write the SR, and it will shift on each CB1 positive edge, shifting in the value on CB2.
-- No interrupt is generated.
-
-#### Mode 1 - Shift In Under T2 Control
-
-- Shift rate is controlled by the low-order 8 bits of T2.
-- CB1 becomes an **output** that generates shift clock pulses for external devices.
-- The time between clock transitions is determined by the system clock period and T2L-L value.
-- Input data on CB2 should change before the positive-going edge of CB1.
-- Data is shifted into the SR on the clock cycle following the positive edge of CB1.
-- Minimum CB1 positive pulse width: one clock period.
-- After 8 CB1 pulses, the SR interrupt flag is set.
-
-#### Mode 2 - Shift In Under Φ2 Control
-
-- Shift rate is directly controlled by the system clock frequency.
-- CB1 becomes an **output** generating shift pulses.
-- T2 operates independently and does not affect the SR.
-- Reading or writing the SR triggers the shifting operation.
-- Data is shifted into bit 0 on the trailing edge of each system clock pulse.
-- After 8 clock pulses, the SR interrupt flag is set and CB1 clock output stops.
-
-#### Mode 3 - Shift In Under External Clock (CB1)
-
-- CB1 becomes an **input** for an external clock signal.
-- This allows an external device to shift data into the SR at its own pace.
-- Data must be stable during the first full cycle following CB1 going high.
-- Minimum CB1 positive pulse width: one clock period.
-- The SR counter interrupts the processor after 8 bits have been shifted in.
-- After 8 counts, the SR stops and must be reset (by reading or writing the SR) to count another 8 pulses.
-
-#### Mode 4 - Shift Out Free-Running at T2 Rate
-
-- Similar to Mode 1, but the SR counter does not stop after 8 shifts.
-- Since bit 7 is recirculated back into bit 0, the 8-bit pattern loaded into the SR is repeatedly clocked onto CB2.
-- CB1 outputs continuous clock pulses.
-- The SR counter is disabled (no interrupt after 8 shifts).
-- Useful for generating repetitive waveforms.
-
-#### Mode 5 - Shift Out Under T2 Control
-
-- Shift rate is controlled by T2.
-- CB1 outputs shift clock pulses; CB2 outputs serial data.
-- Reading or writing the SR triggers the operation (if SR flag is set in IFR).
-- The SR counter is reset and 8 bits are shifted onto CB2 with 8 shift pulses on CB1.
-- After 8 shifts, the SR interrupt flag is set and CB2 remains at the last data level.
-- **This is the mode typically used by the Macintosh Plus keyboard interface.**
-
-#### Mode 6 - Shift Out Under Φ2 Control
-
-- Shift rate is controlled by the system clock.
-- CB1 outputs shift pulses; CB2 outputs serial data.
-- After 8 shifts, the SR interrupt flag is set and CB2/CB1 stop.
-
-#### Mode 7 - Shift Out Under External Clock (CB1)
-
-- CB1 becomes an **input** for external clock pulses.
-- The SR counter sets the SR interrupt flag after 8 pulses but does **not** disable shifting.
-- Reading or writing the SR resets the interrupt flag and initializes the counter to begin counting the next 8 pulses.
-
-### Timing - Critical for Emulation
-
-**Mode 5 (Shift Out Under T2) - Used by Macintosh Keyboard:**
-
-1. When the processor **writes to the SR**, the byte is placed in the shift register.
-2. Shifting begins immediately (or on the next T2 timeout if the SR flag is set).
-3. **The SR interrupt flag (IFR bit 2) is NOT set immediately.**
-4. The flag is set after **8 VIA clock cycles** (~10.2 µs at 783.336 kHz) when the 8-bit shift operation completes.
-
-**Why this matters:**
-- The Macintosh OS uses the SR interrupt to know when it's safe to switch the VIA from output mode to input mode to receive the keyboard's response.
-- **Emulation Error**: Setting the interrupt flag immediately upon write will cause the interrupt handler to run too early, before the keyboard has time to process the command and send its reply, leading to timing-related failures and lost keyboard data.
-
-### Hardware Bug (Known Variant)
-
-Some non-Synertek versions of the 6522 have a bug in **Mode 6** (shift out under Φ2 control, ACR bits 4-2 = 110):
-- These chips shift out **9 bits instead of 8**.
-- The Macintosh Plus likely used chips without this bug.
-- Emulator developers should be aware of this variant if implementing accurate hardware emulation of other systems using the 6522.
-
-### Interrupt Flag Clearing
-
-The SR interrupt flag (IFR bit 2) is cleared by:
-- Reading the Shift Register (register 10)
-- Writing the Shift Register (register 10)
-- Writing a 1 to IFR bit 2
-- The timer counts down once from the loaded value.
-- When the counter **underflows** from $0000 to $FFFF, the T1 interrupt flag (IFR bit 6) is set.
-- The counter continues to decrement after underflow, allowing software to read it to determine elapsed time since interrupt.
-- **The interrupt flag will not be set again** unless the timer is reloaded by writing to T1C-H.
-- If PB7 output is enabled (ACR7=1 and DDRB7=1), PB7 goes low when T1C-H is written and returns high when the timer underflows, creating a single programmable-width negative pulse.
-
-##### Free-Running Mode (ACR6=1)
-
-- After the counter underflows from $0000 to $FFFF, the interrupt flag is set and the counter **automatically reloads** from the latches (T1L-H:T1L-L).
-- This creates a continuous series of evenly spaced interrupts.
-- The processor can write new values into the latches (registers 6 and 7) at any time without affecting the current countdown. The new values will be used on the next reload.
-- If PB7 output is enabled (ACR7=1 and DDRB7=1), PB7 inverts each time the timer underflows, generating a continuous square wave.
-- The interrupt flag can be cleared by writing T1C-H or T1L-H, by reading T1C-L, or by writing a 1 to IFR bit 6.
-
-#### Interrupt Timing - Critical for Emulation
-
-**The T1 interrupt flag is set when the counter underflows (wraps) from $0000 to $FFFF**, not when it reaches $0000.
-
-- If you load the timer with a value of N, the interrupt will occur after N+1 clock cycles.
-- Many datasheets ambiguously state "interrupt occurs upon reaching zero," but detailed timing analysis and hardware behavior confirm the flag is set on the clock edge **after** the zero state, when the counter transitions to $FFFF.
-- After underflow, the counter continues to decrement: $FFFF, $FFFE, $FFFD, etc.
-
-#### Re-triggering
-
-All VIA timers are **re-triggerable**:
-- Writing to T1C-H will always re-initialize the timeout period, even if a countdown is already in progress.
-- The timeout can be prevented indefinitely if software continues to write T1C-H before the counter reaches zero.
-
-### Timer 2 (T2)
-
-T2 is a simpler timer used by the Disk Driver for timing I/O events in the Macintosh Plus.
-
-#### Architecture
-
-* **16-bit Counter**: T2C-H (high byte) and T2C-L (low byte)
-* **8-bit Latch**: T2L-L (low byte only - no high-order latch)
-
-#### Register Operations
-
-**Register 8 (T2C-L / T2L-L)** - T2 Low-Order Latch/Counter:
-- **Write**: Loads value into T2L-L latch only.
-- **Read**: Transfers current counter low byte to CPU. **Clears the T2 interrupt flag (IFR bit 5).**
-
-**Register 9 (T2C-H)** - T2 High-Order Counter:
-- **Write**: Loads value into T2C-H directly and simultaneously transfers T2L-L into T2C-L, starting the countdown. **Clears the T2 interrupt flag (IFR bit 5).**
-- **Read**: Transfers current counter high byte to CPU. Does not affect interrupt flag.
-
-#### Modes of Operation
-
-Timer 2 has two modes, controlled by ACR bit 5:
-
-##### One-Shot Timed Interrupt Mode (ACR5=0)
-
-- T2 operates as a simple interval timer, similar to T1 in one-shot mode.
-- When the counter underflows from $0000 to $FFFF, the interrupt flag is set.
-- The counter continues to decrement after underflow.
-- **The interrupt flag is disabled from setting again** until the processor rewrites T2C-H.
-
-##### Pulse Counting Mode (ACR5=1)
-
-- T2 decrements on each **negative-going edge** detected on the PB6 pin.
-- The pulse must be low on the leading edge of the system clock.
-- Writing T2C-H clears the interrupt flag and allows the counter to decrement with each pulse on PB6.
-- When the counter underflows from $0000 to $FFFF, the interrupt flag is set.
-- It is necessary to rewrite T2C-H to allow the interrupt flag to set on a subsequent timeout.
-
-#### Interrupt Timing - Critical for Emulation
-
-Like T1, the **T2 interrupt flag is set when the counter underflows from $0000 to $FFFF**, not when it reaches zero.
-
-- If you load the timer with a value of N, it will take N+1 clock cycles (or N+1 pulses on PB6 in pulse mode) to trigger the interrupt.
-- This behavior is explicitly confirmed in **Synertek SY6522 Application Note (AN5)**, which was written to correct ambiguity in earlier datasheets.
-
-### Timer Countdown Sequence Example
-
-For a timer loaded with $0002:
-1. Counter = $0002 (initial)
-2. After 1 clock: Counter = $0001
-3. After 2 clocks: Counter = $0000
-4. After 3 clocks: Counter = $FFFF, **interrupt flag is set here**
-5. Counter continues: $FFFE, $FFFD, ..
-| **4** | vX2 | Input | Reads the mouse's horizontal (X-axis) quadrature signal for direction detection. |
-| **3** | vSW | Input | Reads the mouse button state: 0=Pressed, 1=Released. |
-| **2** | rTCEnb | Output | Enables the Real-Time Clock serial interface: 0=Enabled. |
-| **1** | rTCClk | Output | Provides the data clock signal for the RTC serial interface. |
-| **0** | rTCData | I/O | The bidirectional serial data line for the RTC. Its direction is set by DDRB bit 0\. |
-
-### **Event Timers (T1 and T2)**
-
-The VIA has two independent 16-bit timers that decrement at the E clock rate, meaning each count corresponds to **1.2766 µs**. Both can generate interrupts upon reaching zero (timeout).  
-**Important Emulation Note**: When setting a timer's 16-bit value, software must perform **two separate 8-bit byte writes** (one for the high-order byte and one for the low-order byte). A single 16-bit word write will not work correctly.
-
-#### **Timer 1 (T1)**
-
-T1 is a flexible timer used primarily by the Sound Driver.
-
-* **Architecture**: It consists of a 16-bit counter (T1C-H and T1C-L) and two 8-bit latches (T1L-H and T1L-L).  
-* **Loading the Timer**:  
-  1. Write the low byte of the count value to vT1C (T1C-L). This stores the value in the low-order latch.  
-  2. Write the high byte to vT1CH (T1C-H). This action loads the high byte directly into the high-order counter and simultaneously transfers the low byte from the latch into the low-order counter, starting the countdown.  
-* **Modes of Operation** (set by bits 6 and 7 of the ACR):  
-  * **One-Shot Mode** (ACR6=0): The timer counts down once and sets the T1 interrupt flag upon reaching zero. To start another countdown, the timer must be reloaded by writing to T1C-H.  
-  * **Free-Running Mode** (ACR6=1): After timing out, the timer automatically reloads the 16-bit value from the latches (T1L-H and T1L-L) and begins counting down again. This provides continuous, evenly spaced interrupts.  
-* **Interrupt Timing (Wrap-Around/Underflow)**:  
-  * **Important Clarification**: The interrupt flag for T1 is set **not immediately upon reaching zero**, but on the clock cycle where the counter transitions (wraps around) from `0x0000` to `0xFFFF`. Many datasheets ambiguously state the interrupt occurs "upon reaching zero," but detailed timing diagrams and hardware-level analysis confirm the flag is set on the clock edge following the zero state.
-* **PB7 Output** (ACR7=1):  
-  * In one-shot mode, PB7 will output a single negative pulse for the duration of the countdown.  
-  * In free-run mode, PB7 will generate a continuous square wave, inverting at each timeout. Some older software used this to create simple tones by toggling the vSndEnb bit, but this technique is now considered obsolete.
-  * For PB7 to function as the timer output, both DDRB bit 7 and ACR bit 7 must be set to 1. If only one is set, PB7 acts as a normal output pin controlled by ORB bit 7.
-
-#### **Timer 2 (T2)**
-
-T2 is a simpler timer used by the Disk Driver for timing I/O events.
-
-* **Architecture**: It has a 16-bit counter and only a low-order latch.  
-* **Modes of Operation** (set by bit 5 of the ACR):  
-  * **One-Shot Timed Interrupt** (ACR5=0): T2 operates as a one-shot interval timer.  
-  * **Pulse Counting Mode** (ACR5=1): T2 decrements each time a negative-going pulse is detected on the **PB6** pin.  
-* **Emulation Nuance (Pulse Counting and Interrupt Timing)**:  
-  * The T2 interrupt flag is **not** set when the counter reaches zero. It is set when the counter **underflows** from `0x0000` to `0xFFFF` (wrap-around). This means if you load the counter with a value of N, it will take N+1 pulses on PB6 to trigger the interrupt.
-  * **Explicit Reference**: This behavior is confirmed by the Synertek SY6522 Application Note (AN5), which was written to correct this specific point in earlier, less clear datasheets.
-
-### **Shift Register (SR)**
-
-The VIA includes an 8-bit Shift Register for serial communication, which the Macintosh Plus uses exclusively for the **keyboard interface**.
-
-* **Interface**: **CB2** is the bidirectional data line, and **CB1** is the clock.  
-* **Operation**: The SR is configured to receive key transition codes from the keyboard. An interrupt can be generated after 8 bits have been shifted. Reading or writing the Shift Register at vBase+vSR initiates the transfer.
-* **Timing (Critical for Emulation)**:
-  * When writing to the SR in **shift-out mode** (ACR bit 4 = 1), the byte is immediately placed on the data line and begins shifting.
-  * However, the **IFR_SR interrupt flag is not set immediately**. Instead, it is set after **8 VIA clock cycles** (~10.2 µs at 783.336 kHz), when the 8-bit shift operation completes.
-  * This delay is essential for correct keyboard protocol timing. The Macintosh OS uses this interrupt to know when it's safe to switch the VIA from output mode to input mode to receive the keyboard's response.
-  * **Emulation Error**: Setting the interrupt flag immediately upon write will cause the ISR to run too early, potentially before the keyboard has had time to process the command and send its reply, leading to timing-related failures.
-* **Emulation Nuance (Hardware Bug)**: Some non-Synertek versions of the 6522 have a bug in shift-out mode under Φ2 control (ACR bits 4-2 \= 110), where 9 bits are shifted out instead of 8\. While the Macintosh Plus likely used chips without this bug, it is a known variant in the 6522 family that an emulator developer should be aware of.
-
-### **Control Registers**
-
-#### **Auxiliary Control Register (ACR)**
-
-Located at vBase+vACR, this register controls the operating modes of the timers and the Shift Register.
-
-| Bits | Function | Description |
-| :---- | :---- | :---- |
-| **7-6** | **T1 Control** | 00: One-shot, 01: Free-run, 10: One-shot w/ PB7 output, 11: Free-run w/ PB7 square wave. |
-| **5** | **T2 Control** | 0: Timed interrupt mode, 1: Count pulses on PB6 mode. |
-| **4-2** | **Shift Register Control** | Selects one of 8 modes for serial I/O. |
-| **1** | **PB Latching** | 1 enables input latching on Port B, triggered by the active transition on CB1. |
-| **0** | **PA Latching** | 1 enables input latching on Port A, triggered by the active transition on CA1. |
-
-#### **Peripheral Control Register (PCR)**
-
-Located at vBase+vPCR, this register configures the behavior of the four control lines (CA1, CA2, CB1, CB2). **Changing these bits from their OS-defined startup values is not recommended.** When CA2 or CB2 are set to an "independent interrupt input" mode, their flags in the IFR are *not* cleared by reading/writing the corresponding port register; they must be cleared manually by writing to the IFR.
-
-### **Interrupt System**
-
-The VIA is the source of all **level 1** processor interrupts. It consolidates seven internal interrupt sources into a single /IRQ line to the MC68000.
-
-#### **Interrupt Flag Register (IFR)**
-
-Located at vBase+vIFR, this register's bits are set to 1 when a specific interrupt condition occurs.
-
-| Bit | Interrupt Source | Set Condition | How to Clear Flag |
-| :---- | :---- | :---- | :---- |
-| **7** | **IRQ Status** | Set if any enabled flag (bits 0-6) is set. | Cleared when all other active flags are cleared. |
-| **6** | **Timer 1** | T1 counts down to zero. | Read T1C-L or Write T1C-H. |
-| **5** | **Timer 2** | T2 underflows from 0 to 0xFFFF. | Read T2C-L or Write T2C-H. |
-| **4** | **Keyboard Clock** | Active transition on CB1. | Read or write ORB. |
-| **3** | **Keyboard Data** | Active transition on CB2. | Read or write ORB. |
-| **2** | **Keyboard Data Ready** | 8 bits have been shifted in/out (set after 8 VIA clock cycles in shift-out mode). | Read or write the Shift Register (SR). |
-| **1** | **Vertical Blanking** | Active transition on CA1 from /VSYNC. | Read or write ORA. |
-| **0** | **One-Second Tick** | Active transition on CA2 from RTC. | Read or write ORA (unless in independent mode). |
-
-**Clearing Flags**: A flag can be cleared by its specific reset condition (e.g., reading a timer) or by **writing a 1 to its corresponding bit position in the IFR**. A common technique to clear all currently active flags is to read the IFR and then immediately write that same value back to the IFR.
-
-#### **Interrupt Enable Register (IER)**
-
-Located at vBase+vIER, this register enables or disables each of the seven interrupt sources. An interrupt flag in the IFR will only trigger an /IRQ if its corresponding bit in the IER is 1\.
-
-* **Writing to IER**:  
-  * To **enable** interrupts, write a byte with bit 7 set to 1\. Every other bit set to 1 (bits 0-6) will enable its corresponding interrupt.  
-  * To **disable** interrupts, write a byte with bit 7 set to 0\. Every other bit set to 1 (bits 0-6) will disable its corresponding interrupt.  
-  * A 0 in bits 0-6 leaves the corresponding enable bit unchanged.  
-* **Reading from IER**: When read, the register shows the current enable state for bits 0-6. **Bit 7 will always be read as a 1**.
+[1] Figure 11.
+
+| Bits | Field |
+|---|---|
+| 7–5 | CB2 control |
+| 4 | CB1 active edge: 0 negative, 1 positive |
+| 3–1 | CA2 control |
+| 0 | CA1 active edge: 0 negative, 1 positive |
+
+CA2 (bits 3–1) and CB2 (bits 7–5) use the same codes:
+
+| Code | Mode |
+|---|---|
+| `000` | input, interrupt on the negative edge |
+| `001` | independent interrupt input, negative edge |
+| `010` | input, interrupt on the positive edge |
+| `011` | independent interrupt input, positive edge |
+| `100` | handshake output |
+| `101` | pulse output |
+| `110` | low output |
+| `111` | high output |
+
+The CA1/CB1 edge bit also selects the edge on which port A/B input
+latching happens [1] "Latching".
+
+### 2.7 Interrupt flag register (IFR)
+
+[1] Figure 29.
+
+| Bit | Source | Set by | Cleared by |
+|---|---|---|---|
+| 7 | IRQ | any enabled flag set | clearing every enabled flag, or disabling them |
+| 6 | Timer 1 | T1 time-out | read T1C-L, write T1C-H |
+| 5 | Timer 2 | T2 time-out | read T2C-L, write T2C-H |
+| 4 | CB1 | CB1 active edge | read or write ORB |
+| 3 | CB2 | CB2 active edge | read or write ORB, unless CB2 is an independent interrupt input |
+| 2 | SR | 8 shifts complete | read or write SR |
+| 1 | CA1 | CA1 active edge | read or write ORA (register 1) |
+| 0 | CA2 | CA2 active edge | read or write ORA (register 1), unless CA2 is an independent interrupt input |
+
+Writing a 1 to a flag bit clears that flag; writing 0 leaves it. Bit 7 is
+not a flag: it reads 1 while any enabled flag is set and cannot be written
+[1] "Interrupt Flag Register". An independent-interrupt-input flag (PCR
+code `001` or `011`) is cleared only by writing 1 to it [1] Figure 29 note.
+
+### 2.8 Interrupt enable register (IER)
+
+[1] Figure 30, "Interrupt Enable Register". Bits 6–0 enable the IFR flag in
+the same position. A write with bit 7 = 1 sets every enable whose data bit
+is 1; a write with bit 7 = 0 clears every enable whose data bit is 1; data
+bits that are 0 leave their enables unchanged. A read returns the enables
+in bits 6–0 and 1 in bit 7.
+
+## 3. Behaviour
+
+### 3.1 Reset
+
+`/RES` clears every internal register except the T1 and T2 counters and
+latches and the SR. All PA and PB lines become inputs, and the timers, the
+SR and the interrupt logic are disabled [1] "Reset".
+
+### 3.2 Interrupt request
+
+`/IRQ` is low whenever
+
+    IFR6·IER6 + IFR5·IER5 + IFR4·IER4 + IFR3·IER3 + IFR2·IER2 + IFR1·IER1 + IFR0·IER0
+
+is true. The output is open drain, so it can be wire-ORed with other
+sources [1] "Interrupt Request", "Interrupt Operation". The chip has no
+priority logic or vectors: software reads the IFR and examines the flags in
+the order it chooses [1] "Interrupt Operation".
+
+### 3.3 Handshake
+
+Port A handshakes on reads and writes, port B on writes only [1]
+"Handshake Control of Data Transfers".
+
+- **Read handshake (port A).** The peripheral's "data ready" edge on CA1
+  sets IFR1; the processor reads port A; CA2 produces "data taken", either
+  as a pulse (code `101`) or as a level (code `100`) that the read sets low
+  and the next CA1 edge clears [1] "Read Handshake".
+- **Write handshake (port A or B).** Writing the output register makes
+  CA2/CB2 a "data ready" output (handshake or pulse mode); the peripheral's
+  "data taken" edge on CA1/CB1 sets the flag and clears "data ready" [1]
+  "Write Handshake".
+
+### 3.4 Timers
+
+Both timers decrement at the Φ2 clock rate [1] "Counter/Timers".
+
+**T1 one-shot (ACR6 = 0).** Writing T1C-H clears IFR6, copies the latches
+into the counter and starts the count. When the count passes zero, IFR6 is
+set and, with ACR7 = 1, PB7 returns high (it went low on the clock after
+the T1C-H write), giving one negative pulse. The counter keeps
+decrementing, so software can read the time since the interrupt. IFR6 is
+not set again until T1C-H is rewritten [1] "Timer 1 One-Shot Mode".
+
+**T1 free-run (ACR6 = 1).** At each time-out IFR6 is set, PB7 inverts (with
+ACR7 = 1), and the counter reloads from both latches and continues. Latch
+writes (registers 6 and 7) change the next period without disturbing the
+current one [1] "Timer 1 Free-Run Mode". PB7 acts as the timer output only
+when both DDRB7 and ACR7 are 1; with only one of them set, PB7 is an
+ordinary ORB7 output [1] same section.
+
+**Re-triggering.** Rewriting T1C-H (or T2C-H) always restarts the period;
+a timer rewritten before it expires never times out [1] "Timer 1 Free-Run
+Mode".
+
+**T2 one-shot (ACR5 = 0).** Writing T2C-H starts one interval and clears
+IFR5. After the time-out the counter keeps decrementing, but IFR5 is not
+set again until T2C-H is rewritten [1] "Timer 2 One-Shot Mode".
+
+**T2 pulse counting (ACR5 = 1).** After a T2C-H write the counter
+decrements once per negative-going pulse on PB6, which must be low at the
+leading edge of Φ2. IFR5 is set when the count passes zero; a T2C-H rewrite
+is needed before it can be set again [1] "Timer 2 Pulse Counting Mode".
+
+**When the flag sets.** The data sheet says T1 sets its flag "upon reaching
+zero" and T2 "when T2 counts down past zero" [1] "Timer 1 Operation",
+"Timer 2 Pulse Counting Mode". It does not give the clock-exact relation
+between the loaded value N and the flag; the timing diagrams of the CMOS
+second source do (§5.1).
+
+### 3.5 Shift register modes
+
+ACR bits 4–2 select the mode [1] Figure 21 and "SR Mode 0"…"SR Mode 7".
+CB1 carries the shift clock (an output in the internally clocked modes, an
+input in modes 0, 3 and 7) and CB2 the data.
+
+| Mode | ACR4–2 | Direction | Clock | Stops after 8 bits | IFR2 |
+|---|---|---|---|---|---|
+| 0 | `000` | in | CB1 positive edges | — | held at 0 |
+| 1 | `001` | in | T2: low-order T2 latch sets the CB1 period | yes | set after 8 CB1 pulses |
+| 2 | `010` | in | Φ2 | yes; CB1 pulses stop | set after 8 pulses |
+| 3 | `011` | in | external, on CB1 | yes | set after 8 bits |
+| 4 | `100` | out | T2 rate, free running | no; the 8 bits recirculate on CB2 | counter disabled |
+| 5 | `101` | out | T2 | yes; CB2 holds the last bit | set after 8 pulses |
+| 6 | `110` | out | Φ2 | not stated | not stated |
+| 7 | `111` | out | external, on CB1 | no | set after each 8 pulses |
+
+Details the table does not carry:
+
+- **Starting.** In modes 1 and 5 a read or write of the SR starts shifting
+  at once if IFR2 is set, otherwise at the next T2 time-out; each SR access
+  resets the counter [1] "SR Mode 1", "SR Mode 5". In mode 2 an SR access
+  starts the shift [1] "SR Mode 2". In modes 3 and 7 an SR access clears
+  IFR2 and restarts the count of 8 [1] "SR Mode 3", "SR Mode 7".
+- **Shift-in sampling.** In modes 1 and 3 data is taken during the first
+  Φ2 cycle after the positive CB1 edge, so it must be stable then; the
+  minimum CB1 high time is one clock period [1] "SR Mode 1", "SR Mode 3".
+- **Mode 2** shifts into bit 0 on the trailing edge of each Φ2 pulse [1]
+  "SR Mode 2".
+- **Mode 6.** The data sheet gives only the clock source for mode 6
+  [1] "SR Mode 6" (§6, item 2).
+
+## 4. Programming model: the compact Macintosh wiring
+
+This section covers the 128K, 512K and Plus. The Macintosh SE wires
+port B and the PCR differently [2] Tables 4-12, 4-18; the II-generation
+machines are covered on the pages named in §1.
+
+### 4.1 Address decode and bus timing
+
+The VIA sits on the upper byte of the data bus, so software uses
+even-addressed byte accesses only [2] p. 159; [3] p. III-39. It occupies
+$EFE000–$EFFFFF [2] pp. 159–160. Register *n* is at vBase + *n* × $200, where vBase = $EFE1FE (also held in
+the global `VIA`) [3] p. III-43:
+
+| # | Offset | Name | Address |
+|---|---|---|---|
+| 0 | $0000 | vBufB | $EFE1FE |
+| 2 | $0400 | vDirB | $EFE5FE |
+| 3 | $0600 | vDirA | $EFE7FE |
+| 4 | $0800 | vT1C | $EFE9FE |
+| 5 | $0A00 | vT1CH | $EFEBFE |
+| 6 | $0C00 | vT1L | $EFEDFE |
+| 7 | $0E00 | vT1LH | $EFEFFE |
+| 8 | $1000 | vT2C | $EFF1FE |
+| 9 | $1200 | vT2CH | $EFF3FE |
+| 10 | $1400 | vSR | $EFF5FE |
+| 11 | $1600 | vACR | $EFF7FE |
+| 12 | $1800 | vPCR | $EFF9FE |
+| 13 | $1A00 | vIFR | $EFFBFE |
+| 14 | $1C00 | vIER | $EFFDFE |
+| 15 | $1E00 | vBufA | $EFFFFE |
+
+The sixteen registers span 8 KB at 512-byte spacing. The system software
+uses register 15 (no handshake) for port A and never names register 1 [3]
+p. III-43. The VIA is the one device clocked by the E clock (Φ2), which
+runs at 783.36 kHz, one count per 1.2766 µs [2] pp. 73, 182. The CPU
+synchronises each access with E, which is why VIA accesses are slow
+([compact.md](../machines/compact/compact.md) §2.2).
+
+### 4.2 Port A
+
+[2] Table 4-2, pp. 160–161; [3] pp. III-39, III-43.
+
+| Bit | Name | Dir | Function |
+|---|---|---|---|
+| 7 | vSCCWrReq | in | 0 = SCC wait/request on channel A or B (the two lines are wire-ORed) |
+| 6 | vPage2 | out | 0 = alternate screen buffer, 1 = main |
+| 5 | vHeadSel | out | floppy state-control line SEL |
+| 4 | vOverlay | out | 1 = ROM overlay address map (startup only) |
+| 3 | vSndPg2 | out | 0 = alternate sound buffer, 1 = main |
+| 2–0 | vSound | out | volume, 111 = maximum, 000 = minimum |
+
+The system's initial values are DDRA = $7F and port A = $7B (medium
+volume) [3] p. III-43.
+
+### 4.3 Port B
+
+[2] Table 4-11, p. 168; [3] pp. III-40, III-44.
+
+| Bit | Name | Dir | Function |
+|---|---|---|---|
+| 7 | vSndEnb | out | 0 = sound enabled; T1 can toggle it (ACR7, §3.4) |
+| 6 | vH4 | in | 1 = horizontal blanking |
+| 5 | vY2 | in | mouse Y2 quadrature |
+| 4 | vX2 | in | mouse X2 quadrature |
+| 3 | vSW | in | 0 = mouse button down |
+| 2 | rTCEnb | out | 0 = RTC serial interface enabled |
+| 1 | rTCClk | out | RTC data clock |
+| 0 | rTCData | in/out | RTC serial data; direction set by DDRB0 |
+
+The system's initial values are DDRB = $87 and port B = $07 [3] p. III-44.
+
+### 4.4 Control lines and interrupt sources
+
+[2] Table 4-17, p. 176; [3] p. III-40; [2] pp. 183–184.
+
+| Line | PCR bits | Signal | IFR bit |
+|---|---|---|---|
+| CA1 | 0 | vertical blanking, 60.15 Hz | 1 |
+| CA2 | 3–1 | RTC one-second tick | 0 |
+| CB1 | 4 | keyboard clock, driven by the keyboard | 4 |
+| CB2 | 7–5 | keyboard data, bidirectional | 3 |
+| SR | — | keyboard byte complete | 2 |
+| T1 | — | Sound Driver timer | 6 |
+| T2 | — | Disk Driver timer | 5 |
+
+Apple's documents tell software not to change the PCR [2] p. 176. The
+VIA's `/IRQ` is the machine's level-1 interrupt
+([compact.md](../machines/compact/compact.md) §5.1).
+
+### 4.5 Level-1 dispatch order
+
+The system's level-1 handler reads the IFR and IER and calls the handler in
+the secondary vector table `Lvl1DT`, which is ordered [4] p. II-197,
+Figure 5:
+
+| Table offset | Source | VIA line |
+|---|---|---|
+| 0 | one-second interrupt | CA2 |
+| 4 | vertical retrace | CA1 |
+| 8 | shift register (keyboard) | SR |
+| 12 | not used | (CB2) |
+| 16 | not used | (CB1) |
+| 20 | T2: Disk Driver | T2 |
+| 24 | T1: Sound Driver | T1 |
+| 28 | not used | — |
+
+"The interrupts are handled in order of their entry in the table, and only
+one interrupt handler is called per level-1 interrupt (even if two or more
+sources are interrupting)" [4] p. II-197. The one-second tick is therefore
+served first and T1 last; the table order matches IFR bits 0–6.
+
+### 4.6 Timers
+
+T1 belongs to the Sound Driver and Sound Manager and T2 to the Disk Driver
+[2] p. 182. Software sets a timer with two byte stores, low byte first,
+because the bytes are not at adjacent addresses and the high-byte write
+starts the count [2] p. 182. T1 free-running with ACR7 = 1 toggles PB7
+(vSndEnb), the classic square-wave sound technique [2] pp. 179–180.
+
+### 4.7 Keyboard transfers through the SR
+
+The keyboard drives the clock on CB1 in both directions, so the VIA uses
+the external-clock modes: mode 3 to shift a byte in and mode 7 to shift one
+out [2] p. 282. To receive, the keyboard sends eight clock cycles of 330 µs
+(160 µs low, 170 µs high), placing each bit on the data line 40 µs before
+the falling edge; the VIA takes the bit on the rising clock edge. To send,
+the keyboard sends eight cycles of 400 µs (180 µs low, 220 µs high); the
+Macintosh places each bit on the falling edge and the keyboard reads it
+80 µs after the rising edge [2] p. 282. A byte therefore takes about
+2.6 ms in and 3.2 ms out, and IFR2 sets when the eighth keyboard clock
+pulse arrives, not a fixed number of Φ2 cycles after the SR write. The
+command protocol is in [keyboard.md](keyboard.md).
+
+## 5. Quirks & errata
+
+### 5.1 Time-out relative to the loaded count
+
+The R6522 data sheet's wording ("upon reaching zero", "counts down past
+zero") does not settle when a timer loaded with N sets its flag (§3.4). The
+timing diagrams of the W65C22, the CMOS second source, do [5] Figures 2-3,
+2-4: the counter loads half a cycle after the T1C-H/T2C-H write, reads
+N … 0, and sets the flag as it passes to $FFFF — N + 1.5 clocks after the
+write. A free-running T1 then reads $FFFF for one clock before the reloaded
+N, so every period after the first is N + 2 clocks. In T2's pulse-counting
+mode the flag sets on the (N + 1)th pulse on PB6. Whether the NMOS parts
+match the W65C22 diagrams is §6, item 1.
+
+### 5.2 Port A reads pin levels
+
+Port A reads the pin, port B reads its output register for output pins
+(§2.2). A heavily loaded port-A output can read back the opposite of what
+was written [1] "Port A and Port B Operation".
+
+## 6. Open questions
+
+1. **NMOS timer timing.** §5.1's N + 1.5 / N + 2 comes from the W65C22's
+   timing diagrams; the R6522 data sheet held has no such diagram. A
+   timing diagram from an NMOS 6522 data sheet or a measurement on
+   hardware would confirm that the Rockwell, Synertek and VTI parts match.
+2. **Variant differences.** Whether the Rockwell, Synertek and VTI parts
+   (and the later 65C22) differ in shift-register or timer behaviour is not
+   established from primary sources.
+3. **Power-on PCR and ACR values on the Macintosh.** The values the boot
+   ROM writes are known only by observation of the ROM; no Apple document
+   lists them.
+
+## References
+
+1. Rockwell International, *R6522 Versatile Interface Adapter (VIA)* data
+   sheet. Cited by section heading and figure: Description, Features,
+   Interface Signals (Reset, Read/Write, Chip Selects, Interrupt Request),
+   Table 1 (register addressing), Port A and Port B Operation, Figures 5–8
+   (port and DDR registers), Handshake Control of Data Transfers, Latching,
+   Figure 11 (PCR), Counter/Timers, Figures 12–13 (T1), Figure 14 (ACR),
+   Timer 1 One-Shot Mode, Timer 1 Free-Run Mode, Timer 2 One-Shot Mode,
+   Timer 2 Pulse Counting Mode, Figure 17 (T2), Shift Register Operation,
+   SR Modes 0–7, Figures 20–21 (SR), Interrupt Operation, Interrupt Flag
+   Register, Interrupt Enable Register, Figures 29–30 (IFR, IER).
+2. Apple Computer, Inc., *Guide to the Macintosh Family Hardware*, second
+   edition, Addison-Wesley, 1990. One VIA in the compact machines p. 73;
+   VIA chapter pp. 159–184: base address and bus pp. 159–160, Data
+   register A Table 4-2 pp. 160–161, Data register B Tables 4-11 and 4-12
+   p. 168, PCR Tables 4-17 and 4-18 p. 176, ACR and T1 sound use
+   pp. 179–180, event timers p. 182, processor-interrupt registers
+   pp. 183–184; keyboard communication p. 282.
+3. Apple Computer, Inc., *Inside Macintosh*, Volume III, Addison-Wesley,
+   1985. "The Macintosh Hardware": the VIA pp. III-39 – III-41; summary of
+   VIA addresses, offsets and initial values pp. III-43 – III-44.
+4. Apple Computer, Inc., *Inside Macintosh*, Volume II, Addison-Wesley,
+   1985. Device Manager, "Level-1 (VIA) Interrupts" and Figure 5, p. II-197.
+5. Western Design Center, *W65C22 Versatile Interface Adapter (VIA)* data
+   sheet. Figure 2-3 (timer 1 and 2 one-shot timing), Figure 2-4 (timer 1
+   free-run timing).

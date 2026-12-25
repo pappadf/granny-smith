@@ -359,3 +359,18 @@ int udif_decode_chunk(const udif_chunk_t *chunk, const uint8_t *src, size_t src_
     // long result means the stream and the map disagree: corrupt, as above.
     return got == (int64_t)need ? 0 : -EIO;
 }
+
+int udif_chunk_place(const udif_trailer_t *tr, const udif_table_t *tb, const udif_chunk_t *c, uint64_t *out_sector,
+                     uint64_t *in_off) {
+    // Absolute position is the table's base plus the chunk's own sector,
+    // which restarts at 0 in every table.
+    if (c->count > tr->sectors || tb->base_sector > tr->sectors - c->count ||
+        c->sector > tr->sectors - c->count - tb->base_sector)
+        return -EINVAL;
+    bool stored = c->type != UDIF_CHUNK_ZERO && c->type != UDIF_CHUNK_IGNORE && c->type != UDIF_CHUNK_COMMENT;
+    if (stored && (c->offset > tr->data_fork_length || c->length > tr->data_fork_length - c->offset))
+        return -EINVAL;
+    *out_sector = tb->base_sector + c->sector;
+    *in_off = tr->data_fork_offset + c->offset;
+    return 0;
+}

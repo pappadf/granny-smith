@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // scc.c
-// Zilog SCC (Serial Communications Controller) emulation for Mac Plus.
+// Zilog Z8530 SCC (Serial Communications Controller) emulation.
 
 #include "scc.h"
 #include "description.h"
@@ -145,6 +145,18 @@ struct scc_channel {
     // interrupts once, which the Mac drivers use to prime their output.
     bool tx_ip_armed;
 
+    // Receive interrupt on first character (WR1 mode 1): armed when the mode
+    // is selected, by WR0 "Enable Int on Next Rx Character" and by a reset;
+    // the first character received (or already in the FIFO) then raises the
+    // receive IP, and removing that character disarms it (Z8530 UM 2.4.7.3).
+    bool rx_first_armed;
+
+    // The receive FIFO holds only the CRC trailer of an SDLC frame whose
+    // end-of-frame character has been read (rx_in_trailer).  Set by rr8 at
+    // End of Frame, cleared when the FIFO drains or the next frame arrives;
+    // Error Reset does not clear it.
+    bool rx_trailer;
+
     scc_t *scc;
 };
 
@@ -166,6 +178,9 @@ struct scc {
     // The interrupt output (scc_irq): a computed line, its level the
     // enabled RR3 sources with WR9 MIE
     line_t irq;
+    // A received byte or frame landed (scc_rx_arrived): the word is the
+    // channel index, 0 = A
+    pulse_t rx_arrived;
 
     // Where the guest's LocalTalk frames go (scc_set_frame_sink)
     scc_frame_fn frame_sink;
@@ -228,7 +243,7 @@ struct scc {
         uint64_t dropped; // bytes lost because nobody drained in time
     } sent[2];
 
-    // Bytes wr8 dropped because the SDLC transmit buffer (tx.buf) was full;
+    // Bytes wr8 dropped because the synchronous framing buffer (tx.buf) was full;
     // the first drop per channel is logged at level 1.  Not checkpointed.
     uint64_t tx_dropped[2];
 
@@ -258,6 +273,7 @@ struct scc {
 #define RR0_SYNC_HUNT         0x10
 #define RR0_DCD               0x08
 #define RR0_TX_BUFFER_EMPTY   0x04
+#define RR0_ZERO_COUNT        0x02
 #define RR0_RX_CHAR_AVAILABLE 0x01
 
 // special receive condition status
@@ -304,6 +320,65 @@ static void update_loopback_signals(scc_t *scc, int ch);
 static void brg_start(scc_channel_t *ch);
 static void brg_stop(scc_channel_t *ch);
 
+// The RR0 bit each input pin reports in
+static const uint8_t pin_rr0_bit[3] = {
+    [SCC_PIN_DCD] = RR0_DCD, [SCC_PIN_SYNC] = RR0_SYNC_HUNT, [SCC_PIN_CTS] = RR0_CTS};
+
+// The three interrupt sources of a channel, in RR3 order (lowest first):
+// channel B's bits are 0-2, channel A's 3-5.
+enum { IP_EXT = 0, IP_TX = 1, IP_RX = 2 };
+
+static inline uint8_t ip_bit(const scc_channel_t *ch, int kind) {
+    return (uint8_t)((ch->index ? 0x01u : 0x08u) << kind);
+}
+
+// Set or clear one of the channel's RR3 pending bits and recompute INT
+static void ip_set(scc_channel_t *ch, int kind) {
+    ch->scc->ch[0].rr[3] |= ip_bit(ch, kind);
+    update_irqs(ch->scc);
+}
+
+static void ip_clear(scc_channel_t *ch, int kind) {
+    ch->scc->ch[0].rr[3] &= (uint8_t)~ip_bit(ch, kind);
+    update_irqs(ch->scc);
+}
+
+// An External/Status source changed: it becomes pending when its WR15 enable
+// and the channel's External/Status master enable (WR1 bit 0) are both set.
+static void ext_status_change(scc_channel_t *ch, uint8_t wr15_bit) {
+    if ((ch->wr[15] & wr15_bit) && (ch->wr[1] & WR1_EXT_STAT_INT))
+        ip_set(ch, IP_EXT);
+}
+
+// True while the receive FIFO holds only what follows a received SDLC
+// frame's end-of-frame character: the CRC trailer the model leaves for the
+// guest to read after it (check_rx).  On the chip End of Frame comes with the
+// frame's last character, so nothing of the ended frame is left to be the
+// "first character" of the next block; here the trailer still is.  Its bytes
+// neither raise nor use up the first-character interrupt (rx_ip_update,
+// rx_popped): the LocalTalk driver issues Enable Int on Next Rx Character
+// after the end-of-frame Error Reset, and the next frame must interrupt.
+static bool rx_in_trailer(const scc_channel_t *ch) {
+    return ch->rx_trailer && !RX_EMPTY(ch);
+}
+
+// The receive IP, computed from the receive interrupt mode (WR1 bits 4:3,
+// Z8530 UM 2.4.7): a latched Special Receive Condition in every mode but 0;
+// in mode 2 (all characters) whenever a character is available; in mode 1
+// (first character) when a character is available and the first-character
+// latch is armed, the trailer of an ended SDLC frame excepted; in mode 3
+// (special condition only) nothing else.
+static void rx_ip_update(scc_channel_t *ch) {
+    unsigned mode = ch->wr[1] >> 3 & 3;
+    bool avail = (ch->rr[0] & RR0_RX_CHAR_AVAILABLE) != 0;
+    bool first = mode == 1 && ch->rx_first_armed && avail && !rx_in_trailer(ch);
+    bool ip = mode != 0 && (ch->rx_special || (mode == 2 && avail) || first);
+    if (ip)
+        ip_set(ch, IP_RX);
+    else
+        ip_clear(ch, IP_RX);
+}
+
 // True when BRG zero-count scheduler events are needed: BRG enabled AND
 // zero-count interrupt enabled (WR15 bit 1 + WR1 bit 0).  The BRG is a
 // hardware clock generator — we only need scheduler overhead when software
@@ -318,8 +393,11 @@ static uint64_t brg_period_ns(scc_t *scc, scc_channel_t *ch) {
     uint32_t src_hz = ch->brg.pclk_source ? scc->pclk_hz : scc->rtxc_hz;
     if (src_hz == 0)
         return 0;
-    // Period = (time_constant + 1) ticks of source clock, in nanoseconds
-    return (uint64_t)(ch->brg.time_constant + 1) * 1000000000ULL / src_hz;
+    // The counter counts the time constant down to zero and reloads, which
+    // takes (time_constant + 2) source clocks; the BRG output toggles at each
+    // zero count, so one output period is twice this (Z8530 UM, WR12/WR13:
+    // Time Constant = Clock / (2 x Rate x Clock Mode) - 2).
+    return (uint64_t)(ch->brg.time_constant + 2) * 1000000000ULL / src_hz;
 }
 
 // One asynchronous character's time on the line (start, 8 data, stop bits)
@@ -342,10 +420,8 @@ static void tx_paced_callback(void *source, uint64_t data) {
     c->rr[0] |= RR0_TX_BUFFER_EMPTY;
     c->rr[1] |= 0x01; // All Sent
     c->tx_ip_armed = true;
-    if (c->wr[1] & 0x02) {
-        scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_TX : RR3_CHANNEL_A_TX);
-        update_irqs(scc);
-    }
+    if (c->wr[1] & 0x02)
+        ip_set(c, IP_TX);
 }
 
 // One character time has passed on a line the host is sending on: the next
@@ -409,13 +485,12 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
     // Reload counter from time constant
     ch->brg.counter = ch->brg.time_constant;
 
-    // If zero count interrupt is enabled, generate External/Status interrupt
-    if ((ch->wr[15] & WR15_ZERO_COUNT_IE) && (ch->wr[1] & WR1_EXT_STAT_INT)) {
-        LOG_OBJ(scc->object, 4, "brg_zero_count: generating interrupt (WR15 bit1=1, WR1 bit0=1)");
-        // Set External/Status interrupt in RR3
-        scc->ch[0].rr[3] |= (ch->index ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT);
-        update_irqs(scc);
-    }
+    // With its WR15 enable, the zero count shows in RR0 bit 1 (until Reset
+    // Ext/Status Interrupts reopens the latches) and is an External/Status
+    // source
+    if (ch->wr[15] & WR15_ZERO_COUNT_IE)
+        ch->rr[0] |= RR0_ZERO_COUNT;
+    ext_status_change(ch, WR15_ZERO_COUNT_IE);
 
     // Reschedule next BRG event if zero-count interrupts are still wanted
     if (brg_needs_event(ch) && scc->scheduler) {
@@ -423,7 +498,7 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
         if (ns > 0)
             scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, 0, ns);
         else
-            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 1), 0);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 2), 0);
     }
 }
 
@@ -452,7 +527,7 @@ static void brg_start(scc_channel_t *ch) {
     if (ns > 0)
         scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, 0, ns);
     else
-        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 1), 0);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 2), 0);
 }
 
 // Stop the baud rate generator for a channel
@@ -544,8 +619,10 @@ static void check_rx(scc_channel_t *ch) {
 
     ch->rr[0] &= ~RR0_SYNC_HUNT;
     ch->rr[0] |= RR0_RX_CHAR_AVAILABLE;
+    pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
     ch->rr[1] &= (uint8_t) ~(RR1_END_OF_FRAME | RR1_RESIDUE_8BIT);
     ch->rx_special = false; // a new frame supersedes the last one's EOF latch
+    ch->rx_trailer = false;
 
     size_t frame_len = ch->sdlc_in.len;
     uint8_t dest = ch->sdlc_in.buf[0];
@@ -561,22 +638,7 @@ static void check_rx(scc_channel_t *ch) {
     ch->sdlc_in.len = 0;
 
     uint8_t irq_mode = ch->wr[1] >> 3 & 3;
-
-    if (irq_mode == 1 || irq_mode == 2) {
-
-        // exit early if no rx interrupts are enabled in wr1
-        if (!(ch->wr[1] & 0x18))
-            return;
-
-        ch->scc->ch[0].rr[3] |= ch->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX;
-
-        // only support irq on first char for now; if the guest selected
-        // "interrupt on every char" (mode 2), behave like mode 1 and log.
-        if (irq_mode != 1)
-            LOG_OBJ(ch->scc->object, 1, "scc: rx irq_mode=%u not fully modeled — treating as mode 1", irq_mode);
-
-        update_irqs(ch->scc);
-    }
+    rx_ip_update(ch);
 
     LOG_OBJ(ch->scc->object, 3, "scc:rx deliver len=%zu dest=0x%02X irq_mode=%u rr3=0x%02X pending=%d", frame_len, dest,
             irq_mode, ch->scc->ch[0].rr[3], ch->pending_rx.count);
@@ -672,6 +734,15 @@ static void scc_schedule_rx_if_ready(scc_channel_t *ch) {
     check_rx(ch);
 }
 
+// The vector with a status code (V3..V1 form, bits 3..1) merged in: in
+// V3..V1, or with Status High mirrored into V4..V6.
+static uint8_t merge_status(uint8_t vec, uint8_t v, bool high) {
+    if (!high)
+        return (uint8_t)((vec & ~0x0E) | v);
+    uint8_t hi = (uint8_t)(((v >> 3 & 1) << 4) | ((v >> 2 & 1) << 5) | ((v >> 1 & 1) << 6));
+    return (uint8_t)((vec & ~0x70) | hi);
+}
+
 // interrupt vector
 static uint8_t rr2(scc_t *scc, int ch) {
     // there should only be 1 shared wr9
@@ -687,25 +758,16 @@ static uint8_t rr2(scc_t *scc, int ch) {
         return scc->ch[0].wr[2];
     }
 
-    // Channel B: vector always includes status. We currently only model the
-    // "status low" placement (bits 0-2); WR9 bit 4 is guest-controllable so
-    // log and continue rather than aborting.
-    if (scc->ch[0].wr[9] & WR9_STATUS_HIGH)
-        LOG_OBJ(scc->object, 1, "scc: WR9.STATUS_HIGH set but only STATUS_LOW is modeled");
+    // Channel B: the vector always includes status, in V3..V1 or, with
+    // WR9 Status High (bit 4), in V4..V6 (Table 5-6: V4 takes V3's bit, V5
+    // V2's, V6 V1's).
+    bool status_high = (scc->ch[0].wr[9] & WR9_STATUS_HIGH) != 0;
 
     // The vector the guest programmed into WR2, with ONLY the status field
     // replaced.  Z8530 UM §5.3.3: "RR2 contains the interrupt vector written
     // into WR2 ... When this register is accessed in Channel B, the vector
     // returned includes status information in bits 1, 2 and 3 or in bits 6, 5
     // and 4."  Figure 5-21 shows D7..D0 as V7..V0 -- ordinary vector bits.
-    //
-    // This used to return the bare 3-bit status code and DISCARD V7, V6, V5,
-    // V4 and V0 entirely, so any driver dispatching on RR2B read a wrong
-    // vector.  The `(rr[2] & 0xC0) == 0` assert that used to sit here was a
-    // vestige of a version that did merge, and was guest-reachable besides:
-    // wr2 writes land straight in rr[2] (see scc_reg_write case 2), so a
-    // guest writing WR2 = $C0 and then reading RR2B would have aborted the
-    // emulator.  Fixing the merge removes the need for it.
     uint8_t vec = scc->ch[0].wr[2];
 
     // RR3 has exactly six defined bits, the RR3_CHANNEL_* masks above; D7 and
@@ -723,9 +785,9 @@ static uint8_t rr2(scc_t *scc, int ch) {
         GS_ASSERT(irq >= 0 && irq < 6);
 
         // [x] table 4-2 or 7-4: status encoded in the vector
-        int irq_status[6] = {0x02, 0x00, 0x04, 0x0A, 0x08, 0x0C};
+        static const uint8_t irq_status[6] = {0x02, 0x00, 0x04, 0x0A, 0x08, 0x0C};
 
-        int v = irq_status[irq];
+        uint8_t v = irq_status[irq];
         // A latched Special Receive Condition upgrades the rx status code
         // (Ch B 010 -> 011, Ch A 110 -> 111; Z8530 UM Table 5-6) — this is
         // how an RR2B-dispatching driver reaches its end-of-frame handler.
@@ -733,27 +795,33 @@ static uint8_t rr2(scc_t *scc, int ch) {
             v = 0x06;
         else if (irq == 5 && scc->ch[0].rx_special)
             v = 0x0E;
-        return (uint8_t)((vec & ~0x0E) | v);
+        return merge_status(vec, v, status_high);
     }
     // No interrupts pending: V3,V2,V1 = 011 (UM §5.3.3).  The vector is merged
     // here too -- this branch discarded it as well.
-    return (uint8_t)((vec & ~0x0E) | 0x06);
+    return merge_status(vec, 0x06, status_high);
+}
+
+// A character leaves the receive FIFO: in mode 1 it is the one that raised
+// the first-character IP, which stays off until the next Enable Int on Next
+// Rx Character.  The receive IP is then recomputed (rx_ip_update): reading
+// a character never clears a latched Special Receive Condition, which holds
+// until Error Reset (Z8530 UM §4.4.3) -- a DMA engine that drains the CRC
+// bytes after the end-of-frame byte (Heathrow's DBDMA under the Open
+// Transport LocalTalk driver) must leave the end-of-frame interrupt standing
+// for the driver to take.
+static void rx_popped(scc_channel_t *ch, bool trailer) {
+    if ((ch->wr[1] >> 3 & 3) == 1 && !trailer)
+        ch->rx_first_armed = false;
+    rx_ip_update(ch);
 }
 
 static uint8_t rr8(scc_channel_t *ch) {
-    // Reading a character clears a Receive Character Available interrupt,
-    // but not a latched Special Receive Condition: that one holds until
-    // Error Reset (Z8530 UM §4.4.3).  A DMA engine that drains the CRC
-    // bytes after the end-of-frame byte (Heathrow's DBDMA under the Open
-    // Transport LocalTalk driver) must leave the end-of-frame interrupt
-    // standing for the driver to take.
-    if (!ch->rx_special)
-        ch->scc->ch[0].rr[3] &= ch->index ? ~RR3_CHANNEL_B_RX : ~RR3_CHANNEL_A_RX;
-    update_irqs(ch->scc);
-
     // if rx fifo is empty - do nothing
-    if (RX_EMPTY(ch))
+    if (RX_EMPTY(ch)) {
+        rx_ip_update(ch);
         return 0xFF;
+    }
 
     // Check if local loopback mode is enabled (WR14 bit 4)
     bool loopback_mode = (ch->wr[14] & 0x10) != 0;
@@ -785,19 +853,21 @@ static uint8_t rr8(scc_channel_t *ch) {
         }
 
         LOG_OBJ(ch->scc->object, 4, "rr8: async/loopback mode, read byte=0x%02X, remaining=%zu", value, RX_LEN(ch));
+        rx_popped(ch, false);
         return value;
     }
 
-    // SDLC mode handling
+    // SDLC mode handling.  A byte read after the end-of-frame character is
+    // the ended frame's CRC trailer (rx_in_trailer).
+    bool trailer = rx_in_trailer(ch);
     if (RX_LEN(ch) < 3) {
         bool was_eof = (ch->rr[1] & RR1_END_OF_FRAME) != 0;
         ch->rr[1] |= RR1_END_OF_FRAME | RR1_RESIDUE_8BIT;
         if (!was_eof && ((ch->wr[1] >> 3) & 3) != 0) {
-            // End of frame reached: raise the Special Receive Condition
-            // interrupt (fires in every rx interrupt mode but 0).
+            // End of frame reached: latch the Special Receive Condition,
+            // whose interrupt fires in every rx interrupt mode but 0
+            // (raised by rx_popped below).
             ch->rx_special = true;
-            ch->scc->ch[0].rr[3] |= ch->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX;
-            update_irqs(ch->scc);
         }
     }
 
@@ -805,9 +875,14 @@ static uint8_t rr8(scc_channel_t *ch) {
         ch->rr[0] &= ~RR0_RX_CHAR_AVAILABLE;
 
     uint8_t value = ch->rx.buf[ch->rx.tail++];
+    // What is left after the end-of-frame character is the frame's trailer
+    if (ch->rr[1] & RR1_END_OF_FRAME)
+        ch->rx_trailer = true;
+    rx_popped(ch, trailer);
 
     if (RX_EMPTY(ch)) {
         ch->rx.head = ch->rx.tail = 0;
+        ch->rx_trailer = false;
         ch->rr[0] |= RR0_SYNC_HUNT;
         if (scc_should_log(3)) {
             LOG_OBJ(ch->scc->object, 3, "scc:rx fifo drained pending=%d", ch->pending_rx.count);
@@ -844,14 +919,10 @@ static void port_tx_byte(scc_t *scc, unsigned int ch, uint8_t value) {
 #define SDLC_BYTE_NS 34722u
 
 // The Tx Underrun/EOM latch goes to 1: an External/Status source when WR15
-// bit 6 enables it.  RR3 only drives INT when WR1 enables External/Status
-// interrupts (rr3_enabled).
+// bit 6 and WR1 bit 0 enable it.
 static void tx_eom_latch(scc_channel_t *ch) {
     ch->rr[0] |= RR0_TX_UNDERRUN_EOM;
-    if (ch->wr[15] & WR15_TX_UNDERRUN) {
-        ch->scc->ch[0].rr[3] |= ch->index ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
-        update_irqs(ch->scc);
-    }
+    ext_status_change(ch, WR15_TX_UNDERRUN);
 }
 
 // The frame's last bytes have left the Tx FIFO (source=scc, data=channel)
@@ -951,21 +1022,22 @@ static void wr0(scc_channel_t *ch, uint8_t value) {
         break;
 
     case 2: // reset ext/status interrupts
-        ch->scc->ch[0].rr[3] &= ch->index ? ~RR3_CHANNEL_B_EXT : ~RR3_CHANNEL_A_EXT;
-        update_irqs(ch->scc);
+        ch->rr[0] &= (uint8_t)~RR0_ZERO_COUNT; // not latched: re-read the counter
+        ip_clear(ch, IP_EXT);
         break;
 
     case 3: // channel reset
         reset_ch(ch->scc, ch->index);
         break;
 
-    case 4: // enable int on next rx char
+    case 4: // enable int on next rx char: re-arm the first-character IP
+        ch->rx_first_armed = true;
+        rx_ip_update(ch);
         break;
 
     case 5: // reset tx int pending
-        ch->scc->ch[0].rr[3] &= ch->index ? ~RR3_CHANNEL_B_TX : ~RR3_CHANNEL_A_TX;
         ch->tx_ip_armed = false; // until another character leaves the buffer
-        update_irqs(ch->scc);
+        ip_clear(ch, IP_TX);
         break;
 
     case 6: // error reset
@@ -974,8 +1046,7 @@ static void wr0(scc_channel_t *ch, uint8_t value) {
         // the rx interrupt it raised, unlocking the dispatcher.
         if (ch->rx_special) {
             ch->rx_special = false;
-            ch->scc->ch[0].rr[3] &= (uint8_t)(ch->index ? ~RR3_CHANNEL_B_RX : ~RR3_CHANNEL_A_RX);
-            update_irqs(ch->scc);
+            rx_ip_update(ch);
         }
         break;
 
@@ -1000,10 +1071,8 @@ static void wr3(scc_channel_t *ch, uint8_t value) {
 
     if (bits_cleared & WR3_RX_ENABLE) {
         ch->rr[0] &= ~RR0_RX_CHAR_AVAILABLE;
-
-        // clear any pending rx interrupt
-        ch->scc->ch[0].rr[3] &= ch->index ? ~RR3_CHANNEL_B_RX : ~RR3_CHANNEL_A_RX;
-        update_irqs(ch->scc);
+        ch->rx_special = false;
+        rx_ip_update(ch); // nothing available, nothing pending
     }
 
     // Sync/Hunt only applies in sync and SDLC modes (WR4 bits 5:4 != 0)
@@ -1031,13 +1100,26 @@ static void wr3(scc_channel_t *ch, uint8_t value) {
         scc_schedule_rx_if_ready(ch);
 }
 
+// A byte lands in channel `c`'s receive FIFO -- from the line, local
+// loopback or the external loopback cable.  A full FIFO latches Rx Overrun
+// and drops the byte, keeping what is already buffered (Z8530).
+static bool rx_byte_arrives(scc_channel_t *c, uint8_t value) {
+    if (!rx_push(c, value)) {
+        c->rr[1] |= RR1_RX_OVERRUN;
+        return false;
+    }
+    c->rr[0] |= RR0_RX_CHAR_AVAILABLE;
+    pulse_fire(&c->scc->rx_arrived, (uint32_t)c->index);
+    rx_ip_update(c);
+    return true;
+}
+
 // transmit buffer
 static void wr8(scc_channel_t *c, uint8_t value) {
     c->rr[0] &= ~RR0_TX_UNDERRUN_EOM;
 
     // clear tx irq
-    c->scc->ch[0].rr[3] &= c->index ? ~RR3_CHANNEL_B_TX : ~RR3_CHANNEL_A_TX;
-    update_irqs(c->scc);
+    ip_clear(c, IP_TX);
 
     // A character to a device on the cable takes its time on the line, so
     // the host's handshake (CTS, an external/status interrupt) is seen
@@ -1056,34 +1138,11 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     LOG_OBJ(c->scc->object, 4, "wr8 ch=%d value=0x%02X, wr1=0x%02X (TX int enable=%d), wr14=0x%02X (loopback=%d)",
             c->index, value, c->wr[1], !!(c->wr[1] & 0x02), c->wr[14], !!(c->wr[14] & 0x10));
 
-    // Check if Local Loopback mode is enabled (WR14 bit 4)
+    // Local loopback (WR14 bit 4): the transmitted byte is received on the
+    // same channel at once
     if (c->wr[14] & 0x10) {
-        // Local loopback: transmitted data is immediately received on same channel
         LOG_OBJ(c->scc->object, 4, "wr8: Local loopback enabled, routing TX to RX");
-
-        // Add byte to RX buffer if there's space
-        if (rx_push(c, value)) {
-
-            // Set RX character available flag
-            c->rr[0] |= RR0_RX_CHAR_AVAILABLE;
-
-            // Set "All Sent" bit in RR1 (bit 0) - transmission complete in loopback
-            c->rr[1] |= 0x01;
-
-            // If RX interrupts are enabled, raise the interrupt
-            // Check WR1 bits 4:3 for RX interrupt mode (not 00 = disabled)
-            uint8_t rx_int_mode = (c->wr[1] >> 3) & 0x03;
-            if (rx_int_mode != 0) {
-                c->scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX);
-                LOG_OBJ(c->scc->object, 4, "wr8: RX interrupt enabled in loopback, setting rr3=0x%02X",
-                        c->scc->ch[0].rr[3]);
-                update_irqs(c->scc);
-            }
-        } else {
-            // RX FIFO full — Z8530 latches Rx Overrun in RR1 bit 5 and drops
-            // the byte (the previously buffered byte stays put, per datasheet).
-            c->rr[1] |= RR1_RX_OVERRUN;
-        }
+        rx_byte_arrives(c, value);
     }
 
     // External loopback: route TX to the other channel's RX
@@ -1091,35 +1150,16 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     if (c->scc->external_loopback && !(c->wr[14] & 0x10)) {
         scc_channel_t *other = &c->scc->ch[c->index ? 0 : 1];
         LOG_OBJ(c->scc->object, 4, "wr8: external loopback, routing ch%d TX to ch%d RX", c->index, other->index);
-
-        if (rx_push(other, value)) {
-            other->rr[0] |= RR0_RX_CHAR_AVAILABLE;
-
-            // raise RX interrupt on the receiving channel if enabled
-            uint8_t rx_int_mode = (other->wr[1] >> 3) & 0x03;
-            if (rx_int_mode != 0) {
-                c->scc->ch[0].rr[3] |= (other->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX);
-                LOG_OBJ(c->scc->object, 4, "wr8: external loopback RX int on ch%d, rr3=0x%02X", other->index,
-                        c->scc->ch[0].rr[3]);
-                update_irqs(c->scc);
-            }
-        } else {
-            // Receiving channel's RX FIFO full — latch overrun status there.
-            other->rr[1] |= RR1_RX_OVERRUN;
-        }
+        rx_byte_arrives(other, value);
     }
 
     // The character leaves the buffer at once: it has become empty again
     c->tx_ip_armed = !paced;
     // if tx interrupts are enabled (wr1 bit 1) and buffer is empty, raise the interrupt
-    if (!paced && (c->wr[1] & 0x02)) {
-        c->scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_TX : RR3_CHANNEL_A_TX);
-        LOG_OBJ(c->scc->object, 4, "wr8: TX interrupt enabled, setting rr3=0x%02X", c->scc->ch[0].rr[3]);
-        update_irqs(c->scc);
-    }
-    // Tap the byte for the host-side capture before the SDLC framing buffer
-    // sees it: in async mode nothing ever drains tx.buf, so the capture is the
-    // only place an emulated serial console's text survives.  A byte sent in
+    if (!paced && (c->wr[1] & 0x02))
+        ip_set(c, IP_TX);
+    // Tap the byte for the host-side capture: in async mode the capture is
+    // the only place an emulated serial console's text survives.  A byte sent in
     // local loopback stays on the chip: the IIci ROM's start-up self-test
     // sends 255 bytes that way, and a printer on the port printed them as two
     // pages of garbage at every boot (S1018-11).
@@ -1129,10 +1169,14 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     else if (on_line)
         sent_capture(c->scc, c->index, value);
 
+    // Only the synchronous modes assemble a frame in tx.buf (drained at the
+    // underrun that ends it); an asynchronous byte has already gone.
+    if (ASYNC_MODE(c))
+        return;
+
     int prev_len = c->tx.len;
-    // Drop on overflow rather than asserting — a guest that streams output
-    // faster than anyone consumes it (e.g. A/UX panic printf in tight loop)
-    // would otherwise crash the emulator.
+    // Drop on overflow rather than asserting -- a frame longer than the
+    // buffer would otherwise crash the emulator.
     if (c->tx.len >= TX_BUF_SIZE) {
         if (c->scc->tx_dropped[c->index]++ == 0)
             LOG_OBJ(c->scc->object, 1,
@@ -1205,12 +1249,29 @@ uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
 
     switch (reg) {
 
+    // On the NMOS Z8530 the Macs fit, RR4-RR7 are images of RR0-RR3, RR9 of
+    // RR13, RR11 of RR15 and RR14 of RR10 (Z8530 UM 5.3)
     case 0x02:
+    case 0x06:
         return rr2(scc, ch);
 
     case 0x03:
+    case 0x07:
         // only exist in ch a - always read as 0 in ch b
         return ch ? 0 : scc->ch[ch].rr[3];
+
+    case 0x04:
+    case 0x05:
+        return scc->ch[ch].rr[reg - 4];
+
+    case 0x09:
+        return scc->ch[ch].wr[13];
+
+    case 0x0B:
+        return scc->ch[ch].wr[15];
+
+    case 0x0E:
+        return scc->ch[ch].rr[10];
 
     case 0x08:
         return rr8(&scc->ch[ch]);
@@ -1253,7 +1314,11 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
                 (value >> 3) & 3);
         {
             bool prev_ext = !!(scc->ch[ch].wr[1] & WR1_EXT_STAT_INT);
+            unsigned prev_rx_mode = scc->ch[ch].wr[1] >> 3 & 3;
             scc->ch[ch].wr[1] = value;
+            // Selecting receive mode 1 arms the first-character interrupt
+            if ((value >> 3 & 3) == 1 && prev_rx_mode != 1)
+                scc->ch[ch].rx_first_armed = true;
             bool now_ext = !!(value & WR1_EXT_STAT_INT);
             // Start/stop BRG events if external interrupt enable changed
             if (now_ext != prev_ext && scc->ch[ch].brg.enabled) {
@@ -1265,17 +1330,15 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
         }
         // if tx int enabled (bit 1) and the buffer has emptied since the last
         // Reset Tx Int Pending, the pending Tx interrupt is raised now
-        if ((value & 0x02) && (scc->ch[ch].rr[0] & RR0_TX_BUFFER_EMPTY) && scc->ch[ch].tx_ip_armed) {
-            scc->ch[0].rr[3] |= (ch ? RR3_CHANNEL_B_TX : RR3_CHANNEL_A_TX);
-            LOG_OBJ(scc->object, 4, "wr1: TX int enabled and buffer empty, setting rr3=0x%02X", scc->ch[0].rr[3]);
-        }
-        // The enables gate the INT pin: a pending interrupt appears or goes away
-        update_irqs(scc);
+        if ((value & 0x02) && (scc->ch[ch].rr[0] & RR0_TX_BUFFER_EMPTY) && scc->ch[ch].tx_ip_armed)
+            scc->ch[0].rr[3] |= ip_bit(&scc->ch[ch], IP_TX);
+        // The receive IP follows the new mode; the enables gate the INT pin,
+        // so a pending interrupt appears or goes away (rx_ip_update recomputes)
+        rx_ip_update(&scc->ch[ch]);
         break;
 
     case 0x02:
         scc->ch[0].wr[2] = scc->ch[1].wr[2] = value;
-        scc->ch[0].rr[2] = scc->ch[1].rr[2] = value;
         break;
 
     case 0x03:
@@ -1371,9 +1434,6 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
                     brg_stop(&scc->ch[ch]);
             }
         }
-        // WR5: update loopback signal lines when DTR/RTS change
-        if (reg == 0x05)
-            update_loopback_signals(scc, ch);
         // WR4 picks the mode, which decides what RR0 bit 4 reports: leaving
         // asynchronous mode hands it back to the receiver's hunt logic
         if (reg == 0x04) {
@@ -1434,8 +1494,6 @@ void scc_set_frame_sink(scc_t *scc, scc_frame_fn fn, void *context) {
 // nothing on the cable the input is not driven (reads as not asserted),
 // unless the board drives it not-ready then (the Lisa's DSR).
 static void update_ready_line(scc_t *scc, unsigned int ch) {
-    static const uint8_t rr0_bit[3] = {
-        [SCC_PIN_DCD] = RR0_DCD, [SCC_PIN_SYNC] = RR0_SYNC_HUNT, [SCC_PIN_CTS] = RR0_CTS};
     typeof(scc->port[ch].ready_in) *w = &scc->port[ch].ready_in;
     if (!w->wired)
         return;
@@ -1454,7 +1512,7 @@ static void update_ready_line(scc_t *scc, unsigned int ch) {
     scc->port[ch].pins_level &= (uint8_t) ~(1u << pin);
     // An undriven input reads as not asserted (SYNC only means that in async mode)
     if (pin != SCC_PIN_SYNC || ASYNC_MODE(&scc->ch[ch]))
-        scc->ch[ch].rr[0] &= (uint8_t)~rr0_bit[pin];
+        scc->ch[ch].rr[0] &= (uint8_t)~pin_rr0_bit[pin];
 }
 
 void scc_set_port_peer(scc_t *scc, const scc_port_peer_t *peer, void *ctx) {
@@ -1493,20 +1551,7 @@ void scc_port_ready_in(void *rx, bool ready) {
 bool scc_port_rx_byte(scc_t *scc, unsigned int ch, uint8_t byte) {
     if (!scc || ch > 1)
         return false;
-    scc_channel_t *c = &scc->ch[ch];
-    if (!rx_push(c, byte)) {
-        // Z8530 latches Rx Overrun and drops the byte, keeping what is
-        // already buffered -- same as the loopback path in wr8.
-        c->rr[1] |= RR1_RX_OVERRUN;
-        return false;
-    }
-    c->rr[0] |= RR0_RX_CHAR_AVAILABLE;
-    uint8_t rx_int_mode = (c->wr[1] >> 3) & 0x03;
-    if (rx_int_mode != 0) {
-        scc->ch[0].rr[3] |= (c->index ? RR3_CHANNEL_B_RX : RR3_CHANNEL_A_RX);
-        update_irqs(scc);
-    }
-    return true;
+    return rx_byte_arrives(&scc->ch[ch], byte);
 }
 
 bool scc_set_output(scc_t *scc, unsigned int ch, const char *path) {
@@ -1641,10 +1686,7 @@ static void update_loopback_signals(scc_t *scc, int ch) {
         scc->ch[other].rr[0] ^= RR0_DCD;
         LOG_OBJ(scc->object, 4, "loopback: ch%d DTR=%d → ch%d DCD=%d", ch, dtr, other, cable_level);
         // fire DCD interrupt if enabled on receiving channel
-        if ((scc->ch[other].wr[15] & WR15_DCD) && (scc->ch[other].wr[1] & WR1_EXT_STAT_INT)) {
-            scc->ch[0].rr[3] |= other ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
-            update_irqs(scc);
-        }
+        ext_status_change(&scc->ch[other], WR15_DCD);
     }
 
     // cross-port: DTR → CTS (via cable HSKo → HSKi on other port)
@@ -1661,10 +1703,7 @@ static void update_loopback_signals(scc_t *scc, int ch) {
             scc->ch[other].rr[0] ^= RR0_CTS;
             LOG_OBJ(scc->object, 4, "loopback: ch%d DTR=%d → ch%d CTS=%d", ch, dtr, other, cable_level);
             // fire CTS interrupt if enabled on receiving channel
-            if ((scc->ch[other].wr[15] & WR15_CTS) && (scc->ch[other].wr[1] & WR1_EXT_STAT_INT)) {
-                scc->ch[0].rr[3] |= other ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
-                update_irqs(scc);
-            }
+            ext_status_change(&scc->ch[other], WR15_CTS);
         }
     }
 }
@@ -1676,37 +1715,22 @@ void scc_dcd_in(void *rx, bool level) {
 
 void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
     // `ch` indexes scc->ch[2] from machine glue, so it is checked the way
-    // scc_dma_tx_complete checks the same parameter, not asserted.  `dcd`
-    // needs no bound: the negation below maps every value onto 0 or 1, which
-    // is why the old `dcd < 2` half of this assert guarded nothing.
+    // scc_dma_tx_complete checks the same parameter, not asserted.
     if (!scc || ch > 1) {
         LOG(1, "scc_dcd: channel %u does not exist", ch);
         return;
     }
-
-    dcd = !dcd; // dcd is acitive low - not sure if the bit in rr0 should reflect this or not
-
-    if (dcd == (scc->ch[ch].rr[0] >> 3 & 1))
-        return;
-
-    scc->ch[ch].rr[0] ^= RR0_DCD;
-    LOG_OBJ(scc->object, 11, "scc:dcd ch=%u new=%u rr0=0x%02X wr15=0x%02X", ch, dcd, scc->ch[ch].rr[0],
-            scc->ch[ch].wr[15]);
-
-    if ((scc->ch[ch].wr[15] & WR15_DCD) && (scc->ch[ch].wr[1] & WR1_EXT_STAT_INT)) {
-
-        scc->ch[0].rr[3] |= ch ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
-
-        update_irqs(scc);
-    }
+    // `dcd` is the level of the active-low /DCD pin; RR0 bit 3 reads 1 while
+    // the pin is low (asserted).  The level goes through the same input-pin
+    // store as scc_set_input_pin, so a channel reset re-applies it.
+    LOG_OBJ(scc->object, 11, "scc:dcd ch=%u pin=%u", ch, !!dcd);
+    scc_set_input_pin(scc, ch, SCC_PIN_DCD, !dcd);
 }
 
 // Reflects the input pins a device drives on channel `ch` into RR0 (SYNC
 // only in asynchronous mode, where RR0 bit 4 is the /SYNC pin) and raises
 // the external/status interrupt for a change the guest enabled in WR15.
 static void apply_input_pins(scc_t *restrict scc, int ch) {
-    static const uint8_t rr0_bit[3] = {
-        [SCC_PIN_DCD] = RR0_DCD, [SCC_PIN_SYNC] = RR0_SYNC_HUNT, [SCC_PIN_CTS] = RR0_CTS};
     static const uint8_t ie_bit[3] = {
         [SCC_PIN_DCD] = WR15_DCD, [SCC_PIN_SYNC] = WR15_SYNC_HUNT, [SCC_PIN_CTS] = WR15_CTS};
     scc_channel_t *c = &scc->ch[ch];
@@ -1721,16 +1745,14 @@ static void apply_input_pins(scc_t *restrict scc, int ch) {
         if (pin == SCC_PIN_SYNC && !ASYNC_MODE(c))
             continue; // in the synchronous modes bit 4 is the receiver's hunt state
         bool asserted = (scc->port[ch].pins_level >> pin) & 1;
-        uint8_t now = asserted ? (uint8_t)(rr0 | rr0_bit[pin]) : (uint8_t)(rr0 & ~rr0_bit[pin]);
+        uint8_t now = asserted ? (uint8_t)(rr0 | pin_rr0_bit[pin]) : (uint8_t)(rr0 & ~pin_rr0_bit[pin]);
         if (now != rr0 && (c->wr[15] & ie_bit[pin]))
             fire = true;
         rr0 = now;
     }
     c->rr[0] = rr0;
-    if (fire && (c->wr[1] & WR1_EXT_STAT_INT)) {
-        scc->ch[0].rr[3] |= ch ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
-        update_irqs(scc);
-    }
+    if (fire && (c->wr[1] & WR1_EXT_STAT_INT))
+        ip_set(c, IP_EXT);
 }
 
 static void reset_ch(scc_t *restrict scc, int ch) {
@@ -1739,9 +1761,16 @@ static void reset_ch(scc_t *restrict scc, int ch) {
     // wr2: interrupt vector (shared/global logic)
     uint8_t save_wr9 = scc->ch[ch].wr[9];
     uint8_t save_wr2 = scc->ch[ch].wr[2];
+    // RR3 holds both channels' pending bits and lives in channel A: a reset
+    // clears only the three bits of the channel being reset (Z8530 UM
+    // Table 2-4), whichever channel's structure is wiped below.
+    uint8_t own_ip = ch ? (RR3_CHANNEL_B_EXT | RR3_CHANNEL_B_TX | RR3_CHANNEL_B_RX)
+                        : (RR3_CHANNEL_A_EXT | RR3_CHANNEL_A_TX | RR3_CHANNEL_A_RX);
+    uint8_t save_rr3 = (uint8_t)(scc->ch[0].rr[3] & ~own_ip);
 
     // clear the channel structure
     memset(&scc->ch[ch], 0, sizeof(scc_channel_t));
+    scc->ch[0].rr[3] = save_rr3;
 
     // restore the pointers and index
     scc->ch[ch].index = ch;
@@ -1759,16 +1788,31 @@ static void reset_ch(scc_t *restrict scc, int ch) {
 
     rx_queue_reset(&scc->ch[ch]);
 
-    // A frame still draining from the Tx FIFO is gone with the reset
-    if (scc->scheduler)
+    // The channel's pending events go with the reset: a frame still draining
+    // from the Tx FIFO, a paced character, the BRG's zero count
+    if (scc->scheduler) {
         remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_tx, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_brg, (uint64_t)ch);
+    }
 
-    // the transmit buffer is empty upon reset
-    scc->ch[ch].rr[0] |= RR0_TX_BUFFER_EMPTY;
+    // Reset values (Z8530 UM Table 2-4, the same for a hardware and a
+    // channel reset in the bits modelled here):
+    //   WR4  bit 2 set (one stop bit: asynchronous mode);
+    //   WR15 $F8 (every External/Status source enabled; WR1 still gates
+    //        them off, so nothing interrupts until the guest asks);
+    //   RR0  Tx Buffer Empty (bit 2) set;
+    //   RR1  residue code 011 and All Sent.
+    // The table also sets RR0 bit 6 (Tx Underrun/EOM), which the chip
+    // clears only with WR0 command 3; this model clears that latch on
+    // every WR8 instead, and setting it here alone fails MacTest SE/30's
+    // serial loopback test, so it stays clear until the two agree.
+    scc->ch[ch].wr[4] = 0x04;
+    scc->ch[ch].wr[15] = 0xF8;
+    scc->ch[ch].rr[0] = RR0_TX_BUFFER_EMPTY;
+    scc->ch[ch].rr[1] = 0x07;
     scc->ch[ch].tx_ip_armed = true;
-
-    // shift register empty on reset — All Sent = 1 (Z8530 spec)
-    scc->ch[ch].rr[1] = 0x01;
+    scc->ch[ch].rx_first_armed = true;
 
     // A device's input pins are the cable's: the reset does not move them
     apply_input_pins(scc, ch);
@@ -1931,7 +1975,9 @@ bool scc_channel_dcd(const scc_t *scc, unsigned int ch) {
 bool scc_channel_tx_empty(const scc_t *scc, unsigned int ch) {
     if (!scc || ch > 1)
         return true;
-    return scc->ch[ch].tx.len == 0;
+    // Transmit Buffer Empty (RR0 bit 2), and no synchronous frame waiting
+    // in the framing buffer
+    return (scc->ch[ch].rr[0] & RR0_TX_BUFFER_EMPTY) && scc->ch[ch].tx.len == 0;
 }
 
 unsigned scc_channel_rx_pending(const scc_t *scc, unsigned int ch) {
@@ -2114,8 +2160,8 @@ static DEF_METHOD(scc_method_reset) {
 
 // --- Channel attributes -----------------------------------------------------
 //
-// One getter per logical attribute, dispatched by `m->attr.user_data` holding
-// the channel index (cast through uintptr_t). Three small channel attrs
+// One getter per logical attribute; the channel comes from the node's
+// instance data (ch_from, see the block comment above). Three small channel attrs
 // exposed for now — the three things existing code already encapsulates
 // (`scc_channel_*`). Heavier per-channel views (BRG, baud, sync mode) can land
 // later once a real consumer needs them.
@@ -2299,7 +2345,7 @@ static DEF_METHOD(scc_ch_method_sent) {
 
 static const arg_decl_t scc_ch_receive_args[] = {
     {.name = "data",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_POLY,
      .doc = "String to deliver, or a single byte value"},
 };
@@ -2444,4 +2490,8 @@ struct object *scc_object(scc_t *self) {
 
 line_t *scc_irq(scc_t *scc) {
     return &scc->irq;
+}
+
+pulse_t *scc_rx_arrived(scc_t *scc) {
+    return &scc->rx_arrived;
 }

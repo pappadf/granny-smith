@@ -178,6 +178,12 @@ assert(machine.board.display_bridge.display.config.bar[1].size == 0x1000, "regis
 -- the decode really is coming from the assigned base.
 assert(machine.board.display_bridge.display.config.command == 0x0002, "Control decodes memory space unconditionally")
 
+-- --- The 8500 has one Bandit, like the 7500 (the developer note describes a
+-- single PCI bridge for both); the second bridge is a 9500 fact.
+machine.boot{model = "pm8500", ram = 32768, rom = vars.ROM}
+assert(machine.board.pci_bridge[0].slot[1].firmware_name == "A1", "8500 slot 1 label")
+assert(not gs.ok(function() return machine.board.pci_bridge[1].slot[1].number end), "8500 must have no second Bandit")
+
 -- --- The 9500 declares six sockets across two Bandits. -----------------------
 -- Same three IDSELs on each bus; Apple's own external-interrupt table puts
 -- Bandit 2's slots on Grand Central 27/28/29.  Slot A1 emptied of the

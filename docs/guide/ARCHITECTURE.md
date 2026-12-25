@@ -106,6 +106,10 @@ Key subsystems (modules) include:
 - **Sound** (`sound`) — Audio output and buffer management
 - **Keyboard** (`keyboard`) — Keyboard input handling
 - **Mouse** (`mouse`) — Mouse input handling
+- **ADB** (`adb`) — Apple Desktop Bus transceiver and devices
+- **Memory** (`memory`) — Address map, RAM/ROM regions and the 68K MMUs
+- **PowerPC CPU** (`cpu/ppc`) — the PowerPC cores, with interpreter, predecode and JIT tiers
+- **Expansion buses** (`nubus`, `pci`) — NuBus and PCI slots and their cards
 - **Floppy subsystem** (`floppy`) — Floppy disk controller and drive logic
 - **SCSI subsystem** (`scsi`) — SCSI bus and device emulation
 - **Disk image handling** (`image`) — Disk image management and storage backends
@@ -124,7 +128,9 @@ Each emulator subsystem is implemented as a self-contained module, following a
 consistent pattern to maximize encapsulation, maintainability, and testability:
 
 - **Opaque data types:**
-  - Each module defines its state as a private struct in the `.c` file.
+  - Each module defines its state as a private struct in the `.c` file, or,
+    when several files share it, in a private `*_internal.h` header
+    (`cpu_internal.h`, `scheduler_internal.h`, …).
   - The header exposes only a forward declaration and a typedef, e.g.:
     - `struct cpu; typedef struct cpu cpu_t;`
 
@@ -188,7 +194,7 @@ other children are, in a fixed order, `checkpoint`, `pacing`, `predecode`,
 (docs/internals/core/object/object-model.md, "The root"). Each
 subsystem's class lives next to its other code.
 
-Four caller surfaces walk that tree:
+Four caller surfaces walk that tree, and one rule says which thread they run on:
 
 - **Interactive shell** (terminal): a line is a command line (a path, a
   command word or `$alias`, then `= value` or argument words) or Lua
@@ -255,8 +261,11 @@ interactions are handled cleanly.
     constructor parameters or referencing global state for read-only needs.
 
 - **Lifecycle management:**
-  - `system_init()`: Performs one-time, machine-independent setup — log
-    category and process-singleton class registration — run once at startup.
+  - `system_init()`: Performs one-time, machine-independent setup, run once
+    at startup: prints the build id, creates the process-wide AppleTalk
+    network and installs the machine description as the objects' parameter
+    provider. The process singletons' classes are registered by `core_init`
+    (`src/core/core_init.c`).
   - `system_create(const hw_profile_t *profile, machine_desc_t *desc,
     const machine_resources_t *res, checkpoint_t *)`: Allocates the
     `config_t`, keeps the machine's description (each object's construction
@@ -325,8 +334,9 @@ Both patterns are in use, each where it fits:
     functions that return pointers to core subsystems (noun-named, no `get_`
     prefix; each is one `DEFINE_SUBSYSTEM_ACCESSOR` line in `system.c`):
     - `system_scheduler()` — Returns the current scheduler
-    - `system_memory()` — Returns the memory map (use `memory_map_interface()` to get read/write functions)
-    - `system_cpu()` — Returns the CPU instance
+    - `system_memory()` — Returns the memory map (devices use the inline
+      accessors in `memory.h`)
+    - `system_cpu()` — Returns the 68K CPU instance; NULL on a PowerPC machine
     - `system_debug()` — Returns the debugger instance
     - `system_is_initialized()` — Checks if the emulator is initialized
   - These accessors internally check the global emulator pointer and return
@@ -340,7 +350,7 @@ Both patterns are in use, each where it fits:
   - These wrappers hide the global emulator reference from external callers.
 
 - **Platform seams** (`src/core/platform_hooks.h`):
-  - The `gs_*` hooks the core calls and a platform may provide (camera,
+  - The `platform_*` hooks the core calls and a platform may provide (camera,
     microphone, GPU worker, auto-checkpoint flag, quit, download).  Each has
     a weak default in `platform_hooks.c` modelling "this host has none of
     it" (answering -2, "not supported", where asked to act); a platform
@@ -361,13 +371,15 @@ finds one by its role (`machine_find_role`: `scsi_bus`, `floppy_controller`,
 The scheduler is the core component responsible for managing emulated time. It
 tracks clock cycles, schedules time-based events on a single priority queue,
 and runs the CPU in event-bounded sprints. See `docs/internals/core/scheduler/scheduler.md` for the
-detailed design and `docs/internals/core/scheduler/timing.md` for the practical timing rules.
+detailed design and `docs/internals/core/scheduler/timing.md` for the I/O penalties and clock frequencies.
 
-There are two pacing modes (`schedule_paced`, `schedule_unthrottled`) that
-control, on the WASM target, how many VBL frame-units run per host frame —
-wall-clock-locked vs. as fast as the host allows. The cycles-per-instruction
-(CPI) ratio is a per-machine constant independent of the mode, so the guest's
-execution timeline is identical in both modes and on both targets.
+There are three pacing modes (`schedule_paced`, `schedule_unthrottled`,
+`schedule_accelerated`; the user surface calls them `paced`, `turbo` and
+`accelerated`) that control, on the WASM target, how many VBL frame-units run
+per host frame. The cycles-per-instruction (CPI) ratio is a per-machine
+constant, so at a speed of 1x the guest's execution timeline is identical in
+every mode and on both targets; accelerated mode and the governor change the
+effective CPI ([scheduler.md](../internals/core/scheduler/scheduler.md) §2.2).
 
 Both targets run the **same** model — a sequence of *VBL frame-units*
 (`scheduler_run_frame`: pulse VBL, then run one VBL period) — and differ only
@@ -446,8 +458,8 @@ The repository is organized as follows:
 
 - **src/** — Emulator source code
   - **core/** — Platform-agnostic emulator core (CPU, memory, *generic*
-    devices, scheduler, etc.). Single-machine silicon (RBV, Egret, OSS, IOP,
-    COPS, the Lisa FDC/ProFile, the built-in video cards) lives with its family
+    devices, scheduler, etc.). Single-family silicon (RBV, OSS, COPS, the
+    Lisa FDC/ProFile, the built-in video cards) lives with its family
     under `src/machines/`, not here. The public machine descriptor + capability
     types are in `core/machine_profile.h` (the one machine header core may
     include).
@@ -517,13 +529,16 @@ The repository is organized as follows:
     - **headless/** — Native headless implementation (CLI/testing)
 
 - **app/** — Application frontends
-  - **electron/** — Placeholder for future Electron desktop app
   - **web2/** — Browser frontend (Svelte 5 + Vite + TypeScript, xterm.js
     terminal; the only UI)
+  - **draw/** — drawing surface (Canvas 2D and SVG) and chart helpers
+  - **pivot/** — A pivot table over columnar data: a framework-free engine, table and chart renderers, and a Svelte 5 component (also a <pivot-table> custom element)
 
-- **build/** — All build outputs (never edit)
-  - **wasm/** — WebAssembly build artifacts (browser)
-  - **headless/** — Native headless binary and outputs
+  - **electron/** — placeholder (a README only)
+
+- **build/** — All build outputs (never edit): the WebAssembly build at its
+  root (`main.mjs` and friends), `headless/` and `headless-fast/` for the
+  native binaries, and generated sources and intermediate trees beside them
 
 - **tests/** — Test suites and data
   - **unit/** — Native unit tests (C, portable); see `docs/guide/TESTING.md` for architecture
@@ -616,8 +631,8 @@ RAM/ROM sizes), and the slot tables that shape the config dialog. It binds two
 behavior pointers:
 
 - **`.family`** — the family's build operations (`object_build_ops_t`: its
-  `children` and `connect`), shared **per family**: all three GLUE machines
-  build with `glue_family`, both MDU machines with `mdu_family`, all three
+  `children` and `connect`), shared **per family**: every GLUE machine
+  (the Macintosh II variants, IIx, IIcx and SE/30) builds with `glue_family`, both MDU machines with `mdu_family`, all three
   Quadras with `mcu_family`, both AV machines with `av_family`, and the
   bespoke IIfx with its own.  What a machine does after that is its
   objects' operations, so `system.c` and `nubus.c` hold no machine
@@ -629,11 +644,14 @@ behavior pointers:
   machine is a new profile + board descriptor and one registry line — no new
   lifecycle code.
 
-**Layout rule:** a chip lives with the narrowest scope that uses it — generic →
-`core/peripherals/`; one family → that family's dir (`rbv`/`egret` → `mdu/`,
-`oss`/`iop*` → `oss/`, `dafb` → `mcu/`, `psc`/`civic`/`cuda`/`new_age`/`mace`
-→ `av/`, `cops`/`lisa_fdc`/`lisa_profile` → `lisa/`, the built-in
-video cards with their family); one machine → that machine's file. The core may
+**Layout rule:** a chip lives with the narrowest scope that uses it — generic,
+or shared by several families → `core/peripherals/` (`egret`, `cuda`, `iop*`,
+`mace`, `new_age`); one family → that family's dir (`rbv` → `mdu/`, `oss` →
+`oss/`, `dafb`/`yancc` → `mcu/`, `psc`/`civic`/`vdc`/`singer` → `av/`,
+`cops`/`lisa_fdc`/`lisa_profile` → `lisa/`, the built-in video cards with their
+family); one machine → that machine's file. A family may add its own face of
+a shared chip: `av/new_age.c` is the AV Quadras' island decode, DMA channel and
+interrupt wiring for the shared New Age model in `core/peripherals/new_age.c`. The core may
 include the public `core/machine_profile.h` but **not** any machine
 *implementation* header — a CI layering check enforces this
 (`tests/integration/core-layering/`).

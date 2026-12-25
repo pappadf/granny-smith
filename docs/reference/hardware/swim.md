@@ -77,7 +77,7 @@ compatibility with IWM software. The SWIM achieves this by containing two
 independent cores:
 
 - An **IWM core** for GCR operations (identical to the standalone IWM chip)
-- An **ISM (Integrated Sander/Moyer) core** for MFM operations
+- An **ISM (Integrated Sander Machine) core** for MFM operations
 
 Only one core is active at a time, selected by software through a deliberate
 handshake sequence. A crossbar switch routes the external pins to whichever core
@@ -210,7 +210,7 @@ This means each register occupies 1 byte followed by 511 bytes of padding. With
 
 | Machine | Base Address | End Address | Notes |
 |---------|-------------|-------------|-------|
-| Mac Plus | 0x00D80000 | 0x00DFFFFF | 512K window, IWM only |
+| Mac Plus | 0x00DFE1FF (base) | — | IWM only; the decode window is the Plus's ([compact.md](../machines/compact/compact.md) §3.1) |
 | SE/30 | 0x50F16000 | 0x50F17FFF | 8K mapped region |
 | IIx/IIcx | Same decode | Same stride | I/O block mirrors every 0x20000 |
 
@@ -251,7 +251,7 @@ identical to the standalone IWM chip. IWM mode is used for all GCR operations
 
 ### ISM Mode
 
-ISM (Integrated Sander/Moyer) mode provides the hardware support needed for MFM
+ISM (Integrated Sander Machine) mode provides the hardware support needed for MFM
 operations. The ISM core provides:
 
 - A 2-byte FIFO buffer
@@ -595,8 +595,7 @@ The Mode register uses a split-write mechanism: writing to address 6 **clears**
 specified bits (write zeros), writing to address 7 **sets** specified bits (write
 ones). Reading address 14 returns the current status.
 
-Reset value: **$00** (but overall SWIM resets to mode byte $40 indicating IWM
-mode; the ISM Mode register itself resets to $00).
+Reset value: **$00** (the chip resets into IWM mode, with the ISM register set not selected).
 
 | Bit | Name | Description |
 |-----|------|-------------|
@@ -655,7 +654,7 @@ writing data.
 for whichever drive register is currently addressed by the CA0/CA1/CA2/SEL
 lines. This is the ISM-mode equivalent of IWM Status register bit 7. In MacTest
 and other diagnostic software, this bit is used to poll the TACH/INDEX signal
-(register 0111) during speed measurements. The CA lines must be configured for
+(register `$B`) during speed measurements. The CA lines must be configured for
 the desired sense key before reading this bit.
 
 **Bit 1 (CRC Error)** is valid on the second CRC byte. After reading a complete
@@ -720,16 +719,11 @@ to classify incoming flux transitions as "short" (2 us), "medium" (3 us), or
 | 0xA | LLL | Long-Long-Long boundary |
 | 0xB | LLS | Long-Long-Short boundary |
 
-In the parameter names, the three letters encode **previous cell / current cell /
-boundary type**:
+In the parameter names, the three letters refer to the cell times for the **previous, current and
+next** cells (SWIM Chip User's Reference):
 
 - **S** = Short (2 us nominal for MFM)
 - **L** = Long (3 us or 4 us nominal for MFM)
-
-The "boundary type" letter indicates the decision threshold:
-
-- **S** = classify current cell as short
-- **L** = classify current cell as long
 
 ### Write Timing Parameters (Bytes 0xC–0xF)
 
@@ -767,13 +761,13 @@ cycles, and peak shift t_ps:
 
 ```
 t_MIN     = t2 / 2
-t_MULT    = (implementation-specific calibration value)
+t_MULT    = 65536 / (32 × t2)          ; 65 ($41) at 15.6672 MHz
 t_SSL     = (t2 + t3) / 2
 t_SSS     = (t2 + t3) / 2 - t_ps
 t_SLL     = (t3 + t4) / 2 - t_ps
 t_SLS     = (t3 + t4) / 2 - 2 * t_ps
 t_RPT     = 3/4 * t2       (upper limit timeout)
-t_CSLS    = (compensating variant of SLS)
+t_CSLS    = SLS − (t_LSS − t_SSS)
 t_LSL     = (t2 + t3) / 2 + t_ps
 t_LSS     = (t2 + t3) / 2
 t_LLL     = (t3 + t4) / 2
@@ -795,14 +789,14 @@ At 15.6672 MHz with 2/3/4 us nominal cell timings:
 - Peak shift t_ps = 1.57 clocks
 - Pre-compensation t_pc = 1.96 → 2.0 clocks
 
-**Actual Parameter RAM values loaded by System 7.1 (in auto-increment order,
-index 0xF first):**
+**Actual Parameter RAM values loaded by System 7.1 (in auto-increment order, from
+index 0x0 — the counter counts up):**
 
 ```
 Raw bytes written: $18 $41 $2E $2E $18 $18 $1B $1B $2F $2F $19 $19 $97 $1B $57 $3B
 ```
 
-Reversed to index order (0x0 first):
+In index order:
 
 | Index | Parameter | Value | Decoded |
 |-------|-----------|-------|---------|
@@ -887,7 +881,8 @@ Two types of mark bytes exist in MFM:
 
 **Address/Data mark ($A1):** Contains a dropped clock pulse that creates a 4 us
 gap starting with "0" instead of the normal "101" pattern. Binary $A1 =
-10100001. The missing clock occurs between bits 4 and 3.
+10100001. The missing clock is the middle one of the run of four zeros, between bits 3 and 2
+(the standard `$4489` pattern; a normal `$A1` is `$44A9`).
 
 **Index mark ($C2):** Contains a dropped clock in a different position within a
 four-zero run. Binary $C2 = 11000010.
@@ -1065,7 +1060,7 @@ then reading SENSE (IWM Status bit 7) or Handshake bit 3 (ISM mode).
 | `$3` | 0 | 0 | 1 | 1 | EJECT | Eject state (unlatched output; reads as 1) |
 | `$4` | 0 | 1 | 0 | 0 | RDDATA0 | Read data, side 0 |
 | `$5` | 0 | 1 | 0 | 1 | mfmDrv | 1 = SuperDrive (FDHD capable). IWM: reserved |
-| `$6` | 0 | 1 | 1 | 0 | /SIDES | 0 = double-sided drive |
+| `$6` | 0 | 1 | 1 | 0 | /SIDES | 0 = single-sided drive, 1 = double-sided |
 | `$7` | 0 | 1 | 1 | 1 | /DRVIN | 0 = drive exists |
 | `$8` | 1 | 0 | 0 | 0 | /CSTIN | 0 = disk in place |
 | `$9` | 1 | 0 | 0 | 1 | /WRTPRT | 0 = disk write-protected |
@@ -1087,18 +1082,21 @@ motor on, it reports a low-frequency INDEX signal (2 pulses/revolution). See
 Commands are sent by setting the address lines and pulsing LSTRB. The CA2 line
 carries the command value (0 or 1) for the selected latch.
 
-| Addr | Bits | Command | Description |
-|------|------|---------|-------------|
-| 0 | 0-0-0-0 | DIRTN=0 | Direction inward (toward higher tracks) |
-| 1 | 0-0-0-1 | DIRTN=1 | Direction outward (toward track 0) |
-| 4 | 0-1-0-0 | STEP low | Step (assert) |
-| 5 | 0-1-0-1 | STEP high | Step (acknowledge/release) |
-| 6 | 0-1-1-0 | MFM mode | Switch drive to MFM mode |
-| 7 | 0-1-1-1 | GCR mode | Switch drive to GCR mode |
-| 8 | 1-0-0-0 | Motor ON | Start disk motor |
-| 9 | 1-0-0-1 | Motor OFF | Stop disk motor |
-| 12 | 1-1-0-0 | Eject low | Eject (assert) |
-| 13 | 1-1-0-1 | Eject high | Eject (release) |
+The latch is chosen by SEL, CA1 and CA0; CA2 is the value written. Addresses use the page's key,
+`SEL<<3 | CA2<<2 | CA1<<1 | CA0`:
+
+| Addr | SEL | CA2 | CA1 | CA0 | Command |
+|------|-----|-----|-----|-----|---------|
+| `$0` | 0 | 0 | 0 | 0 | DIRTN = 0: step inward (toward higher tracks) |
+| `$4` | 0 | 1 | 0 | 0 | DIRTN = 1: step outward (toward track 0) |
+| `$1` | 0 | 0 | 0 | 1 | STEP: step one track in the DIRTN direction; the drive sets /STEP back to 1 itself when the step is complete |
+| `$2` | 0 | 0 | 1 | 0 | MOTORON = 0: motor on |
+| `$6` | 0 | 1 | 1 | 0 | MOTORON = 1: motor off |
+| `$7` | 0 | 1 | 1 | 1 | EJECT: eject the disk — "set SEL, CA2, CA1 and CA0 as 0111, then hold LSTRB high for 750 msec"; there is no release command, EJECT is unlatched |
+| `$9` | 1 | 0 | 0 | 1 | MFM mode (SuperDrive) |
+| `$D` | 1 | 1 | 0 | 1 | GCR mode (SuperDrive) |
+
+(Granny Smith ignores drive commands issued with SEL high and keys MFM from the ISM's state.)
 
 ### LSTRB Pulse Generation
 
@@ -1132,10 +1130,9 @@ Constraints:
 
 To step the head one track:
 
-1. Set DIRTN (command 0 or 1) for desired direction
-2. Assert STEP low (command 4)
-3. Assert STEP high / acknowledge (command 5)
-4. Wait for step completion (~12 ms per step)
+1. Set DIRTN (command `$0` or `$4`) for the desired direction
+2. Issue STEP (command `$1`)
+3. Wait for step completion (~12 ms per step); the drive returns /STEP to 1 by itself
 
 The drive internally counts the step pulse and moves the head one track in the
 set direction.
@@ -1226,7 +1223,7 @@ speed changes are needed when seeking across tracks. The data rate is a constant
 **500 kbit/s** for 1440K and **250 kbit/s** for 720K.
 
 In MFM mode (or more precisely: when the SWIM is in ISM mode with motor on),
-drive register 0111 switches from the 60-pulse FG tachometer to the INDEX signal.
+drive register `$B` switches from the 60-pulse FG tachometer to the INDEX signal.
 See [Tachometer / INDEX Signal](#tachometer--index-signal) for timing details.
 
 ### Motor-Off Timer
@@ -1386,7 +1383,7 @@ Written every time the data field is written (not just during formatting).
 | 1 byte | Pad (write electronics off) |
 
 The 524 data bytes = 12-byte tag field + 512-byte user data. These are encoded as
-4 × ⌈524/3⌉ = 699 data nibbles + 3 checksum bytes → 4 GCR bytes = 703 total
+174 × 4 + 3 = 699 data nibbles + 3 checksum bytes → 4 GCR bytes = 703 total
 GCR bytes in the data portion.
 
 ### Block Numbering
@@ -1499,8 +1496,8 @@ delimiters.
 **Address/Data mark $A1 (with missing clock):**
 
 $A1 in binary: 10100001. In normal MFM encoding, there would be a clock pulse
-between bits 4 and 3 (both zeros). The mark version **drops this clock**, creating
-a 4 µs gap where only a 3 µs gap should exist. This illegal pattern is
+between bits 3 and 2 (the middle of the four zeros). The mark version **drops this clock**, giving
+one 4 µs cell where two 2 µs cells would be. This illegal pattern is
 detectable by hardware.
 
 **Index mark $C2 (with missing clock):**
@@ -1568,14 +1565,14 @@ Detecting what kind of disk is inserted requires three layers of probing:
 
 ### Layer 1: Drive Capability
 
-Read the `mfmDrv` sense register (address 5, CA0=1 CA1=0 CA2=0 SEL=1). If this
+Read the `mfmDrv` sense register (address `$5`: SEL=0, CA2=1, CA1=0, CA0=1). If this
 returns 1, the drive is a SuperDrive capable of reading both GCR and MFM disks.
 If 0, the drive is an 800K-only drive that supports only GCR.
 
 ### Layer 2: Media Type (HD vs DD)
 
-Read the `NEWINTF` / `twoMeg` sense register (address 15). If this returns 1, the
-disk has the HD hole (high-density media). HD media is **exclusively** used for
+Read the `NEWINTF` / `twoMeg` sense register (address `$F`). With a disk in a SuperDrive it
+returns **0** for HD (high-density, 2 MB) media and 1 for DD media. HD media is **exclusively** used for
 1440K MFM — it is never formatted as GCR.
 
 ### Layer 3: Software Probing for DD Media
@@ -1585,8 +1582,8 @@ must probe:
 
 1. **Try GCR first:** Stay in IWM mode, search for GCR address mark prologue
    ($D5 $AA $96). If found, the disk is 800K GCR.
-2. **Try MFM:** If GCR fails, switch to ISM mode, issue the `SETMFM` command
-   (write to drive register 6: CA0=0 CA1=1 CA2=1 SEL=0), configure parameter
+2. **Try MFM:** If GCR fails, switch to ISM mode, issue the MFM-mode command
+   (`$9`: SEL=1, CA2=0, CA1=0, CA0=1; see Control Commands), configure parameter
    RAM for MFM, and search for MFM address marks ($A1 with missing clock). If
    found, the disk is 720K MFM.
 
@@ -1724,7 +1721,7 @@ The pre-compensation amount is approximately 125 nanoseconds for standard MFM at
 | Zone speed change | 150 ms | Motor RPM transition between GCR zones |
 | Motor spin-up | 400 ms | From off to stable RPM |
 | Eject pulse | 750 ms | LSTRB must stay high for this duration |
-| Post-eject wait | 200 ms | Before eject LSTRB assertion |
+| Pre-eject wait | 200 ms | Before eject LSTRB assertion |
 | Sector-to-sector | 10 ms | Rotational latency between adjacent sectors |
 | VBL task interval | 500 ms | Periodic drive status check |
 | Auto power-off | 2.5 sec | Motor auto-off if no activity |
@@ -1739,7 +1736,7 @@ The pre-compensation amount is approximately 125 nanoseconds for standard MFM at
 
 ### Tachometer / INDEX Signal
 
-Drive register 0111 (`CA0=1, CA1=1, SEL=1`, sense key `$0B`) is a **dual-mode
+Drive register `$B` (SEL=1, CA2=0, CA1=1, CA0=1) is a **dual-mode
 signal** that changes its function depending on whether the SWIM is in IWM
 (GCR) mode or ISM mode with motor on.
 
@@ -1749,7 +1746,7 @@ In IWM/GCR mode, the register outputs the **frequency generator (FG) winding**
 signal from the SuperDrive's brushless DC spindle motor: **60 pulses per
 revolution**, ~50% duty cycle ±10%, pulse period accuracy ±0.2%.
 
-This high-frequency signal is used by the ROM's `P_Sony_MakeSpdTbl` routines to
+This high-frequency signal is used by the ROM's Sony-driver speed-table routines to
 measure motor speed and generate speed correction values for each GCR speed zone.
 
 | Zone | Tracks | RPM | TACH half-period | ROM speed bounds (decimal) |
@@ -1760,9 +1757,10 @@ measure motor speed and generate speed correction values for each GCR speed zone
 | 3 | 48–63 | 525 | ~0.95 ms | 5,874 – 6,114 |
 | 4 | 64–79 | 590 | ~0.85 ms | 6,608 – 6,878 |
 
-(Speed bounds from the Floppy Emu firmware, credited to Apple/Sony docs.)
+(Speed bounds: the ROM's speed table, Plus ROM `$4189D0`, SE ROM `$4353C4`; each
+entry is a (maximum, minimum) word pair.)
 
-**Flutter note:** The 128K/512K ROM's `P_Sony_MakeSpdTbl` has a divide-by-zero
+**Flutter note:** The 128K/512K ROM's speed-table routine has a divide-by-zero
 bug that crashes (Sad Mac 0F0004) if two successive speed measurements return
 identical values. A ~0.25% amplitude flutter at ~640 ms period is standard
 defensive practice in emulators. Later ROMs (SE/30 etc.) may not have this bug
@@ -1771,13 +1769,13 @@ but flutter remains realistic behavior.
 #### ISM Mode: INDEX Signal (2 Pulses per Revolution)
 
 When the SWIM is in ISM mode with `ISM_MODE_MOTOR_ON` set, the same register
-switches to a **low-frequency INDEX signal**. This was discovered by Steve
-Chamberlin (Floppy Emu / Big Mess o' Wires) through logic analyzer traces of a
-Macintosh LC formatting a 1440K floppy disk, and independently corroborated by
-the System 7.1 Sony floppy driver's `mDoFormat` routine.
+switches to a **low-frequency INDEX signal** (*observed* on a logic analyser
+while a Macintosh LC formats a 1.44 MB disk; corroborated by the System 7.1
+floppy driver's format routine).
 
-The SuperDrive produces **2 INDEX pulses per revolution** at a fixed 300 RPM,
-giving a **100 ms period** per complete pulse cycle.
+The SuperDrive produces **2 INDEX pulses per revolution** at a fixed 300 RPM, giving a
+**100 ms period** per complete pulse cycle, with 720K/800K media (Granny Smith reports one pulse
+per revolution for 1440K media, which MacTest's HD tests require).
 
 **Asymmetric duty cycle:** The INDEX pulse is a short HIGH spike (~2 ms) produced
 by the inductive sensor detecting the hub index mark on the disk, followed by a
@@ -1798,7 +1796,7 @@ MEASURE_SPEED function (see below).
 #### SWIM Passes the Signal Unmodified
 
 The SWIM chip does **not** gate, divide, or filter the TACH/INDEX signal. The
-drive's RD output for register 0111 connects to the IWM/SWIM's SENSE input, which
+drive's RD output for register `$B` connects to the IWM/SWIM's SENSE input, which
 appears as bit 7 of the IWM status register (in IWM mode) or bit 3 of the ISM
 handshake register (in ISM mode). The CPU reads the **instantaneous raw state**
 of the signal. All timing, counting, and speed calculation is performed entirely
@@ -1853,19 +1851,15 @@ On /RESET or power-on, all SWIM registers initialize to known values:
 
 | Register / State | Reset Value | Notes |
 |-----------------|-------------|-------|
-| Mode (overall) | $40 | Bit 6 set = IWM-compatible mode |
+| Mode (overall) | IWM | The ISM register set is not selected |
 | ISM Mode | $00 | All bits clear |
 | Setup | $00 | All features disabled |
 | Phase | $F0 | All phases as outputs, all low |
 | Parameter RAM | All zeros | Must be loaded before MFM operation |
 | Parameter index | 0 | Auto-increment counter reset |
-| FIFO[0], FIFO[1] | $00 | Both FIFO slots empty |
-| FIFO position | 0 | Empty |
 | CRC | $FFFF | Standard initialization |
 | Error | $00 | No errors |
 | Shift register | $00 | Clear |
-| DEVSEL | 0 | No drive selected |
-| SEL35 | true | — |
 | HDSEL | false | Side 0 selected |
 
 After reset, the chip is in IWM mode. Software must execute the 4-write
@@ -1914,13 +1908,13 @@ error condition occurs first wins.
 ## SWIM Detection
 
 System software must detect whether the installed chip is an IWM or SWIM.
-System 7.1 uses the following procedure (called `Check4SWIM`):
+System 7.1 uses the following procedure:
 
 1. Save the current IWM mode state
 2. Write the 4-write magic sequence ($57, $17, $57, $57 to the Q7H address) to
    attempt ISM mode entry
 3. Write a test value ($F5) to wPhase, then read it back from rPhase
-4. If the read-back matches: SWIM detected (set `isSWIM = $FF`)
+4. If the read-back matches: SWIM detected (result `$FF`)
 5. Switch back to IWM mode by writing $F8 to wZeroes (clears Mode bit 6)
 6. Restore IWM mode state
 
@@ -1982,8 +1976,8 @@ behavior.
 ### ASIC Integration
 
 Some later Apple ASICs integrate SWIM-compatible floppy control without a
-standalone SWIM package. For example, the **Sonora** chip integrates the
-functions of V8 and SWIM for the Macintosh LC II.
+standalone SWIM package. For example, the **Sonora** chip, the Macintosh LC III's, integrates the
+functions of the V8 and SWIM chips used in the Macintosh LC II (its floppy cell is SWIM2).
 
 ### SWIM2 (Cost-Reduced)
 
@@ -2020,7 +2014,7 @@ functions of V8 and SWIM for the Macintosh LC II.
   SWIM model in this file: SWIM3 has no IWM mode, no ISM entry sequence and
   a different register map, so it is a separate device rather than a mode
   of this one. Its hardware reference page is
-  [swim3.md](../machines/pdm/swim3.md) §2.
+  [swim3.md](swim3.md) §2.
 
 ### Compatibility Implications
 
@@ -2090,7 +2084,7 @@ subsequent errors are silently lost until the register is read and cleared.
 
 ### TACH/INDEX Register Dual-Mode Behavior
 
-Drive register 0111 (sense key `$0B`) is the most poorly documented register in
+Drive register `$B` is the most poorly documented register in
 the SuperDrive interface. Its behavior changes based on the SWIM's operating mode:
 
 - **IWM mode:** Reports the FG tachometer — 60 high-frequency pulses per
@@ -2100,7 +2094,7 @@ the SuperDrive interface. Its behavior changes based on the SWIM's operating mod
 
 The mode switch happens at the drive level: when the SWIM enters ISM mode and
 asserts motor on, the drive's internal multiplexer routes the INDEX sensor output
-to register 0111 instead of the FG tach output. The SWIM chip itself passes the
+to register `$B` instead of the FG tach output. The SWIM chip itself passes the
 signal through unchanged.
 
 This dual-mode behavior is the source of significant confusion in emulation. The

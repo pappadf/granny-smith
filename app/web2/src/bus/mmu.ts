@@ -1,16 +1,22 @@
 // The MMU, as the core exposes it on every MMU kind.
 //
-// machine.cpu.mmu.translate, .walk, .map, .descriptor and .peek have the same
+// <mmu>.translate, .walk, .map, .descriptor and .peek have the same
 // signatures and result shapes on the 68030, the 68040, the PowerPC 601/604
 // and the Lisa's segment MMU, so nothing here branches on the architecture
-// except which registers the State tab lists and which descriptor formats
-// the Descriptors tab offers.  This replaces bus/mockMmu.ts, whose hand-written
+// except where the MMU node is (mmuNode), which registers the State tab
+// lists and which descriptor formats the Descriptors tab offers.  This replaces bus/mockMmu.ts, whose hand-written
 // SE/30 fixtures the MMU tabs, and the L:/P: labels next to breakpoints,
 // stack frames and memory rows, used to show as if they were live.
 
 import { gsEval, isGsError, isGsObject, isModuleReady } from './emulator';
 import { fmtHex32 } from '@/lib/hex';
-import type { MmuKind } from '@/state/machine.svelte';
+import { machine, type MmuKind } from '@/state/machine.svelte';
+
+// The MMU's node: the CPU's machine.cpu.mmu (68K PMMUs, the PowerPC), or on
+// the Lisa the board's machine.board.mmu -- the segment MMU is board logic.
+function mmuNode(): string {
+  return machine.mmuKind === 'lisa_segment' ? 'machine.board.mmu' : 'machine.cpu.mmu';
+}
 
 // One translated address: `phys` only when valid; `via` says how it resolved
 // (identity / tt / bat / segment / page); `access` what the privilege may do
@@ -81,7 +87,7 @@ export async function translateAddr(
   context?: number,
 ): Promise<Translation | null> {
   if (!isModuleReady()) return null;
-  const r = await gsEval('machine.cpu.mmu.translate', {
+  const r = await gsEval(`${mmuNode()}.translate`, {
     addr: addr >>> 0,
     ...modeArgs(supervisor, false, context),
   });
@@ -136,7 +142,7 @@ export async function walkAddr(
   context?: number,
 ): Promise<Walk | null> {
   if (!isModuleReady()) return null;
-  const r = await gsEval('machine.cpu.mmu.walk', {
+  const r = await gsEval(`${mmuNode()}.walk`, {
     addr: addr >>> 0,
     ...modeArgs(supervisor, fetch, context),
   });
@@ -182,7 +188,7 @@ export async function mapRange(
     limit: MAP_LIMIT,
   };
   if (end !== undefined) args.end = end;
-  const r = await gsEval('machine.cpu.mmu.map', args);
+  const r = await gsEval(`${mmuNode()}.map`, args);
   if (!Array.isArray(r)) return null;
   return r
     .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
@@ -231,7 +237,7 @@ export async function readDescriptors(
   const args: unknown[] = [addr >>> 0, count];
   if (format) args.push(format);
   else if (context !== undefined) args.push(context);
-  const r = await gsEval('machine.cpu.mmu.descriptor', args);
+  const r = await gsEval(`${mmuNode()}.descriptor`, args);
   if (!Array.isArray(r)) return null;
   return r
     .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
@@ -304,7 +310,7 @@ export interface MmuRegister {
 // Which registers the State tab reads, per MMU kind, and from which node.
 // The 68K MMUs hang their registers on machine.cpu.mmu; the PowerPC keeps
 // its MMU registers on machine.cpu; the Lisa's are its START latch and
-// context.  (A kind with no entry shows nothing, rather than guessing.)
+// context, on machine.board.mmu.  (A kind with no entry shows nothing, rather than guessing.)
 function registerPaths(kind: MmuKind): string[] {
   const range = (prefix: string, n: number, suffixes: string[] = ['']) =>
     Array.from({ length: n }, (_, i) => suffixes.map((s) => `${prefix}${i}${s}`)).flat();
@@ -346,7 +352,7 @@ function registerPaths(kind: MmuKind): string[] {
         ...range('dbat', 4, ['u', 'l']),
       ].map((n) => `machine.cpu.${n}`);
     case 'lisa_segment':
-      return ['start', 'context'].map((n) => `machine.cpu.mmu.${n}`);
+      return ['start', 'context'].map((n) => `machine.board.mmu.${n}`);
     default:
       return [];
   }

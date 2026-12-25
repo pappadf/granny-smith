@@ -27,10 +27,10 @@
 // bin.md § 4.1 — maximum filename length in a MacBinary header.
 #define MB_NAME_MAX 63
 
-// bin.md § 8.1 — Finder flag bits to clear on decode:
-// kIsOnDesktop (0), bFOwnAppl (1), kHasBeenInited (8),
-// kHasCustomIcon (9), kIsShared (10).
-#define FINDER_CLEAR_MASK ((1u << 0) | (1u << 1) | (1u << 8) | (1u << 9) | (1u << 10))
+// bin.md § 8.1 — Finder flag bits to clear on decode: kIsOnDesk and
+// kHasBeenInited (internal.h).  Every other flag, the colour label and
+// kHasCustomIcon among them, is kept.
+#define FINDER_CLEAR_MASK PEEL_FINDER_CLEAR_ON_DECODE
 
 // ============================================================================
 // Type Definitions (Private)
@@ -81,13 +81,31 @@ static bool bin_validate(const uint8_t *hdr) {
     uint16_t crc_calc = codec_crc16_xmodem(0, hdr, 124);
     uint16_t crc_stored = codec_be16(hdr + 124);
     if (crc_calc != crc_stored) {
-        // bin.md § 6.2 — MacBinary I fallback: accept if byte 82 is 0
+        // bin.md § 6.2 — MacBinary I fallback: accept if byte 82 is 0 and,
+        // since a MacBinary I header has nothing after its fork lengths and
+        // dates, bytes 99-127 are zero (bin.md § 6.3).
         if (hdr[82] != 0) {
             return false;
         }
+        for (int i = 99; i < MB_BLOCK; i++)
+            if (hdr[i] != 0)
+                return false;
     }
 
     return true;
+}
+
+// bin.md § 6.3 — the forks the header declares fit in a file of `size`
+// bytes, laid out as the decoder lays them out (each fork after the header,
+// the optional secondary header and the previous fork, padded to 128).
+static bool bin_layout_fits(const uint8_t *hdr, uint64_t size) {
+    uint64_t data_len = codec_be32(hdr + 83), rsrc_len = codec_be32(hdr + 87);
+    uint64_t sec = codec_be16(hdr + 120);
+    if (data_len > PEEL_MAX_FORK || rsrc_len > PEEL_MAX_FORK)
+        return false;
+    uint64_t data_off = MB_BLOCK + (sec ? sec + pad128((size_t)sec) : 0);
+    uint64_t rsrc_off = data_off + data_len + pad128((size_t)data_len);
+    return data_off + data_len <= size && rsrc_off + rsrc_len <= size;
 }
 
 // bin.md § 4.1 — extract metadata fields from a validated 128-byte header.
@@ -197,7 +215,7 @@ bool bin_detect(const uint8_t *src, size_t len) {
     if (len < MB_BLOCK) {
         return false;
     }
-    return bin_validate(src);
+    return bin_validate(src) && bin_layout_fits(src, len);
 }
 
 // ============================================================================
@@ -249,7 +267,7 @@ peel_file_t peel_bin_file(const uint8_t *src, size_t len, peel_err_t **err) {
 // 128-byte-aligned offset, so nothing is ever copied or decoded.
 
 static bool bin_detect_probe(const peel_probe_t *p) {
-    return bin_detect(p->head, p->head_len);
+    return p->head_len >= MB_BLOCK && bin_validate(p->head) && bin_layout_fits(p->head, p->size);
 }
 
 // Parse the header and lay out the forks.  The same checks, in the same

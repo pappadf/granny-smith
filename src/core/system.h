@@ -24,39 +24,30 @@
 #include "scheduler.h"
 #include "status.h"
 
+// Forward typedefs that includers of this header rely on (machine code uses
+// them without including each device's header).
 struct ram;
 typedef struct ram ram_t;
-
 struct sound;
 typedef struct sound sound_t;
-
 struct rtc;
 typedef struct rtc rtc_t;
-
 struct memory;
 typedef struct memory memory_map_t;
-
 struct memory_interface;
 typedef struct memory_interface memory_interface_t;
-
 struct cpu;
 typedef struct cpu cpu_t;
-
 struct via;
 typedef struct via via_t;
-
 struct mouse;
 typedef struct mouse mouse_t;
-
 struct keyboard;
 typedef struct keyboard keyboard_t;
-
 struct scc;
 typedef struct scc scc_t;
-
 struct scsi;
 typedef struct scsi scsi_t;
-
 struct floppy;
 typedef struct floppy floppy_t;
 
@@ -68,11 +59,8 @@ typedef struct hw_profile hw_profile_t;
 struct config;
 typedef struct config config_t;
 
-struct scsi;
-
 // The running machine's floppy module (its IWM, SWIM, SWIM III or New Age),
 // found by role; NULL on a machine with none or with its own (the Lisa's FDC).
-struct floppy;
 struct floppy *system_floppy(void);
 
 // Open `path` as a medium of `kind` (IMAGE_KIND_HD, _CD or _PROFILE) for a
@@ -169,10 +157,11 @@ bool system_mouse_move(int dx, int dy);
 bool system_mouse_pending_adb(int *dx, int *dy);
 void system_keyboard_update(key_event_t event, int key);
 
-// The reset levels (machine_profile.h).  These three are declared without
-// __attribute__((weak)): the attribute sits on their definitions in system.c,
-// so a test that links a stub (tests/unit/support/stub_system.c) overrides
-// them with an ordinary strong definition.
+// The reset levels (machine_profile.h).  Declared without
+// __attribute__((weak)): system_machine_reset and system_reset_devices carry
+// it on their definitions in system.c, so a test that links a stub
+// (tests/unit/support/stub_system.c) overrides them with an ordinary strong
+// definition; system_machine_power_cycle is a plain definition.
 //
 // Level 2 -- a machine reset: the board's /RESET net plus the CPU back to its
 // reset vector.  The reset button, machine.reset(), Finder > Restart, the
@@ -195,8 +184,8 @@ void system_reset_devices(void);
 // Accessors for the ACTIVE machine's subsystems.  Naming convention: an
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),
 // an action is a verb phrase (system_machine_reset, system_install) -- no
-// get_ prefix.  Each answers NULL when no machine is active and asserts when
-// called while a machine is being constructed (a constructor uses its cfg).
+// get_ prefix.  Each answers NULL when no machine is active.  A constructor
+// uses the cfg it was given, not these (nothing checks it).
 
 // System-level scheduler accessor: returns the current scheduler object
 scheduler_t *system_scheduler(void);
@@ -217,15 +206,15 @@ cpu_t *system_cpu(void);
 struct cpu_debug_if;
 const struct cpu_debug_if *system_cpu_debug_if(void);
 
-// The active machine configuration (NULL before setup).  Used by the keyboard /
-// mouse object methods to find a machine-specific host-input hook.
+// The active machine configuration (NULL before setup).  One machine exists
+// at a time, so this is also the running machine an observer (a log line's
+// PC decoration) describes while another is being built; constructors use
+// their own cfg.
 config_t *system_config(void);
-// The running machine, for an observer that may run while another machine is
-// being built -- a log line's PC and instruction-count decoration describes
-// the machine that is running, which a build does not change.  Constructors
-// use their own cfg; everything else uses system_config().
+// Older names of system_config() and system_scheduler(), kept as calls of
+// them (one implementation each) until the callers outside core move to the
+// bare names.
 config_t *system_running(void);
-// The running machine's scheduler, or NULL with no machine.
 struct scheduler *system_running_scheduler(void);
 // How many times the board's /RESET net has been asserted
 // (system_reset_devices: the guest's RESET instruction, machine.reset,
@@ -248,14 +237,14 @@ int system_input_key_raw(uint8_t byte);
 int system_input_mouse_move(int x, int y, const char *mode);
 int system_input_mouse_button(bool down, const char *mode);
 
+// Forward declaration; full definition in nubus/display.h.
+struct display;
+typedef struct display display_t;
+
 // The active display after its pixels were made current: a card whose
 // frame lives elsewhere (the Voodoo2 under the WebGPU takeover) reads
 // it back first.  Use this, not system_display(), before READING bits.
 display_t *system_display_synced(void);
-
-// Forward declaration; full definition in nubus/display.h.
-struct display;
-typedef struct display display_t;
 
 // System-level display accessor: returns the active display descriptor for
 // whichever machine is currently booted, or NULL if no display is available.
@@ -304,10 +293,6 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id);
 // medium is ejected and a checkpoint rebuilds it.  A bay the description
 // already has is left as it is.  False when the description is full.
 bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type);
-
-// The quick save's publish ended (emulator thread, from checkpoint.c): the
-// checkpoint_saved event goes out here.
-void system_quick_checkpoint_written(bool ok, double ms, const char *error);
 
 // Checkpoints of the running machine, and finding media -- core, the same on
 // every platform (system.c).  0 on success, non-zero on failure.

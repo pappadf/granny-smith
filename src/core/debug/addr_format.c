@@ -18,9 +18,6 @@
 // does not translate: one '?' per digit of the "%08X" field it replaces
 #define ADDR_UNMAPPED_TEXT "????????"
 
-// Display mode: auto (collapsed unless the MMU is active)
-static addr_display_mode_t s_addr_display_mode = ADDR_DISPLAY_AUTO;
-
 // Parse an address string with optional L:/P: prefix and $/0x notation.
 // Bare numbers without prefix are parsed as hexadecimal.
 bool parse_address(const char *str, uint32_t *addr_out, addr_space_t *space_out) {
@@ -86,35 +83,13 @@ bool parse_address(const char *str, uint32_t *addr_out, addr_space_t *space_out)
     return true;
 }
 
-// Format a single address with $ prefix and uppercase hex: "$XXXXXXXX"
-int format_address(char *buf, size_t buf_size, uint32_t addr) {
-    return snprintf(buf, buf_size, "$%08X", addr);
-}
-
-// Check if dual address display should be active
-bool addr_display_is_expanded(void) {
-    switch (s_addr_display_mode) {
-    case ADDR_DISPLAY_EXPANDED:
-        return true;
-    case ADDR_DISPLAY_COLLAPSED:
-        return false;
-    case ADDR_DISPLAY_AUTO:
-    default:
-        // Expanded when MMU is present and enabled
-        return debug_cpu_mmu_enabled();
-    }
-}
-
-// Format an address with optional L:/P: dual display
-int format_address_with_space(char *buf, size_t buf_size, uint32_t addr, addr_space_t space) {
-    if (space == ADDR_SPACE_PHYSICAL)
-        return snprintf(buf, buf_size, "P:$%08X", addr);
-
-    // Logical address — check if we should show dual L:/P:
-    if (!addr_display_is_expanded())
+// Format a logical address, with its physical translation while the MMU is on
+int format_address_pair(char *buf, size_t buf_size, uint32_t addr) {
+    // Collapsed unless translation is active
+    if (!debug_cpu_mmu_enabled())
         return snprintf(buf, buf_size, "$%08X", addr);
 
-    // Expanded mode: show both L: and P:
+    // Expanded: show both L: and P:
     bool is_identity = true;
     bool valid = true;
     uint32_t phys_addr = debug_translate_address(addr, &is_identity, NULL, &valid);
@@ -123,9 +98,4 @@ int format_address_with_space(char *buf, size_t buf_size, uint32_t addr, addr_sp
         return snprintf(buf, buf_size, "L:$%08X P:" ADDR_UNMAPPED_TEXT, addr);
 
     return snprintf(buf, buf_size, "L:$%08X P:$%08X", addr, phys_addr);
-}
-
-// Format a logical address with optional physical translation for dual display
-int format_address_pair(char *buf, size_t buf_size, uint32_t logical_addr) {
-    return format_address_with_space(buf, buf_size, logical_addr, ADDR_SPACE_LOGICAL);
 }

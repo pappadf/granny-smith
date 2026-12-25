@@ -11,7 +11,7 @@ module — see "Why not one expansion-bus abstraction" below.
 | `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
 | `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
 | `pci_class.c` | the slot and card objects the build engine makes (`machine.board.pci_bridge[b].slot[N]` and its `card` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
-| `cards/` | pluggable card drivers (`mach64gx.c`, `voodoo2.c`, `scripts53c8xx.c` / `sym53c825.c`, `cirrus54m30.c`) |
+| `cards/` | pluggable card drivers: `mach64gx.c`; the Rage 128 family (`rage128.c`, `rage128_2d.c`, `rage128_cce.c`, `rage128_raster.c`, `rage128_gpu.c`); `voodoo2.c` with `voodoo2_raster.c` / `voodoo2_gpu.c`; the QuickDraw 3D card (`qd3d.c`, `qd3d_raster.c`); `scripts53c8xx.c` / `sym53c825.c`; `cirrus54m30.c`; and the 3D rasterisers' shared `raster_queue.c` (command ring and worker) and `raster_float.h` (defined float conversions). Per-card pages: [`pci/cards/`](pci/cards/) |
 
 Host **bridges** are chipset, so they live with their family
 (`machines/tnt/bandit.c`). The core never includes a machine header; the
@@ -90,8 +90,9 @@ NuBus never had — no card repeats `base + offset` arithmetic against
 `cfg->memory_map`.
 
 v1 offers **one** backing kind: the device's own `memory_interface_t`,
-dispatched by the owning bridge window. That costs a short linear probe
-per access and buys correct fault semantics for free, no memory-map churn
+dispatched by the owning bridge window, whose decode is cached per page
+(`window_resolve_page`), so every access is a device call but finds its
+device without a search. It buys correct fault semantics for free, no memory-map churn
 (so goldens and determinism are safe), and support for non-linear
 apertures — Control's banked VRAM view has a *hole* between its banks that
 the sizing probe depends on, which no flat host mapping can express.
@@ -415,7 +416,8 @@ frontend can render a control per option without knowing which card it is.
 The declaration is also the validation: a value an advertised option lists
 is accepted with no card code. Only what the card does not advertise goes
 to the kind's `accepts_option()` hook (the Rage 128's `gpu=`; the Voodoo2's
-hidden `raster=sw|null` and `memory=`). The monitor is not an option (see
+hidden `raster=sw|null` and `memory=`; the QuickDraw 3D card's
+`raster=thread|sw|null`). The monitor is not an option (see
 "The monitor", above).
 
 A **variant** kind (`rage128_webgpu`, `voodoo2_webgpu`) is a stored id for

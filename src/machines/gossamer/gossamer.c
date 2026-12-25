@@ -76,29 +76,33 @@ LOG_CLASS(gossamer_board);
 // (the boot program reads it with lhz, Darwin as the high half of a word
 // at +4, the nvramrc with `4+ w@`); the rest of the 8 MB is an absent ROM
 // and reads all-ones.
+// The board ID as read: the profile's straps, with bits 13-8 -- the three
+// PCI slots' PRSNT2#/PRSNT1# pairs (A1 at 9-8, B1 at 11-10, C1 at 13-12; 1 =
+// not pulled) -- taken from the live slot population.  An occupied slot
+// pulls its PRSNT1# low (the 25 W pattern; no per-card power class is
+// modelled), an empty one leaves both high.
+static uint16_t board_id(const gos_board_t *b) {
+    uint16_t id = (uint16_t)(b->desc->board_id | 0x3F00u);
+    for (int slot = 1; slot <= 3; slot++)
+        if (pci_slot_device(b->cfg, slot))
+            id &= (uint16_t) ~(1u << (8 + 2 * (slot - 1)));
+    return id;
+}
+
 static uint8_t board_read8(void *ctx, uint32_t o) {
-    uint16_t id = ((const gos_board_t *)ctx)->desc->board_id;
+    uint16_t id = board_id(ctx);
     if (o == 4)
         return (uint8_t)(id >> 8);
     if (o == 5)
         return (uint8_t)id;
     return 0xFF;
 }
-static uint16_t board_read16(void *ctx, uint32_t o) {
-    return (uint16_t)((board_read8(ctx, o) << 8) | board_read8(ctx, o + 1));
-}
-static uint32_t board_read32(void *ctx, uint32_t o) {
-    return ((uint32_t)board_read16(ctx, o) << 16) | board_read16(ctx, o + 2);
+static void board_write32(void *ctx, uint32_t o, uint32_t v) {
+    (void)ctx;
+    LOG(1, "write to ROM bank 1 +$%X = $%X dropped (FLASH_WR_EN clear)", o, v);
 }
 static void board_write8(void *ctx, uint32_t o, uint8_t v) {
-    (void)ctx;
-    LOG(1, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
-}
-static void board_write16(void *ctx, uint32_t o, uint16_t v) {
-    board_write8(ctx, o, (uint8_t)v);
-}
-static void board_write32(void *ctx, uint32_t o, uint32_t v) {
-    board_write8(ctx, o, (uint8_t)v);
+    board_write32(ctx, o, v);
 }
 
 // Its chip: Grackle, with Heathrow and the slots behind it.
@@ -121,12 +125,8 @@ static void *gos_board_construct(struct object *self, const void *params, config
     uint32_t rom_size = cfg->machine->rom_size;
     memory_claim_host(cfg->memory_map, GOS_ROM_BASE, rom_size, rom, rom_size, false, 1, "ROM");
     memory_claim_host(cfg->memory_map, GOS_ROM_BANK0, rom_size, rom, rom_size, false, 1, "ROM alias");
-    b->board_if = (memory_interface_t){.read_uint8 = board_read8,
-                                       .read_uint16 = board_read16,
-                                       .read_uint32 = board_read32,
-                                       .write_uint8 = board_write8,
-                                       .write_uint16 = board_write16,
-                                       .write_uint32 = board_write32};
+    b->board_if =
+        (memory_interface_t){.read_uint8 = board_read8, .write_uint8 = board_write8, .write_uint32 = board_write32};
     memory_map_add(cfg->memory_map, GOS_BOARD_BASE, GOS_BOARD_SIZE, "board register", &b->board_if, b);
     return b;
 }
@@ -268,11 +268,16 @@ static void gossamer_pci_slot_irq(void *rx, int slot, bool active) {
 // The board's storage: the MESH SCSI bus (the internal 50-pin cable and the
 // external DB-25 on one bus, with no named bay) and Heathrow's two ATA
 // buses.  A stock machine has its hard disk and CD-ROM drive on ATA; the
-// default configuration keeps them on SCSI until the ROM's expected ATA
-// placement is checked.  An ATA bus takes hard disks and ATAPI CD-ROM
-// drives: the Mac OS X 10.0 install CD boots and installs from the secondary
-// bus's master (Open Firmware's ide@21000/@0).  The startup record names a
-// SCSI ID, so only the SCSI bus can hold the startup device.
+// default configuration still puts them on SCSI (no ATAPI drive identity is
+// declared for the profile yet).  An ATA bus takes hard disks and ATAPI
+// CD-ROM drives, and every bus can hold the startup device: the ROM's ATA
+// Manager boots an installed ATA disk, and the Mac OS X 10.0 install CD boots
+// and installs from the secondary bus's master (Open Firmware's
+// ide@21000/@0).
+// The two ATA buses' paths, for the storage table and the bus lookup.
+#define GOS_ATA0_PATH "machine.board.grackle.heathrow.ata.channel[0]"
+#define GOS_ATA1_PATH "machine.board.grackle.heathrow.ata.channel[1]"
+
 const storage_bus_decl_t gossamer_storage[] = {
     {.path = "machine.board.grackle.heathrow.scsi.bus",
      .label = "SCSI",
@@ -283,13 +288,13 @@ const storage_bus_decl_t gossamer_storage[] = {
      .external_connector = true,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
-    {.path = "machine.board.grackle.heathrow.ata.channel[0]",
+    {.path = GOS_ATA0_PATH,
      .label = "Primary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
-    {.path = "machine.board.grackle.heathrow.ata.channel[1]",
+    {.path = GOS_ATA1_PATH,
      .label = "Secondary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
@@ -437,9 +442,9 @@ static const char *const gos_osx_patch[][2] = {
 
 // The Open Firmware node of each ATA bus's controller, by the bus's path.
 static const char *gos_ata_of_node(const char *bus) {
-    if (strcmp(bus, "machine.board.grackle.heathrow.ata.channel[0]") == 0)
+    if (strcmp(bus, GOS_ATA0_PATH) == 0)
         return "/pci@80000000/mac-io@10/ide@20000";
-    if (strcmp(bus, "machine.board.grackle.heathrow.ata.channel[1]") == 0)
+    if (strcmp(bus, GOS_ATA1_PATH) == 0)
         return "/pci@80000000/mac-io@10/ide@21000";
     return NULL;
 }

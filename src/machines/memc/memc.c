@@ -12,6 +12,7 @@
 #include "memc.h"
 
 #include "cpuid_page.h"
+#include "mac_io_rows.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "regfile.h"
@@ -128,8 +129,9 @@ static void memcjr_latch_load(memc_board_state_t *st, uint32_t value) {
 // version.  Version 0 is the part the ROM does not enable interleaving on,
 // which keeps the bank map linear (interleaving scrambles it, and is a
 // timing feature only).
-static uint32_t memc_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane) {
+static uint32_t memc_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane, bool peek) {
     (void)lane;
+    (void)peek;
     uint32_t v = st->memc_regs[idx];
     if (idx == (MEMC_REG_INTERLEAVE >> 2))
         v &= ~0x0E00u;
@@ -137,10 +139,10 @@ static uint32_t memc_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32
 }
 
 // The MEMCjr's: a register read hands its bits 6-11 to the latch (the read
-// completes on the low lane).
-static uint32_t memcjr_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane) {
+// completes on the low lane); an inspection leaves the latch alone.
+static uint32_t memcjr_chip_reg_value(memc_board_state_t *st, uint32_t idx, uint32_t lane, bool peek) {
     uint32_t v = st->memc_regs[idx];
-    if (idx != (MEMCJR_REG_LATCH >> 2) && lane == 3u)
+    if (!peek && idx != (MEMCJR_REG_LATCH >> 2) && lane == 3u)
         memcjr_latch_load(st, v);
     return v;
 }
@@ -159,7 +161,8 @@ typedef struct memc_chip_ops {
     bool (*ram_banks)(const memc_board_desc_t *desc, uint32_t ram, uint32_t size[MEMC_MAX_BANKS]);
     uint32_t (*bank_start)(const memc_board_state_t *st, int b); // a bank's start address
     void (*reset_regs)(memc_board_state_t *st); // power-up values over a zeroed file
-    uint32_t (*reg_value)(memc_board_state_t *st, uint32_t idx, uint32_t lane); // a read's value and side effects
+    // a read's value and, unless `peek`, its side effects
+    uint32_t (*reg_value)(memc_board_state_t *st, uint32_t idx, uint32_t lane, bool peek);
     void (*bank_landed)(memc_board_state_t *st, int b); // a bank register completed (NULL: nothing)
 } memc_chip_ops_t;
 
@@ -225,8 +228,7 @@ static void memc_map_ram(quadra040_t *q) {
         uint32_t start = b < ops->max_banks ? ops->bank_start(st, b) : 0;
         banks[b] = (m68k_board_bank_t){start, st->bank_size[b], st->bank_image_off[b]};
     }
-    m68k_board_map_banks(q->cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram,
-                         cpu_mmu(q->cfg->cpu));
+    m68k_board_map_banks(banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, cpu_mmu(q->cfg->cpu));
 }
 
 // The register file's power-up state: zero, then the chip's bank placement,
@@ -244,15 +246,13 @@ static void memc_reset_regs(const memc_board_desc_t *desc, memc_board_state_t *s
 // The register a window offset decodes to: the MEMC repeats its sixteen
 // longwords through $7F, the MEMCjr decodes thirty-two.
 
-// The registers' port: the register is the window offset.  A read's side
-// effect (the MEMCjr's latch load) is the chip's, so an inspection takes it
-// too, as the handler row it replaces did.
+// The registers' port: the register is the window offset.  An inspection
+// reads the value without the read's side effect (the MEMCjr's latch load).
 static uint8_t memc_reg_read(void *board, unsigned win_off, bool peek) {
-    (void)peek;
     memc_board_state_t *st = board;
     const memc_chip_ops_t *ops = memc_ops(st);
     uint32_t idx = (win_off >> 2) & (ops->reg_count - 1);
-    uint32_t v = ops->reg_value(st, idx, win_off & 3u);
+    uint32_t v = ops->reg_value(st, idx, win_off & 3u, peek);
     return be_lane8(v, win_off & 3u);
 }
 
@@ -323,7 +323,7 @@ static const reg_port8_t memc_via2_ifr_port = {.read = memc_via2_ifr_read, .writ
 // (1993), Figure 2-4 "Addresses of I/O devices", p. 36.  Penalties follow
 // the Quadra 700's until the IOSB's wait states are measured.
 
-#define MEMC_VIA_IO_PENALTY  16
+#define MEMC_VIA_IO_PENALTY  MAC_IO_VIA_PENALTY
 #define MEMC_IO_PENALTY      2
 #define MEMC_SWIM_IO_PENALTY 5
 
@@ -334,12 +334,10 @@ static const reg_port8_t memc_via2_ifr_port = {.read = memc_via2_ifr_read, .writ
 //   base     end      device            penalty               xform              rd wr  rd_fn/wr_fn  name
 // clang-format off
 #define MEMC_ISLAND_ROWS(memc_name, iosb_name)                                                                         \
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,              \
-     .reg_shift = 9, .reg_mask = 15},                                                                                  \
+    MAC_IO_ROW_VIA1,                                                                                                   \
     {0x03A00, 0x03C00, MEMC_DEV_VIA2_IFR, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2_ifr", .esync = 1,       \
      .reg_mask = 0x1FF},                                                                                               \
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1,              \
-     .reg_shift = 9, .reg_mask = 15},                                                                                  \
+    MAC_IO_ROW_VIA2,                                                                                                   \
     {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,                \
      .reg_mask = 3},                                                                                                   \
     {0x0E000, 0x10000, QUADRA040_DEV_MEMCTL, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, memc_name,                     \
@@ -458,7 +456,7 @@ static uint32_t memcjr_video_peek32(void *ctx, uint32_t addr) {
 // decode stale, and a dropped overlay's RAM decodes from the loaded banks.
 #define MEMC_PRIVATE_CP_FIELDS(OP, cp, st)                                                                             \
     CP_ARRAY(OP, cp, (st)->memc_regs);                                                                                 \
-    CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
+    CP_FIELD(OP, cp, (st)->q.slot.mask);                                                                               \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_ARRAY(OP, cp, (st)->jr_bank_hi)
 

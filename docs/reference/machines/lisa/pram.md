@@ -5,11 +5,9 @@ where it lives, what each byte means, how the device-configuration table is
 packed, and how the validity checksum is computed — enough to **synthesize** a
 PRAM image by hand (e.g. to make the OS boot from a ProFile hard disk).
 
-It was reverse-engineered from the (authoritative) LisaOS and boot-ROM source
-and verified byte-for-byte against two PRAM images captured from
-our own emulator (a floppy-only system and a system with a ProFile installed).
-See [docs/reference/machines/lisa/lisa.md §13.4](lisa.md) for the surrounding controller-RAM context and
-[docs/internals/machines/lisa/profile.md](profile.md) for the ProFile device.
+The layout is the released Lisa Office System's [1] and the boot ROM's [2]; §6
+decodes two example images. See [lisa.md](lisa.md) §13.4 for the surrounding
+controller-RAM context and [profile.md](profile.md) for the ProFile device.
 
 > **Why this matters.** On a cold boot the OS reads the PRAM to find the boot
 > volume and its driver. If the ProFile isn't listed there, `FIND_PM_IDS` fails,
@@ -27,20 +25,6 @@ configuration the installer writes persists). The 68000 reads it with `MOVEP`
 (every-other byte on the controller's odd-byte bus): logical word *i* = physical
 bytes `$FCC181 + 2·i`. Notable hardware alias: `DVCCODE = $FCC189` (the boot
 device code the ROM reads) is physically the high nibble of **byte 4**.
-
-In this emulator the controller RAM is `lisa_fdc_t.ram[]`; the PRAM is
-`ram[192..255]` (offset `$180 >> 1 = 192`). It is **volatile** here (zeroed at
-init, not battery-backed), so an installed configuration is lost across launches
-unless saved. Use the shell methods to persist/restore it: `pram_save` writes
-the 64-byte PRAM to a file, `pram_load` restores it (call it before booting;
-the ROM reads PRAM at startup):
-
-```
-machine.disk.pram_save "<path>"
-machine.disk.pram_load "<path>"
-```
-
-(backed by `lisa_fdc_pram_save` / `lisa_fdc_pram_load` in `src/machines/lisa/lisa_fdc.c`.)
 
 ## 2. Field layout (the `pmem` record)
 
@@ -163,11 +147,11 @@ def pram_compute_checksum(words31):        # ROM WRTSUM: word 31 for words 0..30
     return (-acc) & 0xFFFF
 ```
 
-Verified: both captured images satisfy `pram_checksum_valid` (full sum `0x0000`),
+Verified: both example images satisfy `pram_checksum_valid` (full sum `0x0000`),
 and `pram_compute_checksum` reproduces their stored words (`0x9798` floppy,
 `0x63CA` ProFile).
 
-## 6. Worked decode of the two captured images
+## 6. Worked decode of two example images
 
 **Floppy-only system** (`CDcount=4`, checksum `0x9798`):
 
@@ -178,7 +162,7 @@ FF … (0xFF filler) … FF 00 4C 97 98              MemLoss=004C Checksum=9798
 ```
 
 **After installing LOS to the ProFile + clean shutdown** (`CDcount=5`, checksum
-`0x63CA`) — verified directly from `lisa.pram`:
+`0x63CA`):
 
 | # | bytes | slot | chan | dev | id | meaning |
 |---|---|---|---|---|---|---|
@@ -210,30 +194,27 @@ device entry (so `FIND_PM_IDS` resolves the driver and avoids the 10738 fallback
    (byte 9). Leave the rest of bytes 10–59 as `0xFF` (the `slot=15` terminator).
 5. **Checksum**: recompute bytes 62–63 with `pram_compute_checksum(words[0..30])`.
 
-The simplest robust path is to **capture** a real PRAM from a finished install
-(`profile.pram_save`) and reuse it, optionally flipping byte 4's high nibble to
-`2` and recomputing the checksum. Driver ids are install-specific, so a captured
+The simplest robust path is to **capture** a PRAM from a finished install and
+reuse it, optionally flipping byte 4's high nibble to `2` and recomputing the
+checksum. Driver ids are install-specific, so a captured
 entry is guaranteed consistent with that system's `SYSTEM.CDD`.
 
-## 8. Sources and notes
+## 8. Notes
 
-- **LisaOS source**: `OS/SOURCE-STARTUP.TEXT`
-  (`pmem` record, `find_boot`, `FIND_PM_IDS`, `cd_pm_version`), `OS/SOURCE-PMEM.TEXT`
-  (`GetNxtConfig`/`PutNxtConfig`), `OS/SOURCE-CDCONFIGASM.TEXT` (`pack_pm`/`crak_pm`),
-  `OS/SOURCE-CD.TEXT` (`MAKE_INTERNAL`, `emptychan`/`emptydev`),
-  `OS/source-DRIVERDEFS.TEXT` (`cd_*` slot codes), `OS/source-STARASM2.TEXT`
-  (`VERIFY_CKSUM`), `LIBS/LIBPM/LibPM-PMM.TEXT` (`pm_BootVol`↔byte-4 mapping),
-  `APPS/APPW/apPW-PMCONFIG.text` (BootVol code table).
-- **Boot ROM source** (the "AppleLisa Boot ROM Source", CR line endings):
-  `VFYCHKSM`/`WRTSUM`/`CHKPM` (the checksum), `PMWRDS=32`, `PMSTRT=$FCC181`,
-  `DVCCODE=$FCC189`, `SAV2PM` (device code → `DVCCODE` upper nibble).
-- **Cross-check — other emulators.** Other open-source emulators of this machine
-  were surveyed as a sanity check; they treat the whole controller RAM (PRAM
-  included) as an opaque byte buffer — no parameter-memory layout struct, no
-  checksum routine, no default field values; the raw bytes are persisted verbatim
-  and all interpretation is left to the guest ROM/OS. So the authoritative
-  reference for this format is the OS/boot-ROM source cited above, not any
-  emulator.
 - **Caveat.** A correct PRAM controls device *selection/resolution* and is
   required to get past error 10738, but it is upstream of any later OS-init
   issues — necessary, not necessarily sufficient, for a full boot to the desktop.
+
+## References
+
+1. Apple Computer, *Apple Lisa Office System source code*, version 3.1 — Lisa source
+   release via the Computer History Museum: `OS/SOURCE-STARTUP.TEXT` (`pmem` record,
+   `find_boot`, `FIND_PM_IDS`, `cd_pm_version`), `OS/SOURCE-PMEM.TEXT`
+   (`GetNxtConfig`/`PutNxtConfig`), `OS/SOURCE-CDCONFIGASM.TEXT` (`pack_pm`/`crak_pm`),
+   `OS/SOURCE-CD.TEXT` (`MAKE_INTERNAL`, `emptychan`/`emptydev`),
+   `OS/source-DRIVERDEFS.TEXT` (`cd_*` slot codes), `OS/source-STARASM2.TEXT`
+   (`VERIFY_CKSUM`), `LIBS/LIBPM/LibPM-PMM.TEXT` (`pm_BootVol`↔byte-4 mapping),
+   `APPS/APPW/apPW-PMCONFIG.text` (BootVol code table).
+2. Apple Lisa boot ROM, revision H (2.48) — the checksum routines `VFYCHKSM`/`WRTSUM`/`CHKPM`,
+   `PMWRDS` = 32, `PMSTRT` = `$FCC181`, `DVCCODE` = `$FCC189`, and `SAV2PM` (device code →
+   `DVCCODE` upper nibble); names used as names.

@@ -31,13 +31,43 @@ one chokepoint, `floppy_cabled_drive` / `floppy_cabled_disk`
 (/DRVIN "no drive"), commands and data writes go nowhere, a data read finds
 no disk.
 
+## A drive that is not enabled
+
+In IWM mode a drive takes commands, and drives its sense line, only while
+its /ENBL is low (the IWM's ENABLE state bit): "For any communication with
+the drive, the /ENBL line must be low" (Apple 3.5″ drive specification
+§3.2.14).  With ENABLE clear an LSTRB strobe commands nothing
+(`floppy_disk_control`) and the sense reads 1, RD being high-impedance
+(`floppy_disk_status_at`).  In ISM mode the ISM's DRIVE1/DRIVE2 enables
+decide instead (`floppy_ism_selects`).
+
+## /RESET
+
+`floppy_reset` is the board's /RESET reaching the controller.  The IWM's
+eight state bits (CA0–CA2, LSTRB, ENABLE, SELECT, Q6, Q7 — the chip's own,
+latched from the address lines) and its mode register clear; a SWIM's ISM
+register file resets and it returns to IWM mode.  SEL (VIA1 PA5), the
+media, the head position and any step or speed settle in flight are kept.
+On hardware /RESET also drives /ENBL inactive, which presets the drives'
+control latches (motor off, DIRTN 0; drive specification §3.2.14); the
+model does not, because it would move every floppy boot's timing (a motor
+that must spin up again) — that preset is an open decision.
+
+The SWIM's switch from the IWM register set into the ISM's carries only the
+phase lines over; Setup, Mode, Error and the parameter RAM keep what the
+driver programmed (they reset on /RESET only).  In ISM mode the four
+address lines select one of the sixteen ISM registers directly; no IWM
+register or state line is reached.
+
 ## Step settle time
 
 After each step command the drive's `/STEP` sense line reads 0 (step in
 progress) until the head has settled; a scheduler event ends the settle
 period (`STEP_SETTLE_TIME_NS` in `floppy_internal.h`).
 
-On real hardware the settle is about 12 ms. The model uses **10 µs**. The
+On real hardware the step takes about 12 ms (track to track) and the head
+then settles for 30 ms (Apple 3.5″ drive specification §2.3.4). The model
+uses **10 µs**. The
 emulator runs the CPU against an averaged cycles-per-instruction figure, and
 the ROM waits for the settle with a fixed-iteration polling loop (about 2,800
 instructions on the Plus, about 3,600 on the SE/30) rather than a timer. At
@@ -50,7 +80,8 @@ short enough to settle inside the ROM's loop at any CPI.
 
 Stepping across a speed-zone boundary on a GCR disk changes the target
 spindle speed; `/READY` is deasserted for `SPEED_SETTLE_TIME_NS` (5 ms) while
-the motor reaches it. Motor spin-up from rest takes `MOTOR_SPINUP_TIME_NS`
+the motor reaches it — scaled from the drive's 150 ms for the same reason as
+the step settle. Motor spin-up from rest takes `MOTOR_SPINUP_TIME_NS`
 (400 ms).
 
 ## Inserting a disk

@@ -54,7 +54,7 @@ bool vrom_identify_bytes(const uint8_t *img, size_t size, vrom_id_t *out);
 // is process-lifetime state.
 
 // Add one candidate (idempotent by content).
-void vrom_offer(const char *path);
+bool vrom_offer(const char *path); // true when recognised and registered
 // Offer every file in `dir` ending in `ext` (NULL: any), skipping dotfiles.
 void vrom_offer_dir(const char *dir, const char *ext);
 

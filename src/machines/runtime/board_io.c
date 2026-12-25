@@ -454,10 +454,15 @@ int board_io_validate(const board_io_t *io, const char *machine_id) {
             unbound++;
             continue;
         }
+        if (r->device >= BOARD_DEV_COUNT) {
+            LOG(0, "Error: %s I/O window '%s' ($%05X-$%05X) names device %u, past the engine's %d slots", machine_id,
+                r->debug_name ? r->debug_name : "(unnamed)", r->base, r->end, (unsigned)r->device, BOARD_DEV_COUNT);
+            unbound++;
+            continue;
+        }
         if (board_io_row_is_port(r) ? io->port[r->device] != NULL : io->iface[r->device] != NULL)
             continue;
-        const char *dev =
-            (r->device < BOARD_DEV_COUNT && board_dev_names[r->device]) ? board_dev_names[r->device] : "?";
+        const char *dev = board_dev_names[r->device] ? board_dev_names[r->device] : "?";
         LOG(0,
             "Error: %s I/O window '%s' ($%05X-$%05X) routes to %s, which this machine never bound "
             "-- the window will read $%02X forever",

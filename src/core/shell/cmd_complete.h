@@ -4,8 +4,6 @@
 // cmd_complete.h
 // Tab completion engine for the typed object-model shell.
 
-#pragma once
-
 #ifndef CMD_COMPLETE_H
 #define CMD_COMPLETE_H
 

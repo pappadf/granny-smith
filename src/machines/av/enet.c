@@ -4,8 +4,7 @@
 // enet.c
 // The AV built-in Ethernet -- see enet.h.  The MACE core is the shared
 // model; what lives here is what Curio and the PSC put around it on these
-// boards, as Apple's AV Ethernet driver (DeclData/DeclNet/Mace/Mace.a and
-// MaceEnet.a in the ROM source) programs it:
+// boards, as Apple's AV Ethernet driver in the ROM programs it:
 //
 //   * Transmit, PSC channel 2 (ENetWr).  One frame per register set: Addr
 //     the packet's physical address, Cnt its length in bytes, armed
@@ -56,7 +55,7 @@ LOG_USE_CLASS(mace);
 
 // The Apple address PROM: the station address bytes read backwards from
 // $51 and bit-reversed by the driver's NormAddr; the XOR of all eight bytes
-// must equal $FF (MaceEnet.a Open, "checksum the addresss PROM" -- a
+// must equal $FF (the driver's open checksums the address PROM -- a
 // mismatch fails the open before the MACE is touched).  Locally-
 // administered 02:00:00:09:07:02 -> bit-reversed 40 00 00 90 E0 40, byte 6
 // zero and byte 7 chosen for the checksum: $70 ^ $8F = $FF.  (The register
@@ -131,6 +130,8 @@ static void av_enet_rx_event(void *source, uint64_t data) {
     int len = mace_rx_pending(e->mace);
     if (len == 0 || av_psc_dma_remaining(psc, AV_PSC_DMA_MACE_RX) == 0)
         return; // nothing waits, or no buffer: rx_ready / the next touch re-arms us
+    if (!av_psc_dma_addr_ok(psc, AV_PSC_DMA_MACE_RX))
+        return; // a bus error stopped the channel: the frame stays in the FIFO
     uint8_t frame[MACE_FRAME_MAX];
     uint8_t rfs[4];
     len = mace_rx_take(e->mace, frame, (int)sizeof(frame), rfs);
@@ -140,9 +141,11 @@ static void av_enet_rx_event(void *source, uint64_t data) {
         head[2 * i] = rfs[i];
         head[2 * i + 1] = rfs[i];
     }
-    av_psc_dma_chain_in(psc, AV_PSC_DMA_MACE_RX, head, (int)sizeof(head), frame, len, AV_ENET_RX_STRIDE,
-                        AV_ENET_RX_DATA);
-    LOG(3, "ENetRd: %d-byte frame delivered", len);
+    if (av_psc_dma_chain_in(psc, AV_PSC_DMA_MACE_RX, head, (int)sizeof(head), frame, len, AV_ENET_RX_STRIDE,
+                            AV_ENET_RX_DATA))
+        LOG(3, "ENetRd: %d-byte frame delivered", len);
+    else
+        LOG(1, "ENetRd: %d-byte frame dropped: the channel refused it", len);
     int next = mace_rx_pending(e->mace);
     if (next)
         enet_arm(e, e->ev_rx, wire_ns(next));

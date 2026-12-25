@@ -115,7 +115,7 @@ local function row_plus_608_fd()
     assert(machine.ram == 2048, "plus-608-fd: machine.ram != 2048")
     mac.check("goldens/plus-6.0.8-512x342-finder.png")
     -- No assert_addr here: the Plus is a 68000, always 24-bit, and it has
-    -- no MMU32bit global (the axis is n/a for this class).
+    -- no MMU32Bit global (the axis is n/a for this class).
     mac.report_row("6.0.8", "builtin", "fd-boot iwm 800k-gcr")
 
     -- Blank second floppy → the System's initialize-disk dialog.

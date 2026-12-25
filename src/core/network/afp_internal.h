@@ -16,19 +16,18 @@
 #include "afp_catalog.h"
 #include "afp_desktop.h"
 #include "afp_fork.h"
+#include "afp_limits.h"
 #include "afp_meta.h"
 #include "afp_wire.h"
 #include "appletalk.h"
+#include "common.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/stat.h>
 #include <time.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 // The name limits, three different things kept apart:
 //  - AFP_MAC_NAME_MAX (31): a Mac name as clients see it, HFS's Str31 -- the
@@ -38,14 +37,14 @@
 //    and so what a parsed client name or a host name's MacRoman form is
 //    sized for (host buffers allow 3 UTF-8 bytes per character);
 //  - AFP_MAX_REL_PATH: a share-relative host path, the catalog's ceiling.
+// A volume name is shorter still: AFP_VOL_NAME_MAX (27), the HFS volume-name
+// limit, enforced once when the volume is added so it is listed and opened
+// under the same name.
 #define AFP_MAC_NAME_MAX 31
+#define AFP_VOL_NAME_MAX 27
 #define AFP_MAX_NAME     255
 #define AFP_MAX_REL_PATH AFP_CAT_MAX_PATH
 #define AFP_LOG_HEX_MAX  64
-
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
 
 // Volume table size.  One entry per share; the object model exposes the live
 // ones as `appletalk.afp.volumes`.
@@ -99,6 +98,10 @@ typedef struct {
     afp_catalog_t *catalog;
     afp_desktop_t *desktop;
     uint32_t backup_date; // AFP time, persisted in .gs-afp/volume
+    // Set once, when the volume record is first written, and kept there: a
+    // Mac knows a volume by name and creation date, so it must not move
+    // (the root folder's ctime changed with every file added to it).
+    uint32_t create_date;
     uint32_t mutations; // bumped by every catalog-visible change (enum snapshots)
     // Sessions that have this volume open (FPOpenVol), and its desktop
     // database (FPOpenDT).  A volume ID or DTRefNum is served only to a
@@ -256,6 +259,10 @@ bool afp_name_taken(vol_t *vol, const char *dir_rel, const char *name, const cha
 // True if the server shows the host name `host_name` to clients: not one of
 // its own, and representable as a Mac name.
 bool afp_name_visible(const char *host_name);
+// The next entry of `dir` a client may see: not "." or "..", and
+// afp_name_visible.  NULL at the end.  The one filter FPEnumerate, the
+// offspring count and FPCatSearch's adoption walk list a folder through.
+struct dirent *afp_readdir_visible(DIR *dir);
 // A host name, or a host string, as the Mac bytes that go on the wire (at most
 // `cap`); the length.  Names go through the name codec; text only through
 // MacRoman.  Either falls back to the raw bytes if it cannot convert.

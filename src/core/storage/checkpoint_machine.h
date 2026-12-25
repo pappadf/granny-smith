@@ -42,7 +42,8 @@ int checkpoint_machine_set_dir(const char *dir);
 
 // Write manifest.json in the current machine directory, describing `cfg`
 // (its model, RAM and images).  Called exactly once, at the end of machine
-// creation, after the slot table is populated.  The manifest is
+// creation, once the machine's bays hold their images (it walks the image
+// nodes).  The manifest is
 // informational only: failure is logged but not fatal.
 struct config;
 int checkpoint_machine_write_manifest(const struct config *cfg);

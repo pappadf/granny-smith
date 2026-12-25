@@ -5,17 +5,12 @@
 // The process singletons core_init() installs, declared in one findable
 // place.
 //
-// These were twelve `extern` declarations in shell_init()'s own body (where
-// the bootstrap used to live), plus a thirteenth further down.  A
-// function-scope extern is invisible to the compiler when it checks the
-// DEFINITION, so a signature change in any of them produced a silent ABI
-// mismatch rather than an error -- and AGENTS.md says prototypes belong in
-// headers.  The block is also the de facto list of what a process has
-// installed, which is worth being able to find.
-//
-// Each of these is defined in its own module.  They are gathered rather than
-// each module's header being included because several of those headers pull
-// in machine/config types core_init.c has no other reason to see.
+// Only the singletons whose module has no header of its own for them are
+// declared here, and each defining file includes this header, so the
+// compiler checks every definition against its prototype.  The others
+// (root_init, rom_init, checkpoint_init, recorder_init, pacing_init,
+// files_init) are declared in their own modules' headers, which core_init.c
+// includes.
 
 #ifndef GS_CORE_SINGLETONS_H
 #define GS_CORE_SINGLETONS_H
@@ -24,20 +19,11 @@
 extern "C" {
 #endif
 
-struct config;
-
-// Object-tree root: created with the top-level method table.
-void root_init(void);
-
-// Subsystem singletons, each attaching its own node at core_init time.
-void rom_init(void);
+// machine.c: the machine namespace and the catalog
 void machine_init(void);
-void checkpoint_init(void);
-void recorder_init(void);
-void pacing_init(void);
-void files_init(void);
-void log_class_init(void);
 void catalog_init(void);
+// log_class.c: the log node
+void log_class_init(void);
 
 #ifdef __cplusplus
 }

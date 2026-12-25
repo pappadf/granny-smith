@@ -35,13 +35,6 @@ static const struct adb_key {
     char shifted; // ... and with Shift (0: none)
     uint8_t adb; // ADB raw keycode
 } k_adb_keys[] = {
-    // DOM KeyboardEvent.code -> ADB raw keycode (Inside Macintosh Vol V's key
-    // numbering; the raw and virtual codes differ only for the arrows and the
-    // right-hand modifiers).  Both left and right Shift/Option/Command/Control map
-    // to the one key an Apple keyboard reports.  The arrows are the RAW codes
-    // $3B-$3E: raw $7B-$7D are the right-hand modifiers, and sending those made
-    // arrows press phantom modifiers on every ADB machine (found by Quake ignoring
-    // the web UI's arrows while a scripted $3D worked).
     {"KeyA",           'a',  'A', 0x00},
     {"KeyS",           's',  'S', 0x01},
     {"KeyD",           'd',  'D', 0x02},
@@ -136,6 +129,9 @@ static const struct adb_key {
     {"F10",            0,    0,   0x6D},
     {"F11",            0,    0,   0x67},
     {"F12",            0,    0,   0x6F},
+    {"F13",            0,    0,   0x69}, // Extended Keyboard F13 (PC: Print Screen)
+    {"F14",            0,    0,   0x6B}, // F14 (PC: Scroll Lock)
+    {"F15",            0,    0,   0x71}, // F15 (PC: Pause)
     {"NumpadDecimal",  0,    0,   0x41}, // Keypad .
     {"NumpadMultiply", 0,    0,   0x43}, // Keypad *
     {"NumpadAdd",      0,    0,   0x45}, // Keypad +
@@ -282,11 +278,15 @@ const char *host_keymap_adb_to_name(int adb_code, char *buf, size_t size) {
     return buf;
 }
 
-bool host_keys_down(host_keys_t *k, int adb_code, host_key_sink_t sink) {
+bool host_keys_down(host_keys_t *k, int adb_code, bool repeat, host_key_sink_t sink) {
     if (adb_code < 0 || adb_code > 0x7F)
         return false;
-    if (k->sent[adb_code])
-        return true; // a repeat: the key is already down, as delivered
+    if (k->sent[adb_code]) {
+        // Already down, as delivered: a repeat, or the code's other host key
+        if (!repeat && k->holders[adb_code] < 0xFF)
+            k->holders[adb_code]++;
+        return true;
+    }
     int sent = adb_code;
     int rc = sink(adb_code, true);
     if (rc < 0 && adb_code == ADB_CONTROL) {
@@ -296,20 +296,28 @@ bool host_keys_down(host_keys_t *k, int adb_code, host_key_sink_t sink) {
     if (rc < 0)
         return false;
     k->sent[adb_code] = (uint8_t)(sent + 1);
+    k->holders[adb_code] = 1;
     return true;
 }
 
 bool host_keys_up(host_keys_t *k, int adb_code, host_key_sink_t sink) {
     if (adb_code < 0 || adb_code > 0x7F || !k->sent[adb_code])
         return false;
+    if (k->holders[adb_code] > 1) {
+        k->holders[adb_code]--; // another host key still holds it
+        return true;
+    }
     int sent = k->sent[adb_code] - 1;
     k->sent[adb_code] = 0;
+    k->holders[adb_code] = 0;
     sink(sent, false);
     return true;
 }
 
 void host_keys_release_all(host_keys_t *k, host_key_sink_t sink) {
     for (int code = 0; code < 128; code++)
-        if (code != ADB_CAPSLOCK && k->sent[code])
+        if (code != ADB_CAPSLOCK && k->sent[code]) {
+            k->holders[code] = 1; // every holder goes at once
             host_keys_up(k, code, sink);
+        }
 }

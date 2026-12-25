@@ -143,8 +143,12 @@ connector: an empty socket's pull-up resistors make the HMC read "no cache" and 
 external cache operations [1] p. 15. The boot ROM decodes the code as size = $10000 << code —
 1 = 128 KB, 2 = 256 KB, 3 = 512 KB, 0 = none (*observed*, [3] $FFF032DC) — and both the POST
 and the cache test gate on `readback & 3 == 0` as "no cache SIMM" [3]. The Dev Note documents
-cache sizes of 128 KB to 256 KB [1] p. 15, [2]; which physical SIMM sizes produce which code is
-*inferred* only (a 256 KB SIMM presumably reads 2). The write value is ignored by the hardware:
+cache sizes of 128 KB to 256 KB [1] p. 15, [2]. Apple's Workgroup Server 9150 note gives the SIMM
+mapping for the larger server SIMMs, read by the same HMC cache controller: **3 = 512 KB, 2 =
+256 KB, 1 = 1 MB, 0 = none** [7] Table 3 p. 5. The two decodes agree on codes 0, 2 and 3 and
+disagree on code 1: the 8100-class ROM's arithmetic reads it as 128 KB, the 9150's table as 1 MB.
+On the 8100 family (128–256 KB SIMMs) the ROM's decode applies; on the 8150/9150 with 1 MB SIMMs,
+the note's (*inferred*: the 9150 ROMs were not checked for their decode). The write value is ignored by the hardware:
 the ROM's tables always write 0 here.
 
 **DRAM timing (bits 2–15, 22–23, 26).** The per-bus-speed timing value comes from the ROM's
@@ -209,17 +213,10 @@ machine continues on the standing configuration (*observed*, [3] §4.7).
 
 ### 2.5 The machine-ID register ($5FFFFFFC)
 
-A 32-bit read-only register at the top of I/O space. The Dev Note documents its three low bits
-as the machine identification code: 6100 = %000, 7100 = %010, 8100 = %011 [1] Table 1-5.
-The full low halfword is $3010 (6100), $3012 (7100), $3013 (8100); the boot ROM reads bytes 2
-and 3 of the register with individual byte loads and compares the halfword against $3012/$3013,
-dispatching everything else — including the 6100's $3010 — to the 6100 memory path [3]
-($FFF0303C–$FFF0305C). The upper halfword reads $A55A on production machines (*inferred —
-unverified*: consistent across independent driver reports for these machines, but not
-established from a primary source). The meaning of bits 15–4 beyond the identification code is
-not documented; see §6. The register must answer byte reads from reset, before any HMC
-configuration [3]. No software writes it. Whether a 32-bit read returns the full $A55A30xx
-value on real hardware is not verified (§6).
+Described in [pdm.md](pdm.md) §2.6, the register's owning page: a read-only register at the top of
+I/O space whose low halfword is the model code ($3010/$3012/$3013, Apple's three low bits [1]
+Table 1-5), read by the boot ROM with byte loads before and around HMC configuration [3]
+($FFF0303C–$FFF0305C). Which chip decodes it is not established.
 
 ## 3. Behaviour
 
@@ -659,8 +656,8 @@ in the reset configuration, and the full 35-bit register must support read-modif
 5. **Flash and larger ROMs**: the write strobe and two spare address lines exist [5], but
    whether any shipped software ever writes ROM space, and what part the socket accepts, is
    unknown.
-6. **The cache SIMM sense-pin encoding** for 128/256/512 KB parts (the ROM's decode is known;
-   which physical SIMM reads which code is not), and **which disk-loaded component performs
+6. **The cache SIMM sense-pin encoding on the 8100 family**: whether a 128 KB SIMM really reads
+   code 1 there (the 9150 note gives code 1 to the 1 MB server SIMM, §2.3), and **which disk-loaded component performs
    the production cache enable**.
 7. **Bit 24 and bit 28 hardware meaning** — the ROM's use of both is observed (§2.3), but
    what the HMC does with them is not.
@@ -669,10 +666,7 @@ in the reset configuration, and the full 35-bit register must support read-modif
 9. **Decode granularity of the serial port** — which offsets within the $50F4xxxx window strobe
    vs. shift; the behavior of shifts past the 35th bit; and read/write commit semantics
    (immediate vs. latch-on-35th).
-10. **Machine-ID register**: the upper halfword's $A55A signature and the meaning of bits
-    15–4; whether a 32-bit (non-byte) read returns the full value; which chip decodes
-    $5FFFFFFC (it is described here because the boot ROM reads it before and around HMC
-    configuration, not because its decode ownership is established).
+10. **Machine-ID register**: see [pdm.md](pdm.md) §7.
 11. **RAM-alias precedence**: how the $10000000–$3FFFFFFF alias images interact with the fixed
     SIMM bank windows that lie inside that range on the 7100/8100 (§3.1).
 12. **The two identical timing tables** and their selector (bus rate ≥ CPU rate) — evidently
@@ -716,3 +710,4 @@ in the reset configuration, and the full 35-bit register must support read-modif
 6. Apple Computer, Inc. and Prime Time Freeware, *MkLinux DR3* kernel sources, Power Macintosh
    platform support (frame buffer placed at physical $00100000 with HMC configuration bit 33
    clear), 1997.
+7. Apple Computer, Inc., *Developer Note: Workgroup Server 9150*, June 1995 — Table 1 p. 4 (9150/80 Gestalt `$27`, 9150/120 `$39`, machine-ID register value `%100`); Table 2 (clocks of the 8100, 8150 and 9150 grades); Table 3 p. 5 (L2 cache-size bits: 11 = 512 KB, 10 = 256 KB, 01 = 1 MB, 00 = none; the cache controller is inside the HMC); Tables 4–5 pp. 6–7 (BART 4 / BART 21 per machine); Figure 1 p. 8 (the FAT AMIC's slot-$A interrupt bit).

@@ -174,7 +174,7 @@ Every value the shipped ROM ever writes, and what each does [4] (*observed*):
 
 Two behavioural contracts go beyond the write table. First, **at power-on the DSP is held in reset
 by hardware with bit 0 already set**: the driver's first release is a bare `$01` clear-write with no
-preceding `$83`, and the latch reads back set before it (*observed* in the boot trace). Second,
+preceding `$83`, and the latch reads back set before it (*observed* in the AV ROM's boot path [4]). Second,
 `pdspResetEn` is *not* a power control: the writes that use it are the debugger-interlock pair
 (§4.6), and its documented meaning matches the Dev Note's category-three overrun behaviour — "the
 frame overrun logic will issue a hardware reset to the DSP and I/O subsystems" [1] p. 84 — i.e. it
@@ -255,9 +255,7 @@ boot, and the values the ROM writes into them:
 Two fields deserve comment. **+$168** (the sample-counter address used by the slave-phase-lock
 mechanism, §3.6) is deliberately **zero on a single-DSP machine**: the driver's make-master path
 writes 0 there, and only a slave configuration points it at the master's phase counter [4]
-(*observed*). And the whole area lives in the **evt** segment's allocation — the older reading that
-it belongs to the `core` segment is wrong; the loader treats evt+0x200, not core+0x200, as the
-data area [4].
+(*observed*). And the whole area lives in the **evt** segment's allocation: the loader treats evt+0x200, not core+0x200, as the data area [4].
 
 ### 2.5 DSP-side addresses the board hands over
 
@@ -392,7 +390,7 @@ Three details of the tick are pinned by the kernel's own code [4] (*observed*):
 - **It must be a pulse, not a level.** The kernel's boot-time calibration gadget spins on the *live*
   pin level (`ir1s` — PS bit 13, 1 = negated) waiting for the *next* edge; a held level would hang
   the measurement forever. The pulse also has to be narrow enough that the gadget's two spins
-  straddle two different ticks — the observed constraint that first shaped the board model.
+  straddle two different ticks.
 - The pin is shared with the **debugger**: a DSP stopped by the Snoopy debugger with no breakpoint
   set "will always stop at ExternalIntOne of the DSP operating system routines" [1] p. 446 — the
   host's break request is delivered through the same external interrupt.
@@ -469,7 +467,7 @@ PSC sound engine --> serial frame bus --> Singer codec --> amplifiers --> Audio 
   available; Audio Line Out 37 Ω, 0.9 V rms [1] p. 38.
 - **The DMA.** The PSC's sound output channel is a dedicated double-buffer engine (not one of its
   nine general channels), 1 bit wide on the I/O bus with a 16-byte buffer, and **the highest-priority
-  channel to the CPU bus** [1] Table 2-10, Table 2-11 p. 29. `sndOutBase` holds the ring's physical
+  channel to the CPU bus** [1] Table 2-10, Table 2-11 p. 30. `sndOutBase` holds the ring's physical
   address, `sndSize` the half-buffer size **in sample frames**; the engine plays half A then half
   B and re-latches the base once per pass, with `sndPhase` exposing the position (§2.3) [4]
   (*observed*).
@@ -508,7 +506,7 @@ microphone / line --> Audio In --> Singer A/D --> serial frame bus
   designed for speech recognition applications" [1] p. 38, and the speech software is blunt: "for
   best results with speech recognition, the Macintosh Quadra 840AV or Macintosh Centris 660AV
   microphone is required" [1] p. 318.
-- **Gain and routing.** The A/D gain ladder (bits 16–19 of `singerCtl`, 1.5 dB steps to +22.5 dB)
+- **Gain and routing.** The A/D gain ladder (bits 16–19 left, 12–15 right of `singerCtl`, [singer.md](singer.md) §2.3; 1.5 dB steps to +22.5 dB)
   and the per-channel input mux bits (bits 20–21, selecting between the codec's two input pin pairs
   per channel) are the only input-gain programming anywhere in the ROM driver — both via
   read-modify-write field selectors [4] (*observed*).
@@ -540,13 +538,9 @@ rate field exists for them and is **never written by any shipped code** [4] (*ob
 
 ### 3.10 What the DSP is not wired to
 
-For completeness, the negatives a reimplementation can otherwise waste time on: the video capture
-chain (DMSD → scaler → CIVIC → VRAM) has no DSP involvement [1] pp. 30–33; the DAV connector's
-audio lines are TDM slots on the Singer frame bus, not a DSP port [1] p. 44; SCSI, Ethernet,
-floppy and serial DMA all belong to the PSC's general channels [1] p. 29; and the DSP's own SIO
-and DMAC are unused (§1.6). The one system-level consequence cuts the other way: **the AV
-software set has no non-DSP sound fallback at all** — every Sound Manager stream, including the
-system beep, travels the DSP path once the driver is installed [4][5] (*observed*).
+The negatives are §1.6's. One system-level consequence cuts the other way: **the AV software set
+has no non-DSP sound fallback at all** — every Sound Manager stream, including the system beep,
+travels the DSP path once the driver is installed [4][5] (*observed*).
 
 ## 4. Programming model
 
@@ -804,8 +798,7 @@ other direction, with the value field pre-loaded with "complement BIO0".
   loops on `IR & IER` until zero and double-reads the IR until two reads agree; the handler owns the
   source, and an IR that reads unstably hangs the loop (§2.2).
 - **`pdwn`/`pwup` are not the reset-enable writes.** The `$02`/`$82` writes belong to the debugger
-  pair `debn`/`debx`; power-down and power-up are pure `pFrmIntEn` park/resume (§4.6). Earlier
-  readings that attributed the writes the other way round got both pairs wrong.
+  pair `debn`/`debx`; power-down and power-up are pure `pFrmIntEn` park/resume (§4.6).
 - **Wake never re-boots the DSP.** Neither `debx` nor `pwup` re-runs any handshake; the DSP was
   never reset, only the overrun machinery disarmed (§4.6).
 - **Mute tracks output DMA.** The `dsdma` selector couples the codec mute bit to the output DMA
@@ -819,9 +812,8 @@ other direction, with the value field pre-loaded with "complement BIO0".
   drives the same sound engine directly, with 960-frame half-buffers and no DSP in sight — proof
   that the sound engine, the codec and the PSC DMA are usable without the DSP, and the only thing
   the DSP path adds is `pFrmIntEn` [4] (*observed*).
-- **The kernel data area lives in the `evt` allocation, not `core`.** Every "core+0x200" in older
-  notes is really evt+0x200 (§2.4) — a correction that changes which buffer a reimplementation
-  must size.
+- **The kernel data area lives in the `evt` allocation, not `core`.** The loader's data area is
+  evt+0x200 (§2.4), which decides which buffer a reimplementation must size.
 - **The DSP reads host I/O through an alias whose decode is inferred.** Only one pointer
   ($F073120C) witnesses the $F0 window (§2.5); the base-and-mask arithmetic is a reconstruction,
   not a documented fact.
@@ -847,7 +839,7 @@ other direction, with the value field pre-loaded with "complement BIO0".
    *inferred* from the shared gate.
 4. **What host physical $50040000 decodes to.** The kernel treats it as the on-chip heap cursor's
    starting value (§2.4), and the chip's map says external memory A resumes there — but a sound
-   module has been observed attempting a large copy through that address range at play time, and
+   module run under emulation attempts a large copy through that address range at play time, and
    what the real board does with such an access (RAM? open bus? fault?) is unresolved.
 5. **The $F0 alias decode.** Only the one `phas` pointer is observed (§2.5). Whether the window
    is really 8 MB at $F0000000, whether it is read-only, and which other I/O addresses the DSP

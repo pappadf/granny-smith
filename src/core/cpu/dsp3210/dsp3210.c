@@ -598,7 +598,7 @@ static int64_t shl64(int64_t v, int k) {
 }
 
 static dsp3210_acc acc_zero(void) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     r.m = 0;
     r.e = 0;
     return r;
@@ -635,7 +635,7 @@ static int64_t mant24_full(uint32_t w) {
 }
 
 dsp3210_acc dsp3210_acc_unpack(uint32_t w) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     if ((w & 0xFFu) == 0)
         return acc_zero(); /* incl. dirty zeros */
     r.m = shl64(mant24_full(w), 8); /* 23 -> 31 fraction bits */
@@ -666,7 +666,7 @@ double dsp3210_acc_double(dsp3210_acc a) {
 }
 
 dsp3210_acc dsp3210_acc_from_double(double v) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int exp;
     double f;
     if (v == 0.0 || !isfinite(v))
@@ -738,7 +738,7 @@ static dsp3210_acc dau_add(dsp3210_acc s, int64_t pm, int pe) {
     if (rm == 0)
         return acc_zero();
     {
-        dsp3210_acc r;
+        dsp3210_acc r = {0};
         r.m = rm >> (SC_MUL - SC_ACC); /* truncate to 24+8 bits */
         r.e = (int16_t)re;
         {
@@ -785,7 +785,7 @@ static dsp3210_acc acc_round(dsp3210_acc a) {
  * predictable" part, and this model leaves the adder's own there so the
  * lane survives (a zero exponent means "zero" everywhere else). */
 static dsp3210_acc acc_int_lane(uint32_t lane, int16_t e) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int64_t v = (int64_t)(int32_t)lane;
     r.m = v + ((v < 0) ? -(INT64_C(1) << SC_ACC) : (INT64_C(1) << SC_ACC));
     r.e = e ? e : (int16_t)(128 + SC_ACC);
@@ -794,7 +794,7 @@ static dsp3210_acc acc_int_lane(uint32_t lane, int16_t e) {
 
 /* exact integer -> float */
 static dsp3210_acc acc_from_i64(int64_t v) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int e = 128 + SC_ACC;
     if (v == 0)
         return acc_zero();
@@ -890,7 +890,7 @@ static uint32_t acc_to_ieee(dsp3210_acc a) {
 static dsp3210_acc acc_from_ieee(uint32_t w) {
     unsigned sgn = w >> 31, exp = (w >> 23) & 0xFFu;
     uint32_t frac = w & 0x7FFFFFu;
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int e;
     if (exp == 0)
         return acc_zero(); /* zero and denormals */
@@ -1070,7 +1070,12 @@ static int cond_eval(dsp3210_t *s, unsigned c) {
 /* IO registers (format 7b/7d)                                         */
 
 /* spc write side effects, distinguished only by the W size */
-enum { SPC_NONE = 0, SPC_SFTRST, SPC_BKPT, SPC_WAITI };
+enum {
+    SPC_NONE = DSP3210_SPC_NONE,
+    SPC_SFTRST = DSP3210_SPC_SFTRST,
+    SPC_BKPT = DSP3210_SPC_BKPT,
+    SPC_WAITI = DSP3210_SPC_WAITI
+};
 
 static uint32_t ior_read(dsp3210_t *s, unsigned n) {
     switch (n & 31) {
@@ -1105,7 +1110,7 @@ static int ior_write(dsp3210_t *s, unsigned n, uint32_t v, int size) {
             s->pending &= (uint16_t) ~(1u << DSP3210_VEC_EXT1);
         break;
     case 10: /* spc pseudo-register */
-        return size == 1 ? SPC_SFTRST : size == 2 ? SPC_BKPT : SPC_WAITI;
+        return dsp3210_spc_op(size);
     case 12: /* pcw; bit 13 locks it */
         if (!s->pcw_locked) {
             s->pcw = (uint16_t)v;
@@ -1125,20 +1130,6 @@ static int ior_write(dsp3210_t *s, unsigned n, uint32_t v, int size) {
 
 /* ------------------------------------------------------------------ */
 /* CA moves: sizes and extensions (LOAD/STORE pages)                   */
-
-static int w_size(unsigned wsz) {
-    switch (wsz & 7) {
-    case 0:
-    case 1:
-    case 4:
-        return 1; /* byte / char / hbyte */
-    case 2:
-    case 3:
-        return 2; /* ushort / short */
-    default:
-        return 4; /* long (and reserved 101/110) */
-    }
-}
 
 static uint32_t w_extend(unsigned wsz, uint32_t raw) {
     switch (wsz & 7) {
@@ -1201,7 +1192,7 @@ static void ca_postmod(dsp3210_t *s, unsigned rp, unsigned ri, int size) {
  * 2^127 and >= 1 * 2^-127, i.e. the exponent leaving [1,255] after
  * normalisation [IM §8.2.1].
  */
-static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu) {
+static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu, int *aborted) {
     unsigned N, Z, V = 0, U = 0;
     if (affect_vu && res.e != 0) {
         if (res.e > 255) {
@@ -1218,8 +1209,12 @@ static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu) {
     s->ps = (uint16_t)((s->ps & ~0xF0u) | (N ? DSP3210_PS_N : 0) | (Z ? DSP3210_PS_Z : 0) | (U ? DSP3210_PS_U : 0) |
                        (V ? DSP3210_PS_V : 0));
     s->ctr = (uint8_t)(((s->ctr << 1) | N) & 0x3F); /* [IM Table 8-4] */
-    if (V || U)
-        take_error(s, DSP3210_VEC_UV); /* masked unless emr[5] */
+    /* Masked unless emr[5].  Taken, it aborts the instruction [IM §7.5.2,
+     * "abort exception model"]: the caller skips the aN write and the Z
+     * store.  The flags above stay set, and post-modifications already made
+     * by the operand reads stand (the IM does not say they are undone). */
+    if ((V || U) && take_error(s, DSP3210_VEC_UV))
+        *aborted = 1;
     return res;
 }
 
@@ -1295,15 +1290,6 @@ static int da_store_z_through_y(dsp3210_t *s, unsigned z, int size, uint32_t val
         return -1;
     da_postmod(s, y->preg, i, size);
     return 0;
-}
-
-/* "No write" Z spellings: manual uses p=0000,i=111; Apple's assembler
- * uses p=1111,i=111 — both accepted (README of dsp3210dis). */
-static int da_z_is_write(unsigned z) {
-    unsigned p = (z >> 3) & 15, i = z & 7;
-    if (i == 7 && (p == 0 || p == 15))
-        return 0;
-    return p != 0;
 }
 
 static int da_write(dsp3210_t *s, unsigned f, int size, uint32_t val) {
@@ -1418,19 +1404,9 @@ static unsigned companded_encode_acc(dsp3210_acc v, int alaw) {
 /* DA special functions (format 5) [IM Table 4-4]                      */
 
 enum {
-    G_IC = 0,
-    G_OC = 1,
-    G_FLOAT16 = 2,
-    G_INT16 = 3,
-    G_ROUND = 4,
-    G_IFALT = 5,
-    G_IFAEQ = 6,
-    G_IFAGT = 7,
-    G_FLOAT32 = 8,
-    G_INT32 = 9,
-    G_IEEE = 12,
-    G_DSP = 13,
-    G_SEED = 14
+#define X(n_, id_, name_) G_##id_ = n_,
+    DSP3210_GFUNCS(X)
+#undef X
 };
 
 static int exec_da_special(dsp3210_t *s, uint32_t w) {
@@ -1438,12 +1414,13 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
     unsigned n = bits(w, 22, 21);
     unsigned y = bits(w, 13, 7);
     unsigned z = bits(w, 6, 0);
-    int zw = da_z_is_write(z);
+    int zw = dsp3210_da_z_is_write(z);
     int ysz = (g == G_IC) ? 1 : (g == G_FLOAT16) ? 2 : 4;
     int zsz = (g == G_OC) ? 1 : (g == G_INT16) ? 2 : 4;
     da_opnd Y;
     uint32_t zbits = 0;
     dsp3210_acc res = s->a[n];
+    int aborted = 0; /* an error exception was taken: no aN write, no Z store */
 
     if (da_read(s, y, ysz, &Y))
         return DSP3210_STEP_OK;
@@ -1468,7 +1445,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
             if (res.e)
                 res.e = (int16_t)(res.e - 1);
         }
-        res = da_flags(s, res, 0);
+        res = da_flags(s, res, 0, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1490,7 +1467,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
     case G_FLOAT16: { /* int16 -> float, NZ00 */
         int64_t iv =
             Y.from_acc ? (int64_t)(int16_t)(dsp3210_acc_pack(Y.val) >> 16) : (int64_t)(int16_t)(Y.raw & 0xFFFFu);
-        res = da_flags(s, acc_from_i64(iv), 0);
+        res = da_flags(s, acc_from_i64(iv), 0, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1506,7 +1483,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         } else {
             iv = (int64_t)(int32_t)Y.raw;
         }
-        res = da_flags(s, acc_from_i64(iv), 0);
+        res = da_flags(s, acc_from_i64(iv), 0, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1526,7 +1503,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         break;
     }
     case G_ROUND: { /* float40 -> float32, NZVU */
-        res = da_flags(s, acc_round(da_adder(&Y)), 1);
+        res = da_flags(s, acc_round(da_adder(&Y)), 1, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1561,15 +1538,15 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
             res = dsp3210_acc_unpack(zbits);
             s->ps = (uint16_t)((s->ps & ~0xF0u) | (sgn ? DSP3210_PS_N : 0) | ((!sgn || mant) ? DSP3210_PS_V : 0));
             s->ctr = (uint8_t)(((s->ctr << 1) | (sgn ? 1 : 0)) & 0x3F);
-            if (mant)
-                take_error(s, DSP3210_VEC_NAN);
+            if (mant && take_error(s, DSP3210_VEC_NAN))
+                aborted = 1; /* the abort model, as da_flags */
         } else if (exp == 0) { /* zero / denormal -> +0 */
             res = acc_zero();
             s->ps = (uint16_t)((s->ps & ~0xF0u) | DSP3210_PS_Z | (mant ? DSP3210_PS_U : 0));
             s->ctr = (uint8_t)((s->ctr << 1) & 0x3F);
             zbits = 0;
         } else {
-            res = da_flags(s, acc_from_ieee(iw), 1);
+            res = da_flags(s, acc_from_ieee(iw), 1, &aborted);
             zbits = dsp3210_acc_pack(res);
         }
         break;
@@ -1579,7 +1556,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         uint32_t sb = yb ^ 0x7FFFFFFFu; /* invert all but the sign */
         /* SEED page: "DAU FLAGS AFFECTED: NZU, V=0" — inverting an
          * exponent of $FF yields 0, i.e. an underflow to zero */
-        res = da_flags(s, dsp3210_acc_unpack(sb), 0);
+        res = da_flags(s, dsp3210_acc_unpack(sb), 0, &aborted);
         if ((yb & 0xFFu) == 0xFFu && (sb & 0xFFu) == 0)
             s->ps |= DSP3210_PS_U;
         zbits = sb;
@@ -1589,6 +1566,8 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         return DSP3210_STEP_OK;
     }
 
+    if (aborted)
+        return DSP3210_STEP_OK;
     s->a[n] = res;
     if (((z >> 3) & 15) == 15) {
         if (da_store_z_through_y(s, z, zsz, zbits, &Y))
@@ -1611,11 +1590,12 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
     unsigned zf = bits(w, 6, 0);
     unsigned fs = bits(w, 24, 24); /* sign before the adder operand */
     unsigned ss = bits(w, 23, 23); /* sign of the product term */
-    int zw = da_z_is_write(zf);
+    int zw = dsp3210_da_z_is_write(zf);
     da_opnd X, Y;
-    dsp3210_acc adder, res;
+    dsp3210_acc adder = {0}, res = {0};
     int64_t pm;
     int pe, tap;
+    int aborted = 0; /* an error exception was taken: no aN write, no Z store */
 
     static const uint32_t ONE = 0x00000080u; /* 1.0 as a DSP32 word */
 
@@ -1670,7 +1650,9 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
     if (ss)
         pm = -pm; /* exact at scale 46 */
 
-    res = da_flags(s, dau_add(adder, pm, pe), 1);
+    res = da_flags(s, dau_add(adder, pm, pe), 1, &aborted);
+    if (aborted)
+        return DSP3210_STEP_OK;
     s->a[n] = res;
 
     if (((zf >> 3) & 15) == 15) {
@@ -1847,7 +1829,7 @@ static int exec_move(dsp3210_t *s, uint32_t w) {
     unsigned t = bits(w, 24, 24); /* 0 = load register, 1 = store */
     unsigned wsz = bits(w, 23, 21);
     unsigned rh = bits(w, 20, 16);
-    int size = w_size(wsz);
+    int size = dsp3210_w_size(wsz);
     uint32_t raw;
 
     /* NOTE: CA register loads SET the CAU flags from the loaded value.
@@ -1934,26 +1916,11 @@ static int exec_move(dsp3210_t *s, uint32_t w) {
 /* ------------------------------------------------------------------ */
 /* main execute                                                        */
 
-static int opcode_is_illegal(unsigned op6) {
-    switch (op6) { /* IM §7.5.3.2, the seven patterns */
-    case 0x00:
-    case 0x01:
-    case 0x02:
-    case 0x0F:
-    case 0x16:
-    case 0x17:
-    case 0x22:
-        return 1;
-    default:
-        return 0;
-    }
-}
-
 static int exec_insn(dsp3210_t *s, uint32_t w) {
     unsigned op6 = w >> 26;
     uint32_t addr = s->cur_insn;
 
-    if (opcode_is_illegal(op6)) {
+    if (dsp3210_opcode_is_illegal(op6)) {
         take_error(s, DSP3210_VEC_ILLOP);
         return DSP3210_STEP_OK;
     }
@@ -2082,7 +2049,9 @@ static int exec_insn(dsp3210_t *s, uint32_t w) {
 /* ------------------------------------------------------------------ */
 /* step                                                                */
 
-int dsp3210_step(dsp3210_t *s) {
+// One instruction (or the blocked state); dsp3210_step and dsp3210_run
+// wrap it.
+static int step_core(dsp3210_t *s) {
     uint32_t w, addr;
     int st;
 
@@ -2125,12 +2094,16 @@ int dsp3210_step(dsp3210_t *s) {
     } else {
         addr = s->pc;
         s->cur_insn = addr;
-        s->in_fetch = 1;
-        if (mem_read(s, addr, 4, &w)) {
+        if (s->prefetch_fresh && s->prefetch_addr == addr) {
+            w = s->prefetch; /* fetched by the previous instruction, this burst */
+        } else {
+            s->in_fetch = 1;
+            if (mem_read(s, addr, 4, &w)) {
+                s->in_fetch = 0;
+                return DSP3210_STEP_OK;
+            }
             s->in_fetch = 0;
-            return DSP3210_STEP_OK;
         }
-        s->in_fetch = 0;
 
         s->pc = s->npc;
         s->npc = s->pc + 4;
@@ -2142,7 +2115,8 @@ int dsp3210_step(dsp3210_t *s) {
          * irsh if an interrupt hits at the next boundary */
         s->prefetch_addr = s->pc;
         if (safe_read(s, s->pc, 4, &s->prefetch))
-            s->prefetch_addr = 1;
+            s->prefetch_addr = 1; /* odd: the next fetch reads (and faults) for real */
+        s->prefetch_fresh = 1;
 
         st = exec_insn(s, w);
     }
@@ -2176,6 +2150,12 @@ int dsp3210_step(dsp3210_t *s) {
     return st;
 }
 
+int dsp3210_step(dsp3210_t *s) {
+    int st = step_core(s);
+    s->prefetch_fresh = 0; /* the caller may write memory before the next step */
+    return st;
+}
+
 /* ------------------------------------------------------------------ */
 /* burn-down execution (the aux-core sprint ABI, cores.md)             */
 
@@ -2185,18 +2165,47 @@ static int timer_running(const dsp3210_t *s) {
     return timer_ticks_per_insn(s) > 0;
 }
 
-void dsp3210_run(dsp3210_t *s, uint32_t *instructions) {
+// The burst loop (step_core per slot); dsp3210_run drops the prefetch's
+// freshness when it returns.
+static void run_burst(dsp3210_t *s, uint32_t *instructions) {
     while (*instructions > 0) {
         int st;
         if (s->halted || s->level == DSP3210_LVL_DERROR)
             return; /* crashed: budget unspent */
-        st = dsp3210_step(s);
+        st = step_core(s);
         if (st == DSP3210_STEP_WAITI) {
             if (!timer_running(s))
                 return; /* parked: budget unspent */
             /* asleep with the timer counting: time passes, no instruction
              * retires — charge the budget while the timer runs to wake */
-            timer_tick(s, timer_ticks_per_insn(s));
+            uint32_t tpi = (uint32_t)timer_ticks_per_insn(s);
+            /* Nothing but the counter and the pin windows moves while it
+             * sleeps (board inputs arrive between bursts), so the slots
+             * before the next event go at once: all but this burst's last,
+             * stopping short of the counter reaching zero (its request and
+             * reload stay in timer_tick) and of a live pin window closing.
+             * A counter stopped at zero (R/SN = 0) does not move. */
+            uint32_t bulk = *instructions - 1;
+            if (s->timer_count != 0) {
+                uint32_t to_zero = (s->timer_count - 1u) / tpi;
+                if (bulk > to_zero)
+                    bulk = to_zero;
+            } else if (s->tcon & 2) {
+                bulk = 0; /* the reload happens on the next tick */
+            }
+            for (int k = 0; k < 2; k++)
+                if (s->ext_pulse[k] && bulk > s->ext_pulse[k] - 1u)
+                    bulk = s->ext_pulse[k] - 1u;
+            if (bulk) {
+                if (s->timer_count != 0)
+                    s->timer_count -= bulk * tpi;
+                for (int k = 0; k < 2; k++)
+                    if (s->ext_pulse[k])
+                        s->ext_pulse[k] -= bulk;
+                *instructions -= bulk;
+            }
+            /* ...and the one slot that may reach an event, exactly */
+            timer_tick(s, (int)tpi);
             ext_pulse_tick(s);
             (*instructions)--;
             continue;
@@ -2205,6 +2214,11 @@ void dsp3210_run(dsp3210_t *s, uint32_t *instructions) {
         if (st == DSP3210_STEP_BKPT || st == DSP3210_STEP_DERROR)
             return;
     }
+}
+
+void dsp3210_run(dsp3210_t *s, uint32_t *instructions) {
+    run_burst(s, instructions);
+    s->prefetch_fresh = 0; /* the host may write DSP memory before the next burst */
 }
 
 int dsp3210_is_idle(const dsp3210_t *s) {

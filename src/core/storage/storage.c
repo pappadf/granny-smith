@@ -119,8 +119,10 @@ struct storage_t {
     source_t *base; // Original image, read-only: cached or locked, so any thread may read it
     FILE *delta_fp; // Delta file, read-write, kept open
     uint8_t *wbuf; // guest writes not yet in delta_fp: one run, adjacent in the delta (delta_flush)
+    uint32_t *wbuf_lba; // the block each of the run's blocks is
     off_t wbuf_pos; // where the run goes in the delta
     size_t wbuf_len; // its bytes; 0 when empty
+    uint8_t *jbuf; // staging for the run's journal entries (delta_journal_run)
     FILE *journal_fp; // Preimage journal, append+read, kept open
 
     uint8_t *bitmap; // Current modification bitmap (in memory)
@@ -229,13 +231,6 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the delta's cluster t
 // Journal helpers
 // ============================================================================
 
-// Whether block `lba` already has a preimage in the journal: one bit per
-// block, so the check on every write to a committed block is O(1) however
-// long the journal has grown since the last commit.
-static bool journal_has_lba(const storage_t *s, uint32_t lba) {
-    return bitmap_test(s->journaled, lba);
-}
-
 static void journal_index_add(storage_t *s, uint32_t lba) {
     bitmap_set(s->journaled, lba);
     s->journal_count++;
@@ -258,26 +253,6 @@ static void journal_trim_partial(storage_t *s) {
     if (ftruncate(fileno(s->journal_fp), keep) != 0)
         LOG(0, "storage: cannot trim a partial journal entry (errno=%d)", errno);
     fseeko(s->journal_fp, 0, SEEK_END);
-}
-
-// Append a preimage entry to the journal file and index.
-static status_t journal_append(storage_t *s, uint32_t lba, const uint8_t *data) {
-    uint8_t le[4];
-    WR_LE32(le, lba);
-    // Write-ahead: the preimage has to leave this FILE's buffer before the
-    // overwrite of the block it saves can leave the delta's (the next seek
-    // on the delta flushes that one).  Deferring this to the checkpoint
-    // would let a crash land the new block with no preimage to undo it.
-    // The stream is buffered, so a short write (ENOSPC) may only show at
-    // the flush.
-    if (fwrite(le, sizeof(le), 1, s->journal_fp) != 1 || fwrite(data, s->block_size, 1, s->journal_fp) != 1 ||
-        fflush(s->journal_fp) != 0) {
-        journal_trim_partial(s);
-        return STATUS_E_IO;
-    }
-
-    journal_index_add(s, lba);
-    return STATUS_OK;
 }
 
 // Every seek in this file is fseeko with an off_t: a long is 32 bits on
@@ -324,21 +299,106 @@ static uint64_t slot_bytes(const storage_t *s) {
 }
 
 // The guest's writes reach the delta in runs: a write that lands right after
-// the previous one in the delta joins it in memory, and the run goes out in
-// one host write when the next write does not follow it, it is full, or
-// anything else touches the file -- every other access seeks through
-// delta_seek, which writes it first, so the file always reads as written.
-// In the browser each host call is a round trip to the file system's thread
-// (~1.4 ms), and a copy's 512-byte writes were each one.  What is held is
-// only ever uncommitted: a commit, a checkpoint and an export flush first,
-// and the bitmap on disk never names a block still held.
+// the previous one in the delta joins it in memory, a write to a block the
+// run already holds replaces it there, and the run goes out in one host
+// write when the next write does not fit it, it is full, or anything else
+// writes the file or seeks it -- every such access goes through delta_seek,
+// which writes the run first.  Reads do not: delta_read serves what the run
+// holds from memory and the rest from the file.  In the browser each host
+// call is a round trip to the file system's thread (~1.4 ms), and a copy's
+// 512-byte writes were each one.  What is held is only ever uncommitted: a
+// commit, a checkpoint and an export flush first, and the bitmap on disk
+// never names a block still held.
 #define DELTA_RUN_MAX (256u << 10)
 
-// Write the held run to the delta.  On failure the run stays held (a later
-// flush tries again), and the caller reports the error.
+// pread until `len` bytes or end of file, retrying an interrupted call.
+// The bytes read, or -1.
+static ssize_t pread_full(int fd, void *buf, size_t len, off_t pos) {
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = pread(fd, (uint8_t *)buf + got, len - got, pos + (off_t)got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return -1;
+        if (n == 0)
+            break;
+        got += (size_t)n;
+    }
+    return (ssize_t)got;
+}
+
+// Journal the preimages the held run needs, before the run may overwrite
+// them (write-ahead): every held block that was committed and has no
+// preimage yet.  Their delta slots still hold the committed data -- the run
+// is what would overwrite it -- so they are read straight from the file, in
+// one read from the first such block to the last (the run is contiguous in
+// the delta, and a committed block's slot lies inside the file), and
+// appended in one write, flushed before the run is written.  On failure the
+// journal is cut back to its last whole entry and nothing is indexed.
+static status_t delta_journal_run(storage_t *s) {
+    size_t bs = s->block_size;
+    size_t n = s->wbuf_len / bs;
+    size_t lo = n, hi = 0, need = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t lba = s->wbuf_lba[i];
+        if (bitmap_test(s->committed_bitmap, lba) && !bitmap_test(s->journaled, lba)) {
+            if (lo == n)
+                lo = i;
+            hi = i;
+            need++;
+        }
+    }
+    if (!need)
+        return STATUS_OK;
+    size_t entry = 4 + bs;
+    size_t span = (hi - lo + 1) * bs;
+    if (!s->jbuf && !(s->jbuf = malloc((DELTA_RUN_MAX / STORAGE_BLOCK_SIZE) * (4 + STORAGE_MAX_BLOCK_SIZE))))
+        return STATUS_E_NOMEM;
+    uint8_t *old = malloc(span);
+    if (!old)
+        return STATUS_E_NOMEM;
+    off_t at = s->wbuf_pos + (off_t)(lo * bs);
+    if (fflush(s->delta_fp) != 0 || pread_full(fileno(s->delta_fp), old, span, at) != (ssize_t)span) {
+        LOG_ALERT("disk write failed: cannot read preimages from the delta %s: %s", s->delta_path, strerror(errno));
+        clearerr(s->delta_fp);
+        free(old);
+        return STATUS_E_IO;
+    }
+    size_t k = 0;
+    for (size_t i = lo; i <= hi; i++) {
+        uint32_t lba = s->wbuf_lba[i];
+        if (!bitmap_test(s->committed_bitmap, lba) || bitmap_test(s->journaled, lba))
+            continue;
+        WR_LE32(s->jbuf + k * entry, lba);
+        memcpy(s->jbuf + k * entry + 4, old + (i - lo) * bs, bs);
+        k++;
+    }
+    free(old);
+    // The stream is buffered, so a short write (ENOSPC) may only show at
+    // the flush.
+    if (fwrite(s->jbuf, entry, need, s->journal_fp) != need || fflush(s->journal_fp) != 0) {
+        LOG_ALERT("disk write failed: cannot journal %zu preimage(s) of %s", need, s->delta_path);
+        journal_trim_partial(s);
+        return STATUS_E_IO;
+    }
+    for (size_t i = lo; i <= hi; i++) {
+        uint32_t lba = s->wbuf_lba[i];
+        if (bitmap_test(s->committed_bitmap, lba) && !bitmap_test(s->journaled, lba))
+            journal_index_add(s, lba);
+    }
+    return STATUS_OK;
+}
+
+// Write the held run to the delta, its preimages journaled first.  On
+// failure the run stays held (a later flush tries again), and the caller
+// reports the error.
 static status_t delta_flush(storage_t *s) {
     if (!s->wbuf_len)
         return STATUS_OK;
+    status_t jrc = delta_journal_run(s);
+    if (jrc != STATUS_OK)
+        return jrc;
     if (fseeko(s->delta_fp, s->wbuf_pos, SEEK_SET) != 0 || fwrite(s->wbuf, s->wbuf_len, 1, s->delta_fp) != 1) {
         LOG_ALERT("disk write failed: %zu bytes at %lld of the delta %s: %s", s->wbuf_len, (long long)s->wbuf_pos,
                   s->delta_path, strerror(errno));
@@ -356,10 +416,44 @@ static int delta_seek(storage_t *s, off_t pos, int whence) {
     return fseeko(s->delta_fp, pos, whence);
 }
 
-// Hold the block for `pos`: joined to the run when it follows it, else the
-// run is written and a new one started.
-static status_t delta_hold(storage_t *s, off_t pos, const void *block) {
+// Read `len` bytes at delta position `pos` without writing the held run:
+// what the run holds comes from memory, the rest from the file (stdio's own
+// buffer flushed first, so the file reads as written).  STATUS_E_IO when
+// the file holds less than the rest.
+static status_t delta_read(storage_t *s, off_t pos, void *buf, size_t len) {
+    off_t end = pos + (off_t)len;
+    off_t ws = s->wbuf_pos, we = s->wbuf_pos + (off_t)s->wbuf_len;
+    bool overlap = s->wbuf_len && ws < end && pos < we;
+    if (!(overlap && ws <= pos && end <= we)) {
+        if (fflush(s->delta_fp) != 0) {
+            clearerr(s->delta_fp);
+            return STATUS_E_IO;
+        }
+        ssize_t got = pread_full(fileno(s->delta_fp), buf, len, pos);
+        if (got < 0)
+            return STATUS_E_IO;
+        // A short read is whole only when the run holds the missing tail.
+        if ((size_t)got < len && !(overlap && ws <= pos + got && we >= end))
+            return STATUS_E_IO;
+    }
+    if (overlap) {
+        off_t from = ws > pos ? ws : pos;
+        off_t to = we < end ? we : end;
+        memcpy((uint8_t *)buf + (from - pos), s->wbuf + (from - ws), (size_t)(to - from));
+    }
+    return STATUS_OK;
+}
+
+// Hold block `lba` for delta position `pos`: in place when the run already
+// holds that position, joined to the run when it follows it, else the run
+// is written and a new one started.
+static status_t delta_hold(storage_t *s, off_t pos, uint32_t lba, const void *block) {
     size_t bs = s->block_size;
+    if (s->wbuf_len && pos >= s->wbuf_pos && pos < s->wbuf_pos + (off_t)s->wbuf_len &&
+        (pos - s->wbuf_pos) % (off_t)bs == 0) {
+        memcpy(s->wbuf + (pos - s->wbuf_pos), block, bs);
+        return STATUS_OK;
+    }
     if (s->wbuf_len && (pos != s->wbuf_pos + (off_t)s->wbuf_len || s->wbuf_len + bs > DELTA_RUN_MAX)) {
         status_t rc = delta_flush(s);
         if (rc != STATUS_OK)
@@ -367,8 +461,11 @@ static status_t delta_hold(storage_t *s, off_t pos, const void *block) {
     }
     if (!s->wbuf && !(s->wbuf = malloc(DELTA_RUN_MAX)))
         return STATUS_E_NOMEM;
+    if (!s->wbuf_lba && !(s->wbuf_lba = malloc((DELTA_RUN_MAX / STORAGE_BLOCK_SIZE) * sizeof(uint32_t))))
+        return STATUS_E_NOMEM;
     if (!s->wbuf_len)
         s->wbuf_pos = pos;
+    s->wbuf_lba[s->wbuf_len / bs] = lba;
     memcpy(s->wbuf + s->wbuf_len, block, bs);
     s->wbuf_len += bs;
     return STATUS_OK;
@@ -789,6 +886,8 @@ status_t storage_delete(storage_t *storage) {
         fclose(storage->delta_fp);
     }
     free(storage->wbuf);
+    free(storage->wbuf_lba);
+    free(storage->jbuf);
     if (storage->journal_fp)
         fclose(storage->journal_fp);
     free(storage->bitmap);
@@ -835,6 +934,60 @@ bool storage_block_in_delta(const storage_t *storage, uint64_t lba) {
     return bitmap_test(storage->bitmap, (uint32_t)lba);
 }
 
+// The base's blocks [lba, lba + n) into `buf`.  A block the base does not
+// hold in full (a base shorter than the geometry) reads as zeros, as the
+// export stream serves it; a block it does hold and cannot read is an
+// error (0, or the source's negated errno / positive code), never silent
+// zeros.  Shared by the guest read path, streaming and the load comparison.
+static int base_read_blocks(source_t *base, uint64_t lba, uint64_t n, uint32_t bs, uint8_t *buf) {
+    uint64_t at = (uint64_t)block_pos(0, lba, bs);
+    uint64_t want = n * bs;
+    uint64_t size = source_size(base);
+    uint64_t held = at < size ? size - at : 0;
+    if (held > want)
+        held = want;
+    held -= held % bs;
+    memset(buf + held, 0, (size_t)(want - held));
+    return held ? source_read_exact(base, at, buf, (size_t)held) : 0;
+}
+
+// Give block `lba`'s cluster a slot if it has none (v2: the next one at the
+// end of the data area) and return the block's delta position, or -1 when
+// the slot numbers are exhausted.
+static off_t place_block(storage_t *s, uint32_t lba) {
+    delta_layout_t l = layout_of(s);
+    off_t pos = delta_pos(&l, lba);
+    if (pos >= 0)
+        return pos;
+    if (s->slots_used >= UINT32_MAX)
+        return -1;
+    s->table[lba / s->cluster_blocks] = (uint32_t)++s->slots_used;
+    s->bitmap_dirty = true;
+    return delta_pos(&l, lba);
+}
+
+// The number of blocks from `lba` (at most `max`) that are modified and
+// lie contiguously in the delta from `pos`.
+static uint64_t delta_run_len(const delta_layout_t *l, const uint8_t *bitmap, uint64_t lba, off_t pos, uint64_t max) {
+    uint64_t run = 1;
+    while (run < max && bitmap_test(bitmap, (uint32_t)(lba + run)) &&
+           delta_pos(l, lba + run) == pos + (off_t)(run * l->block_size))
+        run++;
+    return run;
+}
+
+// Read `n` modified blocks from `lba`, contiguous in the delta at `pos`.
+static status_t read_delta_blocks(storage_t *s, uint32_t lba, off_t pos, uint64_t n, uint8_t *buf) {
+    if (pos < 0 || delta_read(s, pos, buf, (size_t)n * s->block_size) != STATUS_OK) {
+        int e = errno;
+        LOG_ALERT("disk read failed: blocks %u..%llu of the delta %s: %s", lba, (unsigned long long)(lba + n - 1),
+                  s->delta_path, pos < 0 ? "no slot" : strerror(e));
+        memset(buf, 0, (size_t)n * s->block_size);
+        return STATUS_E_IO;
+    }
+    return STATUS_OK;
+}
+
 status_t storage_read_block(storage_t *storage, uint64_t offset, void *buffer) {
     if (!storage || !buffer)
         return STATUS_E_INVAL;
@@ -850,24 +1003,10 @@ status_t storage_read_block(storage_t *storage, uint64_t offset, void *buffer) {
     if (bitmap_test(storage->bitmap, lba)) {
         // Modified block — read from delta
         delta_layout_t l = layout_of(storage);
-        off_t pos = delta_pos(&l, lba);
-        if (pos < 0 || delta_seek(storage, pos, SEEK_SET) != 0 ||
-            fread(buffer, storage->block_size, 1, storage->delta_fp) != 1) {
-            int e = errno;
-            LOG_ALERT("disk read failed: block %u of the delta %s: %s", lba, storage->delta_path,
-                      pos < 0 ? "no slot" : strerror(e));
-            memset(buffer, 0, storage->block_size);
-            return STATUS_E_IO;
-        }
+        return read_delta_blocks(storage, lba, delta_pos(&l, lba), 1, buffer);
     } else if (storage->base) {
-        // Unmodified block — read from the base.  A block the base does not
-        // hold in full (a base shorter than the geometry) reads as zeros, as
-        // the export stream serves it; a block it does hold and cannot read
-        // is an error, as a failed delta read is, never silent zeros.
-        uint64_t at = (uint64_t)block_pos(0, lba, storage->block_size);
-        if (at + storage->block_size > source_size(storage->base)) {
-            memset(buffer, 0, storage->block_size);
-        } else if ((rc = source_read_exact(storage->base, at, buffer, storage->block_size)) != 0) {
+        // Unmodified block — read from the base.
+        if ((rc = base_read_blocks(storage->base, lba, 1, storage->block_size, buffer)) != 0) {
             LOG_ALERT("disk read failed: block %u of the image %s: %s", lba, source_key(storage->base),
                       strerror(rc < 0 ? -rc : EIO));
             memset(buffer, 0, storage->block_size);
@@ -892,24 +1031,29 @@ status_t storage_read_blocks(storage_t *storage, uint64_t offset, void *buffer, 
 
     uint8_t *out = buffer;
     size_t bs = storage->block_size;
+    delta_layout_t l = layout_of(storage);
     size_t i = 0;
     while (i < count) {
         uint32_t lba = (uint32_t)(first + i);
-        if (!storage->base || bitmap_test(storage->bitmap, lba)) {
-            // A modified block (the delta), or a blank disk's zeros.
-            if (storage_read_block(storage, (uint64_t)lba * bs, out + i * bs) != STATUS_OK)
+        if (bitmap_test(storage->bitmap, lba)) {
+            // The run of modified blocks contiguous in the delta: one read
+            // (the held write run served from memory, not written first).
+            off_t pos = delta_pos(&l, lba);
+            uint64_t run = pos < 0 ? 1 : delta_run_len(&l, storage->bitmap, lba, pos, count - i);
+            if (read_delta_blocks(storage, lba, pos, run, out + i * bs) != STATUS_OK)
                 return STATUS_E_IO;
-            i++;
+            i += (size_t)run;
             continue;
         }
-        // The run of unmodified blocks from here: one read of the base.  A
-        // run the base cannot serve whole (a short base, a failed read) is
-        // read again block by block, so each block reads exactly as
-        // storage_read_block reads it.
+        // The run of unmodified blocks from here: one read of the base, or
+        // a blank disk's zeros.
         size_t run = 1;
         while (i + run < count && !bitmap_test(storage->bitmap, lba + (uint32_t)run))
             run++;
-        if (source_read_exact(storage->base, block_pos(0, lba, bs), out + i * bs, run * bs) != 0) {
+        if (!storage->base) {
+            memset(out + i * bs, 0, run * bs);
+        } else if (base_read_blocks(storage->base, lba, run, (uint32_t)bs, out + i * bs) != 0) {
+            // Read again block by block, so the failing block is named.
             for (size_t k = 0; k < run; k++)
                 if (storage_read_block(storage, (uint64_t)(lba + k) * bs, out + (i + k) * bs) != STATUS_OK)
                     return STATUS_E_IO;
@@ -947,34 +1091,14 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
     // Where the block goes.  The first write to any block of a cluster
     // gives the cluster the next slot at the end of the data area; a
     // committed block's cluster is committed too, so its slot is stable and
-    // the preimage below is read from where the replay will write it.
-    delta_layout_t l = layout_of(storage);
-    off_t pos = delta_pos(&l, lba);
-    if (pos < 0) {
-        if (storage->slots_used >= UINT32_MAX)
-            return STATUS_E_RANGE;
-        storage->table[lba / storage->cluster_blocks] = (uint32_t)++storage->slots_used;
-        storage->bitmap_dirty = true;
-        pos = delta_pos(&l, lba);
-    }
-
-    // Capture preimage if this block was committed and not yet journaled
-    if (bitmap_test(storage->committed_bitmap, lba) && !journal_has_lba(storage, lba)) {
-        uint8_t old[STORAGE_MAX_BLOCK_SIZE];
-        if (delta_seek(storage, pos, SEEK_SET) != 0 || fread(old, storage->block_size, 1, storage->delta_fp) != 1) {
-            LOG_ALERT("disk write failed: cannot read block %u's preimage from the delta %s: %s", lba,
-                      storage->delta_path, strerror(errno));
-            return STATUS_E_IO;
-        }
-        status_t rc = journal_append(storage, lba, old);
-        if (rc != STATUS_OK) {
-            LOG_ALERT("disk write failed: cannot journal block %u of %s (status %d)", lba, storage->delta_path, rc);
-            return rc;
-        }
-    }
+    // its preimage is read from where the replay will write it -- when the
+    // held run goes out (delta_journal_run), before the new data can.
+    off_t pos = place_block(storage, lba);
+    if (pos < 0)
+        return STATUS_E_RANGE;
 
     // Write new data to delta (held while the next write may join it)
-    status_t hrc = delta_hold(storage, pos, buffer);
+    status_t hrc = delta_hold(storage, pos, lba, buffer);
     if (hrc != STATUS_OK)
         return hrc;
 
@@ -1021,6 +1145,12 @@ status_t storage_apply_rollback(storage_t *storage) {
     if (!uncommitted(storage))
         return STATUS_OK;
     storage->changes++; // what a read view snapshotted no longer holds
+
+    // The held run is dropped unwritten: it holds only writes being rolled
+    // back, and a committed block in it that has no preimage yet was never
+    // overwritten in the file (its preimage is journaled when the run goes
+    // out, delta_journal_run), so the file still holds its committed data.
+    storage->wbuf_len = 0;
 
     // Replay journal: restore preimages to delta.  Every journaled block was
     // committed, so its cluster's slot is committed and unchanged.
@@ -1071,6 +1201,10 @@ status_t storage_apply_rollback(storage_t *storage) {
 // Make the current state the committed one, in memory and on disk: a new
 // commit generation.
 static status_t commit_state(storage_t *storage) {
+    // The held run out first, while the committed bitmap still says which
+    // of its blocks need a preimage.
+    if (storage->delta_fp && delta_flush(storage) != STATUS_OK)
+        return STATUS_E_IO;
     storage->generation++;
     memcpy(storage->committed_bitmap, storage->bitmap, storage->bitmap_bytes);
     if (storage->version == STORAGE_DELTA_VERSION) {
@@ -1359,10 +1493,11 @@ static int stream_blocks(const block_src_view_t *storage, void *context, storage
         // delta, consecutive clusters sit wherever their slots were given.
         off_t pos = src == BLOCK_SRC_DELTA ? delta_pos(&storage->layout, block) : 0;
         uint64_t run = 1;
-        while (run < max_run && block_source(storage, block + run) == src &&
-               (src != BLOCK_SRC_DELTA ||
-                delta_pos(&storage->layout, block + run) == pos + (off_t)(run * storage->block_size)))
-            run++;
+        if (src == BLOCK_SRC_DELTA)
+            run = pos < 0 ? 1 : delta_run_len(&storage->layout, storage->bitmap, block, pos, max_run);
+        else
+            while (run < max_run && block_source(storage, block + run) == src)
+                run++;
 
         size_t run_bytes = (size_t)run * storage->block_size;
 
@@ -1387,18 +1522,12 @@ static int stream_blocks(const block_src_view_t *storage, void *context, storage
             // zeros; a block the base holds and cannot read (a corrupt
             // compressed chunk, a host I/O error) fails the stream -- an
             // export or checkpoint never embeds zeros in its place.
-            uint64_t at = block_pos(0, block, storage->block_size);
-            uint64_t size = source_size(storage->base);
-            uint64_t held64 = at < size ? size - at : 0;
-            size_t held = held64 < run_bytes ? (size_t)held64 : run_bytes;
-            held -= held % storage->block_size;
-            if (held && source_read_exact(storage->base, at, buffer, held) != 0) {
+            if (base_read_blocks(storage->base, block, run, storage->block_size, buffer) != 0) {
                 LOG(0, "storage: base unreadable within blocks %" PRIu64 "..%" PRIu64 "; stream abandoned", block,
-                    block + held / storage->block_size - 1);
+                    block + run - 1);
                 rc = STATUS_E_IO;
                 break;
             }
-            memset(buffer + held, 0, run_bytes - held);
         }
 
         // One callback per block, not per run: the checkpoint stream is a
@@ -1578,20 +1707,15 @@ static status_t read_exact(storage_read_callback_t read_cb, void *context, void 
 // 10 MB disk 20,480 of them (S1018-32).
 static void read_base_run(storage_t *storage, uint64_t first, uint64_t n, uint8_t *buf) {
     const uint32_t bs = storage->block_size;
-    memset(buf, 0, (size_t)n * bs);
-    if (!storage->base)
+    if (!storage->base) {
+        memset(buf, 0, (size_t)n * bs);
         return;
-    uint64_t off = first * bs;
-    uint64_t size = source_size(storage->base);
-    uint64_t whole = size > off ? (size - off) / bs : 0;
-    if (whole > n)
-        whole = n;
-    if (whole && source_read_exact(storage->base, off, buf, (size_t)(whole * bs)) == 0)
+    }
+    if (base_read_blocks(storage->base, first, n, bs, buf) == 0)
         return;
-    // The run would not read whole: block by block, as before.
-    memset(buf, 0, (size_t)n * bs);
-    for (uint64_t i = 0; i < whole; i++)
-        if (source_read_exact(storage->base, off + i * bs, buf + (size_t)i * bs, bs) != 0)
+    // The run would not read whole: block by block, a failed one as zeros.
+    for (uint64_t i = 0; i < n; i++)
+        if (base_read_blocks(storage->base, first + i, 1, bs, buf + (size_t)i * bs) != 0)
             memset(buf + (size_t)i * bs, 0, bs);
 }
 
@@ -1654,11 +1778,10 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
         }
 
         // Where this block goes (a v2 delta gives each cluster a slot as it goes)
-        delta_layout_t l = layout_of(storage);
-        off_t pos = delta_pos(&l, block);
+        off_t pos = place_block(storage, (uint32_t)block);
         if (pos < 0) {
-            storage->table[block / storage->cluster_blocks] = (uint32_t)++storage->slots_used;
-            pos = delta_pos(&l, block);
+            rc = STATUS_E_RANGE;
+            break;
         }
 
         // Write out the staged run when this block does not extend it

@@ -216,8 +216,8 @@ static int sit_method_codec(int method) {
 // A fork's decoder: its method over the packed bytes of `src` at fi->off,
 // pulled as it reads, making exactly the fork's size -- the size wins, as
 // it always has: a stream that decodes past it is cut there -- with the
-// fork's CRC-16 checked over all of it (sit.md § 6.3; method 15 checks its
-// own stream instead).  NULL + *err when the fork is refused.
+// fork's CRC-16 checked over all of it (sit.md § 6.3; method 15's decoder
+// checks the CRC-32 in its own stream instead).  NULL + *err when the fork is refused.
 static codec_dec_t *sit_fork_decoder(const sit_fork_info_t *fi, peel_source_t *src, peel_err_t **err) {
     // Bound what the header declares before anything is read or allocated.
     if (fi->raw_len > PEEL_MAX_FORK) {
@@ -304,6 +304,13 @@ static bool parse_classic(peel_reader_t *rd, uint64_t archive_off, sit_entry_lis
         // before it lists the entries it holds, not nothing.
         if (!hdr)
             break;
+        // sit.md § 3.5 — a CRC-16 (ARC) of the header's first 110 bytes is
+        // stored at 110: a damaged header would derail the walk to the next.
+        if (codec_crc16_arc(0, hdr, 110) != codec_be16(hdr + 110)) {
+            *err = make_err("SIT classic: entry header CRC mismatch at offset %llu",
+                            (unsigned long long)(archive_off + cursor));
+            return false;
+        }
 
         uint8_t rm = hdr[0];
         uint8_t dm = hdr[1];
@@ -529,16 +536,12 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         // sit.md § 3.5 "Where CRCs Are Used" — verify header 1 CRC
         // (bytes 32–33 zeroed before computation)
         {
-            uint8_t *tmp = malloc(h1_len);
-            if (!tmp) {
-                *err = make_err("SIT5: out of memory for header CRC");
-                return false;
-            }
-            memcpy(tmp, h1, h1_len);
-            tmp[32] = tmp[33] = 0;
-            uint16_t computed = codec_crc16_arc(0, tmp, h1_len);
+            // Chained over the header with its CRC field read as zeros: no copy
+            static const uint8_t zero2[2] = {0, 0};
+            uint16_t computed = codec_crc16_arc(0, h1, 32);
+            computed = codec_crc16_arc(computed, zero2, 2);
+            computed = codec_crc16_arc(computed, h1 + 34, (size_t)h1_len - 34);
             uint16_t stored = codec_be16(h1 + 32);
-            free(tmp);
             if (computed != stored) {
                 *err = make_err("SIT5: header CRC mismatch at offset %u", cursor);
                 return false;
@@ -554,7 +557,6 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         uint16_t child_count = codec_be16(h1 + 46);
         uint8_t d_algo = h1[46];
         uint8_t d_passlen = h1[47];
-        uint8_t h1_version = h1[4];
 
         // Read entry name (starts at byte 48 of header 1)
         char namebuf[256];
@@ -588,8 +590,9 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         uint32_t fcreator = codec_be32(h2 + 8);
         uint16_t fflags = codec_be16(h2 + 12);
 
-        // sit.md § 5.4 — version-dependent skip past header 2 prefix
-        uint32_t skip_extra = (h1_version == 1) ? 22 : 18;
+        // sit.md § 5.4 — the skip past header 2's prefix: 22 bytes in a
+        // version 1 header, the only version accepted above
+        uint32_t skip_extra = 22;
         bool rsrc_present = (flags2 & 0x01) != 0;
         // Offsets into the source: everything past header 2 is located by
         // lengths the archive supplies (see sit_forks_fit).
@@ -718,6 +721,12 @@ bool sit_detect(const uint8_t *src, size_t len) {
     if (find_sit5_magic(src, len) >= 0)
         return true;
     return false;
+}
+
+// A StuffIt archive that starts at byte 0, not one embedded further in.
+bool sit_detect_at_start(const uint8_t *src, size_t len) {
+    return find_classic_magic(src, len < SIT_CLASSIC_HDR_SIZE ? len : SIT_CLASSIC_HDR_SIZE) == 0 ||
+           find_sit5_magic(src, len < 80 ? len : 80) == 0;
 }
 
 // ============================================================================

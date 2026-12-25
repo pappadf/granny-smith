@@ -3,7 +3,7 @@
 
 // image_wrap.c
 // Volume wrapper — see image_wrap.h and
-// docs/core/storage/bare-volume-wrapper.md.
+// docs/internals/core/storage/bare-volume-wrapper.md.
 
 #include "image_wrap.h"
 
@@ -162,6 +162,8 @@ int image_wrap_apply(image_t *image, const image_wrap_params_t *p) {
     if (p->base % BLK || p->volume_blocks < 3 || p->base / BLK > storage_blocks ||
         p->volume_blocks > storage_blocks - p->base / BLK)
         return -1;
+    if (p->volume_blocks > IMAGE_WRAP_MAX_VOLUME_BLOCKS)
+        return -1; // the driver could not address it (IMAGE_WRAP_MAX_VOLUME_BLOCKS)
     uint8_t *prefix = (uint8_t *)malloc((size_t)IMAGE_WRAP_PREFIX_BLOCKS * BLK);
     if (!prefix)
         return -1;
@@ -207,6 +209,14 @@ int image_wrap_volume(image_t *image) {
     free(head);
     if (p.kind == IMAGE_WRAP_NONE)
         return IMAGE_WRAP_NONE;
+    if (blocks > IMAGE_WRAP_MAX_VOLUME_BLOCKS) {
+        out_printf("image: '%s' holds a %llu MB HFS volume; the GSDisk driver addresses volumes under 4 GB only, "
+                   "so it cannot be attached as a bare volume\n",
+                   image->filename ? image->filename : "?", (unsigned long long)(blocks >> 11));
+        LOG(1, "not wrapping %s: %llu blocks, past the driver's 32-bit byte range",
+            image->filename ? image->filename : "?", (unsigned long long)blocks);
+        return -1;
+    }
     p.base = (uint64_t)start * BLK;
     p.volume_blocks = blocks;
     if (image_wrap_apply(image, &p) != 0)

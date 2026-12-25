@@ -39,4 +39,18 @@
 // (601UM mfspr page)
 #define PPC_SPR_NUMBER(iw) (PPC_RA(iw) | PPC_RB(iw) << 5)
 
+// b/bl: the target of the I-form branch at ipc (LI sign-extended, AA
+// selecting absolute)
+static inline uint32_t ppc_b_target(uint32_t iw, uint32_t ipc) {
+    int32_t li = ((int32_t)(iw << 6) >> 6) & ~3; // sign-extend the 26-bit field
+    return (iw & 2u) ? (uint32_t)li : ipc + (uint32_t)li;
+}
+
+// bc: the target of the B-form branch at ipc (BD sign-extended, AA
+// selecting absolute)
+static inline uint32_t ppc_bc_target(uint32_t iw, uint32_t ipc) {
+    int32_t bd = (int32_t)(int16_t)(iw & 0xFFFCu);
+    return (iw & 2u) ? (uint32_t)bd : ipc + (uint32_t)bd;
+}
+
 #endif // PPC_FIELDS_H

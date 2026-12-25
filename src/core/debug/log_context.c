@@ -11,6 +11,7 @@
 
 #include "cpu.h" // cpu_get_pc
 #include "debug.h" // debug_trace_is_active / debug_trace_capture_log
+#include "debug_cpu.h" // debug_machine_pc / debug_format_machine_pc
 #include "log.h"
 #include "object.h" // the source's path, class, id slot and filter mark
 #include "ppc.h" // PowerPC pc / r24 for the PC decoration
@@ -35,24 +36,14 @@ static double ctx_time_ns(void) {
 
 // The guest pc: the PowerPC's on a PowerPC machine, else the 68K's
 static uint32_t ctx_pc(void) {
-    config_t *running = system_running();
-    if (running && running->ppc)
-        return (uint32_t)ppc_get_pc(running->ppc);
-    return (running && running->cpu) ? cpu_get_pc(running->cpu) : 0;
+    return debug_machine_pc(system_running(), NULL);
 }
 
 // Writes the PC decoration.  On a PowerPC machine the interesting "PC" for
 // driver-level logs is usually the emulated 68k one, which the ROM's
 // emulator keeps in r24 while 68k code runs -- show both.
 static void ctx_format_pc(char *buf, size_t size) {
-    config_t *running = system_running();
-    if (running && running->ppc) {
-        snprintf(buf, size, "PC=%08x r24=%08x", (unsigned)ppc_get_pc(running->ppc),
-                 (unsigned)ppc_get_gpr(running->ppc, 24));
-        return;
-    }
-    uint32_t pc = (running && running->cpu) ? cpu_get_pc(running->cpu) : 0;
-    snprintf(buf, size, "PC=%08x", (unsigned)pc);
+    debug_format_machine_pc(system_running(), buf, size);
 }
 
 // True while the debug trace records lines
@@ -77,6 +68,11 @@ static void ctx_observe_line(const char *line) {
         debug_trace_capture_log(line);
 }
 
+// The instance filter's test: marked in the filter's current generation
+static bool ctx_source_marked(const struct object *o) {
+    return object_log_mark(o) == log_filter_generation();
+}
+
 // The hook table (static storage: the logger keeps the pointer)
 static const log_context_hooks_t k_hooks = {
     .instr_count = ctx_instr_count,
@@ -89,7 +85,7 @@ static const log_context_hooks_t k_hooks = {
     .source_path = ctx_source_path,
     .source_class = ctx_source_class,
     .source_slot = object_log_slot,
-    .source_marked = object_log_marked,
+    .source_marked = ctx_source_marked,
 };
 
 void log_context_install(void) {

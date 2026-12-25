@@ -16,7 +16,7 @@ Mach64 GX page is follow-on work.
 
 | | |
 |---|---|
-| **Card kind** | `voodoo2` (exact, rasterised in software on a worker thread) and `voodoo2_webgpu` (the same card rasterised by the host GPU; offered only where a WebGPU device exists) |
+| **Card kind** | `voodoo2`, with one user option, **Rendering**: Software (the exact walker on a worker thread, the default) or WebGPU (the host GPU; offered only where a WebGPU device exists). `voodoo2_webgpu` survives only as a `variant_of` alias that selects the WebGPU option |
 | **PCI ID** | `121A:0002`, class `$038000`, revision `$02` (pinned; real revision 4 in `initEnable[15:12]` — Glide requires config==2 AND initEnable rev ≥4, else the board is dropped from `grSstQueryHardware` after a fully successful bring-up) |
 | **ROM** | **none** — no expansion ROM, no FCode; OF builds a bare `pci121a,2` node and the guest's user-space Glide library claims the card by PCI ID |
 | **BAR** | one: BAR0, 16 MB prefetchable memory (registers / LFB / texture faces) |
@@ -39,7 +39,7 @@ Delivered in steps; this document grows as each one lands.
 - **The rasteriser (landed):** both triangle paths (host setup and
   the on-chip setup engine with strips/fans/culling), the full pixel
   pipeline in the p.15 order, two TMUs with single-pass multitexture,
-  all fifteen texture formats with the NCC/palette decode, the packed
+  all fourteen texture formats (0–6, 8–14) with the NCC/palette decode, the packed
   mip-chain address calculator (pinned by the spec's three worked
   examples), the LFB's write formats/lanes/bypass-vs-pipeline split,
   `fastfillCMD`, the five statistics counters, and the raster-backend
@@ -56,10 +56,10 @@ Delivered in steps; this document grows as each one lands.
   The scanout raster converts the displayed buffer at the card's own
   edge to the display layer's `PIXEL_32BPP_XRGB` — the DAC's 8-bit
   per-channel output: 5-6-5 expanded and pushed through the 33-entry
-  gamma CLUT (interpolated per [Glide-src init/gamma.c]; bypassed
-  until the guest programs it, since the power-on table is not in our
-  material — Quake's 1.3 ramp is what retired the earlier
-  identity-scanout simplification); each swapbufferCMD flips the
+  gamma CLUT (interpolated per [Glide-src init/gamma.c]; applied
+  while fbiInit5[22] enables gamma correction, as the chip gates it —
+  Quake's 1.3 ramp is what retired the earlier identity-scanout
+  simplification); each swapbufferCMD flips the
   front/back mapping at issue.  Checkpoint
   restore of a socketed card fixed in the GENERIC layer
   (the restore's build makes the slots from the saved description's slot
@@ -131,13 +131,13 @@ Delivered in steps; this document grows as each one lands.
   ALTERNATIVE rasteriser for the browser — the host's GPU draws the
   guest's triangles from the same command stream, the software walker
   keeps the driver's bring-up and every fallback, and the frame is
-  presented on an overlay canvas.  Surfaced as a second CARD KIND,
-  `voodoo2_webgpu` ("3dfx Voodoo2 (WebGPU)"), beside the exact
-  `voodoo2`: the user picks a card, never a rasteriser, and the WebGPU
-  one is listed only where a WebGPU device exists.  Neither kind
-  advertises options; `memory=8m|12m` and `raster=thread|sw|null|
-  webgpu` stay accepted through `pci_option` for the tests and the
-  terminal.  See "The WebGPU takeover" below, and divergences 12–16.
+  presented on an overlay canvas.  Surfaced as the `voodoo2` card's
+  one user option, **Rendering** (Software / WebGPU, the latter offered
+  only where a WebGPU device exists); the former second card kind
+  `voodoo2_webgpu` remains only as an alias (`variant_of`) that selects
+  it.  `memory=8m|12m` and `raster=thread|sw|null|webgpu` stay accepted
+  through `pci_option` for the tests and the terminal.  See "The WebGPU
+  takeover" below, and divergences 12–16.
 
 ## Provenance
 
@@ -147,9 +147,7 @@ Graphics Specification* rev 1.16 (Dec 1999) and 3dfx's own released Glide
 and constants, no code copied). Apple's *Designing PCI Cards and Drivers
 for Power Macintosh* (revised 1999) specifies the ROM-less enumeration
 path. Linux `sstfb` and MacGLide are cross-check only (hardware facts
-cited, never code copied). **No other emulator's device model is used**:
-`dingusppc/` and `mame-voodoo/` sit quarantined in the project's
-`do-not-read/` directory, and nothing here may be derived from them.
+cited, never code copied). No emulator's device model is used.
 
 ## The 5-6-5 pixel format
 
@@ -236,48 +234,76 @@ bounded. The empty slot's all-ones read is the positive control.
 
 ## The fill convention, and the divergence list
 
-**The triangle fill rule is CHOSEN, not known.**  V2 §7.2, on the
-TRIANGLE command, reads in full: *"TO BE COMPLETED. SEE THE SST-1
-PROGRAMMING GUIDE FOR A DETAILED EXPLANATION"* — and nobody holds that
-guide.  The convention this rasteriser
-implements, derived from what the spec does give (the p.36 area formula
-and sign, 12.4 vertices, the sub-pixel rule):
+**The triangle fill rule is 3dfx's documented one.**  The Voodoo2
+spec's own §7.2 defers the TRIANGLE command to the SST-1 programming
+guide, but the vendor states the rule in the *Glide 2.4 Programming
+Guide*, and Glide hands the chip its coordinates unmodified (the
+shipped Mac `3DfxGlideLib2.x` writes the vertex x/y words into the
+CMDFIFO as they are): "the pixel coordinate (0.5, 0.5) represents the
+exact center of the first visible pixel" (p.22); pixels "are rendered
+if and only if their center lies within the triangle … left edges are
+in, right edges are out; horizontal edges with the smaller y value are
+in, those with a larger y value are out" (p.38).  The same library's
+`grDrawPoint` draws a half-pixel triangle anchored at the pixel centre,
+which lights exactly one pixel only under centre sampling.  The
+rasteriser therefore implements:
 
-- sample points at pixel integer coordinates;
+- sample points at pixel centres, (x + 0.5, y + 0.5) — the edge
+  functions are evaluated at `(x << 4) + 8`, `(y << 4) + 8` in 12.4;
 - inside/outside by edge functions oriented by the **command's** area
-  sign (a sign that disagrees with the geometry draws nothing);
+  sign (a sign that disagrees with the geometry draws nothing here; on
+  SST-1 silicon it is an infinite rendering loop, so no client issues
+  one);
 - half-open top-left inclusion, so triangles sharing an edge tile with
   no seam and no double-drawn pixel (asserted in the gate);
-- parameter iteration from vertex A's truncated position.
+- parameter iteration from vertex A's truncated position.  Sub-pixel
+  correction (`fbzColorPath[26]`) moves each start value to the centre
+  of A's pixel — `start + d/dx·(0.5 − frac(Ax)) + d/dy·(0.5 − frac(Ay))`
+  — in the on-chip setup unit (V2 §12.4 p.128) and, for the host-setup
+  route, in the start latches themselves; without the bit the start is
+  used as given at the integer pixel (the Glide guide's glossary:
+  sub-pixel correction adjusts the parameters "to lie at the center of
+  the pixel").
 
-Every pinned pixel value and count in `draw.lua` records what *this*
-rasteriser draws — regression anchors, not hardware conformance.  The
-divergences, each deliberate and localised:
+`draw.lua` pins pixel values and counts of what *this* rasteriser
+draws, now against the vendor's rule — including a `grDrawPoint` strip
+that must light exactly one pixel.  The divergences, each deliberate and
+localised:
 
 | # | Divergence | Where | Why |
 |---|---|---|---|
 | 1 | Idle is inverted: work completes at issue, busy reads 0 | `v2_status` | the faithful failure mode is an unbounded guest spin |
-| 2 | The fill rule above | `v2_sw_triangle_t` (`voodoo2_raster.c`) | not specified at any price |
-| 3 | Dither thresholds (classic Bayer 4×4/2×2, remainder-threshold rule) | `v2_pack565` (`voodoo2_raster.c`) | the spec names the modes but not the matrices |
-| 4 | Per-pixel LOD from analytic texel-space steps | `v2_texture_chain_full` (`voodoo2_raster.c`) | the LOD arithmetic is Bruce-spec material nobody holds |
-| 5 | 1/W→4.12 float-depth normalisation | `v2_depth_float` | the exact normalisation is not in our material |
-| 6 | Fog table indexing (4-bit exponent + 2 mantissa bits, no inter-entry interpolation) | `v2_pixel_pipe_t` | normalisation unspecified; no held client uses fog |
+| 2 | *(retired: the fill rule is the Glide guide's, above)* | | |
+| 3 | The colour-dither threshold rule (remainder threshold over the Bayer 4×4/2×2 orders); dither subtraction (fbzMode[19]) takes the matrix value back out of the destination in the same units | `v2_pack565`, `v2_pixel_pipe_t` (`voodoo2_raster.c`) | the 4×4 matrix is attested (the fog-dither matrix on V2 p.42 is exactly `v2_dither4`); only the colour threshold rule is chosen |
+| 4 | Per-pixel LOD from analytic texel-space steps | `v2_texture_chain_full_t` (`voodoo2_raster.c`) | the per-pixel LOD estimate is Bruce-spec material nobody holds; the min/mag boundary (LOD ≥ LODmin), trilinear, LOD dither and lod_zerofrac follow V2 pp.80-83 |
+| 5 | *(retired: the 4.12 depth float is the V2 p.48 diagram, `v2_wfloat`)* | | |
+| 6 | *(retired: the fog table is addressed and interpolated per the V2 p.42/p.48 diagrams)* | | |
 | 7 | Float-mirror→fixed conversion truncates toward zero | `v2_float_to_latch` | conversion rounding unspecified |
 | 8 | DAC power-on PLL N/P bytes (M bytes are the detection signature and exact) | `v2_dac_reset` | only the M values are documented |
 | 9 | trexInit0/1 opaque except the second-RAS size gate | `v2_tmu_addressable` | V2 p.85: "FIXME. See Bruce spec" |
-| 10 | Gamma CLUT interpolation rounding is `(delta·frac + 4) >> 3`, a descending segment is held flat at its lower entry, and the CLUT is bypassed until the guest first programs it | `v2_gamma_rebuild`, `v2_display_update` | the 33-entry table and its linear interpolation are vendor-documented [Glide-src init/gamma.c], but the hardware's rounding, power-on contents and treatment of a non-monotonic table (p.75 forbids one) are not in our material; Quake visibly gammas (Glide loads a 1.3 ramp at grSstWinOpen), and writes entry 32 as 0 — interpolated literally, every saturated channel went to 31 and explosion cores were blue |
+| 10 | Gamma CLUT interpolation rounding is `(delta·frac + 4) >> 3`, and a descending segment is held flat at its lower entry; the CLUT applies while fbiInit5[22] ("enable gamma correction for 16-bit video output", V2 §5.57) is set | `v2_gamma_rebuild`, `v2_gamma_on` | the 33-entry table and its linear interpolation are vendor-documented [Glide-src init/gamma.c], but the hardware's rounding and treatment of a non-monotonic table (p.75 forbids one) are not in our material; Quake writes entry 32 as 0 — interpolated literally, every saturated channel went to 31 and explosion cores were blue |
 | 11 | siProcess (config $54) completes its oscillator measurement at issue and reports fixed mid-grade counts (NAND 6400, NOR 7424) | `v2_cfg_read` | Glide polls the down-counter to zero inside grSstQueryHardware [Glide-src init/util.c]; a frozen counter spins the shipped driver forever — divergence 1 in config space |
-| 12 | **(takeover only)** texel filtering, LOD selection and the perspective divide are the shader's `f32` arithmetic, not the walker's `double`; the walker's own formulae, with the level and the 8-bit bilinear fractions computed the same way | `voodoo2.wgsl.ts` `tmu_sample`, `texture_chain` | the estimate can land one 4.2 step, or one texel fraction, from the walker's at exact boundaries — visibly equivalent, not identical; bound: ±1 LSB of 5-6-5 per channel on textured pixels |
-| 13 | **(takeover only)** blended draws hand the blender the 8-bit combine output and the attachment keeps the 8-bit result; the walker blends against the stored 5-6-5 and dithers after | `fs_main` (the `amode[4]` branch) | hardware blend state cannot dither; bound: ≤ 1 LSB of 5-6-5 per channel on blended pixels, opaque pixels exact |
+| 12 | **(takeover only)** texel filtering, LOD selection, the perspective divide and the depth iterator are the shader's `f32` arithmetic, not the walker's integers and `double`; the walker's own formulae, with the level and the 8-bit bilinear fractions computed the same way | `voodoo2.wgsl.ts` `tmu_sample`, `texture_chain`, `fs_main` | the estimate can land one 4.2 step, or one texel fraction, from the walker's at exact boundaries — visibly equivalent, not identical; bound: ±1 LSB of 5-6-5 per channel on textured pixels, and ±1 depth code on boundary pixels (about 0.2 % of pixels in a random-geometry simulation) |
+| 13 | **(takeover only)** blended draws hand the blender the 8-bit combine output and the attachment keeps the 8-bit result; the walker blends against the stored 5-6-5 and dithers after — and subtracts the dither first under fbzMode[19], which the GPU's fixed-function blend cannot | `fs_main` (the `amode[4]` branch) | hardware blend state cannot dither or read the destination; bound: ≤ 1 LSB of 5-6-5 per channel on blended pixels, opaque pixels exact |
 | 14 | **(takeover only)** `fbiPixelsIn`/`fbiPixelsOut` advance by the analytic covered area of each GPU-drawn triangle (clipped by the bounding box's visible fraction); `fbiChromaFail`/`fbiZfuncFail`/`fbiAfuncFail` do not move for them | `v2gpu_triangle` | the GPU cannot count per-pixel outcomes cheaply; the walker fallbacks count exactly; `fbiTrianglesOut` is the producer's and exact |
 | 15 | **(takeover only)** the stipple register does not rotate for GPU-drawn pixels in rotate mode with masking OFF (a rotate-mode MASK falls back to the walker, exactly) | `v2gpu_triangle` | a per-pixel-ordered register; no held client uses rotate mode |
 | 16 | **(takeover only)** the framebuffer shadow holds the GPU's pixels only after a fence read them back; raw byte/halfword stores into the LFB or texture apertures while engaged are not mirrored to the GPU | `v2_raster_sync_fb`, `v2_bar_write8` | every guest-visible read fences; the raw narrow stores are undefined bus shapes nothing held issues |
+| 17 | Alpha planes (fbzMode[18]: the aux buffer as destination alpha, LFB alpha into it) are not modelled — destination alpha reads 255, the aux buffer always holds depth; the GPU path has no destination alpha either | `v2_pixel_pipe_t`, `v2gpu_triangle` | no held client sets the bit (0 of Quake's fbzMode writes) |
+| 18 | The detail factor (textureMode mselect 4, tDetail) is full strength; tLOD[27] `tdirect_write` is ignored | `v2_texture_chain_full_t` | the spec's formula (V2 §5.88) is ambiguous about its clamp and LOD units; no held client uses detail texturing |
+| 19 | Triple buffering (fbiInit5[10:9] ≥ 1) allocates the third colour buffer but a swap only exchanges the first two | `v2_reg_write` (`R_SWAPBUFCMD`) | functional, not faithful (V2 §5.25); Glide on the Mac uses double buffering |
+| 20 | The 2D engine implements only the SGRAM fill; screen-to-screen, CPU-to-screen and rectangle-fill blits are logged and dropped | `v2_blt_go` | specified in V2 §5.93-5.105 and §8, issued by no held client |
+| 21 | Packet-5 byte disables on a partial LFB word split it into halfword or byte writes of the enabled lanes | `v2_fifo_execute` | the spec defines the lanes, not how a partial 16-bit LFB datum is composed |
 
 What is *not* on this list, because the hardware behaviour is documented
-and implemented faithfully: sub-pixel correction mutating the start
-latches per FIFO read (so resend-less triangles drift — asserted),
-the reversed LFB transform orders, texture-memory aliasing under the
-sizing probes, and the initEnable gates.
+and implemented faithfully: sub-pixel correction (in the setup unit, and
+mutating the start latches per FIFO read on the host-setup route, so
+resend-less triangles drift — asserted), the setup engine's S0/T0/W0
+broadcast to every TMU and its use of the previous values for parameter
+groups sSetupMode leaves out, the reversed LFB transform orders and the
+LFB lane decode, texture-memory aliasing under the sizing probes, the
+CMDFIFO-mode direct-write filter and the read-only strap bits, the Y
+origin flip by fbiInit3[31:22] with the clip rectangle in the current
+origin's space, and the initEnable gates.
 
 ## The raster seam: commands, snapshot, backends
 
@@ -301,8 +327,8 @@ reshaped into a command layer:
   struct — it *cannot* read a live register, which is the "worker never
   reads live state" rule enforced by the compiler.
 - **Backends** decide only *where* the executor runs:
-  `pci_option="raster=sw"` (default, inline, **normative** — it
-  produces every golden), `raster=null` (drops triangles; pins the
+  `pci_option="raster=sw"` (inline, **normative** — it defines the
+  semantics every golden is checked against), `raster=null` (drops triangles; pins the
   analytic-timing invariant), `raster=thread` (one worker pthread
   draining a bounded SPSC ring).  **The thread is the default on every
   build**: its output is byte-identical to the walker's (the rows below
@@ -401,7 +427,7 @@ the producer's time is the PowerPC interpreter running the guest.
 Moving the parser or the setup engine onto the worker could therefore
 save at most a few percent, at the price of a worker-owned register
 file (every register-face read would fence); the worker itself is
-where the remaining time is.  The backend stays opt-in.  **`raster=null` is not a no-raster floor for this flow**:
+where the remaining time is.  **`raster=null` is not a no-raster floor for this flow**:
 with nothing drawn the shipped driver's render-based self-tests fail,
 `grSstQueryHardware` reports no board and Quake never opens the
 screen — the row diverges after ~100 s.  An earlier "68% of host
@@ -410,22 +436,20 @@ compared two different programs; the honest figure on this host is
 whatever the ladder removed (at least the 6 minutes it took off) plus
 the unknown remainder.
 
-## The WebGPU takeover (`voodoo2_webgpu`)
+## The WebGPU takeover (Rendering: WebGPU)
 
 In the browser, the host's GPU draws the guest's triangles.  An
-**alternative** to the software rasteriser, chosen as a CARD: the
-registry holds two kinds sharing one implementation, `voodoo2` (the
-exact card, its rasteriser the worker thread) and `voodoo2_webgpu`
-("3dfx Voodoo2 (WebGPU)", the same PCI identity with the host GPU as
-its rasteriser).  The guest cannot tell them apart — same ID, revision,
-register file and memories — so the driver's detection, the goldens and
-checkpoints carry across; a checkpoint records the card id, and the
-rasteriser was never part of it.  The WebGPU kind is registered on
-every build but OFFERED (`pci_card_kind_t.offered`) only where the page
-found a WebGPU device, so the New Machine dialog never lists a choice
-it cannot honour; named anyway — a checkpoint restored without WebGPU,
-a native row — it comes up as the exact card and `regs.raster` says
-so.  `pci_option="raster=..."` still overrides either kind per boot
+**alternative** to the software rasteriser, chosen through the
+`voodoo2` card's **Rendering** option (Software / WebGPU): WebGPU is a
+way of drawing the same card, not a second card.  The guest cannot tell
+the two apart — same ID, revision, register file and memories — so the
+driver's detection, the goldens and checkpoints carry across.  The
+WebGPU value is OFFERED only where the page found a WebGPU device, so
+the New Machine dialog never lists a choice it cannot honour; the old
+card id `voodoo2_webgpu` resolves as an alias (`variant_of`) selecting
+it.  Asked for anyway where no GPU worker attaches — a checkpoint
+restored without WebGPU, a native row — the card comes up on the exact
+thread backend and `regs.raster` says so.  `pci_option="raster=..."` still overrides either kind per boot
 (the tests use it); nothing in the walker changes, and every native
 gate and golden is untouched.  What the user gets is a *rendering* of the scene
 the guest described, held to a tolerance; the model's frame is what
@@ -448,7 +472,8 @@ mip chains converted from the shadow texture RAM by the normative
 card's vblank becomes a present through the gamma ramp onto an overlay
 canvas (`#screen3d`, shown exactly while engaged).  The GPU
 contributes coverage, interpolation, the depth compare
-(`depth16unorm`, exact codes) and the alpha blend; everything else in
+(`depth16unorm`; the walker's code on all but boundary pixels, see
+divergence 12) and the alpha blend; everything else in
 the p.15 pipe — texture chain, chroma key, colour/alpha combine, fog,
 alpha test, dither — is the fragment shader
 ([`voodoo2.wgsl.ts`](../../../../../../app/web2/src/gpu/voodoo2.wgsl.ts)),
@@ -463,26 +488,25 @@ bound without a depth side, took every draw of its submission down
 with it — the blue explosion cores and cyan flames of the first
 interactive runs.)  What lands is decided by the write masks alone.
 
-**Coverage is exact by construction.**  The walker samples pixel
-(x, y) at its integer coordinate; the GPU samples at (x + 0.5,
-y + 0.5).  Every vertex is shifted by (0.5, 0.5) in the vertex shader,
-so the GPU's centre test of the shifted triangle *is* the walker's
-integer test of the original; both use a top-left tie rule.  Each
-vertex carries the walker's iterators evaluated in closed form at its
-real 12.4 position relative to vertex A's truncated position — the
-plane the walker steps — so linear interpolation reproduces the
-walker's value at every pixel centre (`v2gpu_vertex`).  The e2e gate
-counts it: the 136-pixel triangle covers exactly 136 pixels on
-Chromium's software adapter, its complement exactly 120 more with no
-seam, and an interior gouraud pixel comes back with the walker's
-value.  One case needs help: under the Y flip of fbzMode[17] the
+**Coverage is exact by construction.**  The walker and the GPU both
+sample pixel (x, y) at its centre (x + 0.5, y + 0.5) with a top-left
+tie rule, so the vertices go to the GPU unshifted.  Each vertex
+carries the walker's iterators evaluated in closed form at its real
+12.4 position, on the plane the walker steps (anchored half a pixel off
+vertex A's truncated position, since the walker gives the pixel whose
+centre is (x + 0.5, y + 0.5) the value at offset x − Ax), so linear
+interpolation reproduces the walker's value at every pixel centre
+(`v2gpu_vertex`).  The e2e gate counts it: the right triangle covers
+exactly the walker's 120 pixels on Chromium's software adapter, its
+complement exactly 136 more with no seam, and an interior gouraud
+pixel comes back with the walker's value.  One case needs help: under
+the Y flip of fbzMode[17] (row y lands on row fbiInit3[31:22] − y) the
 screen-space top-left rule the GPU applies is the walker's rule
-mirrored, so a horizontal edge lying exactly on a pixel row (every 2D
-quad Quake draws) ties the other way — the status bar sat one row
-high.  The translator settles those ties itself: a walker-"top" edge's
+mirrored, so a horizontal edge lying exactly on a row of pixel centres
+ties the other way.  The translator settles those ties itself: a walker-"top" edge's
 row is added back as a one-row quad on the same plane, a bottom
 edge's row is cut by the scissor (`v2gpu_triangle`); the gate draws the
-136/120 pair flipped and counts both rows.
+120/136 pair flipped and counts both rows.
 
 **Engagement.**  The driver's bring-up renders and reads back
 hundreds of times (dither calibration, TMU census, memory sizing) —
@@ -625,7 +649,7 @@ both off there is no per-pixel, per-span or per-command test.  The
 decomposition's TSC reads stay behind one per-call flag of the card,
 as before.
 
-Two further tools trace a single wrong pixel to its texels:
+Three further tools trace a single wrong pixel to its texels:
 
 - **`<slot>.card.watch`** — logpoints on screen pixels, in
   the `machine.debug.logpoints` shape: `watch.add x=320 y=240` returns the entry
@@ -649,8 +673,8 @@ Two further tools trace a single wrong pixel to its texels:
 - **`regs.tex_save(tmu, path)`**: dumps a TMU's raw texture RAM to a
   host file for offline decoding.
 - **`regs.gamma(channel, input)`**: the video gamma ramp's output for an
-  8-bit input — the interpolated CLUT once the guest has programmed it,
-  identity before.  The blue-explosion diagnosis ended here: the
+  8-bit input — the interpolated CLUT while fbiInit5[22] enables it,
+  identity otherwise.  The blue-explosion diagnosis ended here: the
   framebuffer word under a "blue" pixel was `FFF5` (white-yellow), and
   `regs.gamma(0, 255)` was 31.
 

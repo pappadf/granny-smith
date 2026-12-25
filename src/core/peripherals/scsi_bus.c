@@ -113,9 +113,10 @@ __attribute__((constructor)) static void scsi_op_names_init(void) {
 
 static const char *const s_select_results[] = {"ok", "timeout", NULL};
 static const char *const s_dirs[] = {"in", "out", NULL};
-static const char *const s_phase_names[] = {"bus_free",   "arbitration", "selection", "reselection",
-                                            "command",    "data_in",     "data_out",  "status",
-                                            "message_in", "message_out", NULL};
+// Phase names, indexed by scsi_phase_t and NULL-terminated: the log's phase
+// enum, scsi_phase_name() and the object model's (scsi.c) all render from it.
+const char *const SCSI_PHASE_NAMES[] = {"bus_free", "arbitration", "selection",  "reselection", "command", "data_in",
+                                        "data_out", "status",      "message_in", "message_out", NULL};
 
 LOG_EVENT_EX(scsi_ev_select, scsi_bus, 3, "select", LOG_INSTANT,
              (.from = "initiator", .to = "target", .doc = "A selection: answered, or nobody home"),
@@ -126,7 +127,7 @@ LOG_EVENT_EX(scsi_ev_cmd, scsi_bus, 3, "cmd", LOG_BEGIN,
              "{op} target={target} lun={lun} lba={lba} blocks={blocks}", F_U8(initiator), F_U8(target), F_U8(lun),
              F_ENUM(op, s_op_names), F_U32(lba), F_U32(blocks), F_BYTES(cdb))
 LOG_EVENT_EX(scsi_ev_phase, scsi_bus, 4, "phase", LOG_STATE, (.value = "phase", .doc = "The bus phase changed"),
-             "{phase}", F_ENUM(phase, s_phase_names))
+             "{phase}", F_ENUM(phase, SCSI_PHASE_NAMES))
 LOG_EVENT_EX(scsi_ev_data, scsi_bus, 4, "data", LOG_INSTANT,
              (.from = "src", .to = "dst",
               .doc = "A data phase's transfer: direction, bytes, and host_ns, the host time the storage took (host "
@@ -147,13 +148,6 @@ static struct object *bay_object(const scsi_t *scsi, int target) {
     if (target >= 0 && target < 8 && scsi->device_objects[target])
         return scsi->device_objects[target];
     return scsi->bus_object;
-}
-
-// The host's monotonic clock, for the storage time of a data phase
-static uint64_t host_now_ns(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
 // Logs the bus phase, and BSY/REQ when they changed
@@ -221,12 +215,12 @@ void scsi_bus_log_select_timeout(scsi_t *bus, int target) {
 //                              $C1 runs byte 0 through byte 9).
 //   group 7  $E0-$FF  10   Vendor unique; "always treated as ten byte".
 //
-// This is not a cosmetic table.  run_cmd() fires the instant the accumulated
+// This is not a cosmetic table.  scsi_run_cmd() fires the instant the accumulated
 // byte count matches, so an undersized answer dispatches the command early and
 // spills the tail of the CDB into whichever phase follows.  An opcode we do not
-// implement still has to be *counted* correctly, so that run_cmd can decline it
+// implement still has to be *counted* correctly, so that scsi_run_cmd can decline it
 // with ILLEGAL REQUEST / INVALID OPCODE instead of corrupting the next phase.
-size_t cmd_size(uint8_t opcode) {
+size_t scsi_cmd_size(uint8_t opcode) {
     switch (opcode >> 5) {
     case 0:
         return 6;
@@ -257,7 +251,7 @@ size_t cmd_size(uint8_t opcode) {
 // On allocation failure the old buffer and capacity are kept and false is
 // returned: assigning a NULL realloc result lost the buffer and left callers
 // writing through NULL.  The guest-sized transfers (READ/WRITE/VERIFY) reserve
-// before their phase change and fail the command; phase_data_in/out clamp.
+// before their phase change and fail the command; scsi_phase_data_in/out clamp.
 bool scsi_buf_ensure(scsi_t *scsi, size_t bytes) {
     if (bytes <= scsi->buf.cap)
         return true;
@@ -275,7 +269,7 @@ bool scsi_buf_ensure(scsi_t *scsi, size_t bytes) {
 // a read cursor (buf.pos) rather than memmove-ing the remainder down on every
 // byte — the latter is O(n^2) and stalls multi-hundred-KB transfers.  buf.size
 // still tracks remaining bytes so every "drained" (size == 0) check is unchanged.
-uint8_t next_byte(scsi_t *scsi) {
+uint8_t scsi_next_byte(scsi_t *scsi) {
     assert(scsi->buf.size > 0);
 
     uint8_t byte = scsi->buf.data[scsi->buf.pos++];
@@ -285,7 +279,7 @@ uint8_t next_byte(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to the free/idle state
-void phase_free(scsi_t *scsi) {
+void scsi_phase_free(scsi_t *scsi) {
     scsi->bus.phase = scsi_bus_free;
     scsi->bus.req = false;
     scsi->bus.bsy = false;
@@ -311,22 +305,18 @@ void phase_free(scsi_t *scsi) {
     do {                                                                                                               \
         if (!(cond)) {                                                                                                 \
             LOG_OBJ(scsi->bus_object, 1, "scsi: %s declined from phase %s (guest drove an out-of-order transition)",   \
-                    __func__, phase_name((scsi)->bus.phase));                                                          \
+                    __func__, scsi_phase_name((scsi)->bus.phase));                                                     \
             return;                                                                                                    \
         }                                                                                                              \
     } while (0)
 
-const char *const SCSI_PHASE_NAMES[] = {
-    "bus_free", "arbitration", "selection", "reselection", "command",
-    "data_in",  "data_out",    "status",    "message_in",  "message_out",
-};
-
-const char *phase_name(int p) {
-    return (p >= 0 && p < (int)(sizeof(SCSI_PHASE_NAMES) / sizeof(SCSI_PHASE_NAMES[0]))) ? SCSI_PHASE_NAMES[p] : "?";
+const char *scsi_phase_name(int p) {
+    return (p >= 0 && p < (int)(sizeof(SCSI_PHASE_NAMES) / sizeof(SCSI_PHASE_NAMES[0])) - 1) ? SCSI_PHASE_NAMES[p]
+                                                                                             : "?";
 }
 
 // Transition SCSI bus to arbitration phase
-void phase_arbitration(scsi_t *scsi) {
+void scsi_phase_arbitration(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_bus_free);
 
     scsi->bus.phase = scsi_arbitration;
@@ -334,7 +324,7 @@ void phase_arbitration(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to selection phase (from arbitration or bus-free for non-arbitrated selection)
-void phase_selection(scsi_t *scsi) {
+void scsi_phase_selection(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_arbitration || scsi->bus.phase == scsi_bus_free);
 
     scsi->bus.phase = scsi_selection;
@@ -342,7 +332,7 @@ void phase_selection(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to command phase
-void phase_command(scsi_t *scsi) {
+void scsi_phase_command(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_selection);
 
     // by not asserting MSG, we indicate that we don't support any messages (other than command complete)
@@ -363,7 +353,7 @@ void phase_command(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to data-in phase (target to initiator)
-void phase_data_in(scsi_t *scsi, int bytes) {
+void scsi_phase_data_in(scsi_t *scsi, int bytes) {
     assert(scsi->bus.phase == scsi_command);
 
     scsi->bus.phase = scsi_data_in;
@@ -379,9 +369,7 @@ void phase_data_in(scsi_t *scsi, int bytes) {
     log_bus_state(scsi);
     if (!scsi->log.in_rw)
         log_data(scsi, false, (uint32_t)bytes, 0);
-    // Skip scsi_update_irq: prevents spurious phase-mismatch IRQ when
-    // run_cmd fires during pseudo-DMA ODR write with MR_DMA still set
-    // for command phase.
+    scsi_update_irq(scsi);
 }
 
 // Arm DATA IN for a response bounded by the CDB's allocation length.  See the
@@ -396,10 +384,10 @@ int scsi_data_in_alloc(scsi_t *scsi, int have, int alloc) {
         // avoids parking the bus in DATA IN with bytes the initiator never
         // allocated for -- every exit from DATA IN is guarded by buf.size == 0,
         // so a phase armed with data nobody drains does not leave on its own.
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         return 0;
     }
-    phase_data_in(scsi, len);
+    scsi_phase_data_in(scsi, len);
     return len;
 }
 
@@ -439,7 +427,7 @@ void scsi_bus_settle_poll(scsi_t *scsi) {
     // REQ/ACK handshake(s) with C/D, I/O and MSG in such a manner that these
     // control signals are valid for a bus settle delay before the assertion of
     // REQ of the first handshake".  The phase lines went valid in
-    // phase_data_out(); REQ goes true here.
+    // scsi_phase_data_out(); REQ goes true here.
     scsi->bus.data_out_pending = false;
     scsi->bus.req = true;
 }
@@ -473,7 +461,7 @@ uint64_t scsi_bus_await_data_out_req(scsi_t *scsi) {
 // unless the initiator's chip holds the byte until REQ, as a 5380 does for
 // an armed DMA send (ncr5380_dack_write) and the 53C96 and MESH do for any
 // transfer: those wait (scsi_bus_await_data_out_req).
-void phase_data_out(scsi_t *scsi, int bytes) {
+void scsi_phase_data_out(scsi_t *scsi, int bytes) {
     assert(scsi->bus.phase == scsi_command);
 
     // X3.131 5.1.5: the target drives C/D, I/O and MSG and they must be "valid
@@ -512,8 +500,9 @@ void phase_data_out(scsi_t *scsi, int bytes) {
 // Transition SCSI bus to message-out phase (initiator to target).
 // SCSI targets enter this phase when the initiator asserts ATN,
 // allowing the initiator to send messages such as IDENTIFY or ABORT.
-void phase_message_out(scsi_t *scsi) {
+void scsi_phase_message_out(scsi_t *scsi) {
     scsi->bus.saved_phase = scsi->bus.phase;
+    scsi->bus.saved_data = scsi->bus.data;
     scsi->bus.phase = scsi_message_out;
     // MSG + C/D + REQ + BSY, no I/O (direction is initiator → target)
     scsi->bus.req = scsi->bus.bsy = true;
@@ -521,8 +510,42 @@ void phase_message_out(scsi_t *scsi) {
     scsi_update_irq(scsi);
 }
 
+// Return from a MESSAGE OUT that needed nothing more to the phase it
+// interrupted: a target resumes its information transfer once the message is
+// handled.  A data phase whose bytes are all moved goes on to its end (STATUS,
+// or the write's completion); STATUS and MESSAGE IN present their byte again.
+// MESSAGE OUT from any other phase (the 5380 honours ATN only in these four)
+// completes the command.
+void scsi_phase_resume(scsi_t *scsi) {
+    switch (scsi->bus.saved_phase) {
+    case scsi_data_in:
+        if (scsi->buf.size == 0) {
+            scsi_phase_status(scsi, STATUS_GOOD);
+            return;
+        }
+        break;
+    case scsi_data_out:
+        if (scsi->buf.size >= scsi->buf.max) {
+            scsi_command_complete(scsi);
+            return;
+        }
+        break;
+    case scsi_status:
+    case scsi_message_in:
+        scsi->bus.data = scsi->bus.saved_data; // the byte the message interrupted
+        break;
+    default:
+        scsi_phase_status(scsi, STATUS_GOOD);
+        return;
+    }
+    scsi->bus.phase = scsi->bus.saved_phase;
+    scsi->bus.req = scsi->bus.bsy = true;
+    log_bus_state(scsi);
+    scsi_update_irq(scsi);
+}
+
 // Transition SCSI bus to status phase
-void phase_status(scsi_t *scsi, uint8_t status) {
+void scsi_phase_status(scsi_t *scsi, uint8_t status) {
     assert(scsi->bus.phase == scsi_command || scsi->bus.phase == scsi_data_in || scsi->bus.phase == scsi_data_out ||
            scsi->bus.phase == scsi_message_out || scsi->bus.phase == scsi_message_in);
 
@@ -553,36 +576,35 @@ void phase_status(scsi_t *scsi, uint8_t status) {
     // STATUS is the end of every data phase, so the staging buffer is spent:
     // this function owns resetting it, and no caller should clear it again.
     //
-    // It matters because the buffer outlives the phase.  phase_free() does not
-    // touch it and phase_command() resets `size` but not `pos`, so whatever the
-    // last transfer left stands until the next phase_data_in() -- across BUS
+    // It matters because the buffer outlives the phase.  scsi_phase_free() does not
+    // touch it and scsi_phase_command() resets `size` but not `pos`, so whatever the
+    // last transfer left stands until the next scsi_phase_data_in() -- across BUS
     // FREE and the whole of the next command.  Nothing READS it there (every
     // buf.size test in the tree is gated on the phase being DATA IN first, and
-    // phase_data_in assigns all three rather than reading them), with one
+    // scsi_phase_data_in assigns all three rather than reading them), with one
     // exception: the checkpoint, which saves [0 .. pos + size) so an in-flight
     // transfer round-trips.  Parked in STATUS there is no transfer in flight,
     // and that span is dead payload -- measured at 518 bytes on the
     // machine-restart row, and up to 34 KB after a CD-ROM read the initiator
     // abandoned mid-block.
     //
-    // Abandoning one is ordinary, not an error path: the Mac CD driver arms a
-    // 2048-byte read, takes 512, and drives C/D+I/O in TCR to force STATUS --
-    // 10 times in the iici-cdrom-boot row.
+    // Not every data phase is drained by its consumer: the Mac CD driver arms
+    // a 2048-byte read, takes 512, and leaves SCSIComplete to bit-bucket the
+    // rest by programmed I/O before the target reaches STATUS.
     scsi->buf.size = 0;
     scsi->buf.max = 0;
     scsi->buf.pos = 0;
 
     // Entering STATUS is a wire event; what a controller makes of it is its
     // own business.  The 5380 latches end-of-DMA here and, coming out of DATA
-    // IN under DMA, deliberately withholds the interrupt -- reasoning that
-    // belongs with the chip and used to sit in this function, reading the
-    // chip's mode register to get it.
+    // IN under DMA, evaluates its interrupt after the target's turnaround --
+    // reasoning that belongs with the chip.
     scsi_5380_entered_status(scsi, was_data_in);
 }
 
 // Transition SCSI bus to message-in phase: COMMAND COMPLETE after STATUS, or
 // a byte of the target's reply to a MESSAGE OUT (the 5380's message session)
-void phase_message_in(scsi_t *scsi, uint8_t message) {
+void scsi_phase_message_in(scsi_t *scsi, uint8_t message) {
     assert(scsi->bus.phase == scsi_status || scsi->bus.phase == scsi_message_out || scsi->bus.phase == scsi_message_in);
 
     scsi->bus.phase = scsi_message_in;
@@ -684,14 +706,14 @@ void scsi_check_condition(scsi_t *scsi, uint8_t sense_key, uint8_t asc, uint8_t 
         LOG_ALERT("SCSI ID %d: MEDIUM ERROR returned to the guest (command %02x, ASC %02x/%02x)", scsi->bus.target,
                   scsi->cmd.opcode, asc, ascq);
     scsi_set_sense(scsi, scsi->bus.target, sense_key, asc, ascq);
-    phase_status(scsi, STATUS_CHECK_CONDITION);
+    scsi_phase_status(scsi, STATUS_CHECK_CONDITION);
 }
 
 // Does the block range [lba, lba + blocks) fit inside the medium?
 //
 // One answer for READ, WRITE and VERIFY on both CDB lengths, and for SEEK
 // through scsi_seek_lba_ok below.  WRITE had none at all:
-// its only guards were two assert()s in command_complete, and assert is
+// its only guards were two assert()s in scsi_command_complete, and assert is
 // compiled out by -DNDEBUG in the release wasm profile (Makefile:131), so an
 // out-of-range WRITE reached disk_write_data, which drops the unbacked tail --
 // and the SCSI layer then reported STATUS GOOD.  Silent data loss reported as
@@ -745,6 +767,15 @@ static bool scsi_seek_lba_ok(const scsi_t *scsi, int target, uint32_t lba) {
     return scsi_blocks_ok(scsi, target, lba, 1, NULL, NULL);
 }
 
+// Whether the decoded WRITE starts inside the synthesised prefix of a wrapped
+// bare volume (its partition map and driver): such a write could not
+// persist -- the prefix is rebuilt from the volume on every open -- so it is
+// refused as write-protected rather than accepted and silently lost.
+static bool write_hits_wrapper(scsi_t *scsi, int target) {
+    uint64_t pre = image_wrap_prefix_bytes(scsi->device_images[target]);
+    return pre && (uint64_t)scsi->cmd.lba * scsi->devices[target].block_size < pre;
+}
+
 // The shared tail of READ/WRITE(6) and READ/WRITE(10)/READ(12), once the
 // CDB is decoded into cmd.lba/cmd.tl: range check, staging buffer, the data
 // phase and, for a read, the medium copy.  `tag` ("" or "_10") only labels
@@ -761,11 +792,11 @@ static bool scsi_seek_lba_ok(const scsi_t *scsi, int target, uint32_t lba) {
 // reports the refused read as "Not enough memory is available".
 //
 // Grow the staging buffer instead, exactly as the 10-byte path
-// already does (see scsi_buf_ensure in phase_data_in/out).  Promote
+// already does (see scsi_buf_ensure in scsi_phase_data_in/out).  Promote
 // both operands before the multiply so an overflow can't slip past a
 // 32-bit-int host.
 // Validate the range BEFORE any phase change, for READ and WRITE alike.
-// phase_data_in/out call scsi_buf_ensure, which reallocs the staging
+// scsi_phase_data_in/out call scsi_buf_ensure, which reallocs the staging
 // buffer to the full requested size -- and the buffer never shrinks.
 // With the check second, a READ(10) of tl=0xFFFF against a 32 KB
 // medium was correctly refused with CHECK CONDITION and STILL left a
@@ -813,18 +844,18 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
         return;
     }
     if (write) {
-        phase_data_out(scsi, (int)byte_cnt);
+        scsi_phase_data_out(scsi, (int)byte_cnt);
         return;
     }
-    phase_data_in(scsi, (int)byte_cnt);
+    scsi_phase_data_in(scsi, (int)byte_cnt);
     // The range is already known to fit, so a short read is a backing-store
     // failure: report it as a MEDIUM ERROR, never as GOOD over stale bytes
     // (an assert() here was compiled out by -DNDEBUG in the release build).
     bool timed = log_event_on(&scsi_ev_data);
-    uint64_t t0 = timed ? host_now_ns() : 0;
+    uint64_t t0 = timed ? host_time_ns() : 0;
     size_t n = disk_read_data(scsi->device_images[target], byte_off, scsi->buf.data, byte_cnt);
     if (timed)
-        log_data(scsi, false, (uint32_t)n, host_now_ns() - t0);
+        log_data(scsi, false, (uint32_t)n, host_time_ns() - t0);
     if (n != byte_cnt) {
         LOG_OBJ(scsi->bus_object, 1, "SCSI READ%s: storage gave %zu of %zu bytes at offset %llu", tag, n, byte_cnt,
                 (unsigned long long)byte_off);
@@ -832,8 +863,219 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
     }
 }
 
+// ============================================================================
+// MODE SENSE
+// ============================================================================
+
+// A CHS geometry for the hard disk's physical-layout pages.  READ CAPACITY
+// stays authoritative for the addressable block count -- as on a real drive,
+// cylinders*heads*sectors is the platter geometry and lands at or just under
+// it -- so 63x16 is divided out and the cylinder count truncates.
+static void hd_geometry(scsi_t *scsi, int target, uint32_t *cylinders, uint32_t *heads, uint32_t *secs_per_track) {
+    uint32_t blocks = (uint32_t)(disk_size(scsi->device_images[target]) / scsi->devices[target].block_size);
+    *secs_per_track = 63;
+    *heads = 16;
+    *cylinders = blocks / (63u * 16u);
+    if (*cylinders == 0) { // a mechanism smaller than one cylinder
+        *cylinders = 1;
+        *heads = 1;
+        *secs_per_track = blocks > 0xFFFFu ? 0xFFFFu : blocks;
+    }
+}
+
+// Hard disk page 1 (Read-Write Error Recovery), SCSI-2 S8.3.3.6.  Apple's
+// drives answer it and HD SC Setup asks for it (MODE SENSE page 1, allocation
+// length 20) before it formats.  Without it the answer ended after the block
+// descriptor, short of the count the host's pseudo-DMA loop reads -- which only
+// completes on hardware whose DRQ outlives the data phase; the 5380's does not.
+// No changeable fields; the values are the drive's defaults: no automatic
+// reallocation, no early recovery flags, and a retry count for each direction.
+static int hd_page_01(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
+    memset(buf, 0, 12);
+    buf[0] = 0x01; // page code
+    buf[1] = 0x0A; // page length: 10 bytes follow
+    if (page_control != 1) {
+        buf[3] = 0x08; // read retry count
+        buf[8] = 0x08; // write retry count
+    }
+    return 12;
+}
+
+// Hard disk page 3 (Format Device), SCSI-2 S8.3.3.  Without it and page 4 a
+// host that asks for the physical parameters is handed an empty page area and
+// reads whatever its own buffer held -- MkLinux DR3's rz driver derived a
+// sector size from the leftovers of its previous INQUIRY (measured: 14384
+// bytes/sector off "DPES-31080").  A page with no changeable fields is still
+// RETURNED, with a zero body (CDU-541 S5.2.3.2: "The page descriptor ... will
+// always be returned even if none of parameters are changeable").
+static int hd_page_03(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    memset(buf, 0, 24);
+    buf[0] = 0x03; // page code
+    buf[1] = 0x16; // page length: 22 bytes follow
+    if (page_control != 1) {
+        uint32_t cylinders, heads, secs_per_track;
+        hd_geometry(scsi, target, &cylinders, &heads, &secs_per_track);
+        uint16_t blk_sz = scsi->devices[target].block_size;
+        buf[10] = (secs_per_track >> 8) & 0xFF; // sectors per track
+        buf[11] = secs_per_track & 0xFF;
+        // Bytes per physical sector.  SCSI-2 S8.3.3 makes this the PHYSICAL
+        // sector size, which on real hardware need not equal the logical block
+        // length; the images behind these devices have no physical geometry
+        // distinct from their logical one, so the two are reported the same.
+        buf[12] = (blk_sz >> 8) & 0xFF;
+        buf[13] = blk_sz & 0xFF;
+        buf[15] = 0x01; // interleave 1:1
+        buf[20] = 0x40; // HSEC: hard-sectored, the usual for a fixed disk
+    }
+    return 24;
+}
+
+// Hard disk page 4 (Rigid Disk Drive Geometry), SCSI-2 S8.3.4.
+static int hd_page_04(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    memset(buf, 0, 24);
+    buf[0] = 0x04; // page code
+    buf[1] = 0x16; // page length: 22 bytes follow
+    if (page_control != 1) {
+        uint32_t cylinders, heads, secs_per_track;
+        hd_geometry(scsi, target, &cylinders, &heads, &secs_per_track);
+        buf[2] = (cylinders >> 16) & 0xFF; // number of cylinders
+        buf[3] = (cylinders >> 8) & 0xFF;
+        buf[4] = cylinders & 0xFF;
+        buf[5] = (uint8_t)heads; // number of heads
+        buf[20] = 0x15; // medium rotation rate: 5400 rpm
+        buf[21] = 0x18;
+    }
+    return 24;
+}
+
+// Hard disk page $30: Apple's drive-identification string.  This -- not the
+// INQUIRY vendor/product ID -- is what Apple HD SC Setup and Drive Setup gate
+// on when deciding whether a mechanism is an Apple-shipped drive they are
+// willing to format.
+static int hd_page_30(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
+    static const char apple_id[] = "APPLE COMPUTER, INC.";
+    const int apple_id_len = (int)sizeof(apple_id) - 1; // no NUL on the wire
+    return scsi_build_apple_page_30(buf, page_control, apple_id, apple_id_len, apple_id_len);
+}
+
+// The hard disk's MODE SENSE pages, in the order page 3Fh returns them.
+static const scsi_mode_page_t hd_mode_pages[] = {
+    {0x01, false, hd_page_01},
+    {0x03, false, hd_page_03},
+    {0x04, false, hd_page_04},
+    {0x30, false, hd_page_30},
+    {0,    false, NULL      },
+};
+
+// MODE SENSE(6) or (10), for either device type: the mode parameter header,
+// the block descriptor, then the requested page from the device's table --
+// page 00h for none, 3Fh for all.  A page the device does not have is refused
+// with CHECK CONDITION, ILLEGAL REQUEST, INVALID FIELD IN CDB (SCSI-2 S8.2.10;
+// CDU-541 S5.2.3), never answered with an empty page area: a host told GOOD
+// parses whatever its own buffer held.  The response is bounded by the CDB's
+// allocation length (zero means zero).
+//
+// Page control (CDB byte 2 bits 7:6): 0 current, 1 changeable, 2 default,
+// 3 saved.  Each page builder answers PC=1 with its changeable mask; the block
+// descriptor's block length is the current one, the default one for PC=2/3,
+// and for PC=1 all ones where it can change (the CD-ROM, CDU-541 Table 5-4)
+// or zero where it cannot (the hard disk, whose MODE SELECT discards the
+// descriptor).
+void scsi_mode_sense(scsi_t *scsi, bool ten) {
+    int target = scsi->bus.target & 7;
+    bool is_cd = scsi->devices[target].type == scsi_dev_cdrom;
+    const scsi_mode_page_t *pages = is_cd ? scsi_cdrom_mode_pages : hd_mode_pages;
+    uint16_t alloc_len = ten ? RD_BE16(scsi->buf.data + 7) : scsi->buf.data[4];
+    uint8_t page_code = scsi->buf.data[2] & 0x3F;
+    int page_control = (scsi->buf.data[2] >> 6) & 0x03;
+    bool dbd = (scsi->buf.data[1] & 0x08) != 0; // disable block descriptors
+
+    uint8_t resp[SCSI_MODE_SENSE_MAX];
+    memset(resp, 0, sizeof(resp));
+    int pos = ten ? 8 : 4; // the mode parameter header
+
+    // The block descriptor.  The 10-byte form, which only the CD-ROM answers,
+    // carries none (its length field stays 0) and names the medium instead.
+    if (ten) {
+        resp[2] = 0x01; // medium type: 120 mm CD-ROM data disc
+    } else if (!dbd) {
+        uint16_t blk_sz = scsi->devices[target].block_size;
+        uint64_t blocks = scsi->device_images[target] ? disk_size(scsi->device_images[target]) / blk_sz : 0;
+        if (blocks > 0xFFFFFFu)
+            blocks = 0xFFFFFFu; // the count is 24 bits: saturate (SCSI-2 S8.2.10)
+        uint32_t blk_len = blk_sz;
+        if (page_control == 1)
+            blk_len = is_cd ? 0xFFFFFFu : 0; // every bit of a changeable field, or none
+        else if (page_control >= 2 && scsi->devices[target].default_block_size)
+            blk_len = scsi->devices[target].default_block_size;
+        resp[3] = 8; // block descriptor length
+        resp[pos + 0] = 0; // density code
+        resp[pos + 1] = (uint8_t)(blocks >> 16); // number of blocks
+        resp[pos + 2] = (uint8_t)(blocks >> 8);
+        resp[pos + 3] = (uint8_t)blocks;
+        resp[pos + 5] = (uint8_t)(blk_len >> 16); // block length
+        resp[pos + 6] = (uint8_t)(blk_len >> 8);
+        resp[pos + 7] = (uint8_t)blk_len;
+        pos += 8;
+    }
+
+    // The pages
+    if (page_code != 0x00) {
+        bool found = false;
+        for (const scsi_mode_page_t *p = pages; p->build; p++) {
+            if (p->ten_only && !ten)
+                continue;
+            if (page_code == 0x3F || page_code == p->code) {
+                pos += p->build(scsi, target, page_control, resp + pos);
+                found = true;
+            }
+        }
+        if (!found) {
+            LOG_OBJ(scsi->bus_object, 2, "MODE SENSE target=%d page $%02X not supported", target, page_code);
+            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
+            return;
+        }
+    }
+    GS_ASSERTF(pos <= (int)sizeof(resp), "MODE SENSE built %d bytes into a %zu-byte buffer", pos, sizeof(resp));
+
+    // The mode data length excludes itself
+    if (ten) {
+        resp[0] = (uint8_t)((pos - 2) >> 8);
+        resp[1] = (uint8_t)(pos - 2);
+    } else {
+        resp[0] = (uint8_t)(pos - 1);
+    }
+    scsi_data_in_copy(scsi, resp, pos, alloc_len);
+}
+
+// The logical block address and transfer length a READ/WRITE-shaped CDB
+// carries, by its group's layout: 6-byte (a 21-bit LBA in bytes 1-3, the
+// length in byte 4 -- raw, so 0 stays 0 here), 10-byte (LBA bytes 2-5, length
+// 7-8), 12-byte (LBA bytes 2-5, length 6-9).  Other sizes decode to 0, 0.
+static void cdb_decode(const uint8_t *c, uint32_t *lba, uint32_t *len) {
+    switch (scsi_cmd_size(c[0])) {
+    case 6:
+        *lba = ((uint32_t)(c[1] & 0x1F) << 16) | ((uint32_t)c[2] << 8) | c[3];
+        *len = c[4];
+        break;
+    case 10:
+        *lba = RD_BE32(c + 2);
+        *len = RD_BE16(c + 7);
+        break;
+    case 12:
+        *lba = RD_BE32(c + 2);
+        *len = RD_BE32(c + 6);
+        break;
+    default:
+        *lba = *len = 0;
+        break;
+    }
+}
+
 // Execute a SCSI command after receiving it from the initiator
-void run_cmd(scsi_t *scsi) {
+void scsi_run_cmd(scsi_t *scsi) {
     scsi->cmd.opcode = scsi->buf.data[0];
     // WRITE AND VERIFY(10) (SCSI-2 §9.2.22) is WRITE(10) plus a medium
     // verification that cannot fail against a disk image, and its CDB has
@@ -854,23 +1096,30 @@ void run_cmd(scsi_t *scsi) {
     if (log_event_on(&scsi_ev_cmd)) {
         // The address and length every READ/WRITE-shaped CDB has, by group
         const uint8_t *c = scsi->buf.data;
-        size_t len = cmd_size(c[0]);
-        uint32_t lba = 0, blocks = 0;
-        if (len == 6) {
-            lba = ((uint32_t)(c[1] & 0x1F) << 16) | ((uint32_t)c[2] << 8) | c[3];
-            blocks = c[4];
-            if (!blocks && (c[0] == CMD_READ || c[0] == CMD_WRITE))
-                blocks = 256;
-        } else if (len == 10) {
-            lba = ((uint32_t)c[2] << 24) | ((uint32_t)c[3] << 16) | ((uint32_t)c[4] << 8) | c[5];
-            blocks = ((uint32_t)c[7] << 8) | c[8];
-        } else if (len == 12) {
-            lba = ((uint32_t)c[2] << 24) | ((uint32_t)c[3] << 16) | ((uint32_t)c[4] << 8) | c[5];
-            blocks = ((uint32_t)c[6] << 24) | ((uint32_t)c[7] << 16) | ((uint32_t)c[8] << 8) | c[9];
-        }
+        size_t len = scsi_cmd_size(c[0]);
+        uint32_t lba, blocks;
+        cdb_decode(c, &lba, &blocks);
+        if (len == 6 && !blocks && (c[0] == CMD_READ || c[0] == CMD_WRITE))
+            blocks = 256;
         scsi->log.cmd_span = log_event_in(&scsi_ev_cmd, bay_object(scsi, target), scsi->log.op_span,
                                           (unsigned)(scsi->bus.initiator & 7), (unsigned)target, (unsigned)(c[1] >> 5),
                                           (unsigned)c[0], (unsigned)lba, (unsigned)blocks, (const void *)c, len);
+    }
+
+    // A logical unit other than 0.  Every device this model has is single-LUN,
+    // so a command naming another LUN in its CDB (byte 1 bits 7-5, groups 0-5)
+    // is refused with LOGICAL UNIT NOT SUPPORTED (SCSI-2 S7.5.3) before it can
+    // reach the LUN-0 device -- a prober walking LUNs with TEST UNIT READY or
+    // READ CAPACITY would otherwise see eight copies of each drive.  INQUIRY
+    // answers for the absent unit itself (peripheral qualifier 011b, below)
+    // and REQUEST SENSE is exempt, as S7.5.3 makes them.  The vendor groups
+    // (6 and 7) define byte 1 themselves and are left alone.
+    if ((scsi->buf.data[1] >> 5) != 0 && scsi->cmd.opcode < 0xC0 && scsi->cmd.opcode != CMD_INQUIRY &&
+        scsi->cmd.opcode != CMD_REQUEST_SENSE) {
+        LOG_OBJ(scsi->bus_object, 2, "SCSI op %02X to target=%d lun=%u -- logical unit not supported", scsi->cmd.opcode,
+                target, (unsigned)(scsi->buf.data[1] >> 5));
+        scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LUN_NOT_SUPPORTED, 0x00);
+        return;
     }
 
     // Pending UNIT ATTENTION, reported on the first command that is not exempt.
@@ -944,14 +1193,14 @@ void run_cmd(scsi_t *scsi) {
         if (!scsi_device_medium_present(scsi, (unsigned)target)) {
             scsi_check_no_medium(scsi, target);
         } else {
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         }
         break;
 
     case CMD_REZERO_UNIT:
         LOG_OBJ(scsi->bus_object, 4, "command: REZERO UNIT");
         // Seek to block 0 — no-op in emulation
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_REQUEST_SENSE:
@@ -966,8 +1215,10 @@ void run_cmd(scsi_t *scsi) {
         LOG_OBJ(scsi->bus_object, 4, "command: FORMAT UNIT target=%d fmtdata=%d byte1=%02X", target, fmtdata,
                 scsi->buf.data[1]);
 
-        // Reject FORMAT on read-only devices
-        if (scsi->devices[target].read_only) {
+        // Reject FORMAT on read-only devices, and on a wrapped bare volume
+        // (its partition map and driver are synthesised: nothing a format
+        // writes there could persist)
+        if (scsi->devices[target].read_only || image_wrap_prefix_bytes(scsi->device_images[target]) > 0) {
             scsi_check_condition(scsi, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00);
             break;
         }
@@ -977,7 +1228,7 @@ void run_cmd(scsi_t *scsi) {
             // This is the mandatory form, and the only one anything in the
             // corpus sends: both Apple HD SC Setup versions issue exactly one
             // FORMAT UNIT per format, `04 00 00 00 01 00`.
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
         // FmtData set: "format data is supplied during the DATA OUT phase".
@@ -985,13 +1236,13 @@ void run_cmd(scsi_t *scsi) {
         // defect list header, whose last two bytes are the length of the
         // descriptors that follow -- so it asks for the header first and keeps
         // REQ'ing for the rest of the SAME phase afterwards.  That is what
-        // command_complete does below.
+        // scsi_command_complete does below.
         //
         // CmpLst is not consulted, and there is nothing for it to do: it
         // chooses whether the initiator's list replaces the drive's grown
         // defect list or adds to it, and a disk image has neither a Glist nor
         // any defects to put in one.
-        phase_data_out(scsi, SCSI_FORMAT_DEFECT_HEADER);
+        scsi_phase_data_out(scsi, SCSI_FORMAT_DEFECT_HEADER);
         break;
     }
 
@@ -999,21 +1250,18 @@ void run_cmd(scsi_t *scsi) {
     case CMD_WRITE: {
 
         scsi->cmd.lun = scsi->buf.data[1] >> 5;
-        // 6-byte CDB LBA: 5 low bits of data[1] form bits [20:16], data[2..3]
-        // form bits [15:0]. Promote each byte to uint32_t before shifting so
-        // the result is unambiguous regardless of int width.
-        scsi->cmd.lba = (((uint32_t)scsi->buf.data[1] & 0x1F) << 16) | ((uint32_t)scsi->buf.data[2] << 8) |
-                        (uint32_t)scsi->buf.data[3];
-        // 6-byte CDB tl: 0 means 256 blocks (per SCSI-1). Compute (tl - 1) mod
-        // 256 + 1 to convert; mask after the subtract to keep it inside uint8.
-        scsi->cmd.tl = (uint16_t)((((uint16_t)scsi->buf.data[4] - 1) & 0xFF) + 1);
+        uint32_t len6;
+        cdb_decode(scsi->buf.data, &scsi->cmd.lba, &len6);
+        // 6-byte CDB tl: 0 means 256 blocks (per SCSI-1)
+        scsi->cmd.tl = len6 ? len6 : 256u;
 
-        // FLAG/LINK and non-zero LUN aren't modeled. Decline with CHECK
-        // CONDITION rather than asserting — the guest may legitimately try.
-        if ((scsi->buf.data[5] & 0x3) != 0 || scsi->cmd.lun != 0) {
-            LOG_OBJ(scsi->bus_object, 1, "SCSI %s with FLAG/LINK or LUN!=0 (data[5]=0x%02X lun=%u) — declining",
-                    scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", scsi->buf.data[5], scsi->cmd.lun);
-            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_OPCODE, 0x00);
+        // FLAG/LINK aren't modeled (a non-zero LUN was refused above).
+        // Decline with CHECK CONDITION rather than asserting — the guest may
+        // legitimately try.
+        if ((scsi->buf.data[5] & 0x3) != 0) {
+            LOG_OBJ(scsi->bus_object, 1, "SCSI %s with FLAG/LINK (data[5]=0x%02X) — declining",
+                    scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", scsi->buf.data[5]);
+            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
             break;
         }
 
@@ -1023,8 +1271,9 @@ void run_cmd(scsi_t *scsi) {
                 scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
                 scsi->device_images[target] ? (unsigned long long)image_get_raw_size(scsi->device_images[target]) : 0);
 
-        // Reject writes on read-only devices (CD-ROM, etc.)
-        if (scsi->cmd.opcode == CMD_WRITE && scsi->devices[target].read_only) {
+        // Reject writes on read-only devices (CD-ROM, etc.), and into a
+        // wrapped bare volume's synthesised prefix
+        if (scsi->cmd.opcode == CMD_WRITE && (scsi->devices[target].read_only || write_hits_wrapper(scsi, target))) {
             scsi_check_condition(scsi, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00);
             break;
         }
@@ -1040,19 +1289,14 @@ void run_cmd(scsi_t *scsi) {
         // Promote each byte to uint32_t before shifting, as the 6-byte decode
         // above already does: data[2] promotes to `int`, and `<< 24` on
         // anything >= 0x80 overflows it, which is undefined.
-        scsi->cmd.lba = RD_BE32(scsi->buf.data + 2);
-        scsi->cmd.tl = RD_BE16(scsi->buf.data + 7);
-        if (scsi->cmd.opcode == CMD_READ_12) {
-            // READ(12), the group-5 read (SCSI-2; the read the Mac OS ATAPI
-            // CD-ROM driver issues, SFF-8020i): the same LBA, a 32-bit
-            // transfer length in bytes 6-9.  Past 65,535 blocks it is more
-            // than one transfer of the staging path can describe.
-            uint32_t tl = RD_BE32(scsi->buf.data + 6);
-            if (tl > 0xFFFFu) {
-                scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
-                break;
-            }
-            scsi->cmd.tl = tl;
+        cdb_decode(scsi->buf.data, &scsi->cmd.lba, &scsi->cmd.tl);
+        // READ(12), the group-5 read (SCSI-2; the read the Mac OS ATAPI
+        // CD-ROM driver issues, SFF-8020i), has the same LBA and a 32-bit
+        // transfer length in bytes 6-9.  Past 65,535 blocks it is more than
+        // one transfer of the staging path can describe.
+        if (scsi->cmd.tl > 0xFFFFu) {
+            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
+            break;
         }
 
         uint16_t blk_sz = scsi->devices[target].block_size;
@@ -1060,15 +1304,16 @@ void run_cmd(scsi_t *scsi) {
         LOG_OBJ(scsi->bus_object, 4, "SCSI %s(10) target=%d lba=%u tl=%u blk_sz=%u",
                 scsi->cmd.opcode == CMD_WRITE_10 ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz);
 
-        // Reject writes on read-only devices
-        if (scsi->cmd.opcode == CMD_WRITE_10 && scsi->devices[target].read_only) {
+        // Reject writes on read-only devices, and into a wrapped bare
+        // volume's synthesised prefix
+        if (scsi->cmd.opcode == CMD_WRITE_10 && (scsi->devices[target].read_only || write_hits_wrapper(scsi, target))) {
             scsi_check_condition(scsi, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00);
             break;
         }
 
         if (scsi->cmd.tl == 0) {
             // Transfer length 0: no data transfer, just return good status
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
 
@@ -1076,9 +1321,9 @@ void run_cmd(scsi_t *scsi) {
         // can move far more than the 256-block (BUF_LIMIT) staging buffer holds
         // — the Apple SCSI driver does exactly this writing the System file
         // during a System 7.1 install.  The staging buffer grows to fit (see
-        // scsi_buf_ensure in phase_data_in/out); no cap, no assert.  The
+        // scsi_buf_ensure in scsi_phase_data_in/out); no cap, no assert.  The
         // largest product that can reach the transfer is 65535 blocks x 2048
-        // bytes = 134,215,680, which fits the int that phase_data_in/out take;
+        // bytes = 134,215,680, which fits the int that scsi_phase_data_in/out take;
         // a block size of 32 KB or more would overflow it, so the transfer
         // casts from the checked size_t rather than recomputing the multiply.
         scsi_rw_transfer(scsi, target, scsi->cmd.opcode == CMD_WRITE_10, "_10");
@@ -1099,12 +1344,8 @@ void run_cmd(scsi_t *scsi) {
         // The two CDBs carry the address in different places: SEEK(6) packs it
         // into bytes 1-3 with only the low five bits of byte 1 (the rest is the
         // LUN), SEEK(10) gives it bytes 2-5 outright.
-        uint32_t lba;
-        if (scsi->cmd.opcode == CMD_SEEK_6)
-            lba = (((uint32_t)scsi->buf.data[1] & 0x1F) << 16) | ((uint32_t)scsi->buf.data[2] << 8) |
-                  (uint32_t)scsi->buf.data[3];
-        else
-            lba = RD_BE32(scsi->buf.data + 2);
+        uint32_t lba, unused;
+        cdb_decode(scsi->buf.data, &lba, &unused);
         scsi->cmd.lba = lba;
 
         LOG_OBJ(scsi->bus_object, 4, "command: SEEK(%d) target=%d lba=%u", scsi->cmd.opcode == CMD_SEEK_6 ? 6 : 10,
@@ -1116,7 +1357,7 @@ void run_cmd(scsi_t *scsi) {
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0x00);
             break;
         }
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         break;
     }
 
@@ -1277,9 +1518,9 @@ void run_cmd(scsi_t *scsi) {
         // no data phase — A/UX's HD driver issues this as a no-op probe.
         int param_len = scsi->buf.data[4];
         if (param_len == 0)
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         else
-            phase_data_out(scsi, param_len);
+            scsi_phase_data_out(scsi, param_len);
         break;
     }
 
@@ -1292,9 +1533,9 @@ void run_cmd(scsi_t *scsi) {
         int param_len = RD_BE16(scsi->buf.data + 3);
         LOG_OBJ(scsi->bus_object, 4, "command: SEND DIAGNOSTIC (len=%d)", param_len);
         if (param_len == 0)
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         else
-            phase_data_out(scsi, param_len);
+            scsi_phase_data_out(scsi, param_len);
         break;
     }
 
@@ -1302,188 +1543,27 @@ void run_cmd(scsi_t *scsi) {
         // MODE SENSE(10): the form an ATAPI host uses.  Only the CD-ROM
         // model answers it; a hard disk here is a SCSI-1-era drive.
         if (scsi->devices[target].type == scsi_dev_cdrom)
-            scsi_cdrom_mode_sense_10(scsi);
+            scsi_mode_sense(scsi, true);
         else
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_OPCODE, 0x00);
         break;
 
-    case CMD_MODE_SENSE: {
-        // MODE SENSE(6): dispatch based on device type
-        if (scsi->devices[target].type == scsi_dev_cdrom) {
-            scsi_cdrom_mode_sense(scsi);
-        } else {
-            // HD MODE SENSE(6): CDB byte 2 bits 5:0 = page code, byte 4 =
-            // allocation length.  Build the full response in a scratch buffer,
-            // then transfer only as much as the initiator asked for — SCSI-2
-            // §8.2.10 requires the target to send the lesser of the two, and
-            // Apple's formatters do issue short allocation lengths when they
-            // only want the header.
-            uint8_t page_code = scsi->buf.data[2] & 0x3F;
-            // CDB byte 2 bits 7:6 are the page control field, which this path
-            // used to mask off and never read -- so PC=1, "changeable values",
-            // answered with the current ones, telling the host every field was
-            // modifiable.
-            //
-            // Nothing in a hard disk's pages here is changeable, and neither is
-            // its block size: unlike the CD-ROM's, this device's MODE SELECT
-            // accepts the parameter list and discards it.  So the four controls
-            // collapse to two answers -- the values, or an all-zero changeable
-            // mask -- and PC=2 and PC=3 give the values, because current,
-            // default and saved are the same thing on a drive nothing changes.
-            //
-            // PC=3 is answered, not refused.  The drive this emulates says so:
-            // Sony CDU-541 manual Table 5-5 maps page control "1 1" to "Default
-            // Values", and X3.131-1986 has no page control field at all to
-            // appeal to instead.
-            int page_control = (scsi->buf.data[2] >> 6) & 0x03;
-            bool changeable = (page_control == 1);
-            int alloc_len = scsi->buf.data[4];
-            // Ask the device, the way READ CAPACITY and the CD-ROM's own MODE
-            // SENSE both do.  This path used to divide by a literal 512 and
-            // report a literal 512, so a drive whose block_size was anything
-            // else would have had two commands describing it differently --
-            // and a host that believes the wrong one addresses the wrong
-            // blocks.  512 is the only value an HD can currently hold (every
-            // creation path passes it, and the HD's MODE SELECT discards the
-            // block descriptor rather than acting on it, unlike the CD-ROM's),
-            // so this changes nothing today; it stops the two from being able
-            // to disagree.
-            uint16_t blk_sz = scsi->devices[target].block_size;
-            uint32_t blocks = (uint32_t)(disk_size(scsi->device_images[target]) / blk_sz);
-
-            // Vendor-specific page 0x30 carries Apple's drive-identification
-            // string.  This — not the INQUIRY vendor/product ID — is what
-            // Apple HD SC Setup and Drive Setup gate on when deciding whether
-            // a mechanism is an Apple-shipped drive they are willing to format.
-            static const char apple_id[] = "APPLE COMPUTER, INC.";
-            const int apple_id_len = (int)sizeof(apple_id) - 1; // no NUL on the wire
-
-            // All pages: 4 + 8 + 12 (page 1) + 24 + 24 + 22 (page $30) = 94.
-            uint8_t resp[128];
-            memset(resp, 0, sizeof(resp));
-            int total = 4 + 8; // mode parameter header + one block descriptor
-            resp[3] = 8; // block descriptor length
-            // Block descriptor: number of blocks, then the block length.  The
-            // count and the length have to come from the same source -- change
-            // one without the other and the drive reports a size it does not
-            // have.
-            resp[5] = (blocks >> 16) & 0xFF;
-            resp[6] = (blocks >> 8) & 0xFF;
-            resp[7] = blocks & 0xFF;
-            // ...or an all-zero changeable mask: this drive's block size
-            // cannot be changed, so no bit of the field is set.  (The CD-ROM
-            // answers FF FF FF here, because on that drive it can.)
-            uint32_t rep_blk = changeable ? 0u : blk_sz;
-            resp[9] = (rep_blk >> 16) & 0xFF;
-            resp[10] = (rep_blk >> 8) & 0xFF;
-            resp[11] = rep_blk & 0xFF;
-
-            // A CHS geometry for the physical-layout pages.  READ CAPACITY
-            // stays authoritative for the addressable block count — as on a
-            // real drive, cylinders*heads*sectors is the platter geometry and
-            // lands at or just under it — so 63x16 is divided out and the
-            // cylinder count truncates.
-            uint32_t secs_per_track = 63, heads = 16;
-            uint32_t cylinders = blocks / (secs_per_track * heads);
-            if (cylinders == 0) { // a mechanism smaller than one cylinder
-                cylinders = 1;
-                heads = 1;
-                secs_per_track = blocks > 0xFFFFu ? 0xFFFFu : blocks;
-            }
-
-            // Page 3 (Format Device) and page 4 (Rigid Disk Drive Geometry),
-            // SCSI-2 §8.3.3/§8.3.4.  Without them a host that asks for the
-            // physical parameters is handed a GOOD status and an empty page
-            // area, and reads whatever its own buffer held — MkLinux DR3's rz
-            // driver does exactly that and derives a sector size from the
-            // leftovers of its previous INQUIRY (measured: 14384 bytes/sector
-            // off "DPES-31080"), which makes every later block access wrong.
-            // Page 1 (Read-Write Error Recovery), SCSI-2 S8.3.3.6.  Apple's
-            // drives answer it and HD SC Setup asks for it (MODE SENSE page 1,
-            // allocation length 20) before it formats.  Without it the answer
-            // ended after the block descriptor, short of the count the host's
-            // pseudo-DMA loop reads -- which only completes on hardware whose
-            // DRQ outlives the data phase; the 5380's does not.
-            if (page_code == 0x01 || page_code == 0x3F) {
-                resp[total] = 0x01; // page code
-                resp[total + 1] = 0x0A; // page length: 10 bytes follow
-                // No changeable fields; the values are the drive's defaults:
-                // no automatic reallocation, no early recovery flags, and a
-                // retry count for each direction.
-                if (!changeable) {
-                    resp[total + 3] = 0x08; // read retry count
-                    resp[total + 8] = 0x08; // write retry count
-                }
-                total += 12;
-            }
-            if (page_code == 0x03 || page_code == 0x3F) {
-                resp[total] = 0x03; // page code
-                resp[total + 1] = 0x16; // page length: 22 bytes follow
-                // A page with no changeable fields is still RETURNED, with a
-                // zero body -- CDU-541 S5.2.3.2: "The page descriptor ... will
-                // always be returned even if none of parameters are changeable
-                // within the page."  resp is already zeroed, so PC=1 simply
-                // skips the value writes.
-                if (!changeable) {
-                    resp[total + 10] = (secs_per_track >> 8) & 0xFF; // sectors per track
-                    resp[total + 11] = secs_per_track & 0xFF;
-                    // Bytes per physical sector.  SCSI-2 S8.3.3 makes this the
-                    // PHYSICAL sector size, which on real hardware need not equal
-                    // the logical block length in the block descriptor above -- a
-                    // 512-byte-logical drive may have 2048-byte physical sectors.
-                    // The images behind these devices have no physical geometry
-                    // distinct from their logical one, so the two are reported the
-                    // same; that is a property of what we are modelling, not an
-                    // assumption that they are always equal.
-                    resp[total + 12] = (blk_sz >> 8) & 0xFF;
-                    resp[total + 13] = blk_sz & 0xFF;
-                    resp[total + 15] = 0x01; // interleave 1:1
-                    resp[total + 20] = 0x40; // HSEC: hard-sectored, the usual for a fixed disk
-                }
-                total += 24;
-            }
-            if (page_code == 0x04 || page_code == 0x3F) {
-                resp[total] = 0x04; // page code
-                resp[total + 1] = 0x16; // page length: 22 bytes follow
-                if (!changeable) {
-                    resp[total + 2] = (cylinders >> 16) & 0xFF; // number of cylinders
-                    resp[total + 3] = (cylinders >> 8) & 0xFF;
-                    resp[total + 4] = cylinders & 0xFF;
-                    resp[total + 5] = (uint8_t)heads; // number of heads
-                    resp[total + 20] = 0x15; // medium rotation rate: 5400 rpm
-                    resp[total + 21] = 0x18;
-                }
-                total += 24;
-            }
-            if (page_code == 0x30 || page_code == 0x3F) {
-                // This emitter has always honoured the page control field; it
-                // was the only page here that did, and it was being handed a
-                // hard-coded 0 because the CDB mask above dropped bits 7:6.
-                // Now that they are read, pass them.
-                total += scsi_build_apple_page_30(resp + total, page_control, apple_id, apple_id_len, apple_id_len);
-            }
-            resp[0] = (uint8_t)(total - 1); // mode data length excludes itself
-
-            // Allocation length 0 is legal and means "no data".  This path
-            // always had it right; it now shares the helper with everything
-            // else that carries an allocation length.
-            scsi_data_in_copy(scsi, resp, total, alloc_len);
-        }
+    case CMD_MODE_SENSE:
+        scsi_mode_sense(scsi, false);
         break;
-    }
 
     case CMD_START_STOP_UNIT:
         if (scsi->devices[target].type == scsi_dev_cdrom)
             scsi_cdrom_start_stop_unit(scsi);
         else
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_PREVENT_ALLOW:
         if (scsi->devices[target].type == scsi_dev_cdrom)
             scsi_cdrom_prevent_allow(scsi);
         else
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_READ_CAPACITY: {
@@ -1506,7 +1586,7 @@ void run_cmd(scsi_t *scsi) {
         uint16_t blk_sz = scsi->devices[target].block_size;
         uint64_t sz = disk_size(image) / blk_sz;
 
-        phase_data_in(scsi, 8);
+        scsi_phase_data_in(scsi, 8);
         // The data is the address of the LAST block, so a block count has to
         // lose one -- and an unsigned zero that loses one is 0xFFFFFFFF, four
         // billion blocks of disk that is not there, reported with GOOD.
@@ -1536,8 +1616,7 @@ void run_cmd(scsi_t *scsi) {
         // row, 512 blocks at a time -- and the last one ends on the medium's
         // final block, so the bound below has to admit lba + len == capacity
         // exactly.
-        scsi->cmd.lba = RD_BE32(scsi->buf.data + 2);
-        scsi->cmd.tl = RD_BE16(scsi->buf.data + 7);
+        cdb_decode(scsi->buf.data, &scsi->cmd.lba, &scsi->cmd.tl);
         bool bytchk = (scsi->buf.data[1] & 0x02) != 0; // byte 1 bit 1, in both ANSI texts
         uint16_t blk_sz = scsi->devices[target].block_size;
 
@@ -1552,7 +1631,7 @@ void run_cmd(scsi_t *scsi) {
             // the drive still seeks to the address, so a strict reading would
             // check it, but one command in this file disagreeing with its
             // neighbour about what a zero length means is the worse outcome.
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
 
@@ -1584,7 +1663,7 @@ void run_cmd(scsi_t *scsi) {
                 scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR, 0x00);
                 break;
             }
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
 
@@ -1592,12 +1671,12 @@ void run_cmd(scsi_t *scsi) {
         // medium and the data transferred from the initiator" -- so the
         // initiator is about to send the blocks, and a target that goes
         // straight to STATUS is not the target it was promised.  The compare
-        // happens in command_complete once they have all arrived.
+        // happens in scsi_command_complete once they have all arrived.
         if (!scsi_buf_ensure(scsi, byte_cnt)) {
             scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_NO_ASC, 0x00);
             break;
         }
-        phase_data_out(scsi, (int)byte_cnt);
+        scsi_phase_data_out(scsi, (int)byte_cnt);
         break;
     }
 
@@ -1609,7 +1688,7 @@ void run_cmd(scsi_t *scsi) {
         // errno EINVAL, an unusable hdisk — when the reservation does not
         // take.
         LOG_OBJ(scsi->bus_object, 4, "command: %s", scsi->cmd.opcode == CMD_RESERVE ? "RESERVE" : "RELEASE");
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_READ_TOC:
@@ -1669,7 +1748,7 @@ void run_cmd(scsi_t *scsi) {
 }
 
 // Finalize a SCSI command after data transfer is complete
-void command_complete(scsi_t *scsi) {
+void scsi_command_complete(scsi_t *scsi) {
     int target = scsi->bus.target & 7;
     uint16_t blk_sz = scsi->devices[target].block_size;
 
@@ -1677,7 +1756,7 @@ void command_complete(scsi_t *scsi) {
 
     case CMD_WRITE:
     case CMD_WRITE_10: {
-        // run_cmd already refused an out-of-range range at CDB decode; this is
+        // scsi_run_cmd already refused an out-of-range range at CDB decode; this is
         // the check for a data phase that did not deliver what was asked for.
         // Both used to be assert()s, which -DNDEBUG removes from the release
         // wasm build -- so the failure they were meant to catch became a silent
@@ -1695,10 +1774,10 @@ void command_complete(scsi_t *scsi) {
         // And report a short write rather than discarding the count: an
         // in-bounds backing-store failure is a MEDIUM ERROR, not success.
         bool timed = log_event_on(&scsi_ev_data);
-        uint64_t t0 = timed ? host_now_ns() : 0;
+        uint64_t t0 = timed ? host_time_ns() : 0;
         size_t wrote = disk_write_data(scsi->device_images[target], byte_off, scsi->buf.data, byte_cnt);
         if (timed)
-            log_data(scsi, true, (uint32_t)wrote, host_now_ns() - t0);
+            log_data(scsi, true, (uint32_t)wrote, host_time_ns() - t0);
         if (wrote != byte_cnt) {
             LOG_OBJ(scsi->bus_object, 1, "SCSI WRITE: storage took %zu of %zu bytes at offset %llu", wrote, byte_cnt,
                     (unsigned long long)byte_off);
@@ -1776,7 +1855,7 @@ void command_complete(scsi_t *scsi) {
         // Everything the initiator had to say has been heard, and the list is
         // discarded: the defects it names are locations on a physical platter,
         // and an image has none to map out.  Accepting it and formatting
-        // anyway is what a drive with a clean medium does.  phase_status()
+        // anyway is what a drive with a clean medium does.  scsi_phase_status()
         // resets the staging buffer on the way out.
     } break;
 
@@ -1784,7 +1863,7 @@ void command_complete(scsi_t *scsi) {
         // Process MODE SELECT data for CD-ROM (block size switching, etc.)
         if (scsi->devices[target].type == scsi_dev_cdrom) {
             scsi_cdrom_mode_select(scsi);
-            return; // scsi_cdrom_mode_select calls phase_status itself
+            return; // scsi_cdrom_mode_select calls scsi_phase_status itself
         }
         // A hard disk here.  The parameter list is discarded -- with PF=0 that
         // is what it is, "all parameters after the block descriptors are
@@ -1819,7 +1898,7 @@ void command_complete(scsi_t *scsi) {
         break;
     }
 
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 // Add a SCSI device to the bus at the specified SCSI ID
@@ -1906,30 +1985,31 @@ void scsi_bus_register_events(scsi_t *bus) {
 // Reservations (2) need nothing: RESERVE and RELEASE are modelled as always
 // succeeding because a single initiator can never conflict, so there is no
 // reservation state to release.  That is an absence, not an omission.
+void scsi_bus_device_reset(scsi_t *bus, int target) {
+    if (!bus || target < 0 || target > 7 || bus->devices[target].type == scsi_dev_none)
+        return;
+    // Operating modes back to their defaults.
+    bus->devices[target].prevent_removal = false;
+    if (bus->devices[target].default_block_size)
+        bus->devices[target].block_size = bus->devices[target].default_block_size;
+    // S6.1.3: the reset itself raises a unit attention, reported to the first
+    // command that is not exempt.
+    bus->devices[target].unit_attention = true;
+    scsi_set_sense(bus, target, SENSE_UNIT_ATTENTION, ASC_POWER_ON_OR_RESET, 0x00);
+}
+
 void scsi_bus_reset(scsi_t *bus, const char *cause) {
     if (!bus)
         return;
 
     // (1) Whatever was in flight is abandoned, and the wire goes free.
     scsi_bus_cancel_select_timeout(bus);
-    phase_free(bus);
+    scsi_phase_free(bus);
     bus->buf.size = bus->buf.max = 0;
     bus->buf.pos = 0;
 
-    for (int i = 0; i < 8; i++) {
-        if (bus->devices[i].type == scsi_dev_none)
-            continue;
-
-        // (3) Operating modes back to their defaults.
-        bus->devices[i].prevent_removal = false;
-        if (bus->devices[i].default_block_size)
-            bus->devices[i].block_size = bus->devices[i].default_block_size;
-
-        // S6.1.3: the reset itself raises a unit attention on every target,
-        // reported to the first command that is not exempt.
-        bus->devices[i].unit_attention = true;
-        scsi_set_sense(bus, i, SENSE_UNIT_ATTENTION, ASC_POWER_ON_OR_RESET, 0x00);
-    }
+    for (int i = 0; i < 8; i++)
+        scsi_bus_device_reset(bus, i);
     // A command in flight is abandoned: its span stays open (it never
     // completed), and the next one starts afresh
     bus->log.cmd_span = 0;
@@ -2016,7 +2096,7 @@ void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, con
     // (caddy inserted)" is the code it reports.  SCSI-2 gives a tray drive the
     // same code, 28h/00h NOT READY TO READY TRANSITION (X3.131-1994 table 71),
     // so it is the same for every drive family.  Stage it here, where the cause
-    // is known, so the UNIT ATTENTION gate in run_cmd can simply report what is
+    // is known, so the UNIT ATTENTION gate in scsi_run_cmd can simply report what is
     // pending instead of guessing.
     if (type == scsi_dev_cdrom && image != NULL) {
         scsi->devices[scsi_id].unit_attention = true;
@@ -2035,7 +2115,7 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
         return false;
     if (scsi->buf.size == 0)
         return false;
-    *out = next_byte(scsi); // decrements buf.size
+    *out = scsi_next_byte(scsi); // decrements buf.size
     // REQ/ACK handshake (MR_DMA pop path only).  A real SCSI target in
     // DATA IN asserts /REQ whenever it has another byte ready for the
     // initiator: after each byte is ACK'd /REQ drops briefly and then
@@ -2054,7 +2134,7 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
     // driver aborts the transfer with only the first segment delivered,
     // and the rest of a multi-page read is left as stale RAM — the source
     // of the residual "bad block" garbage on large (>1 segment) reads.
-    if (scsi_5380_dma_mode(scsi)) {
+    if (scsi_get_mr_dma(scsi)) {
         if (scsi->buf.size > 0)
             scsi->bus.req = true;
         else
@@ -2074,9 +2154,9 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
     // reload → chunks naturally concatenate at advancing physical
     // addresses).  Only fires on the bus-master DMA pop path; the
     // CPU's PIO/pseudo-DMA reads of $060 go through read_uint8
-    // case ODR (which calls next_byte directly) and are unaffected.
+    // case ODR (which calls scsi_next_byte directly) and are unaffected.
     if (scsi->buf.size == 0)
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
     return true;
 }
 
@@ -2090,7 +2170,7 @@ bool scsi_peek_data_in_byte(const scsi_t *scsi, size_t index, uint8_t *out) {
 // Take one DATA OUT / COMMAND byte onto the bus.
 //
 // This is the wire's half: stage the byte, and when the phase's expected count
-// is reached, dispatch -- run_cmd for a complete CDB, command_complete for a
+// is reached, dispatch -- scsi_run_cmd for a complete CDB, scsi_command_complete for a
 // complete payload.  No chip is involved.
 void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value) {
     if (!scsi)
@@ -2115,10 +2195,10 @@ void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value) {
     scsi->buf.data[scsi->buf.size++] = value;
 
     if (scsi->bus.phase == scsi_command) {
-        if (scsi->buf.size == cmd_size(scsi->buf.data[0]))
-            run_cmd(scsi);
+        if (scsi->buf.size == scsi_cmd_size(scsi->buf.data[0]))
+            scsi_run_cmd(scsi);
     } else if (scsi->buf.size == scsi->buf.max) {
-        command_complete(scsi);
+        scsi_command_complete(scsi);
     }
 }
 
@@ -2155,26 +2235,26 @@ bool scsi_external_select(scsi_t *scsi, int target) {
         return false;
     }
     if (scsi->bus.phase != scsi_bus_free)
-        phase_free(scsi); // a stuck prior transaction never blocks a select
+        scsi_phase_free(scsi); // a stuck prior transaction never blocks a select
     scsi->bus.initiator = 7; // Macintosh host ID
     scsi->bus.target = target;
-    phase_arbitration(scsi);
-    phase_selection(scsi);
-    phase_command(scsi);
+    scsi_phase_arbitration(scsi);
+    scsi_phase_selection(scsi);
+    scsi_phase_command(scsi);
     return true;
 }
 
 void scsi_external_data_in_complete(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_data_in || scsi->buf.size != 0)
         return;
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 int scsi_external_status_byte(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_status)
         return -1;
     int status = scsi->bus.data;
-    phase_message_in(scsi, 0x00); // COMMAND COMPLETE
+    scsi_phase_message_in(scsi, 0x00); // COMMAND COMPLETE
     return status;
 }
 
@@ -2187,7 +2267,15 @@ int scsi_external_message_byte(scsi_t *scsi) {
 void scsi_external_release(scsi_t *scsi) {
     if (!scsi)
         return;
-    phase_free(scsi);
+    scsi_phase_free(scsi);
+}
+
+void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, uint8_t ascq) {
+    if (!scsi)
+        return;
+    scsi->buf.size = scsi->buf.max = scsi->buf.pos = 0;
+    scsi_phase_free(scsi);
+    scsi_set_sense(scsi, target, key, asc, ascq);
 }
 
 // Eject the medium currently in the SCSI device at `id` (0..6).  Mirrors
@@ -2233,7 +2321,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // four causes -- power-on, reset, *insertion* of a caddy with successful TOC
     // recovery, and MODE SELECT from another initiator -- and its UNIT ATTENTION
     // table has no code for removal.  An empty bay is a persistent NOT READY
-    // state instead, handled in run_cmd for as long as it lasts.  That lifetime
+    // state instead, handled in scsi_run_cmd for as long as it lasts.  That lifetime
     // is the point: a UNIT ATTENTION is a one-shot cleared by the first CHECK
     // CONDITION, so a guest that ejected, took one error and retried used to
     // find the second command succeeding against an empty drive.

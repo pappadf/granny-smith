@@ -2,10 +2,14 @@
 // Copyright (c) pappadf
 
 // fpu_transc.c
-// Motorola 68882 FPU transcendental functions. An attempt to implement the
-// exact algorithms from the Motorola FPSP (Floating Point Software Package),
-// but in this case using the soft-float unpacked arithmetic from fpu.c.
-// This should in theory (hopefully) produce bit-identical results to the 68882 hardware.
+// FPU transcendental functions: the algorithms of the Motorola FPSP (the
+// 68040's Floating Point Software Package), step for step, on the soft-float
+// unpacked arithmetic from fpu.c.  The results are FPSP-equivalent, within
+// its error bounds; a 68881/68882 computes these in microcode with other
+// algorithms, so they are not bit-identical to that hardware (881UM: its
+// FTENTOX #1 is not exactly 10.0; this file's is).  One exception to the
+// FPSP port: FTAN divides the sine and cosine polynomials of one shared
+// reduction instead of the FPSP's rational approximation.
 
 #include "fpu.h"
 
@@ -231,6 +235,22 @@ static inline bool fpu_nan1(fpu_state_t *fpu, fpu_unpacked_t src, fpu_unpacked_t
     return true;
 }
 
+// The default quiet NaN an operand error delivers
+#define FPU_UNPACKED_QNAN ((fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0})
+
+// Stand-ins for a result that is certain to overflow or underflow; fpu_pack
+// rounds them to the final result in the user's mode and precision and
+// raises OVFL or UNFL. An overflow also sets INEX2: the FPSP's t_ovfl sets
+// OVFL and INEX2 together, and every overflowing transcendental intermediate
+// is inexact.
+static fpu_unpacked_t fpsp_overflow(fpu_state_t *fpu, bool sign) {
+    fpu->fpsr |= FPEXC_INEX2;
+    return (fpu_unpacked_t){sign, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+}
+static fpu_unpacked_t fpsp_underflow(void) {
+    return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+}
+
 // FPSP compact form of a finite, normalized, non-zero value.  Denormals
 // (unbiased exponent below the format's minimum) clamp to biased exponent 0,
 // so they fall into the callers' "tiny" paths instead of wrapping around to
@@ -347,7 +367,7 @@ fpu_unpacked_t fpu_op_logn(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
     // Negative: operand error → NaN
     if (src.sign) {
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // +Infinity: return +infinity
@@ -385,17 +405,11 @@ fpu_unpacked_t fpu_op_logn(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         result = lognear1_poly(fpu, fp1);
     } else {
         // ---- LOGMAIN path ----
-        // K = biased_exp - 0x3FFF + adjk
-        // For normals: adjk = 0. For denormals: FPSP uses biased_exp=0,
-        // and fpu_unpack already normalized the mantissa and adjusted exponent.
-        // K(FPSP) = biased_exp - 16383 + adjk. With our unpacked exponent:
-        //   normals:  k = src.exponent  (same as biased - 16383)
-        //   denormals: k = src.exponent - 1  (FPSP uses 0-16383, not 1-16383)
-        int32_t k;
-        if (biased_exp == 0)
-            k = src.exponent - 1; // FPSP convention for denormals
-        else
-            k = src.exponent;
+        // K = biased_exp - 0x3FFF + adjk, where adjk is minus the shift that
+        // normalises a denormal. fpu_unpack already gives an exponent-field-0
+        // operand the exponent -16383 and normalises its mantissa, so K is the
+        // unpacked exponent for normals and denormals alike.
+        int32_t k = src.exponent;
 
         // Y = mantissa with exponent = 0 (biased 0x3FFF → unbiased 0)
         fpu_unpacked_t y = {false, 0, src.mantissa_hi, src.mantissa_lo};
@@ -468,8 +482,10 @@ static const uint32_t INV_L2_DATA[3] = {0x3FFF0000, 0xB8AA3B29, 0x5C17F0BC};
 fpu_unpacked_t fpu_op_log2(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t raw) {
     // Power-of-2 shortcut: if mantissa is exactly 0x8000000000000000 and
     // biased exponent is normal, return (biased_exp - 16383) as integer
+    // (Positive operands only: the log of a negative power of two is an
+    // operand error, which the general path below produces.)
     uint16_t biased_exp = fp80_exp(raw);
-    if (biased_exp != 0 && biased_exp != 0x7FFF && raw.mantissa == 0x8000000000000000ULL) {
+    if (!fp80_sign(raw) && biased_exp != 0 && biased_exp != 0x7FFF && raw.mantissa == 0x8000000000000000ULL) {
         int32_t k = (int32_t)biased_exp - 0x3FFF;
         fpu_unpacked_t result;
         if (k == 0) {
@@ -523,7 +539,7 @@ fpu_unpacked_t fpu_op_lognp1(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     // -Infinity: log(1+(-inf)) → OPERR
     if (src.exponent == FPU_EXP_INF && src.sign) {
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // +Infinity: log(1+inf) = +inf
@@ -532,7 +548,7 @@ fpu_unpacked_t fpu_op_lognp1(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
 
     // Tiny: |X| <= LTHOLD (2^-102) → log(1+X) ≈ X with INEX2
     // Covers denormals (very negative exponent); zero is exact (no INEX2)
-    if (src.exponent < -102) {
+    if (src.exponent < -102 || (src.exponent == -102 && src.mantissa_hi == 0x8000000000000000ULL && !src.mantissa_lo)) {
         if (src.exponent != FPU_EXP_ZERO)
             fpu->fpsr |= FPEXC_INEX2;
         return src;
@@ -559,7 +575,7 @@ fpu_unpacked_t fpu_op_lognp1(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
         // 1+Z < 0 → OPERR
         fpu->fpcr = saved_fpcr;
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // Build compact form of Y = round(1+Z)
@@ -776,11 +792,10 @@ fpu_unpacked_t fpu_op_etox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         fpu->fpcr = saved_fpcr;
         if (src.sign) {
             // e^(large negative) → extreme underflow; let fpu_pack round
-            return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+            return fpsp_underflow();
         } else {
             // e^(large positive) → overflow; let fpu_pack apply rounding
-            fpu->fpsr |= FPEXC_INEX2;
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
     }
 
@@ -888,10 +903,16 @@ fpu_unpacked_t fpu_op_etoxm1(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     uint32_t compact = fpu_compact(src);
     uint32_t bexp = compact >> 16;
 
-    // Tiny: |X| < 2^(-65), exp(X)-1 ≈ X
+    // Tiny: |X| < 2^(-65), exp(X)-1 ≈ X.  The FPSP (EM1TINY) adds -2^-16382
+    // in the user's rounding mode, so a directed mode rounds X away from
+    // itself (RZ/RM of a positive X give its predecessor): return the exact
+    // sum and let fpu_pack round it under the user's FPCR.
+    // (A denormal X takes the FPSP's setoxm1d path instead: X itself.)
     if (bexp < 0x3FBE) {
         fpu->fpsr |= FPEXC_INEX2;
-        return src;
+        if (fp80_exp(raw) == 0)
+            return src;
+        return fpu_op_add(fpu, src, (fpu_unpacked_t){true, -16382, 0x8000000000000000ULL, 0});
     }
 
     // Save FPCR, clear for intermediate ops
@@ -1221,10 +1242,10 @@ fpu_unpacked_t fpu_op_twotox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     if (compact > 0x400D80C0u) {
         if (src.sign) {
             // 2^(large negative) → extreme underflow; let fpu_pack round
-            return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+            return fpsp_underflow();
         } else {
             // Overflow; let fpu_pack apply rounding
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
     }
 
@@ -1255,10 +1276,9 @@ fpu_unpacked_t fpu_op_twotox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     // Polynomial + reconstruction via shared expr
     fpu_unpacked_t result = stwotox_poly_recon(fpu, fp0, j, l);
 
-    // Restore FPCR, set inexact (but not when result overflows to infinity)
+    // Restore FPCR; the result is inexact, overflowing or not (FPSP t_ovfl)
     fpu->fpcr = saved_fpcr;
-    if (result.exponent <= 16383)
-        fpu->fpsr |= FPEXC_INEX2;
+    fpu->fpsr |= FPEXC_INEX2;
     return result;
 }
 
@@ -1304,10 +1324,10 @@ fpu_unpacked_t fpu_op_tentox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     if (compact > 0x400B9B07u) {
         if (src.sign) {
             // 10^(large negative) → extreme underflow; let fpu_pack round
-            return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+            return fpsp_underflow();
         } else {
             // Overflow; let fpu_pack apply rounding
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
     }
 
@@ -1342,10 +1362,9 @@ fpu_unpacked_t fpu_op_tentox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     // Polynomial + reconstruction via shared expr
     fpu_unpacked_t result = stwotox_poly_recon(fpu, fp0, j, l);
 
-    // Restore FPCR, set inexact (but not when result overflows to infinity)
+    // Restore FPCR; the result is inexact, overflowing or not (FPSP t_ovfl)
     fpu->fpcr = saved_fpcr;
-    if (result.exponent <= 16383)
-        fpu->fpsr |= FPEXC_INEX2;
+    fpu->fpsr |= FPEXC_INEX2;
     return result;
 }
 
@@ -1755,20 +1774,15 @@ static inline fpu_unpacked_t atantbl_entry(int i) {
 
 // FATAN: arctangent (opcode 0x0A)
 fpu_unpacked_t fpu_op_atan(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t raw) {
+    (void)raw;
 
     // Handle special cases: zero, NaN, infinity
     if (src.exponent == FPU_EXP_ZERO) {
         return src; // atan(+-0) = +-0
     }
     if (src.exponent == FPU_EXP_INF) {
-        if (src.mantissa_hi != 0) {
-            // NaN
-            if (fp80_is_snan(raw)) {
-                fpu->fpsr |= FPEXC_SNAN;
-            }
-            // Return canonical QNaN
-            fpu_unpacked_t nan = src;
-            nan.mantissa_hi |= 0x4000000000000000ULL;
+        fpu_unpacked_t nan;
+        if (fpu_nan1(fpu, src, &nan)) { // NaN: quiet it, SNAN for a signalling one
             return nan;
         }
         // atan(+-inf) = +-pi/2
@@ -2078,9 +2092,11 @@ static trig_reduced_t trig_reduce_general(fpu_state_t *fpu, fpu_unpacked_t x) {
         // FP2 = FP0 * 2^(-L) * (2/π)
         fpu_unpacked_t fp2 = fpu_round_to_64(fpu_op_mul(fpu, fp0, inv_twopi));
 
-        // Round FP2 to integer using sign(X)*2^63 trick
-        // This matches the FPSP behavior exactly
-        uint32_t twoto63_val = x.sign ? 0xDF000000 : 0x5F000000;
+        // Round FP2 to integer by adding and subtracting sign(INARG)*2^63,
+        // where INARG is this iteration's running remainder (FP0), not the
+        // original argument: from the second iteration on their signs differ,
+        // and the wrong sign leaves N a multiple of 1/2 instead of an integer.
+        uint32_t twoto63_val = fp0.sign ? 0xDF000000 : 0x5F000000;
         fpu_unpacked_t twoto63 = fpsp_sgl(twoto63_val);
         fp2 = fpu_round_to_64(fpu_op_add(fpu, fp2, twoto63)); // round fractional
         fp2 = fpu_round_to_64(fpu_op_sub(fpu, fp2, twoto63)); // N as float
@@ -2137,7 +2153,7 @@ static trig_reduced_t trig_reduce_fast(fpu_state_t *fpu, fpu_unpacked_t x) {
     fpu_unpacked_t fp1 = fpu_round_to_64(fpu_op_mul(fpu, x, twobypi)); // X*2/π
     int32_t n = fpu_to_int32_rne(fp1); // N = round()
 
-    // Clamp N to [-32, 32] (should not exceed for |X| <= 15π)
+    // N is within [-32, 32]: the caller guarantees |X| <= 15π (nothing clamps)
     // Look up N*π/2 from PITBL: entry index = N + 32
     int idx = n + 32;
     fpu_unpacked_t y1 = pitbl_y1(idx); // Y1 (extended)
@@ -2276,23 +2292,20 @@ static fpu_unpacked_t trig_eval(fpu_state_t *fpu, trig_reduced_t red, int adj_n,
 
 // FSIN: sine (opcode 0x0E)
 fpu_unpacked_t fpu_op_sin(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t raw) {
+    (void)raw;
 
     // Special cases: zero, NaN, infinity
     if (src.exponent == FPU_EXP_ZERO) {
         return src; // sin(+-0) = +-0
     }
     if (src.exponent == FPU_EXP_INF) {
-        if (src.mantissa_hi != 0) {
-            // NaN
-            if (fp80_is_snan(raw))
-                fpu->fpsr |= FPEXC_SNAN;
-            fpu_unpacked_t nan = src;
-            nan.mantissa_hi |= 0x4000000000000000ULL;
+        fpu_unpacked_t nan;
+        if (fpu_nan1(fpu, src, &nan)) { // NaN: quiet it, SNAN for a signalling one
             return nan;
         }
         // sin(inf) = OPERR
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){0, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // Save and clear FPCR
@@ -2324,16 +2337,13 @@ fpu_unpacked_t fpu_op_cos(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t ra
         return fpsp_sgl(0x3F800000);
     }
     if (src.exponent == FPU_EXP_INF) {
-        if (src.mantissa_hi != 0) {
-            if (fp80_is_snan(raw))
-                fpu->fpsr |= FPEXC_SNAN;
-            fpu_unpacked_t nan = src;
-            nan.mantissa_hi |= 0x4000000000000000ULL;
+        fpu_unpacked_t nan;
+        if (fpu_nan1(fpu, src, &nan)) { // NaN: quiet it, SNAN for a signalling one
             return nan;
         }
         // cos(inf) = OPERR
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){0, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
     // Denormal: exactly 1.0, inexact, in every rounding mode (FPSP scosd);
     // the 1 - 2^-126 of the tiny path below is for normalized |X| < 2^-40
@@ -2374,20 +2384,15 @@ fpu_unpacked_t fpu_op_sincos(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
         return src;
     }
     if (src.exponent == FPU_EXP_INF) {
-        if (src.mantissa_hi != 0) {
-            // NaN
-            if (fp80_is_snan(raw))
-                fpu->fpsr |= FPEXC_SNAN;
-            fpu_unpacked_t nan = src;
-            nan.mantissa_hi |= 0x4000000000000000ULL;
+        fpu_unpacked_t nan;
+        if (fpu_nan1(fpu, src, &nan)) { // NaN: quiet it, SNAN for a signalling one
             fpu->fp[cos_reg] = fpu_pack(fpu, nan);
             return nan;
         }
         // sincos(inf) = OPERR, both NaN
         fpu->fpsr |= FPEXC_OPERR;
-        fpu_unpacked_t nan = {0, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
-        fpu->fp[cos_reg] = fpu_pack(fpu, nan);
-        return nan;
+        fpu->fp[cos_reg] = fpu_pack(fpu, FPU_UNPACKED_QNAN);
+        return FPU_UNPACKED_QNAN;
     }
     // Denormal: cos is exactly 1.0 and sin is X (FPSP ssincosd)
     if (fp80_is_denormal(raw)) {
@@ -2592,22 +2597,20 @@ fpu_unpacked_t fpu_op_sincos(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
 // extended-precision accuracy.  The argument is reduced once and both
 // polynomials are evaluated from that single reduction.
 fpu_unpacked_t fpu_op_tan(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t raw) {
+    (void)raw;
 
     // Special cases
     if (src.exponent == FPU_EXP_ZERO) {
         return src; // tan(+-0) = +-0
     }
     if (src.exponent == FPU_EXP_INF) {
-        if (src.mantissa_hi != 0) {
-            if (fp80_is_snan(raw))
-                fpu->fpsr |= FPEXC_SNAN;
-            fpu_unpacked_t nan = src;
-            nan.mantissa_hi |= 0x4000000000000000ULL;
+        fpu_unpacked_t nan;
+        if (fpu_nan1(fpu, src, &nan)) { // NaN: quiet it, SNAN for a signalling one
             return nan;
         }
         // tan(inf) = OPERR
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){0, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     uint32_t saved_fpcr = fpu->fpcr;
@@ -2718,8 +2721,7 @@ fpu_unpacked_t fpu_op_sinh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         // Overflow: |X| > 16480*log2
         if (compact > COMPACT_16480LOG2) {
             // Guaranteed overflow; let fpu_pack apply rounding
-            fpu->fpsr |= FPEXC_INEX2;
-            return (fpu_unpacked_t){input_sign, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, input_sign);
         }
 
         // 16380*log2 < |X| <= 16480*log2: sign(X) * exp(|X| - 16381*log2) * 2^16380
@@ -2792,9 +2794,11 @@ fpu_unpacked_t fpu_op_cosh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
     // Denorm: cosh(X) = 1 (with inexact)
     uint16_t biased_exp = fp80_exp(raw);
     if (biased_exp == 0 && src.mantissa_hi != 0) {
-        // FPSP: fmove.s #1.0 then fadd.s #smallest_single for inexact
+        // FPSP: fmove.s #1.0 then fadd.s #smallest_single (2^-126) in the
+        // user's mode: the exact sum, rounded by fpu_pack (RP gives 1 + ulp)
         fpu->fpsr |= FPEXC_INEX2;
-        return (fpu_unpacked_t){false, 0, 0x8000000000000000ULL, 0};
+        return fpu_op_add(fpu, (fpu_unpacked_t){false, 0, 0x8000000000000000ULL, 0},
+                          (fpu_unpacked_t){false, -126, 0x8000000000000000ULL, 0});
     }
 
     // Build compact form (sign stripped) for range checks
@@ -2805,8 +2809,7 @@ fpu_unpacked_t fpu_op_cosh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         // Overflow: |X| > 16480*log2
         if (compact > COMPACT_16480LOG2) {
             // Guaranteed overflow; let fpu_pack apply rounding
-            fpu->fpsr |= FPEXC_INEX2;
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
 
         // 16380*log2 < |X| <= 16480*log2: exp(|X| - 16381*log2) * 2^16380
@@ -2885,9 +2888,10 @@ fpu_unpacked_t fpu_op_tanh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
     // Build compact form (sign stripped) for range checks
     uint32_t compact = fpu_compact(src);
 
-    // BOUNDS1: 2^(-40) = 0x3FD78000, (5/2)*log2 = 0x3FFFDDCE
-    if (compact > COMPACT_2M40 && compact < 0x3FFFDDCEu) {
-        // Usual case: 2^(-40) < |X| < (5/2)*log2
+    // BOUNDS1: 2^(-40) = 0x3FD78000, (5/2)*log2 = 0x3FFFDDCE, both inclusive
+    // (the FPSP's cmp2 against BOUNDS1)
+    if (compact >= COMPACT_2M40 && compact <= 0x3FFFDDCEu) {
+        // Usual case: 2^(-40) <= |X| <= (5/2)*log2
         // y = 2*|X|, z = expm1(y), tanh(X) = sign(X) * z/(z+2)
         uint32_t saved_fpcr = fpu->fpcr;
         fpu->fpcr = 0;
@@ -2917,7 +2921,7 @@ fpu_unpacked_t fpu_op_tanh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         return fp0;
     }
 
-    // |X| <= 2^(-40) or |X| >= (5/2)*log2.
+    // |X| < 2^(-40) or |X| > (5/2)*log2.
     // Check for tiny: |X| < 1 (compact < COMPACT_ONE)
     if (compact < COMPACT_ONE) {
         // TANHSM: |X| < 2^(-40), tanh(X) = X
@@ -3001,7 +3005,7 @@ fpu_unpacked_t fpu_op_asin(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
     // Infinity: asin(inf) → OPERR
     if (src.exponent == FPU_EXP_INF) {
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // Zero: asin(0) = 0, preserve sign (exact)
@@ -3040,7 +3044,7 @@ fpu_unpacked_t fpu_op_asin(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
 
         // |X| > 1 → OPERR
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // Normal case: |X| < 1
@@ -3096,7 +3100,7 @@ fpu_unpacked_t fpu_op_acos(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
     // Infinity: acos(inf) → OPERR
     if (src.exponent == FPU_EXP_INF) {
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // Zero: acos(0) = pi/2 (with inexact)
@@ -3127,16 +3131,17 @@ fpu_unpacked_t fpu_op_acos(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
                 // X = +1: acos(+1) = +0 (exact)
                 return (fpu_unpacked_t){false, FPU_EXP_ZERO, 0, 0};
             } else {
-                // X = -1: acos(-1) = pi (with inexact)
-                fpu_unpacked_t pi = PI_EXT;
+                // X = -1: acos(-1) = pi (with inexact).  The FPSP adds 2^-126
+                // to pi in the user's mode: the exact sum, rounded by fpu_pack
+                // (RP gives pi + 1 ulp)
                 fpu->fpsr |= FPEXC_INEX2;
-                return pi;
+                return fpu_op_add(fpu, PI_EXT, (fpu_unpacked_t){false, -126, 0x8000000000000000ULL, 0});
             }
         }
 
         // |X| > 1 → OPERR
         fpu->fpsr |= FPEXC_OPERR;
-        return (fpu_unpacked_t){false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        return FPU_UNPACKED_QNAN;
     }
 
     // Normal case: |X| < 1
@@ -3186,7 +3191,7 @@ fpu_unpacked_t fpu_op_atanh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t 
     // Infinity: |X| > 1, generate OPERR
     if (src.exponent == FPU_EXP_INF) {
         fpu->fpsr |= FPEXC_OPERR;
-        fpu_unpacked_t nan = {false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        fpu_unpacked_t nan = FPU_UNPACKED_QNAN;
         return nan;
     }
 
@@ -3224,7 +3229,7 @@ fpu_unpacked_t fpu_op_atanh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t 
         }
         // |X| > 1: generate OPERR
         fpu->fpsr |= FPEXC_OPERR;
-        fpu_unpacked_t nan = {false, FPU_EXP_INF, 0xFFFFFFFFFFFFFFFFULL, 0};
+        fpu_unpacked_t nan = FPU_UNPACKED_QNAN;
         return nan;
     }
 

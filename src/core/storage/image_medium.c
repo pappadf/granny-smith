@@ -18,6 +18,7 @@
 #include "value.h"
 #include "value_format.h"
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,10 +117,15 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m) {
     }
     if (ok && *entry->s) {
         m->wrap.has_entry = true;
+        // Exactly two hex digits per byte: sscanf's %2x would also take
+        // leading white space or a sign.
         for (size_t i = 0; ok && i < sizeof m->wrap.hfs_entry; i++) {
-            unsigned x = 0;
-            ok = sscanf(entry->s + 2 * i, "%2x", &x) == 1;
-            m->wrap.hfs_entry[i] = (uint8_t)x;
+            const char *h = entry->s + 2 * i;
+            ok = isxdigit((unsigned char)h[0]) && isxdigit((unsigned char)h[1]);
+            if (ok) {
+                char hex[3] = {h[0], h[1], 0};
+                m->wrap.hfs_entry[i] = (uint8_t)strtoul(hex, NULL, 16);
+            }
         }
     }
     if (!ok) {

@@ -691,6 +691,42 @@ static void test_da_mult_acc(void) {
     CHECK((S.ctr & 1) == 1);
 }
 
+/* An unmasked DAU overflow aborts the instruction [IM §7.5.2]: aN keeps its
+ * old value and the Z store does not happen.  Masked, the saturated result
+ * is written and stored. */
+static void test_da_overflow_abort(void) {
+    /* *r3 = a1 = 0.0 + *r1 * *r2   (fmt 3, M=100) */
+    const uint32_t p[] = {
+        e_set24(RC(22), 0x400),
+        e_set24(RC(1), 0x100),
+        e_set24(RC(2), 0x104),
+        e_set24(RC(3), 0x108),
+        e_damac(3, 4, 0, 0, 1, DF(2, 0), DF(1, 0), DF(3, 0)),
+    };
+    for (int unmasked = 0; unmasked < 2; unmasked++) {
+        prog(p, 5);
+        dsp3210_poke(&S, 0x100, 4, dsp3210_double_to_dsp32(1e30));
+        dsp3210_poke(&S, 0x104, 4, dsp3210_double_to_dsp32(1e30));
+        dsp3210_poke(&S, 0x108, 4, 0xDEADBEEFu);
+        dsp3210_acc_set(&S, 1, 7.0);
+        if (unmasked)
+            S.emr = 1u << DSP3210_VEC_UV;
+        steps(5);
+        uint32_t v;
+        dsp3210_peek(&S, 0x108, 4, &v);
+        CHECK((S.ps & DSP3210_PS_V) != 0);
+        if (unmasked) {
+            CHECK(S.level == DSP3210_LVL_ERROR);
+            CHECK(fabs(dsp3210_acc_get(&S, 1) - 7.0) < 1e-6); /* aN not written */
+            CHECK(v == 0xDEADBEEFu); /* no Z store */
+        } else {
+            CHECK(S.level == DSP3210_LVL_BASE);
+            CHECK(dsp3210_acc_get(&S, 1) > 1e38); /* saturated */
+            CHECK(v != 0xDEADBEEFu);
+        }
+    }
+}
+
 static void test_da_tap(void) {
     /* a0 = a3 + (*r4++ = *r1++) * *r2  (fmt 2 FMULT-ACC-TAP) */
     const uint32_t p[] = {
@@ -1161,6 +1197,85 @@ static void test_ps_ir_mirror(void) {
 
 /* dsp3210_run: a dead sleep leaves the budget unspent (park); a sleep with
  * the timer ticking consumes it and wakes on vector 9; bkpt halts. */
+/* The prefetched word stands in for the next fetch only inside a burst: a
+ * burst that ends between an instruction and its successor, with the
+ * successor's word rewritten meanwhile (the host writing DSP memory between
+ * bursts), fetches the new word. */
+static void test_prefetch_across_bursts(void) {
+    const uint32_t p[] = {
+        e_add3(0, RC(1), RC(0), 1), /* r1 = 1 */
+        e_add3(0, RC(2), RC(0), 2), /* r2 = 2 (rewritten below) */
+        E_NOP,
+    };
+    uint32_t budget = 1;
+    prog(p, 3);
+    dsp3210_run(&S, &budget);
+    CHECK(S.r[1] == 1);
+    dsp3210_poke(&S, 4, 4, e_add3(0, RC(3), RC(0), 3)); /* r3 = 3 instead */
+    budget = 1;
+    dsp3210_run(&S, &budget);
+    CHECK(S.r[2] == 0);
+    CHECK(S.r[3] == 3);
+    /* the same through dsp3210_step */
+    prog(p, 3);
+    steps(1);
+    dsp3210_poke(&S, 4, 4, e_add3(0, RC(3), RC(0), 3));
+    steps(1);
+    CHECK(S.r[2] == 0);
+    CHECK(S.r[3] == 3);
+}
+
+/* A waiti sleep with the timer running skips the slots before the next
+ * event at once (dsp3210_run); the result must be the per-slot loop's for
+ * every tick rate and reload mode, with the timer interrupt masked or not
+ * and with a pin pulse window live.  Budget 1 per call is the per-slot
+ * reference (nothing to skip). */
+static void idle_timer_setup(uint8_t tcon, int unmask, int pulse) {
+    const uint32_t p[] = {
+        e_mvior(1, W_LONG, RC(0), 10), /* waiti */
+        E_NOP,
+        e_cgoto(C_TRUE, RC(0), 0x08), /* self-loop after wake */
+        E_NOP,
+        E_NOP,
+    };
+    prog(p, 5);
+    dsp3210_poke(&S, 0x200 + 8 * DSP3210_VEC_TIMER, 4, e_add3(1, RC(6), RC(6), 1)); /* handler: r6++ */
+    dsp3210_poke(&S, 0x200 + 8 * DSP3210_VEC_TIMER + 4, 4, E_IRETURN);
+    dsp3210_poke(&S, 0x200 + 8 * DSP3210_VEC_TIMER + 8, 4, E_NOP);
+    S.r[22] = 0x200;
+    S.emr = unmask ? (uint16_t)(1u << DSP3210_VEC_TIMER) : 0;
+    S.tcon = tcon;
+    S.timer_count = 777;
+    S.timer_reload = 333;
+    if (pulse)
+        dsp3210_ext_pulse(&S, DSP3210_VEC_EXT1, 1234);
+}
+
+static void test_waiti_timer_skip(void) {
+    static const uint8_t tcons[] = {0x01, 0x03, 0x21, 0x23}; /* CKI/2, CKI/4 x stop, reload */
+    for (unsigned t = 0; t < sizeof tcons; t++)
+        for (int unmask = 0; unmask < 2; unmask++)
+            for (int pulse = 0; pulse < 2; pulse++) {
+                idle_timer_setup(tcons[t], unmask, pulse);
+                for (int i = 0; i < 10000; i++) {
+                    uint32_t one = 1;
+                    dsp3210_run(&S, &one);
+                }
+                uint32_t count = S.timer_count, r6 = S.r[6], pc = S.pc, p0 = S.ext_pulse[1];
+                uint16_t pending = S.pending, ps = S.ps;
+                idle_timer_setup(tcons[t], unmask, pulse);
+                uint32_t budget = 10000;
+                dsp3210_run(&S, &budget);
+                CHECK(budget == 0);
+                CHECK(S.timer_count == count);
+                CHECK(S.pending == pending);
+                CHECK(S.ps == ps);
+                CHECK(S.r[6] == r6);
+                CHECK(S.pc == pc);
+                CHECK(S.ext_pulse[1] == p0);
+            }
+}
+
 static void test_run_idle_contract(void) {
     /* waiti with nothing to wake on: parked, budget unspent */
     const uint32_t p[] = {
@@ -1310,6 +1425,7 @@ int main(void) {
     test_shifts();
     test_da_fadd_store();
     test_da_mult_acc();
+    test_da_overflow_abort();
     test_da_tap();
     test_da_int_float();
     test_da_inplace_convert();
@@ -1327,6 +1443,8 @@ int main(void) {
     test_bio_doorbell();
     test_ps_ir_mirror();
     test_run_idle_contract();
+    test_prefetch_across_bursts();
+    test_waiti_timer_skip();
     test_bootstrap_mock_bus();
 
     if (failures) {

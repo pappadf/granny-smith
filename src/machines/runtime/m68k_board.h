@@ -31,10 +31,15 @@ struct m68k_board_desc;
 
 // --- The core every 68k board has, built by the engine (machine_build.h) --
 
+// The 3.672 MHz clock the PALs, the BBU and the GLUE generate for the SCC:
+// its RTxC on every 68k Mac, and its PCLK before the IIci.
+#define MAC_SCC_CLOCK_HZ 3672000u
+
 // What a board's core has beyond the objects every 68k board has.
 enum {
     M68K_CORE_VIA2 = 1 << 0, // a second VIA (the GLUE boards); the others have a chip in its place
     M68K_CORE_NO_IRQ_ROUTER = 1 << 1, // the chipset routes the interrupts and holds their state (the IIfx's OSS)
+    M68K_CORE_SCC_PCLK_3672 = 1 << 2, // the SCC's PCLK is 3.672 MHz (the boards before the IIci), not 7.8336 MHz
 };
 
 // The objects every 68k board has, emitted in the order the core and the
@@ -152,7 +157,7 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
 // the boot ROMs size a bank by parking it on a window boundary and finding
 // where its image repeats.  `span` (0: none) caps every bank's decode at the
 // controller's reach.
-void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
+void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
                           m68k_board_ram_t *ram, struct mmu_state *mmu);
 
 struct nubus_slot_decl;
@@ -168,7 +173,8 @@ struct nubus_slot_decl;
 // m68k_board_strap_mmu takes rom_base, and m68k_board_core_children passes the
 // bus-error pair to the memory map.  The MCU and AV descriptors EMBED this rather
 // than redeclaring the fields -- which is what lets
-// mcu_io_bind and av_io_bind hand &desc->common to m68k_board_io_install
+// the 040 boards (quadra040.c) and the AV boards hand their common part to
+// m68k_board_io_install
 // instead of each carrying its own copy of the same four assignments.
 //
 // Keeping it in one struct also keeps its documentation in one place.  The
@@ -205,12 +211,13 @@ typedef struct m68k_board_desc {
     uint32_t io_berr_lo, io_berr_hi;
     asc_mix_t asc_mix; // speaker fold of the ASC stereo pair (SE/30 sums; IIx/IIcx take A)
     // The clock on the SCC's RTxC pins, the serial ports' baud-rate reference
-    // (Hz).  0: 3.6864 MHz, the value the boards not yet checked against a
-    // primary source keep.  The GLUE and RBV boards' general logic makes
-    // 3.672 MHz (C3.7M) for it; the IIfx's PIC makes 3.6864 MHz.
+    // (Hz).  0: 3.672 MHz (MAC_SCC_CLOCK_HZ, C3.7M), which the PALs, the BBU
+    // and the GLUE and RBV boards' general logic make for it; the IIfx's PIC
+    // makes 3.6864 MHz.
     uint32_t scc_rtxc_hz;
     // The SCC's PCLK, the clock its internal logic runs on (Hz).  0: C8M
-    // (7.8336 MHz), the IIci's, IIsi's, IIfx's and later boards'.  The II,
+    // (7.8336 MHz), the IIci's, IIsi's, IIfx's and later boards', unless the
+    // core flag M68K_CORE_SCC_PCLK_3672 says C3.7M.  The II,
     // IIx, IIcx and SE/30 run it from C3.7M (3.672 MHz): Macintosh Hardware
     // Overview, rev. 2 (1991), p. 53.
     uint32_t scc_pclk_hz;
@@ -247,5 +254,18 @@ void m68k_board_update_ipl(config_t *cfg, int source, bool active);
 // themselves; the chipset routes $F0-$FF to NuBus and this identity map lets
 // a translated access reach card memory.
 #define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8043u
+
+// The receiver of a board's power-off request (a pulse whose context is the
+// config_t): the supply goes, so the machine stops.  The RBV's RvPowerOff,
+// the Egret/Caboose PwrDown, and the GLUE boards' VIA2 PB2 all end here.
+void m68k_board_power_off(void *cfg, uint32_t word);
+
+// The VIA1 lines every ADB-era 68k board wires the same way, for its port
+// callbacks: PA5 (vHeadSel) is the floppy drives' SEL line; PB4/PB5 (ST0/ST1)
+// are the ADB state lines and PB0-PB2 the RTC's enable, clock and data.
+struct adb;
+struct floppy;
+void m68k_board_via1_head_sel(struct floppy *floppy, uint8_t port_a);
+void m68k_board_via1_adb_rtc(struct adb *adb, rtc_t *rtc, uint8_t port_b);
 
 #endif // GS_MACHINES_RUNTIME_M68K_BOARD_H

@@ -61,26 +61,20 @@ static int macroman_byte(uint32_t cp) {
     return -1;
 }
 
+static int32_t utf8_next(const uint8_t **p);
+
 int macroman_from_utf8(const char *utf8, uint8_t *dst, size_t dst_cap) {
     if (!utf8 || !dst)
         return -EINVAL;
     const uint8_t *p = (const uint8_t *)utf8;
     size_t n = 0;
     while (*p) {
-        uint32_t cp;
-        if (p[0] < 0x80) {
-            cp = p[0];
-            p++;
-        } else if ((p[0] & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x1F) << 6) | (p[1] & 0x3F);
-            p += 2;
-        } else if ((p[0] & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F);
-            p += 3;
-        } else {
+        // The one strict decoder: an overlong form (C0 80 for a NUL) or a
+        // surrogate is invalid UTF-8, not a character.
+        int32_t cp = utf8_next(&p);
+        if (cp < 0)
             return -EINVAL;
-        }
-        int b = macroman_byte(cp);
+        int b = macroman_byte((uint32_t)cp);
         if (b < 0 || n == dst_cap)
             return -EINVAL;
         dst[n++] = (uint8_t)b;
@@ -212,6 +206,10 @@ static const struct {
 };
 
 static int32_t compose(int32_t base, int32_t mark) {
+    // Every mark in the table is a combining mark in U+0300..U+0327: anything
+    // else (the next letter, nearly always) needs no scan of the table.
+    if (mark < 0x0300 || mark > 0x0327)
+        return -1;
     for (size_t i = 0; i < sizeof(k_compose) / sizeof(k_compose[0]); i++)
         if (k_compose[i].base == base && k_compose[i].mark == mark)
             return k_compose[i].composed;
@@ -303,6 +301,22 @@ static uint8_t mac_name_fold(uint8_t prev, uint8_t c) {
     return c == '/' ? ':' : c;
 }
 
+bool mac_name_eqn(const char *a, size_t al, const char *b, size_t bl) {
+    if (al != bl)
+        return false; // folding keeps every byte's length
+    const uint8_t *pa = (const uint8_t *)a, *pb = (const uint8_t *)b;
+    for (size_t i = 0; i < al; i++)
+        if (mac_name_fold(i ? pa[i - 1] : 0, pa[i]) != mac_name_fold(i ? pb[i - 1] : 0, pb[i]))
+            return false;
+    return true;
+}
+
+void mac_name_fold_into(const char *name, size_t len, char *out) {
+    const uint8_t *p = (const uint8_t *)name;
+    for (size_t i = 0; i < len; i++)
+        out[i] = (char)mac_name_fold(i ? p[i - 1] : 0, p[i]);
+}
+
 bool mac_name_eq(const char *a, const char *b) {
     const uint8_t *pa = (const uint8_t *)a, *pb = (const uint8_t *)b;
     for (size_t i = 0;; i++) {
@@ -313,4 +327,69 @@ bool mac_name_eq(const char *a, const char *b) {
         if (!ca)
             return true;
     }
+}
+
+int macroman_name_key(const char *name, uint8_t *dst, size_t cap) {
+    int n = macroman_name_from_host(name, dst, cap);
+    if (n < 0)
+        return -1;
+    for (int i = 0; i < n; i++)
+        dst[i] = macroman_fold(dst[i]);
+    return n;
+}
+
+bool macroman_name_eq(const char *a, const char *b) {
+    uint8_t ka[255], kb[255];
+    int na = macroman_name_key(a, ka, sizeof(ka));
+    int nb = macroman_name_key(b, kb, sizeof(kb));
+    if (na < 0 || nb < 0)
+        return strcmp(a, b) == 0;
+    return na == nb && memcmp(ka, kb, (size_t)na) == 0;
+}
+
+// === UTF-16 (macroman.h) ====================================================
+
+void utf16be_to_utf8(const uint8_t *src, size_t units, char *dst, size_t dstcap) {
+    size_t o = 0;
+    if (dstcap == 0)
+        return;
+    for (size_t i = 0; i < units; i++) {
+        uint32_t c = (uint32_t)(src[i * 2] << 8 | src[i * 2 + 1]);
+        if (c >= 0xD800 && c <= 0xDBFF) {
+            // High surrogate: combine with the following low surrogate.
+            uint32_t lo = (i + 1 < units) ? (uint32_t)(src[(i + 1) * 2] << 8 | src[(i + 1) * 2 + 1]) : 0;
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+                i++;
+            } else {
+                c = 0xFFFD; // unpaired surrogate
+            }
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+            c = 0xFFFD; // stray low surrogate
+        }
+        if (c < 0x80) {
+            if (o + 1 >= dstcap)
+                break;
+            dst[o++] = (char)c;
+        } else if (c < 0x800) {
+            if (o + 2 >= dstcap)
+                break;
+            dst[o++] = (char)(0xC0 | (c >> 6));
+            dst[o++] = (char)(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            if (o + 3 >= dstcap)
+                break;
+            dst[o++] = (char)(0xE0 | (c >> 12));
+            dst[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            dst[o++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            if (o + 4 >= dstcap)
+                break;
+            dst[o++] = (char)(0xF0 | (c >> 18));
+            dst[o++] = (char)(0x80 | ((c >> 12) & 0x3F));
+            dst[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            dst[o++] = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    dst[o] = '\0';
 }

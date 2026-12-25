@@ -30,12 +30,9 @@ struct image;
 #define IMAGE_EJECT_LOCKED -2 // the guest has locked the drive (PREVENT MEDIUM REMOVAL)
 
 // How a bay holds its medium.  The image has no eject of its own: the bay's
-// `eject` is the one way to take it out.
+// `eject` is the one way to take it out.  (The image an `image` node shows
+// is its own image_obj_t's, not asked of the bay.)
 typedef struct image_node_ops {
-    struct image *(*image)(void *dev, unsigned slot); // the image the bay shows, or NULL
-    // The image this bay holds itself, where the bay may show another bay's
-    // (an ATA unit's disc is its ATAPI drive's).  NULL: `image`.
-    struct image *(*held)(void *dev, unsigned slot);
     // A restore's build: the bay takes `img`, the medium its description
     // names, silently -- no insertion event, no line, no notice; the bay's
     // own block, loaded after the build, holds everything else.

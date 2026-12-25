@@ -85,6 +85,12 @@ typedef enum ans_keyswitch {
                      // and a never-booted machine hunts for an Install CD
     ANS_KEY_NORMAL, // Cmd-Opt-P-R erases "the Macintosh parameter RAM only"
 } ans_keyswitch_t;
+// The positions' names, one vocabulary for the configuration option
+// (tnt.c) and the live attribute (gbus.c): Apple's position names, indexed
+// by the enum.  "normal" is accepted as an alias of "unlocked".
+#define ANS_KEY_ID_LOCKED   "locked"
+#define ANS_KEY_ID_SERVICE  "service"
+#define ANS_KEY_ID_UNLOCKED "unlocked"
 
 // === Ethernet address PROM ==================================================
 // Sixteen bytes on a $10 stride: group ID high/mid/low at $00/$10/$20,
@@ -133,7 +139,6 @@ typedef struct tnt_lcd {
     bool cgram; // the counter currently addresses CGRAM, not DDRAM
     bool entry_inc; // entry mode: the counter increments after each write
     bool display_on;
-    uint8_t last_cmd; // most recent command byte (diagnostics)
     uint32_t writes; // data writes since power-on
     uint32_t commands; // command writes since power-on
 

@@ -11,8 +11,8 @@
 // The attested registers (all sources agree on $10 centres, big-endian on
 // the processor bus — this is the one non-little-endian block on the
 // machine):
-//   +$00  part identifier, 32-bit — the ROM's POST reads it and requires
-//         the upper halfword to be $3001.
+//   +$00  part identifier, 32-bit — its first byte is the model family the
+//         ROM dispatches on ($39 = TNT; $3001xxxx = the 7200).
 //   +$90  ArbConfig, byte — bus arbitration; bit $02 "TwoCPU" reads clear
 //         on a uniprocessor (OSF/Apple MkLinux DR3, MPPlugIn.h).
 //   +$B0  WhoAmI, byte — $10 = primary CPU, $08 = secondary (same source).
@@ -304,20 +304,6 @@ static uint8_t hh_read8(void *ctx, uint32_t offset) {
 static void hh_write8(void *ctx, uint32_t offset, uint8_t value) {
     tnt_hh_write(ctx, offset, value);
 }
-static uint16_t hh_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((hh_read8(ctx, offset) << 8) | hh_read8(ctx, offset + 1));
-}
-static uint32_t hh_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)hh_read16(ctx, offset) << 16) | hh_read16(ctx, offset + 2);
-}
-static void hh_write16(void *ctx, uint32_t offset, uint16_t value) {
-    hh_write8(ctx, offset, (uint8_t)(value >> 8));
-    hh_write8(ctx, offset + 1, (uint8_t)value);
-}
-static void hh_write32(void *ctx, uint32_t offset, uint32_t value) {
-    hh_write16(ctx, offset, (uint16_t)(value >> 16));
-    hh_write16(ctx, offset + 2, (uint16_t)value);
-}
 
 // ============================================================
 // The object (machine_build.h)
@@ -350,12 +336,7 @@ static void *hh_construct(struct object *self, const void *params, config_t *cfg
     hh->map = cfg->memory_map;
     hh->cpu = cfg->ppc;
     tnt_hh_reset(hh);
-    hh->window = (memory_interface_t){.read_uint8 = hh_read8,
-                                      .read_uint16 = hh_read16,
-                                      .read_uint32 = hh_read32,
-                                      .write_uint8 = hh_write8,
-                                      .write_uint16 = hh_write16,
-                                      .write_uint32 = hh_write32};
+    hh->window = (memory_interface_t){.read_uint8 = hh_read8, .write_uint8 = hh_write8};
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Hammerhead", &hh->window, hh);
     memory_claim(cfg->memory_map, &(decode_claim_t){.owner = hh,
                                                     .base = 0,

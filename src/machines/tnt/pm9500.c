@@ -37,6 +37,7 @@ static const tnt_board_desc_t pm9500_board = {
     .hh_r20 = TNT_HH_R20_9500, // bit 30 SET, bit 31 CLEAR: the 9500 class
     .bus_hz = 44000000u, // 3:1 bus (132 MHz 604 card)
     .bandit_count = 2,
+    .l2_kb = 512u, // the 512 KB L2 cache (9500 Developer Note)
 };
 
 const hw_profile_t machine_pm9500 = {

@@ -54,8 +54,9 @@ LOG_EVENT_EX(iw_ev_job_end, imagewriter, 3, "job_end", LOG_END, (.doc = "A print
 #define IW_PROCESS_DELAY_NS 1000000ull
 // Guest time between the bytes of a reply (looks like a serial line, not a burst)
 #define IW_REPLY_BYTE_NS 1000000ull
-// A run of this many CANs at the start of a line starts a new job (the Lisa
-// Office System opens every job with one)
+// A run of this many CANs, each taken by the parser as a command (not as
+// graphics data or an argument), starts a new job (the Lisa Office System
+// opens every job with one)
 #define IW_CAN_JOB_RUN 16
 // Simulated input buffer (`buffer_model`): the printer goes busy when fewer
 // than FULL bytes are free and ready again once RESUME bytes are -- 30 and
@@ -124,7 +125,7 @@ typedef struct {
     uint32_t last_pdf_len;
     char last_outcome[64];
     double last_rx_ns; // guest time of the last byte (idle timeout)
-    uint32_t can_run; // consecutive CANs at the start of a line
+    uint32_t can_run; // consecutive CANs the parser took as commands
     uint8_t reply[16]; // bytes queued for the host (ESC ?, XON/XOFF)
     uint8_t reply_len, reply_pos;
     bool xoff_sent; // XON/XOFF: DC3 sent, DC1 owed
@@ -380,7 +381,8 @@ static void job_end(iw_printer_t *p) {
     if (p->scheduler)
         remove_event(p->scheduler, p->ev_idle);
 
-    if (p->set.capture && byteq_len(&p->capture)) {
+    bool captured = p->set.capture && byteq_len(&p->capture);
+    if (captured) {
         printer_capture_t cap = {.log_gate = &log_gate_imagewriter,
                                  .printer = iw_printer_name(p),
                                  .slug = printer_slug(p),
@@ -400,8 +402,11 @@ static void job_end(iw_printer_t *p) {
     if (!pages) {
         // Nothing reached paper (a status query, settings only): no document
         LOG_OBJ(p->object, 2, "job %u ended with nothing printed", (unsigned)j->job_id);
-        // Its number goes to the next job: documents are numbered in order
-        j->job_id--;
+        // Its number goes to the next job, documents being numbered in
+        // order -- unless its capture went out under it, which the next
+        // job's would then overwrite
+        if (!captured)
+            j->job_id--;
         pdf_writer_free(p->pdf);
         p->pdf = NULL;
         update_status(p);
@@ -459,8 +464,8 @@ void iw_printer_end_network_job(iw_printer_t *p, bool abandoned) {
 }
 
 // Interpret `len` bytes, starting a job on the first and splitting jobs at a
-// long CAN run.
-static void interpret(iw_printer_t *p, const uint8_t *data, size_t len) {
+// long CAN run; the status line is the caller's to update.
+static void interpret_bytes(iw_printer_t *p, const uint8_t *data, size_t len) {
     iw_job_state_t *j = &p->job;
     if (len == 0)
         return;
@@ -469,22 +474,36 @@ static void interpret(iw_printer_t *p, const uint8_t *data, size_t len) {
     j->bytes += len;
     if (p->set.capture && !byteq_append(&p->capture, data, len, IW_CAPTURE_MAX))
         LOG_OBJ(p->object, 1, "job %u: capture full, input no longer captured", (unsigned)j->job_id);
-    size_t start = 0;
-    for (size_t i = 0; i < len; i++) {
-        bool normal = p->interp.st.ps == IW_PS_NORMAL;
-        if (data[i] == 0x18 && normal) {
+    // Whether a CAN counts is the parser's state when it arrives (a CAN
+    // inside graphics data or a command's arguments is data), so the bytes
+    // before each CAN are fed first and the state asked then.  Any other
+    // byte ends a run.
+    size_t i = 0;
+    while (i < len) {
+        const uint8_t *can = memchr(data + i, 0x18, len - i);
+        size_t upto = can ? (size_t)(can - data) : len;
+        if (upto > i) {
+            iw_interp_feed(&p->interp, data + i, upto - i);
+            j->can_run = 0;
+            i = upto;
+        }
+        if (i == len)
+            break;
+        if (p->interp.st.ps == IW_PS_NORMAL) {
             // A long CAN run on a job that has printed: the next job's start
             if (++j->can_run == IW_CAN_JOB_RUN && job_printed(p)) {
-                iw_interp_feed(&p->interp, data + start, i - start);
-                start = i;
                 job_end(p);
                 job_begin(p);
             }
-        } else if (normal || data[i] != 0x18) {
-            j->can_run = 0;
         }
+        iw_interp_feed(&p->interp, data + i, 1);
+        i++;
     }
-    iw_interp_feed(&p->interp, data + start, len - start);
+}
+
+// interpret_bytes, then the status line.
+static void interpret(iw_printer_t *p, const uint8_t *data, size_t len) {
+    interpret_bytes(p, data, len);
     update_status(p);
 }
 
@@ -505,15 +524,6 @@ void iw_printer_feed(iw_printer_t *p, const uint8_t *data, size_t len) {
 // the buffer fill and drain plausibly.
 #define IW_PAPER_NS_PER_144 1736111ll
 
-// The rightmost staged dot, 0 when the line is empty.
-static int32_t line_extent(const iw_state_t *st) {
-    int32_t right = 0;
-    for (uint32_t i = 0; i < st->n_marks; i++)
-        if (st->marks[i].x > right)
-            right = st->marks[i].x;
-    return right;
-}
-
 // What the print time of a byte depends on, before it is interpreted
 typedef struct {
     uint32_t n_marks;
@@ -523,7 +533,7 @@ typedef struct {
 } iw_motion_t;
 
 static iw_motion_t motion_before(const iw_state_t *st) {
-    return (iw_motion_t){.n_marks = st->n_marks, .quality = st->quality, .y = st->y, .extent = line_extent(st)};
+    return (iw_motion_t){.n_marks = st->n_marks, .quality = st->quality, .y = st->y, .extent = st->line_right};
 }
 
 // Print time of the line printed and the paper moved since `before`.
@@ -572,9 +582,10 @@ static void drain(iw_printer_t *p) {
         uint8_t b;
         byteq_read(&p->input, &b, 1);
         iw_motion_t before = motion_before(&p->interp.st);
-        interpret(p, &b, 1);
+        interpret_bytes(p, &b, 1);
         j->drain_credit_ns -= print_cost_ns(&before, &p->interp.st);
     }
+    update_status(p); // once per tick, not per byte
     if (byteq_len(&p->input) && !paused(p) && !pending(p, p->ev_process))
         scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_DRAIN_TICK_NS);
     check_buffer(p);
@@ -803,6 +814,14 @@ static void interp_setup(iw_printer_t *p) {
 static void restore(iw_printer_t *p, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &p->set, sizeof(p->set), "iwset");
     system_read_checkpoint_data(cp, &p->job, sizeof(p->job), "iwjob");
+    // The job block's lengths and strings, made safe to use whatever was read
+    iw_job_state_t *j = &p->job;
+    if (j->reply_len > sizeof(j->reply) || j->reply_pos > j->reply_len) {
+        checkpoint_set_error(cp);
+        j->reply_len = j->reply_pos = 0;
+    }
+    j->last_outcome[sizeof(j->last_outcome) - 1] = '\0';
+    j->title[sizeof(j->title) - 1] = '\0';
     if (p->set.paper >= N_PAPERS || p->set.connection >= IW_CONN_COUNT || p->set.icfg.model >= IW_MODEL_COUNT ||
         p->set.buffer_model >= N_BUFFER_MODELS) {
         checkpoint_set_error(cp);
@@ -811,7 +830,7 @@ static void restore(iw_printer_t *p, checkpoint_t *cp) {
     apply_paper(p);
     interp_setup(p);
     system_read_checkpoint_data(cp, &p->interp.st, sizeof(p->interp.st), "iwst");
-    if (p->interp.st.n_marks > IW_LINE_MARKS || p->interp.st.pitch >= IW_PITCH_COUNT) {
+    if (!iw_state_valid(&p->interp.st)) {
         checkpoint_set_error(cp);
         iw_interp_power_on(&p->interp);
     }
@@ -1233,9 +1252,8 @@ static DEF_SETTER(attr_tof_offset_set) {
     iw_printer_t *p = printer_from(self);
     if (in.u > 720)
         return val_err("tof_offset: expected 0 .. 720 (1/144 in)");
-    if (p->job.job_active)
-        return busy_error("tof_offset");
-    // Takes effect at the next power-on: it says where the paper was loaded
+    // Takes effect at the next power-on, so a job in progress is unaffected:
+    // it says where the paper was loaded
     p->set.icfg.tof_offset_144 = (int32_t)in.u;
     return val_none();
 }
@@ -1345,9 +1363,7 @@ static DEF_GETTER(attr_last_outcome) {
 }
 
 static DEF_GETTER(attr_last_pdf_crc) {
-    value_t v = val_uint(4, printer_from(self)->job.last_pdf_crc);
-    v.flags |= VFLAG_HEX;
-    return v;
+    return val_uint(4, printer_from(self)->job.last_pdf_crc);
 }
 
 static DEF_GETTER(attr_last_pdf_bytes) {
@@ -1364,9 +1380,7 @@ static DEF_GETTER(attr_line_spacing) {
 
 static DEF_GETTER(attr_soft_switches) {
     const iw_printer_t *p = printer_from(self);
-    value_t v = val_uint(2, (uint64_t)p->interp.st.soft_a << 8 | p->interp.st.soft_b);
-    v.flags |= VFLAG_HEX;
-    return v;
+    return val_uint(2, (uint64_t)p->interp.st.soft_a << 8 | p->interp.st.soft_b);
 }
 
 static DEF_METHOD(method_eject) {
@@ -1378,6 +1392,10 @@ static DEF_METHOD(method_reset) {
     iw_printer_t *p = printer_from(self);
     iw_printer_end_job(p);
     iw_interp_power_on(&p->interp);
+    // A power cycle also drops a reply still being sent (a self-ID)
+    p->job.reply_len = p->job.reply_pos = 0;
+    if (p->scheduler)
+        remove_event(p->scheduler, p->ev_reply);
     update_ready(p);
     update_status(p);
     return val_none();
@@ -1427,7 +1445,7 @@ static DEF_METHOD(method_feed_file) {
 }
 
 static const arg_decl_t feed_args[] = {
-    {.name = "data", .kind = VK_NONE, .validation_flags = OBJ_ARG_POLY, .doc = "Bytes, a string, or one byte value"},
+    {.name = "data", .kind = VK_ANY, .validation_flags = OBJ_ARG_POLY, .doc = "Bytes, a string, or one byte value"},
 };
 
 static const arg_decl_t feed_file_args[] = {
@@ -1562,7 +1580,7 @@ static const member_t iw_printer_members[] = {
      .name = "last_pdf_crc",
      .flags = M_CAT_ADVANCED,
      .doc = "CRC-32 of the last document's PDF (byte-exact goldens)",
-     .attr = {.type = VK_UINT, .get = attr_last_pdf_crc}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_last_pdf_crc}},
     {.kind = MK_ATTR,
      .name = "last_pdf_bytes",
      .flags = M_CAT_ADVANCED,
@@ -1582,7 +1600,7 @@ static const member_t iw_printer_members[] = {
      .name = "soft_switches",
      .flags = M_CAT_ADVANCED,
      .doc = "Software switch registers A (high byte) and B (low byte), bit set = switch closed",
-     .attr = {.type = VK_UINT, .get = attr_soft_switches}},
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_soft_switches}},
     {.kind = MK_METHOD,
      .name = "eject",
      .doc = "End the job now: its document goes out",

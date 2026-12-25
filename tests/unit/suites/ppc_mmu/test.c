@@ -536,6 +536,22 @@ static void test_604_split_bats(void) {
     CHECK_EQ(P->dsisr, PPC_DSISR_NOTFOUND);
 }
 
+// SR[N]: a fetch through a no-execute segment takes the ISI with SRR1[3]
+// on the 604 (604UM §4.5.4), before any page-table search.
+static void test_604_noexec_segment(void) {
+    fresh604();
+    wipe_htab();
+    P->sdr1 = SDR1_VAL;
+    P->sr[1] = 0x10000000u; // T=0, N=1, VSID 0
+    ppc_mmu_invalidate_all(P);
+    memory_write_uint32(0x400, 0x60000000u); // nop at the ISI vector
+    P->msr |= PPC_MSR_IT;
+    ppc_update_active_maps(P);
+    run_at(0x10000000u, 1);
+    CHECK_EQ(P->srr0, 0x10000000u);
+    CHECK_EQ(P->srr1 & 0xFFFF0000u, 0x10000000u);
+}
+
 // Architected BAT format: BL block sizing, Vs/Vp validity, PP protection.
 static void test_604_bat_format(void) {
     fresh604();
@@ -1030,6 +1046,7 @@ int main(void) {
     test_604_tlbie();
     test_604_dcbz();
     test_604_cache_ops();
+    test_604_noexec_segment();
 
     // The debugger's walk on both models.
     test_debug_walk_601();

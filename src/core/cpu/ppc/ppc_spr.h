@@ -59,7 +59,7 @@
     X(1,    "xer",    PLAIN, OWN,   xer,     SPR_U,  PPC_SPR_MALL) /* mt: the 601 keeps the implemented bits */ \
     X(4,    "rtcu",   OWN,   NO,    rtcu,    SPR_U,  PPC_SPR_M601) /* RTC read encodings, every mode */ \
     X(5,    "rtcl",   OWN,   NO,    rtcl,    SPR_U,  PPC_SPR_M601) \
-    X(6,    "dec",    OWN,   NO,    dec,     SPR_U,  PPC_SPR_M601) /* POWER user-level DEC read */ \
+    X(6,    "udec",   OWN,   NO,    dec,     SPR_U,  PPC_SPR_M601) /* POWER user-level DEC read (named apart from SPR 22) */ \
     X(8,    "lr",     PLAIN, PLAIN, lr,      SPR_U,  PPC_SPR_MALL) \
     X(9,    "ctr",    PLAIN, PLAIN, ctr,     SPR_U,  PPC_SPR_MALL) \
     X(18,   "dsisr",  PLAIN, PLAIN, dsisr,   SPR_SJ, PPC_SPR_MALL) \

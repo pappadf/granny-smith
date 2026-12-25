@@ -2,12 +2,10 @@
 // Copyright (c) pappadf
 
 // ring.h
-// A fixed-depth ring of typed elements: byte_fifo.h's twin for queues whose
-// element is a struct or a level rather than a byte (a mouse event, a button
-// level).
+// A fixed-depth ring of typed elements (a mouse event, a button level; a
+// byte, as byte_fifo.h's BYTE_FIFO, which is RING(uint8_t, depth)).
 //
-// The same representation as BYTE_FIFO -- the bottom index `rd` and the
-// count `n`, so every slot is usable -- and the same rules: POD with no
+// The bottom index `rd` and the count `n`, so every slot is usable; POD with no
 // pointers, so a ring sits inside a device's checkpointed prefix; the depth
 // comes from the array, so it cannot drift; and policy (what a full ring
 // drops or merges) stays with the caller.  Helpers are macros because they
@@ -45,11 +43,28 @@
 // Append `v`; false (and nothing stored) when the ring is full
 #define ring_push(r, v) (ring_full(r) ? false : (ring_at((r), (r)->n) = (v), (r)->n++, true))
 
+// Take the oldest element into *out: false (and *out untouched) when the
+// ring is empty.  An expression; `out` is evaluated once.
+#define ring_pop(r, out)                                                                                               \
+    (ring_empty(r)                                                                                                     \
+         ? false                                                                                                       \
+         : (*(out) = ring_at((r), 0), (r)->rd = (uint8_t)(((unsigned)(r)->rd + 1u) % ring_depth(r)), (r)->n--, true))
+
 // Drop the oldest element; the ring must not be empty
 #define ring_drop(r)                                                                                                   \
     do {                                                                                                               \
         (r)->rd = (uint8_t)(((unsigned)(r)->rd + 1u) % ring_depth(r));                                                 \
         (r)->n--;                                                                                                      \
+    } while (0)
+
+// Remove `cnt` elements starting `i` positions above the bottom, closing the
+// gap (the newer elements move down); the caller keeps i + cnt within the count
+#define ring_remove_at(r, i, cnt)                                                                                      \
+    do {                                                                                                               \
+        unsigned ring_k_ = (unsigned)(i), ring_c_ = (unsigned)(cnt);                                                   \
+        for (; ring_k_ + ring_c_ < (unsigned)(r)->n; ring_k_++)                                                        \
+            ring_at((r), ring_k_) = ring_at((r), ring_k_ + ring_c_);                                                   \
+        (r)->n = (uint8_t)((r)->n - ring_c_);                                                                          \
     } while (0)
 
 // Empty the ring (the elements are left as they are)

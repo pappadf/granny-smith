@@ -35,6 +35,12 @@
 
 #define PREFIX_MAX 512
 
+// Deepest nesting of expressions (an index inside an index, a ${...} inside
+// a string inside an index, ...) that is classified.  Past it the text gets
+// no classes: a pasted `machine[machine[...` must not recurse until the
+// stack runs out.
+#define HL_MAX_DEPTH 64
+
 // === Span list ================================================================
 
 // The spans being built, and where scanning stops.
@@ -47,6 +53,8 @@ typedef struct {
     size_t len, cap;
     const char *last_cls;
     size_t last_end;
+    int depth; // expressions open (expr_until), bounded by HL_MAX_DEPTH
+    bool lua; // a Lua chunk: a name in an index is a Lua variable
 } hl_t;
 
 // Emit [s, e) as `cls`; a span touching the previous one of the same class
@@ -55,7 +63,8 @@ static void emit(hl_t *h, const char *s, const char *e, const char *cls) {
     if (!s || !e || e <= s)
         return;
     size_t start = (size_t)(s - h->base), end = (size_t)(e - h->base);
-    if (h->len && h->last_cls == cls && h->last_end == start) {
+    // Compared as text: equal class names need not be one pooled literal
+    if (h->len && h->last_cls && strcmp(h->last_cls, cls) == 0 && h->last_end == start) {
         value_t *m = &h->items[h->len - 1];
         for (size_t i = 0; i < m->map.len; i++)
             if (strcmp(m->map.entries[i].key, "end") == 0)
@@ -307,6 +316,48 @@ static const char *prefix_resolve(prefix_t *pf) {
     return node_class(n);
 }
 
+// Resolve one more `.name` segment from the node already resolved: one step
+// instead of a walk of the whole prefix from the root.
+static const char *prefix_resolve_segment(prefix_t *pf, const char *seg) {
+    if (!pf->ok)
+        return "unknown";
+    if (!node_valid(pf->node))
+        return prefix_resolve(pf);
+    node_t n = node_child(pf->node, seg);
+    if (!node_valid(n)) {
+        pf->ok = false;
+        return "unknown";
+    }
+    pf->node = n;
+    return node_class(n);
+}
+
+// True when the index text [s, e) is one literal: a number, or a quoted key
+static bool literal_index(const char *s, const char *e) {
+    while (s < e && (*s == ' ' || *s == '\t'))
+        s++;
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t'))
+        e--;
+    if (s == e)
+        return false;
+    if (*s == '"' || *s == '\'') {
+        // One string: the closing quote is the last character, and the only
+        // unescaped one of its kind
+        if (e - s < 2 || e[-1] != *s)
+            return false;
+        for (const char *q = s + 1; q < e - 1; q++) {
+            if (*q == '\\') {
+                q++;
+                continue;
+            }
+            if (*q == *s)
+                return false;
+        }
+        return true;
+    }
+    return digit(*s) && number_end(s) == e;
+}
+
 // The continuation of a path at p (`.seg`, `[index]`, `["key"]`), with
 // its segments classified against `pf`.  Segments are the parser's
 // (script_path_end): a `.` before an identifier or digit, and a bracket up
@@ -318,8 +369,12 @@ static const char *path_rest(hl_t *h, const char *p, prefix_t *pf) {
         if (*p == '.' && script_ident_char(p[1]) && p + 1 < h->limit) {
             const char *s = p + 1, *e = ident_end(s);
             if (pf->known) {
+                char seg[PREFIX_MAX];
+                size_t n = (size_t)(e - s) < sizeof seg ? (size_t)(e - s) : sizeof seg - 1;
+                memcpy(seg, s, n);
+                seg[n] = '\0';
                 prefix_add(pf, s, e, true);
-                emit(h, s, e, prefix_resolve(pf));
+                emit(h, s, e, prefix_resolve_segment(pf, seg));
             }
             p = e;
             continue;
@@ -336,11 +391,17 @@ static const char *path_rest(hl_t *h, const char *p, prefix_t *pf) {
             if (!close)
                 return q;
             emit(h, close, close + 1, "operator");
-            // A failed index makes what follows unknown; the index itself
-            // keeps its literal classes.
+            // A literal index (a number, a quoted key) is resolved: a failed
+            // one makes what follows unknown, the index keeping its literal
+            // classes.  Any other index (a Lua variable, an expression) is
+            // known only when it runs, so the rest of the path gets no class
+            // rather than the error colour.
             if (pf->known && pf->ok) {
-                prefix_add(pf, p, close + 1, false);
-                (void)prefix_resolve(pf);
+                if (literal_index(p + 1, close)) {
+                    prefix_add(pf, p, close + 1, false);
+                    (void)prefix_resolve(pf);
+                } else
+                    pf->known = false;
             }
             p = close + 1;
             continue;
@@ -401,9 +462,11 @@ static bool op_char(char c) {
     return strchr("+-*/%<>=!&|^~,:?.", c) != NULL && c != '\0';
 }
 
+static bool root_child(const char *s, const char *e);
+
 // An expression from p, up to `close` at depth 0 (`)`, `]`, `}`) or the
 // scan limit.  Answers where it stopped (on the closer, not after it).
-static const char *expr_until(hl_t *h, const char *p, char close) {
+static const char *expr_body(hl_t *h, const char *p, char close) {
     int depth = 0;
     for (;;) {
         p = skip_ws(h, p);
@@ -429,6 +492,8 @@ static const char *expr_until(hl_t *h, const char *p, char close) {
             if (word_is(p, e, "true") || word_is(p, e, "false") || word_is(p, e, "none")) {
                 emit(h, p, e, "keyword");
                 p = e;
+            } else if (h->lua && !root_child(p, e)) {
+                p = e; // a Lua local or global inside a tree path's index: no class
             } else {
                 p = path(h, p, NULL);
             }
@@ -450,6 +515,17 @@ static const char *expr_until(hl_t *h, const char *p, char close) {
             p++; // no class
         }
     }
+}
+
+// expr_body, bounded: past HL_MAX_DEPTH open expressions the rest of the
+// scan gets no classes (answers the scan limit)
+static const char *expr_until(hl_t *h, const char *p, char close) {
+    if (h->depth >= HL_MAX_DEPTH)
+        return h->limit;
+    h->depth++;
+    const char *r = expr_body(h, p, close);
+    h->depth--;
+    return r;
 }
 
 // === Argument mode ===============================================================
@@ -613,14 +689,14 @@ static void line(hl_t *h, const char *s, const char *e) {
 
 // === Lua =========================================================================
 
-static const char *const LUA_KEYWORDS[] = {"and",      "break",  "do",   "else", "elseif", "end",   "false", "for",
-                                           "function", "goto",   "if",   "in",   "local",  "nil",   "not",   "or",
-                                           "repeat",   "return", "then", "true", "until",  "while", NULL};
-
+// A Lua reserved word: parse.c's one keyword table (object_keyword), less
+// `none`, which is a command line's literal and no Lua word
 static bool lua_keyword(const char *s, const char *e) {
-    for (const char *const *k = LUA_KEYWORDS; *k; k++)
-        if (word_is(s, e, *k))
+    for (size_t i = 0; i < object_keyword_count(); i++) {
+        const char *k = object_keyword(i);
+        if (word_is(s, e, k) && strcmp(k, "none") != 0)
             return true;
+    }
     return false;
 }
 
@@ -682,6 +758,7 @@ static bool root_child(const char *s, const char *e) {
 
 static void lua_code(hl_t *h, const char *p) {
     h->limit = p + strlen(p);
+    h->lua = true;
     char prev = '\0'; // the last significant character before p
     while (*p) {
         char c = *p;

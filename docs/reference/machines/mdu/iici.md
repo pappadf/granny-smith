@@ -69,7 +69,7 @@ device on this board, only straps and ROM.
 | ROM image | 512 KB, header checksum longword `$368CADFE` at offset 0 | [5] (*observed* in the dumped image; no annotated IIci ROM disassembly exists in this evidence set) |
 | ROM sockets | "DIP & SIMM" — the image ships in DIP ICs with a socket for a ROM SIMM | [1] Table 1-1 p. 9, p. 3 |
 | ROM speed | 150 ns | [1] Table 1-1 p. 9 |
-| Gestalt `mach` machine type | 11 — the machine-class dispatch constant of the shipped multi-machine m68k kernels, which route the IIci to the RBV register-offset class (`MACH_CLASSIIci`) | [6] (*observed* in the kernel headers; no Apple document prints the value) |
+| Gestalt machine type | 11 (`gestaltMacIIci`) | [7]. (The m68k kernels' machine-class constant `MACH_CLASSIIci`, which routes the IIci to the RBV register-offset class, is a different value space [6].) |
 | RBV part | 343S1019-A | [3] p. 72, [rbv.md](rbv.md) §1.3 |
 | Box flag / `SysEnvirons` machine type | not printed in any document of this evidence set | §6.2 |
 
@@ -321,7 +321,7 @@ programming model are the RBV page's and are not restated here ([rbv.md](rbv.md)
 
 #### 3.4.1 VIA1 wiring
 
-VIA1 is a real 6523-class VIA ([via.md](../../hardware/via.md)) carrying the II-family timer and
+VIA1 is a real 6522-class VIA ([via.md](../../hardware/via.md)) carrying the II-family timer and
 serial-port roles (mdu.md §5.1) plus the IIci's own machine straps and parity bits. The complete
 port wiring, from the Hardware Overview's IIci column [3] pp. 63–64 with the Guide's register
 tables [2] Tables 4-6 and 4-14 pp. 164–171:
@@ -476,10 +476,9 @@ The cache connector is the IIci's second expansion path and the family's most un
 bus-level contract — the CACHE signal that disables the MDU, the BGACK~ pull-up rule, the
 card-decoded data/tag windows at $5200 0000–$527F FFFF and $5280 0000–$52FF FFFF, the ROM traps
 off HWPriv — is the family doc's (mdu.md §2.4, §3.7) and is not restated. Because the card decodes
-those windows itself, an empty connector leaves nothing to answer there: the emulator (which models
-no cache card) bus-errors the whole $5200 0000–$52FF FFFF range (`io_berr_lo/hi` in the board
-descriptor) rather than mirroring the I/O devices into it. Mirrored, VIA1 answered the probes and
-MacTest Pro found — and failed — a cache card. What is IIci-specific:
+those windows itself, an empty connector leaves nothing to answer there: a board without a cache
+card bus-errors the whole $5200 0000–$52FF FFFF range, and diagnostics that probe it for a card must
+see that bus error. What is IIci-specific:
 
 - **Physical.** A 120-pin Euro-DIN connector, "the same connector as the SE/30 provides", but
   "SE/30 cards are not compatible with the Macintosh IIci" — the four printed reasons: a
@@ -597,9 +596,8 @@ with the machine's own branch points:
    Overview's pointer to an "Atlantic and Pacific Theory of Operation" [3] p. 8 supports
    "Atlantic" by position only (*inferred — unverified*, mdu.md §1.2). The codename "Aurora"
    sometimes attached to the machine appears nowhere in this corpus.
-2. **The Gestalt and `SysEnvirons` identity values.** The machine-class constant 11 is known from
-   the m68k kernel dispatch [6] (*observed*); no Apple document prints the IIci's Gestalt `mach`
-   value, a BoxFlag, or a `SysEnvirons` machine type, and the printed sources give no ROM version
+2. **The BoxFlag and `SysEnvirons` identity values.** The Gestalt value, 11, is printed [7];
+   no Apple document prints the IIci's BoxFlag or `SysEnvirons` machine type, and the printed sources give no ROM version
    number — the image's identity in this corpus is its checksum longword [5].
 3. **The IIci's I/O sub-decode.** No Apple document prints it; the window layout used for this
    machine is inferred from the IIsi's printed figure, the shared device set and the PDM AMIC's
@@ -705,3 +703,4 @@ with the machine's own branch points:
    `arch/m68k/include/asm/macintosh.h` (the machine/Gestalt constants, IIci = 11) — the shipped
    multi-machine kernel headers whose dispatch routes the IIci and IIsi to one RBV offset set
    against the real-6522 path of the II/IIx/IIcx/SE/30.
+7. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager, `gestaltMachineType` response values (`gestaltMacIIci` = 11).

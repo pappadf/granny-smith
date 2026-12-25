@@ -24,11 +24,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Size of the window the card scans out of, and of the private buffer it
-// starts with before the machine points it at main RAM (both the IIci and the
-// IIsi do: the RBV/V8 frame buffer is the bottom of Bank A).
-#define BUILTIN_RBV_VRAM_SIZE     0x00100000UL // 1 MB — covers 640×870×8bpp + offset
-#define BUILTIN_RBV_SCREEN_OFFSET 0x8000UL // screen offset within the private buffer
+// Size of the window of main RAM the card scans out of: the RBV/V8 frame
+// buffer is the bottom of Bank A on both the IIci and the IIsi.
+#define BUILTIN_RBV_VRAM_SIZE 0x00100000UL // 1 MB — covers 640×870×8bpp
 
 // Card-kind descriptors — registered in nubus.c's g_card_registry.  One card,
 // two decodes of the monitor sense: "builtin_rbv_video" is the IIci's RBV,
@@ -40,7 +38,7 @@ extern const nubus_card_kind_t builtin_rbv_iisi_video_kind;
 // === Machine-facing hooks (outside the nubus_card_ops_t vtable) =============
 
 // Wire the RBV chip to the card so the card can assert the slot-0 video
-// VBL interrupt and read the current depth.  Called from iici_init after
+// VBL interrupt and read the current depth.  Called from the MDU connect after
 // both the card and the RBV exist.
 void builtin_rbv_video_set_rbv(nubus_card_t *card, rbv_t *rbv);
 

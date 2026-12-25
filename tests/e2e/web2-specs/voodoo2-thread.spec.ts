@@ -14,7 +14,7 @@
 // draws through the aperture and reads the result back: the pixel comes
 // through an LFB read (a fence), the counters through v2_observe (a
 // fence).  The values are the unit row's (tests/integration/
-// tnt-pci-voodoo2): one 136-pixel right triangle, red at vertex A.
+// tnt-pci-voodoo2): one 120-pixel right triangle, red at vertex A.
 //
 // Everything goes through the shipped Terminal panel (web2 has no
 // window.gsEval), the scheduler-accelerated.spec.ts idiom.
@@ -83,7 +83,8 @@ test('the Voodoo2 rasterises on a second Web Worker, and the shadow is authorita
   await vregWrite(page, 0x20c, (480 << 16) | 639);
 
   // --- One gouraud triangle: A=(50,50) B=(50,66) C=(66,50) in 12.4. --------
-  // 136 pixels under the fill convention; red 255 at A, dither off, rgb
+  // 120 pixels under the fill convention (pixel centres, top-left; the
+  // centres on the hypotenuse are out); red 255 at A, dither off, rgb
   // write mask on (fbzMode $200 with clipping off).
   await vregWrite(page, 0x110, 0x00000200);
   await vregWrite(page, 0x104, 0x00000000);
@@ -104,7 +105,7 @@ test('the Voodoo2 rasterises on a second Web Worker, and the shadow is authorita
   // fbiPixelsOut is executor-owned: the read retires the queue on the
   // second Worker and mirrors the count.  fbiTrianglesOut counts at
   // submission on the producer and needs no fence (the seam's contract).
-  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.read(0x15C)')).toBe('136');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.read(0x15C)')).toBe('120');
   expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.read(0x25C)')).toBe('1');
   // The pixel at vertex A, through an LFB read: 5-6-5 red $F800 in the
   // card's little-endian domain, so the big-endian halfword view reads

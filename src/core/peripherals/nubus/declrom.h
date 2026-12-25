@@ -117,8 +117,8 @@ bool declrom_add_drvr(declrom_builder_t *b, const uint8_t *frag, size_t size);
 // Serialise the staged inputs and stamp the trailing Format Block:
 // DirectoryOffset, Length (covering the whole image), RevisionLevel,
 // Format, TestPattern `$5A932BC7`, ByteLanes, and the rotate-left-add
-// CRC computed over the finished image (CRC field read as zero) —
-// crc.py's job, moved into the emulator.  Only byte_lanes $0F (dense
+// CRC computed over the finished image (CRC field read as zero).  Only
+// byte_lanes $0F (dense
 // 4-lane) is supported.  Runs declrom_image_validate on the result and
 // fails (loudly) if the structural invariants don't hold.  After
 // success, declrom_builder_bytes returns the finished image.
@@ -140,18 +140,6 @@ bool declrom_image_validate(const uint8_t *img, size_t size);
 // runtime-generated image has no stable CRC to match.
 bool declrom_identify_vendor(const uint8_t *img, size_t size, const char *vendor, uint16_t *out_board_id);
 
-// Copy the builder's buffer into the card's declrom slot.  Increments
-// `card->declrom_size` and stashes the bytes; ownership of the bytes
-// transfers to the card.
-void declrom_install(nubus_card_t *card, const declrom_builder_t *b);
-
-// Load a real declaration-ROM binary from disk into a freshly-allocated
-// buffer of size `expected_size`.  Returns the buffer (caller owns) on
-// success, NULL on miss.  Used by cards that prefer a real ROM file
-// (e.g. the JMFB card with `mdc-8-24-revb-d1629664.vrom`) and fall back to the
-// builder on miss.
-uint8_t *declrom_load(const char *path, size_t expected_size);
-
 // Lay a freshly-read chip image into a bus-space buffer according to its
 // byteLanes byte (the chip's last byte): `$78` → lane-3 sparse expand
 // (chip occupies bus_size = chip_size*4); `$0F` → flat copy into the top
@@ -170,20 +158,23 @@ bool declrom_layout_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf
 bool declrom_resolve_chip(const char *card_id, const char *rom, size_t bus_size, uint8_t **out_chip,
                           size_t *out_chip_size, char **out_path);
 
-// Lay the chip the description names, `restored` (the resolver's, or a
-// checkpoint's), out into the TAIL of `bus_buf` (bus_size bytes) per its
-// byteLanes byte (see declrom_layout_chip; the Format Block always ends at
+// Place a chip image in the TAIL of a bus window per its byteLanes byte (the
+// chip's last byte; see declrom_layout_chip): the Format Block always ends at
 // the slot top, so a smaller ROM revision occupies the top of a window sized
-// for the largest one).  It must be card `card_id`'s.  The build reads no
-// file and asks no offer: `rom` is not consulted.  On success returns true,
-// records the file and its Format-Block CRC on `card`
-// (<slot>.card.declrom.path / .crc) and stores a freshly-strdup'd copy of the
-// path in *out_path (caller frees); else false, *out_path NULL.  Shared by
-// every card with a real ROM file (JMFB, 24AC, 8•24 GC, SE/30 built-in
-// video).
+// for the largest one.  A single-lane chip takes 4x its size, a 4-lane ($0F)
+// chip its own.  False for an unsupported byteLanes or a chip the window
+// cannot hold; *out_lanes gets the byteLanes byte either way.
+bool declrom_place_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf, size_t bus_size, uint8_t *out_lanes);
+
+// Lay the chip the description names, `restored` (the resolver's, or a
+// checkpoint's), out into `bus_buf` (bus_size bytes; declrom_place_chip).
+// It must be card `card_id`'s.  The build reads no file and asks no offer.
+// On success returns true and records the file and its Format-Block CRC on
+// `card` (<slot>.card.declrom.path / .crc).  Shared by every card with a real
+// ROM file (JMFB, 24AC, 8•24 GC, SE/30 built-in video).
 struct nubus_card;
-bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, const rom_image_t *restored,
-                            uint8_t *bus_buf, size_t bus_size, char **out_path);
+bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const rom_image_t *restored, uint8_t *bus_buf,
+                            size_t bus_size);
 
 // Install a BUILT-IN declaration ROM image (a gsvrom.h blob) into the tail
 // of the card's bus window, exactly as declrom_load_vrom_card lays out a

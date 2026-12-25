@@ -40,7 +40,7 @@
 // One controller's register file and its interrupt wire.
 typedef struct yancc {
     uint32_t regs[YANCC_REG_COUNT]; // the latched longwords (checkpointed)
-    uint64_t touched; // log-once bitmap, one bit per slot (checkpointed with regs)
+    uint64_t touched; // log-once bitmap, one bit per slot (logging state: not checkpointed)
     const char *name; // log prefix: "YANCC" or "Kiwi"
     line_t err; // the level-7 request (a computed line: yancc_err_irq), its receiver the board
     struct nubus_decode *slots; // the bridge's decode of its slots' space

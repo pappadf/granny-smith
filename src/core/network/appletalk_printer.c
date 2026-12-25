@@ -25,13 +25,12 @@
 
 LOG_CLASS(atalk_printer);
 
-#define PRINTER_STATUS_MAX       255
-#define PRINTER_DEFAULT_OBJECT   "Virtual LaserWriter"
-#define PRINTER_STATUS_IDLE      "status: idle"
-#define PRINTER_STATUS_OFFLINE   "status: offline" // disabled: not advertised, takes no jobs
-#define PRINTER_STATUS_BUSY      "status: print spooler processing job"
-#define PRINTER_ENTITY_TYPE      "LaserWriter"
-#define PAP_SENDDATA_RETRY_LIMIT 12
+#define PRINTER_STATUS_MAX     255
+#define PRINTER_DEFAULT_OBJECT "Virtual LaserWriter"
+#define PRINTER_STATUS_IDLE    "status: idle"
+#define PRINTER_STATUS_OFFLINE "status: offline" // disabled: not advertised, takes no jobs
+#define PRINTER_STATUS_BUSY    "status: print spooler processing job"
+#define PRINTER_ENTITY_TYPE    "LaserWriter"
 // PAP_SENDDATA_GAP_NS (pap_server.h) is the gap between a frame the printer
 // has just sent (an OpenReply, a TRel, a reply to the workstation's read)
 // and its next SendData.  A real printer takes far longer between reads;
@@ -98,9 +97,15 @@ struct pap_printer {
     // the session: it stays with the bridge, its events go to
     // pap_platen_detached_event, and an OpenConn meanwhile is answered busy.
     // `detached_eof` says the close overtook an unacknowledged feed: the
-    // EOF's FINISH goes out at its FED.
+    // EOF's FINISH goes out at its FED.  `detached_rx` is a last transaction
+    // that was complete (it carried the EOF) but still waited for the job's
+    // OPENED: it is fed, and finished, when OPENED comes.
     bool detached_job;
     bool detached_eof;
+    bool detached_rx_pending;
+    uint16_t detached_rx_seq;
+    size_t detached_rx_len;
+    uint8_t detached_rx[PAP_MAX_FLOW_QUANTUM * PAP_MAX_DATA_SIZE];
 #endif
 };
 
@@ -125,6 +130,7 @@ typedef struct {
     bool blocked_for_reply;
     atalk_socket_addr_t client_addr;
     atp_request_handle_t *send_handle;
+    atp_request_handle_t *tickle; // ours to the workstation, while connected
     byteq_t capture; // this job's PostScript, when capturing
     uint32_t job_id;
     size_t bytes_received;
@@ -168,11 +174,6 @@ typedef struct {
     bool payload_sent;
     atalk_socket_addr_t client_addr;
 } pap_completion_stream_t;
-
-// Context for CloseConn ATP requests so we can log completion status.
-typedef struct {
-    uint8_t conn_id;
-} pap_close_request_ctx_t;
 
 // The network's, set by atalk_printer_register.
 static pap_printer_t *g_printer;
@@ -307,6 +308,10 @@ static void pap_session_reset(void) {
     if (g_pap->session.send_handle) {
         atp_request_cancel(g_pap->session.send_handle);
         g_pap->session.send_handle = NULL;
+    }
+    if (g_pap->session.tickle) {
+        atp_request_cancel(g_pap->session.tickle);
+        g_pap->session.tickle = NULL;
     }
     byteq_free(&g_pap->session.capture);
     // A connection that goes away mid-job takes its interpreter with it --
@@ -846,34 +851,23 @@ static void pap_status_queue_drain(const char *text, bool eof_on_last) {
     }
 }
 
-// Logs the result of a CloseConn ATP request and releases its context.
+// Logs the result of a CloseConn ATP request.  The connection id travels in
+// the context pointer itself: an allocated one leaked whenever an unplug
+// dropped the request without completing it.
 static void pap_close_request_complete(atp_request_handle_t *handle, atp_request_result_t result, void *ctx) {
     (void)handle;
-    pap_close_request_ctx_t *close_ctx = (pap_close_request_ctx_t *)ctx;
-    if (!close_ctx)
-        return;
-    LOG(3, "pap: CloseConn complete conn=%u result=%d", (unsigned)close_ctx->conn_id, (int)result);
-    free(close_ctx);
+    LOG(3, "pap: CloseConn complete conn=%u result=%d", (unsigned)(uintptr_t)ctx, (int)result);
 }
 
 // Sends a CloseConn request to prompt the workstation to tear down the session.
 static void pap_issue_close_conn(uint8_t conn_id, const atalk_socket_addr_t *addr) {
     if (!addr || addr->socket == 0 || conn_id == 0)
         return;
-    pap_close_request_ctx_t *ctx = (pap_close_request_ctx_t *)malloc(sizeof(pap_close_request_ctx_t));
-    atp_request_callbacks_t callbacks = {0};
-    if (ctx) {
-        ctx->conn_id = conn_id;
-        callbacks.on_complete = pap_close_request_complete;
-    } else {
-        LOG(1, "pap: unable to allocate CloseConn context for conn=%u", (unsigned)conn_id);
-    }
+    static const atp_request_callbacks_t callbacks = {.on_complete = pap_close_request_complete};
     atp_request_handle_t *handle =
-        pap_submit_close_conn(addr, ATALK_HOST_PAP_SOCKET, conn_id, ctx ? &callbacks : NULL, ctx);
+        pap_submit_close_conn(addr, ATALK_HOST_PAP_SOCKET, conn_id, &callbacks, (void *)(uintptr_t)conn_id);
     if (!handle) {
         LOG(1, "pap: failed to submit CloseConn request for conn=%u", (unsigned)conn_id);
-        if (ctx)
-            free(ctx);
         return;
     }
     LOG(2, "pap: issued CloseConn conn=%u dstSock=%u", (unsigned)conn_id, (unsigned)addr->socket);
@@ -914,7 +908,6 @@ static void pap_log_session_state(const char *tag) {
         g_pap->session.eof_pending ? 1 : 0, g_pap->session.pending_reply_ready ? 1 : 0, g_pap->session.bytes_received);
 }
 
-// Sends a CloseConn request to the remote workstation to mirror LaserWriter behavior.
 // Returns a readable label for a PAP function code or NULL when unknown.
 // The spec's names (Inside AppleTalk, PAP).  SendData runs both ways: the
 // printer sends it to read the job, and the workstation sends it to read
@@ -1002,7 +995,7 @@ static bool pap_issue_senddata_request(void) {
                                          .on_complete = pap_handle_data_complete};
     g_pap->session.send_handle = pap_submit_senddata(&g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET,
                                                      g_pap->session.conn_id, g_pap->session.server_flow_quantum, seq,
-                                                     PAP_SENDDATA_RETRY_LIMIT, &callbacks, &g_pap->session);
+                                                     PAP_SENDDATA_RETRY_FOREVER, &callbacks, &g_pap->session);
     if (!g_pap->session.send_handle) {
         LOG(1, "pap: failed to submit SendData request");
         pap_session_abort("senddata submit");
@@ -1223,6 +1216,12 @@ static void pap_handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
     atp_responder_send_simple(ddp, atp, user, payload_len ? payload : NULL, payload_len, false);
 
     if (accepted) {
+        // Each end tickles the other from the moment the connection opens
+        // (Inside AppleTalk 10-9): while the printer waits on its
+        // interpreter it sends nothing new, and the workstation's connection
+        // timer would expire mid-job.
+        g_pap->session.tickle =
+            pap_submit_tickle(&g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET, g_pap->session.conn_id);
         LOG(10, "pap: session opened conn=%u job=%u clientSock=%u clientFlow=%u clientAddr=%u.%u.%u", conn_id,
             g_pap->session.job_id, g_pap->session.client_socket, g_pap->session.client_flow_quantum,
             g_pap->session.client_addr.net, g_pap->session.client_addr.node, g_pap->session.client_addr.socket);
@@ -1432,9 +1431,10 @@ static void pap_platen_flush_rx(pap_session_t *sess) {
         size_t len = sess->rx_len;
         sess->rx_len = 0;
         sess->rx_eof = false;
-        // A transport refusal raises the FAILED event, which aborts the
-        // session; a refusal with the job still alive is a sequencing fault
-        if (!laserwriter_job_feed(sess->rx_seq, sess->rx, len) && sess->active && laserwriter_job_active())
+        // A transport refusal raises the FAILED event (from the next poll),
+        // which aborts the session; a refusal with the job still alive is a
+        // sequencing fault
+        if (!laserwriter_job_feed(sess->rx_seq, sess->rx, len) && laserwriter_job_active())
             pap_session_abort("interpreter out of step");
         return;
     }
@@ -1442,7 +1442,7 @@ static void pap_platen_flush_rx(pap_session_t *sess) {
         sess->rx_eof = false;
         sess->eof_pending = false;
         LOG(2, "pap: job %u EOF after %zu bytes", sess->job_id, sess->bytes_received);
-        if (!laserwriter_job_finish() && sess->active && laserwriter_job_active())
+        if (!laserwriter_job_finish() && laserwriter_job_active())
             pap_session_abort("interpreter out of step");
     }
 }
@@ -1503,7 +1503,7 @@ static void pap_platen_event(laserwriter_event_t event, const char *detail, void
         if (sess->eof_pending) {
             sess->eof_pending = false;
             LOG(2, "pap: job %u EOF after %zu bytes", sess->job_id, sess->bytes_received);
-            if (!laserwriter_job_finish() && sess->active && laserwriter_job_active())
+            if (!laserwriter_job_finish() && laserwriter_job_active())
                 pap_session_abort("interpreter out of step");
         } else {
             pap_schedule_senddata();
@@ -1528,13 +1528,26 @@ static void pap_platen_event(laserwriter_event_t event, const char *detail, void
 static bool pap_platen_detach_job(bool clean_close) {
     if (!clean_close || !laserwriter_job_active())
         return false;
+    pap_session_t *sess = &g_pap->session;
     bool finishing = laserwriter_job_finishing();
-    if (!finishing && !g_pap->session.eof_pending)
+    // A later job's whole data -- one transaction with the EOF -- waiting
+    // for OPENED is a complete job too
+    bool waiting = sess->rx_pending && sess->rx_eof;
+    if (!finishing && !sess->eof_pending && !waiting)
         return false;
     g_printer->detached_job = true;
-    g_printer->detached_eof = !finishing; // the FED that comes issues the FINISH
-    LOG(2, "pap: job %u finishes after the close (%s)", g_pap->session.job_id,
-        finishing ? "finish outstanding" : "EOF behind the last feed");
+    g_printer->detached_eof = !finishing && !waiting; // the FED that comes issues the FINISH
+    g_printer->detached_rx_pending = waiting;
+    if (waiting) {
+        g_printer->detached_rx_seq = sess->rx_seq;
+        g_printer->detached_rx_len = sess->rx_len;
+        if (sess->rx_len)
+            memcpy(g_printer->detached_rx, sess->rx, sess->rx_len);
+    }
+    LOG(2, "pap: job %u finishes after the close (%s)", sess->job_id,
+        finishing ? "finish outstanding"
+        : waiting ? "its data waits for the job to open"
+                  : "EOF behind the last feed");
     return true;
 }
 
@@ -1542,6 +1555,8 @@ static bool pap_platen_detach_job(bool clean_close) {
 static void pap_platen_forget_detached(void) {
     g_printer->detached_job = false;
     g_printer->detached_eof = false;
+    g_printer->detached_rx_pending = false;
+    g_printer->detached_rx_len = 0;
 }
 
 // The interpreter's events for a job whose connection is gone: the FED
@@ -1553,7 +1568,19 @@ static void pap_platen_detached_event(laserwriter_event_t event, const char *det
         return;
     switch (event) {
     case LASERWRITER_EVENT_OPENED:
-        break; // not reachable: a job detaches only once it is open
+        // A job that detached with its data still waiting: feed it, and
+        // finish at its FED -- or at once for a bare EOF
+        if (g_printer->detached_rx_pending) {
+            g_printer->detached_rx_pending = false;
+            pap_update_progress_status();
+            if (g_printer->detached_rx_len) {
+                g_printer->detached_eof = true;
+                laserwriter_job_feed(g_printer->detached_rx_seq, g_printer->detached_rx, g_printer->detached_rx_len);
+            } else {
+                laserwriter_job_finish(); // a refusal raises FAILED, handled below
+            }
+        }
+        break;
     case LASERWRITER_EVENT_FED:
         pap_update_progress_status();
         if (g_printer->detached_eof) {
@@ -1572,6 +1599,7 @@ static void pap_platen_detached_event(laserwriter_event_t event, const char *det
         break;
     case LASERWRITER_EVENT_FAILED:
         LOG(1, "pap: detached job failed: %s", detail);
+        g_printer->stats.aborts++; // a job that did not run to its end
         laserwriter_job_discard_output();
         pap_platen_forget_detached();
         pap_printer_set_status_fmt("%s; error: %s", PRINTER_STATUS_IDLE, detail);
@@ -1668,7 +1696,11 @@ void atalk_printer_plug(pap_link_t *link) {
 void atalk_printer_link_down(void) {
     if (!g_printer || !g_pap->session.active)
         return;
-    pap_session_reset();
+    // Ended as any other mid-job end is: counted as an abort, logged, and a
+    // partial capture handed to the sink (marked incomplete) -- with PLATEN=0
+    // the capture is the job's only output.  The workstation is not told:
+    // the link it would be told over is gone.
+    pap_session_finish(false, "the stack was detached from the link", false);
     memset(&g_pap->completion, 0, sizeof(g_pap->completion));
     pap_printer_set_status_resting();
 }
@@ -1679,6 +1711,10 @@ void atalk_printer_link_down(void) {
 // one too long is refused, as set_name refuses it, not cut short.
 int atalk_printer_enable(const char *object_name) {
     const char *name = (object_name && *object_name) ? object_name : g_printer->object_name;
+    // Enabling an enabled printer under its own name changes nothing: it
+    // re-registered the name and published "status: idle" mid-job.
+    if (g_printer->enabled && g_printer->nbp_entry && !strcmp(name, g_printer->object_name))
+        return 0;
     char why[160];
     if (atalk_nbp_rename(&g_printer->nbp_entry, "printer name", name, PRINTER_ENTITY_TYPE, ATALK_HOST_PAP_SOCKET, true,
                          why, sizeof(why)) != 0) {

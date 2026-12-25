@@ -274,12 +274,12 @@ static const member_t shell_command_members[] = {
      .name = "add",
      .examples = EXAMPLES("shell.command.add ll files.list"),
      .doc = "Declare a user command: NAME runs the method at PATH",
-     .method = {.args = command_add_args, .nargs = 2, .result = VK_NONE, .fn = method_command_add}      },
+     .method = {METHOD_ARGS(command_add_args), .result = VK_NONE, .fn = method_command_add}      },
     {.kind = MK_METHOD,
      .name = "remove",
      .examples = EXAMPLES("shell.command.remove ll"),
      .doc = "Remove a user command",
-     .method = {.args = command_remove_args, .nargs = 1, .result = VK_NONE, .fn = method_command_remove}},
+     .method = {METHOD_ARGS(command_remove_args), .result = VK_NONE, .fn = method_command_remove}},
     {.kind = MK_METHOD,
      .name = "list",
      .examples = EXAMPLES("shell.command.list"),
@@ -289,7 +289,7 @@ static const member_t shell_command_members[] = {
                 .args = NULL,
                 .nargs = 0,
                 .result = VK_LIST,
-                .fn = method_command_list}                                                              },
+                .fn = method_command_list}                                                       },
 };
 
 const class_desc_t shell_command_class = {

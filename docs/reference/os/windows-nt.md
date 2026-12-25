@@ -105,8 +105,10 @@ Apple — [§6](#6-open-questions), items 1 and 2).
 
 What the matrix bounds: the boot-path components evidenced on the ANS are the veneer and SETUPLDR,
 running under the 2.26NT ROM on an ANS 500 in the recorded bring-up [1] (*observed*), and the same
-binaries on a real ANS 700 in the public transcript [2] (*observed*). Nothing beyond Setup's menu
-loop — no HAL, no kernel start, no installer — is evidenced on any machine.
+binaries on a real ANS 700 in the public transcript [2] (*observed*). With Microsoft's veneer the
+boot stops at Setup's HAL menu (§2.6). With a third-party HAL and ARC firmware loaded from a boot
+floppy, NT 4.0 installs completely and boots to the logon screen and the desktop on an ANS 500,
+on the 2.26NT ROM and on the production 1.1.22 ROM alike [11] (*observed*; §4.4).
 
 ### 1.4 Machine identification across the firmware seam
 
@@ -326,7 +328,7 @@ with its own CDFS over raw ARC reads, relocates its six sections, parses the 126
 `TXTSETUP.SIF`, and reads `\PPC\NTKRNLMP.EXE` in full — 84 SCSI READ commands covering the
 kernel's 666 blocks [1] (*observed*).
 
-### 2.6 The HAL gate: where the boot stops
+### 2.6 The HAL gate: where the veneer boot stops
 
 The recorded output past the second wall [1] (*observed*):
 
@@ -349,9 +351,11 @@ stream](../../assets/ans-nt-setup-hal-menu.png)
 The kernel is in memory but **nothing of NT executes**: the kernel imports everything
 hardware-related from `HAL.DLL`, the loader binds those imports only after a HAL is chosen, and no
 HAL on the CD is for an Apple machine [1] [6] (*observed*). Control sits in SETUPLDR's menu loop,
-polling the ARC console for a key [1]. That is the end of the evidenced path — and it is the point
-the recorded investigation aimed at: the menu is the list of HALs a real Apple Network Server HAL
-would have to be measured against ([§3.4](#34-what-an-apple-network-server-hal-would-face)).
+polling the ARC console for a key [1]. That is the end of the veneer path — and it is the point
+the investigation aimed at: the menu is the list of HALs a real Apple Network Server HAL would have
+to be measured against ([§3.4](#34-what-an-apple-network-server-hal-would-face)). A HAL for this
+machine exists outside Apple and Microsoft; with it the boot continues to a complete installation
+([§4.4](#44-the-installed-path-a-third-party-hal-and-arc-firmware)).
 
 ## 3. Hardware interface
 
@@ -438,6 +442,9 @@ one — was not performed [1] ([§6](#6-open-questions), item 13).
 
 ## 4. Installation & bring-up
 
+Sections 4.1–4.3 record the veneer investigation, which ends at the HAL menu; §4.4 is the path
+that installs and runs NT.
+
 ### 4.1 The recorded configuration
 
 | Item | Value | Evidence |
@@ -467,10 +474,8 @@ The recorded sequence [1], each step's necessity evidenced by the wall it remove
    corrupted-file wall and the raw-access wall.
 5. `go`.
 
-The result, at this configuration, is the HAL menu of [§2.6](#26-the-hal-gate-where-the-boot-stops)
-— and no further: no HAL choice from the menu is evidenced, so no installation of the OS itself is
-recorded. What the installer would do past the menu is entirely outside the corpus
-([§6](#6-open-questions), item 14).
+The result, at this configuration, is the HAL menu of [§2.6](#26-the-hal-gate-where-the-veneer-boot-stops)
+— and no further on this path: no HAL on the CD fits the machine.
 
 ### 4.3 Bring-up on real hardware
 
@@ -483,6 +488,32 @@ machine facts, not host-dependent ones: the same recipe applies on real hardware
 investigation states it was worked out to be repeatable on either [1]. Everything past the second
 wall — the CDFS mount, the SIF parse, the kernel load, the menu — is the same shipped binaries
 running under the same machine's firmware [1].
+
+### 4.4 The installed path: a third-party HAL and ARC firmware
+
+NT installs and runs on the Network Server with a boot floppy that carries what the CD lacks: a HAL
+for the machine (offered to Setup as "Apple Network Server 500/700"), an ADB keyboard and mouse
+driver, an ARC firmware of its own in place of Microsoft's veneer, and two Open Firmware scripts
+[11] (*observed*). The recorded installation on an ANS 500 [11]:
+
+1. At the firmware's `0 >` prompt, with the firmware in its shipped big-endian mode and nothing
+   stored in NVRAM: `load fd:,\boot.of` and `load-base loadsize eval`. The floppy's first stage
+   switches the 604 and the bridges to little-endian itself (until the next reset), starts the ARC
+   firmware, and the ARC firmware loads SETUPLDR from the CD.
+2. Setup offers the floppy's HAL; the kernel starts on it and text-mode Setup runs (licence,
+   hardware list, partitioning, `\WINNT`, the file copy) on the Cirrus Logic 54M30 in VGA text
+   mode, with the ADB keyboard as input.
+3. Setup restarts the machine through Cuda's RESET SYSTEM; the firmware comes back to `0 >`.
+4. `load fd:,\bootdisk.of` and `load-base loadsize eval` start the installed system; GUI Setup's
+   wizard is drawn on the 54M30 in linear 8-bit mode through its BitBLT engine, and runs to
+   "Windows NT 4.00 has been installed successfully".
+5. After NT's restart, `bootdisk.of` again boots to the logon screen; Ctrl+Alt+Del on the ADB
+   keyboard logs on and the desktop comes up.
+
+The same boot works on the production 1.1.22 ROM [11] (*observed*). There the ARC firmware walks
+FAT and ISO 9660 itself and reads the disk raw, because that ROM's `fat-files` stops one directory
+down and its partition instances open and then answer 0 bytes to every read; the 2.26NT ROM's
+little-endian mode and `pe-loader` (§2.2, §2.3) are not needed.
 
 ## 5. Observed behaviour & quirks
 
@@ -524,7 +555,7 @@ not take [1].
 
 The Setup loader reads `\PPC\NTKRNLMP.EXE` in full — 84 SCSI READ commands, 666 blocks — before
 asking anything, then stops at the menu with the kernel inert in memory: the HAL's imports are
-unbound until a HAL is chosen, and none is ([§2.6](#26-the-hal-gate-where-the-boot-stops)) [1]
+unbound until a HAL is chosen, and none is ([§2.6](#26-the-hal-gate-where-the-veneer-boot-stops)) [1]
 [6] (*observed*). Load progress is not proof of execution; the recorded session is the clean
 demonstration.
 
@@ -569,15 +600,14 @@ demonstration.
 10. **Bandit under a little-endian client.** The platform's byte-lane conversion rules are stated
     for a big-endian host ([bandit.md §3.5](../machines/tnt/bandit.md)); their symmetry for a
     little-endian client is unverified (§3.2).
-11. **A 53C8xx driver for NT.** None exists in evidence; without one no HAL can use the machine's
-    only fast disk path (§3.1).
+11. *(Closed.)* **A 53C8xx driver for NT.** The recorded installation runs both 53C825A SCRIPTS
+    engines under a driver that is not Apple's (§4.4) [11].
 12. **The ARC name grammar's full token set.** `multi`/`scsi`/`disk`/`rdisk`/`fdisk`/`partition`/
     `cdrom` are observed from one EINVAL path; the complete grammar is not (§2.4).
 13. **Whether a shipped HAL could run at all.** The experiment — select a shipped HAL and watch
     its first hardware access fault — was proposed, not performed (§3.4).
-14. **The installer past the menu.** No HAL choice is recorded, so nothing of the actual
-    installation flow — partitioning, file copy, the ARC boot-path setup an installed NT system
-    would need — is in evidence (§4.2).
+14. *(Closed.)* **The installer past the menu.** With a HAL for the machine the installation is
+    recorded end to end (§4.4) [11].
 15. **The version history of the PowerPC port.** Which NT releases were built for PowerPC, when
     4.0 shipped, and whether any later build exists, is outside the corpus (§1.2).
 
@@ -621,3 +651,8 @@ demonstration.
    §2.8 the 54M30's little-endian frame-buffer window.
 10. Apple Computer, Inc., *Apple Network Server Software Developer Notes* — Chapter 6, "The Open
     Firmware Device Tree": the firmware's IEEE 1275 and PCI Bus Binding conformance.
+11. Recorded installations and boots of Windows NT 4.0 Workstation for PowerPC (OEM CD) on an
+    emulated Apple Network Server 500, 2026 — the `ans-nt-install`, `ans-nt-installed-boot` and
+    `ans-nt-stock-boot` integration rows: the full install from the boot floppy's HAL and ARC
+    firmware to the logon screen, and cold boots of the installed system to the desktop on the
+    2.26NT and production 1.1.22 ROMs (*observed*).

@@ -129,7 +129,7 @@ command [1] §2.5.4 p. 2-20, Figure 2-14:
 
 | Bits `7654 3210` | Command | Effect |
 |---|---|---|
-| `0000 0000` (`$00`) | Turn I/O port on | Issued by the Boot ROM at bring-up (`TURNON`) [3] RM248.K |
+| `0000 0000` (`$00`) | Turn I/O port on | Issued by the Boot ROM at bring-up (`TURNON`) [3] |
 | `0000 0001` (`$01`) | Turn I/O port off | Complement of the above; not issued by any released software in the evidence set |
 | `0000 0010` (`$02`) | Read clock data | COPS returns a 7-byte clock packet (§2.4, §3.5) |
 | `0001 nnnn` (`$1n`) | Write nibble `nnnn` to the clock | One digit of a clock/alarm write, sent MSB-first while clock-set mode is enabled (§3.5, §4.4) |
@@ -184,7 +184,7 @@ the table says so:
 
 The ID range follows from the dispatch code of every consumer of the stream: both the Boot ROM's
 and the operating system's handlers treat any byte ≤ `$DF` after a lead-in as a keyboard ID ([3]
-RM248.M `WT4INPUT`; [5] LIBHW-DRIVERS.TEXT `COPS` state 4).
+ `WT4INPUT`; [5] LIBHW-DRIVERS.TEXT `COPS` state 4).
 
 ### 2.5 Response stream: keyboard identification
 
@@ -222,10 +222,10 @@ motion, it just gets it coarser. The button and plug state ride the key-event ch
 ### 2.7 The CRDY line
 
 `CRDY` is the COPS's free-running ready/busy output, readable by the host as bit 6 of VIA1 port B
-(`$00DD81`) [3] RM248.K `COPSCMD`, [1] §6.6.2 p. 6-50. It is **not** a static level: the COPS
+(`$00DD81`) [3] `COPSCMD`, [1] §6.6.2 p. 6-50. It is **not** a static level: the COPS
 toggles it continuously as it cycles through its internal scan loop, and a sender must synchronize
 to its *edges* (§3.1). A Boot ROM comment defines the polarity used by all the released senders:
-CRDY **low = ready**, high = not-ready [3] RM248.K (`wait for "ready" (bit 6 = CRDY)`). This line and
+CRDY **low = ready**, high = not-ready [3] (`wait for "ready" (bit 6 = CRDY)`). This line and
 its free-running behavior are the single most implementation-critical fact of the COPS interface: a
 host that waits for a CRDY *level* change that never comes hangs forever, and both the Boot ROM and
 MacWorks XL synchronize to edges ([Lisa](lisa.md) §11, *observed* — the free-running behavior is
@@ -248,7 +248,7 @@ every timing property of the interface:
   separately handshaked command bytes (§4.4); a mouse packet is three separately strobed response
   bytes (§4.5).
 
-The exact send sequence, as performed by the Boot ROM's `COPSCMD` [3] RM248.K ([4] `$0956`), is:
+The exact send sequence, as performed by the Boot ROM's `COPSCMD` [3] ([4] `$0956`), is:
 
 1. Preload the command byte into the port-A output register *without* handshake (offset 15,
    `$00DD9F`) — the pins do not change yet because DDRA still says input.
@@ -263,7 +263,7 @@ The exact send sequence, as performed by the Boot ROM's `COPSCMD` [3] RM248.K ([
    the CA1 interrupt (`IER1 = $82`) so the response, if any, can be received.
 
 If any of the three edge waits times out, `COPSCMD` returns with the carry bit set; every caller in
-the ROM treats that as a hard COPS failure [3] RM248.K. The operating system's driver performs the
+the ROM treats that as a hard COPS failure [3]. The operating system's driver performs the
 same dance with its own twist: it writes the command byte to the *handshake* register (offset 1),
 and it opens a brief interrupt-enable window between CRDY phases so that level-2 interrupts are not
 starved during the wait; the routine carries the warning "This code synchronizes with the 6522, and
@@ -278,7 +278,7 @@ In the response direction the COPS is the master of port A and the host's DDRA s
 
 1. The COPS drives the byte onto the port-A pins and raises its S0 line, wired to **CA1** [1]
    §6.6.2 p. 6-50. The host configures CA1 for positive-edge latching and enables port-A input
-   latching (`PCR1` bit 0 set, `ACR1` = `$01` [3] RM248.K `CPSINIT`; the OS sets `PCR = $C9`
+   latching (`PCR1` bit 0 set, `ACR1` = `$01` [3] `CPSINIT`; the OS sets `PCR = $C9`
    outright [5] LIBHW-DRIVERS.TEXT `DriverInit`), so the byte is captured into IRA on the edge.
 2. The CA1 active edge sets the VIA's CA1 flag (IFR bit 1) and, with IER bit 1 enabled, raises the
    **level-2 interrupt** ([Lisa](lisa.md) §10.1).
@@ -374,7 +374,7 @@ timer and year nibbles, which are binary" [1] §2.5.4 p. 2-25. The read format (
 bit is cleared, the peripheral assumes that the data was complete. The clock and timer must be
 stopped while the clock is being set. The clock can be left running while setting up the timer"
 [1] §2.5.4 p. 2-25 — that is the `mm` field's purpose: `00` stops both, `01` stops only the timer
-(§2.2). Nibbles are written MSB-first, each as one `$1n` command ([3] RM248.B `TODSET`; [5]
+(§2.2). Nibbles are written MSB-first, each as one `$1n` command ([3] `TODSET`; [5]
 libhw-TIMERS.TEXT `SetClock`).
 
 **The timer/alarm.** The five `a` digits are a countdown that starts when the timer is armed. At
@@ -413,11 +413,11 @@ of mode commands, decoded against §2.2, is:
 | Byte | `s` | `p` | `mm` | Meaning as used by the software | Issued by |
 |---|---|---|---|---|---|
 | `$20` | 0 | 0 | 00 | power off, clock and timer stopped | OS `PowerDown` when the clock was never set [5] libhw-MACHINE.TEXT |
-| `$21` | 0 | 0 | 01 | power off, timer stopped, clock left running | Boot ROM `PowerOff` [3] RM248.M; OS `PowerDown` otherwise [5] libhw-MACHINE.TEXT |
-| `$23` | 0 | 0 | 11 | power off **now**, timer armed to power back on at alarm underflow | OS `PowerCycle` [5] libhw-MACHINE.TEXT; burn-in power-cycle loop [3] RM248.B |
-| `$25` | 0 | 1 | 01 | stay powered, leave clock-set mode with the timer stopped | finishes every clock set [3] RM248.B; [5] libhw-TIMERS.TEXT |
-| `$2C` | 1 | 1 | 00 | enter clock-set mode, clock and timer stopped, stay powered | before a 16-nibble clock write [3] RM248.B; [5] libhw-TIMERS.TEXT |
-| `$2D` | 1 | 1 | 01 | enter clock-set mode to write the five timer digits, timer stopped, stay powered | before an alarm write [3] RM248.B; [5] libhw-MACHINE.TEXT |
+| `$21` | 0 | 0 | 01 | power off, timer stopped, clock left running | Boot ROM `PowerOff` [3]; OS `PowerDown` otherwise [5] libhw-MACHINE.TEXT |
+| `$23` | 0 | 0 | 11 | power off **now**, timer armed to power back on at alarm underflow | OS `PowerCycle` [5] libhw-MACHINE.TEXT; burn-in power-cycle loop [3] |
+| `$25` | 0 | 1 | 01 | stay powered, leave clock-set mode with the timer stopped | finishes every clock set [3]; [5] libhw-TIMERS.TEXT |
+| `$2C` | 1 | 1 | 00 | enter clock-set mode, clock and timer stopped, stay powered | before a 16-nibble clock write [3]; [5] libhw-TIMERS.TEXT |
+| `$2D` | 1 | 1 | 01 | enter clock-set mode to write the five timer digits, timer stopped, stay powered | before an alarm write [3]; [5] libhw-MACHINE.TEXT |
 
 Note the `p` bit in every one of these: `1` keeps the machine on while the mode is being changed,
 `0` is the actual power-off request. A shutdown that needs the timer armed (power-cycling, §4.10)
@@ -425,8 +425,8 @@ must therefore write the alarm digits *first*, in clock-set mode with the power 
 then issue the `p = 0, mm = 11` byte that both kills the machine and arms the wake.
 
 **After the command.** Power does not fall instantly: the Boot ROM waits a fixed 1.7 s
-(`KBDDLY = ONESEC×17/10` [3] RM248.E) after its `$21` before concluding the machine refused to die
-[3] RM248.M `PowerOff`; the operating system simply "coasts" in a long countdown loop and retries
+(`KBDDLY = ONESEC×17/10` [3]) after its `$21` before concluding the machine refused to die
+[3] `PowerOff`; the operating system simply "coasts" in a long countdown loop and retries
 the whole sequence if the machine is somehow still running [5] libhw-MACHINE.TEXT `PowerDown`. The
 COPS itself keeps running through all of it on the standby rail.
 
@@ -452,14 +452,14 @@ performs them. Addresses of Boot ROM routines are cited from the assembled listi
 ### 4.1 Boot-time bring-up and self-test
 
 Early in the power-up test sequence, after the VIAs themselves have been verified, the Boot ROM
-(revision 2H [3] RM248.E header) brings the COPS up in three steps [3] RM248.K:
+(revision 2H [3]) brings the COPS up in three steps [3]:
 
 1. **Interface init** (`CPSINIT`, [4] `$0920`): with VIA1 base `$00FCDD81` — program port-A input
    latching (`ACR1 = $01`), set the handshake modes (`PCR1 |= $09`: CA1 positive edge, CA2
    handshake), clear and disable all VIA1 interrupts (`IER1 = $7F`, `IFR1 = $7F`).
 2. **Turn the COPS on** (`TURNON`): send `$00` (turn I/O port on); send `$70` (disable mouse
    reports); send `$50` and `$60` (NMI-key high and low nibbles both zero — NMI key disabled). A
-   timeout at any of these sets the COPS error flag and aborts further testing [3] RM248.K.
+   timeout at any of these sets the COPS error flag and aborts further testing [3].
 3. **Reset scan** (`RSTSCAN`, [4] `$09C2`): first drain any pending response bytes from the COPS
    queue; then assert the keyboard reset — VIA1 port B bit 0 low for 12 ms (`RSTKBD`, [4] `$0AAA`)
    — and run a state machine over the codes that come back, to classify what is attached. The
@@ -467,14 +467,14 @@ Early in the power-up test sequence, after the VIAs themselves have been verifie
    followed by `$80 <id>` (the keyboard COPS, coming out of reset, announces its identification).
    The scanner records: keyboard-COPS failure (`$FF`), I/O-board-COPS failure (`$FE`), keyboard
    connected (disconnect + connect + ID seen), keyboard absent (nothing at all), mouse
-   disconnected (a `$87` followed by `$07`) [3] RM248.K. The keyboard reset is released afterwards
+   disconnected (a `$87` followed by `$07`) [3]. The keyboard reset is released afterwards
    with a 1.7 s settle (`CLRRST`, `KBDDELAY` [4] `$0ADC`) — "delay for normal COPS power-up time of
-   about 1.7 seconds" [3] RM248.K. The keyboard ID is saved at low-memory `$01B2`, `$00` meaning
-   "no ID received" [3] RM248.E.
+   about 1.7 seconds" [3]. The keyboard ID is saved at low-memory `$01B2`, `$00` meaning
+   "no ID received" [3].
 
 Because the machine can also have been RTC-woken (§3.6), the same sequence doubles as the
 "machine just appeared" path: the ROM's power-up status word at `$180`–`183` carries the COPS and
-keyboard results forward for the OS to read [3] RM248.E.
+keyboard results forward for the OS to read [3].
 
 The operating system's `DriverInit` then takes the interface over: port A to inputs, port B
 direction preserved on bits 5 and 7, `PCR = $C9`, `ACR = $01`, `IER = $82` (enable the COPS's CA1
@@ -487,7 +487,7 @@ the OS assumes `$0F` (Old US) and calls its own `KeyId` [5] LIBHW-DRIVERS.TEXT.
 ### 4.2 Sending a command: the Boot ROM's `COPSCMD`
 
 The routine is the reference send sequence of §3.1, called from a table of entry points also used
-by the ROM monitor (`JMP COPSCMD`, [4] `$00A8`). Its contract [3] RM248.K:
+by the ROM monitor (`JMP COPSCMD`, [4] `$00A8`). Its contract [3]:
 
 - **Input:** D0 = command byte. **Output:** carry set on timeout (~10 ms per CRDY phase).
 - Interrupts are hard-disabled during the sequence (the ROM raises the IPL to 7), so a send never
@@ -518,7 +518,7 @@ the previous one [5] LIBHW-DRIVERS.TEXT "COPSSync".
 
 ### 4.4 Reading and setting the clock
 
-**Reading** (`READCLK` [3] RM248.S, [4] `$12A0`): with interrupts disabled, send `$02`, then wait
+**Reading** (`READCLK` [3], [4] `$12A0`): with interrupts disabled, send `$02`, then wait
 for the `$80` lead-in byte (discarding anything else), wait for the `$Ey` byte (`$E0`–`$EF`), then
 read exactly five more bytes. Seven bytes total, `$80 Ey dd dh hm ms st`. A timeout anywhere sets
 the clock error bit. The operating system's `Clock` routine does the same from the interrupt
@@ -526,12 +526,12 @@ handler side: it sends `$02`, then spins with interrupts enabled, letting the le
 collect the packet into `ClockHigh`/`ClockLow` bytes and set a `ClockReady` flag, up to a 20000-iteration
 timeout, after which it beeps "then use[s] old clock value" [5] libhw-TIMERS.TEXT.
 
-**Setting** (`SetClock` [5] libhw-TIMERS.TEXT; the ROM's burn-in code [3] RM248.B `TODSET` [4]
+**Setting** (`SetClock` [5] libhw-TIMERS.TEXT; the ROM's burn-in code [3] `TODSET` [4]
 `$2466` is identical in shape): send `$2C` (enter clock-set mode, both counters stopped); send
 sixteen `$1n` nibble commands, MSB-first — the OS deliberately zeroes the five alarm digits as it
 goes; send `$25` (leave set mode, timer stopped, machine stays on). The ROM's burn-in
 power-cycling code demonstrates the alarm half: `$2C`, eight nibbles of `SET1` (zero — alarm =
-0 seconds), eight nibbles of `SET2` (`$10000000` — "day=01, all other values=0"), `$25` [3] RM248.B.
+0 seconds), eight nibbles of `SET2` (`$10000000` — "day=01, all other values=0"), `$25` [3].
 
 **Never-set detection.** The OS's `Clock` treats `ClockHigh = $0FFF` as "clock initialized?" no, and
 `ClockToDate` converts the all-ones pattern to 1980, day 1, 00:00:00.0 [5] libhw-TIMERS.TEXT. A
@@ -573,23 +573,23 @@ any byte lost mid-packet poisons the next one.
 ### 4.6 Event dispatch: the Boot ROM's `WT4INPUT`
 
 The Boot ROM's monitor and boot-menu code uses a functionally identical parser, `WT4INPUT` [3]
-RM248.M ([4] `$2D38`), with the same state split (key event / mouse packet / reset code) but
+ ([4] `$2D38`), with the same state split (key event / mouse packet / reset code) but
 ROM-appropriate actions: `$00`–`$DF` saves the keyboard ID; `$E0`–`$EF` collects the clock bytes for
 the burn-in clock display; `$F0`–`$FA` reserved, `$FC`/`$FD` ignored; **`$FB` calls `PowerOff`** —
 the ROM's own shutdown path (§4.10); `$FE`/`$FF` select the keyboard-COPS or I/O-board-COPS error
-code [3] RM248.M. The boot menu itself is driven from the key-event stream: "If any key is hit other
+code [3]. The boot menu itself is driven from the key-event stream: "If any key is hit other
 than caps lock or the mouse button, a menu is displayed on the screen showing the available boot
-devices", and Apple-key sequences select alternate boot devices [3] RM248.E header. The mouse
+devices", and Apple-key sequences select alternate boot devices [3]. The mouse
 deltas feed the ROM's own cursor, with the boot menu's rectangles hit-tested against the mouse
-position (`CHKPOSN` [3] RM248.M).
+position (`CHKPOSN` [3]).
 
 ### 4.7 Key codes and the Boot ROM ASCII table
 
-The ROM carries a 96-byte `AsciiTable` ([3] RM248.G, assembled at [4] `$38BC`) mapping keycodes
-`$20`–`$7F` to characters. The indexing law is fixed by `KeyToAscii` ([3] RM248.M, [4] `$271A`):
+The ROM carries a 96-byte `AsciiTable` ([3], assembled at [4] `$38BC`) mapping keycodes
+`$20`–`$7F` to characters. The indexing law is fixed by `KeyToAscii` ([3], [4] `$271A`):
 `ANDI #$007F` (strip the direction bit), `SUBI #32,D1` (the first table byte is keycode `$20`), then
-a byte fetch; an keycode below `$20` yields the sentinel `$02` (invalid) [3] RM248.M. The table
-"assumes alpha-lock so upper case only" [3] RM248.G — there are no lower-case entries.
+a byte fetch; an keycode below `$20` yields the sentinel `$02` (invalid) [3]. The table
+"assumes alpha-lock so upper case only" [3] — there are no lower-case entries.
 
 |      | `+0` | `+1` | `+2` | `+3` | `+4` | `+5` | `+6` | `+7` |
 | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
@@ -608,7 +608,7 @@ a byte fetch; an keycode below `$20` yields the sentinel `$02` (invalid) [3] RM2
 
 The ROM's own row comments name the keys with no ASCII form (Option, Tab, Alpha Lock, Shift,
 Command — stored as `$00` in the table) and identify which entries are the numeric keypad [3]
-RM248.G. Two anchors to check any transcription against: keycode `$6B` is `H`, so `$EB` is `H` held
+. Two anchors to check any transcription against: keycode `$6B` is `H`, so `$EB` is `H` held
 down (the boot menu's "boot from ProFile" key, *observed* in a rev-H boot), and `$F2` is `3` with
 the direction bit.
 
@@ -623,7 +623,7 @@ European layout adds one key (`><`) at keycode `$43` [5] libhw-LEGENDS.TEXT.
 `SetNMIKey` splits the 7-bit keycode into two nibble commands and sends them as a pair: high three
 bits OR'd with `$58` (`0101 1rrr`), low four bits OR'd with `$60` (`0110 nnnn`), then verifies the
 transaction counter survived [5] libhw-KEYBD.TEXT. Sending `$50`/`$60` (keycode zero) disables the
-key — which is what the Boot ROM's `TURNON` does at power-up [3] RM248.K, so that a stray keypress
+key — which is what the Boot ROM's `TURNON` does at power-up [3], so that a stray keypress
 can never NMI the machine before the OS is ready to handle one.
 
 ### 4.9 Mouse control and delta scaling
@@ -631,11 +631,11 @@ can never NMI the machine before the OS is ready to handle one.
 The `$7n` command is the only mouse control. The OS's `MouseUpdates` rounds the requested interval
 to a multiple of 4 ms, clamps to 0..7, and ORs the result into `$78` (reports enabled) [5]
 libhw-MOUSE.TEXT; the initial setting is 16 ms, and the Boot ROM's `MousInit` uses the same `$7C`
-[3] RM248.M. Disabling (`$70`) is what the ROM does outside interactive code paths [3] RM248.K,
-RM248.M.
+[3]. Disabling (`$70`) is what the ROM does outside interactive code paths [3],
+.
 
 Scaling of the delivered deltas is *host-side*, and both shipped implementations do it the same way
-[3] RM248.M `MouseMovement`; [5] libhw-MOUSE.TEXT "Mouse Scaling":
+[3] `MouseMovement`; [5] libhw-MOUSE.TEXT "Mouse Scaling":
 
 - With scaling off: 1 delta unit = 1 pixel on each axis.
 - With scaling on, the motion is classified by `|dx| + |dy|` against a threshold (initial 8): at or
@@ -644,7 +644,7 @@ Scaling of the delivered deltas is *host-side*, and both shipped implementations
 - The horizontal magnification exists "to compensate for the 2/3 aspect ratio of pixels on the
   screen" [5] libhw-MOUSE.TEXT — the Lisa's 720×364 display has non-square pixels ([Lisa](lisa.md)
   §8).
-- The result is clamped to the screen bounds 0..720, 0..364 [3] RM248.M.
+- The result is clamped to the screen bounds 0..720, 0..364 [3].
 
 The COPS itself is done once the deltas are delivered; it knows nothing of pixels, thresholds or
 the screen.
@@ -656,7 +656,7 @@ Three shipped sequences end in a power-off command:
 - **Boot ROM `PowerOff`** ([4] `$2DD8`): if the disk controller is healthy, enable and eject both
   floppy drives, tell the Twiggy controller to vacate shared memory, blank the screen contrast,
   wait one second, send `$21`, then wait the 1.7 s settle; if the machine is still alive it sounds
-  the error tone and reports an I/O-board error [3] RM248.M. This is the routine behind the
+  the error tone and reports an I/O-board error [3]. This is the routine behind the
   response-stream `$FB` (§4.6): the power button in software.
 - **OS `PowerDown`**: dim the screen, read the clock, and choose `$20` (clock never set — nothing
   worth keeping running) or `$21` (clock running — leave it so), send it, coast, and retry the
@@ -667,11 +667,11 @@ Three shipped sequences end in a power-off command:
   then coast [5] libhw-MACHINE.TEXT. The delay is in seconds, 0..1,048,575 [5] libhw-MACHINE.TEXT.
 - **Boot ROM burn-in `SHUTDOWN`** ([4] `$23E8`): the factory power-cycling mode — arm an alarm of
   (cycle minutes × 60) seconds via `$2D` + five nibbles, save the power-cycle boot code in
-  parameter memory, send `$23`, and spin [3] RM248.B. The machine then wakes itself on timer
+  parameter memory, send `$23`, and spin [3]. The machine then wakes itself on timer
   underflow and re-runs the test loop, demonstrating the full RTC-wake path of §3.6.
 
 The boot-time diskette ejection in the ROM's routine was an explicit late fix ("Add diskette
-eject on power-off" [3] RM248.E change log), and the operating system's four-level power model —
+eject on power-off" [3]), and the operating system's four-level power model —
 fully operational, display dimmed, powered off, unplugged — with its phosphor-preserving screen
 dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
 
@@ -680,7 +680,7 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
 - **The Hardware Manual's I/O addresses are missing the `FC` prefix.** The manual prints keyboard
   VIA registers as `$00xxxx`; the errata corrects the whole I/O space to `$FCxxxx` — the COPS VIA
   base is `$FCDD81` [2] "I/O Space Addresses", "Internal VIA locations". The Boot ROM agrees
-  (`VIA1BASE = $00FCDD81` [3] RM248.E).
+  (`VIA1BASE = $00FCDD81` [3]).
 - **The Lisa OS source swaps the VIA names.** In the OS's LIBHW, `VIA2` is the *keyboard* VIA and
   `VIA1` is the hard-disk VIA — the reverse of the Hardware Manual and of this page. When the OS
   reads the COPS from "`VIA2+PORTA2`" it is reading port A of the keyboard VIA. See the warning in
@@ -705,7 +705,7 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
   *software* action (`p = 0` command), and the RTC can only turn the machine *on* (§3.6) [1] §6.6.4
   p. 6-52.
 - **Powering off is asynchronous.** The ROM waits 1.7 s after `$21` before declaring failure [3]
-  RM248.M; the OS coasts and retries [5] libhw-MACHINE.TEXT. Software must expect to keep running
+ ; the OS coasts and retries [5] libhw-MACHINE.TEXT. Software must expect to keep running
   for a while after the off command.
 - **Clock digits are sixteen separate commands.** And the first five are the alarm, not the time
   (§3.5) — a writer that forgets the alarm digits arms a wake (or an interrupt) it did not intend.
@@ -713,7 +713,7 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
   `mm = 01` while writing time digits would be wrong for the clock half and right for the alarm
   half [1] §2.5.4 p. 2-25.
 - **The keyboard takes over a second to come back.** The keyboard reset pulse is 12 ms, but the
-  settle after it is 1.7 s (`KBDDLY`) [3] RM248.K/E — code that resets the keyboard and immediately
+  settle after it is 1.7 s (`KBDDLY`) [3] — code that resets the keyboard and immediately
   expects the ID code will not see it.
 - **Input dies with level-2 interrupts.** Response bytes must be drained within about 10 ms or
   keyboard and mouse input are lost (§3.2) [5] LIBHW-DRIVERS.TEXT "Poll".
@@ -735,12 +735,12 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
    Manual's bibliography but not available in this evidence set. The CRDY period in particular is
    only bounded from above by the senders' ~10 ms timeouts (§3.1).
 2. **What "turn I/O port on/off" (`$00`/`$01`) actually gates.** The Boot ROM sends `$00` at
-   bring-up [3] RM248.K; no released software sends `$01`; no document describes the state
+   bring-up [3]; no released software sends `$01`; no document describes the state
    difference.
 3. **Response buffering and loss semantics.** The OS's `Poll` note implies input is lost when
    level-2 interrupts are off beyond ~10 ms (§3.2), but whether the COPS drops, overwrites or holds
    an unacknowledged byte — and how deep its queue is — is undocumented. The Boot ROM's scan state
-   machine silently tolerates a full queue [3] RM248.K, implying a bounded buffer.
+   machine silently tolerates a full queue [3], implying a bounded buffer.
 4. **CA1/CA2-to-S0/S1 polarity at the COPS end.** The manual states the wiring ("CA1 and CA2...
    attached to the S0 and S1 lines of the COPS" [1] §6.6.2 p. 6-50) and the host side is fixed by
    the PCR values (CA1 positive edge, CA2 handshake pulse), but which COPS line is the data strobe
@@ -764,7 +764,7 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
    entry?) is not pinned by any released sequence, which always writes full fields.
 10. **The hold-time comment in `COPSCMD`.** The ROM's delay loop after the COPS takes the byte is
     annotated "force about a 40 ms delay for COPS hold time" but is a bare ten-iteration loop [3]
-    RM248.K ([4] `$09A2`) — microsecond-scale as written. Either the comment or the loop is wrong;
+    ([4] `$09A2`) — microsecond-scale as written. Either the comment or the loop is wrong;
     the OS driver has the same short spin [5] LIBHW-DRIVERS.TEXT, so the short value is at least
     consistent across senders.
 11. **The exact correspondence the CA2 pulse plays in command intake** — whether the OS's decision
@@ -775,7 +775,7 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
     manufacturer bits for at least two vendors (§2.5); whether all vendor keyboards carried a
     COP421 with Apple firmware is unverified.
 13. **Keycode `$68`: Option or `` ~` ``?** The Boot ROM's `AsciiTable` row comment names it Option
-    [3] RM248.G, while the OS legends matrix places `` ~` `` there on the Final US layout and remaps
+    [3], while the OS legends matrix places `` ~` `` there on the Final US layout and remaps
     Old-US R-Option from `$68` to `$4E` [5] libhw-LEGENDS.TEXT (§4.7). The ROM stores `$00` for the
     code, so its software never distinguishes the two readings; which physical key sat at matrix
     position 110/1000 on the shipping 76-key keyboard is unestablished here.
@@ -793,9 +793,7 @@ dimmer is built on top of this hardware [5] libhw-MACHINE.TEXT "Power Control".
    §10.2.2 p. 10-4, §10.5.1 p. 10-10, Figures 2-13..2-16, 6-13, 8-1..8-2, Glossary.
 2. Apple Computer Inc., *Apple Lisa Computer: Hardware Manual 1983 — Errata (May 1985)*, including
    "Macintosh XL Hardware Information" (Mark Baumwell, Apple Computer Inc., 16 May 1985).
-3. Apple Computer Inc., *Lisa Boot ROM source, revision 2H (RM248)*, released source; files
-   RM248.B.TEXT, RM248.E.TEXT, RM248.G.TEXT, RM248.K.TEXT, RM248.M.TEXT, RM248.S.TEXT. Cited by
-   routine name.
+3. Apple Lisa boot ROM, revision H (2.48) — the 68000 boot ROM, cited by routine name and, where given, by ROM address; routine and equate names are used as names.
 4. *Lisa Boot ROM assembly listing, revision 2H*, same source release; cited by ROM address
    (`COPSCMD $0956`, `CPSINIT $0920`, `RSTSCAN $09C2`, `GETDATA $0A7E`, `RSTKBD $0AAA`,
    `KBDDELAY $0ADC`, `SHUTDOWN $23E8`, `TODSET $2466`, `DSPCLK $24CA`, `KeyToAscii $271A`,

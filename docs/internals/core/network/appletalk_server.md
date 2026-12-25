@@ -75,22 +75,13 @@ FPGetSrvrInfo is implemented using ASP `GetStatus` (no session on the SLS); its 
 
 ---
 
-## 1.4 AFP Command Frame Format (inside ASP Command data)
+## 1.4 AFP command layout (inside ASP Command data)
 
-```
-+---------+-----------+-----------+-----------+-----------+--------------------+
-| Command | RequestID | Flags     | Reserved  | DataLength| Parameters...      |
-| (1 B)   | (2 B)     | (1 B)     | (1 B)     | (2 B)     | variable (≤ 578 B) |
-+---------+-----------+-----------+-----------+-----------+--------------------+
-```
-
-| Field      | Size | Meaning                                          |
-| :--------- | :--- | :----------------------------------------------- |
-| Command    | 1    | AFP opcode (e.g. 0x01 FPGetSrvrInfo)             |
-| RequestID  | 2    | Client-assigned identifier                       |
-| Flags      | 1    | Bit 0 = More Cmds (unused here), others reserved |
-| DataLength | 2    | Length of parameter block                        |
-| Parameters | var  | Operation-specific data                          |
+There is no AFP frame header. The data of an ASP Command (or of a Write) is
+the AFP opcode byte followed directly by the call's parameters, as §1.3 and
+the per-call tables below describe; the ASP layer carries the session and
+the sequence number, and the reply's result word travels in the ATP user
+bytes. `afp_handle_command` is handed the opcode and the parameter bytes.
 
 ---
 
@@ -220,7 +211,7 @@ In the per-call reference below:
 
 - We do not repeat the 1-byte opcode in the Request/Reply tables. It is always present as the first byte of every AFP parameter block.
 - Where the spec shows an explicit 1-byte pad labeled 0, we list it as “Pad (must be 0)” in the tables.
-- All dates are AFP timestamps (seconds since 00:00:00 1 Jan 1904 GMT; signed 32-bit).
+- All dates are AFP timestamps: signed 32-bit seconds since 00:00:00 1 Jan 2000 GMT (*Inside AppleTalk* 13-21). `$80000000`, the earliest representable time, means "never" (a backup date never set). The client reads the server's clock (FPGetSrvrParms) and subtracts the difference from its own from every date it receives, so all dates the server sends must count from the same epoch.
 - “PathType” uses:
   - 1 = short names
   - 2 = long names.
@@ -438,8 +429,7 @@ directory ID per volume and initializes owner, group, rights, attributes, and ti
 
 |   #   | Field            | Type | Size |                                |
 | :---: | ---------------- | ---- | ---: | ------------------------------ |
-|   1   | FPError          | long |    4 |                                |
-|   2   | New Directory ID | long |    4 | Directory ID of new directory. |
+|   1   | New Directory ID | long |    4 | Directory ID of new directory. |
 
 ### Result Codes
 
@@ -918,7 +908,7 @@ Establish an AFP session with a server and initiate user authentication using a 
 
 ### Request
 
-(Transported over ASP `OpenSession`.)
+(An SPCommand on a session already opened with ASP `OpenSess`, as §1.2 step 3 says.)
 
 |    # | Field          | Type   | Size | Description                                                                                  |
 | ---: | :------------- | :----- | :--- | :------------------------------------------------------------------------------------------- |
@@ -1232,7 +1222,7 @@ Open the Data or Resource fork of a file for I/O.
 - Bit 4 (`DenyRead`) – prevent other sessions from opening the fork for read.
 - Bit 5 (`DenyWrite`) – prevent other sessions from opening the fork for write.
 
-Bits 4–15 are reserved and must be zero.
+Bits 2–3 and 6–15 are reserved and must be zero.
 
 ### Reply
 
@@ -2525,7 +2515,8 @@ addressed by a 16-bit offset measured from the first parameter byte.
   data-fork length / offspring count and resource-fork length (as ranges).
 - The cursor is `{valid word, generation, last CNID}`: the walk is in
   ascending CNID order, so resuming means "continue after this ID", and a
-  generation change (a compaction or a tombstone sweep — §3.1) invalidates it.
+  generation change (a removal or a tombstone sweep -- §4.1; a compaction
+  leaves it alone) invalidates it.
 - A search that starts fresh first reconciles the catalog against the host
   tree, so files deleted behind the server's back cannot surface as matches,
   then adopts every visible entry of the share (in FPEnumerate's name order,
@@ -2559,6 +2550,11 @@ appletalk                        the network
   enabled          rw  bool      attach/detach from the SCC link and the
                                  Ethernet port (default true)
   node_id          ro  uint      current LLAP node ID (0 while detached)
+  capture(path)                  record the cable's frames (LocalTalk,
+                                 EtherTalk) to a pcapng file; no path stops
+  capturing        ro  bool      a capture is running
+  llap, atp, asp                 the protocol layers' objects, the sources
+                                 of their structured-log events
   stats            ro  child     llap_rx/tx, elap_rx/tx (EtherTalk frames,
                                  DDP and AARP), malformed, unhandled,
                                  tx_dropped, ddp_in/out,
@@ -2581,7 +2577,7 @@ appletalk                        the network
       remove(name)
       [i].name / .path / .vol_id            ro
       [i].open_forks / .sessions_using      ro  live usage
-      [i].catalog_generation / .cnid_count  ro  §3.1
+      [i].catalog_generation / .cnid_count  ro  §4.1
       [i].remove()
     sessions       ro  collection session_ref, client_node, afp_version,
                                  open_forks, idle_ns, server_socket (the
@@ -2596,6 +2592,13 @@ appletalk                        the network
   printer
     enabled        rw  bool
     name           rw  string    NBP entity name; the setter re-registers
+    status         ro  string    the status string SendStatus answers with
+    interpreter    ro  bool      the PostScript interpreter is linked in
+    capture        rw  bool      hand each job's PostScript to the platform
+    documents / last_pages / last_outcome           ro  the last jobs
+    interpreter_jobs / interpreter_permanent_jobs   ro  the interpreter's
+    restart()                    switch the printer off and on
+    stats          ro  child     jobs, aborts, bytes, captures, last_capture
 ```
 
 Two conventions worth stating, because tests depend on them:
@@ -2603,7 +2606,7 @@ Two conventions worth stating, because tests depend on them:
 - **Constructive methods return the object they made**, so
   `appletalk.afp.volumes.add("Shared", "/opfs/shared").vol_id` is one
   statement rather than an add followed by a search of the collection.
-- **Failures carry their reason.** `volumes.add` reports "volume name max 32
+- **Failures carry their reason.** `volumes.add` reports "volume name max 27
   chars", "path '…' is not a directory", "volume table full" and so on as the
   error value itself; nothing is hidden behind "failed (see log)".
 
@@ -2640,7 +2643,7 @@ state, two homes:
     catalog.gsc                CNID catalog (§4.1)
     desktop.icons              desktop-database icon store (§4.2)
     desktop.appl               desktop-database APPL mappings (§4.3)
-    volume                     volume record: the backup date (§4.5)
+    volume                     volume record: backup and creation dates (§4.5)
   <dir>/._<name>               AppleDouble sidecars (§4.4)
   <dir>/<name>                 plain data forks, unchanged
 ```
@@ -2792,9 +2795,9 @@ any file's metadata without touching a fork that may be megabytes long.
 
 Notes:
 
-- AFP timestamps count seconds from 1904-01-01 (§1.7) while AppleDouble counts
-  signed seconds from 2000-01-01; the conversion is one constant, and the AFP
-  "never" sentinel `0x80000000` maps to AppleDouble's `INT32_MIN`.
+- AFP timestamps and AppleDouble's DATES entry both count signed seconds from
+  2000-01-01 (§1.7), so the dates are stored as they arrive; the AFP "never"
+  sentinel `0x80000000` is AppleDouble's `INT32_MIN`, the same bits.
 - Entry 10's leading two bytes hold the AFP attribute word this server
   persists; its trailing byte keeps the classic "protected" flag so foreign
   readers see something sensible.
@@ -2807,9 +2810,17 @@ Notes:
 
 ## 4.5 volume — the volume record
 
-An eight-byte file: `'GSV1'` magic plus the volume's backup date as an AFP
-timestamp. It exists because the backup date is the one volume parameter
-`FPSetVolParms` may set and the only one with no per-file home.
+A twelve-byte file: `'GSV2'` magic, the volume's backup date and its
+creation date, both AFP timestamps. The backup date is the one volume
+parameter `FPSetVolParms` may set; the creation date is recorded the first
+time the server sees the volume and never changes, because a Mac knows a
+volume by its name and creation date (aliases, the desktop database), and the
+root folder's own change time moves with every file added to it. Neither has
+a per-file home.
+
+An older eight-byte `'GSV1'` record holds only the backup date, counted from
+1904; it is converted (0 and `$80000000` stay "never") and rewritten as
+`'GSV2'` when the volume is next added.
 
 ## 4.6 What is deliberately not persisted
 

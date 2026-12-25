@@ -1,6 +1,6 @@
 # Macintosh IIcx System Architecture
 
-The Macintosh IIcx (Gestalt ID 6, introduced March 1989) is a compact modular desktop Macintosh built around a Motorola 68030 CPU at 15.6672 MHz and a Motorola 68882 FPU. It shares its 256 KB system ROM (ROM ID `$0178`, checksum `$97221136`) with the Macintosh IIx and SE/30, and uses the same GLUE ASIC (344S0602-A) for address decoding and interrupt routing. The IIcx distinguishes itself from its siblings through two hardware ID bits: **VIA1 PA6 = 1** and **VIA2 PB3 = 1**.
+The Macintosh IIcx (Gestalt ID 8, `gestaltMacIIcx` — *Inside Macintosh*, Volume VI, p. 3-42; introduced March 1989) is a compact modular desktop Macintosh built around a Motorola 68030 CPU at 15.6672 MHz and a Motorola 68882 FPU. It shares its 256 KB system ROM (ROM ID `$0178`, checksum `$97221136`) with the Macintosh IIx and SE/30, and uses the same GLUE ASIC (344S0602-A) for address decoding and interrupt routing. The IIcx distinguishes itself from its siblings through two hardware ID bits: **VIA1 PA6 = 1** and **VIA2 PB3 = 1**.
 
 This document describes the IIcx's physical memory map, I/O wiring, VIA configuration, interrupt architecture, NuBus expansion, video subsystem, and the specific hardware differences that set it apart from the SE/30 and IIx.
 
@@ -53,7 +53,7 @@ On reset, the GLUE maps the system ROM at address `$00000000` so the 68030 can f
 
 ### RAM Banking
 
-The GLUE's memory controller maps eight SIMM slots into Bank A (4 SIMMs) and Bank B (4 SIMMs). A hardware restriction requires Bank A ≥ Bank B in capacity. The `$0178` ROM limits recognized RAM to 8 MB at boot. MODE32 reprograms the GLUE's memory controller registers to expose more RAM and reconfigures the 68030 PMMU to remap physically fragmented banks into a contiguous logical block.
+The GLUE's memory controller maps eight SIMM slots into Bank A (4 SIMMs) and Bank B (4 SIMMs). A hardware restriction requires Bank A ≥ Bank B in capacity. The `$0178` ROM sizes all installed RAM (MemTop covers it all) and places the boot-time heap below 8 MB; in 24-bit mode only the first 8 MB is usable, so 32-bit mode (System 7 with 32-bit addressing, or MODE32 under System 6) is needed beyond it (*Guide to the Macintosh Family Hardware*, 2nd ed., p. 192). The GLUE has no register file ([glue.md](glue.md) §1.2, §7.2); MODE32 is software that reconfigures the 68030 PMMU to remap the physically fragmented banks into a contiguous logical block in 32-bit mode.
 
 The IIcx supports 256 Kbit, 1 Mbit, and 16 Mbit DRAM ICs. 4 Mbit ICs are **not supported** due to a GLUE-related refresh timing issue shared with the SE/30. SIMMs must be 120 ns or faster.
 
@@ -136,14 +136,14 @@ VIA1 registers: `$50000000 + offset`. VIA2 registers: `$50002000 + offset`.
 
 ## VIA1 — ADB, RTC, System Control
 
-VIA1 (Rockwell 65C22, board position UK12) handles the machine's timing-sensitive serial peripherals: the ADB transceiver, the real-time clock, floppy head selection, and the ROM overlay toggle.
+VIA1 (an Apple custom 6523, [glue.md](glue.md) §4.1) handles the machine's timing-sensitive serial peripherals: the ADB transceiver, the real-time clock, floppy head selection, and the ROM overlay toggle.
 
 ### VIA1 Port A
 
 | Bit | Mask | Name | Dir | Function |
 |-----|------|------|-----|----------|
 | 7 | `$80` | vSccWrReq | In | SCC write/request (active-low, wire-ORed channels A+B) |
-| 6 | `$40` | CPUID1 | In | **Machine ID bit 1** — hardwired to **1** on the IIcx (SE/30: also 1; IIx: 0) |
+| 6 | `$40` | CPU.ID1 | In | reads **1** on the IIcx (SE/30: also 1; IIx: 0) |
 | 5 | `$20` | vHeadSel | Out | Floppy disk head select (SEL line to SWIM) |
 | 4 | `$10` | vOverlay | Out | ROM overlay — 1 = ROM at `$00000000` (set at reset, cleared during boot) |
 | 3 | `$08` | vSync | Out | Synchronous modem enable for SCC Port A |
@@ -174,14 +174,14 @@ VIA1 (Rockwell 65C22, board position UK12) handles the machine's timing-sensitiv
 
 ### VIA1 Timers
 
-- **Timer 1**: Free-running mode (ACR bits 7:6 = `01`). Generates the system heartbeat tick (~60.15 Hz).
+- **Timer 1**: used by system software as a general timer; the 60.15 Hz tick is VIA2's T1 ([glue.md](glue.md) §5.6).
 - **Timer 2**: One-shot mode. Used for ADB communication timing.
 
 ---
 
 ## VIA2 — Slot Interrupts, SCSI/ASC Routing, Machine ID, Power Control
 
-VIA2 (Rockwell 65C22, board position UK11) aggregates interrupt sources from the NuBus expansion slots, SCSI controller, and sound chip. Unlike the IIci's RBV substitute, the IIcx's VIA2 is a real 6522 with fully functional Timer 1 and Timer 2.
+VIA2 (an Apple custom 6523) aggregates interrupt sources from the NuBus expansion slots, SCSI controller, and sound chip. Unlike the IIci's RBV substitute, the IIcx's VIA2 is a real 6522 with fully functional Timer 1 and Timer 2.
 
 ### VIA2 Port A
 
@@ -206,7 +206,7 @@ Unconnected slot interrupt lines (bits 5–3) float high (inactive) on the IIcx.
 | 6 | `$40` | v2SndJck | In | **Sound jack detect** (0 = headphone jack inserted). Functional on IIcx; SE/30 always reads 0. |
 | 5 | `$20` | v2TM0A | In | NuBus transfer acknowledge bit 0 |
 | 4 | `$10` | v2TM1A | In | NuBus transfer acknowledge bit 1 |
-| 3 | `$08` | CPUID0 | In | **Machine ID bit 0** — hardwired **high (1)** on the IIcx (SE/30: low; IIx: low) |
+| 3 | `$08` | vFC3 position | In | reads **high (1)** on the IIcx (SE/30: low; IIx: low) |
 | 2 | `$04` | v2PowerOff | Out | Power-off (0 = shut down power supply); soft power control |
 | 1 | `$02` | v2BusLk | Out | NuBus bus lock (0 = NuBus transactions locked out) |
 | 0 | `$01` | v2CDis | Out | Cache disable (0 = disable 68030 instruction and data caches) |
@@ -257,7 +257,7 @@ Both VIA `/IRQ` outputs connect independently to the GLUE ASIC, which encodes th
 | 1 | VIA1 | `$64` | ADB, VBlank (CA1), one-second clock (CA2), Timer 1/2, Shift Register |
 | 2 | VIA2 | `$68` | Slot interrupts (CA1), SCSI DRQ (CA2), SCSI IRQ (CB2), ASC IRQ (CB1), Timer 1/2 |
 | 4 | SCC | `$70` | Zilog Z8530 serial controller (direct to GLUE, bypasses VIAs) |
-| 6 | — | — | Power switch (active on IIcx soft-power hardware) |
+| 6 | — | — | — (the power-off switch on a 68030 machine does not generate an interrupt, [glue.md](glue.md) §5.1) |
 | 7 | NMI | `$7C` | Programmer's switch (non-maskable) |
 
 Levels 3 and 5 are unused.
@@ -382,7 +382,7 @@ The Macintosh IIcx has **no built-in video hardware**. It requires a NuBus video
 
 ### NuBus Video Card Operation
 
-A NuBus video card occupies one of the three physical slots (`$9`, `$A`, or `$B`). Its framebuffer resides in the super-slot address space (256 MB per slot), and its declaration ROM resides in the standard slot space (16 MB per slot):
+A NuBus video card occupies one of the three physical slots (`$9`, `$A`, or `$B`). Its framebuffer and its declaration ROM are reached through the standard slot space (16 MB per slot; super slot space is also the card's to decode):
 
 | Component | Slot `$9` | Slot `$A` | Slot `$B` |
 |-----------|-----------|-----------|-----------|
@@ -405,7 +405,7 @@ Unlike the SE/30, the IIcx has no VRAM at `$FEE00000` and no VROM at `$FEFF0000`
 
 ## NuBus Expansion
 
-The IIcx provides three 96-pin NuBus expansion slots. The NuBus controller is the Apple NuChip ASIC (344S0606), the same chip used in the Mac II and IIx.
+The IIcx provides three 96-pin NuBus expansion slots. The NuBus controller is NuChip30 ([glue.md](glue.md) §6.2, §7.10).
 
 ### Slot Geographic IDs
 
@@ -428,7 +428,7 @@ Each slot has a hardcoded 4-bit ID established by grounding or floating the iden
 |-----------|-------|
 | Bus width | 32 bits (multiplexed address/data) |
 | Bus clock | 10 MHz |
-| Transfer modes | Block, single |
+| Transfer modes | single; Apple's implementation does not support block moves ([iix.md](iix.md) §3.2) |
 | Arbitration | Fair — NuChip implements round-robin with backoff |
 | Bus lock | VIA2 PB1 (`v2BusLk`) — 0 = NuBus transactions locked out |
 | Connector pins A2/C2 | **Grounded** (IIci/IIfx leave these open) |
@@ -500,13 +500,13 @@ Despite sharing the same ROM and most logic, several hardware details differ bet
 | Feature | IIcx | SE/30 |
 |---------|------|-------|
 | Built-in video | **None** — requires NuBus video card | 512×342 mono, VRAM at `$FEE00000`, VROM at slot `$E` |
-| VIA1 PA6 | CPUID1 = 1 (machine ID input) | vPage2 — alternate screen buffer select |
+| VIA1 PA6 | CPU.ID1 = 1 (machine ID input) | vPage2 — alternate screen buffer select |
 | VIA1 PB6 | **Not connected** | vSyncEnA — video VSync interrupt enable (0 = on) |
 | VIA2 PB3 | Hardwired **high** (machine ID = 1) | Hardwired low (machine ID = 0) |
 | VIA2 PB6 (v2SndJck) | **Functional** — reads 0 when jack inserted | Always reads 0 (no jack detect hardware) |
 | VIA2 PB2/PB1 | **Soft power-off** and NuBus bus lock | Routed to PDS connector |
 | Expansion | **3 × NuBus slots** (IDs `$9`, `$A`, `$B`) | 1 × 120-pin PDS (pseudo-slots `$9`/`$A`/`$B`) |
-| NuBus controller | **NuChip** (344S0606) | None (GLUE decodes PDS as pseudo-NuBus) |
+| NuBus controller | **NuChip30** | None (GLUE decodes PDS as pseudo-NuBus) |
 | Sound output | ASC → Sony DACs; **speaker disconnects on jack insert** | ASC → Sony DACs + TL071 amp; dedicated speaker mixes L+R |
 | Power supply | Modular 90 W, **soft power on/off** | Internal 75 W (SE case), hard power switch |
 | Floppy | 1 internal + **1 external (DB-19)** | 1 internal only |

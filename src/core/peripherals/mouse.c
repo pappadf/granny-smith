@@ -33,6 +33,8 @@ LOG_CLASS(quadrature_mouse, .role = "mouse");
 // hand a frame behind and never further, at any speed.  Each axis is one
 // pulse train: the counts still to go (signed: the direction) and the gap
 // between its edges.  A new batch joins what is left and re-spreads it.
+
+// Button levels waiting their turn behind a hold (mouse_button_event)
 #define MOUSE_BUTTON_QUEUE 16
 
 struct mouse {

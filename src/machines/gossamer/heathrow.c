@@ -48,9 +48,16 @@
 // INTRQ nobody has serviced) requests nothing once its event is cleared.
 // Mac OS X's Heathrow driver is built on exactly that: it dispatches
 // (Events & ~$1FF00000) | (Levels & Mask & $1FF00000), clears with
-// $1FF00000 | events, and reads no Levels for bank 2; Linux notes that
-// enabling a source whose line is already high does not set its event or
-// request an interrupt (arch/powerpc/platforms/powermac/pic.c).
+// $1FF00000 | events, and reads no Levels for bank 2.
+//
+// Events latch whatever the mask says: a source edge sets its Events bit
+// even while the source is masked, and Events reads those raw bits (the
+// mask gates the CPU line, not the latch).  The drivers are consistent with
+// that -- Linux and Apple's both AND Events with their own copy of the
+// mask.  Linux's note that enabling a source whose line is already high
+// does not set its event or request an interrupt is about a source with no
+// new edge, which both a gated and an ungated latch agree on.  Writes to
+// Events change nothing; every driver clears through Clear.
 
 #include "gossamer.h"
 
@@ -59,6 +66,7 @@
 #include "consistency.h"
 #include "davbus.h"
 #include "dbdma.h"
+#include "dma_mem.h"
 #include "escc_dbdma.h"
 #include "floppy.h"
 #include "irq_controller.h"
@@ -126,6 +134,39 @@ static const uint32_t hr_level_sources[2] = {0x1FF00000u, 0};
 // heathrow.h; LE numbering)
 #define FCR_SCC_CELL_EN 0x00000200u
 #define FCR_RESET_SCC   0x02000000u
+#define FCR_ENET_EN     0x60000000u // BMAC enable (two bits)
+#define FCR_ENET_RESET  0x80000000u // BMAC held in reset while set
+#define FCR_IDE0_EN     0x00000020u
+#define FCR_IDE0_RESETN 0x00000040u // active low
+#define FCR_IDE1_EN     0x00000008u
+#define FCR_IDE1_RESETN 0x00800000u // active low
+
+// The cells the FCR gates, one row each: a cell answers only while all its
+// enable bits are set and its reset is not asserted.  MESH, SWIM3, the VIA
+// and DAVbus stay ungated on purpose: no FCR enable for them is documented
+// here.  The boot program writes the FCR before it touches any cell, so the
+// gate is invisible to firmware.
+typedef enum { HR_CELL_SCC, HR_CELL_BMAC, HR_CELL_ATA0, HR_CELL_ATA1, HR_CELLS } hr_cell_t;
+static const struct {
+    const char *name;
+    uint32_t enable; // all of these set
+    uint32_t reset; // the reset bit
+    bool reset_low; // reset asserted while the bit is CLEAR
+} hr_cells[HR_CELLS] = {
+    [HR_CELL_SCC] = {"SCC",   FCR_SCC_CELL_EN, FCR_RESET_SCC,   false},
+    [HR_CELL_BMAC] = {"BMAC",  FCR_ENET_EN,     FCR_ENET_RESET,  false},
+    [HR_CELL_ATA0] = {"ATA 0", FCR_IDE0_EN,     FCR_IDE0_RESETN, true },
+    [HR_CELL_ATA1] = {"ATA 1", FCR_IDE1_EN,     FCR_IDE1_RESETN, true },
+};
+
+static bool fcr_cell_live(uint32_t fcr, hr_cell_t c) {
+    bool in_reset = hr_cells[c].reset_low ? !(fcr & hr_cells[c].reset) : (fcr & hr_cells[c].reset) != 0;
+    return (fcr & hr_cells[c].enable) == hr_cells[c].enable && !in_reset;
+}
+
+static bool hr_cell_live(const gos_heathrow_t *hr, hr_cell_t c) {
+    return fcr_cell_live(hr->fcr, c);
+}
 
 // ============================================================
 // DBDMA channel -> interrupt source (the Rev C tree's AAPL,interrupts:
@@ -226,14 +267,21 @@ static uint32_t int_read(gos_heathrow_t *hr, int b, uint32_t reg) {
     }
 }
 
-static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value) {
+// `top_lane` says whether the access covers bit 31 (a 32-bit write, or the
+// byte lane that carries it): only such a write selects the clear mode; a
+// byte write to another lane of Clear is a plain write-1-to-clear.
+static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value, bool top_lane) {
     switch (reg) {
     case INT_EVENTS:
+        // No driver surveyed clears through Events (all use Clear), so a
+        // write here changes nothing until one is found that does.
+        LOG(2, "write to Events%d ($%08X) ignored", b + 1, value);
+        break;
     case INT_CLEAR:
         // Write-1-to-clear into Events, bit 31 excepted: $80000000 is the
         // NanoKernel's mode acknowledge and clears no device bits.
         hr->events[b] &= ~(value & ~INT_MODE_ACK);
-        if (reg == INT_CLEAR) {
+        if (top_lane) {
             hr->mode1[b] = (value & INT_MODE_ACK) != 0;
             if (hr->mode1[b])
                 hr->latch[b] = 0; // the acknowledge drops the line
@@ -286,8 +334,12 @@ static uint32_t ctrl_read32le(gos_heathrow_t *hr, uint32_t reg) {
 }
 
 static void fcr_changed(gos_heathrow_t *hr, uint32_t old, uint32_t fcr) {
-    // reset_scc: the cell is held in reset while the bit is set; the
-    // falling edge releases it (Apple and Linux pulse it for 15 ms).
+    for (int c = 0; c < HR_CELLS; c++)
+        if (fcr_cell_live(old, (hr_cell_t)c) != fcr_cell_live(fcr, (hr_cell_t)c))
+            LOG(2, "%s cell %s", hr_cells[c].name, fcr_cell_live(fcr, (hr_cell_t)c) ? "live" : "gated off");
+    // reset_scc: the cell is held in reset while the bit is set (it does
+    // not answer: hr_cell_live); entering reset clears it, and the falling
+    // edge releases it (Apple and Linux pulse it for 15 ms).
     if ((fcr & FCR_RESET_SCC) && !(old & FCR_RESET_SCC))
         scc_reset(hr->core.scc);
     gos_ata_fcr_changed(hr->ata, old, fcr); // the ATA cells' enables and RESET- lines
@@ -346,10 +398,10 @@ static uint8_t nvram_read(gos_heathrow_t *hr, uint32_t off) {
 
 static void nvram_write(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
-    if ((off & 0xFu) != 0) {
-        LOG(1, "NVRAM write off-centre +$%05X = $%02X ignored", off, value);
-        return;
-    }
+    // The bus decodes address bits 16-4 only, so an off-centre access hits
+    // the cell, as a read does.
+    if ((off & 0xFu) != 0)
+        LOG(1, "NVRAM write off-centre +$%05X = $%02X", off, value);
     LOG(4, "NVRAM nv[$%04X] = $%02X", idx, value);
     hr->nvram[idx] = value;
 }
@@ -363,11 +415,23 @@ static void nvram_write(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
 // (runtime/escc_dbdma.c); Heathrow puts channel A's on GOS_DMA_SCCA_TX/RX
 // and B's two above each.
 
+// The legacy SCC aperture, gated like the ESCC one.
+static uint8_t hr_scc_leg_read(void *chip, unsigned reg, bool peek) {
+    gos_heathrow_t *hr = chip;
+    return hr_cell_live(hr, HR_CELL_SCC) ? scc_reg_port.read(hr->core.scc, reg, peek) : 0;
+}
+static void hr_scc_leg_write(void *chip, unsigned reg, uint8_t value) {
+    gos_heathrow_t *hr = chip;
+    if (hr_cell_live(hr, HR_CELL_SCC))
+        scc_reg_port.write(hr->core.scc, reg, value);
+}
+static const reg_port8_t hr_scc_leg_port = {.read = hr_scc_leg_read, .write = hr_scc_leg_write};
+
 void gos_heathrow_take_core(gos_heathrow_t *hr, const ppc_core_t *core, const char *model) {
     hr->core = *core;
     escc_dbdma_init(&hr->escc_dma, core->scc, hr->dbdma, (int)GOS_DMA_SCCA_TX, (int)GOS_DMA_SCCA_RX);
     board_io_bind_port(&hr->io, BOARD_DEV_VIA1, core->via1, &via_reg_port);
-    board_io_bind_port(&hr->io, BOARD_DEV_SCC, core->scc, &scc_reg_port);
+    board_io_bind_port(&hr->io, BOARD_DEV_SCC, hr, &hr_scc_leg_port);
     board_io_validate(&hr->io, model);
 }
 
@@ -420,7 +484,7 @@ static void hr_ints_write8(void *owner, uint32_t off, uint32_t addr, uint8_t val
     uint32_t reg = (off - base) & 0xCu;
     uint32_t cur = (reg == INT_MASK) ? hr->mask[b] : 0;
     le_lane8_set(&cur, off, value);
-    int_write(hr, b, reg, cur);
+    int_write(hr, b, reg, cur, (off & 3u) == 3u);
 }
 
 // The byte-accessible control block (+$30..+$3F), addressed by island offset.
@@ -461,17 +525,23 @@ static void hr_mesh_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t 
 }
 
 // BMAC Ethernet (gossamer_bmac.c), byte face.
+// A gated cell reads 0 and drops writes (hr_cell_live).
 static uint8_t hr_bmac_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
+    if (!hr_cell_live(owner, HR_CELL_BMAC))
+        return 0;
     return gos_bmac_read8(((gos_heathrow_t *)owner)->bmac, win_off);
 }
 static uint8_t hr_bmac_peek(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
+    if (!hr_cell_live(owner, HR_CELL_BMAC))
+        return 0;
     return gos_bmac_peek8(((gos_heathrow_t *)owner)->bmac, win_off);
 }
 static void hr_bmac_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    gos_bmac_write8(((gos_heathrow_t *)owner)->bmac, win_off, value);
+    if (hr_cell_live(owner, HR_CELL_BMAC))
+        gos_bmac_write8(((gos_heathrow_t *)owner)->bmac, win_off, value);
 }
 
 // The ESCC aperture: only the four channel registers (+$00..+$3F) reach the
@@ -479,17 +549,23 @@ static void hr_bmac_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t 
 static uint8_t hr_escc_read(void *owner, uint32_t win_off, uint32_t addr) {
     gos_heathrow_t *hr = owner;
     (void)addr;
+    if (!hr_cell_live(hr, HR_CELL_SCC))
+        return 0;
     return escc_aperture_read(hr->core.scc, win_off, false);
 }
 static uint8_t hr_escc_peek(void *owner, uint32_t win_off, uint32_t addr) {
     gos_heathrow_t *hr = owner;
     (void)addr;
+    if (!hr_cell_live(hr, HR_CELL_SCC))
+        return 0;
     return escc_aperture_read(hr->core.scc, win_off, true);
 }
 static void hr_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     gos_heathrow_t *hr = owner;
     (void)addr;
-    if (!escc_aperture_write(&hr->escc_dma, hr->core.scc, win_off, value))
+    if (!hr_cell_live(hr, HR_CELL_SCC))
+        return;
+    if (!escc_aperture_write(&hr->escc_dma, win_off, value))
         LOG(1, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
@@ -620,8 +696,11 @@ static uint32_t hr_access32(void *ctx, uint32_t off, bool peek) {
         return GOS_LE32(davbus_read32(&hr->screamer->host, off - HR_DAVBUS));
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END)
         return peek ? gos_ata_peek32(hr->ata, off) : gos_ata_read32(hr->ata, off);
-    if ((off & 0xFF000u) == HR_BMAC)
+    if ((off & 0xFF000u) == HR_BMAC) {
+        if (!hr_cell_live(hr, HR_CELL_BMAC))
+            return 0;
         return peek ? gos_bmac_peek32(hr->bmac, off - HR_BMAC) : gos_bmac_read32(hr->bmac, off - HR_BMAC);
+    }
     // A longword cycle to a byte-wide cell: the cell drives lane 0, the
     // most significant byte on this big-endian bus.
     return ((uint32_t)hr_access8(ctx, off, peek) << 24);
@@ -638,7 +717,7 @@ static void hr_write32(void *ctx, uint32_t off, uint32_t value) {
     gos_heathrow_t *hr = ctx;
     if (off >= HR_INTS2 && off < HR_CTRL) {
         int b = (off < HR_INTS1) ? 1 : 0;
-        int_write(hr, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu, GOS_LE32(value));
+        int_write(hr, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu, GOS_LE32(value), true);
         return;
     }
     if (off >= HR_CTRL && off < 0x40u) {
@@ -659,7 +738,8 @@ static void hr_write32(void *ctx, uint32_t off, uint32_t value) {
         return;
     }
     if ((off & 0xFF000u) == HR_BMAC) {
-        gos_bmac_write32(hr->bmac, off - HR_BMAC, value);
+        if (hr_cell_live(hr, HR_CELL_BMAC))
+            gos_bmac_write32(hr->bmac, off - HR_BMAC, value);
         return;
     }
     hr_write8(ctx, off, (uint8_t)(value >> 24));
@@ -673,8 +753,11 @@ static uint16_t hr_access16(void *ctx, uint32_t off, bool peek) {
     gos_heathrow_t *hr = ctx;
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END)
         return peek ? gos_ata_peek16(hr->ata, off) : gos_ata_read16(hr->ata, off);
-    if ((off & 0xFF000u) == HR_BMAC)
+    if ((off & 0xFF000u) == HR_BMAC) {
+        if (!hr_cell_live(hr, HR_CELL_BMAC))
+            return 0;
         return peek ? gos_bmac_peek16(hr->bmac, off - HR_BMAC) : gos_bmac_read16(hr->bmac, off - HR_BMAC);
+    }
     return (uint16_t)((hr_access8(ctx, off, peek) << 8) | hr_access8(ctx, off + 1, peek));
 }
 
@@ -691,7 +774,8 @@ static void hr_write16(void *ctx, uint32_t off, uint16_t value) {
         return;
     }
     if ((off & 0xFF000u) == HR_BMAC) {
-        gos_bmac_write16(((gos_heathrow_t *)ctx)->bmac, off - HR_BMAC, value);
+        if (hr_cell_live(ctx, HR_CELL_BMAC))
+            gos_bmac_write16(((gos_heathrow_t *)ctx)->bmac, off - HR_BMAC, value);
         return;
     }
     hr_write8(ctx, off, (uint8_t)(value >> 8));
@@ -760,8 +844,14 @@ void gos_heathrow_reset(gos_heathrow_t *hr) {
     // boot program's SPD-address selector keys on (ROM $FFF055F0: a zero
     // low byte selects I2C $A0/$A2/$A4 for DIMMs 0-2).
     hr->mbcr = 0x00007000u;
-    // FCR: the cells the published tree needs enabled; the boot program rewrites it to $033EFF3A then $01BEFFFA.
-    hr->fcr = 0x01BEFFFAu;
+    // FCR: 0, every gated cell off.  Firmware cannot observe the power-on
+    // value -- the boot program's first FCR access is a write ($033EFF3A,
+    // then $01BEFFFA), before any cell is touched -- so the plain reset
+    // value is used.  The cells follow it (fcr_changed).
+    uint32_t old_fcr = hr->fcr;
+    hr->fcr = 0;
+    if (hr->ata && hr->bmac) // connected (not during the build's first reset)
+        fcr_changed(hr, old_fcr, 0);
     hr->aux = 0;
 }
 
@@ -814,6 +904,7 @@ HR_U32_ATTR(events2, hr->events[1])
 HR_U32_ATTR(levels2, hr->levels[1])
 HR_U32_ATTR(mask2, hr->mask[1])
 HR_U32_ATTR(latch2, hr->latch[1])
+HR_U32_ATTR(active2, hr_request(hr, 1))
 HR_U32_ATTR(fcr, hr->fcr)
 HR_U32_ATTR(mbcr, hr->mbcr)
 
@@ -845,11 +936,13 @@ static const member_t hr_members[] = {
     HR_RO_ATTR(levels2, "Bank 2 live source picture", VFLAG_HEX | VFLAG_VOLATILE),
     HR_RO_ATTR(mask2, "Bank 2 per-source enables", VFLAG_HEX),
     HR_RO_ATTR(latch2, "Bank 2 mode-1 output latch", VFLAG_HEX | VFLAG_VOLATILE),
+    HR_RO_ATTR(active2, "Bank 2 sources requesting the CPU line (pending/enabled/active cover bank 1; ipl both)",
+               VFLAG_HEX | VFLAG_VOLATILE),
     HR_RO_ATTR(fcr, "Feature Control Register (+$38)", VFLAG_HEX),
     HR_RO_ATTR(mbcr, "Media-bay control / ID register (+$34)", VFLAG_HEX),
     {.kind = MK_ATTR,
                                                                                        .name = "clear_mode",
-                                                                                       .doc = "Bank 1: 0 = power-on ((events|levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
+                                                                                       .doc = "Bank 1: 0 = power-on ((events | level-type levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
                                                                                        .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                                              },
 };
 
@@ -859,26 +952,44 @@ static const member_t hr_members[] = {
 
 // The DBDMA engine's view of memory: the RAM a bus master reaches, DMA
 // writes over cached code marked.
-static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
-    gos_heathrow_t *hr = ctx;
-    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
-        memcpy(buf, ram_native_pointer(hr->map, 0) + phys, len);
-        return;
+// One page run at a time, resolved through the page table Grackle's bank
+// decode programs (RAM is not assumed host-identity): host memory by
+// memcpy, anything else through the bus.
+static void gos_dbdma_mem_move(uint32_t phys, uint8_t *buf, uint32_t len, bool write) {
+    const uint32_t pmask = MEM_PAGE_SIZE - 1u;
+    for (uint32_t i = 0; i < len;) {
+        uint32_t p = phys + i;
+        uint32_t off = p & pmask;
+        uint32_t run = MEM_PAGE_SIZE - off;
+        if (run > len - i)
+            run = len - i;
+        const page_entry_t *pe = memory_phys_page(p >> MEM_PAGE_SHIFT);
+        uint8_t *host = pe ? (write ? pe->host_wr : pe->host_rd) : NULL;
+        if (host && write) {
+            memory_host_written(host + off, run); // bus-master DMA over cached code
+            memcpy(host + off, buf + i, run);
+        } else if (host) {
+            memcpy(buf + i, host + off, run);
+        } else {
+            for (uint32_t j = 0; j < run; j++) {
+                if (write)
+                    memory_write_uint8_slow(p + j, buf[i + j]);
+                else
+                    buf[i + j] = memory_read_uint8_slow(p + j);
+            }
+        }
+        i += run;
     }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(phys + i);
+}
+
+static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    (void)ctx;
+    gos_dbdma_mem_move(phys, buf, len, false);
 }
 
 static void gos_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
-    gos_heathrow_t *hr = ctx;
-    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
-        uint8_t *dst = ram_native_pointer(hr->map, 0) + phys;
-        memory_host_written(dst, len); // bus-master DMA over cached code
-        memcpy(dst, buf, len);
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(phys + i, buf[i]);
+    (void)ctx;
+    gos_dbdma_mem_move(phys, (uint8_t *)buf, len, true);
 }
 
 // A channel's completion: its interrupt source (the table, gos_dbdma_source).
@@ -991,6 +1102,14 @@ static void gos_mesh_dbdma_kick(void *ctx, uint32_t word) {
     (void)word;
     dbdma_kick(((gos_heathrow_t *)ctx)->dbdma, GOS_DMA_MESH);
 }
+// MESH's interrupt bits changed, and with them the channel's s-bits: a
+// command held by a WAIT on them re-evaluates (as on Grand Central).
+static void gos_mesh_dbdma_status(void *ctx, uint32_t word) {
+    (void)word;
+    gos_heathrow_t *hr = ctx;
+    if (dbdma_waiting(hr->dbdma, GOS_DMA_MESH))
+        dbdma_kick(hr->dbdma, GOS_DMA_MESH);
+}
 
 // ============================================================
 // The object (machine_build.h)
@@ -1045,7 +1164,6 @@ static void *hr_build_construct(struct object *self, const void *params, config_
     gos_heathrow_reset(hr);
     hr->cpu = cfg->ppc;
     hr->map = cfg->memory_map;
-    hr->ram_size = memory_ram_size(cfg->memory_map);
     hr->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     // The configuration's records in the store it holds (non-volatile: a
     // load replaces them)
@@ -1085,10 +1203,11 @@ static void hr_build_connect(struct object *self, config_t *cfg) {
 
     line_connect(mesh_irq_line(hr->mesh), gos_mesh_irq, hr, NULL);
     pulse_connect(mesh_dbdma_kick(hr->mesh), gos_mesh_dbdma_kick, hr);
+    pulse_connect(mesh_dbdma_status_kick(hr->mesh), gos_mesh_dbdma_status, hr);
     dbdma_port_t mesh_port = {
         .out = mesh_port_out,
         .in = mesh_port_in,
-        .s_bits = NULL,
+        .s_bits = mesh_dbdma_s_bits,
         .burst = MESH_DMA_BURST,
         .ctx = hr->mesh,
     };

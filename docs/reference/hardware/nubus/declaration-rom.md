@@ -634,10 +634,16 @@ is an SExecBlock — a length-prefixed code block with a small header:
 +----+----+----+----+
 |        size       |   physical block size, includes self
 +----+----+----+----+
-| 02 | 00 | CPU | 0 |   revision=$02, reserved=$00, CPUID, code-offset-hi
+| 02 | CPU| reserved|   revision=$02, CPU ID, reserved word ($0000)
 +----+----+----+----+
-|         ...       |   code follows
+|    code offset    |   long, relative to this field
++----+----+----+----+
+|        code       |   starts at (this field's address + offset)
 ```
+
+This is the layout of *Designing Cards and Drivers for the Macintosh Family*, 3rd ed., Figure 8-13
+p. 175 and the Appendix B listing p. 554 (`DC.B sExec_2 / DC.B sCPU_68020 / DC.W 0 / DC.L
+Begin1stInit-*`).
 
 `CPUID` is `01`/`02`/`03`/`04` for 68000/68020/68030/68040 respectively.
 The Slot Manager picks an SExecBlock compatible with the host CPU when
@@ -701,8 +707,8 @@ The final state in `seStatus` is stored in
 
 ## 9. SecondaryInit — patch-aware second pass
 
-`SecondaryInit` is run by version 1+ of the Slot Manager (Mac IIci, IIfx,
-and any later machine), but only on slots whose `PrimaryInit` returned
+`SecondaryInit` is run by the new Slot Manager — version 1 (RAM-patched) or
+version 2 (in ROM: Mac IIci, IIfx and later) — *Designing Cards and Drivers*, 3rd ed., p. 179 — but only on slots whose `PrimaryInit` returned
 a non-fatal status — including the `$8001` "defer" status. The runtime
 environment is much friendlier than `PrimaryInit`'s:
 

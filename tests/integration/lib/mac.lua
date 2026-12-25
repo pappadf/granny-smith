@@ -656,7 +656,7 @@ end
 -- rtc.h pram_defaults_t.  skip_boot_wait(), a KeyMap Cmd-Shift-Power poke,
 -- is gone with it.  A row that wants the wait clears $01 bit 7.)
 
--- Assert the booted System's addressing mode: MMU32bit ($0CB2)
+-- Assert the booted System's addressing mode: MMU32Bit ($0CB2)
 -- is 0 in 24-bit mode, nonzero in 32-bit mode.
 --
 -- Only meaningful on 68020-and-later machines. The 68000 models (Plus,
@@ -664,7 +664,7 @@ end
 -- holds unrelated lowmem (measured: it reads $70 on a Plus under 6.0.8),
 -- so those rows must not call this.
 function M.assert_addr(want32)
-  local m = machine.debug.mac.globals.read("MMU32bit")
+  local m = machine.debug.mac.globals.read("MMU32Bit")
   -- A value outside {0,1} means the guest never wrote the global — in
   -- practice the machine did not finish booting, and the byte is
   -- uninitialised memory. (Measured 2026-07-28: a IIci at 5 MB reads
@@ -672,11 +672,11 @@ function M.assert_addr(want32)
   -- MemTop shows too; the machine never completes POST below 8 MB.)
   -- Fail with the raw byte rather than silently reading garbage as an
   -- addressing mode.
-  assert(m == 0 or m == 1, F"addressing: MMU32bit=${m:02x} is not a boolean in this configuration")
+  assert(m == 0 or m == 1, F"addressing: MMU32Bit=${m:02x} is not a boolean in this configuration")
   if want32 then
-    assert(m == 1, F"addressing: expected 32-bit, MMU32bit=${m:02x}")
+    assert(m == 1, F"addressing: expected 32-bit, MMU32Bit=${m:02x}")
   else
-    assert(m == 0, F"addressing: expected 24-bit, MMU32bit=${m:02x}")
+    assert(m == 0, F"addressing: expected 24-bit, MMU32Bit=${m:02x}")
   end
 end
 
@@ -1018,7 +1018,7 @@ end
 -- a follow-up — three media labels in this tree turned out to lie).
 --
 -- addr32 tests for exactly 1, not "nonzero": on a 68000 there is no
--- MMU32bit global at all and $0CB2 holds unrelated lowmem (a Plus reads
+-- MMU32Bit global at all and $0CB2 holds unrelated lowmem (a Plus reads
 -- $70), so a nonzero test would report those rows as 32-bit. Every
 -- machine measured that really is in 32-bit mode writes exactly 1.
 --
@@ -1034,11 +1034,11 @@ local function cov_record(system, card, feature, addr32)
 end
 
 function M.report_row(system, card, feature)
-  cov_record(system, card, feature, tostring(machine.debug.mac.globals.read("MMU32bit") == 1))
+  cov_record(system, card, feature, tostring(machine.debug.mac.globals.read("MMU32Bit") == 1))
 end
 
 -- The same record for a row running an OS other than Mac OS (MkLinux, AIX,
--- Open Firmware): addr32 is the Mac OS global MMU32bit, which such an OS does
+-- Open Firmware): addr32 is the Mac OS global MMU32Bit, which such an OS does
 -- not have, so it is reported as null rather than as a false reading.
 function M.report_row_foreign(system, card, feature)
   cov_record(system, card, feature, "null")

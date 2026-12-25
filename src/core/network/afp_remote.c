@@ -21,6 +21,7 @@
 // runs it again when a request completes, or when the workstation retries.
 
 #include "afp_internal.h"
+#include "platform.h" // host_time_ms
 
 #include "afp_meta.h"
 #include "afp_remote.h"
@@ -32,6 +33,7 @@
 #include "event/event.h"
 #include "io/io_worker.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -119,12 +121,6 @@ static bool g_cmd_deferred, g_cmd_failed;
 // Small helpers
 // ============================================================================
 
-static double remote_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
 // FNV-1a over a path: the cache file names of its listing and marker.
 static uint64_t remote_hash(const char *s) {
     return fnv1a64_str(FNV1A64_INIT, s);
@@ -144,29 +140,10 @@ static bool remote_exists(const char *path) {
 
 // Copy a file's bytes.  0 or a negative errno.
 static int remote_copy_file(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
-    if (!in)
-        return -errno;
-    FILE *out = fopen(dst, "wb");
-    if (!out) {
-        int e = -errno;
-        fclose(in);
-        return e;
-    }
-    char buf[64 * 1024];
-    size_t n;
-    int rc = 0;
-    while ((n = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, n, out) != n) {
-            rc = -EIO;
-            break;
-        }
-    if (ferror(in))
-        rc = -EIO;
-    fclose(in);
-    if (fclose(out) != 0 && rc == 0)
-        rc = -EIO;
-    return rc;
+    afp_copy_status_t st = afp_file_copy(src, dst, false);
+    if (st == AFP_COPY_OK)
+        return 0;
+    return errno ? -errno : -EIO;
 }
 
 // Give a host entry its listed date (a fetched file would otherwise show the
@@ -378,21 +355,79 @@ static bool sanitize_name(const char *in, char *out, size_t cap) {
 // Listings
 // ============================================================================
 
-// Whether a listing names an entry `name` (case-insensitively, as the host
-// and the Finder compare names).
-static bool listing_names(const char *text, const char *name) {
-    size_t nl = strlen(name);
-    for (const char *line = text; line && *line;) {
-        const char *tab = strchr(line, '\t');
-        const char *eol = strchr(line, '\n');
-        if (tab && (!eol || tab < eol) && line[0] != '#') {
-            const char *end = strchr(tab + 1, '\t');
-            if (end && (!eol || end < eol) && (size_t)(end - tab - 1) == nl && strncasecmp(tab + 1, name, nl) == 0)
-                return true;
+// The names a listing gives (its second field), sorted case-insensitively
+// -- as the host and the Finder compare names -- so a container's folder name
+// is checked against them by binary search, not by rescanning the listing
+// once per container.
+typedef struct {
+    char *text; // a copy of the listing, cut into names in place
+    const char **names;
+    size_t count;
+} listing_names_t;
+
+static int listing_name_cmp(const void *a, const void *b) {
+    return strcasecmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static bool listing_names_build(listing_names_t *ln, const char *listing) {
+    memset(ln, 0, sizeof *ln);
+    ln->text = gs_strdup(listing);
+    if (!ln->text)
+        return false;
+    size_t cap = 0;
+    for (char *line = ln->text, *next; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = '\0';
+        char *tab = line[0] != '#' ? strchr(line, '\t') : NULL;
+        char *end = tab ? strchr(tab + 1, '\t') : NULL;
+        if (!end)
+            continue;
+        *end = '\0';
+        if (ln->count == cap) {
+            cap = cap ? cap * 2 : 64;
+            const char **grown = realloc(ln->names, cap * sizeof *grown);
+            if (!grown)
+                return false;
+            ln->names = grown;
         }
-        line = eol ? eol + 1 : NULL;
+        ln->names[ln->count++] = tab + 1;
     }
-    return false;
+    if (ln->count)
+        qsort(ln->names, ln->count, sizeof *ln->names, listing_name_cmp);
+    return true;
+}
+
+static bool listing_names(const listing_names_t *ln, const char *name) {
+    return ln->count && bsearch(&name, ln->names, ln->count, sizeof *ln->names, listing_name_cmp) != NULL;
+}
+
+static void listing_names_free(listing_names_t *ln) {
+    free(ln->names);
+    free(ln->text);
+}
+
+// The length of a URI's scheme -- "dir" in "dir:///x", "ia" in
+// "ia:item/x" (the page's provider uses no "//") -- or 0 when it has none:
+// a letter, then letters, digits, '+', '-' or '.', up to the ':'.
+static size_t uri_scheme_len(const char *uri) {
+    if (!isalpha((unsigned char)uri[0]))
+        return 0;
+    size_t n = 1;
+    while (isalnum((unsigned char)uri[n]) || uri[n] == '+' || uri[n] == '-' || uri[n] == '.')
+        n++;
+    return uri[n] == ':' ? n : 0;
+}
+
+// Whether a listed entry's URI has its volume root's scheme.  The core serves
+// dir:// itself, from the host filesystem, so a provider must not be able to
+// name host paths by putting one in a listing of another scheme.
+static bool listing_uri_allowed(const vol_t *v, const char *uri) {
+    const remote_node_t *root = rnode_get(v->remote, "");
+    if (!root || !root->uri)
+        return false;
+    size_t n = uri_scheme_len(root->uri);
+    return n > 0 && uri_scheme_len(uri) == n && strncasecmp(uri, root->uri, n) == 0;
 }
 
 // Make `parent`'s children from its listing at `path`: the folders and
@@ -411,8 +446,9 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
         return;
     }
     text[len] = '\0';
-    char *names = gs_strdup(text); // the listing as read, for name clashes
-    if (!names) {
+    listing_names_t names; // the listing's names, for name clashes
+    if (!listing_names_build(&names, text)) {
+        listing_names_free(&names);
         free(text);
         return;
     }
@@ -440,6 +476,10 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
         }
         if (nf < 7 || (f[0][0] != RN_DIR && f[0][0] != RN_FILE) || !f[6][0])
             continue;
+        if (!listing_uri_allowed(v, f[6])) {
+            LOG(1, "AFP remote: '%s' lists '%s' under another scheme; ignored", parent->rel, f[6]);
+            continue;
+        }
         char name[AFP_MAX_NAME * 3 + 1];
         if (!sanitize_name(f[1], name, sizeof name))
             continue;
@@ -461,7 +501,7 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
             }
             char rel_try[AFP_MAX_REL_PATH];
             if (stripped[0] && afp_build_child_path(parent->rel, stripped, rel_try, sizeof rel_try) &&
-                !rnode_get(v->remote, rel_try) && !listing_names(names, stripped))
+                !rnode_get(v->remote, rel_try) && !listing_names(&names, stripped))
                 snprintf(shown, sizeof shown, "%s", stripped);
         }
         char rel[AFP_MAX_REL_PATH], host[PATH_MAX];
@@ -512,7 +552,7 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
             n->state = RS_DONE; // nothing to fetch
         made++;
     }
-    free(names);
+    listing_names_free(&names);
     free(text);
     parent->state = RS_DONE;
     v->mutations++; // listings taken before this one are stale
@@ -859,7 +899,7 @@ static void remote_issue(vol_t *v, remote_node_t *n) {
     unlink(q->dest);
     n->state = RS_PENDING;
     n->req = q->id;
-    n->started_ms = remote_now_ms();
+    n->started_ms = host_time_ms();
     g_issued++;
     LOG(3, "AFP remote: request %u: %s %s", q->id, q->op == RQ_LIST ? "list" : "fetch", q->uri);
     if (strncmp(q->uri, "dir://", 6) == 0) {
@@ -1029,7 +1069,7 @@ bool afp_remote_command_failed(void) {
 
 // What a node's state means for the command that needs it.
 static bool remote_ready(vol_t *v, remote_node_t *n) {
-    if (n->state == RS_PENDING && remote_now_ms() - n->started_ms > REMOTE_TIMEOUT_MS) {
+    if (n->state == RS_PENDING && host_time_ms() - n->started_ms > REMOTE_TIMEOUT_MS) {
         remote_req_t *q = req_find(n->req);
         if (!q || !req_is_local(q)) {
             if (q)

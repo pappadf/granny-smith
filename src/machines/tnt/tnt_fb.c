@@ -243,11 +243,11 @@ uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz) {
     return ns;
 }
 
-bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint32_t *line) {
+bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint64_t origin, uint32_t *line) {
     uint64_t frame = fb->cpu_hz * frame_ns / 1000000000ull; // cycles per frame
     if (!frame)
         return false; // a machine with no clock yet -- % 0 is undefined
-    *line = (uint32_t)((scheduler_cpu_cycles(fb->sched) % frame) * vtotal / frame);
+    *line = (uint32_t)(((scheduler_cpu_cycles(fb->sched) - origin) % frame) * vtotal / frame);
     return true;
 }
 

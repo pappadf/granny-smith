@@ -8,6 +8,7 @@
 // the program-linking layers (adsp, ppc, aevt) install their own subtrees.
 
 #include "appletalk.h"
+#include "common.h"
 
 #include "afp_remote.h"
 #include "appletalk_adsp.h"
@@ -21,10 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
 
 static const class_desc_t atalk_class;
 static const class_desc_t atalk_stats_class;
@@ -189,13 +186,16 @@ void atalk_install_objects(void) {
 //
 // The tree published here:
 //
-//   appletalk            enabled / node_id / stats / nbp
+//   appletalk            enabled / node_id / capture() / capturing / stats / nbp
+//     llap, atp, asp     the protocols' event objects (structured log)
 //     afp                enabled / name / message / versions
 //       volumes          add(name, path) -> the created volume, remove(name), count
 //       sessions         one entry per live ASP session, count
 //       stats            commands_served / bytes moved / errors
 //     remote             further servers and remote volumes (afp_remote_object.c)
-//     printer            enabled / name / capture / status / documents
+//     printer            enabled / name / status / interpreter / capture /
+//                        documents / last_pages / last_outcome /
+//                        interpreter_jobs / interpreter_permanent_jobs / restart()
 //       stats            jobs / aborts / bytes / captures / last_capture
 //     adsp               connections, stats        (appletalk_adsp.c)
 //     ppc                ports, sessions, browse(), stats  (appletalk_ppc.c)
@@ -235,7 +235,7 @@ static const member_t atalk_stats_members[] = {
 static const class_desc_t atalk_stats_class = {
     .name = "atalk_stats",
     .members = atalk_stats_members,
-    .n_members = ARRAY_LEN(atalk_stats_members),
+    .n_members = GS_ARRAY_COUNT(atalk_stats_members),
 };
 
 // --- appletalk.nbp ---------------------------------------------------------
@@ -290,7 +290,7 @@ static const member_t atalk_nbp_entry_members[] = {
 static const class_desc_t atalk_nbp_entry_class = {
     .name = "atalk_nbp_entry",
     .members = atalk_nbp_entry_members,
-    .n_members = ARRAY_LEN(atalk_nbp_entry_members),
+    .n_members = GS_ARRAY_COUNT(atalk_nbp_entry_members),
 };
 
 static struct object *atalk_nbp_get(struct object *self, int index) {
@@ -323,7 +323,7 @@ static const member_t atalk_nbp_collection_members[] = {
 static const class_desc_t atalk_nbp_collection_class = {
     .name = "atalk_nbp",
     .members = atalk_nbp_collection_members,
-    .n_members = ARRAY_LEN(atalk_nbp_collection_members),
+    .n_members = GS_ARRAY_COUNT(atalk_nbp_collection_members),
 };
 
 // --- appletalk.afp.volumes.[i] ---------------------------------------------
@@ -356,7 +356,7 @@ static DEF_METHOD(atalk_volume_method_remove) {
     const char *name = atalk_afp_volume_name(atalk_slot_of(self));
     if (!name)
         return val_err("volume already removed");
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_volume_remove(name, err, sizeof(err)) != 0)
         return atalk_err("cannot remove the volume", err);
     return val_none();
@@ -385,7 +385,7 @@ static const member_t atalk_volume_members[] = {
      .attr = {.type = VK_UINT, .width = 4, .get = atalk_volume_attr_sessions_using}    },
     {.kind = MK_ATTR,
      .name = "catalog_generation",
-     .doc = "CNID catalog generation; bumped by compaction and tombstone sweeps",
+     .doc = "CNID catalog generation; bumped by removals and tombstone sweeps (not by compaction)",
      .attr = {.type = VK_UINT, .width = 4, .get = atalk_volume_attr_catalog_generation}},
     {.kind = MK_ATTR,
      .name = "cnid_count",
@@ -404,7 +404,7 @@ static const member_t atalk_volume_members[] = {
 static const class_desc_t atalk_volume_class = {
     .name = "atalk_volume",
     .members = atalk_volume_members,
-    .n_members = ARRAY_LEN(atalk_volume_members),
+    .n_members = GS_ARRAY_COUNT(atalk_volume_members),
 };
 
 // --- appletalk.afp.volumes -------------------------------------------------
@@ -427,7 +427,7 @@ static struct object *atalk_volumes_lookup(struct object *self, const char *name
 // Constructive methods return the object they made, so a script can chain
 // straight into it.
 static DEF_METHOD(atalk_volumes_method_add) {
-    char err[192];
+    char err[192] = "";
     int slot = atalk_afp_volume_add(argv[0].s, argv[1].s, err, sizeof(err));
     if (slot < 0)
         return atalk_err("cannot add the volume", err);
@@ -437,7 +437,7 @@ static DEF_METHOD(atalk_volumes_method_add) {
 }
 
 static DEF_METHOD(atalk_volumes_method_remove) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_volume_remove(argv[0].s, err, sizeof(err)) != 0)
         return atalk_err("cannot remove the volume", err);
     return val_none();
@@ -447,7 +447,7 @@ static const arg_decl_t atalk_volumes_add_args[] = {
     {.name = "name",
      .kind = VK_STRING,
      .validation_flags = OBJ_ARG_NONEMPTY,
-     .doc = "Volume name as clients see it (max 32 chars)"},
+     .doc = "Volume name as clients see it (max 27 chars)"},
     {.name = "path",
      .kind = VK_STRING,
      .presentation_flags = VFLAG_PATH,
@@ -488,7 +488,7 @@ static const class_desc_t atalk_volumes_collection_class = {
     .name = "atalk_volumes",
     .doc = "Host directories exported as AFP volumes",
     .members = atalk_volumes_collection_members,
-    .n_members = ARRAY_LEN(atalk_volumes_collection_members),
+    .n_members = GS_ARRAY_COUNT(atalk_volumes_collection_members),
 };
 
 // --- appletalk.afp.sessions ------------------------------------------------
@@ -548,7 +548,7 @@ static const member_t atalk_session_members[] = {
 static const class_desc_t atalk_session_class = {
     .name = "atalk_session",
     .members = atalk_session_members,
-    .n_members = ARRAY_LEN(atalk_session_members),
+    .n_members = GS_ARRAY_COUNT(atalk_session_members),
 };
 
 static struct object *atalk_sessions_get(struct object *self, int index) {
@@ -569,7 +569,7 @@ static const member_t atalk_sessions_collection_members[] = {
 static const class_desc_t atalk_sessions_collection_class = {
     .name = "atalk_sessions",
     .members = atalk_sessions_collection_members,
-    .n_members = ARRAY_LEN(atalk_sessions_collection_members),
+    .n_members = GS_ARRAY_COUNT(atalk_sessions_collection_members),
 };
 
 // --- appletalk.afp.stats ---------------------------------------------------
@@ -617,7 +617,7 @@ static const member_t atalk_afp_stats_members[] = {
 static const class_desc_t atalk_afp_stats_class = {
     .name = "atalk_afp_stats",
     .members = atalk_afp_stats_members,
-    .n_members = ARRAY_LEN(atalk_afp_stats_members),
+    .n_members = GS_ARRAY_COUNT(atalk_afp_stats_members),
 };
 
 // --- appletalk.afp ---------------------------------------------------------
@@ -626,7 +626,7 @@ static DEF_GETTER(atalk_afp_attr_enabled) {
     return val_bool(atalk_afp_get_enabled());
 }
 static DEF_SETTER(atalk_afp_attr_set_enabled) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_set_enabled(in.b, err, sizeof(err)) != 0)
         return atalk_err("cannot change the AFP server state", err);
     return val_none();
@@ -635,7 +635,7 @@ static DEF_GETTER(atalk_afp_attr_name) {
     return val_str(atalk_afp_get_name());
 }
 static DEF_SETTER(atalk_afp_attr_set_name) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_set_name(in.s, err, sizeof(err)) != 0) {
         value_free(&in);
         return atalk_err("cannot rename the AFP server", err);
@@ -647,7 +647,7 @@ static DEF_GETTER(atalk_afp_attr_message) {
     return val_str(atalk_afp_get_message());
 }
 static DEF_SETTER(atalk_afp_attr_set_message) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_set_message(in.s, err, sizeof(err)) != 0) {
         value_free(&in);
         return atalk_err("cannot set the server message", err);
@@ -692,7 +692,7 @@ static const class_desc_t atalk_afp_class = {
     .name = "atalk_afp",
     .doc = "The host AFP file server: exported volumes, server name and message",
     .members = atalk_afp_members,
-    .n_members = ARRAY_LEN(atalk_afp_members),
+    .n_members = GS_ARRAY_COUNT(atalk_afp_members),
 };
 
 // --- appletalk.printer -----------------------------------------------------
@@ -701,7 +701,7 @@ static DEF_GETTER(atalk_printer_attr_enabled) {
     return val_bool(atalk_printer_get_enabled());
 }
 static DEF_SETTER(atalk_printer_attr_set_enabled) {
-    char err[192];
+    char err[192] = "";
     if (atalk_printer_set_enabled(in.b, err, sizeof(err)) != 0)
         return atalk_err("cannot change the printer state", err);
     return val_none();
@@ -711,7 +711,7 @@ static DEF_GETTER(atalk_printer_attr_name) {
     return val_str(n ? n : "");
 }
 static DEF_SETTER(atalk_printer_attr_set_name) {
-    char err[192];
+    char err[192] = "";
     if (atalk_printer_set_name(in.s, err, sizeof(err)) != 0) {
         value_free(&in);
         return atalk_err("cannot rename the printer", err);
@@ -748,7 +748,7 @@ static DEF_GETTER(atalk_printer_attr_interpreter_permanent_jobs) {
     return val_int(atalk_printer_interpreter_permanent_jobs());
 }
 static DEF_METHOD(atalk_printer_method_restart) {
-    char err[192];
+    char err[192] = "";
     if (atalk_printer_restart(err, sizeof(err)) != 0)
         return atalk_err("cannot restart the printer", err);
     return val_bool(true);
@@ -765,7 +765,7 @@ static const member_t atalk_printer_stats_members[] = {
 static const class_desc_t atalk_printer_stats_class = {
     .name = "atalk_printer_stats",
     .members = atalk_printer_stats_members,
-    .n_members = ARRAY_LEN(atalk_printer_stats_members),
+    .n_members = GS_ARRAY_COUNT(atalk_printer_stats_members),
 };
 
 static const member_t atalk_printer_members[] = {
@@ -826,7 +826,7 @@ static const class_desc_t atalk_printer_class = {
     .name = "atalk_printer",
     .doc = "The emulated LaserWriter: status, captured documents, last job",
     .members = atalk_printer_members,
-    .n_members = ARRAY_LEN(atalk_printer_members),
+    .n_members = GS_ARRAY_COUNT(atalk_printer_members),
 };
 
 // --- appletalk root --------------------------------------------------------
@@ -835,7 +835,7 @@ static DEF_GETTER(atalk_attr_enabled) {
     return val_bool(atalk_get_enabled());
 }
 static DEF_SETTER(atalk_attr_set_enabled) {
-    char err[192];
+    char err[192] = "";
     if (atalk_set_enabled(in.b, err, sizeof(err)) != 0)
         return atalk_err("cannot change the link state", err);
     return val_none();
@@ -851,7 +851,7 @@ static DEF_METHOD(atalk_method_capture) {
         atalk_capture_stop();
         return val_none();
     }
-    char err[192];
+    char err[192] = "";
     if (!atalk_capture_start(path, err, sizeof err))
         return atalk_err("cannot start the capture", err);
     return val_none();
@@ -895,6 +895,6 @@ static const member_t atalk_members[] = {
 static const class_desc_t atalk_class = {
     .name = "appletalk",
     .members = atalk_members,
-    .n_members = ARRAY_LEN(atalk_members),
+    .n_members = GS_ARRAY_COUNT(atalk_members),
     .doc = "Simulated AppleTalk network: file server, printer, program linking",
 };

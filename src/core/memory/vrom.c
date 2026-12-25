@@ -17,17 +17,17 @@
 #include "declrom.h" // structural recognition of generated GS images
 #include "offer_registry.h"
 #include "out.h"
-#include "storage_util.h"
+#include "rom.h"
 
 #include "log.h"
 #include "machine_profile.h"
 #include "object.h"
 #include "value.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 LOG_CLASS(vrom);
 
@@ -42,19 +42,6 @@ LOG_CLASS(vrom);
 #define VROM_CHIP_4K  (4u * 1024u)
 #define VROM_CHIP_32K (32u * 1024u)
 #define VROM_CHIP_64K (64u * 1024u)
-
-// Size of the file at `path` in bytes; 0 when it is missing or unreadable.
-// Only a size: the content checks are vrom_identify_image's.
-static size_t vrom_file_size(const char *path) {
-    if (!path || !*path)
-        return 0;
-    // stat is portable for binary-file sizing; fseek(SEEK_END)+ftell on a
-    // binary stream is implementation-defined per ISO C.
-    struct stat st;
-    if (stat(path, &st) != 0 || st.st_size <= 0)
-        return 0;
-    return (size_t)st.st_size;
-}
 
 // NuBus declaration-ROM Format Block CRC.  Every declaration ROM — the
 // genuine cards and the "fake" SE/30 onboard-video ROM alike — carries a
@@ -124,9 +111,9 @@ enum vrom_id_result {
 // TestPattern, look the CRC up in the catalog, else recognise one of our own
 // generated images by its board sResource.
 static enum vrom_id_result vrom_identify_image(const uint8_t *img, size_t size, vrom_id_t *out, uint32_t *out_crc) {
-    // Declaration-ROM chips come in two sizes: 32 KB (SE/30, JMFB, 24AC, the
-    // 8•24 GC v1.0 / alpha) and 64 KB (the 8•24 GC v1.1).  The Format Block +
-    // CRC live in the trailing bytes either way, so accept both.
+    // Declaration-ROM chips come in three sizes: 4 KB, 32 KB (SE/30, JMFB,
+    // 24AC, the 8•24 GC v1.0 / alpha) and 64 KB (the 8•24 GC v1.1).  The
+    // Format Block + CRC live in the trailing bytes either way, so accept all.
     if (size != VROM_CHIP_4K && size != VROM_CHIP_32K && size != VROM_CHIP_64K)
         return VROM_ID_WRONG_SIZE;
     // Only the trailing Format Block matters for identity.
@@ -183,20 +170,23 @@ static enum vrom_id_result vrom_identify_image(const uint8_t *img, size_t size, 
 }
 
 // The file form: read the chip and identify it.
+// Read once, through the VFS (rom_file_read, as the main ROM is), and size
+// what was read: no stat-then-read.
 static enum vrom_id_result vrom_identify_core(const char *path, vrom_id_t *out, size_t *out_size, uint32_t *out_crc) {
-    size_t size = vrom_file_size(path);
+    uint8_t *img = NULL;
+    size_t size = 0;
+    int rc = rom_file_read(path, VROM_CHIP_64K, &img, &size);
     if (out_size)
         *out_size = size;
-    // Zero only when stat failed (missing / unreadable).
-    if (size == 0)
+    if (rc == -EFBIG)
+        return VROM_ID_WRONG_SIZE; // larger than the largest chip
+    if (rc != 0 || size == 0) {
+        free(img);
         return VROM_ID_UNREADABLE;
-    if (size != VROM_CHIP_4K && size != VROM_CHIP_32K && size != VROM_CHIP_64K)
-        return VROM_ID_WRONG_SIZE;
-    uint8_t *img = NULL;
-    size_t got = 0;
-    // The chip as stat sized it: a file that changed under us is unreadable
-    bool read_ok = read_file(path, size, &img, &got) == 0 && got == size;
-    enum vrom_id_result r = read_ok ? vrom_identify_image(img, size, out, out_crc) : VROM_ID_UNREADABLE;
+    }
+    enum vrom_id_result r = (size != VROM_CHIP_4K && size != VROM_CHIP_32K && size != VROM_CHIP_64K)
+                                ? VROM_ID_WRONG_SIZE
+                                : vrom_identify_image(img, size, out, out_crc);
     free(img);
     return r;
 }
@@ -244,8 +234,8 @@ static offer_registry_t s_offers = {
     .catalog = {.count = VROM_CATALOG_COUNT, .row = vrom_catalog_row},
 };
 
-void vrom_offer(const char *path) {
-    offer_registry_add(&s_offers, path);
+bool vrom_offer(const char *path) {
+    return offer_registry_add(&s_offers, path);
 }
 
 void vrom_offer_dir(const char *dir, const char *ext) {
@@ -281,11 +271,7 @@ static DEF_GETTER(vrom_attr_size) {
 // without a page reload.  Returns true iff the file was recognised and
 // registered; false is "not a vROM", not an error.
 static DEF_METHOD(vrom_method_offer) {
-    vrom_id_t id;
-    bool recognised = vrom_identify_card(argv[0].s, &id);
-    if (recognised)
-        vrom_offer(argv[0].s);
-    return val_bool(recognised);
+    return val_bool(vrom_offer(argv[0].s)); // identified once, by the registry
 }
 
 // catalog.vroms.identify(path) — returns a JSON map of content facts describing the
@@ -356,16 +342,16 @@ static const arg_decl_t vrom_path_arg[] = {
 static const member_t vrom_members[] = {
     {.kind = MK_ATTR,
      .name = "size",
-     .doc = "Expected VROM size in bytes (32 KB)",
-     .attr = {.type = VK_UINT, .get = vrom_attr_size, .set = NULL}                              },
+     .doc = "The common declaration-ROM chip size in bytes (32 KB); chips are 4, 32 or 64 KB (identify reports each "
+            "one's)",                                                          .attr = {.type = VK_UINT, .get = vrom_attr_size, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "offer",
      .doc = "Offer a candidate VROM file; true iff recognised and registered",
-     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_BOOL, .fn = vrom_method_offer}  },
+     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_BOOL, .fn = vrom_method_offer}                                              },
     {.kind = MK_METHOD,
      .name = "identify",
      .doc = "Typed map: {recognised, card_id?, compatible?, size, crc}.",
-     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_MAP, .fn = vrom_method_identify}},
+     .method = {.args = vrom_path_arg, .nargs = 1, .result = VK_MAP, .fn = vrom_method_identify}                                            },
 };
 
 static const class_desc_t vrom_class = {

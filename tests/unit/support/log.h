@@ -159,10 +159,6 @@ static inline void log_indent_adjust(int delta) {
 #define LOG_ENABLED(level)            ((void)(level), 0)
 #define LOG_GATE_ENABLED(gate, level) ((void)(gate), (void)(level), 0)
 
-#ifndef LOG_COMPILE_MIN_LEVEL
-#define LOG_COMPILE_MIN_LEVEL 0
-#endif
-
 /* Never-called sink for the LOG macros: taking the arguments type-checks them
    (format attribute included) and counts them as used, as the real macros do */
 static inline void log_noop_(int level, const char *fmt, ...)

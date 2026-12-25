@@ -43,7 +43,8 @@
 #define MOTOR_SPINUP_TIME_NS (400ULL * 1000000ULL)
 
 // Step settle: /STEP reads 0 for this long after a step.  10 µs, not the
-// drive's ~12 ms -- see docs/internals/core/peripherals/floppy.md.
+// drive's 12 ms step and 30 ms settle -- see
+// docs/internals/core/peripherals/floppy.md.
 #define STEP_SETTLE_TIME_NS (10ULL * 1000ULL)
 
 // Motor speed settle time after stepping across a speed-zone boundary.

@@ -1,8 +1,11 @@
 # Namespaces: disks, filesystems and archives as trees
 
-Owning files: `src/core/vfs/namespace.h`, `src/core/vfs/ns_disk.c`,
-`src/core/vfs/ns_archive.c`, `src/core/vfs/image_vfs.c` (the path glue),
-`src/core/vfs/vfs.c` (the resolver).
+Owning files: `src/core/vfs/namespace.h`, `src/core/vfs/namespace.c` (the
+namespace lifecycle and the registration of the namespace formats),
+`src/core/vfs/ns_disk.c`, `src/core/vfs/ns_archive.c`,
+`src/core/vfs/image_vfs.c` (the path glue), `src/core/vfs/vfs.c` (the
+resolver), `src/core/vfs/host_vfs.c` (the host filesystem backend) and
+`src/core/vfs/vfs_class.c` (the directory-level `files` methods).
 
 ## 1. Responsibilities & design
 
@@ -18,7 +21,7 @@ ls roms.zip/System 7.sit/Disk Tools.img/partition1/System Folder
 
 walks four namespaces, each opened on a source the previous one handed out.
 
-The user-visible path grammar is unchanged:
+The user-visible path grammar:
 
 - A path continues through any file the format registry recognises as a
   namespace. `cat foo.img` still dumps raw bytes (`vfs_resolve`); `ls foo.img`
@@ -52,6 +55,7 @@ The user-visible path grammar is unchanged:
 | `ns_dirent_t` | `namespace.h` | name, kind, fork sizes, mtime (Unix seconds), Mac type/creator/flags, tier |
 | `ns_open_disk` | `ns_disk.c` | APM or bare volume → `partitionN` → HFS/HFS+/UFS/MFS/ISO 9660 |
 | `ns_open_archive` | `ns_archive.c` | any peeler format → its member tree |
+| registration | `namespace.c` | hooks `ns_open_disk` and `ns_open_archive` into the format registry |
 | `image_mount_t` | `image_vfs.c` | a mounted namespace, keyed by its source's key |
 
 ## 3. Behaviour/algorithms
@@ -93,7 +97,7 @@ image can be a file inside another image or an archive.
 
 ## 4. Object-model / shell surface
 
-`files.ls` entries carry `expandable: true` for a file the registry
+`files.list` entries (`{name, kind, size, expandable}`) carry `expandable: true` for a file the registry
 recognises as a namespace; the web UI routes on that flag rather than on the
 file's extension. `files.mounts[n]` lists live mounts with their format.
 

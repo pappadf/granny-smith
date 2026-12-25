@@ -82,39 +82,17 @@ static uint8_t overlay_peek8(void *ctx, uint32_t offset) {
     return overlay_rom_ptr((m68k_board_overlay_t *)ctx, offset)[0]; // wider peeks compose
 }
 
-// Composed from byte reads so every byte wraps within the mirror
-// independently.  Indexing p[1..3] off a single wrapped base instead would
-// read past the end of the RAM+ROM allocation when the base landed on the last
-// bytes of a mirror period -- the ROM sits at the top of that one calloc.
-//
-// That was not reachable: the memory dispatcher only calls a device's 16/32-bit
-// handler when (addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 2/-4 and splits anything
-// closer to a page end, and rom_size is a multiple of the 4 KiB page size, so
-// "within 3 bytes of a mirror top" is always also "within 3 bytes of a page
-// end".  Confirmed under ASAN: a long read at the top of a q700 mirror reaches
-// this handler only after being decomposed.  But that safety lives in another
-// file and depends on an unstated size relationship, so it is made local here.
-// (the drop is idempotent, so the repeated call costs nothing.)
-static uint16_t overlay_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((overlay_read8(ctx, offset) << 8) | overlay_read8(ctx, offset + 1));
-}
-
-static uint32_t overlay_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)overlay_read16(ctx, offset) << 16) | overlay_read16(ctx, offset + 2);
-}
+// The interface has byte handlers only: a wider access is composed from byte
+// reads by every dispatcher (memory.h, memory_interface_t), so each byte wraps
+// within the mirror independently and the switch is thrown (idempotently)
+// per byte.  Indexing p[1..3] off one wrapped base instead could read past
+// the end of the RAM+ROM allocation when the base landed on the last bytes of
+// a mirror period.
 
 static void overlay_write8(void *ctx, uint32_t offset, uint8_t value) {
     (void)value;
     m68k_board_overlay_drop((m68k_board_overlay_t *)ctx); // a write also triggers the switch
     LOG(1, "ROM aperture write $%X ignored", offset);
-}
-
-static void overlay_write16(void *ctx, uint32_t offset, uint16_t value) {
-    overlay_write8(ctx, offset, (uint8_t)value);
-}
-
-static void overlay_write32(void *ctx, uint32_t offset, uint32_t value) {
-    overlay_write8(ctx, offset, (uint8_t)value);
 }
 
 // Fill in `ov` and its trigger interface.  Does not arm.
@@ -132,14 +110,10 @@ void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, void 
     ov->armed = false;
     ov->aperture_image = NULL;
     ov->iface.read_uint8 = overlay_read8;
-    ov->iface.read_uint16 = overlay_read16;
-    ov->iface.read_uint32 = overlay_read32;
     ov->iface.peek_uint8 = overlay_peek8;
     ov->iface.peek_uint16 = NULL;
     ov->iface.peek_uint32 = NULL;
     ov->iface.write_uint8 = overlay_write8;
-    ov->iface.write_uint16 = overlay_write16;
-    ov->iface.write_uint32 = overlay_write32;
 }
 
 void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, void *owner, const char *name) {

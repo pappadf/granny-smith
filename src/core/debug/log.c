@@ -22,7 +22,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "json_escape.h"
 #include "log.h"
+#include "platform_clock.h" // host_time_ms
 
 // Alerts and status lines are records of the `log` object's class
 LOG_GATE(log)
@@ -106,18 +108,12 @@ void log_files_flush(void) {
         }
 }
 
-// The host's monotonic clock in ms
-static double host_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
+// Flushes the files, at most once every LOG_FILE_FLUSH_MS of host time
 void log_files_poll(void) {
     static double s_last_ms;
     if (!s_files)
         return;
-    double now = host_now_ms();
+    double now = host_time_ms();
     if (now - s_last_ms < LOG_FILE_FLUSH_MS)
         return;
     s_last_ms = now;
@@ -435,18 +431,27 @@ void log_reset_settings(void) {
 
 // === Instance filter =================================================================
 
-#define LOG_FILTER_MAX 16
 static char *s_filter_paths[LOG_FILTER_MAX];
 static int s_filter_n = 0;
+// The filter's generation: an object is marked when its mark equals it.
+// Clearing bumps it, which unmarks every object -- live or detached, before
+// or across a machine epoch -- without a walk of the tree.
+static uint32_t s_filter_gen = 1;
+
+uint32_t log_filter_generation(void) {
+    return s_filter_gen;
+}
 
 void log_filter_add_gate(log_gate_t *gate) {
     if (gate)
         gate->filtered = 1;
 }
 
-void log_filter_add_path(const char *path) {
-    if (s_filter_n < LOG_FILTER_MAX && path)
-        s_filter_paths[s_filter_n++] = strdup(path);
+bool log_filter_add_path(const char *path) {
+    if (s_filter_n >= LOG_FILTER_MAX || !path)
+        return false;
+    s_filter_paths[s_filter_n++] = strdup(path);
+    return true;
 }
 
 void log_filter_clear(void) {
@@ -455,6 +460,9 @@ void log_filter_clear(void) {
     for (int i = 0; i < s_filter_n; i++)
         free(s_filter_paths[i]);
     s_filter_n = 0;
+    // Every earlier mark stops counting (0 is never a generation)
+    if (++s_filter_gen == 0)
+        s_filter_gen = 1;
 }
 
 int log_filter_count(void) {
@@ -687,48 +695,21 @@ _Static_assert(sizeof(k_indent_spaces) == LOG_MAX_INDENT_SPACES + 1, "indent sou
 // === JSON ==================================================================================
 
 size_t log_json_escape(char *out, const char *s, size_t n) {
-    static const char hex[] = "0123456789abcdef";
+    // The project's one escape set (json_escape.h), here in a two-pass form:
+    // measure with out == NULL, then write
     size_t o = 0;
     for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        char esc = 0;
-        switch (c) {
-        case '"':
-            esc = '"';
-            break;
-        case '\\':
-            esc = '\\';
-            break;
-        case '\n':
-            esc = 'n';
-            break;
-        case '\r':
-            esc = 'r';
-            break;
-        case '\t':
-            esc = 't';
-            break;
-        default:
-            break;
-        }
-        if (esc) {
-            if (out) {
-                out[o] = '\\';
-                out[o + 1] = esc;
-            }
-            o += 2;
-        } else if (c < 0x20) {
-            if (out) {
-                memcpy(out + o, "\\u00", 4);
-                out[o + 4] = hex[c >> 4];
-                out[o + 5] = hex[c & 15];
-            }
-            o += 6;
-        } else {
+        char esc[JSON_ESCAPE_MAX];
+        size_t k = json_escape_char((unsigned char)s[i], esc);
+        if (!k) {
             if (out)
-                out[o] = (char)c;
+                out[o] = s[i];
             o++;
+            continue;
         }
+        if (out)
+            memcpy(out + o, esc, k);
+        o += k;
     }
     return o;
 }

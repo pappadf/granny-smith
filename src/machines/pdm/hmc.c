@@ -56,7 +56,7 @@ LOG_CLASS(hmc);
 // requires.  Host storage is contiguous: motherboard at offset 0, banks
 // following in order.
 
-static void pdm_hmc_wait_state(pdm_hmc_t *h, bool on);
+static void pdm_hmc_wait_state_changed(pdm_hmc_t *h);
 
 // The HMC at power-on: its banks from the installed RAM (`ram` bytes).
 static void hmc_init(pdm_hmc_t *h, uint32_t ram) {
@@ -177,7 +177,7 @@ void pdm_hmc_reset(pdm_hmc_t *h) {
     h->cfg_lo = 0;
     h->cfg_hi = 0;
     h->bit_ptr = 0;
-    h->wait_state = false;
+    h->wait_state = true; // timing field zero = slow, as at power-on
     hmc_remap(h);
 }
 
@@ -247,8 +247,8 @@ static void wait_write32(void *ctx, uint32_t offset, uint32_t v) {
 }
 
 // Physical page 0 changes between RAM and the wait-state device.
-static void pdm_hmc_wait_state(pdm_hmc_t *h, bool on) {
-    (void)on; // the claim reads hmc.wait_state
+static void pdm_hmc_wait_state_changed(pdm_hmc_t *h) {
+    // the claim reads hmc.wait_state
     memory_decode_changed(h->map, 0, MEM_PAGE_SIZE);
 }
 
@@ -307,7 +307,7 @@ static void hmc_shift_in(pdm_hmc_t *h, uint32_t bit) {
     h->wait_state = (h->cfg_lo & HMC_TIMING) == 0;
     if (h->wait_state != old_wait) {
         LOG(2, "wait state %d (timing field $%04X)", h->wait_state, h->cfg_lo & HMC_TIMING);
-        pdm_hmc_wait_state(h, h->wait_state);
+        pdm_hmc_wait_state_changed(h);
     }
 }
 

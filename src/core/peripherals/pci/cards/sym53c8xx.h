@@ -123,7 +123,7 @@ typedef struct checkpoint checkpoint_t;
 #define SYM825_ISTAT_CON  0x08u // connected to the SCSI bus
 #define SYM825_ISTAT_SEM  0x10u
 #define SYM825_ISTAT_SIGP 0x20u // the driver's "signal process" doorbell
-#define SYM825_ISTAT_SRST 0x40u // software reset (self-clearing)
+#define SYM825_ISTAT_SRST 0x40u // software reset (held until the driver clears it)
 #define SYM825_ISTAT_ABRT 0x80u // abort the current operation
 
 // === DSTAT (0x0C) — DMA-type causes, read to clear ==========================
@@ -153,6 +153,7 @@ typedef struct checkpoint checkpoint_t;
 #define SYM825_DCNTL_COM  0x01u // 53C700 compatibility off
 #define SYM825_DCNTL_IRQD 0x02u // IRQ/ disable
 #define SYM825_DCNTL_STD  0x04u // START DMA — status must change synchronously
+#define SYM825_DMODE_MAN  0x01u // manual start: a DSP write does not start SCRIPTS
 #define SYM825_DCNTL_IRQM 0x08u
 #define SYM825_DCNTL_SSM  0x10u // single-step mode
 
@@ -207,6 +208,10 @@ typedef struct sym53c8xx {
     // them as they were (the debug-build consistency pass checks the pairing).
     bool select_timeout_armed;
     bool start_pending; // the engine has been asked to run and has not yet
+    // The ALU's carry: an internal bit of the SCRIPTS processor, set by the
+    // Read/Write ALU and Set/Clear CARRY, tested by a Transfer Control.  It
+    // has no register address (SCNTL1 bit 2 is AESP).
+    uint8_t carry;
 
     // ---- NOT saved -------------------------------------------------------
     // running is never true at a save -- it is set only inside sym53c8xx_run()
@@ -215,7 +220,6 @@ typedef struct sym53c8xx {
     bool running; // SCRIPTS are executing
     // Construction parameters, not state
     int channel; // 0 or 1 — which of the board's two controllers; -1 for a slot card on its own bus
-    bool big_endian;
     uint8_t gpio_strap;
 
     // ---- runtime pointers: set when the machine is built ----------------

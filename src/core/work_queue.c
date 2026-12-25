@@ -34,13 +34,13 @@ static void *wq_main(void *arg) {
         while (!q->head)
             pthread_cond_wait(&q->cv, &q->mu);
         wq_item_t *it = take_waiting(q);
-        q->active = it;
+        __atomic_store_n(&q->active, it, __ATOMIC_RELEASE); // read lock-free (io_active)
         pthread_mutex_unlock(&q->mu);
 
         q->run(q, it);
 
         pthread_mutex_lock(&q->mu);
-        q->active = NULL;
+        __atomic_store_n(&q->active, NULL, __ATOMIC_RELEASE);
         // Appended, so completions are reported in the order the items ran
         wq_done_append_locked(q, it);
         void (*wake)(void) = q->wake;

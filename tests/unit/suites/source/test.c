@@ -5,6 +5,7 @@
 // registry.  See Makefile.
 
 #include "chunk_cache.h"
+#include "common.h"
 #include "format_registry.h"
 #include "source.h"
 #include "test_assert.h"
@@ -242,6 +243,33 @@ TEST(test_chunk_cache_coalesces_concurrent_readers) {
     chunk_cache_free(r.cache);
 }
 
+// A key dropped while one of its chunks is being fetched does not get that
+// fetch's (possibly stale) bytes cached: the fetcher still gets them, the
+// next read fetches again.
+TEST(test_chunk_cache_drop_key_dooms_an_inflight_fetch) {
+    race_t r = {.cache = chunk_cache_new(1u << 20, NULL, 0)};
+    pthread_mutex_init(&r.mu, NULL);
+    pthread_t t;
+    reader_t rd = {.r = &r};
+    ASSERT_EQ_INT(0, pthread_create(&t, NULL, reader, &rd));
+    for (int i = 0; i < 1000; i++) { // until the fetch has started
+        pthread_mutex_lock(&r.mu);
+        int f = r.fetches;
+        pthread_mutex_unlock(&r.mu);
+        if (f)
+            break;
+        usleep(1000);
+    }
+    chunk_cache_drop_key(r.cache, "k");
+    pthread_join(t, NULL);
+    ASSERT_EQ_INT(16, (int)rd.rc);
+    ASSERT_EQ_INT(0x43, rd.out[0]);
+    uint8_t out[16];
+    ASSERT_EQ_INT(16, (int)chunk_cache_get(r.cache, "k", 3, 1024, 8, out, sizeof(out), slow_fetch, &r));
+    ASSERT_EQ_INT(2, r.fetches);
+    chunk_cache_free(r.cache);
+}
+
 static int64_t fill_fetch(void *ctx, uint64_t idx, uint8_t *buf, size_t cap) {
     int *calls = ctx;
     (*calls)++;
@@ -308,42 +336,49 @@ TEST(test_detection_reads_within_the_budget) {
 // A DiskCopy 4.2 file unwraps to a view of its data section; a gzip around
 // it unwraps first.
 TEST(test_unwrap_diskcopy_inside_gzip) {
-    // An 84-byte DiskCopy 4.2 header + 1024 bytes of data + no tags.
-    static uint8_t dc[0x54 + 1024];
+    // An 84-byte DiskCopy 4.2 header + a 400K disk's data + no tags.
+    enum { DATA = 409600 };
+    static uint8_t dc[0x54 + DATA];
     memset(dc, 0, sizeof(dc));
     dc[0] = 4;
     memcpy(dc + 1, "Test", 4);
     dc[0x40] = 0;
     dc[0x41] = 0;
-    dc[0x42] = 0x04;
-    dc[0x43] = 0x00; // data size 1024
+    WR_BE32(dc + 0x40, DATA);
     dc[0x52] = 0x01;
     dc[0x53] = 0x00; // magic 0x0100
-    for (int i = 0; i < 1024; i++)
+    for (int i = 0; i < DATA; i++)
         dc[0x54 + i] = (uint8_t)i;
     source_t *s = source_memory(dc, sizeof(dc), false, "dc42");
     format_unwrapped_t u;
     ASSERT_EQ_INT(0, format_unwrap(s, NULL, &u));
     ASSERT_TRUE(strcmp(u.chain, "dc42") == 0);
-    ASSERT_EQ_INT(1024, (int)source_size(u.data));
+    ASSERT_EQ_INT(DATA, (int)source_size(u.data));
     ASSERT_TRUE(u.dc42 != NULL);
     uint8_t b[4];
     ASSERT_EQ_INT(0, source_read_exact(u.data, 1020, b, 4));
     ASSERT_EQ_INT(1020 & 0xFF, b[0]);
     format_unwrapped_free(&u);
 
-    // The same bytes gzipped (a stored deflate block, so the test needs no
-    // compressor): 10-byte header, then BFINAL stored blocks, then CRC/size.
+    // The same bytes gzipped (stored deflate blocks, so the test needs no
+    // compressor): 10-byte header, then stored blocks of at most 65,535
+    // bytes, the last BFINAL, then CRC/size.
     size_t n = sizeof(dc);
-    uint8_t *gz = malloc(10 + 5 + n + 8);
+    size_t nblk = (n + 65534) / 65535;
+    uint8_t *gz = malloc(10 + 5 * nblk + n + 8);
     const uint8_t hdr[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3};
     memcpy(gz, hdr, 10);
-    gz[10] = 1; // BFINAL, stored
-    gz[11] = (uint8_t)n;
-    gz[12] = (uint8_t)(n >> 8);
-    gz[13] = (uint8_t)~n;
-    gz[14] = (uint8_t)(~n >> 8);
-    memcpy(gz + 15, dc, n);
+    size_t at = 10;
+    for (size_t off = 0; off < n; off += 65535) {
+        size_t k = n - off < 65535 ? n - off : 65535;
+        gz[at] = off + k == n ? 1 : 0; // BFINAL on the last, stored
+        gz[at + 1] = (uint8_t)k;
+        gz[at + 2] = (uint8_t)(k >> 8);
+        gz[at + 3] = (uint8_t)~k;
+        gz[at + 4] = (uint8_t)(~k >> 8);
+        memcpy(gz + at + 5, dc + off, k);
+        at += 5 + k;
+    }
     // CRC-32 of dc.
     uint32_t crc = 0xFFFFFFFFu;
     for (size_t i = 0; i < n; i++) {
@@ -352,15 +387,15 @@ TEST(test_unwrap_diskcopy_inside_gzip) {
             crc = (crc & 1) ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
     }
     crc = ~crc;
-    uint8_t *t = gz + 15 + n;
+    uint8_t *t = gz + at;
     for (int k = 0; k < 4; k++) {
         t[k] = (uint8_t)(crc >> (8 * k));
         t[4 + k] = (uint8_t)(n >> (8 * k));
     }
-    source_t *g = source_memory(gz, 10 + 5 + n + 8, true, "/x/disk.dc42.gz");
+    source_t *g = source_memory(gz, at + 8, true, "/x/disk.dc42.gz");
     ASSERT_EQ_INT(0, format_unwrap(g, NULL, &u));
     ASSERT_TRUE(strcmp(u.chain, "gz+dc42") == 0);
-    ASSERT_EQ_INT(1024, (int)source_size(u.data));
+    ASSERT_EQ_INT(DATA, (int)source_size(u.data));
     ASSERT_EQ_INT(0, source_read_exact(u.data, 0, b, 4));
     ASSERT_EQ_INT(0, b[0]);
     ASSERT_EQ_INT(3, b[3]);
@@ -512,21 +547,22 @@ TEST(test_lisaem_profile_large_reads) {
 }
 
 // Only exactly 20 tag bytes per block, in whole interleave groups, is a
-// LisaEm ProFile image; every near miss stays a plain DiskCopy 4.2 image.
+// LisaEm ProFile image; no near miss is.  (A near miss is not a DiskCopy 4.2
+// image either: its geometry is neither a floppy's nor a ProFile's.)
 TEST(test_lisaem_profile_detection_is_exact) {
     char chain[96];
     unwrap_chain(32, 20, 0, chain, sizeof(chain));
     ASSERT_TRUE(strcmp(chain, "lisaem") == 0);
     unwrap_chain(16, 12, 0, chain, sizeof(chain)); // Lisa/Mac floppy tags
-    ASSERT_TRUE(strcmp(chain, "dc42") == 0);
+    ASSERT_TRUE(strcmp(chain, "lisaem") != 0);
     unwrap_chain(32, 0, 0, chain, sizeof(chain)); // no tags
-    ASSERT_TRUE(strcmp(chain, "dc42") == 0);
+    ASSERT_TRUE(strcmp(chain, "lisaem") != 0);
     unwrap_chain(24, 20, 0, chain, sizeof(chain)); // not whole groups of 16
-    ASSERT_TRUE(strcmp(chain, "dc42") == 0);
+    ASSERT_TRUE(strcmp(chain, "lisaem") != 0);
     unwrap_chain(32, 20, 1, chain, sizeof(chain)); // tag section not 20/block
-    ASSERT_TRUE(strcmp(chain, "dc42") == 0);
+    ASSERT_TRUE(strcmp(chain, "lisaem") != 0);
     unwrap_chain(32, 24, 0, chain, sizeof(chain));
-    ASSERT_TRUE(strcmp(chain, "dc42") == 0);
+    ASSERT_TRUE(strcmp(chain, "lisaem") != 0);
 }
 
 TEST(test_chunk_cache_budgets_change_at_run_time) {
@@ -714,12 +750,45 @@ TEST(test_host_path_refuses_a_fifo_without_blocking) {
     rmdir(dir);
 }
 
+// DiskCopy 4.2 identification: the magic, a name length that fits, a
+// floppy or ProFile geometry, a tag size of none or one per block.
+TEST(test_dc42_header_rules) {
+    uint8_t h[84] = {0};
+    uint32_t ds = 0, ts = 0;
+#define DC42(dsz, tsz, nl)                                                                                             \
+    do {                                                                                                               \
+        memset(h, 0, sizeof h);                                                                                        \
+        h[0] = (nl);                                                                                                   \
+        WR_BE32(h + 0x40, (dsz));                                                                                      \
+        WR_BE32(h + 0x44, (tsz));                                                                                      \
+        h[0x52] = 0x01;                                                                                                \
+    } while (0)
+    DC42(819200, 1600 * 12, 10);
+    ASSERT_TRUE(dc42_parse_header(h, sizeof h, 84 + 819200 + 1600 * 12, &ds, &ts));
+    ASSERT_TRUE(ds == 819200 && ts == 19200);
+    ASSERT_TRUE(dc42_parse_header(h, sizeof h, 84 + 819200 + 1600 * 12 + 100, &ds, &ts)); // padded: accepted
+    ASSERT_TRUE(!dc42_parse_header(h, sizeof h, 84 + 819200, &ds, &ts)); // short
+    DC42(819200, 0, 64);
+    ASSERT_TRUE(!dc42_parse_header(h, sizeof h, 84 + 819200, &ds, &ts)); // name too long
+    DC42(512 * 100, 0, 1);
+    ASSERT_TRUE(!dc42_parse_header(h, sizeof h, 84 + 51200, &ds, &ts)); // no floppy size
+    DC42(1474560, 7, 1);
+    ASSERT_TRUE(!dc42_parse_header(h, sizeof h, 84 + 1474560 + 7, &ds, &ts)); // odd tag size
+    DC42(9728 * 512, 9728 * 20, 1); // a ProFile image: 9,728 blocks, 20-byte tags
+    ASSERT_TRUE(dc42_parse_header(h, sizeof h, 84 + 9728 * 532, &ds, &ts));
+    DC42(9728 * 512, 0, 1);
+    ASSERT_TRUE(!dc42_parse_header(h, sizeof h, 84 + 9728 * 512, &ds, &ts)); // ProFile size, no tags
+#undef DC42
+}
+
 int main(void) {
     RUN(test_view_arithmetic_at_boundaries);
     RUN(test_pad_lengthens_with_a_patch);
     RUN(test_key_containment);
     RUN(test_decode_through_backward_reads_never_redecode);
+    RUN(test_dc42_header_rules);
     RUN(test_chunk_cache_coalesces_concurrent_readers);
+    RUN(test_chunk_cache_drop_key_dooms_an_inflight_fetch);
     RUN(test_chunk_cache_spills_evicted_chunks);
     RUN(test_detection_reads_within_the_budget);
     RUN(test_unwrap_diskcopy_inside_gzip);

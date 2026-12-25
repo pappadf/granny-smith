@@ -72,6 +72,10 @@ int rec_tl_init(rec_timeline_t *t, uint32_t rate, int channels, uint32_t frame_s
 // Release the timeline's buffer.
 void rec_tl_free(rec_timeline_t *t);
 
+// A sample through the guest's volume `vol` (0..7) as the recording applies
+// it: vol / 7, rounded half away from zero.
+int16_t rec_volume_apply(int16_t s, int vol);
+
 // Take one push of `n` interleaved frames of `src_channels` at `src_rate` Hz
 // with the guest's volume `vol` (0..7).  0, or -1 when out of memory.
 int rec_tl_push(rec_timeline_t *t, const int16_t *s, size_t n, int src_channels, uint32_t src_rate, int vol);

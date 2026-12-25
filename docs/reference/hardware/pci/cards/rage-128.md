@@ -110,7 +110,7 @@ out of this page's scope beyond the corrections it applies to the GL's register 
 |---|---|---|---|---|---|
 | **ATI Rage Orion** | Rage 128 GL, 1002:5245 | 16 MB, 128-bit interface [14] p. 32 | VGA (DB-15 via adapter) [14] p. 33 | not held; board family 109-57400 (*inferred — unverified*, §6.1) | retail Mac gaming card; 2D to 1600x1200 in 32-bit colour [14] p. 1 |
 | **ATI Nexus 128** | Rage 128 GL, 1002:5245 (*observed* in the ROM's PCI data structure [15]) | 32 MB SDRAM, 128-bit interface [13] p. 32 | VGA [13] p. 33 | 113-57502-103, FCode 1.68, board 109-57500-00 (*observed* in the FCode [15]) | 2D to 1920x1200 in millions of colours [13] p. 1 |
-| **ATI Xclaim VR 128** | Rage 128 GL, 1002:5245 (*observed* [15]) | 16 MB (*inferred — unverified*, secondary card tables) | VGA + video in/out | 113-57406-108, FCode 1.68, board 109-57400-00 (*observed* [15]) | adds the capture/tuner/TV-out board hardware of §1.1's video port |
+| **ATI Xclaim VR 128** | Rage 128 GL, 1002:5245 (*observed* [15]) | 16 MB (*inferred — unverified*, secondary card tables) | VGA + video in/out | 113-57406-108, FCode 1.69, board 109-57400-00 (*observed* [15]) | adds the capture/tuner/TV-out board hardware of §1.1's video port |
 | Apple accelerated graphics card (Blue & White Power Macintosh G3) | "ATI 3D RAGE 128 GL" [16] §"Graphics Card" | 16 MB SDRAM soldered [16] | — | not in the evidence set (§6.9) | the New World machine's bundled card |
 
 Both retail user's guides state the same board-level envelope: a 32-bit PCI local bus "compliant
@@ -162,13 +162,14 @@ register guide for the superset and the later corrections [5]; the bus-master an
 register supplements [6] [7] [8]; and the four silicon-revision product advisories [9] [10] [11]
 [12]. The **Macintosh record** is thin and is used honestly: four 128 KB card ROM images
 (retail Nexus 128, retail Xclaim VR 128, two OEM Rage 128 Pro AGP), their PCI data structures and
-detokenized FCode (unannotated — properties extracted, program flow not yet decoded), one
-card-info utility dump of the OEM Pro ROM running on a real Mac, and the two retail user's guides
-[13] [14]. There is **no** retail Rage Orion ROM, no config-space dump of any retail card, no
-disassembly of the embedded Mac OS driver, and no recorded run-time observation of a Mac boot — so
-where the page states what the shipped Mac software *does* (as opposed to what the hardware
-*offers*), it says so and leans on the vendor documents; everything else is carried in
-[§6](#6-open-questions). That is why this page's register file is dense and its programming model
+detokenized FCode, with the Xclaim FCode's probe and `open` decoded; one card-info utility dump of
+the OEM Pro ROM running on a real Mac; the two retail user's guides [13] [14]; and runs of the
+retail ROMs and ATI's Mac OS software under emulation (System 7.6 and Mac OS 9.2.1 on a beige
+Power Macintosh G3) [17], which show what the shipped software does to the card (§4.3). There is
+**no** retail Rage Orion ROM, no config-space dump of any retail card, and no observation of the
+software on real hardware — so where the page states what the shipped Mac software *does* (as
+opposed to what the hardware *offers*), it says so and names its evidence; everything else is
+carried in [§6](#6-open-questions). That is why this page's register file is dense and its programming model
 is honest about its gaps.
 
 ## 2. Register file
@@ -540,7 +541,7 @@ endianness per aperture, in CONFIG_CNTL (0x00E0) [2] §4.1:
 The chip-level intent is stated twice in the register reference's memory-mapping chapter: the second
 register aperture exists "For the PowerMac environment, this allows one aperture to be marked as
 cacheable", and the second linear aperture "allows each to be independently marked as big-endian or
-little-endian" [2] §2.2.1. The controller specification's one-line bus rule for the platform is:
+little-endian" [2] §2.2.1. The register reference's one-line bus rule for the platform is:
 "When incorporating the RAGE 128 into a non-Intel platform (such as the Apple Power Macintosh),
 make sure the platform conforms to the PCI specification" [2] §2.2.3 — i.e. the chip's only
 Macintosh-specific demand is a conforming PCI implementation; the endian accommodation is all
@@ -628,9 +629,10 @@ scatter-gather mechanism" for the ring and any "AGP-offset" system-memory surfac
 engine of §2.10 serves the same transfers outside the CCE — display-list fetch, video-capture and
 VIP queues — under BM_COMMAND's descriptor model [6].
 
-Whether Mac OS ever uses CCE bus mastering on these cards is open (§6.6): the mode is available and
-the PCI GART is the documented path, but no Mac driver has been disassembled to show which
-PM4_BUFFER_CNTL_FIFO_MODE it writes.
+Mac OS 9.2.1's ATI Graphics Accelerator uses the CCE (*observed* under emulation [17]): it uploads
+ATI's own microcode, runs PM4 mode 7 — packets by PIO, with bus-mastered indirect buffers through
+the PCI GART — and fences each indirect buffer with a `GUI_SCRATCH_REG0` write it reads back
+(§4.5).
 
 ### 3.6 Monitor sensing: AppleSense and DDC on one pin set
 
@@ -740,7 +742,7 @@ with revision ID 0x00, and its FCode publishing `ATY,Rom# = "113-63001-110"`,
 
 ### 4.2 The FCode bring-up of the retail cards
 
-The retail FCode images are detokenised but not yet annotated [15]; the observed property set of
+The Xclaim FCode's probe and `open` have been decoded [15] [17]; the observed property set of
 the Nexus 128's FCode is:
 
 - `name` = "ATY,Rage128n" (device-name), `model` = "ATY,Rage128"
@@ -762,6 +764,22 @@ vendor/product pattern, so the strap load takes FCode data as the subsystem IDs 
 production flash differs from the archived image [15] (*observed* in the images; the resulting
 configuration-space values on a real retail card are unverified, §6.2).
 
+What the Xclaim FCode does at probe and `open` (*observed* in the decode and under emulation [17]):
+
+- **It works through the I/O BAR first.** Before Open Firmware maps BAR0 and BAR2, the FCode maps
+  BAR1 and reaches the whole register file through `MM_INDEX`/`MM_DATA` at I/O `$0`/`$4` — the
+  clocks, the memory controller, sense, DDC and the mode set all happen there. The `reg` property
+  does not list BAR1, but Open Firmware 1.0.5 and 2.4 both size and assign it.
+- **It chooses the sense path by a VSYNC loopback.** It drives `CRTC_V_SYNC_STRT_WID` bit 23
+  (vertical-sync polarity) and watches `GPIO_MONID` pad 3 follow it. A VGA cable does not loop it
+  back, so the FCode reads DDC and falls back to sense code `$717` (VGA, 640 × 480 at 60 Hz); an
+  Apple cable does, and only then are the three Apple sense lines (pads 0, 2 and 1) read.
+- **It polls each PLL update.** After every divider write it polls the PPLL atomic-update bit
+  (bit 15 of `PPLL_REF_DIV`) for up to half a second.
+- **It sets the frame buffer at `$8000`.** It writes `CRTC_OFFSET = $8000` and publishes BAR0 +
+  `$8000` as the frame buffer, so `CRTC_OFFSET` counts **bytes**, not the 64-bit words the
+  register reference states (§5).
+
 ### 4.3 Mode setting
 
 A driver that cannot run the PC BIOS — which on a Macintosh is every driver — sets modes manually
@@ -775,8 +793,9 @@ A driver that cannot run the PC BIOS — which on a Macintosh is every driver �
 3. **Program the CRTC**: CRTC_GEN_CNTL for extended mode, CRTC enable, cursor off, pixel width and
    composite sync off; CRTC_EXT_CNTL by read-modify-write, then VGA_ATI_LINEAR and
    VGA_XCRT_CNT_EN; DAC_CNTL by read-modify-write preserving bits 2:0, DAC_8BIT_EN set, TVO and
-   VGA palette addressing off, DAC_MASK 0xFF; the horizontal pair — CRTC_H_DISP =
-   visible pixels/8 - 1 (bits 0:8), CRTC_H_TOTAL = total characters - 1 (bits 16:23), sync start,
+   VGA palette addressing off, DAC_MASK 0xFF; the horizontal pair — CRTC_H_TOTAL = total
+   characters - 1 (bits 8:0), CRTC_H_DISP = visible pixels/8 - 1 (bits 23:16) (§2.4; the guide
+   swaps the two, §5), sync start,
    width and polarity in CRTC_H_SYNC_STRT_WID; the vertical pair likewise in CRTC_V_TOTAL_DISP and
    CRTC_V_SYNC_STRT_WID; then CRTC_OFFSET (0 for the plain case), CRTC_OFFSET_CNTL cleared, and
    CRTC_PITCH in pixels*8 [3] §3.4.3.
@@ -822,8 +841,18 @@ shift-key extension bypass as the remedy [13] p. 4. The driver archive record ad
 pieces the guide does not name: Apple's ATI RAGE 128 Update 1.0, the `ATI Rage 128 3D Accelerator`
 RAVE extension, `ATI Graphics Accelerator`, `ATI Video Accelerator`, Apple's OpenGL 1.1.2/1.2.1
 renderer set, and ATI's September 2001 ROM Update whose "Rom Xtender" extension replaces the card
-ROM's driver at load time on Mac OS 9 [15]. None of these binaries is disassembled; their register
-behaviour is §6's largest single gap.
+ROM's driver at load time on Mac OS 9 [15]. None of these binaries is disassembled, but their
+register behaviour has been observed under emulation [17]:
+
+- **The ndrv** keeps the System's arrow in the card's hardware cursor, fed from the Cursor Device
+  Manager, and loads a gamma ramp of power about 0.70 into the palette at the direct depths
+  (identical on System 7.6 and Mac OS 9.2.1).
+- **ATI Graphics Accelerator** (Mac OS 9.2.1) uploads ATI's own CCE microcode (CRC `$39A9C0F9`),
+  runs PM4 mode 7 — packets by PIO, with bus-mastered indirect buffers through the PCI GART, at
+  `$00070000`-style offsets in the AGP window — and accelerates QuickDraw with `PAINT`,
+  `PAINT_MULTI`, `HOSTDATA_BLT` and `$92` blits; it fences each indirect buffer with a
+  `GUI_SCRATCH_REG0` write it reads back. Apple's OpenGL then lists ATI's renderer
+  (`AGL_ACCELERATED`) next to the software one.
 
 ### 4.6 Silicon revisions and the errata ladder
 
@@ -893,6 +922,11 @@ silicon — but which, and what REVISION_ID value the Mac FCode leaves in place,
 - **The OEM Pro card reports revision 0x00.** The one live card on record answers REVISION_ID 0x00
   [15] — the value the register reference calls "Initial version of RAGE 128" [2] §4.1, on Pro
   silicon; what the retail GL cards report is unobserved (§6.3).
+- **The SDK guide swaps the CRTC_H_TOTAL_DISP fields.** Its mode-setting recipe puts CRTC_H_DISP
+  in bits 0:8 and CRTC_H_TOTAL in bits 16:23 [3] §3.4.3; the register reference has CRTC_H_TOTAL
+  in 8:0 and CRTC_H_DISP in 23:16 [2], which is what the hardware decodes (§2.4).
+- **CRTC_OFFSET counts bytes.** The register reference gives it in 64-bit words; the retail FCode
+  writes `$8000` and publishes BAR0 + `$8000` as the frame buffer (§4.2) [17].
 - **The name of the chip and the name of the card disagree in the ROM.** The retail FCode publishes
   model "ATY,Rage128" and device names `ATY,Rage128n`/`ATY,Rage128v`; the OEM Pro publishes model
   "ATY,Rage128Pro" with names `ATY,Rage128Ps`/`ATY,Rage128Pd` [15] — driver matching keys on the
@@ -912,23 +946,21 @@ silicon — but which, and what REVISION_ID value the Mac FCode leaves in place,
    implied by the shipping date, but the card's REVISION_ID value and the revision the Mac drivers
    key their workarounds on are unverified — and the OEM Pro card's 0x00 shows the obvious guess is
    not safe.
-4. **The FCode bring-up program.** The retail ROMs are detokenized but not annotated: the
-   register-init sequence, the monitor-sense program, the per-mode PLL (M, N, post) tables, the
-   endian/cache-mode settings and the memory-controller initialisation the FCode performs are all
-   present in the images and undecoded. Every Mac-specific claim in §4 currently ends at the
-   property list.
+4. **The FCode bring-up program, beyond probe and `open`.** The probe's I/O-BAR path, the sense
+   program and the frame-buffer offset are decoded (§4.2); the per-mode PLL (M, N, post) tables
+   and the memory-controller initialisation are in the images and undecoded, and the Nexus 128's
+   FCode is not decoded at all.
 5. **Which aperture pair and which endian/cache combination the Mac drivers use.** The register
    reference states the purpose of the duplicates; the ndrv imports `SetProcessorCacheMode` and
-   the endian-swap calls, but which CONFIG_CNTL values and which of MMR/MMR_1 the shipped software
-   actually touches is unobserved.
-6. **Whether Mac OS uses the CCE at all, and in which mode.** The `ATI Rage 128 3D Accelerator`
-   extension is the presumptive RAVE back end, but no Mac driver is disassembled: the
-   PM4_BUFFER_CNTL_FIFO_MODE it writes, whether the ring is bus-mastered (and where, given no
-   Mac-side GART service is documented), and which microcode it uploads are all open.
-7. **The monitor-sensing sequence the Mac driver runs.** AppleSense on GPIO_MONID, DDC on
-   MONID2/1 or the AGPIO2/3 pair, the DAC comparator — which the driver uses, in which order, and
-   with which sense-code interpretation, is unobserved; the user's guide describes only the
-   outcome.
+   the endian-swap calls; the FCode reaches the registers through BAR1 at probe (§4.2). Which
+   CONFIG_CNTL values and which of MMR/MMR_1 the ndrv uses at run time is not recorded here.
+6. **The CCE under the other drivers.** ATI Graphics Accelerator on Mac OS 9.2.1 runs PM4 mode 7
+   through the PCI GART with its own microcode (§4.5) [17]; what the `ATI Rage 128 3D
+   Accelerator` RAVE extension and earlier ATI software do, and whether any of it was observed on
+   real hardware, is open.
+7. **The monitor-sensing sequence beyond the FCode.** The FCode's VSYNC-loopback choice between
+   DDC and the Apple sense lines is decoded (§4.2); whether the ndrv re-senses, and whether any
+   Mac software uses the DAC comparator or the AGPIO2/3 DDC pair, is not observed.
 8. **The strap state of the Macintosh cards.** vga_disable in particular: Mac OS never drives VGA,
    but whether the retail cards strap VGA off, or the FCode disables the decode via CFG_VGA_IO_DIS,
    is unestablished. Related: whether any Mac software ever touches the VGA register set (chapter
@@ -940,9 +972,9 @@ silicon — but which, and what REVISION_ID value the Mac FCode leaves in place,
 10. **The clock rates the Mac cards actually run.** The A22 advisory caps the GL at 100/90 MHz
     memory/engine; the user's guides and community tables name other figures, but the PLL values
     the Mac FCode programs are in the undecoded ROM data.
-11. **The interrupt behaviour in the field.** Whether the Mac driver enables CRTC_VBLANK, GUI_IDLE
-    or any other GEN_INT source, and its acknowledge sequence at the slot line, is unobserved — no
-    run-time log of a retail card exists.
+11. **The interrupt behaviour in the field.** Which GEN_INT sources the Mac driver enables, and its
+    acknowledge sequence at the slot line, is not recorded on this page from either a real card or
+    the emulated runs [17].
 12. **Internal decode priority of the BAR/aperture mirror.** MEM_BASE, CONFIG_APER_0_BASE and
     CONFIG_APER_1_BASE share address bits (§5); which one wins if programmed inconsistently is not
     documented.
@@ -955,6 +987,11 @@ silicon — but which, and what REVISION_ID value the Mac FCode leaves in place,
     real hardware exists to validate the corner cases (filter precision, fog tables, texture
     format corner cases) — the manuals alone are the authority, and their OCR transcription is
     imperfect in places.
+
+## Appendix A. Granny Smith implementation notes
+
+The emulator's model of this card, and what it does with each register, is described in
+[rage128.md](../../../../internals/core/peripherals/pci/cards/rage128.md).
 
 ## References
 
@@ -1038,3 +1075,8 @@ silicon — but which, and what REVISION_ID value the Mac FCode leaves in place,
     §"Graphics Card" (the Rage 128 GL accelerated card, its 16 MB of SDRAM and its acceleration
     and 3D features), §"Core ICs" (the card as one of the machine's five core ICs), and the
     display-resolution table of §"Display Resolution Modes" for the accelerated card.
+17. Runs of the retail Xclaim VR 128 (113-57406-108) and Nexus 128 (113-57502-103) ROMs, with
+    the card's ndrv and ATI's Mac OS extensions, under emulation in a Power Macintosh G3 (beige)
+    with System 7.6 and Mac OS 9.2.1 — *observed under emulation*, not on real hardware: the
+    decode of the Xclaim FCode's probe and `open`, the register traffic of the FCode, ndrv and
+    ATI Graphics Accelerator, and the resulting display.

@@ -41,7 +41,6 @@
 
 // Opaque mount handle.
 typedef struct image_mount image_mount_t;
-struct ns;
 
 // True when the `len` bytes at `s` are a synthetic fork keyword
 // (VFS_FORK_RSRC or VFS_FORK_FINF, case-sensitive), as one path component.
@@ -90,8 +89,8 @@ void image_vfs_list(image_vfs_list_cb cb, void *user);
 // Snapshot of one mount, copied out under the table lock.
 typedef struct {
     int serial;
-    char path[PATH_MAX]; // the path it was mounted under
-    const char *format; // "APM", "HFS", "UFS", or an archive's ("zip", "sit", ...) (static string)
+    char path[VFS_PATH_MAX]; // the path it was mounted under
+    const char *format; // "APM", "HFS", "UFS", "MFS", "ISO", or an archive's ("zip", "sit", ...) (static string)
     uint32_t partitions; // entries at the mount's root (partitions of a disk)
     uint32_t refcount; // open handles
     bool unmounting; // unmount requested while handles were live

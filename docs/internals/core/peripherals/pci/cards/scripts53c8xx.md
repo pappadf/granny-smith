@@ -49,8 +49,14 @@ Every instruction is two dwords; Memory Move is the one exception at three.
 
 **Block Move** is where the phase discipline lives. In initiator mode the
 instruction names the SCSI phase it expects; if the target is presenting a
-different one the instruction does **not** execute, DSP is rewound to point
-*at* it, and a PHASE MISMATCH (`SIST0` bit 7) is raised. That comparison is
+different one the instruction does **not** execute, DSP stays where the
+fetch left it (at the *next* instruction, as on the chip, so a driver finds
+the interrupted Block Move at `DSP - 8` with its count in `DBC` and its
+address in `DNAD`), and a PHASE MISMATCH (`SIST0` bit 7) is raised.  The
+model rewinds DSP to the instruction only where it parks without an
+interrupt: a DATA OUT whose target has not asserted REQ yet, and Wait
+Reselect with no SIGP; a driver reading DSP while it is parked sees the
+instruction itself. That comparison is
 the single most load-bearing behaviour in the set: a driver drives a whole
 transaction by moving one phase at a time and branching on the mismatch.
 
@@ -377,8 +383,13 @@ is slow and a machine that has stopped.
 
 ## Runaway protection
 
-One `sym53c8xx_start()` runs until the script stops itself. `SYM825_INSN_BUDGET`
-(200 000 instructions) is far above any real SCRIPT — Open Firmware's probe
-and AIX's driver both run a few dozen per connection — and hitting it raises
-the chip's own watchdog cause (`DSTAT` `WTD`) and halts the engine, rather
-than taking the emulator down with the guest.
+One `sym53c8xx_start()` runs until the script stops itself or
+`SYM825_INSN_BUDGET` (200 000 instructions) runs out.  The budget is also the
+scheduling quantum: with a scheduler a script still running when it runs out
+yields for `SYM825_YIELD_NS` (20 µs of guest time) and resumes, so a script
+that polls memory lets the guest's interrupt handler run.  Real scripts never
+reach it — Open Firmware's probe and AIX's driver both run a few dozen
+instructions per connection, and an AIX boot measured no yields at all.
+Without a scheduler (the unit suite) there is no time to yield into, and
+hitting the budget raises the chip's own watchdog cause (`DSTAT` `WTD`) and
+halts the engine, rather than taking the emulator down with the guest.

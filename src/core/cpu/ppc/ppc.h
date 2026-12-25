@@ -7,7 +7,7 @@
 // The module is named `ppc`, not `ppc601`: the decode tree and register file
 // are architectural 32-bit PowerPC, with model-specific behavior carried
 // behind cpu_model discrimination the way cpu.c discriminates 68000/030/040.
-// Two models exist:
+// Three models exist:
 //   CPU_MODEL_PPC601 — POWER holdovers, MQ, RTC-instead-of-timebase, the
 //     601 unified BAT format, the $00A00/$02000 vectors;
 //   CPU_MODEL_PPC604 — timebase/mftb, architected split I/D BATs, per-class

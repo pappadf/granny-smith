@@ -5,8 +5,8 @@
 // Read-only parser for the classic-Mac resource-fork on-disk format.  Given
 // a contiguous buffer of fork bytes, it surfaces the type list, ref list,
 // and per-resource bytes/name/attrs through a small C API.  Consumed by
-// image_vfs.c (synthetic /rsrc/<TYPE>/<id> path tree) and the upcoming
-// `re` orchestrator.
+// image_vfs.c (synthetic /rsrc/<TYPE>/<id> path tree) and the NDIF reader
+// (its 'bcem' block map).
 //
 // The parser does not copy resource bytes — the supplied fork buffer must
 // outlive the returned rfork_t.  The parser does build a small index over
@@ -48,12 +48,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Resource attrs byte bits, from Inside Macintosh.
 // Largest resource fork anything here will read whole.  A fork's data
 // offsets are 24 bits, so its data area cannot exceed 16 MiB; the cap is the
 // one place that bound lives.
 #define RFORK_MAX_FORK_LEN (16u * 1024u * 1024u)
 
+// Resource attrs byte bits, from Inside Macintosh.
 #define RFORK_ATTR_SYSHEAP    0x40
 #define RFORK_ATTR_PURGEABLE  0x20
 #define RFORK_ATTR_LOCKED     0x10
@@ -93,7 +93,7 @@ int16_t rfork_id_at(const rfork_t *rf, const uint8_t type[4], size_t idx);
 int rfork_lookup(rfork_t *rf, const uint8_t type[4], int16_t id, const uint8_t **bytes_out, size_t *size_out,
                  const char **name_out, uint8_t *attrs_out);
 
-// === Path-component helpers (used by image_vfs.c and re/) ===================
+// === Path-component helpers (used by image_vfs.c) =============================
 
 // Format a 4-CC type as a UTF-8 path component (MacRoman -> UTF-8).
 // Always NUL-terminates when cap > 0.

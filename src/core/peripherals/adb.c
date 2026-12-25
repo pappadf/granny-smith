@@ -2,15 +2,16 @@
 // Copyright (c) pappadf
 
 // adb.c
-// Implements ADB (Apple Desktop Bus) transceiver emulation for the SE/30.
+// The ADB (Apple Desktop Bus): its keyboard and mouse, the bus-level command
+// dispatch the other transceivers (Egret, Cuda, the IIfx's IOP) share, and
+// the VIA-side transceiver of the Mac II family and the SE/30.
 //
-// The ADB controller interfaces with VIA1 in two ways:
-//   - shift_cb: fired when the OS completes shifting a byte out (command or Listen data).
-//   - output_cb: fired when the OS changes port B (ST0/ST1 state lines on bits 5:4).
+// The VIA-side transceiver hears each byte the OS shifts out (a command or
+// Listen data) and each port-B write (the ST0/ST1 state lines, bits 5:4); it
+// answers through the host link into VIA1's shift register and the vADBInt
+// line on port B bit 3.
 //
 // Keyboard (address 2) and mouse (address 3) are emulated as built-in ADB devices.
-// The transceiver communicates back to the CPU exclusively through via_input_sr()
-// (to deliver reply bytes) and via_input() (to control the vADBInt line on port B bit 3).
 
 // ============================================================================
 // Includes
@@ -19,10 +20,11 @@
 #include "adb.h"
 #include "checkpoint.h"
 #include "debug_mac.h"
+#include "host_input.h"
+#include "key_queue.h"
 #include "keyboard.h"
 #include "log.h"
 #include "machine_profile.h"
-#include "mouse.h"
 #include "object.h"
 #include "object_order.h"
 #include "ring.h"
@@ -65,9 +67,13 @@ LOG_GATE(adb_transceiver); // the discrete VIA-side transceiver's sites
 #define KBD_DEFAULT_ADDR   2
 #define MOUSE_DEFAULT_ADDR 3
 
-// Standard handler IDs (single-button mouse and extended keyboard both use 0x01)
-#define KBD_HANDLER_ID   0x01
-#define MOUSE_HANDLER_ID 0x01
+// Default handler IDs.  The keyboard answers as an Apple Standard Keyboard
+// ($01) although it sends the Extended Keyboard's key codes (an Extended
+// Keyboard is $02, $03 with separate right-hand modifier codes); the mouse
+// is the classic single-button Apple mouse ($01).
+#define KBD_HANDLER_ID          0x01
+#define KBD_HANDLER_ID_EXTENDED 0x02
+#define MOUSE_HANDLER_ID        0x01
 
 // The other handler ID the classic two-byte Apple Desktop Bus Mouse answers
 // to: $02 is the 200 cpi variant of the same report format.
@@ -76,7 +82,7 @@ LOG_GATE(adb_transceiver); // the discrete VIA-side transceiver's sites
 // Handler $04: the Apple Extended Mouse protocol.  Register 0 grows to four
 // bytes -- buttons 2-5 and delta bits 7-12 in bytes 2 and 3 -- and Register 1
 // holds an 8-byte device record (ID, resolution, class, button count).  The
-// Cursor Device Manager in the 1992-and-later ROMs (CrsrDev.a, CrsrDevReInit)
+// Cursor Device Manager in the 1992-and-later ROMs (CrsrDevReInit)
 // asks every mouse for it, reads Register 1, and decodes the wide deltas in
 // CrsrDevHandleADB, so one report can carry a whole frame's motion.
 #define MOUSE_HANDLER_ID_EXTENDED 0x04
@@ -112,7 +118,6 @@ static const uint8_t k_mouse_reg1[8] = {'g', 's', 'm', 's', 0x00, 72, 0x01, 0x01
 #define ADB_STATE_IDLE 3 // Idle; transceiver may auto-poll every ~11 ms
 
 // Keyboard event queue size (ring buffer capacity)
-#define KBD_QUEUE_SIZE 128
 // Mouse events waiting behind an unreported button change (adb_mouse_event)
 #define MOUSE_QUEUE_SIZE 16
 
@@ -132,7 +137,7 @@ typedef struct {
     uint8_t address;
     uint8_t handler;
     // Register 3 bit 13, Service Request enable.  Real per-device state, not
-    // a constant: Guide 2e :7810-7812 -- "To disable a device's ability to
+    // a constant: Guide 2e p. 326 -- "To disable a device's ability to
     // send a Service Request signal, set bit 13 in register 3 to 0 by using a
     // Listen Register 3 command with a Device Handler ID of $00... To enable
     // the Service Request ability, set this bit to 1."  Powers up set
@@ -149,9 +154,9 @@ struct adb_mouse_ev {
 };
 
 // Full ADB transceiver state; plain data placed first so the checkpoint
-// boundary at offsetof(adb_t, via) works correctly (same pattern as keyboard.c)
+// boundary at offsetof(adb_t, host) works correctly (same pattern as keyboard.c)
 struct adb {
-    // === Plain data (checkpointed via memcpy up to the 'via' pointer) ===
+    // === Plain data (checkpointed via memcpy up to the `host` link) ===
 
     // Current VIA transaction state (0-3), extracted from port B bits 5:4
     int state;
@@ -169,15 +174,19 @@ struct adb {
     uint8_t listen_addr; // target device address for the current Listen
     uint8_t listen_reg; // target register for the current Listen
 
-    // Keyboard event queue (ring buffer of ADB Register 0 bytes)
-    struct {
-        unsigned int head; // next free slot index
-        unsigned int tail; // next byte to dequeue index
-        uint8_t buf[KBD_QUEUE_SIZE];
-    } kbd_queue;
+    // Keyboard event queue (ADB Register 0 bytes), and how many of its oldest
+    // bytes a prepared Talk R0 reply already carries (kbd_peeked): they stay
+    // in the queue until the reply is delivered (kbd_commit), so a Talk the
+    // host aborts before fetching anything leaves them to be re-presented.
+    key_queue_t kbd_queue;
+    uint8_t kbd_peeked;
 
     // Tracks which ADB keys are currently held to suppress auto-repeat
     bool kbd_pressed[128];
+    // Register 2's LED bits (2:0, 0 = lit) as the host last wrote them with
+    // Listen R2; until it does, LED 2 follows the Caps Lock key
+    uint8_t kbd_leds;
+    bool kbd_leds_written;
     // When each held key went down (a running count), so a re-report after
     // a bus reset or Flush replays the holds in the order they were made.
     uint32_t kbd_press_seq[128];
@@ -227,15 +236,11 @@ struct adb {
     // as register 2 and the key-down was dropped.
     bool last_cmd_talk_r0;
 
-    // Aborted-keyboard-Talk recovery.  prepare_kbd_reply destructively dequeues
-    // up to 2 bytes whenever the ROM issues a Talk R0 to the keyboard — but the
-    // ROM probes the keyboard during its SRQ scan and may transition CMD->IDLE
-    // without ever fetching those bytes.  These two fields let the IDLE handler
-    // un-do the dequeue (dequeue only advances tail; the bytes are still in the
-    // ring buffer) so the key transitions are re-presented on the next poll
-    // instead of being silently lost.  Real ADB keyboards retain unread data.
-    bool reply_from_kbd_queue; // reply_buf holds freshly-dequeued keyboard bytes
-    unsigned int kbd_reply_tail; // kbd_queue.tail snapshot taken before the dequeue
+    // Aborted-mouse-Talk recovery.  prepare_mouse_reply consumes the deltas it
+    // reports, but the ROM probes the mouse during its SRQ scan and may
+    // transition CMD->IDLE without ever fetching the reply; these fields let
+    // the IDLE handler put them back.  (The keyboard's bytes are only peeked
+    // until delivery: kbd_peeked.)
     bool reply_from_mouse; // reply_buf holds freshly-consumed mouse deltas
     int mouse_reply_dx, mouse_reply_dy; // the consumed deltas (for abort restore)
     bool mouse_reply_unreported; // mouse_button_unreported before the reply (for abort restore)
@@ -291,120 +296,52 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd);
 // Static Helpers
 // ============================================================================
 
-// Enqueues one byte into the keyboard ring buffer; drops the oldest on overflow
-static inline unsigned kbd_queue_next(unsigned i) {
-    return (i + 1 == KBD_QUEUE_SIZE) ? 0 : i + 1;
-}
-
-// Take one byte out of the middle of the ring, closing the gap behind it.
-static void kbd_queue_remove(adb_t *adb, unsigned idx) {
-    unsigned i = idx;
-    for (unsigned next = kbd_queue_next(i); next != adb->kbd_queue.head; next = kbd_queue_next(next)) {
-        adb->kbd_queue.buf[i] = adb->kbd_queue.buf[next];
-        i = next;
-    }
-    adb->kbd_queue.head = i;
-}
-
-// Drop the oldest queued byte that satisfies `want`, if there is one.
-static bool kbd_queue_drop_first(adb_t *adb, bool (*want)(uint8_t, uint8_t), uint8_t arg) {
-    for (unsigned i = adb->kbd_queue.tail; i != adb->kbd_queue.head; i = kbd_queue_next(i)) {
-        if (want(adb->kbd_queue.buf[i], arg)) {
-            kbd_queue_remove(adb, i);
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool kbd_byte_is_press(uint8_t b, uint8_t arg) {
-    (void)arg;
-    return (b & 0x80u) == 0u; // Register 0 bit 7: 0 = down, 1 = up
-}
-
-static bool kbd_byte_same_key(uint8_t b, uint8_t arg) {
-    return b == arg; // an identical transition already queued: dropping it changes nothing
-}
-
-// WHICH BYTE GOES WHEN THE QUEUE IS FULL decides whether the guest loses a
-// character or is left with a stuck modifier, and the two are not close.
-//
-// Register 0 reports a release as bit 7 of the keycode, so a dropped RELEASE
-// leaves the guest holding a key it will never see let go.  For Shift that
-// silently converts every character after it: in a digits-only field the
-// digits arrive as `!@#$%^&*()` and the field discards them without a sound,
-// which reads exactly like software rejecting the input.  Nothing corrects it
-// either, because this side's kbd_pressed[] has already moved on -- the two
-// halves disagree from then on.  A dropped PRESS costs one character and
-// nothing else.
-//
-// So a release always gets in, at the cost of the oldest press still queued;
-// and a press that will not fit is refused rather than displacing anything.
-// Dropping a press does leave its own release to be delivered unpaired, which
-// a guest treats as a release of a key it does not think is held -- harmless,
-// and the benign direction of the two.
-//
-// Threading: the queue has no locking, and the full-queue paths move the
-// READ side (tail) from the writer.  That is sound because every producer
-// (host key events, delivered through the shell/input layer) and the
-// consumer (the transceiver's Talk replies) run on the emulator thread.
+// Queue one key transition under key_queue.h's full-queue policy; the bytes
+// a prepared reply already carries are never displaced.
 static void kbd_enqueue(adb_t *adb, uint8_t byte) {
-    unsigned int head = kbd_queue_next(adb->kbd_queue.head);
-    if (head == adb->kbd_queue.tail) {
-        if (!(byte & 0x80u)) {
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full, refusing key-down $%02X rather than displace a queued release",
-                    byte);
-            return;
-        }
-        if (kbd_queue_drop_first(adb, kbd_byte_is_press, 0)) {
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X",
-                    byte);
-        } else if (kbd_queue_drop_first(adb, kbd_byte_same_key, byte)) {
-            // Nothing but releases left, so a press was refused earlier and its
-            // release is now unpaired.  An identical one is already waiting;
-            // dropping that costs nothing and leaves every OTHER key's release
-            // where it is -- which is the whole point of the exercise.
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
-        } else {
-            // Every entry is a release for a different key, which would mean
-            // more keys held than a keyboard has.  Refuse rather than evict
-            // someone else's release.
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full of distinct releases, refusing $%02X", byte);
-            return;
-        }
-        head = kbd_queue_next(adb->kbd_queue.head);
+    switch (key_queue_push(&adb->kbd_queue, &byte, 1, adb->kbd_peeked, key_seq_len_one)) {
+    case KEY_PUSHED:
+        break;
+    case KEY_PUSHED_DROPPED_PRESS:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X", byte);
+        break;
+    case KEY_PUSHED_DROPPED_DUP:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
+        break;
+    case KEY_REFUSED_PRESS:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full, refusing key-down $%02X rather than displace a queued release",
+                byte);
+        return;
+    case KEY_REFUSED_FULL:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full of distinct releases, refusing $%02X", byte);
+        return;
     }
-    adb->kbd_queue.buf[adb->kbd_queue.head] = byte;
-    adb->kbd_queue.head = head;
     device_data_arrived(adb);
 }
 
-// Dequeues one byte from the keyboard ring buffer; returns KBD_NO_KEY ($FF)
-// when empty.  No assert: a guest that polls the keyboard register without
-// first checking host availability would otherwise crash the emulator (same
-// assert-on-guest-action class as ef003fe in scc.c).
-static uint8_t kbd_dequeue(adb_t *adb) {
-    if (adb->kbd_queue.tail == adb->kbd_queue.head)
-        return KBD_NO_KEY;
-    uint8_t byte = adb->kbd_queue.buf[adb->kbd_queue.tail];
-    adb->kbd_queue.tail++;
-    if (adb->kbd_queue.tail == KBD_QUEUE_SIZE)
-        adb->kbd_queue.tail = 0;
-    return byte;
+// True when no keyboard byte waits beyond those a prepared reply carries
+static bool kbd_queue_empty(const adb_t *adb) {
+    return ring_count(&adb->kbd_queue) <= adb->kbd_peeked;
 }
 
-// Returns true if the keyboard queue is empty
-static bool kbd_queue_empty(const adb_t *adb) {
-    return adb->kbd_queue.head == adb->kbd_queue.tail;
+// The keyboard bytes a prepared reply carries were delivered: they leave
+// the queue
+static void kbd_commit(adb_t *adb) {
+    unsigned n = adb->kbd_peeked;
+    if (n > ring_count(&adb->kbd_queue))
+        n = ring_count(&adb->kbd_queue);
+    ring_remove_at(&adb->kbd_queue, 0, n);
+    adb->kbd_peeked = 0;
 }
 
 // Clears the keyboard queue (does not reset pressed[] — call adb_reset for that)
 static void kbd_queue_reset(adb_t *adb) {
-    adb->kbd_queue.head = adb->kbd_queue.tail = 0;
+    ring_clear(&adb->kbd_queue);
+    adb->kbd_peeked = 0;
 }
 
 // Clamps a mouse axis delta to ADB's 7-bit signed range (-64..+63), carrying
-// the remainder.  The shared helper is in mouse.h; the range is ADB's own.
+// the remainder.  The shared helper is in host_input.h; the range is ADB's own.
 static int clamp_delta(int delta, int *remaining) {
     return input_clamp_delta(delta, -64, 63, remaining);
 }
@@ -462,14 +399,6 @@ static bool device_can_service_request(const adb_t *adb, uint8_t addr) {
         // makes the mouse answer Talk R0.
         return adb->mouse_data_pending && adb->mouse.srq_enabled;
     }
-    return false;
-}
-
-// True if any device OTHER than `except` is service-requesting.
-static bool other_device_service_requesting(const adb_t *adb, uint8_t except) {
-    for (uint8_t addr = 0; addr < 16; addr++)
-        if (addr != except && device_can_service_request(adb, addr))
-            return true;
     return false;
 }
 
@@ -572,7 +501,8 @@ static int autopoll_first_with_data(const adb_t *adb, uint16_t mask, uint8_t fir
     return -1;
 }
 
-// True if any address other than `except` is service-requesting under `mask`.
+// True if any address other than `except` is service-requesting under `mask`
+// (a zero mask: any address at all).
 // This is the model's stand-in for the ADB bus's Service Request line, which
 // nothing here drives: a device with data AND Register 3 bit 13 set is a
 // device that would be pulling SRQ low.
@@ -663,6 +593,8 @@ static void adb_reset(adb_t *adb) {
     adb->kbd.address = KBD_DEFAULT_ADDR;
     adb->kbd.handler = KBD_HANDLER_ID;
     adb->kbd.srq_enabled = true;
+    adb->kbd_leds = 0x07; // all off
+    adb->kbd_leds_written = false;
     adb->mouse.address = MOUSE_DEFAULT_ADDR;
     adb->mouse.handler = MOUSE_HANDLER_ID;
     adb->mouse.srq_enabled = true;
@@ -729,22 +661,16 @@ static void flush_device(adb_t *adb, uint8_t addr) {
     }
 }
 
-// Populates reply_buf with up to 2 pending keyboard key bytes, or 0xFF 0xFF if none
+// Populates reply_buf with up to 2 pending keyboard key bytes, or 0xFF 0xFF
+// if none.  The bytes are peeked, not taken: they leave the queue when the
+// reply is delivered (kbd_commit), so a Talk the host aborts (the ROM probes
+// during its SRQ scan but never fetches the reply) re-presents them.
 static void prepare_kbd_reply(adb_t *adb) {
-    // Savepoint so an aborted Talk (ROM probes during its SRQ scan but never
-    // fetches the reply) can restore the queue rather than drop the bytes.
-    adb->kbd_reply_tail = adb->kbd_queue.tail;
-    adb->reply_from_kbd_queue = true;
-    if (kbd_queue_empty(adb)) {
-        // No pending events: return the idle/null response
-        adb->reply_buf[0] = KBD_NO_KEY;
-        adb->reply_buf[1] = KBD_NO_KEY;
-        adb->reply_from_kbd_queue = false; // nothing dequeued, nothing to restore
-    } else {
-        adb->reply_buf[0] = kbd_dequeue(adb);
-        // Pad with 0xFF if only one key is queued; otherwise deliver the second
-        adb->reply_buf[1] = kbd_queue_empty(adb) ? KBD_NO_KEY : kbd_dequeue(adb);
-    }
+    unsigned avail = ring_count(&adb->kbd_queue);
+    adb->kbd_peeked = (uint8_t)(avail < 2 ? avail : 2);
+    adb->reply_buf[0] = avail > 0 ? ring_at(&adb->kbd_queue, 0) : KBD_NO_KEY;
+    // Pad with 0xFF if only one key is queued; otherwise deliver the second
+    adb->reply_buf[1] = avail > 1 ? ring_at(&adb->kbd_queue, 1) : KBD_NO_KEY;
     adb->reply_len = 2;
 }
 
@@ -783,7 +709,7 @@ static void prepare_mouse_reply(adb_t *adb) {
     adb->reply_buf[1] = 0x80 | encode_delta(dx);
     adb->reply_len = 2;
     if (ext) {
-        // Bytes 3-4, the extended format (CrsrDev.a, CrsrDevHandleADB):
+        // Bytes 3-4, the extended format (CrsrDevHandleADB):
         //   b2 y9 y8 y7 b3 x9 x8 x7  /  b4 y12 y11 y10 b5 x12 x11 x10
         // Buttons 2-5 up (1); the delta bits are the two's-complement high
         // bits, all copies of the sign while the delta fits in 7 bits.
@@ -812,7 +738,7 @@ static void prepare_mouse_reply(adb_t *adb) {
         adb->mouse_data_pending = false;
 }
 
-// Populates reply_buf with Register 3 (Guide 2e Table 8-15, :7726-7739):
+// Populates reply_buf with Register 3 (Guide 2e Table 8-15, p. 322):
 //
 //   15    reserved, must be 0
 //   14    exceptional event, device specific; always 1 if not used
@@ -841,8 +767,7 @@ static void prepare_reg3_reply(adb_t *adb, const adb_device_t *dev) {
 // means the key is DOWN or the LED is ON; every unused/reserved bit reads 1.
 // The modifier bits are derived from kbd_pressed[] rather than kept as separate
 // state, so a key held with `keyboard.down` stays reported until `keyboard.up`
-// — which is exactly how a locking Caps Lock behaves.  The Caps Lock LED
-// mirrors the key, as it does on real hardware.
+// — which is exactly how a locking Caps Lock behaves.
 static void prepare_kbd_reg2_reply(adb_t *adb) {
     uint16_t reg2 = 0xFFFF; // nothing pressed, no LED lit
 
@@ -864,8 +789,11 @@ static void prepare_kbd_reg2_reply(adb_t *adb) {
     if (adb->kbd_pressed[ADB_KEY_F14])
         reg2 &= (uint16_t) ~(1u << 6);
 
-    // LED 2 (Caps Lock) follows the key; LEDs 1 and 3 stay off.
-    if (adb->kbd_pressed[ADB_KEY_CAPSLOCK])
+    // The LEDs the host set with Listen R2; before it has, LED 2 (Caps Lock)
+    // follows the key and LEDs 1 and 3 stay off.
+    if (adb->kbd_leds_written)
+        reg2 = (uint16_t)((reg2 & ~0x07u) | (adb->kbd_leds & 0x07u));
+    else if (adb->kbd_pressed[ADB_KEY_CAPSLOCK])
         reg2 &= (uint16_t) ~(1u << 1);
 
     adb->reply_buf[0] = (uint8_t)(reg2 >> 8);
@@ -884,9 +812,10 @@ static void prepare_no_device_reply(adb_t *adb) {
 // Prepares the reply buffer for a Talk command targeting the given address + register
 static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
     adb->reply_index = 0;
-    // Cleared here; prepare_kbd_reply / prepare_mouse_reply re-set them when
-    // they consume data.
-    adb->reply_from_kbd_queue = false;
+    // A previous reply's keyboard bytes not put back by an abort were taken
+    // (kbd_commit); prepare_mouse_reply re-sets reply_from_mouse when it
+    // consumes data.
+    kbd_commit(adb);
     adb->reply_from_mouse = false;
 
     if (reg == 0) {
@@ -969,7 +898,7 @@ static void apply_listen_data(adb_t *adb) {
             switch (cmd_byte) {
             case 0x00:
                 // The $00 form is the one the Guide ties bit 13 to
-                // (:7810-7812): "To disable a device's ability to send a
+                // (p. 326): "To disable a device's ability to send a
                 // Service Request signal, set bit 13 in register 3 to 0 by
                 // using a Listen Register 3 command with a Device Handler ID
                 // of $00... To enable the Service Request ability, set this
@@ -982,7 +911,7 @@ static void apply_listen_data(adb_t *adb) {
             case 0xFE:
                 // The collision-safe move.  Bit 13 is DELIBERATELY not taken
                 // from this form.  Nothing in the Guide ties bit 13 to $FE --
-                // :7810-7812 names $00 and only $00 -- and the two readings
+                // p. 326 names $00 and only $00 -- and the two readings
                 // are not symmetric in cost: if a host moves a device with
                 // $FE and a bare address in bits 11-8, taking bit 13 from it
                 // would silently switch that device's Service Request off and
@@ -1000,6 +929,8 @@ static void apply_listen_data(adb_t *adb) {
                 break;
             default:
                 // A device adopts only the handler IDs it implements.  The
+                // keyboard answers as $01 or $02 (it has no separate
+                // right-hand modifier codes, so not $03).  The
                 // mouse is the classic Apple mouse, $01/$02, and an Apple
                 // Extended Mouse, $04.  It used to adopt $04 while still
                 // sending the two-byte report, and MkLinux DR3 -- whose
@@ -1008,8 +939,14 @@ static void apply_listen_data(adb_t *adb) {
                 // In $04 it now sends the extended report.
                 if (dev == &adb->mouse && cmd_byte != MOUSE_HANDLER_ID && cmd_byte != MOUSE_HANDLER_ID_200CPI &&
                     cmd_byte != MOUSE_HANDLER_ID_EXTENDED) {
-                    LOG_OBJ(adb->bus_object, 1,
+                    LOG_OBJ(adb->bus_object, 2,
                             "listen R3 addr=%d: handler 0x%02X not implemented by the mouse, kept 0x%02X",
+                            adb->listen_addr, cmd_byte, dev->handler);
+                    break;
+                }
+                if (dev == &adb->kbd && cmd_byte != KBD_HANDLER_ID && cmd_byte != KBD_HANDLER_ID_EXTENDED) {
+                    LOG_OBJ(adb->bus_object, 2,
+                            "listen R3 addr=%d: handler 0x%02X not implemented by the keyboard, kept 0x%02X",
                             adb->listen_addr, cmd_byte, dev->handler);
                     break;
                 }
@@ -1022,9 +959,14 @@ static void apply_listen_data(adb_t *adb) {
         } else {
             LOG_OBJ(adb->bus_object, 3, "listen R3 unknown addr=%d, ignoring", adb->listen_addr);
         }
+    } else if (adb->listen_reg == 2 && adb->listen_addr == adb->kbd.address) {
+        // The keyboard's LEDs: bits 2:0 of Register 2's low byte, 0 = lit
+        adb->kbd_leds = adb->listen_buf[1] & 0x07;
+        adb->kbd_leds_written = true;
+        LOG_OBJ(adb->bus_object, 3, "listen R2 kbd: LEDs %X", adb->kbd_leds);
     } else {
-        // Registers 0, 1, 2 not implemented; accept and discard
-        LOG_OBJ(adb->bus_object, 1, "listen R%d addr=%d: unimplemented register, ignoring", adb->listen_reg,
+        // A register the device has no writable state in: accept and discard
+        LOG_OBJ(adb->bus_object, 3, "listen R%d addr=%d: no writable state, ignoring", adb->listen_reg,
                 adb->listen_addr);
     }
 }
@@ -1066,8 +1008,8 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd) {
         // and p.316: "The SendReset command causes all devices on the network
         // to reset to their power-on states."  So $30 and $00 are the same
         // command on the wire, and resetting every device for any $X0 is
-        // correct rather than over-broad.  Apple's own egretequ.a agrees
-        // ("%0000xxxx SendReset (addr field ignored)").
+        // correct rather than over-broad.  The Egret's command encoding
+        // agrees: SendReset is %0000xxxx, the address field ignored.
         //
         // An earlier version of this comment cited Inside Mac V for "$X0
         // reserved for SendReset to addr X"; Table 8-13 contradicts that, and
@@ -1124,6 +1066,7 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // before jumping to the resume handler; bit3=HIGH (Z=0) means "no SRQ,
         // normal data", while bit3=LOW (Z=1) signals SRQ/end-of-transfer.
         uint8_t byte = adb->reply_buf[adb->reply_index++];
+        kbd_commit(adb); // the host is fetching the reply: its keyboard bytes are taken
         LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: byte[%d]=0x%02X (%d remaining)", adb->reply_index - 1, byte,
                 adb->reply_len - adb->reply_index);
         set_adb_int(adb, true); // bit3=1 → continue fetching
@@ -1143,7 +1086,7 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // transceiver auto-poll at all.  The completion routine is never
         // reached on this path either way (no-reply exits via $4080719C /
         // $40807184), so the byte value is irrelevant.
-        bool srq = other_device_service_requesting(adb, 0xFF); // any device at all
+        bool srq = autopoll_others_pending(adb, 0, 0xFF); // any device at all
         LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: no-reply second byte (SRQ=%d)", srq);
         adb->dummy_sent = true;
         set_adb_int(adb, !srq);
@@ -1210,11 +1153,8 @@ static void xcvr_idle_talk(adb_t *adb) {
     // Talk starts once a poll period is up since the last one (adb.h).
     uint8_t addr = adb->last_poll_addr;
     int bytes = adb->last_cmd_talk_r0 && device_has_pending_data(adb, addr) ? report_bytes(adb, addr) : 0;
-    double now = scheduler_time_ns(adb->scheduler);
-    uint64_t wait = adb_poll_wait_ns(now, adb->idle_talk_start_ns, ADB_POLL_PERIOD_NS);
-    adb->idle_talk_start_ns = now + (double)wait;
-    adb->idle_talk_pending = true;
-    scheduler_new_cpu_event(adb->scheduler, adb->ev_idle_talk, 0, 0, wait + adb_talk_ns(bytes));
+    adb_poll_schedule(adb->scheduler, adb->ev_idle_talk, &adb->idle_talk_start_ns, &adb->idle_talk_pending,
+                      ADB_POLL_PERIOD_NS, adb_talk_ns(bytes));
 }
 
 // Cancel a scheduled idle Talk: the ROM started a transaction of its own.
@@ -1280,7 +1220,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
     // With no Talk R0 to repeat, the last-polled device's own data is an SRQ
     // like anyone else's.
     uint8_t srq_except = adb->last_cmd_talk_r0 ? poll_addr : 0xFF;
-    if (!polled_device_has_data && !other_device_service_requesting(adb, srq_except)) {
+    if (!polled_device_has_data && !autopoll_others_pending(adb, 0, srq_except)) {
         // The real transceiver gets no response and stays quiet.  Don't fire
         // IFR_SR — the ROM remains waiting, and so does the model: new data
         // for the polled device schedules the next answer.
@@ -1370,6 +1310,8 @@ void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
     // user supplies: out of range, the queued events are dropped
     if (!ring_valid(&adb->mouse_queue))
         ring_clear(&adb->mouse_queue);
+    if (!ring_valid(&adb->kbd_queue) || adb->kbd_peeked > ring_count(&adb->kbd_queue))
+        kbd_queue_reset(adb);
 }
 
 // ============================================================================
@@ -1425,7 +1367,7 @@ void adb_delete(adb_t *adb) {
 // Lifecycle: Checkpointing
 // ============================================================================
 
-// Saves plain ADB state (up to the 'via' pointer boundary) to a checkpoint
+// Saves plain ADB state (up to the `host` link) to a checkpoint
 void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
     if (!adb || !checkpoint)
         return;
@@ -1541,16 +1483,12 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
         // expectations.  Recover the un-fetched data so the next auto-poll can
         // re-present it; without this a transition is lost forever.
         if (adb->reply_len > 0 && adb->reply_index == 0 && !adb->dummy_sent) {
-            if (adb->reply_from_kbd_queue) {
-                // The aborted Talk was a Talk R0 to the keyboard, which already
-                // dequeued up to 2 key bytes.  dequeue() only advances tail, so
-                // restoring the saved tail puts those exact bytes back at the
-                // front of the queue to be re-presented next poll.  This is the
-                // keyboard's discrete-event analogue of the mouse re-mark below:
-                // a real ADB keyboard keeps unread data until the host reads it.
-                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted kbd Talk, restoring queue tail (re-present %d byte(s))",
-                        adb->reply_len);
-                adb->kbd_queue.tail = adb->kbd_reply_tail;
+            if (adb->kbd_peeked) {
+                // The aborted Talk was a Talk R0 to the keyboard: the bytes it
+                // peeked were never taken, so they are re-presented next poll.
+                // A real ADB keyboard keeps unread data until the host reads it.
+                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted kbd Talk, re-presenting %d byte(s)", adb->kbd_peeked);
+                adb->kbd_peeked = 0;
             } else if (adb->reply_from_mouse) {
                 // Put the consumed deltas back into the accumulators
                 // (additive — new motion may have arrived since the prepare).
@@ -1749,6 +1687,7 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
             n = (int)sizeof adb->reply_buf;
         memcpy(out_data, adb->reply_buf, (size_t)n);
         *out_data_len = n;
+        kbd_commit(adb); // this path delivers the reply at once
         // Drain the reply buffer so a follow-up Talk poll on the same
         // address with no new data returns NoReply (matches real-hw
         // autopoll behaviour — devices only respond once per change).

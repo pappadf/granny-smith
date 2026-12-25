@@ -9,9 +9,13 @@ did the hardware bring-up, on TNT even that is guest code: the ROM's own
 **Open Firmware 1.0.5** probes the chipset, sizes memory and builds the
 device tree on our CPU core.
 
-Models: `pm7500` (7500/100, 100 MHz 601, one Bandit), `pm8500` (8500/120,
-120 MHz 604, two Bandits), `pm9500` (9500/132, 132 MHz 604, two Bandits);
-all sharing the 1995-08 TNT ROM (stored checksums `96CD923D` v1 /
+Models (ten profiles): `pm7500` (7500/100, 100 MHz 601, one Bandit, no
+L2), `pm8500` (8500/120, 120 MHz 604, one Bandit, 256 KB L2), `pm9500`
+(9500/132, 132 MHz 604, two Bandits, 512 KB L2); the 1997 boards `pm7300`,
+`pm7600`, `pm8600` and `pm9600` (see "The 1997 machines" below); the
+Network Servers `ans500` and `ans700` (see "The Apple Network Servers"
+below); and `pm7200`.  The 1995 Macintosh models share
+the 1995-08 TNT ROM (stored checksums `96CD923D` v1 /
 `9630C68B` v2, covering the image's 3 MB 68k half).  The 8500/9500 are
 the first machines on the `CPU_MODEL_PPC604` core model
 (docs/internals/core/cpu/ppc.md, "The 604 model").  The same ROM also runs
@@ -46,9 +50,11 @@ The board model is the chipset skeleton plus the DMA architecture:
 - **Hammerhead** (`hammerhead.c`) — the north bridge (system bus / DRAM /
   ROM / L2 controller) as a logged store-and-readback register file of
   128 x 32-bit registers on `$10` centres at `$F8000000`, big-endian (the
-  one non-LE block).  Attested specials: the `$3001xxxx` part identifier
-  POST gates on, the uniprocessor ArbConfig/WhoAmI/IntReg values, and the
-  no-L2 presentation that makes POST skip its cache test.  The DRAM bank
+  one non-LE block).  Attested specials: the `$39` TNT part identifier
+  (the `$3001` value is the Catalyst branch's), the uniprocessor
+  ArbConfig/WhoAmI/IntReg values, and the L2 presence and size code at
+  `+$E0`, derived from each board's `l2_kb` (`$00`, no cache, makes POST
+  skip its cache test).  The DRAM bank
   base registers (`+$1C0..+$4F0`, 26 banks) are modelled — fitted to
   POST's probe and pair-merging pass (the ANS diagnostic rows held the
   fit); everything else is store-and-readback, with every access logged.
@@ -114,7 +120,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   actually seated rather than by machine name.  TN1062 pins 256 MB there
   for **Bandit 2**; Chaos's VCI window is at the same address.  On real
   hardware they never collide — a 9500 has no Chaos, a 7500/8500 has no
-  Bandit 2 — but our `pm9500` carries both, because Chaos is the stand-in
+  Bandit 2 — but our `pm9500` carries both — the only profile that does — because Chaos is the stand-in
   host for the onboard video the real machine does not have, and that
   stand-in only materialises when no socket supplied a display card
   (`PCI_SLOT_BUILTIN_FALLBACK`).
@@ -180,8 +186,9 @@ The board model is the chipset skeleton plus the DMA architecture:
   shipping-silicon programming model Linux and OSF/NetBSD agree on
   (command nibble 31:28 with NOP=6/STOP=7; branches, waits and
   interrupts are the b/w/i modifier fields; status RUN/PAUSE/FLUSH/WAKE/
-  DEAD/ACTIVE/BT at `$8000..$0100`) — Apple's pre-release 1993 `DBDMA.h`
-  describes an earlier revision Grand Central does not implement.
+  DEAD/ACTIVE/BT at `$8000..$0100`); an earlier revision of the
+  architecture, with different opcodes and status bits, is not what Grand
+  Central implements.
   Design invariants, all unit-pinned (`tests/unit/suites/dbdma`): status
   transitions are synchronous with the control write (the canonical
   stop/reset poll loops terminate on the next read), descriptors are
@@ -309,7 +316,7 @@ The board model is the chipset skeleton plus the DMA architecture:
 
 Four little-endian registers at `+$20` Events (edge-latched) / `+$24`
 Mask / `+$28` Clear / `+$2C` Levels (live), with **two clear modes**
-selected by Clear-write bit 31 (`ifMode1Clear`):
+selected by Clear-write bit 31:
 
 - **Mode 0** (power-on; the MkLinux scheme): the CPU line follows the
   edge-latched Events, `events & mask`; Events clear by explicit W1C,
@@ -397,8 +404,11 @@ included; `tnt_pci_slot_irq` is the whole delivery path.
 
 Every socket ships empty.  A populated socket also sets its **BoxID
 presence pin** (`+$1A000` bits 0-5, bit *n*-1 for slot *n*) — the pins
-are live population, not a board constant, so an empty socket reads 0
-exactly as the hardware does.
+are live population, not a board constant, so an empty socket reads 0.
+That the board carries per-slot presence bits in this register is
+attested (the Network Server note's "PCIPRSNT bits unchanged" from the
+9500); the bit assignment is community-attested only, and is the model's
+choice ([reference tnt.md](../../../reference/machines/tnt/tnt.md) §7 item 4).
 
 Which cards fit a socket is not declared here: it is computed from the
 card registry (`pci_card_fits_socket`).  Control is a registered kind
@@ -439,32 +449,37 @@ $00000000-RAM top   DRAM -- wherever the Hammerhead bank base registers
                     it, re-bases the banks contiguously from 0 and
                     caches the sizes in NVRAM; OF publishes the result
                     and the tree is the contract afterwards
-$80000000-$8FFFFFFF Bandit 1 PCI memory — empty: recoverable fault
-$90000000-$9FFFFFFF Chaos/VCI memory — likewise
+$80000000-$8FFFFFFF Bandit 1 PCI memory — claimed and dispatched to the
+                    slot cards' BARs; unclaimed addresses: recoverable fault
+$90000000-$9FFFFFFF Chaos/VCI memory (Bandit 2's on the 9500) — likewise
 $F0000000-$F1FFFFFF Chaos bridge + display-bus device space
 $F2000000-$F2FFFFFF Bandit 1: PCI I/O (8 MB) + config ports at +$800000/+$C00000
 $F3000000-$F3FFFFFF Bandit 1 pass-through memory — Grand Central at the base
-$F4000000-$F5FFFFFF Bandit 2 (8500/9500): PCI I/O + ports, then pass-through
+$F4000000-$F5FFFFFF Bandit 2 (9500 only): PCI I/O + ports, then pass-through
 $F8000000           Hammerhead register window
 $FFC00000-$FFFFFFFF the 4 MB ROM (reset vector $FFF00100)
 ```
 
 ## Boot shape and verification
 
-Cold boot: NanoKernel reset entry (`$FFF00100`) consumes ConfigInfo and
-builds the MMU; the exception-table code programs the Cuda pixel-clock
-I2C triple; **Open Firmware** probes Hammerhead/Bandit/Grand Central,
+Cold boot (traced; [reference tnt.md](../../../reference/machines/tnt/tnt.md) §2.7): the boot program at the reset
+vector (`$FFF00100`) calls **POST** (`blrl` at `$FFF04C48`, entry
+`$FFF2003C`), which logs to NVRAM; back in the boot program it programs
+Hammerhead's timing row (`$FFF03FD4`) and the L2 (`$FFF03BD4`); then it
+calls **Open Firmware** (`blrl` at `$FFF04C7C`, entry `$FFF3003C`, about
+1.6 M instructions in), which probes Hammerhead/Bandit/Grand Central,
 sizes memory, writes its environment into a blank NVRAM (`boot`, `ttya`,
 `/AAPL,ROM` — observed, settling the seeded-vs-self-initialised
-question), and hands off; POST logs to NVRAM; the 68k emulator dispatches
-the SuperMario ROM through low-memory init, timer calibration and the <!-- lint-allow: SuperMario -->
-live tick chain.
+question), and on `boot /AAPL,ROM` enters the **NanoKernel** at
+`$FFF10000` (about 158 M instructions), which consumes ConfigInfo and
+builds the MMU; the 68k emulator then dispatches the Toolbox ROM through
+low-memory init, timer calibration and the live tick chain.
 
 `tests/integration/tnt-rom-ladder` asserts the ladder markers up to
 the committed high-water rung (currently **T11**: 68k dispatching as an
 identified Power Macintosh 7500, low memory live, the 60.15 Hz tick at
 rate, the DBDMA engine playing Open Firmware's beep — its descriptors
-live in ROM at `$FFE00090` — through the AWACS datapath against a
+live in ROM at `$FFE00060` (STOP at `$FFE00090`) — through the AWACS datapath against a
 sample-exact golden WAV, the interrupt fabric's mode-1 discipline
 visible in the registers, and the ROM's native control driver painting
 the 640x480 gray desktop into the Control VRAM aperture against a
@@ -706,6 +721,7 @@ are boot-critical.
 | The GBUS island: front-panel LCD, keyswitch, board registers, Ethernet PROM | `gbus.c`, `lcd.c` |
 | Parity DRAM, 8 DIMM slots, a 512 MB **ROM decode** ceiling | the profiles |
 | An L2 cache DIMM that is actually present | `hammerhead.c` `+$E0` |
+| **No Chaos** — Apple's map marks the Bandit 0 slice not implemented, so `$90000000` is Bandit 2's | `tnt_board_desc_t.has_chaos` |
 
 `ANS_INT_*` carries the one trap worth repeating: **a slot's interrupt line
 does not follow its bridge.** Slot 3 sits on Bandit 2 but keeps EXT5 — the
@@ -734,7 +750,9 @@ Three properties, all of them silent when wrong:
 * **There are two keyswitches.** The rear one gates power and the sliding
   logic-board drawer and is a power-on precondition; the front
   three-position one is what software reads, in Board Register 1 bits 13/14.
-  Both default to LOCKED (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
+  The rear key is locked (a power-on precondition); the front one
+  defaults to unlocked, the normal running position
+  (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
 
 ### The front-panel LCD, and why it is built first
 
@@ -777,9 +795,11 @@ it would show up as a deliberate change.
 
 ### The L2 cache — and the size encoding, decoded
 
-These are the first machines in the repository to report an L2 cache, so
-they are the first to run the ROM's L2 test at all: every Macintosh TNT
-board answers Hammerhead `+$E0` with `$00`, which makes POST skip it.
+The Network Servers were the first machines in the repository to report
+an L2 cache, so they were the first to run the ROM's L2 test at all.  Every
+board now answers Hammerhead `+$E0` from its `l2_kb`: the 7500 and 7200
+fit no cache (`$00`, POST skips the test), the 8500 and the 1997 boards
+256 KB, the 9500 and 9600 512 KB, the Network Servers 512 KB / 1 MB.
 
 `hammerhead.c` had carried "bit `$80` = present, low 3 bits a size code
 (encoding unattested)" since the TNT work. The Network Server ROM prints

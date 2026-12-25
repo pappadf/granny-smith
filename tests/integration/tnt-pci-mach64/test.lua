@@ -500,6 +500,14 @@ assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 3, "the 4
 
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx"}
 
+-- --- A restart reads what a cold boot reads. --------------------------------
+-- PCI RST# zeroes the header; the slot table's interrupt line goes back into
+-- $3C with it, since the firmware never writes the register here.
+machine.scheduler.run(1000000)
+machine.restart()
+assert(machine.board.pci_bridge[0].slot[1].card.config.interrupt_line == 23,
+       "the interrupt line survives a restart")
+
 -- --- A card that requires an expansion ROM cannot boot without one. ---------
 -- Strict resolution runs BEFORE the running machine is touched, so a
 -- rejected boot leaves the current machine alive.

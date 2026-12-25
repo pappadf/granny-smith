@@ -1,5 +1,7 @@
 # SIT Method 3 ("Static Huffman") — Format Specification
 
+> **What peeler implements.** All of this specification, as the codec library's `src/codec/lib/sit3.c`.
+
 ## 1  Introduction
 
 ### 1.1  What is Method 3?

@@ -56,9 +56,19 @@ turnaround differs.
 While a request is outstanding the bridge runs a 1 ms guest-time tick
 (`LASERWRITER_POLL_NS`) that calls `laserwriter_transport_poll()` — the
 ring transport delivers from it; the direct one has already delivered from
-its own event — and enforces the open deadline: an OPEN unanswered for
-`LASERWRITER_OPEN_TIMEOUT_NS` (120 s; the browser fetches the interpreter
-module on the first print job) fails the job.
+its own event — and enforces the deadlines, in **host** time, since what
+they wait for is host work and guest time runs far faster at turbo speed:
+an OPEN unanswered for `LASERWRITER_OPEN_TIMEOUT_MS` (120 s; the browser
+fetches the interpreter module on the first print job) fails the job with
+"the interpreter did not start", and a FEED or FINISH unanswered for
+`LASERWRITER_REQUEST_TIMEOUT_MS` (10 minutes) with "the interpreter stopped
+answering", so a worker that stops without saying so cannot leave a job --
+a detached one included -- holding the printer busy.
+
+A failure (`lw_fail`: an OPEN refused, a feed or finish the transport
+refuses or that fails, a deadline) drops the job at once and tells the PAP
+layer `LASERWRITER_EVENT_FAILED` from the next poll tick, never from inside
+the begin, feed or finish call that failed.
 
 ## One PAP job, one platen job
 
@@ -77,7 +87,10 @@ five states: idle, opening, ready, feeding, finishing.
   most one flow quantum, with the SendData sequence it answered. The
   interpreter handles piece boundaries (it suspends mid-token and resumes
   on the next feed), so the bridge never reframes the stream. Each feed
-  also scans for the driver's `%%Title:` comment. The job is *feeding*
+  also scans for the driver's `%%Title:` comment (MacRoman; kept as is for
+  the status string, converted to UTF-8 once for the log, the sink and
+  the page). FED must answer the feed outstanding (its sequence is
+  checked). The job is *feeding*
   until **FED** (`LASERWRITER_EVENT_FED`), which carries that feed's
   replies (standard output) and error reports (standard error, already in
   `%%[ Error: … ]%%` form), the page count so far, and the feed's status
@@ -92,7 +105,9 @@ five states: idle, opening, ready, feeding, finishing.
   document, which goes to the platform sink; the counters move; the job is
   freed. An error or budget outcome still keeps its document (the pages
   shown before the error are in it) and is logged with the error name and
-  offending command.
+  offending command. A finish that *failed* (the document could not be
+  closed, the worker was lost) is not FINISHED: it raises
+  `LASERWRITER_EVENT_FAILED`, so the job is not counted as printed.
 - **abort** (`laserwriter_job_abort`) — a connection torn down mid-job
   issues ABANDON: the job is freed without finishing — its printer reverts
   it, keeping only what it had already made permanent — no document is
@@ -146,10 +161,11 @@ are the host's configuration and stay.
 The bridge names printers with a process-unique id (`g_lw.printer_id`,
 never reused; 0 until the first job) and passes it with every OPEN, so the
 interpreter itself is created on the printer's first job and a printer
-that never prints costs nothing. Only `appletalk.printer.restart()` moves
-the id: `laserwriter_printer_retire()` abandons the job, sends
-PRINTER_FREE, and the next job gets a new id (`laserwriter_job.h`, "The
-printer").
+that never prints costs nothing. `laserwriter_printer_retire()` abandons
+the job, sends PRINTER_FREE, and the next job gets a new id
+(`laserwriter_job.h`, "The printer"); it runs at
+`appletalk.printer.restart()` and whenever the machine on the cable
+changes (`atalk_printer_plug(NULL)`, above).
 
 A printer whose `platen_printer_job` fails is *wedged*: an earlier job
 kept its interpreter (a document that could not be closed, a panic). The
@@ -164,8 +180,9 @@ facts: `status: idle` with no job, `status: starting up` while the open is
 unanswered (an OpenConn is acknowledged at once, before the interpreter
 is), `status: busy …; job: <name>` once a job is running, and `status:
 printing …; page: <n>` once the acknowledged page count advances. The PAP
-layer keeps the read-driven credit model and answers the driver's status
-reads with this string. A read past the flow quantum's credits is left
+layer answers SendStatus with this string; the workstation's reads (read
+credits) are answered only with the program's output and EOF, never with
+status text (above). A read past the flow quantum's credits is left
 unanswered for its retry, and its ATP exactly-once entry is dropped
 (`atp_xo_forget`), so the retry reaches the printer as a new read rather
 than being swallowed as a duplicate until the entry's release timer. A disabled printer reads `status: offline`; it is
@@ -174,8 +191,8 @@ still has its address times out instead of retrying a `PrinterBusy`
 forever.
 
 The object model (`appletalk.printer`) exposes `interpreter` (is the
-interpreter linked), `status`, `capture` (also write the PostScript to the
-spool file), `documents`, `last_pages`, and `last_outcome` (`ok`, `error:
+interpreter linked), `status`, `capture` (also hand each job's PostScript
+to the platform's capture sink, below), `documents`, `last_pages`, and `last_outcome` (`ok`, `error:
 <name> in <command>`, `budget`, or `failed: <reason>`), and for the
 printer: `interpreter_jobs` (jobs it has served since it was created) and
 `interpreter_permanent_jobs` (of those, the jobs whose replies carried
@@ -197,9 +214,10 @@ and a capture (`appletalk.printer.capture`) to `printer_sink_capture` as
 - **headless** (`headless_main.c`) writes `<print-dir>/<job>-<title>.pdf`
   (named by `printer_file_name`) under `--print-dir` / `$GS_PRINT_DIR` and
   logs pages and any error.
-- **wasm** has no override: the ring transport never produces bytes here —
-  the interpreter worker posts the PDF to the page, which shows it in the
-  viewer dialog
+- **wasm**: `em_main.c` overrides the sink (the ImageWriter uses it), but
+  the LaserWriter never reaches it with bytes: the ring result carries no
+  PDF — the interpreter worker posts the PDF to the page, which shows it in
+  the viewer dialog
   ([`laserwriter-session.md`](../../../reference/protocols/laserwriter-session.md) §5.5). The document count still moves.
 - the default (no platform override) logs and drops the document.
 

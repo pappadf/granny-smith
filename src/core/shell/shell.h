@@ -4,8 +4,6 @@
 // shell.h
 // Public interface for command shell and command registration.
 
-#pragma once
-
 #ifndef SHELL_H
 #define SHELL_H
 
@@ -46,9 +44,12 @@ void shell_class_register(void);
 // === Public command primitives (used by the typed object-model bridge) ===
 
 // `cp` core: copy `src` (any VFS path: host, image, archive) to `dst`,
-// which is always a HOST path in v1 -- hence the name.  Set `recursive`
-// for directory copies.  On failure, fills `err_buf` (if non-NULL) with a
-// human-readable message and returns a negative errno. Returns 0 on success.
+// which is written with host stdio and so is a host path (in the browser,
+// the Emscripten filesystem, /opfs included) -- hence the name.  Set
+// `recursive` for directory copies.  A file is never copied onto itself
+// and a directory never into itself.  On failure, fills `err_buf` (if
+// non-NULL) with a human-readable message and returns a negative errno.
+// Returns 0 on success.
 int shell_cp_to_host(const char *src, const char *dst, bool recursive, char *err_buf, size_t err_cap);
 
 // Copy everything inside `src` -- a directory, or an image or archive file,

@@ -39,11 +39,12 @@
 // Apple states plainly that the part has no interrupt line — allocating it
 // a Grand Central external would corrupt the interrupt map.
 //
-// NO ACCELERATION.  Apple was candid about why the part was chosen: "Pure
-// bit-mapped mode will undoubtedly be visibly slow… Screen savers should be
-// discouraged for maximum system performance."  Period software drove it as
-// a dumb framebuffer, so a plain linear model is faithful to how the
-// machine was actually used.
+// LITTLE ACCELERATION IN USE.  Apple was candid about why the part was
+// chosen: "Pure bit-mapped mode will undoubtedly be visibly slow… Screen
+// savers should be discouraged for maximum system performance."  Period
+// Mac software drove it as a dumb framebuffer; the part's BitBLT engine
+// (GR30-GR32 and the memory-mapped block, modelled below) serves the OSes
+// that bring their own driver.
 //
 // Register truth: Cirrus Logic, "Alpine VGA Family CL-GD543X/4X Technical
 // Reference Manual", 4th ed. (Feb 1995), §4.14-§4.20.
@@ -93,6 +94,8 @@ LOG_CLASS(cirrus54m30, .role = "display");
 _Static_assert(C54M30_WIN_BASE >= C54M30_VRAM, "the mirror must sit above the fitted DRAM");
 _Static_assert(C54M30_WIN_BASE + C54M30_WIN_SPAN <= C54M30_FB_SPAN, "the mirror must fit inside BAR0");
 
+#define C54M30_CMD_DAC_SNOOP 0x0020u // PCI04[5]: enable DAC shadowing (palette snoop)
+
 static const pci_config_decl_t c54m30_decl = {
     .vendor_id = C54M30_VENDOR_ID,
     .device_id = C54M30_DEVICE_ID,
@@ -102,7 +105,9 @@ static const pci_config_decl_t c54m30_decl = {
     // NO INTERRUPT LINE (Apple, HDN §4.2).  interrupt_pin stays 0, so the
     // device tree carries no routed `interrupts` property for this node.
     .interrupt_pin = 0u,
-    .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER,
+    // PCI04 has only bits 0, 1 and 5 (DAC shadowing); 4:2 are reserved and
+    // "the CL-GD543X/4X is never a bus master" (TRM §4.15, Appendix D8).
+    .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | C54M30_CMD_DAC_SNOOP,
     .bar =
         {
               [C54M30_BAR_FB] = {.size = C54M30_FB_SPAN, .kind = PCI_BAR_MEM_PREFETCH},
@@ -194,6 +199,7 @@ typedef struct c54m30 {
     uint8_t pelmask_reads; // consecutive $3C6 reads so far; any other access resets it
     uint8_t hidden_dac;
     bool dac_8bit; // palette data is 8-bit RGB (hidden DAC bit 1, or seen from the values)
+    uint8_t bpp_reported; // the last unpresentable depth logged (c54m30_update), 0 = none
     uint32_t scan_start; // byte offset the scanout starts at (after the fall-back)
     display_t display;
     rgba8_t clut[256]; // the palette materialised for the renderer
@@ -520,7 +526,11 @@ static void c54m30_gr_write(c54m30_t *c, uint8_t index, uint8_t value) {
         LOG(2, "BLT engine reset");
         return;
     }
-    c->gr[0x31] = value;
+    // Bits 3 and 0 are read-only status (TRM §9.40): a write keeps what
+    // the engine reports, busy while a system-to-screen BLT still takes
+    // the CPU's data.
+    uint8_t status = c->blt.active ? (uint8_t)(C54M30_BLT_BUSY | C54M30_BLT_PROGRESS) : 0u;
+    c->gr[0x31] = (uint8_t)((value & ~(C54M30_BLT_BUSY | C54M30_BLT_PROGRESS)) | status);
     if (!(value & C54M30_BLT_START))
         return;
     c->gr[0x31] |= (uint8_t)(C54M30_BLT_BUSY | C54M30_BLT_PROGRESS);
@@ -1145,8 +1155,16 @@ static uint32_t c54m30_bpp(const c54m30_t *c) {
 static void c54m30_update(c54m30_t *c) {
     if (!c->vram)
         return;
-    if (c54m30_bpp(c) != 8)
-        return; // not a mode this layer can present; keep the last good one
+    uint32_t bpp = c54m30_bpp(c);
+    if (bpp != 8) {
+        // Not a mode this layer can present: keep the last good one, and say
+        // so once per depth the guest selects.
+        if (bpp && bpp != c->bpp_reported) {
+            c->bpp_reported = (uint8_t)bpp;
+            LOG(1, "54M30: the guest selected %u bpp; only 8 bpp is presented, the screen keeps its last mode", bpp);
+        }
+        return;
+    }
 
     // Horizontal: CR01 is the display end in character clocks, and SR01
     // bit 0 selects 8 dots per clock (the only setting this ROM uses).
@@ -1368,8 +1386,11 @@ static void c54m30_checkpoint_save(pci_device_t *dev, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, c->dac, sizeof(c->dac));
     // The port latches: a checkpoint taken between an index write and its
     // data write, or partway through a palette entry, must resume there.
-    uint8_t latches[8] = {c->seq_index,           c->crtc_index,   c->gr_index,     c->attr_index,
-                          c->attr_data ? 1u : 0u, c->dac_seq.widx, c->dac_seq.ridx, c->dac_seq.phase};
+    // The hidden DAC goes with them: its 8-bit mode decides how the palette
+    // below is materialised, and the $3C6 read count is its unlock sequence.
+    uint8_t latches[11] = {c->seq_index,           c->crtc_index,   c->gr_index,          c->attr_index,
+                           c->attr_data ? 1u : 0u, c->dac_seq.widx, c->dac_seq.ridx,      c->dac_seq.phase,
+                           c->pelmask_reads,       c->hidden_dac,   c->dac_8bit ? 1u : 0u};
     system_write_checkpoint_data(cp, latches, sizeof(latches));
     // ...and the components of a palette entry written partway
     system_write_checkpoint_data(cp, c->dac_seq.pending, sizeof(c->dac_seq.pending));
@@ -1390,7 +1411,7 @@ static void c54m30_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, c->gr, sizeof(c->gr));
     system_read_checkpoint_data(cp, c->attr, sizeof(c->attr));
     system_read_checkpoint_data(cp, c->dac, sizeof(c->dac));
-    uint8_t latches[8] = {0};
+    uint8_t latches[11] = {0};
     system_read_checkpoint_data(cp, latches, sizeof(latches));
     c->seq_index = latches[0];
     c->crtc_index = latches[1];
@@ -1403,6 +1424,9 @@ static void c54m30_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     c->dac_seq.widx = latches[5];
     c->dac_seq.ridx = latches[6];
     c->dac_seq.phase = latches[7] < 3u ? latches[7] : 0u;
+    c->pelmask_reads = latches[8];
+    c->hidden_dac = latches[9];
+    c->dac_8bit = latches[10] != 0; // before c54m30_materialise reads it
     system_read_checkpoint_data(cp, c->dac_seq.pending, sizeof(c->dac_seq.pending));
     system_read_checkpoint_data(cp, c->vram, C54M30_VRAM);
     system_read_checkpoint_data(cp, &c->blt, sizeof(c->blt));
@@ -1467,7 +1491,7 @@ static int c54m30_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
 // for the PowerPC on an 8500, Windows NT) never draws on.  The mode is the
 // guest's, programmed through the VGA CRTC; this row only says what is
 // connected.  A VGA monitor, as on the Network Server's own port.
-static const int c54m30_depths[] = {8, 16, 0};
+static const int c54m30_depths[] = {8, 0}; // what c54m30_update presents
 static const struct nubus_monitor c54m30_monitors[] = {
     {.id = "vga", .monitor = "vga", .width = 640, .height = 480, .depths = c54m30_depths, .sense_code = 6},
     {.id = NULL},

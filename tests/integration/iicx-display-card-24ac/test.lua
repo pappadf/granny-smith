@@ -73,6 +73,32 @@ assert(machine.memory.peek.l(0xF9000200) == 0x11223344, "source-latch write must
 -- Reading the active-bank alias returns the underlying passive VRAM.
 assert(machine.memory.peek.l(0xF9404000) == 0x11223344, "active-bank alias read != passive VRAM")
 
+-- --- Backward copy (bit 31): the latch and each execute name the LAST
+-- longword of the run, and the source pointer steps down (errata E11).  The
+-- driver splits a copy across an 8 KB bank boundary into two executes from
+-- one latch: 16 bytes from 0x300 to 0x6000, as 8 + 8.
+for i = 0, 3 do machine.memory.poke.l(0xF9000300 + 4 * i, 0xA0A0A0A0 + i) end
+machine.memory.poke.l(0xF9400300 + 12, 0x00000010)   -- latch: src's last longword
+machine.memory.poke.l(0xF9406000 + 12, 0xC0000008)   -- execute: the upper 8 bytes
+machine.memory.poke.l(0xF9406000 + 4, 0xC0000008)    -- execute: the lower 8, source stepped down
+for i = 0, 3 do
+    assert(machine.memory.peek.l(0xF9006000 + 4 * i) == 0xA0A0A0A0 + i, F"backward copy: long ${i}")
+end
+assert(machine.memory.peek.l(0xF9005FFC) == 0, "backward copy: wrote below the run")
+assert(machine.memory.peek.l(0xF9006010) == 0, "backward copy: wrote above the run")
+
+-- --- 1152x870 at 32 bpp: the raster ($3D2C00 bytes) runs above $380000, and
+-- an engine fill there is a fill, not an aperture command. ---
+machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_1152x870_32bpp", rom = vars.ROM}
+assert(machine.screen.source.width == 1152 and machine.screen.source.depth == 32, "1152x870x32 power-on geometry")
+machine.memory.poke.b(0xF9D40403, 0x01)
+machine.memory.poke.l(0xF93FE000, 0x00123456)
+machine.memory.poke.l(0xF97FE000, 0x04)
+machine.memory.poke.l(0xF97A0000, 0x40000008)
+assert(machine.memory.peek.l(0xF93A0000) == 0x00123456, "fill above $380000 in the 32 bpp raster did not land")
+assert(machine.memory.peek.l(0xF93A0004) == 0x00123456, "fill above $380000: word 1")
+machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", rom = vars.ROM} -- Part C's power-on default
+
 -- =====================================================================
 -- Part C — engine-vs-fallback oracle + object model.
 --

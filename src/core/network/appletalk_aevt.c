@@ -38,10 +38,6 @@
 
 LOG_CLASS(aevt);
 
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
-
 // ============================================================================
 // Constants and Macros
 // ============================================================================
@@ -79,7 +75,7 @@ typedef struct {
     int slot;
     uint32_t return_id; // correlates the reply (§5.1)
     aevt_state_t state;
-    char target[33];
+    char target[ATALK_NBP_TEXT_CAP];
     char tag[33];
     char class4[5];
     char id4[5];
@@ -92,13 +88,16 @@ typedef struct {
     uint64_t sent_at_instr;
     uint64_t timeout_instr;
     ppc_session_t *session;
+    // send_raw's pre-flattened stream, sent in place of encoding `request`
+    uint8_t *raw;
+    int raw_len;
 } aevt_event_t;
 
 // One event a guest sent us.
 typedef struct {
     bool in_use;
     int slot;
-    char sender[33];
+    char sender[ATALK_NBP_TEXT_CAP];
     char class4[5];
     char id4[5];
     uint32_t return_id;
@@ -159,18 +158,21 @@ static void aevt_settle(aevt_event_t *ev);
 static bool aevt_dispatch(aevt_event_t *ev, char *err, size_t err_len);
 
 // ============================================================================
-// Operations — small helpers
-// ============================================================================
-
-// ============================================================================
 // Operations — the event table
 // ============================================================================
+
+static aevt_state_t aevt_effective_state(aevt_event_t *ev);
 
 static aevt_event_t *aevt_alloc_event(void) {
     // Events are append-only for the life of the connection so the VK_OBJECT a
     // send returns stays valid while a script holds it (§8).
     if (g_aevt == &g_no_link || g_aevt->event_count >= AEVT_MAX_EVENTS)
         return NULL;
+    // Expire what has waited past its budget, so an event nobody reads still
+    // gives its session back before a new one is opened.
+    for (int i = 0; i < g_aevt->event_count; i++)
+        if (g_aevt->events[i].in_use)
+            aevt_effective_state(&g_aevt->events[i]);
     aevt_event_t *ev = &g_aevt->events[g_aevt->event_count];
     memset(ev, 0, sizeof(*ev));
     ev->in_use = true;
@@ -184,6 +186,7 @@ static aevt_event_t *aevt_alloc_event(void) {
 static void aevt_event_free_contents(aevt_event_t *ev) {
     free(ev->text);
     free(ev->error);
+    free(ev->raw);
     value_free(&ev->request);
     value_free(&ev->reply);
     memset(ev, 0, sizeof(*ev));
@@ -234,8 +237,13 @@ static aevt_event_t *aevt_find_by_return_id(uint32_t return_id) {
 // hand it to the session layer.
 static bool aevt_write_event(ppc_session_t *s, const char *class4, const char *id4, uint32_t return_id, bool is_reply,
                              const uint8_t *stream, int stream_len, char *err, size_t err_len) {
-    if (stream_len < 0 || stream_len > AEVT_MAX_STREAM) {
-        snprintf(err, err_len, "the event is too large to send");
+    // The block -- the high-level event header and the stream -- is one PPC
+    // message (PPC_MAX_MESSAGE with its block header); PPC streams it
+    // through the ADSP send queue, so that is the only limit.
+    if (stream_len < 0 || stream_len > AEVT_MAX_STREAM ||
+        stream_len > PPC_MAX_MESSAGE - PPC_BLOCK_HEADER_SIZE - AEVT_HLE_HEADER_SIZE) {
+        snprintf(err, err_len, "the event is too large to send (at most %d bytes)",
+                 PPC_MAX_MESSAGE - PPC_BLOCK_HEADER_SIZE - AEVT_HLE_HEADER_SIZE);
         return false;
     }
     // On the heap: 32 KB is too much for the wasm build's small stack
@@ -264,25 +272,34 @@ static bool aevt_write_event(ppc_session_t *s, const char *class4, const char *i
                                   AEVT_HLE_HEADER_SIZE + stream_len);
     free(msg);
     if (rc != 0) {
-        snprintf(err, err_len, "the session would not take the message");
+        snprintf(err, err_len, "the session would not take the message (one is still being sent)");
         return false;
     }
     return true;
 }
 
 // Encode and write a pending event on its (now open) session.
+// An event from send_raw carries its stream as given.
 static bool aevt_dispatch(aevt_event_t *ev, char *err, size_t err_len) {
-    uint8_t *stream = (uint8_t *)malloc(AEVT_MAX_STREAM); // heap: too big for the wasm stack
-    if (!stream) {
-        snprintf(err, err_len, "out of memory");
-        return false;
+    bool sent;
+    if (ev->raw) {
+        sent = aevt_write_event(ev->session, ev->class4, ev->id4, ev->return_id, false, ev->raw, ev->raw_len, err,
+                                err_len);
+    } else {
+        uint8_t *stream = (uint8_t *)malloc(AEVT_MAX_STREAM); // heap: too big for the wasm stack
+        if (!stream) {
+            snprintf(err, err_len, "out of memory");
+            return false;
+        }
+        int len = aevt_encode(&ev->request, stream, AEVT_MAX_STREAM, err, err_len);
+        sent = len >= 0 &&
+               aevt_write_event(ev->session, ev->class4, ev->id4, ev->return_id, false, stream, len, err, err_len);
+        free(stream);
     }
-    int len = aevt_encode(&ev->request, stream, AEVT_MAX_STREAM, err, err_len);
-    bool sent =
-        len >= 0 && aevt_write_event(ev->session, ev->class4, ev->id4, ev->return_id, false, stream, len, err, err_len);
-    free(stream);
     if (!sent)
         return false;
+    // A fire-and-forget event is done once written; its session is closed
+    // when the guest has acknowledged it (aevt_session_sent).
     ev->state = ev->no_reply ? AEVT_STATE_REPLIED : AEVT_STATE_SENT;
     ev->sent_at_instr = cpu_instr_count();
     g_aevt->stats.sent++;
@@ -297,6 +314,19 @@ static bool aevt_dispatch(aevt_event_t *ev, char *err, size_t err_len) {
 static void aevt_session_ready(void *ctx, ppc_session_t *s) {
     (void)ctx;
     aevt_flush_session(s);
+}
+
+// Everything written on `s` is acknowledged: a no_reply event on it has
+// arrived, and nothing will answer it, so its session has done its job.
+static void aevt_session_sent(void *ctx, ppc_session_t *s) {
+    (void)ctx;
+    for (int i = 0; i < g_aevt->event_count; i++) {
+        aevt_event_t *ev = &g_aevt->events[i];
+        if (ev->in_use && ev->session == s && ev->no_reply && ev->state == AEVT_STATE_REPLIED) {
+            aevt_settle(ev);
+            return; // the session is closed
+        }
+    }
 }
 
 static void aevt_session_failed(void *ctx, ppc_session_t *s, const char *reason) {
@@ -370,6 +400,7 @@ static const ppc_client_t g_session_client = {
     .on_failed = aevt_session_failed,
     .on_block = aevt_session_block,
     .on_closed = aevt_session_closed,
+    .on_sent = aevt_session_sent,
 };
 
 // ============================================================================
@@ -428,9 +459,12 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
     // `modifiers` clear, so treating that bit as authoritative sends genuine
     // replies to the inbox and leaves the caller waiting for ever.  The bit
     // and the reply class are corroboration, not the test.
+    // The reply comes back on the event's own session: a guest's event to
+    // the host port on another session that happens to carry the same
+    // return ID (small integers on both sides) is not this one's reply.
     aevt_event_t *pending = aevt_find_by_return_id(return_id);
-    if (pending && pending->state != AEVT_STATE_SENT)
-        pending = NULL; // already settled; a late duplicate is not its reply
+    if (pending && (pending->state != AEVT_STATE_SENT || pending->session != session))
+        pending = NULL; // already settled, or not its session
     if (pending || is_reply) {
         aevt_event_t *ev = pending;
         if (!ev) {
@@ -624,10 +658,13 @@ static int aevt_obj_slot(struct object *self) {
     return object_entry_index(self);
 }
 
+// Every read of an event notices a lapsed timeout (and settles it, freeing
+// its session), whichever member is read.
 static aevt_event_t *aevt_obj_event(struct object *self) {
     int slot = aevt_obj_slot(self);
     if (slot < 0 || slot >= g_aevt->event_count || !g_aevt->events[slot].in_use)
         return NULL;
+    aevt_effective_state(&g_aevt->events[slot]);
     return &g_aevt->events[slot];
 }
 
@@ -729,7 +766,7 @@ static const member_t aevt_event_members[] = {
 static const class_desc_t aevt_event_class = {
     .name = "aevt_event",
     .members = aevt_event_members,
-    .n_members = ARRAY_LEN(aevt_event_members),
+    .n_members = GS_ARRAY_COUNT(aevt_event_members),
 };
 
 // --- appletalk.aevt.events ---------------------------------------------------
@@ -763,7 +800,7 @@ static const class_desc_t aevt_events_class = {
     .name = "aevt_events",
     .doc = "Apple events sent from the host, by index or by tag",
     .members = aevt_events_members,
-    .n_members = ARRAY_LEN(aevt_events_members),
+    .n_members = GS_ARRAY_COUNT(aevt_events_members),
 };
 
 // --- appletalk.aevt.inbox[i] -------------------------------------------------
@@ -828,7 +865,7 @@ static const member_t aevt_inbox_entry_members[] = {
 static const class_desc_t aevt_inbox_entry_class = {
     .name = "aevt_inbox_entry",
     .members = aevt_inbox_entry_members,
-    .n_members = ARRAY_LEN(aevt_inbox_entry_members),
+    .n_members = GS_ARRAY_COUNT(aevt_inbox_entry_members),
 };
 
 static struct object *aevt_inbox_get(struct object *self, int index) {
@@ -863,7 +900,7 @@ static const class_desc_t aevt_inbox_class = {
     .name = "aevt_inbox",
     .doc = "Apple events the guest sent to the host",
     .members = aevt_inbox_members,
-    .n_members = ARRAY_LEN(aevt_inbox_members),
+    .n_members = GS_ARRAY_COUNT(aevt_inbox_members),
 };
 
 // --- appletalk.aevt.stats ----------------------------------------------------
@@ -888,7 +925,7 @@ static const member_t aevt_stats_members[] = {
 static const class_desc_t aevt_stats_class = {
     .name = "aevt_stats",
     .members = aevt_stats_members,
-    .n_members = ARRAY_LEN(aevt_stats_members),
+    .n_members = GS_ARRAY_COUNT(aevt_stats_members),
 };
 
 // --- appletalk.aevt ----------------------------------------------------------
@@ -921,13 +958,25 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
     const char *text = in.s ? in.s : "";
     if (text[0]) {
         // Reject a template that does not parse now rather than at delivery.
+        // ... or does not encode (hex(xxxx, "zz") parses): it would fail
+        // at every delivery instead.
         char err[192] = "";
         value_t probe = aevt_parse_text(text, err, sizeof(err));
         bool bad = val_is_error(&probe);
+        bool encodes = false;
+        if (!bad) {
+            uint8_t *stream = (uint8_t *)malloc(AEVT_MAX_STREAM);
+            encodes = stream && aevt_encode(&probe, stream, AEVT_MAX_STREAM, err, sizeof(err)) >= 0;
+            free(stream);
+        }
         value_free(&probe);
         if (bad) {
             value_free(&in);
             return val_err("that reply template does not parse: %s", err);
+        }
+        if (!encodes) {
+            value_free(&in);
+            return val_err("that reply template does not encode: %s", err[0] ? err : "out of memory");
         }
     }
     snprintf(g_host->auto_reply, sizeof(g_host->auto_reply), "%s", text);
@@ -935,12 +984,31 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
     return val_none();
 }
 
-// Shared tail of send and send_raw: register the event and start it.
+// Shared head of send and send_raw: a fresh event addressed to `target`, or
+// NULL with the reason in *err.
+static aevt_event_t *aevt_new_send(const char *target, value_t *err) {
+    aevt_event_t *ev = aevt_alloc_event();
+    if (!ev) {
+        *err = g_aevt == &g_no_link
+                   ? val_err("no machine is connected to the network")
+                   : val_err("no room for another event on this connection (limit %d)", AEVT_MAX_EVENTS);
+        return NULL;
+    }
+    snprintf(ev->target, sizeof(ev->target), "%s", target);
+    ev->timeout_instr = AEVT_DEFAULT_TIMEOUT_INSTR;
+    return ev;
+}
+
+// Shared tail of send and send_raw: start the event (it waits as queued
+// until its session opens) and hand back its object.
+static value_t aevt_event_obj(aevt_event_t *ev) {
+    struct object *obj = ev->slot < AEVT_MAX_EVENTS ? object_cache_at(&g_host->event_entries, ev->slot, NULL) : NULL;
+    return obj ? val_obj(obj) : val_none();
+}
+
 static value_t aevt_finish_send(aevt_event_t *ev) {
     aevt_begin(ev);
-    if (ev->slot < AEVT_MAX_EVENTS && object_cache_at(&g_host->event_entries, ev->slot, NULL))
-        return val_obj(object_cache_at(&g_host->event_entries, ev->slot, NULL));
-    return val_none();
+    return aevt_event_obj(ev);
 }
 
 static DEF_METHOD(aevt_method_send) {
@@ -957,36 +1025,35 @@ static DEF_METHOD(aevt_method_send) {
         value_free(&request);
         return val_err("cannot parse the event: %s", err);
     }
-    aevt_event_t *ev = aevt_alloc_event();
+    // Named arguments: timeout is an instruction budget, mode picks whether a
+    // reply is expected at all (§8).  A mode that is neither is refused, not
+    // taken as "wait".
+    bool no_reply = false;
+    if (argc > 4 && argv[4].kind != VK_NONE) {
+        const char *mode = val_as_str(&argv[4]);
+        if (mode && !strcmp(mode, "no_reply"))
+            no_reply = true;
+        else if (!mode || strcmp(mode, "wait") != 0) {
+            value_free(&request);
+            return val_err("mode must be \"wait\" or \"no_reply\"");
+        }
+    }
+    value_t failure;
+    aevt_event_t *ev = aevt_new_send(target, &failure);
     if (!ev) {
         value_free(&request);
-        if (g_aevt == &g_no_link)
-            return val_err("no machine is connected to the network");
-        return val_err("no room for another event on this connection (limit %d)", AEVT_MAX_EVENTS);
+        return failure;
     }
     aevt_event_codes(&request, ev->class4, ev->id4);
     ev->request = request;
     ev->text = strdup(text);
-    snprintf(ev->target, sizeof(ev->target), "%s", target);
-
-    // Named arguments: timeout is an instruction budget, mode picks whether a
-    // reply is expected at all (§8).
-    ev->timeout_instr = AEVT_DEFAULT_TIMEOUT_INSTR;
-    if (argc > 2 && argv[2].kind != VK_NONE) {
-        uint64_t budget = val_as_u64(&argv[2], NULL);
-        if (budget > 0)
-            ev->timeout_instr = budget; // 0 means "wait indefinitely"
-        else
-            ev->timeout_instr = 0;
-    }
+    ev->no_reply = no_reply;
+    if (argc > 2 && argv[2].kind != VK_NONE)
+        ev->timeout_instr = val_as_u64(&argv[2], NULL); // 0 means "wait indefinitely"
     if (argc > 3 && argv[3].kind != VK_NONE) {
         const char *tag = val_as_str(&argv[3]);
         if (tag)
             snprintf(ev->tag, sizeof(ev->tag), "%s", tag);
-    }
-    if (argc > 4 && argv[4].kind != VK_NONE) {
-        const char *mode = val_as_str(&argv[4]);
-        ev->no_reply = (mode && !strcmp(mode, "no_reply"));
     }
 
     // Ask for a reply the way the Apple Event Manager does: a zero-length
@@ -1022,40 +1089,33 @@ static DEF_METHOD(aevt_method_send_raw) {
         value_free(&request);
         request = val_none();
     }
-    aevt_event_t *ev = aevt_alloc_event();
+    if (argv[1].bytes.n > AEVT_MAX_STREAM) {
+        value_free(&request);
+        return val_err("the stream is larger than an event can be (%d bytes)", AEVT_MAX_STREAM);
+    }
+    value_t failure;
+    aevt_event_t *ev = aevt_new_send(target, &failure);
     if (!ev) {
         value_free(&request);
-        if (g_aevt == &g_no_link)
-            return val_err("no machine is connected to the network");
-        return val_err("no room for another event on this connection (limit %d)", AEVT_MAX_EVENTS);
+        return failure;
     }
+    // The bytes are kept and sent as they are, through the same queued path
+    // as send: the session is not open until the guest has answered, so
+    // sending only to an open one never sent anything.
+    ev->raw = (uint8_t *)malloc(argv[1].bytes.n ? argv[1].bytes.n : 1);
+    if (!ev->raw) {
+        value_free(&request);
+        aevt_fail(ev, "out of memory");
+        return aevt_event_obj(ev);
+    }
+    if (argv[1].bytes.n)
+        memcpy(ev->raw, argv[1].bytes.p, argv[1].bytes.n);
+    ev->raw_len = (int)argv[1].bytes.n;
     snprintf(ev->class4, sizeof(ev->class4), "%-4.4s", class4);
     snprintf(ev->id4, sizeof(ev->id4), "%-4.4s", id4);
     ev->request = request;
     ev->text = strdup("(raw)");
-    ev->timeout_instr = AEVT_DEFAULT_TIMEOUT_INSTR;
-    snprintf(ev->target, sizeof(ev->target), "%s", target);
-
-    char err[192] = "";
-    ppc_session_t *s = aevt_session_for(ev->target, err, sizeof(err));
-    if (!s) {
-        aevt_fail(ev, err);
-        return val_obj(object_cache_at(&g_host->event_entries, ev->slot, NULL));
-    }
-    ev->session = s;
-    if (atalk_ppc_session_state(s) == PPC_SESSION_OPEN) {
-        if (!aevt_write_event(s, ev->class4, ev->id4, ev->return_id, false, argv[1].bytes.p, (int)argv[1].bytes.n, err,
-                              sizeof(err)))
-            aevt_fail(ev, err);
-        else {
-            ev->state = AEVT_STATE_SENT;
-            ev->sent_at_instr = cpu_instr_count();
-            g_aevt->stats.sent++;
-        }
-    } else {
-        aevt_fail(ev, "no session to that port is open yet; browse and retry");
-    }
-    return val_obj(object_cache_at(&g_host->event_entries, ev->slot, NULL));
+    return aevt_finish_send(ev);
 }
 
 static const value_t aevt_def_timeout = {.kind = VK_UINT, .width = 8, .u = AEVT_DEFAULT_TIMEOUT_INSTR};
@@ -1114,7 +1174,7 @@ static const member_t aevt_members[] = {
      .name = "send",
      .doc = "Send an Apple event to a guest application; returns the event object, does not wait",
      .method = {.args = aevt_send_args,
-                .nargs = ARRAY_LEN(aevt_send_args),
+                .nargs = GS_ARRAY_COUNT(aevt_send_args),
                 .result = VK_OBJECT,
                 .fn = aevt_method_send,
                 .ui_flags = MM_MUTATE}},
@@ -1123,7 +1183,7 @@ static const member_t aevt_members[] = {
      .flags = M_CAT_ADVANCED,
      .doc = "Send a pre-flattened event stream verbatim (golden and fuzz path)",
      .method = {.args = aevt_send_raw_args,
-                .nargs = ARRAY_LEN(aevt_send_raw_args),
+                .nargs = GS_ARRAY_COUNT(aevt_send_raw_args),
                 .result = VK_OBJECT,
                 .fn = aevt_method_send_raw,
                 .ui_flags = MM_MUTATE}},
@@ -1133,7 +1193,7 @@ static const class_desc_t aevt_class = {
     .name = "aevt",
     .doc = "Apple events over AppleTalk: send to guest ports, receive replies and events",
     .members = aevt_members,
-    .n_members = ARRAY_LEN(aevt_members),
+    .n_members = GS_ARRAY_COUNT(aevt_members),
 };
 
 void atalk_aevt_install_objects(struct object *parent) {

@@ -276,14 +276,10 @@ static value_t field_value(const param_field_t *f, const void *s) {
     case PARAM_CSTR:
         return val_str(*(const char *const *)at ? *(const char *const *)at : "");
     case PARAM_BYTES: {
-        static const char hex[] = "0123456789abcdef";
         char *t = malloc(f->size * 2 + 1);
         if (!t)
             return val_none();
-        for (size_t i = 0; i < f->size; i++) {
-            t[2 * i] = hex[at[i] >> 4];
-            t[2 * i + 1] = hex[at[i] & 15];
-        }
+        hex_encode(t, at, f->size, false);
         t[f->size * 2] = '\0';
         value_t v = val_str(t);
         free(t);
@@ -311,8 +307,9 @@ static value_t field_value(const param_field_t *f, const void *s) {
             v = *(const uint32_t *)at;
         else
             v = *(const uint64_t *)at;
-        // A description holds integers JSON reads back exactly
-        return val_int((int64_t)v);
+        // A description holds integers JSON reads back exactly: a value
+        // past INT64_MAX goes as an unsigned one, never as a negative
+        return v > (uint64_t)INT64_MAX ? val_uint(8, v) : val_int((int64_t)v);
     }
     }
     return val_none();
@@ -341,7 +338,7 @@ static bool field_store(const param_field_t *f, const value_t *v, void *s) {
             return false;
         for (size_t i = 0; i < f->size * 2; i++) {
             char c = v->s[i];
-            int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            int d = c >= 'A' && c <= 'F' ? -1 : hex_digit((unsigned char)c); // lower case, as written
             if (d < 0)
                 return false;
             at[i / 2] = (uint8_t)(i & 1 ? (at[i / 2] & 0xF0) | d : d << 4);
@@ -352,8 +349,12 @@ static bool field_store(const param_field_t *f, const value_t *v, void *s) {
     case PARAM_UINT: {
         if (v->kind != VK_INT && v->kind != VK_UINT)
             return false;
-        int64_t x = v->kind == VK_INT ? v->i : (int64_t)v->u;
         unsigned bits = (unsigned)f->size * 8u;
+        if (f->kind == PARAM_UINT && v->kind == VK_UINT && bits == 64) {
+            *(uint64_t *)at = v->u; // the whole unsigned range
+            return true;
+        }
+        int64_t x = v->kind == VK_INT ? v->i : (int64_t)v->u;
         if (f->kind == PARAM_UINT) {
             if (x < 0 || (bits < 64 && (uint64_t)x >> bits))
                 return false;
@@ -392,13 +393,16 @@ bool params_match(const desc_node_t *n, const param_field_t *fields, size_t n_fi
         const param_field_t *f = &fields[i];
         const value_t *have = n ? desc_get(n, f->name) : NULL;
         value_t want = field_value(f, s);
-        bool same = have && have->kind == want.kind;
+        // A value field_value could not make (VK_NONE: out of memory) never matches
+        bool same = have && have->kind == want.kind && want.kind != VK_NONE;
         if (same && want.kind == VK_STRING)
             same = have->s && want.s && strcmp(have->s, want.s) == 0;
         else if (same && want.kind == VK_BOOL)
             same = have->b == want.b;
         else if (same && want.kind == VK_INT)
             same = have->i == want.i;
+        else if (same && want.kind == VK_UINT)
+            same = have->u == want.u;
         value_free(&want);
         if (!same) {
             if (field)
@@ -457,21 +461,34 @@ char *desc_encode(const machine_desc_t *d, size_t *len) {
     return vbuf_take(&b);
 }
 
-// A path segment: a name, optionally with one [index].
+// A path segment: a name, optionally with one [index] written the one
+// canonical way (decimal digits, no sign, space or leading zero), so
+// "device[03]" cannot be a segment distinct from "device[3]".
 static bool segment_ok(const char *s) {
     if (!s || !*s || strlen(s) >= 64 || strchr(s, '.'))
         return false;
     const char *br = strchr(s, '[');
     if (!br)
         return true;
-    char *end = NULL;
-    long i = strtol(br + 1, &end, 10);
-    return br > s && i >= 0 && end && end[0] == ']' && end[1] == '\0';
+    const char *d = br + 1;
+    if (br == s || *d < '0' || *d > '9' || (*d == '0' && d[1] != ']'))
+        return false;
+    while (*d >= '0' && *d <= '9')
+        d++;
+    return d[0] == ']' && d[1] == '\0';
 }
 
-static desc_node_t *node_from_value(const char *name, const value_t *v, int depth, char *err, size_t cap) {
+// `path_len`: the length of the path `name` ends (the parent's, a '.', and
+// `name`), which must leave room in DESC_PATH_MAX: an entry desc_walk could
+// not name is refused here rather than skipped there.
+static desc_node_t *node_from_value(const char *name, const value_t *v, int depth, size_t path_len, char *err,
+                                    size_t cap) {
     if (depth > 32 || !v || v->kind != VK_MAP || !segment_ok(name)) {
         snprintf(err, cap, "the entry '%s' is malformed", name ? name : "?");
+        return NULL;
+    }
+    if (path_len >= DESC_PATH_MAX) {
+        snprintf(err, cap, "the entry '%s' has a path longer than %d bytes", name, DESC_PATH_MAX - 1);
         return NULL;
     }
     desc_node_t *n = node_new(name, strlen(name));
@@ -488,7 +505,9 @@ static desc_node_t *node_from_value(const char *name, const value_t *v, int dept
             desc_set_params(n, value_dup(x));
         } else if (strcmp(k, "children") == 0 && x->kind == VK_MAP) {
             for (size_t j = 0; j < x->map.len; j++) {
-                desc_node_t *kid = node_from_value(x->map.entries[j].key, &x->map.entries[j].val, depth + 1, err, cap);
+                const char *kn = x->map.entries[j].key;
+                desc_node_t *kid = node_from_value(kn, &x->map.entries[j].val, depth + 1,
+                                                   path_len + 1 + (kn ? strlen(kn) : 0), err, cap);
                 if (!kid || node_child_n(n, kid->name, strlen(kid->name)) || !node_add(n, kid)) {
                     if (kid)
                         snprintf(err, cap, "the entry '%s' is malformed", kid->name);
@@ -523,8 +542,10 @@ machine_desc_t *desc_decode(const char *text, size_t len, char *err, size_t err_
         return NULL;
     }
     machine_desc_t *d = calloc(1, sizeof *d);
-    if (d)
-        d->root = node_from_value("machine", &v, 0, err, err_cap);
+    if (!d)
+        snprintf(err, err_cap, "out of memory");
+    else
+        d->root = node_from_value("machine", &v, 0, strlen("machine"), err, err_cap);
     value_free(&v);
     if (d && !d->root) {
         free(d);

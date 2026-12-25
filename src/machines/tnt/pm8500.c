@@ -3,7 +3,7 @@
 
 // pm8500.c
 // Power Macintosh 8500/120 ("Nitro", 120 MHz MPC604 daughtercard, August
-// 1995) — the AV tower.  Two Bandits, MESH + 53C94 SCSI, Control/Chaos
+// 1995) — the AV tower.  One Bandit, MESH + 53C94 SCSI, Control/Chaos
 // onboard video plus the (unmodeled) Sixty6/Plan B AV path, 40 MHz
 // processor bus at 3:1 (Apple, "Power Macintosh 7500 and 8500 Computers"
 // Developer Note, 1995).
@@ -22,7 +22,8 @@ static const tnt_board_desc_t pm8500_board = {
     .boxid = TNT_BOXID_8500,
     .hh_r20 = TNT_HH_R20_7500, // the 7500/8500 class; bit 30 clear: not a 9500
     .bus_hz = 40000000u, // 3:1 bus (120 MHz 604 card)
-    .bandit_count = 2,
+    .l2_kb = 256u, // the 256 KB L2 cache (ibid.)
+    .bandit_count = 1, // one Bandit, as on the 7500 (ibid., "Bandit PCI Bridge IC")
 };
 
 const hw_profile_t machine_pm8500 = {

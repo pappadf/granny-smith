@@ -36,9 +36,13 @@
 LOG_CLASS(recorder);
 
 // The pixel formats record_pixels.c numbers are display.h's
-_Static_assert(PIXEL_1BPP_MSB == REC_PIX_1BPP && PIXEL_8BPP == REC_PIX_8BPP && PIXEL_16BPP_555 == REC_PIX_16BPP555 &&
+_Static_assert(PIXEL_1BPP_MSB == REC_PIX_1BPP && PIXEL_2BPP_MSB == REC_PIX_2BPP && PIXEL_4BPP_MSB == REC_PIX_4BPP &&
+                   PIXEL_8BPP == REC_PIX_8BPP && PIXEL_16BPP_555 == REC_PIX_16BPP555 &&
                    PIXEL_32BPP_XRGB == REC_PIX_32BPP && PIXEL_16BPP_565 == REC_PIX_16BPP565,
                "record_pixels.h's formats follow pixel_format_t");
+
+// The coder's frame-unit is the scheduler's VBL period
+_Static_assert(REC_VBL_PERIOD_NS == MAC_VBL_PERIOD_NS, "record_internal.h's frame period follows scheduler.h");
 
 // ============================================================================
 // Constants and state
@@ -224,9 +228,9 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
     flush_repeats(true);
     if (R.npaths >= MAX_SEGMENTS)
         return -1;
-    R.seg_index++;
+    uint32_t index = R.seg_index + 1; // taken once the segment is published
     char path[MAX_PATH_LEN + 32];
-    segment_path(R.seg_index, path, sizeof path);
+    segment_path(index, path, sizeof path);
     // The canvas: the screen's size, or the size asked for when larger
     R.cw = s_set.canvas_w > w ? s_set.canvas_w : w;
     R.ch = s_set.canvas_h > h ? s_set.canvas_h : h;
@@ -243,7 +247,7 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
         .div = R.div,
         .audio_rate = R.arate,
         .audio_channels = (uint32_t)(R.arate ? R.ach : 0),
-        .index = R.seg_index,
+        .index = index,
         .path_len = (uint32_t)strlen(path),
     };
     // Non-square pixels: the track's display size carries the shape
@@ -253,17 +257,25 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
     }
     if (rec_worker_fit(R.w, frame_record_max(R.ch, rec_pix_row_bytes(REC_PIX_32BPP, R.cw))) < 0)
         return -1;
-    uint8_t *p = rec_worker_reserve(R.w, REC_K_SEGMENT, sizeof sh + sh.path_len, 0, true);
-    if (!p)
+    // The path's slot and copy first: once the SEGMENT record is committed
+    // the coder creates the file, and the segment must be listed.
+    char *copy = gs_strdup(path);
+    char **np = copy ? realloc(R.paths, (R.npaths + 1) * sizeof(*np)) : NULL;
+    if (!np) {
+        free(copy);
         return -1;
+    }
+    R.paths = np;
+    uint8_t *p = rec_worker_reserve(R.w, REC_K_SEGMENT, sizeof sh + sh.path_len, 0, true);
+    if (!p) {
+        free(copy);
+        return -1;
+    }
     memcpy(p, &sh, sizeof sh);
     memcpy(p + sizeof sh, path, sh.path_len);
     rec_worker_commit(R.w);
-    char **np = realloc(R.paths, (R.npaths + 1) * sizeof(*np));
-    if (!np)
-        return -1;
-    R.paths = np;
-    R.paths[R.npaths++] = gs_strdup(path);
+    R.seg_index = index;
+    R.paths[R.npaths++] = copy;
     // The next frame is sent whole, with everything that goes with it
     R.resync = true;
     R.have_mode = false;

@@ -34,9 +34,17 @@ static void put32(uint8_t *p, uint32_t v) {
 // Compact Pro
 // ============================================================================
 
+// Store the directory CRC of the archive at `a` whose directory (at the
+// offset in its header) has its entries end at `end`: IEEE CRC-32 from the
+// entry count on, with no final XOR (cpt.md §4.2).
+static void cpt_seal(uint8_t *a, size_t end) {
+    size_t dir = (size_t)a[4] << 24 | (size_t)a[5] << 16 | (size_t)a[6] << 8 | a[7];
+    put32(a + dir, ~codec_crc32(0, a + dir + 4, end - (dir + 4)));
+}
+
 // A Compact Pro archive whose directory is a chain of `depth` nested folders,
 // each holding the rest (cpt.md §3.2): magic 01 01, the directory offset,
-// then at that offset a 4-byte CRC (not checked), the entry count and an
+// then at that offset a 4-byte CRC, the entry count and an
 // empty comment.  A folder entry is its name length with the folder bit set
 // -- here a zero-length name -- and a 2-byte count of the entries below it.
 static uint8_t *make_cpt_nested(unsigned depth, size_t *out_len) {
@@ -52,6 +60,7 @@ static uint8_t *make_cpt_nested(unsigned depth, size_t *out_len) {
         e[0] = 0x80; // folder, empty name
         put16(e + 1, (uint16_t)(depth - 1 - i)); // everything below it
     }
+    cpt_seal(a, len);
     *out_len = len;
     return a;
 }
@@ -77,6 +86,7 @@ static uint8_t *make_cpt_file(uint32_t file_offset, uint32_t rsrc_comp, uint32_t
     put32(m + 33, 0); // data_uncomp
     put32(m + 37, rsrc_comp); // rsrc_comp
     put32(m + 41, data_comp); // data_comp
+    cpt_seal(a, (size_t)(m + 45 - a));
     *out_len = len;
     return a;
 }
@@ -103,8 +113,19 @@ static uint8_t *make_cpt_data_fork(const uint8_t *fork, uint32_t fork_len, uint3
     put16(m + 27, lzh ? 0x0004 : 0); // flags: data fork LZH
     put32(m + 33, data_uncomp); // data_uncomp
     put32(m + 41, fork_len); // data_comp (rsrc_comp = 0)
+    cpt_seal(a, (size_t)(m + 45 - a));
     *out_len = len;
     return a;
+}
+
+// Give make_cpt_data_fork's file the per-file CRC of `want` (its decoded
+// data fork; there is no resource fork), stored like the directory's
+// without the final XOR, and re-seal the directory.
+static void cpt_set_data_crc(uint8_t *a, const void *want, size_t n) {
+    size_t dir = (size_t)a[4] << 24 | (size_t)a[5] << 16 | (size_t)a[6] << 8 | a[7];
+    uint8_t *m = a + dir + 7 + 2;
+    put32(m + 23, ~codec_crc32(0, want, n));
+    cpt_seal(a, (size_t)(m + 45 - a));
 }
 
 // An MSB-first bit writer, as the codec's msb_* reader reads (bytes enter the accumulator's
@@ -161,6 +182,7 @@ TEST(test_cpt_lzh_round_trip) {
     cptw_match(&w, 2, 2);
     size_t len;
     uint8_t *a = make_cpt_data_fork(w.buf, (uint32_t)((w.nbits + 7) / 8), 4, true, &len);
+    cpt_set_data_crc(a, "ABAB", 4);
     peel_err_t *err = NULL;
     peel_file_list_t list = peel_cpt(a, len, &err);
     if (err)
@@ -189,6 +211,10 @@ TEST(test_cpt_lzh_offset_zero_is_a_full_window_back) {
     cptw_match(&w, 2, 0);
     size_t len;
     uint8_t *a = make_cpt_data_fork(w.buf, (uint32_t)((w.nbits + 7) / 8), 8194, true, &len);
+    static uint8_t want[8194];
+    for (int i = 0; i < 8194; i++)
+        want[i] = (i & 1) ? 'B' : 'A';
+    cpt_set_data_crc(a, want, sizeof(want));
     peel_err_t *err = NULL;
     peel_file_list_t list = peel_cpt(a, len, &err);
     if (err)
@@ -203,8 +229,7 @@ TEST(test_cpt_lzh_offset_zero_is_a_full_window_back) {
 // A fork that ends before its declared length -- here 4 plain bytes declared
 // to decode to 16 -- came back as a 4-byte fork with no error: the decoder
 // treated running dry as end of file, and nothing compared the result with
-// data_uncomp.  (Compact Pro's per-file CRC is also stored and never checked;
-// see the commit that added this test for why that is not fixed here.)
+// data_uncomp.
 TEST(test_cpt_short_fork_is_rejected) {
     static const uint8_t four[] = {'a', 'b', 'c', 'd'};
     size_t len;
@@ -215,6 +240,53 @@ TEST(test_cpt_short_fork_is_rejected) {
     ASSERT_EQ_INT(0, list.count);
     peel_err_free(err);
     free(a);
+}
+
+// Both Compact Pro CRCs are checked: a damaged directory does not open, and
+// a fork that decodes to other bytes than the per-file CRC covers is refused.
+TEST(test_cpt_crcs_are_checked) {
+    static const uint8_t four[] = {'a', 'b', 'c', 'd'};
+    size_t len;
+    uint8_t *a = make_cpt_data_fork(four, 4, 4, false, &len);
+    cpt_set_data_crc(a, four, 4);
+    peel_err_t *err = NULL;
+    peel_file_list_t list = peel_cpt(a, len, &err);
+    ASSERT_TRUE(err == NULL && list.count == 1);
+    peel_file_list_free(&list);
+
+    a[8 + 4 + 7 + 1] ^= 1; // the file's name: the directory CRC no longer matches
+    list = peel_cpt(a, len, &err);
+    ASSERT_TRUE(err != NULL && strstr(peel_err_msg(err), "directory CRC") != NULL);
+    peel_err_free(err);
+    a[8 + 4 + 7 + 1] ^= 1;
+
+    a[8] ^= 1; // the fork's first byte: it decodes, to the wrong bytes
+    list = peel_cpt(a, len, &err);
+    ASSERT_TRUE(err != NULL && strstr(peel_err_msg(err), "checksum") != NULL);
+    peel_err_free(err);
+    free(a);
+}
+
+// Two magic bytes and an offset are not a Compact Pro archive: data that has
+// them but no valid directory passes through peel() as one plain file, as
+// does a MacBinary I-looking header whose bytes 99-127 are not zero or
+// whose forks do not fit the file.
+TEST(test_cpt_and_macbinary_misdetections_pass_through) {
+    uint8_t buf[4096];
+    for (size_t i = 0; i < sizeof(buf); i++)
+        buf[i] = (uint8_t)(i * 131 + 7);
+    buf[0] = 1, buf[1] = 1, buf[2] = 0, buf[3] = 0;
+    put32(buf + 4, 0x40);
+    peel_err_t *err = NULL;
+    peel_file_list_t list = peel(buf, sizeof(buf), &err);
+    ASSERT_TRUE(err == NULL && list.count == 1 && list.files[0].data_fork.size == sizeof(buf));
+    peel_file_list_free(&list);
+
+    buf[0] = 0, buf[1] = 5, buf[74] = 0, buf[82] = 0;
+    put32(buf + 83, 256), put32(buf + 87, 16);
+    list = peel(buf, sizeof(buf), &err);
+    ASSERT_TRUE(err == NULL && list.count == 1 && list.files[0].data_fork.size == sizeof(buf));
+    peel_file_list_free(&list);
 }
 
 // Compact Pro: the fork extents were `file_offset + rsrc_comp > len` in size_t
@@ -585,6 +657,8 @@ static const char hqx_alpha[] = "!\"#$%&'()*+,-012345689@ABCDEFGHIJKLMNPQRSTUVXY
 // CRC-16/XMODEM) -- 6-bit encoded between colons after the preamble line.  No
 // byte of the fixtures is 0x90, so no RLE escaping is needed.  `bad_rsrc_crc`
 // corrupts only the resource fork's CRC.
+static uint16_t g_hqx_flags; // the Finder flags make_hqx_core writes
+
 static char *make_hqx_core(const char *name, const char *data, const char *rsrc, bool bad_rsrc_crc,
                            uint32_t declared_dlen) {
     uint8_t bin[512];
@@ -596,8 +670,8 @@ static char *make_hqx_core(const char *name, const char *data, const char *rsrc,
     bin[n++] = 0;
     memcpy(bin + n, "TEXTttxt", 8);
     n += 8;
-    bin[n++] = 0;
-    bin[n++] = 0; // Finder flags
+    bin[n++] = (uint8_t)(g_hqx_flags >> 8);
+    bin[n++] = (uint8_t)g_hqx_flags; // Finder flags
     put32(bin + n, declared_dlen ? declared_dlen : (uint32_t)dl);
     n += 4;
     put32(bin + n, (uint32_t)rl);
@@ -647,6 +721,21 @@ TEST(test_hqx_round_trip) {
     ASSERT_TRUE(memcmp(f.data_fork.data, "data!", 5) == 0);
     ASSERT_EQ_INT(4, (int)f.resource_fork.size);
     ASSERT_TRUE(memcmp(f.resource_fork.data, "RSRC", 4) == 0);
+    peel_free(&f.data_fork);
+    peel_free(&f.resource_fork);
+    free(txt);
+}
+
+// Decoding clears kIsOnDesk, kHasBeenInited and kIsInvisible (TN1150's
+// 0x0001, 0x0100, 0x4000) and keeps every other flag.
+TEST(test_hqx_clears_only_placement_finder_flags) {
+    g_hqx_flags = 0xFFFF;
+    char *txt = make_hqx("Hi", "data!", "RSRC", false);
+    g_hqx_flags = 0;
+    peel_err_t *err = NULL;
+    peel_file_t f = peel_hqx_file((const uint8_t *)txt, strlen(txt), &err);
+    ASSERT_TRUE(err == NULL);
+    ASSERT_EQ_INT(0xBEFE, f.meta.finder_flags);
     peel_free(&f.data_fork);
     peel_free(&f.resource_fork);
     free(txt);
@@ -890,6 +979,8 @@ TEST(test_cpt_dot_dot_folder_is_prefixed) {
     put32(m + 1, 8); // file_offset
     put32(m + 33, 1); // data_uncomp
     put32(m + 41, 1); // data_comp (plain RLE: the byte itself)
+    put32(m + 23, ~codec_crc32(0, "x", 1)); // the per-file CRC
+    cpt_seal(a, (size_t)(m + 45 - a));
     expect_single_name(a, sizeof(a), "_../x");
 }
 
@@ -914,7 +1005,8 @@ TEST(test_hqx_slash_in_a_name_cannot_escape) {
 // the folder stack but still pushed it, leaving that slot uninitialised stack
 // for the path builder to strlen.  It is now clamped to the 63 bytes the
 // 112-byte entry header can hold.  (Layout per sit.md §4: a 22-byte archive
-// header, then 112-byte entry headers; entry headers carry no CRC.)
+// header, then 112-byte entry headers, each ending in the CRC-16 of its
+// first 110 bytes.)
 TEST(test_sit_classic_long_folder_name_is_clamped) {
     uint8_t a[22 + 3 * 112 + 1] = {0};
     memcpy(a, "SIT!", 4);
@@ -934,6 +1026,8 @@ TEST(test_sit_classic_long_folder_name_is_clamped) {
     h[112] = 'x';
     h += 113; // folder end
     h[0] = h[1] = 0x21;
+    for (int i = 0; i < 3; i++) // every header's CRC
+        put16(a + 22 + 112 * i + (i == 2) + 110, crc16_arc(a + 22 + 112 * i + (i == 2), 110));
 
     char want[80];
     memset(want, 'a', 63);
@@ -955,12 +1049,19 @@ TEST(test_sit_classic_short_entry_count_lists_what_is_there) {
     put32(h + 88, 1);
     put32(h + 96, 1);
     put16(h + 102, crc16_arc((const uint8_t *)"x", 1));
+    put16(h + 110, crc16_arc(h, 110));
     h[112] = 'x';
     peel_err_t *err = NULL;
     peel_file_list_t list = peel_sit(a, sizeof(a), &err);
     ASSERT_TRUE(err == NULL);
     ASSERT_EQ_INT(1, list.count);
     peel_file_list_free(&list);
+
+    // A damaged entry header is refused, not walked past (sit.md § 3.5).
+    h[96] ^= 1; // the data fork's packed length
+    list = peel_sit(a, sizeof(a), &err);
+    ASSERT_TRUE(err != NULL && strstr(peel_err_msg(err), "header CRC") != NULL);
+    peel_err_free(err);
 }
 
 // StuffIt 5: a file under more nested folders than the old fixed 32-entry
@@ -1239,6 +1340,7 @@ TEST(test_cpt_decoder_resumes_byte_by_byte) {
     }
     size_t len;
     uint8_t *a = make_cpt_data_fork(w.buf, (uint32_t)((w.nbits + 7) / 8), (uint32_t)n, true, &len);
+    cpt_set_data_crc(a, want, n);
     peel_source_t *src = peel_source_memory(a, len, false);
     peel_err_t *err = NULL;
     peel_archive_t *ar = peel_open(src, NULL, NULL, &err);
@@ -1259,6 +1361,8 @@ int main(void) {
     RUN(test_cpt_lzh_round_trip);
     RUN(test_cpt_lzh_offset_zero_is_a_full_window_back);
     RUN(test_cpt_short_fork_is_rejected);
+    RUN(test_cpt_crcs_are_checked);
+    RUN(test_cpt_and_macbinary_misdetections_pass_through);
     RUN(test_cpt_fork_extent_is_checked);
     RUN(test_cpt_nesting_cap_is_exact);
     RUN(test_cpt_entry_count_is_capped);
@@ -1271,6 +1375,7 @@ int main(void) {
     RUN(test_sit5_short_header_is_rejected);
     RUN(test_sit5_zero_length_skip_marker_cannot_loop);
     RUN(test_hqx_round_trip);
+    RUN(test_hqx_clears_only_placement_finder_flags);
     RUN(test_hqx_resource_fork_failure_frees_the_data_fork);
     RUN(test_sit5_fork_over_the_cap_is_refused);
     RUN(test_cpt_fork_over_the_cap_is_refused);

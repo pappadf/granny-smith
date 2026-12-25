@@ -101,7 +101,8 @@ One latch records which thread is the emulator thread: `core_init` calls
 `job_layer_init()` first, and `job_on_emulator_thread()` answers from it
 (the logger asks).  The gateway functions call `EMU_THREAD_CHECK(where)` to
 verify they run on it: `object_eval`, `shell_complete`, and the AppleTalk
-entry points `llap_receive` and `afp_handle_command`.  A ccall-from-main
+entry points `llap_receive`, `atalk_conn_ether_input` and
+`afp_handle_command`.  A ccall-from-main
 regression trips a `GS_ASSERTF` inside the gateway.  The first check made
 before the latch latches its caller, so no call goes unchecked; 0 means
 "not latched", and the latch asserts `pthread_self() != 0`.  The check is

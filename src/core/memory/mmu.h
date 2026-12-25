@@ -37,11 +37,17 @@ struct mmu040_state;
 #define DESC_DT_TABLE8  3 // valid 8-byte (long) table descriptor
 
 // === TT Register field extraction ===
-#define TT_ENABLE(tt)  (((tt) >> 15) & 1)
-#define TT_BASE(tt)    (((tt) >> 24) & 0xFF)
-#define TT_MASK(tt)    (((tt) >> 16) & 0xFF)
-#define TT_RW(tt)      (((tt) >> 13) & 1) // 0=match both, 1=match R/W field
-#define TT_RWM(tt)     (((tt) >> 12) & 1) // 0=match writes, 1=match reads
+#define TT_ENABLE(tt) (((tt) >> 15) & 1)
+#define TT_BASE(tt)   (((tt) >> 24) & 0xFF)
+#define TT_MASK(tt)   (((tt) >> 16) & 0xFF)
+// The R/W qualifier as the model has always read it (bits 13/12, which the
+// Mac ROMs leave zero, so every TT register matches both directions).  The
+// MC68030UM puts R/W at bit 9 and RWM at bit 8; read that way, the ROMs'
+// TT1 = $F00F8043 (RWM = 0, R/W = 0) is transparent for writes only, and the
+// emulated II-family boots then lose their NuBus card reads -- see the
+// review's CORE-003 notes before changing this.
+#define TT_RW(tt)      (((tt) >> 13) & 1)
+#define TT_RWM(tt)     (((tt) >> 12) & 1)
 #define TT_CI(tt)      (((tt) >> 10) & 1) // cache inhibit
 #define TT_FC_BASE(tt) (((tt) >> 4) & 7) // function code base
 #define TT_FC_MASK(tt) ((tt) & 7) // function code mask
@@ -60,7 +66,7 @@ struct mmu040_state;
 #define MMUSR_W       (1u << 11) // write-protected
 #define MMUSR_I       (1u << 10) // invalid descriptor
 #define MMUSR_T       (1u << 6) // transparent translation
-#define MMUSR_M       (1u << 4) // modified
+#define MMUSR_M       (1u << 9) // modified (the MC68851's PSR M position too)
 #define MMUSR_N_SHIFT 0 // number of levels traversed (bits 2:0)
 
 // Which paged MMU a mmu_state_t models (MC68030UM section 9; MC68851UM).
@@ -313,8 +319,8 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
 // user-process address space (e.g. MAE under A/UX) regardless of which
 // process is currently scheduled.  Returns true on success and writes the
 // physical address to `*pa_out`; false on translation failure or if
-// `crp_root == 0`.  Side-effect-free: temporarily swaps and restores
-// `mmu->crp` around the walk; SoA tables are not touched.
+// `crp_root == 0`.  Side-effect-free: the walk starts from `crp_root`,
+// leaving `mmu->crp` untouched; SoA tables are not touched.
 bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, uint32_t *pa_out);
 
 // Attach a 68040 register file (the CPU's) to this MMU state: translation

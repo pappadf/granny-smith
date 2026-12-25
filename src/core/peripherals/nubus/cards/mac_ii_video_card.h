@@ -16,7 +16,7 @@
 // inversion only where it shows -- in what the RAMDAC is indexed by
 // (mac_ii_video_card.c, rebuild_display_clut).
 //
-// Register names follow Apple's TFBDepVideoEqu.a.  The card decodes 20
+// Register names are Apple's.  The card decodes 20
 // address bits; offsets below are within that 1 MB window.
 
 #ifndef NUBUS_CARDS_MAC_II_VIDEO_CARD_H

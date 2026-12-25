@@ -214,8 +214,8 @@ static bool parse_array(json_reader_t *r, value_t *out, int depth) {
         value_t v;
         if (!parse_value(r, &v, depth + 1))
             goto bad;
+        // On failure val_list_push has freed v already (value.h)
         if (!val_list_push(&items, &n, &cap, v)) {
-            value_free(&v);
             fail(r, "out of memory");
             goto bad;
         }

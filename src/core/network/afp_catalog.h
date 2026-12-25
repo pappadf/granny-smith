@@ -74,14 +74,16 @@ typedef struct {
 
 // Open (or create) the catalog for a volume rooted at `host_root`.  The
 // control directory and log are created on demand; a missing, truncated or
-// corrupt log yields an empty catalog with the generation bumped.  Returns
+// corrupt log yields an empty catalog with the generation bumped (entries
+// come back by lazy adoption as clients touch them).  Returns
 // NULL only on allocation failure.
 afp_catalog_t *afp_catalog_open(const char *host_root);
 
 // Flush, compact if the log has grown past its threshold, and free.
 void afp_catalog_close(afp_catalog_t *cat);
 
-// Monotonic generation.  Bumped by compaction and by any tombstone sweep;
+// Monotonic generation.  Bumped by a removal, a tombstone sweep and an
+// unreadable log -- not by a compaction, which changes no CNID;
 // FPCatSearch's CatPosition and the FPEnumerate snapshot key off it.
 uint32_t afp_catalog_generation(const afp_catalog_t *cat);
 
@@ -102,7 +104,8 @@ const afp_cat_entry_t *afp_catalog_find_child(afp_catalog_t *cat, uint32_t paren
 const afp_cat_entry_t *afp_catalog_resolve_path(afp_catalog_t *cat, const char *rel_path, bool adopt, bool is_dir);
 
 // Reconstruct an entry's volume-relative path by walking the parent chain.
-// False on overflow or a broken chain.
+// False on overflow, a broken chain, or a deleted (tombstoned) entry or
+// ancestor: a stale CNID never names whatever now lives at its old path.
 bool afp_catalog_path(afp_catalog_t *cat, uint32_t cnid, char *out, size_t cap);
 
 // Create an entry under `parent`.  Returns the new entry, or the existing one
@@ -132,5 +135,13 @@ const afp_cat_entry_t *afp_catalog_next(afp_catalog_t *cat, uint32_t after);
 // if anything was swept.  Runs before an FPCatSearch that starts fresh.
 // Returns the number of entries tombstoned.
 uint32_t afp_catalog_sweep(afp_catalog_t *cat);
+
+// A walk of the host tree that sees an entry confirms it: begin a walk, call
+// confirm for each entry it finds, then sweep_unconfirmed stats -- and drops
+// if gone -- only the live entries the walk did not confirm.  FPCatSearch's
+// fresh search does this, saving one stat per entry of the share.
+void afp_catalog_confirm_begin(afp_catalog_t *cat);
+void afp_catalog_confirm(afp_catalog_t *cat, uint32_t cnid);
+uint32_t afp_catalog_sweep_unconfirmed(afp_catalog_t *cat);
 
 #endif // GS_NETWORK_AFP_CATALOG_H

@@ -217,20 +217,16 @@ done
 assert_contains pm6100 '"nubus":false' "pm6100 has no NuBus without the PDS adapter"
 for m in pm7100 pm8100; do
     assert_contains "$m" '"nubus":true' "$m has the three BART NuBus sockets"
-    # $C/$D/$E, the numbering the SOFTWARE uses.  An earlier revision
-    # declared $B/$C/$D from the schematic silkscreen; that is a board
-    # label, not a slot ID.  The pseudo-VIA2 slot bit is `slot - 9`, so a
-    # card in $B lands on bit 2 — which nothing enables and nothing
-    # services, leaving its /NMRQ latched forever and its slot VBL tasks
-    # (the cursor task, when the card is the main screen) never run.  A
-    # booted 8100 enables slot-interrupt bits $38 = bits 3/4/5 = $C/$D/$E,
-    # always those three, whichever connector holds a card.  See
-    # docs/internals/machines/pdm/bart.md and pm8100.c.
-    # Apple's names are the silkscreen's, B/C/D, and the detail the slot ID.
-    assert_contains "$m" '{"id":"nubus_c","label":"NuBus slot B","detail":"Slot ID $C"' "$m declares socket \$C"
-    assert_contains "$m" '{"id":"nubus_d","label":"NuBus slot C","detail":"Slot ID $D"' "$m declares socket \$D"
-    assert_contains "$m" '{"id":"nubus_e","label":"NuBus slot D","detail":"Slot ID $E"' "$m declares socket \$E"
-    assert_absent "$m" '"id":"nubus_b"' "$m must not offer \$B — nothing services its interrupt bit"
+    # $B/$C/$D, the connectors labelled NuBus slot B, C and D on the
+    # board.  The pseudo-VIA2 slot bit is `slot - 9` (bits 2/3/4), each with
+    # its own enable; $E (bit 5) is the PDS video pseudo-slot, which BART
+    # decodes but no connector carries.  A card in $B is serviced: the slot
+    # IER takes bit 2 (suite-pdm row 8100-75-24ac-slot-b runs a 24AC there).
+    # See docs/internals/machines/pdm/bart.md and pdm.c.
+    assert_contains "$m" '{"id":"nubus_b","label":"NuBus slot B","detail":"Slot ID $B"' "$m declares socket \$B"
+    assert_contains "$m" '{"id":"nubus_c","label":"NuBus slot C","detail":"Slot ID $C"' "$m declares socket \$C"
+    assert_contains "$m" '{"id":"nubus_d","label":"NuBus slot D","detail":"Slot ID $D"' "$m declares socket \$D"
+    assert_absent "$m" '"id":"nubus_e"' "$m must not offer \$E — the PDS video pseudo-slot is no connector"
     # Computed compatibility again: every NuBus-attach video card is
     # offered on every socket, with no per-machine whitelist anywhere.
     assert_contains "$m" '"id":"mdc_8_24"' "$m offers 8·24"
@@ -303,7 +299,8 @@ for m in wgs9150 wgs9150_120; do
     assert_contains "$m" '"model":601' "$m is a PowerPC 601"
     assert_contains "$m" '"nubus":true' "$m has BART NuBus sockets"
     assert_contains "$m" '{"id":"nubus_a","label":"NuBus slot A","detail":"Slot ID $A"' "$m declares socket \$A"
-    assert_contains "$m" '{"id":"nubus_c","label":"NuBus slot B","detail":"Slot ID $C"' "$m declares socket \$C"
+    assert_contains "$m" '{"id":"nubus_b","label":"NuBus slot B","detail":"Slot ID $B"' "$m declares socket \$B"
+    assert_absent "$m" '"id":"nubus_e"' "$m must not offer \$E"
     assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
 done
 assert_contains wgs9150 '"freq":80000000' "wgs9150 runs at 80 MHz"

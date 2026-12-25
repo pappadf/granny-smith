@@ -443,7 +443,8 @@ CtlSIDone:
 	moveq	#0,d0
 	rts
 
-| csCode 9 — SetDefaultMode: persist the spID into slot PRAM byte 2.
+| csCode 9 — SetDefaultMode: persist the spID into slot PRAM bytes 3/4
+| (savedSRsrcID, savedRawSRsrcID); byte 2 is the depth (savedMode).
 CtlSetDefault:
 	move.b	(a2),d2
 	move.l	a0,-(sp)
@@ -457,7 +458,8 @@ CtlSetDefault:
 	movea.l	a3,a0
 	moveq	#sReadPRAMRec,d0
 	dc.w	_SlotManager
-	move.b	d2,2(a1)
+	move.b	d2,3(a1)                | the mode family's spID: savedSRsrcID
+	move.b	d2,4(a1)                | and savedRawSRsrcID (byte 2 is the depth)
 	move.l	a1,spsPointer(a3)
 	movea.l	a3,a0
 	moveq	#sPutPRAMRec,d0
@@ -489,6 +491,10 @@ DrvStatus:
 StBad:
 	moveq	#statusErr,d0
 	bra	DrvExit
+| A Status call's bad parameter: statusErr, not the Control path's controlErr.
+StParamBad:
+	moveq	#statusErr,d0
+	rts
 
 StTab:
 	dc.w	StGetMode-StTab         | 2
@@ -517,7 +523,7 @@ StGetMode:
 | Status 3 — GetEntries: return the raw (pre-gamma) CLUT copy.
 StGetEntries:
 	move.l	csTable(a2),d0
-	beq	CtlModeBad
+	beq	StParamBad
 	dc.w	_StripAddress
 	movea.l	d0,a1
 	move.w	csStart(a2),d0
@@ -577,12 +583,12 @@ StGetPages:
 StGetBase:
 	.if	GS_NPAGES > 1
 	move.w	csPage(a2),d2
-	bmi	CtlModeBad
+	bmi	StParamBad
 	cmp.w	#GS_NPAGES-1,d2
-	bhi	CtlModeBad
+	bhi	StParamBad
 	.else
 	tst.w	csPage(a2)
-	bne	CtlModeBad
+	bne	StParamBad
 	.endif
 	bsr	DRBaseAddr
 	move.l	d0,csBaseAddr(a2)
@@ -627,7 +633,7 @@ StGetDefault:
 	movea.l	a3,a0
 	moveq	#sReadPRAMRec,d0
 	dc.w	_SlotManager
-	move.b	2(a1),d0
+	move.b	3(a1),d0                | savedSRsrcID: the default mode family
 	adda.w	#spBlockSize+8,sp
 	movea.l	(sp)+,a0
 	move.b	d0,(a2)

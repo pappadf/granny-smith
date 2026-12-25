@@ -57,17 +57,19 @@ mechanism and register conventions.
 | Power Macintosh 7200 | Catalyst | 1 | — | Platinum (no Chaos) [5] |
 | Power Macintosh 7300 | TNT | 1 | — | Chaos/Control [5] |
 | Power Macintosh 7500 | TNT | 1 | 3 [1] pp. 20, 49 | Chaos/Control [1] p. 20 |
-| Power Macintosh 8500 | TNT | 2 | 3 [1] pp. 20, 49 | Chaos/Control (+ AV) [5] |
+| Power Macintosh 8500 | TNT | 1 | 3 [1] pp. 18, 20, 49 | Chaos/Control (+ AV) [5] |
 | Power Macintosh 9500 | TNT | 2 | 6 [2] p. 33 | none on board — a PCI card is required [4] p. 2, [5] |
 
 The one-ROM-serves-all structure of the platform makes the roster exact: a single 4 MB mask ROM
 (versions $96CD923D and $9630C68B, August 1995) drives all four machines, and its Open Firmware
 constructs the device tree — including how many `bandit` nodes exist — from the machine-identity
-register [5]. The 7500 gets one bridge; the 8500 and 9500 get a second at $F4000000 [5]. The 9500's
-two bridges are the documented case: "two Bandit ICs... one for PCI slots 1–3 and the other for PCI
-slots 4–6" [2] p. 33. The 8500's second bridge has no slots assigned in any document; the 8500 has
-three PCI slots in total [1] p. 49, so its second bus is presumably slotless (*inferred —
-unverified*; §6.5).
+register [5]. The 7500 and the 8500 have one bridge; only the 9500 has a second, at $F4000000. The
+9500's two bridges are the documented case: "two Bandit ICs... one for PCI slots 1–3 and the other
+for PCI slots 4–6" [2] p. 33. The 7500/8500 note describes a single "Bandit PCI Bridge IC" and one
+PCI bus carrying all three slots [1] pp. 18, 49. The firmware's literal pool names `bandit@F4000000`
+next to the `AAPL,8500` identity, but on that identity neither POST, Open Firmware nor Mac OS ever
+issues a configuration cycle to a bridge at $F4000000, whereas on the 9500 identity both probe it
+[5] (*observed*). A second bridge on an 8500 would be unreachable; the board has one.
 
 The 7200 is the platform's second hardware platform, Catalyst: it shares the Bandit and Grand
 Central silicon but drives its display through Platinum instead of Chaos/Control, and it lacks the
@@ -109,7 +111,7 @@ Table 2-1. The bridges observed on real machines and in the ROM's device tree ar
 |---|---|---|---|---|
 | Chaos | $F0000000 | `vci0` | $F0000000–$F1FFFFFF | 7500/8500 (and 7300) [5] |
 | Bandit 1 | $F2000000 | `pci1` | $F2000000–$F3FFFFFF | all machines |
-| Bandit 2 | $F4000000 | `pci2` | $F4000000–$F5FFFFFF | 8500/9500 [4] pp. 2, 6, [5] |
+| Bandit 2 | $F4000000 | `pci2` | $F4000000–$F5FFFFFF | 9500 [4] pp. 2, 6, [5] |
 
 The aliases are verbatim strings in the ROM's `aliases` node — `pci1 → /bandit@F2000000`, `pci2 →
 /bandit@F4000000`, `vci0 → /chaos@F0000000` [5]. The bridge 3 range $F6000000–$F7FFFFFF is
@@ -229,10 +231,11 @@ appears as a child of its own node — `/bandit@F2000000/pci106b,1@B` and a seco
 PCI book's device-tree listing shows the same self-nodes named `/bandit@B` [3] Listing 10-1 p. 284.
 
 The device IDs Apple's ROM enumerates when it scans for host bridges are $0001106B (Bandit),
-$0003106B (Chaos) and an unidentified $0004106B in the same literal pool [5] (§6.4). The
-commonly-repeated claim that Grand Central answers configuration space as device $0002 is not
-supported by this ROM's literal pool [5]; Grand Central's node appears at device 16 (`/gc@10`) on
-Bandit 1's bus [4] p. 2.
+$0003106B (Chaos) and an unidentified $0004106B in the same literal pool [5] (§6.4). Grand
+Central's node appears at device 16 (`/gc@10`) on Bandit 1's bus [4] p. 2, and it answers
+configuration cycles there with Apple's vendor ID: Apple's own diagnostic utility requires `$106B`
+at IDSEL 16 [10]. Its device ID (`$0002` in secondary literature) is not in this ROM's literal pool
+[5] and is unverified.
 
 ### 2.5 Address select (config +$48)
 
@@ -319,8 +322,10 @@ shipped Mac OS sets it, and whether the bit is clear at power-on or cleared by O
 not established. Second, the byte-order control is documented as a read/write bit that *enables*
 big-endian mode [9], and the platform's contract is that "The PowerPC microprocessor and the PCI
 host bridges are set for big-endian addressing when running a big-endian operating system such as
-Mac OS" [3] p. 61 — the configuration the machines actually run in. Nothing else about the
-power-on image of the header, the address port or the special-cycle port is attested.
+Mac OS" [3] p. 61 — the configuration the machines actually run in. Bit 0 is **set at power-on**:
+the 2.26NT firmware reads it back and clears it (`... 0fe and ...`) when it enters a little-endian
+client, and nothing earlier sets it [11] (*observed*). Nothing else about the power-on image of the
+header, the address port or the special-cycle port is attested.
 
 ## 3. Behaviour
 
@@ -487,6 +492,14 @@ themselves are exempt: "the Macintosh system always transfers addresses as unbro
 quantities" [3] p. 61. The bridge's own mode bit is the MkLinux-documented `PCI_MS_BYTESWAP`
 ("Enable Big Endian mode", read/write) in mode select [9] (§2.6).
 
+With the bit **clear** the bridge reverses its eight byte lanes for everything it forwards: the
+pass-through Grand Central window, the PCI memory and I/O windows, bus-master DMA on its way to host
+memory, and its own configuration address and data ports. That reversal cancels the 604's
+little-endian address munge, so a little-endian client reaches every PCI-side device with plain
+loads and stores. Apple's 2.26NT firmware relies on it: it clears the bit when it enters Windows NT,
+then stores a natural one-hot configuration address with the byte-flipping store, which flips only
+in big-endian mode, and keeps its serial console across the little-endian reboot [11] (*observed*).
+
 Two consequences for driver writers, both from the PCI book: data in "PCI control, status, and
 configuration registers for PCI video cards on Power Macintosh computers must be in little-endian
 format" [3] p. 66, and frame buffers must present the Macintosh big-endian pixel ordering — a
@@ -630,7 +643,7 @@ Apple's I/O Kit drives it with a subclass of the Bandit driver that matches `('p
 What Chaos shares with Bandit: the same two configuration ports at its base ($F0800000 and
 $F0C00000, the +$800000/+$C00000 offsets of §2.2–2.3 [5]), the same type-0/type-1 address
 encodings, and the same 256 MB forwarded memory space — at **$90000000**, the segment Bandit 2
-uses on the slotless-bridge machines [4] p. 6. What differs:
+uses on the 9500 [4] p. 6. What differs:
 
 - **No I/O space at all.** The I/O-window method of the Bandit driver returns zero for Chaos
   (`AppleMacRiscVCI::ioDeviceMemory()` returns 0), and its configure path adds a single
@@ -713,11 +726,12 @@ class-code        00030000
 interrupts        00000001
 AAPL,interrupts   00000017
 AAPL,slot-name    A1
-reg               ... BAR 0x10, memory space, 1 MB ...
+reg               ... BAR 0x10, memory space, 16 MB ...
 assigned-addresses  82006810 00000000 81000000 00000000 01000000
 ```
 
-— one megabyte of prefetchable memory at $81000000, inside Bandit 1's 256 MB window [4] p. 8. The
+— 16 MB ($01000000) of non-prefetchable 32-bit memory (`phys.hi` $82006810: n = 1, p = 0,
+ss = 10) at $81000000, inside Bandit 1's 256 MB window [4] p. 8. The
 card's expansion ROM then runs under the Open Firmware model and contributes the `driver,AAPL,
 MacOS,PowerPC` driver-is-a-property blob that Mac OS later matches [4] p. 8. On the VCI bus the
 same machinery assigns the display controller's two BARs (§3.10) [5].
@@ -843,8 +857,9 @@ register before any of this runs [5].
   routine [6] — **but Open Firmware writes it anyway**, to exactly the two BARs $14/$18 the
   Linux readability fence exempts [5], [7]. Both behaviors are real.
 - **Chaos and Bandit 2 never share $90000000.** The 256 MB memory segment belongs to Chaos on
-  the 7500/8500 and to Bandit 2 on the 9500 [4] p. 6, [5] — the two never coexist on one
-  machine.
+  the 7500/8500 (one Bandit) and to Bandit 2 on the 9500 (no Chaos) [4] p. 6, [5] — the two never
+  coexist on one machine. Likewise Grand Central interrupt 26 is Bandit 2's on the 9500 and the
+  built-in video's VBL on the 7500/8500.
 - **The self-node appears twice in the tree.** Each bridge is a parent (`bandit@F2000000`) and
   its own child at device 11 (`pci106b,1@B`, later `bandit@B`) [4] p. 2, [3] Listing 10-1 p. 284.
 - **The address-select register is I/O Kit's private map.** No other driver reads $48, and its
@@ -868,10 +883,9 @@ register before any of this runs [5].
    tree examined, yet the Chaos probe list includes IDSEL 12 ($5800 = 11, 12, 14) [5], and the
    ROM's bridge-enumeration literal pool carries an unidentified $0004106B alongside Bandit and
    Chaos [5]. What sits — or was meant to sit — at those positions is unresolved.
-5. **The 8500's second bus.** The ROM builds two `bandit` nodes for the 8500 [5], but its
-   Developer Note assigns all three slots to the one PCI bus and describes a single "Bandit PCI
-   Bridge IC" [1] pp. 18, 49. Whether the 8500's second bridge hosts anything at all is not
-   stated by any source (*slotless inferred*, §1.2).
+5. *(Closed.)* **The 8500's second bus.** The 8500 has one Bandit: the developer note describes
+   a single bridge and one bus [1] pp. 18, 49, and no software on the 8500 identity addresses a
+   bridge at $F4000000 (§1.2).
 6. **Which machines carry the $0008 device ID.** Linux tolerates `BANDIT_DEVID_2` = 8 [7] but no
    source says which Bandits report it or why.
 7. **The bridge 3 range.** $F6000000–$F7FFFFFF is allocated as "PCI host bridge 3 control" [3]
@@ -883,8 +897,7 @@ register before any of this runs [5].
 9. **The bridge's own interrupt service.** The `bandit` nodes declare Grand Central interrupt
    numbers 22 and 26 [4] p. 6, and MkLinux's mode bit gates "TEA or PCI Abort INT to Grand
    Central" [9] — but no document describes what a driver is expected to do when the line
-   fires, or how the 8500 reconciles Bandit 2's interrupt 26 with the video interrupt that the
-   same Grand Central line carries on the Control machines.
+   fires.
 10. **The ROM's $7FC and $FFFFFC literals.** The `bandit` node's literal pool in the Open
     Firmware image carries these two constants, presumably configuration-address masking values,
     undecoded [5].
@@ -898,7 +911,7 @@ register before any of this runs [5].
 ## References
 
 1. Apple Computer, Inc., *Developer Note: Power Macintosh 7500 and Power Macintosh 8500
-   Computers*, Developer Press, 1995 — Chapter 1 "Architecture": §"Bus Bridge" p. 17 (asynchronous
+   Computers*, Developer Press, 1995 — Chapter 2 "Architecture": §"Bus Bridge" p. 17 (asynchronous
    33 MHz PCI / 50 MHz processor bus), §"Bandit PCI Bridge IC" p. 18 (buffering, address
    translation, 32-byte bursts both directions, the arbitration gate array and its priority
    list), §"Big-Endian and Little-Endian Bus Addressing" p. 18, §"Video Subsystem ICs" p. 20 and
@@ -907,7 +920,7 @@ register before any of this runs [5].
    signals including /IDSEL and the unsupported optional signals), Glossary (Bandit, Chaos,
    Control).
 2. Apple Computer, Inc., *Developer Note: Power Macintosh 9500 Computers*, Developer Press, 1995
-   — Chapter 1 "Architecture": §"Bandit Bus Bridge ICs" p. 11 (two Bandit ICs, PCI 1 and PCI 2,
+   — Chapter 2 "Architecture": §"Bandit Bus Bridge ICs" p. 11 (two Bandit ICs, PCI 1 and PCI 2,
    arbitration priorities), §"Bus Clock Rates" p. 11 (33 MHz PCI, 40/44 MHz processor bus,
    full PCI bandwidth, 32-byte bursts), §"Big-Endian and Little-Endian Bus Addressing" p. 11;
    Chapter 4: §"PCI Expansion Slots" p. 33 (six slots, one Bandit per three slots, 90 W).
@@ -981,3 +994,5 @@ register before any of this runs [5].
    with the "Wait until BANDIT response with the right address" read-back loop, and
    `powermac_is_coherent()`; `MPPlugIn.h` for the Hammerhead multiprocessor registers covering
    the Power Macintosh 9500/MP and the Apple Network Server.
+10. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and fails unless the vendor field is Apple's `$106B`.
+11. Apple Computer, Inc., Power Macintosh Open Firmware 2.26NT (the Windows NT boot firmware for the 9500 class) — the little-endian client entry path, which clears mode-select bit 0 (`cdata xb@ 0fe and cdata xb!`) and keeps its serial console across the mandatory little-endian reboot (*observed*).

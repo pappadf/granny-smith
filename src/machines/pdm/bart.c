@@ -14,9 +14,9 @@
 //      byte per slot;
 //   2. the address windows BART decodes — standard slot space
 //      $Fs000000-$FsFFFFFF and super slot space $s0000000-$sFFFFFFF for
-//      slots $B..$E.  The three CONNECTORS are $C/$D/$E (pm8100.c); $B is
-//      decoded but unpopulated, so an access there faults like any other
-//      empty slot;
+//      slots $B..$E.  The three CONNECTORS are $B/$C/$D (pdm.c); $E is the
+//      PDS video pseudo-slot, decoded but not a connector, so an access
+//      there faults like any other empty slot;
 //   3. the FAULT semantics, which are the whole game: an access BART
 //      claims but nothing answers terminates with a recoverable transfer
 //      error.  The Slot Manager reads declaration ROMs "under a bus-error
@@ -66,10 +66,8 @@ LOG_CLASS(bart);
 
 // Slots whose /NMRQ the pseudo-VIA2 slot bank carries: the board's
 // first_nubus_slot through PDM_LAST_NUBUS_SLOT (pdm.h).  Bit = slot - 9, so
-// $B..$E are bits 2..5; the three connectors ($C/$D/$E) are bits 3/4/5 —
-// the set a booted OS actually enables — and bit 6 is the built-in video
-// VBL.  Nothing enables or services bit 2, which is why $B is decoded but
-// never a connector (pm8100.c).
+// $B..$E are bits 2..5; the three connectors ($B/$C/$D) are bits 2/3/4,
+// bit 5 is the PDS pseudo-slot $E and bit 6 is the built-in video VBL.
 
 // ============================================================
 // Fault windows
@@ -337,16 +335,13 @@ static void bart_decode(pdm_bart_t *b, memory_map_t *map) {
     // What the BRIDGE decodes, which is a property of the chip and the board
     // wiring — NOT of which connectors happen to be declared as sockets.
     // Deriving it from the slot table (as this once did) makes the memory
-    // map move whenever the socket numbering is edited: renumbering the
-    // connectors to $C/$D/$E silently dropped the $B window (so accesses
-    // there read $FF instead of faulting) and added $E's super slot space
-    // (so accesses there faulted instead of reading $FF).  Either change is
-    // visible to the ROM's slot scan, and together they moved the 7.5
-    // System heap by 78K — the 7100's About box lost exactly that much.
+    // map move whenever the socket numbering is edited, and the windows are
+    // visible to the ROM's slot scan (a changed set moved the 7.5 System
+    // heap by 78K once).
     //
     // Standard slot space (16 MB each) for $B..$E, super slot space
-    // (256 MB each) for $B..$D.  $B is decoded but is not a connector
-    // (pm8100.c); $E is the PDS video pseudo-slot, whose standard window
+    // (256 MB each) for $B..$D.  $B/$C/$D are the connectors (pdm.c);
+    // $E is the PDS video pseudo-slot, whose standard window
     // still has to answer because the Start Manager probes its declaration
     // ROM for a "VidReset" signature on EVERY boot, before the Slot Manager
     // runs, and whose super slot space the PDS claims on the CPU bus.

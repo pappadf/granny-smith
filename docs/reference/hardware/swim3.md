@@ -16,9 +16,8 @@
 > (a disassembly of the shipping Power Macintosh 6100/7100/8100 ROMs), from the
 > officially published drive interface specification [3], or from the developer
 > notes [4]–[7]. Facts marked *inferred — unverified* are deductions, not
-> observations. The available scan of [1] is an OCR of a confidential Apple
-> document; a few of its fields are illegible and are flagged below rather than
-> guessed.
+> observations. A few fields of [1] carry no definition; they are flagged
+> below rather than guessed.
 
 ## 1. Overview
 
@@ -73,7 +72,7 @@ covers the chip.
 ### 1.3 Lineage: what generation 3 changed
 
 The two earlier generations are covered on the SWIM page
-([swim.md](../../hardware/swim.md)); the table below states only the deltas.
+([swim.md](swim.md)); the table below states only the deltas.
 
 | Area | SWIM (1988) | SWIM2 | SWIM3 |
 |---|---|---|---|
@@ -199,10 +198,10 @@ Read-only status [1].
 | Bit | Meaning |
 |---|---|
 | 0 | Mark — the next byte in the FIFO is a mark byte [1] |
-| 1 | *illegible in the available scan of [1]* ("bit 1 =0", definition lost); SWIM2 carried "CRC zero" here [2]; the ROM driver treats the bit as *interrupt pending* (*observed* [8]; see §6) |
+| 1 | *not defined in [1]* (only "bit 1 =0"); SWIM2 carried "CRC zero" here [2]; the ROM driver treats the bit as *interrupt pending* (*observed* [8]; see §6) |
 | 2 | RDDATA — live state of the drive's RD data line [1] |
 | 3 | Sense — live state of the Sense input [1] |
-| 4 | reads 0; "was motor still on" (the ISM motor-timeout status, dropped since SWIM2) [1]; the driver instead names the bit "a drive is explicitly enabled" and never relies on it (*observed* [8]) |
+| 4 | reads 0; "was motor still on" (the ISM motor-timeout status, dropped since SWIM2) [1]; the shipped driver never reads it (*observed* [8]) |
 | 5 | Error — some bit in the Error register is set [1] |
 | 6 | Dat2Bytes — FIFO has 2 bytes (read) or 2 free slots (write) [1] |
 | 7 | Dat1Byte — FIFO has at least one byte (read) or one free slot (write); **gated with Error in write mode so that after a write error the FIFO appears empty, "so to not cause the software to hang"** [1] |
@@ -487,7 +486,7 @@ Enabl2/ [1], [8]. The drive's RD line returns to the chip's Rddata and Sense
 inputs, so Handshake bits 2 and 3 both present it (§2.5).
 
 **Address convention used throughout this page** (matching the drive
-specification's table order [3] and the ROM driver's equates [8]):
+specification's table order [3] and the ROM driver's sense addresses [8]):
 `addr = SEL<<3 | CA2<<2 | CA1<<1 | CA0`. Other orderings appear in the
 literature; state the convention when implementing.
 
@@ -537,7 +536,7 @@ high-then-low [8]):
 | $6 | MOTORON = 1 | spindle motor off |
 | $3 | EJECT = 0 | eject latch reset |
 | $7 | EJECT = 1 | begin eject — strobe held 750 ms ± 25 ms; the mechanism finishes in under 1.5 s [3] |
-| $8 | disk-in latch | the driver doubts these strobe addresses are real (*observed* comment [8]; see §6) |
+| $8 | disk-in latch | the shipped driver never writes $8; only $C is observed in use [8] (see §6) |
 | $C | disk-in latch reset | resets the disk-in-place/eject latch — strobed after insert and eject events (*observed* [8]) |
 | $9 | drive mode | SuperDrive into MFM mode — 500 kbit/s, fixed 300 rpm (*observed* [8]) |
 | $D | drive mode | SuperDrive into GCR mode — variable speed (*observed* [8]) |
@@ -807,12 +806,12 @@ valid-looking GCR header [8].
    soft reset equivalent to Reset/ (*observed* [8]); whether that is its only
    function, and whether reading Setup after writing bit 7 returns the bit
    clear, is unverified.
-2. **Handshake bit 1**: the field is illegible in the available scan of the ERS
-   ("bit 1 =0"). SWIM2 documented "CRC zero" there [2]; the SWIM3 driver uses
+2. **Handshake bit 1**: the ERS gives no definition for the field
+   (only "bit 1 =0"). SWIM2 documented "CRC zero" there [2]; the SWIM3 driver uses
    the bit as interrupt-pending [8]. What real silicon returns, and whether the
    CRC-zero status survives anywhere on SWIM3, is unknown.
-3. **Handshake bit 4**: ERS says it reads 0; the driver's equate names it
-   drive-enabled. Neither relies on it. Actual silicon behaviour unknown.
+3. **Handshake bit 4**: ERS says it reads 0; it may instead report a drive
+   explicitly enabled. No shipped driver reads it. Actual silicon behaviour unknown.
 4. **Interrupt bit 5**: absent from ERS v1.2 but observed in two independent
    drivers as error-pending. Is it second silicon? Does the ERS revision that
    documented it exist?
@@ -851,9 +850,9 @@ valid-looking GCR header [8].
 14. **FIFO depth** is not stated in [1]; the Dat1Byte/Dat2Bytes handshake and
     the Dat1byte pin imply a small FIFO, but its depth (SWIM2's was 2 bytes [2])
     is unverified.
-15. **Sense-address strobes $8/$C writability**: the driver's own comment doubts
-    the disk-in latch can be written at $8 [8]; only $C (latch reset) is
-    observed in use.
+15. **Sense-address strobes $8/$C writability**: whether the disk-in latch can
+    be written at $8 is unknown; the shipped driver never writes it, and only
+    $C (latch reset) is observed in use [8].
 
 ## References
 

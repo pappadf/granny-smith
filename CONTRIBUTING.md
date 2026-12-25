@@ -104,7 +104,7 @@ Please ensure all existing tests pass before submitting a PR. Add tests for new 
 
 Please follow the conventions in [docs/guide/STYLE_GUIDE.md](docs/guide/STYLE_GUIDE.md). Key points:
 
-- C11 (GNU dialect: the WASM build's `EM_ASM` needs it)
+- C11, GNU dialect (`-std=gnu11`; the extensions used and why are in the style guide's "Compiler Extensions")
 - `snake_case` for all identifiers
 - Use `//` for short, inline comments
 - Each function and structure gets a one-line comment above it describing its purpose
@@ -137,7 +137,7 @@ If the CI formatting check fails, the pre-commit hooks will catch it locally bef
 | `docs/` | Architecture and hardware documentation |
 | `tests/` | Unit, integration, and end-to-end tests |
 | `scripts/` | Build and helper scripts |
-| `third-party/` | CPU test corpora (git submodules: single-step-tests, powerpc-test) |
+| `third-party/` | CPU test corpora (git submodules: single-step-tests, powerpc-test, m68k-test) and the vendored Lua |
 
 For a deeper overview, see [AGENTS.md](AGENTS.md).
 
@@ -145,7 +145,7 @@ For a deeper overview, see [AGENTS.md](AGENTS.md).
 
 - The documentation classes and their rules live in [`docs/README.md`](docs/README.md) (rules R1–R6).
 - A PR that adds a machine, family or device to `src/` also adds its `docs/reference/` page, at least as a stub, in the same PR.
-- The pre-commit hooks (see Code Style below) run the doc and link linters locally.
+- The pre-commit hooks (see Code Style above) run the doc and link linters locally.
 
 ## Submission Process
 

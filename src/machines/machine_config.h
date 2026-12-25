@@ -60,6 +60,18 @@ void machine_storage_bay_path(const storage_bus_decl_t *b, int unit, char *buf, 
 // whether a card brings it is checked with the cards).
 const storage_bus_decl_t *machine_storage_bay_find(const hw_profile_t *p, const char *bay, int *unit);
 
+// Copy `src` into a fixed buffer; false when it does not fit.
+bool machine_copy_str(char *dst, size_t size, const char *src);
+
+// The first key of map `m` that is not in the NULL-terminated `allowed`, or
+// NULL when every key is.
+const char *machine_unknown_key(const value_t *m, const char *const *allowed);
+
+// The unit of `bay` when it is a device of the bus at `bus_path`
+// ("<bus_path>.device[<unit>]", the unit in plain decimal: no sign, blanks or
+// leading zeros), else -1.  The one parser of a bay path.
+int machine_bay_unit(const char *bay, const char *bus_path);
+
 // Bay `bay` as the attach verbs take it: its canonical path and its bus's
 // label.  False for a bay the model does not have.
 bool machine_storage_media_bay(const hw_profile_t *p, const char *bay, media_bay_t *out);

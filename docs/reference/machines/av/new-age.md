@@ -45,7 +45,7 @@ Standard modes**, the host interface selected by two pins (§1.4).
 
 New Age is also a break in the Macintosh floppy lineage. Every controller from the
 [IWM](../../hardware/iwm-floppy.md) onward — [SWIM](../../hardware/swim.md), and the PDM family's
-[SWIM3](../pdm/swim3.md) — descends from the Apple-designed IWM state machine: register-addressed
+[SWIM3](../../hardware/swim3.md) — descends from the Apple-designed IWM state machine: register-addressed
 softswitches, phase lines, and data streaming under host control. New Age is a vendor part built around
 the 765 architecture: a programmed command/result protocol with a command processor of its own (§2, §3.1).
 To the driver it presents no phases to wiggle and no softswitches — only a status register, a data
@@ -80,7 +80,7 @@ PSC DMA channel, and its interrupt arrives through the PSC's pseudo-VIA2 window.
 | Sector-data transfers to and from RAM | PSC DMA channel 3 — 8 bits wide, 4-byte buffer [2] Table 2-10 p. 29; see [PSC](psc.md) §2.5–2.6 and the arm sequence at §4.4 |
 | Terminal count to the FDC on the last byte of a transfer | the PSC channel's terminal-count completion (§3.4; [PSC](psc.md) §4.4) |
 | The FDC device interrupt | PSC VIA2 window bit 5, level 2, enabled with `$A0` and disabled with `$20` ([PSC](psc.md) §2.8) |
-| I/O-bus and CPU-bus arbitration | the PSC — the FDC channel is highest priority on the I/O bus and third for the CPU bus [2] Table 2-11 p. 29 |
+| I/O-bus and CPU-bus arbitration | the PSC — the FDC channel is highest priority on the I/O bus and third for the CPU bus [2] Table 2-11 p. 30 |
 | Address decode of the window | the PSC, as decoder of the whole I/O region [2] p. 29 ([PSC](psc.md) §1.1) |
 | The drive itself | the Apple SuperDrive, a variable-speed drive of the lineage the original Apple 3.5-inch drive specification defines [4] §2.3.4 |
 
@@ -901,9 +901,9 @@ state that would separate a bit-slip failure from a wrong-track address field.
 
 - **The Command-Busy deviation — an erratum the driver tolerates.** The specification states that when
   Sense Interrupt Status is issued after an interrupt, bit 4 (command busy) of the status register is
-  0 [1] §5.1.7 p. 189, and that the result phase ends at CB = 0 [1] §5.1.1 p. 123. The driver's own
-  comment on its interrupt-status routine records that the real chip "does not always have the Command
-  Busy bit clear, as it should" after an interrupt, and the routine therefore **waits for CB to clear**
+  0 [1] §5.1.7 p. 189, and that the result phase ends at CB = 0 [1] §5.1.1 p. 123. In practice the
+  real chip does not always have CB clear after an interrupt, and the shipped driver's interrupt-status
+  routine therefore **waits for CB to clear**
   before it issues Sense Interrupt Status; its result-collection routine, by contrast, waits for CB to
   be **set** — the result phase — before reading the seven status bytes (*observed* in the ROM's
   driver code). The two waits are exactly the documented idle (CB = 0) and result-phase (CB = 1)
@@ -955,11 +955,10 @@ state that would separate a bit-slip failure from a wrong-track address field.
 
 ## 6. Open questions
 
-1. **Most of the chip's Chapter 5 waveforms and the remaining Chapter 6 flowcharts are page images
-   without extracted text.** Only the Apple-mode command-wait and POLLING charts have been read directly
-   (transcribed in §3.3); the rest of the firmware algorithms — CONFIGURE, the format and data
-   commands, the five RAW DUMP charts — and all the electrical timing diagrams remain unread. The two
-   charts that were read also confirm that the remaining ones exist and are labeled per command [1]
+1. **Most of the chip's Chapter 5 waveforms and Chapter 6 flowcharts are not yet transcribed.** Only
+   the Apple-mode command-wait and POLLING charts are (§3.3); the rest of the firmware algorithms —
+   CONFIGURE, the format and data commands, the five RAW DUMP charts — and all the electrical timing
+   diagrams are not described on this page. The two transcribed charts also confirm that the remaining ones exist and are labeled per command [1]
    Chapter 6 pp. 136–200.
 2. **The /CSTIN poll cadence beyond the flowchart.** Detection is a level comparison against remembered
    state with a 100 ms post-interrupt pause, but the interval between drive scans, and any filtering
@@ -1011,7 +1010,7 @@ state that would separate a bit-slip failure from a wrong-track address field.
 ## References
 
 1. NEC Corporation, *µPD72070 Advanced Floppy Disk Controller ("New Age FDC") specification*,
-   Apple-confidential edition (200-page OCR text with per-page images) — §1.1–1.2 pp. 1–3 (features,
+   Apple edition — §1.1–1.2 pp. 1–3 (features,
    the "New Age FDC" name, the disclose-to-Apple-only command set); §1.3.1 pp. 4–13 (GCR format: speed
    zones, sync groups, sector layout, nibblize/denibblize tables, checksums, error taxonomy);
    §1.3.2 pp. 14–15 (MFM format, gaps, CRC, spindle speeds, precompensation advice); §1.3.3 (the

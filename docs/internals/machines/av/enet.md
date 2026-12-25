@@ -6,7 +6,7 @@ two Ethernet DMA channels, with Apple's station-address PROM at `$50F08000`
 and the AAUI port cabled to the emulator's AppleTalk network. Implementation:
 [src/machines/av/enet.c](../../../../src/machines/av/enet.c) /
 [enet.h](../../../../src/machines/av/enet.h). Hardware reference:
-[mace.md](../../../reference/machines/av/mace.md) and
+[mace.md](../../../reference/hardware/mace.md) and
 [psc.md](../../../reference/machines/av/psc.md) §4.6.
 
 ## Wiring

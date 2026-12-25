@@ -201,11 +201,15 @@ static value_t keyboard_method_raw(struct object *self, const member_t *m, int a
 // holding Shift for the characters that need it.  Newline and tab in the
 // string type Return and Tab, so a whole command line ends itself.
 //
-// Everything is queued at once, with no guest time in between, so a line
-// longer than the machine's keyboard queue would silently lose its head to
-// that queue's drop-oldest overflow.  Rather than let a test type into a
-// void, cost the line first and refuse one that could not be delivered —
-// callers type a line at a time and let the guest run.
+// The transitions are paced in guest time (KEY_TYPE_SPACING apart), but a
+// guest that stops taking keys -- busy, or not reading the keyboard yet --
+// leaves everything in flight to pile up in the machine's keyboard queue,
+// whose drop-oldest overflow would silently lose the line's head.  So what
+// may be in flight is bounded by that queue: this line's transitions plus
+// those a previous call still has scheduled.  Rather than let a test type
+// into a void, cost the line first and refuse one that could not be
+// delivered — callers type a line at a time and let the guest take it
+// (`pending`).
 //
 // The budget is per machine.  It was one constant sized for the 128-byte ADB
 // ring, which was harmless while type() could only reach an ADB Mac; the
@@ -230,15 +234,18 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
             return val_err("keyboard.type: no US-layout key types '%c' (0x%02x)", *p, (unsigned char)*p);
         cost += shift ? 4 : 2;
     }
+    int in_flight = scheduler_count_events(hi->sched, hi->ev_typed);
+    if (in_flight > 0)
+        cost += (size_t)in_flight * 2; // two bytes per transition, as costed above
     if (cost > (size_t)hi->budget)
-        return val_err("keyboard.type: %zu bytes of key events exceeds the %d this machine's keyboard queue can "
-                       "hold — type fewer characters per call",
+        return val_err("keyboard.type: %zu bytes of key events (with those still in flight) exceeds the %d this "
+                       "machine's keyboard queue can hold — type fewer characters per call, or wait for `pending`",
                        cost, hi->budget);
 
     // Pace the transitions in guest time, continuing after whatever a
     // previous call left in flight so a line typed in pieces still arrives
     // one transition at a time.  The queue is the record of that -- see
-    // scheduler_last_event_cycles -- rather than a shadow copy of it.
+    // scheduler_last_event_ns -- rather than a shadow copy of it.
     //
     // The first transition lands one spacing out, never "now": a zero delay
     // is not a schedulable event.
@@ -289,9 +296,9 @@ static const arg_decl_t keyboard_type_args[] = {
 };
 
 static const arg_decl_t keyboard_press_args[] = {
-    // VK_NONE: body accepts either a name string or a numeric ADB keycode.
+    // VK_ANY: body accepts either a name string or a numeric ADB keycode.
     {.name = "key",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_POLY,
      .doc = "Key name (\"return\"/\"esc\"/\"a\"/...) or ADB keycode int"},
 };
@@ -400,8 +407,9 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // Registered at construction, so a checkpoint taken with typing in flight
     // binds its saved events back to this callback (the event queue is
     // restored after the whole machine is built).
-    // The mouse trace (debug_mac.c) is this machine's too, for the same
-    // reason: a checkpoint with it running restores it.
+    // The mouse trace (debug_mac.c) is this machine's too, but a debugging
+    // aid, not machine state: it is registered unsaved, so a checkpoint
+    // leaves it out and a restored machine runs without it.
     if (hi->sched) {
         hi->ev_typed = scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
         hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
@@ -460,31 +468,38 @@ void host_input_log_mouse(host_input_t *hi, int action, int x, int y, const char
         log_event(&mouse_ev, hi->mouse, (unsigned)action, 0u, known ? px : 0, known ? py : 0, (int)known, m);
         return;
     }
-    // The pointer before the move.  Read only when the record is wanted (the
-    // guest's cursor is memory reads); an absolute move sets the host's
-    // position whether or not
-    int from_x = 0, from_y = 0;
-    bool from_known = log_event_on(&move_ev) && host_pointer(hi, &from_x, &from_y);
-    int to_x, to_y, dx, dy;
-    bool known;
-    if (relative) {
-        // A relative move carries a delta: where it goes is known only from
-        // where it starts
-        dx = x;
-        dy = y;
-        known = from_known || hi->mouse_known;
-        to_x = (from_known ? from_x : hi->mouse_x) + dx;
-        to_y = (from_known ? from_y : hi->mouse_y) + dy;
-    } else {
-        // An absolute one carries the position
-        to_x = x;
-        to_y = y;
-        known = true;
-        dx = from_known ? x - from_x : 0;
-        dy = from_known ? y - from_y : 0;
+    // The record: the pointer before the move (the guest's cursor where
+    // known -- memory reads, so only when the record is wanted), and after.
+    bool record = log_event_on(&move_ev);
+    int from_x = 0, from_y = 0, to_x = 0, to_y = 0, dx = 0, dy = 0;
+    bool known = false;
+    if (record) {
+        bool from_known = host_pointer(hi, &from_x, &from_y);
+        if (relative) {
+            dx = x;
+            dy = y;
+            known = from_known;
+            to_x = from_x + dx;
+            to_y = from_y + dy;
+        } else {
+            to_x = x;
+            to_y = y;
+            known = true;
+            dx = from_known ? x - from_x : 0;
+            dy = from_known ? y - from_y : 0;
+        }
     }
-    hi->mouse_known = known;
-    hi->mouse_x = known ? to_x : 0;
-    hi->mouse_y = known ? to_y : 0;
-    log_event(&move_ev, hi->mouse, known ? to_x : 0, known ? to_y : 0, dx, dy, (int)known, m);
+    // The host's own position follows its moves alone, whether or not the
+    // move is recorded: an absolute move sets it, a relative one moves it
+    // when it is known.
+    if (!relative) {
+        hi->mouse_x = x;
+        hi->mouse_y = y;
+        hi->mouse_known = true;
+    } else if (hi->mouse_known) {
+        hi->mouse_x += x;
+        hi->mouse_y += y;
+    }
+    if (record)
+        log_event(&move_ev, hi->mouse, known ? to_x : 0, known ? to_y : 0, dx, dy, (int)known, m);
 }

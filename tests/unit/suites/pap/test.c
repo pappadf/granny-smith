@@ -108,10 +108,17 @@ static atp_request_callbacks_t g_req_cb;
 static void *g_req_ctx;
 static int g_req_handle;
 static int g_close_requests;
+static int g_tickles;
+static int g_tickle_retry_limit;
+static int g_senddata_retry_limit;
 atp_request_handle_t *atp_request_submit(const atp_request_params_t *p, const atp_request_callbacks_t *cb, void *ctx) {
     if (p->user[1] == PAP_FUNC_CLOSE)
         g_close_requests++;
-    else {
+    else if (p->user[1] == PAP_FUNC_TICKLE) {
+        g_tickles++;
+        g_tickle_retry_limit = p->retry_limit;
+    } else {
+        g_senddata_retry_limit = p->retry_limit;
         g_req_cb = *cb;
         g_req_ctx = ctx;
     }
@@ -254,6 +261,7 @@ static void setup(void) {
     g_captures = 0;
     g_captured_len = 0;
     g_close_requests = 0;
+    g_tickles = 0;
     g_close_replies = 0;
     g_replies = 0;
     g_xo_forgets = 0;
@@ -294,6 +302,12 @@ TEST(a_job_reaches_the_capture_sink_whole) {
     ASSERT_EQ_INT(1, (int)(after->captures - before.captures));
     ASSERT_EQ_INT(26, (int)after->last_capture);
     ASSERT_EQ_INT(0, (int)(after->aborts - before.aborts));
+    // The printer tickles the workstation from the open on, without end, and
+    // its SendData is retried without end too (Inside AppleTalk 10-9): the
+    // connection timer, not a retry count, ends a session.
+    ASSERT_EQ_INT(1, g_tickles);
+    ASSERT_EQ_INT(-1, g_tickle_retry_limit);
+    ASSERT_EQ_INT(-1, g_senddata_retry_limit);
     struct stat st;
     ASSERT_TRUE(stat("/tmp/laserwriter-job-00001.ps", &st) != 0);
 }

@@ -22,7 +22,7 @@
 typedef struct monitor_catalog_entry {
     const char *id; // "13in_rgb"
     const char *label; // "13″ AppleColor High-Resolution RGB"
-    uint32_t width; // native geometry; 0 for a multiple-scan display or a TV
+    uint32_t width; // native geometry (a multiple-scan display or a TV: its default mode); 0 only for `none`
     uint32_t height;
     bool grays; // a monochrome display: depths read "grays", not "colors"
 } monitor_catalog_entry_t;

@@ -624,13 +624,12 @@ TEST(test_transparent_translation) {
     //   bits 31:24 = logical address base (0x00)
     //   bits 23:16 = logical address mask (0x00 = exact match on upper byte)
     //   bit 15 = enable (1)
-    //   bit 13 = R/W (0=match both)
+    //   R/W qualifier clear: match both directions
     //   bits 6:4 = FC base
     //   bits 2:0 = FC mask (7=match all)
     mmu->tt0 = (0x00u << 24) // base = 0x00
                | (0x00u << 16) // mask = 0x00 (exact match)
                | (1u << 15) // enable
-               | (0u << 13) // R/W = match both
                | (1u << 4) // FC base = 1
                | (7u << 0); // FC mask = 7 (match all FCs)
 
@@ -651,6 +650,77 @@ TEST(test_transparent_translation) {
     // PTEST should report transparent translation
     uint16_t mmusr = mmu_test_address(mmu, 0x00002000, false, true, NULL);
     ASSERT_TRUE((mmusr & MMUSR_T) != 0);
+
+    cleanup(mem, mmu);
+}
+
+// A device behind a translated page: the walk plants the physical page's
+// device descriptor, so later accesses dispatch from the table to the
+// physical device at its physical offset, with no walk; a TLB invalidation
+// clears the entry; a write-protected page keeps writes off the table.
+static int s_tdev_reads, s_tdev_writes;
+static uint32_t s_tdev_off;
+static uint8_t tdev_read8(void *ctx, uint32_t off) {
+    (void)ctx;
+    s_tdev_reads++;
+    s_tdev_off = off;
+    return (uint8_t)(0x40u + off);
+}
+static void tdev_write8(void *ctx, uint32_t off, uint8_t v) {
+    (void)ctx, (void)v;
+    s_tdev_writes++;
+    s_tdev_off = off;
+}
+static const memory_interface_t tdev_iface = {.read_uint8 = tdev_read8, .write_uint8 = tdev_write8};
+
+TEST(test_device_page_planted_by_the_walk) {
+    memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_add(mem, 0x50000000, 0x2000, "tdev", &tdev_iface, NULL);
+    memory_map_power_on(mem);
+    memory_populate_pages(mem, 0x40000000, 0x40080000);
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    mmu_state_t *mmu = test_pmmu(0, 0);
+    g_mmu = mmu;
+
+    // Two levels (TIA 8, TIB 12, 4 KB pages): logical $1000 -> the device's
+    // second page, physical $50001000.
+    uint32_t level_a = 0x10000, level_b = 0x11000;
+    store_be32(ram + level_a, level_b | DESC_DT_TABLE4);
+    store_be32(ram + level_b + 4, 0x50001000u | DESC_DT_PAGE);
+    mmu->tc = (1u << 31) | (12u << 20) | (8u << 12) | (12u << 8);
+    mmu->crp = ((uint64_t)DESC_DT_TABLE4 << 32) | level_a;
+    mmu->enabled = true;
+    mmu_invalidate_tlb(mmu);
+
+    s_tdev_reads = s_tdev_writes = 0;
+    ASSERT_EQ_INT((0x40 + 0x1010) & 0xFF, (int)memory_read_uint8(0x1010)); // offset $1010 in the device
+    ASSERT_EQ_INT(0x1010, (int)s_tdev_off); // the PHYSICAL offset
+    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_supervisor_read[1]));
+    ASSERT_TRUE(g_supervisor_write[1] == 0); // a read: the page is clean, M not yet set
+    (void)memory_read_uint8(0x1011);
+    ASSERT_EQ_INT(2, s_tdev_reads);
+
+    memory_write_uint8(0x1020, 7);
+    ASSERT_EQ_INT(1, s_tdev_writes);
+    ASSERT_EQ_INT(0x1020, (int)s_tdev_off);
+    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_supervisor_write[1]));
+
+    // A flush clears the device entries with the rest
+    mmu_invalidate_tlb(mmu);
+    ASSERT_TRUE(g_supervisor_read[1] == 0 && g_supervisor_write[1] == 0);
+
+    // Write-protected: reads come from the table, writes fault and never
+    // reach the device
+    store_be32(ram + level_b + 4, 0x50001000u | DESC_DT_PAGE | (1u << 2));
+    mmu_invalidate_tlb(mmu);
+    (void)memory_read_uint8(0x1010);
+    ASSERT_TRUE(MEM_ENTRY_IS_DEV(g_supervisor_read[1]));
+    s_tdev_writes = 0;
+    memory_write_uint8(0x1020, 7);
+    ASSERT_TRUE(g_bus_error_pending);
+    ASSERT_EQ_INT(0, s_tdev_writes);
+    ASSERT_TRUE(g_supervisor_write[1] == 0);
+    g_bus_error_pending = false;
 
     cleanup(mem, mmu);
 }
@@ -1079,6 +1149,13 @@ TEST(test_68851_psr_layout) {
     ASSERT_TRUE(!mmu_handle_fault(mmu, 0x02000000, false, true));
     ASSERT_TRUE((mmu->mmusr & MMUSR_I) != 0);
 
+    // The 68030's MMUSR has M at bit 9 (MC68030UM Figure 9-38), the 851's
+    // PSR position too; bit 4 is reserved zero there.
+    ASSERT_EQ_INT((int)MMUSR_M, 1 << 9);
+    uint16_t sr = mmu_test_address(mmu, 0x00000000, false, true, NULL);
+    ASSERT_TRUE((sr & (1u << 9)) != 0);
+    ASSERT_TRUE((sr & (1u << 4)) == 0);
+
     cleanup(mem, mmu);
 }
 
@@ -1134,6 +1211,7 @@ int main(void) {
     RUN(test_physical_read_bounds);
     RUN(test_translate_with_crp_leaves_crp_untouched);
     RUN(test_write_physical_is_all_or_nothing);
+    RUN(test_device_page_planted_by_the_walk);
     RUN(test_68851_psr_layout);
     RUN(test_68851_conditions_frames_and_model);
     printf("[PASS] All MMU tests passed\n");

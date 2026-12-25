@@ -110,8 +110,8 @@ scripts halve the wire spacing.
 ## 5. Front ends
 
 **Serial.** `connection = "serial-a"` / `"serial-b"` plugs the printer into
-an SCC channel as a port device (`scc_attach_port_device`, scc.md "The far
-end of a port"). The SCC hands each asynchronous byte over inside the
+an SCC channel as the port's peer: the printer offers an `scc_port_peer_t`
+(`iw_printer_port_peer()`; the interface is in `src/core/peripherals/scc.h`). The SCC hands each asynchronous byte over inside the
 guest's write to WR8; the printer only queues it and interprets the queue
 from a scheduler event 1 ms of guest time later. The printer's DTR drives the
 port's ready line: on the Lisa the machine wires Serial A's /SYNC itself; on
@@ -185,8 +185,11 @@ MacRoman characters, MacRoman-encodable. The shared rename helper
 A job starts with the first byte after idle. It ends after `idle_timeout_ms`
 (default 5000) of guest time with no serial input — drivers rarely end with a
 form feed — at the PAP EOF, on `eject()`, or when the connection changes.
-A run of 16 CANs at the start of a line on a job that has printed starts a new
-job (the Office System opens every job that way). A job that put nothing on
+A run of 16 CANs on a job that has printed starts a new job (the Office
+System opens every job that way). A CAN counts only when the interpreter
+takes it as a command: inside `ESC G` graphics data or a command's
+arguments it is data, so a ruled line of `0x18` columns does not split a
+job. A job that put nothing on
 paper (the Macintosh driver's lone `ESC ?`) makes no document and gives its
 number to the next job. The interpreter's settings persist from job to job,
 as a printer keeps them until reset.
@@ -264,7 +267,8 @@ from the defaults.
 
 The printer is an object the build engine makes (`machine.printer`, emitted by
 `machine_serial_children`), and its checkpoint block is: its settings and job state, the interpreter state as one block,
-the sheet in progress (planes deflated), the document so far (the PDF
+the sheet in progress (its planes run-length coded with GSRLE, which is
+much faster than deflate at every checkpoint taken mid-job), the document so far (the PDF
 writer's buffer), the input queue and the capture. Its scheduler events
 (`process`, `idle`, `reply`, whose source is the printer's path) are
 registered at construction, so the scheduler's saved queue binds to them on

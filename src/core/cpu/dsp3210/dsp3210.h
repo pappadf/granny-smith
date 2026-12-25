@@ -124,8 +124,9 @@ enum {
 typedef uint32_t (*dsp3210_read_fn)(void *ctx, uint32_t addr, int size, int *fault);
 typedef void (*dsp3210_write_fn)(void *ctx, uint32_t addr, uint32_t val, int size, int *fault);
 
-// BIO output transition: `old_pins`/`new_pins` are the driven pin levels
-// (output register ANDed with the bioc direction mask).  The AV glue latches
+// BIO output transition: `old_pins`/`new_pins` are the output register's
+// levels, reported regardless of the bioc direction mask (bio_pins: the
+// kernel toggles BIO0 per message without programming bioc).  The AV glue latches
 // PSC L5 bit 0 on any BIO0 transition — the RTM's per-message doorbell.
 typedef void (*dsp3210_bio_fn)(void *ctx, uint8_t old_pins, uint8_t new_pins);
 
@@ -146,10 +147,16 @@ struct dsp3210;
 // Every DAU operation is carried out on these integers: the multiplier is
 // an exact 25x25-bit integer multiply, the adder aligns and truncates
 // exactly as the hardware does, and only `round` rounds.
+// The two pad fields are explicit and always zero: accumulators are copied
+// by value into the checkpointed state, and implicit tail padding would
+// carry indeterminate bytes into the saved blob.
 typedef struct {
     int64_t m; // mantissa+guard incl. implicit bit, 31 frac bits
     int16_t e; // biased exponent; 0 means the value is zero
+    int16_t pad16; // always zero (see above)
+    int32_t pad32; // always zero
 } dsp3210_acc;
+_Static_assert(sizeof(dsp3210_acc) == 16, "dsp3210_acc must have no implicit padding");
 
 // Accumulator <-> host double, for tests and diagnostics only.
 double dsp3210_acc_double(dsp3210_acc a);
@@ -217,6 +224,7 @@ typedef struct dsp3210 {
     struct {
         uint32_t addr, old;
         uint8_t size;
+        uint8_t pad[7]; // always zero: no indeterminate bytes in the saved blob
         uint64_t ic;
     } da_wr[4];
     uint32_t da_wr_n;
@@ -289,6 +297,12 @@ typedef struct dsp3210 {
     void *hook_ctx;
     dsp3210_bio_fn bio_fn; // BIO output-transition callback (may be NULL)
     void *bio_ctx;
+    // The prefetched word may stand in for the next fetch: set where the
+    // prefetch is captured, cleared when dsp3210_step or dsp3210_run
+    // returns.  Between bursts the host can write DSP memory over a whole
+    // quantum, far wider than silicon's one-instruction prefetch, so a word
+    // is never reused across them (and never needs saving).
+    int prefetch_fresh;
 } dsp3210_t;
 
 // Checkpoint boundary: everything before `mem` is plain data.

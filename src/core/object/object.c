@@ -67,27 +67,35 @@ struct object {
     void *params;
     char *owned_name;
     // The logger's per-object state (log.h): its source id and the epoch the
-    // id was given in, and the instance filter's mark (log.filter)
+    // id was given in, and the instance filter's mark (log.filter): the
+    // filter generation it was marked in, 0 never
     uint32_t log_slot[2];
-    bool log_mark;
+    uint32_t log_mark;
 };
 
 // Monotonic counter handed out at each object_attach, giving attached
 // children a stable insertion order independent of the head-push storage.
 // Used as the tiebreak in object_each_attached_ordered.
 static int g_attach_seq = 0;
+// Bumped by every change to the tree's shape (attach, detach, delete, a
+// class or name change, a logical parent): object_tree_generation.
+static uint64_t g_tree_gen;
+
+uint64_t object_tree_generation(void) {
+    return g_tree_gen;
+}
 
 uint32_t *object_log_slot(struct object *o) {
     return o ? o->log_slot : NULL;
 }
 
-bool object_log_marked(const struct object *o) {
-    return o && o->log_mark;
+uint32_t object_log_mark(const struct object *o) {
+    return o ? o->log_mark : 0;
 }
 
-void object_set_log_mark(struct object *o, bool on) {
+void object_set_log_mark(struct object *o, uint32_t generation) {
     if (o)
-        o->log_mark = on;
+        o->log_mark = generation;
 }
 
 struct object *object_get_meta(struct object *o) {
@@ -168,19 +176,50 @@ void object_root_reset(void) {
 // A failure prints and continues rather than refusing the object: the node
 // staying absent is the quiet failure this is here to end.  Stripped entirely
 // under GS_FAST -- the shipping build trusts what the debug build proved.
-#define OBJ_VALIDATED_CACHE 192
-static const class_desc_t *g_validated[OBJ_VALIDATED_CACHE];
-static size_t g_validated_count;
+// The validated descriptors: an open-addressing set keyed by address,
+// grown by doubling at half full.  The tree declares over 200 classes and
+// collections make more at run time, so a fixed array (192 once) filled up in
+// a session that boots several models, after which every object_new of an
+// uncached class re-validated it (and re-printed its error).
+static const class_desc_t **g_validated;
+static size_t g_validated_cap, g_validated_count;
 
-static void validate_class_once(const class_desc_t *cls) {
-    for (size_t i = 0; i < g_validated_count; i++)
-        if (g_validated[i] == cls)
+// Slot of `cls` in a table of `cap` (a power of two): its own, or the empty
+// one where it would go
+static size_t validated_slot(const class_desc_t **tab, size_t cap, const class_desc_t *cls) {
+    size_t i = ((uintptr_t)cls >> 4) * 0x9E3779B97F4A7C15ull & (cap - 1);
+    while (tab[i] && tab[i] != cls)
+        i = (i + 1) & (cap - 1);
+    return i;
+}
+
+// Remember `cls` as validated; quietly does nothing when memory runs out
+// (the class is then validated again next time, as before)
+static void validated_add(const class_desc_t *cls) {
+    if (2 * (g_validated_count + 1) > g_validated_cap) {
+        size_t ncap = g_validated_cap ? 2 * g_validated_cap : 512;
+        const class_desc_t **ntab = (const class_desc_t **)calloc(ncap, sizeof(*ntab));
+        if (!ntab)
             return;
+        for (size_t i = 0; i < g_validated_cap; i++)
+            if (g_validated[i])
+                ntab[validated_slot(ntab, ncap, g_validated[i])] = g_validated[i];
+        free(g_validated);
+        g_validated = ntab;
+        g_validated_cap = ncap;
+    }
+    g_validated[validated_slot(g_validated, g_validated_cap, cls)] = cls;
+    g_validated_count++;
+}
+
+// Validate `cls` the first time an object of it is made
+static void validate_class_once(const class_desc_t *cls) {
+    if (g_validated_cap && g_validated[validated_slot(g_validated, g_validated_cap, cls)] == cls)
+        return;
     char err[200];
     if (object_validate_class(cls, err, sizeof(err)) != STATUS_OK)
         fprintf(stderr, "object: class '%s' invalid: %s\n", cls->name ? cls->name : "(unnamed)", err);
-    if (g_validated_count < OBJ_VALIDATED_CACHE)
-        g_validated[g_validated_count++] = cls;
+    validated_add(cls);
 }
 #endif
 
@@ -202,8 +241,10 @@ struct object *object_new(const class_desc_t *cls, void *instance_data, const ch
 }
 
 void object_set_class(struct object *o, const class_desc_t *cls) {
-    if (o && cls)
+    if (o && cls) {
         o->cls = cls;
+        g_tree_gen++;
+    }
 }
 
 void object_set_owned_elsewhere(struct object *o) {
@@ -216,13 +257,16 @@ bool object_owned_elsewhere(const struct object *o) {
 }
 
 void object_set_name(struct object *o, const char *name) {
-    if (o && name)
+    if (o && name) {
         o->name = name;
+        g_tree_gen++;
+    }
 }
 
 void object_delete(struct object *o) {
     if (!o)
         return;
+    g_tree_gen++;
     // Fire invalidators before tearing down — listeners must drop their
     // cached node_t while the object is still inspectable, but they
     // must not dereference it after this returns.
@@ -385,11 +429,13 @@ void object_attach(struct object *parent, struct object *child) {
     // Stamp a monotonic sequence so ordered iteration has a stable tiebreak
     // even though storage is head-push (LIFO).
     child->attach_seq = ++g_attach_seq;
+    g_tree_gen++;
 }
 
 void object_detach(struct object *child) {
     if (!child || !child->parent)
         return;
+    g_tree_gen++;
     struct object *parent = child->parent;
     struct object **link = &parent->first_child;
     while (*link && *link != child)
@@ -452,6 +498,7 @@ static void logical_parent_gone(void *ud) {
 
 void object_set_logical_parent(struct object *obj, struct object *parent, const char *name, int index,
                                const char *key) {
+    g_tree_gen++;
     if (!obj)
         return;
     // Replace any previous link, including its registration on the old parent.
@@ -906,6 +953,14 @@ status_t object_validate_class(const class_desc_t *cls, char *err_buf, size_t er
                                  p->name ? p->name : "?");
                     return STATUS_E_INVAL;
                 }
+                // "Any kind" is VK_ANY; VK_NONE on an argument slot reads as
+                // "takes nothing" to every client (meta.members, help)
+                if (p->kind == VK_NONE) {
+                    if (err_buf && err_size)
+                        snprintf(err_buf, err_size, "%s.%s: arg '%s' is VK_NONE (use VK_ANY for any kind)", cls->name,
+                                 m->name, p->name ? p->name : "?");
+                    return STATUS_E_INVAL;
+                }
                 if (p->default_value && !is_opt) {
                     if (err_buf && err_size)
                         snprintf(err_buf, err_size, "%s.%s: arg '%s' has default but is not optional", cls->name,
@@ -1014,8 +1069,8 @@ void object_member_doc_gaps(const member_t *m, object_doc_gap_fn report, void *u
         const arg_decl_t *a = &m->method.args[k];
         if (basic && (!a->doc || !*a->doc))
             report(m, a, "argument has no doc", ud);
-        if ((a->kind == VK_ANY || a->kind == VK_NONE) && !(a->validation_flags & OBJ_ARG_POLY))
-            report(m, a, "untyped argument (VK_ANY/VK_NONE) without OBJ_ARG_POLY", ud);
+        if (a->kind == VK_ANY && !(a->validation_flags & OBJ_ARG_POLY))
+            report(m, a, "untyped argument (VK_ANY) without OBJ_ARG_POLY", ud);
     }
     if (m->method.result == VK_ANY && !m->method.result_doc)
         report(m, NULL, "VK_ANY result without result_doc", ud);
@@ -1956,8 +2011,9 @@ static validate_status_t validate_slot(const typed_slot_t *s, const value_t *in,
     if ((s->flags & OBJ_ARG_NONE_OK) && in->kind == VK_NONE)
         return VALIDATE_OK;
 
-    // VK_ANY — and VK_NONE, its historical spelling on an argument slot —
-    // is the "accept any kind" sentinel: the body sees the value as-is
+    // VK_ANY (and VK_NONE on an attribute, whose type has no VK_ANY: an
+    // attribute that takes several kinds, rtc.time) is the "accept any
+    // kind" sentinel: the body sees the value as-is
     // and does its own discrimination. Used today for slots that
     // legitimately accept multiple kinds (e.g. files.create's size
     // arg, which takes either a string label or an integer count).
@@ -2060,7 +2116,27 @@ static validate_status_t validate_slot(const typed_slot_t *s, const value_t *in,
         // Kinds match — secondary checks.
         if (s->kind == VK_ENUM && s->enum_values) {
             size_t n_table = enum_table_len(s->enum_values);
-            if (out->enm.idx < 0 || (size_t)out->enm.idx >= n_table) {
+            if (in->enm.table && in->enm.table != s->enum_values) {
+                // An enum built against another table (another member's
+                // value passed on): its index means nothing here, its name
+                // does -- re-index it by name, or refuse it
+                const char *name =
+                    (in->enm.idx >= 0 && (size_t)in->enm.idx < in->enm.n_table) ? in->enm.table[in->enm.idx] : NULL;
+                int idx = -1;
+                for (size_t i = 0; name && i < n_table; i++)
+                    if (strcmp(s->enum_values[i], name) == 0)
+                        idx = (int)i;
+                if (idx < 0) {
+                    char list_buf[100];
+                    format_enum_list(list_buf, sizeof(list_buf), s->enum_values);
+                    snprintf(err_buf, err_size, "must be one of %s, got '%.20s'", list_buf, name ? name : "?");
+                    return VALIDATE_ERR;
+                }
+                *out = (value_t){
+                    .kind = VK_ENUM, .enm = {.idx = idx, .table = s->enum_values, .n_table = n_table}
+                };
+                rewrote = true;
+            } else if (out->enm.idx < 0 || (size_t)out->enm.idx >= n_table) {
                 snprintf(err_buf, err_size, "enum index %d out of range", out->enm.idx);
                 return VALIDATE_ERR;
             }
@@ -2231,8 +2307,8 @@ static value_t node_validate_args(struct object *obj, const member_t *m, int in_
         const arg_decl_t *rest = &args[nargs - 1];
         typed_slot_t s;
         slot_from_arg(&s, rest);
-        // A VK_ANY / VK_NONE rest slot accepts any kind without coercion.
-        bool accept_any = (rest->kind == VK_NONE || rest->kind == VK_ANY);
+        // A VK_ANY rest slot accepts any kind without coercion.
+        bool accept_any = (rest->kind == VK_ANY);
         for (int i = fixed_n; i < in_argc; i++) {
             char err[160];
             value_t out_v;
@@ -2291,9 +2367,9 @@ static void assert_return_matches(const typed_slot_t *slot, const value_t *out, 
     if (out->kind == VK_ERROR)
         return;
     // VK_ANY declares a polymorphic result; VK_NONE reaches here only from
-    // an argument-shaped slot, where it is the same "any kind" sentinel
-    // (node_call handles a VK_NONE *result* slot itself — there it means
-    // "returns nothing"). Either way there is nothing to check.
+    // an attribute typed "any kind" (rtc.time) (node_call handles a VK_NONE
+    // *result* slot itself — there it means "returns nothing"). Either way
+    // there is nothing to check.
     if (slot->kind == VK_ANY || slot->kind == VK_NONE)
         return;
     // An unset OBJ_ARG_NONE_OK slot answers `none`
@@ -2330,7 +2406,15 @@ value_t object_attr_get(struct object *o, const member_t *m) {
     return v;
 }
 
-static value_t node_get_here(node_t n) {
+// === Gateways ==================================================================
+//
+// node_get / node_set / node_call are the only way to reach guest state.
+// Everything that calls them runs on the emulator thread -- a script's
+// task included (job/job.h) -- so they are direct calls.
+
+// Read what node n names: an attribute's value, a child's object, or the
+// object itself
+value_t node_get(node_t n) {
     if (!node_valid(n))
         return val_err("invalid node");
     if (!n.member)
@@ -2382,7 +2466,8 @@ static value_t node_get_here(node_t n) {
     return val_err("unknown member kind");
 }
 
-static value_t node_set_here(node_t n, value_t v) {
+// Write attribute n (takes ownership of v)
+value_t node_set(node_t n, value_t v) {
     if (!node_valid(n)) {
         value_free(&v);
         return val_err("invalid node");
@@ -2407,7 +2492,8 @@ static value_t node_set_here(node_t n, value_t v) {
     return out;
 }
 
-static value_t node_call_here(node_t n, int argc, const value_t *argv) {
+// Call method n with positional arguments, validated against its declaration
+value_t node_call(node_t n, int argc, const value_t *argv) {
     if (!node_valid(n))
         return val_err("invalid node");
     if (!n.member || n.member->kind != MK_METHOD)
@@ -2437,24 +2523,6 @@ static value_t node_call_here(node_t n, int argc, const value_t *argv) {
     }
 #endif
     return out;
-}
-
-// === Gateways ==================================================================
-//
-// node_get / node_set / node_call are the only way to reach guest state.
-// Everything that calls them runs on the emulator thread -- a script's
-// task included (job/job.h) -- so they are direct calls.
-
-value_t node_get(node_t n) {
-    return node_get_here(n);
-}
-
-value_t node_set(node_t n, value_t v) {
-    return node_set_here(n, v);
-}
-
-value_t node_call(node_t n, int argc, const value_t *argv) {
-    return node_call_here(n, argc, argv);
 }
 
 // Append the method's declared fixed-argument names to buf as a
@@ -2557,9 +2625,12 @@ value_t node_bind_args(node_t n, int pos_argc, const value_t *pos_argv, int name
 
 // === The lifecycle over a tree =================================================
 
+// One life-cycle pass over a tree: which hook (power_on or reset), and how
+// an object's life is found
 struct life_walk {
     object_life_resolve_fn resolve;
     void *ctx;
+    bool power_on; // the power_on hook, else reset
 };
 
 // The life of `o` the walk calls, and its argument.
@@ -2570,58 +2641,45 @@ static const object_life_t *walk_life(const struct life_walk *w, struct object *
     return o->cls ? o->cls->life : NULL;
 }
 
-static void power_on_walk(struct object *root, const struct life_walk *w);
+static void life_walk_tree(struct object *root, const struct life_walk *w);
 
-// Power one object on, then its attached children in attach order.
-static void power_on_visit(struct object *parent, struct object *child, void *ud) {
+// Walk one attached child (object_each_attached_ordered's callback)
+static void life_walk_visit(struct object *parent, struct object *child, void *ud) {
     (void)parent;
-    power_on_walk(child, ud);
+    life_walk_tree(child, ud);
 }
 
-static void power_on_walk(struct object *root, const struct life_walk *w) {
-    if (!root)
-        return;
-    void *self = NULL;
-    const object_life_t *life = walk_life(w, root, &self);
-    if (life && life->power_on && self)
-        life->power_on(self);
-    object_each_attached_ordered(root, power_on_visit, (void *)w);
-}
-
-void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
-    struct life_walk w = {.resolve = resolve, .ctx = ctx};
-    power_on_walk(root, &w);
-}
-
-static void reset_walk(struct object *root, const struct life_walk *w);
-
-// Reset one object, then its attached children in attach order.
-static void reset_visit(struct object *parent, struct object *child, void *ud) {
-    (void)parent;
-    reset_walk(child, ud);
-}
-
-static void reset_walk(struct object *root, const struct life_walk *w) {
+// Call the walk's hook on `root`, then on the entries of its indexed
+// collections (machine.scsi[1], a PCI bridge's slots: they are on the net as
+// its attached children are, and what hangs beneath them too -- the Grand
+// Central under the TNT's pci_bridge[0], its Cuda and RTC), then on its
+// attached children in display order (object_each_attached_ordered).  One
+// walker for both hooks, so power_on reaches everything reset does.
+static void life_walk_tree(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
     const class_desc_t *cls = root->cls;
     void *self = NULL;
     const object_life_t *life = walk_life(w, root, &self);
-    if (life && life->reset && self)
-        life->reset(self);
-    // The entries of its indexed collections (machine.scsi[1]) are on the
-    // net as its attached children are
+    void (*hook)(void *) = !life ? NULL : w->power_on ? life->power_on : life->reset;
+    if (hook && self)
+        hook(self);
     for (size_t i = 0; cls && i < cls->n_members; i++) {
         const member_t *m = &cls->members[i];
         if (m->kind != MK_CHILD || !m->child.collection)
             continue;
         for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
-            reset_walk(object_entry_at(root, m, k), w);
+            life_walk_tree(object_entry_at(root, m, k), w);
     }
-    object_each_attached_ordered(root, reset_visit, (void *)w);
+    object_each_attached_ordered(root, life_walk_visit, (void *)w);
+}
+
+void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
+    struct life_walk w = {.resolve = resolve, .ctx = ctx, .power_on = true};
+    life_walk_tree(root, &w);
 }
 
 void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
-    struct life_walk w = {.resolve = resolve, .ctx = ctx};
-    reset_walk(root, &w);
+    struct life_walk w = {.resolve = resolve, .ctx = ctx, .power_on = false};
+    life_walk_tree(root, &w);
 }

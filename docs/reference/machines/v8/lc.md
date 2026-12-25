@@ -48,8 +48,8 @@ board with a 68030 and 4 MB soldered. What the 68020 changes:
   in main RAM; sound input through the DFAC [1] pp. 4, 17.
 - **Video**: the 12" RGB (512 × 384, up to 8 bpp with 256 KB of VRAM, 16 bpp
   with 512 KB), the 13" RGB and the 640 × 480 monochrome display (4 bpp with
-  256 KB, 8 bpp with 512 KB); no monitor selects the 512 × 384 timing
-  [1] p. 12.
+  256 KB, 8 bpp with 512 KB); with no monitor connected the 512 × 384 timing
+  is selected automatically [1] p. 12.
 
 > **TODO** — the remaining wiring (SWIM, the Combo's SCC and 5380).
 

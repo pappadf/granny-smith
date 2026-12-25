@@ -17,11 +17,13 @@
 #include "appletalk_internal.h"
 #include "laserwriter_transport.h"
 #include "log.h"
+#include "macroman.h"
 #include "scheduler.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if GS_PLATEN
 
@@ -55,8 +57,15 @@ LOG_EVENT_EX(lw_ev_job_end, atalk_printer, 3, "job_end", LOG_END,
 
 // How long an OPEN may stay unanswered: in the browser the interpreter
 // module is fetched on the first print job, so a first open waits for the
-// download.  Past this the job fails and the session aborts.
-#define LASERWRITER_OPEN_TIMEOUT_NS (120ull * 1000000000ull)
+// download.  Past this the job fails and the session aborts.  Host time:
+// what it waits for is host work, and guest time runs many times faster at
+// turbo speed (a few host seconds of downloading would have been enough).
+#define LASERWRITER_OPEN_TIMEOUT_MS 120000.0
+// A FEED or a FINISH answered by nobody -- a worker that stopped without
+// saying so -- fails the job after this much host time, so a detached job
+// cannot hold the printer busy for ever.  Generous: one feed is at most a
+// flow quantum, and a page that runs out the step budget takes seconds.
+#define LASERWRITER_REQUEST_TIMEOUT_MS 600000.0
 
 // What a successful exitserver writes among the job's replies (platen's
 // embedding guide): the one trace a job leaves of having made its changes
@@ -88,8 +97,14 @@ typedef struct {
     uint64_t bytes; // fed so far
     uint32_t span; // the job's log span (lw_ev_job_begin)
     bool ended_early; // a feed reported the job ended before its data did
-    double open_deadline_ns; // scheduler time by which OPENED must arrive
-    char title[LASERWRITER_TITLE_MAX + 1];
+    double deadline_ms; // host time by which the outstanding request must be answered
+    uint32_t feed_seq; // the sequence of the FEED outstanding
+    // A FAILED owed to the PAP layer, told from the next poll tick rather
+    // than from inside the call that failed (laserwriter_job.h)
+    bool fail_pending;
+    char fail_why[96];
+    char title[LASERWRITER_TITLE_MAX + 1]; // as the driver wrote it (MacRoman): the status text's
+    char title_utf8[LASERWRITER_TITLE_MAX + 1]; // the same, for logs, the sink and the page
     title_scan_state_t title_state;
     uint8_t title_window_len; // bytes of the "%%Title:" pattern matched so far
     byteq_t output; // program output not yet read by the PAP layer
@@ -124,6 +139,13 @@ static void lw_poll_cb(void *source, uint64_t data);
 // True while the transport owes an answer.
 static bool lw_outstanding(void) {
     return g_lw.state == JOB_OPENING || g_lw.state == JOB_FEEDING || g_lw.state == JOB_FINISHING;
+}
+
+// Host milliseconds (monotonic): the clock the interpreter's work runs on.
+static double lw_host_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
 // Tells the PAP layer.
@@ -234,14 +256,19 @@ static void lw_scan_title(const uint8_t *data, size_t len) {
         size_t n = strlen(g_lw.title);
         while (n > 0 && (g_lw.title[n - 1] == ' ' || g_lw.title[n - 1] == ')' || g_lw.title[n - 1] == '"'))
             g_lw.title[--n] = '\0';
-        LOG(2, "laserwriter: job %u title '%s'", (unsigned)g_lw.job_id, g_lw.title);
+        // The driver writes the comment in MacRoman: converted once, for
+        // everything that is not the Mac (the log, the sink, the page)
+        macroman_to_utf8((const uint8_t *)g_lw.title, n, g_lw.title_utf8, sizeof(g_lw.title_utf8));
+        LOG(2, "laserwriter: job %u title '%s'", (unsigned)g_lw.job_id, g_lw.title_utf8);
     }
 }
 
 // Forgets the job's per-job fields; output stays readable.
 static void lw_release(void) {
-    log_event_end(&lw_ev_job_end, atalk_printer_object(), g_lw.span, (unsigned)g_lw.job_id, (unsigned)g_lw.pages,
-                  (unsigned long long)g_lw.bytes, (const char *)g_lw.title, (const char *)g_lw.last_outcome);
+    // A job that failed before OPENED never logged its begin: no end either
+    if (g_lw.span)
+        log_event_end(&lw_ev_job_end, atalk_printer_object(), g_lw.span, (unsigned)g_lw.job_id, (unsigned)g_lw.pages,
+                      (unsigned long long)g_lw.bytes, (const char *)g_lw.title_utf8, (const char *)g_lw.last_outcome);
     g_lw.span = 0;
     g_lw.bytes = 0;
     lw_poll_disarm();
@@ -249,18 +276,23 @@ static void lw_release(void) {
     g_lw.pages = 0;
     g_lw.ended_early = false;
     g_lw.title[0] = '\0';
+    g_lw.title_utf8[0] = '\0';
     g_lw.title_state = TITLE_SEARCHING;
     g_lw.title_window_len = 0;
 }
 
-// The job is unusable: drop it and tell the PAP layer why.
+// The job is unusable: drop it, and tell the PAP layer why from the next
+// poll tick -- never from inside a begin, feed or finish call, which may be
+// what failed (laserwriter_job.h).
 static void lw_fail(const char *why) {
     uint32_t job_id = g_lw.job_id;
     LOG(1, "laserwriter: job %u failed: %s", (unsigned)job_id, why);
     laserwriter_transport_abandon(job_id);
     snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "failed: %s", why);
     lw_release();
-    lw_notify(LASERWRITER_EVENT_FAILED, why);
+    g_lw.fail_pending = true;
+    snprintf(g_lw.fail_why, sizeof(g_lw.fail_why), "%s", why);
+    lw_poll_arm();
 }
 
 // True when a transport answer names the job we hold.
@@ -277,13 +309,19 @@ static bool lw_is_ours(uint32_t job_id, const char *what) {
 static void lw_poll_cb(void *source, uint64_t data) {
     (void)source;
     (void)data;
+    if (g_lw.fail_pending) {
+        g_lw.fail_pending = false;
+        lw_notify(LASERWRITER_EVENT_FAILED, g_lw.fail_why);
+        return; // the job is gone; nothing is outstanding
+    }
     laserwriter_transport_poll();
-    if (g_lw.state == JOB_OPENING) {
-        scheduler_t *sched = atalk_scheduler();
-        if (sched && scheduler_time_ns(sched) >= g_lw.open_deadline_ns) {
-            lw_fail("the interpreter did not start");
-            return;
-        }
+    if (g_lw.fail_pending) {
+        lw_poll_arm(); // told on the next tick
+        return;
+    }
+    if (lw_outstanding() && lw_host_ms() >= g_lw.deadline_ms) {
+        lw_fail(g_lw.state == JOB_OPENING ? "the interpreter did not start" : "the interpreter stopped answering");
+        return;
     }
     if (lw_outstanding())
         lw_poll_arm();
@@ -327,9 +365,15 @@ static void lw_on_fed(uint32_t job_id, uint32_t sequence, laserwriter_feed_statu
                       const uint8_t *reply, size_t reply_len, const uint8_t *errors, size_t errors_len, bool truncated,
                       void *ctx) {
     (void)ctx;
-    (void)sequence;
     if (!lw_is_ours(job_id, "FED") || g_lw.state != JOB_FEEDING)
         return;
+    if (sequence != g_lw.feed_seq) {
+        // One feed is outstanding at a time, so this is a sequencing fault
+        LOG(1, "laserwriter: job %u: FED answers feed %u, %u is outstanding", (unsigned)job_id, (unsigned)sequence,
+            (unsigned)g_lw.feed_seq);
+        lw_fail("the interpreter answered another feed");
+        return;
+    }
     if (status == LASERWRITER_FEED_FAILED) {
         lw_fail("feed failed");
         return;
@@ -364,7 +408,7 @@ static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *r
                               .printer = "LaserWriter",
                               .slug = NULL, // its files carry no printer prefix
                               .job_id = job_id,
-                              .title = g_lw.title,
+                              .title = g_lw.title_utf8,
                               .pdf = res->pdf,
                               .pdf_len = res->pdf_len,
                               .pages = res->pages,
@@ -373,19 +417,22 @@ static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *r
     g_lw.last_pages = doc.pages;
     g_lw.pages = doc.pages;
     if (res->outcome == LASERWRITER_OUTCOME_FAILED) {
-        // The document could not be closed or the job is poisoned: nothing to keep
-        LOG(1, "laserwriter: job %u finish failed: %s", (unsigned)job_id, error_name);
-        snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "failed: %s", error_name);
+        // The document could not be closed or the worker is gone: the job
+        // failed (FAILED, not FINISHED -- PAP must not count it as printed)
+        char why[96];
+        snprintf(why, sizeof why, "the finish failed%s%s", error_name[0] ? ": " : "", error_name);
+        lw_fail(why);
+        return;
     } else if (budget_exceeded) {
-        LOG(1, "laserwriter: job %u '%s' stopped by the execution budget after %u pages", (unsigned)job_id, g_lw.title,
-            (unsigned)doc.pages);
+        LOG(1, "laserwriter: job %u '%s' stopped by the execution budget after %u pages", (unsigned)job_id,
+            g_lw.title_utf8, (unsigned)doc.pages);
         snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "budget");
     } else if (!doc.ok) {
-        LOG(1, "laserwriter: job %u '%s' error: %s in %s (%u pages kept)", (unsigned)job_id, g_lw.title, error_name,
-            offending, (unsigned)doc.pages);
+        LOG(1, "laserwriter: job %u '%s' error: %s in %s (%u pages kept)", (unsigned)job_id, g_lw.title_utf8,
+            error_name, offending, (unsigned)doc.pages);
         snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "error: %s in %s", error_name, offending);
     } else {
-        LOG(2, "laserwriter: job %u '%s' complete: %u pages, %zu bytes", (unsigned)job_id, g_lw.title,
+        LOG(2, "laserwriter: job %u '%s' complete: %u pages, %zu bytes", (unsigned)job_id, g_lw.title_utf8,
             (unsigned)doc.pages, doc.pdf_len);
         snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "ok");
     }
@@ -393,7 +440,7 @@ static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *r
     // a LaserWriter prints nothing for it.  An error keeps its document.
     // The ring transport has no bytes here (the worker posted the PDF to
     // the page); the count still moves.
-    if (res->outcome != LASERWRITER_OUTCOME_FAILED && (doc.pages > 0 || !doc.ok)) {
+    if (doc.pages > 0 || !doc.ok) {
         g_lw.documents++;
         if (doc.pdf) {
             // What went wrong, for the sink's report: last_outcome's words
@@ -453,8 +500,10 @@ bool laserwriter_job_begin(uint32_t job_id) {
     cfg.compress = true;
     cfg.embed_all_fonts = false; // the driver downloads what it needs; resident faces stay references
     cfg.step_budget = LASERWRITER_STEP_BUDGET;
+    g_lw.fail_pending = false; // an old job's failure is no news to a new one
     g_lw.job_id = job_id;
     g_lw.title[0] = '\0';
+    g_lw.title_utf8[0] = '\0';
     g_lw.title_state = TITLE_SEARCHING;
     g_lw.title_window_len = 0;
     g_lw.pages = 0;
@@ -467,8 +516,7 @@ bool laserwriter_job_begin(uint32_t job_id) {
         return false;
     }
     g_lw.state = JOB_OPENING;
-    scheduler_t *sched = atalk_scheduler();
-    g_lw.open_deadline_ns = (sched ? scheduler_time_ns(sched) : 0.0) + (double)LASERWRITER_OPEN_TIMEOUT_NS;
+    g_lw.deadline_ms = lw_host_ms() + LASERWRITER_OPEN_TIMEOUT_MS;
     lw_poll_arm();
     LOG(2, "laserwriter: job %u opening", (unsigned)job_id);
     return true;
@@ -499,6 +547,8 @@ bool laserwriter_job_feed(uint32_t sequence, const uint8_t *data, size_t len) {
         return false;
     }
     g_lw.state = JOB_FEEDING;
+    g_lw.feed_seq = sequence;
+    g_lw.deadline_ms = lw_host_ms() + LASERWRITER_REQUEST_TIMEOUT_MS;
     lw_poll_arm();
     return true;
 }
@@ -517,11 +567,12 @@ bool laserwriter_job_finish(void) {
         LOG(1, "laserwriter: job %u: finish while not ready (state %d)", (unsigned)g_lw.job_id, (int)g_lw.state);
         return false;
     }
-    if (!laserwriter_transport_finish(g_lw.job_id, g_lw.title)) {
+    if (!laserwriter_transport_finish(g_lw.job_id, g_lw.title_utf8)) {
         lw_fail("the transport refused the finish");
         return false;
     }
     g_lw.state = JOB_FINISHING;
+    g_lw.deadline_ms = lw_host_ms() + LASERWRITER_REQUEST_TIMEOUT_MS;
     lw_poll_arm();
     return true;
 }
@@ -529,7 +580,7 @@ bool laserwriter_job_finish(void) {
 void laserwriter_job_abort(void) {
     if (g_lw.state == JOB_IDLE)
         return;
-    LOG(2, "laserwriter: job %u '%s' abandoned mid-job", (unsigned)g_lw.job_id, g_lw.title);
+    LOG(2, "laserwriter: job %u '%s' abandoned mid-job", (unsigned)g_lw.job_id, g_lw.title_utf8);
     snprintf(g_lw.last_outcome, sizeof(g_lw.last_outcome), "abandoned");
     laserwriter_transport_abandon(g_lw.job_id);
     lw_release();

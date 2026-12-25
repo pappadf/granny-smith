@@ -49,6 +49,7 @@
 #define REG_ORA_NH 15
 #define REG_T1C_L  4
 #define REG_T1C_H  5
+#define REG_T1L_H  7
 #define REG_T2C_L  8
 #define REG_T2C_H  9
 #define REG_ACR    11
@@ -77,6 +78,7 @@
 static uint64_t s_cycles;
 static event_callback_t s_armed_cb;
 static void *s_armed_src;
+static uint64_t s_armed_cycles; // the delay of the most recent arm
 
 sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name,
                                        event_callback_t callback) {
@@ -99,6 +101,7 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     (void)cycles;
     s_armed_cb = callback;
     s_armed_src = source;
+    s_armed_cycles = cycles;
     return NULL;
 }
 void remove_event(scheduler_t *sch, sched_event_t ev_) {
@@ -532,6 +535,31 @@ TEST(test_timer_armed_at_cycle_zero_still_counts) {
     via_delete(via);
 }
 
+// W65C22 Figures 2-3/2-4: a one-shot flag N + 1.5 cycles after the T1C-H
+// write, a free-run period of N + 2, the counter reading $FFFF for one cycle
+// between 0 and the reload.  VIA clock = CPU / 10 here.
+TEST(test_t1_timing_n_plus_1_5_and_n_plus_2) {
+    via_t *via = via_init(NULL, 10, "via_timing");
+    ASSERT_TRUE(via != NULL);
+    s_cycles = 1000;
+    wr(via, REG_ACR, 0x40); // free-run
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00); // N = 16
+    ASSERT_EQ_INT((int)s_armed_cycles, (16 * 10) + 15); // N + 1.5 cycles
+    // Half a cycle after the write the counter reads N, one cycle later N-1
+    s_cycles = 1005;
+    ASSERT_EQ_INT(via_timer_counter(via, 0), 16);
+    s_cycles = 1015;
+    ASSERT_EQ_INT(via_timer_counter(via, 0), 15);
+    s_cycles = 1000 + 175; // the time-out
+    fire_armed();
+    ASSERT_EQ_INT((int)s_armed_cycles, (16 * 10) + 20); // N + 2 cycles
+    ASSERT_EQ_INT(via_timer_counter(via, 0), 0xFFFF);
+    s_cycles += 10;
+    ASSERT_EQ_INT(via_timer_counter(via, 0), 16);
+    via_delete(via);
+}
+
 // Loading T2 in pulse-counting mode (ACR bit 5) holds the loaded count: pulse
 // counting is not modelled, and an arm left over from interval mode must not
 // keep the counter decrementing from its old start point.
@@ -660,6 +688,43 @@ TEST(test_t1_pb7_free_run_toggles) {
         ASSERT_EQ_INT(i, s_pb_calls);
         ASSERT_EQ_INT((i & 1) ? 0x80 : 0x00, s_pb_last);
     }
+    via_delete(via);
+}
+
+// ORB bit 7 is its own latch: with the timer on PB7 an ORB write does not
+// move the pin, and clearing ACR bit 7 hands the pin back to ORB bit 7.
+TEST(test_t1_pb7_keeps_orb7_separate) {
+    via_t *via = make_via(CA2_INPUT_NEG);
+    wr(via, REG_DDRB, 0x80);
+    wr(via, REG_ORB, 0x80); // ORB7 high
+    wr(via, REG_ACR, 0x80); // one-shot, PB7 output (timer level low)
+    ASSERT_EQ_INT(0x00, s_pb_last);
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00);
+    wr(via, REG_ORB, 0x00); // does not reach the pin while the timer owns it
+    s_cycles += 0x11;
+    fire_armed(); // timeout: PB7 high
+    ASSERT_EQ_INT(0x80, s_pb_last);
+    ASSERT_EQ_INT(0x80, rd(via, REG_ORB) & 0x80);
+    wr(via, REG_ORB, 0x80);
+    wr(via, REG_ACR, 0x00); // pin back to ORB7
+    ASSERT_EQ_INT(0x80, s_pb_last);
+    wr(via, REG_ORB, 0x00);
+    ASSERT_EQ_INT(0x00, s_pb_last);
+    via_delete(via);
+}
+
+// R6522 "Timer 1 Free-Run Mode": writing T1L-H clears the T1 flag.
+TEST(test_t1l_h_write_clears_t1_flag) {
+    via_t *via = make_via(CA2_INPUT_NEG);
+    wr(via, REG_ACR, 0x40);
+    wr(via, REG_T1C_L, 0x10);
+    wr(via, REG_T1C_H, 0x00);
+    s_cycles += 0x11;
+    fire_armed();
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_T1) != 0);
+    wr(via, REG_T1L_H, 0x00);
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_T1) == 0);
     via_delete(via);
 }
 
@@ -816,6 +881,9 @@ int main(void) {
     RUN(test_t1_one_shot_does_not_refire);
     RUN(test_t1_pb7_one_shot_publishes_changes_only);
     RUN(test_t1_pb7_free_run_toggles);
+    RUN(test_t1_timing_n_plus_1_5_and_n_plus_2);
+    RUN(test_t1_pb7_keeps_orb7_separate);
+    RUN(test_t1l_h_write_clears_t1_flag);
     RUN(test_t1_free_run_rearms);
     RUN(test_peek_reports_without_clearing);
     RUN(test_register_select_is_four_bits);

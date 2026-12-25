@@ -29,7 +29,6 @@
 
 // === Forward declarations ===
 struct object;
-typedef struct scheduler scheduler_t;
 
 typedef struct adsp_stack adsp_stack_t;
 typedef struct adsp_conn adsp_conn_t;
@@ -110,6 +109,9 @@ typedef struct {
     void (*on_attention)(void *ctx, adsp_conn_t *c, uint16_t code, const uint8_t *data, int len);
     // The connection end is gone; `reason` is a human-readable phrase.
     void (*on_close)(void *ctx, adsp_conn_t *c, const char *reason);
+    // The remote end acknowledged data: send space grew (adsp_send_space),
+    // and adsp_conn_unacked may have reached 0.
+    void (*on_acked)(void *ctx, adsp_conn_t *c);
 } adsp_client_t;
 
 // === Host interface =========================================================
@@ -188,8 +190,8 @@ uint16_t adsp_conn_recv_wdw(const adsp_conn_t *c);
 int adsp_conn_unacked(const adsp_conn_t *c);
 uint64_t adsp_conn_retransmits(const adsp_conn_t *c);
 
-// Slot walk for the object model: slots are stable for a connection's life.
-int adsp_conn_slot_max(const adsp_stack_t *s);
+// Slot walk for the object model (slots 0..ADSP_MAX_CONNECTIONS-1): slots are
+// stable for a connection's life.
 adsp_conn_t *adsp_conn_at(adsp_stack_t *s, int slot);
 
 // === Engine counters ========================================================

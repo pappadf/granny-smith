@@ -53,17 +53,18 @@
 | --- Ops (EmitOps <pfx>) -----------------------------------------------------
 	.macro	EmitOps pfx
 
-| HwInit: select the PRIMARY video buffer by driving VIA1 PA6 high
-| (DDR + output register + the shadow cells the real onboard vROM's
-| PrimaryInit pokes) — without this the machine displays the empty
-| alternate buffer.  VIA1 base from the low-memory global 0x1D4.
+| HwInit: select the PRIMARY video buffer by driving VIA1 PA6 high (DDRA
+| $600, ORA $1E00) -- without this the machine displays the empty alternate
+| buffer -- and leave the slot-$E vSync interrupt disabled until the driver
+| enables it: VIA1 PB6 (vSyncEnA, active low) an output driven high (DDRB
+| $400, ORB $0).  VIA1 base from the low-memory global 0x1D4.
 \pfx&HwInit:
 	move.l	a0,-(sp)
 	movea.l	0x1D4.w,a0
-	bset	#6,0x600(a0)
-	bset	#6,0x400(a0)
-	bset	#6,0x1E00(a0)
-	bset	#6,(a0)
+	bset	#6,0x600(a0)            | DDRA bit 6: PA6 (vPage2) an output
+	bset	#6,0x1E00(a0)           | ORA bit 6 = 1: primary page
+	bset	#6,0x400(a0)            | DDRB bit 6: PB6 (vSyncEnA) an output
+	bset	#6,(a0)                 | ORB bit 6 = 1: vSync interrupt disabled
 	movea.l	(sp)+,a0
 	rts
 
@@ -90,23 +91,19 @@
 	rts
 
 | SetPage: switch the displayed raster.  VIA1 PA6 high = primary, low =
-| alternate -- the same line HwInit drives at startup, including the
-| shadow cells the real onboard vROM's PrimaryInit pokes.  VIA1 base
-| from the low-memory global 0x1D4.
+| alternate -- the same line HwInit drives at startup.  Port B is not
+| touched: its bit 6 is the vSync interrupt enable, not part of the page
+| select.  VIA1 base from the low-memory global 0x1D4.
 \pfx&SetPage:
 	move.l	a0,-(sp)
 	movea.l	0x1D4.w,a0
-	bset	#6,0x600(a0)            | DDR: PA6 is an output either way
+	bset	#6,0x600(a0)            | DDRA: PA6 is an output either way
 	tst.w	pvPage(a5)
 	bne.s	8f
-	bset	#6,0x400(a0)
-	bset	#6,0x1E00(a0)
-	bset	#6,(a0)
+	bset	#6,0x1E00(a0)           | ORA bit 6 = 1: primary
 	bra.s	9f
 8:
-	bclr	#6,0x400(a0)
-	bclr	#6,0x1E00(a0)
-	bclr	#6,(a0)
+	bclr	#6,0x1E00(a0)           | ORA bit 6 = 0: alternate
 9:
 	movea.l	(sp)+,a0
 	rts
@@ -116,17 +113,41 @@
 	move.w	#0x80,d0
 	rts
 
-| SetDepth / ClutWrite / VBL ops: no hardware to program — the
-| framebuffer is fixed 1-bpp and the VBL rides the machine's VIA, not a
-| slot interrupt.
+| SetDepth / ClutWrite: no hardware to program -- the framebuffer is fixed
+| 1 bpp.
 \pfx&SetDepth:
 	rts
 \pfx&ClutWrite:
 	rts
+
+| The VBL ops.  The built-in video's vertical-sync interrupt is a slot-$E
+| request to VIA2, gated by VIA1 PB6 (vSyncEnA, active low) -- distinct
+| from the 60.15 Hz VBL on VIA1 CA1 (Guide to the Macintosh Family
+| Hardware 2nd ed., p. 211).  The Mac II-family ROM runs the cursor task
+| as a slot VBL task of the main screen, so without this interrupt the
+| cursor never follows the mouse.  VIA1 base from the low-memory global
+| 0x1D4.
+| VblEnable: PB6 an output driven low.
 \pfx&VblEnable:
+	move.l	a0,-(sp)
+	movea.l	0x1D4.w,a0
+	bset	#6,0x400(a0)            | DDRB bit 6: PB6 an output
+	bclr	#6,(a0)                 | ORB bit 6 = 0: vSync interrupt enabled
+	movea.l	(sp)+,a0
 	rts
+| VblDisable: PB6 driven high.
 \pfx&VblDisable:
+	move.l	a0,-(sp)
+	movea.l	0x1D4.w,a0
+	bset	#6,(a0)                 | ORB bit 6 = 1: vSync interrupt disabled
+	movea.l	(sp)+,a0
 	rts
+| VblAck: pulse PB6 high then low, which withdraws this frame's request.
 \pfx&VblAck:
+	move.l	a0,-(sp)
+	movea.l	0x1D4.w,a0
+	bset	#6,(a0)                 | withdraw the request
+	bclr	#6,(a0)                 | and re-enable for the next frame
+	movea.l	(sp)+,a0
 	rts
 	.endm

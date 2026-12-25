@@ -56,6 +56,32 @@ typedef struct io_job {
 static _Thread_local io_job_t *t_work;
 static pthread_cond_t g_cv_ack = PTHREAD_COND_INITIALIZER;
 
+// io_wait_ack's deadline is on the monotonic clock, so a wall-clock step
+// neither stretches nor cuts the wait: the condition variable is set to it
+// once, when the worker starts -- before any thread can wait on it or
+// signal it.  (macOS has no pthread_condattr_setclock; there the wait keeps
+// the wall clock.)
+#if defined(__APPLE__)
+#define ACK_CLOCK CLOCK_REALTIME
+static void ack_cond_init(void) {}
+#else
+#define ACK_CLOCK CLOCK_MONOTONIC
+static pthread_once_t g_ack_once = PTHREAD_ONCE_INIT;
+static void ack_cond_init_once(void) {
+    pthread_condattr_t a;
+    if (pthread_condattr_init(&a) != 0)
+        return;
+    if (pthread_condattr_setclock(&a, CLOCK_MONOTONIC) == 0) {
+        pthread_cond_destroy(&g_cv_ack);
+        pthread_cond_init(&g_cv_ack, &a);
+    }
+    pthread_condattr_destroy(&a);
+}
+static void ack_cond_init(void) {
+    pthread_once(&g_ack_once, ack_cond_init_once);
+}
+#endif
+
 static void io_run(work_queue_t *q, wq_item_t *item);
 
 // The worker: jobs waiting, the one running, and those finished whose done
@@ -146,6 +172,7 @@ static void io_run(work_queue_t *q, wq_item_t *item) {
 }
 
 bool io_worker_start(size_t stack_bytes) {
+    ack_cond_init();
     return wq_start(&g_wq, stack_bytes);
 }
 
@@ -272,11 +299,10 @@ int io_wait_ack(uint32_t tag, unsigned ms) {
         return -ETIMEDOUT;
     if (!g_wq.running || j != io_active())
         return -ETIMEDOUT; // inline: nobody can answer while we hold the thread
-    struct timeval now;
-    gettimeofday(&now, NULL);
     struct timespec until;
-    until.tv_sec = now.tv_sec + (time_t)(ms / 1000u);
-    until.tv_nsec = (long)now.tv_usec * 1000L + (long)(ms % 1000u) * 1000000L;
+    clock_gettime(ACK_CLOCK, &until);
+    until.tv_sec += (time_t)(ms / 1000u);
+    until.tv_nsec += (long)(ms % 1000u) * 1000000L;
     if (until.tv_nsec >= 1000000000L) {
         until.tv_sec++;
         until.tv_nsec -= 1000000000L;

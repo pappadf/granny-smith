@@ -331,7 +331,9 @@ TEST(test_receive_address_filter) {
     ASSERT_EQ_INT(mace_rx_pending(m), 64);
 }
 
-// ASTRPRCV strips the pad (by the 802.3 length) and the FCS.
+// ASTRPRCV strips the pad and the FCS of a frame whose 802.3 length field is
+// below 46; every other frame -- a length of 46 or more, an Ethernet II type
+// -- passes unmodified, FCS and all (data manual, "Automatic Pad Stripping").
 TEST(test_receive_strip) {
     mace_t *m = fresh();
     driver_init(m);
@@ -339,9 +341,35 @@ TEST(test_receive_strip) {
     uint8_t f[MACE_FRAME_MAX];
     int n = make_frame(f, k_mac, k_other, 20);
     f[12] = 0x00;
-    f[13] = 20; // an 802.3 length
+    f[13] = 20; // an 802.3 length below 46: padded on the wire
     ASSERT_TRUE(mace_wire_rx(m, f, n));
     ASSERT_EQ_INT(mace_rx_pending(m), 34);
+
+    m = fresh();
+    driver_init(m);
+    mace_write(m, MACE_RCVFC, 0x01);
+    n = make_frame(f, k_mac, k_other, 100);
+    f[12] = 0x00;
+    f[13] = 80; // a length of 46 or more (and shorter than the frame)
+    ASSERT_TRUE(mace_wire_rx(m, f, n));
+    ASSERT_EQ_INT(mace_rx_pending(m), n + 4);
+
+    m = fresh();
+    driver_init(m);
+    mace_write(m, MACE_RCVFC, 0x01);
+    n = make_frame(f, k_mac, k_other, 100);
+    f[12] = 0x80;
+    f[13] = 0x9B; // an Ethernet II type (AppleTalk)
+    ASSERT_TRUE(mace_wire_rx(m, f, n));
+    ASSERT_EQ_INT(mace_rx_pending(m), n + 4);
+}
+
+// PHYCC's LNKFL (bit 7) is a status bit: a write does not change it.
+TEST(test_phycc_lnkfl_is_status) {
+    mace_t *m = fresh();
+    uint8_t before = mace_read(m, MACE_PHYCC) & 0x80;
+    mace_write(m, MACE_PHYCC, (uint8_t)(before ^ 0x80));
+    ASSERT_EQ_HEX(mace_read(m, MACE_PHYCC) & 0x80, before);
 }
 
 // A full receive FIFO misses frames: MPC counts them, wraps, raises MPCO,
@@ -423,6 +451,7 @@ int main(void) {
     RUN(test_loopback_self_test_frame);
     RUN(test_receive_address_filter);
     RUN(test_receive_strip);
+    RUN(test_phycc_lnkfl_is_status);
     RUN(test_receive_overflow_counts_missed);
     RUN(test_receive_programmed_io);
     RUN(test_checkpoint_roundtrip);

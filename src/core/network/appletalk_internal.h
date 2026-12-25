@@ -85,8 +85,7 @@ void atalk_timer_cancel_all(atalk_timer_t *t);
 #define ATALK_HOST_PAP_SOCKET        6
 #define ATALK_HOST_IW_PAP_SOCKET     9 // the ImageWriter's LocalTalk Option card
 
-// DDP protocol type field values (Inside AppleTalk 4-11).  ADSP is 7 — the
-// stack doc claimed 10 until the ADSP work corrected it.
+// DDP protocol type field values (Inside AppleTalk 4-11).
 #define DDP_TYPE_RTMP_RESPONSE 0x01
 #define DDP_TYPE_NBP           0x02
 #define DDP_TYPE_ATP           0x03
@@ -100,12 +99,13 @@ void atalk_timer_cancel_all(atalk_timer_t *t);
 #define DDP_EXTENDED_HEADER_SIZE 13
 #define DDP_MAX_DATA_SIZE        586
 
-// ATP control bit masks (ctl field upper bits per Inside AppleTalk 10-7)
 // ATP limits: a response is at most eight packets (Inside AppleTalk 9-8) of
 // at most 578 bytes of data each.
 #define ATP_MAX_RESPONSE_FRAGMENTS 8
 #define ATP_MAX_ATP_PAYLOAD        578
 
+// ATP control bit masks: the upper bits of the control information byte
+// (Inside AppleTalk ch. 9, "ATP packet format")
 #define ATP_CONTROL_TREQ  0x40
 #define ATP_CONTROL_TRESP 0x80
 #define ATP_CONTROL_TREL  0xC0
@@ -138,9 +138,11 @@ typedef struct {
 
 // A parsed DDP header: host byte order, in memory only.  It is not a wire
 // layout and must never be copied to or from a frame; ddp_send serializes
-// one and ddp_short_in parses one.  It carries the short-header fields plus
-// the extended header's network numbers, which a short header (all this
-// stack sends or accepts) does not carry: zero when parsed.
+// one and ddp_short_in / ddp_extended_in parse one.  It carries the
+// short-header fields plus the extended header's network numbers and
+// checksum, which a short header does not carry: zero when one is parsed.
+// LocalTalk replies go out short; EtherTalk sends and takes extended
+// headers, and LocalTalk takes them too.
 // The link a DDP datagram came in on, and a reply goes out on.
 #define ATALK_PORT_LOCALTALK 0 // the SCC's LocalTalk channel: LLAP, short headers
 #define ATALK_PORT_ETHER     1 // the machine's Ethernet port: ELAP, extended headers

@@ -251,8 +251,31 @@ TEST(test_lua_chunks) {
     // like a tree node.
     check("t.cpu = 1", ".:operator =:operator 1:number");
     check("machine.floppy.drive[", "machine:object floppy:object drive:object [:operator");
+    // A Lua variable as a tree path's index: no class for it, and none for the
+    // rest of the path (it resolves only when the line runs), not `unknown`
+    check("for i=0,1 do print(machine.floppy.drive[i].insert) end",
+          "for:keyword =:operator 0:number ,:operator 1:number do:keyword (:operator machine:object "
+          "floppy:object drive:object [:operator ]:operator ):operator end:keyword");
     check("", "");
     ASSERT_EQ_INT(0, g_failures);
+    object_root_reset();
+}
+
+// Deeply nested indices are bounded, not recursed into until the stack runs
+// out (DBGG-004)
+TEST(test_deep_nesting_is_bounded) {
+    build_tree();
+    size_t n = 20000;
+    char *line = malloc(4 + n * 8 + 1);
+    ASSERT_TRUE(line != NULL);
+    strcpy(line, "x = ");
+    for (size_t i = 0; i < n; i++)
+        memcpy(line + 4 + i * 8, "machine[", 8);
+    line[4 + n * 8] = '\0';
+    value_t v = shell_highlight(line);
+    ASSERT_EQ_INT(VK_LIST, v.kind);
+    value_free(&v);
+    free(line);
     object_root_reset();
 }
 
@@ -300,6 +323,7 @@ TEST(test_classification) {
 int main(void) {
     RUN(test_command_lines);
     RUN(test_lua_chunks);
+    RUN(test_deep_nesting_is_bounded);
     RUN(test_offsets_are_utf8_bytes);
     RUN(test_classification);
     gs_lua_shutdown();

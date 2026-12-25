@@ -27,7 +27,7 @@
 #include "out.h"
 
 #include "build_id.h"
-#include "system.h"
+#include "platform.h" // host_time_ms
 #include "debug/log.h"
 #include "io/io_worker.h"
 
@@ -91,8 +91,8 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 // and the busy heartbeat is bumped between pieces.
 #define RLE_PIECE_BYTES ((size_t)4 * 1024 * 1024)
 
-// Persistent write buffer for quick checkpoints (allocated once, reused,
-// freed by checkpoint_delete).  A quick write borrows it at open and hands
+// Persistent write buffer for quick checkpoints (allocated once, reused;
+// given back by checkpoint_open_read when it has grown past the default).  A quick write borrows it at open and hands
 // it back -- grown, if buf_append had to -- at close, so its capacity is
 // what the largest save so far needed: a machine larger than 8 MB pays one
 // regrow on its first save, not on every save.
@@ -109,12 +109,11 @@ static size_t g_quick_write_cap = 0;
 // frees it too.
 #define CHECKPOINT_STDIO_BUFFER_BYTES (1u * 1024 * 1024)
 
-// The publish the next quick save will end with (checkpoint_publish_next),
-// and the one in flight on the worker: while it is, the buffer is the
-// worker's and a save that comes due is skipped.
-static char g_publish_final[1024];
-static char g_publish_tmp[1024];
+// The quick save in flight on the worker: while it is, the buffer is the
+// worker's and a save that comes due is skipped.  Its completion goes to
+// the callback its handle named (checkpoint_set_publish).
 static bool g_quick_in_flight = false;
+static checkpoint_published_fn g_quick_published;
 
 // One index entry, in memory.
 typedef struct {
@@ -179,6 +178,10 @@ struct checkpoint {
     // save never leaves a truncated file where a good one was.
     char *final_path;
     char *tmp_path;
+    // Quick: the file is written as tmp_path (the name it was opened on) and,
+    // when checkpoint_set_publish named one, renamed over final_path; the
+    // callback hears how the write ended.
+    checkpoint_published_fn published;
     // stdio buffer for `file` (CHECKPOINT_STDIO_BUFFER_BYTES; present only
     // when the handle was allocated with a FILE to stream)
     char stdio_buf[];
@@ -678,12 +681,11 @@ void *checkpoint_read_description(checkpoint_t *cp, size_t *len) {
     return buf;
 }
 
-bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
-    if (!cp || cp->is_writing || cp->error || !id || cp->in_file)
-        return false;
-    uint64_t pos, end;
-    if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
-        return false;
+// Scan the files section (the reader positioned at its start) for the entry
+// `id`: true with the reader at its bytes and *size their length.  With
+// `want` other than UINT64_MAX an entry of that id with another length is
+// passed over.  An entry that runs past the section flags the checkpoint.
+static bool cp_find_file(checkpoint_t *cp, const char *id, uint64_t want, uint64_t *size) {
     char name[CP_MAX_FILE_ID + 1];
     while (!cp->error && cp->pos < cp->end) {
         uint32_t il = 0;
@@ -698,22 +700,35 @@ bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
         if (!cp_in(cp, name, il) || !cp_in(cp, &sz, sizeof sz))
             break;
         name[il] = '\0';
-        if (strcmp(name, id) == 0) {
-            if (sz > cp->end - cp->pos) {
-                LOG(0, "Error: checkpoint file '%s' runs past its section", id);
-                cp->error = true;
-                break;
-            }
-            cp->file_ret_pos = pos;
-            cp->file_ret_end = end;
-            cp->in_file = true;
-            cp->cur_part = -1;
-            cp->block_no = 0;
-            cp->end = cp->pos + sz; // the reads see the file's stream and nothing past it
+        if (sz > cp->end - cp->pos) {
+            LOG(0, "Error: checkpoint file '%s' runs past its section", name);
+            cp->error = true;
+            break;
+        }
+        if (strcmp(name, id) == 0 && (want == UINT64_MAX || sz == want)) {
+            *size = sz;
             return true;
         }
         if (!cp_skip(cp, sz))
             break;
+    }
+    return false;
+}
+
+bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
+    if (!cp || cp->is_writing || cp->error || !id || cp->in_file)
+        return false;
+    uint64_t pos, end, sz = 0;
+    if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
+        return false;
+    if (cp_find_file(cp, id, UINT64_MAX, &sz)) {
+        cp->file_ret_pos = pos;
+        cp->file_ret_end = end;
+        cp->in_file = true;
+        cp->cur_part = -1;
+        cp->block_no = 0;
+        cp->end = cp->pos + sz; // the reads see the file's stream and nothing past it
+        return true;
     }
     cp_section_return(cp, pos, end);
     return false;
@@ -735,30 +750,10 @@ bool checkpoint_embedded_close(checkpoint_t *cp) {
 bool checkpoint_read_embedded(checkpoint_t *cp, const char *id, void *dest, size_t len) {
     if (!cp || cp->is_writing || cp->error || !id)
         return false;
-    uint64_t pos, end;
+    uint64_t pos, end, sz = 0;
     if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
         return false;
-    bool found = false;
-    char name[CP_MAX_FILE_ID + 1];
-    while (!cp->error && cp->pos < cp->end && !found) {
-        uint32_t il = 0;
-        uint64_t sz = 0;
-        if (!cp_in(cp, &il, sizeof il))
-            break;
-        if (il == 0 || il > CP_MAX_FILE_ID) {
-            LOG(0, "Error: checkpoint file entry claims a %u-byte id (cap %u)", il, CP_MAX_FILE_ID);
-            cp->error = true;
-            break;
-        }
-        if (!cp_in(cp, name, il) || !cp_in(cp, &sz, sizeof sz))
-            break;
-        name[il] = '\0';
-        if (strcmp(name, id) == 0 && sz == (uint64_t)len) {
-            found = cp_in(cp, dest, len);
-        } else if (!cp_skip(cp, sz)) {
-            break;
-        }
-    }
+    bool found = cp_find_file(cp, id, (uint64_t)len, &sz) && cp_in(cp, dest, len);
     cp_section_return(cp, pos, end);
     return found;
 }
@@ -936,28 +931,36 @@ uint8_t *checkpoint_read_blob(checkpoint_t *checkpoint, uint32_t max, uint32_t *
     return buf;
 }
 
-// True when the `page` bytes at `pg` are all zero
+// True when the `page` bytes at `pg` are all zero: the first byte is zero
+// and every byte equals the one before it (one memcmp, not a byte loop).
 static bool cp_page_is_zero(const uint8_t *pg, uint32_t page) {
-    for (uint32_t b = 0; b < page; b++)
-        if (pg[b])
-            return false;
-    return true;
+    return page == 0 || (pg[0] == 0 && memcmp(pg, pg + 1, page - 1) == 0);
 }
 
 void checkpoint_write_sparse(checkpoint_t *checkpoint, const uint8_t *buf, size_t size, uint32_t page) {
     uint32_t pages = (uint32_t)(size / page), live = 0;
-    // The count goes first, so the reader can bound it before the pages
+    // One scan builds the map of live pages; the count goes first, so the
+    // reader can bound it before the pages.
+    uint8_t *map = calloc((pages + 7) / 8 + 1, 1);
+    if (!map) {
+        LOG(0, "Error: out of memory writing a sparse checkpoint block (%u pages)", pages);
+        if (checkpoint)
+            checkpoint->error = true;
+        return;
+    }
     for (uint32_t i = 0; i < pages; i++)
-        if (!cp_page_is_zero(buf + (size_t)i * page, page))
+        if (!cp_page_is_zero(buf + (size_t)i * page, page)) {
+            map[i >> 3] |= (uint8_t)(1u << (i & 7));
             live++;
+        }
     system_write_checkpoint_data(checkpoint, &live, sizeof(live));
     for (uint32_t i = 0; i < pages; i++) {
-        const uint8_t *pg = buf + (size_t)i * page;
-        if (cp_page_is_zero(pg, page))
+        if (!(map[i >> 3] & (1u << (i & 7))))
             continue;
         system_write_checkpoint_data(checkpoint, &i, sizeof(i));
-        system_write_checkpoint_data(checkpoint, pg, page);
+        system_write_checkpoint_data(checkpoint, buf + (size_t)i * page, page);
     }
+    free(map);
 }
 
 void checkpoint_read_sparse(checkpoint_t *checkpoint, uint8_t *buf, size_t size, uint32_t page) {
@@ -1077,8 +1080,8 @@ void system_read_checkpoint_data_loc(checkpoint_t *checkpoint, void *data, size_
 
 // Write `size` bytes RLE-encoded, one RLE_PIECE_BYTES piece at a time.  No
 // chunk crosses a piece boundary, so the pieces concatenate into one valid
-// stream.  A first pass finds the exact compressed size, which precedes the
-// data.
+// stream.  The compressed size precedes the data: a placeholder is written,
+// the pieces are encoded once, and the size is patched in after them.
 static void write_rle(checkpoint_t *checkpoint, const uint8_t *in, size_t size) {
     int cerr = 0;
     codec_enc_t *enc = codec_enc_new(CODEC_GSRLE, RLE_PIECE_BYTES, -1, &cerr);
@@ -1091,24 +1094,24 @@ static void write_rle(checkpoint_t *checkpoint, const uint8_t *in, size_t size) 
         return;
     }
     uint64_t comp_size = 0;
-    for (size_t off = 0; off < size; off += RLE_PIECE_BYTES) {
-        size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
-        int64_t c = codec_enc_run(enc, in + off, n, comp_buf, piece_max);
-        if (c < 0) {
-            LOG(0, "Error: RLE compression failed: %s", codec_strerror(c));
-            checkpoint->error = true;
-            break;
-        }
-        comp_size += (uint64_t)c;
-        checkpoint_busy_heartbeat(); // a 768 MB RAM block takes seconds
-    }
     uint8_t flag = CP_ENC_RLE;
-    if (cp_out(checkpoint, &flag, 1) && cp_out(checkpoint, &comp_size, sizeof comp_size)) {
-        for (size_t off = 0; off < size && !checkpoint->error; off += RLE_PIECE_BYTES) {
-            size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
-            size_t c = (size_t)codec_enc_run(enc, in + off, n, comp_buf, piece_max);
-            cp_out(checkpoint, comp_buf, c);
-            checkpoint_busy_heartbeat();
+    if (cp_out(checkpoint, &flag, 1)) {
+        uint64_t size_at = checkpoint->pos;
+        if (cp_out(checkpoint, &comp_size, sizeof comp_size)) {
+            for (size_t off = 0; off < size && !checkpoint->error; off += RLE_PIECE_BYTES) {
+                size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
+                int64_t c = codec_enc_run(enc, in + off, n, comp_buf, piece_max);
+                if (c < 0) {
+                    LOG(0, "Error: RLE compression failed: %s", codec_strerror(c));
+                    checkpoint->error = true;
+                    break;
+                }
+                if (cp_out(checkpoint, comp_buf, (size_t)c))
+                    comp_size += (uint64_t)c;
+                checkpoint_busy_heartbeat(); // a 768 MB RAM block takes seconds
+            }
+            if (!checkpoint->error)
+                cp_patch(checkpoint, size_at, &comp_size, sizeof comp_size);
         }
     }
     codec_enc_free(enc);
@@ -1122,7 +1125,9 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
     (void)file;
     (void)line;
     checkpoint_busy_heartbeat();
-    if (!checkpoint || checkpoint->error || !checkpoint->is_writing) {
+    if (checkpoint && checkpoint->error)
+        return; // the stream has already failed, and said so once
+    if (!checkpoint || !checkpoint->is_writing) {
         LOG(0, "Error: Invalid checkpoint handle for writing");
         if (checkpoint)
             checkpoint->error = true;
@@ -1196,28 +1201,6 @@ static checkpoint_build_t read_header(FILE *f, const char *filename, bool loud) 
     return CHECKPOINT_BUILD_MATCH;
 }
 
-// Little-endian field access in a header or index buffer
-static void put_u32(uint8_t *p, uint32_t v) {
-    for (int i = 0; i < 4; i++)
-        p[i] = (uint8_t)(v >> (8 * i));
-}
-static void put_u64(uint8_t *p, uint64_t v) {
-    for (int i = 0; i < 8; i++)
-        p[i] = (uint8_t)(v >> (8 * i));
-}
-static uint32_t get_u32(const uint8_t *p) {
-    uint32_t v = 0;
-    for (int i = 3; i >= 0; i--)
-        v = (v << 8) | p[i];
-    return v;
-}
-static uint64_t get_u64(const uint8_t *p) {
-    uint64_t v = 0;
-    for (int i = 7; i >= 0; i--)
-        v = (v << 8) | p[i];
-    return v;
-}
-
 // The header's sections, in file order
 typedef struct {
     uint8_t kind;
@@ -1238,12 +1221,12 @@ static void header_encode(uint8_t *h, const cp_header_t *hd) {
     p[0] = hd->kind;
     p[1] = hd->flags;
     p += 4;
-    put_u64(p, hd->desc_off), p += 8;
-    put_u64(p, hd->desc_size), p += 8;
-    put_u64(p, hd->files_off), p += 8;
-    put_u64(p, hd->files_size), p += 8;
-    put_u64(p, hd->index_off), p += 8;
-    put_u32(p, hd->index_count);
+    WR_LE64(p, hd->desc_off), p += 8;
+    WR_LE64(p, hd->desc_size), p += 8;
+    WR_LE64(p, hd->files_off), p += 8;
+    WR_LE64(p, hd->files_size), p += 8;
+    WR_LE64(p, hd->index_off), p += 8;
+    WR_LE32(p, hd->index_count);
 }
 
 // Read the header after the signature and build ID
@@ -1252,12 +1235,12 @@ static void header_decode(const uint8_t *h, cp_header_t *hd) {
     hd->kind = p[0];
     hd->flags = p[1];
     p += 4;
-    hd->desc_off = get_u64(p), p += 8;
-    hd->desc_size = get_u64(p), p += 8;
-    hd->files_off = get_u64(p), p += 8;
-    hd->files_size = get_u64(p), p += 8;
-    hd->index_off = get_u64(p), p += 8;
-    hd->index_count = get_u32(p);
+    hd->desc_off = RD_LE64(p), p += 8;
+    hd->desc_size = RD_LE64(p), p += 8;
+    hd->files_off = RD_LE64(p), p += 8;
+    hd->files_size = RD_LE64(p), p += 8;
+    hd->index_off = RD_LE64(p), p += 8;
+    hd->index_count = RD_LE32(p);
 }
 
 // Read and check the header's sections and the index against the file's
@@ -1303,9 +1286,9 @@ static bool read_index(checkpoint_t *cp, const char *filename) {
             return false;
         cp_part_t *pt = &cp->parts[i];
         memcpy(pt->name, e, CP_PART_NAME_MAX);
-        pt->off = get_u64(e + CP_PART_NAME_MAX);
-        pt->size = get_u64(e + CP_PART_NAME_MAX + 8);
-        uint32_t flags = get_u32(e + CP_PART_NAME_MAX + 16);
+        pt->off = RD_LE64(e + CP_PART_NAME_MAX);
+        pt->size = RD_LE64(e + CP_PART_NAME_MAX + 8);
+        uint32_t flags = RD_LE32(e + CP_PART_NAME_MAX + 16);
         bool bad = pt->name[CP_PART_NAME_MAX - 1] != '\0' || flags != 0 || pt->off < cp->blocks_off ||
                    pt->off > cp->blocks_end || pt->size > cp->blocks_end - pt->off;
         for (uint32_t j = 0; j < i && !bad; j++)
@@ -1406,13 +1389,18 @@ checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind
             return NULL;
         }
     } else {
-        snprintf(g_publish_tmp, sizeof g_publish_tmp, "%s", filename);
+        cp->tmp_path = strdup(filename);
+        if (!cp->tmp_path) {
+            free(cp);
+            return NULL;
+        }
         // Accumulate into the persistent buffer, behind a header-sized gap
         // filled in at close
         if (!g_quick_write_buf) {
             g_quick_write_buf = (uint8_t *)malloc(QUICK_BUF_CAPACITY);
             if (!g_quick_write_buf) {
                 LOG(0, "Error: Failed to allocate quick checkpoint buffer (%d bytes)", QUICK_BUF_CAPACITY);
+                free(cp->tmp_path);
                 free(cp);
                 return NULL;
             }
@@ -1444,22 +1432,23 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
 
 // The system layer's report of a finished publish (system.c); a build
 // without it (a unit suite) hears nothing.
-__attribute__((weak)) void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
-    (void)ok;
-    (void)ms;
-    (void)error;
-}
-
 // The quick save's publish ended (emulator thread): the buffer is ours
-// again; the system layer hears about it.
+// again; the caller that named the publish hears about it.
 static void quick_written(bool ok, double ms, const char *error, void *ud) {
     (void)ud;
     g_quick_in_flight = false;
-    system_quick_checkpoint_written(ok, ms, error);
+    checkpoint_published_fn done = g_quick_published;
+    g_quick_published = NULL;
+    if (done)
+        done(ok, ms, error);
 }
 
-void checkpoint_publish_next(const char *final_path) {
-    snprintf(g_publish_final, sizeof g_publish_final, "%s", final_path ? final_path : "");
+void checkpoint_set_publish(checkpoint_t *cp, const char *final_path, checkpoint_published_fn done) {
+    if (!cp || !cp->is_writing || cp->kind != CHECKPOINT_KIND_QUICK)
+        return;
+    free(cp->final_path);
+    cp->final_path = final_path && *final_path ? strdup(final_path) : NULL;
+    cp->published = done;
 }
 
 bool checkpoint_quick_in_flight(void) {
@@ -1489,8 +1478,8 @@ static void finish_write(checkpoint_t *cp) {
     for (uint32_t i = 0; i < cp->n_parts && !cp->error; i++) {
         uint8_t e[CP_INDEX_ENTRY_LEN] = {0};
         memcpy(e, cp->parts[i].name, CP_PART_NAME_MAX);
-        put_u64(e + CP_PART_NAME_MAX, cp->parts[i].off);
-        put_u64(e + CP_PART_NAME_MAX + 8, cp->parts[i].size);
+        WR_LE64(e + CP_PART_NAME_MAX, cp->parts[i].off);
+        WR_LE64(e + CP_PART_NAME_MAX + 8, cp->parts[i].size);
         cp_out(cp, e, sizeof e);
     }
     if (cp->error)
@@ -1510,20 +1499,18 @@ static void finish_write(checkpoint_t *cp) {
 // renamed over the final one -- on the I/O worker when there is one (the
 // buffer is its until the completion lands), else here.
 static void publish_quick(checkpoint_t *cp) {
-    const char *final = g_publish_final[0] ? g_publish_final : g_publish_tmp;
-    if (g_publish_final[0] && io_submit_publish(cp->buf, cp->buf_used, g_publish_tmp, final, quick_written, NULL)) {
+    const char *final = cp->final_path ? cp->final_path : cp->tmp_path;
+    g_quick_published = cp->published;
+    if (cp->final_path && io_submit_publish(cp->buf, cp->buf_used, cp->tmp_path, final, quick_written, NULL)) {
         g_quick_in_flight = true;
     } else {
         char err[160];
         double t0 = host_time_ms();
-        int rc = io_write_publish(cp->buf, cp->buf_used, g_publish_tmp, final, err, sizeof err);
-        if (rc != 0) {
-            LOG(0, "Error: quick checkpoint write failed: %s", err);
-            cp->error = true;
-        }
+        int rc = io_write_publish(cp->buf, cp->buf_used, cp->tmp_path, final, err, sizeof err);
+        if (rc != 0)
+            cp->error = true; // the published callback reports it, once
         quick_written(rc == 0, host_time_ms() - t0, rc == 0 ? NULL : err, NULL);
     }
-    g_publish_final[0] = '\0';
 }
 
 // Close a checkpoint and free its resources

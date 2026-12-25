@@ -7,62 +7,37 @@ provides both timekeeping functionality and non-volatile parameter RAM (PRAM)
 storage. This document describes the low-level hardware interface and protocol
 for emulator implementers.
 
-All three emulated machines — Macintosh Plus, SE/30, and IIcx — share the same
-custom Apple RTC silicon (die number **0042**), communicate through an identical
-3-wire serial protocol bit-banged via VIA1 Port B bits 0–2, and each contain
-**256 bytes** of battery-backed PRAM. The only differences are the physical IC
-package, the VIA1 memory-mapped base address, and the serial clock speed driven
-by the host CPU.
+The compact and II-generation Macintosh computers carry a custom Apple RTC
+(Apple part number 343-0042) with **256 bytes** of battery-backed PRAM,
+driven through a 3-wire serial protocol bit-banged via VIA port B bits 0–2
+[5] p. 58; the 128K and 512K had its 20-byte predecessor. Machines that put
+the clock behind a microcontroller (Egret, Cuda) keep the PRAM layout but
+not this interface.
 
 ## Chip Identity
 
-The RTC/PRAM is a **fully custom Apple ASIC** — no off-the-shelf equivalent
-exists and no formal datasheet was ever published. Apple internally designated
-the die as **0042**. It appears under several part number variants depending on
-manufacturing batch and package:
+The RTC/PRAM is a custom Apple part; Apple published no data sheet for it.
+Apple's *Macintosh Hardware Overview* describes it as "a 256-byte
+battery-backed-up RAM on the RTC … organized as 8 sectors of 32 bytes", of
+which twenty bytes keep compatibility with the older RTC, Apple part number
+**343-0040** (the 128K and 512K, 20 bytes of PRAM); the RTC specification is
+Apple part number 343-0042-B [5] p. 58.
 
-| Machine              | Part Number(s)   | Package | Battery               |
-| -------------------- | ---------------- | ------- | --------------------- |
-| **Macintosh Plus**   | 344-0042-A       | DIP-8   | 4.5 V PX21 alkaline   |
-| **Macintosh SE/30**  | 343-0042-B       | DIP-8   | 3.6 V ½ AA lithium    |
-| **Macintosh IIcx**   | 344S0042-B       | PLCC-20 | 3.6 V ½ AA lithium    |
-
-The **343- vs. 344- prefix** indicates different suppliers or fabrication
-processes, not a functional difference. The **-A / -B suffix** denotes die
-revisions or production batches. The **S** in "344S0042" likely indicates CMOS
-fabrication. All variants are functionally identical: same register set, same
-protocol, same 256 bytes of PRAM.
-
-The DIP-8 pinout, reconstructed from schematics and ATtiny85 replacement
-projects, is:
-
-| Pin | Function                                      |
-| --- | --------------------------------------------- |
-| 1   | TEST / N.C.                                   |
-| 2   | XTAL1 (32.768 kHz crystal input)              |
-| 3   | XTAL2 (32.768 kHz crystal output)             |
-| 4   | GND                                           |
-| 5   | CE — Chip Enable / Select (active low)        |
-| 6   | D — Bidirectional serial data                 |
-| 7   | SK — Serial clock (input from host)           |
-| 8   | VCC (from battery or PSU via protection diodes)|
-
-An earlier chip, the **344-0040**, was used in the Mac 128K and 512K and
-contained only **20 bytes** of PRAM. The 0042 replaced it starting with the Mac
-512Ke and Mac Plus, expanding to 256 bytes while remaining backward-compatible
-with the 20-byte command set.
+Per-machine part-number variants (for example `344-0042-A`, `344S0042-B`),
+packages, battery types and the chip's pinout are *unverified*: no primary
+source in the evidence set gives them, and nothing in the programming
+interface depends on them.
 
 ## References
 
-1. Guide to the Macintosh Family Hardware
-2. Inside Macintosh III
-3. Inside Macintosh - Operating System Utilities (1994) chapter 7
-4. A/UX Toolbox: Macintosh ROM Interface
-5. RTC/PRAM mechanism in Linux m68k kernel (arch/m68k/mac/misc.c)
-6. ATtiny85 replacement projects: MacRTC.c (Andrew Makousky),
-   attinyrtc / attinyrtcmodule (Phil Greenland)
-7. Open-source KiCad SE/30 motherboard schematic reproduction
-8. Logic analyzer captures at quantulum.co.uk
+1. Apple Computer, Inc., *Guide to the Macintosh Family Hardware*, 2nd ed.,
+   Addison-Wesley, 1990.
+2. Apple Computer, Inc., *Inside Macintosh*, Volume III, Addison-Wesley, 1985.
+3. Apple Computer, Inc., *Inside Macintosh: Operating System Utilities*,
+   Addison-Wesley, 1994, chapter 7.
+4. Apple Computer, Inc., *A/UX Toolbox: Macintosh ROM Interface*.
+5. Apple Computer, Inc., *Macintosh Hardware Overview*, revision 2, 1991,
+   p. 58.
 
 ## Hardware Interface
 
@@ -108,8 +83,9 @@ though it resembles both. Three signal lines carry all communication: chip
 enable (CE, active low), a bidirectional data line (D), and a host-driven clock
 (SK). All transfers are initiated by the host. Data is clocked **MSB first**.
 The RTC samples incoming data on the **rising edge** of SK. During reads, the
-RTC drives data onto the line on the **falling edge** of SK, allowing the host
-to sample it on the subsequent rising edge.
+RTC drives data onto the line on the **falling edge** of SK, and the host
+samples it while the clock is low, before the next rising edge (the ROM's
+read loop below).
 
 **Regular command (works on both 20-byte and 256-byte chips):**
 
@@ -139,16 +115,8 @@ mode, then:
 3. Drive vRTCClk high (data latched on rising edge)
 ```
 
-The actual implementation uses a rotate-and-extend technique:
-
-```assembly
-ADDX.B  D1,D1           ; Shift next data bit into extend bit
-ROR.B   #1,D0           ; Position for vRTCData bit
-ADDX.B  D0,D0           ; Move extend bit to bit 0
-MOVE.B  D0,VBufB(A2)    ; Write to VIA
-BCLR    #vRTCClk,vBufB(A2)  ; Clock low
-BSET    #vRTCClk,vBufB(A2)  ; Clock high
-```
+The ROM shifts each data bit out through the extend bit into port B bit 0 (vRTCData), writes
+port B, then drives the clock low and high.
 
 ### Bit Reception (Read)
 
@@ -302,12 +270,11 @@ comparing.
 
 ### PRAM Layout
 
-**Power-up contents.** The emulated PRAM is created with the machine, not
-battery-backed, so `rtc_init` fills it with what a Mac that has booted before
-would hold: the ROM family's XPRAM token, Start Manager table and MMFlags,
-and the no-startup-drive-wait bit (`rtc.h` `pram_defaults_t`; per-family
-values, and why, in [pram.md](../formats/mac-pram.md) §3 and §8).  SysParam is left
-for the ROM to initialise.  A checkpoint restores over it.
+The byte-level layout of PRAM — the validity tokens, the low-PRAM
+(SysParam) block and its physical placement on the 256-byte chip, the Start
+Manager defaults and the slot records — is specified in
+[mac-pram.md](../formats/mac-pram.md) §2–§5; this page covers the chip and its
+protocol.
 
 
 The original RTC chip provides 20 bytes of traditional PRAM (4 at 0x08–0x0B
@@ -360,33 +327,18 @@ following addresses:
 | SPPortB     | 0x1FE   | 2    | SCC port B configuration (word)                     |
 | SPAlarm     | 0x200   | 4    | Alarm time (long)                                   |
 | SPFont      | 0x204   | 2    | Default application font number minus 1 (word)      |
-| SPKbd       | 0x206   | 2    | Keyboard repeat threshold in 4/60ths (2 four-bit)   |
+| SPKbd       | 0x206   | 1    | Keyboard repeat threshold in 4/60ths (2 four-bit)   |
 | SPPrint     | 0x207   | 1    | Print stuff (byte)                                  |
 | SPVolCtl    | 0x208   | 1    | Volume control (byte)                               |
-| SPClikCaret | 0x209   | 2    | Double-click/caret time in 4/60ths (2 four-bit)     |
+| SPClikCaret | 0x209   | 1    | Double-click/caret time in 4/60ths (2 four-bit)     |
 | SPMisc1     | 0x20A   | 1    | Miscellaneous (1 byte)                              |
 | SPMisc2     | 0x20B   | 1    | Mouse scaling, sys startup disk, menu blink (1 byte)|
 
 #### Extended PRAM (xPRAM, 0x14-0xFF)
 
 **Extended PRAM** is available on machines with the newer clock chip (indicated
-by hwCbExPRAM bit in hardware config).
-
-| Address   | Size | Description                                                         |
-| --------- | ---- | ------------------------------------------------------------------- |
-| 0x14      | 4    | Startup screen patterns                                             |
-| 0x18      | 12   | MultiFinder memory allocations                                      |
-| 0x78-0x7F | 8    | Control panel settings                                              |
-| 0x80-0xCF | 80   | Application-specific storage                                        |
-| 0xD8      | 1    | AppleTalk node ID (printer port)                                    |
-| 0xD9      | 1    | AppleTalk node ID (modem port)                                      |
-| 0xDA      | 1    | AppleTalk zone hint                                                 |
-| 0xF8      | 1    | **Startup device SCSI ID** (0-6 for SCSI, 0xFF for internal floppy) |
-| 0xF9      | 1    | SCSI bus flags and configuration                                    |
-| 0xFA-0xFF | 6    | System reserved                                                     |
-
-_Note: This represents key locations. Some bytes may be application-defined or
-system-reserved._
+by the hwCbExPRAM bit in the hardware configuration). Its layout is in
+[mac-pram.md](../formats/mac-pram.md) §4–§5.
 
 ## Complete Command Sequences
 
@@ -396,8 +348,8 @@ system-reserved._
 1. Disable interrupts (SR = 0x2700)
 2. Clear vRTCEnb (enable chip)
 3. Send command bytes (extended read of XPRAM address 0x0C):
-   - First byte: 0xB9 (read, extended prefix; bits 2-0 = A7-A5 = 001)
-   - Send 8 bits: 1-0-1-1-1-0-0-1
+   - First byte: 0xB8 (read, extended prefix; bits 2-0 = A7-A5 = 000)
+   - Send 8 bits: 1-0-1-1-1-0-0-0
    - Second byte: 0x30 (bits 6-2 = A4-A0 = 01100)
 4. Read data byte:
    - Set vRTCData to input
@@ -415,8 +367,8 @@ system-reserved._
 3. Send write-protect disable: 0x35, 0x55
 4. Set vRTCEnb, then clear again
 5. Send command bytes (extended write to XPRAM address 0x08):
-   - First byte: 0x39 (write, extended prefix; bits 2-0 = A7-A5 = 001)
-   - Send 8 bits: 0-0-1-1-1-0-0-1
+   - First byte: 0x38 (write, extended prefix; bits 2-0 = A7-A5 = 000)
+   - Send 8 bits: 0-0-1-1-1-0-0-0
    - Second byte: 0x20 (bits 6-2 = A4-A0 = 01000)
 6. Send data byte: 8 bits (MSB first)
 7. Set vRTCEnb, then clear again
@@ -438,10 +390,6 @@ speed the host drives.
 | **Macintosh Plus**| 8 MHz 68000 | ~1–20 kHz         | ~50–1000 µs per cycle |
 | **SE/30, IIcx**  | 16 MHz 68030| ~250 kHz           | ~12× faster than Plus |
 
-This speed difference is significant for replacement chips (e.g., ATtiny85
-microcontrollers at 8 MHz can handle the Plus's slow clock but fail on the
-SE/30's faster clock without being overclocked to 16 MHz).
-
 ### Requirements
 
 1. **Interrupt Masking:** All RTC operations must disable interrupts at level 7
@@ -451,34 +399,27 @@ SE/30's faster clock without being overclocked to 16 MHz).
 4. **Settling Time:** Brief delays between operations may be needed for chip
    state changes
 
-### Source Code Reference
+### Interrupt Masking
 
-The actual timing is implemented through the instruction execution time rather
-than explicit delays. The critical section is:
-
-```assembly
-MOVE    SR,D2                    ; Save SR
-ORI     #$0700,SR                ; Mask all interrupts
-; ... perform RTC operation ...
-MOVE    D2,SR                    ; Restore SR
-```
+The timing comes from instruction execution time rather than explicit delays; the ROM performs each
+RTC operation with the processor's interrupt mask raised to 7 and restores the previous status
+register afterwards.
 
 ## 1-Second Interrupt
 
 The RTC generates a **1-second interrupt** signal connected to VIA1, which the
-operating system uses to increment its software clock. This mechanism is
-identical across all three machines.
+operating system uses to increment its software clock. It is wired to the
+VIA's CA2 line on the compact and II-generation machines
+([via.md](via.md) §4.4).
 
 ## Implementation Notes for Emulators
 
 ### Essential Features
 
-1. **Persistent Storage:** PRAM must be saved to disk/file and restored on
-   emulator restart
-2. **Time Keeping:** RTC must accurately track real-world time when emulator is
+1. **Time Keeping:** RTC must accurately track real-world time when emulator is
    running
-3. **Write Protection:** Implement write protection to catch software bugs
-4. **Validation:** Implement the validity byte check for PRAM (byte 0x00 must
+2. **Write Protection:** Implement write protection to catch software bugs
+3. **Validation:** Implement the validity byte check for PRAM (byte 0x00 must
    read `$A8`; it is a literal pattern, not a checksum)
 
 ### Extended Command Detection
@@ -562,48 +503,6 @@ State 7: RESTORE_INTERRUPTS
   ↓
 State 8: IDLE
 ```
-
-## System-Level Interface (A-Traps)
-
-For operating system compatibility, emulators must implement the undocumented
-A-Traps used by Mac OS to access PRAM. These provide high-level block read/write
-operations without requiring the OS to implement the low-level serial protocol.
-
-### \_ReadXPRam ($A051)
-
-Reads a block of bytes from PRAM into a memory buffer.
-
-**Calling Convention:**
-
-- **A0 (Address Register):** Pointer to destination buffer in main RAM
-- **D0.W (Low Word):** Starting offset in PRAM (0-255)
-- **D0.W (High Word):** Number of bytes to transfer (1-256)
-- **Returns:** D0.L = 0 for success, non-zero for error
-
-**Example (68000 Assembly):**
-
-```assembly
-LEA     pram_buffer,A0    ; A0 -> destination buffer
-MOVE.L  #$01000000,D0     ; Transfer 256 bytes (high word) from offset 0 (low word)
-DC.W    $A051             ; _ReadXPRam trap
-```
-
-### \_WriteXPRam ($A052)
-
-Writes a block of bytes from a memory buffer to PRAM.
-
-**Calling Convention:**
-
-- **A0 (Address Register):** Pointer to source buffer in main RAM
-- **D0.W (Low Word):** Starting offset in PRAM (0-255)
-- **D0.W (High Word):** Number of bytes to transfer (1-256)
-- **Returns:** D0.L = 0 for success, non-zero for error
-
-**Implementation Notes:**
-
-- These traps automatically handle write protection (disable/enable sequences)
-- They use the low-level serial protocol documented above
-- Emulators should implement these traps to maintain OS compatibility
 
 ## Quick Reference Card
 

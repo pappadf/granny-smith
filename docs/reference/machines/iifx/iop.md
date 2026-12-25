@@ -37,13 +37,13 @@ invisible to host software and to this document. The IOP's firmware is
 not built into the chip; it is a discrete `'iopc'` resource downloaded
 from the boot ROM into the shared RAM on every cold boot.
 
-Apple software supports up to 8 IOPs per system (`MaxIopNum equ 7).
+Apple software supports up to 8 IOPs per system (IOP numbers 0–7, `MaxIopNum` = 7).
 The IIfx ships with exactly two:
 
-| Apple ID                | Front-side device                              | OSS source bit                           |
+| IOP number              | Front-side device                              | OSS source bit                           |
 | ----------------------- | ---------------------------------------------- | ---------------------------------------- |
-| `SccIopNum  equ 0`      | Zilog Z8530 SCC — dual-channel serial          | `OSSIntIOPSCC  equ 7` (bit 7)            |
-| `SwimIopNum equ 1`      | SWIM1 floppy controller + ADB single-wire bus  | `OSSIntIOPSWIM equ 6` (bit 6)            |
+| 0 (`SccIopNum`)         | Zilog Z8530 SCC — dual-channel serial          | 7 (`OSSIntIOPSCC`)                       |
+| 1 (`SwimIopNum`)        | SWIM1 floppy controller + ADB single-wire bus  | 6 (`OSSIntIOPSWIM`)                      |
 
 The Apple Sound Chip (ASC) is **not** routed through an IOP on the IIfx
 — it has its own OSS source and is reached directly by the 68030.
@@ -106,18 +106,18 @@ installed IOP in the per-IOP `IOPInfo` block, using the field names
 ### 4. `iopStatCtl`
 
 The single most important register. The same byte is both read and
-written, but with different semantics per bit.:
+written, but with different semantics per bit:
 
-```
-iopInBypassMode  equ 0   ; IOP is in BYPASS mode
-iopIncEnable     equ 1   ; enable iopRamAddr auto-increment
-iopRun           equ 2   ; 0 -> reset IOP, 1 -> run IOP
-iopGenInterrupt  equ 3   ; interrupt (kick) the IOP
-iopInt0Active    equ 4   ; IOP→host interrupt source 0
-iopInt1Active    equ 5   ; IOP→host interrupt source 1
-iopBypassIntReq  equ 6   ; peripheral /INT in bypass mode
-iopSCCWrReq      equ 7   ; SCC WREQ live signal (0 = active)
-```
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | `iopInBypassMode` | IOP is in bypass mode |
+| 1 | `iopIncEnable` | enable `iopRamAddr` auto-increment |
+| 2 | `iopRun` | 0 = reset the IOP, 1 = run it |
+| 3 | `iopGenInterrupt` | interrupt (kick) the IOP |
+| 4 | `iopInt0Active` | IOP→host interrupt source 0 |
+| 5 | `iopInt1Active` | IOP→host interrupt source 1 |
+| 6 | `iopBypassIntReq` | peripheral /INT in bypass mode |
+| 7 | `iopSCCWrReq` | SCC WREQ live signal (0 = active) |
 
 #### 4.1 Per-bit behaviour
 
@@ -215,12 +215,7 @@ image. The host-visible parts are:
 
 Slots above the seeded count *exist* in shared RAM but the firmware will halt (BRK loop) if a host ever kicks them on the SWIM IOP. The SCC IOP's higher slots are reserved for host-downloaded serial-driver code — port A on slots 2-4, port B on slots 5-7 (see §15.3).
 
-```
-MaxIopMsgNum    equ 7         ; transmit / receive slots are numbered 1..7
-MaxIopMsgLen    equ 32        ; up to 32 bytes per slot
-```
-
-So each direction has seven 32-byte mailbox slots, with state bytes
+Transmit and receive slots are numbered 1–7, with up to 32 bytes per slot, so each direction has seven 32-byte mailbox slots, with state bytes
 packed in the eight-byte block immediately following the base symbol
 (`$0200-$0207` for XmtMsg, `$0300-$0307` for RcvMsg).
 
@@ -238,12 +233,12 @@ For example, `XmtMsg[3].state = $0203` and `XmtMsg[3].msg = $0260`.
 
 ### 7. Message states
 
-```
-MsgIdle      equ 0     ; slot is unused
-NewMsgSent   equ 1     ; sender posted; awaiting processing
-MsgReceived  equ 2     ; processor claimed the slot; in flight
-MsgCompleted equ 3     ; reply available; receiver should drain it
-```
+| State | Name | Meaning |
+|---|---|---|
+| 0 | `MsgIdle` | slot is unused |
+| 1 | `NewMsgSent` | sender posted; awaiting processing |
+| 2 | `MsgReceived` | processor claimed the slot; in flight |
+| 3 | `MsgCompleted` | reply available; receiver should drain it |
 
 The state of a slot is owned by whoever is currently "handling" it: a
 slot in `NewMsgSent` belongs to its handler until that handler advances
@@ -304,7 +299,7 @@ the IOP manager:
 
 4. **Pre-seed the alive byte.**
    Write `$FF` to `IOPAliveAddr` (`$031F`). This satisfies the
-   `@AliveWaitLoop` check above on the very first iteration before the
+   alive-wait loop above on the very first iteration before the
    firmware has had a chance to run.
 
 5. **Release the IOP from reset.**
@@ -324,30 +319,24 @@ After step 6 the IOP is ready to accept mailbox traffic.
 The host sends a request via `_IOPMsgRequest` with `irRequestKind =
 irSendXmtMessage`. The end-to-end flow:
 
-1. **Caller builds an `IOPRequestInfo`**:
+1. **Caller builds an `IOPRequestInfo`** parameter block:
 
-   ```
-   irQLink       ds.l 1    ; queue link (used by IOPMgr internally)
-   irQType       ds.w 1    ; queue-element type
-   irIOPNumber   ds.b 1    ; SccIopNum or SwimIopNum
-   irRequestKind ds.b 1    ; irSendXmtMessage = 0
-   irMsgNumber   ds.b 1    ; 1..7
-   irMessageLen  ds.b 1    ; 0..32
-   irReplyLen    ds.b 1    ; 0..32
-   irReqActive   ds.b 1    ; written $FF by the trap, $00 by IOPInterrupt on completion
-   irMessagePtr  ds.l 1    ; host-side buffer with the outgoing bytes
-   irReplyPtr    ds.l 1    ; host-side buffer to receive the reply
-   irHandler     ds.l 1    ; completion callback (or 0)
-   ```
+   | Offset | Size | Field | Meaning |
+   |---|---|---|---|
+   | `+$00` | long | `irQLink` | queue link (used by the IOP Manager) |
+   | `+$04` | word | `irQType` | queue-element type |
+   | `+$06` | byte | `irIOPNumber` | IOP number (0 = SCC, 1 = SWIM) |
+   | `+$07` | byte | `irRequestKind` | request kind (below) |
+   | `+$08` | byte | `irMsgNumber` | slot, 1–7 |
+   | `+$09` | byte | `irMessageLen` | 0–32 |
+   | `+$0A` | byte | `irReplyLen` | 0–32 |
+   | `+$0B` | byte | `irReqActive` | $FF while active, $00 on completion |
+   | `+$0C` | long | `irMessagePtr` | host-side buffer with the outgoing bytes |
+   | `+$10` | long | `irReplyPtr` | host-side buffer to receive the reply |
+   | `+$14` | long | `irHandler` | completion callback (or 0) |
 
-   `irRequestKind` values:
-
-   ```
-   irSendXmtMessage   equ 0    ; send an XmtMsg, read reply when done
-   irSendRcvReply     equ 1    ; reply to a pending RcvMsg
-   irWaitRcvMessage   equ 2    ; install a waiter for an RcvMsg
-   irRemoveRcvWaiter  equ 3    ; cancel a waiter
-   ```
+   Request kinds: 0 = send a transmit message and read the reply when done; 1 = reply to a
+   pending receive message; 2 = install a waiter for a receive message; 3 = cancel a waiter.
 
 2. **Caller invokes `_IOPMsgRequest`** (`A0 = IOPRequestInfo`).
    IOPMgr's trap implementation:
@@ -359,7 +348,7 @@ irSendXmtMessage`. The end-to-end flow:
       empty), sends immediately. Otherwise leaves it for
       `IOPInterrupt` to dequeue when the current head completes.
 
-3. **Immediate-send path** (`@SendAndInterrupt`):
+3. **Immediate-send path**:
 
    1. Save the current `iopRamAddr` (so the trap leaves it as it
       found it).
@@ -465,14 +454,8 @@ Three OS traps are exposed by IOPMgr:
 | `_IOPMoveData`      | `$A088`     | `IOPMoveInfo`        | Bulk move/compare/patch bytes between host RAM and IOP shared RAM.                       |
 | `_IOPInfoAccess`    | `$A086`     | `IOPAccessInfo`      | Install / look up / remove an IOP (registers the firmware and per-slot dispatch tables). |
 
-`IOPMoveInfo`  supports four copy directions via `imCopyKind`:
-
-```
-imIopToHost   equ 0    ; IOP RAM → host RAM
-imHostToIop   equ 1    ; host RAM → IOP RAM
-imCompare     equ 2    ; compare IOP RAM with host RAM
-imPatchIop    equ 3    ; atomic patch of IOP RAM (no length)
-```
+`IOPMoveInfo` supports four copy kinds: 0 = IOP RAM → host RAM, 1 = host RAM → IOP RAM,
+2 = compare IOP RAM with host RAM, 3 = atomic patch of IOP RAM (no length).
 
 All three traps internally use `iopRamAddr`/`iopRamData` for the data
 movement and `iopStatCtl` for the kick/ack handshake. Clients of
@@ -979,8 +962,7 @@ Sony-slot reply.
 ### 17. SWIM IOP — slot 2 SonyIOP protocol
 
 Slot 2 carries the `.Sony` driver's IOP-mediated floppy protocol. The
-on-the-wire layout of the payload is the `SwimIopMsg record` from the
-System ROM. Both directions share the layout — XmtMsg payloads carry a
+on-the-wire layout of the payload is fixed (the `SwimIopMsg` layout). Both directions share the layout — XmtMsg payloads carry a
 `ReqKind` request code, RcvMsg payloads carry an `EvtKind` event code in
 the same byte position.
 
@@ -996,7 +978,7 @@ payloads):
 | `+$02` | word | `ErrorCode`   | Signed Mac OS result code in replies (noErr / -50 / etc.). |
 
 The bytes from `+$04` onward overlay one of several per-command payload
-shapes (an `AdditionalParam` union in the original source):
+shapes:
 
 **Initialize reply** (`xmtReqInitialize`):
 
@@ -1376,8 +1358,8 @@ boot-time IOP setup because POST runs the RPU probe between the SCC
 IOP heartbeat and the SWIM IOP heartbeat.
 
 The IIfx supports an **optional** RAM Parity Unit chip decoded at
-`$50F1E000-$50F1E01F` (the DecoderInfo's `RPUAddr` field is annotated
-"RPU - (optional)" in Apple's source). On unequipped IIfxs — including
+`$50F1E000-$50F1E01F` (the DecoderInfo's `RPUAddr` field holds its
+address; the unit is optional). On unequipped IIfxs — including
 every shipping production unit — the BIU30's memory decoder is left
 without a target for that range and **every access bus-errors**.
 
@@ -1403,364 +1385,5 @@ Granny Smith's IIfx model bus-errors every byte / word / long
 read and write in `$50F1E000..$50F1E01F` to model the absent-RPU
 case. This is the only way to reach Finder without an out-of-band
 software patch to `AddrMapFlags`.
-
----
-
-## SCSI DMA
-
-The IIfx pairs a stock NCR 5380 SCSI core (the same custom-marked die
-the Mac II / IIx ship with) with an **Apple custom "SCSI DMA" chip**
-that wraps it. The 5380 register set is unchanged from the Mac II;
-the wrapper layers a programmable bus-master DMA engine on top, with
-its own interrupt that feeds OSS source 9.
-
-
-### 1. Address space
-
-The SCSI subsystem occupies four contiguous windows in the canonical
-IIfx I/O island:
-
-| Range                            | Window           | What it is                                           |
-| -------------------------------- | ---------------- | ---------------------------------------------------- |
-| `$50F0_8000 – $50F0_9FFF`        | DMA wrapper      | Wrapper registers ($80–$1FF) **and** a 5380-register passthrough for the low 128 bytes ($00–$7F). |
-| `$50F0_A000 – $50F0_BFFF`        | 5380 polled regs | Direct access to the eight 5380 registers, $10-spaced (see §3). |
-| `$50F0_C000 – $50F0_CFFF`        | Pseudo-DMA read  | Every byte read from this window returns the next CDR byte from the chip — used by the CPU-driven pseudo-DMA loops in `FastRead`-class drivers on machines that don't use the wrapper, and as a status-poll address. |
-| `$50F0_D000 – $50F0_DFFF`        | Pseudo-DMA write | Mirror of the read aperture for the host→target direction. Writes go to the chip's ODR with the pseudo-DMA flag set, so the byte enters the buffer when the 5380's DRQ is asserted. |
-
-Every byte in the I/O island is mirrored at the same offset within
-each subsequent 256 KB block per the IIfx's normal aliasing rules
-— the canonical addresses above suffice for any software-visible
-behaviour.
-
-### 2. SCSI DMA wrapper register layout
-
-Offsets within the `$50F0_8000` window, byte-addressable, but the
-control/state registers are **big-endian 32-bit** values written and
-read as longs, using Apple's register names:
-
-| Offset (hex) | Apple name | Direction | Notes |
-| ------------ | ---------- | --------- | ----- |
-| `$000 – $07F` | (5380 passthrough) | R/W | Same byte layout as the polled aperture in §3 — i.e. reads/writes of offset `$N0` hit 5380 register `N`. |
-| `$080` | `sDCTRL`   | R/W | Wrapper control + status (see §2.1). |
-| `$0C0` | `sDCNT`    | R/W | DMA byte count (24-bit field in a 32-bit register). Decrements as bytes transfer; the driver reads back zero on success. |
-| `$100` | `sDADDR`   | R/W | The DMA address. It holds the *current* address: the engine loads its internal counter from `$100` at DMA start and **auto-increments** as bytes move — it is not a static base (see §4). A **physical** address. |
-| `$140` | `sDTIME`   | R/W | Watchdog timer reload value. The wrapper raises `iTIMEP` (and IRQ, if `INTREN` is set) when the timer fires before the transfer completes. |
-| `$180` | `sTEST`    | R/W | Chip self-test register; written `0` during SCSI Mgr init to leave test mode. |
-
-#### 2.1 `sDCTRL` bits
-
-Bit layout (names with the `i*` prefix dropped for brevity):
-
-| Bit | Mask     | Name       | Direction | Meaning |
-| --- | -------- | ---------- | --------- | ------- |
-| 0   | `$0001`  | `DMAEN`    | W         | Enable the wrapper's bus-master DMA engine. Cleared after a transfer completes. |
-| 1   | `$0002`  | `INTREN`   | W         | Enable SCSI interrupts to OSS source 9. Stays set across transfers — SCSI Mgr init sets it once via `move.l #iINTREN, sDCTRL(a3)`. |
-| 2   | `$0004`  | `TIMEEN`   | W         | Enable the watchdog timer. The driver sets this together with `DMAEN`. |
-| 4   | `$0010`  | `RESET`    | W (self-clearing) | Soft-reset the wrapper. After this fires, `sDCTRL` is left with `INTREN` set and `sDCNT` is cleared. |
-| 7   | `$0080`  | `TIMEP`    | R         | Timer interrupt pending — set when the watchdog expired before the transfer finished. The driver checks `iDMABERR + iTIMEP` after `@waitForIntr`. |
-| 8   | `$0100`  | `DMABERR`  | R         | DMA bus error — set when a 68030 bus error fired during the transfer. Same `andi.w #iDMABERR+iTIMEP, d5` post-flight check. |
-| 12  | `$1000`  | `ARBIDEN`  | W         | Enable wrapper-side arbitration. Some Mac OS code paths set this to delegate the arbitration phase to the wrapper rather than driving it by hand through the 5380's MR_ARBITRATE bit. |
-| 13  | `$2000`  | `WONARB`   | R         | "Won arbitration" — readback indicator that the wrapper claims to have won. Required acknowledgement before the driver writes the 5380's ICR to start selection. |
-
-The driver's standard "start a DMA read" word is `iTIMEEN +
-iINTREN + iDMAEN = $0007`. Writing this kicks the watchdog,
-arms the wrapper IRQ, and arms the DMA engine — but no bytes
-transfer until `sIDMArx` (§3.1) is touched.
-
-**Latched address vs internal counter.** There is one address register at
-`$100`, but two pieces of state behind it: the value the CPU last wrote
-(the `$100` latch) and the engine's **internal DMA address counter**, loaded
-from the latch when DMA starts (the `MR.DMA` edge / a start-register write)
-and then advanced one step per byte/word moved. Re-reading `$100` returns
-the advanced counter, not the original base. A/UX depends on this directly
-(§4, §5); the read path in Granny Smith returns the internal counter for
-`$100` reads.
-
-### 3. NCR 5380 register passthrough
-
-The 5380 register file is exposed at both `$50F0_A000` (polled
-aperture) and `$50F0_8000` (the wrapper's low 128 bytes). At both
-windows, register selection uses address bits 4–6, so consecutive
-registers are 16 bytes apart:
-
-| Offset | Read name | Write name | Apple equ | NCR 5380 datasheet name |
-| ------ | --------- | ---------- | --------- | ----------------------- |
-| `$00`  | CDR (current data) | ODR (output data) | `sCDR`/`sODR` | Current SCSI Data / Output Data |
-| `$10`  | ICR | ICR | `sICR` | Initiator Command Register |
-| `$20`  | MR | MR | `sMR` | Mode Register |
-| `$30`  | TCR | TCR | `sTCR` | Target Command Register |
-| `$40`  | CSR | SER | `sCSR` / `sSER` | Current SCSI Bus Status / Select Enable |
-| `$50`  | BSR | `sDMAtx` | `sBSR` / `sDMAtx` | Bus and Status / Start DMA Send |
-| `$60`  | IDR | `sTDMArx` | `sIDR` / `sTDMArx` | Input Data / Start Target DMA Receive |
-| `$70`  | RESET (reset parity/IRQ) | **`sIDMArx`** | `sRESET` / `sIDMArx` | Reset Parity / **Start Initiator DMA Receive** |
-
-The two read/write names are different functions of the same
-4-bit register select; the chip uses /CS, A0–A2, and R/W to
-multiplex them. On the Mac bus those map to address bits 4–6
-plus the R/W line.
-
-#### 3.1 `sIDMArx` — Start Initiator DMA Receive
-
-A write to register 7 (offset `$70` from either passthrough base)
-tells the 5380 to begin DMA-mode handshaking for a data-in
-(target → initiator) transfer. On a stock 5380 the chip then
-drives `/DRQ` whenever a byte is in the IDR, and the host moves
-that byte by reading the pseudo-DMA aperture; the byte count is
-the host's responsibility.
-
-On the IIfx the wrapper hooks this differently: when `sIDMArx`
-is written **with `DCTRL.DMAEN` set**, the wrapper takes over
-the byte-move loop in hardware, copying bytes from the 5380 into
-RAM at `sDADDR`, decrementing `sDCNT`, and finally asserting
-the wrapper IRQ (gated by `INTREN`) when the count reaches zero
-or the watchdog fires. The CPU is free to run while the transfer
-happens.
-
-The driver's `@waitForIntr` loop in `FastReadOSS` polls
-`OSSIntStat` bit 9 (`OSSIntSCSI`) for the wrapper IRQ. Once it
-fires, it checks `sDCTRL` for `iDMABERR | iTIMEP` and `sDCNT`
-for zero — anything non-zero signals an error and routes to the
-`badAddrError` path.
-
-### 4. Bus-master DMA engine
-
-Beyond the pseudo-DMA aperture (§1) and the per-byte PIO path, the wrapper
-adds a real **bus-master DMA engine** — the feature the plain 5380 in the
-Mac II / SE/30 lacks. It is the path A/UX uses for all bulk SCSI I/O. (Mac
-OS largely sticks to pseudo-DMA / iHSKEN; see §7 and §9.)
-
-**Arming and triggering.** The driver programs `$100` (address) and `$0C0`
-(byte count), arms the engine with `sDCTRL = iTIMEEN+iINTREN+iDMAEN`
-(`$0007`), puts the 5380 into DMA mode (`MR.DMA`), and then *starts* the
-transfer by touching the 5380 start-DMA register for the direction —
-`sIDMArx` (`$070`, data-in) or `sDMAtx` (`$050`, data-out). The engine
-runs only when that start register is touched **with `DMAEN` set**.
-
-**Physical bus master.** Once running, the engine moves bytes between the
-5380 and **main memory directly, on the physical bus** — not through the
-68030 or its MMU. A/UX programs `$100` with a **physical** address it
-obtained from `realvtop`, so the emulator's engine must use the physical
-memory path (`mmu_*_physical`), not the CPU's translated path. (An early
-model pumped through the CPU MMU and corrupted memory because the address
-is already physical.)
-
-**Current-address counter.** `$100` holds the *current*
-DMA address: the engine loads its internal address counter from `$100` at
-DMA start and **auto-increments** it as bytes move, while `$0C0` decrements
-toward zero. The internal counter is distinct from the `$100` CPU latch
-(§2) — reading `$100` back returns the advanced counter. This
-*continuation* property is load-bearing for A/UX, which re-arms the engine
-without always rewriting `$100` and relies on the counter to resume where
-the previous segment stopped (§5).
-
-**Completion / watchdog / bus error.** When `$0C0` reaches zero the engine
-stops, clears `DMAEN`, and (if `INTREN`) raises OSS source 9; the driver's
-`@waitForIntr` loop then checks `sDCTRL` for `iDMABERR | iTIMEP` and `$0C0`
-for zero. The watchdog (`$140` / `TIMEEN`) reloads on DMA activity and sets
-`TIMEP` + interrupts if the transfer stalls (hung target). A faulting
-physical access mid-transfer sets `DMABERR` + interrupts instead of
-completing.
-
-### 5. Scatter-gather and the read/write re-arm
-
-A/UX transfers that span more than one physical page are **scattered** —
-the kernel buffer is a list of physically-discontiguous pages. A/UX does
-**not** program a hardware scatter-gather descriptor list; instead it
-**re-arms the bus-master engine once per segment** within a single SCSI
-command (a fresh `$100` + `$0C0`, toggle `MR.DMA`, re-touch the start
-register for each page) while the 5380 stays in the same DATA phase and the
-target keeps the command open. Between segments the driver polls the 5380,
-waiting for the target still to be REQ-ing, then arms the next page.
-
-Modelling this faithfully took three chip-level rules — no peeking at the
-kernel's CDB or page lists:
-
-- **Read re-arm — keep /REQ asserted while the target has data.** A real
-  SCSI target in DATA IN holds `/REQ` asserted as long as it has another
-  byte to give, dropping it only when its data is exhausted (then it moves
-  to STATUS). The model keeps `CSR_REQ` set while the inbound buffer is
-  non-empty and clears it only when the buffer empties. Without this the
-  driver's between-segment poll times out after segment 1 and the rest of a
-  multi-page read is delivered as stale RAM.
-- **Write re-arm — don't force-complete per segment.** Symmetrically, a
-  mid-transfer segment EOP on a data-out command must **not** finish the
-  command; the engine streams the whole `tl × block_size` and completes
-  only when the accumulated buffer is full. With the phase left intact the
-  driver re-arms each scattered *source* page itself.
-- **Engine supersedes the iHSKEN primer.** A/UX's `scsiout` glue writes a
-  `CLR.B` `$00` "primer" to the blind (iHSKEN) port before arming the
-  engine. On the engine's **first** data-out byte the model discards
-  whatever the primer left in the buffer, so the transfer isn't shifted one
-  byte late. This fires once per command, only on the bus-master path —
-  pure-iHSKEN writers (Mac OS) are untouched.
-
-Before these rules existed the model carried a CDB-decoding "kernel-credit
-shim" to paper over the missing per-segment re-arm; it was the source of
-on-disk corruption and has since been **removed** (see §9).
-
-### 6. Interrupt routing
-
-The 5380 has two open-collector outputs, `/IRQ` and `/DRQ`. On the
-Mac II / SE/30 / IIcx these wire into VIA2 (CB2 and CA2 respectively).
-The IIfx breaks that pattern:
-
-- The 5380's `/IRQ` and the SCSI DMA wrapper's transfer-complete
-  signal are OR'd together into a single OSS interrupt source.
-- That source is **OSS source 9** (`OSSMskScsi = $009`; `OSSIntSCSI = 9`
-  is the bit number in `OSSIntStat`).
-- The default IRQ level the boot ROM programs for source 9 is 2
-  (`irq_level[9] = 2` in the post-init OSS state).
-- There is **no Mac-II-style VIA2 IFR bit** for SCSI on the IIfx.
-  Code that polls VIA2 to detect SCSI interrupts will see nothing.
-
-The SCSI Mgr `FastReadOSS` path waits for the wrapper IRQ by
-polling `OSSIntStat`:
-
-```
-@waitForIntr
-        btst.b  #OSSIntSCSI-8, OSSIntStat(a1)
-        beq.s   @waitForIntr
-```
-
-`OSSIntStat` is a 16-bit register at OSS offset `$202`; bit 9
-lives in the upper byte, hence the `-8` in the bit number.
-
-### 7. Boot vs runtime access patterns
-
-The IIfx ROM and Mac OS access the SCSI subsystem through three
-distinct paths, in this order during a cold boot:
-
-1. **Boot ROM partition probe (PIO, 6-byte CDB)**. Before Mac OS
-   even loads, the ROM reads block 0 of the disk to find the
-   partition map, then iterates LBAs 1..N to enumerate the
-   partition records. Each read is a 6-byte `READ(6)` with tl=1.
-   These reads use the polled aperture (`$50F0_A000`) and the
-   pseudo-DMA read aperture (`$50F0_C000`); the ROM doesn't touch
-   the wrapper's DMA registers. The driver partition's first
-   sectors are loaded the same way once located.
-
-2. **SCSI Manager init (one-time wrapper handshake)**. Once the
-   in-RAM SCSI driver takes over, it runs the SCSI Manager init's
-   `@DMAdone` branch:
-
-   ```
-       btst.b  #sSCSIDMAExists, G_Reserved0+3(a4)
-       beq.s   @DMAdone
-       movea.l SCSIBase, a3
-       move.l  #iINTREN, sDCTRL(a3)   ; INTREN only, clears test mode
-   ```
-
-   This single write is what produces the `DCTRL = $0000_0002`
-   pattern observable in a SCSI-write trace on the IIfx — Mac OS
-   leaves `INTREN` armed for the lifetime of the boot and only
-   adds `DMAEN+TIMEEN` for each bulk transfer.
-
-3. **Bulk reads (true DMA)**. Once Mac OS reaches `FastReadOSS`
-   (the OSS-aware variant of the SCSI Mgr's Fast Read helper),
-   bulk transfers go through the wrapper:
-
-   ```
-       move.l  G_Reserved1(a4), sDTIME(a3)   ; watchdog reload
-       move.l  #iTIMEEN+iINTREN+iDMAEN, sDCTRL(a3)
-       move.l  pAddr(a0), sDADDR(a3)
-       move.l  pCount(a0), sDCNT(a3)
-       move.b  #iIEOP+iDMA, sMR(a3)          ; arm 5380 DMA mode
-       move.b  zeroReg, sIDMArx(a3)          ; start the transfer
-   @waitForIntr
-       btst.b  #OSSIntSCSI-8, OSSIntStat(a1)
-       beq.s   @waitForIntr
-       ...
-   ```
-
-   Mac OS prefers 10-byte CDB (`READ_10`) here, so the volume
-   manager / HFS layer can request transfers up to 65535 blocks
-   in a single SCSI command.
-
-### 8. Emulator-side requirements
-
-To support the path above end-to-end, an IIfx emulator has to
-expose:
-
-- The polled aperture at `$50F0_A000` with the standard 5380
-  semantics (selection, arbitration, command/data/status phases,
-  ICR/MR/TCR/CSR/BSR/IDR/ODR).
-- The pseudo-DMA read/write apertures at `$50F0_C000` / `$50F0_D000`
-  that pull bytes through the 5380's data path one at a time. This
-  is enough to run the legacy `FastRead` paths used by ROM-resident
-  drivers and by every Mac OS version through 7.6.1 when the wrapper
-  is bypassed.
-- The DMA-wrapper register file at `$50F0_8080..$50F0_81FF` (DCTRL,
-  DCNT, DADDR, DTIME, TEST), including the 5380 passthrough for
-  offsets `$00..$7F` so the SCSI Mgr can address the chip through
-  the wrapper window too.
-- A wrapper-side bus-master DMA engine (§4) triggered by a write to
-  `sIDMArx` (`$70`, data-in) or `sDMAtx` (`$50`, data-out) when
-  `DCTRL.DMAEN` is set: it moves `sDCNT` bytes between the 5380 and RAM
-  at the **physical** address in `$100`, **auto-increments** the internal
-  address counter, leaves `sDCNT` zero and `DMAEN` cleared on success, and
-  asserts OSS source 9 if `INTREN` is set. It must drive the **physical**
-  memory bus (the address is already physical — no CPU MMU), reload the
-  `$140` watchdog on activity (→ `TIMEP` on stall), and set `DMABERR` on a
-  faulting access.
-- The scatter-gather re-arm behaviour of §5 — keep `/REQ` asserted while
-  the inbound buffer is non-empty (so a multi-segment read re-arms each
-  scattered page), don't force-complete a data-out command on a
-  mid-transfer segment EOP (so a multi-segment write re-arms each scattered
-  source page), and let the engine's first data-out byte supersede the
-  iHSKEN primer. Without these, A/UX delivers only the first page of a
-  scattered transfer (read) or writes shifted/garbage data (write).
-- Routing of the 5380's `/IRQ` line into OSS source 9 (not VIA2,
-  which the IIfx doesn't even have a software-visible second copy
-  of).
-
-Despite a widespread belief that shipping Mac OS never used the wrapper's
-true DMA mode, Mac OS 7's universal SCSI Manager calls `FastReadOSS` (and
-the symmetric `FastWriteOSS`) on every machine that reports
-`sSCSIDMAExists`, so a working IIfx emulator must service `sIDMArx` /
-`sDMAtx` writes accordingly.
-
-A/UX drives the wrapper hardest: it uses the bus-master engine for **both**
-directions and for **scattered** multi-page transfers — not via a hardware
-descriptor list but by re-arming the engine per page (§5), leaning on the
-auto-incrementing internal address counter (§4) to continue across
-segments. The write direction (`sDMAtx`) is symmetric to the read
-direction (`sIDMArx`) but, as §5 details, is **not** a trivial mirror: the
-per-segment re-arm and the iHSKEN-primer interaction were where the real
-modelling bugs lived. See §9 for the history.
-
-### 9. Modelling history & pitfalls
-
-The IIfx SCSI DMA path was the single hardest part of the A/UX bring-up.
-The durable lessons:
-
-- **Apple disabled bus-master SCSI DMA under Mac OS on the IIfx** (it was
-  reported to corrupt disks). Mac OS therefore drives the chip in
-  pseudo-DMA / iHSKEN mode, while **A/UX is the only shipping OS that uses
-  the bus-master engine** — including for writes. The two OSes exercise
-  *different* paths through the same chip, and both must keep working: a
-  change made for A/UX (e.g. the iHSKEN-primer rule, §5) must not regress
-  the Mac OS pseudo-DMA path.
-- **The address is physical; pump the physical bus, not the CPU MMU.**
-  A/UX hands the engine a `realvtop` physical address.
-- **The "kernel-credit shim" was a dead end — now removed.** While the
-  write path was mis-modelled, the model carried a workaround that decoded
-  the SCSI CDB's LBA (which the real 343S0064-A engine cannot see) to
-  "credit" overlapping re-issued reads/writes. It papered over the missing
-  per-segment re-arm (§5) and *caused* the on-disk corruption it appeared
-  to fix. Once the three §5 rules were in place the shim was verified inert
-  (zero credits across a full boot) and **removed**. The general
-  lesson: when a load-bearing workaround has to read guest state the
-  hardware can't, the real bug is elsewhere — fix that and the workaround
-  drops out cleanly.
-- **Breakpoints perturb this path.** The SCSI FSM is cycle-timing
-  sensitive; a breakpoint or logpoint forces single-step and shifts IRQ
-  timing enough to move (or hide) the failure. Use no-breakpoint,
-  event-gated diagnostics (`GS_*` env gates) for SCSI-DMA bugs, and a fresh
-  disk-image copy per run — a buggy write persists corruption into the
-  image.
-- **Read and write are mirror-symmetric *bugs* too.** The read "deliver
-  only segment 1" defect and the write "shift / wrong-source" defect were
-  the same missing per-segment re-arm seen from both directions; fixing one
-  without the other still corrupts.
 
 ---

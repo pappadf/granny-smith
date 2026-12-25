@@ -137,7 +137,9 @@ bool afp_fork_live_length(const char *host_path, bool is_resource, uint32_t *out
 // Fails with AFP_FORK_LOCK_ERR when the range is locked by another handle.
 afp_fork_status_t afp_fork_read(afp_fork_t *fk, uint32_t offset, uint32_t count, uint8_t *buf, uint32_t *out_read);
 
-// Write `count` bytes at `offset`.  Same foreign-lock rule as read.
+// Write `count` bytes at `offset`.  Same foreign-lock rule as read.  A short
+// write or a failed flush is AFP_FORK_DISK_FULL (out of space or quota) or
+// AFP_FORK_IO_ERR; `*out_written` still says what reached the file.
 afp_fork_status_t afp_fork_write(afp_fork_t *fk, uint32_t offset, const uint8_t *buf, uint32_t count,
                                  uint32_t *out_written);
 

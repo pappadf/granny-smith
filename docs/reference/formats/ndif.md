@@ -69,7 +69,7 @@ predecessor format):
 | Extension | `.img` | also `.image` (rare) | reported [3] |
 | SMI type | `APPL` with extension `.smi` | a Mac application, not an image file | reported [3]; specimen observed [1] |
 
-The specimen's own creator code is `oneb!`, not `ddsk` ([§4.1](#41-the-specimen-and-its-wrapper)) — so a decoder
+The specimen's own creator code is `oneb`, not `ddsk` ([§4.1](#41-the-specimen-and-its-wrapper)) — so a decoder
 must not key on the creator. The lowercase-`i` `dimg` / uppercase-`I` `dImg` distinction is itself only a
 convention reported by the reverse-engineering literature [2] [3] and should be treated as a hint, not a
 guarantee.
@@ -233,21 +233,24 @@ specimen's `bcem` is 248 bytes: a 128-byte header and 10 descriptors [1] (*obser
 
 | Offset | Size | Field | Specimen value | Status |
 |---|---|---|---|---|
-| +0 | 2 | unknown — `$000B` (11) | version? count+1? | unresolved ([§5](#5-open-questions), item 1) |
+| +0 | 2 | version — `$000B` (11) | 11 | reported [7], consistent with the specimen |
 | +2 | 2 | zero | `$0000` | observed |
 | +4 | 1..64 | Pascal string: image/volume label, length-prefixed, zero-padded | length 9, "Disk Copy" | observed |
 | +68 | 4 | total sector count of the decompressed image | `5120` — matches the terminator's start sector exactly | observed, verified |
-| +72 | 4 | unknown — `$00000201` (513) | chunk size 512 sectors + 1? version 2.1? | unresolved ([§5](#5-open-questions), item 2) |
-| +76 | 4 | zero | `$00000000` | observed |
-| +80 | 4 | candidate checksum — `$07E2D482` | no standard CRC-32 variant reproduces it ([§3.5](#35-checksums)) | unresolved ([§5](#5-open-questions), item 3) |
-| +84 | 4 | zero | `$00000000` | observed |
+| +72 | 4 | maximum sectors per chunk — `$00000201` (513) | the specimen's chunks are at most 512 sectors | reported [7], consistent with the specimen |
+| +76 | 4 | data offset: added to every descriptor's data offset | `$00000000` | reported [7]; zero in the specimen |
+| +80 | 4 | checksum — `$07E2D482` | no standard CRC-32 variant reproduces it ([§3.5](#35-checksums)) | reported [7] as the image's CRC; algorithm unresolved ([§5](#5-open-questions), item 3) |
+| +84 | 4 | segmented flag | `$00000000` | reported [7]; zero in the specimen |
 | +88..+123 | 36 | zero padding | — | observed |
 | +124 | 4 | chunk descriptor count **including the terminator** | `10` — exactly the number of 12-byte entries that follow | observed, verified |
 | +128 | 12 × count | chunk descriptors ([§2.5](#25-chunk-descriptors)) | 10 entries | observed |
 
 The two fields marked *verified* are load-bearing: the count at +124 tells a decoder how many 12-byte entries to
 read, and the total at +68 tells it the decompressed size before it decodes a single chunk. Both check out against
-the specimen's terminator entry and reconstructed image [1]. The literature's `bcem` header claims differ from
+the specimen's terminator entry and reconstructed image [1]. The field names at +0, +72, +76, +80 and +84 are
+those of an independent open-source NDIF reader [7], whose layout agrees with every byte of the specimen; the
+emulator's reader (`image_ndif.c`) follows it, and in particular adds the data offset at +76 to every
+descriptor's data offset (zero in every image seen). The literature's `bcem` header claims differ from
 this measured layout ([4] describes an 86-byte header with segment/UUID fields, `data_offset`/`data_length` and
 a CRC at +0x22; none of those offsets match the specimen) — the table above is what a real Disk Copy 6.3.3 file
 contains, and the differences are recorded rather than reconciled ([§5](#5-open-questions), items 1–3, 7).
@@ -288,16 +291,18 @@ Codes *observed* in the specimen [1], with the values the literature reports for
 |---|---|---|---|---|
 | `0x00` | zero-fill: covered sectors are all zero | none | 2 (2,610 sectors) | zero-fill — agrees |
 | `0x02` | raw: stored bytes are volume bytes verbatim | covered sectors × 512 | 2 (6 sectors total) | "KenCode" — **disagrees** |
-| `0x83` | ADC-compressed (Apple Data Compression, [§3.2](#32-the-adc-token-format)) | compressed stream | 5 (2,488 sectors) | `0x04` is ADC — **disagrees** |
+| `0x83` | ADC-compressed (Apple Data Compression, [§3.2](#32-the-adc-token-format)) | compressed stream | 5 (2,504 sectors) | `0x04` is ADC — **disagrees** |
 | `0xFF` | terminator: no chunk; start = total sectors | none | 1 | terminator — agrees |
+
+Codes not in the specimen, as the open-source reader [7] names them: `0x80` KenCode, `0x81` RLE, `0x82` LZH,
+`0xF0` StuffIt. The emulator decodes `0x00`, `0x02` and `0x83` and refuses the rest as unsupported.
 
 The specimen's raw chunks are demonstrably raw: their bytes land verbatim in the volume, and the second one is
 the HFS alternate MDB, whose signature is visible unencoded in the stored stream [1]. The ADC chunks decode
-byte-exactly under the ADC token rules ([§3.2](#32-the-adc-token-format)) [3]. The `0x83` code's internal
-structure — compressed flag `0x80` plus codec 3? — and the codes for KenCode and any other codecs are not
-established ([§5](#5-open-questions), items 4–6). A decoder written from this page must accept the three
-observed codes, validate raw/zero chunks structurally, and reject unobserved codes explicitly rather than
-guessing them.
+byte-exactly under the ADC token rules ([§3.2](#32-the-adc-token-format)) [3]. The compressed codes are
+`0x80`–`0x83` and `0xF0` as reported [7]; only `0x83` is observed. A decoder written from this page must accept
+the three observed codes, validate raw/zero chunks structurally, and reject the others explicitly rather than
+guessing at their algorithms ([§5](#5-open-questions), items 4–6).
 
 ### 2.7 The self-mounting image (SMI)
 
@@ -497,19 +502,22 @@ file wrapped in a MacBinary-family header [1] (*observed*). The 128-byte header 
 | +1 | 1 | file name length | 19 |
 | +2 | 19 | file name | "Disk Copy 6.3.3.smi" |
 | +65 | 4 | Finder type | `APPL` |
-| +69 | 4 | Finder creator | `oneb!` |
+| +69 | 4 | Finder creator | `oneb` |
+| +73 | 1 | Finder flags, high byte | `$21` (hasBundle + inited) |
 | +83 | 4 | data fork length (high byte zero) | 645,510 (`$0009D986`) |
 | +87 | 4 | resource fork length | 125,754 (`$0001EB3A`) |
 | +91 | 4 | creation date (Mac epoch) | `$B3560D70` = 1999-05-05 15:00 |
 | +95 | 4 | modification date | `$B3560D70` |
-| +117 | 2 | secondary header signature | `$8181` (129, 129) |
+| +116 | 6 | zero | — |
+| +122 | 2 | MacBinary version / minimum version to read | `$81 $81` (129, 129) |
+| +124 | 2 | header CRC | `$5B93` |
 
 The layout is the MacBinary convention — name at +1, type at +65, creator at +69, fork lengths at +83/+87,
-dates at +91/+95, and the 129/129 pair at +117 that the MacBinary II family uses to mark its secondary header.
+dates at +91/+95, and the version pair 129/129 at +122/+123. The header CRC at +124 validates: CRC-16/XMODEM
+over bytes 0–123 is `$5B93`, the stored word. Version 129 and no `mBIN` signature at +102 make the wrapper
+MacBinary II.
 The file geometry confirms the parse: 128 (header) + 645,510 (data fork) padded to the next 128-byte boundary
-(645,632) + 125,754 (resource fork) = 771,482, padded to 771,584, the exact file size [1] (*observed*). Which
-MacBinary generation produced it, and whether its header CRC validates, is not resolved
-([§5](#5-open-questions), item 11); the fork arithmetic above is what the decode relies on.
+(645,632) + 125,754 (resource fork) = 771,482, padded to 771,584, the exact file size [1] (*observed*).
 
 The data fork is the SMI's NDIF chunk stream followed by 677 bytes of 68K code and string data that belong to
 the application stub (they reference part number 062-4625 and driver-name strings) — the chunk stream proper
@@ -627,7 +635,7 @@ The one field that does not verify is the header's candidate checksum `$07E2D482
 | Decompressed volume | 2,621,440 bytes (5,120 sectors) |
 | Stored chunk stream | 644,833 bytes |
 | Overall ratio | 24.6% — 4.07:1 |
-| ADC chunks: stored / decoded | 641,761 / 1,282,048 bytes (47.6% of volume at 50.1% of decoded size) |
+| ADC chunks: stored / decoded | 641,761 / 1,282,048 bytes (48.9% of volume at 50.1% of decoded size) |
 | Chunk 1 token census | 96,017 stored bytes → 9,542 literal runs, 4,635 short matches, 15,315 long matches → 262,144 bytes |
 | Raw chunks | 3,072 bytes, stored verbatim (0.1% of volume) |
 | Zero-fill | 2,610 sectors = 1,336,320 bytes of volume (50.9%) stored as 0 bytes |
@@ -640,12 +648,10 @@ redundancy sits at distances beyond the 1,024-byte short-match window [1] (*obse
 
 ## 5. Open questions
 
-1. **The `bcem` header word at +0 (`$000B`).** Version number? Descriptor count plus one? A flag word? The value
-   11 has no established meaning; 10 descriptors follow the 128-byte header, and the count at +124 already
-   covers the array, so +0 is something else entirely ([§2.4](#24-the-bcem-resource)).
-2. **The word at +72 (`$000201`, 513).** Chunk size 512 sectors plus one? A "2.1" format version? A count of raw
-   chunks (the specimen has exactly two)? No second specimen exists in the evidence set to compare against
+1. **The `bcem` header word at +0 (`$000B`).** *Resolved:* the format version, 11, as reported [7]
    ([§2.4](#24-the-bcem-resource)).
+2. **The word at +72 (`$000201`, 513).** *Resolved:* the maximum sectors per chunk, as reported [7]; the
+   specimen's chunks are at most 512 sectors ([§2.4](#24-the-bcem-resource)).
 3. **The checksum field at +80 (`$07E2D482`).** No tested CRC-32 variant over any tested reconstruction of the
    specimen reproduces it ([§3.5](#35-checksums)). Is "CRC28" a genuinely 28-bit polynomial, a non-standard
    variant, or a checksum over creation-time source content whose skipped free space was not zero — content
@@ -655,8 +661,8 @@ redundancy sits at distances beyond the 1,024-byte short-match window [1] (*obse
    decoder documentation: none is in the evidence set. The literature records that no KenCode decoder existed
    publicly until a third-party one appeared in 2025 [2] [4]; this page deliberately documents nothing about the
    algorithm because nothing verifiable is available.
-5. **The type-code space.** Only `0x00`, `0x02`, `0x83` and `0xFF` are observed. Is `0x83` "compressed flag +
-   codec 3", making raw `0x02` "codec 2" and KenCode perhaps `0x84`? Are `0x01`, `0x03`–`0x7F` assigned? The
+5. **The type-code space.** Only `0x00`, `0x02`, `0x83` and `0xFF` are observed; `0x80` KenCode, `0x81` RLE,
+   `0x82` LZH and `0xF0` StuffIt are reported [7] but not observed. Are `0x01`, `0x03`–`0x7F` assigned? The
    literature's table (raw `0x01`, KenCode `0x02`, ADC `0x04` [4]) contradicts the specimen on two of three
    shared codes ([§2.6](#26-chunk-type-codes)) and cannot be reconciled by re-reading; it is presumably a
    different era or a different assumption about the descriptor word.
@@ -679,10 +685,9 @@ redundancy sits at distances beyond the 1,024-byte short-match window [1] (*obse
     fragments) beyond the terminator's end offset — the stub's own data, appended after the image's chunk
     stream. What the stub expects there, and whether every SMI carries such a tail, is unknown
     ([§4.1](#41-the-specimen-and-its-wrapper)).
-11. **The wrapper's exact MacBinary generation.** The header matches the MacBinary family (129/129 at +117, fork
-    arithmetic exact) but its version bytes do not cleanly identify a MacBinary II versus III, and the header
-    CRC was not validated. The fork-length fields sit at +83/+87 as 4-byte values with the high byte zero; the
-    widely-quoted 24-bit-at-+83 convention does not parse this file ([§4.1](#41-the-specimen-and-its-wrapper)).
+11. **The wrapper's exact MacBinary generation.** *Resolved:* MacBinary II — version 129/129 at +122/+123, no
+    `mBIN` at +102, and the header CRC validates. The fork-length fields sit at +83/+87 as 4-byte values with the
+    high byte zero ([§4.1](#41-the-specimen-and-its-wrapper)).
 12. **The SMI mount sequence.** How the stub's `CODE` resources install the ".HDI" driver, what it passes to the
     driver (the `bcem` handle? the data fork's location?), and how the driver surfaces the volume to the OS —
     the disassembly is not in the evidence set; only the resources' existence and names are observed
@@ -694,14 +699,14 @@ redundancy sits at distances beyond the 1,024-byte short-match window [1] (*obse
     checksums and properties but no chunk map — and degrade gracefully when it is stripped [3]. No specimen
     was available; whether they carry a `bcem` at all, and what their `cism` contains, is unverified
     ([§1.3](#13-the-four-variants)).
-15. **The `oneb!` creator.** The specimen's SMI carries creator `oneb!`, not the `ddsk` reported for ordinary
-    NDIF images [3] [4]. Whether `oneb!` marks all self-mounting images, Disk Copy's SMI generator, or this
+15. **The `oneb` creator.** The specimen's SMI carries creator `oneb`, not the `ddsk` reported for ordinary
+    NDIF images [3] [4]. Whether `oneb` marks all self-mounting images, Disk Copy's SMI generator, or this
     file's particular production path is unknown ([§4.1](#41-the-specimen-and-its-wrapper)).
 
 ## References
 
 1. Disk Copy 6.3.3 distribution self-mounting image, specimen file "Disk Copy 6.3.3.smi" (MacBinary-wrapped,
-   771,584 bytes; Finder type `APPL`, creator `oneb!`; created 1999-05-05 15:00 Mac epoch `$B3560D70`) — full
+   771,584 bytes; Finder type `APPL`, creator `oneb`; created 1999-05-05 15:00 Mac epoch `$B3560D70`) — full
    byte-level decode: the 128-byte wrapper header and fork arithmetic; the resource-fork header, map, all 29
    types and 50 resources; the `bcem` 128 resource (248 bytes) header and all 10 descriptors; ADC decode of all
    five compressed chunks; reconstruction of the 2,621,440-byte volume and validation of its HFS structures;
@@ -729,3 +734,7 @@ redundancy sits at distances beyond the 1,024-byte short-match window [1] (*obse
    sub-format identifiers (`RdWr`, `Rdxx`, `ROCo`, `Rken`) and the "CRC28" checksum label for NDIF images
    (both as quoted in [3] §"File-level structure and identification" and §"Checksum fields and computation";
    the man page's NDIF coverage was removed from the tool in macOS 11).
+7. Aaru Data Preservation Suite, NDIF image reader (open source) — the `bcem` header field names (version,
+   maximum sectors per chunk, data offset, CRC, segmented flag) and the chunk type codes (`0x80` KenCode, `0x81`
+   RLE, `0x82` LZH, `0x83` ADC, `0xF0` StuffIt). Every byte of the specimen [1] agrees with its layout; the
+   emulator's reader follows it.

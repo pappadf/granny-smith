@@ -29,7 +29,7 @@
 typedef enum floppy_type {
     FLOPPY_TYPE_IWM = 0, // IWM-only (Mac Plus)
     FLOPPY_TYPE_SWIM = 1, // SWIM dual-mode IWM+ISM (SE/30)
-    FLOPPY_TYPE_SWIM3 = 2, // SWIM III, controller-driven (PDM 6100/7100/8100)
+    FLOPPY_TYPE_SWIM3 = 2, // SWIM III, controller-driven (PDM, TNT, Network Servers, beige G3)
     FLOPPY_TYPE_NEW_AGE = 3, // New Age (µPD72070), controller-driven (Quadra 840AV / Centris 660AV)
 } floppy_type_t;
 
@@ -49,11 +49,12 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);
-// Frees all resources associated with the floppy controller
-// Bus /RESET: controller registers, mode latches and motor enable back to
-// power-on.  Media, decoded tracks and head position are NOT disturbed.
+// Bus /RESET: the IWM's state bits and mode register and a SWIM's ISM
+// registers back to power-on.  Media, decoded tracks, head position, the
+// drives' latches and SEL are NOT disturbed.
 void floppy_reset(floppy_t *floppy);
 
+// Frees all resources associated with the floppy controller
 void floppy_delete(floppy_t *floppy);
 // The controller's checkpoint block is its node's, and each drive's is its
 // drive object's (<floppy>.drive[N]): the object model's lifecycle saves
@@ -143,12 +144,6 @@ void floppy_mech_step(floppy_t *floppy, unsigned drive, bool outward, int count)
 void floppy_mech_set_motor(floppy_t *floppy, unsigned drive, bool on);
 // Head-select latch.
 void floppy_mech_set_side(floppy_t *floppy, unsigned drive, int side);
-
-// The SWIM3 model's spellings of the same three (wMotorOn / wMotorOff
-// strobes; the sense address that routes head 0 or 1).
-void floppy_swim3_step(floppy_t *floppy, unsigned drive, bool outward, int count);
-void floppy_swim3_set_motor(floppy_t *floppy, unsigned drive, bool on);
-void floppy_swim3_set_side(floppy_t *floppy, unsigned drive, int side);
 
 // The floppy controller's node in the machine's tree (its checkpoint block is keyed by
 // the node's path, checkpoint_blocks.h).

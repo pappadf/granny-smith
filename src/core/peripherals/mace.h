@@ -4,8 +4,9 @@
 // mace.h
 // The MACE Ethernet core: AMD's Am79C940 as Apple's Curio ASIC embeds it,
 // shared by every machine that carries one -- the AV Quadras (PSC channels
-// 1 and 2 at $50F1C000), the TNT Power Macs (Grand Central DBDMA channels 2
-// and 3) and, by the same silicon, the PDM boards.  Machine-independent like
+// 1 and 2 at $50F1C000) and the TNT Power Macs (Grand Central DBDMA
+// channels 2 and 3).  The PDM boards carry the same silicon, but their MACE
+// window is not wired to this core (see the internals page).  Machine-independent like
 // bmac.c: what differs between them is the DMA engine in front of the core
 // and what (if anything) is on the cable, and the machine supplies both
 // through mace_ops_t.
@@ -24,7 +25,7 @@
 // when the DMA engine ends it, and is received when the cable offers it.
 //
 // Contract: docs/internals/core/peripherals/mace.md; the hardware is
-// docs/reference/machines/av/mace.md.
+// docs/reference/hardware/mace.md.
 
 #ifndef GS_CORE_PERIPHERALS_MACE_H
 #define GS_CORE_PERIPHERALS_MACE_H
@@ -108,13 +109,6 @@ void mace_delete(mace_t *m);
 // hooks are untouched: the machine binds them on the fresh core.
 void mace_checkpoint(const mace_t *m, checkpoint_t *cp);
 void mace_restore(mace_t *m, checkpoint_t *cp);
-
-// The core as an entry of a board's CP_FIELD list (checkpoint.h): OP is
-// system_write_checkpoint_data or system_read_checkpoint_data, and picks
-// mace_checkpoint or mace_restore.
-#define MACE_CP(OP, cp, m)                          MACE_CP_##OP((cp), (m))
-#define MACE_CP_system_write_checkpoint_data(cp, m) mace_checkpoint((m), (cp))
-#define MACE_CP_system_read_checkpoint_data(cp, m)  mace_restore((m), (cp))
 
 // Hardware reset (and BIUCC.SWRST): every register to its reset value, the
 // FIFOs emptied, INTR dropped.  The station address RAM is kept.

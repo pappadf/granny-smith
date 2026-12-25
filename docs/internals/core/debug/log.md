@@ -58,7 +58,10 @@ LOG_GATE(host_mouse);                         // a further gate of this file
 `LOG_CLASS` defines `log_gate_<id>` and registers it from a constructor,
 so every gate is known before any machine exists and a setting made then
 holds on the first boot. The identifier is the class name. A shared
-gate's file uses `LOG_OBJ` at every site, so each record has one class.
+gate's file uses `LOG_OBJ` at every site, so each record has one class --
+except where no object exists yet (an allocation failure, a static
+checkpoint check): such a site passes `NULL`, and its record is
+attributed to the gate's first class.
 
 The class-and-role test (`tests/integration/log-class-role`) boots every
 model in the catalog, walks the object tree and fails when a gate names a
@@ -120,7 +123,8 @@ log_event_end(&scsi_ev_done, bus_obj, span, target, initiator, status, key, asc,
   `log_event_end(ev, src, span, ...)`; `log_event_span(ev, src, span,
   parent, ...)` for a `begin` that repeats a span (a retransmission keeps
   its id) or an `instant` inside one. Each gates first: a disabled event
-  costs one load and one compare and returns 0 (`log_event_span` returns
+  costs three loads (its level, its gate pointer, the gate's level) and
+  one compare, and returns 0 (`log_event_span` returns
   `span`). `log_span_new()` gives a span id to code that opens a span
   itself.
 - **Text** is the template filled in (`{name}` is a field), rendered only
@@ -498,7 +502,12 @@ The panel's own filters are cleared at each new epoch.
 
 ### Cost
 
-- Disabled: one load and one compare, no call, no argument evaluated.
+- Disabled: one load and one compare for a `LOG` site (three loads for an
+  event: its level, its gate pointer, the gate's level), no call, no
+  argument evaluated.
+- Filtered out (`log.filter`): the gate's level passes, so the site still
+  makes the call and starts its argument list; the filter is tested
+  inside the call, before anything is rendered.
 - Enabled: the record is stamped (time, instruction count, pc), its text
   rendered only when a text sink wants it, and each sink called
   synchronously on the emulator thread. A line renders into a 768-byte
