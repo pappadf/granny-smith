@@ -134,4 +134,12 @@ const afp_cat_entry_t *afp_catalog_next(afp_catalog_t *cat, uint32_t after);
 // Returns the number of entries tombstoned.
 uint32_t afp_catalog_sweep(afp_catalog_t *cat);
 
+// A walk of the host tree that sees an entry confirms it: begin a walk, call
+// confirm for each entry it finds, then sweep_unconfirmed stats -- and drops
+// if gone -- only the live entries the walk did not confirm.  FPCatSearch's
+// fresh search does this, saving one stat per entry of the share.
+void afp_catalog_confirm_begin(afp_catalog_t *cat);
+void afp_catalog_confirm(afp_catalog_t *cat, uint32_t cnid);
+uint32_t afp_catalog_sweep_unconfirmed(afp_catalog_t *cat);
+
 #endif // GS_NETWORK_AFP_CATALOG_H

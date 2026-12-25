@@ -24,6 +24,7 @@
 #include "common.h"
 #include "gs_assert.h"
 #include "log.h"
+#include "macroman.h"
 #include "object.h"
 #include "value.h"
 
@@ -31,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 LOG_CLASS(ppc);
 
@@ -81,8 +83,8 @@ struct ppc_session {
     bool initiator;
 
     adsp_conn_t *conn;
-    char port_name[33];
-    char machine[33];
+    char port_name[ATALK_NBP_TEXT_CAP]; // UTF-8
+    char machine[ATALK_NBP_TEXT_CAP];
     uint8_t peer_node;
     uint8_t peer_socket;
     uint8_t local_socket; // ours, unique per outgoing connection
@@ -94,6 +96,11 @@ struct ppc_session {
     // until the end-of-message marker.
     uint8_t *rx;
     int rx_len;
+
+    // An outbound block (header and payload) not yet all in the ADSP send
+    // queue: it is fed in as acknowledgements free space (ppc_tx_pump).
+    uint8_t *tx;
+    int tx_len, tx_off;
 
     // Browse bookkeeping.
     int ports_collected;
@@ -174,26 +181,32 @@ static void ppc_start_browse_session(const ppc_machine_t *m);
 // ============================================================================
 
 // Pascal strings: one length byte then the characters, the whole field
-// transmitted whether used or not (§1).
+// transmitted whether used or not (§1).  Names are UTF-8 here and MacRoman on
+// the wire, as NBP's are: converted at these two helpers, so a non-ASCII port
+// name matches itself.  A name MacRoman cannot hold (NBP refuses those when
+// they are published) goes out as its bytes, cut to the field.
 static void put_pstring(uint8_t *dst, size_t field_size, const char *s) {
     memset(dst, 0, field_size);
-    size_t n = s ? strlen(s) : 0;
     size_t max = field_size - 1;
-    if (n > max)
-        n = max;
+    uint8_t mac[256];
+    int n = s ? macroman_from_utf8(s, mac, sizeof(mac)) : 0;
+    const uint8_t *src = mac;
+    if (n < 0) {
+        n = (int)strlen(s);
+        src = (const uint8_t *)s;
+    }
+    if ((size_t)n > max)
+        n = (int)max;
     dst[0] = (uint8_t)n;
     if (n)
-        memcpy(dst + 1, s, n);
+        memcpy(dst + 1, src, (size_t)n);
 }
 
 static void get_pstring(const uint8_t *src, size_t field_size, char *out, size_t out_size) {
     size_t n = src[0];
     if (n > field_size - 1)
         n = field_size - 1;
-    if (n > out_size - 1)
-        n = out_size - 1;
-    memcpy(out, src + 1, n);
-    out[n] = '\0';
+    macroman_to_utf8(src + 1, n, out, out_size);
 }
 
 // A `PPCPortRec` (§2.1).  Ports we name are always the by-string kind.
@@ -291,6 +304,9 @@ static void ppc_session_release(ppc_session_t *s, const char *reason, bool notif
     LOG(4, "PPC: session %u to '%s' ended — %s", (unsigned)s->id, s->port_name, reason ? reason : "closed");
     free(s->rx);
     s->rx = NULL;
+    free(s->tx);
+    s->tx = NULL;
+    s->tx_len = s->tx_off = 0;
     s->in_use = false;
     s->state = PPC_SESSION_FREE;
     s->conn = NULL;
@@ -363,30 +379,57 @@ static int ppc_write_list_request(ppc_session_t *s) {
     return ppc_write_message(s, blk, sizeof(blk));
 }
 
+// Feed the pending outbound block into the ADSP send queue as far as it has
+// room; the EOM goes with the last byte.  -1 if the connection refuses.
+static int ppc_tx_pump(ppc_session_t *s) {
+    if (!s->tx || !s->conn)
+        return 0;
+    adsp_stack_t *stack = atalk_adsp_stack();
+    int left = s->tx_len - s->tx_off;
+    int space = adsp_send_space(s->conn);
+    bool last = space >= left + 1; // the EOM marker takes a sequence number too
+    int n = last ? left : space - 1;
+    if (n <= 0 && !last)
+        return 0; // wait for an acknowledgement
+    if (adsp_write(stack, s->conn, s->tx + s->tx_off, n, last) < 0)
+        return -1;
+    s->tx_off += n;
+    s->bytes_out += (uint64_t)n;
+    if (last) {
+        free(s->tx);
+        s->tx = NULL;
+        s->tx_len = s->tx_off = 0;
+        g_ppc->stats.blocks_out++;
+    }
+    return 0;
+}
+
 int atalk_ppc_send_block(ppc_session_t *s, uint32_t creator, uint32_t type, uint32_t user_data, const uint8_t *payload,
                          int len) {
-    if (!s || !s->in_use || s->state != PPC_SESSION_OPEN)
+    if (!s || !s->in_use || s->state != PPC_SESSION_OPEN || s->tx)
         return -1;
     if (len < 0 || len > PPC_MAX_MESSAGE - PPC_BLOCK_HEADER_SIZE)
         return -1;
-    uint8_t hdr[PPC_BLOCK_HEADER_SIZE];
-    WR_BE32(&hdr[0], creator);
-    WR_BE32(&hdr[4], type);
-    WR_BE32(&hdr[8], user_data);
-
     // Header and payload are one client message, so they must not be split by
-    // an EOM in between (§4.7).
-    // Check the whole message fits first, so a full send queue cannot leave
-    // the header queued without its payload and EOM.
-    adsp_stack_t *stack = atalk_adsp_stack();
-    if (adsp_send_space(s->conn) < PPC_BLOCK_HEADER_SIZE + len + 1)
+    // an EOM in between (§4.7).  A block larger than the send queue (32 KB
+    // against 8 KB) is held and fed in as the far side acknowledges.
+    uint8_t *blk = (uint8_t *)malloc((size_t)(PPC_BLOCK_HEADER_SIZE + len));
+    if (!blk)
         return -1;
-    if (adsp_write(stack, s->conn, hdr, PPC_BLOCK_HEADER_SIZE, false) < 0)
+    WR_BE32(&blk[0], creator);
+    WR_BE32(&blk[4], type);
+    WR_BE32(&blk[8], user_data);
+    if (len > 0)
+        memcpy(blk + PPC_BLOCK_HEADER_SIZE, payload, (size_t)len);
+    s->tx = blk;
+    s->tx_len = PPC_BLOCK_HEADER_SIZE + len;
+    s->tx_off = 0;
+    if (ppc_tx_pump(s) != 0) {
+        free(s->tx);
+        s->tx = NULL;
+        s->tx_len = s->tx_off = 0;
         return -1;
-    if (adsp_write(stack, s->conn, payload, len, true) < 0)
-        return -1;
-    s->bytes_out += (uint64_t)(PPC_BLOCK_HEADER_SIZE + len);
-    g_ppc->stats.blocks_out++;
+    }
     return 0;
 }
 
@@ -532,7 +575,7 @@ static void ppc_handle_browse_reply(ppc_session_t *s, const uint8_t *msg, int le
     }
     for (int off = 0; off + PPC_PORT_INFO_SIZE <= len; off += PPC_PORT_INFO_SIZE) {
         const uint8_t *e = msg + off;
-        char name[33] = "", type[33] = "";
+        char name[ATALK_NBP_TEXT_CAP] = "", type[ATALK_NBP_TEXT_CAP] = "";
         get_port_rec(&e[2], name, sizeof(name), type, sizeof(type));
         if (!name[0])
             continue;
@@ -601,12 +644,12 @@ static void ppc_handle_session_request(ppc_session_t *s, const uint8_t *msg, int
         ppc_session_release(s, "the session request was short", false);
         return;
     }
-    char dest_name[33] = "", dest_type[33] = "";
-    char src_name[33] = "";
-    char unused_type[33] = "";
+    char dest_name[ATALK_NBP_TEXT_CAP] = "", dest_type[ATALK_NBP_TEXT_CAP] = "";
+    char src_name[ATALK_NBP_TEXT_CAP] = "";
+    char unused_type[ATALK_NBP_TEXT_CAP] = "";
     get_port_rec(&msg[8], src_name, sizeof(src_name), unused_type, sizeof(unused_type));
     get_port_rec(&msg[80], dest_name, sizeof(dest_name), dest_type, sizeof(dest_type));
-    char user[33] = "";
+    char user[ATALK_NBP_TEXT_CAP] = "";
     get_pstring(&msg[256], 33, user, sizeof(user));
 
     if (!g_host->enabled) {
@@ -639,20 +682,46 @@ static void ppc_handle_session_request(ppc_session_t *s, const uint8_t *msg, int
         s->client->on_ready(s->client_ctx, s);
 }
 
-// A list-ports request arriving at our host port: we publish exactly one port
-// (§4.6).
-static void ppc_handle_list_request(ppc_session_t *s) {
-    uint8_t entry[PPC_PORT_INFO_SIZE];
-    memset(entry, 0, sizeof(entry));
-    entry[0] = 0;
-    entry[1] = 0; // guest links are welcome, so no authentication is required
-    put_port_rec(&entry[2], g_host->port, PPC_NBP_TYPE);
-    if (g_host->enabled)
+// One field of a list request's filter: "=" matches anything, otherwise the
+// names compare case-insensitively (IPCListPorts, Inside Macintosh:
+// Interapplication Communication).
+static bool ppc_filter_matches(const char *pattern, const char *value) {
+    return !strcmp(pattern, "=") || !strcasecmp(pattern, value);
+}
+
+// A list-ports request arriving at our host port (§4.6): StartIndex (2),
+// RequestCount (2), a PPCPortRec filter, then a 34-byte field.  We publish
+// one port, at index 0.  A caller pages with the start index and stops when
+// fewer come back than it asked for, so a request starting past our port, or
+// asking for none, or whose filter does not match, gets an empty list.
+static void ppc_handle_list_request(ppc_session_t *s, const uint8_t *msg, int len) {
+    bool listed = g_host->enabled;
+    if (len >= PPC_LIST_REQUEST_SIZE) {
+        uint16_t start = RD_BE16(&msg[4]);
+        uint16_t count = RD_BE16(&msg[6]);
+        const uint8_t *rec = &msg[8];
+        bool match;
+        if (RD_BE16(&rec[36]) == PPC_KIND_BY_STRING) {
+            char name[ATALK_NBP_TEXT_CAP], type[ATALK_NBP_TEXT_CAP];
+            get_port_rec(rec, name, sizeof(name), type, sizeof(type));
+            match = ppc_filter_matches(name, g_host->port) && ppc_filter_matches(type, PPC_NBP_TYPE);
+        } else {
+            match = false; // by creator and type: our port is named by strings
+        }
+        listed = listed && start == 0 && count >= 1 && match;
+    }
+    if (listed) {
+        uint8_t entry[PPC_PORT_INFO_SIZE];
+        memset(entry, 0, sizeof(entry));
+        entry[0] = 0;
+        entry[1] = 0; // guest links are welcome, so no authentication is required
+        put_port_rec(&entry[2], g_host->port, PPC_NBP_TYPE);
         ppc_write_message(s, entry, sizeof(entry));
+    }
 
     uint8_t trailer[PPC_LIST_TRAILER_SIZE];
     WR_BE32(&trailer[0], PPC_MSG_LRSP);
-    WR_BE16(&trailer[4], g_host->enabled ? 1 : 0);
+    WR_BE16(&trailer[4], listed ? 1 : 0);
     ppc_write_message(s, trailer, sizeof(trailer));
 }
 
@@ -669,7 +738,7 @@ static void ppc_handle_message(ppc_session_t *s, const uint8_t *msg, int len) {
     if (s->state != PPC_SESSION_OPEN) {
         // The responder's first message decides what this session is.
         if (len >= 4 && RD_BE32(msg) == PPC_MSG_LPRT) {
-            ppc_handle_list_request(s);
+            ppc_handle_list_request(s, msg, len);
             return;
         }
         if (len >= 4 && RD_BE32(msg) == PPC_MSG_SREQ) {
@@ -714,7 +783,7 @@ static void ppc_adsp_open(void *ctx, adsp_conn_t *c) {
     }
     // Ask for the session; the answer arrives as the next message (§4.4).
     s->state = PPC_SESSION_REQUESTED;
-    char type[33] = "";
+    char type[ATALK_NBP_TEXT_CAP] = "";
     int idx = atalk_ppc_port_find(s->port_name);
     if (idx >= 0)
         snprintf(type, sizeof(type), "%s", g_ppc->ports[idx].type);
@@ -753,6 +822,21 @@ static void ppc_adsp_data(void *ctx, adsp_conn_t *c, const uint8_t *data, int le
     s->rx_len = 0;
     ppc_handle_message(s, msg, msg_len);
     free(msg);
+}
+
+// The far side acknowledged data: feed more of a pending block, and tell the
+// client once everything written is through.
+static void ppc_adsp_acked(void *ctx, adsp_conn_t *c) {
+    (void)ctx;
+    ppc_session_t *s = ppc_session_for_conn(c);
+    if (!s)
+        return;
+    if (ppc_tx_pump(s) != 0) {
+        ppc_session_release(s, "the connection would not take the rest of a message", true);
+        return;
+    }
+    if (!s->tx && adsp_conn_unacked(c) == 0 && s->state == PPC_SESSION_OPEN && s->client && s->client->on_sent)
+        s->client->on_sent(s->client_ctx, s);
 }
 
 static void ppc_adsp_close(void *ctx, adsp_conn_t *c, const char *reason) {
@@ -802,6 +886,7 @@ static const adsp_client_t g_listen_client = {
     .on_open = ppc_adsp_open_inbound,
     .on_data = ppc_adsp_data,
     .on_close = ppc_adsp_close,
+    .on_acked = ppc_adsp_acked,
 };
 
 // Connections we open ourselves.
@@ -809,6 +894,7 @@ static const adsp_client_t g_dial_client = {
     .on_open = ppc_adsp_open,
     .on_data = ppc_adsp_data,
     .on_close = ppc_adsp_close,
+    .on_acked = ppc_adsp_acked,
 };
 
 // ============================================================================

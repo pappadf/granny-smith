@@ -220,7 +220,7 @@ In the per-call reference below:
 
 - We do not repeat the 1-byte opcode in the Request/Reply tables. It is always present as the first byte of every AFP parameter block.
 - Where the spec shows an explicit 1-byte pad labeled 0, we list it as “Pad (must be 0)” in the tables.
-- All dates are AFP timestamps (seconds since 00:00:00 1 Jan 1904 GMT; signed 32-bit).
+- All dates are AFP timestamps: signed 32-bit seconds since 00:00:00 1 Jan 2000 GMT (*Inside AppleTalk* 13-21). `$80000000`, the earliest representable time, means "never" (a backup date never set). The client reads the server's clock (FPGetSrvrParms) and subtracts the difference from its own from every date it receives, so all dates the server sends must count from the same epoch.
 - “PathType” uses:
   - 1 = short names
   - 2 = long names.
@@ -2634,7 +2634,7 @@ state, two homes:
     catalog.gsc                CNID catalog (§4.1)
     desktop.icons              desktop-database icon store (§4.2)
     desktop.appl               desktop-database APPL mappings (§4.3)
-    volume                     volume record: the backup date (§4.5)
+    volume                     volume record: backup and creation dates (§4.5)
   <dir>/._<name>               AppleDouble sidecars (§4.4)
   <dir>/<name>                 plain data forks, unchanged
 ```
@@ -2786,9 +2786,9 @@ any file's metadata without touching a fork that may be megabytes long.
 
 Notes:
 
-- AFP timestamps count seconds from 1904-01-01 (§1.7) while AppleDouble counts
-  signed seconds from 2000-01-01; the conversion is one constant, and the AFP
-  "never" sentinel `0x80000000` maps to AppleDouble's `INT32_MIN`.
+- AFP timestamps and AppleDouble's DATES entry both count signed seconds from
+  2000-01-01 (§1.7), so the dates are stored as they arrive; the AFP "never"
+  sentinel `0x80000000` is AppleDouble's `INT32_MIN`, the same bits.
 - Entry 10's leading two bytes hold the AFP attribute word this server
   persists; its trailing byte keeps the classic "protected" flag so foreign
   readers see something sensible.
@@ -2801,9 +2801,17 @@ Notes:
 
 ## 4.5 volume — the volume record
 
-An eight-byte file: `'GSV1'` magic plus the volume's backup date as an AFP
-timestamp. It exists because the backup date is the one volume parameter
-`FPSetVolParms` may set and the only one with no per-file home.
+A twelve-byte file: `'GSV2'` magic, the volume's backup date and its
+creation date, both AFP timestamps. The backup date is the one volume
+parameter `FPSetVolParms` may set; the creation date is recorded the first
+time the server sees the volume and never changes, because a Mac knows a
+volume by its name and creation date (aliases, the desktop database), and the
+root folder's own change time moves with every file added to it. Neither has
+a per-file home.
+
+An older eight-byte `'GSV1'` record holds only the backup date, counted from
+1904; it is converted (0 and `$80000000` stay "never") and rewritten as
+`'GSV2'` when the volume is next added.
 
 ## 4.6 What is deliberately not persisted
 

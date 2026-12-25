@@ -212,6 +212,10 @@ static const struct {
 };
 
 static int32_t compose(int32_t base, int32_t mark) {
+    // Every mark in the table is a combining mark in U+0300..U+0327: anything
+    // else (the next letter, nearly always) needs no scan of the table.
+    if (mark < 0x0300 || mark > 0x0327)
+        return -1;
     for (size_t i = 0; i < sizeof(k_compose) / sizeof(k_compose[0]); i++)
         if (k_compose[i].base == base && k_compose[i].mark == mark)
             return k_compose[i].composed;

@@ -98,10 +98,87 @@ TEST(a_full_event_table_is_a_script_error) {
     value_free(&full);
 }
 
+static const char *str_at(const char *path, char *buf, size_t cap) {
+    value_t v = node_get(object_resolve(object_root(), path));
+    const char *t = "";
+    if (v.kind == VK_ENUM && v.enm.idx >= 0 && (size_t)v.enm.idx < v.enm.n_table)
+        t = v.enm.table[v.enm.idx];
+    else if (v.kind == VK_STRING && val_as_str(&v))
+        t = val_as_str(&v);
+    snprintf(buf, cap, "%s", t);
+    value_free(&v);
+    return buf;
+}
+
+// send_raw parks the bytes until the session opens, then writes them (it
+// sent only to a session already open, which a new one never is).
+TEST(send_raw_is_sent_once_the_session_opens) {
+    setup();
+    node_t n = object_resolve(object_root(), "aevt.send_raw");
+    static const uint8_t stream[] = {'a', 'e', 'v', 't'};
+    value_t args[4] = {val_str("Finder"), val_bytes(stream, sizeof stream), val_str("aevt"), val_str("oapp")};
+    value_t r = node_call(n, 4, args);
+    for (int i = 0; i < 4; i++)
+        value_free(&args[i]);
+    ASSERT_TRUE(!val_is_error(&r));
+    value_free(&r);
+    char buf[32];
+    ASSERT_TRUE(strcmp(str_at("aevt.events[0].state", buf, sizeof buf), "queued") == 0);
+    ASSERT_EQ_INT(0, stub_ppc_blocks);
+    stub_ppc_dial_ready();
+    ASSERT_EQ_INT(1, stub_ppc_blocks);
+    ASSERT_TRUE(stub_ppc_last_block_session == stub_ppc_dial());
+    ASSERT_TRUE(strcmp(str_at("aevt.events[0].state", buf, sizeof buf), "sent") == 0);
+}
+
+// A reply is the event's only on its own session: a guest's event with the
+// same return ID on another session goes to the inbox.
+TEST(a_reply_must_arrive_on_the_events_session) {
+    setup();
+    value_t r = send("Finder", "aevt/oapp{}");
+    ASSERT_TRUE(!val_is_error(&r));
+    value_free(&r);
+    stub_ppc_dial_ready();
+    uint32_t rid = (uint32_t)u64_at("aevt.events[0].return_id");
+    deliver(rid); // on the other session
+    char buf[32];
+    ASSERT_TRUE(strcmp(str_at("aevt.events[0].state", buf, sizeof buf), "sent") == 0);
+    ASSERT_EQ_INT(1, (int)u64_at("aevt.inbox.count"));
+    atalk_aevt_deliver(stub_ppc_dial(), "Finder", "aevt", "ansr", rid, true, NULL, 0);
+    ASSERT_TRUE(strcmp(str_at("aevt.events[0].state", buf, sizeof buf), "replied") == 0);
+}
+
+// A no_reply event's session is closed once the guest has acknowledged the
+// event; it stayed open, and eight of them used every session slot.
+TEST(a_no_reply_event_gives_its_session_back) {
+    setup();
+    node_t n = object_resolve(object_root(), "aevt.send");
+    value_t args[5] = {val_str("Finder"), val_str("aevt/oapp{}"), val_none(), val_none(), val_str("no_reply")};
+    value_t r = node_call(n, 5, args);
+    for (int i = 0; i < 5; i++)
+        value_free(&args[i]);
+    ASSERT_TRUE(!val_is_error(&r));
+    value_free(&r);
+    stub_ppc_dial_ready();
+    ASSERT_EQ_INT(0, stub_ppc_closes);
+    stub_ppc_dial_sent();
+    ASSERT_EQ_INT(1, stub_ppc_closes);
+    // A mode that is neither "wait" nor "no_reply" is refused.
+    value_t bad[5] = {val_str("Finder"), val_str("aevt/oapp{}"), val_none(), val_none(), val_str("noreply")};
+    r = node_call(n, 5, bad);
+    for (int i = 0; i < 5; i++)
+        value_free(&bad[i]);
+    ASSERT_TRUE(val_is_error(&r));
+    value_free(&r);
+}
+
 int main(void) {
     RUN(a_full_inbox_still_answers);
     RUN(clearing_the_inbox_makes_room);
     RUN(a_full_event_table_is_a_script_error);
+    RUN(send_raw_is_sent_once_the_session_opens);
+    RUN(a_reply_must_arrive_on_the_events_session);
+    RUN(a_no_reply_event_gives_its_session_back);
     printf("aevt_inbox: all tests passed\n");
     return 0;
 }

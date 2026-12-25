@@ -28,46 +28,36 @@
 
 // --- time conversions ------------------------------------------------------
 
-// Host (Unix) seconds -> AFP time, clamped into the 32-bit wire field.
+// Host (Unix) seconds -> AFP time: signed seconds from 2000-01-01 GMT,
+// clamped into the 32-bit wire field.  The bottom value is the "never"
+// sentinel, so a real date stops one above it.
 uint32_t afp_meta_time_from_unix(int64_t unix_secs) {
-    int64_t v = unix_to_mac64(unix_secs);
-    if (v < 0)
-        return 0;
-    if (v > (int64_t)UINT32_MAX)
-        return UINT32_MAX;
-    return (uint32_t)v;
+    int64_t v = unix_secs - AFP_EPOCH_UNIX_OFFSET;
+    if (v <= INT32_MIN)
+        v = (int64_t)INT32_MIN + 1;
+    if (v > INT32_MAX)
+        v = INT32_MAX;
+    return (uint32_t)(int32_t)v;
 }
 
 // AFP time -> host (Unix) seconds.  AFP_DATE_NEVER maps to 0 so a caller can
-// pass it straight to utimes() without inventing a date in 2040.
+// pass it straight to utimes() without inventing a date in 1931.
 int64_t afp_meta_time_to_unix(uint32_t afp_secs) {
     if (afp_secs == AFP_DATE_NEVER)
         return 0;
-    return mac_to_unix64(afp_secs);
+    return (int64_t)(int32_t)afp_secs + AFP_EPOCH_UNIX_OFFSET;
 }
 
-// AFP time (1904 epoch) -> AppleDouble DATES entry (signed secs from 2000).
+// AFP time -> AppleDouble DATES entry.  Both count signed seconds from 2000,
+// and AFP's "never" ($80000000) is AppleDouble's "unknown" (INT32_MIN): the
+// same bits.
 static int32_t ad_date_from_afp(uint32_t afp_secs) {
-    if (afp_secs == AFP_DATE_NEVER)
-        return INT32_MIN; // the AppleDouble "unknown" sentinel
-    int64_t v = (int64_t)afp_secs - (int64_t)AFP_META_EPOCH_DELTA;
-    if (v < INT32_MIN)
-        return INT32_MIN;
-    if (v > INT32_MAX)
-        return INT32_MAX;
-    return (int32_t)v;
+    return (int32_t)afp_secs;
 }
 
 // AppleDouble DATES entry -> AFP time.
 static uint32_t afp_date_from_ad(int32_t ad_secs) {
-    if (ad_secs == INT32_MIN)
-        return AFP_DATE_NEVER;
-    int64_t v = (int64_t)ad_secs + (int64_t)AFP_META_EPOCH_DELTA;
-    if (v < 0)
-        return 0;
-    if (v > (int64_t)UINT32_MAX)
-        return UINT32_MAX;
-    return (uint32_t)v;
+    return (uint32_t)ad_secs;
 }
 
 // --- sidecar path ----------------------------------------------------------
@@ -106,6 +96,7 @@ bool afp_meta_is_hidden(const char *name) {
 // --- whole-file read -------------------------------------------------------
 
 static uint32_t read_entry_table(const char *sidecar, uint8_t *hdr, size_t hdr_cap, size_t *out_got);
+static uint32_t read_entry_table_from(FILE *f, uint8_t *hdr, size_t hdr_cap, size_t *out_got);
 static bool find_entry_extent(const uint8_t *hdr, uint32_t n_entries, uint32_t id, uint32_t *out_off,
                               uint32_t *out_len);
 
@@ -113,6 +104,8 @@ static bool find_entry_extent(const uint8_t *hdr, uint32_t n_entries, uint32_t i
 // metadata entries are small and written ahead of the fork, so each is read
 // by seeking to its own extent — an enumeration of a directory full of
 // multi-megabyte forks costs a few hundred bytes per file, not megabytes.
+// The sidecar is opened once, and the fork's length comes from the same
+// entry table.
 bool afp_meta_load(const char *host_path, afp_meta_t *out) {
     if (!out)
         return false;
@@ -120,15 +113,19 @@ bool afp_meta_load(const char *host_path, afp_meta_t *out) {
     char sc[PATH_MAX];
     if (!host_path || !afp_meta_sidecar_path(host_path, sc, sizeof(sc)))
         return false;
-    uint8_t hdr[26 + AD_MAX_ENTRIES * 12];
-    uint32_t n = read_entry_table(sc, hdr, sizeof(hdr), NULL);
-    if (!n)
-        return false;
     FILE *f = fopen(sc, "rb");
     if (!f)
         return false;
+    uint8_t hdr[26 + AD_MAX_ENTRIES * 12];
+    uint32_t n = read_entry_table_from(f, hdr, sizeof(hdr), NULL);
+    if (!n) {
+        fclose(f);
+        return false;
+    }
 
     uint32_t off = 0, len = 0;
+    if (find_entry_extent(hdr, n, AD_ENTRY_RSRC, NULL, &len))
+        out->rsrc_len = len;
     uint8_t buf[AFP_META_COMMENT_MAX + 1];
 
     if (find_entry_extent(hdr, n, AD_ENTRY_DATES, &off, &len) && len >= 16 && fseeko(f, (off_t)off, SEEK_SET) == 0 &&
@@ -171,8 +168,14 @@ static uint32_t read_entry_table(const char *sidecar, uint8_t *hdr, size_t hdr_c
     FILE *f = fopen(sidecar, "rb");
     if (!f)
         return 0;
-    size_t got = fread(hdr, 1, hdr_cap, f);
+    uint32_t n = read_entry_table_from(f, hdr, hdr_cap, out_got);
     fclose(f);
+    return n;
+}
+
+// The same, from an open sidecar positioned at its start.
+static uint32_t read_entry_table_from(FILE *f, uint8_t *hdr, size_t hdr_cap, size_t *out_got) {
+    size_t got = fread(hdr, 1, hdr_cap, f);
     if (out_got)
         *out_got = got;
     if (got < 26)
@@ -379,7 +382,56 @@ size_t afp_meta_copy_rsrc(const char *host_path, FILE *dst) {
     return copied;
 }
 
+// Patch the metadata entries of an existing sidecar where they stand, when
+// the new metadata has exactly the entries the sidecar holds, each at its
+// present length (dates 16 bytes, Finder Info 32, attributes 4) and an
+// unchanged comment, if any.  The resource fork is never touched, so a torn write can
+// damage at most the entry being written -- not lose the sidecar, which is
+// what the whole-file rewrite guards against.  False when it does not apply
+// or fails part-way; the caller then rewrites the sidecar whole.
+static bool meta_patch_in_place(const char *host_path, const afp_meta_t *meta) {
+    char sc[PATH_MAX];
+    if (meta_is_empty(meta) || !afp_meta_sidecar_path(host_path, sc, sizeof(sc)))
+        return false;
+    ad_entry_t entries[4];
+    uint8_t dates[16];
+    uint8_t macinfo[4];
+    size_t n_meta = build_meta_entries(meta, entries, 4, dates, macinfo);
+    FILE *f = fopen(sc, "r+b");
+    if (!f)
+        return false;
+    uint8_t hdr[26 + AD_MAX_ENTRIES * 12];
+    uint32_t n = read_entry_table_from(f, hdr, sizeof(hdr), NULL);
+    uint32_t rsrc_len = 0;
+    bool has_rsrc = n && find_entry_extent(hdr, n, AD_ENTRY_RSRC, NULL, &rsrc_len);
+    // The same entries, no more: one the new metadata lacks would be dropped
+    // by a rewrite, so it is not ours to keep by patching around it.
+    bool ok = n && n == n_meta + (has_rsrc ? 1u : 0u);
+    uint32_t offs[4] = {0};
+    for (size_t i = 0; ok && i < n_meta; i++) {
+        uint32_t len = 0;
+        ok = find_entry_extent(hdr, n, entries[i].id, &offs[i], &len) && len == entries[i].len;
+        // A comment is not a fixed-size field: one that changes is rewritten
+        // whole; an unchanged one is left where it is.
+        if (ok && entries[i].id == AD_ENTRY_COMMENT) {
+            char old[AFP_META_COMMENT_MAX];
+            ok = len <= sizeof(old) && fseeko(f, (off_t)offs[i], SEEK_SET) == 0 && fread(old, 1, len, f) == len &&
+                 memcmp(old, entries[i].bytes, len) == 0;
+            entries[i].len = 0; // nothing to write
+        }
+    }
+    for (size_t i = 0; ok && i < n_meta; i++)
+        ok = entries[i].len == 0 || (fseeko(f, (off_t)offs[i], SEEK_SET) == 0 &&
+                                     fwrite(entries[i].bytes, 1, entries[i].len, f) == entries[i].len);
+    if (fflush(f) != 0)
+        ok = false;
+    fclose(f);
+    return ok;
+}
+
 int afp_meta_update(const char *host_path, const afp_meta_t *meta) {
+    if (meta_patch_in_place(host_path, meta))
+        return 0;
     uint32_t rsrc_len = afp_meta_rsrc_len(host_path);
     if (rsrc_len == 0)
         return afp_meta_store(host_path, meta, NULL, 0);

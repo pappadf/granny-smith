@@ -21,10 +21,12 @@
 #include "common.h"
 
 #include "log.h"
+#include "macroman.h"
 #include "value.h"
 #include "vbuf.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +39,18 @@
 // How deep a nested list/record may go before we call the stream hostile.
 #define AEVT_MAX_DEPTH 16
 
+// Descriptors one event may decode to.  A real 32 KB event holds a few
+// thousand (each costs at least 12 bytes); factored lists of zero-byte items
+// cost nothing on the wire, and without a cap one guest event could expand
+// into hundreds of thousands of values.
+#define AEVT_MAX_DECODED_VALUES 16384
+
+// A four-character code as text: its four characters when they are printable
+// ASCII (as codes nearly always are), else "$" and eight hex digits, so a code
+// with a NUL or a byte past 0x7F is neither cut short nor invalid UTF-8 (and
+// a keyword 69 64 00 00 cannot collide with the map's own "id" key).
+#define AEVT_CODE_TEXT 10
+
 // ============================================================================
 // Operations — small helpers
 // ============================================================================
@@ -46,14 +60,47 @@ static int round_up_even(int n) {
     return (n + 1) & ~1;
 }
 
+static void code_text(uint32_t v, char out[AEVT_CODE_TEXT]) {
+    bool printable = true;
+    for (int i = 0; i < 4; i++) {
+        uint8_t c = (uint8_t)(v >> (24 - 8 * i));
+        if (c < 0x20 || c > 0x7E)
+            printable = false;
+    }
+    if (printable)
+        fourcc_text(v, out);
+    else
+        snprintf(out, AEVT_CODE_TEXT, "$%08X", (unsigned)v);
+}
+
+// The inverse of code_text: "$" and eight hex digits, or up to four
+// characters padded with spaces.
+static uint32_t code_value(const char *s) {
+    if (s && s[0] == '$' && strlen(s) == 9) {
+        uint32_t v = 0;
+        bool hex = true;
+        for (int i = 1; i < 9; i++) {
+            int d = isdigit((unsigned char)s[i])    ? s[i] - '0'
+                    : isxdigit((unsigned char)s[i]) ? (tolower((unsigned char)s[i]) - 'a' + 10)
+                                                    : -1;
+            if (d < 0)
+                hex = false;
+            v = (v << 4) | (uint32_t)(d < 0 ? 0 : d);
+        }
+        if (hex)
+            return v;
+    }
+    return fourcc_value(s);
+}
+
 // ============================================================================
 // Operations — decode
 // ============================================================================
 
 // A cursor over the stream that refuses to run off the end.
 typedef struct {
-    const uint8_t *p;
     int len;
+    int values; // descriptors decoded so far (AEVT_MAX_DECODED_VALUES)
     bool bad;
     char why[128];
 } rd_t;
@@ -95,10 +142,10 @@ static value_t decode_collection(rd_t *r, const uint8_t *data, int len, bool key
     if (count > (uint32_t)AEVT_MAX_STREAM)
         return (rd_fail(r, "implausible item count %u", (unsigned)count), val_none());
 
-    char shared_type[5] = "    ";
+    char shared_type[AEVT_CODE_TEXT] = "    ";
     int fixed_len = -1;
     if (prefix >= 4)
-        fourcc_text(RD_BE32(data + 8), shared_type);
+        code_text(RD_BE32(data + 8), shared_type);
     if (prefix >= 8) {
         fixed_len = (int)RD_BE32(data + 12);
         if (fixed_len < 0)
@@ -124,22 +171,22 @@ static value_t decode_collection(rd_t *r, const uint8_t *data, int len, bool key
 
     for (uint32_t i = 0; i < count && !r->bad; i++) {
         int start = pos;
-        char key[5] = "    ";
+        char key[AEVT_CODE_TEXT] = "    ";
         if (keyed) {
             if (pos + 4 > len) {
                 rd_fail(r, "record item %u has no keyword", (unsigned)i);
                 break;
             }
-            fourcc_text(RD_BE32(data + pos), key);
+            code_text(RD_BE32(data + pos), key);
             pos += 4;
         }
-        char type[5];
+        char type[AEVT_CODE_TEXT];
         if (prefix == 0) {
             if (pos + 4 > len) {
                 rd_fail(r, "item %u has no type", (unsigned)i);
                 break;
             }
-            fourcc_text(RD_BE32(data + pos), type);
+            code_text(RD_BE32(data + pos), type);
             pos += 4;
         } else {
             memcpy(type, shared_type, sizeof(type));
@@ -211,27 +258,47 @@ static value_t hex_of(const uint8_t *data, int len) {
 static value_t decode_desc(rd_t *r, const char *type, const uint8_t *data, int len, int depth) {
     if (depth > AEVT_MAX_DEPTH)
         return (rd_fail(r, "descriptors nested more than %d deep", AEVT_MAX_DEPTH), val_none());
+    if (++r->values > AEVT_MAX_DECODED_VALUES)
+        return (rd_fail(r, "more than %d descriptors in one event", AEVT_MAX_DECODED_VALUES), val_none());
 
     value_t body = val_none();
     bool have_body = false;
     bool opaque = false;
 
-    if (!strcmp(type, "TEXT") || !strcmp(type, "cstr") || !strcmp(type, "utxt")) {
+    if (!strcmp(type, "TEXT") || !strcmp(type, "cstr")) {
+        // MacRoman on the wire, UTF-8 here.  A NUL inside the text (other
+        // than a cstr's terminator) cannot live in a string: such a
+        // descriptor is kept as bytes, so it re-encodes unchanged.
         int n = len;
-        if (!strcmp(type, "cstr") && n > 0 && data[n - 1] == '\0')
-            n--; // the terminator is framing, not content
-        char *s = (char *)malloc((size_t)n + 1);
-        if (!s)
-            return (rd_fail(r, "out of memory"), val_none());
-        memcpy(s, data, (size_t)n);
-        s[n] = '\0';
-        body = val_str(s);
-        have_body = true;
-        free(s);
-    } else if (!strcmp(type, "long") || !strcmp(type, "magn")) {
+        if (!strcmp(type, "cstr")) {
+            if (n > 0 && data[n - 1] == '\0')
+                n--; // the terminator is framing, not content
+            else
+                opaque = true; // a cstr without its terminator
+        }
+        if (!opaque && memchr(data, 0, (size_t)n))
+            opaque = true;
+        if (!opaque) {
+            char *s = (char *)malloc((size_t)n * 3 + 1);
+            if (!s)
+                return (rd_fail(r, "out of memory"), val_none());
+            macroman_to_utf8(data, (size_t)n, s, (size_t)n * 3 + 1);
+            body = val_str(s);
+            have_body = true;
+            free(s);
+        }
+    } else if (!strcmp(type, "utxt")) {
+        opaque = true; // UTF-16: kept as bytes (a C string cannot hold it)
+    } else if (!strcmp(type, "long")) {
         opaque = (len != 4);
         if (!opaque) {
             body = val_int((int32_t)RD_BE32(data));
+            have_body = true;
+        }
+    } else if (!strcmp(type, "magn")) {
+        opaque = (len != 4); // typeMagnitude is unsigned
+        if (!opaque) {
+            body = val_int((int64_t)RD_BE32(data));
             have_body = true;
         }
     } else if (!strcmp(type, "shor")) {
@@ -260,8 +327,8 @@ static value_t decode_desc(rd_t *r, const char *type, const uint8_t *data, int l
                !strcmp(type, "keyw")) {
         opaque = (len != 4);
         if (!opaque) {
-            char code[5];
-            fourcc_text(RD_BE32(data), code);
+            char code[AEVT_CODE_TEXT];
+            code_text(RD_BE32(data), code);
             body = val_str(code);
             have_body = true;
         }
@@ -292,7 +359,7 @@ static value_t decode_desc(rd_t *r, const char *type, const uint8_t *data, int l
 }
 
 value_t aevt_decode(const char *class4, const char *id4, const uint8_t *stream, int len) {
-    rd_t r = {.p = stream, .len = len};
+    rd_t r = {.len = len};
     value_map_builder_t *ev = val_map_new();
     val_map_put(ev, "class", val_str(class4 ? class4 : "????"));
     val_map_put(ev, "id", val_str(id4 ? id4 : "????"));
@@ -316,8 +383,8 @@ value_t aevt_decode(const char *class4, const char *id4, const uint8_t *stream, 
     while (!r.bad && pos < len) {
         if (!rd_have(&r, pos, 4))
             break;
-        char key[5];
-        fourcc_text(RD_BE32(stream + pos), key);
+        char key[AEVT_CODE_TEXT];
+        code_text(RD_BE32(stream + pos), key);
         if (!strcmp(key, AEVT_META_END)) {
             if (in_params) {
                 rd_fail(&r, "a second meta-section terminator at offset %d", pos);
@@ -329,8 +396,8 @@ value_t aevt_decode(const char *class4, const char *id4, const uint8_t *stream, 
         }
         if (!rd_have(&r, pos, 12))
             break;
-        char type[5];
-        fourcc_text(RD_BE32(stream + pos + 4), type);
+        char type[AEVT_CODE_TEXT];
+        code_text(RD_BE32(stream + pos + 4), type);
         int dlen = (int)RD_BE32(stream + pos + 8);
         if (dlen < 0 || !rd_have(&r, pos + 12, dlen))
             break;
@@ -472,7 +539,7 @@ static void wr_pad_even(wr_t *w) {
 
 static void wr_fourcc(wr_t *w, const char *code) {
     uint8_t buf[4];
-    WR_BE32(buf, fourcc_value(code));
+    WR_BE32(buf, code_value(code));
     wr_bytes(w, buf, 4);
 }
 
@@ -560,21 +627,64 @@ static void encode_leaf_body(wr_t *w, const value_t *leaf, int depth) {
         wr_fail(w, "a '%s' descriptor carries neither data nor hex", type);
         return;
     }
-    if (!strcmp(type, "TEXT") || !strcmp(type, "utxt")) {
+    if (!strcmp(type, "TEXT") || !strcmp(type, "cstr")) {
+        // UTF-8 here, MacRoman on the wire
         const char *s = val_as_str(data);
-        wr_bytes(w, s ? s : "", s ? (int)strlen(s) : 0);
-    } else if (!strcmp(type, "cstr")) {
+        size_t n = s ? strlen(s) : 0;
+        if (!wr_room(w, (int)n + 1))
+            return;
+        int got = n ? macroman_from_utf8(s, w->out + w->pos, n) : 0;
+        if (got < 0) {
+            wr_fail(w, "a '%s' descriptor has text MacRoman cannot hold", type);
+            return;
+        }
+        w->pos += got;
+        if (!strcmp(type, "cstr")) {
+            uint8_t nul = 0;
+            wr_bytes(w, &nul, 1);
+        }
+    } else if (!strcmp(type, "utxt")) {
+        // UTF-8 here, UTF-16 (big-endian, the Basic Multilingual Plane) on the wire
         const char *s = val_as_str(data);
-        wr_bytes(w, s ? s : "", s ? (int)strlen(s) : 0);
-        uint8_t nul = 0;
-        wr_bytes(w, &nul, 1);
+        const uint8_t *p = (const uint8_t *)(s ? s : "");
+        while (*p && !w->bad) {
+            uint32_t cp;
+            int extra = *p < 0x80 ? 0 : (*p & 0xE0) == 0xC0 ? 1 : (*p & 0xF0) == 0xE0 ? 2 : -1;
+            if (extra < 0) {
+                wr_fail(w, "a 'utxt' descriptor has a character outside UTF-16's first plane");
+                return;
+            }
+            cp = extra == 0 ? *p : extra == 1 ? (*p & 0x1Fu) : (*p & 0x0Fu);
+            for (int k = 1; k <= extra; k++) {
+                if ((p[k] & 0xC0) != 0x80) {
+                    wr_fail(w, "a 'utxt' descriptor's text is not UTF-8");
+                    return;
+                }
+                cp = (cp << 6) | (p[k] & 0x3Fu);
+            }
+            p += 1 + extra;
+            uint8_t b[2];
+            WR_BE16(b, (uint16_t)cp);
+            wr_bytes(w, b, 2);
+        }
     } else if (!strcmp(type, "long") || !strcmp(type, "magn")) {
+        int64_t v = val_as_i64(data, NULL);
+        bool fits = !strcmp(type, "long") ? (v >= INT32_MIN && v <= INT32_MAX) : (v >= 0 && v <= (int64_t)UINT32_MAX);
+        if (!fits) {
+            wr_fail(w, "%lld does not fit a '%s' descriptor", (long long)v, type);
+            return;
+        }
         uint8_t b[4];
-        WR_BE32(b, (uint32_t)val_as_i64(data, NULL));
+        WR_BE32(b, (uint32_t)v);
         wr_bytes(w, b, 4);
     } else if (!strcmp(type, "shor")) {
+        int64_t v = val_as_i64(data, NULL);
+        if (v < INT16_MIN || v > INT16_MAX) {
+            wr_fail(w, "%lld does not fit a 'shor' descriptor", (long long)v);
+            return;
+        }
         uint8_t b[2];
-        WR_BE16(b, (uint16_t)val_as_i64(data, NULL));
+        WR_BE16(b, (uint16_t)v);
         wr_bytes(w, b, 2);
     } else if (!strcmp(type, "comp")) {
         uint8_t b[8];
@@ -726,19 +836,21 @@ static bool tx_eat_word(tx_t *t, const char *word) {
 }
 
 // A four-character code: bare when identifier-safe, quoted otherwise.
-static bool tx_fourcc(tx_t *t, char out[5]) {
+static bool tx_fourcc(tx_t *t, char out[AEVT_CODE_TEXT]) {
     tx_skip_space(t);
     if (t->s[t->pos] == '\'') {
         t->pos++;
+        // '$' and eight hex digits names a code by value (code_text)
+        int max = t->s[t->pos] == '$' ? 9 : 4;
         int n = 0;
-        while (t->s[t->pos] && t->s[t->pos] != '\'' && n < 4)
+        while (t->s[t->pos] && t->s[t->pos] != '\'' && n < max)
             out[n++] = t->s[t->pos++];
         if (t->s[t->pos] != '\'')
             return tx_fail(t, "unterminated four-character code");
         t->pos++;
         while (n < 4)
             out[n++] = ' ';
-        out[4] = '\0';
+        out[n] = '\0';
         return true;
     }
     int n = 0;
@@ -792,13 +904,19 @@ static char *tx_string(tx_t *t) {
     return buf;
 }
 
+// Decimal, or hexadecimal after 0x (§6.2): a leading zero is not octal.
 static bool tx_integer(tx_t *t, int64_t *out) {
     tx_skip_space(t);
     char *end = NULL;
     const char *start = t->s + t->pos;
-    long long v = strtoll(start, &end, 0);
+    const char *digits = start + (*start == '-' || *start == '+');
+    int base = (digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) ? 16 : 10;
+    errno = 0;
+    long long v = strtoll(start, &end, base);
     if (end == start)
         return tx_fail(t, "expected an integer");
+    if (errno == ERANGE)
+        return tx_fail(t, "the integer at offset %d is out of range", t->pos);
     t->pos += (int)(end - start);
     *out = (int64_t)v;
     return true;
@@ -817,7 +935,7 @@ static value_t leaf_of(const char *type, value_t data, bool has_data) {
 
 // key ':' desc, appended to a builder.
 static bool tx_param(tx_t *t, value_map_builder_t *into, int depth) {
-    char key[5];
+    char key[AEVT_CODE_TEXT];
     if (!tx_fourcc(t, key))
         return false;
     if (!tx_expect(t, ':'))
@@ -888,13 +1006,13 @@ static value_t tx_desc(tx_t *t, int depth) {
         char kind[5] = {0};
         memcpy(kind, t->s + t->pos, 4);
         t->pos += 4;
-        char code[5];
+        char code[AEVT_CODE_TEXT];
         if (!tx_expect(t, '(') || !tx_fourcc(t, code) || !tx_expect(t, ')'))
             return val_none();
         return leaf_of(kind, val_str(code), true);
     }
     if (tx_eat_word(t, "hex")) {
-        char code[5];
+        char code[AEVT_CODE_TEXT];
         if (!tx_expect(t, '(') || !tx_fourcc(t, code) || !tx_expect(t, ','))
             return val_none();
         char *h = tx_string(t);
@@ -923,6 +1041,10 @@ static value_t tx_desc(tx_t *t, int depth) {
         if (!tx_expect(t, ')')) {
             free(name);
             return val_none();
+        }
+        if (vref < INT16_MIN || vref > UINT16_MAX || parid < INT32_MIN || parid > UINT32_MAX) {
+            free(name);
+            return (tx_fail(t, "fss volume reference or directory out of range"), val_none());
         }
         size_t n = strlen(name);
         if (n > 63)
@@ -977,7 +1099,7 @@ value_t aevt_parse_text(const char *text, char *err, size_t err_len) {
         return val_err("the event text is empty");
     }
     tx_t t = {.s = text};
-    char class4[5], id4[5];
+    char class4[AEVT_CODE_TEXT], id4[AEVT_CODE_TEXT];
     if (!tx_fourcc(&t, class4) || !tx_expect(&t, '/') || !tx_fourcc(&t, id4)) {
         if (err)
             snprintf(err, err_len, "%s", t.why);
@@ -1052,6 +1174,28 @@ static void sb_quoted(vbuf_t *s, const char *text) {
 
 static void sb_desc(vbuf_t *s, const value_t *leaf);
 
+// hex(type, "<bytes>"): the form for any descriptor the grammar has no
+// literal for, from its re-encoded body, so the text parses back to the same
+// descriptor (an empty body said, falsely, that it had none).
+static void sb_hex_body(vbuf_t *s, const char *type, const value_t *leaf) {
+    uint8_t *buf = (uint8_t *)malloc(AEVT_MAX_STREAM);
+    wr_t w = {.out = buf, .max = buf ? AEVT_MAX_STREAM : 0};
+    if (buf)
+        encode_leaf_body(&w, leaf, 0);
+    char *hex = (buf && !w.bad) ? (char *)malloc((size_t)w.pos * 2 + 1) : NULL;
+    if (hex)
+        hex_encode(hex, buf, (size_t)w.pos, true);
+    vbuf_appendf(s, "hex(");
+    sb_fourcc(s, type);
+    vbuf_appendf(s, ", ");
+    sb_quoted(s, hex ? hex : "");
+    vbuf_appendf(s, ")");
+    if (!hex)
+        s->oom = true; // no faithful text: the render fails rather than mislead
+    free(hex);
+    free(buf);
+}
+
 static void sb_params(vbuf_t *s, const value_t *map) {
     for (size_t i = 0; i < map->map.len; i++) {
         if (i)
@@ -1083,7 +1227,9 @@ static void sb_desc(vbuf_t *s, const value_t *leaf) {
         sb_quoted(s, val_as_str(data));
         return;
     }
-    if ((!strcmp(type, "long") || !strcmp(type, "shor") || !strcmp(type, "magn") || !strcmp(type, "comp")) && data) {
+    // A bare integer parses as a long; the other integer types keep theirs
+    // through the hex form below.
+    if (!strcmp(type, "long") && data) {
         vbuf_appendf(s, "%lld", (long long)val_as_i64(data, NULL));
         return;
     }
@@ -1091,9 +1237,7 @@ static void sb_desc(vbuf_t *s, const value_t *leaf) {
         return vbuf_appendf(s, "true");
     if (!strcmp(type, "fals"))
         return vbuf_appendf(s, "false");
-    if (!strcmp(type, "bool") && data)
-        return vbuf_appendf(s, "%s", val_as_bool(data) ? "true" : "false");
-    if (!strcmp(type, "null") || !strcmp(type, "msng"))
+    if (!strcmp(type, "null"))
         return vbuf_appendf(s, "null()");
     if ((!strcmp(type, "type") || !strcmp(type, "enum")) && data) {
         vbuf_appendf(s, "%s(", type);
@@ -1111,16 +1255,15 @@ static void sb_desc(vbuf_t *s, const value_t *leaf) {
         vbuf_appendf(s, "]");
         return;
     }
-    if (data && data->kind == VK_MAP) {
+    if ((!strcmp(type, "reco") || !strcmp(type, "obj ")) && data && data->kind == VK_MAP) {
         vbuf_appendf(s, "%s{", !strcmp(type, "obj ") ? "obj" : "rec");
         sb_params(s, data);
         vbuf_appendf(s, "}");
         return;
     }
-    // Nothing better to say: name the type and leave the body empty.
-    vbuf_appendf(s, "hex(");
-    sb_fourcc(s, type);
-    vbuf_appendf(s, ", \"\")");
+    // cstr, utxt, shor, magn, comp, bool, msng, sign, prop, keyw, rang, insl
+    // and the rest: no literal of their own.
+    sb_hex_body(s, type, leaf);
 }
 
 char *aevt_render_text(const value_t *event) {

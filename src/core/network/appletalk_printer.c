@@ -25,13 +25,12 @@
 
 LOG_CLASS(atalk_printer);
 
-#define PRINTER_STATUS_MAX       255
-#define PRINTER_DEFAULT_OBJECT   "Virtual LaserWriter"
-#define PRINTER_STATUS_IDLE      "status: idle"
-#define PRINTER_STATUS_OFFLINE   "status: offline" // disabled: not advertised, takes no jobs
-#define PRINTER_STATUS_BUSY      "status: print spooler processing job"
-#define PRINTER_ENTITY_TYPE      "LaserWriter"
-#define PAP_SENDDATA_RETRY_LIMIT 12
+#define PRINTER_STATUS_MAX     255
+#define PRINTER_DEFAULT_OBJECT "Virtual LaserWriter"
+#define PRINTER_STATUS_IDLE    "status: idle"
+#define PRINTER_STATUS_OFFLINE "status: offline" // disabled: not advertised, takes no jobs
+#define PRINTER_STATUS_BUSY    "status: print spooler processing job"
+#define PRINTER_ENTITY_TYPE    "LaserWriter"
 // PAP_SENDDATA_GAP_NS (pap_server.h) is the gap between a frame the printer
 // has just sent (an OpenReply, a TRel, a reply to the workstation's read)
 // and its next SendData.  A real printer takes far longer between reads;
@@ -125,6 +124,7 @@ typedef struct {
     bool blocked_for_reply;
     atalk_socket_addr_t client_addr;
     atp_request_handle_t *send_handle;
+    atp_request_handle_t *tickle; // ours to the workstation, while connected
     byteq_t capture; // this job's PostScript, when capturing
     uint32_t job_id;
     size_t bytes_received;
@@ -307,6 +307,10 @@ static void pap_session_reset(void) {
     if (g_pap->session.send_handle) {
         atp_request_cancel(g_pap->session.send_handle);
         g_pap->session.send_handle = NULL;
+    }
+    if (g_pap->session.tickle) {
+        atp_request_cancel(g_pap->session.tickle);
+        g_pap->session.tickle = NULL;
     }
     byteq_free(&g_pap->session.capture);
     // A connection that goes away mid-job takes its interpreter with it --
@@ -1002,7 +1006,7 @@ static bool pap_issue_senddata_request(void) {
                                          .on_complete = pap_handle_data_complete};
     g_pap->session.send_handle = pap_submit_senddata(&g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET,
                                                      g_pap->session.conn_id, g_pap->session.server_flow_quantum, seq,
-                                                     PAP_SENDDATA_RETRY_LIMIT, &callbacks, &g_pap->session);
+                                                     PAP_SENDDATA_RETRY_FOREVER, &callbacks, &g_pap->session);
     if (!g_pap->session.send_handle) {
         LOG(1, "pap: failed to submit SendData request");
         pap_session_abort("senddata submit");
@@ -1223,6 +1227,12 @@ static void pap_handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
     atp_responder_send_simple(ddp, atp, user, payload_len ? payload : NULL, payload_len, false);
 
     if (accepted) {
+        // Each end tickles the other from the moment the connection opens
+        // (Inside AppleTalk 10-9): while the printer waits on its
+        // interpreter it sends nothing new, and the workstation's connection
+        // timer would expire mid-job.
+        g_pap->session.tickle =
+            pap_submit_tickle(&g_pap->session.client_addr, ATALK_HOST_PAP_SOCKET, g_pap->session.conn_id);
         LOG(10, "pap: session opened conn=%u job=%u clientSock=%u clientFlow=%u clientAddr=%u.%u.%u", conn_id,
             g_pap->session.job_id, g_pap->session.client_socket, g_pap->session.client_flow_quantum,
             g_pap->session.client_addr.net, g_pap->session.client_addr.node, g_pap->session.client_addr.socket);

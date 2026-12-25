@@ -8,6 +8,7 @@ TEST_HARNESS := isolated
 EXTRA_SRCS := ../../../../src/core/job/seam.c \
               ../../../../src/core/network/appletalk_aevt.c \
               ../../../../src/core/network/appletalk_aevt_codec.c \
+              ../../../../src/core/storage/macroman.c \
               ../../../../src/core/object/value.c \
               ../../../../src/core/object/object.c \
               ../../../../src/core/object/parse.c \
