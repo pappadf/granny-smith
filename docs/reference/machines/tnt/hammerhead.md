@@ -345,7 +345,7 @@ processor and either proceeds with initialization or spin-waits (§4.5).
 
 Its own registers decode at $F8000000. The rest of the $F0–$F8 segment belongs to the siblings —
 Chaos at $F0000000 (with its device space at $F1000000), Bandit 1 at $F2000000 (with Grand
-Central at the base of its PCI I/O window, $F3000000), Bandit 2 at $F4000000 on the 9500 — and each of those
+Central at the base of its PCI memory pass-through window, $F3000000), Bandit 2 at $F4000000 on the 9500 — and each of those
 decodes its own window, programmably in Bandit's case (see [bandit.md](bandit.md) §4.1) [4].
 Below the segment, PCI memory space opens at $80000000 behind Bandit and at $90000000 behind
 Chaos [4].

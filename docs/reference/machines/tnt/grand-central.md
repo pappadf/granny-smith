@@ -67,7 +67,8 @@ Grand Central to provide non-critical I/O" with "the internal Grand Central inte
 ### 1.3 Placement
 
 Grand Central hangs off the first PCI bus, behind the Bandit host bridge (see [bandit.md](bandit.md)). Bandit owns a 16 MB
-window at `$F2000000` and the next 16 MB is its I/O-side window; Grand Central's response is positioned by firmware at
+window at `$F2000000` (its PCI I/O space and configuration ports) and the next 16 MB is a one-to-one PCI *memory*
+pass-through window ([bandit.md](bandit.md) §3.4); Grand Central's memory response is positioned by firmware at
 `$F3000000`, the base of that window [5], [7]. Two things about this address are worth stating precisely:
 
 1. **It is a convention, not a decode constant of the chip.** "Grand Central is fully PCI compliant and therefore can
