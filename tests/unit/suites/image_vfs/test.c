@@ -157,6 +157,7 @@ TEST(test_reads_a_data_fork_and_a_resource) {
     ASSERT_TRUE(memcmp(buf, "resource!", 9) == 0);
     unmount_volume();
 }
+#if !defined(__EMSCRIPTEN__) // the wasm32 unit build has no threads
 
 // The mount table is used from two threads at once (the shell's and the I/O
 // worker's): one opens and releases sources and resource views while the
@@ -205,6 +206,7 @@ TEST(test_two_threads_share_a_mount) {
     ASSERT_EQ_INT(0, (int)info.refcount);
     unmount_volume();
 }
+#endif // !__EMSCRIPTEN__
 
 // An open resource file borrows bytes from the resource-fork cache, and the
 // cache (8 entries) evicted without asking.  Open file 0's resource, touch
@@ -1001,7 +1003,9 @@ int main(void) {
     RUN(test_volume_sniff_names_each_kind);
     RUN(test_disk_detection_agrees_with_open);
     RUN(test_reads_a_data_fork_and_a_resource);
+#if !defined(__EMSCRIPTEN__)
     RUN(test_two_threads_share_a_mount);
+#endif
     RUN(test_open_resource_survives_cache_pressure);
     RUN(test_open_resource_directory_survives_cache_pressure);
     RUN(test_all_entries_pinned_refuses_a_ninth_fork);
