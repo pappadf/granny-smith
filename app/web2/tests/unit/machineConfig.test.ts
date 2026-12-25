@@ -334,3 +334,16 @@ describe('a PCI card that brings its own SCSI bus', () => {
     expect(JSON.stringify(doc.storage)).toBe(before);
   });
 });
+
+// E1-20: a drive menu offers only images of its bus's kind.
+describe('diskSuitsBus', () => {
+  it('keeps ProFile images at the ProFile port and Mac disks off it', () => {
+    expect(mc.diskSuitsBus(['hd', 'profile'], 'profile')).toBe(true);
+    expect(mc.diskSuitsBus(['hd'], 'profile')).toBe(false);
+    expect(mc.diskSuitsBus(['hd', 'profile'], 'scsi')).toBe(false);
+    expect(mc.diskSuitsBus(['hd', 'cd'], 'scsi')).toBe(true);
+    expect(mc.diskSuitsBus(['hd'], 'ata')).toBe(true);
+    // Not identified yet: offered.
+    expect(mc.diskSuitsBus(undefined, 'profile')).toBe(true);
+  });
+});

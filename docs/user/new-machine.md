@@ -16,7 +16,10 @@ and so on. [Supported machines](machines.md) lists what each model offers.
 1. **Model** — every model whose ROM you have loaded, in family order: the compact
    Macs, then the Macintosh II, Quadra, Power Macintosh, Network Server and G3
    families, then the Lisa 2 and Macintosh XL. If the list is empty
-   ("No ROMs in storage"), go **Back** and use **Load ROM...** first.
+   ("No ROMs in storage"), go **Back** and use **Load ROM...** first, or
+   drop a ROM file on the dialog: it is stored and selected here (its model,
+   or the one chosen when the ROM starts it too), and nothing starts until
+   you click **Start**.
 2. **Memory** — the RAM installed. The default is a typical configuration
    for the model.
 3. **AppleTalk** — **Active** (default) connects the Mac to Granny Smith's
@@ -85,7 +88,9 @@ on the Plus).
 1. Each bus (SCSI, ATA, or the Lisa's ProFile port) lists its devices. A
    hard disk and a CD-ROM drive have an **ID** menu and a media menu; the
    **×** removes the device, and **Add device** adds another.
-2. The hard disk's menu offers the disks you have stored, **Load image...**
+2. The hard disk's menu offers the disks you have stored that suit the bus
+   (the Lisa's ProFile port lists ProFile images only, and a SCSI or ATA bus
+   lists no ProFile image), **Load image...**
    and **Create blank image...**. A blank hard disk is made at the size of
    a real Apple drive (from 20 MB, HD20SC, up to 1 GB, HD1000SC) and is
    unformatted, like a new drive: initialise it from the installer or with

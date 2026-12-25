@@ -184,6 +184,8 @@ size (a 2 GB disk is several minutes on a fast connection).
   ![A link whose ROM could not be downloaded](images/boot-error.png)
 
 - **A disk** cannot be downloaded or is not valid for its slot (an 800K
-  floppy image given as `hd0=`): the machine boots without it, and says so
+  floppy image given as `hd0=`), or the drive cannot read it (a 1.4 MB
+  floppy, or `blank:1440k`, for the 800K drive of a Plus): the machine
+  boots without it, and says so
   — "Booted plus without Hard disk 1: … not found" — in a notice and in the
   terminal.

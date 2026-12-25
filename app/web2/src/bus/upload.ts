@@ -41,6 +41,7 @@ import { xferChunkBytes, xferReadAll, xferWrite } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
 import { machine } from '@/state/machine.svelte';
+import { layout, requestConfigRom } from '@/state/layout.svelte';
 import { setMounted, clearMounts, bumpImagesRevision } from '@/state/images.svelte';
 import { startActivity, endActivity } from '@/state/activity.svelte';
 import { sanitizeName } from '@/lib/fileName';
@@ -56,9 +57,9 @@ import {
   type MediaTypeId,
   type MediaTypeDescriptor,
 } from '@/lib/media';
-import { mountImage, insertFloppy } from './media';
+import { mountImage, insertFloppy, noDriveFor } from './media';
 import { opfsSafeName, adSidecarPath } from './fsOps';
-import { pathExists, rmPath, uniquePath, walkFiles } from './vfs';
+import { findStoredCopy, pathExists, rmPath, uniquePath, walkFiles } from './vfs';
 import {
   importImage,
   isGzipFile,
@@ -156,12 +157,25 @@ export interface AcceptFilesOptions {
   autoBootOnRom?: boolean;
 }
 
+// Why a drop onto a running machine is refused a medium (bus/media.ts
+// noDriveFor), or null.
+type Admit = (category: MediaTypeId, path: string) => Promise<string | null>;
+
 // What one uploaded file came to: stored as `category` at `path`, or not
 // stored -- `reason` completes "'<name>' …", and `told` is set when the user
 // has already been told why (a streamed import, a failed store say so).
 // `already`: the same file was stored before (nothing new was stored).
+// `more`: the other ROMs of an archive that held several (each stored too),
+// and `member` the archive's member that `path` is.
 export type FileOutcome =
-  | { stored: true; category: MediaTypeId; path: string; already?: boolean }
+  | {
+      stored: true;
+      category: MediaTypeId;
+      path: string;
+      already?: boolean;
+      member?: string;
+      more?: Array<{ name: string; path: string; already?: boolean }>;
+    }
   | { stored: false; reason: string; severity: 'error' | 'warning'; told?: boolean };
 
 // How a drop of several files names what it stored, by category.
@@ -208,16 +222,24 @@ export function dropSummary(
 // of what each came to.  A checkpoint is loaded when it is dropped alone,
 // and refused in a drop with other files: loading it would replace the
 // machine they were meant for.
-export async function acceptFiles(files: File[], opts: AcceptFilesOptions = {}): Promise<void> {
-  if (!files.length) return;
+export async function acceptFiles(
+  files: File[],
+  opts: AcceptFilesOptions = {},
+): Promise<FileOutcome[]> {
+  if (!files.length) return [];
   if (!isModuleReady()) {
     showNotification('Emulator still starting; please retry', 'warning');
-    return;
+    return [];
   }
   const single = files.length === 1;
+  // A drop onto a running machine stores only what it has a drive for
+  // (E1-13): a disk it can never use is refused, with the reason.
+  const live =
+    (opts.autoBootOnRom ?? true) && (machine.status === 'running' || machine.status === 'paused');
+  const admit: Admit | undefined = live ? noDriveFor : undefined;
   if (single && (await fileHasCheckpointSignature(files[0]))) {
     await loadCheckpointFile(files[0]);
-    return;
+    return [];
   }
 
   // The Lisa ROM chips first: a pair is one ROM, named after both files.
@@ -239,13 +261,26 @@ export async function acceptFiles(files: File[], opts: AcceptFilesOptions = {}):
               reason: 'is a checkpoint: load a checkpoint on its own',
               severity: 'error',
             }
-          : await acceptOne(file, !single),
+          : await acceptOne(file, !single, admit),
       );
     } finally {
       endActivity();
     }
   }
 
+  // An archive of several ROMs: every one was stored, and is listed.
+  outcomes.forEach((o, i) => {
+    if (!o.stored || !o.more?.length) return;
+    const all = [o.member ?? o.path.split('/').pop(), ...o.more.map((m) => m.name)];
+    showNotification(
+      `'${names[i]}' holds ${all.length} ROMs, all stored: ${all.join(', ')}`,
+      'info',
+      undefined,
+      {
+        wrap: true,
+      },
+    );
+  });
   if (!single) {
     const { msg, severity } = dropSummary(names, outcomes);
     // Wrapped, so every reason shows (S1018-66); each file that was not
@@ -258,16 +293,19 @@ export async function acceptFiles(files: File[], opts: AcceptFilesOptions = {}):
     showNotification(`'${names[0]}' ${outcomes[0].reason}`, outcomes[0].severity);
   }
   await actOnStored(
-    outcomes.flatMap((o) => (o.stored ? [o] : [])),
+    outcomes.flatMap((o) =>
+      o.stored ? [o, ...(o.more ?? []).map((m) => ({ category: o.category, path: m.path }))] : [],
+    ),
     opts.autoBootOnRom ?? true,
   );
+  return outcomes;
 }
 
 // One file of an upload through the single-file flow: a large one streamed
 // into a compact disk image, any other staged, probed, stored or refused,
 // and discarded.  `quiet` holds the per-file "uploaded" messages back for a
 // drop that ends with a summary.
-async function acceptOne(file: File, quiet: boolean): Promise<FileOutcome> {
+async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<FileOutcome> {
   // A large file is a disk image (or an archive holding one): streamed into
   // a compact UDIF, never staged expanded.  A Mac archive is not unpacked
   // there; it falls through to the staged flow below.  A QCOW2 image of any
@@ -277,14 +315,21 @@ async function acceptOne(file: File, quiet: boolean): Promise<FileOutcome> {
     const out = await importImage({ kind: 'blob', blob: file }, file.name, {
       categories: ['cdrom', 'hd'],
       unstated: true,
+      admit,
       onSmall: async (path, name) => {
-        small = await probeStaged(path, name, quiet);
+        small = await probeStaged(path, name, quiet, admit);
         return small.stored ? small.path : null;
       },
     });
     if (out.handled) {
       if (small) return small;
-      if (out.path && out.category) return { stored: true, category: out.category, path: out.path };
+      if (out.path && out.category)
+        return {
+          stored: true,
+          category: out.category,
+          path: out.path,
+          ...(out.already ? { already: true } : {}),
+        };
       // The import has said why.
       return { stored: false, reason: 'was not stored', severity: 'error', told: true };
     }
@@ -292,7 +337,7 @@ async function acceptOne(file: File, quiet: boolean): Promise<FileOutcome> {
   const staging = await stageUpload(file);
   if (!staging) return { stored: false, reason: 'could not be loaded', severity: 'error' };
   try {
-    return await probeStaged(staging, file.name, quiet);
+    return await probeStaged(staging, file.name, quiet, admit);
   } finally {
     await rmPath(staging);
   }
@@ -408,6 +453,13 @@ export async function acceptFilesAsCategory(
       if (!stored.ok && (await stagedArchiveFormat(staging))) {
         const inner = await probeArchive(staging, false, [category], true);
         if (inner?.stored) stored = { ok: true, path: inner.path };
+        if (inner?.stored && inner.more?.length) {
+          const all = [inner.member ?? '', ...inner.more.map((m) => m.name)];
+          showNotification(
+            `'${file.name}' holds ${all.length} ROMs, all stored: ${all.join(', ')}`,
+            'info',
+          );
+        }
       }
     } finally {
       await rmPath(staging);
@@ -557,7 +609,15 @@ export async function processDataTransfer(dt: DataTransfer): Promise<void> {
   } else if (dt.files?.length) {
     for (const f of dt.files) files.push(f);
   }
-  await acceptFiles(files);
+  // On the New Machine form a dropped ROM is stored and selected there, not
+  // booted at once with the form thrown away (E1-18); dropped on Home it
+  // still boots its machine.
+  const onForm =
+    layout.welcomeSlide === 'configuration' &&
+    (machine.status === 'no-machine' || machine.status === 'stopped');
+  const outcomes = await acceptFiles(files, onForm ? { autoBootOnRom: false } : {});
+  const rom = outcomes.find((o) => o.stored && o.category === 'rom');
+  if (onForm && rom?.stored) requestConfigRom(rom.path);
 }
 
 // Probe order.  The strict signature/size matchers come first; `hd` is the
@@ -589,7 +649,7 @@ async function probeAs(
   order: MediaTypeId[],
   // stated: validated as the kind strictly (MEDIA_TYPES[id].validate), as a
   // section's own Add does, not as an upload of no stated kind.
-  opts: { quiet: boolean; inArchive?: boolean; stated?: boolean },
+  opts: { quiet: boolean; inArchive?: boolean; stated?: boolean; admit?: Admit },
 ): Promise<FileOutcome | null> {
   for (const id of order) {
     // Half a Lisa ROM is never a disk, though the permissive hd probe would
@@ -606,6 +666,9 @@ async function probeAs(
     // letting the permissive hd probe store it as a disk image.
     if (result.reject) return { stored: false, reason: result.reject, severity: 'error' };
     if (!result.valid) continue;
+    // A drop onto a running machine with no drive for it: not stored.
+    const refused = opts.admit ? await opts.admit(id, path) : null;
+    if (refused) return { stored: false, reason: refused, severity: 'error' };
     const persisted = await persist(path, name, descriptor, result.info, opts);
     if (persisted)
       return {
@@ -622,9 +685,14 @@ async function probeAs(
 
 // Probe a staged upload to figure out what kind of media it is, and store
 // it as that.  The staged file is the caller's to discard.
-async function probeStaged(path: string, name: string, quiet: boolean): Promise<FileOutcome> {
+async function probeStaged(
+  path: string,
+  name: string,
+  quiet: boolean,
+  admit?: Admit,
+): Promise<FileOutcome> {
   // The strict types first: a ROM dump named .bin is a ROM, not MacBinary.
-  const strict = await probeAs(path, name, STRICT_ORDER, { quiet });
+  const strict = await probeAs(path, name, STRICT_ORDER, { quiet, admit });
   if (strict) return strict;
 
   // Then archives, before the permissive hd probe can claim them.  Whether a
@@ -640,7 +708,7 @@ async function probeStaged(path: string, name: string, quiet: boolean): Promise<
   const id = await identifyFile(gsEval, path).catch(() => null);
   if (id?.archive && !isWrappedDisk(id))
     return (
-      (await probeArchive(path, quiet)) ?? {
+      (await probeArchive(path, quiet, ALL_ORDER, false, admit)) ?? {
         stored: false,
         reason: 'has no mountable media inside',
         severity: 'warning',
@@ -648,7 +716,7 @@ async function probeStaged(path: string, name: string, quiet: boolean): Promise<
     );
 
   return (
-    (await probeAs(path, name, ['hd'], { quiet })) ?? {
+    (await probeAs(path, name, ['hd'], { quiet, admit })) ?? {
       stored: false,
       reason: "doesn't look like a ROM, floppy, HD, CD, or archive",
       severity: 'warning',
@@ -666,6 +734,7 @@ async function probeArchive(
   quiet: boolean,
   order: MediaTypeId[] = ALL_ORDER,
   stated = false,
+  admit?: Admit,
 ): Promise<FileOutcome | null> {
   let members: string[];
   try {
@@ -676,7 +745,7 @@ async function probeArchive(
     showNotification(msg.charAt(0).toUpperCase() + msg.slice(1), 'error');
     return null;
   }
-  for (const inner of members) {
+  for (const [i, inner] of members.entries()) {
     const base = inner.split('/').pop() ?? '';
     if (!base || base.startsWith('.')) continue;
     // Stored under its member name, made safe for OPFS (an HFS-derived
@@ -685,13 +754,40 @@ async function probeArchive(
       quiet,
       inArchive: true,
       stated,
+      admit,
     });
     if (!outcome) continue;
     // A refusal names the member it is about.
     if (!outcome.stored) return { ...outcome, reason: `holds '${base}', which ${outcome.reason}` };
+    // A ROM set is commonly one archive: every ROM in it is stored, not the
+    // first alone (E1-02).
+    if (outcome.category === 'rom') {
+      const more = await moreRoms(members.slice(i + 1), stated);
+      if (more.length) return { ...outcome, member: base, more };
+    }
     return outcome;
   }
   return null;
+}
+
+// The ROMs among an archive's `members` after the first one stored: each
+// stored, quietly (the caller lists them), and named by its member name.
+async function moreRoms(
+  members: string[],
+  stated: boolean,
+): Promise<Array<{ name: string; path: string; already?: boolean }>> {
+  const out: Array<{ name: string; path: string; already?: boolean }> = [];
+  for (const inner of members) {
+    const base = inner.split('/').pop() ?? '';
+    if (!base || base.startsWith('.')) continue;
+    const o = await probeAs(inner, opfsSafeName(base), ['rom'], {
+      quiet: true,
+      inArchive: true,
+      stated,
+    });
+    if (o?.stored) out.push({ name: base, path: o.path, ...(o.already ? { already: true } : {}) });
+  }
+  return out;
 }
 
 // The archive format of the file at `path` ("zip", "sit", "cpt", "hqx",
@@ -725,8 +821,7 @@ async function persist(
   // in; it used to depend on the size of the file as uploaded.
   const compact = await compactTarget(sourcePath, descriptor.id);
   if (compact) {
-    const stored = await persistCompact(sourcePath, originalName, descriptor, opts);
-    return stored ? { path: stored, already: false } : null;
+    return persistCompact(sourcePath, originalName, descriptor, opts);
   }
   const finalName = descriptor.nameFn ? descriptor.nameFn(originalName, info) : originalName;
   const targetDir = info?.persistDir ?? descriptor.persistDir;
@@ -742,14 +837,14 @@ async function persist(
   // worker — see stageUpload). Creating it on one side and copying on the
   // other is exactly the bug this is fixing.
   await gsEval('files.mkdir', [targetDir]);
-  // A file of that name already stored is replaced only when it is the same
-  // file (a content-named ROM uploaded again): a different one keeps its
-  // place and this one is stored beside it ("name 2.ext"), so two media of
-  // one name -- two floppies of a URL, two uploads -- never overwrite each
-  // other.
-  const { path: finalPath, same } = await uniquePath(targetDir, finalName, {
-    sameAs: sourcePath,
-  });
+  // The same file stored already, under whatever name, is the one kept (a
+  // content-named ROM uploaded again, a floppy loaded under another name):
+  // nothing new is stored.  A different one of that name keeps its place and
+  // this one is stored beside it ("name 2.ext"), so two media of one name --
+  // two floppies of a URL, two uploads -- never overwrite each other.
+  const copy = await findStoredCopy(targetDir, sourcePath);
+  const same = copy !== null;
+  const finalPath = copy ?? (await uniquePath(targetDir, finalName)).path;
   // The same file stored already is left as it is: copying over it failed
   // ("could not be stored") when a drive had it open.  Anything else is
   // moved, not copied, so storing never holds the file twice.
@@ -800,8 +895,12 @@ async function persist(
   // another file of its name ("name 2.ext"): say the name it has now, which
   // is the one the lists show.
   const storedName = finalPath.split('/').pop() ?? finalName;
-  const renamed = !same && storedName !== finalName ? ` as '${storedName}'` : '';
-  if (!quiet) showNotification(`${shown} ${same ? 'already stored' : 'added' + renamed}`, 'info');
+  const renamed = storedName !== finalName ? ` as '${storedName}'` : '';
+  if (!quiet)
+    showNotification(
+      `${shown} ${same ? `already stored${renamed && ` (${renamed.trim()})`}` : 'added' + renamed}`,
+      'info',
+    );
   return { path: finalPath, already: same };
 }
 
@@ -824,7 +923,7 @@ async function persistCompact(
   originalName: string,
   descriptor: MediaTypeDescriptor,
   opts: { inArchive?: boolean; quiet?: boolean },
-): Promise<string | null> {
+): Promise<{ path: string; already: boolean } | null> {
   const { inArchive = false, quiet = false } = opts;
   const dir = descriptor.persistDir;
   await gsEval('files.mkdir', [dir]);
@@ -835,9 +934,10 @@ async function persistCompact(
       if (!quiet) showNotification(`Could not store ${originalName}: ${gsErrorText(st)}`, 'error');
       return null;
     }
-    const { path: dest, same } = await uniquePath(dir, storedDmgName(originalName), {
-      sameAs: part,
-    });
+    // The same disk stored already (its decoded content) is the one kept.
+    const copy = await findStoredCopy(dir, part);
+    const same = copy !== null;
+    const dest = copy ?? (await uniquePath(dir, storedDmgName(originalName))).path;
     if (!same && !gsOk(await gsEval('files.mv', [part, dest]))) {
       if (!quiet) showNotification(`Failed to save ${originalName}`, 'error');
       return null;
@@ -850,10 +950,12 @@ async function persistCompact(
     };
     if (!quiet)
       showNotification(
-        `${originalName}: ${formatSize(bytesIn ?? 0)} disk stored in ${formatSize(storedBytes ?? 0)}${storedAsSuffix(originalName, dest)}`,
+        same
+          ? `${originalName} already stored`
+          : `${originalName}: ${formatSize(bytesIn ?? 0)} disk stored in ${formatSize(storedBytes ?? 0)}${storedAsSuffix(originalName, dest)}`,
         'info',
       );
-    return dest;
+    return { path: dest, already: same };
   } finally {
     await rmPath(part);
   }

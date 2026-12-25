@@ -12,6 +12,7 @@ const {
   detectFdDriveCount,
   mountImage,
   deviceLabel,
+  noDriveFor,
 } = await import('@/bus/media');
 const { getProfile, clearProfileCache } = await import('@/bus/profile');
 
@@ -216,6 +217,56 @@ describe('bus/media: one attach helper over the core verbs', () => {
     const r = await insertFloppy('/opfs/images/fd/bad.dsk', true);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.full).toBeUndefined();
+  });
+
+  // E1-11, E1-13: a disk a drive cannot read is refused with the reason,
+  // never inserted for the Mac to spit out.
+  function plus(): void {
+    bridge.reply('machine.id', 'plus');
+    bridge.reply('find', findReply({ floppy_drive: ['machine.floppy.drive[0]'] }));
+    bridge.reply('catalog.profile', {
+      id: 'plus',
+      name: 'Macintosh Plus',
+      floppies: [
+        {
+          path: 'machine.floppy.drive[0]',
+          label: 'Internal',
+          types: [{ id: '800k' }],
+          default: '800k',
+        },
+      ],
+      storage: [],
+    });
+    bridge.reply('machine.floppy.drive[0].present', false);
+    bridge.reply('machine.floppy.drive[0].insert', true);
+    bridge.reply('files.identify', (args: unknown) => ({
+      opens: true,
+      floppy: /1440/.test((args as [string])[0]) ? 'mfm1440' : 'gcr800',
+      fits: ['floppy'],
+    }));
+  }
+
+  it('refuses a 1.4 MB disk for an 800K drive, saying why', async () => {
+    plus();
+    const r = await insertFloppy('/opfs/images/fd/sys1440.image', null, 0);
+    expect(r).toEqual({
+      ok: false,
+      reason: 'sys1440.image is a 1.4 MB disk; this drive reads 400K and 800K disks',
+    });
+    expect(bridge.paths()).not.toContain('machine.floppy.drive[0].insert');
+    expect((await insertFloppy('/opfs/images/fd/sys1440.image', null)).ok).toBe(false);
+    expect((await insertFloppy('/opfs/images/fd/sys800.dsk', null)).ok).toBe(true);
+  });
+
+  it('says what a running machine has no drive for', async () => {
+    plus();
+    expect(await noDriveFor('fd', '/opfs/images/fd/sys800.dsk')).toBeNull();
+    expect(await noDriveFor('fd', '/opfs/images/fd/sys1440.image')).toMatch(
+      /1\.4 MB disk; this drive reads 400K and 800K disks: not stored/,
+    );
+    expect(await noDriveFor('cdrom', '/x.iso')).toMatch(/no CD-ROM drive: not stored/);
+    expect(await noDriveFor('hd', '/x.img')).toMatch(/takes no new hard disk: not stored/);
+    expect(await noDriveFor('rom', '/x.rom')).toBeNull();
   });
 
   it("ejects with the bay's own eject, wherever the mount put it", async () => {

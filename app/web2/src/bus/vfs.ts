@@ -158,6 +158,52 @@ export async function uniquePath(
   }
 }
 
+// The decoded content of a UDIF as files.udif_info gives it: its disk's size
+// and the CRC-32 of its decoded bytes, or null when it is no UDIF or its
+// trailer gives no one checksum to go by (several block tables, none).
+async function udifContent(path: string): Promise<{ bytes: number; crc: number } | null> {
+  const info = await gsEval('files.udif_info', [path]);
+  if (!info || typeof info !== 'object' || 'error' in info) return null;
+  const { bytes, crc, tables } = info as { bytes?: unknown; crc?: unknown; tables?: unknown };
+  if (typeof bytes !== 'number' || typeof crc !== 'number' || !crc || tables !== 1) return null;
+  return { bytes, crc };
+}
+
+// A file in `dir` (not below it) whose content is that of the file at
+// `path`, or null.  A UDIF is matched by its decoded disk (size and CRC-32,
+// files.udif_info): a stored .dmg records where it came from and under what
+// name, so two imports of one disk never compare equal byte for byte (E6-05,
+// E7-07).  Anything else is matched byte for byte against the files of its
+// size.  Cheap either way: a UDIF's trailer is read, not its chunks.
+export async function findStoredCopy(dir: string, path: string): Promise<string | null> {
+  const entries = await gsEval('files.list', [dir]);
+  if (!Array.isArray(entries)) return null;
+  const files = (entries as { name?: unknown; kind?: unknown; size?: unknown }[]).filter(
+    (e): e is { name: string; kind: string; size?: unknown } =>
+      typeof e?.name === 'string' && e.kind === 'file' && `${dir}/${e.name}` !== path,
+  );
+  if (!files.length) return null;
+  const mine = await udifContent(path);
+  if (mine) {
+    for (const e of files) {
+      if (!/\.dmg$/i.test(e.name)) continue;
+      const theirs = await udifContent(`${dir}/${e.name}`);
+      if (theirs && theirs.bytes === mine.bytes && theirs.crc === mine.crc)
+        return `${dir}/${e.name}`;
+    }
+    return null;
+  }
+  const size = await pathSize(path);
+  if (size === null) return null;
+  for (const e of files) {
+    if (e.size !== size) continue;
+    // files.path_compare answers -1 for identical files, else an offset.
+    if ((await gsEval('files.path_compare', [path, `${dir}/${e.name}`])) === -1)
+      return `${dir}/${e.name}`;
+  }
+  return null;
+}
+
 // Every file under `dir` (depth first, in listing order), as full paths or,
 // with `relative`, as paths relative to `dir`.  Each entry says what it is
 // (files.list), so a subdirectory is descended, never taken for a file.

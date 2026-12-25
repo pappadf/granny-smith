@@ -19,7 +19,8 @@ them, and how to manage the ones you have stored.
 Wrappers and archives are opened for you: **zip**, **gzip** (`.gz`),
 **StuffIt** (`.sit`, `.sea`), **Compact Pro** (`.cpt`), **BinHex**
 (`.hqx`), **MacBinary** (`.bin`) and **tar**. A disk inside one of them is
-found and taken out automatically. A disk image that is only wrapped
+found and taken out automatically; every ROM in one is stored (a ROM set
+is often one zip), and the message lists them. A disk image that is only wrapped
 (a MacBinary or BinHex Disk Copy 6 image, such as `name.img.bin`) is
 the disk itself: it is stored and used as a hard disk as it is, wrapper
 and all. (7-Zip archives are not supported: extract them on your
@@ -35,19 +36,39 @@ So an HFS or partitioned image is filed as a hard disk, even a CD's; to use
 one as a CD, add it in the Images panel's CD-ROM section, which takes ISO
 9660, HFS and partitioned discs.
 
+A Mac CD image works as a hard disk too. It has no driver a Mac loads from
+a hard disk (a CD's drivers are for a CD-ROM drive), so when it is
+attached as one, Granny Smith puts a partition map and its own driver in
+front of the disc's HFS volume, as it does for any HFS volume without a
+driver: the Mac mounts it, and can start up from it. The image file is not
+changed.
+
 ## 2. Loading images
 
 | Where | How |
 |---|---|
-| New Machine dialog | A drive's menu → **Load image...** ([Creating a machine](new-machine.md)) |
-| Home screen | **Load ROM...** (several files at once) |
+| New Machine dialog | A drive's menu → **Load image...** ([Creating a machine](new-machine.md)); or drop a ROM on the dialog: it is stored and selected there |
+| Home screen | **Load ROM...** (several files at once); or drop a ROM on it: it is stored and its machine starts |
 | The display | Drop files on the screen: ROMs are stored; floppies and CDs go into the running machine's drives |
 | Images panel | The add button of a section, or drop files on the section (each checked strictly against that kind; only the first goes into the machine) |
 | Filesystem panel | Drop files into a folder (§5) |
 | A link | `rom=`, `fd0=`, `hd0=`, `cd=` … ([URL parameters](url-parameters.md)) |
 
 Every image you load is stored in the browser (under `/opfs/images/`), so
-next time it is already in the menus.
+next time it is already in the menus. A disk you load again — under another
+name, or from another link — is recognised by its contents: the copy
+already stored is used, and the message says **already stored**. A
+different disk with the name of one stored is stored beside it
+(`name 2.dmg`).
+
+A medium the drive cannot read is refused, with the reason, wherever it
+comes from: a 1.4 MB floppy for the 800K drive of a Plus, SE or Mac II
+(and an 800K one for a 400K drive), in a link, a drop or the Images panel.
+A file dropped on a **running** machine is stored only when that machine
+has a drive for it: a hard-disk image (which a running machine does not
+take), a CD image on a machine without a CD-ROM drive, or a floppy none of
+its drives reads is refused and not stored. Add such a disk in the Images
+panel to use it in New Machine.
 
 ### 2.1 Compact storage
 
@@ -104,12 +125,12 @@ Right-click an image:
 | Action | What it does |
 |---|---|
 | **Insert** / **Eject** | Put a floppy or CD into the running machine's drive, or take it out. With several drives, choose which ("Insert into …"). Ejecting a floppy here asks first: it pulls the disk out without the Mac's knowledge, so anything the Mac has not yet written to it is lost. To eject a floppy safely, eject it in the Mac (drag it to the Trash or press ⌘E). Once ejected, either way, the floppy's file is free again: it can be renamed, replaced or deleted, and the files on it copied out. A disk the Mac wrote to keeps those writes: inserted again into the same machine, unchanged, it comes back as the Mac left it (`machine.ejected` lists such disks, and `machine.export_ejected` saves one to a file). (A Lisa keeps each disk it has had open until the machine shuts down.) |
-| **Mount** / **Unmount** | Attach a hard-disk image to the running machine, or detach it. |
+| **Mount** / **Unmount** | Attach a hard-disk image to the running machine, or detach it. A hard disk is not unmounted while the machine is running or paused (the item is greyed): the Mac has it mounted, and pulling it out from under it crashes the Mac. Shut the machine down first. |
 | **Save to computer…** | Download the stored file. |
 | **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image. |
 | **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it. |
 | **Rename** | Rename the stored file. Not while it is inserted or mounted: eject or unmount it first. |
-| **Delete** | Remove it (asks first). Not while it is inserted or mounted. |
+| **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. |
 
 ## 5. The Filesystem panel
 
@@ -147,7 +168,9 @@ What you can do:
   selected: **Save files…**), **Export as raw image…**, **Unpack** (extract
   an archive or a disk's files into a folder next to it), **Delete**. The
   keys **Delete** and **F2** delete and rename the selection; **←** goes
-  to the folder an item is in.
+  to the folder an item is in. The running machine's ROM file (or a folder
+  holding it) cannot be renamed, moved or deleted until the machine is shut
+  down.
 - **Save to computer…** on a Mac file saves its data fork only: a browser
   download has no place for the resource fork, and you are told when one
   is left out. A 68K application keeps all its code there, so it comes out
