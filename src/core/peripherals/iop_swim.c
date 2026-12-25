@@ -395,6 +395,10 @@ static void iop_swim_on_run_start(iop_t *iop) {
     iop->swim.devmap[0] = 0;
     iop->swim.devmap[1] = 0;
     iop->swim.hfs_tag_addr = 0;
+    // The firmware's init writes $F030 := $03: BYPASS on.  This model drives
+    // the floppy through bypass_device directly, so the flag only governs
+    // the host's window.
+    iop_set_bypass(iop, true);
 
     // CRITICAL — do NOT overwrite IOPAliveAddr here.
     //
