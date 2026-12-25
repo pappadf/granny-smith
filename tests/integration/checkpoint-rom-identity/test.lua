@@ -33,7 +33,12 @@ end
 local replaced = own_copy("replaced")
 case("replaced", replaced, function() assert(files.cp(roms .. "plus-v2-4d1eeae1.rom", replaced)) end, checkpoint.save)
 local deleted = own_copy("deleted")
-case("deleted", deleted, function() files.rm(deleted); assert(not files.path_exists(deleted)) end, checkpoint.save)
+-- Removing the running machine's ROM file is refused (decision 8): the
+-- file stays, and the checkpoint carries the same ROM.
+case("deleted", deleted, function()
+  local ok = gs.truthy(function() return files.rm(deleted) end)
+  assert(not ok and files.path_exists(deleted), "removing the running ROM is refused")
+end, checkpoint.save)
 case("archive", zipped, nil, checkpoint.save)
 
 assert(#failures == 0, table.concat(failures, "; "))

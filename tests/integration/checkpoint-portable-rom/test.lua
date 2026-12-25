@@ -9,7 +9,10 @@ machine.scheduler.run(5000000)
 local id = machine.rom.id
 assert(checkpoint.save(saved), "Save State")
 
--- "This browser" holds no ROM: open the saved state.
+-- "This browser" holds no ROM and runs no machine: open the saved state.
+-- (The running machine's ROM file cannot be removed, decision 8: the
+-- machine goes first, as it is not in that other browser.)
+assert(machine.shutdown(), "machine.shutdown")
 files.rm(rom)
 assert(not files.path_exists(rom), "the ROM file is gone")
 assert(checkpoint.load(saved), "the saved state opens from the ROM it carries")
