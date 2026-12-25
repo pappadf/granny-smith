@@ -146,11 +146,10 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
         glue_slot_irq_source(se30, /*PA5 = slot $E*/ 5, false);
 }
 
-// True when VIA1 PB6 (vSyncEnA) reads low: the slot-$E vSync request is
-// enabled.  The pin is pulled up, so undriven it reads high: disabled.
+// True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
+// enabled.  An undriven pin (DDR bit clear) counts as disabled.
 static bool se30_vsync_irq_enabled(se30_state_t *se30) {
-    const port8_t *pb = via_port(se30->core.via1, 1);
-    return !((pb->known ? pb->seen : pb->pull) & 0x40);
+    return (via_port_direction(se30->core.via1, 1) & 0x40) && !(via_port_output(se30->core.via1, 1) & 0x40);
 }
 
 // VIA2 outputs: none is observed here today (sound-enable bit 7, VSync-IRQ-

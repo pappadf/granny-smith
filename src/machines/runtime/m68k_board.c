@@ -109,11 +109,15 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
 static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
                         void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
                         void (*irq_default)(void *, bool)) {
-    // Every pin of a Mac VIA is pulled up: an undriven one reads high
+    // The ports publish ORA & DDRA (no pull-up): with every pin pulled up
+    // here (as the compacts, the Lisa and the Cuda/Egret connects have
+    // them), a Quadra 610 booting System 7.6 from its hard disk stops in
+    // ROM, for a reason not yet found.  The receivers that care about an
+    // undriven pin test the direction register themselves.
     if (pa)
-        port8_connect(via_port(via, 0), pa, ctx, 0xFF);
+        port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
     if (pb)
-        port8_connect(via_port(via, 1), pb, ctx, 0xFF);
+        port8_connect(via_port(via, 1), pb, ctx, via_port(via, 1)->pull);
     if (sr)
         pulse_connect(via_sr_out(via), sr, ctx);
     if (irq)
