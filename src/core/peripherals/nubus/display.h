@@ -118,11 +118,13 @@ typedef struct rgba8 {
 //   * The renderer answers "does this look like the monitor".  Applying the
 //     response in the fragment shader is the correct place for it.
 //
-// Only one monitor in the tree has a non-NULL curve: the JMFB's Kong 21".  Its
-// goldens carry the JMFB driver's gamma pre-distortion, so their white reads
-// (255, 247, 214) rather than (255, 255, 255) -- the round trip through
-// kong_crt_response is exact.  tests/integration/iicx-video-modes/test.lua
-// records the reasoning with the driver disassembly ($40FF7E06).
+// Two Apple drivers pre-distort for a monitor with unequal channels: the
+// JMFB's for the 21" RGB and the Quadra 700/900 ROM's for the 16" and 21" RGB
+// (crt_response.h).  Captures of those carry the pre-distortion, so their
+// white reads (255, 247, 214) rather than (255, 255, 255).
+// tests/integration/iicx-video-modes/test.lua records the reasoning with the
+// driver disassembly ($40FF7E06).  For the picture on the monitor use
+// `recorder.snapshot`, which applies the curve as the renderer does.
 //
 // Unifying them would make four goldens depend on a table transcribed from
 // Apple's driver, and make a gamma bug indistinguishable from an emulation bug

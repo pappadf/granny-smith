@@ -7,11 +7,13 @@
 // (captured from the Quadra 700 boot ROM), so the geometry
 // derivations are pinned to real programming, not invented numbers.
 
+#include "crt_response.h"
 #include "dafb.h"
 #include "test_assert.h"
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // A DAFB with `monitor` (an indexed sense code) strapped to its port.
@@ -191,6 +193,83 @@ TEST(sense_protocol_extended_16in) {
     dafb_delete(d);
 }
 
+// Load CLUT entry `i` through the palette port.
+static void load_clut(dafb_t *d, uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
+    w32(d, 0x200, i);
+    w32(d, 0x210, r);
+    w32(d, 0x210, g);
+    w32(d, 0x210, b);
+}
+
+// What the monitor shows for CLUT entry `i`: the bus's colour through its response.
+static rgba8_t shown(dafb_t *d, uint8_t i) {
+    const display_t *disp = dafb_display(d);
+    rgba8_t c = disp->clut[i];
+    if (disp->crt_response) {
+        c.r = disp->crt_response[0][c.r];
+        c.g = disp->crt_response[1][c.g];
+        c.b = disp->crt_response[2][c.b];
+    }
+    return c;
+}
+
+// The Quadra 700/900 ROM's driver loads "Page-White Gamma" for the 16" and 21"
+// RGB; the bytes below are what it writes for white and two grays.  The monitor
+// shows them neutral, at the levels "Mac Std Gamma" gives the other monitors.
+TEST(page_white_monitors_show_neutral) {
+    static const uint8_t monitors[] = {0, DAFB_SENSE_INDEXED_GF};
+    static const struct {
+        uint8_t bus[3], std;
+    } rows[] = {
+        {{255, 247, 214}, 255},
+        {{148, 146, 126}, 151},
+        {{97, 98, 84},    98 },
+        {{0, 0, 0},       0  },
+    };
+    for (size_t m = 0; m < sizeof monitors; m++) {
+        dafb_t *d = make_dafb_monitor(monitors[m]);
+        dafb_set_page_white(d, true);
+        program_640x480(d);
+        w32(d, 0x220, 0x18); // 8 bpp
+        for (uint8_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+            load_clut(d, i, rows[i].bus[0], rows[i].bus[1], rows[i].bus[2]);
+            ASSERT_EQ_INT(rows[i].bus[2], dafb_display(d)->clut[i].b); // captures keep the bus's bytes
+            rgba8_t c = shown(d, i);
+            ASSERT_TRUE(abs(c.r - rows[i].std) <= 2);
+            ASSERT_TRUE(abs(c.g - rows[i].std) <= 2);
+            ASSERT_TRUE(abs(c.b - rows[i].std) <= 2);
+        }
+        ASSERT_EQ_INT(255, shown(d, 0).b); // white is exact
+        // A gamma without the correction shows: the response is the monitor's, not the CLUT's inverse
+        load_clut(d, 9, 200, 200, 200);
+        ASSERT_TRUE(shown(d, 9).b > shown(d, 9).r + 10);
+        // 32 bpp goes past the CLUT, so there is no correction to invert; back at 8 bpp there is
+        dafb_display(d)->response_dirty = false;
+        w32(d, 0x220, 0x1C);
+        ASSERT_TRUE(dafb_display(d)->crt_response == NULL);
+        ASSERT_TRUE(dafb_display(d)->response_dirty);
+        w32(d, 0x220, 0x18);
+        ASSERT_TRUE(dafb_display(d)->crt_response == crt_response_page_white);
+        dafb_delete(d);
+    }
+}
+
+// Every other monitor, and a board whose ROM loads "Mac Std Gamma" for these
+// two (the Quadra 950, the MEMC boards), has the identity response.
+TEST(other_monitors_have_no_response) {
+    static const uint8_t others[] = {1, 2, 3, 5, 6, DAFB_SENSE_INDEXED_19};
+    for (size_t m = 0; m < sizeof others; m++) {
+        dafb_t *d = make_dafb_monitor(others[m]);
+        dafb_set_page_white(d, true);
+        ASSERT_TRUE(dafb_display(d)->crt_response == NULL);
+        dafb_delete(d);
+    }
+    dafb_t *d = make_dafb_monitor(0);
+    dafb_set_page_white(d, false);
+    ASSERT_TRUE(dafb_display(d)->crt_response == NULL);
+    dafb_delete(d);
+}
+
 TEST(swatch_interrupt_clears) {
     dafb_t *d = make_dafb();
     // Seed pending bits as the frame event would.
@@ -210,6 +289,8 @@ int main(void) {
     RUN(clut_run_read_advances);
     RUN(sense_protocol_13in);
     RUN(sense_protocol_extended_16in);
+    RUN(page_white_monitors_show_neutral);
+    RUN(other_monitors_have_no_response);
     RUN(swatch_interrupt_clears);
     printf("[dafb] all tests passed\n");
     return 0;

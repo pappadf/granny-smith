@@ -427,9 +427,15 @@ the **driver, in software**, before the bytes reach the CLUT [4]: the card's ROM
 gamma-table blocks for this purpose — `Mac Gray Gamma`, `Page-White Gamma`, two untitled
 curves, `Mac Std Gamma` (Apple's standard 1.8 curve) and `Mac RGB Gamma` — and the driver
 selects per monitor (*observed*: boots with different strapped monitors show measurably
-different pre-distorted CLUT output for the same nominal colours; the 21-inch-class
-references carry a visible tint in the pre-CRT bytes, which the monitor's own response
-curve cancels on real hardware). A `SetGamma` call validates the supplied table header
+different pre-distorted CLUT output for the same nominal colours). The default for the
+21-inch RGB is `Page-White Gamma`, the one table with three different channels (block
+$4BB4, data from $4BD2): they end at 255, 247 and 214, so the DAC is sent (255, 247, 214)
+for white, which the monitor's own response turns back to a neutral white. The other
+monitors' defaults have a single channel. The table is not peculiar to this card: the
+24AC's declaration ROM and the 68040 Macintoshes' system ROMs carry it byte for byte, but
+which monitors it is the *default* for differs by ROM (the 24AC, the Quadra 950 and the
+Centris/Quadra 610–800 use `Mac Std Gamma` on the 16- and 21-inch RGB; the Quadra 700/900
+ROM uses `Page-White Gamma` on both) (*observed*). A `SetGamma` call validates the supplied table header
 (a $19-byte header and a version field are checked, mismatched lengths or flags force a
 re-allocation of the private copy), and a null table resets the private gamma so that
 subsequent palette writes go out uncorrected [4] (*observed* byte behaviour; the header

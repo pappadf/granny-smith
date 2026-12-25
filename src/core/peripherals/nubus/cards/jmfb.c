@@ -22,8 +22,8 @@
 
 #include "jmfb.h"
 
+#include "crt_response.h"
 #include "jmfb_family.h"
-#include "jmfb_kong_crt.h" // the Kong CRT response table (data + provenance)
 
 #include "card.h"
 #include "checkpoint.h"
@@ -437,9 +437,9 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
     // NULL means "identity gamma", which is the right model for 12"/13"
     // RGB and Portrait B&W (their gamma tables are near-identity in our
     // CLUT trace, so a software display without monitor compensation
-    // renders neutral grays correctly).  Kong's CRT amplified blue more
-    // than R/G, so its non-NULL kong_crt_response table inverts Apple's
-    // gamma pre-correction at display time.
+    // renders neutral grays correctly).  For Kong the card's ROM defaults to
+    // "Page-White Gamma", whose channels differ; crt_response_page_white
+    // inverts that pre-correction at display time.
     // The substitute ROM always uses identity response: the GS vROM ships
     // identity gamma for every monitor, so there is no Apple gamma
     // pre-correction to invert.  This is the ONLY place that distinction is
@@ -712,7 +712,7 @@ static const nubus_monitor_t mdc_8_24_monitors[] = {
      .depths = mdc_8_24_4depths,
      .sense_code = 0x0,
      .srsrc_sister = 0xA7,
-     .crt_response = kong_crt_response},
+     .crt_response = crt_response_page_white},
     {0},
 };
 

@@ -198,6 +198,7 @@ static const mcu_board_desc_t q900_board_desc = {
     .ram_bank_count = 4, // sixteen SIMM sockets = four four-SIMM banks
     .via1_pa_model = 0xD0, // Q900 model sense: PA & $56 == $50 (InfoQuadra900)
     .dafb_vram_size = 0x00200000u, // modelled maxed; ships 1 MiB, expands to 2
+    .dafb_page_white = true,
 };
 
 static const mcu_board_t q900_board = {

@@ -112,6 +112,7 @@ typedef struct quadra040_video {
     uint8_t version; // DAFB_Test bits 11:9 (3 on the Quadra 950's DAFB 3)
     bool ac842a; // AC842a-compatible RAMDAC (PCBR1, x555 16-bit mode)
     bool antelope; // the Antelope CLUT/DAC: PCBR1's mfg/rev nibble reads non-zero
+    bool page_white; // the ROM's driver corrects the 16" and 21" RGB with "Page-White Gamma"
 } quadra040_video_t;
 
 // --- Construction ------------------------------------------------------------
