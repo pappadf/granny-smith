@@ -123,7 +123,12 @@ void debug_mac_print_target_backtrace(void) {
     out_printf("\n=== Target 68K backtrace ===\n");
     cpu_t *cpu = system_cpu();
     if (!cpu) {
-        out_printf("(CPU not initialized)\n");
+        // system_cpu() is the 68K: a PowerPC machine has none to walk
+        const cpu_debug_if_t *dif = system_cpu_debug_if();
+        if (dif && dif->arch && strcmp(dif->arch, "m68k") != 0)
+            out_printf("(not available on %s: the frame walk follows the 68K A6 chain)\n", dif->arch);
+        else
+            out_printf("(CPU not initialized)\n");
         return;
     }
 

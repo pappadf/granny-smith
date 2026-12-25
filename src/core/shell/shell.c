@@ -345,11 +345,12 @@ void shell_build_prompt(char *buf, size_t buf_size) {
         return;
     }
     scheduler_t *sched = system_scheduler();
-    cpu_t *cpu = system_cpu();
-    if ((sched && scheduler_is_running(sched)) || !cpu)
+    // The main CPU through the debug interface: the 68K or the PowerPC
+    const cpu_debug_if_t *dif = system_cpu_debug_if();
+    if ((sched && scheduler_is_running(sched)) || !dif)
         snprintf(buf, buf_size, "gs %s> ", model);
     else
-        snprintf(buf, buf_size, "gs %s @%08X> ", model, cpu_get_pc(cpu));
+        snprintf(buf, buf_size, "gs %s @%08X> ", model, dif->get_pc(dif->ctx));
 }
 
 // Provider wired into the Meta class so `meta.complete(line, cursor)`

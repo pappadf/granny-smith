@@ -465,9 +465,9 @@ static logpoint_t *set_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr
     // back to the logical match.
     if (g_mmu && g_mmu->enabled) {
         bool is_identity, valid;
-        uint32_t phys_start = debug_translate_address(addr, &is_identity, NULL, &valid);
+        uint32_t phys_start = debug_translate_pc(addr, &is_identity, &valid);
         if (valid) {
-            uint32_t phys_end = debug_translate_address(end_addr, &is_identity, NULL, &valid);
+            uint32_t phys_end = debug_translate_pc(end_addr, &is_identity, &valid);
             if (valid) {
                 lp->has_phys = true;
                 lp->start_phys = phys_start;
@@ -1341,7 +1341,7 @@ static bool check_breakpoints(debug_t *debug, uint32_t current_pc) {
         } else {
             // Physical breakpoint: translate PC to physical and compare
             bool is_identity, valid;
-            uint32_t phys_pc = debug_translate_address(current_pc, &is_identity, NULL, &valid);
+            uint32_t phys_pc = debug_translate_pc(current_pc, &is_identity, &valid);
             hit = valid && (bp->addr == phys_pc);
         }
         if (hit) {
@@ -1442,7 +1442,7 @@ int debug_break_and_trace(void) {
             // Lazy-translate once across all logpoints with a phys range.
             if (!phys_pc_resolved) {
                 bool is_identity;
-                phys_pc_addr = debug_translate_address(current_pc, &is_identity, NULL, &phys_pc_valid);
+                phys_pc_addr = debug_translate_pc(current_pc, &is_identity, &phys_pc_valid);
                 phys_pc_resolved = true;
             }
             if (phys_pc_valid && phys_pc_addr >= lp->start_phys && phys_pc_addr <= lp->end_phys)
