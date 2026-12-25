@@ -65,59 +65,42 @@ static void log_run_halted(sym53c8xx_t *s);
 // Host-memory access as a bus master
 // ============================================================
 // The engine fetches instructions and moves data through the host's
-// physical address space.  RAM goes through the backing store directly;
-// anything else (a table-indirect descriptor pointing at a device register,
-// say) takes the bus's slow path.  The CPU MMU is deliberately NOT in the
-// path — the same rule DBDMA follows.
-
-//
-// And the bridge in between: when the host bridge this chip sits behind is
-// reversing its byte lanes for a little-endian client (pci.h), PCI byte n
-// of a bus-master transfer is host byte n^7 — the XOR never leaves the
-// aligned 8-byte group, so a block inside RAM stays inside RAM.
-
-// Is the bridge in front of this chip reversing its lanes?
-static bool lanes_reversed(const sym53c8xx_t *s) {
-    return s->dev && s->dev->bus && pci_bus_lane_reverse(s->dev->bus);
-}
+// physical address space, as a PCI bus master: pci_dma_read / pci_dma_write,
+// which apply the BUS_MASTER_EN gate, the host bridge's byte-lane reversal
+// and the code-cache invalidation of a write.  The CPU MMU is deliberately
+// NOT in the path -- the same rule DBDMA follows.  A chip on no bus (the unit
+// suite's) reads and writes the machine's memory directly.
 
 void sym53c8xx_read_block(sym53c8xx_t *s, uint32_t phys, uint8_t *buf, uint32_t len) {
+    if (s->dev) {
+        pci_dma_read(s->dev, phys, buf, len);
+        return;
+    }
     config_t *cfg = s->cfg;
-    bool rev = lanes_reversed(s);
     if (cfg && cfg->memory_map && phys < memory_ram_size(cfg->memory_map) &&
         len <= memory_ram_size(cfg->memory_map) - phys) {
-        const uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-        if (!rev)
-            memcpy(buf, ram + phys, len);
-        else
-            for (uint32_t i = 0; i < len; i++)
-                buf[i] = ram[(phys + i) ^ 7u];
+        memcpy(buf, ram_native_pointer(cfg->memory_map, 0) + phys, len);
         return;
     }
     for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
+        buf[i] = memory_read_uint8_slow(phys + i);
 }
 
 void sym53c8xx_write_block(sym53c8xx_t *s, uint32_t phys, const uint8_t *buf, uint32_t len) {
+    if (s->dev) {
+        pci_dma_write(s->dev, phys, buf, len);
+        return;
+    }
     config_t *cfg = s->cfg;
-    bool rev = lanes_reversed(s);
     if (cfg && cfg->memory_map && phys < memory_ram_size(cfg->memory_map) &&
         len <= memory_ram_size(cfg->memory_map) - phys) {
         uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-        if (!rev) {
-            memory_host_written(ram + phys, len); // bus-master DMA over cached code
-            memcpy(ram + phys, buf, len);
-        } else {
-            // Reversed lanes keep each byte within its aligned doubleword.
-            uint32_t lo = phys & ~7u;
-            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
-            for (uint32_t i = 0; i < len; i++)
-                ram[(phys + i) ^ 7u] = buf[i];
-        }
+        memory_host_written(ram + phys, len); // DMA over cached code
+        memcpy(ram + phys, buf, len);
         return;
     }
     for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
+        memory_write_uint8_slow(phys + i, buf[i]);
 }
 
 // ============================================================
@@ -228,16 +211,15 @@ static int32_t sext24(uint32_t v) {
     return (int32_t)((v & 0x00800000u) ? (v | 0xFF000000u) : (v & 0x00FFFFFFu));
 }
 
-// One instruction dword out of host memory.  The chip fetches its program
-// in the HOST's byte order, which the BIG_LIT/ strap selects — big-endian
-// on the Apple Network Server, little-endian on a PC.  Data payloads need
-// no such treatment: a SCSI byte stream lands lowest-address-first either
-// way, so Block Move data is a straight byte copy.
+// One instruction dword out of host memory, little-endian: the BIG_LIT/
+// strap that would make the chip fetch big-endian is not asserted on the
+// machines modelled (see the endianness note in sym53c825.c; a big-endian
+// host's bridge reverses the byte lanes instead).  Data payloads need no
+// such treatment: a SCSI byte stream lands lowest-address-first either way,
+// so Block Move data is a straight byte copy.
 static uint32_t fetch32(sym53c8xx_t *s, uint32_t phys) {
     uint8_t b[4];
     sym53c8xx_read_block(s, phys, b, 4);
-    if (s->big_endian)
-        return RD_BE32(b);
     return RD_LE32(b);
 }
 
@@ -525,12 +507,13 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
 
     publish_phase(s);
     if (want != s->phase) {
-        // PHASE MISMATCH.  The instruction does NOT execute, and DSP is
-        // left pointing AT it so the driver can resume after servicing —
-        // which is why DSP is rewound here rather than advanced.
+        // PHASE MISMATCH.  The instruction does not execute.  DSP was
+        // advanced when the instruction was fetched and stays there, at
+        // the NEXT instruction, as on the chip: a driver finds the
+        // interrupted Block Move at DSP - 8 (the vendor recipe), with its
+        // count still in DBC and its address in DNAD.
         set_dbc(s, count);
         set_reg32(s, SYM825_DNAD, addr);
-        set_reg32(s, SYM825_DSP, reg32(s, SYM825_DSP) - 8u);
         LOG_OBJ(s->dev->object, 4, "ch%d: phase mismatch — script wants %u, target presents %u", s->channel, want,
                 s->phase);
         sym53c8xx_raise_scsi(s, SYM825_SIST0_MA, 0);
@@ -752,7 +735,7 @@ static void exec_io(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     case 4: { // Clear
         bool set = (opc == 3);
         if (insn & (1u << 10)) // carry
-            s->reg[SYM825_SCNTL1] = (uint8_t)(set ? (s->reg[SYM825_SCNTL1] | 0x04u) : (s->reg[SYM825_SCNTL1] & ~0x04u));
+            s->carry = set ? 1u : 0u;
         if (insn & (1u << 9)) // target mode
             s->reg[SYM825_SCNTL0] = (uint8_t)(set ? (s->reg[SYM825_SCNTL0] | SYM825_SCNTL0_TRG)
                                                   : (s->reg[SYM825_SCNTL0] & ~SYM825_SCNTL0_TRG));
@@ -807,7 +790,7 @@ static void exec_read_write(sym53c8xx_t *s, uint32_t insn) {
     // it through one would be a no-op with an extra branch.
     uint8_t acc = (opc == 5) ? s->reg[SYM825_SFBR] : sym53c8xx_reg_read(s, ra);
     uint8_t data = use_sfbr ? s->reg[SYM825_SFBR] : imm;
-    bool carry_in = (s->reg[SYM825_SCNTL1] & 0x04u) != 0;
+    bool carry_in = s->carry != 0;
     uint8_t result = acc;
     bool carry_out = carry_in;
     switch (op) {
@@ -846,7 +829,7 @@ static void exec_read_write(sym53c8xx_t *s, uint32_t insn) {
     default:
         break;
     }
-    s->reg[SYM825_SCNTL1] = (uint8_t)(carry_out ? (s->reg[SYM825_SCNTL1] | 0x04u) : (s->reg[SYM825_SCNTL1] & ~0x04u));
+    s->carry = carry_out ? 1u : 0u;
     // Where the result lands: opcode 110 writes SFBR, 101 and 111 write
     // the addressed register.  SFBR is not writable by the host, but it IS
     // writable from here — which is the documented way to load it.
@@ -880,10 +863,17 @@ static void exec_transfer(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
     // only when bit 19 is set: 0x80080000 is JUMP and 0x80000000 is the NO
     // OP drivers patch in and out (IBM's OS/2 PowerPC NCR script has one
     // right after its doorbell handler).
+    // A carry test together with a compare is an illegal instruction
+    // (TM v3.1, DSTAT IID: "the Carry Test bit (bit 21) is set and either the
+    // Compare Data (bit 18) or Compare Phase (bit 17) bit is set").
+    if (carry_test && (cmp_data || cmp_phase)) {
+        LOG_OBJ(s->dev->object, 1, "ch%d: transfer control tests carry and compares: illegal", s->channel);
+        sym53c8xx_raise_dma(s, SYM825_DSTAT_IID);
+        return;
+    }
     bool take;
     if (carry_test) {
-        bool carry = (s->reg[SYM825_SCNTL1] & 0x04u) != 0;
-        take = (carry == jump_if_true);
+        take = ((s->carry != 0) == jump_if_true);
     } else if (!cmp_phase && !cmp_data) {
         take = jump_if_true;
     } else {
@@ -1225,6 +1215,9 @@ void sym53c8xx_start(sym53c8xx_t *s) {
         return;
     // Clear the START bit: it is a strobe, not a mode.
     s->reg[SYM825_DCNTL] &= (uint8_t)~SYM825_DCNTL_STD;
+    // Held in software reset (ISTAT.SRST set) the chip does nothing.
+    if (s->reg[SYM825_ISTAT] & SYM825_ISTAT_SRST)
+        return;
     struct scheduler *sched = s->cfg ? s->cfg->scheduler : NULL;
     // A chip that is arbitrating is BUSY, and it stays busy for the whole
     // of STIME0's period whatever the driver does.  A start arriving in
@@ -1350,6 +1343,7 @@ void sym53c8xx_chip_reset(sym53c8xx_t *s) {
     s->target = 0;
     s->phase = SYM825_PHASE_MSG_OUT;
     s->insn_count = 0;
+    s->carry = 0;
     // A reset abandons an arbitration in progress; the time-out it was
     // waiting for must not land on the reset chip.
     s->select_timeout_armed = false;
@@ -1362,6 +1356,12 @@ void sym53c8xx_chip_reset(sym53c8xx_t *s) {
     // bus this repository models, and on this board it is what leaves ids
     // 0-6 for the drive bays the backplane wires.
     s->reg[SYM825_SCID] = 7u;
+    // The documented reset values the zero fill does not give: full
+    // arbitration (SCNTL0 ARB1:0), the chip type in MACNTL, and GPIO[3:0]
+    // as inputs (GPCNTL $0F -- LSI53C825A TM v3.1).
+    s->reg[SYM825_SCNTL0] = 0xC0u;
+    s->reg[SYM825_MACNTL] = 0x60u;
+    s->reg[SYM825_GPCNTL] = 0x0Fu;
     s->irq = true; // force update_irq to drive the line down
     sym53c8xx_update_irq(s);
 }
@@ -1372,12 +1372,6 @@ sym53c8xx_t *sym53c8xx_new(config_t *cfg, int channel) {
         return NULL;
     s->cfg = cfg;
     s->channel = channel;
-    // The Apple Network Server straps BIG_LIT/ big-endian (Apple, Network
-    // Server Hardware Developer Notes, 1996, §2.9).  A socketed 53C8xx card
-    // on some other machine would pass false here.
-    // The Apple Network Server does NOT assert BIG_LIT/ — see the endianness
-    // note in sym53c825.c, which the ROM settles three separate ways.
-    s->big_endian = false;
     // GPIO0 pulled high: the Network Server's presence strap for a fitted
     // fast/wide channel (see sym53c8xx.h).  Discovered by decompiling the
     // ROM's own `check-disabled` at the Open Firmware prompt, after the
