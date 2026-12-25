@@ -138,10 +138,11 @@ struct scsi_53c96 {
 };
 
 // Pseudo-DMA transfer modes
-#define XFER_IDLE     0
-#define XFER_CMD_OUT  1 // CDB continues via the aperture (DMA select)
-#define XFER_DATA_IN  2
-#define XFER_DATA_OUT 3
+#define XFER_IDLE         0
+#define XFER_CMD_OUT      1 // CDB continues via the aperture (DMA select)
+#define XFER_DATA_IN      2
+#define XFER_DATA_OUT     3
+#define XFER_DATA_IN_TAIL 4 // a short read's last bytes, in the FIFO; the target has moved on
 
 // Refresh the status-register phase field from the live bus.
 //
@@ -160,6 +161,94 @@ static uint8_t status_live(scsi_53c96_t *c, bool peek) {
 
 static void refresh_phase(scsi_53c96_t *c) {
     c->status = status_live(c, false);
+}
+
+// The SCSI side of an armed DMA data-in, ahead of the drain.
+//
+// In asynchronous initiator data-in the transfer counter decrements on the
+// chip's own ACK, as each byte comes off the SCSI bus into the FIFO, not on
+// DACK as the byte leaves it (NCR data manual, "Transfer Counter"; Am53C96
+// data sheet, CTCREG); only synchronous data-in counts on DACK.  The target
+// is never slower than the 16-byte FIFO lets it be, so the chip runs up to a
+// FIFO's worth ahead of whoever drains the DMA side -- the CPU through the
+// aperture or a DMA engine alike.  The model keeps the bytes in the target's
+// buffer until they are drained; this is how many of them the chip would
+// already hold: the counted bytes still to drain, capped by the FIFO depth
+// and by what the target has to send.  (No guest in the corpus negotiates
+// synchronous transfer on this chip.)
+static uint32_t data_in_lead(const scsi_53c96_t *c) {
+    if (c->xfer_mode != XFER_DATA_IN || !c->bus)
+        return 0;
+    uint32_t want = c->counter_live < FIFO_DEPTH ? c->counter_live : FIFO_DEPTH;
+    uint32_t n = 0;
+    uint8_t b;
+    while (n < want && scsi_peek_data_in_byte(c->bus, n, &b))
+        n++;
+    return n;
+}
+
+// The transfer counter as the chip has it: during a DMA data-in, the bytes not
+// yet taken off the bus (the drain's count less the FIFO lead).
+static uint32_t counter_now(const scsi_53c96_t *c) {
+    if (c->xfer_mode != XFER_DATA_IN)
+        return c->xfer_counter;
+    return c->counter_live - data_in_lead(c);
+}
+
+// Status with Terminal Count as the chip has it.  TC is set when the counter
+// decrements to zero (Status bit 4) -- during a DMA data-in, when the last
+// counted byte has come into the FIFO, which can be up to a FIFO's worth of
+// bytes before the drain has moved them.  The PDM ROM's polled pseudo-DMA
+// read loop (the 5200/6200 and 9150 ROMs carry it too) depends on it:
+// it moves 16 or 8 bytes whenever the FIFO flags say they are there, and
+// leaves the loop for its tail drain on INT, on TC, or on a phase change --
+// with 1 to 7 bytes left and the counter still running, it would spin.
+static uint8_t status_with_tc(const scsi_53c96_t *c, uint8_t status) {
+    if (c->xfer_mode == XFER_DATA_IN && counter_now(c) == 0)
+        status |= ST_TC;
+    return status;
+}
+
+// A short DMA read whose remainder fits the FIFO: the target has fewer bytes
+// left than the counter, and the chip has taken all of them (data_in_lead).
+// On the chip the target has then changed phase (to STATUS), with those bytes
+// in the FIFO and the counter at the shortfall.  Make it so: move them into
+// the FIFO and let the bus advance, so a driver polling the phase -- the
+// ROM's read loop leaves on a phase change -- sees it, then drains the FIFO.
+// DREQ stays up while the FIFO holds bytes and the completion interrupt is
+// posted when it is empty (tail_drained), as for every read: the model's
+// interrupt waits for the drain.
+static void post_interrupt(scsi_53c96_t *c, uint8_t bits);
+static void fifo_push(scsi_53c96_t *c, uint8_t v);
+static uint8_t fifo_pop(scsi_53c96_t *c);
+static void data_in_short_tail(scsi_53c96_t *c) {
+    if (c->xfer_mode != XFER_DATA_IN || !c->bus)
+        return;
+    uint32_t left = 0;
+    uint8_t b;
+    while (left <= FIFO_DEPTH && scsi_peek_data_in_byte(c->bus, left, &b))
+        left++;
+    if (left == 0 || left > FIFO_DEPTH || left >= c->counter_live)
+        return;
+    LOG_OBJ(scsi_bus_controller_object(c->bus), 4, "dma-in short tail: %u bytes into the FIFO (counter=%u)", left,
+            c->counter_live);
+    for (uint32_t i = 0; i < left && scsi_pop_data_in_byte(c->bus, &b); i++)
+        fifo_push(c, b);
+    c->counter_live -= left;
+    c->xfer_counter = (uint16_t)c->counter_live;
+    scsi_external_data_in_complete(c->bus);
+    refresh_phase(c);
+    c->xfer_mode = XFER_DATA_IN_TAIL;
+}
+
+// The tail of a short read has been drained (or flushed): the transfer ends
+// with the phase-change interrupt.
+static void tail_drained(scsi_53c96_t *c) {
+    if (c->xfer_mode != XFER_DATA_IN_TAIL || byte_fifo_count(&c->fifo) > 0)
+        return;
+    c->xfer_mode = XFER_IDLE;
+    refresh_phase(c);
+    post_interrupt(c, IR_BUS_SERVICE);
 }
 
 static void pdma_out_byte(scsi_53c96_t *c, uint8_t value);
@@ -340,6 +429,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
         // bytes, the target never left COMMAND phase, and every SCSI Manager
         // READ(10) timed out (ioErr) after the "Welcome" splash.
         fifo_flush(c);
+        tail_drained(c);
         break;
     case 0x02: // Reset chip
         chip_reset(c);
@@ -449,18 +539,14 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
             }
             if (ph == scsi_data_in) {
                 if (dma) {
-                    // Pseudo-DMA read: arm the transfer and let the CPU pull
-                    // the counted bytes through the aperture — each aperture
-                    // read decrements the counter, exactly as a real DACK
-                    // does on the DMA-side of the chip's FIFO.  DRQ is
-                    // asserted, and Terminal Count is reported up front: the
-                    // ROM's polled drain loop checks TC BEFORE its MOVE.W
-                    // drain and the model has no DREQ timing.  The manual sets
-                    // TC only when the counter reaches zero (Status bit 4);
-                    // reporting it late on the bus-master boards stalled the
-                    // PDM's Mac OS 8.1 CD boot (MacTest Pro), whose driver
-                    // waits on it before the AMIC moves the data, so the early
-                    // bit stays on every board -- a known deviation.  The completion interrupt is
+                    // DMA read: arm the transfer and let the drain (the CPU
+                    // through the aperture, or a DMA engine) pull the counted
+                    // bytes.  DRQ is asserted.  Terminal Count is not set
+                    // here: it follows the chip's counter, which runs ahead
+                    // of the drain by the bytes already in the FIFO
+                    // (data_in_lead, status_with_tc), so a transfer of up to
+                    // 16 bytes reports it at once and a longer one when its
+                    // last 16 are in the FIFO.  The completion interrupt is
                     // posted from pdma_in_byte when the counter reaches the
                     // FIFO residual: the 53C96 reserves the trailing odd byte
                     // in its FIFO, so for an odd-length transfer the completion
@@ -477,7 +563,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
                     // CPU draining words leaves an odd byte for the FIFO.
                     c->xfer_residual = c->bus_master ? 0 : (c->counter_live & 1u);
                     c->xfer_int_done = 0;
-                    c->status |= ST_TC;
+                    data_in_short_tail(c);
                 } else {
                     uint8_t b;
                     if (scsi_pop_data_in_byte(c->bus, &b))
@@ -579,9 +665,9 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
 static uint8_t reg_read_body(scsi_53c96_t *c, uint32_t reg, bool peek) {
     switch (reg & 0xF) {
     case R_XFER_LO:
-        return (uint8_t)c->xfer_counter;
+        return (uint8_t)counter_now(c);
     case R_XFER_HI:
-        return (uint8_t)(c->xfer_counter >> 8);
+        return (uint8_t)(counter_now(c) >> 8);
     case R_FIFO:
         // During an active pseudo-DMA read the chip's FIFO holds the transfer
         // data, so a FIFO-register read pulls the next payload byte (and
@@ -593,7 +679,13 @@ static uint8_t reg_read_body(scsi_53c96_t *c, uint32_t reg, bool peek) {
             return peek ? pdma_in_peek(c, 0) : pdma_in_byte(c);
         // A pop with the flags zero reads the bottom register, the same
         // element a successful pop returns.
-        return peek ? c->fifo.buf[c->fifo.rd] : fifo_pop(c);
+        if (peek)
+            return c->fifo.buf[c->fifo.rd];
+        {
+            uint8_t v = fifo_pop(c);
+            tail_drained(c);
+            return v;
+        }
     case R_COMMAND:
         return c->command;
     case R_STATUS:
@@ -603,8 +695,9 @@ static uint8_t reg_read_body(scsi_53c96_t *c, uint32_t reg, bool peek) {
         // target to enter COMMAND phase after a select — sees the phase change
         // without issuing another chip command.  Refresh from the bus on read.
         if (peek)
-            return status_live(c, true);
+            return status_with_tc(c, status_live(c, true));
         refresh_phase(c);
+        c->status = status_with_tc(c, c->status);
         return c->status;
     case R_INTERRUPT: {
         // Reading the interrupt register releases INT and clears the
@@ -621,11 +714,10 @@ static uint8_t reg_read_body(scsi_53c96_t *c, uint32_t reg, bool peek) {
     case R_SEQSTEP:
         return (uint8_t)(c->seq_step | 0x08); // SOM idle (active-low, not at max)
     case R_FIFOFLAGS: {
-        // Bytes available to the CPU: the residual DMA counter while a
-        // pseudo-DMA read is armed (capped at the 16-byte FIFO width), else
-        // the command/status FIFO count.  Upper 3 bits duplicate seq step.
-        uint32_t avail = (c->xfer_mode == XFER_DATA_IN) ? (c->counter_live < FIFO_DEPTH ? c->counter_live : FIFO_DEPTH)
-                                                        : byte_fifo_count(&c->fifo);
+        // Bytes in the FIFO: while a DMA read is armed, the bytes the chip
+        // has taken off the bus ahead of the drain (data_in_lead), else the
+        // command/status FIFO count.  Upper 3 bits duplicate seq step.
+        uint32_t avail = (c->xfer_mode == XFER_DATA_IN) ? data_in_lead(c) : byte_fifo_count(&c->fifo);
         return (uint8_t)(((c->seq_step & 7) << 5) | (avail & 0x1F));
     }
     case R_CONFIG1:
@@ -823,6 +915,12 @@ static void pdma_finish(scsi_53c96_t *c) {
 // Bus Service interrupt the ROM's drain loop waits for.
 static uint8_t pdma_in_byte(scsi_53c96_t *c) {
     uint8_t b = 0;
+    if (c && c->xfer_mode == XFER_DATA_IN_TAIL) {
+        // DACK on the FIFO holding a short read's last bytes
+        b = fifo_pop(c);
+        tail_drained(c);
+        return b;
+    }
     if (!c || !c->bus || c->xfer_mode != XFER_DATA_IN)
         return 0;
     if (!scsi_pop_data_in_byte(c->bus, &b)) {
@@ -862,6 +960,8 @@ static uint8_t pdma_in_byte(scsi_53c96_t *c) {
         refresh_phase(c);
         c->xfer_mode = XFER_IDLE;
         post_interrupt(c, IR_BUS_SERVICE);
+    } else {
+        data_in_short_tail(c);
     }
     return b;
 }
@@ -871,6 +971,8 @@ static uint8_t pdma_in_byte(scsi_53c96_t *c) {
 // transfer (pdma_in_byte's completion cases, replayed on a copy of the
 // counter and the completion latch) or the target has run out.
 static uint8_t pdma_in_peek(const scsi_53c96_t *c, unsigned n) {
+    if (c && c->xfer_mode == XFER_DATA_IN_TAIL)
+        return byte_fifo_peek(&c->fifo, n);
     if (!c || !c->bus || c->xfer_mode != XFER_DATA_IN)
         return 0;
     uint32_t counter = c->counter_live;
@@ -962,6 +1064,10 @@ void scsi_53c96_pdma_write8(scsi_53c96_t *c, uint8_t value) {
 void scsi_53c96_set_bus_master(scsi_53c96_t *c, bool bus_master) {
     if (c)
         c->bus_master = bus_master;
+}
+
+bool scsi_53c96_dma_read_tail(const scsi_53c96_t *c) {
+    return c && c->xfer_mode == XFER_DATA_IN_TAIL;
 }
 
 bool scsi_53c96_dreq(scsi_53c96_t *c) {
