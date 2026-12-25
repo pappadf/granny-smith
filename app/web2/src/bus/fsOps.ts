@@ -130,12 +130,17 @@ export async function moveItems(
   return { total: srcPaths.length, failures, firstError };
 }
 
-// Recursively delete the given paths.
+// Recursively delete the given paths.  An item inside another one being
+// deleted (a folder and a file in it, selected together) goes with that
+// folder: it is not deleted again, which, its path being gone by then,
+// would fail and report it as not deleted.
 export async function deleteItems(paths: string[], onItem?: ProgressFn): Promise<BulkResult> {
   const failures: string[] = [];
+  const within = (p: string) => paths.some((q) => q !== p && p.startsWith(`${q}/`));
   for (let i = 0; i < paths.length; i++) {
     const name = basename(paths[i]);
     onItem?.(name, i, paths.length);
+    if (within(paths[i])) continue;
     try {
       await opfs.delete(paths[i]);
       await pairSidecar(() => opfs.delete(adSidecarPath(paths[i])));
