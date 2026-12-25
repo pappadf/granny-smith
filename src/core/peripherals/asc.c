@@ -104,13 +104,6 @@ LOG_CLASS(asc, .role = "sound");
 #define MODE_FIFO      1
 #define MODE_WAVETABLE 2
 
-// Host-push batch size in frames. The drain event stays per-sample in
-// emulated time (FIFO pops and IRQ threshold checks are sample-exact, as the
-// ROM POST requires); only the pushes across the platform boundary are
-// batched. 64 frames ≈ 2.9 ms at 22,257 Hz — small against the worklet's
-// ~83 ms target depth.
-#define ASC_PUSH_BATCH 64
-
 // ascClockRate (0x807) → sample rate in Hz. 0 = 22,257 Hz, 2 = 22,050 Hz,
 // 3 = 44,100 Hz; 1 is not a documented setting and falls back to the default
 // rate.  Rate 0 is derived from C16M: 15.6672 MHz / 704 = 22,254.5 Hz;
@@ -185,13 +178,11 @@ struct asc {
     // state -- the FIFOs always drain at the sample rate.  A board fact.
     bool fifo_only;
 
-    // Producer push batch: mono int16 frames accumulated by the drain event
-    // and flushed to audio_out in blocks (transient — not checkpointed; a
-    // restore drops at most ASC_PUSH_BATCH-1 pending frames)
-    int16_t out_buf[ASC_PUSH_BATCH];
-    int out_count;
-    uint64_t frames_pushed; // host-stream statistics for machine.sound
-    int32_t peak;
+    // Producer push batch and its meter (audio_out.h).  The drain event
+    // stays per-sample in emulated time (FIFO pops and IRQ threshold checks
+    // are sample-exact, as the ROM POST requires); only the pushes across
+    // the platform boundary are batched.
+    audio_batch_t out;
 
     struct object *object; // `machine.sound` node; NULL when not attached
 };
@@ -331,17 +322,10 @@ static uint32_t asc_rate_hz(const asc_t *asc) {
 
 // Flushes the pending push batch to the shared host audio stream
 static void asc_flush(asc_t *asc) {
-    if (asc->out_count <= 0)
+    if (asc->out.count <= 0)
         return;
-    for (int i = 0; i < asc->out_count; i++) {
-        int32_t a = asc->out_buf[i] < 0 ? -(int32_t)asc->out_buf[i] : (int32_t)asc->out_buf[i];
-        if (a > asc->peak)
-            asc->peak = a;
-    }
-    asc->frames_pushed += (uint64_t)asc->out_count;
     audio_out_ensure_rate(asc_rate_hz(asc)); // a power cycle or restore may have left another rate
-    audio_out_push(asc->out_buf, asc->out_count, get_volume(asc));
-    asc->out_count = 0;
+    audio_batch_flush(&asc->out, get_volume(asc));
 }
 
 // Produces one stereo frame of chip output in DAC units scaled to int16.
@@ -409,8 +393,7 @@ static void asc_fifo_drain_callback(void *source, uint64_t data) {
     // averages rather than saturating — with the DACs' offset-binary DC bias
     // a digital sum would rail at INT16_MIN and flatten the waveform.
     int16_t mono = (asc->mix == ASC_MIX_SUM) ? (int16_t)(((int32_t)left + right) >> 1) : left;
-    asc->out_buf[asc->out_count++] = mono;
-    if (asc->out_count >= ASC_PUSH_BATCH)
+    if (audio_batch_put(&asc->out, mono))
         asc_flush(asc);
 
     // Re-schedule for the next sample period
@@ -704,10 +687,10 @@ static bool asc_snd_in_enabled(void *ctx) {
     return false; // the ASC is an output-only part
 }
 static uint64_t asc_snd_frames(void *ctx) {
-    return ((asc_t *)ctx)->frames_pushed;
+    return ((asc_t *)ctx)->out.meter.frames;
 }
 static int32_t asc_snd_peak(void *ctx) {
-    return ((asc_t *)ctx)->peak;
+    return ((asc_t *)ctx)->out.meter.peak;
 }
 static uint64_t asc_snd_overruns(void *ctx) {
     (void)ctx;
@@ -723,7 +706,7 @@ void asc_power_on(asc_t *asc) {
     uint8_t version = asc->version; // a silicon property, not state
     memset(asc, 0, offsetof(asc_t, scheduler));
     asc->version = version;
-    asc->out_count = 0; // frames from before the power cycle are not the new run's
+    asc->out.count = 0; // frames from before the power cycle are not the new run's
     asc->fifo_last[0] = 0x80; // DAC hold-last-byte: offset-binary silence
     asc->fifo_last[1] = 0x80;
     if (asc->fifo_only) {

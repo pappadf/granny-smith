@@ -25,8 +25,6 @@ struct object;
 
 // --- Stream (producer-facing wrapper over platform_audio_*) ---------------
 
-// Opens (or re-parameterizes) the host audio stream: source sample rate in Hz
-// and channel count (1 = mono, 2 = interleaved stereo).
 // Writes interleaved int16 samples as a canonical PCM WAV. 0 on success,
 // -1 on I/O error. Shared with the input-side capture in singer.c so both
 // produce byte-identical files (one's output is fed back through the other).
@@ -38,6 +36,8 @@ int audio_wav_write(const char *path, const int16_t *samples, size_t nsamples, u
 int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32_t *rate, int *channels, char *errbuf,
                    size_t errlen);
 
+// Opens (or re-parameterizes) the host audio stream: source sample rate in Hz
+// and channel count (1 = mono, 2 = interleaved stereo).
 void audio_out_open(uint32_t src_rate_hz, int channels);
 
 // Changes the source sample rate mid-stream (e.g. ascClockRate write).
@@ -75,6 +75,51 @@ static inline int16_t audio_sat16(int32_t v) {
 // The same for a float sample on the int16 scale (truncated toward zero).
 static inline int16_t audio_sat16f(float v) {
     return (int16_t)(v < -32768.0f ? -32768.0f : (v > 32767.0f ? 32767.0f : v));
+}
+
+// What machine.sound reports of a producer's output: the frames pushed and
+// the loudest |sample|.  Host-side statistics, not guest state.
+typedef struct audio_meter {
+    uint64_t frames;
+    int32_t peak;
+} audio_meter_t;
+
+// Push `nframes` frames of `channels` interleaved samples into the host
+// stream, metering them on the way: the one push every engine makes.
+static inline void audio_meter_push(audio_meter_t *m, const int16_t *frames, int nframes, int channels, int vol_0_7) {
+    if (nframes <= 0)
+        return;
+    for (int i = 0; i < nframes * channels; i++) {
+        int32_t a = frames[i] < 0 ? -(int32_t)frames[i] : (int32_t)frames[i];
+        if (a > m->peak)
+            m->peak = a;
+    }
+    m->frames += (uint64_t)nframes;
+    audio_out_push(frames, nframes, vol_0_7);
+}
+
+// The mono push batch the 68K engines (Plus PWM, ASC) keep: their producers
+// run per sample in emulated time, the pushes across the platform boundary
+// go in blocks of AUDIO_PUSH_BATCH (64 frames: ~2.9 ms at 22 kHz, small
+// against the host worklet's target depth).  Transient, not checkpointed: a
+// restore drops at most AUDIO_PUSH_BATCH - 1 frames of host-side audio.
+#define AUDIO_PUSH_BATCH 64
+typedef struct audio_batch {
+    int16_t buf[AUDIO_PUSH_BATCH];
+    int count;
+    audio_meter_t meter;
+} audio_batch_t;
+
+// Push and meter what the batch holds (at the guest volume `vol_0_7`)
+static inline void audio_batch_flush(audio_batch_t *b, int vol_0_7) {
+    audio_meter_push(&b->meter, b->buf, b->count, 1, vol_0_7);
+    b->count = 0;
+}
+
+// Add one mono frame; true when the batch is full and wants flushing
+static inline bool audio_batch_put(audio_batch_t *b, int16_t sample) {
+    b->buf[b->count++] = sample;
+    return b->count >= AUDIO_PUSH_BATCH;
 }
 
 // The 1.5 dB-per-step D/A attenuation ladder as x65536 gains (0 = loudest,

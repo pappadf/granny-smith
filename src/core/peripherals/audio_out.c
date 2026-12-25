@@ -152,10 +152,6 @@ int audio_out_channels(void) {
 // WAV I/O (PCM int16 only)
 // ============================================================================
 
-// Appends a 32-bit little-endian value to a byte buffer
-// Appends a 16-bit little-endian value to a byte buffer
-// Reads a 32-bit little-endian value from a byte buffer
-// Reads a 16-bit little-endian value from a byte buffer
 // Writes an interleaved int16 sample buffer as a canonical 44-byte-header
 // PCM WAV file. Returns 0 on success, -1 on I/O error.
 //

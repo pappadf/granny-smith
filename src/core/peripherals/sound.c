@@ -64,9 +64,6 @@ LOG_CLASS(pwm_sound, .role = "sound");
 #define SCAN_WORDS       370 // scan events per frame, one word each
 #define SCAN_WORD_CYCLES 352
 
-// Producer push batch, mirroring the ASC's (asc.c ASC_PUSH_BATCH)
-#define SOUND_PUSH_BATCH 64
-
 struct sound {
     // Plain data first (for checkpointing via offsetof)
     unsigned int volume;
@@ -81,15 +78,10 @@ struct sound {
     scheduler_t *scheduler; // drives the sub-frame scan events
     sched_event_t ev_pwm_scan; // its event types (scheduler handles)
     struct object *object; // object-tree node; lifetime tied to this sound
-    // Producer push batch (transient — not checkpointed; a restore only
-    // loses <64 frames of host-side audio, never guest state)
-    int out_count;
-    int16_t out_buf[SOUND_PUSH_BATCH];
-    // Host-stream statistics, for machine.sound.  Transient like the batch
-    // above: a restore resets them, which is why they count "since power-on"
-    // and not "since boot".
-    uint64_t frames_pushed;
-    int32_t peak;
+    // Producer push batch and its meter (audio_out.h), transient: a restore
+    // resets the statistics, which is why they count "since power-on" and
+    // not "since boot".
+    audio_batch_t out;
 };
 
 static void sound_flush(sound_t *sound);
@@ -165,16 +157,9 @@ unsigned sound_get_sample_rate(const sound_t *sound) {
 }
 // Flushes the pending push batch to the shared host audio stream
 static void sound_flush(sound_t *sound) {
-    if (sound->out_count <= 0)
+    if (sound->out.count <= 0)
         return;
-    for (int i = 0; i < sound->out_count; i++) {
-        int32_t a = sound->out_buf[i] < 0 ? -(int32_t)sound->out_buf[i] : (int32_t)sound->out_buf[i];
-        if (a > sound->peak)
-            sound->peak = a;
-    }
-    sound->frames_pushed += (uint64_t)sound->out_count;
-    audio_out_push(sound->out_buf, sound->out_count, (int)sound->volume);
-    sound->out_count = 0;
+    audio_batch_flush(&sound->out, (int)sound->volume);
 }
 
 static void sound_scan_batch_event(void *source, uint64_t data);
@@ -203,8 +188,7 @@ static void sound_scan_batch(sound_t *sound) {
         return;
     }
     uint8_t b = LOAD_BE16(&sound->buffer[sound->scan_idx]) >> 8;
-    sound->out_buf[sound->out_count++] = (int16_t)(((int)b - 128) << 8);
-    if (sound->out_count >= SOUND_PUSH_BATCH)
+    if (audio_batch_put(&sound->out, (int16_t)(((int)b - 128) << 8)))
         sound_flush(sound);
     sound->scan_idx = (uint16_t)((sound->scan_idx + 1) % BUF_SIZE);
 
@@ -295,10 +279,10 @@ static bool plus_snd_in_enabled(void *ctx) {
     return false; // no sound-input hardware on a Plus
 }
 static uint64_t plus_snd_frames(void *ctx) {
-    return ((sound_t *)ctx)->frames_pushed;
+    return ((sound_t *)ctx)->out.meter.frames;
 }
 static int32_t plus_snd_peak(void *ctx) {
-    return ((sound_t *)ctx)->peak;
+    return ((sound_t *)ctx)->out.meter.peak;
 }
 static uint64_t plus_snd_overruns(void *ctx) {
     (void)ctx;

@@ -4,8 +4,8 @@
 // awacs.h
 // The AWACS codec's shared "expanded command set" semantics — the ITT
 // ASCO 2300-family converter behind both the PDM sound block (AMIC face,
-// machines/pdm/awacs.c) and the TNT sound block (Grand Central face +
-// DBDMA, machines/tnt/awacs.c).  Each family owns its software-visible
+// machines/pdm/awacs.c) and the DBDMA-fed sound block of the TNT and beige
+// G3 machines (the DAVbus face, core/peripherals/davbus.c).  Each family owns its software-visible
 // register file, command transport and DMA datapath; what the chip
 // itself defines — the shadow-register meanings and the D/A attenuation
 // law — lives here (the 53C96 chip-in-core / glue-in-family split).
@@ -44,5 +44,9 @@ void awacs_speaker_gains(const uint16_t regs[AWACS_CODEC_REGS], uint32_t *gl_x65
 // codec passes sound through output A to a TDA7433 that feeds its speaker,
 // and its driver keeps output C muted).  `mute` is set when neither is live.
 void awacs_output_gains(const uint16_t regs[AWACS_CODEC_REGS], uint32_t *gl_x65536, uint32_t *gr_x65536, bool *mute);
+// The left attenuation code (0-15) of the output awacs_output_gains selects
+// (output C unless it is muted, then output A): what machine.sound reports
+// as the volume.
+unsigned awacs_output_atten(const uint16_t regs[AWACS_CODEC_REGS]);
 
 #endif // GS_PERIPHERALS_AWACS_H

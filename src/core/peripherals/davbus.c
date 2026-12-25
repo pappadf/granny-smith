@@ -59,6 +59,9 @@ LOG_CLASS(davbus, .role = "sound");
 #define AWACS_NEWECMD 0x01000000u // lock: hardware busy clocking the command
 
 // The eight sound-control rate codes (bits 10:8), 44.1 kHz family.
+// Sound control: CNTLERR (bit 11) and PORTCHG (bit 12), write-1-to-clear
+#define AWACS_SC_STATUS_W1C 0x1800u
+
 static const uint32_t awacs_rates[8] = {44100, 29400, 22050, 17640, 14700, 11025, 8820, 7350};
 
 // Pacing grant quantum: the tick fires roughly every this many frames.
@@ -106,17 +109,9 @@ static void awacs_render(davbus_host_t *h, const uint8_t *bytes, uint32_t nframe
         }
         h->stage[i * 2] = l;
         h->stage[i * 2 + 1] = r;
-        int32_t al = l < 0 ? -l : l;
-        int32_t ar = r < 0 ? -r : r;
-        if (al > w->peak)
-            w->peak = al;
-        if (ar > w->peak)
-            w->peak = ar;
     }
-    uint32_t rate = awacs_rate(w);
-    audio_out_ensure_rate(rate);
-    audio_out_push(h->stage, (int)nframes, 7); // attenuation already applied
-    w->frames_pushed += nframes;
+    audio_out_ensure_rate(awacs_rate(w));
+    audio_meter_push(&h->meter, h->stage, (int)nframes, 2, 7); // attenuation already applied
 }
 
 static void awacs_tick_event(void *source, uint64_t data);
@@ -126,6 +121,13 @@ static void awacs_arm(davbus_host_t *h) {
     davbus_t *w = h->regs;
     if (w->tick_armed)
         return;
+    // Starting from idle: credit runs from now, not from the last tick (the
+    // first tick of a playback would otherwise see the whole idle period
+    // and hand out the 100 ms cap at once)
+    if (w->credit == 0 && w->in_credit == 0) {
+        w->tick_cycles = scheduler_cpu_cycles(h->sched);
+        w->tick_frac = 0;
+    }
     w->tick_armed = 1;
     uint64_t ns = (uint64_t)AWACS_GRANT_FRAMES * 1000000000ull / awacs_rate(w);
     scheduler_new_cpu_event(h->sched, h->ev_tick, 0, 0, ns);
@@ -278,15 +280,22 @@ void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
     switch (offset & 0xFF0u) {
     case AWACS_SOUND_CTRL:
         LOG_OBJ(h->snd_object, 2, "sound control = $%08X (rate %u Hz)", value, awacs_rates[(value >> 8) & 7u]);
-        w->sound_ctrl = value;
+        // CNTLERR (bit 11) and PORTCHG (bit 12) are status bits a 1 clears;
+        // nothing raises them here, so they are never stored
+        w->sound_ctrl = value & ~AWACS_SC_STATUS_W1C;
         break;
     case AWACS_CODEC_CTRL: {
-        // An expanded-mode command: 10-bit address, 12-bit data, clocked
-        // to the codec immediately (NEWECMD never reads back set).
+        // An expanded-mode command: EMODESEL (bits 23:22) selects the codec
+        // on the sub-frame, then a 10-bit address and 12-bit data, clocked
+        // to the codec immediately (NEWECMD never reads back set).  The one
+        // codec modelled sits on sub-frame 0.
         w->codec_ctrl = value;
-        uint32_t reg = (value >> 12) & 0x7FFu;
+        uint32_t subframe = (value >> 22) & 3u;
+        uint32_t reg = (value >> 12) & 0x3FFu;
         uint16_t data = (uint16_t)(value & 0xFFFu);
-        if (reg < AWACS_CODEC_REGS) {
+        if (subframe != 0) {
+            LOG_OBJ(h->snd_object, 2, "codec command for sub-frame %u (no codec there) ignored", subframe);
+        } else if (reg < AWACS_CODEC_REGS) {
             w->codec[reg] = data;
             LOG_OBJ(h->snd_object, 2, "codec reg %u = $%03X", reg, data);
         } else {
@@ -307,8 +316,6 @@ void davbus_write32(davbus_host_t *h, uint32_t offset, uint32_t value) {
     }
 }
 
-// ============================================================
-// machine.sound — the object node (the PDM surface, TNT plumbing)
 // ============================================================
 // machine.sound — the shared surface (sound_surface.h)
 // ============================================================
@@ -334,10 +341,7 @@ static uint32_t davbus_snd_sample_rate(void *ctx) {
 
 static uint32_t davbus_snd_volume(void *ctx) {
     davbus_t *w = snd_awacs_ctx(ctx);
-    if (!w)
-        return 0;
-    uint16_t vol = (w->codec[1] & AWACS_R1_SPEAKER_MUTE) ? w->codec[2] : w->codec[4];
-    return sound_volume_from_atten((vol >> 6) & 15u);
+    return w ? sound_volume_from_atten(awacs_output_atten(w->codec)) : 0;
 }
 
 static bool davbus_snd_muted(void *ctx) {
@@ -361,13 +365,13 @@ static bool davbus_snd_in_enabled(void *ctx) {
 }
 
 static uint64_t davbus_snd_frames(void *ctx) {
-    davbus_t *w = snd_awacs_ctx(ctx);
-    return w ? w->frames_pushed : 0;
+    davbus_host_t *h = (davbus_host_t *)ctx;
+    return h ? h->meter.frames : 0;
 }
 
 static int32_t davbus_snd_peak(void *ctx) {
-    davbus_t *w = snd_awacs_ctx(ctx);
-    return w ? w->peak : 0;
+    davbus_host_t *h = (davbus_host_t *)ctx;
+    return h ? h->meter.peak : 0;
 }
 
 // The DBDMA path has no underrun detection yet: the engine renders whatever
@@ -420,13 +424,11 @@ void davbus_init(davbus_host_t *h) {
     if (!h->stage)
         LOG(0, "Error: out of memory allocating the AWACS staging buffer; this machine plays no sound");
 
-    // The shared host stream, opened at the rate the boot actually uses:
-    // Open Firmware programs 22 050 Hz (sound-control rate code 2) for
-    // its beep — observed, and stable for the whole parked boot — so
-    // opening there keeps a boot-long capture free of the mid-capture
-    // rate switch that invalidates golden matching.  Revisit when the
-    // 68k chime first plays.
-    audio_out_open(22050, 2);
+    // The shared host stream, at the codec's reset rate (rate code 0).  A
+    // capture with no samples yet takes whatever rate the guest then
+    // programs (audio_out_set_rate), so a boot-long capture is not split by
+    // the first rate switch.
+    audio_out_open(awacs_rates[0], 2);
 
     const sound_surface_t surface = {
         .sample_rate = davbus_snd_sample_rate,
