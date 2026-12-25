@@ -441,8 +441,8 @@ codes for the Macintosh Plus keyboard.
 | Space    | `$31`       | `$63`    | `$E3`  | `$20`               |
 | \`       | `$32`       | `$65`    | `$E5`  | \` / ~              |
 | Delete   | `$33`       | `$67`    | `$E7`  | `$08` (Backspace)   |
-| (undef)  | `$34`       | `$69`    | `$E9`  | —                   |
-| Escape   | `$35`       | `$6B`    | `$EB`  | `$1B`               |
+| Enter (128K/512K keyboard only; Guide 2e Fig. 7-7 p. 285) | — (no API code) | `$69` | `$E9` | Enter |
+| (no Escape key on either keyboard; the emulator sends `$6B` for API `$35` as a convenience) | `$35` | `$6B` | `$EB` | — |
 | Control  | `$36`       | `$6D`    | `$ED`  | Modifier            |
 | Command  | `$37`       | `$6F`    | `$EF`  | Modifier            |
 | Shift    | `$38`       | `$71`    | `$F1`  | Modifier            |
@@ -452,12 +452,12 @@ codes for the Macintosh Plus keyboard.
 **Arrow keys** use the keypad protocol: each transition is preceded by `$79`
 (keypad prefix), then the raw code which is shared with a letter key:
 
-| Key   | ADB Virtual | Raw Down         | Raw Up           | Shared With |
+| Key   | API code (`$7B`–`$7E` also accepted) | Raw Down         | Raw Up           | Shared With |
 | ----- | ----------- | ---------------- | ---------------- | ----------- |
-| Left  | `$7B`       | `$79` then `$0D` | `$79` then `$8D` | Z           |
-| Right | `$7C`       | `$79` then `$05` | `$79` then `$85` | D           |
-| Down  | `$7D`       | `$79` then `$11` | `$79` then `$91` | C           |
-| Up    | `$7E`       | `$79` then `$1B` | `$79` then `$9B` | W           |
+| Left  | `$3B`       | `$79` then `$0D` | `$79` then `$8D` | Z           |
+| Right | `$3C`       | `$79` then `$05` | `$79` then `$85` | D           |
+| Down  | `$3D`       | `$79` then `$11` | `$79` then `$91` | C           |
+| Up    | `$3E`       | `$79` then `$1B` | `$79` then `$9B` | W           |
 
 #### 6.4.2 Numeric keypad
 
@@ -508,16 +508,15 @@ along:
 | Return    | `$24`       | `$49`    | `$C9`  |
 | Delete    | `$33`       | `$67`    | `$E7`  |
 | Tab       | `$30`       | `$61`    | `$E1`  |
-| Escape    | `$35`       | `$6B`    | `$EB`  |
 | Command   | `$37`       | `$6F`    | `$EF`  |
 | Shift     | `$38`       | `$71`    | `$F1`  |
 | Option    | `$3A`       | `$75`    | `$F5`  |
 | Control   | `$36`       | `$6D`    | `$ED`  |
 | Caps Lock | `$39`       | `$73`    | `$F3`  |
-| Left      | `$7B`       | `$79`+`$0D` | `$79`+`$8D` |
-| Right     | `$7C`       | `$79`+`$05` | `$79`+`$85` |
-| Down      | `$7D`       | `$79`+`$11` | `$79`+`$91` |
-| Up        | `$7E`       | `$79`+`$1B` | `$79`+`$9B` |
+| Left (API)      | `$3B`       | `$79`+`$0D` | `$79`+`$8D` |
+| Right (API)     | `$3C`       | `$79`+`$05` | `$79`+`$85` |
+| Down (API)      | `$3D`       | `$79`+`$11` | `$79`+`$91` |
+| Up (API)        | `$3E`       | `$79`+`$1B` | `$79`+`$9B` |
 
 #### 6.4.4 Implementation notes
 
@@ -708,24 +707,6 @@ Classic Mac OS splits "what key was pressed" from "what character was produced":
 - **KCHR** resources provide translation from virtual keycodes + modifiers to
   produced characters via the `_KeyTrans` trap, including dead-key handling.
 
-**Keyboard Driver Private Data Area:**
-
-The keyboard driver maintains a private data structure with these fields:
-
-| Field      | Size     | Description                               |
-| ---------- | -------- | ----------------------------------------- |
-| `KMAPPtr`  | long     | Pointer to KMAP resource                  |
-| `KeyBits`  | 16 bytes | Local key bitmap (128 bits)               |
-| `KCHRPtr`  | long     | Pointer to KCHR resource                  |
-| `DeadKey`  | long     | Dead key state for \_KeyTrans             |
-| `KNumBufs` | byte     | Number of available buffers               |
-| `KNoADBOp` | byte     | Flag to suppress ADB operations (ADB-era) |
-
-The KMAP resource structure includes:
-
-- `KMstart` - Beginning of keycode mapping table
-- `KMnumEx` - Number of exception entries
-
 An accurate emulator should:
 
 - deliver correct raw transition bytes to the OS driver, and/or
@@ -737,18 +718,14 @@ An accurate emulator should:
 Keyboard events are posted as `keyDown` (event 3), `keyUp` (event 4), or
 `autoKey` (event 5) events with an event message that combines:
 
-- translated character (high/low bytes),
-- device/address info (historically ADB-related, but reused),
-- and the raw keycode byte.
+the character code and the key code in the low-order word (*Inside Macintosh* I, "Event
+Message"):
 
-The event message format is a 32-bit value packed as `HFRL`:
-
-| Byte      | Bits  | Content                             |
-| --------- | ----- | ----------------------------------- |
-| High byte | 24-31 | **H** = ASCII character (high byte) |
-| Byte 2    | 16-23 | **F** = ADB address / device info   |
-| Byte 1    | 8-15  | **R** = Raw keycode                 |
-| Low byte  | 0-7   | **L** = ASCII character (low byte)  |
+| Byte      | Bits  | Content |
+| --------- | ----- | ------- |
+| High word | 16-31 | reserved on the non-ADB keyboards (later the ADB address took bits 16-23, *Inside Macintosh* V) |
+| Byte 1    | 8-15  | key code |
+| Low byte  | 0-7   | character code |
 
 ---
 
@@ -796,7 +773,7 @@ vs shift-out phases.
 On real hardware, when the Mac writes a command byte to the VIA SR in shift-out
 mode:
 
-- the SR shifts the 8 bits out under VIA/VIA-clock control, and only **after the
+- the SR shifts the 8 bits out on the clock the **keyboard** generates (§4.2), and only **after the
   8 shift clocks** does the VIA set the SR interrupt flag (`IFR.ifSR`), which
   triggers the ISR that switches to shift-in mode.
 
