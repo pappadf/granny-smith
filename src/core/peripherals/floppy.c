@@ -213,6 +213,12 @@ static void floppy_drive_latch_side(floppy_t *floppy, unsigned drv, int side) {
     floppy->drives[drv].data_side = side ? 1 : 0;
 }
 
+// Does the ISM, not the IWM, select and enable the drives?  Only a SWIM in
+// ISM mode (its mode register's ISM/IWM bit set).
+static bool floppy_ism_selects(const floppy_t *floppy) {
+    return floppy->type == FLOPPY_TYPE_SWIM && (floppy->ism_mode & ISM_MODE_ISM_IWM);
+}
+
 // Returns the current disk status based on IWM CA lines and SEL signal.
 // The VIA-based SEL signal is part of the sense-line address, not drive
 // selection.  The caller may pass a SEL-derived drive index, but the status
@@ -230,6 +236,11 @@ int floppy_disk_status_at(floppy_t *floppy, int drv, uint8_t lines, bool peek) {
     // MacTest Pro listed and tested "Floppy Drive 2".
     floppy_drive_t *drive = floppy_cabled_drive(floppy, drv);
     if (!drive)
+        return 1;
+    // In IWM mode a drive whose /ENBL is high leaves RD in its high-impedance
+    // state, which reads 1 (drive spec 3.2.14).  The ISM handshake path keeps
+    // its own drive-enable rule.
+    if (!floppy_ism_selects(floppy) && !(lines & IWM_LINE_ENABLE))
         return 1;
     bool ca0 = (lines & IWM_LINE_CA0) != 0, ca1 = (lines & IWM_LINE_CA1) != 0, ca2 = (lines & IWM_LINE_CA2) != 0;
 
@@ -384,8 +395,7 @@ void floppy_disk_control(floppy_t *floppy) {
     // the step commands went to FD1 while /TKO was polled on FD0, so FD0's
     // recalibrate-to-track-0 never completed → endless seek → ioErr → the
     // external-floppy Finder bomb.
-    int drv = (floppy->type == FLOPPY_TYPE_SWIM && (floppy->ism_mode & ISM_MODE_ISM_IWM)) ? ISM_DRIVE_INDEX(floppy)
-                                                                                          : DRIVE_INDEX(floppy);
+    int drv = floppy_ism_selects(floppy) ? ISM_DRIVE_INDEX(floppy) : DRIVE_INDEX(floppy);
     // A select that reaches no drive commands nothing
     floppy_drive_t *drive = floppy_cabled_drive(floppy, drv);
     if (!drive)
@@ -395,6 +405,15 @@ void floppy_disk_control(floppy_t *floppy) {
     // Commands only when SEL is low
     if (floppy->sel)
         return;
+
+    // In IWM mode the drive takes commands only while its /ENBL is low: "For
+    // any communication with the drive, the /ENBL line must be low" (drive
+    // spec 3.2.14 and the interface description).  The ISM drives its enables
+    // from its own mode register.
+    if (!floppy_ism_selects(floppy) && !IWM_ENABLE(floppy)) {
+        LOG_OBJ(floppy->object, 4, "Drive %d: command ignored, /ENBL inactive", drv);
+        return;
+    }
 
     if (IWM_CA0(floppy)) {
         if (IWM_CA1(floppy)) {
