@@ -29,6 +29,8 @@
 #include "system.h"
 #include "usage.h"
 #include "value.h"
+#include "value_format.h"
+#include "vbuf.h"
 
 // === Introspection root methods =============================================
 // `objects`, `attributes`, `methods`, `help`, `time`. Each accepts an
@@ -174,41 +176,22 @@ static DEF_METHOD(method_root_quit) {
     return val_none();
 }
 
-// `echo(...)` — print arguments separated by spaces. Mirrors the
-// classic `echo` shell command so test scripts can write the result
-// of a `$(...)` expression to stdout without going through any
-// detour. Its one declared slot is an any-kind rest, so it takes any
-// number of arguments (up to OBJ_VALIDATE_MAX_ARGS). Returns nothing: the
-// printed line is the whole answer.
+// `echo(...)` — print arguments separated by spaces, each as `${...}`
+// renders it (value_format, VFMT_TEXT): one renderer for every kind.  In a
+// script or at the terminal `echo` is the Lua global (gs_lua.c); this method
+// is what object_eval("echo", ...) reaches.  Its one declared slot is an
+// any-kind rest, so it takes any number of arguments (up to
+// OBJ_VALIDATE_MAX_ARGS).  Returns nothing: the printed line is the answer.
 static DEF_METHOD(method_root_echo) {
+    vbuf_t b = {0};
     for (int i = 0; i < argc; i++) {
         if (i > 0)
-            out_putc(' ');
-        switch (argv[i].kind) {
-        case VK_STRING:
-            out_puts(argv[i].s ? argv[i].s : "");
-            break;
-        case VK_BOOL:
-            out_puts(argv[i].b ? "true" : "false");
-            break;
-        case VK_INT:
-            out_printf("%lld", (long long)argv[i].i);
-            break;
-        case VK_UINT:
-            out_printf("%llu", (unsigned long long)argv[i].u);
-            break;
-        case VK_FLOAT:
-            out_printf("%g", argv[i].f);
-            break;
-        default:
-            // Fall back to a path-form-style label for the kinds we
-            // don't usually echo (VK_OBJECT, VK_LIST). Keeps output
-            // deterministic for diff-based regression tests.
-            out_puts("<?>");
-            break;
-        }
+            vbuf_append(&b, " ", 1);
+        value_format(&argv[i], VFMT_TEXT, &b);
     }
+    out_puts(b.p ? b.p : "");
     out_putc('\n');
+    vbuf_free(&b);
     return val_none();
 }
 
