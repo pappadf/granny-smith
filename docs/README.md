@@ -146,7 +146,9 @@ omitted when there is nothing to cite); R6 does not apply.
 
 Enforcement: R1/R2 have a denylist lint in CI
 ([`scripts/check-doc-rules.py`](../scripts/check-doc-rules.py)) that fails
-on new violations; R5's cheap structure is linted on stubs today and rides
+on new violations — for R2 it also refuses Apple source-file names and
+phrasing that points at Apple source, in docs and in C/assembly comments; no
+`lint-allow` can suppress those; R5's cheap structure is linted on stubs today and rides
 doc-by-doc as existing pages are normalized; R6 is a review-time bar.
 
 ## Document templates
