@@ -861,6 +861,193 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
     }
 }
 
+// ============================================================================
+// MODE SENSE
+// ============================================================================
+
+// A CHS geometry for the hard disk's physical-layout pages.  READ CAPACITY
+// stays authoritative for the addressable block count -- as on a real drive,
+// cylinders*heads*sectors is the platter geometry and lands at or just under
+// it -- so 63x16 is divided out and the cylinder count truncates.
+static void hd_geometry(scsi_t *scsi, int target, uint32_t *cylinders, uint32_t *heads, uint32_t *secs_per_track) {
+    uint32_t blocks = (uint32_t)(disk_size(scsi->device_images[target]) / scsi->devices[target].block_size);
+    *secs_per_track = 63;
+    *heads = 16;
+    *cylinders = blocks / (63u * 16u);
+    if (*cylinders == 0) { // a mechanism smaller than one cylinder
+        *cylinders = 1;
+        *heads = 1;
+        *secs_per_track = blocks > 0xFFFFu ? 0xFFFFu : blocks;
+    }
+}
+
+// Hard disk page 1 (Read-Write Error Recovery), SCSI-2 S8.3.3.6.  Apple's
+// drives answer it and HD SC Setup asks for it (MODE SENSE page 1, allocation
+// length 20) before it formats.  Without it the answer ended after the block
+// descriptor, short of the count the host's pseudo-DMA loop reads -- which only
+// completes on hardware whose DRQ outlives the data phase; the 5380's does not.
+// No changeable fields; the values are the drive's defaults: no automatic
+// reallocation, no early recovery flags, and a retry count for each direction.
+static int hd_page_01(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
+    memset(buf, 0, 12);
+    buf[0] = 0x01; // page code
+    buf[1] = 0x0A; // page length: 10 bytes follow
+    if (page_control != 1) {
+        buf[3] = 0x08; // read retry count
+        buf[8] = 0x08; // write retry count
+    }
+    return 12;
+}
+
+// Hard disk page 3 (Format Device), SCSI-2 S8.3.3.  Without it and page 4 a
+// host that asks for the physical parameters is handed an empty page area and
+// reads whatever its own buffer held -- MkLinux DR3's rz driver derived a
+// sector size from the leftovers of its previous INQUIRY (measured: 14384
+// bytes/sector off "DPES-31080").  A page with no changeable fields is still
+// RETURNED, with a zero body (CDU-541 S5.2.3.2: "The page descriptor ... will
+// always be returned even if none of parameters are changeable").
+static int hd_page_03(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    memset(buf, 0, 24);
+    buf[0] = 0x03; // page code
+    buf[1] = 0x16; // page length: 22 bytes follow
+    if (page_control != 1) {
+        uint32_t cylinders, heads, secs_per_track;
+        hd_geometry(scsi, target, &cylinders, &heads, &secs_per_track);
+        uint16_t blk_sz = scsi->devices[target].block_size;
+        buf[10] = (secs_per_track >> 8) & 0xFF; // sectors per track
+        buf[11] = secs_per_track & 0xFF;
+        // Bytes per physical sector.  SCSI-2 S8.3.3 makes this the PHYSICAL
+        // sector size, which on real hardware need not equal the logical block
+        // length; the images behind these devices have no physical geometry
+        // distinct from their logical one, so the two are reported the same.
+        buf[12] = (blk_sz >> 8) & 0xFF;
+        buf[13] = blk_sz & 0xFF;
+        buf[15] = 0x01; // interleave 1:1
+        buf[20] = 0x40; // HSEC: hard-sectored, the usual for a fixed disk
+    }
+    return 24;
+}
+
+// Hard disk page 4 (Rigid Disk Drive Geometry), SCSI-2 S8.3.4.
+static int hd_page_04(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    memset(buf, 0, 24);
+    buf[0] = 0x04; // page code
+    buf[1] = 0x16; // page length: 22 bytes follow
+    if (page_control != 1) {
+        uint32_t cylinders, heads, secs_per_track;
+        hd_geometry(scsi, target, &cylinders, &heads, &secs_per_track);
+        buf[2] = (cylinders >> 16) & 0xFF; // number of cylinders
+        buf[3] = (cylinders >> 8) & 0xFF;
+        buf[4] = cylinders & 0xFF;
+        buf[5] = (uint8_t)heads; // number of heads
+        buf[20] = 0x15; // medium rotation rate: 5400 rpm
+        buf[21] = 0x18;
+    }
+    return 24;
+}
+
+// Hard disk page $30: Apple's drive-identification string.  This -- not the
+// INQUIRY vendor/product ID -- is what Apple HD SC Setup and Drive Setup gate
+// on when deciding whether a mechanism is an Apple-shipped drive they are
+// willing to format.
+static int hd_page_30(scsi_t *scsi, int target, int page_control, uint8_t *buf) {
+    (void)scsi, (void)target;
+    static const char apple_id[] = "APPLE COMPUTER, INC.";
+    const int apple_id_len = (int)sizeof(apple_id) - 1; // no NUL on the wire
+    return scsi_build_apple_page_30(buf, page_control, apple_id, apple_id_len, apple_id_len);
+}
+
+// The hard disk's MODE SENSE pages, in the order page 3Fh returns them.
+static const scsi_mode_page_t hd_mode_pages[] = {
+    {0x01, false, hd_page_01},
+    {0x03, false, hd_page_03},
+    {0x04, false, hd_page_04},
+    {0x30, false, hd_page_30},
+    {0,    false, NULL      },
+};
+
+// MODE SENSE(6) or (10), for either device type: the mode parameter header,
+// the block descriptor, then the requested page from the device's table --
+// page 00h for none, 3Fh for all.  A page the device does not have is refused
+// with CHECK CONDITION, ILLEGAL REQUEST, INVALID FIELD IN CDB (SCSI-2 S8.2.10;
+// CDU-541 S5.2.3), never answered with an empty page area: a host told GOOD
+// parses whatever its own buffer held.  The response is bounded by the CDB's
+// allocation length (zero means zero).
+//
+// Page control (CDB byte 2 bits 7:6): 0 current, 1 changeable, 2 default,
+// 3 saved.  Each page builder answers PC=1 with its changeable mask; the block
+// descriptor's block length is the current one, the default one for PC=2/3,
+// and for PC=1 all ones where it can change (the CD-ROM, CDU-541 Table 5-4)
+// or zero where it cannot (the hard disk, whose MODE SELECT discards the
+// descriptor).
+void scsi_mode_sense(scsi_t *scsi, bool ten) {
+    int target = scsi->bus.target & 7;
+    bool is_cd = scsi->devices[target].type == scsi_dev_cdrom;
+    const scsi_mode_page_t *pages = is_cd ? scsi_cdrom_mode_pages : hd_mode_pages;
+    uint16_t alloc_len = ten ? RD_BE16(scsi->buf.data + 7) : scsi->buf.data[4];
+    uint8_t page_code = scsi->buf.data[2] & 0x3F;
+    int page_control = (scsi->buf.data[2] >> 6) & 0x03;
+    bool dbd = (scsi->buf.data[1] & 0x08) != 0; // disable block descriptors
+
+    uint8_t resp[SCSI_MODE_SENSE_MAX];
+    memset(resp, 0, sizeof(resp));
+    int pos = ten ? 8 : 4; // the mode parameter header
+
+    // The block descriptor.  The 10-byte form, which only the CD-ROM answers,
+    // carries none (its length field stays 0) and names the medium instead.
+    if (ten) {
+        resp[2] = 0x01; // medium type: 120 mm CD-ROM data disc
+    } else if (!dbd) {
+        uint16_t blk_sz = scsi->devices[target].block_size;
+        uint64_t blocks = scsi->device_images[target] ? disk_size(scsi->device_images[target]) / blk_sz : 0;
+        if (blocks > 0xFFFFFFu)
+            blocks = 0xFFFFFFu; // the count is 24 bits: saturate (SCSI-2 S8.2.10)
+        uint32_t blk_len = blk_sz;
+        if (page_control == 1)
+            blk_len = is_cd ? 0xFFFFFFu : 0; // every bit of a changeable field, or none
+        else if (page_control >= 2 && scsi->devices[target].default_block_size)
+            blk_len = scsi->devices[target].default_block_size;
+        resp[3] = 8; // block descriptor length
+        resp[pos + 0] = 0; // density code
+        resp[pos + 1] = (uint8_t)(blocks >> 16); // number of blocks
+        resp[pos + 2] = (uint8_t)(blocks >> 8);
+        resp[pos + 3] = (uint8_t)blocks;
+        resp[pos + 5] = (uint8_t)(blk_len >> 16); // block length
+        resp[pos + 6] = (uint8_t)(blk_len >> 8);
+        resp[pos + 7] = (uint8_t)blk_len;
+        pos += 8;
+    }
+
+    // The pages
+    if (page_code != 0x00) {
+        bool found = false;
+        for (const scsi_mode_page_t *p = pages; p->build; p++) {
+            if (p->ten_only && !ten)
+                continue;
+            if (page_code == 0x3F || page_code == p->code) {
+                pos += p->build(scsi, target, page_control, resp + pos);
+                found = true;
+            }
+        }
+        if (!found) {
+            LOG_OBJ(scsi->bus_object, 2, "MODE SENSE target=%d page $%02X not supported", target, page_code);
+            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
+            return;
+        }
+    }
+    GS_ASSERTF(pos <= (int)sizeof(resp), "MODE SENSE built %d bytes into a %zu-byte buffer", pos, sizeof(resp));
+
+    // The mode data length excludes itself
+    if (ten) {
+        resp[0] = (uint8_t)((pos - 2) >> 8);
+        resp[1] = (uint8_t)(pos - 2);
+    } else {
+        resp[0] = (uint8_t)(pos - 1);
+    }
+    scsi_data_in_copy(scsi, resp, pos, alloc_len);
+}
+
 // Execute a SCSI command after receiving it from the initiator
 void run_cmd(scsi_t *scsi) {
     scsi->cmd.opcode = scsi->buf.data[0];
@@ -1348,175 +1535,14 @@ void run_cmd(scsi_t *scsi) {
         // MODE SENSE(10): the form an ATAPI host uses.  Only the CD-ROM
         // model answers it; a hard disk here is a SCSI-1-era drive.
         if (scsi->devices[target].type == scsi_dev_cdrom)
-            scsi_cdrom_mode_sense_10(scsi);
+            scsi_mode_sense(scsi, true);
         else
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_OPCODE, 0x00);
         break;
 
-    case CMD_MODE_SENSE: {
-        // MODE SENSE(6): dispatch based on device type
-        if (scsi->devices[target].type == scsi_dev_cdrom) {
-            scsi_cdrom_mode_sense(scsi);
-        } else {
-            // HD MODE SENSE(6): CDB byte 2 bits 5:0 = page code, byte 4 =
-            // allocation length.  Build the full response in a scratch buffer,
-            // then transfer only as much as the initiator asked for — SCSI-2
-            // §8.2.10 requires the target to send the lesser of the two, and
-            // Apple's formatters do issue short allocation lengths when they
-            // only want the header.
-            uint8_t page_code = scsi->buf.data[2] & 0x3F;
-            // CDB byte 2 bits 7:6 are the page control field, which this path
-            // used to mask off and never read -- so PC=1, "changeable values",
-            // answered with the current ones, telling the host every field was
-            // modifiable.
-            //
-            // Nothing in a hard disk's pages here is changeable, and neither is
-            // its block size: unlike the CD-ROM's, this device's MODE SELECT
-            // accepts the parameter list and discards it.  So the four controls
-            // collapse to two answers -- the values, or an all-zero changeable
-            // mask -- and PC=2 and PC=3 give the values, because current,
-            // default and saved are the same thing on a drive nothing changes.
-            //
-            // PC=3 is answered, not refused.  The drive this emulates says so:
-            // Sony CDU-541 manual Table 5-5 maps page control "1 1" to "Default
-            // Values", and X3.131-1986 has no page control field at all to
-            // appeal to instead.
-            int page_control = (scsi->buf.data[2] >> 6) & 0x03;
-            bool changeable = (page_control == 1);
-            int alloc_len = scsi->buf.data[4];
-            // Ask the device, the way READ CAPACITY and the CD-ROM's own MODE
-            // SENSE both do.  This path used to divide by a literal 512 and
-            // report a literal 512, so a drive whose block_size was anything
-            // else would have had two commands describing it differently --
-            // and a host that believes the wrong one addresses the wrong
-            // blocks.  512 is the only value an HD can currently hold (every
-            // creation path passes it, and the HD's MODE SELECT discards the
-            // block descriptor rather than acting on it, unlike the CD-ROM's),
-            // so this changes nothing today; it stops the two from being able
-            // to disagree.
-            uint16_t blk_sz = scsi->devices[target].block_size;
-            uint32_t blocks = (uint32_t)(disk_size(scsi->device_images[target]) / blk_sz);
-
-            // Vendor-specific page 0x30 carries Apple's drive-identification
-            // string.  This — not the INQUIRY vendor/product ID — is what
-            // Apple HD SC Setup and Drive Setup gate on when deciding whether
-            // a mechanism is an Apple-shipped drive they are willing to format.
-            static const char apple_id[] = "APPLE COMPUTER, INC.";
-            const int apple_id_len = (int)sizeof(apple_id) - 1; // no NUL on the wire
-
-            // All pages: 4 + 8 + 12 (page 1) + 24 + 24 + 22 (page $30) = 94.
-            uint8_t resp[128];
-            memset(resp, 0, sizeof(resp));
-            int total = 4 + 8; // mode parameter header + one block descriptor
-            resp[3] = 8; // block descriptor length
-            // Block descriptor: number of blocks, then the block length.  The
-            // count and the length have to come from the same source -- change
-            // one without the other and the drive reports a size it does not
-            // have.
-            resp[5] = (blocks >> 16) & 0xFF;
-            resp[6] = (blocks >> 8) & 0xFF;
-            resp[7] = blocks & 0xFF;
-            // ...or an all-zero changeable mask: this drive's block size
-            // cannot be changed, so no bit of the field is set.  (The CD-ROM
-            // answers FF FF FF here, because on that drive it can.)
-            uint32_t rep_blk = changeable ? 0u : blk_sz;
-            resp[9] = (rep_blk >> 16) & 0xFF;
-            resp[10] = (rep_blk >> 8) & 0xFF;
-            resp[11] = rep_blk & 0xFF;
-
-            // A CHS geometry for the physical-layout pages.  READ CAPACITY
-            // stays authoritative for the addressable block count — as on a
-            // real drive, cylinders*heads*sectors is the platter geometry and
-            // lands at or just under it — so 63x16 is divided out and the
-            // cylinder count truncates.
-            uint32_t secs_per_track = 63, heads = 16;
-            uint32_t cylinders = blocks / (secs_per_track * heads);
-            if (cylinders == 0) { // a mechanism smaller than one cylinder
-                cylinders = 1;
-                heads = 1;
-                secs_per_track = blocks > 0xFFFFu ? 0xFFFFu : blocks;
-            }
-
-            // Page 3 (Format Device) and page 4 (Rigid Disk Drive Geometry),
-            // SCSI-2 §8.3.3/§8.3.4.  Without them a host that asks for the
-            // physical parameters is handed a GOOD status and an empty page
-            // area, and reads whatever its own buffer held — MkLinux DR3's rz
-            // driver does exactly that and derives a sector size from the
-            // leftovers of its previous INQUIRY (measured: 14384 bytes/sector
-            // off "DPES-31080"), which makes every later block access wrong.
-            // Page 1 (Read-Write Error Recovery), SCSI-2 S8.3.3.6.  Apple's
-            // drives answer it and HD SC Setup asks for it (MODE SENSE page 1,
-            // allocation length 20) before it formats.  Without it the answer
-            // ended after the block descriptor, short of the count the host's
-            // pseudo-DMA loop reads -- which only completes on hardware whose
-            // DRQ outlives the data phase; the 5380's does not.
-            if (page_code == 0x01 || page_code == 0x3F) {
-                resp[total] = 0x01; // page code
-                resp[total + 1] = 0x0A; // page length: 10 bytes follow
-                // No changeable fields; the values are the drive's defaults:
-                // no automatic reallocation, no early recovery flags, and a
-                // retry count for each direction.
-                if (!changeable) {
-                    resp[total + 3] = 0x08; // read retry count
-                    resp[total + 8] = 0x08; // write retry count
-                }
-                total += 12;
-            }
-            if (page_code == 0x03 || page_code == 0x3F) {
-                resp[total] = 0x03; // page code
-                resp[total + 1] = 0x16; // page length: 22 bytes follow
-                // A page with no changeable fields is still RETURNED, with a
-                // zero body -- CDU-541 S5.2.3.2: "The page descriptor ... will
-                // always be returned even if none of parameters are changeable
-                // within the page."  resp is already zeroed, so PC=1 simply
-                // skips the value writes.
-                if (!changeable) {
-                    resp[total + 10] = (secs_per_track >> 8) & 0xFF; // sectors per track
-                    resp[total + 11] = secs_per_track & 0xFF;
-                    // Bytes per physical sector.  SCSI-2 S8.3.3 makes this the
-                    // PHYSICAL sector size, which on real hardware need not equal
-                    // the logical block length in the block descriptor above -- a
-                    // 512-byte-logical drive may have 2048-byte physical sectors.
-                    // The images behind these devices have no physical geometry
-                    // distinct from their logical one, so the two are reported the
-                    // same; that is a property of what we are modelling, not an
-                    // assumption that they are always equal.
-                    resp[total + 12] = (blk_sz >> 8) & 0xFF;
-                    resp[total + 13] = blk_sz & 0xFF;
-                    resp[total + 15] = 0x01; // interleave 1:1
-                    resp[total + 20] = 0x40; // HSEC: hard-sectored, the usual for a fixed disk
-                }
-                total += 24;
-            }
-            if (page_code == 0x04 || page_code == 0x3F) {
-                resp[total] = 0x04; // page code
-                resp[total + 1] = 0x16; // page length: 22 bytes follow
-                if (!changeable) {
-                    resp[total + 2] = (cylinders >> 16) & 0xFF; // number of cylinders
-                    resp[total + 3] = (cylinders >> 8) & 0xFF;
-                    resp[total + 4] = cylinders & 0xFF;
-                    resp[total + 5] = (uint8_t)heads; // number of heads
-                    resp[total + 20] = 0x15; // medium rotation rate: 5400 rpm
-                    resp[total + 21] = 0x18;
-                }
-                total += 24;
-            }
-            if (page_code == 0x30 || page_code == 0x3F) {
-                // This emitter has always honoured the page control field; it
-                // was the only page here that did, and it was being handed a
-                // hard-coded 0 because the CDB mask above dropped bits 7:6.
-                // Now that they are read, pass them.
-                total += scsi_build_apple_page_30(resp + total, page_control, apple_id, apple_id_len, apple_id_len);
-            }
-            resp[0] = (uint8_t)(total - 1); // mode data length excludes itself
-
-            // Allocation length 0 is legal and means "no data".  This path
-            // always had it right; it now shares the helper with everything
-            // else that carries an allocation length.
-            scsi_data_in_copy(scsi, resp, total, alloc_len);
-        }
+    case CMD_MODE_SENSE:
+        scsi_mode_sense(scsi, false);
         break;
-    }
 
     case CMD_START_STOP_UNIT:
         if (scsi->devices[target].type == scsi_dev_cdrom)

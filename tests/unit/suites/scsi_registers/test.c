@@ -695,6 +695,37 @@ TEST(command_to_lun_1_is_refused) {
     scsi_delete(scsi);
 }
 
+// Send a six-byte CDB to TARGET over programmed I/O and return the phase after.
+static int send_cdb6(scsi_t *scsi, const uint8_t cdb[6]) {
+    wr(scsi, ODR, 1 << TARGET | 1 << 7);
+    wr(scsi, ICR, ICR_SEL);
+    wr(scsi, ICR, ICR_SEL | ICR_BSY);
+    wr(scsi, ICR, ICR_SEL);
+    for (int i = 0; i < 6; i++) {
+        wr(scsi, ODR, cdb[i]);
+        wr(scsi, ICR, ICR_DB | ICR_ACK);
+        wr(scsi, ICR, ICR_DB);
+    }
+    return scsi_get_bus_phase(scsi);
+}
+
+// A hard disk refuses a MODE SENSE page it does not have (SCSI-2 8.2.10)
+// instead of answering GOOD with an empty page area; page 01h is answered.
+TEST(hd_mode_sense_refuses_an_unknown_page) {
+    scsi_t *scsi = attach_disk();
+    const uint8_t caching[6] = {0x1A, 0x00, 0x08, 0x00, 0xFF, 0x00};
+    ASSERT_EQ_INT(send_cdb6(scsi, caching), scsi_status);
+    ASSERT_EQ_INT(rd(scsi, CDR), STATUS_CHECK_CONDITION);
+    ASSERT_EQ_INT(scsi->devices[TARGET].sense.asc, ASC_INVALID_FIELD_IN_CDB);
+    scsi_delete(scsi);
+
+    scsi = attach_disk();
+    const uint8_t page1[6] = {0x1A, 0x00, 0x01, 0x00, 0xFF, 0x00};
+    ASSERT_EQ_INT(send_cdb6(scsi, page1), scsi_data_in);
+    ASSERT_EQ_INT((int)scsi->buf.size, 4 + 8 + 12); // header, descriptor, page 1
+    scsi_delete(scsi);
+}
+
 int main(void) {
     make_disk();
     RUN(phase_wire_bits_match_ansi_table_5_1);
@@ -723,6 +754,7 @@ int main(void) {
     RUN(bsr_and_csr_reflect_icr_driven_lines);
     RUN(message_out_during_data_out_resumes_the_transfer);
     RUN(command_to_lun_1_is_refused);
+    RUN(hd_mode_sense_refuses_an_unknown_page);
     unlink(g_path);
     printf("All scsi_registers tests passed\n");
     return 0;

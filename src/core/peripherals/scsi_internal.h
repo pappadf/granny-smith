@@ -585,9 +585,24 @@ int scsi_build_apple_page_30(uint8_t *buf, int page_control, const char *id, int
 // CD-ROM Device Functions (defined in scsi_cdrom.c, called from scsi.c)
 // ============================================================================
 
-// Handle MODE SENSE(6) for CD-ROM device
-void scsi_cdrom_mode_sense(scsi_t *scsi);
-void scsi_cdrom_mode_sense_10(scsi_t *scsi);
+// One MODE SENSE page a device answers: its code, whether only the 10-byte
+// command has it, and the builder that writes it at `buf` for the page control
+// value given, returning its length
+typedef int (*scsi_mode_page_fn)(scsi_t *scsi, int target, int page_control, uint8_t *buf);
+typedef struct {
+    uint8_t code;
+    bool ten_only;
+    scsi_mode_page_fn build;
+} scsi_mode_page_t;
+
+// The longest MODE SENSE response either device builds (page 3Fh)
+#define SCSI_MODE_SENSE_MAX 256
+
+// The CD-ROM's MODE SENSE pages (scsi_cdrom.c), terminated by a NULL builder
+extern const scsi_mode_page_t scsi_cdrom_mode_pages[];
+
+// MODE SENSE(6) or (10) for the addressed device (scsi_bus.c)
+void scsi_mode_sense(scsi_t *scsi, bool ten);
 
 // Handle MODE SELECT(6) for CD-ROM device
 void scsi_cdrom_mode_select(scsi_t *scsi);
