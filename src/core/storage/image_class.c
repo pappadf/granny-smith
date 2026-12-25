@@ -173,6 +173,9 @@ void image_obj_release(struct image *img);
 void image_obj_release(struct image *img) {
     if (!img)
         return;
+    for (int i = 0; i < s_n_released; i++)
+        if (s_released[i] == img)
+            return; // two objects named one image: closed once
     if (s_n_released == s_cap_released) {
         int cap = s_cap_released ? s_cap_released * 2 : 8;
         struct image **p = realloc(s_released, (size_t)cap * sizeof *p);
@@ -183,9 +186,6 @@ void image_obj_release(struct image *img) {
         s_released = p;
         s_cap_released = cap;
     }
-    for (int i = 0; i < s_n_released; i++)
-        if (s_released[i] == img)
-            return; // two objects named one image: closed once
     s_released[s_n_released++] = img;
 }
 

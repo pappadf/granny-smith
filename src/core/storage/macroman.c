@@ -61,26 +61,20 @@ static int macroman_byte(uint32_t cp) {
     return -1;
 }
 
+static int32_t utf8_next(const uint8_t **p);
+
 int macroman_from_utf8(const char *utf8, uint8_t *dst, size_t dst_cap) {
     if (!utf8 || !dst)
         return -EINVAL;
     const uint8_t *p = (const uint8_t *)utf8;
     size_t n = 0;
     while (*p) {
-        uint32_t cp;
-        if (p[0] < 0x80) {
-            cp = p[0];
-            p++;
-        } else if ((p[0] & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x1F) << 6) | (p[1] & 0x3F);
-            p += 2;
-        } else if ((p[0] & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F);
-            p += 3;
-        } else {
+        // The one strict decoder: an overlong form (C0 80 for a NUL) or a
+        // surrogate is invalid UTF-8, not a character.
+        int32_t cp = utf8_next(&p);
+        if (cp < 0)
             return -EINVAL;
-        }
-        int b = macroman_byte(cp);
+        int b = macroman_byte((uint32_t)cp);
         if (b < 0 || n == dst_cap)
             return -EINVAL;
         dst[n++] = (uint8_t)b;
