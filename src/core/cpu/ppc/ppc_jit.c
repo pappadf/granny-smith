@@ -339,6 +339,31 @@ static uint32_t depth_chain(void) {
 static uint32_t depth_out(void) {
     return depth_loop() + 2;
 }
+// Structured control inside a block: these own g_depth, the number of
+// labels open since the block's start, which every depth-relative br is
+// computed from (g_depth - a captured depth, depth_loop()...).  A construct
+// that nothing inside branches out of by depth counts all the same, so the
+// question "does this one count" cannot be answered wrongly.  (The
+// function-level labels -- $out, $chain, $loop and the per-block labels
+// the dispatcher's br_table targets -- are outside any block and are
+// accounted for by depth_loop() instead.)
+static void emit_block(uint8_t bt) {
+    op(W_BLOCK);
+    put(bt);
+    g_depth++;
+}
+static void emit_if(uint8_t bt) {
+    op(W_IF);
+    put(bt);
+    g_depth++;
+}
+static void emit_else(void) {
+    op(W_ELSE);
+}
+static void emit_end(void) {
+    op(W_END);
+    g_depth--;
+}
 static uint32_t g_deopt_depth; // g_depth inside the block's $deopt
 static uint32_t g_tail_n; // the instructions of the block whose deopt tail is being emitted
 
@@ -423,13 +448,10 @@ static void emit_fetch_check(uint32_t target, uint32_t host_adjust) {
     iconst(host_adjust);
     op(W_NE);
     op(W_OR);
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     emit_giveback();
     exit_const(target);
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // Push 1 when the fetch TLB does not map L_NPC's page, for the unit's
@@ -641,9 +663,7 @@ static void emit_goto(uint32_t target) {
 // refs and maps, re-checking the fetch mapping; otherwise leave
 static void emit_goto_npc(void) {
     emit_giveback();
-    op(W_BLOCK); // $miss
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $miss
     lget(L_NPC);
     iconst(U.lbase);
     op(W_SUB);
@@ -675,14 +695,11 @@ static void emit_goto_npc(void) {
         op(W_AND);
         iconst(U.pages[g_cur_page].lpage);
         op(W_NE);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_ftlb_mismatch(L_T3, L_T1, offsetof(jt_ref_t, host_adjust)); // the ref's mapping
         op(W_BR_IF);
         uleb(1); // $miss, past this if
-        op(W_END);
-        g_depth--;
+        emit_end();
     }
     lget(L_T2);
     lget(L_T0);
@@ -702,8 +719,7 @@ static void emit_goto_npc(void) {
     lset(L_IDX);
     op(W_BR);
     uleb(depth_loop());
-    op(W_END); // $miss: another chunk's, or leave with L_NPC
-    g_depth--;
+    emit_end(); // $miss: another chunk's, or leave with L_NPC
     emit_chain();
 }
 
@@ -741,8 +757,7 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         lget(L_IDX);
         iconst(brpos[j]);
         op(W_GT_U);
-        op(W_IF); // that branch ran: its fold is spent, and it took no slot
-        put(BT_VOID);
+        emit_if(BT_VOID); // that branch ran: its fold is spent, and it took no slot
         lget(L_BUDGET);
         iconst(1);
         op(W_ADD);
@@ -751,7 +766,7 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         iconst(1);
         op(W_SUB);
         lset(L_FOLDS);
-        op(W_END);
+        emit_end();
     }
     iconst(addr_of(&g_ppc_jit_exit));
     iconst(PPC_JIT_EXIT_DEOPT);
@@ -768,15 +783,14 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
         lget(L_IDX);
         iconst(ord);
         op(W_GE_U);
-        op(W_IF);
-        put(BT_VOID);
+        emit_if(BT_VOID);
         lget(L_IDX);
         iconst(2);
         op(W_SHL);
         iconst(U.pages[seg[j].page].lpage + 4u * seg[j].start - 4u * ord);
         op(W_ADD);
         lset(L_NPC);
-        op(W_END);
+        emit_end();
     }
     emit_flush();
     op(W_BR);
@@ -980,11 +994,9 @@ static void emit_helper(uint32_t h) {
 static void emit_load_ex(uint32_t size, bool sign, bool swap) {
     lset(L_EA);
     emit_access_test(size, false);
-    op(W_IF);
-    put(BT_I32);
-    g_depth++;
+    emit_if(BT_I32);
     emit_deopt(); // stack-polymorphic after the branch: the i32 is satisfied
-    op(W_ELSE);
+    emit_else();
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
@@ -1000,8 +1012,7 @@ static void emit_load_ex(uint32_t size, bool sign, bool swap) {
     } else {
         mem(W_LOAD8U, 0, 0);
     }
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 static void emit_load(uint32_t size, bool sign) {
@@ -1044,18 +1055,15 @@ static void emit_store_ex(uint32_t size, int upd_reg, bool raw) {
         op(W_CALL);
         uleb(JH_FN(raw ? JH_ST32LE : jh_store(size)));
         ltee(L_T2);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         if (upd_reg >= 0) {
             lget(L_T2);
             iconst(2);
             op(W_EQ);
-            op(W_IF);
-            put(BT_VOID);
+            emit_if(BT_VOID);
             lget(L_EA);
             lset(GPR(upd_reg));
-            op(W_END);
+            emit_end();
         }
         lget(L_T2);
         iconst(g_cur_ord - 1);
@@ -1063,17 +1071,14 @@ static void emit_store_ex(uint32_t size, int upd_reg, bool raw) {
         lset(L_IDX);
         op(W_BR);
         uleb(g_depth - g_deopt_depth);
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     }
     lset(L_EA);
     emit_access_test(size, true);
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     emit_deopt();
-    op(W_ELSE);
+    emit_else();
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
@@ -1090,8 +1095,7 @@ static void emit_store_ex(uint32_t size, int upd_reg, bool raw) {
     } else {
         mem(W_STORE8, 0, 0);
     }
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 static void emit_store(uint32_t size, int upd_reg) {
@@ -1103,12 +1107,9 @@ static void emit_store(uint32_t size, int upd_reg) {
 // Leave at the instruction (the predecoded loop's) when the i32 on the
 // stack is nonzero
 static void emit_deopt_if(void) {
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     emit_deopt();
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // An FP load or store runs here only with MSR[FP] set and MSR[LE] clear:
@@ -1160,9 +1161,7 @@ static void emit_lfs(uint32_t frt, int upd_reg) {
     op(W_AND);
     iconst(0x7F800000u);
     op(W_EQ);
-    op(W_IF);
-    put(BT_I64);
-    g_depth++;
+    emit_if(BT_I64);
     lget(L_T3); // sign << 63 | 0x7FF << 52 | fraction << 29
     iconst(0x80000000u);
     op(W_AND);
@@ -1178,13 +1177,12 @@ static void emit_lfs(uint32_t frt, int upd_reg) {
     op(W_I64_OR);
     i64const(0x7FF0000000000000ull);
     op(W_I64_OR);
-    op(W_ELSE);
+    emit_else();
     lget(L_T3); // exact for every finite single, denormals included
     op(W_F32_REINTERPRET);
     op(W_F64_PROMOTE);
     op(W_I64_REINTERPRET);
-    op(W_END);
-    g_depth--;
+    emit_end();
     lset(L_D0);
     emit_fpr_set_from(frt, L_D0);
 }
@@ -1194,18 +1192,15 @@ static void emit_lfd(uint32_t frt, int upd_reg) {
     lset(L_EA);
     emit_align_gate();
     emit_access_test(8, false);
-    op(W_IF);
-    put(BT_I64);
-    g_depth++;
+    emit_if(BT_I64);
     emit_deopt(); // stack-polymorphic after the branch: the i64 is satisfied
-    op(W_ELSE);
+    emit_else();
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
     mem(W_I64_LOAD, 2, 0); // one bounds check for the doubleword (in-page: the access test)
     emit_bswap64(L_D1);
-    op(W_END);
-    g_depth--;
+    emit_end();
     lset(L_D0);
     if (upd_reg >= 0) {
         lget(L_EA);
@@ -1288,15 +1283,12 @@ static void emit_stfd(void) {
     lget(L_T2);
     lget(L_T3);
     op(W_OR); // 2: leave after the instruction, through the deopt tail
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     iconst(g_cur_ord + 1u);
     lset(L_IDX);
     op(W_BR);
     uleb(g_depth - g_deopt_depth);
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // === Inline FP arithmetic (JX_FP's common cases) ===
@@ -1410,12 +1402,8 @@ static void emit_fp_inline(uint32_t iw, int fop) {
     bool has_b = fop != PPC_SF_MUL, has_c = fop != PPC_SF_ADD && fop != PPC_SF_SUB;
     if (g_trace == 17)
         emit_fp_check(iw, 2);
-    op(W_BLOCK); // $done
-    put(BT_VOID);
-    g_depth++;
-    op(W_BLOCK); // $slow
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $done
+    emit_block(BT_VOID); // $slow
     g_fp_slow = g_depth;
     // MSR[FP] set and FE0/FE1 clear; round to nearest and XE clear
     lget(L_P);
@@ -1538,9 +1526,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         lget(L_F5);
         lget(L_F3);
         op(W_F64_NE);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         iconst(1);
         lset(L_T0);
         lget(L_F5);
@@ -1549,7 +1535,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
         op(W_F64_ABS);
         op(W_F64_GT);
         lset(L_T1);
-        op(W_ELSE);
+        emit_else();
     }
     lget(L_F4);
     f64const(0.0);
@@ -1565,8 +1551,7 @@ static void emit_fp_inline(uint32_t iw, int fop) {
     op(W_AND);
     lset(L_T1);
     if (single) {
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_F5);
         op(W_I64_REINTERPRET);
         lset(L_D3);
@@ -1623,16 +1608,14 @@ static void emit_fp_inline(uint32_t iw, int fop) {
     mem(W_STORE, 2, offsetof(ppc_t, fpscr));
     op(W_BR); // to $done
     uleb(1);
-    op(W_END); // $slow: the helper
-    g_depth--;
+    emit_end(); // $slow: the helper
     iconst(iw);
     iconst(0);
     iconst(0);
     op(W_CALL);
     uleb(2);
     emit_deopt_if();
-    op(W_END); // $done
-    g_depth--;
+    emit_end(); // $done
     if (g_trace == 17)
         emit_fp_check(iw, 3);
 }
@@ -1648,12 +1631,8 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
     bool sel = kind == JF_FSEL;
     if (!sel && kind != JF_FMR && kind != JF_FNEG && kind != JF_FABS && kind != JF_FNABS)
         return false;
-    op(W_BLOCK); // $done
-    put(BT_VOID);
-    g_depth++;
-    op(W_BLOCK); // $slow
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $done
+    emit_block(BT_VOID); // $slow
     g_fp_slow = g_depth;
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -1690,16 +1669,14 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
     mem(W_I64_STORE, 3, offsetof(ppc_t, fpr) + 8u * PPC_RT(iw));
     op(W_BR); // to $done
     uleb(1);
-    op(W_END); // $slow: the helper
-    g_depth--;
+    emit_end(); // $slow: the helper
     iconst(iw);
     iconst(0);
     iconst(0);
     op(W_CALL);
     uleb(2);
     emit_deopt_if();
-    op(W_END); // $done
-    g_depth--;
+    emit_end(); // $done
     return true;
 }
 
@@ -1715,12 +1692,8 @@ static bool emit_fp_move_inline(uint32_t kind, uint32_t iw) {
 static bool emit_fctiwz_inline(uint32_t kind, uint32_t iw) {
     if (kind != JF_FCTIWZ)
         return false;
-    op(W_BLOCK); // $done
-    put(BT_VOID);
-    g_depth++;
-    op(W_BLOCK); // $slow
-    put(BT_VOID);
-    g_depth++;
+    emit_block(BT_VOID); // $done
+    emit_block(BT_VOID); // $slow
     g_fp_slow = g_depth;
     lget(L_P);
     mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -1782,16 +1755,14 @@ static bool emit_fctiwz_inline(uint32_t kind, uint32_t iw) {
     mem(W_STORE, 2, offsetof(ppc_t, fpscr));
     op(W_BR); // to $done
     uleb(1);
-    op(W_END); // $slow: the helper
-    g_depth--;
+    emit_end(); // $slow: the helper
     iconst(iw);
     iconst(0);
     iconst(0);
     op(W_CALL);
     uleb(2);
     emit_deopt_if();
-    op(W_END); // $done
-    g_depth--;
+    emit_end(); // $done
     return true;
 }
 
@@ -1933,9 +1904,7 @@ static bool emit_bo_test(uint32_t bo, uint32_t bi) {
 // this instruction" condition on the stack, trade the fold the block
 // counted for the slot it reserved
 static void emit_self_branch_refund(void) {
-    op(W_IF);
-    put(BT_VOID);
-    g_depth++;
+    emit_if(BT_VOID);
     lget(L_BUDGET);
     iconst(1);
     op(W_SUB);
@@ -1944,8 +1913,7 @@ static void emit_self_branch_refund(void) {
     iconst(1);
     op(W_ADD);
     lset(L_FOLDS);
-    op(W_END);
-    g_depth--;
+    emit_end();
 }
 
 // Nonzero on the stack when a BAT was written since the last context
@@ -2523,12 +2491,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(1);
         op(W_SUB);
         ltee(L_CTR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_goto(branch_target(id, iw, ipc));
-        op(W_END);
-        g_depth--;
+        emit_end();
         return; // not taken: falls through (still folded)
     case PPD_BC_T_IN:
     case PPD_BC_T_OUT:
@@ -2541,12 +2506,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         op(W_AND);
         if (id == PPD_BC_F_IN || id == PPD_BC_F_OUT)
             op(W_EQZ);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_goto(branch_target(id, iw, ipc));
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     case PPD_BLR:
     case PPD_BCTR:
@@ -2618,12 +2580,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         op(W_OR);
         emit_bat_pending();
         op(W_OR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         // EE set with an interrupt pending (the inputs change only between
         // sprints): leave after it, for the predecoded loop to take it
         lget(L_T3);
@@ -2642,12 +2601,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(L_P);
         lget(L_T3);
         mem(W_STORE, 2, offsetof(ppc_t, msr));
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_exit_after();
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     }
     case JX_MFTB: // ppc_do_mftb, with the scheduler's burndown brought up to this instruction
@@ -2675,12 +2631,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(3);
         op(W_AND);
         op(W_OR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         if (!st) {
             lget(L_T1);
             lget(L_T0);
@@ -2710,9 +2663,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lset(L_T3); // CR0 = SO
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, reserve));
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         lget(L_T1);
         lget(L_T0);
         op(W_ADD);
@@ -2723,8 +2674,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(0x20000000u); // EQ: stored
         op(W_OR);
         lset(L_T3);
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_T3);
         lset(L_CR);
         lget(L_P);
@@ -2836,12 +2786,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(MEM_PAGE_SIZE - 4 * n);
         op(W_GT_U);
         op(W_OR);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_T1);
         lget(L_T0);
         op(W_ADD);
@@ -2867,12 +2814,9 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         // pending (the copies equal the BATs) it changes nothing; otherwise
         // the predecoded loop runs it
         emit_bat_pending();
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         emit_deopt();
-        op(W_END);
-        g_depth--;
+        emit_end();
         return;
     }
     case JX_BC: { // a = BO, b = BI, c = the raw word (ppc_do_bc)
@@ -2882,14 +2826,11 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lset(L_LR);
         }
         if (test) {
-            op(W_IF);
-            put(BT_VOID);
-            g_depth++;
+            emit_if(BT_VOID);
         }
         emit_goto(branch_target(id, c, ipc));
         if (test) {
-            op(W_END);
-            g_depth--;
+            emit_end();
         }
         return; // not taken: falls through (still folded)
     }
@@ -2907,9 +2848,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lset(L_LR);
         }
         if (test) {
-            op(W_IF);
-            put(BT_VOID);
-            g_depth++;
+            emit_if(BT_VOID);
         }
         // taken: a branch to itself takes a slot instead of folding
         lget(L_NPC);
@@ -2918,8 +2857,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         emit_self_branch_refund();
         emit_goto_npc();
         if (test) {
-            op(W_END);
-            g_depth--;
+            emit_end();
         }
         return; // not taken: falls through (still folded)
     }
@@ -3165,12 +3103,8 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         // +0), FPSCR[FPCC] = c, CR field = c; nothing else changes (FPCC is
         // no exception bit, so the summary bits stay as derived).  A NaN
         // operand takes the helper (VXSNAN / VXVC).
-        op(W_BLOCK); // $done
-        put(BT_VOID);
-        g_depth++;
-        op(W_BLOCK); // $slow
-        put(BT_VOID);
-        g_depth++;
+        emit_block(BT_VOID); // $done
+        emit_block(BT_VOID); // $slow
         g_fp_slow = g_depth;
         lget(L_P);
         mem(W_LOAD, 2, offsetof(ppc_t, msr));
@@ -3219,8 +3153,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         mem(W_STORE, 2, offsetof(ppc_t, fpscr));
         op(W_BR); // to $done, with the CR merge below it
         uleb(1);
-        op(W_END); // $slow: the helper
-        g_depth--;
+        emit_end(); // $slow: the helper
         iconst(c);
         iconst(1);
         iconst(0);
@@ -3230,8 +3163,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         iconst(1);
         op(W_EQ);
         emit_deopt_if();
-        op(W_END); // $done: the field in L_T3 either way
-        g_depth--;
+        emit_end(); // $done: the field in L_T3 either way
         lget(L_CR);
         iconst(~(0xFu << sh));
         op(W_AND);
@@ -3586,12 +3518,9 @@ static uint32_t translate(void) {
             op(W_LT_U);
             op(W_OR);
         }
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
+        emit_if(BT_VOID);
         exit_const(addr0);
-        op(W_END);
-        g_depth--;
+        emit_end();
         lget(L_BUDGET);
         iconst(slots);
         op(W_SUB);
@@ -3626,11 +3555,9 @@ static uint32_t translate(void) {
         // The body, inside $end (its way on) and $deopt (its accesses
         // that miss the fast path leave through the block's deopt tail)
         if (access) {
-            op(W_BLOCK);
-            put(BT_VOID); // $end
-            op(W_BLOCK);
-            put(BT_VOID); // $deopt
-            g_depth = g_deopt_depth = 2;
+            emit_block(BT_VOID); // $end
+            emit_block(BT_VOID); // $deopt
+            g_deopt_depth = g_depth; // (2: the block's own labels are the only ones open)
         }
         for (uint32_t i = 0; i < bl->n; i++) {
             g_cur_page = opage[i];
@@ -3665,12 +3592,10 @@ static uint32_t translate(void) {
         }
         g_jb[JB_WAYOUT] += g_len - len0, len0 = g_len;
         if (access) {
-            op(W_END); // $deopt
-            g_depth = 1;
+            emit_end(); // $deopt
             g_tail_n = bl->n;
             emit_deopt_tail(slots, nbr, brpos, seg, bl->nseg);
-            op(W_END); // $end
-            g_depth = 0;
+            emit_end(); // $end
         }
         g_jb[JB_DEOPT] += g_len - len0, len0 = g_len;
         if (here)
