@@ -4,7 +4,7 @@ machine.debug.breakpoints.add <addr> [condition] [space: logical | physical]
   space      enum       Address space (default logical)
 Returns: the breakpoint entry
 e.g.  machine.debug.breakpoints.add 0x408986
-      machine.debug.breakpoints.add 0x408986 "d0 == 0" physical
+      machine.debug.breakpoints.add 0x408986 "$d0 == 0" physical
 
 Add a breakpoint; adding an address that already has one returns that
 entry. space=physical stops on a physical address (through the 68030
