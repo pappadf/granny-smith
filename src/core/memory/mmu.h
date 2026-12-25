@@ -361,6 +361,17 @@ static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, 
             // Closer unmapped ranges (e.g. $006DB000 from corrupted page
             // tables) do not fault here; an instruction fetch from one reads
             // $FFFF, and f_trap (cpu_internal.h) turns that into a bus error.
+            //
+            // A read that the tables translate onto unmapped physical space
+            // inside the board's bus-error window times out exactly as one
+            // the TT registers pass through does (the Slot Manager probes an
+            // empty NuBus slot this way once a TT register no longer matches
+            // its reads): a bus timeout, skip semantics.
+            const page_entry_t *ppe = memory_phys_page(phys_page >> MEM_PAGE_SHIFT);
+            if (!write && memory_addr_faults_when_unmapped(phys_page) && (!ppe || (!ppe->host_rd && !ppe->dev))) {
+                g_bus_error_is_pmmu = false;
+                return false;
+            }
             if (phys_page >= bus->fault_lo && phys_page < bus->fault_hi) {
                 // A write entry the code-page marks refused is backed memory,
                 // not a hole (RAM above fault_lo: the IIsi's bank B): the
