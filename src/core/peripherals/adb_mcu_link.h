@@ -39,12 +39,30 @@
 // Auto-poll state.  Plain data, so it can sit inside a chip's checkpointed
 // prefix.  Whether auto-poll is on and the host's poll period stay the
 // chip's (its pseudo-commands set and read them).
+//
+// Two packets can wait: the one an auto-poll Talk just built, and ahead of
+// it one the host left unclaimed after it had been taken out to be sent
+// (adb_mcu_autopoll_requeue).  Each holds key transitions already taken
+// from the device, so neither may be overwritten.
 typedef struct adb_mcu_autopoll {
-    uint8_t pkt[ADB_MCU_AP_MAX]; // the packet waiting for the link to the host
+    uint8_t pkt[ADB_MCU_AP_MAX]; // the packet waiting for the link to the host (sent next)
     int len; // its length; 0 = none waiting
+    uint8_t behind[ADB_MCU_AP_MAX]; // a second one waiting behind it
+    int behind_len; // its length; 0 = none (never set while len is 0)
     bool talk_pending; // a Talk is running on the bus
     double talk_start_ns; // when the last one started
 } adb_mcu_autopoll_t;
+
+// Take the packet that goes next into `tx` (room for ADB_MCU_AP_MAX bytes);
+// returns its length, 0 when none waits.  The one behind it moves up.
+int adb_mcu_autopoll_take(adb_mcu_autopoll_t *ap, uint8_t *tx);
+
+// Put an auto-poll packet the host left unclaimed back at the head of the
+// queue, ahead of any packet built since (which then waits behind it).
+void adb_mcu_autopoll_requeue(adb_mcu_autopoll_t *ap, const uint8_t *pkt, int len);
+
+// Drop every waiting packet (a sync or reset silences asynchronous data).
+void adb_mcu_autopoll_drop(adb_mcu_autopoll_t *ap);
 
 // Lay down the 4-byte response header [attn, pktType, flags, cmd]; returns 4.
 int adb_mcu_put_header(uint8_t *tx, uint8_t pkt_type, uint8_t flags, uint8_t cmd);

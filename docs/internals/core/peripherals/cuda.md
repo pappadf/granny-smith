@@ -165,6 +165,20 @@ answer at `$41`/`$4F`/`$80`/`$C1`. When every probe was acknowledged, a 7500
 claimed a video decoder, and the `'jbtv'` digitizer then bus-errored at
 startup.
 
+## The auto-poll packet queue
+
+An auto-poll packet carries key transitions already taken from the
+device, so it is never thrown away short of a sync or reset. While one is
+on its way to the host the next Talk may already have built another
+(`adb_mcu_autopoll_t.pkt`). If the host then leaves the first unclaimed
+(the send watchdog reaps it) or starts a command over it (a collision),
+it goes back to the head of the queue and the newer one waits behind it
+(`adb_mcu_autopoll_requeue`; Egret does the same). Until 2026-12-25 the
+returning packet was copied over the waiting one: with `keyboard.type`
+running ahead of the polls on the beige G3, Quake III's console lost a
+`[B8 0E]` report (Shift up, `e` down) that way, leaving Shift down and the
+`e` gone.
+
 ## Not modelled
 
 Autopoll uses

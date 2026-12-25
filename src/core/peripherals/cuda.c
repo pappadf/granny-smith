@@ -411,10 +411,11 @@ static void cuda_send_timeout_event(void *source, uint64_t data) {
     }
     if (cuda->tx_buf[1] == ADB_MCU_PKT_ADB && (cuda->tx_buf[2] & ADB_MCU_FLAG_AUTOPOLL) &&
         cuda->tx_len <= (int)sizeof(cuda->ap.pkt)) {
+        // Ahead of a packet the next auto-poll Talk built meanwhile: that
+        // one used to be overwritten here, and its key transitions lost
         LOG_OBJ(cuda->object, 1,
                 "autopoll packet unclaimed by host — transport reset to idle, parked ahead of new data");
-        memcpy(cuda->ap.pkt, cuda->tx_buf, (size_t)cuda->tx_len);
-        cuda->ap.len = cuda->tx_len;
+        adb_mcu_autopoll_requeue(&cuda->ap, cuda->tx_buf, cuda->tx_len);
     } else {
         LOG_OBJ(cuda->object, 1, "response unclaimed by host — transport reset to idle, parked for re-presentation");
         cuda->resend_pending = true;
@@ -712,7 +713,7 @@ void cuda_via1_shift_input(cuda_t *cuda, uint8_t byte) {
             return;
         }
         if (cuda->tx_idx == 1 && cuda->tx_len >= 3 && cuda->tx_buf[1] == ADB_MCU_PKT_ADB &&
-            (cuda->tx_buf[2] & ADB_MCU_FLAG_AUTOPOLL) && !cuda->ap.len) {
+            (cuda->tx_buf[2] & ADB_MCU_FLAG_AUTOPOLL) && cuda->tx_len <= ADB_MCU_AP_MAX) {
             // Collision on an auto-poll packet: the host asserted TIP to
             // start a command of its own (which took our attention byte)
             // and is now clocking out its first command byte.  Cuda yields
@@ -724,8 +725,7 @@ void cuda_via1_shift_input(cuda_t *cuda, uint8_t byte) {
             // saw -- Copland's boot with a latched Caps Lock
             // (pm7100-copland-boot).
             LOG_OBJ(cuda->object, 3, "collision: host command over an auto-poll packet — yielding it");
-            memcpy(cuda->ap.pkt, cuda->tx_buf, (size_t)cuda->tx_len);
-            cuda->ap.len = cuda->tx_len;
+            adb_mcu_autopoll_requeue(&cuda->ap, cuda->tx_buf, cuda->tx_len);
             cuda->tx_len = 0;
             cuda->tx_idx = 0;
             cuda_send_progress(cuda);
@@ -794,7 +794,7 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
             cuda->tx_idx = 0;
             cuda->resend_pending = false; // an idle-bus sync flushes the queue
         }
-        cuda->ap.len = 0; // parked autopoll data is asynchronous: the sync drops it
+        adb_mcu_autopoll_drop(&cuda->ap); // parked autopoll data is asynchronous: the sync drops it
         cuda->rx_len = 0;
         cuda->state = CUDA_SYNC;
         // The sync silences EVERY asynchronous source, autopoll included.
@@ -951,9 +951,7 @@ static void cuda_reset_event(void *source, uint64_t data) {
 static bool cuda_present_parked_autopoll(cuda_t *cuda) {
     if (!cuda->ap.len)
         return false;
-    memcpy(cuda->tx_buf, cuda->ap.pkt, (size_t)cuda->ap.len);
-    cuda->tx_len = cuda->ap.len;
-    cuda->ap.len = 0;
+    cuda->tx_len = adb_mcu_autopoll_take(&cuda->ap, cuda->tx_buf);
     LOG_OBJ(cuda->object, 3, "sending the auto-poll packet (%d bytes)", cuda->tx_len);
     cuda_begin_send(cuda);
     return true;
@@ -1123,7 +1121,7 @@ void cuda_host_power_cycle(cuda_t *cuda) {
     cuda->resend_pending = false;
     cuda->tx_represented = false;
     cuda->treq_release_pending = false;
-    cuda->ap.len = 0;
+    adb_mcu_autopoll_drop(&cuda->ap);
     cuda->autopoll_enabled = false;
     cuda->onesec_enabled = false;
     cuda->onesec_mode = 0;
