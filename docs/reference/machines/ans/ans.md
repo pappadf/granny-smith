@@ -480,7 +480,7 @@ The one clock fact that is a real behavioural switch rather than a rate is the p
 
 ## 6. Per-machine index
 
-The two machine pages carry each box's full delta set against this page. The machine pages are stubs in this tree at the time of writing; this index plus the machine stubs is their current specification.
+The two machine pages, [ans500.md](ans500.md) and [ans700.md](ans700.md), carry each box's full delta set against this page.
 
 ### 6.1 Apple Network Server 500/132 — [ans500.md](ans500.md)
 
