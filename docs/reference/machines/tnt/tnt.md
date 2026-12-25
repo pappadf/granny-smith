@@ -71,7 +71,7 @@ per-machine index (§6) carries the detail.
 |---|---|---|---|---|---|
 | Power Macintosh 7200 | Catalyst | PowerPC 601, soldered | 108 | one | §6.4 |
 | Power Macintosh 7500 | TNT | PowerPC 601 at 100 MHz, on a card | 68 | one | [pm7500.md](pm7500.md) / §6.1 |
-| Power Macintosh 8500 | TNT | PowerPC 604 at 100 MHz, on a card | 69 | two | [pm8500.md](pm8500.md) / §6.2 |
+| Power Macintosh 8500 | TNT | PowerPC 604 at 100 MHz, on a card | 69 | one | [pm8500.md](pm8500.md) / §6.2 |
 | Power Macintosh 9500 | TNT | PowerPC 604 at 120 or 132 MHz, on a card | 67 | two | [pm9500.md](pm9500.md) / §6.3 |
 | Power Macintosh 9500/MP | TNT | two PowerPC 604, on a card | 67 | two | §6.3 |
 | Power Macintosh 7300 | TNT | 604-family, on a card | 109 | one | §6.5 |
@@ -139,8 +139,8 @@ covered in §5.2 and [hammerhead.md](hammerhead.md) §3.5–§3.6.
 
 The **PCI buses** run at the industry-standard 33 MHz, asynchronously to the processor bus
 [1] §"Bus Bridge" p. 17; [2] §"Bus Clock Rates" p. 11. A single Bandit (and thus a single PCI bus)
-serves the 7500 and the 7200; the 8500 and 9500 carry two Bandits and two independent PCI buses
-[2] §"Bandit Bus Bridge ICs" p. 11. The PCI slots hang directly off those buses, as does Grand
+serves the 7200, the 7500 and the 8500 [1] §"Bandit PCI Bridge IC" p. 18; the 9500 carries two
+Bandits and two independent PCI buses [2] §"Bandit Bus Bridge ICs" p. 11. The PCI slots hang directly off those buses, as does Grand
 Central; the bridge itself, its configuration ports and its byte-order translation are
 [bandit.md](bandit.md)'s subject.
 
@@ -374,9 +374,9 @@ offsets inside the Grand Central window are enumerated in §4 and
 | $F0000000 – $F0FFFFFF | 16 MB | Chaos VCI bridge slice (config port at its base) |
 | $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space: Control registers, RaDACal, the VRAM aperture |
 | $F2000000 – $F2FFFFFF | 16 MB | Bandit 1 bridge slice, including its configuration ports |
-| $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI I/O-side window — **Grand Central at its base** |
-| $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (8500/9500 only) |
-| $F5000000 – $F5FFFFFF | 16 MB | Bandit 2's PCI I/O-side window |
+| $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI memory pass-through window — **Grand Central at its base** |
+| $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (9500 only) |
+| $F5000000 – $F5FFFFFF | 16 MB | Bandit 2's PCI memory pass-through window |
 | $F8000000 | ~2 KB | Hammerhead register window (Platinum on the 7200 — §6.4) |
 | $FF800000 – $FFBFFFFF | 4 MB | Open Firmware, logically mapped (`LA_OpenFirmware`) |
 | $FFC00000 – $FFFFFFFF | 4 MB | the boot ROM, including the reset vector at $FFF00100 |
@@ -507,7 +507,7 @@ file and behaviour. Every part number in this table comes from the ROM's device 
 |---|---|---|---|---|
 | Hammerhead — memory/cache controller | 343S1142 | `hammerhead` | $F8000000 | [hammerhead.md](hammerhead.md) |
 | Bandit 1 — PCI host bridge | 343S1126 | `bandit@F2000000`, alias `pci1` | $F2000000 | [bandit.md](bandit.md) |
-| Bandit 2 — PCI host bridge | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
+| Bandit 2 — PCI host bridge (9500 only) | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
 | Chaos — display-bus (VCI) bridge | 343S1155 | `chaos@F0000000`, alias `vci0` | $F0000000 | [bandit.md](bandit.md) §3.10 |
 | Control — display controller | 343S1154 | `control` | Chaos device space, $F1000000 | [bandit.md](bandit.md) §3.10 |
 | RaDACal — RAMDAC / video timing | — | in the Control node | Chaos device space | [bandit.md](bandit.md) §3.10 |
@@ -722,8 +722,8 @@ hangs off its own Chaos bridge, §2.1.)
 The tower machine, and the family's full-AV configuration: video input *and* the second video
 output stream (the Sixty6 convolver plus the 7187 DENC, mirror or independent image, dual-stream
 with 4 MB of VRAM) [1] pp. 9, 22. As shipped: a PowerPC 604 at 100 MHz on the card, eight DIMM
-slots (1 GB), a 256 KB L2 SIMM installed, **two** Bandits — the second bridge serving three of
-the machine's PCI slots on its own bus — and 3.5-inch drive space for three devices [1] pp. 9–10.
+slots (1 GB), a 256 KB L2 SIMM installed, one Bandit serving the machine's three PCI slots [1] pp. 18, 49, and
+3.5-inch drive space for three devices [1] pp. 9–10.
 ROM identity: Hammerhead `+$20` bit 31, BoxID bit 11 set, `compatible = "AAPL,8500"`,
 `BoxFlag = $3F`, gestalt 69. Its AV wiring — Plan B's capture channels, the Sixty6 interrupt,
 the DAV connector's signals — is the machine page's subject; the parts themselves are §4.5's.
@@ -801,11 +801,13 @@ startup identification patch turns into BoxFlag $67, Gestalt 109 ([pm7300.md](pm
    none of the three was ever published. They would close the DRAM-control register gap that no
    ROM, driver or kernel in evidence has been able to.
 3. **The unconsumed bits of the identity registers.** Beyond the bytes the two decodes read
-   (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and the whole of
-   `+$30` are unattested — only their consumption is known
-   ([hammerhead.md](hammerhead.md) §2.2, §2.4 and the §6 open questions).
-4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap (set, the boot
-   detours into the ROM's serial test monitor — *observed*), but no document states it; and the
+   (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and all but the top byte
+   of `+$30` are unattested. A real 9500's `AAPL,cpu-id` gives `+$20`'s top byte (`$5x`),
+   `+$30`'s top nibble (`6`, a bus-speed timing select) and BoxID bits 15–11
+   ([hammerhead.md](hammerhead.md) §2.2–§2.4, §4.3 and the §6 open questions).
+4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap that idles high
+   (clear, on a boot with a formatted NVRAM store, POST at `$FFF201FC` detours into the ROM's
+   Serial Test Manager — *observed*), but no document states it; and the
    meaning of the register's other bits (slot power present, SCC modem-line images, strap
    pulls) is only community-attested, not established from Apple material or the ROM [4].
 5. **The VIA timer input clock.** The Mac OS `Ticks` rate is behaviorally exact at the classic

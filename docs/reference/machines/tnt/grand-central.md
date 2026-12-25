@@ -67,7 +67,8 @@ Grand Central to provide non-critical I/O" with "the internal Grand Central inte
 ### 1.3 Placement
 
 Grand Central hangs off the first PCI bus, behind the Bandit host bridge (see [bandit.md](bandit.md)). Bandit owns a 16 MB
-window at `$F2000000` and the next 16 MB is its I/O-side window; Grand Central's response is positioned by firmware at
+window at `$F2000000` (its PCI I/O space and configuration ports) and the next 16 MB is a one-to-one PCI *memory*
+pass-through window ([bandit.md](bandit.md) §3.4); Grand Central's memory response is positioned by firmware at
 `$F3000000`, the base of that window [5], [7]. Two things about this address are worth stating precisely:
 
 1. **It is a convention, not a decode constant of the chip.** "Grand Central is fully PCI compliant and therefore can
@@ -361,7 +362,9 @@ interprocessor-interrupt doorbell [3] §4.2 p. 16.
 
 **GBus device 1 — Board Register 1 / BoxID (`+$1A000`).** The machine-identification register. The ROM reads it with a
 byte-reversed load and decodes model bits from it ([5]; detail in §3.4 and §4.1): with the Network Server's naming, bits
-11–12 are `BoxId0`/`BoxId1` [3] §4.6.1 p. 15. Bit 8 is a factory-test strap that must read clear for a normal boot [5].
+11–12 are `BoxId0`/`BoxId1` [3] §4.6.1 p. 15. Bit 8 is a factory-test strap that idles high: POST reads it (`$FFF201FC`, a byte-reversed load masked with `$100`)
+on every boot whose NVRAM already carries POST's log signature, and a *clear* bit sends the machine into the ROM's
+Serial Test Manager [5] (*observed*).
 
 **GBus device 2 (`+$1B000`).** Listed "Reserved" in the Network Server table [3] p. 14; on the TNT machines the space
 carries the RaDACal colormap bank of the built-in video — MkLinux's Control driver constant `CONTROL_CLUT_BASE_PHYS` is
@@ -633,7 +636,7 @@ device-tree  (model "Power Macintosh", compatible "AAPL,7500" | "AAPL,8500" | "A
 │       ├── sixty6         display,video-out reg $1C000,                  AAPL,interrupts 27   [AV]
 │       ├── nvram                            reg $1D000 and $1F000
 │       └── power-mgt
-└── bandit@F4000000                         pci2 [8500/9500]
+└── bandit@F4000000                         pci2 [9500 only]
 ```
 
 The `aliases` node names the paths software uses — `fd` (floppy), `kbd` (keyboard), `ttya`/`ttyb` (serial), `enet`,
@@ -793,8 +796,10 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
   TNT ROM releases' firmware and the OS constants that copied them [3] §4.2.1 p. 12, [5], [7].
 - **Unmapped space answers.** Writes to unmapped offsets in the 128 KB window are discarded and reads return zero [3]
   §4.6.1 p. 13 — a probe will not fault, it will just read nothing.
-- **Board Register 1's bit 8 is a factory strap.** Set, it diverts the boot into the ROM's serial test monitor [5]
-  (*observed*); it must read clear on a production machine.
+- **Board Register 1's bit 8 is a factory strap that idles high.** Clear, on any boot whose NVRAM store already
+  carries POST's log signature (every boot but the first on a formatted store), it diverts the boot into the ROM's
+  Serial Test Manager (POST test at `$FFF201FC`) [5] (*observed*); a production machine reads it set. A model that
+  straps it low boots once and then stops at a serial `>` prompt with a black screen.
 - **Grand Central wins PCI arbitration, always.** It is priority 1 against the round-robin of the slots and the Bandit
   master [1] p. 18, [2] p. 11 — a saturated PCI bus cannot starve the DMA engine, though it can starve everything else.
 
@@ -803,8 +808,9 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
 1. **The Grand Central ERS.** Apple's Network Server notes defer all register-level detail to "the Grand Central ERS"
    [3] §4.6.1 p. 13, which was never published. Everything above §2 is reconstructed from firmware, OS drivers and the
    CHRP/developer-note prose; the ERS is the one document that would settle the rest of this list.
-2. **Grand Central's own PCI header.** Whether the chip presents a vendor/device ID in configuration space, and what it
-   is, is unverified: the device ID pairing `106B:0002` circulates in secondary literature, but the shipped ROM's own
+2. **Grand Central's own PCI header beyond the vendor ID.** The chip answers type-0 configuration cycles at IDSEL 16 on
+   Bandit 1 with vendor `$106B`: Apple's Network Server Diagnostic Utility reads it there and fails the board without it
+   [11]. Its device ID (`$0002` in secondary literature), revision and class are unverified: the shipped ROM's own
    bridge-enumeration literal pool carries only the Bandit (`$0001106B`), Chaos (`$0003106B`) and an unidentified
    `$0004106B` — no Grand Central pair [5]. The ROM's Open Firmware reaches the chip through its programmed base
    address, not through a header match, and both Mac OS and MkLinux enumerate it from the device tree [5], [7].
@@ -815,8 +821,7 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
    explicitly unimplemented optionals [3] §2.2.1 p. 5, [7], [8]. The same question covers Apple's earlier optional
    register set (`+0x10`–`+0x2C` in the prototype header) [6].
 5. **External-interrupt wiring on the 7500/8500.** The 9500's slot-to-EXT assignment is published [3] p. 16; the 7500's
-   and 8500's are not, and nothing pins where the 8500's second Bandit's timeout interrupt lands (EXT6 is Bandit 2 on
-   the 9500 but the built-in video VBL on the 8500). PCI slot interrupt numbers are assigned at firmware probe time and
+   and 8500's are not (EXT6 is Bandit 2 on the 9500 but the built-in video VBL on the one-Bandit 7500/8500). PCI slot interrupt numbers are assigned at firmware probe time and
    were not recoverable statically; the device tree is the contract, per machine.
 6. **Board Register 2 (`+$1E000`).** Its existence on the 9500 is attested [3] p. 15, but only the Network Server's
    fields (fan, thermal, supply bits) are documented. What the 9500/7500/8500 boards carry there is unknown, as is
@@ -906,3 +911,4 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
 10. Power Macintosh G3 (beige) ROM, Rev C (`$78F57389`), and Mac OS 9.2.1 — the MESH driver's REQ waits after the status
     byte (ROM `$FFECE4F0`) and after the message-in byte (`$FFECE574`), observed while booting and installing from a SCSI
     CD-ROM and disk.
+11. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and reports "Grand Central not found" unless the vendor field is Apple's `$106B`.

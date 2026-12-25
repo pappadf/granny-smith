@@ -105,8 +105,8 @@ L2 cache SIMM's data pins are labelled `ArDat(63:0)`, "processor data bus" [1] T
 the cache sits directly on the 64-bit AR-bus data lines.
 
 On a TNT machine the bus carries the processor (or processors, on the dual-604 configuration),
-Hammerhead as the slave for RAM, ROM and the L2 cache, the two Bandit bridges (one on the 7500;
-two on the 8500/9500 [4]), and the Chaos display-bus bridge. Everything else — Grand Central,
+Hammerhead as the slave for RAM, ROM and the L2 cache, the two Bandit bridges (one on the 7500/8500;
+two on the 9500 [4]), and the Chaos display-bus bridge. Everything else — Grand Central,
 Curio, MESH, AWACS, Cuda — hangs behind Bandit 1 on the PCI bus [1] pp. 17–19.
 
 There are four kinds of agent on this bus: masters (M), slaves (S), snooping masters (sM), and a
@@ -140,13 +140,13 @@ base for the 68k half of the system; the Open Firmware literals for the `l2-cach
 `bandit` nodes cite $F80000E0, $F80000C0, $F8000090 and $F80000F0 outright; and MkLinux's
 multiprocessor header defines `HammerHead 0xF8000000` [4], [5].
 
-The window's *size* is not stated for Hammerhead by any document. The best available figure comes
-from the Catalyst sibling: the ROM's `platinum` node publishes `reg = F8000000 00000800` — a
-2 KB register set at the same base [4] — and the NetBSD Platinum driver records 128 registers,
-32-bit, on $10 centres (`PLATINUM_REG_OFFSET_ADDR(x) = x * 0x10`, `PLATINUM_REG_COUNT = 128`),
-which is exactly 128 × $10 = $800 [6]. Hammerhead's four byte-wide registers at $90, $C0, $E0 and
-$F0 sit precisely on those centres (indices 9, 12, 14 and 15), so the same 128-register,
-$10-centred layout is the consistent reading for Hammerhead as well (*inferred — unverified*).
+The window is **2 KB**: a real 9500's `hammerhead` node publishes `reg F8000000 00000800` [7]
+§"Viewing the Device Tree" p. 2. The Catalyst sibling's `platinum` node publishes the same
+`reg` [4], and the NetBSD Platinum driver records 128 registers, 32-bit, on $10 centres
+(`PLATINUM_REG_OFFSET_ADDR(x) = x * 0x10`, `PLATINUM_REG_COUNT = 128`), which is exactly
+128 × $10 = $800 [6]. Hammerhead's byte-wide registers at $90, $C0, $E0 and $F0 sit precisely on
+those centres (indices 9, 12, 14 and 15), so the same 128-register, $10-centred layout is the
+consistent reading for Hammerhead as well (*inferred — unverified*).
 The register file is big-endian like the rest of the processor bus [4].
 
 The attested register set is small, and it is the complete set the entire evidence corpus
@@ -208,9 +208,17 @@ A longword whose top byte carries the machine class inside the TNT family. Two c
   9500** [4].
 - Open Firmware computes a model selector from the top byte of the register as
   `m = (byte0 >> 5) | ((byte0 >> 1) & 8)`: **$80 (bit 31) reads as m=4, the 7500/8500 class;
-  $40 (bit 30) reads as m=2, the 9500**; anything else falls to an unidentified machine whose
-  root node gets `compatible = "AAPL,????"` and whose tree is built with **no display nodes at
-  all** [4].
+  $40 (bit 30) reads as m=2 and $50 (bits 30 and 4) as m=$A, both the 9500**; a value that sets
+  neither bit 31 nor bit 30 falls to an unidentified machine whose root node gets
+  `compatible = "AAPL,????"` and whose tree is built with **no display nodes at all** [4].
+- The boot program's Hammerhead set-up routine (`$FFF03FD4`) tests **bit 4 of the top byte**
+  (`andi. r4,r4,$10`) to choose which word of the selected timing row (§2.4) it writes to `+$80`
+  [4].
+
+A real 9500 has bits 30 **and** 4 set: TN1062 prints its root node's `AAPL,cpu-id` as `3900A69D`
+[7] p. 4, whose selector nibble is `$A`, so the top byte reads `$5x`. With the top byte at `$50`
+the 9500 boots exactly as with `$40` (same `AAPL,9500`, same 68k product record) [4]
+(*observed*).
 
 The decode's consequences are far-reaching: the same Open Firmware image that boots a 7500 will
 refuse to instantiate the `chaos` and `control` display nodes on a machine whose +$20 does not
@@ -221,10 +229,19 @@ built-in video) [4]. The low bytes of the register are unattested (§6.9).
 
 ### 2.4 Model identity (+$30)
 
-The Open Firmware model decode folds the **top byte** of this register into the published
-`AAPL,cpu-id` property, shifted right four bits into the value's low nibble [4]. No document
-states what the register holds on a real board, and no other consumer of it is known; only its
-consumption is attested (§6.8).
+Two consumers read the **top byte** of this register [4]:
+
+- The boot program's Hammerhead set-up routine (`$FFF03FD4`, called from `$FFF03ED0` with its
+  table inline after the call) keeps top-byte bits 6–5 and uses them to pick one of four 32-byte
+  rows. The row's words are written to `+$50`, `+$60` and `+$70`, and one of words 3 and 4 to
+  `+$80` (selected by `+$20` bit 4, §2.3). The rows grow monotonically from row 0 (`6A 28 9C
+  5C | 68`) to row 3 (`8E 4C C3 7E | 8A`): a set of timing values indexed by **bus speed**, so
+  bits 6–5 are a bus-speed strap (*inferred* from the table's shape).
+- The Open Firmware model decode folds the top byte, shifted right four bits, into the published
+  `AAPL,cpu-id` property's low nibble.
+
+On a real 9500 with a 50 MHz bus the top nibble is `6` (TN1062's `AAPL,cpu-id` `3900A69D` [6]
+p. 4), which is timing row 3. The rest of the register is unattested (§6.8).
 
 ### 2.5 `ArbConfig` (+$90)
 
@@ -272,7 +289,7 @@ A byte register, fully decoded by the POST diagnostics object's `.L2DataCacheTes
 | Bits | Meaning |
 |---|---|
 | $80 | **L2 cache present.** If clear on the first read, the entire L2 test is skipped. |
-| $07 | **L2 size code**, valid on a read taken after writing 0 to the register: `0` = 512 KB, `1` = 256 KB, `2` = 1 MB, `3` = 4 MB; any other value fails the power-on test. |
+| $03 | **L2 size code**, valid on a read taken after writing 0 to the register: `0` = 512 KB, `1` = 256 KB, `2` = 1 MB, `3` = 4 MB. Bit 2 ($04) is ignored: the Network Server ROM reports `$84`–`$87` exactly as `$80`–`$83` on its front-panel LCD [8] (*observed*). |
 | $70 | written as a unit ($70) at the end of the test — presumably enable/mode bits (*inferred*; no source names them, §6.7). |
 
 The presence bit and the size code are the two sides of the cache-SIMM sensing mechanism the
@@ -314,9 +331,27 @@ of RAM installed in the computer" [1] §"RAM Address Multiplexing" p. 41.
 No document gives the register file's offsets or field layout. The firmware pins its location
 behaviourally: once the machine-identity reads answer as a TNT machine, Open Firmware's
 memory-sizing pass writes and then reads back a contiguous register file spanning **+$1C0
-through +$4F0** (*observed* against the shipped firmware [4]). The stride and the field packing
-inside that range are not attested (§6.2) — the two attested control fields (address-multiplexing
-mode, interleave enable) and the base address are all any source names.
+through +$4F0** (*observed* against the shipped firmware [4]).
+
+The Network Server ROM's POST pins the layout (the sizing loop at `$FFF04468` and the
+pair-merging pass at `$FFF046C0`) [8] (*observed*):
+
+| Offset | Word | Fields |
+|---|---|---|
+| `+$1C0 + $20·k` | bank *k* "A" | bit 24 = physical address bit 30 of the bank's base; bit 25 toggled around the size probe (an address-mode bit); bit 26 set on the lower bank of an interleaved pair |
+| `+$1D0 + $20·k` | bank *k* "B" | bits 31–24 = base address in 4 MB units |
+
+A bank therefore decodes from base = (B[31:24] << 22) | (A[24] << 30). The file holds 26 such
+pairs. POST's power-on table first places bank *k* at *k* × 64 MB; it then probes each window
+top-down in 1 MB steps for the highest address that holds a pattern and upward for the alias,
+so a bank shows its DIMM, aliased, through a 64 MB window at whatever base its registers name,
+and an empty bank reads nothing back. POST then re-bases the banks it found contiguously from 0.
+The merging pass pairs adjacent equal-sized banks (2*k*, 2*k*+1): it sets the lower bank's
+A[26] and rewrites the upper bank's base to the end of the pair, so the pair decodes as one
+region of twice the size from the lower base — interleaved on the board, contiguous to
+software. The sizes found are cached in NVRAM (`$1048 + 8·k`: base, size) for Open Firmware's
+`dimm-sizes` [8]. Whether the 7500/8500/9500 ROMs use the same layout is *inferred* (same part,
+same register range).
 
 ### 2.11 Reset state
 
@@ -345,7 +380,7 @@ processor and either proceeds with initialization or spin-waits (§4.5).
 
 Its own registers decode at $F8000000. The rest of the $F0–$F8 segment belongs to the siblings —
 Chaos at $F0000000 (with its device space at $F1000000), Bandit 1 at $F2000000 (with Grand
-Central at the base of its PCI I/O window, $F3000000), Bandit 2 at $F4000000 — and each of those
+Central at the base of its PCI memory pass-through window, $F3000000), Bandit 2 at $F4000000 on the 9500 — and each of those
 decodes its own window, programmably in Bandit's case (see [bandit.md](bandit.md) §4.1) [4].
 Below the segment, PCI memory space opens at $80000000 behind Bandit and at $90000000 behind
 Chaos [4].
@@ -644,8 +679,14 @@ of $30:                                  ; Catalyst
 
 The `compatible` selection then keys on the model selector computed from +$20's top byte
 (§2.3): selector 4 yields `AAPL,7500` or `AAPL,8500` — split by BoxID bit 13, set meaning 7500 —
-selector 2 yields `AAPL,9500`, and anything else yields `AAPL,????` with no display nodes
-instantiated [4]. The Catalyst arm of the $30 path is labelled `AAPL,7300` in this firmware,
+selectors 2 and $A yield `AAPL,9500`, and a selector with neither bit yields `AAPL,????` with no
+display nodes instantiated [4].
+
+Applied to the one real-machine value in print, a 9500's `3900A69D` [7] p. 4: `$39` the TNT
+family; `$A6` = selector `$A` (`+$20` top byte `$5x`) and `+$30` top nibble `6`; `$80` set (a 604);
+and BoxID bits 15–11 = `11101` (bits 15, 14, 13 and 11 set, bit 12 clear). Bits 13 and 11 are
+therefore both set on a real 9500; neither is consulted for that machine, because `+$20` bit 30
+is tested first. The Catalyst arm of the $30 path is labelled `AAPL,7300` in this firmware,
 not `AAPL,7200` [4] — the 1995 image reuses the 7300 string for the Catalyst machine, and no
 release of this firmware lineage ever emits `AAPL,7200` [4].
 
@@ -766,11 +807,10 @@ and the Toolbox ROM's own RAM global comes from the firmware's configuration rec
    the rest of the 2 KB window is undescribed by any document, and whether unattested offsets
    alias onto the named registers is unknown. The $10-centre/128-register structure itself is
    an inference from Platinum's documented geometry.
-2. **The bank base register layout.** The 9500 note names the fields — base address,
-   address-multiplexing mode, interleave enable — but no source gives the register
-   count, width, stride or bit packing. The firmware's sizing pass is observed to write and
-   read back a file spanning +$1C0 through +$4F0 (§2.10); how many banks that covers (four bank
-   pairs on an 8-slot machine, six on a 12-slot machine) and where each field sits is open.
+2. **The bank base register layout.** *(Largely closed.)* The pair layout, the base and
+   interleave fields and the merging rule are observed from the Network Server POST (§2.10).
+   Still open: what A[25]'s two settings select (the two multiplexing modes, presumably), and
+   which banks the slots of each machine drive.
 3. **The DIMM sizing algorithm.** Presence-detect and ID pins are unused, yet the startup
    software "detects" DIMM sizes and pairing. The probing method — test writes, timing
    discrimination, or something else — is published nowhere.
@@ -785,9 +825,9 @@ and the Toolbox ROM's own RAM global comes from the firmware's configuration rec
    does not explain (§2.9).
 7. **The $70 mode bits of +$E0.** Written as a unit at the end of the power-on L2 test; no
    source names them (§2.8).
-8. **+$30's real content.** Only its consumption — the top byte folded into `AAPL,cpu-id` — is
-   attested; no document states what a board returns there, or what the rest of the register
-   holds (§2.4).
+8. **+$30's real content.** A 50 MHz 9500's top nibble is `6` (§2.4); what other boards and
+   bus speeds return, and what the rest of the register holds, is not attested. The timing
+   rows' fields are not named by any source (§2.4).
 9. **The unattested bytes of +$00 and +$20.** The dispatch consumes byte 0 and the top byte
    respectively; the remaining bytes of both registers are unconstrained by any evidence.
 10. **Where the arbiter lives, and the TNT master count.** The ANS arbiter pin budget is seven
@@ -883,3 +923,12 @@ and the Toolbox ROM's own RAM global comes from the firmware's configuration rec
    controller's Open Firmware properties (`name platinum`, `model AAPL,343S1184`, `reg
    F8000000 00000800` and `F1000000 01000000`), used as the structural comparison for
    §2.1.
+7. Apple Computer, Inc., *Fundamentals of Open Firmware, Part II: The Device Tree*, Apple
+   Technical Note TN1062, September 1996 — the live device tree of a Power Macintosh 9500:
+   §"Viewing the Device Tree" p. 2 (the `hammerhead` node's `reg F8000000 00000800`),
+   §"Properties and Methods of the Node /" p. 4 (the root node's `AAPL,cpu-id 3900A69D` and
+   `compatible "AAPL,9500"`, with a 50 MHz `clock-frequency`).
+8. Apple Network Server 500/700 boot ROM, production release (Open Firmware 1.1.22) — 4 MB
+   image, header checksum `$962F6C13`. Evidence used: the POST memory-sizing loop at `$FFF04468`
+   and the bank-pair merging pass at `$FFF046C0` (the bank base register layout, the NVRAM size
+   cache at `$1048`), and the front-panel LCD's report of the L2 size for each `+$E0` value.
