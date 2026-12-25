@@ -541,7 +541,7 @@ beyond it the activity is ignored and the remaining 3.2 µs elapse before transm
 §1.2.2. On a collision the SONIC finishes the preamble, sends a 4-byte jam of all ones "to assure
 that all nodes on the network sense the collision", then waits a random number of 51.2 µs slot
 times chosen by the truncated binary exponential backoff algorithm — a random integer r in
-0 ≤ r ≤ 2<sup>k</sup>, k = min(n, 10) for the nth retransmission [1] §1.2.2. "If a collision
+0 ≤ r < 2<sup>k</sup> (the manual prints ≤, §5), k = min(n, 10) for the nth retransmission [1] §1.2.2. "If a collision
 occurs on the 16th transmit attempt, the SONIC aborts transmitting the packet and reports an
 'Excessive Collisions' error in the Transmit Control register" [1] §1.2.2.
 
@@ -920,6 +920,7 @@ mismatch), with normal status and interrupts in both control registers [1] §1.7
   ready) field, but the bit assignments give bits 11–5 and 3 as "must be written with zeroes" [1]
   §4.3.7. Which published description matches the silicon is not resolved by the available
   evidence (§6).
+- **The backoff range is misprinted.** §1.2.2 gives 0 ≤ r ≤ 2<sup>k</sup>; IEEE 802.3 uses 0 ≤ r < 2<sup>k</sup> [1] §1.2.2.
 
 ---
 

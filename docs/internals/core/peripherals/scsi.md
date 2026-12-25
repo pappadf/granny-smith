@@ -57,11 +57,11 @@ Apple Macintosh.  Peripherals default to ID 0 (internal HD) and 3
 
 ### 1.3 Arbitration vs. non-arbitrated selection
 
-The real bus spec requires every initiator to arbitrate.  Because
-Apple machines are single-initiator, every Mac SCSI driver we've seen
-skips the arbitrate step and performs **non-arbitrated selection**:
-write the target ID to ODR, assert `ICR.SEL`, `ICR.DATA`, then drop
-BSY.  The 5380 is perfectly willing to do this — see
+The real bus spec requires every initiator to arbitrate.  Apple's ROM
+SCSI Managers do (Plus `$4172C0`, SE/30 `$408268EC`: ODR = ID 7, MR =
+ARBITRATE, wait for ICR.AIP).  A/UX's driver skips the arbitrate step and
+performs **non-arbitrated selection**: write the target ID to ODR,
+assert `ICR.SEL`, `ICR.DATA`, then drop BSY.  The model supports both.  The 5380 is perfectly willing to do this — see
 [ncr-5380.md §5.2](../../../reference/hardware/scsi/ncr-5380.md).
 
 ---
@@ -253,7 +253,7 @@ drive later chips with roughly the same state machine.  Key properties:
 
 * **Synchronous.**  The caller (File Manager, a device driver, a
   utility like Apple HD SC Setup) blocks until the command completes.
-* **Arbitration is skipped.**  See §1.3.
+* **Arbitrates before selecting.**  See §1.3.
 * **Pseudo-DMA for data phases only.**  Command, status, and message-in
   are all driven by programmed I/O through ICR (`ACK` toggling).
 * **Byte-exact transfers.**  The Manager knows the expected byte count
@@ -522,7 +522,7 @@ dialog shows `(SCSI device 0 on bus 1) Untitled` instead of `☐Untitled`
 | Data phase                  | pseudo-DMA                  | pseudo-DMA (DRQ path)               | pseudo-DMA (blind)                        |
 | Status phase                | ICR/ACK (no DMA)            | ICR/ACK (no DMA)                    | `MR.DMA=1`, pseudo-DMA blind read         |
 | Message-in phase            | ICR/ACK                     | ICR/ACK                             | `MR.DMA=1`, pseudo-DMA blind read         |
-| Arbitration                 | skipped (non-arbitrated)    | skipped                             | skipped                                   |
+| Arbitration                 | arbitrates (MR.ARBITRATE)   | arbitrates                          | skipped (non-arbitrated)                  |
 | Assumed host ID             | 7                           | 7                                   | 7 (but kernel says `host_id=7` in table)  |
 | Surprise CHECK_CONDITION    | phase-mismatch IRQ recovery | same                                | watchdog (`unjam`) path                   |
 
