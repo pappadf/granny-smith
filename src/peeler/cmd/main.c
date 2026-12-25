@@ -251,6 +251,8 @@ static int cmd_extract(const char *path, const char *member, const char *out_dir
     }
     if (fp && fclose(fp) != 0)
         rc = 1;
+    if (fp && rc != 0)
+        remove(dst); // a member that failed leaves no partial file behind
     peel_err_free(err);
     peel_free(&f.resource_fork);
     peel_source_release(data);
