@@ -225,6 +225,31 @@ peel_entry_t *peel_archive_add(peel_archive_t *a);
 // entry).  0, or -1 when an addition or `on_add` fails.
 int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_add)(void *ctx), void *ctx);
 
+// ---- AppleDouble companions (zip's __MACOSX tree, tar's "._" siblings) ----
+
+// The largest companion read to fold it in.
+#define PEEL_MAX_APPLEDOUBLE (16u * 1024u * 1024u)
+
+// What differs between the formats that carry companions.
+typedef struct {
+    // The path of the file companion `e` describes, into `out`; false when
+    // `e` is no companion ("._" name in the format's place for them).
+    bool (*target)(const peel_entry_t *e, char *out, size_t cap);
+    // Companion `i`'s bytes, owned (NULL when unreadable).
+    uint8_t *(*read)(peel_archive_t *a, int i, size_t *len);
+    // Attach the parsed companion `ad` (from `buf`, companion `i`) to file
+    // `t` (its Finder info is already set): the resource fork.  True when
+    // it took `buf` (then not freed here).
+    bool (*attach)(peel_archive_t *a, int t, int i, uint8_t *buf, const ad_file_t *ad);
+} peel_fold_ops_t;
+
+// Fold every companion into its file: find the file, read and parse the
+// companion, set the file's Finder info, attach its resource fork.  The
+// folded companions' paths are emptied (each format then compacts its list
+// its own way).  A companion whose file is missing, or that does not parse,
+// is left as it is.
+void peel_archive_fold_appledouble(peel_archive_t *a, const peel_fold_ops_t *ops);
+
 // Entries were removed or moved (a format compacting its list): drop
 // peel_lookup's index so it is rebuilt from the list as it now is.
 void peel_archive_reindex(peel_archive_t *a);

@@ -337,6 +337,31 @@ int peel_archive_ensure_parents(peel_archive_t *a, const char *path, int (*on_ad
     return 0;
 }
 
+void peel_archive_fold_appledouble(peel_archive_t *a, const peel_fold_ops_t *ops) {
+    for (int i = 0; i < a->count; i++) {
+        peel_entry_t *e = &a->entries[i];
+        char target[512];
+        if (e->is_dir || e->data_len > PEEL_MAX_APPLEDOUBLE || !ops->target(e, target, sizeof(target)))
+            continue;
+        int t = peel_lookup(a, target);
+        if (t < 0 || a->entries[t].is_dir)
+            continue;
+        size_t len = 0;
+        uint8_t *buf = ops->read(a, i, &len);
+        if (!buf)
+            continue;
+        ad_file_t ad;
+        if (!ad_detect(buf, len) || ad_parse(buf, len, &ad) != 0) {
+            free(buf);
+            continue;
+        }
+        peel_entry_set_finder(&a->entries[t], &ad);
+        if (!ops->attach(a, t, i, buf, &ad))
+            free(buf);
+        a->entries[i].path[0] = '\0'; // folded
+    }
+}
+
 void peel_entry_set_finder(peel_entry_t *e, const ad_file_t *ad) {
     if (ad->finder && ad->finder_len >= 10) {
         e->mac_type = codec_be32(ad->finder);

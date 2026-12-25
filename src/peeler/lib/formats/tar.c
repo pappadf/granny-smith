@@ -29,11 +29,10 @@
 // Constants
 // ============================================================================
 
-#define TAR_BLOCK           512u
-#define TAR_MAX_ENTRIES     1000000 // far above any real archive; bounds a crafted one
-#define TAR_MAX_LONGNAME    4096 // a 'L' or pax path longer than this is refused
-#define TAR_MAX_PAX         (64u * 1024u) // the largest pax header read
-#define TAR_MAX_APPLEDOUBLE (16u * 1024u * 1024u)
+#define TAR_BLOCK        512u
+#define TAR_MAX_ENTRIES  1000000 // far above any real archive; bounds a crafted one
+#define TAR_MAX_LONGNAME 4096 // a 'L' or pax path longer than this is refused
+#define TAR_MAX_PAX      (64u * 1024u) // the largest pax header read
 // After a member this large, the next header is read alone, not with the
 // read-ahead window: the window would be mostly the member's own bytes.
 #define TAR_BIG_MEMBER (64u * 1024u)
@@ -196,40 +195,42 @@ static void tar_pax(const char *rec, size_t len, char *path, size_t path_cap, ui
     }
 }
 
+// A "._<name>" companion beside its file.
+static bool tar_ad_target(const peel_entry_t *e, char *out, size_t cap) {
+    const char *base = strrchr(e->path, '/');
+    base = base ? base + 1 : e->path;
+    if (strncmp(base, "._", 2) != 0 || !base[2])
+        return false;
+    snprintf(out, cap, "%.*s%s", (int)(base - e->path), e->path, base + 2);
+    return true;
+}
+
+// A member's bytes are stored as they are.
+static uint8_t *tar_ad_read(peel_archive_t *a, int i, size_t *len) {
+    const peel_entry_t *e = &a->entries[i];
+    peel_err_t *err = NULL;
+    uint8_t *buf = peel_archive_read(a, e->data_off, e->data_len, "tar AppleDouble member", &err);
+    peel_err_free(err);
+    *len = (size_t)e->data_len;
+    return buf;
+}
+
+// The resource fork as a view of the companion's bytes in the archive.
+static bool tar_ad_attach(peel_archive_t *a, int t, int i, uint8_t *buf, const ad_file_t *ad) {
+    peel_entry_t *te = &a->entries[t];
+    if (ad->rsrc && ad->rsrc_len) {
+        te->rsrc_off = a->entries[i].data_off + (uint64_t)(ad->rsrc - buf);
+        te->rsrc_len = te->rsrc_packed = ad->rsrc_len;
+        te->rsrc_tier = PEEL_TIER_RANDOM;
+    }
+    return false; // not kept: the fork is a range of the archive
+}
+
 // Fold "._<name>" AppleDouble companions into their files: the resource
 // fork as a view of the companion's bytes, the Finder info into the entry.
 static void tar_fold_appledouble(peel_archive_t *a) {
-    for (int i = 0; i < a->count; i++) {
-        peel_entry_t *e = &a->entries[i];
-        const char *base = strrchr(e->path, '/');
-        base = base ? base + 1 : e->path;
-        if (e->is_dir || strncmp(base, "._", 2) != 0 || !base[2] || e->data_len > TAR_MAX_APPLEDOUBLE)
-            continue;
-        char target[512];
-        snprintf(target, sizeof(target), "%.*s%s", (int)(base - e->path), e->path, base + 2);
-        int t = peel_lookup(a, target);
-        if (t < 0 || a->entries[t].is_dir)
-            continue;
-        peel_err_t *err = NULL;
-        uint8_t *buf = peel_archive_read(a, e->data_off, e->data_len, "tar AppleDouble member", &err);
-        if (!buf) {
-            peel_err_free(err);
-            continue;
-        }
-        ad_file_t ad;
-        if (ad_detect(buf, (size_t)e->data_len) && ad_parse(buf, (size_t)e->data_len, &ad) == 0) {
-            peel_entry_t *te = &a->entries[t];
-            peel_entry_set_finder(te, &ad);
-            if (ad.rsrc && ad.rsrc_len) {
-                te->rsrc_off = e->data_off + (uint64_t)(ad.rsrc - buf);
-                te->rsrc_len = te->rsrc_packed = ad.rsrc_len;
-                te->rsrc_tier = PEEL_TIER_RANDOM;
-            }
-            e->is_dir = true; // marked for removal below
-            e->path[0] = '\0';
-        }
-        free(buf);
-    }
+    static const peel_fold_ops_t ops = {tar_ad_target, tar_ad_read, tar_ad_attach};
+    peel_archive_fold_appledouble(a, &ops);
     // Drop the folded companions.
     int w = 0;
     for (int i = 0; i < a->count; i++)
