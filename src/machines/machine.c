@@ -8,8 +8,6 @@
 #include "drive_catalog.h"
 #include "machine_config.h"
 
-#include "adb.h"
-#include "checkpoint.h"
 #include "cpu.h"
 #include "image.h"
 #include "image_class.h"
@@ -40,7 +38,6 @@ LOG_CLASS(machine);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 // The built-in machine profiles, each defined in its family's machine file
 // (compact/compact.c, glue/{se30,iicx,iix}.c (iix.c: the Macintosh IIs too), mdu/{iici,iisi}.c, oss/iifx.c,

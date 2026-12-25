@@ -67,7 +67,6 @@ typedef struct escc_dbdma {
 // === Lifecycle ==============================================================
 
 // Attach the four DBDMA ports (after dbdma_init and the SCC).
-struct scc;
 void escc_dbdma_init(escc_dbdma_t *e, struct scc *scc, struct dbdma *dbdma, int tx_base, int rx_base);
 
 // === Operations =============================================================
@@ -82,6 +81,6 @@ uint8_t escc_aperture_read(struct scc *scc, uint32_t off, bool peek);
 // One aperture store; the receive channels are kicked, as a data-register
 // write may loop back.  Returns false (and touches nothing) for an offset
 // past the channel registers, so the caller can log it.
-bool escc_aperture_write(escc_dbdma_t *e, struct scc *scc, uint32_t off, uint8_t value);
+bool escc_aperture_write(escc_dbdma_t *e, uint32_t off, uint8_t value);
 
 #endif // GS_MACHINES_RUNTIME_ESCC_DBDMA_H

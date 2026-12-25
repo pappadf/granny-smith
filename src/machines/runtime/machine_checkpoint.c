@@ -14,28 +14,21 @@
 #include "asc.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
-#include "consistency.h"
+#include "consistency.h" // line_connect_watched
 #include "cpu.h"
 #include "cuda.h"
 #include "debug.h"
 #include "egret.h"
-#include "floppy.h"
 #include "iop.h"
 #include "iw_printer.h"
-#include "keyboard.h"
 #include "macroman.h"
 #include "memory.h"
-#include "mmu.h"
-#include "mouse.h"
-#include "nubus.h"
-#include "ppc.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
 #include "scsi.h"
 #include "scsi_53c96.h"
 #include "scsi_mesh.h"
-#include "sonic.h"
 #include "sound.h"
 #include "system.h"
 #include "system_internal.h"
@@ -62,8 +55,7 @@ static bool mac_print_title(char *out, size_t cap) {
     return true;
 }
 
-void machine_serial_children(struct object_emit *e, bool lisa) {
-    (void)lisa;
+void machine_serial_children(struct object_emit *e) {
     object_emit_child(e, "appletalk", &atalk_link_class, NULL);
     object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = false});
 }
@@ -497,6 +489,12 @@ void machine_node_move(struct object *node, struct object *parent, const char *n
 // the bus and the chip).
 static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
     const machine_scsi_params_t *p = params;
+    // One controller drives the bus: a profile naming two is refused, not
+    // read as whichever the chain below tests first
+    if ((p->ncr5380 ? 1 : 0) + (p->ncr53c96_hz ? 1 : 0) + (p->mesh ? 1 : 0) > 1) {
+        machine_build_fail("a SCSI bus names more than one controller");
+        return NULL;
+    }
     scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self), p->own_node);
     if (!bus)
         return NULL;
@@ -531,12 +529,13 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
 }
 static void scsi_bus_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
-    // The chip goes before the bus it drives
+    // The chip goes before the bus it drives: the controller node's class
+    // says which chip the construct made (a 5380 bus has neither)
     void *chip = scsi_controller(state);
     const class_desc_t *ctl = object_class(scsi_object(state));
-    if (chip && ctl && strcmp(ctl->name, "mesh") == 0)
+    if (chip && ctl == &mesh_class)
         mesh_delete(chip);
-    else
+    else if (chip && ctl == &ncr53c96_class)
         scsi_53c96_delete(chip);
     scsi_delete(state);
 }

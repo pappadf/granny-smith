@@ -789,7 +789,7 @@ static void compact_children(const void *params, struct object_emit *e) {
     int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(board->floppy_chip),
                       &(floppy_params_t){.type = board->floppy_chip, .n_drives = drives});
-    machine_serial_children(e, false);
+    machine_serial_children(e);
 }
 
 // The board's wiring among its devices: the board's peers and the chip each

@@ -93,11 +93,11 @@ uint8_t escc_aperture_read(struct scc *scc, uint32_t off, bool peek) {
     return scc_reg_read(scc, escc_channel(off), escc_data(off), peek);
 }
 
-bool escc_aperture_write(escc_dbdma_t *e, struct scc *scc, uint32_t off, uint8_t value) {
+bool escc_aperture_write(escc_dbdma_t *e, uint32_t off, uint8_t value) {
     // Past the four channel registers nothing reaches the cell (the OT LocalTalk +$A0 stores)
     if (!escc_is_channel_reg(off))
         return false;
-    scc_reg_write(scc, escc_channel(off), escc_data(off), value);
+    scc_reg_write(e->scc, escc_channel(off), escc_data(off), value);
     scc_dma_kick_rx(e);
     return true;
 }

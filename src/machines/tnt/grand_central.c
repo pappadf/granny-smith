@@ -695,7 +695,7 @@ static uint8_t gc_escc_peek(void *owner, uint32_t win_off, uint32_t addr) {
 static void gc_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     tnt_gc_t *gc = owner;
     (void)addr;
-    if (!escc_aperture_write(&gc->escc_dma, gc->core.scc, win_off, value))
+    if (!escc_aperture_write(&gc->escc_dma, win_off, value))
         LOG(1, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 

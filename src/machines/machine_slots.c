@@ -131,7 +131,7 @@ static int parse_slot_number(const char *s) {
     if (!isxdigit((unsigned char)*digits))
         return -1;
     long v = strtol(digits, &end, base);
-    if (!end || end == s || *end != '\0' || v <= 0 || v > 255)
+    if (!end || *end != '\0' || v <= 0 || v > 255) // a digit is there: isxdigit above
         return -1;
     return (int)v;
 }

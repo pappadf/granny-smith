@@ -1477,7 +1477,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // PCLK is 4 MHz; a 3.6864 MHz oscillator drives channel B's RTxC (the
     // model has one RTxC for both channels; nothing drives RTxCA)
     object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 4000000, .rtxc_hz = 3686400});
-    machine_serial_children(e, true);
+    machine_serial_children(e);
     // The board's logic, and on it the segment MMU that decodes every access
     object_emit_child(e, "board", &lisa_board_class, NULL);
     object_emit_child_at(e, "board", "mmu", &lisa_mmu_class, &(lisa_mmu_params_t){.ram_high = board->ram_high});

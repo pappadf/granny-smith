@@ -93,7 +93,7 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
         vp.strap_low[1] = vias->via2_strap_low[1];
         object_emit_child(e, "via2", &via_class, &vp);
     }
-    machine_serial_children(e, false);
+    machine_serial_children(e);
 }
 
 void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core) {

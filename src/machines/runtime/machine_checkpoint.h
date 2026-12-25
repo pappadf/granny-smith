@@ -14,7 +14,6 @@
 #include "common.h"
 
 struct config;
-struct mmu_state;
 struct object;
 struct via;
 
@@ -24,7 +23,7 @@ struct via;
 // Lisa wires Serial A's ready line itself; the Macs wire the printer's DTR to
 // HSKi -> /CTS on both ports.  Emitted after the SCC, so they go first.
 struct object_emit;
-void machine_serial_children(struct object_emit *e, bool lisa);
+void machine_serial_children(struct object_emit *e);
 
 // The machine's connect: both to the SCC `scc`, the printers' job titles
 // from the Mac's Print Manager, and on a fresh boot the configuration's
@@ -33,7 +32,6 @@ void machine_serial_children(struct object_emit *e, bool lisa);
 struct scc;
 void machine_serial_connect(struct config *cfg, struct object *machine, struct scc *scc, bool lisa);
 
-struct object;
 struct class_desc;
 
 // Move `node` under `parent`, renamed `name` (NULL keeps its name): a node
@@ -52,7 +50,6 @@ struct object *machine_indexed_entry(struct config *cfg, struct object *parent, 
 
 // The board's interrupt router (machine.interrupt_router) as the build
 // engine makes it (machine_build.h); no parameters.
-struct class_desc;
 extern const struct class_desc irq_router_class;
 
 // The ADB transceiver as the build engine makes it (machine_build.h): emitted
@@ -118,7 +115,6 @@ void machine_connect_egret_via1(struct egret *eg, struct via *via1, struct rtc *
 // the controller's name when the emitter is its parent ("atapi"), NULL when
 // the emitter is the controller.  `bus_is_node`: the emitter is the bus
 // itself (scsi_init_bus), so only its device[n] bays.
-struct object_emit;
 void machine_scsi_made(struct object_emit *e, const char *under, bool bus_is_node);
 
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

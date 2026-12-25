@@ -465,13 +465,12 @@ static value_t check_card_buses(const hw_profile_t *p, const machine_slots_t *o,
         for (int k = 0; k < o->n_slots; k++)
             if (o->slots[k].slot == slot && !o->slots[k].empty && o->slots[k].card[0])
                 card = o->slots[k].card;
-        for (const pci_slot_decl_t *d = p->pci_slots; !card && d && d->slot; d++) {
-            bool emptied = false;
-            for (int k = 0; k < o->n_slots; k++)
-                emptied |= o->slots[k].slot == slot && o->slots[k].empty;
-            if (d->slot == slot && !emptied)
+        bool emptied = false;
+        for (int k = 0; k < o->n_slots; k++)
+            emptied |= o->slots[k].slot == slot && o->slots[k].empty;
+        for (const pci_slot_decl_t *d = p->pci_slots; !card && !emptied && d && d->slot; d++)
+            if (d->slot == slot)
                 card = d->default_card; // the socket's factory card
-        }
         const pci_card_kind_t *k = card ? pci_card_find(card) : NULL;
         if (!k || !k->brings_scsi_bus)
             return bad(
