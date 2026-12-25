@@ -127,6 +127,18 @@ static inline uint32_t nubus_slot_base(int slot) {
     return 0xF0000000u | ((uint32_t)slot << 24);
 }
 
+// The card's 24-bit ("minor slot") window seen from standard slot space:
+// slot offset $s00000, NUBUS_MINOR_SLOT_SIZE bytes ($F9900000 for slot $9).
+// In 24-bit mode the Slot Manager hands a video card's driver the base
+// $Fss00000; the ROM's MMU setup lets supervisor writes through it reach
+// NuBus unchanged, so they arrive at this offset of the slot rather than at
+// the VRAM at the slot's bottom.  A display card mirrors its frame buffer
+// here (nubus_region_alias_sized); its register pages keep precedence.
+#define NUBUS_MINOR_SLOT_SIZE 0x100000u
+static inline uint32_t nubus_minor_slot_base(int slot) {
+    return nubus_slot_base(slot) | ((uint32_t)slot << 20);
+}
+
 // Super slot space base for slot s (256 MB each).  Reserved for future
 // use; v1 doesn't register these regions for any of the cards we ship.
 //   $9 → $90000000, $A → $A0000000, …, $E → $E0000000

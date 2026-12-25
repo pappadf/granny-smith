@@ -40,7 +40,7 @@ typedef struct nubus_region {
     nubus_region_kind_t kind;
     const char *name;
     uint32_t addr; // where it answers
-    uint32_t size; // HOST and DEVICE
+    uint32_t size; // HOST and DEVICE; ALIAS: its extent (0 = the original's size)
     uint32_t period; // HOST: the host bytes repeat every `period` bytes across `size`
     uint32_t original; // ALIAS: the address of the HOST region it shows again
     uint8_t *host; // HOST: the bytes
@@ -61,6 +61,9 @@ void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uin
 void nubus_region_host_mirrored(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
                                 uint32_t period, bool writable);
 void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original);
+// A mirror of at most `size` bytes of the host region at `original` (the
+// shorter of the two wins).
+void nubus_region_alias_sized(nubus_regions_t *rs, uint32_t addr, uint32_t original, uint32_t size);
 void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, const char *name,
                          const struct memory_interface *iface, void *ctx);
 
