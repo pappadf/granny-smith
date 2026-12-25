@@ -1895,12 +1895,23 @@ static DEF_GETTER(scsi_dev_attr_present) {
 }
 
 // `eject()` — eject the medium from this device.
+// eject(force): `force` pulls a hard disk the guest may be using, as pulling
+// its cable would (scripts that test exactly that); the UI never passes it.
+static const arg_decl_t scsi_dev_eject_args[] = {
+    {.name = "force",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Eject a hard disk even though the machine has started (the guest may crash)",
+     .default_doc = "false: a hard disk is not ejected once the machine has started"},
+};
+
 static DEF_METHOD(scsi_dev_method_eject) {
     unsigned slot = 0;
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     if (!scsi)
         return val_err("device[N].eject: scsi controller not available");
-    const char *busy = scsi_device_medium_present(scsi, slot) && scsi_device_type(scsi, slot) == scsi_dev_hd
+    bool force = (argc >= 1 && argv[0].kind == VK_BOOL && argv[0].b);
+    const char *busy = !force && scsi_device_medium_present(scsi, slot) && scsi_device_type(scsi, slot) == scsi_dev_hd
                            ? system_hd_eject_refusal()
                            : NULL;
     if (busy)
@@ -2052,7 +2063,7 @@ static const member_t scsi_device_members[] = {
     {.kind = MK_METHOD,
      .name = "eject",
      .doc = "Eject the medium; the drive stays on the bus, empty (a CD-ROM or a hard disk alike)",
-     .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = scsi_dev_method_eject}},
+     .method = {.args = scsi_dev_eject_args, .nargs = 1, .result = VK_BOOL, .fn = scsi_dev_method_eject}},
     {.kind = MK_METHOD,
      .name = "insert",
      .doc = "Put an image in this bay: a hard disk's, or a disc in a CD-ROM drive",

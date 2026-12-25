@@ -959,12 +959,22 @@ static DEF_METHOD(lisa_hd_insert) {
     return val_bool(true);
 }
 
+// eject(force): `force` pulls a hard disk the guest may be using, as pulling
+// its cable would (scripts that test exactly that); the UI never passes it.
+static const arg_decl_t lisa_hd_eject_args[] = {
+    {.name = "force",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Eject a hard disk even though the machine has started (the guest may crash)",
+     .default_doc = "false: a hard disk is not ejected once the machine has started"},
+};
+
 static DEF_METHOD(lisa_hd_eject) {
     config_t *cfg = lisa_hd_cfg(self);
     lisa_state_t *ls = cfg ? lisa_st(cfg) : NULL;
     if (!ls || !lisa_profile_attached(ls->profile))
         return val_err("profile: no disk attached");
-    const char *busy = system_hd_eject_refusal();
+    const char *busy = (argc >= 1 && argv[0].kind == VK_BOOL && argv[0].b) ? NULL : system_hd_eject_refusal();
     if (busy)
         return val_err("profile: %s", busy);
     lisa_profile_eject(cfg);
@@ -1138,7 +1148,7 @@ static const member_t lisa_hd_members[] = {
     {.kind = MK_METHOD,
      .name = "eject",
      .doc = "Flush and disconnect the ProFile (its image goes back to the table, which closes it)",
-     .method = {.result = VK_NONE, .fn = lisa_hd_eject}},
+     .method = {.args = lisa_hd_eject_args, .nargs = 1, .result = VK_NONE, .fn = lisa_hd_eject}},
     {.kind = MK_METHOD,
      .name = "insert",
      .doc = "Insert a ProFile image (omit path for a blank in-memory disk)",

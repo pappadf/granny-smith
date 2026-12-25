@@ -105,7 +105,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 |---|---|
 | `machine.floppy.drive[0].insert "<image>"` | Insert a floppy into drive 0 (`[1]` for the second) |
 | `machine.floppy.drive[0].eject` | Eject it |
-| `<bay>.insert "<image>"`, `<bay>.eject` | Put a medium into a bay, or take it out. A bay is a drive's place in the machine, named by its path: `machine.scsi.bus.device[0]` (the SCSI disk at ID 0 on most 68K Macs), `machine.floppy.drive[0]`; `find role=scsi_device` (or `floppy_drive`, `ata_device`, `disk`) lists the bays of the running machine |
+| `<bay>.insert "<image>"`, `<bay>.eject` | Put a medium into a bay, or take it out. A bay is a drive's place in the machine, named by its path: `machine.scsi.bus.device[0]` (the SCSI disk at ID 0 on most 68K Macs), `machine.floppy.drive[0]`; `find role=scsi_device` (or `floppy_drive`, `ata_device`, `disk`) lists the bays of the running machine. A hard disk is not ejected once the machine has started (the Mac may be using it); `<bay>.eject true` pulls it anyway, as pulling its cable would, and the Mac may crash |
 | `machine.attach_hd "<image>" [n]` | Attach a hard disk to the machine's n-th hard-disk position (0 is the startup disk), wherever the model has it |
 | `machine.attach_cdrom "<image>"` | Put a CD into the CD-ROM drive |
 | `machine.ejected` | The writable disks ejected with their writes: inserting the same file again continues it |

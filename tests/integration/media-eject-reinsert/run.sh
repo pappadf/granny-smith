@@ -25,7 +25,9 @@ local d = machine.scsi.bus.device[0]
 assert(d.image.writes > 0, "the guest wrote nothing to its disk")
 d.image.export("$W/\$V-e1.img")
 assert(files.path_compare("$W/\$V-e1.img", "$BASE") ~= -1, "the export equals the base")
-d.eject()
+-- Pulled while the guest runs (decision 8 refuses that without force):
+-- this row is about what such an eject keeps.
+assert(d.eject(true), "the forced eject failed")
 machine.scheduler.run(1000000)
 local ej = machine.ejected
 assert(#ej == 1 and ej[1].kind == "hd", "the ejected disk is not listed")

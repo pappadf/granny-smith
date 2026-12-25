@@ -503,9 +503,21 @@ static const arg_decl_t ata_dev_insert_args[] = {
      .doc = "Host path or storage URI of the image"},
 };
 
+// eject(force): `force` pulls a hard disk the guest may be using, as pulling
+// its cable would (scripts that test exactly that); the UI never passes it.
+static const arg_decl_t ata_dev_eject_args[] = {
+    {.name = "force",
+     .kind = VK_BOOL,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Eject a hard disk even though the machine has started (the guest may crash)",
+     .default_doc = "false: a hard disk is not ejected once the machine has started"},
+};
+
 static DEF_METHOD(ata_dev_method_eject) {
     const image_node_t *n = ata_dev_node(self);
-    const char *busy = ata_node_held(n->dev, n->slot) ? system_hd_eject_refusal() : NULL;
+    const char *busy = !(argc >= 1 && argv[0].kind == VK_BOOL && argv[0].b) && ata_node_held(n->dev, n->slot)
+                           ? system_hd_eject_refusal()
+                           : NULL;
     if (busy)
         return val_err("ata.device[%u].eject: %s", n->slot, busy);
     switch (ata_node_eject(n->dev, n->slot)) {
@@ -560,7 +572,7 @@ static const member_t ata_device_members[] = {
     {.kind = MK_METHOD,
      .name = "eject",
      .doc = "Eject the image (a hard disk comes off the bus; an ATAPI drive stays, empty)",
-     .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = ata_dev_method_eject}},
+     .method = {.args = ata_dev_eject_args, .nargs = 1, .result = VK_BOOL, .fn = ata_dev_method_eject}},
     {.kind = MK_CHILD,
      .name = "image",
      .doc = "The image in this unit (present only when loaded)",
