@@ -492,9 +492,8 @@ static uint64_t sf_madd(const sf_val_t *a, const sf_val_t *c, const sf_val_t *b,
 
     // Normalize the accumulator to MSB at bit 125, then narrow to a
     // 63-bit sig + sticky for round_pack.
-    int msb = 127;
-    while (msb >= 0 && !(acc >> msb))
-        msb--; // acc != 0 here
+    uint64_t acc_hi = (uint64_t)(acc >> 64); // acc != 0 here
+    int msb = acc_hi ? 127 - __builtin_clzll(acc_hi) : 63 - __builtin_clzll((uint64_t)acc);
     exp += msb - 125;
     // Narrow: keep top 63 bits.
     int drop = msb - 62;

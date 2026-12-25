@@ -182,13 +182,15 @@ static inline void ppc_set_cr_bit(ppc_t *p, uint32_t n, uint32_t v) {
     p->cr = v ? (p->cr | m) : (p->cr & ~m);
 }
 
-// mtcrf: expand the 8-bit CRM field mask to 32 bits
+// mtcrf/mtfsf: expand the 8-bit CRM field mask to 32 bits, CRM bit 0
+// (0x80) selecting field 0 (the top nibble).  Spread each bit to the low
+// bit of its nibble, then fill the nibble.
 static inline uint32_t ppc_crm_mask(uint32_t crm) {
-    uint32_t mask = 0;
-    for (int i = 0; i < 8; i++)
-        if (crm & (0x80u >> i))
-            mask |= 0xFu << (28 - 4 * i);
-    return mask;
+    uint32_t x = crm & 0xFFu;
+    x = (x | (x << 12)) & 0x000F000Fu; // bits 4-7 to 16-19
+    x = (x | (x << 6)) & 0x03030303u; // two bits per byte
+    x = (x | (x << 3)) & 0x11111111u; // one bit per nibble
+    return x * 0xFu;
 }
 
 // === Branch condition evaluation (601UM §10, bc/bclr/bcctr) =================
