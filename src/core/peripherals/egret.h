@@ -9,7 +9,7 @@
 // reproducing only the host-visible wire protocol.
 //
 // Egret talks to the host over VIA1's 8-bit shift register, clocked by Egret,
-// plus three port-B handshake pins (Apple names, verbatim from EgretEqu.h):
+// plus three port-B handshake pins (Apple's names):
 //   * xcvrSes (PB3, host input)  — Egret session line, active-LOW: Egret pulls
 //                                  it low while it owns the bus / has bytes to
 //                                  send, raises it high on its last byte.
@@ -24,8 +24,8 @@
 // bytes back (via_input_sr) on the supplied via1 handle.  ADB transactions are
 // delegated to adb.c (adb_iop_transact), and clock/PRAM to rtc.c.
 //
-// Protocol reference: OS/EgretMgr.a (EgretInit / SendEgretCmd / EgretDispatch /
-// ShiftRegIRQ) and OS/I2C/EgretEqu.h in the local Apple source mirror.
+// The host side of the protocol is the Egret Manager's (EgretInit /
+// SendEgretCmd / EgretDispatch / ShiftRegIRQ).
 
 #ifndef EGRET_H
 #define EGRET_H

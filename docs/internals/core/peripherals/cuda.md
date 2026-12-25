@@ -130,8 +130,7 @@ and range-checks the page.
 
 (Reference: [cuda.md](../../../reference/machines/av/cuda.md) §4.6.)
 
-Cuda transactions mask only to **IPL 3**, not 7 (`CudaMgr.a <LW5>`, Radar
-#1059613). A model that assumes atomicity at IPL 7 starves the DMA, DSP and
+Cuda transactions mask only to **IPL 3**, not 7. A model that assumes atomicity at IPL 7 starves the DMA, DSP and
 MIDI interrupts that live above it. Nothing in the emulator masks on Cuda's
 behalf, so this is satisfied by construction — recorded here because it is the
 kind of thing a future "optimization" would break.
@@ -140,8 +139,8 @@ kind of thing a future "optimization" would break.
 
 (Reference: [cuda.md](../../../reference/machines/av/cuda.md) §3.10.)
 
-`$22` (`RdWrIIC`) is the only route to the video-in chips. The wire format is
-`OS/CudaMgr.a`'s: the first parameter byte is the I²C slave address and its
+`$22` (`RdWrIIC`) is the only route to the video-in chips. In the host
+driver's wire format the first parameter byte is the I²C slave address and its
 **bit 0 is the direction** (even = write, odd = read); the remaining header
 bytes are what goes on the I²C wire, which for these parts means the
 subaddress first. Writes get the ordinary 4-byte acknowledgement; reads append

@@ -3,8 +3,7 @@
 
 // egret.c
 // Functional model of the Apple "Egret" companion chip (Macintosh IIsi / LC).
-// See egret.h for the public contract and OS/EgretMgr.a + OS/I2C/EgretEqu.h in
-// the Apple source mirror for the authoritative host-side protocol.
+// See egret.h for the public contract and the host-side protocol.
 //
 // We do not emulate Egret's internal 65C02; we reproduce the byte-level wire
 // protocol the host ROM/OS drives over VIA1's shift register plus the three
@@ -26,7 +25,7 @@
 //     initiation for an unsolicited tick/autopoll); the second byte follows the
 //     host asserting sysSes (PB5 0->1), the rest on each viaFull falling edge.
 //
-// Response packet layout (RespHeader, EgretEqu.h): [attn][pktType][flags][cmd]
+// Response packet layout (RespHeader): [attn][pktType][flags][cmd]
 // then any data bytes.  The host discards the attention byte.
 
 #include "egret.h"
@@ -47,7 +46,7 @@
 
 LOG_CLASS(egret);
 
-// === VIA1 port-B handshake pins (EgretEqu.h) ================================
+// === VIA1 port-B handshake pins =============================================
 
 #define PB_XCVRSES (1u << 3) // PB3 xcvrSes — Egret session (host input, active-low)
 #define PB_VIAFULL (1u << 4) // PB4 viaFull — host "byte serviced" (host output)
@@ -55,7 +54,7 @@ LOG_CLASS(egret);
 
 // Packet types and the ADB response flags are adb_mcu_link.h's (ADB_MCU_*).
 
-// === Pseudo-command codes (EgretEqu.h) ======================================
+// === Pseudo-command codes ====================================================
 
 #define CMD_NOP        0x00 // NopCmd
 #define CMD_APOLL      0x01 // APoll       — start/stop ADB autopoll
@@ -134,8 +133,8 @@ struct egret {
 
     // A response whose ATTENTION byte the host never takes is abandoned
     // after EGRET_SEND_ABANDON_NS.  Named as on the Cuda side, which runs
-    // the same protocol behind the same Apple host driver (EgretMgr.a
-    // serves both), so a future Egret/Cuda consolidation has two watchdogs
+    // the same protocol behind the same Apple host driver (the Egret
+    // Manager serves both), so a future Egret/Cuda consolidation has two watchdogs
     // of one shape to merge rather than two designs to reconcile.
     bool send_timeout_pending;
     // A response the watchdog reaped unclaimed is RE-PRESENTED once the bus

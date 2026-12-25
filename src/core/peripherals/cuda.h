@@ -6,7 +6,8 @@
 // 341S0788) system-management MCU on the AV Quadras — Egret's successor,
 // owning ADB, PRAM/RTC, the one-second tick, and power control.  Modelled
 // functionally (not as an HC05 core) against BOTH sides of the wire:
-//   * host side — OS/CudaMgr.a (SendCudaCmd / CudaShiftRegIRQ / CudaInit)
+//   * host side — the Cuda Manager's protocol (SendCudaCmd / CudaShiftRegIRQ /
+//     CudaInit)
 //   * Cuda side — the firmware disassembly distilled in
 //     docs/internals/core/peripherals/cuda.md (handshake pin map,
 //     the 37-entry pseudo-command dispatch with its 12 REJECTED commands,
@@ -24,7 +25,7 @@
 // TIP polarity (vs sysSes active-high), the sync cycle CudaInit runs
 // (ByteAck asserted while TIP negated), and the trailing "idle acknowledge"
 // byte Cuda clocks after every terminated response — the host spin-waits
-// on it (CudaMgr.a <SM6>).
+// on it.
 
 #ifndef GS_CORE_PERIPHERALS_CUDA_H
 #define GS_CORE_PERIPHERALS_CUDA_H

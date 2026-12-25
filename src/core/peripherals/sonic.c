@@ -4,10 +4,11 @@
 // sonic.c
 // DP83932 SONIC Ethernet controller model — see sonic.h.  Register and
 // descriptor semantics follow the DP83932B datasheet (§3 buffer management,
-// §4 registers) cross-checked against Apple's ROM self-tests
-// (OS/StartMgr/UnivTestEnv/SONIC_BitMarch/CAMDMA/Interrupt/Loopback.c) and
-// the System 7.1 SONIC driver (DeclData/DeclNet/Sonic/SonicEnet.a).
-// Evidence labels: [D] datasheet, [A] Apple source, [I] inferred.
+// §4 registers) cross-checked against what the Quadra ROM's SONIC
+// self-tests (bit march, CAM DMA, interrupt, loopback) and the System 7.1
+// SONIC driver expect of the chip.
+// Evidence labels: [D] datasheet, [A] what Apple's self-tests and driver
+// expect, [I] inferred.
 
 #include "sonic.h"
 #include "checkpoint.h"
@@ -20,7 +21,7 @@
 
 LOG_CLASS(sonic, .role = "ethernet");
 
-// === Register indices (RA5..RA0; datasheet Table 4-1 + SonicEqu.a) [D][A] ===
+// === Register indices (RA5..RA0; datasheet Table 4-1) [D][A] ================
 #define R_CR    0x00 // command
 #define R_DCR   0x01 // data configuration
 #define R_RCR   0x02 // receive control / status
@@ -73,7 +74,7 @@ LOG_CLASS(sonic, .role = "ethernet");
 #define SONIC_REG_COUNT 0x40
 
 // The Quadra SONIC answers the driver's rev-dependent DCR2 setup path
-// (SonicEnet.a <H5> "only the Quadra's need this register set") [A][I].
+// (the driver sets that register only on the Quadras) [A][I].
 #define SONIC_SILICON_REV 4
 
 // === Command register bits (datasheet 4.3.1) [D] ===

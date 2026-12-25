@@ -3,7 +3,7 @@
 
 // adb_mcu_link.h
 // The ADB half Egret and Cuda share: the two Apple system-controller MCUs run
-// the same host protocol (EgretMgr.a drives both), so they build the same
+// the same host protocol (the Egret Manager drives both), so they build the same
 // response header, answer an ADB command packet the same way, and run the
 // same auto-poll -- a Talk R0 on the bus once a device has data, the reply
 // waiting as an unsolicited adbPkt until the link to the host is free.
@@ -23,7 +23,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Packet types (EgretEqu.h / egretequ.a; the same values on both parts).
+// Packet types (the same values on both parts).
 #define ADB_MCU_PKT_ADB    0x00 // adbPkt
 #define ADB_MCU_PKT_PSEUDO 0x01 // pseudoPkt
 #define ADB_MCU_PKT_ERROR  0x02 // errorPkt

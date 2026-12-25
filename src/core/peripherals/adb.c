@@ -76,7 +76,7 @@ LOG_GATE(adb_transceiver); // the discrete VIA-side transceiver's sites
 // Handler $04: the Apple Extended Mouse protocol.  Register 0 grows to four
 // bytes -- buttons 2-5 and delta bits 7-12 in bytes 2 and 3 -- and Register 1
 // holds an 8-byte device record (ID, resolution, class, button count).  The
-// Cursor Device Manager in the 1992-and-later ROMs (CrsrDev.a, CrsrDevReInit)
+// Cursor Device Manager in the 1992-and-later ROMs (CrsrDevReInit)
 // asks every mouse for it, reads Register 1, and decodes the wide deltas in
 // CrsrDevHandleADB, so one report can carry a whole frame's motion.
 #define MOUSE_HANDLER_ID_EXTENDED 0x04
@@ -132,7 +132,7 @@ typedef struct {
     uint8_t address;
     uint8_t handler;
     // Register 3 bit 13, Service Request enable.  Real per-device state, not
-    // a constant: Guide 2e :7810-7812 -- "To disable a device's ability to
+    // a constant: Guide 2e -- "To disable a device's ability to
     // send a Service Request signal, set bit 13 in register 3 to 0 by using a
     // Listen Register 3 command with a Device Handler ID of $00... To enable
     // the Service Request ability, set this bit to 1."  Powers up set
@@ -783,7 +783,7 @@ static void prepare_mouse_reply(adb_t *adb) {
     adb->reply_buf[1] = 0x80 | encode_delta(dx);
     adb->reply_len = 2;
     if (ext) {
-        // Bytes 3-4, the extended format (CrsrDev.a, CrsrDevHandleADB):
+        // Bytes 3-4, the extended format (CrsrDevHandleADB):
         //   b2 y9 y8 y7 b3 x9 x8 x7  /  b4 y12 y11 y10 b5 x12 x11 x10
         // Buttons 2-5 up (1); the delta bits are the two's-complement high
         // bits, all copies of the sign while the delta fits in 7 bits.
@@ -812,7 +812,7 @@ static void prepare_mouse_reply(adb_t *adb) {
         adb->mouse_data_pending = false;
 }
 
-// Populates reply_buf with Register 3 (Guide 2e Table 8-15, :7726-7739):
+// Populates reply_buf with Register 3 (Guide 2e Table 8-15):
 //
 //   15    reserved, must be 0
 //   14    exceptional event, device specific; always 1 if not used
@@ -969,7 +969,7 @@ static void apply_listen_data(adb_t *adb) {
             switch (cmd_byte) {
             case 0x00:
                 // The $00 form is the one the Guide ties bit 13 to
-                // (:7810-7812): "To disable a device's ability to send a
+                // "To disable a device's ability to send a
                 // Service Request signal, set bit 13 in register 3 to 0 by
                 // using a Listen Register 3 command with a Device Handler ID
                 // of $00... To enable the Service Request ability, set this
@@ -982,7 +982,7 @@ static void apply_listen_data(adb_t *adb) {
             case 0xFE:
                 // The collision-safe move.  Bit 13 is DELIBERATELY not taken
                 // from this form.  Nothing in the Guide ties bit 13 to $FE --
-                // :7810-7812 names $00 and only $00 -- and the two readings
+                // the Guide names $00 and only $00 -- and the two readings
                 // are not symmetric in cost: if a host moves a device with
                 // $FE and a bare address in bits 11-8, taking bit 13 from it
                 // would silently switch that device's Service Request off and
@@ -1066,8 +1066,8 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd) {
         // and p.316: "The SendReset command causes all devices on the network
         // to reset to their power-on states."  So $30 and $00 are the same
         // command on the wire, and resetting every device for any $X0 is
-        // correct rather than over-broad.  Apple's own egretequ.a agrees
-        // ("%0000xxxx SendReset (addr field ignored)").
+        // correct rather than over-broad.  The Egret's command encoding
+        // agrees: SendReset is %0000xxxx, the address field ignored.
         //
         // An earlier version of this comment cited Inside Mac V for "$X0
         // reserved for SendReset to addr X"; Table 8-13 contradicts that, and
