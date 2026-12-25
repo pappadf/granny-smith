@@ -401,7 +401,7 @@ page base: one bit per pixel, MSB-first, 16 pixels per fetched word, 45 words (9
 
 | Property | Value |
 |---|---|
-| Pixel depth | 1 bit; 1 = white, 0 = black in the active area [1] §7.3 |
+| Pixel depth | 1 bit; a stored 1 is black, 0 is white — "The last pixel of each page must be a 1 (one) in order that the retrace is black" [1] §4.2.4 p. 4-19 |
 | Bit order | MSB first — leftmost pixel is bit 15 of its word (bit 7 of its byte) [3] RM248.G; [Lisa](lisa.md) §8 |
 | Row stride | 90 bytes (45 words) per line, tightly packed, no per-line padding |
 | Page size | 32,768 bytes; base is 32 KB-aligned, from the latch (§2.2) |
@@ -414,8 +414,8 @@ significant bit of the 32,767th byte displayed" [1] §4.2.4 p. 4-19. [Lisa](lisa
 same rule as "the last displayed byte's least-significant bit must be 1 so retrace shows black."
 The final bits shifted out feed the CRT while the beam is being blanked into retrace; software
 must leave them at the black level. The Boot ROM maintains this on behalf of inverse-video units
-(§4.4). The interaction between this rule and the active-area polarity (1 = white) is not
-resolvable from the primary text — see §6.4.
+(§4.4). The rule is consistent with the stored polarity of the table above: a 1 is black. Where
+the data is inverted before the video amplifier, whose TTL input takes 1 = white [1] §7.3, is §6.4.
 
 Drawing is entirely software's business: the Boot ROM carries a mini-graphics package that
 clears the page, fills rectangles word-at-a-time with 16-bit patterns, and gray-fills the desktop
@@ -663,11 +663,10 @@ the modified clock value itself is §6.6).
    bit (*inferred — unverified*).
 3. **The power-on values** of the Video Address Latch and the VTIR enable latch are undocumented
    (§2.7); nothing depends on them because every released boot rewrites both.
-4. **The retrace-polarity puzzle.** The active-area convention is 1 = white, 0 = black [1] §7.3
-   p. 7-3, yet the retrace-black requirement is a 1 in the last displayed byte [1] §4.2.4 p. 4-19,
-   and the inverse-video units take 0 there [3] RM248.K. Whether the discrepancy is an inversion
-   in the blanking path (the INVID/ serial input of §3.3?), a manual wording error, or a property
-   of the display's blanking level is not resolvable from the primary text.
+4. **Where the inversion happens.** Memory holds 1 = black ([1] §4.2.4 p. 4-19); the manual's
+   §7.3 TTL-input convention (1 = white) describes the video amplifier's input, so the data is
+   inverted somewhere between the shift register and the amplifier — presumably the INVID/ serial
+   input of §3.3 — but the manual does not say where.
 5. **The vertical-retrace interrupt's electrical contract.** The manual names VSIR/ and its
    generation [1] §4.5.3 but not its latch depth or clear input; "held until software
    acknowledges" (§3.5) is established by released software's dependence on it and the observed
