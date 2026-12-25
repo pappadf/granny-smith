@@ -2424,6 +2424,13 @@ static uint32_t afp_cmd_cat_search(afp_req_t *r) {
     // being searched, not both (AFP_21_22 p. 42).
     if ((criteria & (1u << 0)) && file_bm && dir_bm)
         return AFPERR_BitmapErr;
+    // Nor are the fields the two kinds do not share: bit 9 is a directory's
+    // two-byte offspring count but a file's four-byte data-fork length, and
+    // bit 10 is a file's resource-fork length.  A search of both kinds is
+    // limited to the common fields; parsing them with one width mis-reads
+    // every field after.
+    if ((criteria & ((1u << 9) | (1u << 10))) && file_bm && dir_bm)
+        return AFPERR_BitmapErr;
 
     // CatPosition: a zero first word restarts the walk; otherwise it carries
     // the generation the client last saw plus the CNID it stopped at.

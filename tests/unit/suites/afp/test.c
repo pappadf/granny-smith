@@ -1285,6 +1285,12 @@ TEST(cat_search_rejects_criteria_it_cannot_serve) {
     put8(0);
     put8(0);
     ASSERT_EQ_INT((int)ERR_BITMAP, (int)call(OP_CAT_SEARCH));
+    // Bit 9 (data-fork length / offspring count) has a different width for
+    // files and folders: a search of both kinds cannot use it.
+    put_catsearch_header(10, NULL, 0x0040, 0x0040, 0x00000200u);
+    for (int i = 0; i < 12; i++)
+        put8(0);
+    ASSERT_EQ_INT((int)ERR_BITMAP, (int)call(OP_CAT_SEARCH));
     fixture_down();
 }
 
