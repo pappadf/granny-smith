@@ -10,7 +10,7 @@ model is board-independent; the AV supplies a small backend:
 |---|---|---|
 | chip | `src/core/peripherals/new_age.c` | the three-phase host protocol, the Apple-mode command set, the drive command latches (enable, motor, GCR/MFM mode), the sector-level transfer engine, the /CSTIN poller |
 | drive and media | `src/core/peripherals/floppy.c` (`FLOPPY_TYPE_NEW_AGE`) | head position, motor, the disk image, `machine.floppy.*` |
-| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's format and sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 |
+| geometry and rotation | `src/core/peripherals/floppy_gcr.c` (`floppy_geometry.h`) | the medium's sector layout, sector read/write, the revolution time and the header arithmetic — shared with SWIM3 (the format a medium currently carries is kept per drive in `floppy.c`, `floppy_media_set_format`) |
 | board backend | `src/machines/av/new_age.c` | the `$50F2A000` decode, the PSC channel-3 byte movers with terminal count, the PSC-VIA2 bit-5 interrupt |
 
 The hardware is described in the reference page
@@ -153,9 +153,34 @@ from the guest — Put Away, or dragging the disk to the Trash.
   retries before the fix). R still steps and wraps as the table says.
 - **Timing** is scaled where a real value would only slow the emulator: the
   drive mode change answers in 50 ms (800 ms max), the eject in 500 ms
-  (1.5 s max). Motor spin-up (400 ms), step and settle times and the mark
+  (1.5 s max), a step takes 3 ms and the settle 15 ms (the drive's 12 ms
+  track-to-track and 30 ms settle).  Motor spin-up (400 ms) and the mark
   searches are realistic; every driver wait is a TimeDBRA loop several
   times longer than its nominal figure.
+- **Tags.** Write Data and the format commands zero a GCR sector's 12 tag
+  bytes (TB = 0, which the driver never changes); a tag-carrying image keeps
+  no stale tags.  Nothing ever sets TB, so tags never cross the bus.
+- **Drive enables.** A drive whose ENBL_B is not asserted is treated as
+  absent: ST3 reads `$FF`, it is never ready, and Set Motor Control, Set
+  Drive Mode and Eject do not reach it.  Enabling one drive disables the
+  other.  The driver always enables before it commands, so it never sees
+  this.
+- **ST0 bit 1** is /CSTIN in Apple mode (set when the drive holds no
+  medium), in every ST0, not the standard-mode drive bit.
+- **MSR D0I/D1I** follow the specification's flowchart reading (set for a
+  drive that is not installed); its register text reads the other way.  The
+  driver does not read them.
+- **GCR EOT** is the last sector number, 0-based, as the driver sends it
+  (`11` for a whole zone-0 track); the specification's "8H to CH" range
+  fits neither reading for the 8-sector zone.
+- **Read A Track** is not modelled: it ends with ND and no data.  The chip
+  would read the sectors as they pass (ND only when their order is not
+  sequential); the driver never issues it.
+- **Specify ND** (non-DMA) is not modelled; a guest that sets it is logged
+  and its transfers still use DMA.
+- **DRR after a software reset**: the rest of the byte that resets the chip
+  is taken as the new rate; the specification leaves it open, and the
+  driver rewrites DRR before every rate-dependent command.
 
 ## Testing
 
