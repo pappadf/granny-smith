@@ -240,7 +240,7 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
 | 50 | `log` | emulator | `log.set(class=\|role=\|path=, level=, stdout=, file=, format=, ts=, pc=)`, `log.filter(path)`, `log.levels(all)`, `log.events`, `log.classes`, `log.roles`, `log.epoch` |
 | 60 | `shell` | emulator | `run`, `eval`, `expand`, `script_run`, `vars`, `keywords`, `shell.alias` |
-| 70 | `catalog` | emulator | what the emulator can build or fit: `models`, `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms` |
+| 70 | `catalog` | emulator | what the emulator can build or fit: `models`, `families` (the models grouped by family, oldest first), `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms` |
 | 100 | `appletalk` | network | the simulated network |
 
 Each root child carries its **domain** (`object_set_domain`: machine,

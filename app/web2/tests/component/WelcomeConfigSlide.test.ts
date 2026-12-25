@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
   other: ['iix'] as string[],
   calls: [] as Array<{ path: string; args: unknown }>,
   patch: null as null | ((id: string, t: Record<string, unknown>) => void),
+  families: null as null | Array<{ label: string; models: string[] }>,
 }));
 
 vi.mock('@/bus/emulator', async (importOriginal) => {
@@ -43,6 +44,7 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
         if (t && fake.patch) fake.patch(id, t);
         return t ?? null;
       }
+      if (path === 'catalog.families' && fake.families) return fake.families;
       if (path === 'machine.boot') return true;
       // The booted Plus: one floppy drive and its SCSI CD-ROM drive's bay at
       // ID 3, each an object reference that find answers by role.
@@ -86,6 +88,7 @@ beforeEach(() => {
   fake.other = ['iix'];
   fake.calls = [];
   fake.patch = null;
+  fake.families = null;
   setWelcomeSlide('configuration');
 });
 
@@ -141,6 +144,31 @@ describe('WelcomeConfigSlide: the tree, rendered', () => {
     expect(labels($(c, '#cfg-model'))).toEqual(
       expect.arrayContaining(['Macintosh Plus', 'Macintosh IIci']),
     );
+  });
+
+  // E1-01, E7-06: one flat menu in registry order; now grouped by family,
+  // oldest first in each.
+  it('groups the models by family, in the order the core gives', async () => {
+    fake.other = ['lisa', 'iici', 'iix'];
+    fake.families = [
+      { label: 'Compact Macs', models: ['mac128k', 'plus'] },
+      { label: 'Macintosh II', models: ['iix', 'iici'] },
+      { label: 'Lisa', models: ['lisa'] },
+    ];
+    const { container } = render(WelcomeConfigSlide);
+    await waitFor(() => {
+      const sel = $(container, '#cfg-model');
+      if (!sel || !modelValue(sel, 'lisa')) throw new Error('not ready');
+    });
+    const groups = Array.from(container.querySelectorAll('#cfg-model optgroup')).map((g) => [
+      (g as HTMLOptGroupElement).label,
+      Array.from(g.querySelectorAll('option')).map((o) => o.dataset.model),
+    ]);
+    expect(groups).toEqual([
+      ['Compact Macs', ['plus']],
+      ['Macintosh II', ['iix', 'iici']],
+      ['Lisa', ['lisa']],
+    ]);
   });
 
   it('a slotless machine: options, its screen, two floppies and its SCSI defaults', async () => {

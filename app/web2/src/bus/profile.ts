@@ -299,9 +299,31 @@ function normalise(r: Partial<MachineProfile>): MachineProfile {
   };
 }
 
-// The models the core can build, in its family order (catalog.models);
+// The models the core can build, in its registry order (catalog.models);
 // null when it does not answer with a list.
 export async function catalogModels(): Promise<string[] | null> {
   const order = await gsEval('catalog.models').catch(() => null);
   return Array.isArray(order) ? order.filter((m): m is string => typeof m === 'string') : null;
+}
+
+// A family of models, as the Model menu groups them: its heading and its
+// model ids, oldest first.
+export interface ModelFamily {
+  label: string;
+  models: string[];
+}
+
+// The models grouped by family, families in menu order (catalog.families);
+// null when the core does not answer with a list.
+export async function catalogFamilies(): Promise<ModelFamily[] | null> {
+  const fams = await gsEval('catalog.families').catch(() => null);
+  if (!Array.isArray(fams)) return null;
+  return fams
+    .filter((f): f is { label: unknown; models: unknown } => !!f && typeof f === 'object')
+    .map((f) => ({
+      label: typeof f.label === 'string' ? f.label : '',
+      models: Array.isArray(f.models)
+        ? f.models.filter((m): m is string => typeof m === 'string')
+        : [],
+    }));
 }
