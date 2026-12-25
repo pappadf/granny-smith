@@ -107,7 +107,10 @@ uint32_t afp_meta_rsrc_len(const char *host_path);
 int afp_meta_store(const char *host_path, const afp_meta_t *meta, const uint8_t *rsrc, size_t rsrc_len);
 
 // Read-modify-write helper: load, apply `meta`, keep the existing resource
-// fork.  This is what every FPSet*Parms path uses.
+// fork.  This is what every FPSet*Parms path uses.  When the sidecar already
+// holds exactly the entries `meta` carries, at the same lengths, they are
+// patched in place and the fork is not copied; any other change rewrites
+// the sidecar whole, through a temporary file.
 int afp_meta_update(const char *host_path, const afp_meta_t *meta);
 
 // Streaming variants, so a multi-megabyte resource fork never has to exist in

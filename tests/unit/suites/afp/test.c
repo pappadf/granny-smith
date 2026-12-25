@@ -3941,6 +3941,56 @@ TEST(the_volume_record_migrates_and_keeps_its_creation_date) {
     fixture_down();
 }
 
+// A Finder-Info-only change -- the Finder's sequence after a copy -- patches
+// the sidecar in place: same inode, the fork's bytes untouched (it was
+// copied out to a temporary file and back, twice the fork per call).  A
+// change that adds an entry still rewrites the sidecar whole.
+TEST(a_fixed_size_metadata_change_patches_the_sidecar_in_place) {
+    fixture_up("inplace");
+    write_file("App", "data");
+    char path[512], sc[512];
+    host_path("App", path, sizeof path);
+    host_path("._App", sc, sizeof sc);
+    uint8_t fork[8192];
+    for (size_t i = 0; i < sizeof fork; i++)
+        fork[i] = (uint8_t)(i * 7);
+    afp_meta_t m;
+    memset(&m, 0, sizeof m);
+    m.has_finder = true;
+    memcpy(m.finder, "APPLaaaa", 8);
+    m.has_dates = true;
+    m.create_date = 1000;
+    ASSERT_EQ_INT(0, afp_meta_store(path, &m, fork, sizeof fork));
+    ino_t before = inode_of(sc);
+
+    memcpy(m.finder, "APPLbbbb", 8);
+    m.create_date = 2000;
+    ASSERT_EQ_INT(0, afp_meta_update(path, &m));
+    ASSERT_TRUE(inode_of(sc) == before);
+    afp_meta_t back;
+    ASSERT_TRUE(afp_meta_load(path, &back));
+    ASSERT_EQ_INT(0, memcmp(back.finder, "APPLbbbb", 8));
+    ASSERT_EQ_INT(2000, (int)back.create_date);
+    ASSERT_EQ_INT((int)sizeof fork, (int)back.rsrc_len);
+    FILE *dst = tmpfile();
+    ASSERT_TRUE(dst != NULL);
+    ASSERT_EQ_INT((int)sizeof fork, (int)afp_meta_copy_rsrc(path, dst));
+    rewind(dst);
+    uint8_t got[sizeof fork];
+    ASSERT_EQ_INT((int)sizeof got, (int)fread(got, 1, sizeof got, dst));
+    fclose(dst);
+    ASSERT_EQ_INT(0, memcmp(got, fork, sizeof fork));
+
+    // A comment is a new entry: the whole sidecar is rewritten, fork kept.
+    m.has_comment = true;
+    m.comment_len = 3;
+    memcpy(m.comment, "hey", 4);
+    ASSERT_EQ_INT(0, afp_meta_update(path, &m));
+    ASSERT_TRUE(inode_of(sc) != before);
+    ASSERT_TRUE(afp_meta_load(path, &back) && back.has_comment && back.rsrc_len == sizeof fork);
+    fixture_down();
+}
+
 // --- a rename that cannot be published changes nothing ----------------------------
 
 // The server's new name is published before it is stored: a name another
@@ -4586,6 +4636,7 @@ int main(void) {
     RUN(vol_parms_hold_an_afp20_session_below_1_gb);
     RUN(set_vol_parms_persists_the_backup_date);
     RUN(the_volume_record_migrates_and_keeps_its_creation_date);
+    RUN(a_fixed_size_metadata_change_patches_the_sidecar_in_place);
 
     RUN(set_parms_finds_finder_info_behind_every_preceding_bit);
     RUN(set_parms_round_trips_dates_and_write_through_mtime);
