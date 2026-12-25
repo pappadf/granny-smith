@@ -61,6 +61,13 @@ tests/integration/lib/mac.lua).
 
 ## `machine.board.psc.sound.audioin` — the emulator's first microphone
 
+Read-only state: `listening` (true while the guest has sound input enabled
+— the host microphone is attached only then), `level` and `peak` (RMS and
+peak |sample| of the last second of input, int16 counts; the codec's dither
+floor is about 1), `samples` (frames pulled since power-on); `monitor()`
+logs the input level about once a second (needs `log.set class=av_audio_in
+level=1`).
+
 Host source surface, mirroring `machine.cuda.i2c.digitizer`:
 
 | source | behavior |

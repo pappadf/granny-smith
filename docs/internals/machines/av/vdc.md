@@ -34,7 +34,7 @@ auto-increment on multi-byte writes — plus:
 
 | Status | Value the model returns |
 |---|---|
-| DMSD `$8B` | `STTC` mirrors the programmed `VTRC` bit; a connected source reads `HLCK` = 0, `FIDT` = 1 (60 Hz), `CODE` = 1 (colour) → `$A1`. Nothing plugged in reads `HLCK` = 1 → `$C0`. `HLCK` is what `VDGetCurrentFlags` turns into `digiInSignalLock`. |
+| DMSD `$8B` | `STTC` mirrors the programmed `VTRC` bit; a connected source reads `HLCK` = 0, `FIDT` = 1 (60 Hz), `CODE` = 1 (colour) → `$21`; nothing plugged in reads `HLCK` = 1 → `$40`; `STTC` adds `$80` when `VTRC` is set (`$A1` / `$C0`). `HLCK` is what `VDGetCurrentFlags` turns into `digiInSignalLock`. |
 | VDC `$B9` | `$10 \| OEF<<1 \| SVP` — the version nibble **must** read `%0001` (the only documented value), `OEF` is the field parity just delivered, `SVP` mirrors `VPE`. |
 
 Subaddressed reads *are* served from the register files anyway: the System
@@ -110,6 +110,7 @@ the line when *either* latch is pending, and the two acks are independent:
 | `machine.cuda.i2c.digitizer.source` | `none` (default — nothing plugged in) · `pattern` · `file` · `host` (the platform webcam) |
 | `machine.cuda.i2c.digitizer.connected` | read-only; true when the selected source reports a signal — this is what the DMSD `HLCK` bit answers |
 | `machine.cuda.i2c.digitizer.fields` | read-only; fields the engine has written since power-on |
+| `machine.cuda.i2c.digitizer.capturing` | read-only; true while the guest runs the capture clock — the host camera is attached only then |
 | `machine.cuda.i2c.digitizer.pattern` | select the built-in deterministic test pattern |
 | `machine.cuda.i2c.digitizer.load <path>` | load a 640×480 PNG and select it |
 

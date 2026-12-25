@@ -32,8 +32,10 @@ this, family level.)
   in the tree. The only identity input is a 4-bit strap nibble the ROM reads
   out of YMCA (§2.4 of the family reference): `$F` = Quadra 840AV (Cyclone,
   40 MHz), `$B` = Centris/Quadra 660AV (Tempest, 25 MHz).
-- **Access-triggered ROM overlay.** Out of reset the ROM is readable at
-  `$00000000`; the first access to the ROM aperture drops the overlay, RAM
+- **Access-triggered ROM overlay** (a modelling choice: the hardware
+  trigger is undetermined, [reference av.md](../../../reference/machines/av/av.md) §3.5).  Out of reset the ROM is
+  readable at `$00000000`; the first access to the ROM aperture drops the
+  overlay, RAM
   appears at zero and the aperture becomes direct ROM pages. Unlike GLUE/MDU
   there is no VIA overlay bit, and unlike the MCU family there is no software
   disable **at all** — `YMCA_EPROMmode` is never written and `vOverlay` does
@@ -173,5 +175,5 @@ Singer sound datapath in both directions ([singer.md](singer.md):
 `machine.board.psc.sound` with the golden-WAV capture sink, and `machine.board.psc.sound.audioin`,
 the emulator's first microphone surface).  Video *input* is modelled — the
 digitizer, its capture path and the browser webcam feed are
-[vdc.md](vdc.md); capture is no longer mute: the boot chime and Singer
+[vdc.md](vdc.md).  Sound output is not mute: the boot chime and Singer
 output play through `audio_out`.

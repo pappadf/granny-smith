@@ -81,7 +81,7 @@ after **every** flag/enable write:
   the raster that spin is exactly where the boot hangs.  The enable bit
   (`SonoraSlotIER` bit 6) gates only the interrupt, never the flag.
 
-**DMA flag registers.** `+8`/`+$A` are read-only **combinational** mirrors of
+- **DMA flag registers**: `+8`/`+$A` are read-only **combinational** mirrors of
   the per-engine flag∧enable bits (the sound engine's `+$14014`/`+$14018`
   for `+$A`, the channel control bytes for `+8`); acks go to the engine's
   own register — the ROM never writes the mirrors — and any set mirror
