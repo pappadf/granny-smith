@@ -30,9 +30,9 @@ describe('CreateImageDialog', () => {
     await fireEvent.click(getByText('Create'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     const cp = callTo('files.create')!;
-    expect(cp[1][0]).toMatch(/^\/opfs\/images\/fd\/blank_800K_\d+\.dsk$/);
+    expect(cp[1][0]).toBe('/opfs/images/fd/Untitled 800 KB.dsk');
     expect(cp[1].slice(1)).toEqual(['floppy', '800K']);
-    expect(onCreated).toHaveBeenCalledWith(expect.stringMatching(/^blank_800K_\d+\.dsk$/));
+    expect(onCreated).toHaveBeenCalledWith('Untitled 800 KB.dsk');
   });
 
   it('creates a 1.4 MB floppy when high density is selected', async () => {
@@ -48,7 +48,7 @@ describe('CreateImageDialog', () => {
     await fireEvent.click(getByText('Create'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     const cp = callTo('files.create')!;
-    expect(cp[1][0]).toMatch(/^\/opfs\/images\/fd\/blank_1440K_\d+\.dsk$/);
+    expect(cp[1][0]).toBe('/opfs/images/fd/Untitled 1.4 MB.dsk');
     expect(cp[1].slice(1)).toEqual(['floppy', '1440K']);
   });
 
@@ -97,7 +97,7 @@ describe('CreateImageDialog', () => {
     await fireEvent.click(getByText('Create'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     const cp = callTo('files.create')!;
-    expect(cp[1][0]).toMatch(/^\/opfs\/images\/hd\/blank_38MB_\d+\.dmg$/);
+    expect(cp[1][0]).toBe('/opfs/images/hd/Untitled 38 MB.dmg');
     expect(cp[1].slice(1)).toEqual(['hd', 40061952]);
   });
 
@@ -122,7 +122,7 @@ describe('CreateImageDialog', () => {
     await fireEvent.click(getByText('Create'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     const cp = callTo('files.create')!;
-    expect(cp[1][0]).toMatch(/^\/opfs\/images\/hd\/blank_profile_5MB_\d+\.image$/);
+    expect(cp[1][0]).toBe('/opfs/images/hd/Untitled 5 MB.image');
     expect(cp[1].slice(1)).toEqual(['profile', 4980736]);
   });
 
@@ -163,5 +163,62 @@ describe('CreateImageDialog', () => {
     });
     await fireEvent.click(getByText('Create'));
     await waitFor(() => expect(container.textContent).toContain('quota exceeded'));
+  });
+
+  // Decision 28: the dialog asks for a name, prefilled with a readable
+  // default that follows the size until the user types one; the stored file
+  // takes it, unique in its folder.
+  it('names the disk with an editable default that follows the size', async () => {
+    gsEvalMock.mockImplementation(async (p: string) => (p === 'files.create' ? true : null));
+    const onCreated = vi.fn();
+    const { getByText, getByLabelText, container } = render(CreateImageDialog, {
+      open: true,
+      kind: 'hd',
+      disks: scsiDisks,
+      onClose: () => {},
+      onCreated,
+    });
+    const name = getByLabelText('Name') as HTMLInputElement;
+    expect(name.value).toBe('Untitled 20 MB');
+    await fireEvent.click(container.querySelector('input[value="1"]') as HTMLElement);
+    expect(name.value).toBe('Untitled 38 MB');
+    // A typed name stays when the size changes; a typed extension is not doubled.
+    await fireEvent.input(name, { target: { value: 'Work Disk.dmg' } });
+    await fireEvent.click(container.querySelector('input[value="0"]') as HTMLElement);
+    expect(name.value).toBe('Work Disk.dmg');
+    await fireEvent.click(getByText('Create'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('Work Disk.dmg'));
+    expect(callTo('files.create')![1]).toEqual(['/opfs/images/hd/Work Disk.dmg', 'hd', 21411840]);
+  });
+
+  it('makes the name unique in its folder, the Finder way', async () => {
+    gsEvalMock.mockImplementation(async (p: string, a?: unknown[]) => {
+      if (p === 'files.create') return true;
+      // "Untitled 800 KB.dsk" is taken already
+      if (p === 'files.path_exists') return a?.[0] === '/opfs/images/fd/Untitled 800 KB.dsk';
+      return null;
+    });
+    const onCreated = vi.fn();
+    const { getByText } = render(CreateImageDialog, {
+      open: true,
+      kind: 'fd',
+      onClose: () => {},
+      onCreated,
+    });
+    await fireEvent.click(getByText('Create'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('Untitled 800 KB 2.dsk'));
+    expect(callTo('files.create')![1][0]).toBe('/opfs/images/fd/Untitled 800 KB 2.dsk');
+  });
+
+  it('refuses a name with a slash', async () => {
+    const { getByText, getByLabelText, container } = render(CreateImageDialog, {
+      open: true,
+      kind: 'fd',
+      onClose: () => {},
+      onCreated: () => {},
+    });
+    await fireEvent.input(getByLabelText('Name'), { target: { value: 'a/b' } });
+    expect(container.textContent).toContain('cannot contain slashes');
+    expect((getByText('Create').closest('button') as HTMLButtonElement).disabled).toBe(true);
   });
 });

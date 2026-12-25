@@ -27,7 +27,13 @@ The user-visible path grammar:
   namespace. `cat foo.img` still dumps raw bytes (`vfs_resolve`); `ls foo.img`
   descends (`vfs_resolve_descend`). The same rule holds for `foo.zip`.
 - Inside a disk image: `partitionN/…`, with a synthetic `partition1` for a
-  bare volume.
+  bare volume.  The disk's listing names only the partitions whose file
+  system opens (`ns_disk.c`, `disk_list`): the map, drivers, free space and
+  anything else we do not read (A/UX swap, a Linux volume) are left out --
+  in the Terminal's `files.ls` as in the Filesystem tab, the one listing
+  both use -- though `partitionN` keeps the map's number and a path to a
+  hidden one still answers (listing it fails `-ENOTDIR`).  `files.partmap`
+  and `files.identify` report the whole map.
 - Inside an archive: the member tree directly.
 - Any file with a resource fork or Finder info has the synthetic leaves
   `…/file/rsrc` (a directory of resource types, with `_raw` for the whole

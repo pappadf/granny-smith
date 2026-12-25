@@ -24,7 +24,7 @@ LOG_USE_CLASS(nubus_declrom);
 static const struct {
     const uint8_t *bytes;
     size_t size;
-} s_frags[4][3] = {
+} s_frags[GSVROM_PERSONALITIES][3] = {
     [GSVROM_JMFB] = {{gsvrom_frag_jmfb_init, sizeof(gsvrom_frag_jmfb_init)},
                      {gsvrom_frag_jmfb_drvr, sizeof(gsvrom_frag_jmfb_drvr)},
                      {NULL, 0}                                                 },
@@ -37,10 +37,13 @@ static const struct {
     [GSVROM_SE30] = {{gsvrom_frag_se30_init, sizeof(gsvrom_frag_se30_init)},
                      {gsvrom_frag_se30_drvr, sizeof(gsvrom_frag_se30_drvr)},
                      {NULL, 0}                                                 },
+    [GSVROM_TOBY] = {{gsvrom_frag_toby_init, sizeof(gsvrom_frag_toby_init)},
+                     {gsvrom_frag_toby_drvr, sizeof(gsvrom_frag_toby_drvr)},
+                     {NULL, 0}                                                 },
 };
 
 const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t *out_size) {
-    if ((size_t)p >= 4 || (size_t)k >= 3)
+    if ((size_t)p >= GSVROM_PERSONALITIES || (size_t)k >= 3)
         return NULL;
     if (out_size)
         *out_size = s_frags[p][k].size;
@@ -82,14 +85,20 @@ static const char gc_rev_level[] = "MDC 8\xA5"
                                    "24 GC 1.1";
 
 #define SE30_FB_OFFSET 0x8040u // primary buffer offset (vpBaseOffset)
+// The Macintosh II Video Card: the page base Apple's ROM declares
+// (vpBaseOffset $20), and the TFB's 1024-pixel line at every depth
+#define TOBY_FB_OFFSET   0x20u
+#define TOBY_LINE_PIXELS 1024u
 
-static const gsvrom_traits_t s_traits[4] = {
+static const gsvrom_traits_t s_traits[GSVROM_PERSONALITIES] = {
     [GSVROM_JMFB] = {"GS Generic Display (8*24)",    0x0027, "1.0",        "Display_Video_Apple_MDC",    0x0019, 0,     0xA00,          1},
     [GSVROM_BOOGIE] = {"GS Generic Display (24AC)",    0x05FA, "1.0",        "Display_Video_Apple_Boogie", 0x002B, 0,     0,              1},
     [GSVROM_MDCGC] = {"GS Generic Display (8*24 GC)", 0x002C, gc_rev_level, "Display_Video_Apple_MDCGC",  0x001D, 0xA00,
                      0,                                                                                                                 1},
     [GSVROM_SE30] = {"GS Generic Display (SE/30)",   0x000C, "1.0",        "Display_Video_Apple_SE30",   0x0009, 0,     SE30_FB_OFFSET,
                      2                                                                                                                   },
+    [GSVROM_TOBY] = {"GS Generic Display (Mac II)",  0x0005, "1.0",        "Display_Video_Apple_TFB",    0x0001, 0,     TOBY_FB_OFFSET,
+                     1                                                                                                                   },
 };
 
 // GC address-space constants (ops_mdcgc.s equivalents).
@@ -102,7 +111,9 @@ static const gsvrom_traits_t s_traits[4] = {
 static declrom_vidmode_t make_mode(gsvrom_personality_t p, const nubus_monitor_t *m, int bpp) {
     declrom_vidmode_t v = {
         .base_offset = s_traits[p].fb_offset,
-        .row_bytes = (p == GSVROM_MDCGC) ? GC_ROW_BYTES : (uint16_t)(m->width * (uint32_t)bpp / 8),
+        .row_bytes = (p == GSVROM_MDCGC)  ? GC_ROW_BYTES
+                     : (p == GSVROM_TOBY) ? (uint16_t)(TOBY_LINE_PIXELS * (uint32_t)bpp / 8)
+                                          : (uint16_t)(m->width * (uint32_t)bpp / 8),
         .width = (uint16_t)m->width,
         .height = (uint16_t)m->height,
         .pixel_type = 0, // chunky indexed
@@ -134,12 +145,16 @@ static uint32_t window_length(gsvrom_personality_t p, const nubus_monitor_t *m) 
         return GC_ROW_BYTES * m->height; // fixed-pitch boot window
     case GSVROM_SE30:
         return SE30_FB_OFFSET + (m->width / 8) * m->height; // through FB end
+    case GSVROM_TOBY:
+        return TOBY_FB_OFFSET + TOBY_LINE_PIXELS * m->height; // through the 8 bpp FB end
+    case GSVROM_PERSONALITIES:
+        break;
     }
     return 0;
 }
 
 declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t *monitors) {
-    if ((size_t)p >= 4 || !monitors)
+    if ((size_t)p >= GSVROM_PERSONALITIES || !monitors)
         return NULL;
     const gsvrom_traits_t *t = &s_traits[p];
     declrom_builder_t *b = declrom_builder_new(0x8000);
@@ -179,8 +194,9 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             // Without it a 32-bit-mode System builds the screen's GDevice
             // without ext32Device, and 7.1's Finder on it hits memory-full
             // system errors (SysError 25) over and over and never draws
-            // its desktop (S1018-19).
-            .flags = (uint16_t)(p == GSVROM_SE30 ? 2 : 2 | 4),
+            // its desktop (S1018-19).  The Macintosh II Video Card's ROM
+            // (1987) declares no flags, so the default, fOpenAtStart.
+            .flags = (uint16_t)(p == GSVROM_SE30 || p == GSVROM_TOBY ? 2 : 2 | 4),
             .use_major = false,
             .base = t->fb_minor,
             .length = window_length(p, m),

@@ -120,8 +120,11 @@ local function phase1_hand_off()
     -- The drive arrives with the map pdm-mklinux-disk wrote and nothing else.
     -- Read BEFORE the attach — the VFS will not open an image the running
     -- machine holds.
-    local parts = files.list(drive)
-    assert(#parts == 8, F"the published drive has ${#parts} partitions, want 8")
+    -- (A listing names only the partitions it can read -- not the map, the
+    -- driver or the Linux ones -- but every map entry is a path: 8 of them.)
+    assert(files.path_exists(F"${drive}/partition8") and not gs.truthy(function()
+        return files.path_exists(F"${drive}/partition9")
+    end), "the published drive does not have 8 partitions")
     -- Phase 4 compares the file it edits against the disc's pristine copy, and
     -- by then the disc is in the drive.
     files.cp(tostring(dr3_iso) .. "/partition1/Mac Files/lilo.conf", F"${vars.WORK_DIR}/lilo-pristine.conf")
@@ -393,8 +396,12 @@ local function phase4_publish()
 
     -- The map is untouched — the installer formatted INSIDE the partitions.
     files.partmap(F"${vars.WORK_DIR}/mklinux-single.img")
-    local parts = files.list(F"${vars.WORK_DIR}/mklinux-single.img")
-    assert(#parts == 8, F"the installed drive has ${#parts} partitions, want 8")
+    -- A listing names only the partitions it can read; every map entry is
+    -- a path, so the map's size is the last partitionN that answers.
+    local disk = F"${vars.WORK_DIR}/mklinux-single.img"
+    assert(files.path_exists(F"${disk}/partition8") and not gs.truthy(function()
+        return files.path_exists(F"${disk}/partition9")
+    end), "the installed drive does not have 8 partitions")
 
     -- The two files the boot test depends on, read back from the exported
     -- volume rather than trusted from a golden of the editor.  Byte-compared

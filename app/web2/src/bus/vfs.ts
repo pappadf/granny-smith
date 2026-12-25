@@ -117,6 +117,13 @@ export async function pathExists(path: string): Promise<boolean> {
   return (await gsEval('files.path_exists', [path])) === true;
 }
 
+// Make the folder `path` through the core (files.mkdir, on the worker, so
+// its WasmFS view stays coherent): true, or the core's reason.
+export async function makeDir(path: string): Promise<true | string> {
+  const res = await gsEval('files.mkdir', [path]);
+  return gsOk(res) ? true : gsErrorText(res);
+}
+
 // Remove a file or directory tree through the core (on the worker, so its
 // WasmFS view stays coherent).  By default quiet: true when it is gone,
 // false when the core refused, never throwing -- for best-effort cleanup.

@@ -462,7 +462,14 @@ static const int toby_depths[] = {1, 2, 4, 8, 0};
 // The one monitor the card drives: Apple's 13" RGB (640 x 480, 66.7 Hz).
 // The card has no sense lines; the code is the 13" RGB's for the catalogue.
 static const nubus_monitor_t toby_monitors[] = {
-    {.id = "13in_rgb", .monitor = "13in_rgb", .width = 640, .height = 480, .depths = toby_depths, .sense_code = 0x6},
+    {.id = "13in_rgb",
+     .monitor = "13in_rgb",
+     .width = 640,
+     .height = 480,
+     .depths = toby_depths,
+     .sense_code = 0x6,
+     // sRsrcVideo8, Apple's spID (and the substitute's)
+     .srsrc_sister = 0x80},
     {0},
 };
 
@@ -486,9 +493,13 @@ const nubus_card_kind_t mac_ii_video_card_kind = {
     .display_name = "Macintosh II Video Card",
     .attach = CARD_ATTACH_NUBUS,
     .requires_vrom = true,
-    .substitute = false,
+    // The substitute (the GS vROM's TFB personality, vrom68k/ops_toby.s)
+    // drives the same monitor, and keeps Apple's BoardID and sRsrcVideo8,
+    // so one startup record serves both ROMs.
+    .substitute = true,
     .monitors = toby_monitors,
     .declrom_bus_size = TOBY_DECLROM_BUS_SIZE,
+    .gsvrom = GSVROM_TOBY,
     .ops = &mac_ii_video_card_ops,
     .startup_record = toby_startup_record,
 };

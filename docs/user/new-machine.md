@@ -92,7 +92,10 @@ Each drive has a menu:
   drive does not have.
 - **Load image...** — pick a floppy image from your computer; it is stored
   and selected.
-- **Create blank image...** — a new, empty 800K or 1.4 MB floppy.
+- **Create blank image...** — a new, empty 800K or 1.4 MB floppy. The
+  dialog asks for its name, filled in as **Untitled 800 KB** or
+  **Untitled 1.4 MB**; a name already taken gets a number (**Untitled
+  800 KB 2**).
 
 Where the model allows a second drive, its type menu offers **None** or
 the drive type (for example **SuperDrive (1.4 MB)**, or an **800K drive**
@@ -107,7 +110,10 @@ on the Plus).
    and **Create blank image...**. A blank hard disk is made at the size of
    a real Apple drive (from 20 MB, HD20SC, up to 1 GB, HD1000SC) and is
    unformatted, like a new drive: initialise it from the installer or with
-   Apple HD SC Setup / Drive Setup.
+   Apple HD SC Setup / Drive Setup. The dialog's **Name** is filled in from
+   the size (**Untitled 20 MB**) and can be changed before **Create**; it
+   becomes the image's file name, with a number added if the name is
+   taken.
 
    ![Creating a blank hard disk](images/create-blank.png)
 

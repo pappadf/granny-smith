@@ -22,5 +22,8 @@
 	.ifdef	PERSONALITY_SE30
 	.include "ops_se30.s"
 	.endif
+	.ifdef	PERSONALITY_TOBY
+	.include "ops_toby.s"
+	.endif
 
 	.include "gsvrom_init.s"

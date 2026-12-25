@@ -75,6 +75,11 @@ it with `speed=` ([URL parameters](url-parameters.md) §4).
   open" is shown while you drag.
 - The Home screen and the New Machine dialog appear here when no machine
   is running.
+- A machine with no screen at all (one configured with no display card,
+  or whose card could not be fitted, for example a PCI graphics card whose
+  ROM you have not loaded) shows **No display** here, with the reason
+  when there is one. The machine still runs; clicking there does not take
+  the mouse.
 
 ## 4. Status bar
 

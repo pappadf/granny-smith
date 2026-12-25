@@ -12,6 +12,9 @@
 #   macii-v1-608-fd    Macintosh II (v1 ROM), the same disk: the v1 ROM scans
 #                      the slots through their 24-bit windows
 #   macii-71-hd        Macintosh II (v2 ROM), 7.1 off SCSI
+#   macii-generic-71-hd     the same on the card's generic declaration ROM
+#                           (what a link boot without the .vrom runs)
+#   macii-v1-generic-608-fd the v1 ROM's 6.0.8 floppy boot on the generic ROM
 #   maciipmmu-71-hd    the MC68851 in place of the AMU, 7.1 off SCSI
 #   maciifdhd-71-fd    Macintosh II FDHD, 7.1 off the 1.4 MB Disk Tools (SWIM)
 #   maciifdhd-608-hd   Macintosh II FDHD, 6.0.8 off SCSI
