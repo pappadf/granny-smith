@@ -140,6 +140,24 @@ void card_entry_set_monitor(slot_opts_t *e, const nubus_monitor_t *row) {
     e->sense = row ? row->sense_code : MACHINE_SENSE_NONE;
 }
 
+uint8_t card_monitor_sense_read(uint8_t primary, uint8_t ext, uint8_t driven) {
+    uint8_t ext01 = (ext >> 4) & 3u; // line 2 driven: (line 1, line 0)
+    uint8_t ext02 = (ext >> 2) & 3u; // line 1 driven: (line 2, line 0)
+    uint8_t ext12 = ext & 3u; // line 0 driven: (line 2, line 1)
+    switch (driven & 7u) {
+    case 0:
+        return primary & 7u;
+    case 1:
+        return (uint8_t)((((ext12 >> 1) & 1u) << 2) | ((ext12 & 1u) << 1));
+    case 2:
+        return (uint8_t)((((ext02 >> 1) & 1u) << 2) | (ext02 & 1u));
+    case 4:
+        return ext01;
+    default:
+        return 7u;
+    }
+}
+
 uint8_t card_monitor_ext_sense(const nubus_monitor_t *row) {
     if (!row)
         return 0x3Fu; // no cable: every line floats high in every configuration
