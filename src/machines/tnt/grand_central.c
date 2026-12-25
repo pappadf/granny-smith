@@ -904,6 +904,15 @@ static uint32_t gc_access32(tnt_gc_t *gc, uint32_t offset, bool peek) {
     // without a TNT ladder run to prove it would be a blind change.
     if (gc->desc->has_gbus && (offset & 0x1F000u) == OFF_NVDATA)
         return (uint32_t)nvram_read(gc, offset - OFF_NVDATA) << 24;
+    // GBUS device 3 answers a longword through the byte lanes its 16-bit
+    // path uses: the halfword registers on lanes 0-1, the byte ports on 0.
+    if (gc->desc->has_gbus && (offset & 0x1F000u) == OFF_LCDGB) {
+        uint32_t off = offset - OFF_LCDGB;
+        uint32_t v = (uint32_t)tnt_lcd_read8(gc->lcd, off) << 24;
+        if (off & 0x20u)
+            v |= (uint32_t)tnt_lcd_read8(gc->lcd, off + 1) << 16;
+        return v;
+    }
     LOG(1, "long read of unwired island offset +$%05X", offset);
     return 0;
 }
@@ -934,6 +943,13 @@ void tnt_gc_write32(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
         // POST selects the NVRAM bank with a 32-bit stwbrx of the bank
         // number (the shipping ROM's logging helper does exactly this).
         gc->nvram_bank = (uint8_t)TNT_LE32(value);
+        return;
+    }
+    if (gc->desc->has_gbus && (offset & 0x1F000u) == OFF_LCDGB) {
+        uint32_t off = offset - OFF_LCDGB; // the same lanes as the read
+        tnt_lcd_write8(gc->lcd, off, (uint8_t)(value >> 24));
+        if (off & 0x20u)
+            tnt_lcd_write8(gc->lcd, off + 1, (uint8_t)(value >> 16));
         return;
     }
     LOG(1, "long write of unwired island offset +$%05X = $%08X", offset, value);

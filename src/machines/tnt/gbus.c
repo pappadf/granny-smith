@@ -141,26 +141,33 @@ static void eprom_doorbell(tnt_gbus_t *g) {
 // Island dispatch
 // ============================================================
 
-// A byte read; any Ethernet PROM access rings the MP doorbell except an
+// The Ethernet PROM cell an access reaches, for every access width: cells
+// on $10 centres, so anything off-centre (or past the sixteenth cell) lands
+// on no cell and reads $FF.  Any access rings the MP doorbell except an
 // inspection's (`peek`).
+static uint8_t eprom_cell(tnt_gbus_t *g, uint32_t offset, bool peek) {
+    if (!peek)
+        eprom_doorbell(g);
+    uint32_t cell = (offset & 0xFFFu) >> 4;
+    if ((offset & 0xFu) != 0 || cell >= ANS_EPROM_CELLS) {
+        if (!peek)
+            LOG(1, "Ethernet PROM read off-centre +$%05X", offset);
+        return 0xFF;
+    }
+    LOG(4, "Ethernet PROM cell %u -> $%02X", cell, g->eprom[cell]);
+    return g->eprom[cell];
+}
+
+// A byte read.
 static uint8_t gbus_read8(tnt_gbus_t *g, uint32_t offset, bool peek) {
     switch (offset & 0x1F000u) {
-    case ANS_OFF_EPROM: {
-        if (!peek)
-            eprom_doorbell(g);
-        // Cells on $10 centres; anything off-centre lands on no cell.
-        if ((offset & 0xFu) != 0 || ((offset & 0xFFFu) >> 4) >= ANS_EPROM_CELLS) {
-            LOG(1, "Ethernet PROM read off-centre +$%05X", offset);
-            return 0xFF;
-        }
-        uint8_t v = g->eprom[(offset & 0xFFu) >> 4];
-        LOG(4, "Ethernet PROM cell %u -> $%02X", (offset & 0xFFu) >> 4, v);
-        return v;
-    }
+    case ANS_OFF_EPROM:
+        return eprom_cell(g, offset, peek);
     case ANS_OFF_BREG2: {
-        // Byte j of the little-endian halfword (the ROM reads +0 and +1).
-        uint8_t b = (uint8_t)(breg2_value(g) >> (8 * (offset & 1u)));
-        LOG(4, "Board Register 2 byte read +%u -> $%02X", offset & 1u, b);
+        // Byte j of the little-endian register (the ROM reads +0 and +1;
+        // +2/+3 read 0, as the longword's upper lanes do).
+        uint8_t b = (uint8_t)((uint32_t)breg2_value(g) >> (8 * (offset & 3u)));
+        LOG(4, "Board Register 2 byte read +%u -> $%02X", offset & 3u, b);
         return b;
     }
     default:
@@ -203,16 +210,10 @@ static uint32_t gbus_read32(tnt_gbus_t *g, uint32_t offset, bool peek) {
     case ANS_OFF_BREG2:
         LOG(4, "Board Register 2 read -> $%04X", breg2_value(g));
         return TNT_LE32(breg2_value(g));
-    case ANS_OFF_EPROM: {
+    case ANS_OFF_EPROM:
         // A byte-wide cell answering a longword cycle drives lane 0 only,
         // which on this big-endian bus is the MOST significant byte.
-        if (!peek)
-            eprom_doorbell(g);
-        uint32_t cell = (offset & 0xFFu) >> 4;
-        if (!g || (offset & 0xFu) != 0 || cell >= ANS_EPROM_CELLS)
-            return 0;
-        return (uint32_t)g->eprom[cell] << 24;
-    }
+        return (uint32_t)eprom_cell(g, offset, peek) << 24;
     default:
         LOG(1, "long read of unwired GBUS offset +$%05X", offset);
         return 0;
