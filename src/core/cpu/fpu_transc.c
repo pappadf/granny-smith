@@ -2,10 +2,14 @@
 // Copyright (c) pappadf
 
 // fpu_transc.c
-// Motorola 68882 FPU transcendental functions. An attempt to implement the
-// exact algorithms from the Motorola FPSP (Floating Point Software Package),
-// but in this case using the soft-float unpacked arithmetic from fpu.c.
-// This should in theory (hopefully) produce bit-identical results to the 68882 hardware.
+// FPU transcendental functions: the algorithms of the Motorola FPSP (the
+// 68040's Floating Point Software Package), step for step, on the soft-float
+// unpacked arithmetic from fpu.c.  The results are FPSP-equivalent, within
+// its error bounds; a 68881/68882 computes these in microcode with other
+// algorithms, so they are not bit-identical to that hardware (881UM: its
+// FTENTOX #1 is not exactly 10.0; this file's is).  One exception to the
+// FPSP port: FTAN divides the sine and cosine polynomials of one shared
+// reduction instead of the FPSP's rational approximation.
 
 #include "fpu.h"
 
