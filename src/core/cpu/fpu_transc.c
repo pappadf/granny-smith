@@ -385,17 +385,11 @@ fpu_unpacked_t fpu_op_logn(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         result = lognear1_poly(fpu, fp1);
     } else {
         // ---- LOGMAIN path ----
-        // K = biased_exp - 0x3FFF + adjk
-        // For normals: adjk = 0. For denormals: FPSP uses biased_exp=0,
-        // and fpu_unpack already normalized the mantissa and adjusted exponent.
-        // K(FPSP) = biased_exp - 16383 + adjk. With our unpacked exponent:
-        //   normals:  k = src.exponent  (same as biased - 16383)
-        //   denormals: k = src.exponent - 1  (FPSP uses 0-16383, not 1-16383)
-        int32_t k;
-        if (biased_exp == 0)
-            k = src.exponent - 1; // FPSP convention for denormals
-        else
-            k = src.exponent;
+        // K = biased_exp - 0x3FFF + adjk, where adjk is minus the shift that
+        // normalises a denormal. fpu_unpack already gives an exponent-field-0
+        // operand the exponent -16383 and normalises its mantissa, so K is the
+        // unpacked exponent for normals and denormals alike.
+        int32_t k = src.exponent;
 
         // Y = mantissa with exponent = 0 (biased 0x3FFF → unbiased 0)
         fpu_unpacked_t y = {false, 0, src.mantissa_hi, src.mantissa_lo};
@@ -468,8 +462,10 @@ static const uint32_t INV_L2_DATA[3] = {0x3FFF0000, 0xB8AA3B29, 0x5C17F0BC};
 fpu_unpacked_t fpu_op_log2(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t raw) {
     // Power-of-2 shortcut: if mantissa is exactly 0x8000000000000000 and
     // biased exponent is normal, return (biased_exp - 16383) as integer
+    // (Positive operands only: the log of a negative power of two is an
+    // operand error, which the general path below produces.)
     uint16_t biased_exp = fp80_exp(raw);
-    if (biased_exp != 0 && biased_exp != 0x7FFF && raw.mantissa == 0x8000000000000000ULL) {
+    if (!fp80_sign(raw) && biased_exp != 0 && biased_exp != 0x7FFF && raw.mantissa == 0x8000000000000000ULL) {
         int32_t k = (int32_t)biased_exp - 0x3FFF;
         fpu_unpacked_t result;
         if (k == 0) {
@@ -2078,9 +2074,11 @@ static trig_reduced_t trig_reduce_general(fpu_state_t *fpu, fpu_unpacked_t x) {
         // FP2 = FP0 * 2^(-L) * (2/π)
         fpu_unpacked_t fp2 = fpu_round_to_64(fpu_op_mul(fpu, fp0, inv_twopi));
 
-        // Round FP2 to integer using sign(X)*2^63 trick
-        // This matches the FPSP behavior exactly
-        uint32_t twoto63_val = x.sign ? 0xDF000000 : 0x5F000000;
+        // Round FP2 to integer by adding and subtracting sign(INARG)*2^63,
+        // where INARG is this iteration's running remainder (FP0), not the
+        // original argument: from the second iteration on their signs differ,
+        // and the wrong sign leaves N a multiple of 1/2 instead of an integer.
+        uint32_t twoto63_val = fp0.sign ? 0xDF000000 : 0x5F000000;
         fpu_unpacked_t twoto63 = fpsp_sgl(twoto63_val);
         fp2 = fpu_round_to_64(fpu_op_add(fpu, fp2, twoto63)); // round fractional
         fp2 = fpu_round_to_64(fpu_op_sub(fpu, fp2, twoto63)); // N as float
