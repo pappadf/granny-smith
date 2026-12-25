@@ -40,7 +40,7 @@ const mac_global_info_t mac_global_vars[] = {
     {"CPUFlag",            0x012F, 1,   "CPU type identifier"                                        },
     {"ApplLimit",          0x0130, 4,   "Application heap limit address"                             },
     {"SonyVars",           0x0134, 4,   "Variables for .SONY driver"                                 },
-    {"PWMValue",           0x0138, 4,   "Current PWM value"                                          },
+    {"PWMValue",           0x0138, 2,   "Current PWM value"                                          },
     {"PollStack",          0x013A, 4,   "SCC poll data start stack location"                         },
     {"PollProc",           0x013E, 4,   "SCC poll data procedure"                                    },
     {"DskErr",             0x0142, 2,   "Last disk routine error code"                               },
@@ -95,13 +95,13 @@ const mac_global_info_t mac_global_vars[] = {
     {"SPMisc2",            0x020B, 1,   "Miscellaneous PRAM byte 2"                                  },
     {"Time",               0x020C, 4,   "Seconds since midnight, Jan 1, 1904"                        },
     {"BootDrive",          0x0210, 2,   "Drive number of the boot drive"                             },
-    {"JShell",             0x0212, 4,   "Journaling shell state"                                     },
+    {"JShell",             0x0212, 2,   "Journaling shell state"                                     },
     {"SFSaveDisk",         0x0214, 2,   "Last vRefNum used by Standard File"                         },
     // KbdVars is the 4-byte keyboard-variable block; HiKeyLast and KbdLast
     // are Inside Macintosh's names for its two words.
     {"HiKeyLast",          0x0216, 2,   "Keyboard variables alias"                                   },
     {"KbdVars",            0x0216, 4,   "Keyboard manager internal variables"                        },
-    {"KbdLast",            0x0218, 2,   "Keyboard variables alias (offset +2)"                       },
+    {"KbdLast",            0x0218, 1,   "Last key code received (byte)"                              },
     {"JKybdTask",          0x021A, 4,   "Pointer to keyboard VBL task"                               },
     {"KbdType",            0x021E, 1,   "Keyboard model number"                                      },
     {"AlarmState",         0x021F, 1,   "Alarm clock status flags"                                   },
@@ -181,7 +181,7 @@ const mac_global_info_t mac_global_vars[] = {
     {"EjectNotify",        0x0338, 4,   "Pointer to disk eject notification proc"                    },
     {"IAZNotify",          0x033C, 4,   "Pointer to world swap notification proc"                    },
     {"FileVars",           0x0340, 184, "File system variables"                                      },
-    {"NxtDB",              0x0342, 4,   "Word used when searching a directory"                       },
+    {"NxtDB",              0x0342, 2,   "Word used when searching a directory"                       },
     {"MaxDB",              0x0344, 2,   "File Manager private"                                       },
     {"FlushOnly",          0x0346, 1,   "Flag used by UnMountVol, FlushVol"                          },
     {"RegRsrc",            0x0347, 1,   "Flag used by File Manager"                                  },
@@ -191,12 +191,12 @@ const mac_global_info_t mac_global_vars[] = {
     {"DrMstrBlk",          0x034C, 2,   "Master directory block in a volume (MFS)"                   },
     {"FCBSPtr",            0x034E, 4,   "Length word of the file-control-block buffer"               },
     {"DefVCBPtr",          0x0352, 4,   "Default volume’s volume control block"                    },
-    {"VCBQHdr",            0x0356, 4,   "Header of the volume-control-block queue"                   },
-    {"FSQHdr",             0x0360, 4,   "Header of the file I/O queue"                               },
+    {"VCBQHdr",            0x0356, 10,  "Header of the volume-control-block queue"                   },
+    {"FSQHdr",             0x0360, 10,  "Header of the file I/O queue"                               },
     {"FSQHead",            0x0362, 4,   "First queued command in File System queue"                  },
     {"FSQTail",            0x0366, 4,   "Last File System queue element"                             },
     {"RgSvArea",           0x036A, 38,  "Register save area used by system"                          },
-    {"HFSFlags",           0x0376, 4,   "Byte of internal HFS flags"                                 },
+    {"HFSFlags",           0x0376, 1,   "Byte of internal HFS flags"                                 },
     {"CurDirStore",        0x0398, 4,   "Saved directory for Standard File"                          },
     {"ErCode",             0x03A2, 2,   "Disk driver async errors"                                   },
     {"Params",             0x03A4, 50,  "Used by the device manager for I/O param blocks"            },
@@ -207,7 +207,8 @@ const mac_global_info_t mac_global_vars[] = {
     {"DskSwtchHook",       0x03EA, 4,   "Hook for disk switch dialog"                                },
     {"ReqstVol",           0x03EE, 4,   "VCB of off-line or external volume"                         },
     {"ToExtFS",            0x03F2, 4,   "Memory of an external File System"                          },
-    {"FSVarEnd",           0x03F6, 4,   "End of File System variables"                               },
+    {"FSFCBLen",           0x03F6, 2,   "Size of a file control block; -1 on 64K ROM"                },
+    {"FSVarEnd",           0x03F6, 0,   "End of File System variables"                               },
     {"DSAlertRect",        0x03F8, 8,   "Rectangle for system error alerts"                          },
     {"JHideCursor",        0x0800, 4,   "Vector used by QuickDraw"                                   },
     {"JShowCursor",        0x0804, 4,   "Vector used by QuickDraw"                                   },
@@ -272,8 +273,10 @@ const mac_global_info_t mac_global_vars[] = {
     {"HiliteMode",         0x0938, 1,   "Color highlighting mode flags"                              },
     {"LoaderPBlock",       0x093A, 10,  "Parameter block for ExitToShell"                            },
     {"PrintVars",          0x0944, 16,  "Print code variables"                                       },
+    {"PrintErr",           0x0944, 2,   "Result code of the last Printing Manager call"              },
     {"ChooserBits",        0x0946, 1,   "Bit 7=0, don’t run; Bit 6=0, gray out AppleTalk"          },
     {"LastPGlobal",        0x0954, 4,   "Last Printing Manager global"                               },
+    {"ScrapSize",          0x0960, 4,   "Size of the desk scrap"                                     },
     {"ScrapInfo",          0x0960, 4,   "Length of the desk scrap"                                   },
     {"ScrapVars",          0x0960, 32,  "Scrap manager variables (region)"                           },
     {"ScrapHandle",        0x0964, 4,   "Handle to the desk scrap"                                   },
@@ -281,18 +284,20 @@ const mac_global_info_t mac_global_vars[] = {
     {"ScrapState",         0x096A, 2,   "State of the desk scrap"                                    },
     {"ScrapName",          0x096C, 4,   "Pointer to the scrap filename"                              },
     {"ScrapTag",           0x0970, 16,  "Name of the scrap file"                                     },
+    {"ROMFont0",           0x0980, 4,   "Handle to the font record of the system font"               },
     {"ScrapEnd",           0x0980, 0,   "End of scrap variables marker"                              },
     {"ApFontID",           0x0984, 2,   "Application font ID—reset from PRAM"                      },
     {"GotStrike",          0x0986, 1,   "Do we have the strike? (Font Manager)"                      },
     {"FMDefaultSize",      0x0987, 1,   "Default size of Font Record"                                },
-    {"CurFMInput",         0x0988, 4,   "Current QuickDraw FMInput Record"                           },
-    {"CurFMSize",          0x098A, 4,   "Current font size [short]"                                  },
+    {"CurFMInput",         0x0988, 16,  "Current QuickDraw FMInput Record"                           },
+    {"CurFMSize",          0x098A, 2,   "Current font size [short]"                                  },
     {"CurFMFace",          0x098C, 1,   "Current font face"                                          },
     {"CurFMNeedBits",      0x098D, 1,   "Does Font Manager need bits?"                               },
-    {"CurFMDevice",        0x098E, 4,   "Current font device [short]"                                },
+    {"CurFMDevice",        0x098E, 2,   "Current font device [short]"                                },
     {"CurFMNumer",         0x0990, 4,   "Current numerator of scale factor [point]"                  },
     {"CurFMDenom",         0x0994, 4,   "Current denominator of scale factor [point]"                },
-    {"FOutRec",            0x0998, 4,   "Font Manager output record"                                 },
+    {"FOutRec",            0x0998, 26,  "Font Manager output record"                                 },
+    {"FOutError",          0x0998, 2,   "Font Manager output record: error code"                     },
     {"FOutFontHandle",     0x099A, 4,   "Font bits"                                                  },
     {"FOutBold",           0x099E, 1,   "Bolding factor"                                             },
     {"FOutItalic",         0x099F, 1,   "Italic factor"                                              },
@@ -325,18 +330,19 @@ const mac_global_info_t mac_global_vars[] = {
     {"Scratch8",           0x09FA, 8,   "8-byte scratch area"                                        },
     {"OneOne",             0x0A02, 4,   "Constant value $00010001"                                   },
     {"MinusOne",           0x0A06, 4,   "Constant value $FFFFFFFF"                                   },
-    {"TopMenuItem",        0x0A0A, 4,   "Used by the Menu Manager to handle scrolling menus"         },
-    {"AtMenuBottom",       0x0A0C, 4,   "Used by the Menu Manager for scrolling menus"               },
-    {"IconBitmap",         0x0A0E, 4,   "Used by PlotIcon [bitmap]"                                  },
+    {"TopMenuItem",        0x0A0A, 2,   "Used by the Menu Manager to handle scrolling menus"         },
+    {"AtMenuBottom",       0x0A0C, 2,   "Used by the Menu Manager for scrolling menus"               },
+    {"IconBitmap",         0x0A0E, 14,  "Used by PlotIcon [bitmap]"                                  },
     {"MenuList",           0x0A1C, 4,   "The current menu list"                                      },
-    {"MBarEnable",         0x0A20, 4,   "If nonzero, menubar belongs to desk accessory"              },
+    {"MBarEnable",         0x0A20, 2,   "If nonzero, menubar belongs to desk accessory"              },
     {"CurDeKind",          0x0A22, 2,   "Window kind of deactivated window"                          },
     {"MenuFlash",          0x0A24, 2,   "Number of times to flash menu when selected"                },
-    {"TheMenu",            0x0A26, 4,   "Menu ID of the currently highlighted menu"                  },
+    {"TheMenu",            0x0A26, 2,   "Menu ID of the currently highlighted menu"                  },
     {"SavedHandle",        0x0A28, 4,   "Saved bits under a menu"                                    },
+    {"MBarHook",           0x0A2C, 4,   "Procedure called before a menu is drawn"                    },
     {"MrMacHook",          0x0A2C, 4,   "Old name for MBarHook"                                      },
     {"MenuHook",           0x0A30, 4,   "Procedure called during tracking of the menu"               },
-    {"DragPattern",        0x0A34, 4,   "Pattern used to drag controls and windows [pattern]"        },
+    {"DragPattern",        0x0A34, 8,   "Pattern used to drag controls and windows [pattern]"        },
     {"DeskPattern",        0x0A3C, 8,   "Pattern used to draw the desktop"                           },
     {"DragFlag",           0x0A44, 2,   "Implicit parameter to drag control"                         },
     {"CurDragAction",      0x0A46, 4,   "Implicit action procedure for DragControl"                  },
@@ -365,10 +371,11 @@ const mac_global_info_t mac_global_vars[] = {
     {"ANumber",            0x0A98, 2,   "ID if last Alert displayed"                                 },
     {"ACount",             0x0A9A, 2,   "Last Alert stage"                                           },
     {"DABeeper",           0x0A9C, 4,   "Current error sound procedure"                              },
+    {"DAStrings",          0x0AA0, 16,  "Handles to ParamText strings [4 handles]"                   },
     {"TEScrapLength",      0x0AB0, 4,   "Length of the TextEdit scrap"                               },
     {"TEScrpLength",       0x0AB0, 4,   "Length of the TextEdit scrap"                               },
     {"TEScrpHandle",       0x0AB4, 4,   "Handle to the TextEdit scrap"                               },
-    {"AppPacks",           0x0AB8, 8,   "Handles to Pack 0 through Pack 7 [8 handles]"               },
+    {"AppPacks",           0x0AB8, 32,  "Handles to Pack 0 through Pack 7 [8 handles]"               },
     {"SysResName",         0x0AD8, 20,  "Name of the System resource file"                           },
     {"SoundGlue",          0x0AE8, 4,   "Used by sound glue on Mac XL"                               },
     {"AppParmHandle",      0x0AEC, 4,   "Handle to Finder information on launch"                     },
@@ -406,17 +413,17 @@ const mac_global_info_t mac_global_vars[] = {
     {"IntlSpec",           0x0BA0, 4,   "Pointer to extra international data"                        },
     {"RMgrPerm",           0x0BA4, 1,   "Permission byte for OpenResFile"                            },
     {"WordRedraw",         0x0BA5, 1,   "Flag for TextEdit RecalDraw"                                },
-    {"SysFontFam",         0x0BA6, 4,   "Font ID for the System font"                                },
-    {"SysFontSize",        0x0BA8, 4,   "Font size for the System font"                              },
+    {"SysFontFam",         0x0BA6, 2,   "Font ID for the System font"                                },
+    {"SysFontSize",        0x0BA8, 2,   "Font size for the System font"                              },
     {"MBarHeight",         0x0BAA, 2,   "Height of the menu bar in pixels"                           },
     {"TESysJust",          0x0BAC, 2,   "TextEdit system justification (L-to-R/R-to-L)"              },
     {"HiHeapMark",         0x0BAE, 4,   "High water mark for heap growth"                            },
     {"SegHiEnable",        0x0BB2, 1,   "Flag to disable MoveHHi in LoadSeg"                         },
-    {"FDevDisable",        0x0BB3, 4,   "$FF to disable device-defined style extra"                  },
+    {"FDevDisable",        0x0BB3, 1,   "$FF to disable device-defined style extra"                  },
     {"CommToolboxGlobals", 0x0BB4, 4,   "Pointer to Communication Toolbox Globals"                   },
-    {"LastFond",           0x0BC2, 4,   "Last font definition record (FOND)"                         },
+    {"LastFOND",           0x0BC2, 4,   "Last font definition record (FOND)"                         },
     {"FondID",             0x0BC6, 2,   "ID of last font definition record (FOND)"                   },
-    {"App2Packs",          0x0BC8, 8,   "Handles to Pack 8 through 15 [8 handles]"                   },
+    {"App2Packs",          0x0BC8, 32,  "Handles to Pack 8 through 15 [8 handles]"                   },
     {"MAErrProc",          0x0BE8, 4,   "MacApp error procedure"                                     },
     {"MASuperTab",         0x0BEC, 4,   "MacApp superclass table"                                    },
     {"FractEnable",        0x0BF4, 1,   "If true enables fractional font widths"                     },
@@ -439,7 +446,7 @@ const mac_global_info_t mac_global_vars[] = {
     {"SEVarBase",          0x0C30, 0,   "Base for SE-specific variables"                             },
     {"MMUFlags",           0x0CB0, 1,   "MMU flags (reserved)"                                       },
     {"MMUType",            0x0CB1, 1,   "Type of Memory Management Unit"                             },
-    {"MMU32bit",           0x0CB2, 1,   "Flag for 32-bit MMU mode"                                   },
+    {"MMU32Bit",           0x0CB2, 1,   "Flag for 32-bit MMU mode"                                   },
     {"MMUFluff",           0x0CB3, 1,   "Unused byte for MMU alignment"                              },
     {"MMUTbl",             0x0CB4, 4,   "Pointer to MMU mapping table"                               },
     {"MMUTblSize",         0x0CB8, 4,   "Size of MMU mapping table"                                  },
@@ -470,8 +477,9 @@ const mac_global_info_t mac_global_vars[] = {
     {"SynListHandle",      0x0D32, 4,   "A handle to a list of synthesized fonts"                    },
     {"LastFore",           0x0D36, 4,   "Last foreground color used"                                 },
     {"LastMode",           0x0D3E, 2,   "Last drawing mode"                                          },
-    {"LastDepth",          0x0D40, 4,   "Word used by Font Manager"                                  },
+    {"LastDepth",          0x0D40, 2,   "Word used by Font Manager"                                  },
     {"SavedHilite",        0x0D43, 4,   "Used for state across Becks QD patches"                     },
+    {"MenuCInfo",          0x0D50, 4,   "Handle to the menu color information table"                 },
     {"ChunkyDepth",        0x0D60, 1,   "Pixel depth for chunky video modes"                         },
     {"CrsrPtr",            0x0D62, 4,   "Pointer to cursor save area"                                },
     {"PortList",           0x0D66, 4,   "Linked list of all GrafPorts"                               },
@@ -516,10 +524,16 @@ static int name_index_cmp(const void *a, const void *b) {
     return c ? c : (ia > ib) - (ia < ib);
 }
 
-// Fill and sort g_name_index at program load
+// Highest address in the table: the reverse lookup's bound
+static uint32_t g_max_address;
+
+// Fill and sort g_name_index, and find the highest address, at program load
 __attribute__((constructor)) static void build_name_index(void) {
-    for (size_t i = 0; i < mac_global_vars_count; i++)
+    for (size_t i = 0; i < mac_global_vars_count; i++) {
         g_name_index[i] = (uint16_t)i;
+        if (mac_global_vars[i].address > g_max_address)
+            g_max_address = mac_global_vars[i].address;
+    }
     qsort(g_name_index, mac_global_vars_count, sizeof(g_name_index[0]), name_index_cmp);
 }
 
@@ -545,10 +559,10 @@ const mac_global_info_t *mac_global_find(const char *name) {
 // the rest of debug_mac.c's emulator-only header chain.  Declared in
 // debug_mac.h (see debug_mac_lookup_global_name).
 const char *debug_mac_lookup_global_name(uint32_t address) {
-    // Mac low-memory globals live in 0..0x800.  Skip the scan outside
-    // that range so an arbitrary 32-bit operand doesn't burn ~471
-    // string compares per disassembled instruction.
-    if (address >= 0x800)
+    // The table runs from $0008 to its highest address (the Toolbox globals
+    // reach past $D00): skip the scan for an operand outside it, so an
+    // arbitrary 32-bit value costs one compare per disassembled operand.
+    if (address > g_max_address)
         return NULL;
     for (size_t i = 0; i < mac_global_vars_count; i++) {
         if (mac_global_vars[i].address == address)
