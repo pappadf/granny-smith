@@ -598,7 +598,7 @@ static int64_t shl64(int64_t v, int k) {
 }
 
 static dsp3210_acc acc_zero(void) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     r.m = 0;
     r.e = 0;
     return r;
@@ -635,7 +635,7 @@ static int64_t mant24_full(uint32_t w) {
 }
 
 dsp3210_acc dsp3210_acc_unpack(uint32_t w) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     if ((w & 0xFFu) == 0)
         return acc_zero(); /* incl. dirty zeros */
     r.m = shl64(mant24_full(w), 8); /* 23 -> 31 fraction bits */
@@ -666,7 +666,7 @@ double dsp3210_acc_double(dsp3210_acc a) {
 }
 
 dsp3210_acc dsp3210_acc_from_double(double v) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int exp;
     double f;
     if (v == 0.0 || !isfinite(v))
@@ -738,7 +738,7 @@ static dsp3210_acc dau_add(dsp3210_acc s, int64_t pm, int pe) {
     if (rm == 0)
         return acc_zero();
     {
-        dsp3210_acc r;
+        dsp3210_acc r = {0};
         r.m = rm >> (SC_MUL - SC_ACC); /* truncate to 24+8 bits */
         r.e = (int16_t)re;
         {
@@ -785,7 +785,7 @@ static dsp3210_acc acc_round(dsp3210_acc a) {
  * predictable" part, and this model leaves the adder's own there so the
  * lane survives (a zero exponent means "zero" everywhere else). */
 static dsp3210_acc acc_int_lane(uint32_t lane, int16_t e) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int64_t v = (int64_t)(int32_t)lane;
     r.m = v + ((v < 0) ? -(INT64_C(1) << SC_ACC) : (INT64_C(1) << SC_ACC));
     r.e = e ? e : (int16_t)(128 + SC_ACC);
@@ -794,7 +794,7 @@ static dsp3210_acc acc_int_lane(uint32_t lane, int16_t e) {
 
 /* exact integer -> float */
 static dsp3210_acc acc_from_i64(int64_t v) {
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int e = 128 + SC_ACC;
     if (v == 0)
         return acc_zero();
@@ -890,7 +890,7 @@ static uint32_t acc_to_ieee(dsp3210_acc a) {
 static dsp3210_acc acc_from_ieee(uint32_t w) {
     unsigned sgn = w >> 31, exp = (w >> 23) & 0xFFu;
     uint32_t frac = w & 0x7FFFFFu;
-    dsp3210_acc r;
+    dsp3210_acc r = {0};
     int e;
     if (exp == 0)
         return acc_zero(); /* zero and denormals */
@@ -1613,7 +1613,7 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
     unsigned ss = bits(w, 23, 23); /* sign of the product term */
     int zw = da_z_is_write(zf);
     da_opnd X, Y;
-    dsp3210_acc adder, res;
+    dsp3210_acc adder = {0}, res = {0};
     int64_t pm;
     int pe, tap;
 

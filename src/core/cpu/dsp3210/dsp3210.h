@@ -147,10 +147,16 @@ struct dsp3210;
 // Every DAU operation is carried out on these integers: the multiplier is
 // an exact 25x25-bit integer multiply, the adder aligns and truncates
 // exactly as the hardware does, and only `round` rounds.
+// The two pad fields are explicit and always zero: accumulators are copied
+// by value into the checkpointed state, and implicit tail padding would
+// carry indeterminate bytes into the saved blob.
 typedef struct {
     int64_t m; // mantissa+guard incl. implicit bit, 31 frac bits
     int16_t e; // biased exponent; 0 means the value is zero
+    int16_t pad16; // always zero (see above)
+    int32_t pad32; // always zero
 } dsp3210_acc;
+_Static_assert(sizeof(dsp3210_acc) == 16, "dsp3210_acc must have no implicit padding");
 
 // Accumulator <-> host double, for tests and diagnostics only.
 double dsp3210_acc_double(dsp3210_acc a);
@@ -218,6 +224,7 @@ typedef struct dsp3210 {
     struct {
         uint32_t addr, old;
         uint8_t size;
+        uint8_t pad[7]; // always zero: no indeterminate bytes in the saved blob
         uint64_t ic;
     } da_wr[4];
     uint32_t da_wr_n;
