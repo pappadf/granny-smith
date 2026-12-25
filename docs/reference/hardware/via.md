@@ -486,7 +486,6 @@ The VIA supports automatic handshaking for data transfers between the processor 
 - Reading or writing the SR triggers the operation (if SR flag is set in IFR).
 - The SR counter is reset and 8 bits are shifted onto CB2 with 8 shift pulses on CB1.
 - After 8 shifts, the SR interrupt flag is set and CB2 remains at the last data level.
-- **This is the mode typically used by the Macintosh Plus keyboard interface.**
 
 #### Mode 6 - Shift Out Under Φ2 Control
 
@@ -502,12 +501,15 @@ The VIA supports automatic handshaking for data transfers between the processor 
 
 ### Timing - Critical for Emulation
 
-**Mode 5 (Shift Out Under T2) - Used by Macintosh Keyboard:**
+**The Macintosh keyboard interface: Mode 7 out, Mode 3 in.** The keyboard
+supplies the clock on CB1. To send a command the ROM selects Mode 7 (shift
+out under external clock) and writes the byte to the SR; to receive the reply
+it selects Mode 3 (shift in under external clock).
 
 1. When the processor **writes to the SR**, the byte is placed in the shift register.
-2. Shifting begins immediately (or on the next T2 timeout if the SR flag is set).
+2. Shifting proceeds on the keyboard's CB1 clock pulses.
 3. **The SR interrupt flag (IFR bit 2) is NOT set immediately.**
-4. The flag is set after **8 VIA clock cycles** (~10.2 µs at 783.336 kHz) when the 8-bit shift operation completes.
+4. The flag is set after the **eighth CB1 clock pulse**, when the 8-bit shift operation completes.
 
 **Why this matters:**
 - The Macintosh OS uses the SR interrupt to know when it's safe to switch the VIA from output mode to input mode to receive the keyboard's response.
@@ -657,7 +659,7 @@ The VIA includes an 8-bit Shift Register for serial communication, which the Mac
 * **Operation**: The SR is configured to receive key transition codes from the keyboard. An interrupt can be generated after 8 bits have been shifted. Reading or writing the Shift Register at vBase+vSR initiates the transfer.
 * **Timing (Critical for Emulation)**:
   * When writing to the SR in **shift-out mode** (ACR bit 4 = 1), the byte is immediately placed on the data line and begins shifting.
-  * However, the **IFR_SR interrupt flag is not set immediately**. Instead, it is set after **8 VIA clock cycles** (~10.2 µs at 783.336 kHz), when the 8-bit shift operation completes.
+  * However, the **IFR_SR interrupt flag is not set immediately**. Instead, it is set after the eighth shift clock, when the 8-bit shift operation completes. The keyboard supplies that clock on CB1: the ROM sends in Mode 7 and receives in Mode 3, both under the external clock.
   * This delay is essential for correct keyboard protocol timing. The Macintosh OS uses this interrupt to know when it's safe to switch the VIA from output mode to input mode to receive the keyboard's response.
   * **Emulation Error**: Setting the interrupt flag immediately upon write will cause the ISR to run too early, potentially before the keyboard has had time to process the command and send its reply, leading to timing-related failures.
 * **Emulation Nuance (Hardware Bug)**: Some non-Synertek versions of the 6522 have a bug in shift-out mode under Φ2 control (ACR bits 4-2 \= 110), where 9 bits are shifted out instead of 8\. While the Macintosh Plus likely used chips without this bug, it is a known variant in the 6522 family that an emulator developer should be aware of.
