@@ -2,15 +2,16 @@
 // Copyright (c) pappadf
 
 // adb.c
-// Implements ADB (Apple Desktop Bus) transceiver emulation for the SE/30.
+// The ADB (Apple Desktop Bus): its keyboard and mouse, the bus-level command
+// dispatch the other transceivers (Egret, Cuda, the IIfx's IOP) share, and
+// the VIA-side transceiver of the Mac II family and the SE/30.
 //
-// The ADB controller interfaces with VIA1 in two ways:
-//   - shift_cb: fired when the OS completes shifting a byte out (command or Listen data).
-//   - output_cb: fired when the OS changes port B (ST0/ST1 state lines on bits 5:4).
+// The VIA-side transceiver hears each byte the OS shifts out (a command or
+// Listen data) and each port-B write (the ST0/ST1 state lines, bits 5:4); it
+// answers through the host link into VIA1's shift register and the vADBInt
+// line on port B bit 3.
 //
 // Keyboard (address 2) and mouse (address 3) are emulated as built-in ADB devices.
-// The transceiver communicates back to the CPU exclusively through via_input_sr()
-// (to deliver reply bytes) and via_input() (to control the vADBInt line on port B bit 3).
 
 // ============================================================================
 // Includes
@@ -66,9 +67,13 @@ LOG_GATE(adb_transceiver); // the discrete VIA-side transceiver's sites
 #define KBD_DEFAULT_ADDR   2
 #define MOUSE_DEFAULT_ADDR 3
 
-// Standard handler IDs (single-button mouse and extended keyboard both use 0x01)
-#define KBD_HANDLER_ID   0x01
-#define MOUSE_HANDLER_ID 0x01
+// Default handler IDs.  The keyboard answers as an Apple Standard Keyboard
+// ($01) although it sends the Extended Keyboard's key codes (an Extended
+// Keyboard is $02, $03 with separate right-hand modifier codes); the mouse
+// is the classic single-button Apple mouse ($01).
+#define KBD_HANDLER_ID          0x01
+#define KBD_HANDLER_ID_EXTENDED 0x02
+#define MOUSE_HANDLER_ID        0x01
 
 // The other handler ID the classic two-byte Apple Desktop Bus Mouse answers
 // to: $02 is the 200 cpi variant of the same report format.
@@ -149,9 +154,9 @@ struct adb_mouse_ev {
 };
 
 // Full ADB transceiver state; plain data placed first so the checkpoint
-// boundary at offsetof(adb_t, via) works correctly (same pattern as keyboard.c)
+// boundary at offsetof(adb_t, host) works correctly (same pattern as keyboard.c)
 struct adb {
-    // === Plain data (checkpointed via memcpy up to the 'via' pointer) ===
+    // === Plain data (checkpointed via memcpy up to the `host` link) ===
 
     // Current VIA transaction state (0-3), extracted from port B bits 5:4
     int state;
@@ -178,6 +183,10 @@ struct adb {
 
     // Tracks which ADB keys are currently held to suppress auto-repeat
     bool kbd_pressed[128];
+    // Register 2's LED bits (2:0, 0 = lit) as the host last wrote them with
+    // Listen R2; until it does, LED 2 follows the Caps Lock key
+    uint8_t kbd_leds;
+    bool kbd_leds_written;
     // When each held key went down (a running count), so a re-report after
     // a bus reset or Flush replays the holds in the order they were made.
     uint32_t kbd_press_seq[128];
@@ -393,14 +402,6 @@ static bool device_can_service_request(const adb_t *adb, uint8_t addr) {
     return false;
 }
 
-// True if any device OTHER than `except` is service-requesting.
-static bool other_device_service_requesting(const adb_t *adb, uint8_t except) {
-    for (uint8_t addr = 0; addr < 16; addr++)
-        if (addr != except && device_can_service_request(adb, addr))
-            return true;
-    return false;
-}
-
 // ADB virtual key codes of the keys that Register 2 reports.  Caps Lock is the
 // one that matters for booting Copland: on a real Apple keyboard it is a
 // mechanically LOCKING switch, and so is the only one that can already be down
@@ -500,7 +501,8 @@ static int autopoll_first_with_data(const adb_t *adb, uint16_t mask, uint8_t fir
     return -1;
 }
 
-// True if any address other than `except` is service-requesting under `mask`.
+// True if any address other than `except` is service-requesting under `mask`
+// (a zero mask: any address at all).
 // This is the model's stand-in for the ADB bus's Service Request line, which
 // nothing here drives: a device with data AND Register 3 bit 13 set is a
 // device that would be pulling SRQ low.
@@ -591,6 +593,8 @@ static void adb_reset(adb_t *adb) {
     adb->kbd.address = KBD_DEFAULT_ADDR;
     adb->kbd.handler = KBD_HANDLER_ID;
     adb->kbd.srq_enabled = true;
+    adb->kbd_leds = 0x07; // all off
+    adb->kbd_leds_written = false;
     adb->mouse.address = MOUSE_DEFAULT_ADDR;
     adb->mouse.handler = MOUSE_HANDLER_ID;
     adb->mouse.srq_enabled = true;
@@ -763,8 +767,7 @@ static void prepare_reg3_reply(adb_t *adb, const adb_device_t *dev) {
 // means the key is DOWN or the LED is ON; every unused/reserved bit reads 1.
 // The modifier bits are derived from kbd_pressed[] rather than kept as separate
 // state, so a key held with `keyboard.down` stays reported until `keyboard.up`
-// — which is exactly how a locking Caps Lock behaves.  The Caps Lock LED
-// mirrors the key, as it does on real hardware.
+// — which is exactly how a locking Caps Lock behaves.
 static void prepare_kbd_reg2_reply(adb_t *adb) {
     uint16_t reg2 = 0xFFFF; // nothing pressed, no LED lit
 
@@ -786,8 +789,11 @@ static void prepare_kbd_reg2_reply(adb_t *adb) {
     if (adb->kbd_pressed[ADB_KEY_F14])
         reg2 &= (uint16_t) ~(1u << 6);
 
-    // LED 2 (Caps Lock) follows the key; LEDs 1 and 3 stay off.
-    if (adb->kbd_pressed[ADB_KEY_CAPSLOCK])
+    // The LEDs the host set with Listen R2; before it has, LED 2 (Caps Lock)
+    // follows the key and LEDs 1 and 3 stay off.
+    if (adb->kbd_leds_written)
+        reg2 = (uint16_t)((reg2 & ~0x07u) | (adb->kbd_leds & 0x07u));
+    else if (adb->kbd_pressed[ADB_KEY_CAPSLOCK])
         reg2 &= (uint16_t) ~(1u << 1);
 
     adb->reply_buf[0] = (uint8_t)(reg2 >> 8);
@@ -923,6 +929,8 @@ static void apply_listen_data(adb_t *adb) {
                 break;
             default:
                 // A device adopts only the handler IDs it implements.  The
+                // keyboard answers as $01 or $02 (it has no separate
+                // right-hand modifier codes, so not $03).  The
                 // mouse is the classic Apple mouse, $01/$02, and an Apple
                 // Extended Mouse, $04.  It used to adopt $04 while still
                 // sending the two-byte report, and MkLinux DR3 -- whose
@@ -931,8 +939,14 @@ static void apply_listen_data(adb_t *adb) {
                 // In $04 it now sends the extended report.
                 if (dev == &adb->mouse && cmd_byte != MOUSE_HANDLER_ID && cmd_byte != MOUSE_HANDLER_ID_200CPI &&
                     cmd_byte != MOUSE_HANDLER_ID_EXTENDED) {
-                    LOG_OBJ(adb->bus_object, 1,
+                    LOG_OBJ(adb->bus_object, 2,
                             "listen R3 addr=%d: handler 0x%02X not implemented by the mouse, kept 0x%02X",
+                            adb->listen_addr, cmd_byte, dev->handler);
+                    break;
+                }
+                if (dev == &adb->kbd && cmd_byte != KBD_HANDLER_ID && cmd_byte != KBD_HANDLER_ID_EXTENDED) {
+                    LOG_OBJ(adb->bus_object, 2,
+                            "listen R3 addr=%d: handler 0x%02X not implemented by the keyboard, kept 0x%02X",
                             adb->listen_addr, cmd_byte, dev->handler);
                     break;
                 }
@@ -945,9 +959,14 @@ static void apply_listen_data(adb_t *adb) {
         } else {
             LOG_OBJ(adb->bus_object, 3, "listen R3 unknown addr=%d, ignoring", adb->listen_addr);
         }
+    } else if (adb->listen_reg == 2 && adb->listen_addr == adb->kbd.address) {
+        // The keyboard's LEDs: bits 2:0 of Register 2's low byte, 0 = lit
+        adb->kbd_leds = adb->listen_buf[1] & 0x07;
+        adb->kbd_leds_written = true;
+        LOG_OBJ(adb->bus_object, 3, "listen R2 kbd: LEDs %X", adb->kbd_leds);
     } else {
-        // Registers 0, 1, 2 not implemented; accept and discard
-        LOG_OBJ(adb->bus_object, 1, "listen R%d addr=%d: unimplemented register, ignoring", adb->listen_reg,
+        // A register the device has no writable state in: accept and discard
+        LOG_OBJ(adb->bus_object, 3, "listen R%d addr=%d: no writable state, ignoring", adb->listen_reg,
                 adb->listen_addr);
     }
 }
@@ -1067,7 +1086,7 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // transceiver auto-poll at all.  The completion routine is never
         // reached on this path either way (no-reply exits via $4080719C /
         // $40807184), so the byte value is irrelevant.
-        bool srq = other_device_service_requesting(adb, 0xFF); // any device at all
+        bool srq = autopoll_others_pending(adb, 0, 0xFF); // any device at all
         LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: no-reply second byte (SRQ=%d)", srq);
         adb->dummy_sent = true;
         set_adb_int(adb, !srq);
@@ -1134,11 +1153,8 @@ static void xcvr_idle_talk(adb_t *adb) {
     // Talk starts once a poll period is up since the last one (adb.h).
     uint8_t addr = adb->last_poll_addr;
     int bytes = adb->last_cmd_talk_r0 && device_has_pending_data(adb, addr) ? report_bytes(adb, addr) : 0;
-    double now = scheduler_time_ns(adb->scheduler);
-    uint64_t wait = adb_poll_wait_ns(now, adb->idle_talk_start_ns, ADB_POLL_PERIOD_NS);
-    adb->idle_talk_start_ns = now + (double)wait;
-    adb->idle_talk_pending = true;
-    scheduler_new_cpu_event(adb->scheduler, adb->ev_idle_talk, 0, 0, wait + adb_talk_ns(bytes));
+    adb_poll_schedule(adb->scheduler, adb->ev_idle_talk, &adb->idle_talk_start_ns, &adb->idle_talk_pending,
+                      ADB_POLL_PERIOD_NS, adb_talk_ns(bytes));
 }
 
 // Cancel a scheduled idle Talk: the ROM started a transaction of its own.
@@ -1204,7 +1220,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
     // With no Talk R0 to repeat, the last-polled device's own data is an SRQ
     // like anyone else's.
     uint8_t srq_except = adb->last_cmd_talk_r0 ? poll_addr : 0xFF;
-    if (!polled_device_has_data && !other_device_service_requesting(adb, srq_except)) {
+    if (!polled_device_has_data && !autopoll_others_pending(adb, 0, srq_except)) {
         // The real transceiver gets no response and stays quiet.  Don't fire
         // IFR_SR — the ROM remains waiting, and so does the model: new data
         // for the polled device schedules the next answer.
@@ -1351,7 +1367,7 @@ void adb_delete(adb_t *adb) {
 // Lifecycle: Checkpointing
 // ============================================================================
 
-// Saves plain ADB state (up to the 'via' pointer boundary) to a checkpoint
+// Saves plain ADB state (up to the `host` link) to a checkpoint
 void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
     if (!adb || !checkpoint)
         return;

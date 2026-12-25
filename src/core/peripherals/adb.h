@@ -112,6 +112,19 @@ static inline uint64_t adb_poll_wait_ns(double now_ns, double last_start_ns, uin
     return due <= now_ns ? 0 : (uint64_t)(due - now_ns);
 }
 
+// Schedule a transceiver's next auto-poll Talk on `ev`: it starts once the
+// period is up since the last start (adb_poll_wait_ns), and the event fires
+// when the Talk would have finished on the bus, `talk_ns` later.  Records the
+// start in *start_ns and sets *pending.
+static inline void adb_poll_schedule(struct scheduler *sched, sched_event_t ev, double *start_ns, bool *pending,
+                                     uint64_t period_ns, uint64_t talk_ns) {
+    double now = scheduler_time_ns(sched);
+    uint64_t wait = adb_poll_wait_ns(now, *start_ns, period_ns);
+    *start_ns = now + (double)wait;
+    *pending = true;
+    scheduler_new_cpu_event(sched, ev, 0, 0, wait + talk_ns);
+}
+
 // One Talk on the bus with `data_bytes` of reply, from the ADB timing
 // specification (Guide to the Macintosh Family Hardware 2e, Table 8-14):
 // Attention 800 us, Sync 65 us, eight 100 us command bit cells and a 70 us
