@@ -30,7 +30,6 @@
 #include "adb.h"
 #include "asc.h"
 #include "builtin_rbv_video.h"
-#include "cpu.h"
 #include "floppy.h"
 #include "iici_internal.h"
 #include "image.h"
@@ -109,9 +108,7 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
     config_t *cfg = st->cfg;
 
     uint32_t ram_size = memory_ram_size(cfg->memory_map);
-    uint32_t rom_size = cfg->machine->rom_size;
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
 
     // Two physical RAM banks, each a socket group of four 30-pin SIMMs:
     // Bank A at physical 0, Bank B at $04000000.  Each bank mirrors its
@@ -131,10 +128,6 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
         memory_claim_host(cfg->memory_map, IICI_BANK_B_PHYS, IICI_BANK_WINDOW, bank_b,
                           bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
 
-    if (rom_size >= MEM_PAGE_SIZE)
-        memory_claim_host(cfg->memory_map, IICI_ROM_START, IICI_ROM_END - IICI_ROM_START, rom_data, rom_size, false, 1,
-                          "ROM");
-
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
@@ -144,7 +137,12 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
     // through its own PMMU tables.
     nubus_decode_claim_mode24(slots, bank_a_size);
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
+    // The ROM, mirrored through its window, and the overlay: "In the
+    // Macintosh IIci, the MDU performs ROM overlay automatically" (Guide 2e,
+    // ch. 4) -- the first access to the ROM window drops it.  VIA1 PA4 is
+    // CPU.ID2 on this board, an input, not the overlay (Macintosh Hardware
+    // Overview, Table 13.1).
+    m68k_board_overlay_init(&st->overlay, cfg, st, IICI_ROM_START, IICI_ROM_END, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -153,22 +151,17 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
 // VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_connect)
 // ============================================================
 
-// VIA1 outputs.  Identical to the IIcx: floppy head-select + ROM overlay on
-// port A; ADB shift-state filtering + classic RTC on port B.
+// VIA1 outputs: floppy head-select on port A (PA4 is an ID input); the ADB
+// state lines and the RTC on port B.
 static void iici_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    iici_state_t *st = context;
-    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
-    m68k_board_overlay_set_line(&st->overlay, (output & 0x10) != 0);
+    m68k_board_via1_head_sel(((iici_state_t *)context)->devs.floppy, output);
 }
 
 static void iici_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     iici_state_t *st = context;
-    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-    // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(st->devs.adb, output);
-    rtc_via1_pb_output(st->core.rtc, output);
+    m68k_board_via1_adb_rtc(st->devs.adb, st->core.rtc, output);
 }
 
 // ============================================================

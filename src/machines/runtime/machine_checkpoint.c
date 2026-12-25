@@ -387,7 +387,7 @@ void machine_connect_adb_via1(adb_t *adb, via_t *via1) {
 }
 
 void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {
-    port8_connect(via_port(via1, 1), cuda_pb_in, cuda, via_port(via1, 1)->pull);
+    port8_connect(via_port(via1, 1), cuda_pb_in, cuda, 0xFF); // every VIA pin is pulled up
     pulse_connect(via_sr_out(via1), cuda_sr_in, cuda);
     via_connect_pin(cuda_treq(cuda), via1, 1, 3);
     pulse_connect(cuda_sr_out(cuda), via_sr_in, via1);
@@ -396,7 +396,7 @@ void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {
 }
 
 void machine_connect_egret_via1(egret_t *eg, via_t *via1, rtc_t *rtc) {
-    port8_connect(via_port(via1, 1), egret_pb_in, eg, via_port(via1, 1)->pull);
+    port8_connect(via_port(via1, 1), egret_pb_in, eg, 0xFF); // every VIA pin is pulled up
     pulse_connect(via_sr_out(via1), egret_sr_in, eg);
     via_connect_pin(egret_xcvr(eg), via1, 1, 3);
     pulse_connect(egret_sr_out(eg), via_sr_in, via1);

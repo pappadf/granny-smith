@@ -91,7 +91,7 @@ const board_io_range_t *mdu_io_ranges(void);
 typedef struct mdu_state {
     struct nubus_card *video_card; // built-in RBV video pseudo-card
 
-    m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4 (line policy)
+    m68k_board_overlay_t overlay; // ROM at $00000000 until the first access to the ROM window
 
     mdu_io_t mdu_io; // device handles for the shared MDU dispatcher
 

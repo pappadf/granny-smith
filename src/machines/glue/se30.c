@@ -154,7 +154,7 @@ static void se30_via1_pa(void *context, uint8_t output, uint8_t changed) {
     bool main_buf = (output & 0x40) != 0;
     builtin_se30_video_select_buffer(se30->video_card, main_buf);
     // Bit 5: floppy head select → SWIM
-    floppy_set_sel_signal(se30->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(se30->floppy, output);
     // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM)
     se30_set_rom_overlay(se30, (output & 0x10) != 0);
     // Bit 3: alternate sound buffer (legacy, ignored for ASC)
@@ -165,12 +165,9 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     se30_state_t *se30 = context;
     // Port B outputs:
-    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-    // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(se30->adb, output);
-    // Bit 3: vADBInt (input — read-only, driven by ADB module)
-    // Bits 0-2: RTC chip select/clock/data
-    rtc_via1_pb_output(se30->core.rtc, output);
+    // Bits 4-5: ADB state lines; bits 0-2: RTC chip select/clock/data.
+    // (Bit 3, vADBInt, is an input driven by the ADB module.)
+    m68k_board_via1_adb_rtc(se30->adb, se30->core.rtc, output);
     // Bit 6: vSyncEnA (active low).  Raising it withdraws the slot-$E
     // vSync request: the video driver's interrupt handler acks each
     // VBL by pulsing it high, and a driver that closes leaves it high.
@@ -178,10 +175,11 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
         glue_slot_irq_source(se30, /*PA5 = slot $E*/ 5, false);
 }
 
-// True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
-// enabled.  An undriven pin (DDR bit clear) counts as disabled.
+// True when VIA1 PB6 (vSyncEnA) reads low: the slot-$E vSync request is
+// enabled.  The pin is pulled up, so undriven it reads high: disabled.
 static bool se30_vsync_irq_enabled(se30_state_t *se30) {
-    return (via_port_direction(se30->core.via1, 1) & 0x40) && !(via_port_output(se30->core.via1, 1) & 0x40);
+    const port8_t *pb = via_port(se30->core.via1, 1);
+    return !((pb->known ? pb->seen : pb->pull) & 0x40);
 }
 
 // VIA1 IRQ callback: VIA1 drives IPL level 1

@@ -107,7 +107,7 @@ void iicx_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     iicx_state_t *st = context;
     // Bit 5: floppy head select → SWIM
-    floppy_set_sel_signal(st->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(st->floppy, output);
     // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM) -- the
     // same vOverlay pin as the SE/30's
     m68k_board_overlay_set_line(&st->overlay, (output & 0x10) != 0);
@@ -116,10 +116,7 @@ void iicx_via1_pa(void *context, uint8_t output, uint8_t changed) {
 void iicx_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     iicx_state_t *st = context;
-    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-    // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(st->adb, output);
-    rtc_via1_pb_output(st->core.rtc, output);
+    m68k_board_via1_adb_rtc(st->adb, st->core.rtc, output);
 }
 
 // VIA2 outputs.  Adds the IIcx-specific soft-power-off on PB2.  When the

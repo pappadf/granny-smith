@@ -29,7 +29,6 @@
 #include "adb.h"
 #include "asc.h"
 #include "builtin_rbv_video.h"
-#include "cpu.h"
 #include "egret.h"
 #include "floppy.h"
 #include "iisi_internal.h"
@@ -69,9 +68,7 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     config_t *cfg = st->cfg;
 
     uint32_t ram_size = memory_ram_size(cfg->memory_map);
-    uint32_t rom_size = cfg->machine->rom_size;
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
 
     // Two physical RAM banks (Developer Note §3.2/§3.3): Bank A (soldered 1 MB)
     // at physical 0 — its bottom is the on-board video frame buffer — and Bank B
@@ -84,10 +81,6 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     if (bank_b_size >= MEM_PAGE_SIZE)
         memory_claim_host(cfg->memory_map, IISI_BANK_B_PHYS, IISI_BANK_WINDOW, ram_base + IISI_BANK_A_SIZE,
                           bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
-    if (rom_size >= MEM_PAGE_SIZE)
-        memory_claim_host(cfg->memory_map, IISI_ROM_START, IISI_ROM_END - IISI_ROM_START, rom_data, rom_size, false, 1,
-                          "ROM");
-
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IISI_IO_BASE, IISI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
@@ -96,7 +89,10 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     // (slot-$E base $FEE08000 / $00E08000 -> physical 0 -> Bank A), and the card
     // renders straight out of Bank A — both resolve via the normal RAM path.
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
+    // The ROM, mirrored through its window, and the overlay, which the MDU
+    // drops on the first access to that window (the reset vector runs the
+    // early POST from the overlay at 0 until the ROM jumps to high ROM).
+    m68k_board_overlay_init(&st->overlay, cfg, st, IISI_ROM_START, IISI_ROM_END, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -105,25 +101,12 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
 // VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_connect)
 // ============================================================
 
-// VIA1 outputs.  Port A: floppy head-select (PA5) + ROM overlay (PA4 — an
-// input on the IIsi, so it reads 0 and the first port-A write disables the
-// overlay, matching the IIci).  Port B carries the Egret handshake pins
-// (PB3 xcvrSes / PB4 viaFull / PB5 sysSes), routed wholesale to the Egret chip.
+// VIA1 outputs.  Port A: floppy head-select (PA5); PA4 is a machine-ID
+// input, not the overlay.  Port B carries the Egret handshake pins (PB3
+// xcvrSes / PB4 viaFull / PB5 sysSes), routed wholesale to the Egret chip.
 static void iisi_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    iisi_state_t *st = context;
-    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
-    // ROM overlay.  Unlike the IIci (reset PC in high ROM) the IIsi reset
-    // vector is $0000002A: the ROM runs its early POST from the $0 overlay
-    // and PA4 here is a machine-ID *input* (not the SE/30's overlay output).
-    // The overlay must therefore stay mapped until the ROM relocates itself
-    // to high ROM ($40800000) — disabling it while the PC is still in the
-    // overlay would pull the executing ROM out from under the CPU.  We
-    // model the MDU's "first high-ROM access turns the overlay off" by
-    // disabling it on the first VIA port-A write issued from high ROM (the
-    // ROM's INITVIAS, which runs only after the relocation jump).
-    if (st->overlay.armed && cpu_get_pc(st->cfg->cpu) >= IISI_ROM_START)
-        m68k_board_overlay_set_line(&st->overlay, false);
+    m68k_board_via1_head_sel(((iisi_state_t *)context)->devs.floppy, output);
 }
 
 // ============================================================

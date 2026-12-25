@@ -12,9 +12,11 @@
 #include "machine_build.h"
 #include "memory_class.h"
 
+#include "adb.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "debug.h"
+#include "floppy.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "machine_checkpoint.h"
@@ -108,10 +110,11 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
 static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
                         void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
                         void (*irq_default)(void *, bool)) {
+    // Every pin of a Mac VIA is pulled up: an undriven one reads high
     if (pa)
-        port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
+        port8_connect(via_port(via, 0), pa, ctx, 0xFF);
     if (pb)
-        port8_connect(via_port(via, 1), pb, ctx, via_port(via, 1)->pull);
+        port8_connect(via_port(via, 1), pb, ctx, 0xFF);
     if (sr)
         pulse_connect(via_sr_out(via), sr, ctx);
     if (irq)
@@ -219,4 +222,14 @@ void m68k_board_update_ipl(config_t *cfg, int source, bool active) {
     int new_ipl = machine_irq_update(cfg, m68k_board_irq_routes(), source, active);
     LOG(3, "m68k_board_update_ipl: source=%d active=%d irq:%u->%u ipl->%d", source, active ? 1 : 0, old_irq,
         cfg->irq_router->irq, new_ipl);
+}
+
+void m68k_board_via1_head_sel(floppy_t *floppy, uint8_t port_a) {
+    floppy_set_sel_signal(floppy, (port_a & 0x20) != 0);
+}
+
+void m68k_board_via1_adb_rtc(adb_t *adb, rtc_t *rtc, uint8_t port_b) {
+    // The ADB ST-transition filter and its port-B shadow live in adb.c
+    adb_port_b_output(adb, port_b);
+    rtc_via1_pb_output(rtc, port_b);
 }

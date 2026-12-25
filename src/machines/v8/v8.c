@@ -308,7 +308,7 @@ const v8_chip_ops_t v8_chip_ops = {
 static void v8_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
     v8_state_t *st = context;
-    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(st->devs.floppy, output);
 }
 
 // MonP depth field -> the built-in video.

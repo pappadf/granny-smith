@@ -1177,7 +1177,7 @@ static void iifx_scc_irq(void *context, bool active) {
 // VIA1 port A: the floppy head select
 static void iifx_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    floppy_set_sel_signal(((iifx_state_t *)context)->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(((iifx_state_t *)context)->floppy, output);
 }
 
 // VIA1 port B: the RTC

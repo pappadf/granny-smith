@@ -457,17 +457,14 @@ static void quadra040_nubus_slot_irq(void *board, int slot, bool active) {
 void quadra040_via1_pa(void *board, uint8_t output, uint8_t changed) {
     (void)changed;
     quadra040_t *q = board;
-    floppy_set_sel_signal(q->floppy, (output & 0x20) != 0);
+    m68k_board_via1_head_sel(q->floppy, output);
     // No overlay bit here: the overlay is access-triggered.
 }
 
 void quadra040_via1_pb(void *board, uint8_t output, uint8_t changed) {
     (void)changed;
     quadra040_t *q = board;
-    // Bits 4-5: ADB state lines (ST0/ST1) -> the ADB controller; the
-    // ST-transition filter and its port-B shadow live in adb.c.
-    adb_port_b_output(q->adb, output);
-    rtc_via1_pb_output(q->core.rtc, output);
+    m68k_board_via1_adb_rtc(q->adb, q->core.rtc, output);
 }
 
 void quadra040_scsi96_irq(void *board, bool active) {

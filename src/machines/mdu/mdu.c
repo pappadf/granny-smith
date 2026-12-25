@@ -60,8 +60,8 @@ static void mdu_board_load(void *self, checkpoint_t *cp) {
     m68k_board_overlay_loaded(&st->overlay, armed);
 }
 
-// The board's share of its /RESET net: VIA1 pulls Overlay high, so the MDU
-// uses the ROM overlay map again, and the RBV, which stands where VIA2 does,
+// The board's share of its /RESET net: the MDU uses the ROM overlay map
+// again until the next access to the ROM window, and the RBV, which stands where VIA2 does,
 // goes back to power-on; the other devices on the net are reset by their own
 // classes.
 static void mdu_board_reset(void *self) {
