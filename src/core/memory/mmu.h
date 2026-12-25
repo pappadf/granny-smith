@@ -40,14 +40,9 @@ struct mmu040_state;
 #define TT_ENABLE(tt) (((tt) >> 15) & 1)
 #define TT_BASE(tt)   (((tt) >> 24) & 0xFF)
 #define TT_MASK(tt)   (((tt) >> 16) & 0xFF)
-// The R/W qualifier as the model has always read it (bits 13/12, which the
-// Mac ROMs leave zero, so every TT register matches both directions).  The
-// MC68030UM puts R/W at bit 9 and RWM at bit 8; read that way, the ROMs'
-// TT1 = $F00F8043 (RWM = 0, R/W = 0) is transparent for writes only, and the
-// emulated II-family boots then lose their NuBus card reads -- see the
-// review's CORE-003 notes before changing this.
-#define TT_RW(tt)      (((tt) >> 13) & 1)
-#define TT_RWM(tt)     (((tt) >> 12) & 1)
+// MC68030UM 9.7.3, Figure 9-37: bits 14-11 and 7 are reserved zero.
+#define TT_RW(tt)      (((tt) >> 9) & 1) // R/W: 0 = writes transparent, 1 = reads
+#define TT_RWM(tt)     (((tt) >> 8) & 1) // RWM: 1 = R/W ignored (both directions)
 #define TT_CI(tt)      (((tt) >> 10) & 1) // cache inhibit
 #define TT_FC_BASE(tt) (((tt) >> 4) & 7) // function code base
 #define TT_FC_MASK(tt) ((tt) & 7) // function code mask
@@ -135,10 +130,11 @@ typedef struct mmu_state {
     uint32_t tt0; // Transparent translation register 0
     uint32_t tt1; // Transparent translation register 1
     // The TT1 value the board holds from power-on, which every CPU reset
-    // restores (0: none -- a reset clears TT1.E as the 68030 does).  The II
-    // boards use it for a supervisor-only identity map of NuBus $F0..$FF that
-    // their slot space depends on (glue.c); a construction fact of the
-    // board (mmu_board_strap_t), not guest state, so it is not checkpointed.
+    // restores (0: none -- a reset clears TT1.E as the 68030 does).  NOT
+    // hardware: a reset clears TT1.E on every 68030 and no II-family ROM sets
+    // TT1 (m68k_board.h, M68K_BOARD_TT1_NUBUS_SUPER, says why it is still
+    // here).  A construction fact of the board (mmu_board_strap_t), not guest
+    // state, so it is not checkpointed.
     uint32_t tt1_board;
     uint16_t mmusr; // MMU status register
 
@@ -367,6 +363,19 @@ static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, 
             // Closer unmapped ranges (e.g. $006DB000 from corrupted page
             // tables) do not fault here; an instruction fetch from one reads
             // $FFFF, and f_trap (cpu_internal.h) turns that into a bus error.
+            //
+            // A read that the tables translate onto unmapped physical space
+            // inside the board's bus-error window times out exactly as one
+            // the TT registers pass through does: the II-family ROMs map
+            // slot space through their tables (no TT register is set), and
+            // the Slot Manager's probe of an empty slot must time out, skip
+            // semantics, or it finds a phantom card.  Writes are dropped, as
+            // on the TT path.
+            const page_entry_t *ppe = memory_phys_page(phys_page >> MEM_PAGE_SHIFT);
+            if (!write && memory_addr_faults_when_unmapped(phys_page) && (!ppe || (!ppe->host_rd && !ppe->dev))) {
+                g_bus_error_is_pmmu = false;
+                return false;
+            }
             if (phys_page >= bus->fault_lo && phys_page < bus->fault_hi) {
                 // A write entry the code-page marks refused is backed memory,
                 // not a hole (RAM above fault_lo: the IIsi's bank B): the

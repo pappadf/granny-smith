@@ -383,6 +383,20 @@ to physical addresses. The page table serves as the translation layer:
   invalidation or a decode change clears it. In 24-bit mode, where every I/O
   access is a translation onto a mirror (logical `$50F0xxxx` → physical
   `$500xxxxx`), the device therefore sees its physical offset.
+- **A 68030 TT register can match one direction.** R/W is bit 9 and RWM
+  bit 8 (MC68030 User's Manual §9.7.3); with RWM = 0 only reads (R/W = 1) or
+  only writes (R/W = 0) are transparent, and a match fills only that direction
+  of the fast-path table, so the other goes to the tables. On the hardware a
+  reset clears TT0.E and TT1.E and the II-family ROMs either never load them
+  (IIx/IIcx/SE/30, IIci, IIfx) or load zero (IIsi), so their tables govern
+  slot space. The GLUE boards, the IIsi and the IIfx still preset TT1 =
+  `$F00F8143` as a model shim (`M68K_BOARD_TT1_NUBUS_SUPER`, which says
+  which models depend on it); the IIci does not.
+- **A table walk onto nothing inside the bus-error window times out.** A read
+  the tables send to a physical page with no host memory and no device inside
+  the board's bus-error window takes a bus timeout with skip semantics
+  (`mmu_fault_epilogue`), as with the MMU off or through a TT register: the
+  Slot Manager's probe of an empty slot in 32-bit mode is such a read.
 - **Transparent translation does not tell fetches from data.** The fast path has
   one read table for instruction fetch and data, so the 68030's TT match treats
   every access as data (FC 1 or 5) and the 68040 consults all four TTRs for any
