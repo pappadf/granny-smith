@@ -2722,17 +2722,47 @@ static DEF_GETTER(lpe_attr_end_addr) {
     v.flags |= VFLAG_HEX;
     return v;
 }
+// The access modes of logpoints.add and watchpoints.add, and the entries'
+// `access`, indexed by enum logpoint_kind (debug.h)
+#define LP_MODE_COUNT 4
+static const char *const lp_mode_values[LP_MODE_COUNT + 1] = {"pc", "write", "read", "rw", NULL};
+// Access widths: index i is 1 << i bytes
+#define LP_WIDTH_COUNT 3
+static const char *const lp_width_values[LP_WIDTH_COUNT + 1] = {"b", "w", "l", NULL};
+
+// The address range of a logpoints.add / watchpoints.add call: `addr`, the
+// optional `end` (VK_NONE when not given) and the optional width (VK_NONE, or
+// an index into lp_width_values).  With a width and no explicit end, the
+// range widens to every access overlapping addr -- clamped at the top of
+// the address space rather than wrapping -- and only then is the range
+// checked, so an inverted range is always refused.  `who` prefixes errors.
+static value_t parse_access_range(const char *who, const value_t *addr_v, const value_t *end_v, const value_t *width_v,
+                                  bool widen, uint32_t *start, uint32_t *end, unsigned *size) {
+    uint32_t addr = (uint32_t)addr_v->u;
+    *size = (width_v->kind == VK_ENUM) ? 1u << width_v->enm.idx : 0;
+    // The slot is VK_UINT, so validate_slot has already coerced anything the
+    // caller passed; VK_NONE means it passed nothing.
+    uint32_t last = (end_v->kind == VK_UINT) ? (uint32_t)end_v->u : addr;
+    if (widen && *size > 0 && end_v->kind != VK_UINT)
+        last = (addr > UINT32_MAX - (*size - 1)) ? UINT32_MAX : addr + *size - 1;
+    // An inverted range could never fire
+    if (last < addr)
+        return val_err("%s: end must not be below addr", who);
+    *start = addr;
+    *end = last;
+    return val_none();
+}
+
 static DEF_GETTER(lpe_attr_kind) {
     logpoint_t *lp = lp_from(self);
     if (!lp)
         return val_err("logpoint detached");
     // Indexed by enum logpoint_kind; an out-of-range kind is reported as
     // an error rather than shown as one of the known kinds.
-    static const char *const names[] = {"pc", "write", "read", "rw"};
     int idx = lp->kind;
-    if (idx < 0 || idx >= (int)(sizeof(names) / sizeof(names[0])))
+    if (idx < 0 || idx >= LP_MODE_COUNT)
         return val_err("logpoint has unknown kind %d", idx);
-    return val_enum(idx, names, (int)(sizeof(names) / sizeof(names[0])));
+    return val_enum(idx, lp_mode_values, LP_MODE_COUNT);
 }
 static const char *const lp_kind_values[4];
 
@@ -3031,47 +3061,17 @@ static DEF_METHOD(lp_method_add) {
         return val_err("debugger not initialised");
 
     // argv: 0 addr, 1 mode, 2 width, 3 end, 4 message, 5 level,
-    //       6 category, 7 value, 8 space
-    uint32_t addr = (uint32_t)argv[0].u;
+    //       6 name, 7 value, 8 space, ... (lp_add_args)
+    int kind = (argv[1].kind == VK_ENUM) ? argv[1].enm.idx : LP_KIND_PC;
 
-    const char *mode = (argc > 1 && argv[1].kind == VK_STRING && argv[1].s) ? argv[1].s : "pc";
-    int kind;
-    if (strcmp(mode, "pc") == 0)
-        kind = LP_KIND_PC;
-    else if (strcmp(mode, "read") == 0)
-        kind = LP_KIND_READ;
-    else if (strcmp(mode, "write") == 0)
-        kind = LP_KIND_WRITE;
-    else if (strcmp(mode, "rw") == 0)
-        kind = LP_KIND_RW;
-    else
-        return val_err("logpoints.add: mode must be pc, read, write, or rw");
-
+    // Memory logpoints with a width and no explicit range widen to cover
+    // every access overlapping the address.
+    uint32_t addr = 0, end_addr = 0;
     unsigned size = 0;
-    if (argc > 2 && argv[2].kind == VK_STRING && argv[2].s && argv[2].s[0]) {
-        const char *w = argv[2].s;
-        if (strcmp(w, "b") == 0)
-            size = 1;
-        else if (strcmp(w, "w") == 0)
-            size = 2;
-        else if (strcmp(w, "l") == 0)
-            size = 4;
-        else
-            return val_err("logpoints.add: width must be b, w, or l");
-    }
-
-    // The slot is VK_UINT, so validate_slot has already coerced anything the
-    // caller passed; VK_NONE means it passed nothing.
-    uint32_t end_addr = addr;
-    if (argc > 3 && argv[3].kind == VK_UINT)
-        end_addr = (uint32_t)argv[3].u;
-    // An inverted range could never fire
-    if (end_addr < addr)
-        return val_err("logpoints.add: end must not be below addr");
-    // Memory logpoints with a width and no explicit range widen to
-    // cover every access overlapping the address.
-    if (kind != LP_KIND_PC && size > 0 && end_addr == addr)
-        end_addr = addr + size - 1;
+    value_t bad =
+        parse_access_range("logpoints.add", &argv[0], &argv[3], &argv[2], kind != LP_KIND_PC, &addr, &end_addr, &size);
+    if (val_is_error(&bad))
+        return bad;
 
     const char *message = (argc > 4 && argv[4].kind == VK_STRING && argv[4].s && argv[4].s[0]) ? argv[4].s : NULL;
 
@@ -3220,19 +3220,23 @@ static const arg_decl_t bp_add_args[] = {
 
 static const char *const lp_kind_values[4] = {"instant", "state", "counter", NULL};
 
-static const value_t lp_def_mode = {.kind = VK_STRING, .s = (char *)"pc"};
+static const value_t lp_def_mode = {
+    .kind = VK_ENUM, .enm = {.idx = LP_KIND_PC, .table = lp_mode_values, .n_table = LP_MODE_COUNT}
+};
 static const value_t lp_def_level = {.kind = VK_INT, .i = 3};
 
 static const arg_decl_t lp_add_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "address (or range start)"},
     {.name = "mode",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_mode_values,
      .default_value = &lp_def_mode,
      .doc = "pc, read, write, or rw"},
     {.name = "width",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_width_values,
      .doc = "access width for memory modes: b, w, or l"},
     {.name = "end",
      .kind = VK_UINT,
@@ -3299,7 +3303,7 @@ static const member_t bp_collection_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
      .examples = EXAMPLES("machine.debug.breakpoints.add 0x408986",
-     "machine.debug.breakpoints.add 0x408986 \"d0 == 0\" physical"),
+     "machine.debug.breakpoints.add 0x408986 \"$d0 == 0\" physical"),
      .doc = "Add a breakpoint; adding an address that already has one returns that entry. space=physical stops on a "
             "physical address (through the 68030 PMMU)", .method = {.result_doc = "the breakpoint entry",
                 .args = bp_add_args,
@@ -3378,42 +3382,19 @@ static DEF_METHOD(wp_method_add) {
     if (!debug)
         return val_err("debugger not initialised");
 
-    // argv: 0 addr, 1 mode, 2 width, 3 end, 4 space
-    uint32_t addr = (uint32_t)argv[0].u;
-
-    const char *mode = (argc > 1 && argv[1].kind == VK_STRING && argv[1].s && argv[1].s[0]) ? argv[1].s : "write";
-    int kind;
-    if (strcmp(mode, "read") == 0)
-        kind = LP_KIND_READ;
-    else if (strcmp(mode, "write") == 0)
-        kind = LP_KIND_WRITE;
-    else if (strcmp(mode, "rw") == 0)
-        kind = LP_KIND_RW;
-    else
+    // argv: 0 addr, 1 mode, 2 width, 3 end, 4 space (wp_add_args)
+    int kind = (argv[1].kind == VK_ENUM) ? argv[1].enm.idx : LP_KIND_WRITE;
+    // A watchpoint watches memory: the shared mode table's "pc" is refused
+    if (kind == LP_KIND_PC)
         return val_err("watchpoints.add: mode must be read, write, or rw");
-
-    unsigned size = 0;
-    if (argc > 2 && argv[2].kind == VK_STRING && argv[2].s && argv[2].s[0]) {
-        const char *w = argv[2].s;
-        if (strcmp(w, "b") == 0)
-            size = 1;
-        else if (strcmp(w, "w") == 0)
-            size = 2;
-        else if (strcmp(w, "l") == 0)
-            size = 4;
-        else
-            return val_err("watchpoints.add: width must be b, w, or l");
-    }
 
     // A width and no explicit range widen to every access overlapping the
     // address, as logpoints.add does.
-    uint32_t end_addr = addr;
-    if (argc > 3 && argv[3].kind == VK_UINT)
-        end_addr = (uint32_t)argv[3].u;
-    if (size > 0 && end_addr == addr)
-        end_addr = addr + size - 1;
-    if (end_addr < addr)
-        return val_err("watchpoints.add: end must not precede addr");
+    uint32_t addr = 0, end_addr = 0;
+    unsigned size = 0;
+    value_t bad = parse_access_range("watchpoints.add", &argv[0], &argv[3], &argv[2], true, &addr, &end_addr, &size);
+    if (val_is_error(&bad))
+        return bad;
 
     addr_space_t space =
         (argc > 4 && argv[4].kind == VK_ENUM && argv[4].enm.idx == 1) ? ADDR_SPACE_PHYSICAL : ADDR_SPACE_LOGICAL;
@@ -3433,18 +3414,22 @@ static DEF_METHOD(wp_method_clear) {
     return val_none();
 }
 
-static const value_t wp_def_mode = {.kind = VK_STRING, .s = (char *)"write"};
+static const value_t wp_def_mode = {
+    .kind = VK_ENUM, .enm = {.idx = LP_KIND_WRITE, .table = lp_mode_values, .n_table = LP_MODE_COUNT}
+};
 
 static const arg_decl_t wp_add_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "address (or range start)"},
     {.name = "mode",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_mode_values,
      .default_value = &wp_def_mode,
      .doc = "write, read, or rw"},
     {.name = "width",
-     .kind = VK_STRING,
+     .kind = VK_ENUM,
      .validation_flags = OBJ_ARG_OPTIONAL,
+     .enum_values = lp_width_values,
      .doc = "b, w, or l: widen to every access overlapping addr"},
     {.name = "end",
      .kind = VK_UINT,
