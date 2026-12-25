@@ -122,7 +122,7 @@ and printed in the developer note's register figure [1] Figure 2-2, [4]:
 | `$50F2C000` | Diagnostic/strap register | AMIC | bit 0 must read 1 (§2.8) |
 | `$50F31000` | DMA register file | AMIC | through `$50F322xx` (§2.5) |
 | `$50F40000` | HMC configuration port | AMIC select, HMC data | AMIC asserts `HmcCS*`; a 35-bit shift register is loaded serially, one bit per byte access on `IOData<0>`: a write to `+$8` resets the bit pointer, then 35 byte accesses to `+$0` shift bit 0 of each [3] sheet 4, [4] ($FFF03838) |
-| `$5FFFFFFC` | Machine-ID register | AMIC | byte-wide, read-only (§2.8) |
+| `$5FFFFFFC` | Machine-ID register | decoder not established | byte-wide, read-only (§2.8; [pdm.md](pdm.md) §2.6) |
 
 The BART NuBus controller at `$F0000000` is not decoded by AMIC.
 
@@ -354,7 +354,8 @@ clear.
 ### 2.6 Sound block
 
 The 0x20-byte window at `$50F14000` is AMIC's: it carries the serial interface to the
-AWACS codec plus the sound DMA engine's control and status. The map is established by the
+AWACS codec plus the sound DMA engine's control and status. The register-level description
+is owned by [awacs.md](awacs.md) §2; the summary below follows it. The map is established by the
 ROM's boot-beep code [4] (HWInit sound path, `$FFF0551C–$FFF056C8`) and the released
 MkLinux AWACS platform driver [5]:
 
@@ -365,9 +366,9 @@ MkLinux AWACS platform driver [5]:
 | `+$08/$09` | Buffer size, high/low | frames (one 4-byte stereo frame each) per ping-pong buffer; the ROM programs `$0400`, MkLinux `$07FF` [4], [5] |
 | `+$0C–0E` | Phase (read-only) | free-running frame counter within the current buffer, plus intra-frame clock bits: `+$0C` = 6-bit clock count \| (phase & 3) << 6; `+$0D` = phase >> 2; `+$0E` = phase >> 10; wraps at the buffer size [4], [5] |
 | `+$10` | Sound control 0 | bit 0 = output DMA run; bits 2:1 = sample rate: 0 = 22 050, 1 = 29 400, 2 = 44 100 Hz (the 45.1584 MHz master divided by 2, 64 and {16, 12, 8}) [4], [5] |
-| `+$11` | Sound control 1 | bit 7 = input DMA run; bit 6 = frame interrupt enable (*inferred — unverified*); bits 5:2 = output subframe select, bits 1:0 = input subframe select (which TDM subframe carries system sound; the system uses subframe 1) [1] p. 47, [4], [5] |
-| `+$14` | Sound-in DMA control/status | flags in the high nibble, enables in the low nibble: bits 7/6 = buffer 0/1 completion IF, bit 5 = error (overrun), bit 4 = additional input status; bits 3/2 = buffer interrupt enables, bit 1 = error interrupt enable. Flags are write-1-to-clear; enables are written directly [4], [5] |
-| `+$18` | Sound-out DMA control/status | same layout without bit 4: IF0/IF1/ERR at `$80/$40/$20`, IE0/IE1/IER at `$08/$04/$02`; flags write-1-to-clear. Bit 6 (`$40`) pairs with the buffer at window offset `+$10000`, bit 7 (`$80`) with `+$12000` [4], [5] |
+| `+$11` | Sound-in control | bit 7 = input DMA run; bits 5:2 = a field always written `%0001`, read as the input subframe select (*inferred*); bits 1:0 cleared by the input driver, function unknown ([awacs.md](awacs.md) §2.7) [4], [5] |
+| `+$14` | Sound-in DMA control/status | flags in the high nibble (bit 7 = half-buffer 1, bit 6 = half-buffer 0 complete; bits 5–4 unobserved), write-1-to-clear; enables in bits 3:1, written directly ([awacs.md](awacs.md) §2.8) [4], [5] |
+| `+$18` | Sound-out DMA control/status | same layout without bit 4: half-buffer 1 / half-buffer 0 / underrun flags at `$80/$40/$20`, enables at `$08/$04/$02`; flags write-1-to-clear. Bit 6 (`$40`) pairs with the buffer at window offset `+$10000`, bit 7 (`$80`) with `+$12000` [4], [5] |
 
 Interrupt generation: `(flags >> 4) & enables` nonzero asserts the direction's flag bit in
 `$50F2A00A` (bit 0 in, bit 1 out) → ICR bit 4 → 68k level 4, selectors 8/9.
@@ -428,7 +429,7 @@ there is no external VBL line [3] sheet 12.
 it at boot; a 0 diverts into the ROM's serial monitor with error code `$00020101`, and
 the machine plays the error chord instead of the normal chime [4] (`$FFF04E84`).
 
-**Machine-ID register `$5FFFFFFC`**: read-only, byte-wide; writes are ignored. The value
+**Machine-ID register `$5FFFFFFC`** (owned by [pdm.md](pdm.md) §2.6): read-only, byte-wide; writes are ignored. The value
 is `$A55A30xx` — upper half the `$A55A` signature, low half the model ID [1] Table 1-5
 gives the low three bits (6100 `%000`, 7100 `%010`, 8100 `%011`): production hardware
 reads `$3010` (all 6100s — the `$3011` the OS reports for a 6100 is substituted in

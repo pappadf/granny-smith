@@ -213,17 +213,10 @@ machine continues on the standing configuration (*observed*, [3] §4.7).
 
 ### 2.5 The machine-ID register ($5FFFFFFC)
 
-A 32-bit read-only register at the top of I/O space. The Dev Note documents its three low bits
-as the machine identification code: 6100 = %000, 7100 = %010, 8100 = %011 [1] Table 1-5.
-The full low halfword is $3010 (6100), $3012 (7100), $3013 (8100); the boot ROM reads bytes 2
-and 3 of the register with individual byte loads and compares the halfword against $3012/$3013,
-dispatching everything else — including the 6100's $3010 — to the 6100 memory path [3]
-($FFF0303C–$FFF0305C). The upper halfword reads $A55A on production machines (*inferred —
-unverified*: consistent across independent driver reports for these machines, but not
-established from a primary source). The meaning of bits 15–4 beyond the identification code is
-not documented; see §6. The register must answer byte reads from reset, before any HMC
-configuration [3]. No software writes it. Whether a 32-bit read returns the full $A55A30xx
-value on real hardware is not verified (§6).
+Described in [pdm.md](pdm.md) §2.6, the register's owning page: a read-only register at the top of
+I/O space whose low halfword is the model code ($3010/$3012/$3013, Apple's three low bits [1]
+Table 1-5), read by the boot ROM with byte loads before and around HMC configuration [3]
+($FFF0303C–$FFF0305C). Which chip decodes it is not established.
 
 ## 3. Behaviour
 
@@ -673,10 +666,7 @@ in the reset configuration, and the full 35-bit register must support read-modif
 9. **Decode granularity of the serial port** — which offsets within the $50F4xxxx window strobe
    vs. shift; the behavior of shifts past the 35th bit; and read/write commit semantics
    (immediate vs. latch-on-35th).
-10. **Machine-ID register**: the upper halfword's $A55A signature and the meaning of bits
-    15–4; whether a 32-bit (non-byte) read returns the full value; which chip decodes
-    $5FFFFFFC (it is described here because the boot ROM reads it before and around HMC
-    configuration, not because its decode ownership is established).
+10. **Machine-ID register**: see [pdm.md](pdm.md) §7.
 11. **RAM-alias precedence**: how the $10000000–$3FFFFFFF alias images interact with the fixed
     SIMM bank windows that lie inside that range on the 7100/8100 (§3.1).
 12. **The two identical timing tables** and their selector (bus rate ≥ CPU rate) — evidently

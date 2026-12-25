@@ -239,8 +239,15 @@ p. 10 — and the full value reads `$A55A30xx`: an `$A55A` signature in the uppe
 model code in the lower half, `$3010`/`$3012`/`$3013` as shipped [4], [5]. The register must
 support **byte** reads: the ROM's hardware-init code reads bytes 2 and 3 individually and
 compares the assembled halfword against `$3012`/`$3013`, treating everything else — including
-every 6100's `$3010` — as the 6100 case [4]. The register-level detail (reset value,
-`$A55A` signature) is [hmc.md](hmc.md) §2.5, whose register it is.
+every 6100's `$3010` — as the 6100 case [4] ($FFF0303C–$FFF0305C). The register answers byte
+reads from reset, before any HMC configuration; writes are ignored, and no software writes it. A
+long-word write/read-back probe of it must **fail** — the ROM's identity code depends on the long
+access failing while byte accesses work — and whether the hardware fails it by masking,
+lane-limiting or bus error is not established (§7). The `$A55A` upper half is likewise attested
+only through byte reads (*inferred* as a full-width value). Which chip decodes the address — it is
+described with AMIC's I/O-space map and read around HMC configuration — is not established either.
+This page is the register's owning description; [amic.md](amic.md) §2.8 and [hmc.md](hmc.md) §2.5
+point here.
 
 One identity value is **software-only and trips up every reader of the register**: `$3011`.
 The 68k machine-identification routine reads `$3010` from a 6100's register, probes the AMIC
@@ -444,7 +451,7 @@ detail. The bases, shared by every machine in the family:
 | `$50F2C000` | diagnostic register | [amic.md](amic.md) §2.8 |
 | `$50F31000` | AMIC DMA register file (window base, channel controls, pointers, counts) | [amic.md](amic.md) §2.5 |
 | `$50F40000` | HMC serial configuration port (35-bit, one bit per access) | [hmc.md](hmc.md) §2.1 |
-| `$5FFFFFFC` | machine-ID register | [hmc.md](hmc.md) §2.5 |
+| `$5FFFFFFC` | machine-ID register | §2.6 |
 
 ### 3.5 The slot windows
 
@@ -888,6 +895,9 @@ ROM image.
     where in the boot sequence the AV card is initialised (its slot-$E declaration ROM,
     its video path) is described only at the Slot Manager level; the full AV bring-up
     sequence is not pinned to ROM addresses.
+14. **The machine-ID register's hardware details** (§2.6): which chip decodes `$5FFFFFFC`;
+    how a long-word access fails; whether a full-width read would return `$A55A`; the
+    meaning of bits 15–4 beyond the identification code.
 
 ## References
 
