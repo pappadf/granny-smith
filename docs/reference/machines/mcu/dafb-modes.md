@@ -69,7 +69,7 @@ is why 640 × 480 at 24-bit needs 2 MB rather than fitting into 1 MB:
 Read the table with that in mind: a "24-bit" cell is a statement about VRAM
 consumption as much as about colour.
 
-## What we actually implement
+## Appendix A. Granny Smith implementation notes
 
 These ceilings are the hardware's, and the emulator does not assert every row
 of them. The monitor-sense range is implemented, however — both the passive
