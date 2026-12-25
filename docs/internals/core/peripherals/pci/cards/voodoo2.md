@@ -147,9 +147,7 @@ Graphics Specification* rev 1.16 (Dec 1999) and 3dfx's own released Glide
 and constants, no code copied). Apple's *Designing PCI Cards and Drivers
 for Power Macintosh* (revised 1999) specifies the ROM-less enumeration
 path. Linux `sstfb` and MacGLide are cross-check only (hardware facts
-cited, never code copied). **No other emulator's device model is used**:
-`dingusppc/` and `mame-voodoo/` sit quarantined in the project's
-`do-not-read/` directory, and nothing here may be derived from them.
+cited, never code copied). No emulator's device model is used.
 
 ## The 5-6-5 pixel format
 
