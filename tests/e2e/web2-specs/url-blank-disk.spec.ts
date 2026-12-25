@@ -108,7 +108,7 @@ test("?hd0=blank: with an unknown model boots without the disk and says why", as
   await expect(
     page
       .locator(".toast .msg")
-      .filter({ hasText: 'Hard disk 1: could not create a blank disk of "HD999SC"' }),
+      .filter({ hasText: /^Hard disk 1: could not create a blank disk of "HD999SC"/ }),
   ).toBeVisible();
   expect(await blankDisks(page)).toEqual([]);
 });

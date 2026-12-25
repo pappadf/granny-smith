@@ -168,7 +168,7 @@ test('?hd0= that is not a hard disk is rejected, and the machine boots without i
 
   await page.goto('/index.html?rom=url-plus.rom&model=plus&hd0=url-floppy-as-hd.img');
   await expect(
-    page.locator('.toast .msg').filter({ hasText: /Hard disk 1: 'url-floppy-as-hd\.img' is not a valid Hard Disk image/ }),
+    page.locator('.toast .msg').filter({ hasText: /^Hard disk 1: 'url-floppy-as-hd\.img' is not a valid Hard Disk image/ }),
   ).toBeVisible({ timeout: 60_000 });
   // The boot's own message names the disk it went without.
   await expect(
