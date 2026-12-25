@@ -89,6 +89,9 @@ static peel_file_list_t wrap_single_file(const uint8_t *src, size_t len, uint8_t
     return (peel_file_list_t){.files = files, .count = 1};
 }
 
+// A file's name holds an entry's whole path (C99 has no _Static_assert).
+typedef char peel_name_holds_path[sizeof(((peel_file_meta_t *)0)->name) >= sizeof(((peel_entry_t *)0)->path) ? 1 : -1];
+
 // Extract every file of an archive through the structure-first API: open,
 // then decode both forks of each entry that has a non-empty one.  Folders
 // and empty files are not files of the result, as they never were.
@@ -127,11 +130,8 @@ static peel_file_list_t extract_archive_keyed(const char *format, const uint8_t 
         if (e->is_dir || (e->data_len == 0 && e->rsrc_len == 0))
             continue;
         peel_file_t *f = &list.files[list.count++];
-        size_t nl = strlen(e->path); // truncated to the file name's capacity, as it always was
-        if (nl > sizeof(f->meta.name) - 1)
-            nl = sizeof(f->meta.name) - 1;
-        memcpy(f->meta.name, e->path, nl);
-        f->meta.name[nl] = '\0';
+        // The name holds any entry path whole (peel_name_holds_path).
+        memcpy(f->meta.name, e->path, strlen(e->path) + 1);
         f->meta.mac_type = e->mac_type;
         f->meta.mac_creator = e->mac_creator;
         f->meta.finder_flags = e->finder_flags;

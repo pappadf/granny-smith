@@ -732,6 +732,30 @@ TEST(test_zip_round_trip) {
     free(p);
 }
 
+// Paths longer than 255 bytes come out of peel() whole: two that share
+// their first 255 bytes stay two files.
+TEST(test_peel_keeps_long_paths_whole) {
+    char a[320], b[320];
+    memset(a, 'd', 300);
+    memcpy(a + 300, "/one.txt", 9);
+    memcpy(b, a, 300);
+    memcpy(b + 300, "/two.txt", 9);
+    zt_member_t m[] = {
+        {a, (const uint8_t *)"1", 1, 0, 0},
+        {b, (const uint8_t *)"2", 1, 0, 0},
+    };
+    size_t zn;
+    uint8_t *zip = zt_zip(m, 2, 0, 0, &zn);
+    peel_err_t *err = NULL;
+    peel_file_list_t list = peel(zip, zn, &err);
+    ASSERT_TRUE(err == NULL);
+    ASSERT_EQ_INT(2, list.count);
+    ASSERT_TRUE(strcmp(list.files[0].meta.name, a) == 0 || strcmp(list.files[1].meta.name, a) == 0);
+    ASSERT_TRUE(strcmp(list.files[0].meta.name, b) == 0 || strcmp(list.files[1].meta.name, b) == 0);
+    peel_file_list_free(&list);
+    free(zip);
+}
+
 // A self-extractor stub in front, its offsets left relative to the zip:
 // the reader finds the delta from where the central directory really is.
 TEST(test_zip_prefixed_stub_is_skipped) {
@@ -1406,6 +1430,7 @@ void zipgz_tests(void) {
     RUN(test_inflate_oversubscribed_code_is_refused);
     RUN(test_zlib_wrapper_checks_its_trailer);
     RUN(test_zip_round_trip);
+    RUN(test_peel_keeps_long_paths_whole);
     RUN(test_zip_prefixed_stub_is_skipped);
     RUN(test_zip64_records_are_read);
     RUN(test_zip_crc_mismatch_is_refused);
