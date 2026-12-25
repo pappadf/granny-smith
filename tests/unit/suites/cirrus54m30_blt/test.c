@@ -76,6 +76,9 @@ uint8_t memory_read_uint8_slow(uint32_t addr) {
 void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     (void)addr, (void)value;
 }
+void memory_host_written(const uint8_t *host, uint32_t len) {
+    (void)host, (void)len;
+}
 void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) {
     for (uint32_t i = 0; i < len; i++)
         memory_write_uint8_slow(addr + i, bytes[i]);

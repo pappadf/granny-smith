@@ -189,9 +189,10 @@ void pci_bus_cfg_write(pci_bus_t *bus, int dev, uint32_t fn, uint32_t reg, uint3
 // decodes and where are functions of the header (the BAR latches and the
 // command register's space gates), never a stored copy.  v1 offers the
 // dispatcher backing only: the region answers through the owning bridge
-// window, which costs one linear probe per access and buys correct fault
-// semantics, no memory-map churn (so goldens and determinism are safe) and
-// support for non-linear apertures like Control's banked VRAM view.
+// window, whose cached per-page decode (window_resolve_page) finds the
+// device, and buys correct fault semantics, no memory-map churn (so goldens
+// and determinism are safe) and support for non-linear apertures like
+// Control's banked VRAM view.  Every access is still a device call.
 void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t *iface, void *ctx);
 
 // Declare a region this device decodes WITHOUT a BAR — a legacy or
@@ -269,27 +270,26 @@ bool pci_slot_entry_check(const pci_slot_decl_t *slots, const char *model, const
 void pci_tick_vbl(config_t *cfg);
 
 // For the card and slot classes (pci_class.c): the expansion ROM a
-// requires_prom kind runs, into *out (malloc'd, the caller's) -- the image
-// the description names (the resolver read it), false when it names none;
+// requires_prom kind runs, into *out (malloc'd, the caller's): a copy of the
+// image the description names (the resolver read it), false when it names
+// none;
 // the default face of a ROM BAR a device
 // backs with nothing of its own (dev->rom as big-endian bytes, $FF past it);
 // and whether a restore's seat holds (logged when it does not).
-bool pci_card_rom_resolve(const pci_card_kind_t *kind, const slot_opts_t *opts, const rom_image_t *restored,
-                          rom_image_t *out);
+bool pci_card_rom_copy(const rom_image_t *restored, rom_image_t *out);
 extern const memory_interface_t pci_rom_bar_iface;
 bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_opts_t *entry);
 
 // === Interrupts =============================================================
 //
 // One line per slot: INTA-D are strapped together on these machines, so a
-// multi-function card collapses onto one line.  The bus keeps the
-// aggregate and calls the family's delivery hook
-// (card_slots_connect_irq); pci.c never learns what a Grand
-// Central is.
+// multi-function card collapses onto one line.  The slot's line goes
+// straight to the family's receiver (card_slots_connect_irq), which keeps
+// whatever aggregate it needs; pci.c keeps none and never learns what a
+// Grand Central is.  The line's level rides each card's checkpoint block
+// (card_slot_save_irq), so no card restores it itself.
 void pci_assert_irq(pci_device_t *dev);
 void pci_deassert_irq(pci_device_t *dev);
-// A load puts the request's level back without telling the receiver.
-void pci_restore_irq(pci_device_t *dev, bool level);
 
 // === Bus mastering ==========================================================
 //
