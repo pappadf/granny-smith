@@ -366,8 +366,35 @@ static void test_ce_alone_aborts_a_byte(void) {
     rtc_delete(rtc);
 }
 
+// A reset of VIA1 leaves port B undriven and the board publishes the floating
+// pins high (pull-ups): /CE, the clock and the data line.  The guest's first
+// write after the reset drives /CE low with the clock still undriven (high),
+// as a Quadra ROM does on a warm restart.  That is no clock edge: the chip
+// must already take the clock as high, or it clocks in a bit nobody sent and
+// frames the whole transaction one place off.
+static void test_reset_leaves_clock_high(void) {
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    CHECK(rtc != NULL, "rtc_init returned NULL");
+    if (!rtc)
+        return;
+    set_protect(rtc, false);
+    // The guest's last transaction left /CE and the clock high; then the reset
+    rtc_input(rtc, true, true, true);
+    rtc_deselect(rtc);
+    // First port-B write after the reset: /CE driven low, clock and data
+    // still floating high
+    rtc_input(rtc, false, true, true);
+    send_byte(rtc, 0x41); // legacy write, physical $10
+    send_byte(rtc, 0x33);
+    CHECK(rtc_pram_read(rtc, 0x10) == 0x33,
+          "the first write after a reset was misframed: the chip saw a clock edge in the floating line (got $%02X)",
+          rtc_pram_read(rtc, 0x10));
+    rtc_delete(rtc);
+}
+
 int main(void) {
     test_ce_alone_aborts_a_byte();
+    test_reset_leaves_clock_high();
     test_seed_is_host_local_time();
     test_fresh_chip_accepts_a_command();
     test_construction_defaults();
