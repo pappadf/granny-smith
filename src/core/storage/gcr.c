@@ -308,15 +308,15 @@ size_t gcr_frame_revolution_noisy(const uint8_t *bits, uint32_t nbits, const gcr
         return 0;
     if (!runs || !nruns)
         return frame_after(bits, bits, nbits, out, cap);
+    // One scratch buffer: the pre-rolled revolution, then this one.
     size_t bytes = ((size_t)nbits + 7) / 8;
-    uint8_t *pre = malloc(bytes), *cur = malloc(bytes);
-    size_t n = 0;
-    if (pre && cur) {
-        gcr_weak_fill(bits, nbits, runs, nruns, pre_seed, pre);
-        gcr_weak_fill(bits, nbits, runs, nruns, seed, cur);
-        n = frame_after(pre, cur, nbits, out, cap);
-    }
+    uint8_t *pre = malloc(2 * bytes);
+    if (!pre)
+        return 0;
+    uint8_t *cur = pre + bytes;
+    gcr_weak_fill(bits, nbits, runs, nruns, pre_seed, pre);
+    gcr_weak_fill(bits, nbits, runs, nruns, seed, cur);
+    size_t n = frame_after(pre, cur, nbits, out, cap);
     free(pre);
-    free(cur);
     return n;
 }
