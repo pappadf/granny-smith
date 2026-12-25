@@ -512,11 +512,17 @@ export function positionKey(d: { bay: string }): string {
 // The document with every hard disk that has no image left out, and the
 // startup device moved off them -- what "Start up from" may name (a disk
 // with no image cannot start the machine).  Returns that document and the
-// devices left out.
+// devices left out.  With the disks' volumes known (`partitions`, by bay), a
+// startup device that moved to a disk names that disk's startup volume, as
+// the one chosen in the dialog does: "Start up from" offers a known disk only
+// by volume, so a bare bay would select nothing, and on a G3 Open Firmware
+// would boot no partition (E7-08: an ATA disk beside the default, imageless
+// SCSI disk).
 export function dropImagelessDisks(
   profile: MachineProfile,
   doc: ConfigDocument,
   images: Record<string, string>,
+  partitions: Record<string, DiskPartition[]> = {},
 ): { doc: ConfigDocument; dropped: StorageDevice[] } {
   let next = cloneDocument(doc);
   const dropped: StorageDevice[] = [];
@@ -527,6 +533,7 @@ export function dropImagelessDisks(
       next = removeDevice(profile, next, i);
     }
   }
+  if (dropped.length) next = settleStartupPartition(next, partitions);
   return { doc: next, dropped };
 }
 
@@ -539,8 +546,9 @@ export function bootDocument(
   profile: MachineProfile,
   doc: ConfigDocument,
   images: Record<string, string>,
+  partitions: Record<string, DiskPartition[]> = {},
 ): { doc: ConfigDocument; empty: StorageDevice[] } {
-  const { doc: settled, dropped } = dropImagelessDisks(profile, doc, images);
+  const { doc: settled, dropped } = dropImagelessDisks(profile, doc, images, partitions);
   const next = cloneDocument(doc);
   next.startup = settled.startup;
   return { doc: next, empty: dropped };

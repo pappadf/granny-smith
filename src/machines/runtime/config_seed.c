@@ -12,6 +12,8 @@
 #include "nubus.h"
 #include "of_nvram.h"
 #include "rtc.h"
+#include "scheduler.h"
+#include "system_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -99,6 +101,39 @@ int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *
     if (!bus || bus != profile->storage)
         return SEED_STARTUP_NONE;
     return unit;
+}
+
+// The Start Manager's startup-drive wait ($01 bit 7 clear) follows the
+// startup device's medium.  The RTC is built with the bit set (rtc.h
+// PRAM_STARTMGR_NO_WAIT), so a machine with no disk does not wait 20 s for
+// one.  But the IIx-family ROM (SE/30, IIx, IIcx) reads block 0 of each SCSI
+// ID once, the power-on UNIT ATTENTION fails that read, and only the wait
+// retries the internal disk: without it a bootable CD at a higher ID is
+// queued first and boots instead of the disk "Start up from" names (E4-09).
+// So a medium put in the startup bay before the first instruction clears
+// the bit, as a factory-fresh store has it -- the wait ends as soon as the
+// disk's driver is in the drive queue, so it costs nothing then.  68k only:
+// the PDM Power Macs' poll cannot succeed (mac-pram.md §8), and the Open
+// Firmware machines keep the startup device in NVRAM.  After the machine
+// has run, the store is the guest's.
+void machine_startup_medium_inserted(config_t *cfg, const char *bay) {
+    machine_startup_t s;
+    if (!cfg || !cfg->machine || !cfg->desc || !cfg->cpu || !cfg->scheduler || !bay)
+        return;
+    if (scheduler_cpu_cycles(cfg->scheduler) != 0)
+        return; // the machine has run: PRAM is the guest's
+    if (!machine_desc_startup(cfg->desc, &s) || s.none || strcmp(s.bay, bay) != 0)
+        return; // not the startup device's bay
+    const pram_defaults_t *pd = cfg->machine->pram;
+    if (!pd || !pd->startmgr || mac_seed_startup_scsi_id(cfg->machine, cfg->desc) < 0)
+        return; // no Start Manager record naming a SCSI ID
+    struct object *node = machine_find_role_node("rtc", 0);
+    rtc_t *rtc = node && object_class(node) == &rtc_class ? machine_find_role("rtc", 0) : NULL;
+    if (!rtc)
+        return;
+    uint8_t wait = rtc_pram_read(rtc, PRAM_STARTMGR_WAIT);
+    if (wait & PRAM_STARTMGR_NO_WAIT)
+        rtc_pram_write(rtc, PRAM_STARTMGR_WAIT, (uint8_t)(wait & ~PRAM_STARTMGR_NO_WAIT));
 }
 
 void mac_seed_of_nvram(uint8_t *nv, const hw_profile_t *profile, const machine_desc_t *desc,

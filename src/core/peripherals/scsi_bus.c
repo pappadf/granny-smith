@@ -469,7 +469,10 @@ uint64_t scsi_bus_await_data_out_req(scsi_t *scsi) {
 // The phase does NOT change here -- see bus.data_out_pending in
 // scsi_internal.h.  The command is done, so REQ drops; the target spends
 // SCSI_DATA_OUT_SETTLE_CYCLES preparing, and anything the initiator offers in
-// that window is offered with no REQ to meet it and is not transferred.
+// that window is offered with no REQ to meet it and is not transferred --
+// unless the initiator's chip holds the byte until REQ, as a 5380 does for
+// an armed DMA send (ncr5380_dack_write) and the 53C96 and MESH do for any
+// transfer: those wait (scsi_bus_await_data_out_req).
 void phase_data_out(scsi_t *scsi, int bytes) {
     assert(scsi->bus.phase == scsi_command);
 
@@ -1796,13 +1799,19 @@ void command_complete(scsi_t *scsi) {
         // emulator cannot honour -- the medium is a flat image with no
         // geometry, and changing the block length would re-map every LBA on it
         // (which on real hardware is why S9.1.2 makes FORMAT UNIT, not MODE
-        // SELECT, the command that activates a new one).
+        // SELECT, the command that activates a new one).  So it is refused the
+        // way a drive refuses a parameter it does not support: CHECK
+        // CONDITION, ILLEGAL REQUEST, INVALID FIELD IN PARAMETER LIST
+        // (X3.131-1994 S8.2.8), and the block length stays.  It used to stop
+        // the emulator; the guest decides what a refusal means.
         if (scsi->buf.size >= 12 && scsi->buf.data[3] >= 8) {
             uint32_t block_len = RD_BE24(scsi->buf.data + 9);
-            if (block_len != 0 && block_len != scsi->devices[target].block_size)
-                GS_UNIMPLEMENTED("MODE SELECT asked to change a hard disk from %u-byte to %u-byte blocks; "
-                                 "this emulator serves 512 only",
-                                 scsi->devices[target].block_size, block_len);
+            if (block_len != 0 && block_len != scsi->devices[target].block_size) {
+                LOG_OBJ(scsi->bus_object, 1, "MODE SELECT: target %d refused a %u-byte block length (it serves %u)",
+                        target, block_len, scsi->devices[target].block_size);
+                scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_PARAM_LIST, 0x00);
+                return;
+            }
         }
         break;
 
