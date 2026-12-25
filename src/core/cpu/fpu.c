@@ -2390,12 +2390,6 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         a = fpu_unpack(src);
         result = fpu_op_twotox(fpu, a, src);
         fpu->fp[dst] = fpu_pack(fpu, result);
-        // 68882 suppresses INEX2 when the result exceeds the *extended*
-        // range.  The test deliberately reads the pre-pack `result`: an
-        // overflow that only fpu_pack's single/double precision control
-        // produced (exponent still <= FPU_EXP_BIAS) keeps its INEX2.
-        if ((fpu->fpsr & FPEXC_OVFL) && (result.exponent == FPU_EXP_INF || result.exponent > FPU_EXP_BIAS))
-            fpu->fpsr &= ~FPEXC_INEX2;
         fpu_update_cc(fpu, fpu->fp[dst]);
         return;
 
@@ -2403,9 +2397,6 @@ static void fpu_execute_op(fpu_state_t *fpu, unsigned op, float80_reg_t src, uns
         a = fpu_unpack(src);
         result = fpu_op_tentox(fpu, a, src);
         fpu->fp[dst] = fpu_pack(fpu, result);
-        // Same extended-range INEX2 suppression as FTWOTOX (pre-pack test)
-        if ((fpu->fpsr & FPEXC_OVFL) && (result.exponent == FPU_EXP_INF || result.exponent > FPU_EXP_BIAS))
-            fpu->fpsr &= ~FPEXC_INEX2;
         fpu_update_cc(fpu, fpu->fp[dst]);
         return;
 

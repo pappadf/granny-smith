@@ -231,6 +231,19 @@ static inline bool fpu_nan1(fpu_state_t *fpu, fpu_unpacked_t src, fpu_unpacked_t
     return true;
 }
 
+// Stand-ins for a result that is certain to overflow or underflow; fpu_pack
+// rounds them to the final result in the user's mode and precision and
+// raises OVFL or UNFL. An overflow also sets INEX2: the FPSP's t_ovfl sets
+// OVFL and INEX2 together, and every overflowing transcendental intermediate
+// is inexact.
+static fpu_unpacked_t fpsp_overflow(fpu_state_t *fpu, bool sign) {
+    fpu->fpsr |= FPEXC_INEX2;
+    return (fpu_unpacked_t){sign, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+}
+static fpu_unpacked_t fpsp_underflow(void) {
+    return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+}
+
 // FPSP compact form of a finite, normalized, non-zero value.  Denormals
 // (unbiased exponent below the format's minimum) clamp to biased exponent 0,
 // so they fall into the callers' "tiny" paths instead of wrapping around to
@@ -772,11 +785,10 @@ fpu_unpacked_t fpu_op_etox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         fpu->fpcr = saved_fpcr;
         if (src.sign) {
             // e^(large negative) → extreme underflow; let fpu_pack round
-            return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+            return fpsp_underflow();
         } else {
             // e^(large positive) → overflow; let fpu_pack apply rounding
-            fpu->fpsr |= FPEXC_INEX2;
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
     }
 
@@ -1217,10 +1229,10 @@ fpu_unpacked_t fpu_op_twotox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     if (compact > 0x400D80C0u) {
         if (src.sign) {
             // 2^(large negative) → extreme underflow; let fpu_pack round
-            return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+            return fpsp_underflow();
         } else {
             // Overflow; let fpu_pack apply rounding
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
     }
 
@@ -1251,10 +1263,9 @@ fpu_unpacked_t fpu_op_twotox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     // Polynomial + reconstruction via shared expr
     fpu_unpacked_t result = stwotox_poly_recon(fpu, fp0, j, l);
 
-    // Restore FPCR, set inexact (but not when result overflows to infinity)
+    // Restore FPCR; the result is inexact, overflowing or not (FPSP t_ovfl)
     fpu->fpcr = saved_fpcr;
-    if (result.exponent <= 16383)
-        fpu->fpsr |= FPEXC_INEX2;
+    fpu->fpsr |= FPEXC_INEX2;
     return result;
 }
 
@@ -1300,10 +1311,10 @@ fpu_unpacked_t fpu_op_tentox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     if (compact > 0x400B9B07u) {
         if (src.sign) {
             // 10^(large negative) → extreme underflow; let fpu_pack round
-            return (fpu_unpacked_t){false, -32767, 0x8000000000000000ULL, 0};
+            return fpsp_underflow();
         } else {
             // Overflow; let fpu_pack apply rounding
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
     }
 
@@ -1338,10 +1349,9 @@ fpu_unpacked_t fpu_op_tentox(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t
     // Polynomial + reconstruction via shared expr
     fpu_unpacked_t result = stwotox_poly_recon(fpu, fp0, j, l);
 
-    // Restore FPCR, set inexact (but not when result overflows to infinity)
+    // Restore FPCR; the result is inexact, overflowing or not (FPSP t_ovfl)
     fpu->fpcr = saved_fpcr;
-    if (result.exponent <= 16383)
-        fpu->fpsr |= FPEXC_INEX2;
+    fpu->fpsr |= FPEXC_INEX2;
     return result;
 }
 
@@ -2716,8 +2726,7 @@ fpu_unpacked_t fpu_op_sinh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         // Overflow: |X| > 16480*log2
         if (compact > COMPACT_16480LOG2) {
             // Guaranteed overflow; let fpu_pack apply rounding
-            fpu->fpsr |= FPEXC_INEX2;
-            return (fpu_unpacked_t){input_sign, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, input_sign);
         }
 
         // 16380*log2 < |X| <= 16480*log2: sign(X) * exp(|X| - 16381*log2) * 2^16380
@@ -2803,8 +2812,7 @@ fpu_unpacked_t fpu_op_cosh(fpu_state_t *fpu, fpu_unpacked_t src, float80_reg_t r
         // Overflow: |X| > 16480*log2
         if (compact > COMPACT_16480LOG2) {
             // Guaranteed overflow; let fpu_pack apply rounding
-            fpu->fpsr |= FPEXC_INEX2;
-            return (fpu_unpacked_t){false, 16384, 0xFFFFFFFFFFFFFFFFULL, 0};
+            return fpsp_overflow(fpu, false);
         }
 
         // 16380*log2 < |X| <= 16480*log2: exp(|X| - 16381*log2) * 2^16380

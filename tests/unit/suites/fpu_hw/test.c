@@ -691,6 +691,31 @@ TEST(integer_store_of_snan_sets_snan_and_quiets) {
     ASSERT_EQ_INT((int)FPEXC_OPERR, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
 }
 
+// Overflow of FETOX/FTWOTOX/FTENTOX/FSINH/FCOSH sets OVFL and INEX2 alike
+// (FPSP t_ovfl): +inf in RN, the largest finite number in RZ.
+TEST(exp_family_overflow_sets_ovfl_and_inex2) {
+    static const struct {
+        unsigned op;
+        uint16_t se;
+        uint64_t mant;
+    } cases[] = {
+        {OP_FETOX,   0x400D, 0xB27D000000000000ULL},
+        {OP_FTWOTOX, 0x400E, 0x8100000000000000ULL},
+        {OP_FTENTOX, 0x400E, 0x8100000000000000ULL},
+        {OP_FSINH,   0x400E, 0x8100000000000000ULL},
+        {OP_FCOSH,   0x400E, 0x8100000000000000ULL},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float80_reg_t x = x80(cases[i].se, cases[i].mant);
+        float80_reg_t r = run_op(cases[i].op, RN, x, ONE);
+        assert_reg(r, 0x7FFF, 0);
+        ASSERT_EQ_INT((int)(FPEXC_OVFL | FPEXC_INEX2), (int)(exc() & (FPEXC_OVFL | FPEXC_INEX2 | FPEXC_UNFL)));
+        r = run_op(cases[i].op, RZ, x, ONE);
+        assert_reg(r, 0x7FFE, 0xFFFFFFFFFFFFFFFFULL);
+        ASSERT_EQ_INT((int)(FPEXC_OVFL | FPEXC_INEX2), (int)(exc() & (FPEXC_OVFL | FPEXC_INEX2 | FPEXC_UNFL)));
+    }
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -740,6 +765,7 @@ int main(void) {
     RUN(flog2_of_negative_power_of_two_is_operr);
     RUN(logs_of_denormal_use_true_exponent);
     RUN(integer_store_of_snan_sets_snan_and_quiets);
+    RUN(exp_family_overflow_sets_ovfl_and_inex2);
 
     test_harness_destroy(ctx);
     printf("[fpu_hw] all tests passed\n");
