@@ -6,14 +6,17 @@
 
 **Peeler** is a small C library for unpacking legacy Macintosh compression and archive formats.
 
-Just as you peel an orange to get to the fruit inside, Peeler unpacks old Mac archives to extract their contents — `.sit` (StuffIt), `.cpt` (Compact Pro), `.hqx` (BinHex), and `.bin` (MacBinary) files.
+Just as you peel an orange to get to the fruit inside, Peeler unpacks old Mac archives to extract their contents — `.sit` (StuffIt), `.cpt` (Compact Pro), `.hqx` (BinHex), and `.bin` (MacBinary) files, and the zip, gzip and tar archives Mac files often travel in.
 
 ## Formats Supported
 
-- **StuffIt** (`.sit`) — including methods 13, 14, and 15 ("Arsenic")
+- **StuffIt** (`.sit`, `.sea`) — classic and StuffIt 5 archives; methods 0, 1, 2, 3, 13 and 15 ("Arsenic")
 - **Compact Pro** (`.cpt`)
 - **BinHex** (`.hqx`) — 4.0 encoding
 - **MacBinary** (`.bin`)
+- **zip** — stored and deflated members, Zip64, `__MACOSX` AppleDouble companions
+- **gzip** (`.gz`) — multi-member and BGZF
+- **tar** — ustar, GNU and pax, with macOS `._` companions
 
 These formats were commonly used for distributing software and documents on classic Macintosh systems before the widespread adoption of `.zip` and other modern formats.
 
@@ -39,7 +42,7 @@ Detailed format specifications are available in the [`docs/`](docs/) directory:
 - [`cpt.md`](docs/cpt.md) — Compact Pro format
 - [`hqx.md`](docs/hqx.md) — BinHex 4.0 encoding
 - [`bin.md`](docs/bin.md) — MacBinary format
-- [`architecture.md`](docs/architecture.md) — Library design overview
+- [`architecture.md`](docs/architecture.md) — The library's conventions (errors, ownership); the design is in granny-smith's `docs/guide/peeler.md`
 
 These specifications were synthesized from scattered resources and are intended to serve as standalone references for anyone implementing decoders for these formats.
 

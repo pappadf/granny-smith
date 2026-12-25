@@ -19,7 +19,7 @@
 #include <string.h>
 
 // ============================================================================
-// Error Creation — architecture.md § "Internal Error Creation"
+// Error Creation — architecture.md § 2 "Errors"
 // ============================================================================
 
 // Allocate and populate a peel_err_t with a printf-style message.

@@ -199,7 +199,6 @@ static peel_file_list_t peel_depth(const uint8_t *src, size_t len, const char *k
 // Recursively peel extracted files whose data forks contain recognized
 // formats.  This handles archives-inside-archives (e.g. .sit containing
 // a .sit.hqx file).
-// architecture.md § "Recursive Peeling"
 static peel_file_list_t recursive_peel_files(peel_file_list_t list, int depth, peel_err_t **err) {
     if (list.count == 0) {
         return list;
@@ -308,7 +307,7 @@ fail:
 }
 
 // Detect all layers, peel wrappers, then extract the archive.
-// architecture.md § "peel Implementation Sketch"
+// architecture.md § 1 "The buffer API"
 peel_file_list_t peel(const uint8_t *src, size_t len, peel_err_t **err) {
     return peel_depth(src, len, NULL, 0, err);
 }
