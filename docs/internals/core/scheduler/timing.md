@@ -1,192 +1,25 @@
 # Timing Model
 
-This document describes how Granny Smith tracks emulated time, including the
-relationship between CPU instructions, clock cycles, and scheduled events. The
-model applies to all supported machines (Plus, SE/30, IIcx, etc.) though each
-machine provides its own clock frequency and per-device tuning parameters.
+This page covers the two parts of the timing model that
+[scheduler.md](scheduler.md) does not: the **I/O bus cycle penalties** and
+the per-machine **clock frequencies**. Everything else about emulated time is
+in scheduler.md, and only there:
 
-## Overview
+| Topic | scheduler.md |
+|---|---|
+| Cycles as the time base; CPI per machine | §2, §2.1 |
+| Effective CPI, accelerated mode, the governor | §2.2, §2.3 |
+| Sprint model, live "now", reconciling counters | §4, §6 |
+| Instruction atomicity and event overshoot | §8 |
+| Event structure, scheduling and removal | §3.2, §5 |
+| Modes and per-target pacing | §9, §10 |
+| Invariants (and how they are checked) | §12 |
+| Checkpoints | §11 |
 
-Emulated time is measured in **CPU clock cycles**. The scheduler maintains an
-authoritative cycle counter (`cpu_cycles`) that advances as the CPU executes
-instructions. All event timestamps, timer deadlines, and host-time
-synchronization are expressed in this cycle domain.
-
-Instructions are not timed individually. Instead, the emulator uses an **average
-cycles-per-instruction (CPI)** value: each instruction is assumed to cost a
-fixed number of cycles. This is a deliberate simplification — real 68000/68030
-instructions have widely varying execution times — but it is sufficient for
-faithful emulation because the CPI value is tuned to produce the correct
-aggregate throughput and the system is not cycle-exact.
-
-On top of this base CPI model, the emulator supports **I/O bus cycle
-penalties**: extra cycles charged when the CPU accesses slow I/O devices. These
-penalties are applied per-access in the memory slow path and are invisible to
-the RAM/ROM fast path.
-
-## Cycles-Per-Instruction (CPI)
-
-Each machine configures **one** CPI constant, a construction parameter of its
-scheduler (`scheduler_params_t.cpi`, set by the scheduler's construct with
-`scheduler_set_cpi`); `avg_cycles_per_instr(s)` returns it unchanged in
-every pacing mode. Because CPI never varies at runtime (short of the
-`machine.scheduler.cpi` debug override), the relationship
-`total_instructions * CPI == cpu_cycles` holds globally and the guest's
-execution timeline is a pure function of the frame-unit count — identical in
-the paced and unthrottled pacing modes and on both targets.
-
-Current values: the Plus uses 10 (calibrated against its 7.8336 MHz 68000 —
-real hardware sustains ~0.7 MIPS); the 68030 machines use 4 and the 68040
-machines 1 (Apple's MIPS ratings read as MHz / MIPS give about 4.0 for every
-68030 Mac and 1.14 for the 68040 Quadras; the shared core in
-`m68k_board_core_children` picks by CPU model; the AV Quadras also price reads of
-cache-inhibited RAM at their DRAM read time, `g_uncached_read_cycles`, which
-the ROM's DSP handshake needs, see [dsp.md](../../machines/av/dsp.md)); the
-Lisa/Mac XL uses 10 (its video fetch owns every other 400 ns memory slot, so
-each instruction takes whole 800 ns bus cycles: the boot ROM's calibrated
-"about 5.6 µs" self-test loop is 9.3 cycles an instruction, and at the old 4
-its ~20 ms retrace wait lasted under one frame — CPU error 42; see `lisa.c`);
-the 601 PDM machines and the Gossamer G3s use 1 and the TNT machines 2 (see
-`tnt.c`).
-
-### Effective CPI (the speed governor and accelerated mode)
-
-The sprint arithmetic actually runs on an **effective CPI** in x256 fixed point
-(`cpi_eff_x256`). At 1x — unthrottled always, paced and accelerated whenever the
-speed in force is 1x — it is exactly `cpi << 8` and every computation below is
-bit-identical to the plain integer form. The `accelerated` mode lowers it by the
-`machine.scheduler.speed` multiplier (a pinned 1x..8x, or by default the adaptive
-governor's pick on a quantized ladder up to `machine.scheduler.max_speed`), so a
-frame-unit's fixed cycle budget converts to proportionally more instructions;
-and in paced and accelerated alike the governor *raises* it (down to
-`machine.scheduler.min_speed`, 0.25x by default) when the host cannot emulate one
-frame-unit per VBL period, so the budget converts to fewer instructions and the
-frame-units stay on real time — see docs/internals/core/scheduler/scheduler.md
-§2.3. Either way the cycle timebase (and thus every cycle-derived peripheral
-clock) stays real-time. Guest code that times a hardware signal with an
-instruction loop sees the loop shortened too: the Lisa boot ROM's video
-self-test (CPU error 42) passes only at 1x, so a Lisa is started in Real
-mode and accelerated once the boot ROM has handed over. The sub-cycle remainder of each sprint
-(`cycle_frac_x256`) carries in scheduler state, so `cpu_cycles` advances by
-exact integers and no fraction is ever dropped. Formulas below are written with
-plain `CPI`; read `cpi_eff_x256 / 256` for the general case.
-
-## The Sprint Model
-
-CPU execution is organized into **sprints** — bursts of N instructions executed
-without returning to the scheduler. Sprints are the fundamental unit of
-work scheduling.
-
-### Sprint Lifecycle
-
-```
-1. PLAN      Calculate cycle budget from remaining work and next event
-2. SIZE      Convert cycle budget to instructions: N = budget / CPI
-3. SETUP     sprint_total = sprint_burndown = N
-4. EXECUTE   cpu_run_sprint(cpu, &sprint_burndown)
-             CPU decoder loop decrements sprint_burndown per instruction
-5. ACCOUNT   executed_cycles = sprint_total * CPI
-             cpu_cycles += executed_cycles
-             total_instructions += real instructions executed
-6. EVENTS    Fire any events with timestamp <= cpu_cycles
-```
-
-### Sprint Planning and Events
-
-When a sprint begins, the scheduler calculates how many cycles it can execute
-before the next pending event:
-
-```c
-cycles_to_event = event->timestamp - cpu_cycles;
-cycles_to_execute = min(cycles_to_event, remaining_cycles);
-instr_to_exec = cycles_to_execute / CPI;
-```
-
-This ensures the sprint ends at or just before the event's timestamp. After the
-sprint, `cpu_cycles` is advanced and due events are processed.
-
-### Mid-Sprint Queries
-
-During a sprint, `current_cpu_cycles()` returns the correct "now" including
-in-progress execution:
-
-```c
-current_cpu_cycles(s) = cpu_cycles + (sprint_total - sprint_burndown) * CPI
-```
-
-This is used when device writes trigger mid-sprint event scheduling (e.g., a
-VIA timer reload). The scheduler's `reconcile_sprint()` stabilizes the counters
-before inserting the event, then the sprint terminates early.
-
-### Instruction Atomicity and Event Overshoot
-
-Instructions are atomic — the emulator cannot stop mid-instruction. When the
-cycle budget is not an exact multiple of CPI, the sprint must execute at least
-one instruction, potentially overshooting the target by up to CPI-1 cycles.
-
-The scheduler handles this by:
-
-1. Processing all events with `timestamp <= cpu_cycles` (including slightly
-   overshot ones)
-2. Allowing up to CPI cycles of overshoot in invariant checks
-3. Letting event callbacks schedule new events while overshot events remain
-   in the queue
-
-## Event Scheduling
-
-Events are the mechanism by which time-dependent hardware behaviour is
-modelled: VIA timers, VBL interrupts, ADB polling, sound buffer refills, and
-so on.
-
-### Event Structure
-
-Each event carries an absolute cycle timestamp and its **event type**, which
-its owner registered once (`scheduler_new_event_type`: source, name, callback)
-and keeps as a handle:
-
-```c
-struct event {
-    event_t *next;              // linked-list pointer (sorted queue)
-    uint64_t timestamp;         // absolute cycle count when event fires
-    struct event_type *type;    // its source, name and callback
-    uint64_t data;              // opaque payload
-    uint64_t interval_cycles;   // a periodic's interval
-    bool periodic;
-};
-```
-
-### Scheduling an Event
-
-Events are created via `scheduler_new_cpu_event()`, which accepts a delay in
-either cycles or nanoseconds (exactly one must be non-zero). Nanosecond delays
-are converted to cycles using the machine's clock frequency (computed in two
-parts so the product cannot overflow), and a delay shorter than one cycle
-rounds up to one:
-
-```c
-cycles = max(1, floor(ns * frequency / 1e9))
-```
-
-The event's absolute timestamp is `current_cpu_cycles() + delay_cycles`. The
-event is inserted into a sorted linked-list priority queue.
-
-### Event Processing
-
-At the end of each sprint, the scheduler processes all due events:
-
-```c
-while (first_event->timestamp <= cpu_cycles) {
-    remove event from queue
-    call event->type->callback(event->type->source, data)
-    // callback may schedule new events
-}
-```
-
-An event is one-shot unless it was armed periodic (`scheduler_new_cpu_event`'s
-optional sixth argument): a periodic re-arms itself inside the scheduler at its
-scheduled time plus its interval, before its callback runs, so it never drifts
-(scheduler.md §5.2). Other repeating behaviour is the callback scheduling a new
-event before returning.
+In short: emulated time is measured in CPU clock cycles; instructions are not
+timed individually but cost an average cycles-per-instruction (CPI) value; and
+on top of that base, accesses to slow I/O devices are charged extra cycles in
+the memory slow path, invisible to the RAM/ROM fast path.
 
 ## I/O Bus Cycle Penalties
 
@@ -325,62 +158,6 @@ cpu_cycles += executed_cycles;
 `total_instructions` reflects only genuinely executed CPU instructions.
 `cpu_cycles` reflects the full time cost including I/O stalls.
 
-## Scheduler Modes
-
-The scheduler has two **pacing** modes that decide how host wall-clock time
-maps to frame-units, plus the `schedule_accelerated` mode, which shares the
-paced accumulator and instead tunes the effective CPI (see "Effective CPI
-(accelerated mode)" above). The pacing modes are only relevant to the WASM
-target — the headless target ignores host time entirely (see
-"Target-Specific Pacing" below).
-
-| Mode | Behaviour (WASM target) |
-|------|-------------------------|
-| `schedule_paced` (default; "Real") | Wall-clock accumulator: one frame-unit per accumulated VBL period, capped at `PACED_MAX_CATCHUP` (4) per host tick. Long-term rate converges to 60.147 Hz on any display refresh rate. On a host that cannot emulate a frame-unit per VBL period the governor slows the guest CPU (effective CPI up, as far as `min_speed`) so the frame-units stay on time. |
-| `schedule_unthrottled` ("Max") | As many frame-units as fit in the turbo slice (`scheduler_set_turbo_slice`: 16 ms in web2, whose loop re-enters at once in turbo), or, without one, in `TURBO_HOST_HEADROOM` (70%) of the host loop period — as fast as the host allows. The achieved ratio of emulated to host time is measured per tick and is the mode's speed figure (scheduler.md §10.6). |
-
-Both modes use the same sprint and event machinery, the same per-machine CPI,
-and the same I/O penalties. The mode affects how many frame-units a host tick
-batches — the guest's execution sequence at a given frame-unit count is
-identical in both modes (and matches headless) as long as the governor is at
-1x, which it always is in unthrottled and headless, and in paced on a host
-that keeps up (or with `min_speed = 1`).
-
-## Target-Specific Pacing
-
-Both targets run the **same** execution model — a sequence of *VBL frame-units*,
-each `scheduler_run_frame()`: fire the frame tick (`scheduler_frame`, the board's VBL), then run one
-VBL period (~16.63 ms) of guest time. They differ only in **pacing** — how fast
-the run loop issues frame-units.
-
-### WASM target: host-clock-driven, real-time pacing
-
-`scheduler_main_loop()` is called from the WASM frontend once per
-`requestAnimationFrame` (~60 Hz). Each call measures elapsed host time, decides
-how many frame-units to run this tick (per the current pacing mode), and runs
-that many via `scheduler_run_frame()`. In `schedule_paced` this keeps the
-emulated machine synced to wall-clock (browser render rhythm); in
-`schedule_unthrottled` it fills the turbo slice, or 70% of each tick, with
-emulation.
-
-### Headless target: unthrottled, one frame-unit at a time
-
-Headless arms no VBL event. Its run loops call `scheduler_run_frame()`
-back-to-back as fast as the host allows, yielding between frame-units only for
-the heartbeat / daemon-poll (pump) or Ctrl-C / `--max-cycles` (REPL). An
-instruction-budget `machine.scheduler.run N` schedules a `run_stop_event` that the inner
-`scheduler_run_instructions` clamps to, stopping mid-frame at exactly `N`; no argument runs
-until `machine.scheduler.stop`. No `host_time_ms()` feeds guest execution.
-
-Property: a frame-unit is a constant number of instructions with the VBL at its
-boundary, so guest state at a given budget is a pure function of the budget on
-both targets. Headless makes this directly usable — a fixed `machine.scheduler.run N`
-yields identical guest state (and screenshots) every run, regardless of script
-shape or where read-only commands like `screenshot` sit. Pacing changes only how
-many frame-units a host tick batches and when you observe, never the sequence.
-
-See `docs/internals/core/scheduler/scheduler.md` §10 for the full design.
-
 ## Clock Frequencies
 
 Each machine's CPU clock frequency is its profile's (`hw_profile_t.freq`), a
@@ -404,47 +181,6 @@ construction parameter of its scheduler (`scheduler_params_t.frequency`):
 
 The frequency is used to convert between cycles and wall-clock time (for
 nanosecond-based event scheduling and the `scheduler_time_ns()` query).
-
-## Consistency Invariants
-
-The scheduler enforces these invariants at key transition points:
-
-### Sprint Counters
-
-1. `sprint_burndown <= sprint_total` (always)
-2. `sprint_total == 0` between sprints
-3. `sprint_total > 0 && sprint_burndown >= 0` during sprints
-
-### Cycle Counter
-
-1. `cpu_cycles` is monotonically increasing
-2. All events in the queue have `timestamp >= cpu_cycles`
-3. Events are sorted by increasing timestamp
-4. Relaxed: first event's timestamp + one instruction (at the larger of the
-   authentic and the effective CPI) >= cpu_cycles (allows instruction
-   atomicity overshoot)
-
-### Event Queue
-
-1. Every event has a type with a non-NULL callback
-2. Queue length is bounded (sanity-checked at 10,000)
-
-## Checkpoint Interaction
-
-The scheduler saves its plain-data fields (`cpu_cycles`, `total_instructions`,
-the CPI constant, the I/O remainders, `frame_cycles_left`) to checkpoints; the
-pacing — mode, speed, floor and cap — is the host's and is never saved. Event
-queues are serialized using registered event type names rather than function
-pointers, with a periodic's interval.
-(Checkpoint files are gated on an exact build-ID match, so a checkpoint never
-crosses builds — pre-two-modes checkpoints with the old three-value mode enum
-and dual CPI fields are rejected by that gate, not migrated.)
-
-The checkpointed prefix also carries `total_instructions`, the I/O penalty
-remainder and `frame_cycles_left` (where the machine stands in its VBL frame),
-so a restored machine continues instruction-for-instruction as the saved one
-would have, whatever the restoring process ran before. Sprint counters are
-reset to zero.
 
 ## Key Files
 
