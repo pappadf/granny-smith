@@ -611,17 +611,6 @@ static inline bool ppc_fp_check(ppc_t *p) {
     return false;
 }
 
-// An instruction that enables FP exceptions (MSR[FE0|FE1] from 00) while
-// FPSCR[FEX] is already set takes the FP-enabled program exception before
-// the next instruction, with SRR0 pointing at that instruction (PEM Table
-// 6-14, SRR0 row).  Called by mtmsr and rfi after the MSR update, with
-// p->pc at the next instruction.
-static inline void ppc_fe_enable_check(ppc_t *p, uint32_t old_msr) {
-    const uint32_t fe = PPC_MSR_FE0 | PPC_MSR_FE1;
-    if ((p->fpscr & PPC_FPSCR_FEX) && (p->msr & fe) && !(old_msr & fe))
-        ppc_exception(p, PPC_VEC_PROGRAM, PPC_SRR1_PROG_FPENABLED, p->pc);
-}
-
 // Scalar access gate shared by the CHKA_LD/CHKA_ST macros (ppc_run.c):
 // per-model alignment rules plus translation.  Returns -1 when an
 // exception was raised (abandon), 0 to proceed with a normal access at

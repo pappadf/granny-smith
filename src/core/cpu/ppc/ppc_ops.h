@@ -325,9 +325,8 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
 // are untouched — identical to the old whole-word form on the 601, whose
 // implemented bits all live in the low half.
 #define OP_RFI                                                                                                         \
-    OP(PRIV(); uint32_t old_msr_ = p->msr;                                                                             \
-       p->msr = ((p->msr & 0xFFFF0000u) | (p->srr1 & 0x0000FFFFu)) & ppc_msr_mask(p); ppc_update_active_maps(p);      \
-       ppc_context_sync(p); p->pc = p->srr0 & ~3u; g_ppc_rfi_pc = p->pc; ppc_fe_enable_check(p, old_msr_))
+    OP(PRIV(); p->msr = ((p->msr & 0xFFFF0000u) | (p->srr1 & 0x0000FFFFu)) & ppc_msr_mask(p); ppc_update_active_maps(p); \
+       ppc_context_sync(p); p->pc = p->srr0 & ~3u; g_ppc_rfi_pc = p->pc)
 // Context synchronize: no pipeline to flush, but it is the point at which
 // BAT writes become visible to instruction fetch (ppc_context_sync).
 #define OP_ISYNC      OP(ppc_context_sync(p))
@@ -440,7 +439,7 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
     OP(uint32_t n_ = PPC_SPR_NUMBER(iw); if (n_ == 8) p->lr = GPR(RT); else if (n_ == 9) p->ctr = GPR(RT);          \
        else ppc_mtspr(p, iw))
 #define OP_MFMSR      OP(PRIV(); GPR(RT) = p->msr)
-#define OP_MTMSR      OP(PRIV(); uint32_t old_msr_ = p->msr; p->msr = GPR(RT) & ppc_msr_mask(p); ppc_update_active_maps(p); ppc_context_sync(p); ppc_fe_enable_check(p, old_msr_); ppc_check_power_mode(p))
+#define OP_MTMSR      OP(PRIV(); p->msr = GPR(RT) & ppc_msr_mask(p); ppc_update_active_maps(p); ppc_context_sync(p); ppc_check_power_mode(p))
 #define OP_MFSR       OP(PRIV(); GPR(RT) = p->sr[(iw >> 16) & 0xFu])
 #define OP_MTSR       OP(PRIV(); ppc_set_sr(p, (iw >> 16) & 0xFu, GPR(RT)))
 #define OP_MFSRIN     OP(PRIV(); GPR(RT) = p->sr[GPR(RB) >> 28])
