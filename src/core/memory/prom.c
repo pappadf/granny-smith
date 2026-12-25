@@ -19,7 +19,7 @@
 #include "common.h"
 #include "offer_registry.h"
 #include "out.h"
-#include "storage_util.h"
+#include "rom.h"
 
 #include "log.h"
 #include "machine_profile.h"
@@ -30,7 +30,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 LOG_CLASS(prom);
 
@@ -215,21 +214,18 @@ prom_id_result_t prom_identify_detail(const char *path, prom_id_t *out, size_t *
 
     size_t size = 0;
     uint8_t *buf = NULL;
-    // Refuse to slurp something that cannot be a ROM; an empty file is none
-    int rc = read_file(path, PROM_MAX_SIZE, &buf, &size);
-    if (rc == 0 && size == 0) {
-        free(buf);
-        rc = -EIO;
+    // Refuse to slurp something that cannot be a ROM; an empty file is none.
+    // Through the VFS, as the main ROM is read (rom_file_read).
+    int rc = rom_file_read(path, PROM_MAX_SIZE, &buf, &size);
+    if (rc == -EFBIG) {
+        // "Present but implausible" is not "cannot read": a file that is
+        // simply too large is the wrong size, not an error.
+        if (out_size)
+            *out_size = size;
+        return PROM_ID_WRONG_SIZE;
     }
-    if (rc != 0) {
-        // Distinguish "cannot read" from "present but implausible": a file
-        // that exists and is simply the wrong size is not an error.
-        struct stat st;
-        if (stat(path, &st) == 0 && st.st_size > 0) {
-            if (out_size)
-                *out_size = (size_t)st.st_size;
-            return PROM_ID_WRONG_SIZE;
-        }
+    if (rc != 0 || size == 0) {
+        free(buf);
         return PROM_ID_UNREADABLE;
     }
     if (out_size)
@@ -364,7 +360,7 @@ bool prom_load_card(const char *card_id, const char *rom, uint8_t **out_buf, siz
             break;
         size_t size = 0;
         uint8_t *buf = NULL;
-        if (read_file(path, PROM_MAX_SIZE, &buf, &size) != 0 || size == 0) {
+        if (rom_file_read(path, PROM_MAX_SIZE, &buf, &size) != 0 || size == 0) {
             free(buf);
             // The file was readable when it was offered and is not now.
             LOG(1, "prom_load_card('%s'): '%s' can no longer be read; trying the next candidate", card_id, path);

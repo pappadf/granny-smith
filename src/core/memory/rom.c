@@ -23,6 +23,8 @@
 #include "system.h"
 #include "value.h"
 
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -220,10 +222,27 @@ const char *rom_kind_name(rom_kind_t kind) {
 // Read an entire ROM file into a fresh buffer. Caller frees on success.  The
 // path goes through the VFS, so a ROM may be a member of an archive or a
 // file inside a disk image (roms.zip/Plus.rom).
+int rom_file_read(const char *path, size_t cap, uint8_t **out, size_t *out_size) {
+    *out = NULL;
+    *out_size = 0;
+    if (!path || !*path)
+        return -ENOENT;
+    int err = 0;
+    source_t *s = source_open_path(path, GS_FORK_DATA, &err);
+    if (!s)
+        return err ? err : -ENOENT;
+    uint64_t size = source_size(s);
+    *out_size = size > SIZE_MAX ? SIZE_MAX : (size_t)size;
+    size_t got = 0;
+    int rc = source_read_all(s, cap, out, &got);
+    source_release(s);
+    return rc;
+}
+
 uint8_t *rom_read_file(const char *filename, size_t *out_size, bool quiet) {
     uint8_t *rom_data = NULL;
     size_t file_size = 0;
-    int rc = source_read_path(filename, ROM_FILE_MAX, &rom_data, &file_size);
+    int rc = rom_file_read(filename, ROM_FILE_MAX, &rom_data, &file_size);
     if (rc != 0 || file_size == 0) {
         free(rom_data);
         if (!quiet)

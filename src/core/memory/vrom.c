@@ -17,17 +17,17 @@
 #include "declrom.h" // structural recognition of generated GS images
 #include "offer_registry.h"
 #include "out.h"
-#include "storage_util.h"
+#include "rom.h"
 
 #include "log.h"
 #include "machine_profile.h"
 #include "object.h"
 #include "value.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 LOG_CLASS(vrom);
 
@@ -42,19 +42,6 @@ LOG_CLASS(vrom);
 #define VROM_CHIP_4K  (4u * 1024u)
 #define VROM_CHIP_32K (32u * 1024u)
 #define VROM_CHIP_64K (64u * 1024u)
-
-// Size of the file at `path` in bytes; 0 when it is missing or unreadable.
-// Only a size: the content checks are vrom_identify_image's.
-static size_t vrom_file_size(const char *path) {
-    if (!path || !*path)
-        return 0;
-    // stat is portable for binary-file sizing; fseek(SEEK_END)+ftell on a
-    // binary stream is implementation-defined per ISO C.
-    struct stat st;
-    if (stat(path, &st) != 0 || st.st_size <= 0)
-        return 0;
-    return (size_t)st.st_size;
-}
 
 // NuBus declaration-ROM Format Block CRC.  Every declaration ROM — the
 // genuine cards and the "fake" SE/30 onboard-video ROM alike — carries a
@@ -183,20 +170,23 @@ static enum vrom_id_result vrom_identify_image(const uint8_t *img, size_t size, 
 }
 
 // The file form: read the chip and identify it.
+// Read once, through the VFS (rom_file_read, as the main ROM is), and size
+// what was read: no stat-then-read.
 static enum vrom_id_result vrom_identify_core(const char *path, vrom_id_t *out, size_t *out_size, uint32_t *out_crc) {
-    size_t size = vrom_file_size(path);
+    uint8_t *img = NULL;
+    size_t size = 0;
+    int rc = rom_file_read(path, VROM_CHIP_64K, &img, &size);
     if (out_size)
         *out_size = size;
-    // Zero only when stat failed (missing / unreadable).
-    if (size == 0)
+    if (rc == -EFBIG)
+        return VROM_ID_WRONG_SIZE; // larger than the largest chip
+    if (rc != 0 || size == 0) {
+        free(img);
         return VROM_ID_UNREADABLE;
-    if (size != VROM_CHIP_4K && size != VROM_CHIP_32K && size != VROM_CHIP_64K)
-        return VROM_ID_WRONG_SIZE;
-    uint8_t *img = NULL;
-    size_t got = 0;
-    // The chip as stat sized it: a file that changed under us is unreadable
-    bool read_ok = read_file(path, size, &img, &got) == 0 && got == size;
-    enum vrom_id_result r = read_ok ? vrom_identify_image(img, size, out, out_crc) : VROM_ID_UNREADABLE;
+    }
+    enum vrom_id_result r = (size != VROM_CHIP_4K && size != VROM_CHIP_32K && size != VROM_CHIP_64K)
+                                ? VROM_ID_WRONG_SIZE
+                                : vrom_identify_image(img, size, out, out_crc);
     free(img);
     return r;
 }
