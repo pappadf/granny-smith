@@ -5,6 +5,7 @@
 // Persistent per-volume desktop database (see afp_desktop.h).
 
 #include "afp_desktop.h"
+#include "afp_limits.h"
 #include "common.h"
 
 #include "afp_applog.h"
@@ -19,10 +20,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 #define DT_ICON_MAGIC 0x47534932u // 'GSI2': afp_applog framing
 #define DT_APPL_MAGIC 0x47534132u // 'GSA2'

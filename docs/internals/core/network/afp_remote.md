@@ -18,7 +18,7 @@ the Chooser, with its own volumes:
 
 | server | NBP socket | ASP service |
 |---|---|---|
-| the first (`appletalk.afp`) | 8 (and the session socket 54) | 0 |
+| the first (`appletalk.afp`) | 8 (and 54, a second listening socket) | 0 |
 | each further one | 10, 11, 12 (`AFP_EXTRA_SOCKET_BASE`) | its own |
 
 ASP keeps a table of services (`asp_add_service`, `ASP_MAX_SERVICES`): a

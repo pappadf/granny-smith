@@ -48,10 +48,6 @@
 // Constants and Macros
 // ============================================================================
 
-#ifndef ARRAY_LEN
-#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#endif
-
 // LLAP's data field holds at most 600 bytes (Inside AppleTalk, LLAP chapter), the
 // link's own limit: the longest DDP datagram, an extended header and a full
 // 586-byte payload, fits it with a byte to spare.
@@ -2674,7 +2670,7 @@ static void nbp_parse_and_dispatch(atalk_conn_t *c, const ddp_header_t *ddp, con
     p += 2;
     rem -= 2;
 
-    for (int i = 0; i < header.tuple_count && parsed < (int)ARRAY_LEN(tuples); i++) {
+    for (int i = 0; i < header.tuple_count && parsed < (int)GS_ARRAY_COUNT(tuples); i++) {
         if (rem < 8)
             break;
         tuples[parsed].net = RD_BE16(p);

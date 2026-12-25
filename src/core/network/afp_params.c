@@ -319,6 +319,20 @@ bool afp_name_visible(const char *host_name) {
     return !afp_meta_is_hidden(host_name) && macroman_name_from_host(host_name, mac, sizeof(mac)) > 0;
 }
 
+struct dirent *afp_readdir_visible(DIR *dir) {
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+        // Sidecars and the .gs-afp control directory, and host names MacRoman
+        // cannot hold: listed under a lossy name, such a file could never be
+        // addressed again.
+        if (afp_name_visible(ent->d_name))
+            return ent;
+    }
+    return NULL;
+}
+
 void afp_extract_parent(const char *rel_path, char *parent, size_t parent_len) {
     if (!parent || parent_len == 0)
         return;
@@ -429,12 +443,7 @@ uint16_t afp_count_offspring(const char *full_path) {
     if (!dir)
         return 0;
     uint16_t count = 0;
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-            continue;
-        if (!afp_name_visible(ent->d_name))
-            continue; // sidecars, .gs-afp, and names no Mac name can hold
+    while (afp_readdir_visible(dir)) {
         if (count == UINT16_MAX)
             break; // the OffspringCount field is 16 bits: it saturates
         count++;

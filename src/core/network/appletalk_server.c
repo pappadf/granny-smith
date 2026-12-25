@@ -1517,33 +1517,17 @@ static uint32_t afp_cmd_move_and_rename(afp_req_t *r) {
 // stalls the machine for as long as the host takes to copy it (forks are
 // capped at 2 GB, AFP_FORK_MAX_LENGTH).
 static uint32_t afp_copy_bytes(const char *src, const char *dst) {
-    FILE *fin = fopen(src, "rb");
-    if (!fin)
+    switch (afp_file_copy(src, dst, true)) {
+    case AFP_COPY_OK:
+        return AFPERR_NoErr;
+    case AFP_COPY_NO_SOURCE:
         return AFPERR_ObjectNotFound;
-    FILE *fout = fopen(dst, "wb");
-    if (!fout) {
-        fclose(fin);
+    case AFP_COPY_NO_DEST:
         return AFPERR_AccessDenied;
-    }
-    uint8_t buf[64 * 1024];
-    size_t n;
-    uint32_t rc = AFPERR_NoErr;
-    while ((n = fread(buf, 1, sizeof(buf), fin)) > 0) {
-        if (fwrite(buf, 1, n, fout) != n) {
-            rc = AFPERR_DiskFull;
-            break;
-        }
-    }
-    fclose(fin);
-    // A file that cannot be synced (fsync's EINVAL or ENOTSUP: a filesystem
-    // with no sync, as some FUSE and special mounts are) is not a failed copy.
-    if (rc == AFPERR_NoErr && (fflush(fout) != 0 || (fsync(fileno(fout)) != 0 && errno != EINVAL && errno != ENOTSUP)))
-        rc = AFPERR_DiskFull;
-    if (fclose(fout) != 0 && rc == AFPERR_NoErr)
-        rc = AFPERR_DiskFull;
-    if (rc != AFPERR_NoErr)
+    default:
         remove(dst);
-    return rc;
+        return AFPERR_DiskFull;
+    }
 }
 
 // FPCopyFile (0x05) — a server-side copy of both forks and all metadata.
@@ -2384,9 +2368,7 @@ static void catsearch_adopt_tree(vol_t *vol, const char *dir_rel, int depth) {
     size_t count = 0, cap = 0;
     catsearch_child_t *kids = NULL;
     struct dirent *dent;
-    while ((dent = readdir(dir)) != NULL) {
-        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0 || !afp_name_visible(dent->d_name))
-            continue;
+    while ((dent = afp_readdir_visible(dir)) != NULL) {
         catsearch_child_t *tmp = gs_grow(kids, &cap, count + 1, sizeof(*kids), 32);
         if (!tmp)
             break;
@@ -2679,7 +2661,7 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
 
 // Names the opcodes for the call events: the command table's, without "FP"
 __attribute__((constructor)) static void afp_name_commands(void) {
-    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_afp_command_handlers); i++) {
         const char *n = k_afp_command_handlers[i].name;
         s_afp_cmds[k_afp_command_handlers[i].opcode] = strncmp(n, "FP", 2) == 0 ? n + 2 : n;
     }
@@ -2689,7 +2671,7 @@ __attribute__((constructor)) static void afp_name_commands(void) {
 }
 
 static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
-    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_afp_command_handlers); i++)
         if (k_afp_command_handlers[i].opcode == opcode)
             return &k_afp_command_handlers[i];
     return NULL;
@@ -2697,7 +2679,7 @@ static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
 
 int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_count) {
     int seen = 0;
-    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_afp_command_handlers); i++) {
         uint64_t n = afp_ok_count(k_afp_command_handlers[i].opcode);
         if (!n || seen++ != index)
             continue;

@@ -191,14 +191,7 @@ static enum_snapshot_t *enum_snapshot_build(afp_ctx_t *ctx, vol_t *vol, uint32_t
         return NULL;
     }
     struct dirent *dent;
-    while ((dent = readdir(dir)) != NULL) {
-        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0)
-            continue;
-        // Sidecars and the .gs-afp control directory, and host names MacRoman
-        // cannot hold: listed under a lossy name, such a file could never be
-        // addressed again.
-        if (!afp_name_visible(dent->d_name))
-            continue;
+    while ((dent = afp_readdir_visible(dir)) != NULL) {
         char child_rel[AFP_MAX_REL_PATH];
         struct stat child_st;
         // A child whose path is too long to address, or that cannot be

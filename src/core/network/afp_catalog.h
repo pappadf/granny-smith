@@ -74,14 +74,16 @@ typedef struct {
 
 // Open (or create) the catalog for a volume rooted at `host_root`.  The
 // control directory and log are created on demand; a missing, truncated or
-// corrupt log yields an empty catalog with the generation bumped.  Returns
+// corrupt log yields an empty catalog with the generation bumped (entries
+// come back by lazy adoption as clients touch them).  Returns
 // NULL only on allocation failure.
 afp_catalog_t *afp_catalog_open(const char *host_root);
 
 // Flush, compact if the log has grown past its threshold, and free.
 void afp_catalog_close(afp_catalog_t *cat);
 
-// Monotonic generation.  Bumped by compaction and by any tombstone sweep;
+// Monotonic generation.  Bumped by a removal, a tombstone sweep and an
+// unreadable log -- not by a compaction, which changes no CNID;
 // FPCatSearch's CatPosition and the FPEnumerate snapshot key off it.
 uint32_t afp_catalog_generation(const afp_catalog_t *cat);
 

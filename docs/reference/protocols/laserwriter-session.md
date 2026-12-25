@@ -22,7 +22,7 @@ userdict/PV known{userdict begin PV 1 ge{(1)}{(2)}ifelse end}{/md where{pop(2)}{
 ```
 
 * The driver expects the printer to execute this code and send the numeric result (`0`, `1`, or `2`) back over the printer-to-workstation data stream, terminated with CR/LF, exactly as a PostScript `=` operator would print it.
-* A real LaserWriter answers `0` if PatchPrep is not installed and `1` once it has been successfully loaded. The `2` response indicates a more advanced revision.
+* A real LaserWriter answers `0` if PatchPrep is not installed and `1` once it has been successfully loaded. The query answers `2` when `PV` is defined but less than 1, or when `md` is defined without `PV`: an older or foreign AppleDict, not a newer one.
 
 ### PatchPrep Upload
 
@@ -65,9 +65,9 @@ The script prints each resident font name followed by a newline, then emits `*` 
 With the environment prepared, the driver streams the actual PostScript job:
 
 1. **SendData requests.** The printer alternates between issuing PAP SendData transactions (requests for more PostScript) and waiting for responses. Each response corresponds to a segment of the document.
-2. **Placeholder EOFs.** While the driver is waiting to start the real job it may send `%%EOF` placeholders on the status channel; printers typically ignore a small number of these until true job data arrives.
+2. **Placeholder EOFs.** While the driver is waiting to start the real job it may send empty writes carrying the PAP EOF. To a printer an EOF ends a (possibly empty) job; the emulator's spool-only build, which recognises queries by their text, tolerates a few of these (`PAP_QUERY_PLACEHOLDER_LIMIT`) before treating one as a job.
 3. **Status updates.** Throughout the job the driver polls for status text (`SendStatus`; the printer answers with its `status: …` string) and may show progress messages to the user.
-4. **Completion.** When the final `%%EOF` for the document arrives, the printer closes the job, returns `status: idle` on the next credit, and the driver either issues CloseConn or keeps the PAP session alive for the next print request.
+4. **Completion.** When the PAP EOF that ends the document arrives, the printer closes the job and answers the outstanding read with the job's last output and EOF; its status string, answered to SendStatus, returns to `status: idle`. The driver either issues CloseConn or keeps the PAP session alive for the next print request.
 
 ## Summary of Expected Printer Behavior
 
@@ -258,14 +258,14 @@ version). The pieces:
   `Module.onPrinterAttach(ctrl, version)` on the main thread.
   `app/web2/src/printer/platen.ts` starts the worker then — the module is
   fetched only now, and a first print waits for it like a printer warming
-  up (the bridge's open timeout is 120 s of guest time) — and posts the
+  up (the bridge's open timeout is 120 s of host time) — and posts the
   wasm memory and the control block's address. `platform_wake`
   wakes the worker with `emscripten_futex_wake` after every publish.
 * **The worker** — `app/web2/src/printer/platen.worker.ts` loads the module
   (`platenLib.ts` wraps the C ABI: the `platen_config` is built in the
   module's own memory from the OPEN record, identity pairs included) and
   runs the loop in `platenRing.ts`: `Atomics.waitAsync` on `OUT_HEAD`,
-  OPEN / FEED / FINISH / ABANDON consumed in order, OPENED / OPEN_FAILED /
+  OPEN / FEED / FINISH / ABANDON / PRINTER_FREE consumed in order, OPENED / OPEN_FAILED /
   FED / FINISHED written back with the 8-byte record framing (a PAD before
   the ring's end, text fields cut at `LWRING_TEXT_MAX` with the truncation
   flag), the STAT words counting jobs and feeds. A failed module load, a
@@ -279,8 +279,8 @@ version). The pieces:
   bridge's `%%Title:` name, carried in the FINISH record and made
   file-safe the way the headless print directory names its files
   (`00003-Macintosh_HD.pdf`); a query job that shows no page produces no
-  download. A toast names each document. `em_main.c` has no document sink:
-  the ring result carries no bytes.
+  download. A toast names each document. `em_main.c`'s document sink (the
+  ImageWriter's) is not reached: the ring result carries no bytes.
 
 The loop is testable without a browser: `app/web2/tests/unit/platenRing.test.ts`
 loads the built module under Node, lays the rings out in a

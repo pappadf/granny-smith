@@ -118,6 +118,22 @@ int afp_meta_update(const char *host_path, const afp_meta_t *meta);
 // position for exactly `rsrc_len` bytes; pass NULL/0 for no fork.
 int afp_meta_store_stream(const char *host_path, const afp_meta_t *meta, FILE *rsrc_src, size_t rsrc_len);
 
+// Copy up to `n` bytes (SIZE_MAX: to the end) from `in` to `out` in 64 KB
+// chunks.  Returns the bytes copied: fewer when `in` ends first or a write
+// fails, which *write_failed (optional) tells apart.
+size_t afp_stream_copy(FILE *in, FILE *out, size_t n, bool *write_failed);
+
+// Copy the host file `src` to `dst` (created or truncated), fsync'ed when
+// `sync`.  On failure errno says why; the caller removes a partial `dst`.
+typedef enum {
+    AFP_COPY_OK = 0,
+    AFP_COPY_NO_SOURCE, // src would not open
+    AFP_COPY_NO_DEST, // dst would not open
+    AFP_COPY_READ_FAILED,
+    AFP_COPY_WRITE_FAILED, // a write, the flush, the sync or the close
+} afp_copy_status_t;
+afp_copy_status_t afp_file_copy(const char *src, const char *dst, bool sync);
+
 // Copy the sidecar's resource fork into `dst` at its current position.
 // Returns the number of bytes copied (0 when there is no fork).
 size_t afp_meta_copy_rsrc(const char *host_path, FILE *dst);

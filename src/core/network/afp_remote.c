@@ -33,6 +33,7 @@
 #include "event/event.h"
 #include "io/io_worker.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -139,29 +140,10 @@ static bool remote_exists(const char *path) {
 
 // Copy a file's bytes.  0 or a negative errno.
 static int remote_copy_file(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
-    if (!in)
-        return -errno;
-    FILE *out = fopen(dst, "wb");
-    if (!out) {
-        int e = -errno;
-        fclose(in);
-        return e;
-    }
-    char buf[64 * 1024];
-    size_t n;
-    int rc = 0;
-    while ((n = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, n, out) != n) {
-            rc = -EIO;
-            break;
-        }
-    if (ferror(in))
-        rc = -EIO;
-    fclose(in);
-    if (fclose(out) != 0 && rc == 0)
-        rc = -EIO;
-    return rc;
+    afp_copy_status_t st = afp_file_copy(src, dst, false);
+    if (st == AFP_COPY_OK)
+        return 0;
+    return errno ? -errno : -EIO;
 }
 
 // Give a host entry its listed date (a fetched file would otherwise show the
@@ -425,10 +407,16 @@ static void listing_names_free(listing_names_t *ln) {
     free(ln->text);
 }
 
-// The length of a URI's scheme ("dir" in "dir:///x"), or 0 when it has none
+// The length of a URI's scheme -- "dir" in "dir:///x", "ia" in
+// "ia:item/x" (the page's provider uses no "//") -- or 0 when it has none:
+// a letter, then letters, digits, '+', '-' or '.', up to the ':'.
 static size_t uri_scheme_len(const char *uri) {
-    const char *sep = strstr(uri, "://");
-    return sep ? (size_t)(sep - uri) : 0;
+    if (!isalpha((unsigned char)uri[0]))
+        return 0;
+    size_t n = 1;
+    while (isalnum((unsigned char)uri[n]) || uri[n] == '+' || uri[n] == '-' || uri[n] == '.')
+        n++;
+    return uri[n] == ':' ? n : 0;
 }
 
 // Whether a listed entry's URI has its volume root's scheme.  The core serves

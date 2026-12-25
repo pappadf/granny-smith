@@ -71,6 +71,8 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "RD_*/WR_* assume a li
 #define GS_ARRAY_LEN(a)                                                                                                \
     (sizeof(a) / sizeof((a)[0]) +                                                                                      \
      0 * sizeof(char[1 - 2 * __builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0]))]))
+// The same count as an int, for loops and comparisons with int indices.
+#define GS_ARRAY_COUNT(a) ((int)GS_ARRAY_LEN(a))
 
 // Four-character codes (OSType, ResType, an Apple event's class and ID): four
 // bytes on the wire, read as a big-endian uint32; as text, those characters and
