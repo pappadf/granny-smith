@@ -671,7 +671,7 @@
       <Field
         class="form-row"
         label="Model"
-        help="No ROMs in storage. Drag a ROM file in, or use Load ROM on the Home slide."
+        help="No ROMs in storage. Drag a ROM file in, or use Load ROM on the Home screen."
       />
     {:else}
       <SectionHeading class="config-section">Machine</SectionHeading>
