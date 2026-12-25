@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -445,7 +446,10 @@ static int64_t fsink_read(source_t *s, uint64_t off, void *buf, size_t len) {
         return 0;
     if (len > f->written - off)
         len = (size_t)(f->written - off);
-    ssize_t n = pread(f->fd, buf, len, (off_t)off);
+    ssize_t n;
+    do
+        n = pread(f->fd, buf, len, (off_t)off);
+    while (n < 0 && errno == EINTR);
     return n < 0 ? -errno : (int64_t)n;
 }
 
@@ -491,10 +495,24 @@ static source_t *sink_create(void *ctx, const char *key, uint64_t expected_len) 
     f->key = gs_strdup(key);
     mkdir_p(image_scratch_dir());
     // A fresh name each time: two opens of one fork decode independently.
-    static unsigned counter;
-    f->path = str_printf("%s/sink-%ld-%u.bin", image_scratch_dir(), (long)getpid(), ++counter);
-    if (f->key && f->path)
-        f->fd = open(f->path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    // The emulator thread and an I/O worker both create sinks, so the
+    // counter is atomic and the file is created exclusively (a name some
+    // other process left behind is skipped, never shared).
+    static atomic_uint counter;
+    for (int tries = 0; f->key && f->fd < 0 && tries < 16; tries++) {
+        free(f->path);
+        f->path =
+            str_printf("%s/sink-%ld-%u.bin", image_scratch_dir(), (long)getpid(), atomic_fetch_add(&counter, 1) + 1);
+        if (!f->path)
+            break;
+        f->fd = open(f->path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (f->fd < 0 && errno != EEXIST)
+            break;
+    }
+    if (f->fd < 0) {
+        free(f->path); // not ours: never unlinked
+        f->path = NULL;
+    }
     if (f->fd < 0) {
         source_t tmp = {.ctx = f};
         fsink_close(&tmp);

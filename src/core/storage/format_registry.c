@@ -14,6 +14,7 @@
 #include "storage_util.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -374,13 +375,19 @@ static const format_t g_wrappers[] = {
 static const format_t *g_all[MAX_FORMATS];
 static int g_n_all;
 
-static void table_init(void) {
-    if (g_n_all)
-        return;
+static void table_fill(void) {
     for (size_t i = 0; i < N_WRAPPERS; i++)
         g_all[g_n_all++] = &g_wrappers[i];
 }
 
+// The wrappers, once: the emulator thread and an I/O worker may both be the
+// first to detect.
+static void table_init(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, table_fill);
+}
+
+// Namespace formats register at start-up, before any detection runs.
 void format_register(const format_t *f) {
     table_init();
     for (int i = 0; i < g_n_all; i++)
