@@ -364,7 +364,18 @@ redispatch:
         PPD_CROP(PPD_CRNOR, ~(a | b))
         PPD_CASE(PPD_MCRF, ppc_set_cr_field(p, e.a, ppc_get_cr_field(p, e.b)))
         PPD_CASE(PPD_NOP, (void)0)
-        PPD_CASE(PPD_ISYNC, ppc_context_sync(p))
+    case PPD_ISYNC: {
+        // Context synchronization may publish a BAT write to the fetch side
+        // and flush the window: re-resolve the block, as every other path
+        // that can change the mapping does (the relookup's same-page test
+        // makes the unchanged case cheap).
+        PD_AUDIT_PPC(blk, (uint32_t)(cur - blk->e));
+        PPD_SET_IPC();
+        p->instruction_pc = ipc;
+        p->pc = ipc + 4;
+        ppc_context_sync(p);
+        goto retire_relookup;
+    }
 
         // ---- T0: D-form loads and stores (rA != 0) ----
         // The T1 bodies (CHKA gate, XLT for bytes, update order) with the
