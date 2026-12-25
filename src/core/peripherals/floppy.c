@@ -853,11 +853,6 @@ image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive) {
     return floppy->disk[drive];
 }
 
-// The image node's view of a drive (image_class.h).
-static image_t *floppy_node_image(void *dev, unsigned slot) {
-    return floppy_drive_image((const floppy_t *)dev, slot);
-}
-
 // A restore's medium for a drive (image_node_ops_t.hold): its block holds the
 // rest.
 static void floppy_node_hold(void *dev, unsigned slot, image_t *img) {
@@ -866,7 +861,7 @@ static void floppy_node_hold(void *dev, unsigned slot, image_t *img) {
         floppy->disk[slot] = img;
 }
 
-static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image, .hold = floppy_node_hold};
+static const image_node_ops_t floppy_image_ops = {.hold = floppy_node_hold};
 
 // Frees and clears a drive's cached GCR track buffers.  iwm_track_data
 // malloc()s a buffer per (side, track) on first touch; zeroing the array

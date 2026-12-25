@@ -433,7 +433,7 @@ static void ata_node_hold(void *dev, unsigned slot, image_t *img) {
     if (unit_ok((int)slot))
         a->ata[slot >> 1].img[slot & 1] = img;
 }
-static const image_node_ops_t ata_image_ops = {.image = ata_node_image, .held = ata_node_held, .hold = ata_node_hold};
+static const image_node_ops_t ata_image_ops = {.hold = ata_node_hold};
 
 static const image_node_t *ata_dev_node(struct object *self) {
     return (const image_node_t *)object_data(self);
