@@ -69,7 +69,7 @@ typedef struct pram_defaults {
 #define PRAM_STARTMGR_BASE 0x76 // PRAMInitTbl's place in XPRAM
 #define PRAM_STARTMGR_LEN  20
 #define PRAM_MMFLAGS       0x8A
-#define PRAM_STARTMGR_WAIT 0x01 // Start Manager wait byte (StartSearch.a)
+#define PRAM_STARTMGR_WAIT 0x01 // Start Manager wait byte
 // $01 bit 7: disable the dynamic startup-drive wait.  Set at construction:
 // a deliberate departure from a factory-fresh chip, whose first boot
 // waits up to 20 s for drives to spin up.  A row that wants that path

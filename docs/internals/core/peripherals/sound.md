@@ -1,6 +1,8 @@
 # Sound Subsystem
 
-This document explains the Macintosh Plus audio model and the emulator's current WebAudio implementation. It focuses on the **AudioWorklet path fed from a SharedArrayBuffer ring, with micro rate trim and silence-aware depth management** that is active today.
+This document explains the Macintosh Plus audio model, the shared host
+stream and `machine.sound` surface every sound engine uses, and the
+emulator's current WebAudio implementation. It focuses on the **AudioWorklet path fed from a SharedArrayBuffer ring, with micro rate trim and silence-aware depth management** that is active today.
 
 The platform boundary is a single parameterized stream shared by all machines —
 `platform_audio_open` / `platform_audio_push` / `platform_audio_set_rate`,
@@ -11,6 +13,8 @@ described here and the ASC producer (`asc.c`'s sample-rate drain
 event renders FIFO/wavetable frames, batches them, and pushes with the
 board's speaker mix — SE/30 sums both channels, IIx/IIcx/IIci/IIsi take
 channel A) share that stream; see [asc.md](../../../reference/hardware/asc.md) for the chip model.
+The DBDMA-fed codec of the TNT and beige G3 machines is the third engine on
+it ([davbus.md](davbus.md)); the PDM's AMIC and the AV Singer are the others.
 The ASC's interrupt output is chipset-agnostic, a line (`asc_irq`) the
 board connects: GLUE machines adapt it to VIA2 CB1, the IIci/IIsi wire it to the RBV's
 RvSndIRQ flag (bit 4), and the IIfx routes it to OSS interrupt
@@ -24,7 +28,6 @@ boots with its chime through this one pipeline.
 References: 
 - [1] Guide to the Macintosh Family Hardware (Second Edition)
 - [2] Inside Macintosh Volume IV (1986)
-- See also the large comment header in `src/core/peripherals/sound.c`
 
 Key facts:
 
@@ -73,7 +76,7 @@ Per emulated VBL:
     e03e5bea  30bc  MOVE.W    #$5A,(A0)
     ```
    - Sound data is in big-endian 16-bit words; high (even address) byte contains the sound sample, low (odd address) byte contains disk-speed information.
-2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n, volume)` → `platform_audio_push`. With sound disabled the scan still advances but emits nothing. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
+2. Each 8-bit offset-binary byte is expanded to a signed int16 mono frame (`(b - 128) << 8`) and batched; a batch of 64 frames, and the partial batch at the frame's last word, is forwarded unconditionally via `audio_out_push(frames, n, volume)` → `platform_audio_push`. With sound disabled the event chain is parked: nothing is read or emitted, and no event runs. The hardware's scan keeps moving, and its position is a function of the time since the VBL anchor, so when sound is enabled mid-frame the chain restarts at word `(now − anchor) / 352 + 1` of the frame against the anchored slot; past the frame's last word it waits for the next VBL. Silence detection and depth management happen in the platform layer (`em_audio.c` and the worklet), not here.
 
 Volume (0–7) is passed through unchanged; scaling to linear 0.0–1.0 happens in JS.
 
@@ -168,6 +171,22 @@ Autoplay unlock: Modern browsers (especially Safari) start `AudioContext` in a s
 
 ## 4a. Platform Audio API & Deterministic Capture
 
+Every engine pushes through `audio_out_push`, metered by `audio_meter_push`
+(the frame count and peak `machine.sound` reports); the 68K engines (Plus
+PWM, ASC) batch 64 mono frames in an `audio_batch_t` first.
+
+### The `machine.sound` surface
+
+`sound_surface.c` makes the one `machine.sound` node every engine presents:
+the engine fills a `sound_surface_t` of callbacks (sample rate, volume, mute,
+output and input enables, frames, peak, overruns, and the setters it
+supports), and `sound_object_new_as` makes the node with the engine's class
+(`pwm_sound`, `asc`, `psc_sound`, `amic_sound`, `davbus`, or the generic
+`sound`), with the capture child (`sound.capture`) and `sound.match`.
+Chip-register detail that only one engine has hangs off a child of its own
+(`machine.sound.asc`), not on the shared node.
+
+
 The platform boundary (`src/platform/*/platform.h`) is three functions, shared
 by every machine:
 
@@ -219,8 +238,8 @@ for each output frame:
    i0 = floor(pos)
    i1 = i0 + 1
    frac = pos - i0
-   s0 = (src[i0]-128)/128
-   s1 = (src[i1]-128)/128
+   s0 = src[i0] / 32768.0   // int16 frames from audio_out
+   s1 = src[i1] / 32768.0
    sample = s0 + (s1 - s0) * frac
    pos += step
 ```

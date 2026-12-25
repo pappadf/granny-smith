@@ -96,6 +96,10 @@ typedef struct new_age {
     uint8_t x_tc; // terminal count seen
     uint8_t x_count; // sectors completed
     uint8_t eject_pending[2]; // Eject strobed; the medium leaves at the event
+    // Drive events (bit per event kind) armed before the last chip reset:
+    // when they complete they update the drive latches but raise no
+    // interrupt, INT staying low after a reset
+    uint8_t quiet[2];
 
     // --- pointers / callbacks (not checkpointed; new_age_bind) ---
     struct floppy *fd;

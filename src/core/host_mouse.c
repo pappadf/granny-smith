@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// mouse_class.c
+// host_mouse.c
 // The `mouse` object-model class: the host mouse of one machine, a child of
 // its `machine.input` node (data: the machine's host_input_t).  Its methods
 // inject through the machine's input path (Mac Toolbox cursor, Lisa
@@ -10,7 +10,6 @@
 
 #include "debug_mac.h"
 #include "host_input.h"
-#include "mouse.h"
 #include "object.h"
 #include "system.h"
 #include "system_internal.h"
@@ -24,7 +23,7 @@
 // machine whose input node it is.
 
 // Mode-string → mouse_route_t for debug_mac_*_mode().
-// The single mode parser, declared in mouse.h and also used by the machine
+// The single mode parser, declared in host_input.h and also used by the machine
 // side (system.c).  See the header for the mapping.
 mouse_route_t input_mouse_mode_parse(const char *mode) {
     if (!mode || !*mode || strcmp(mode, "default") == 0)

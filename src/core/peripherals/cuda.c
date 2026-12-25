@@ -25,7 +25,7 @@
 //     TREQ rise, so a synchronous push would be consumed early and the ROM
 //     would reach DeadCuda.  Sync also silences all asynchronous sources.
 //
-// Response packet layout matches Egret's (rcvHeader in CudaMgr.a):
+// Response packet layout matches Egret's:
 // [attn][pktType][flags][cmd] then data.  Error packets carry a 5-byte
 // header [attn][errorPkt][code][pktType][cmd] (the host reads the fifth
 // byte only for errorPkt).
@@ -54,7 +54,7 @@ LOG_CLASS(cuda);
 #define PB_BYTEACK (1u << 4) // PB4 vCudaBYTEACK — per-byte level toggle (host output)
 #define PB_TIP     (1u << 5) // PB5 vCudaTIP — transaction in progress (host output, active-low)
 
-// Packet types (egretequ.a; confirmed by the firmware dispatch) and the ADB
+// Packet types (the same values as Egret's; confirmed by the firmware dispatch) and the ADB
 // response flags are adb_mcu_link.h's (ADB_MCU_*), shared with Egret.
 
 // === Pseudo-command codes ===================================================
@@ -96,8 +96,8 @@ static const uint8_t cuda_rejected_cmds[] = {0x04, 0x05, 0x06, 0x0F, 0x15, 0x17,
 #define CUDA_PUSH_DELAY_NS 25000.0
 // How long Cuda takes to clock each further response byte after the host
 // acknowledges the previous one: the firmware notices the ByteAck edge and
-// shifts 8 bits out on CB1 -- "byte transfer nominal ~65 us incl. handshake"
-// (CudaMgr.a, the IrqMissed timing notes).  A RdTime round trip is about ten
+// shifts 8 bits out on CB1 -- a nominal ~65 us per byte, handshake
+// included.  A RdTime round trip is about ten
 // byte times, which is what code timing the Cuda by iteration count assumes:
 // MacTest Pro's Keyboard Controller test polls RdTime for two clock ticks
 // (up to two seconds) out of one 4096-call budget, so it needs every call to
@@ -205,13 +205,11 @@ struct cuda {
     uint8_t autopoll_ms;
 
     // --- connections and pointers (not checkpointed) ---
-    // To the host's VIA1: TREQ on PB3 (a computed line: treq_high), each
-    // byte clocked into its shift register, and the host's shift direction
-    // (VIA ACR mode 7, pulled; via_sr_ext_out).  The clock and PRAM it keeps
+    // To the host's VIA1: TREQ on PB3 (a computed line: treq_high) and each
+    // byte clocked into its shift register.  The clock and PRAM it keeps
     // (the RTC's store).
     line_t treq;
     pulse_t sr_out;
-    const line_t *host_sr_ext_out;
     rtc_store_t rtc;
     struct adb *adb;
     struct scheduler *sched;
@@ -601,7 +599,7 @@ static void cuda_process_pseudo(cuda_t *cuda) {
         scheduler_new_cpu_event(cuda->sched, cuda->ev_reset, 0, 0, (uint64_t)CUDA_RESET_DELAY_NS);
         break;
     case CMD_RDWRIIC: {
-        // I2C master transaction (OS/CudaMgr.a SetTransferParams wire
+        // I2C master transaction (the host driver's SetTransferParams wire
         // format): data[0] = slave address, direction =
         // its bit 0 (even = write, odd = read); the remaining bytes are
         // what goes on the I2C wire — for these Philips parts the first is
@@ -766,7 +764,7 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
 
     // Abort/Sync: ByteAck asserted (falling) while TIP stays negated.  This is
     // recognised from ANY state, which is the whole point of it — the host-side
-    // line-state table (CudaMgr.a:519-536) lists TIP=1/ByteAck=0 as
+    // line-state table lists TIP=1/ByteAck=0 as
     // Abort/Sync for TREQ low *and* TREQ high, i.e. whatever Cuda happens to
     // be doing.  CudaInit's sync
     // explicitly expects to run while we are mid-transaction: its step 2 is "if
@@ -800,12 +798,11 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
         cuda->rx_len = 0;
         cuda->state = CUDA_SYNC;
         // The sync silences EVERY asynchronous source, autopoll included.
-        // That is the documented contract, not an inference: "CudaInit
-        // implies a SyncAck cycle which synchronizes Cuda to the system and
-        // disables all asynchronous messages sources (Auto Poll, RTC, Power
-        // Messages, Unknown)" (Apple, OS/Universal.a:484-511), and the host
-        // re-enables what it wants by command afterwards — the Macintosh
-        // ROM's ADB Manager with APoll $FF (StartInit.a:1500-1505), and AIX
+        // That is the protocol's contract, not an inference: the sync that
+        // CudaInit runs synchronizes Cuda to the system and disables every
+        // asynchronous message source (auto-poll, RTC, power messages), and
+        // the host re-enables what it wants by command afterwards -- the
+        // Macintosh ROM's ADB Manager with APoll $FF at start-up, and AIX
         // too: ans-aix-installed-boot types its root login through Cuda
         // autopoll on this model, so the older "autopoll must survive the
         // sync for AIX" exception was never needed.  Copland depends on it: its Cuda
@@ -836,29 +833,6 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
     case CUDA_SENDING:
         if (tip_rise || tip_fall || ba_toggle)
             cuda_send_progress(cuda); // host engaged: cancel the watchdog
-        if (tip_new && ba_old && !ba_new && line_get(cuda->host_sr_ext_out)) {
-            // ByteAck asserted with TIP negated while the host's shift
-            // register is in OUTPUT mode: that is CudaInit's sync cycle,
-            // not a response-byte acknowledge — the host is not listening
-            // (a reader flips the SR to input first).  Happens when a
-            // response is abandoned across a driver handoff (the TNT
-            // ROM's Open Firmware leaves its last ADB response untaken
-            // and the 68k's CudaInit syncs into it).  Requeue a solicited
-            // response (see the main sync branch) and run the sync
-            // exactly as from idle.
-            LOG_OBJ(cuda->object, 2, "sync cycle aborts an unread response");
-            cuda_send_progress(cuda);
-            if (cuda->tx_idx == 0 && cuda->tx_buf[1] != ADB_MCU_PKT_TICK &&
-                !(cuda->tx_buf[2] & ADB_MCU_FLAG_AUTOPOLL) && !cuda->tx_represented)
-                cuda->resend_pending = true;
-            cuda->state = CUDA_SYNC;
-            cuda->ap.len = 0;
-            cuda->onesec_enabled = false;
-            cuda->autopoll_enabled = false; // the sync silences autopoll too (see the main sync branch)
-            cuda_set_treq(cuda, false);
-            cuda_push_delayed(cuda, 0x00); // sync acknowledge byte
-            break;
-        }
         if (tip_rise) {
             // Host terminated the response (normal end or open-ended cut):
             // release TREQ and clock the idle acknowledge byte.
@@ -989,7 +963,9 @@ static bool cuda_present_parked_autopoll(cuda_t *cuda) {
 static void cuda_tick_event(void *source, uint64_t data) {
     (void)data;
     cuda_t *cuda = (cuda_t *)source;
-    if (cuda->onesec_enabled && cuda_bus_idle(cuda) && !cuda_present_parked_autopoll(cuda)) {
+    // The tick yields to a parked auto-poll packet, and to a reaped reply
+    // waiting in tx_buf for its re-presentation
+    if (cuda->onesec_enabled && cuda_bus_idle(cuda) && !cuda->resend_pending && !cuda_present_parked_autopoll(cuda)) {
         if (cuda->onesec_mode == 3 && cuda->mode3_clock) {
             // Mode3Clock: the tick is an RdTime response carrying the
             // 32-bit BE seconds, so the OS's CudaTickHandler seeds lowmem
@@ -1089,7 +1065,6 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
         return NULL;
     // Unconnected until the board connects it (cuda.h, Connections)
     cuda->treq = (line_t){.compute = treq_level, .drv = cuda};
-    cuda->host_sr_ext_out = line_input_none();
     cuda->rtc = (rtc_store_t){.ops = &rtc_store_none};
     cuda_connect_i2c(cuda, NULL, NULL); // no slave answers
     cuda->adb = adb;
@@ -1116,7 +1091,7 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
         // The self-re-arming tick runs from power-on (cuda_life_power_on)
     }
 
-    LOG(2, "Cuda init (firmware Cuda 2.37)");
+    LOG(2, "Cuda init (firmware 2.37 unless cuda_set_firmware_240 follows)");
     return cuda;
 }
 
@@ -1159,8 +1134,8 @@ void cuda_host_power_cycle(cuda_t *cuda) {
 void cuda_delete(cuda_t *cuda) {
     if (!cuda)
         return;
-    // Thirteen scheduling sites, three callbacks removed here: one call
-    // covers whatever is actually queued.
+    // Seven event types, removed here in one call that covers whatever is
+    // actually queued.
     scheduler_forget_source(cuda->sched, cuda);
     adb_detach_bus(cuda->adb); // its node is a child of this one's
     object_destroy(&cuda->object);
@@ -1193,8 +1168,10 @@ void cuda_connect_i2c(cuda_t *cuda, const cuda_i2c_ops_t *ops, void *ctx) {
 }
 
 void cuda_set_firmware_240(cuda_t *cuda) {
-    if (cuda)
+    if (cuda) {
         cuda->fw240 = true;
+        LOG(2, "Cuda firmware 2.40 (341S0060)");
+    }
 }
 
 // === The companion as an object ================================================
@@ -1243,9 +1220,6 @@ line_t *cuda_treq(cuda_t *cuda) {
 }
 pulse_t *cuda_sr_out(cuda_t *cuda) {
     return &cuda->sr_out;
-}
-const line_t **cuda_host_sr_ext_out(cuda_t *cuda) {
-    return &cuda->host_sr_ext_out;
 }
 rtc_store_t *cuda_rtc_store(cuda_t *cuda) {
     return &cuda->rtc;

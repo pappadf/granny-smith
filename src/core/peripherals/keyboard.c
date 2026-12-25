@@ -2,11 +2,11 @@
 // Copyright (c) pappadf
 
 // keyboard.c
-// Implements Mac Plus keyboard emulation via VIA shift register interface.
+// The Macintosh Plus (M0110) keyboard, on VIA1's shift register.
 
 #include "keyboard.h"
 #include "checkpoint.h"
-#include "gs_assert.h"
+#include "key_queue.h"
 #include "log.h"
 #include "object.h"
 #include "scheduler.h"
@@ -19,9 +19,6 @@
 #include <stdlib.h>
 
 LOG_CLASS(m0110_keyboard, .role = "keyboard");
-
-// Increased queue size to reduce risk of dropping key-up events under bursty host repeats
-#define QUEUE_SIZE 128
 
 // Model number byte per spec (bit0=1, bits1-3=model, bits4-6=next device id, bit7=chained)
 // Chosen values: model=5 (101), next device=0 (000), chained=0 -> 0b00001011 = 0x0B
@@ -54,11 +51,7 @@ struct keyboard {
     bool tx_pending; // Host (Mac) is waiting for a reply on current command
     uint8_t active_cmd; // Last received command
 
-    struct {
-        unsigned int tail; // Index of next byte to dequeue
-        unsigned int head; // Index of next free slot
-        uint8_t buf[QUEUE_SIZE]; // Circular buffer of pending key codes
-    } queue;
+    key_queue_t queue; // key transitions and command replies waiting for the Mac
 
     bool pressed[128]; // Tracks which keys are currently held down
 
@@ -69,95 +62,34 @@ struct keyboard {
     struct object *object; // its node in the machine's tree, once attached
 };
 
-// The ring index after `i`
-static unsigned int queue_next(unsigned int i) {
-    return (i + 1 == QUEUE_SIZE) ? 0 : i + 1;
-}
-
-// Bytes waiting in the transmit queue
-static unsigned int queue_count(const keyboard_t *keyboard) {
-    return (keyboard->queue.head + QUEUE_SIZE - keyboard->queue.tail) % QUEUE_SIZE;
-}
-
-// Free slots in the transmit queue (one slot stays empty to tell full from empty)
-static unsigned int queue_room(const keyboard_t *keyboard) {
-    return QUEUE_SIZE - 1 - queue_count(keyboard);
-}
-
-// Adds a byte to the keyboard transmit queue; the caller has checked for room
-static void enqueue(keyboard_t *keyboard, uint8_t byte) {
-    GS_ASSERT(queue_room(keyboard) > 0);
-    keyboard->queue.buf[keyboard->queue.head] = byte;
-    keyboard->queue.head = queue_next(keyboard->queue.head);
-}
-
-// Length of the key-transition sequence that starts at ring index `i`: the
-// code, preceded by the keypad prefix ($79), itself preceded by the Shift
-// prefix ($71 / $F1) for keypad + * / =.  A Shift not followed by $79 is the
-// Shift key's own transition, one byte.
-static unsigned int seq_len_at(const keyboard_t *keyboard, unsigned int i) {
-    unsigned int n = 1;
-    uint8_t b = keyboard->queue.buf[i];
-    unsigned int j = queue_next(i);
-    if ((b == SHIFT_DOWN_CODE || b == (SHIFT_DOWN_CODE | 0x80)) && j != keyboard->queue.head &&
-        keyboard->queue.buf[j] == KEYPAD_PREFIX) {
+// Length of the key-transition sequence that starts `i` bytes above the
+// bottom of the queue: the code, preceded by the keypad prefix ($79), itself
+// preceded by the Shift prefix ($71 / $F1) for keypad + * / =.  A Shift not
+// followed by $79 is the Shift key's own transition, one byte.
+static unsigned seq_len_at(const key_queue_t *q, unsigned i) {
+    unsigned n = 1, count = ring_count(q);
+    uint8_t b = ring_at(q, i);
+    unsigned j = i + 1;
+    if ((b == SHIFT_DOWN_CODE || b == (SHIFT_DOWN_CODE | 0x80)) && j < count && ring_at(q, j) == KEYPAD_PREFIX) {
         n++;
         b = KEYPAD_PREFIX;
-        j = queue_next(j);
+        j++;
     }
-    if (b == KEYPAD_PREFIX && j != keyboard->queue.head)
+    if (b == KEYPAD_PREFIX && j < count)
         n++;
     return n;
 }
 
-// Removes `n` bytes at ring index `idx`, closing the gap
-static void queue_remove(keyboard_t *keyboard, unsigned int idx, unsigned int n) {
-    unsigned int dst = idx, src = (idx + n) % QUEUE_SIZE;
-    while (src != keyboard->queue.head) {
-        keyboard->queue.buf[dst] = keyboard->queue.buf[src];
-        dst = queue_next(dst);
-        src = queue_next(src);
-    }
-    keyboard->queue.head = dst;
-}
-
-// Drops the oldest queued key PRESS, its prefixes with it; false when every
-// queued transition is a release
-static bool queue_drop_oldest_press(keyboard_t *keyboard) {
-    for (unsigned int i = keyboard->queue.tail; i != keyboard->queue.head;) {
-        unsigned int n = seq_len_at(keyboard, i);
-        unsigned int last = (i + n - 1) % QUEUE_SIZE;
-        if (!(keyboard->queue.buf[last] & 0x80)) {
-            queue_remove(keyboard, i, n);
-            return true;
-        }
-        i = (i + n) % QUEUE_SIZE;
-    }
-    return false;
-}
-
+// Takes the oldest byte off the queue; the caller has checked it is not empty
 static uint8_t dequeue(keyboard_t *keyboard) {
-    // The sole caller guards with `if (!queue_empty(...))`.  (Unlike adb.c's
-    // kbd_dequeue, which a bare guest register poll can reach, this one is not
-    // reachable.)  A tripped GS_ASSERT returns, which here would hand back a
-    // stale byte and advance tail past head -- worth knowing, and the reason
-    // not to lean on it.
-    GS_ASSERT(keyboard->queue.tail != keyboard->queue.head);
-
-    uint8_t byte = keyboard->queue.buf[keyboard->queue.tail];
-
-    keyboard->queue.tail++;
-
-    // wrap around
-    if (keyboard->queue.tail == QUEUE_SIZE)
-        keyboard->queue.tail = 0;
-
+    uint8_t byte = ring_at(&keyboard->queue, 0);
+    ring_drop(&keyboard->queue);
     return byte;
 }
 
 // Returns true if the transmit queue is empty
 static bool queue_empty(keyboard_t *keyboard) {
-    return keyboard->queue.head == keyboard->queue.tail;
+    return ring_empty(&keyboard->queue);
 }
 
 // True while key transitions wait in the queue for the Mac to fetch
@@ -167,7 +99,7 @@ bool keyboard_input_pending(keyboard_t *keyboard) {
 
 // Clears the transmit queue
 static void queue_reset(keyboard_t *keyboard) {
-    keyboard->queue.tail = keyboard->queue.head = 0;
+    ring_clear(&keyboard->queue);
 }
 
 // Sends a byte to the Mac via the VIA shift register
@@ -213,19 +145,8 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
     } else if (keyboard->active_cmd == CMD_INSTANT) {
         LOG_OBJ(keyboard->object, 5, "keyboard_tx_callback: INSTANT with empty queue, sending NULL_RESPONSE");
 
-        // This used to assert that no timeout was armed.  It is an ordinary
-        // guest sequence that arms one: INQUIRY schedules the 250 ms timer
-        // and nothing cancels it when a later command supersedes it, so an
-        // INSTANT arriving with the queue still empty finds it live.  The
-        // INSTANT answers now, which is precisely what the INQUIRY's timeout
-        // was there to do if nothing else did; leaving it armed would put a
-        // second, unsolicited NULL_RESPONSE on the wire 250 ms later.
-        if (has_event(keyboard->scheduler, keyboard->ev_timeout)) {
-            LOG_OBJ(keyboard->object, 4,
-                    "keyboard_tx_callback: dropping the INQUIRY timeout superseded by this INSTANT");
-            remove_event(keyboard->scheduler, keyboard->ev_timeout);
-        }
-
+        // (An Inquiry's time-out was removed when this command arrived:
+        // keyboard_input supersedes the previous command.)
         tx_to_via(keyboard, NULL_RESPONSE);
     } else {
         LOG_OBJ(keyboard->object, 5, "keyboard_tx_callback: no data, setting tx_pending=true");
@@ -236,29 +157,20 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
 // Queues a command response, refusing it (rather than displacing a queued
 // key transition) when the queue is full
 static void enqueue_response(keyboard_t *keyboard, uint8_t byte) {
-    if (queue_room(keyboard) == 0) {
+    if (!ring_push(&keyboard->queue, byte))
         LOG_OBJ(keyboard->object, 1, "queue full, refusing response 0x%02X", byte);
-        return;
-    }
-    enqueue(keyboard, byte);
 }
 
 // Queues one key transition -- its prefixes and its code, `n` bytes -- or
 // sends the first byte at once if the Mac is waiting.
 //
-// WHICH BYTES GO WHEN THE QUEUE IS FULL is adb.c's kbd_enqueue policy: a
-// dropped RELEASE leaves the Mac holding a key it never sees let go (a stuck
-// Shift shifts every later key), a dropped press costs one character.  So a
-// release always gets in, at the cost of the oldest queued press, and a
-// press that will not fit is refused.  Unlike ADB, a Plus transition can be
-// several bytes ($71 $79 code), so the policy works on whole transitions: a
-// prefix is never separated from its code.  (This used to drop the oldest
-// BYTE, which could be a queued release or half of a keypad sequence.)
+// WHICH BYTES GO WHEN THE QUEUE IS FULL is key_queue.h's policy, shared
+// with ADB.  A Plus transition can be several bytes ($71 $79 code), so it
+// works on whole transitions (seq_len_at): a prefix is never separated from
+// its code.
 static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned int n) {
     LOG_OBJ(keyboard->object, 3, "add_key_sequence: code=0x%02X (%u bytes), tx_pending=%d, queue_empty=%d", seq[n - 1],
             n, keyboard->tx_pending, queue_empty(keyboard));
-    bool release = (seq[n - 1] & 0x80) != 0;
-
     // If Mac is waiting and nothing queued, send the first byte immediately
     if (keyboard->tx_pending && queue_empty(keyboard)) {
         LOG_OBJ(keyboard->object, 4, "add_key_sequence: sending immediately to via");
@@ -271,23 +183,25 @@ static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned 
     if (n == 0)
         return;
 
-    // Make room: a release displaces the oldest queued presses; a press waits for nobody
-    while (queue_room(keyboard) < n) {
-        if (!release) {
-            LOG_OBJ(keyboard->object, 1, "queue full, refusing key-down 0x%02X rather than displace a queued release",
-                    seq[n - 1]);
-            return;
-        }
-        if (!queue_drop_oldest_press(keyboard)) {
-            LOG_OBJ(keyboard->object, 1, "queue full of releases, refusing 0x%02X", seq[n - 1]);
-            return;
-        }
+    switch (key_queue_push(&keyboard->queue, seq, n, 0, seq_len_at)) {
+    case KEY_PUSHED:
+        LOG_OBJ(keyboard->object, 4, "add_key_sequence: enqueued for later");
+        break;
+    case KEY_PUSHED_DROPPED_PRESS:
         LOG_OBJ(keyboard->object, 1, "queue full, dropped the oldest key-down to make room for release 0x%02X",
                 seq[n - 1]);
+        break;
+    case KEY_PUSHED_DROPPED_DUP:
+        LOG_OBJ(keyboard->object, 1, "queue full of releases, dropped a duplicate 0x%02X", seq[n - 1]);
+        break;
+    case KEY_REFUSED_PRESS:
+        LOG_OBJ(keyboard->object, 1, "queue full, refusing key-down 0x%02X rather than displace a queued release",
+                seq[n - 1]);
+        break;
+    case KEY_REFUSED_FULL:
+        LOG_OBJ(keyboard->object, 1, "queue full of releases, refusing 0x%02X", seq[n - 1]);
+        break;
     }
-    LOG_OBJ(keyboard->object, 4, "add_key_sequence: enqueueing for later");
-    for (unsigned int i = 0; i < n; i++)
-        enqueue(keyboard, seq[i]);
 }
 
 // Processes a key event from the host and converts to Mac keyboard protocol
@@ -402,67 +316,11 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
     // Keys the Plus keyboard actually has, as ADB virtual codes: $00-$3A
     // minus the three gaps.  Anything outside this and the alias table is a
     // key the M0110A has no equivalent for.
-    static const bool plus_has_key[0x3B] = {
-        [0x00] = true,
-        [0x01] = true,
-        [0x02] = true,
-        [0x03] = true,
-        [0x04] = true,
-        [0x05] = true,
-        [0x06] = true,
-        [0x07] = true,
-        [0x08] = true,
-        [0x09] = true, /* $0A ISO sect: absent */
-        [0x0B] = true,
-        [0x0C] = true,
-        [0x0D] = true,
-        [0x0E] = true,
-        [0x0F] = true,
-        [0x10] = true,
-        [0x11] = true,
-        [0x12] = true,
-        [0x13] = true,
-        [0x14] = true,
-        [0x15] = true,
-        [0x16] = true,
-        [0x17] = true,
-        [0x18] = true,
-        [0x19] = true,
-        [0x1A] = true,
-        [0x1B] = true,
-        [0x1C] = true,
-        [0x1D] = true,
-        [0x1E] = true,
-        [0x1F] = true,
-        [0x20] = true,
-        [0x21] = true,
-        [0x22] = true,
-        [0x23] = true,
-        [0x24] = true,
-        [0x25] = true,
-        [0x26] = true,
-        [0x27] = true,
-        [0x28] = true,
-        [0x29] = true,
-        [0x2A] = true,
-        [0x2B] = true,
-        [0x2C] = true,
-        [0x2D] = true,
-        [0x2E] = true,
-        [0x2F] = true,
-        [0x30] = true,
-        [0x31] = true,
-        [0x32] = true,
-        [0x33] = true,
-        /* $34 unassigned on ADB */
-        [0x35] = true, /* Escape: the Plus has no Esc key, but the driver maps
-                          the formula's $6B back to $35, so it round-trips */
-        /* $36 Control: the M0110A has no Control key */
-        [0x37] = true,
-        [0x38] = true,
-        [0x39] = true,
-        [0x3A] = true,
-    };
+    // The Plus keyboard has ADB codes $00-$3A except $0A (ISO section key),
+    // $34 (unassigned on ADB) and $36 (Control: the M0110A has none).
+    // Escape ($35) is kept: the Plus has no Esc key, but the driver maps the
+    // formula's $6B back to $35, so it round-trips.
+    bool plus_has_key = host_key < 0x3B && host_key != 0x0A && host_key != 0x34 && host_key != 0x36;
 
     bool found = false;
     for (size_t i = 0; i < sizeof keypad_aliases / sizeof keypad_aliases[0]; i++) {
@@ -474,7 +332,7 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int host_key) {
         }
     }
     if (!found) {
-        if (host_key >= (int)(sizeof plus_has_key / sizeof plus_has_key[0]) || !plus_has_key[host_key]) {
+        if (!plus_has_key) {
             LOG_OBJ(keyboard->object, 1, "keyboard_update: unknown ADB virtual key 0x%02X", host_key);
             return;
         }
@@ -520,6 +378,13 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 
     keyboard->active_cmd = byte;
 
+    // A new command supersedes the previous one: its reply not yet sent, an
+    // Inquiry's time-out and the Mac's wait for a key all go, so one command
+    // gets exactly one reply
+    remove_event(keyboard->scheduler, keyboard->ev_tx);
+    remove_event(keyboard->scheduler, keyboard->ev_timeout);
+    keyboard->tx_pending = false;
+
     bool schedule_tx = true;
 
     switch (byte) {
@@ -529,9 +394,6 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
         break;
     case CMD_INQUIRY:
         LOG_OBJ(keyboard->object, 4, "keyboard_input: INQUIRY command, scheduling 250ms timeout");
-        // A new Inquiry restarts the window: drop a timeout still pending from
-        // an earlier one, or both would fire and send two NULL responses.
-        remove_event(keyboard->scheduler, keyboard->ev_timeout);
         scheduler_new_cpu_event(keyboard->scheduler, keyboard->ev_timeout, 0, 0, NS_PER_SEC / 4);
         // Respond promptly (spec: host polls roughly every 0.25s; keyboard must not wait that long)
         break;
@@ -586,6 +448,10 @@ keyboard_t *keyboard_init(struct scheduler *scheduler) {
 // Load a saved keyboard over one as built (keyboard_init without its checkpoint).
 void keyboard_load(keyboard_t *keyboard, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, keyboard, keyboard_t);
+    // The queue's cursors come from a file the user supplies: out of range,
+    // the queued transitions are dropped
+    if (!ring_valid(&keyboard->queue))
+        ring_clear(&keyboard->queue);
 }
 
 // Frees resources associated with a keyboard instance

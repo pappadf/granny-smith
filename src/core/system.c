@@ -360,7 +360,7 @@ int system_input_mouse_move(int x, int y, const char *mode) {
     void *self = NULL;
     const host_input_ops_t *ops = input_controller(&self);
     // x, y are a delta in the relative modes; an input controller (the
-    // Lisa's COPS) takes a position only in "global" (mouse.h)
+    // Lisa's COPS) takes a position only in "global" (host_input.h)
     mouse_route_t route = ops ? MOUSE_ROUTE_INVALID : input_mouse_mode_parse(mode);
     bool relative = ops ? !(mode && strcmp(mode, "global") == 0) : route == MOUSE_ROUTE_HW;
     host_input_log_mouse(global_emulator->host_input, HOST_MOUSE_MOVE, x, y, mode, relative);

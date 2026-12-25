@@ -57,6 +57,16 @@
         (r)->n--;                                                                                                      \
     } while (0)
 
+// Remove `cnt` elements starting `i` positions above the bottom, closing the
+// gap (the newer elements move down); the caller keeps i + cnt within the count
+#define ring_remove_at(r, i, cnt)                                                                                      \
+    do {                                                                                                               \
+        unsigned ring_k_ = (unsigned)(i), ring_c_ = (unsigned)(cnt);                                                   \
+        for (; ring_k_ + ring_c_ < (unsigned)(r)->n; ring_k_++)                                                        \
+            ring_at((r), ring_k_) = ring_at((r), ring_k_ + ring_c_);                                                   \
+        (r)->n = (uint8_t)((r)->n - ring_c_);                                                                          \
+    } while (0)
+
 // Empty the ring (the elements are left as they are)
 #define ring_clear(r)                                                                                                  \
     do {                                                                                                               \

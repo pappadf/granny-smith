@@ -383,7 +383,6 @@ void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {
     pulse_connect(via_sr_out(via1), cuda_sr_in, cuda);
     via_connect_pin(cuda_treq(cuda), via1, 1, 3);
     pulse_connect(cuda_sr_out(cuda), via_sr_in, via1);
-    *cuda_host_sr_ext_out(cuda) = via_sr_ext_out(via1);
     *cuda_rtc_store(cuda) = (rtc_store_t){.ops = &rtc_store_ops, .peer = rtc};
 }
 

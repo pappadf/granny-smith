@@ -24,6 +24,7 @@
 #ifndef GS_CORE_PERIPHERALS_DAVBUS_H
 #define GS_CORE_PERIPHERALS_DAVBUS_H
 
+#include "audio_out.h" // audio_meter_t
 #include "awacs.h" // shared ASCO codec semantics
 
 #include <stdbool.h>
@@ -48,9 +49,6 @@ typedef struct davbus {
     uint8_t tick_armed; // the pacing event is pending (mirrors scheduler)
     uint8_t partial[4]; // sub-frame byte assembly across port calls
     uint32_t partial_len;
-    // Diagnostics (machine.sound)
-    uint64_t frames_pushed; // frames rendered into the host stream
-    int32_t peak; // loudest |sample| pushed since power-on
     // Input-channel pacing: frames the input port may deliver before the
     // next grant (the same tick grants both directions).
     uint32_t in_credit;
@@ -76,6 +74,9 @@ typedef struct davbus_host {
     void (*post_gains)(void *ctx, uint32_t *gl_x65536, uint32_t *gr_x65536, bool *mute);
     void *post_ctx;
     int16_t *stage; // gain-applied staging frames for audio_out_push
+    // What machine.sound reports (frames pushed, the loudest |sample|):
+    // host-side statistics, not checkpointed, as on the other engines
+    audio_meter_t meter;
     struct object *snd_object; // machine.sound
 } davbus_host_t;
 

@@ -312,6 +312,7 @@ static void na_event(void *source, uint64_t data);
 static void na_poll_event(void *source, uint64_t data);
 
 static void na_arm(new_age_t *na, int kind, int drive, double delay_ns) {
+    na->quiet[drive & 1] &= (uint8_t) ~(1u << kind); // armed since the reset: it interrupts
     if (delay_ns < 1000.0)
         delay_ns = 1000.0;
     scheduler_new_cpu_event(na->sched, na->ev_engine, (uint64_t)((kind << 8) | (drive & 0xFF)), 0,
@@ -701,10 +702,30 @@ static void na_xfer_step(new_age_t *na) {
     na_arm(na, NA_EV_XFER, d, na_slot_ns(&m, track));
 }
 
+// The strobed eject has run its course: the medium leaves the drive
+static void na_eject_done(new_age_t *na, int d) {
+    na->eject_pending[d] = 0;
+    na->motor_ready[d] = 0;
+    if (na->fd && floppy_drive_eject(na->fd, (unsigned)d))
+        LOG_OBJ(floppy_object(na->fd), 2, "drive %d: disk ejected", d);
+}
+
 static void na_event(void *source, uint64_t data) {
     new_age_t *na = (new_age_t *)source;
     int kind = (int)(data >> 8);
     int d = (int)(data & 0xFF) & 1;
+    // A drive event armed before a chip reset completes in the drive (its
+    // latches move) without interrupting the reset chip
+    if (kind != NA_EV_XFER && (na->quiet[d] & (1u << kind))) {
+        na->quiet[d] &= (uint8_t) ~(1u << kind);
+        if (kind == NA_EV_SEEK)
+            na->seeking[d] = 0;
+        else if (kind == NA_EV_MOTOR)
+            na->motor_ready[d] = na_image(na, d) && floppy_drive_motor_on(na->fd, (unsigned)d);
+        else if (kind == NA_EV_EJECT)
+            na_eject_done(na, d);
+        return;
+    }
     switch (kind) {
     case NA_EV_XFER:
         if (na->phase == NA_EXEC)
@@ -736,10 +757,7 @@ static void na_event(void *source, uint64_t data) {
             na_interrupt(na, (uint8_t)(NEW_AGE_ST0_ABNORMAL | NEW_AGE_ST0_EC | d), false, 0);
         return;
     case NA_EV_EJECT:
-        na->eject_pending[d] = 0;
-        na->motor_ready[d] = 0;
-        if (na->fd && floppy_drive_eject(na->fd, (unsigned)d))
-            LOG_OBJ(floppy_object(na->fd), 2, "drive %d: disk ejected", d);
+        na_eject_done(na, d);
         return;
     default:
         return;
@@ -1023,9 +1041,13 @@ void new_age_start_poll(new_age_t *na) {
 
 void new_age_reset(new_age_t *na) {
     // A command in flight dies with the reset; the drive's own timers
-    // (spin-up, mode change, an eject already strobed) keep running.
+    // (seek, spin-up, mode change, an eject already strobed) keep running,
+    // but complete without an interrupt (`quiet`): INT is low after a
+    // reset (µPD72070 data sheet), and no seek is in progress for MSR.
     if (na->sched)
         remove_event_by_data(na->sched, na->ev_engine, (uint64_t)(NA_EV_XFER << 8) | na->x_drive);
+    na->quiet[0] = na->quiet[1] = 0xFF;
+    na->seeking[0] = na->seeking[1] = 0;
     na->phase = NA_IDLE;
     na->cmd_len = na->cmd_expect = 0;
     na->result_len = na->result_idx = 0;

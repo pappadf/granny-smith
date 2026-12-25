@@ -9,7 +9,7 @@
 // reproducing only the host-visible wire protocol.
 //
 // Egret talks to the host over VIA1's 8-bit shift register, clocked by Egret,
-// plus three port-B handshake pins (Apple names, verbatim from EgretEqu.h):
+// plus three port-B handshake pins (Apple's names):
 //   * xcvrSes (PB3, host input)  — Egret session line, active-LOW: Egret pulls
 //                                  it low while it owns the bus / has bytes to
 //                                  send, raises it high on its last byte.
@@ -24,8 +24,8 @@
 // bytes back (via_input_sr) on the supplied via1 handle.  ADB transactions are
 // delegated to adb.c (adb_iop_transact), and clock/PRAM to rtc.c.
 //
-// Protocol reference: OS/EgretMgr.a (EgretInit / SendEgretCmd / EgretDispatch /
-// ShiftRegIRQ) and OS/I2C/EgretEqu.h in the local Apple source mirror.
+// The host side of the protocol is the Egret Manager's (EgretInit /
+// SendEgretCmd / EgretDispatch / ShiftRegIRQ).
 
 #ifndef EGRET_H
 #define EGRET_H
@@ -54,6 +54,13 @@ egret_t *egret_init(struct adb *adb, struct scheduler *sched);
 // Load a saved Egret over one as built (egret_checkpoint's block).
 void egret_load(egret_t *eg, checkpoint_t *cp);
 void egret_delete(egret_t *eg);
+
+// The machine was power-cycled.  Egret itself stays powered (it keeps the
+// clock and PRAM), but the host side of the VIA1 handshake lost power under
+// it: the transport returns to idle with no transaction or response in
+// flight, and auto-poll and the 1-second tick go off until the host enables
+// them again -- the state egret_init leaves.
+void egret_host_power_cycle(egret_t *eg);
 void egret_checkpoint(egret_t *eg, checkpoint_t *cp);
 
 // === Connections (line.h) ===================================================

@@ -6,7 +6,8 @@
 // 341S0788) system-management MCU on the AV Quadras — Egret's successor,
 // owning ADB, PRAM/RTC, the one-second tick, and power control.  Modelled
 // functionally (not as an HC05 core) against BOTH sides of the wire:
-//   * host side — OS/CudaMgr.a (SendCudaCmd / CudaShiftRegIRQ / CudaInit)
+//   * host side — the Cuda Manager's protocol (SendCudaCmd / CudaShiftRegIRQ /
+//     CudaInit)
 //   * Cuda side — the firmware disassembly distilled in
 //     docs/internals/core/peripherals/cuda.md (handshake pin map,
 //     the 37-entry pseudo-command dispatch with its 12 REJECTED commands,
@@ -24,7 +25,7 @@
 // TIP polarity (vs sysSes active-high), the sync cycle CudaInit runs
 // (ByteAck asserted while TIP negated), and the trailing "idle acknowledge"
 // byte Cuda clocks after every terminated response — the host spin-waits
-// on it (CudaMgr.a <SM6>).
+// on it.
 
 #ifndef GS_CORE_PERIPHERALS_CUDA_H
 #define GS_CORE_PERIPHERALS_CUDA_H
@@ -75,9 +76,8 @@ void cuda_checkpoint(cuda_t *cuda, checkpoint_t *cp);
 // BYTEACK edges) into cuda_pb_in (a port8 receiver), its shift register's
 // output into cuda_sr_in (a pulse receiver), and back TREQ (cuda_treq, PB3:
 // a computed line whose receiver hears every drive) and each byte Cuda
-// clocks into the host's shift register (cuda_sr_out, a pulse).  Cuda pulls
-// the host's shift direction (cuda_host_sr_ext_out: the slot for VIA1's
-// via_sr_ext_out line).  The clock and PRAM are the RTC's store
+// clocks into the host's shift register (cuda_sr_out, a pulse).  The clock
+// and PRAM are the RTC's store
 // (cuda_rtc_store, rtc.h).  New data on its ADB bus arrives as adb_data's
 // pulse (cuda_adb_data_in).
 void cuda_pb_in(void *rx, uint8_t level, uint8_t changed);
@@ -85,7 +85,6 @@ void cuda_sr_in(void *rx, uint32_t byte);
 void cuda_adb_data_in(void *rx, uint32_t word);
 line_t *cuda_treq(cuda_t *cuda);
 pulse_t *cuda_sr_out(cuda_t *cuda);
-const line_t **cuda_host_sr_ext_out(cuda_t *cuda);
 rtc_store_t *cuda_rtc_store(cuda_t *cuda);
 
 // The host shifted a byte OUT to Cuda; the host's port B changed.  The

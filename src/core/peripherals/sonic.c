@@ -4,13 +4,16 @@
 // sonic.c
 // DP83932 SONIC Ethernet controller model — see sonic.h.  Register and
 // descriptor semantics follow the DP83932B datasheet (§3 buffer management,
-// §4 registers) cross-checked against Apple's ROM self-tests
-// (OS/StartMgr/UnivTestEnv/SONIC_BitMarch/CAMDMA/Interrupt/Loopback.c) and
-// the System 7.1 SONIC driver (DeclData/DeclNet/Sonic/SonicEnet.a).
-// Evidence labels: [D] datasheet, [A] Apple source, [I] inferred.
+// §4 registers) cross-checked against what the Quadra ROM's SONIC
+// self-tests (bit march, CAM DMA, interrupt, loopback) and the System 7.1
+// SONIC driver expect of the chip.
+// Evidence labels: [D] datasheet, [A] what Apple's self-tests and driver
+// expect, [I] inferred.
 
 #include "sonic.h"
+
 #include "checkpoint.h"
+#include "ether_common.h"
 
 #include "log.h"
 
@@ -20,7 +23,7 @@
 
 LOG_CLASS(sonic, .role = "ethernet");
 
-// === Register indices (RA5..RA0; datasheet Table 4-1 + SonicEqu.a) [D][A] ===
+// === Register indices (RA5..RA0; datasheet Table 4-1) [D][A] ================
 #define R_CR    0x00 // command
 #define R_DCR   0x01 // data configuration
 #define R_RCR   0x02 // receive control / status
@@ -73,7 +76,7 @@ LOG_CLASS(sonic, .role = "ethernet");
 #define SONIC_REG_COUNT 0x40
 
 // The Quadra SONIC answers the driver's rev-dependent DCR2 setup path
-// (SonicEnet.a <H5> "only the Quadra's need this register set") [A][I].
+// (the driver sets that register only on the Quadras) [A][I].
 #define SONIC_SILICON_REV 4
 
 // === Command register bits (datasheet 4.3.1) [D] ===
@@ -130,6 +133,15 @@ struct sonic {
     bool timer_on; // watchdog running (CR.ST/STP) — value is static in this model
 
     uint8_t rba_seq, pkt_seq; // RSC halves (datasheet 3.4.3.2)
+
+    // The last transmit pass ended at an EOL link: CTDA names the descriptor
+    // sent last, and a re-issued TXP resumes from its link field (at LLFA)
+    // rather than sending it again (datasheet 3.5.4).  A CTDA write clears it.
+    bool tx_at_eol;
+    // The last reception found its descriptor's link at EOL: the SONIC kept
+    // the descriptor (in_use not written) and re-reads that link field at
+    // the next reception (datasheet 3.4.6.1, 3.4.7).
+    bool rx_at_eol;
 
     // === Pointers last (not checkpointed; see sonic_checkpoint) ===
     line_t irq; // INT out; its level is checkpointed after the prefix
@@ -237,6 +249,10 @@ static bool cmd_read_rra(sonic_t *s) {
     if (rrp >= s->reg[R_REA])
         rrp = s->reg[R_RSA];
     s->reg[R_RRP] = rrp;
+    // RBE is the early warning: set when the SONIC reads the last RRA
+    // descriptor, not when it finds none left (datasheet 3.4.7)
+    if (rrp == s->reg[R_RWP])
+        raise_isr(s, ISR_RBE);
     LOG(3, "read RRA: buffer $%04X%04X words %u", s->reg[R_CRBA1], s->reg[R_CRBA0],
         ((uint32_t)s->reg[R_RBWC1] << 16) | s->reg[R_RBWC0]);
     return true;
@@ -248,10 +264,34 @@ static bool cmd_read_rra(sonic_t *s) {
 // are appended unless TCR.CRCI suppressed them on transmit.
 static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
     unsigned step = field_step(s);
-    uint32_t rx_len = len + ((s->reg[R_TCR] & TCR_CRCI) ? 0 : 4);
+    uint32_t rx_len = len + ((s->reg[R_TCR] & TCR_CRCI) ? 0 : ETH_FCS);
+
+    // The last reception left the descriptor list at EOL: re-read that
+    // descriptor's link.  Still EOL: no descriptor to receive into.
+    if (s->rx_at_eol) {
+        uint32_t last = ((uint32_t)s->reg[R_URDA] << 16) | s->reg[R_CRDA];
+        uint16_t link = field_read(s, last + 5 * step);
+        if (link & 1) {
+            LOG(1, "RX %u bytes: receive descriptors exhausted, dropped", rx_len);
+            raise_isr(s, ISR_RDE);
+            return;
+        }
+        s->reg[R_CRDA] = link & 0xFFFE;
+        s->rx_at_eol = false;
+    }
+
+    // The frame's FCS, as the receiver stores it after the data
+    uint8_t fcs[ETH_FCS];
+    uint32_t crc = eth_fcs(frame, (int)len);
+    for (int i = 0; i < ETH_FCS; i++)
+        fcs[i] = (uint8_t)(crc >> (8 * i));
 
     uint32_t rba = ((uint32_t)s->reg[R_CRBA1] << 16) | s->reg[R_CRBA0];
-    uint32_t words = (rx_len + 1) >> 1;
+    // The packet's space in the RBA: CRBA moves on to the next field
+    // boundary (a longword in 32-bit mode), and the word count drops by the
+    // same amount, so the two never drift apart
+    uint32_t span = (rx_len + (step - 1)) & ~(uint32_t)(step - 1);
+    uint32_t words = span >> 1;
     uint32_t rbwc = ((uint32_t)s->reg[R_RBWC1] << 16) | s->reg[R_RBWC0];
 
     // RBA limit exceeded (datasheet 3.4.7): the packet does not fit in what
@@ -263,7 +303,7 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
     if (words > rbwc) {
         uint32_t fit = rbwc * 2u;
         for (uint32_t i = 0; i < fit; i++)
-            bus_write(s, rba + i, i < len ? frame[i] : 0x5A, 1);
+            bus_write(s, rba + i, i < len ? frame[i] : fcs[(i - len) & 3], 1);
         LOG(1, "RX %u bytes exceed the RBA (%u words left): truncated, RBAE", rx_len, rbwc);
         s->rba_seq++;
         s->pkt_seq = 0;
@@ -276,7 +316,7 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
     for (uint32_t i = 0; i < len; i++)
         bus_write(s, rba + i, frame[i], 1);
     for (uint32_t i = len; i < rx_len; i++)
-        bus_write(s, rba + i, 0x5A, 1); // fake FCS filler [I]
+        bus_write(s, rba + i, fcs[i - len], 1);
 
     // Buffer accounting: word count consumed, LPKT when the remainder
     // drops below EOBC (datasheet 3.4.2).
@@ -291,7 +331,7 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
     s->reg[R_RCR] = (uint16_t)((s->reg[R_RCR] & RCR_CTL) | status);
 
     // Fill the current RDA descriptor: status, byte_count, ptr0/1, seq_no;
-    // then release it (in_use = 0) and follow the link.
+    // then follow the link (below).
     uint32_t rda = ((uint32_t)s->reg[R_URDA] << 16) | s->reg[R_CRDA];
     field_write(s, rda, status);
     field_write(s, rda + 1 * step, (uint16_t)rx_len);
@@ -299,25 +339,24 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
     field_write(s, rda + 3 * step, (uint16_t)(rba >> 16));
     field_write(s, rda + 4 * step, (uint16_t)(((uint16_t)s->rba_seq << 8) | s->pkt_seq));
     uint16_t link = field_read(s, rda + 5 * step);
-    field_write(s, rda + 6 * step, 0); // in_use: SONIC is done with this one
     s->pkt_seq++;
     s->reg[R_RSC] = (uint16_t)(((uint16_t)s->rba_seq << 8) | s->pkt_seq);
 
     // Advance CRBA past the packet (longword-aligned in 32-bit mode [D]).
-    uint32_t next_rba = rba + rx_len;
-    next_rba = (next_rba + (step - 1)) & ~(uint32_t)(step - 1);
+    uint32_t next_rba = rba + span;
     s->reg[R_CRBA0] = (uint16_t)next_rba;
     s->reg[R_CRBA1] = (uint16_t)(next_rba >> 16);
 
+    // Datasheet 3.4.6.1: with EOL = 1 the SONIC keeps the descriptor (it
+    // does not write in_use), raises RDE and re-reads the link at the next
+    // reception; with EOL = 0 it releases the descriptor (in_use = 0) and
+    // advances CRDA.  The chip never reads in_use itself.
     if (link & 1) {
-        // End of descriptor list — receive descriptors exhausted.
+        s->rx_at_eol = true;
         raise_isr(s, ISR_RDE);
     } else {
+        field_write(s, rda + 6 * step, 0); // in_use: SONIC is done with this one
         s->reg[R_CRDA] = link & 0xFFFE;
-        // The next descriptor must be available (in_use != 0) [D].
-        uint32_t next = ((uint32_t)s->reg[R_URDA] << 16) | s->reg[R_CRDA];
-        if (field_read(s, next + 6 * step) == 0)
-            raise_isr(s, ISR_RDE);
     }
 
     // Exhausted RBA: fetch the next resource, RBE when the RRA is dry.
@@ -335,6 +374,20 @@ static void rx_deliver(sonic_t *s, const uint8_t *frame, uint32_t len) {
 static void cmd_transmit(sonic_t *s) {
     unsigned step = field_step(s);
     uint8_t frame[SONIC_FRAME_MAX];
+
+    // A TXP after a pass that ended at EOL resumes from the last
+    // descriptor's link field, which the driver may since have linked on
+    // (datasheet 3.5.4, "Re-issuing the Transmit command")
+    if (s->tx_at_eol) {
+        uint32_t llfa = ((uint32_t)s->reg[R_UTDA] << 16) | s->reg[R_LLFA];
+        uint16_t link = field_read(s, llfa);
+        if (link & 1) {
+            raise_isr(s, ISR_TXDN); // nothing new queued
+            return;
+        }
+        s->reg[R_CTDA] = link & 0xFFFE;
+        s->tx_at_eol = false;
+    }
 
     for (int guard = 0; guard < 64; guard++) { // bounded against mis-linked lists
         uint32_t tda = ((uint32_t)s->reg[R_UTDA] << 16) | s->reg[R_CTDA];
@@ -398,12 +451,16 @@ static void cmd_transmit(sonic_t *s) {
             rx_deliver(s, frame, total);
 
         if (link & 1) {
+            s->tx_at_eol = true; // CTDA stays on the descriptor sent last
             raise_isr(s, ISR_TXDN);
             return;
         }
         s->reg[R_CTDA] = link & 0xFFFE;
     }
-    LOG(1, "transmit: descriptor list did not terminate (EOL missing)");
+    // A list longer than the model walks in one pass: report a transmit
+    // error rather than stall silently
+    LOG(1, "transmit: descriptor list did not terminate within 64 descriptors (EOL missing?)");
+    raise_isr(s, ISR_TXER);
 }
 
 // ============================================================
@@ -435,11 +492,11 @@ void sonic_reg_write(sonic_t *s, uint32_t reg, uint16_t value) {
     switch (reg) {
     case R_CR:
         if (value & CR_RST) {
-            // Software reset: latch RST with the timer/receiver stop bits;
-            // pending commands are dropped [D].
+            // Software reset: latch RST with the receiver stopped; pending
+            // commands are dropped.  The timer's ST/STP state is among the
+            // bits a software reset leaves alone (datasheet 4.3.1) [D].
             s->in_reset = true;
             s->rx_enabled = false;
-            s->timer_on = false;
             return;
         }
         if (s->in_reset) {
@@ -474,7 +531,7 @@ void sonic_reg_write(sonic_t *s, uint32_t reg, uint16_t value) {
     case R_TCR: {
         // A 0->1 transition of PINTR raises PINT immediately — Apple's
         // interrupt self-test generates its test interrupt this way [A]
-        // (SONIC_Loopback.c: clear PINTR, set PINTR, expect PINT).
+        // (clear PINTR, set PINTR, expect PINT).
         bool pintr_rose = !(s->reg[R_TCR] & TCR_PINTR) && (value & TCR_PINTR);
         s->reg[R_TCR] = (uint16_t)((value & TCR_CTL) | (s->reg[R_TCR] & ~TCR_CTL));
         if (pintr_rose)
@@ -482,7 +539,7 @@ void sonic_reg_write(sonic_t *s, uint32_t reg, uint16_t value) {
         return;
     }
     case R_TFS:
-        // Stores pre-shifted by the bus width [A] (BitMarch data_shifted).
+        // Stores pre-shifted by the bus width [A] (the bit-march self-test).
         s->reg[R_TFS] = (uint16_t)(value >> ((field_step(s) == 4) ? 2 : 1));
         return;
     case R_EOBC:
@@ -504,6 +561,10 @@ void sonic_reg_write(sonic_t *s, uint32_t reg, uint16_t value) {
     case R_CAP1:
     case R_CAP2:
         return; // read-only
+    case R_CTDA:
+        s->reg[R_CTDA] = value;
+        s->tx_at_eol = false; // a new list: the next TXP starts here
+        return;
     default:
         s->reg[reg] = value;
         return;
@@ -521,6 +582,8 @@ void sonic_hard_reset(sonic_t *s) {
     s->rx_enabled = false;
     s->timer_on = false;
     s->rba_seq = s->pkt_seq = 0;
+    s->tx_at_eol = false;
+    s->rx_at_eol = false;
     // TCR.NCRS and TCR.BCM are set by a hardware reset (datasheet 4.3.4).
     s->reg[R_TCR] = TCR_NCRS | TCR_BCM;
     // EOBC comes up at $02F8 (datasheet 4.3.9), not zero.  It is the word

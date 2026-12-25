@@ -23,7 +23,7 @@ static const monitor_catalog_entry_t s_catalog[] = {
     {"19in_rgb",            "19" IN " RGB Display",                    1024, 768, false},
     {"21in_rgb",            "21" IN " Macintosh Color Display",        1152, 870, false},
     {"21in_mono",           "21" IN " Two-Page Monochrome Display",    1152, 870, true },
-    {"audiovision_14",      "14" IN " AudioVision 14 Display",         640,  480, false},
+    {"audiovision_14",      "AudioVision 14 Display",                  640,  480, false},
     {"multiscan_15",        "15" IN " Apple Multiple Scan Display",    832,  624, false},
     {"multiscan_17",        "17" IN " Apple Multiple Scan Display",    1024, 768, false},
     {"multiscan_20",        "20" IN " Apple Multiple Scan Display",    1152, 870, false},

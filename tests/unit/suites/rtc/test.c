@@ -344,7 +344,30 @@ static void test_seed_is_host_local_time(void) {
     tzset();
 }
 
+// Raising /CE abandons a half-clocked byte even with no clock edge while it
+// is high: the next byte selected is a fresh command.
+static void test_ce_alone_aborts_a_byte(void) {
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
+    CHECK(rtc != NULL, "rtc_init returned NULL");
+    if (!rtc)
+        return;
+    set_protect(rtc, false);
+    legacy_write(rtc, 0x41, 0x11); // physical $10
+    // Four bits of a stray byte, then /CE up and down with no clock pulse
+    rtc_input(rtc, false, false, false);
+    for (int i = 0; i < 4; i++)
+        send_bit(rtc, 1);
+    rtc_input(rtc, true, false, false);
+    rtc_input(rtc, false, false, false);
+    send_byte(rtc, 0x41);
+    send_byte(rtc, 0x22);
+    CHECK(rtc_pram_read(rtc, 0x10) == 0x22, "write after a /CE-only abort landed wrong (got $%02X)",
+          rtc_pram_read(rtc, 0x10));
+    rtc_delete(rtc);
+}
+
 int main(void) {
+    test_ce_alone_aborts_a_byte();
     test_seed_is_host_local_time();
     test_fresh_chip_accepts_a_command();
     test_construction_defaults();

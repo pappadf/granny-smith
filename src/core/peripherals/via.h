@@ -142,8 +142,6 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
 //                 published on a change, an optional written pulse);
 //   via_irq       the IRQ output (a computed line: IFR bit 7);
 //   via_sr_out    each byte the shift register shifts out (a pulse);
-//   via_sr_ext_out  whether it shifts out under an external clock (ACR
-//                 mode 7; a computed line its peer pulls);
 //   via_strobed_port  port A as a strobed parallel port (an interface);
 // and its inputs as receivers: a line into an input pin (via_pin_in with
 // via_pin) or a control line (via_ctl_in / via_ctl_in_low with via_ctl), a
@@ -152,7 +150,6 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
 port8_t *via_port(via_t *via, unsigned port);
 line_t *via_irq(via_t *via);
 pulse_t *via_sr_out(via_t *via);
-const line_t *via_sr_ext_out(via_t *via);
 via_strobed_port_t *via_strobed_port(via_t *via);
 void *via_pin(via_t *via, int port, int pin);
 void *via_ctl(via_t *via, int port, int c);

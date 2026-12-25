@@ -23,10 +23,12 @@
 #include "asc.h"
 #include "audio_out.h"
 #include "checkpoint.h"
+#include "memory.h"
 #include "object.h"
 #include "sound_surface.h"
 #include "test_assert.h"
 #include "value.h"
+#include "via.h"
 
 #include "stub_event_type.h"
 #include <stdint.h>
@@ -146,8 +148,11 @@ static uint32_t s_open_rate;
 static int s_open_channels;
 static uint32_t s_set_rate;
 
+static uint32_t s_cur_rate; // the stream's rate, as audio_out_rate reports it
+
 void audio_out_open(uint32_t src_rate_hz, int channels) {
     s_open_rate = src_rate_hz;
+    s_cur_rate = src_rate_hz;
     s_open_channels = channels;
 }
 
@@ -160,6 +165,11 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
 
 void audio_out_set_rate(uint32_t src_rate_hz) {
     s_set_rate = src_rate_hz;
+    s_cur_rate = src_rate_hz;
+}
+
+uint32_t audio_out_rate(void) {
+    return s_cur_rate;
 }
 
 struct object *audio_out_capture_attach(struct object *parent) {
@@ -426,10 +436,14 @@ TEST(test_fifo_overflow_latch_and_write_through) {
     fresh();
     wr(R_MODE, 1);
 
-    // Overfill channel B: byte 1025 overflows → full/overflow bit latches
-    for (int i = 0; i < 1024; i++)
+    // Fill channel B: the write that fills it (byte 1024) latches the full
+    // bit (ASC spec: "Fx: Occurs only when FIFO is written into"); byte 1025
+    // overflows and is discarded, the bit staying set
+    for (int i = 0; i < 1023; i++)
         wr(0x400, (uint8_t)i);
     ASSERT_EQ_INT(s_cb1_falls, 0);
+    wr(0x400, 0x55);
+    ASSERT_EQ_INT(s_cb1_falls, 1);
     wr(0x400, 0xAA);
     ASSERT_EQ_INT(s_cb1_falls, 1);
     ASSERT_EQ_INT(rd(R_FIFOINT), 0x08); // B full; read-clears + releases CB1
@@ -537,10 +551,12 @@ TEST(test_producer_stereo_mix) {
 
 TEST(test_producer_wavetable_free_run) {
     // Wavetable voices free-run in mode 2 (no enable gate — the boot chime
-    // never touches $805). Voices 0+1 sum to the left channel, 2+3 to the
-    // right; each voice scales to half full-scale. Table bytes are
-    // offset-binary (0x80 = zero), the same DAC convention as FIFO mode.
+    // never touches $805). In stereo (ascChipControl bit 1) voices 0+1 sum to
+    // the left channel, 2+3 to the right; each voice scales to half
+    // full-scale. Table bytes are offset-binary (0x80 = zero), the same DAC
+    // convention as FIFO mode.
     fresh();
+    wr(R_CONTROL, 0x02); // stereo
     wr(0x000, 0xC0); // voice 0 table[0] = +64
     wr(0x200, 0x80); // voice 1 table[0] = 0 (silence)
     wr(0x400, 0xFF); // voice 2 table[0] = +127
@@ -555,6 +571,7 @@ TEST(test_producer_wavetable_free_run) {
     ASSERT_EQ_INT(s_frames[0], 64 << 7); // left pair only
 
     fresh();
+    wr(R_CONTROL, 0x02); // stereo
     wr(0x000, 0xC0);
     wr(0x200, 0x80);
     wr(0x400, 0xFF);
@@ -566,8 +583,24 @@ TEST(test_producer_wavetable_free_run) {
     ASSERT_EQ_INT((int)s_nframes, 1);
     ASSERT_EQ_INT(s_frames[0], ((64 << 7) + (127 << 7)) / 2); // (L + R) / 2
 
+    // Mono (the power-on default): all four voices to both channels, so a
+    // left-speaker board hears voices 2 and 3 too (ASC spec, "Four Voice
+    // Synthesis (mono)"); the four-voice sum spans int16
+    fresh();
+    wr(0x000, 0xC0);
+    wr(0x200, 0x80);
+    wr(0x400, 0xFF);
+    wr(0x600, 0x80);
+    asc_set_mix(g_asc, ASC_MIX_CH_A);
+    wr(R_MODE, 2);
+    tick(1);
+    wr(R_MODE, 0);
+    ASSERT_EQ_INT((int)s_nframes, 1);
+    ASSERT_EQ_INT(s_frames[0], (64 + 127) << 6);
+
     // Phase advance: increment of 1.0 (integer step) walks the table
     fresh();
+    wr(R_CONTROL, 0x02); // stereo
     wr(0x000, 0x80 + 10);
     wr(0x001, 0x80 + 20);
     wr(0x002, 0x80 + 30);
@@ -592,20 +625,24 @@ TEST(test_producer_rate_switch) {
     wr(R_MODE, 1);
     ASSERT_PERIOD_FOR(22257);
 
-    // ascClockRate = 3 → 44,100 Hz: host stream restarted, event retimed
+    // ascClockRate = 3 → 44,100 Hz: event retimed at once; the host stream
+    // moves to the new rate with the next batch pushed (audio_out_ensure_rate)
     wr(R_CLOCK, 3);
-    ASSERT_EQ_INT((int)s_set_rate, 44100);
     ASSERT_PERIOD_FOR(44100);
+    tick(64);
+    ASSERT_EQ_INT((int)s_set_rate, 44100);
 
     // = 2 → 22,050 Hz
     wr(R_CLOCK, 2);
-    ASSERT_EQ_INT((int)s_set_rate, 22050);
     ASSERT_PERIOD_FOR(22050);
+    tick(64);
+    ASSERT_EQ_INT((int)s_set_rate, 22050);
 
     // back to the default
     wr(R_CLOCK, 0);
-    ASSERT_EQ_INT((int)s_set_rate, 22257);
     ASSERT_PERIOD_FOR(22257);
+    tick(64);
+    ASSERT_EQ_INT((int)s_set_rate, 22257);
 }
 
 // Over one second of samples the periods add up to exactly one second (no
@@ -670,6 +707,23 @@ TEST(test_restore_running_chip_schedules_no_drain) {
 
 // ============================================================================
 
+// A FIFO-only (V8) block drives its interrupt from the FIFO levels: it is
+// asserted while either FIFO holds fewer than 512 bytes, so a Sound Manager
+// waiting for it on a never-filled FIFO is woken.
+TEST(test_fifo_only_level_interrupt) {
+    fresh();
+    asc_set_fifo_only(g_asc);
+    asc_power_on(g_asc); // running from power-on
+    ASSERT_TRUE(!s_cb1); // asserted (CB1 low) at once: both FIFOs empty
+    for (int i = 0; i < 600; i++) {
+        wr(0x000, 0x80);
+        wr(0x400, 0x80);
+    }
+    ASSERT_TRUE(s_cb1); // both above half: released
+    tick(100);
+    ASSERT_TRUE(!s_cb1); // drained below half again
+}
+
 int main(void) {
     RUN(test_post_register_vectors);
     RUN(test_post_sram_patterns);
@@ -683,6 +737,7 @@ int main(void) {
     RUN(test_producer_period_no_drift);
     RUN(test_producer_stops_when_off);
     RUN(test_restore_running_chip_schedules_no_drain);
+    RUN(test_fifo_only_level_interrupt);
     fprintf(stderr, "asc: all tests passed\n");
     return 0;
 }
