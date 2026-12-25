@@ -338,7 +338,9 @@ static uint8_t swim3_read_reg(swim3_t *sw, unsigned reg, bool peek) {
         return sw->nsect;
     case R_INTMASK:
         return sw->intmask;
-    default: // R_DATA: the PIO FIFO, which PDM never addresses (DMA only)
+    default: // R_DATA: the PIO FIFO, not modelled (the PDM and TNT drivers use DMA only)
+        if (!peek)
+            LOG_OBJ(floppy_object(sw->fd), 1, "read of the PIO data FIFO (not modelled) = $00");
         return 0;
     }
 }
@@ -366,8 +368,11 @@ uint8_t swim3_peek(swim3_t *sw, unsigned reg) {
 //
 // The bound pointers survive, because they are wiring rather than state --
 // the drive, the scheduler (and the event types registered with it) and the
-// DMA backend are still attached to the same board after a reset.  The three non-zero seeds are the chip's
-// documented power-on register values.
+// DMA backend are still attached to the same board after a reset.  So do the
+// DRIVE's latches this struct mirrors (motor, mode, step direction, the head
+// last routed): they are the drive's, not the chip's, and the drive keeps
+// them, as floppy_reset leaves the drive mechanics alone.  The three non-zero
+// seeds are the chip's documented power-on register values.
 void swim3_reset(swim3_t *sw) {
     if (!sw)
         return;
@@ -380,6 +385,10 @@ void swim3_reset(swim3_t *sw) {
     z.be = sw->be;
     z.ev_timer = sw->ev_timer; // its event types, registered at construction
     z.ev_engine = sw->ev_engine;
+    z.motor_on = sw->motor_on; // the drive's latches
+    z.mfm_mode = sw->mfm_mode;
+    z.step_dir = sw->step_dir;
+    z.xfer_side = sw->xfer_side;
     swim3_timer_stop(sw);
     *sw = z;
     swim3_engine_update(sw);
@@ -449,7 +458,7 @@ void swim3_write(swim3_t *sw, unsigned reg, uint8_t value) {
         sw->intmask = value;
         swim3_update_irq(sw);
         break;
-    default: // R_DATA / R_ERROR / R_INTR: not writable in this model
+    default: // R_DATA (the PIO FIFO, not modelled) / R_ERROR / R_INTR (read-only)
         LOG_OBJ(floppy_object(sw->fd), 1, "write to reg %u = $%02X ignored", reg, value);
         break;
     }

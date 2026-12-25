@@ -611,7 +611,6 @@ static void swim3_format_slot(swim3_t *sw, const swim3_media_t *m) {
     int side = sw->xfer_side;
     swim3_parse_t p = {.m = m, .track = track, .side = side, .sector = -1, .format = true};
     swim3_parse_stream(sw, &p);
-    sw->fmt_sectors = (uint32_t)p.sectors_written;
     LOG_OBJ(floppy_object(sw->fd), 3, "format track %d side %d: %d sectors", track, side, p.sectors_written);
     swim3_raise(sw, SWIM3_INT_DONE);
     swim3_stop(sw);
