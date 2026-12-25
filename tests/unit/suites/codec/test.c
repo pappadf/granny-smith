@@ -881,6 +881,36 @@ TEST(cpt_rle_escapes) {
     ASSERT_TRUE(codec_dec_new(CODEC_CPT_RLE, &o, &err) == NULL && err == CODEC_ERR_ARG);
 }
 
+// Compact Pro's LZH stage on its own, with no size: the format ends
+// mid-token (the last block's pad bits are read as a token, cpt.md § 6.7),
+// so input that runs out inside a match is the end of the stream, not an
+// error.  Tables: literals 'A' and 'B' (codes 0, 1), match lengths 3 and 4,
+// offset symbols 0 and 1, each one bit long.  Tokens: 1 0 'A', 1 1 'B', then
+// a match flag, length 3, offset symbol 0, and only 3 of the 6 raw offset
+// bits.
+TEST(cpt_lzh_ends_mid_token) {
+    uint8_t s[1 + 34 + 1 + 3 + 1 + 1 + 1] = {0};
+    size_t k = 0;
+    s[k++] = 34; // literal table: 34 bytes, symbols 0..67
+    k += 32;
+    s[k++] = 0x01; // symbols 64, 65: 'A' length 1
+    s[k++] = 0x10; // symbols 66, 67: 'B' length 1
+    s[k++] = 3; // length table: symbols 0..5
+    s[k++] = 0x00;
+    s[k++] = 0x01; // symbol 3 length 1
+    s[k++] = 0x10; // symbol 4 length 1
+    s[k++] = 1; // offset table: symbols 0, 1
+    s[k++] = 0x11;
+    s[k++] = 0xB0; // 1 0, 1 1, 0, 0, then pad: offset symbol 0, 3 bits left
+    size_t n = 0;
+    int err = 0;
+    uint8_t *out = codec_decode_alloc(CODEC_CPT_LZH, s, k, 64, &n, &err);
+    ASSERT_TRUE(out != NULL && err == 0);
+    ASSERT_EQ_INT(2, (int)n);
+    ASSERT_TRUE(memcmp(out, "AB", 2) == 0);
+    free(out);
+}
+
 // StuffIt's LZW: literals, a string, the KwKwK case, a clear code and the
 // padding after it -- codes LSB-first, 9 bits until the dictionary fills
 // 512 entries.
@@ -1077,6 +1107,7 @@ int main(void) {
     RUN(gzip_members);
     RUN(rle90_both_dialects);
     RUN(cpt_rle_escapes);
+    RUN(cpt_lzh_ends_mid_token);
     RUN(sit_lzw_strings_and_clear);
     RUN(gsrle_chunks);
     RUN(binhex_text);
