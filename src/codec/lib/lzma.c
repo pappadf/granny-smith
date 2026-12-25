@@ -367,6 +367,9 @@ static int lzma_symbols(codec_dec_t *d, xz_t *x) {
 // ============================================================================
 
 #define XZ_DICT_MAX ((uint64_t)1 << 30) // the largest dictionary a ring is made for
+// The largest dictionary taken on the header's word alone, when the caller
+// states no output size to bound it (no in-tree caller does that today)
+#define XZ_DICT_UNKNOWN_MAX ((uint64_t)64 << 20)
 
 const uint8_t codec_xz_magic[6] = {0xFD, '7', 'z', 'X', 'Z', 0x00};
 
@@ -375,6 +378,8 @@ const uint8_t codec_xz_magic[6] = {0xFD, '7', 'z', 'X', 'Z', 0x00};
 static int dict_ring(codec_dec_t *d, xz_t *x, uint64_t dict) {
     if (d->out_len != CODEC_LEN_UNKNOWN && dict > d->out_len)
         dict = d->out_len;
+    if (d->out_len == CODEC_LEN_UNKNOWN && dict > XZ_DICT_UNKNOWN_MAX)
+        return codec_fail(d, CODEC_ERR_UNSUPPORTED, "xz: dictionary too large for a stream of unknown size");
     if (dict > XZ_DICT_MAX)
         return codec_fail(d, CODEC_ERR_UNSUPPORTED, "xz: dictionary too large");
     if (dict < 4096)
