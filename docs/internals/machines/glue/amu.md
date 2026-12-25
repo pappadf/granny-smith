@@ -89,12 +89,13 @@ line it last saw; loading it sets the line, whose map follows
 ### 3.3 The cards' alias windows
 
 A card's alias windows (`nubus_region_alias`: the JMFB's and the
-Macintosh II Video Card's `+$900000`) are regions of the card, which the
+Macintosh II Video Card's 24-bit window at slot offset `$s00000`, `s` the
+slot number — `nubus_minor_slot_base`) are regions of the card, which the
 slot holder's claim (`machine.nubus`, `nubus_decode_claim`) resolves, a
 register window winning a page it shares with a mirror.  The Macintosh II
 runs untranslated in 32-bit mode — the AMU passes addresses through and the
 ROM turns an 851 off — and reaches them at their physical addresses.  QuickDraw needs
-them: it addresses the frame buffer at `$F99xxxxx` in 32-bit mode.  For the
+them: it addresses the frame buffer at `$Fssxxxxx` in 32-bit mode (`$F99xxxxx` for a card in slot $9).  For the
 v1 ROM, whose Slot Manager reads declaration ROMs through the 24-bit
 windows, the Macintosh II Video Card also aliases its declaration ROM at the
 top of its first megabyte.
