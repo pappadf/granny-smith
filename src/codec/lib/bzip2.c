@@ -330,11 +330,7 @@ static int read_block(codec_dec_t *d, bz_t *s) {
 
 // Fold the bytes emitted since the last call into the block CRC.
 static void crc_update(codec_dec_t *d, bz_t *s) {
-    const uint8_t *p;
-    for (size_t n; s->crc_at < d->ring.total; s->crc_at += n) {
-        n = ring_span(&d->ring, s->crc_at, &p);
-        s->crc = codec_crc32_msb(s->crc, p, n);
-    }
+    ring_fold(&d->ring, &s->crc_at, codec_crc32_msb, &s->crc);
 }
 
 // Emit the block's bytes while the ring has room: the transform's walk and

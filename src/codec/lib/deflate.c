@@ -432,11 +432,7 @@ static int huff_run(codec_dec_t *d, inf_t *z) {
 
 // Fold the bytes decoded since the last call into the member's sum.
 static void sum_update(codec_dec_t *d, inf_t *z) {
-    const uint8_t *p;
-    for (size_t n; z->sum_at < d->ring.total; z->sum_at += n) {
-        n = ring_span(&d->ring, z->sum_at, &p);
-        z->sum = z->wrap == W_ZLIB ? codec_adler32(z->sum, p, n) : codec_crc32(z->sum, p, n);
-    }
+    ring_fold(&d->ring, &z->sum_at, z->wrap == W_ZLIB ? codec_adler32 : codec_crc32, &z->sum);
 }
 
 // One header byte, folded into the header CRC.  -1 at the end.

@@ -626,11 +626,7 @@ static int arsenic_fill(codec_dec_t *d) {
         ring_put(r, b);
     }
     // The running CRC over what this pass produced.
-    const uint8_t *p;
-    for (size_t n; s->crc_at < r->total; s->crc_at += n) {
-        n = ring_span(r, s->crc_at, &p);
-        s->crc = codec_crc32(s->crc, p, n);
-    }
+    ring_fold(r, &s->crc_at, codec_crc32, &s->crc);
     // The fork is complete when its stated size is reached (a fork whose last
     // run is exactly four bytes ends with its count byte unread) or the last
     // block is drained: then the footer's CRC must match.

@@ -33,6 +33,7 @@
 
 #include "codec.h"
 #include "codec_bytes.h" // byte order: codec_le*/codec_be*/codec_wr_* (shared with peeler)
+#include "codec_zmbv.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -269,6 +270,20 @@ static inline size_t ring_span(const codec_ring_t *r, uint64_t from, const uint8
     return r->size - at < pending ? r->size - at : pending;
 }
 
+// A 32-bit running checksum's update: codec_crc32, codec_crc32_msb,
+// codec_adler32.
+typedef uint32_t (*codec_sum32_fn)(uint32_t sum, const void *data, size_t len);
+
+// Fold the ring's bytes from *at to its total into *sum with `fn`, *at moved
+// to the total: a decoder's running checksum over what it has produced.
+static inline void ring_fold(const codec_ring_t *r, uint64_t *at, codec_sum32_fn fn, uint32_t *sum) {
+    const uint8_t *p;
+    for (size_t n; *at < r->total; *at += n) {
+        n = ring_span(r, *at, &p);
+        *sum = fn(*sum, p, n);
+    }
+}
+
 // Append `n` bytes (n <= room).
 void ring_write(codec_ring_t *r, const uint8_t *src, size_t n);
 
@@ -457,6 +472,22 @@ struct codec_enc {
 };
 
 extern const codec_enc_ops_t codec_zlib_enc, codec_xz_enc, codec_gsrle_enc;
+
+// Bytes per pixel of ZMBV format `format` (CODEC_ZMBV_FMT_*), 0 for one
+// neither the decoder nor the encoder handles (zmbv.c, zmbv_enc.c).
+static inline int codec_zmbv_format_bpp(int format) {
+    switch (format) {
+    case CODEC_ZMBV_FMT_8BPP:
+        return 1;
+    case CODEC_ZMBV_FMT_15BPP:
+    case CODEC_ZMBV_FMT_16BPP:
+        return 2;
+    case CODEC_ZMBV_FMT_32BPP:
+        return 4;
+    default:
+        return 0;
+    }
+}
 
 // ============================================================================
 // Shared tables
