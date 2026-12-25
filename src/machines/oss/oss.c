@@ -66,7 +66,6 @@ static void oss_notify(oss_t *oss) {
     pulse_fire(&oss->changed, 0);
 }
 
-// Reads one big-endian byte from a 32-bit register value.
 // Clears pending bits selected by a byte write to the long status register.
 // Write-1-to-clear one byte lane of the 32-bit interrupt-status word.  `lane`
 // is a lane index 0-3 (lane 0 is the MSB on this bus), not an address -- the
@@ -148,8 +147,8 @@ static void oss_reg_write(oss_t *oss, unsigned reg, uint8_t value) {
         // writing 0 clears it.  Phase $92 of the IIfx ROM POST
         // (at $4084306E) exercises this — it walks D6 from 6 down to 1,
         // writing each value to OSS+$0A and expecting the corresponding
-        // autovector to fire from a clean state.  See the OSS section in
-        // src/machines/iifx.c for the rationale.
+        // autovector to fire from a clean state.  This behaviour is fitted
+        // to that POST phase; no document describes it.
         // Other level[] registers correspond to real hardware sources
         // (SCC, SCSI, VIA1, IOPs, NuBus...) that have their own pending-
         // bit drivers — only level[10] has this self-test behaviour.
@@ -182,7 +181,9 @@ static void oss_reg_write(oss_t *oss, unsigned reg, uint8_t value) {
     }
 
     if (offset == OSS_ROM_CTRL) {
-        oss->rom_ctrl = value;
+        // Five read/write bits; bit 7 is the write-only power-off strobe,
+        // which the control pulse carries with the rest of the write.
+        oss->rom_ctrl = value & 0x1Fu;
         pulse_fire(&oss->control, value);
         oss_notify(oss);
         return;
@@ -192,7 +193,7 @@ static void oss_reg_write(oss_t *oss, unsigned reg, uint8_t value) {
         // counter loses or invents ticks.
         oss->counter_base = oss_counter_value(oss);
         oss->counter_base_ns = (uint64_t)scheduler_time_ns(oss->scheduler);
-        oss->counter_ctl = value;
+        oss->counter_ctl = value & 0x03u; // a 2-bit register
         return;
     }
     if (offset == OSS_60HZ_ACK) {
@@ -201,7 +202,6 @@ static void oss_reg_write(oss_t *oss, unsigned reg, uint8_t value) {
     }
 }
 
-// Writes one OSS word register.
 // The register port's entries (reg_port.h): `reg` is the register's offset
 // in the chip's own space.
 static uint8_t oss_port_read(void *chip, unsigned reg, bool peek) {
@@ -212,7 +212,6 @@ static void oss_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t oss_reg_port = {.read = oss_port_read, .write = oss_port_write};
 
-// Creates an OSS instance with ROM-like default source priorities.
 // === Object node: machine.oss ===============================================
 //
 // The IIfx has no VIA2 and no RBV; the OSS *is* its interrupt controller, so
@@ -309,7 +308,7 @@ static const member_t oss_members[] = {
                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_rom_ctrl, .set = NULL}          },
     {.kind = MK_ATTR,
                                          .name = "counter_ctl",
-                                         .doc = "Free-running counter control ($20C)",
+                                         .doc = "Free-running counter control ($205)",
                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = oss_attr_counter_ctl, .set = NULL}       },
     {.kind = MK_ATTR,
                                          .name = "counter",
@@ -364,40 +363,9 @@ static void oss_attach_object(oss_t *oss) {
 static void oss_set_power_on_defaults(oss_t *oss) {
     oss->rom_ctrl = 0x0d;
 
-    // Default level[] state.  These specific non-zero values are what
-    // test #$11 (called at $40841282) expects to find when
-    // it reads OSS level registers — empirically validated by live
-    // trace: with these defaults, test #$11 leaves a properly-formed
-    // `(ptr, size, $FFFFFFFF, ...)` table at $FFFFEC..$FFFFFC that
-    // the POST code that follows walks correctly to find its sentinel.
-    // Changing any of these alters test #$11's RAM-write side effects
-    // and breaks that walk.
-    //
-    // SPECIAL CASE: level[10] = 0 (NOT 1).  This is the OSS source 10
-    // (60Hz) priority.  At hardware reset, all level registers are 0
-    // (per IIfx note: "Writing 0 disables that source").  Phase $92
-    // of POST ($4084306E) saves the current level[10] on entry and
-    // restores it on exit; if level[10] starts at a non-zero value
-    // (e.g. 1), the restore-write triggers our pulse-on-write quirk
-    // (see oss_write_uint8 below), firing a spurious source-10 IRQ
-    // at the end of phase $92 that vectors through whatever the OS
-    // installed at the level-1 autovector — usually wrong.  With
-    // level[10] = 0 default, the save/restore is a no-op and phase
-    // $92 exits cleanly.
-    //
-    // This mirrors the IIfx ROM's POST table-population and phase-$92
-    // exit.
-    for (int i = 0; i <= 5; i++)
-        oss->level[i] = 2;
-    oss->level[6] = 1;
-    oss->level[7] = 4;
-    oss->level[8] = 2;
-    oss->level[9] = 2;
-    oss->level[10] = 0; // see SPECIAL CASE comment above
-    oss->level[11] = 1;
-    oss->level[12] = 3;
-    oss->level[13] = 1;
-    oss->level[14] = 7;
+    // Every level register resets to 0 (every source disabled); the ROM
+    // reads each one, then programs it.
+    memset(oss->level, 0, sizeof oss->level);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -411,6 +379,7 @@ pulse_t *oss_control(oss_t *oss) {
     return &oss->control;
 }
 
+// Creates an OSS instance in its power-on state.
 oss_t *oss_init(struct scheduler *scheduler) {
     oss_t *oss = calloc(1, sizeof(*oss));
     if (!oss)
@@ -429,7 +398,6 @@ void oss_load(oss_t *oss, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, oss, oss_t);
 }
 
-// Frees an OSS instance.
 // See oss.h.  The prefix up to its connections is the chip's own state.
 void oss_power_on(oss_t *oss) {
     if (!oss)
@@ -444,6 +412,7 @@ void oss_power_on(oss_t *oss) {
     oss_notify(oss); // nothing pending any more: let the board drop the IPL
 }
 
+// Frees an OSS instance.
 void oss_delete(oss_t *oss) {
     if (oss)
         object_destroy(&oss->object);
