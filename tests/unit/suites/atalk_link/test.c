@@ -730,6 +730,82 @@ TEST(a_declined_xo_request_is_seen_again_on_its_retry) {
     link_delete();
 }
 
+// --- ATP requests the host sends -----------------------------------------------
+
+#define ATP_EOM 0x10
+#define ATP_STS 0x08
+static char g_resp_order[16];
+static int g_resp_count;
+static int g_resp_completions;
+static atp_request_result_t g_resp_result;
+static void collect_response(const atp_response_fragment_t *f, void *ctx) {
+    (void)ctx;
+    if (g_resp_count < (int)sizeof g_resp_order - 1 && f->data_len > 0)
+        g_resp_order[g_resp_count++] = (char)f->data[0];
+}
+static void count_completion(atp_request_handle_t *h, atp_request_result_t result, void *ctx) {
+    (void)h, (void)ctx;
+    g_resp_completions++;
+    g_resp_result = result;
+}
+
+// Send a three-packet request to the guest and return its TID.
+static uint16_t host_request(uint8_t bitmap) {
+    g_resp_count = 0;
+    g_resp_completions = 0;
+    memset(g_resp_order, 0, sizeof g_resp_order);
+    static const atp_request_callbacks_t cb = {.on_response = collect_response, .on_complete = count_completion};
+    atp_request_params_t p = {
+        .dest = {.net = 0, .node = GUEST_NODE, .socket = 200},
+        .src_socket = 61,
+        .bitmap = bitmap,
+        .mode = ATP_TRANSACTION_ALO,
+        .retry_timeout_ms = 2000,
+        .retry_limit = 3
+    };
+    wire_clear();
+    ASSERT_TRUE(atp_request_submit(&p, &cb, NULL) != NULL);
+    guest_advance_to(link_now_ns() + 5e6);
+    size_t len = 0;
+    const uint8_t *treq = wire_last_ddp(GUEST_NODE, 3, &len);
+    ASSERT_TRUE(treq != NULL);
+    return (uint16_t)((treq[10] << 8) | treq[11]);
+}
+
+static void guest_tresp(uint16_t tid, uint8_t seq, uint8_t flags, char body) {
+    uint8_t atp[9] = {(uint8_t)(ATP_TRESP | flags), seq, (uint8_t)(tid >> 8), (uint8_t)tid, 0, 0, 0, 0, (uint8_t)body};
+    guest_ddp(GUEST_NODE, 61, 200, 3, atp, sizeof atp);
+}
+
+// A packet retransmitted by bitmap arrives after its successors; the layers
+// above append what they are handed, so ATP hands them up in sequence order.
+TEST(atp_responses_are_handed_up_in_sequence_order) {
+    link_boot();
+    uint16_t tid = host_request(0x07);
+    guest_tresp(tid, 1, 0, 'b');
+    guest_tresp(tid, 2, ATP_EOM, 'c');
+    ASSERT_EQ_INT(0, g_resp_count); // held until packet 0 is in
+    guest_tresp(tid, 0, 0, 'a');
+    ASSERT_EQ_INT(3, g_resp_count);
+    ASSERT_TRUE(strcmp(g_resp_order, "abc") == 0);
+    ASSERT_EQ_INT(1, g_resp_completions);
+    ASSERT_EQ_INT((int)ATP_REQUEST_RESULT_OK, (int)g_resp_result);
+    link_delete();
+}
+
+// STS on the packet that fills the last gap: the request still completes
+// (it returned before the completion test, and the slot was never freed).
+TEST(sts_on_the_last_missing_packet_completes_the_request) {
+    link_boot();
+    uint16_t tid = host_request(0x03);
+    guest_tresp(tid, 1, ATP_EOM, 'b');
+    guest_tresp(tid, 0, ATP_STS, 'a');
+    ASSERT_EQ_INT(1, g_resp_completions);
+    ASSERT_EQ_INT((int)ATP_REQUEST_RESULT_OK, (int)g_resp_result);
+    ASSERT_TRUE(strcmp(g_resp_order, "ab") == 0);
+    link_delete();
+}
+
 // --- ASP sessions ----------------------------------------------------------------
 
 #define ASP_CLOSE_SESS 1
@@ -1249,6 +1325,8 @@ int main(void) {
     RUN(a_name_macroman_cannot_hold_is_refused);
     RUN(the_echoer_answers_requests_on_socket_4_with_a_reply);
     RUN(a_declined_xo_request_is_seen_again_on_its_retry);
+    RUN(atp_responses_are_handed_up_in_sequence_order);
+    RUN(sts_on_the_last_missing_packet_completes_the_request);
     RUN(close_sess_closes_the_session);
     RUN(open_sess_refusals_use_asp_error_codes);
     RUN(session_ids_stay_unique_across_many_opens);
