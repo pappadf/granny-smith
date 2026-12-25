@@ -1459,6 +1459,14 @@ t2_step:
             ipc = cpu->instruction_pc;
             goto done;
         }
+#else
+        if (__builtin_expect(cpu->pc & 1u, 0)) { // odd PC: address error before the instruction
+            if (*instructions > 0)
+                (*instructions)--;
+            m68k_odd_pc_address_error(cpu);
+            ipc = cpu->instruction_pc;
+            goto relookup;
+        }
 #endif
         // The switch core's fetch: the opcode, and its successor only while
         // in the page (no slow-path read of the next page's first word).

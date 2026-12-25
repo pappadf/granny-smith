@@ -275,6 +275,31 @@ TEST(the_68030_tc_check_stops_at_the_first_zero_tix) {
     cpu->cpu_model = CPU_MODEL_68020;
 }
 
+// A control transfer to an odd address: the prefetch there takes the
+// address error (vector 3) before the instruction starts; the frame holds
+// the transferring instruction's PC (MC68030UM 8.1.3, MC68040UM 8.2.2).
+TEST(odd_pc_takes_the_address_error) {
+    static const int models[] = {CPU_MODEL_68020, CPU_MODEL_68030, CPU_MODEL_68040};
+    for (size_t i = 0; i < 3; i++) {
+        cpu_t *cpu = make_68020();
+        cpu->cpu_model = models[i];
+        cpu->a[0] = DATA_ADDR + 1;
+        uint16_t code[] = {0x4ED0}; // JMP (A0)
+        write_words(CODE_ADDR, code, 1);
+        run_n(cpu, 2);
+        ASSERT_EQ_INT((int)VEC(3), (int)cpu->pc);
+        ASSERT_EQ_INT(3, (int)frame_vector(cpu));
+        ASSERT_EQ_INT((int)CODE_ADDR, (int)memory_read_uint32(cpu->a[7] + 2));
+        if (models[i] == CPU_MODEL_68040) {
+            ASSERT_EQ_INT(2, (int)frame_format(cpu));
+            ASSERT_EQ_INT((int)DATA_ADDR, (int)memory_read_uint32(cpu->a[7] + 8)); // A0 cleared
+        } else {
+            ASSERT_EQ_INT(0xB, (int)frame_format(cpu));
+        }
+        cpu->cpu_model = CPU_MODEL_68020;
+    }
+}
+
 TEST(movec_has_caar_but_no_mmu_registers) {
     cpu_t *cpu = make_68020();
     cpu->d[0] = 0x000000FCu;
@@ -674,6 +699,7 @@ int main(void) {
     RUN(stack_pointer_accessors_follow_s_and_m);
     RUN(the_68030_traps_mc68851_only_encodings);
     RUN(the_68030_tc_check_stops_at_the_first_zero_tix);
+    RUN(odd_pc_takes_the_address_error);
     RUN(movec_has_caar_but_no_mmu_registers);
     RUN(callm_rtm_type0_roundtrip);
     RUN(callm_type1_and_bad_rtm_frame_take_format_error);
