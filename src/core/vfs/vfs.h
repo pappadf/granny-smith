@@ -185,6 +185,25 @@ source_t *vfs_open_source(const char *path, source_fork_t fork, int *err);
 // decoded to find out when it is at most 64 MB; a larger one answers false.
 bool vfs_is_expandable(const char *path);
 
+// A directory listing's context for vfs_listing_expandable: the directory
+// resolved once.  Inside an image or archive, `ctx` is the mount; the
+// caller keeps the directory open (vfs_opendir) while it uses this, which
+// holds the mount.
+typedef struct {
+    char dir[VFS_PATH_MAX]; // the directory, as given
+    char resolved[VFS_PATH_MAX];
+    char tail[VFS_PATH_MAX]; // the path inside the backend
+    const vfs_backend_t *be;
+    void *ctx;
+} vfs_listing_t;
+
+// Resolve `dir` (as vfs_opendir does).  0, or a negative errno.
+int vfs_listing_init(vfs_listing_t *l, const char *dir);
+
+// vfs_is_expandable for entry `name` of the listed directory, opening it
+// inside its mount directly rather than resolving its absolute path again.
+bool vfs_listing_expandable(const vfs_listing_t *l, const char *name);
+
 // Register the namespace formats and install vfs_open_source as the storage
 // engine's path opener.  Called once at start-up (files_init).
 void vfs_init(void);

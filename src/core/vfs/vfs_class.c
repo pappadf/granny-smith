@@ -68,6 +68,11 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
     value_t *items = NULL;
     size_t len = 0, cap = 0;
 
+    // The directory resolved once for the entries' expandability probes
+    // (the open directory holds its mount meanwhile).
+    vfs_listing_t listing;
+    bool have_listing = vfs_listing_init(&listing, path) == 0;
+
     vfs_dirent_t entry;
     int r;
     while ((r = be->readdir(dir, &entry)) > 0) {
@@ -97,9 +102,13 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         // decoded to find out only up to vfs_is_expandable's cap).
         bool expandable = false;
         if (!(mode & VFS_MODE_DIR) && size > 0) {
-            char child[VFS_PATH_MAX];
-            if (snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child))
-                expandable = vfs_is_expandable(child);
+            if (have_listing) {
+                expandable = vfs_listing_expandable(&listing, entry.name);
+            } else {
+                char child[VFS_PATH_MAX];
+                if (snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child))
+                    expandable = vfs_is_expandable(child);
+            }
         }
         value_map_builder_t *b = val_map_new();
         val_map_put(b, "name", val_str(entry.name));
