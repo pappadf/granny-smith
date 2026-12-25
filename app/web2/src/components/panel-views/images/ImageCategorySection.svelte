@@ -240,7 +240,17 @@
       items.push({ label: 'Export as raw image…', action: () => doDownloadRaw(entry) });
     if ((cat === 'hd' || cat === 'cd') && !/\.dmg$/i.test(entry.name) && !mounted)
       items.push({ label: 'Compact (store as .dmg)', action: () => doCompact(entry) });
-    const romPin = pinnedRom ? { disabled: true, title: ROM_IN_USE_REFUSAL } : {};
+    // The running ROM, or an image the machine has inserted or mounted, is
+    // not renamed or deleted: greyed, with the reason (refuseInUse says the
+    // same when it is reached another way).
+    const romPin = pinnedRom
+      ? { disabled: true, title: ROM_IN_USE_REFUSAL }
+      : mounted
+        ? {
+            disabled: true,
+            title: `In use by the machine: ${isRemovable ? 'eject' : 'unmount'} it first`,
+          }
+        : {};
     items.push({ label: 'Rename', action: () => doRename(entry), ...romPin });
     items.push({ label: 'Delete', action: () => doDelete(entry), danger: true, ...romPin });
     openContextMenu(items, ev.clientX, ev.clientY);
