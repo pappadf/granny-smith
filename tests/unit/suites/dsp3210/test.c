@@ -1225,6 +1225,57 @@ static void test_prefetch_across_bursts(void) {
     CHECK(S.r[3] == 3);
 }
 
+/* A waiti sleep with the timer running skips the slots before the next
+ * event at once (dsp3210_run); the result must be the per-slot loop's for
+ * every tick rate and reload mode, with the timer interrupt masked or not
+ * and with a pin pulse window live.  Budget 1 per call is the per-slot
+ * reference (nothing to skip). */
+static void idle_timer_setup(uint8_t tcon, int unmask, int pulse) {
+    const uint32_t p[] = {
+        e_mvior(1, W_LONG, RC(0), 10), /* waiti */
+        E_NOP,
+        e_cgoto(C_TRUE, RC(0), 0x08), /* self-loop after wake */
+        E_NOP,
+        E_NOP,
+    };
+    prog(p, 5);
+    dsp3210_poke(&S, 0x200 + 8 * DSP3210_VEC_TIMER, 4, e_add3(1, RC(6), RC(6), 1)); /* handler: r6++ */
+    dsp3210_poke(&S, 0x200 + 8 * DSP3210_VEC_TIMER + 4, 4, E_IRETURN);
+    dsp3210_poke(&S, 0x200 + 8 * DSP3210_VEC_TIMER + 8, 4, E_NOP);
+    S.r[22] = 0x200;
+    S.emr = unmask ? (uint16_t)(1u << DSP3210_VEC_TIMER) : 0;
+    S.tcon = tcon;
+    S.timer_count = 777;
+    S.timer_reload = 333;
+    if (pulse)
+        dsp3210_ext_pulse(&S, DSP3210_VEC_EXT1, 1234);
+}
+
+static void test_waiti_timer_skip(void) {
+    static const uint8_t tcons[] = {0x01, 0x03, 0x21, 0x23}; /* CKI/2, CKI/4 x stop, reload */
+    for (unsigned t = 0; t < sizeof tcons; t++)
+        for (int unmask = 0; unmask < 2; unmask++)
+            for (int pulse = 0; pulse < 2; pulse++) {
+                idle_timer_setup(tcons[t], unmask, pulse);
+                for (int i = 0; i < 10000; i++) {
+                    uint32_t one = 1;
+                    dsp3210_run(&S, &one);
+                }
+                uint32_t count = S.timer_count, r6 = S.r[6], pc = S.pc, p0 = S.ext_pulse[1];
+                uint16_t pending = S.pending, ps = S.ps;
+                idle_timer_setup(tcons[t], unmask, pulse);
+                uint32_t budget = 10000;
+                dsp3210_run(&S, &budget);
+                CHECK(budget == 0);
+                CHECK(S.timer_count == count);
+                CHECK(S.pending == pending);
+                CHECK(S.ps == ps);
+                CHECK(S.r[6] == r6);
+                CHECK(S.pc == pc);
+                CHECK(S.ext_pulse[1] == p0);
+            }
+}
+
 static void test_run_idle_contract(void) {
     /* waiti with nothing to wake on: parked, budget unspent */
     const uint32_t p[] = {
@@ -1393,6 +1444,7 @@ int main(void) {
     test_ps_ir_mirror();
     test_run_idle_contract();
     test_prefetch_across_bursts();
+    test_waiti_timer_skip();
     test_bootstrap_mock_bus();
 
     if (failures) {

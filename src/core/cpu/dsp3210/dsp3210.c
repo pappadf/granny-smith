@@ -2221,7 +2221,34 @@ static void run_burst(dsp3210_t *s, uint32_t *instructions) {
                 return; /* parked: budget unspent */
             /* asleep with the timer counting: time passes, no instruction
              * retires — charge the budget while the timer runs to wake */
-            timer_tick(s, timer_ticks_per_insn(s));
+            uint32_t tpi = (uint32_t)timer_ticks_per_insn(s);
+            /* Nothing but the counter and the pin windows moves while it
+             * sleeps (board inputs arrive between bursts), so the slots
+             * before the next event go at once: all but this burst's last,
+             * stopping short of the counter reaching zero (its request and
+             * reload stay in timer_tick) and of a live pin window closing.
+             * A counter stopped at zero (R/SN = 0) does not move. */
+            uint32_t bulk = *instructions - 1;
+            if (s->timer_count != 0) {
+                uint32_t to_zero = (s->timer_count - 1u) / tpi;
+                if (bulk > to_zero)
+                    bulk = to_zero;
+            } else if (s->tcon & 2) {
+                bulk = 0; /* the reload happens on the next tick */
+            }
+            for (int k = 0; k < 2; k++)
+                if (s->ext_pulse[k] && bulk > s->ext_pulse[k] - 1u)
+                    bulk = s->ext_pulse[k] - 1u;
+            if (bulk) {
+                if (s->timer_count != 0)
+                    s->timer_count -= bulk * tpi;
+                for (int k = 0; k < 2; k++)
+                    if (s->ext_pulse[k])
+                        s->ext_pulse[k] -= bulk;
+                *instructions -= bulk;
+            }
+            /* ...and the one slot that may reach an event, exactly */
+            timer_tick(s, (int)tpi);
             ext_pulse_tick(s);
             (*instructions)--;
             continue;
