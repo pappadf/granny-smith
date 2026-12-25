@@ -231,7 +231,9 @@ Slot bit *n* corresponds to slot `$9 + n`: bits 2–4 are the three physical NuB
 are active-low and level-sensitive: the register **reads an asserted line as 0**; unused
 bits 1–0 read 1; reset value is `$7F` (nothing asserted). The interrupt handler ORs the
 read with `~$7F`, inverts, and ANDs with the IER — the RBV convention. Bits 6–2, gated by
-the IER, OR together into the device bank's "ANY SLOT" bit. Writable IER bits: `$78`.
+the IER, OR together into the device bank's "ANY SLOT" bit. The IER has an enable for each
+slot line and for VBL: writable bits `$7C` (6100/7100/8100), `$7E` with the 9150's slot-$A bit 1
+(its developer note, Figure 1).
 
 Only VBL is software-clearable: it latches on vertical blank (driving the bit low in the
 active-low register) and is deasserted by writing `$40` — in the active-low convention,

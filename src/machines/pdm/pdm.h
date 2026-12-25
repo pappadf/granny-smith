@@ -103,7 +103,7 @@ typedef struct pdm_hmc {
 // Pseudo-VIA2 / slot+device interrupt bank ($50F26000)
 typedef struct pdm_via2 {
     uint8_t slot_ifr; // $50F26002 — active-low slot levels + VBL latch; reset $7F
-    uint8_t slot_ier; // $50F26012 — enables (mask $78)
+    uint8_t slot_ier; // $50F26012 — enables (slot_irq_bits | VBL)
     uint8_t dev_ier; // $50F26013 — enables (mask $3B)
     uint8_t dev_levels; // active-high internal view of the device sources
     uint8_t misc[8]; // +0/+1/+4/+5/+10... benign byte registers
@@ -231,10 +231,10 @@ const pdm_monitor_kind_t *pdm_monitor_lookup(const char *id);
 // no knowledge of the sense strap.
 extern const builtin_video_desc_t pdm_builtin_video;
 
-// The three NuBus connectors behind BART ($C/$D/$E), shared by the 7100
+// The three NuBus connectors behind BART ($B/$C/$D), shared by the 7100
 // and the 8100 (pdm.c).  The 6100 declares NULL and no BART instead --
 // its single slot needs the optional PDS adapter, which carries the bridge.
-extern const struct nubus_slot_decl pdm_nubus_slots_cde[];
+extern const struct nubus_slot_decl pdm_nubus_slots_bcd[];
 
 // === The 8100's board, which the Workgroup Server 9150 is ==================
 // The Workgroup Server 9150 is the 8100's board in a tower case (wgs9150.c):

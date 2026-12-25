@@ -84,7 +84,7 @@ static uint8_t via2_dev_ifr(pdm_amic_t *a, bool peek) {
     // Slot flags: register reads active-low; internal any-slot aggregate
     // works on the asserted (low) bits -- the board's slot lines (the 9150's
     // FAT AMIC adds slot $A's at bit 1, "SLT4") and the bit-6 VBL -- gated
-    // by the slot IER, whose writable mask ($78) is the only enable.
+    // by the slot IER, which has an enable for each of those bits.
     uint8_t slot_asserted = (uint8_t)(~v2->slot_ifr & (a->slot_irq_bits | 0x40u));
     uint8_t levels = v2->dev_levels;
     if (slot_asserted & v2->slot_ier)
@@ -278,8 +278,9 @@ static void via2_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         // are levels, so writes are no-ops for them (the HAL's $88/$82
         // clears are satisfied by the level model).
         break;
-    case 0x12: // set/clear convention, writable mask $78
-        v2->slot_ier = via_setclr(v2->slot_ier, value, 0x78u);
+    case 0x12: // set/clear convention; one enable per slot line plus VBL
+        // ($7C on the 6100/7100/8100, $7E with the 9150's slot-$A bit)
+        v2->slot_ier = via_setclr(v2->slot_ier, value, (uint8_t)(a->slot_irq_bits | 0x40u));
         break;
     case 0x13: // writable mask $7B (bit 6 = SCSI-B enable, the HAL's $C8)
         v2->dev_ier = via_setclr(v2->dev_ier, value, 0x7Bu);
@@ -1004,7 +1005,7 @@ static const member_t amic_members[] = {
          {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = amic_attr_slot_ifr, .set = NULL}                          },
     {.kind = MK_ATTR,
                                           .name = "slot_ier",
-                                          .doc = "Pseudo-VIA2 slot enables (mask $78)",
+                                          .doc = "Pseudo-VIA2 slot enables (one per slot line, plus VBL)",
                                           .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_slot_ier, .set = NULL}  },
     {.kind = MK_ATTR,
                                           .name = "dev_levels",
