@@ -11,7 +11,7 @@
 #include "bmac.h"
 
 #include "checkpoint.h"
-#include "codec.h"
+#include "ether_common.h"
 #include "log.h"
 
 #include <stddef.h>
@@ -51,8 +51,6 @@ LOG_CLASS(bmac, .role = "ethernet");
 // kRxAbortBit / kRxLengthMask).
 #define TRAILER_LEN_MASK 0x3FFFu
 
-#define ETH_MIN   60 // without FCS
-#define ETH_FCS   4
 #define FRAME_MAX 1536 // frame + FCS + trailer, with room to spare
 #define RXQ_DEPTH 8
 
@@ -91,7 +89,6 @@ struct bmac {
     bool rx_s6;
 
     uint32_t tx_frames, rx_frames;
-    int tx_chan, rx_chan;
 
     // The last frame transmitted (padded, no FCS): what the wire saw.
     uint8_t last_tx[FRAME_MAX];
@@ -99,6 +96,9 @@ struct bmac {
 
     // === Pointers last (not checkpointed) ===
     line_t irq; // INT out; its level is checkpointed after the prefix
+    // The DBDMA channels the board wires the chip to (bmac_attach_dbdma):
+    // wiring, so a restore keeps the ones this build set
+    int tx_chan, rx_chan;
     dbdma_t *dbdma;
 };
 
@@ -132,7 +132,7 @@ static void station(const bmac_t *b, uint8_t mac[6]) {
 // complement of the reflected CRC-32 the FCS uses, so its low six bits
 // reversed are the top six bits of ~codec_crc32.
 static int hash_index(const uint8_t *da) {
-    return (int)((~codec_crc32(0, da, 6)) >> 26);
+    return eth_hash6(da);
 }
 
 // Linux and Apple's init put hash bits 0-15 in HASH3; Apple's multicast
@@ -163,8 +163,7 @@ static bool rx_accept(const bmac_t *b, const uint8_t *f) {
         return true;
     if (memcmp(f, me, 6) == 0)
         return true;
-    static const uint8_t bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    if (memcmp(f, bcast, 6) == 0)
+    if (eth_is_broadcast(f))
         return true;
     return (f[0] & 1u) && (cfg & RXCFG_HASH_FILTER) && hash_hit(b, f);
 }
@@ -189,15 +188,9 @@ bool bmac_receive(bmac_t *b, const uint8_t *frame, int len) {
     uint8_t *q = b->rxq[slot];
     int n = len;
     memcpy(q, frame, (size_t)len);
-    if (n < ETH_MIN) {
-        memset(q + n, 0, (size_t)(ETH_MIN - n));
-        n = ETH_MIN;
-    }
-    if (b->reg[R(BMAC_RXCFG)] & RXCFG_CRC_IN_BUF) {
-        uint32_t fcs = codec_crc32(0, q, (size_t)n);
-        for (int i = 0; i < 4; i++)
-            q[n++] = (uint8_t)(fcs >> (8 * i));
-    }
+    n = eth_pad_min(q, n);
+    if (b->reg[R(BMAC_RXCFG)] & RXCFG_CRC_IN_BUF)
+        n = eth_append_fcs(q, n);
     // The status trailer, big-endian: the frame length (FCS included when
     // it is in the buffer), no abort.
     q[n] = (uint8_t)((n & TRAILER_LEN_MASK) >> 8);
@@ -275,19 +268,24 @@ static void tx_port_last(void *ctx) {
         LOG(1, "transmit: %d bytes with the transmitter disabled, dropped", n);
         return;
     }
-    if (n < 14) {
+    if (n < ETH_HDR) {
         LOG(1, "transmit: %d-byte runt dropped", n);
         return;
     }
-    // The chip pads a short frame and (TxDisableFCS clear) appends the FCS;
-    // with no wire the FCS goes nowhere, and a looped-back frame gets the
-    // receiver's own.
+    // With TxDisableFCS the driver supplied the FCS as the frame's last
+    // four bytes: they are not payload.  Otherwise the chip pads a short
+    // frame and appends the FCS; with no wire the FCS goes nowhere, and a
+    // looped-back frame gets the receiver's own.
+    if (b->reg[R(BMAC_TXCFG)] & TXCFG_NO_FCS) {
+        n -= ETH_FCS;
+        if (n < ETH_HDR) {
+            LOG(1, "transmit: %d-byte runt (driver FCS) dropped", n + ETH_FCS);
+            return;
+        }
+    }
     uint8_t f[FRAME_MAX];
     memcpy(f, b->tx_buf, (size_t)n);
-    if (n < ETH_MIN) {
-        memset(f + n, 0, (size_t)(ETH_MIN - n));
-        n = ETH_MIN;
-    }
+    n = eth_pad_min(f, n);
     memcpy(b->last_tx, f, (size_t)n);
     b->last_tx_len = n;
     b->tx_frames++;

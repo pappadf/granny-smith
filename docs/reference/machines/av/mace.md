@@ -226,7 +226,7 @@ the poll register, which unlike IR is *not* cleared by reading [1] pp. 64.
 |---|---|---|
 | 4 | LLRCV | Low-latency receive — lower the receive threshold from 64 bytes to 12, at the cost of accepting runts and collision fragments (they are no longer deleted). |
 | 2 | M/R | Match/reject sense for the external address detection interface (EADI). When clear the EAM/R pin acts as external address *reject*; it must be tied inactive when EADI is unused. |
-| 0 | ASTRPRCV | Automatic strip receive — strip pad and FCS from delivered frames and adjust RCVCNT accordingly. |
+| 0 | ASTRPRCV | Automatic pad stripping on receive — a frame whose 802.3 length field is below 46 has its pad and FCS stripped and RCVCNT adjusted; frames with a length of 46 or more, and Ethernet II frames (a type, not a length), are passed unmodified. |
 
 **RCVFS** (register 6) is one location read **four** times, delivering the status of the last
 received frame [1] p. 60:
