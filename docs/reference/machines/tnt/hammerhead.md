@@ -289,7 +289,7 @@ A byte register, fully decoded by the POST diagnostics object's `.L2DataCacheTes
 | Bits | Meaning |
 |---|---|
 | $80 | **L2 cache present.** If clear on the first read, the entire L2 test is skipped. |
-| $07 | **L2 size code**, valid on a read taken after writing 0 to the register: `0` = 512 KB, `1` = 256 KB, `2` = 1 MB, `3` = 4 MB; any other value fails the power-on test. |
+| $03 | **L2 size code**, valid on a read taken after writing 0 to the register: `0` = 512 KB, `1` = 256 KB, `2` = 1 MB, `3` = 4 MB. Bit 2 ($04) is ignored: the Network Server ROM reports `$84`–`$87` exactly as `$80`–`$83` on its front-panel LCD [8] (*observed*). |
 | $70 | written as a unit ($70) at the end of the test — presumably enable/mode bits (*inferred*; no source names them, §6.7). |
 
 The presence bit and the size code are the two sides of the cache-SIMM sensing mechanism the
@@ -331,9 +331,27 @@ of RAM installed in the computer" [1] §"RAM Address Multiplexing" p. 41.
 No document gives the register file's offsets or field layout. The firmware pins its location
 behaviourally: once the machine-identity reads answer as a TNT machine, Open Firmware's
 memory-sizing pass writes and then reads back a contiguous register file spanning **+$1C0
-through +$4F0** (*observed* against the shipped firmware [4]). The stride and the field packing
-inside that range are not attested (§6.2) — the two attested control fields (address-multiplexing
-mode, interleave enable) and the base address are all any source names.
+through +$4F0** (*observed* against the shipped firmware [4]).
+
+The Network Server ROM's POST pins the layout (the sizing loop at `$FFF04468` and the
+pair-merging pass at `$FFF046C0`) [8] (*observed*):
+
+| Offset | Word | Fields |
+|---|---|---|
+| `+$1C0 + $20·k` | bank *k* "A" | bit 24 = physical address bit 30 of the bank's base; bit 25 toggled around the size probe (an address-mode bit); bit 26 set on the lower bank of an interleaved pair |
+| `+$1D0 + $20·k` | bank *k* "B" | bits 31–24 = base address in 4 MB units |
+
+A bank therefore decodes from base = (B[31:24] << 22) | (A[24] << 30). The file holds 26 such
+pairs. POST's power-on table first places bank *k* at *k* × 64 MB; it then probes each window
+top-down in 1 MB steps for the highest address that holds a pattern and upward for the alias,
+so a bank shows its DIMM, aliased, through a 64 MB window at whatever base its registers name,
+and an empty bank reads nothing back. POST then re-bases the banks it found contiguously from 0.
+The merging pass pairs adjacent equal-sized banks (2*k*, 2*k*+1): it sets the lower bank's
+A[26] and rewrites the upper bank's base to the end of the pair, so the pair decodes as one
+region of twice the size from the lower base — interleaved on the board, contiguous to
+software. The sizes found are cached in NVRAM (`$1048 + 8·k`: base, size) for Open Firmware's
+`dimm-sizes` [8]. Whether the 7500/8500/9500 ROMs use the same layout is *inferred* (same part,
+same register range).
 
 ### 2.11 Reset state
 
@@ -789,11 +807,10 @@ and the Toolbox ROM's own RAM global comes from the firmware's configuration rec
    the rest of the 2 KB window is undescribed by any document, and whether unattested offsets
    alias onto the named registers is unknown. The $10-centre/128-register structure itself is
    an inference from Platinum's documented geometry.
-2. **The bank base register layout.** The 9500 note names the fields — base address,
-   address-multiplexing mode, interleave enable — but no source gives the register
-   count, width, stride or bit packing. The firmware's sizing pass is observed to write and
-   read back a file spanning +$1C0 through +$4F0 (§2.10); how many banks that covers (four bank
-   pairs on an 8-slot machine, six on a 12-slot machine) and where each field sits is open.
+2. **The bank base register layout.** *(Largely closed.)* The pair layout, the base and
+   interleave fields and the merging rule are observed from the Network Server POST (§2.10).
+   Still open: what A[25]'s two settings select (the two multiplexing modes, presumably), and
+   which banks the slots of each machine drive.
 3. **The DIMM sizing algorithm.** Presence-detect and ID pins are unused, yet the startup
    software "detects" DIMM sizes and pairing. The probing method — test writes, timing
    discrimination, or something else — is published nowhere.
@@ -911,3 +928,7 @@ and the Toolbox ROM's own RAM global comes from the firmware's configuration rec
    §"Viewing the Device Tree" p. 2 (the `hammerhead` node's `reg F8000000 00000800`),
    §"Properties and Methods of the Node /" p. 4 (the root node's `AAPL,cpu-id 3900A69D` and
    `compatible "AAPL,9500"`, with a 50 MHz `clock-frequency`).
+8. Apple Network Server 500/700 boot ROM, production release (Open Firmware 1.1.22) — 4 MB
+   image, header checksum `$962F6C13`. Evidence used: the POST memory-sizing loop at `$FFF04468`
+   and the bank-pair merging pass at `$FFF046C0` (the bank base register layout, the NVRAM size
+   cache at `$1048`), and the front-panel LCD's report of the L2 size for each `+$E0` value.
