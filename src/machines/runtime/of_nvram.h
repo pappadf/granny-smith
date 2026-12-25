@@ -13,10 +13,11 @@
 // Registry properties, 2 KB of Open Firmware variables.  Only the last
 // carries a validity check.  Its layout and checksum are the ones Apple's
 // own kernel reads and writes on these machines (xnu, iokit/Kernel/
-// IONVRAM.cpp, the "old world" variables code), and the firmware's own
-// format pass on a blank store writes exactly what of_nvram_factory builds
-// (measured on OF 1.0.5, 2.0f1 and 2.4).  A store built this way is
-// accepted: the firmware skips its format pass.
+// IONVRAM.cpp, the "old world" variables code), and of_nvram_factory builds
+// what the firmware's own format pass writes on a blank store -- the
+// variables partition and the $1400 page's header (measured on OF 1.0.5,
+// 2.0f1 and 2.4); POST's own log at $1040-$1273 is the firmware's to write.
+// A store built this way is accepted: the firmware skips its format pass.
 
 #ifndef OF_NVRAM_H
 #define OF_NVRAM_H
@@ -65,8 +66,8 @@ bool of_nvram_of_valid(const uint8_t nv[OF_NVRAM_SIZE]);
 typedef enum { OF_VAR_NONE = 0, OF_VAR_BOOL, OF_VAR_NUMBER, OF_VAR_STRING } of_var_kind_t;
 
 // Read a variable as text, the way printenv shows it (true/false, hex
-// without a prefix, the string itself).  Returns its kind, OF_VAR_NONE for
-// an unknown name or an invalid partition.
+// without a prefix and all ones as -1, the string itself).  Returns its
+// kind, OF_VAR_NONE for an unknown name or an invalid partition.
 of_var_kind_t of_nvram_getenv(const uint8_t nv[OF_NVRAM_SIZE], const char *name, char *buf, size_t buflen);
 
 // Set a variable as setenv would: repack the strings, recompute the

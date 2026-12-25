@@ -12,8 +12,9 @@
 // The palette window: the Ariel has eight index lines; at a reduced depth the
 // pixel drives the HIGH lines and the unused low ones are pulled high, so
 // pixel v of a d-bit screen reads entry (v << (8-d)) | (2^(8-d)-1) -- 1 bpp
-// white/black at $7F/$FF (Apple, *Macintosh LC Computer* Developer Note
-// (1990), "Video").
+// white/black at $7F/$FF.  (The LC developer note says only that every mode
+// uses the 256-entry CLUT, the monochrome mode driving all three guns with
+// one signal.)
 //
 // What stays per family is outside: where the table is checkpointed, which
 // gun a one-gun monitor shows, and the depth/mode registers' side effects.
