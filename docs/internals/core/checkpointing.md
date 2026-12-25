@@ -378,6 +378,21 @@ load), so the web app runs a machine that was saved running and leaves one
 saved paused as it was. The debugger is part of the machine, so
 breakpoints and logpoints do not survive a load.
 
+Two kinds of derived state are deliberately not carried, and a restored
+run starts them afresh:
+
+- **The software TLB.** The per-page fast-path fill (the SoA arrays) is
+  rebuilt from the guest's tables on the first access to each page. A
+  guest that changed a page table entry without flushing sees the new entry
+  after a restore where a continued run would still see the old one. The
+  68030 PMMU's block-descriptor cache (its ATC model), its instruction-cache
+  hold and its last user CRP are in the CPU's block, so the windows where
+  guests depend on ATC residency (the A/UX 3.0.1 boot) or on the hold (the
+  V8-family ROMs) survive a checkpoint.
+- **The sub-cycle remainder** of the scheduler's cycle accounting
+  (`cycle_frac_x256`) is reset on restore: at most one cycle of drift, and
+  none at an integer cycles-per-instruction.
+
 ## Media
 
 A medium is a child of its bay, with parameters: the bay's `image` object
