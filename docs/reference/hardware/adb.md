@@ -457,10 +457,6 @@ tests: Copland's boot blocks pick between the NuKernel loader and an ordinary bo
 - Apple Extended Keyboard: `$02` default; `$03` enables separate right-hand modifier
   codes
 
-Granny Smith's keyboard answers as `$01` while sending the Extended Keyboard's key
-codes, and adopts `$01` or `$02` from Listen Register 3; it refuses `$03` (it has no
-right-hand modifier codes) and any other ID.
-
 ## Mouse
 
 The mouse device model and its handler IDs are covered in
@@ -864,6 +860,13 @@ respecting the ROM's transaction state machine. This was incorrect:
 | SR shift duration (8 bits) | ~2.64 ms |
 
 ## Emulator Implementation Notes
+
+### Keyboard handler ID
+
+Granny Smith's keyboard answers as `$01` while sending the Extended Keyboard's key
+codes, and adopts `$01` or `$02` from Listen Register 3; it refuses `$03` (it has no
+right-hand modifier codes) and any other ID. Listen Register 2 sets its LED bits,
+which Talk Register 2 reports.
 
 ### Entry Points
 

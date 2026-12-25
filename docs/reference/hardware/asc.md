@@ -395,8 +395,8 @@ domain, the full 8-bit dynamic range is preserved even at quiet settings.
 ### 5.1 Mode 0: Off
 
 When `ascMode = 0`, the chip is inactive. No output is produced and no
-interrupts are generated. Granny Smith takes it as the power-on state;
-the 1986 spec says FIFO mode instead (see §13.1).
+interrupts are generated. It is the power-on state §13.1 gives; the
+1986 spec says FIFO mode instead (see there).
 
 ### 5.2 Mode 1: FIFO (Sample Playback)
 

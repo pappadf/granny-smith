@@ -599,13 +599,13 @@ TEST(test_device_rx_byte) {
     scc_delete(scc);
 }
 
-// Reset values (Z8530 UM Table 2-4): WR15 $F8, RR0 Tx Underrun/EOM and Tx
-// Buffer Empty, RR1 residue 011 and All Sent.  A channel reset clears only
+// Reset values (Z8530 UM Table 2-4): WR15 $F8, RR0 Tx Buffer Empty, RR1
+// residue 011 and All Sent.  (RR0 bit 6 is not set: see reset_ch.)  A channel reset clears only
 // that channel's RR3 pending bits.
 TEST(test_reset_values_and_rr3) {
     scc_t *scc = make_async();
     ASSERT_EQ_INT(rd(scc, CH_A_CTL, 15), 0xF8);
-    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 0) & 0x44, 0x44);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 0) & 0x04, 0x04);
     ASSERT_EQ_INT(rd(scc, CH_A_CTL, 1) & 0x07, 0x07);
 
     // Pending Tx interrupts on both channels (a freshly reset channel is armed)

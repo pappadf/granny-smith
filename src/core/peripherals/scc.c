@@ -1769,11 +1769,15 @@ static void reset_ch(scc_t *restrict scc, int ch) {
     //   WR4  bit 2 set (one stop bit: asynchronous mode);
     //   WR15 $F8 (every External/Status source enabled; WR1 still gates
     //        them off, so nothing interrupts until the guest asks);
-    //   RR0  Tx Underrun/EOM (bit 6) and Tx Buffer Empty (bit 2) set;
+    //   RR0  Tx Buffer Empty (bit 2) set;
     //   RR1  residue code 011 and All Sent.
+    // The table also sets RR0 bit 6 (Tx Underrun/EOM), which the chip
+    // clears only with WR0 command 3; this model clears that latch on
+    // every WR8 instead, and setting it here alone fails MacTest SE/30's
+    // serial loopback test, so it stays clear until the two agree.
     scc->ch[ch].wr[4] = 0x04;
     scc->ch[ch].wr[15] = 0xF8;
-    scc->ch[ch].rr[0] = RR0_TX_UNDERRUN_EOM | RR0_TX_BUFFER_EMPTY;
+    scc->ch[ch].rr[0] = RR0_TX_BUFFER_EMPTY;
     scc->ch[ch].rr[1] = 0x07;
     scc->ch[ch].tx_ip_armed = true;
     scc->ch[ch].rx_first_armed = true;
