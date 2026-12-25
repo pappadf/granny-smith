@@ -1,5 +1,7 @@
 # BinHex 4.0 (.hqx) — Format Specification
 
+> **What peeler implements.** Decoding only, with the header CRC and both fork CRCs checked (§7).
+
 ## 1  Introduction
 
 ### 1.1  What is BinHex 4.0?
@@ -430,7 +432,7 @@ Immediately after the header CRC:
 | 0 | *DLEN* | bytes | Data fork content |
 | *DLEN* | 2 | uint16 | Data Fork CRC |
 
-The CRC covers the data fork content plus two implicit null bytes (see §7.2).
+The CRC is the CRC-16/XMODEM of the data fork content (see §7.2).
 
 ### 6.5  Resource Fork
 
@@ -441,8 +443,7 @@ Immediately after the Data Fork CRC:
 | 0 | *RLEN* | bytes | Resource fork content |
 | *RLEN* | 2 | uint16 | Resource Fork CRC |
 
-The CRC covers the resource fork content plus two implicit null bytes (see
-§7.2).
+The CRC is the CRC-16/XMODEM of the resource fork content (see §7.2).
 
 ### 6.6  Zero-Length Forks
 
@@ -485,31 +486,32 @@ FALSE):
 Equivalently, a byte-at-a-time lookup table can be used.  See Appendix C for
 the pre-computed table.
 
-### 7.2  The CRC Placeholder Rule
+### 7.2  Computing and Checking a Section's CRC
 
-The CRC for each section is calculated over the section's content **plus two
-implicit null bytes** (0x00, 0x00) in the position where the CRC value will
-be stored.  This is a standard technique that enables a neat verification
-property.
+Each section's CRC is the CRC-16/XMODEM of the section's bytes alone, as
+computed by the byte-wise algorithm of §7.1 and Appendix C, stored
+big-endian immediately after them.
 
 **Encoding:**
 
-1. Prepare the content (e.g., the raw data fork bytes).
-2. Append two null bytes (0x0000) to the content.
-3. Compute the CRC-16-CCITT over the combined block (content + two nulls).
-4. Store the resulting CRC value in place of the two null bytes.
+1. Compute the CRC over the section's content.
+2. Write the two CRC bytes, high byte first, after the content.
 
 **Decoding / Verification:**
 
 1. Read the section's content followed by the 2-byte CRC as received.
-2. Compute the CRC-16-CCITT over the entire block (content + received CRC
-   bytes).
-3. If the data is valid, the resulting CRC register value will be **0x0000**.
-   Any non-zero result indicates corruption.
+2. Either compute the CRC over the content and compare it with the stored
+   value, or compute it over the content *and* the two stored bytes: the
+   result is **0x0000** for intact data.  Any other result indicates
+   corruption.
 
-This self-checking property comes from the mathematics of CRC: feeding the
-CRC of a message back through the same CRC computation yields a fixed
-residual.  For CRC-16-CCITT with no final XOR, that residual is zero.
+The second form works because feeding a message's CRC back through the same
+(non-augmented, no final XOR) CRC computation yields a zero residual.
+
+The "two implicit null bytes" found in some descriptions belong to the
+bit-serial, *augmented* formulation of the same CRC, which appends two zero
+bytes to the message.  With the byte-wise algorithm given here, appending
+zeros gives a different, wrong value.
 
 ### 7.3  Verification Order
 
@@ -601,6 +603,13 @@ possible.
 This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures patterns that have proven
 effective.
+
+In this tree the implementation is the container parser `src/peeler/lib/formats/hqx.c` and the codec library's `src/codec/lib/binhex.c`. Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
 ### 10.1  Layered Decoder Architecture
 

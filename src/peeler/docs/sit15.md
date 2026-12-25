@@ -1,5 +1,7 @@
 # SIT Method 15 ("Arsenic") — Format Specification
 
+> **What peeler implements.** All of this specification, as the codec library's `src/codec/lib/sit15.c`.
+
 ## 1  Introduction
 
 ### 1.1  What is Arsenic?
@@ -748,21 +750,19 @@ This section provides practical advice for implementers.  It is not part of
 the format specification per se, but captures lessons learned from existing
 implementations.
 
-### 11.1  Error Recovery with setjmp/longjmp
+In this tree the implementation is the codec library's `src/codec/lib/sit15.c` (the `codec_sit15_dec` ops table). Its decoders are pull-based
+`codec_dec_t` decoders, every error path is an ordinary return (`codec_fail`;
+no `setjmp`/`longjmp`), and archives are read through a byte source with
+forks opened as views, not slurped into one buffer.  Entry-point names and
+structures below that the code does not have describe the original
+stand-alone design.
 
-Because errors can be detected deep inside nested function calls (arithmetic
-decoder → bitstream refill → underflow), propagating error codes up through
-every return path is tedious and error-prone.  A practical approach in C is to
-use `setjmp`/`longjmp`:
+### 11.1  Error Recovery
 
-- Place a `setjmp` at each public API entry point.
-- Define an `abort` helper that calls `longjmp` to unwind to the nearest
-  entry point.
-- Every internal function that detects an error calls `abort` instead of
-  returning an error code.
-
-This keeps the hot path (the normal decode loop) free of error-checking
-boilerplate.
+An error can be detected deep inside nested calls (arithmetic decoder →
+bitstream refill → underflow).  Propagate it as an ordinary return value up
+to the decoder's entry point; the codec library does this through
+`codec_fail`.
 
 ### 11.2  Memory Allocation
 
@@ -820,8 +820,7 @@ on any error.
   before the stream is considered fully drained.
 * `sit15_free(ctx)` — release block buffers and state.
 
-Both APIs should set up a `setjmp` trap at their entry point so that any
-internal error (§10, §11.1) safely unwinds to the caller.
+Both APIs return any internal error (§10, §11.1) to the caller.
 
 ### 11.5  Additional Notes
 
@@ -830,11 +829,6 @@ internal error (§10, §11.1) safely unwinds to the caller.
   extension byte is consumed and discarded; the decoder loops back to fetch
   a fresh upstream byte.  The byte value 0 is *not* re-interpreted as a
   regular data byte.
-
-* **Streaming context `live` field:** Some implementations carry a boolean
-  `live` flag in the opaque context struct, set to `true` at init time.  This
-  field is currently unused (dead code) and exists only as a future extension
-  point for invalidating the context after a fatal error.
 
 ---
 

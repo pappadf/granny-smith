@@ -14,7 +14,7 @@ formats:
 | Name | Kind | Format |
 |------|------|--------|
 | `hqx` | wrapper | BinHex 4.0 (CRC-checked, both forks) |
-| `bin` | wrapper | MacBinary I/II/III (both forks) |
+| `bin` | wrapper | MacBinary I/II (both forks); III accepted as II, II+ refused |
 | `gz`  | wrapper | gzip (multi-member; BGZF is indexed for random access) |
 | `sit` | archive | StuffIt 1.x–5.x (methods 0, 1, 2, 3, 13, 15) |
 | `cpt` | archive | Compact Pro |
@@ -167,8 +167,9 @@ it with `== ""` (an empty string is true in Lua).
 Both are reachable everywhere the object model is: the interactive
 shell, headless scripts, the JavaScript bridge
 (`gsEval('files.identify', [path])`) and the inspector UI.
-`extract` is dispatched as an I/O-job leaf (`MM_IO`), so decoding and
-writing a large archive never blocks the emulator thread.
+`files.archive.extract` and `files.archive.import` are both dispatched as
+I/O-job leaves (`MM_IO`), so decoding and writing a large archive never
+blocks the emulator thread.
 
 The wrapper lives at
 [`src/core/storage/archive.c`](../../src/core/storage/archive.c) and
