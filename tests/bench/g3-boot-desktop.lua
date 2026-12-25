@@ -32,14 +32,14 @@ if vars.MODE == "boot" then
     -- so a change of the machine's default CPI does not move them (the
     -- checkpoint carries it into MODE=run)
     machine.scheduler.cpi = 2
-    machine.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
     -- Open Firmware's factory boot, as the stretches were placed with: a new
     -- G3 is seeded with Apple's Mac OS X patch (nvramrc, `0 bootr`)
-    machine.nvram.setenv("use-nvramrc?", "false")
-    machine.nvram.setenv("load-base", "4000")
-    machine.nvram.setenv("nvramrc", "")
-    machine.nvram.setenv("boot-command", "boot")
-    machine.scsi.attach_hd(F"${vars.TEST_DATA}/systems/mac_os_9_2_1_516mb_g3.img", 0)
+    machine.board.grackle.heathrow.nvram.setenv("use-nvramrc?", "false")
+    machine.board.grackle.heathrow.nvram.setenv("load-base", "4000")
+    machine.board.grackle.heathrow.nvram.setenv("nvramrc", "")
+    machine.board.grackle.heathrow.nvram.setenv("boot-command", "boot")
+    machine.board.grackle.heathrow.scsi.bus.attach_hd(F"${vars.TEST_DATA}/systems/mac_os_9_2_1_516mb_g3.img", 0)
     checkpoint.save(vars.CKPT)
     echo(F"@@SCEN {\"phase\":\"boot\",\"instr\":${machine.cpu.instr_count}}")
 else

@@ -89,7 +89,7 @@ if vars.MODE == "boot" then
     -- so a change of the machine's default CPI does not move them (the
     -- checkpoint carries it into MODE=run)
     machine.scheduler.cpi = 2
-    machine.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
     machine.board.grackle.heathrow.ata.channel[0].device[0].insert(F"${vars.TEST_DATA}/systems/mac_os_x_10_0_3_2gb_g3_minimal_aqua.dmg")
     machine.scheduler.run(10000000000)
     machine.scheduler.run(15000000000)

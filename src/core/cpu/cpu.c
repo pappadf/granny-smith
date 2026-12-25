@@ -186,6 +186,7 @@ void cpu_pd_prop_init(void) {
 
 // The traced instruction was not executed (cpu_internal.h, cpu_sprint.h)
 bool g_trace_cancel = false;
+bool g_trace_armed = false; // a traced sprint is running (cpu_sprint.h)
 
 // === Public Accessors ===
 

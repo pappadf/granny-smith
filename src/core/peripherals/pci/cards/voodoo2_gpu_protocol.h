@@ -77,9 +77,9 @@
 #define V2GPU_R_GAMMA       9u // + 768 bytes: the 3 x 256 gamma ramp
 #define V2GPU_R_READBACK    10u // {seq, id, y0, y1}: rows -> readback area as 16-bit pixels; ACK
 #define V2GPU_R_MODE        11u // {engaged, w, h}: overlay visibility for the page
-#define V2GPU_R_FENCE                                                                                                  \
-    12u // {seq}: ACK once everything before it was submitted (the worker's transport; the translator does not emit it)
-#define V2GPU_R_SHUTDOWN 13u // {seq}: free every resource, STATUS <- DETACHED, ACK
+#define V2GPU_R_FENCE       12u // {seq}: ACK once everything before it was submitted
+#define V2GPU_R_SHUTDOWN    13u // {seq}: free every resource, STATUS <- DETACHED, ACK
+// (R_FENCE is the worker transport's own record: the translator does not emit it.)
 
 #define V2GPU_ROLE_COLOR 0u
 #define V2GPU_ROLE_DEPTH 1u

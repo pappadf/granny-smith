@@ -438,6 +438,7 @@ static inline __attribute__((always_inline)) uint32_t calculate_ea(cpu_t *restri
 // such an instruction is not traced.  Cleared at the start of a traced sprint
 // (cpu_sprint.h, which explains the rule).
 extern bool g_trace_cancel;
+extern bool g_trace_armed; // this sprint's instruction began with T1 set (cpu_sprint.h)
 extern uint32_t g_m68k_fault_regs[16]; // the 68000 register file at an address error
 extern uint8_t g_m68k_fault_ccr;
 #if defined(CPU_DECODER_IS_68030)
@@ -1442,7 +1443,7 @@ static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     cpu->supervisor = new_s;
     cpu->interrupt_mask = (sr >> 8) & 7;
     write_ccr(cpu, sr);
-    // Arm tracing at the right instruction.  The decoders sample saved_trace
+    // Arm tracing at the right instruction.  The decoders sample T1
     // once per SPRINT, so an instruction that SETS T1 mid-sprint would not
     // start tracing until the next sprint -- potentially thousands of
     // instructions later.  Ending the sprint here makes the next one sample T1
