@@ -144,12 +144,6 @@ void floppy_mech_set_motor(floppy_t *floppy, unsigned drive, bool on);
 // Head-select latch.
 void floppy_mech_set_side(floppy_t *floppy, unsigned drive, int side);
 
-// The SWIM3 model's spellings of the same three (wMotorOn / wMotorOff
-// strobes; the sense address that routes head 0 or 1).
-void floppy_swim3_step(floppy_t *floppy, unsigned drive, bool outward, int count);
-void floppy_swim3_set_motor(floppy_t *floppy, unsigned drive, bool on);
-void floppy_swim3_set_side(floppy_t *floppy, unsigned drive, int side);
-
 // The floppy controller's node in the machine's tree (its checkpoint block is keyed by
 // the node's path, checkpoint_blocks.h).
 struct object *floppy_object(floppy_t *self);

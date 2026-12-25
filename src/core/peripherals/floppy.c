@@ -943,18 +943,6 @@ void floppy_mech_set_side(floppy_t *floppy, unsigned drive, int side) {
     floppy_drive_latch_side(floppy, drive, side);
 }
 
-void floppy_swim3_step(floppy_t *floppy, unsigned drive, bool outward, int count) {
-    floppy_mech_step(floppy, drive, outward, count);
-}
-
-void floppy_swim3_set_motor(floppy_t *floppy, unsigned drive, bool on) {
-    floppy_mech_set_motor(floppy, drive, on);
-}
-
-void floppy_swim3_set_side(floppy_t *floppy, unsigned drive, int side) {
-    floppy_mech_set_side(floppy, drive, side);
-}
-
 // ============================================================================
 // Lifecycle (Init / Delete / Checkpoint)
 // ============================================================================

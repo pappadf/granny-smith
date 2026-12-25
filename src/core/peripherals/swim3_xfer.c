@@ -635,7 +635,7 @@ static void swim3_engine_event(void *source, uint64_t data) {
     // Seek: the pulses have been paced, so the head lands and stepIntNum
     // fires.  GoStep and GO are never set together by the driver.
     if (sw->mode & SWIM3_M_GOSTEP) {
-        floppy_swim3_step(sw->fd, FD, sw->step_dir != 0, sw->step);
+        floppy_mech_step(sw->fd, FD, sw->step_dir != 0, sw->step);
         sw->step = 0;
         swim3_raise(sw, SWIM3_INT_STEP);
         return;
@@ -651,7 +651,7 @@ static void swim3_engine_event(void *source, uint64_t data) {
         swim3_arm(sw, 5.0e6);
         return;
     }
-    floppy_swim3_set_side(sw->fd, FD, sw->xfer_side);
+    floppy_mech_set_side(sw->fd, FD, sw->xfer_side);
 
     // Head 1 of single-sided media has no surface under it, so -- exactly as
     // above -- the head sees nothing.  Checked once here rather than per slot:

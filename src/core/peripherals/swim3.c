@@ -180,12 +180,12 @@ static void drive_strobe(swim3_t *sw) {
         break;
     case 2: // wMotorOn
         sw->motor_on = 1;
-        floppy_swim3_set_motor(fd, FD, true);
+        floppy_mech_set_motor(fd, FD, true);
         break;
     case 6: // wMotorOff — the drive forgets its GCR/MFM mode (§11.12)
         sw->motor_on = 0;
         sw->mfm_mode = 0;
-        floppy_swim3_set_motor(fd, FD, false);
+        floppy_mech_set_motor(fd, FD, false);
         break;
     case 7: // wEjectOn — the mechanism takes up to 1.5 s, which the driver
         // spends waiting for rNoDiskInPl to read 1; the media leaves now.
