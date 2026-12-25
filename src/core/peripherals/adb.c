@@ -1095,10 +1095,26 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // All reply bytes delivered (or reply_len=0 for "no device"):
         // Send a dummy byte with vADBInt LOW (asserted) to signal end-of-transfer.
         // The ROM sees bit3=LOW → BEQ at fetch exit → completion handler.
-        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: dummy byte (end-of-transfer)");
+        //
+        // After a reply's data the end of the packet is the byte $00 with
+        // vADBInt asserted, and only that byte: a host that clocks one more
+        // sees vADBInt released again (a logic-analyser trace of the Mac II
+        // transceiver, as Linux/m68k's Mac II ADB driver records it).  The
+        // Mac OS ROM goes by vADBInt on the first and stops there.  Linux
+        // 2.2 ends its read on exactly ($00, asserted), takes one byte more,
+        // and reads vADBInt still asserted then as a new packet starting.
+        // With $FF it fell back on its "three $FF = SRQ tacked on" rule
+        // instead, which ate the $FF pad of a one-transition keyboard report
+        // ([0E FF]) and dropped the report as too short: a key whose down
+        // and up came in separate reports never reached it.  After no reply
+        // at all (a timeout) the bus reads $FF.
+        bool first = !adb->dummy_sent;
+        uint8_t end = adb->reply_len > 0 ? 0x00 : 0xFF;
+        LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: dummy byte $%02X (end-of-transfer%s)", end,
+                first ? "" : ", after the end");
         adb->dummy_sent = true; // suppress further deliveries during replay
-        set_adb_int(adb, false); // bit3=0 → stop fetching
-        adb->host.ops->shift_in(adb->host.peer, 0xFF);
+        set_adb_int(adb, !(first || adb->reply_len == 0)); // asserted on the end byte (every byte of a timeout)
+        adb->host.ops->shift_in(adb->host.peer, end);
     }
 }
 
