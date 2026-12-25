@@ -31,5 +31,6 @@ STUBS        := assert
 EXTRA_SRCS   := ../../../../src/core/peripherals/pci/cards/scripts53c8xx.c \
                 ../../../../src/core/peripherals/pci/cards/sym53c825.c \
                 ../../../../src/core/peripherals/scsi_msgsession.c \
+                ../../../../src/core/peripherals/dma_mem_bus.c \
                 ../../../../src/core/object/check_facts.c
 include ../../common.mk

@@ -31,6 +31,7 @@
 #include "chip_classes.h"
 #include "consistency.h"
 #include "dbdma.h"
+#include "dma_mem.h"
 #include "escc_dbdma.h"
 #include "floppy.h"
 #include "irq_controller.h"
@@ -1049,39 +1050,12 @@ static void gc_write32(void *ctx, uint32_t offset, uint32_t value) {
 // inside RAM).
 static void tnt_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
     tnt_gc_t *gc = ctx;
-    bool rev = gc_lanes_reversed(gc);
-    if (phys < gc->ram_size && len <= gc->ram_size - phys) {
-        const uint8_t *ram = ram_native_pointer(gc->map, 0);
-        if (!rev)
-            memcpy(buf, ram + phys, len);
-        else
-            for (uint32_t i = 0; i < len; i++)
-                buf[i] = ram[(phys + i) ^ 7u];
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
+    dma_mem_bus_read_block(gc->map, gc_lanes_reversed(gc), phys, buf, len);
 }
 
 static void tnt_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
     tnt_gc_t *gc = ctx;
-    bool rev = gc_lanes_reversed(gc);
-    if (phys < gc->ram_size && len <= gc->ram_size - phys) {
-        uint8_t *ram = ram_native_pointer(gc->map, 0);
-        if (!rev) {
-            memory_host_written(ram + phys, len); // bus-master DMA over cached code
-            memcpy(ram + phys, buf, len);
-        } else {
-            // Reversed lanes keep each byte within its aligned doubleword.
-            uint32_t lo = phys & ~7u;
-            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
-            for (uint32_t i = 0; i < len; i++)
-                ram[(phys + i) ^ 7u] = buf[i];
-        }
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
+    dma_mem_bus_write_block(gc->map, gc_lanes_reversed(gc), phys, buf, len);
 }
 
 // Scalar access (STORE_QUAD/LOAD_QUAD): RAM as the block path; a device

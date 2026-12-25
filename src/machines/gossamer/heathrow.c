@@ -59,6 +59,7 @@
 #include "consistency.h"
 #include "davbus.h"
 #include "dbdma.h"
+#include "dma_mem.h"
 #include "escc_dbdma.h"
 #include "floppy.h"
 #include "irq_controller.h"
@@ -861,24 +862,12 @@ static const member_t hr_members[] = {
 // writes over cached code marked.
 static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
     gos_heathrow_t *hr = ctx;
-    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
-        memcpy(buf, ram_native_pointer(hr->map, 0) + phys, len);
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(phys + i);
+    dma_mem_bus_read_block(hr->map, false, phys, buf, len); // Grackle's little-endian mode is not modelled
 }
 
 static void gos_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
     gos_heathrow_t *hr = ctx;
-    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
-        uint8_t *dst = ram_native_pointer(hr->map, 0) + phys;
-        memory_host_written(dst, len); // bus-master DMA over cached code
-        memcpy(dst, buf, len);
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(phys + i, buf[i]);
+    dma_mem_bus_write_block(hr->map, false, phys, buf, len);
 }
 
 // A channel's completion: its interrupt source (the table, gos_dbdma_source).
