@@ -191,13 +191,14 @@ TEST(sense_protocol_extended_16in) {
     dafb_delete(d);
 }
 
-TEST(swatch_interrupt_clears) {
+// The interrupt status is read-only: only the frame event sets its bits and
+// the clear registers clear them, so a guest write cannot forge or drop a
+// pending interrupt.  (No frame runs here: the suite's scheduler is a stub.)
+TEST(swatch_interrupt_status_is_read_only) {
     dafb_t *d = make_dafb();
-    // Seed pending bits as the frame event would.
     w32(d, 0x108, 0x5);
-    ASSERT_EQ_INT(0x5, (int)r32(d, 0x108));
+    ASSERT_EQ_INT(0x0, (int)r32(d, 0x108));
     w32(d, 0x10C, 0); // clear cursor
-    ASSERT_EQ_INT(0x1, (int)r32(d, 0x108));
     w32(d, 0x114, 0); // clear VBL
     ASSERT_EQ_INT(0x0, (int)r32(d, 0x108));
     dafb_delete(d);
@@ -210,7 +211,7 @@ int main(void) {
     RUN(clut_run_read_advances);
     RUN(sense_protocol_13in);
     RUN(sense_protocol_extended_16in);
-    RUN(swatch_interrupt_clears);
+    RUN(swatch_interrupt_status_is_read_only);
     printf("[dafb] all tests passed\n");
     return 0;
 }

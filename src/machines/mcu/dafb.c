@@ -212,6 +212,10 @@ static bool depth_format(const dafb_t *dafb, pixel_format_t *fmt, uint32_t *bpp)
 // Recompute the scanout shape + frame period from the programmed state.
 // Runs on Swatch mode/PCBR0/DP8531-commit/base/stride writes; incomplete
 // programming (zeros mid-mode-set) leaves the previous shape.
+// The black raster's geometry (dafb_present_blanked; the blank buffer).
+#define DAFB_BLANK_STRIDE 1024u
+#define DAFB_BLANK_HEIGHT 480u
+
 static void reconfigure(dafb_t *dafb) {
     uint32_t hal = dafb->regs[SWATCH_HAL >> 2] & 0xFFFu;
     uint32_t hfp = dafb->regs[SWATCH_HFP >> 2] & 0xFFFu;
@@ -255,24 +259,29 @@ static void reconfigure(dafb_t *dafb) {
     fb_base &= 0x001FFFE0u;
     uint32_t stride = (dafb->regs[DAFB_STRIDE >> 2] & 0xFFFu) << 2;
 
-    // Host safety: cap to the aperture and installed VRAM.
+    // Host safety: a raster the registers cannot describe is not a mode.
     if (width == 0 || width > 2048 || height == 0 || height > 2048 || stride == 0)
         return;
-    if (fb_base + (uint64_t)stride * height > dafb->vram_size) {
-        LOG(1, "DAFB scanout exceeds installed VRAM (base $%X stride %u height %u) — clamped", fb_base, stride, height);
-        if (fb_base >= dafb->vram_size)
-            return;
-        height = (dafb->vram_size - fb_base) / (stride ? stride : 1);
-        if (height == 0)
-            return;
-    }
 
     dafb->blanked = false; // a complete mode is programmed: scan VRAM again
-    dafb->display.width = width;
-    dafb->display.height = height;
-    dafb->display.stride = stride;
     dafb->display.format = fmt;
-    dafb->display.bits = dafb->vram + fb_base;
+    // The raster scans VRAM unless Swatch's mode bit 0 disables the visible
+    // display, or the mode does not fit: a row longer than the stride, or
+    // rows past the installed VRAM.  Those are refused, not clamped
+    // (display_set_scanout), and the black blank is presented instead.
+    bool disabled = (dafb->regs[SWATCH_MODE >> 2] & 1u) != 0;
+    bool row_fits = (uint64_t)width * bpp <= (uint64_t)stride * 8u;
+    if (!row_fits)
+        LOG(1, "DAFB row of %u x %u bpp is longer than the stride %u: refused", width, bpp, stride);
+    if (disabled || !row_fits ||
+        !display_set_scanout(&dafb->display, dafb->vram, dafb->vram_size, fb_base, stride, width, height, dafb->blank,
+                             dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0)) {
+        if (!disabled && row_fits)
+            LOG(1, "DAFB scanout exceeds installed VRAM (base $%X stride %u height %u): refused", fb_base, stride,
+                height);
+        display_set_scanout(&dafb->display, NULL, 0, 0, stride, width, height, dafb->blank,
+                            dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0);
+    }
     dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : dafb->clut;
     dafb->display.clut_len = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? 0 : 256;
     dafb->display.shape_dirty = true;
@@ -611,7 +620,8 @@ static uint16_t dafb_peek16(void *ctx, uint32_t offset) {
 static void dafb_write32(void *ctx, uint32_t offset, uint32_t value) {
     dafb_t *dafb = (dafb_t *)ctx;
     uint32_t off = reg_off(offset);
-    dafb->regs[off >> 2] = value;
+    if (off != SWATCH_INTR_STATUS) // read-only: the pending bits are the chip's
+        dafb->regs[off >> 2] = value;
     log_touch(dafb, offset, true, value);
     reg_write_effects(dafb, off, value);
 }
@@ -646,7 +656,8 @@ static void dafb_write_lanes(dafb_t *dafb, uint32_t offset, const uint8_t *bytes
             be_lane8_set(&v, offset + (uint32_t)i, bytes[i]);
             i++;
         }
-        dafb->regs[off >> 2] = v;
+        if (off != SWATCH_INTR_STATUS) // read-only: the pending bits are the chip's
+            dafb->regs[off >> 2] = v;
         log_touch(dafb, first, true, v);
         reg_write_effects(dafb, off, v);
     }
@@ -707,8 +718,6 @@ static void dafb_poweron_display(dafb_t *dafb, bool cold) {
 // The power-on raster with the Swatch held off: the descriptor refuses VRAM
 // and scans the black blank instead (display_set_scanout), so a warm /RESET
 // does not keep showing the last picture until the ROM's first mode set.
-#define DAFB_BLANK_STRIDE 1024u
-#define DAFB_BLANK_HEIGHT 480u
 static void dafb_present_blanked(dafb_t *dafb) {
     display_set_scanout(&dafb->display, NULL, dafb->vram_size, 0x1000, DAFB_BLANK_STRIDE, 640, DAFB_BLANK_HEIGHT,
                         dafb->blank, dafb->blank ? DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT : 0);
