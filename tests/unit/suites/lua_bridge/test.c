@@ -256,6 +256,15 @@ TEST(test_quit_and_interactive) {
     ASSERT_EQ_INT(-1, gs_lua_run_source("this is not lua", true));
 }
 
+// A table that contains itself is refused, not recursed into until the C
+// stack overflows (DBG-004); deep but finite nesting under the cap converts
+TEST(test_cyclic_table_is_refused) {
+    ASSERT_EQ_INT(0, run("local t = {}; t[1] = t; local ok, e = pcall(probe.echo_list, t); assert(not ok); "
+                         "assert(tostring(e):find('nested too deeply'), tostring(e))"));
+    ASSERT_EQ_INT(0, run("local t = {}; t.self = t; assert(not pcall(probe.map_keys, t))"));
+    ASSERT_EQ_INT(0, run("local t = {1}; for i = 1, 20 do t = {t} end; assert(probe.echo_list(t) == 1)"));
+}
+
 TEST(test_interrupt_unwinds) {
     gs_lua_interrupt();
     ASSERT_EQ_INT(-1, run("while true do end"));
@@ -274,6 +283,7 @@ int main(void) {
     RUN(test_proxy_identity_and_tostring);
     RUN(test_vars_and_library);
     RUN(test_quit_and_interactive);
+    RUN(test_cyclic_table_is_refused);
     RUN(test_interrupt_unwinds);
     gs_lua_shutdown();
     return 0;

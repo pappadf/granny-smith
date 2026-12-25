@@ -709,9 +709,21 @@ static int map_pairs(lua_State *L) {
 
 // --- Values: Lua -> tree ------------------------------------------------------
 
+// Deepest table nesting to_value converts: the same bound the JSON reader
+// keeps (JSON_MAX_DEPTH).  A table that contains itself reaches it at once
+// instead of recursing until the C stack overflows.
+#define TO_VALUE_MAX_DEPTH 32
+
+static bool to_value_at(lua_State *L, int idx, value_t *out, int depth);
+
 // Convert the Lua value at `idx` into an owned value_t.  False with a
 // message pushed when it has no tree shape.
 static bool to_value(lua_State *L, int idx, value_t *out) {
+    return to_value_at(L, idx, out, 0);
+}
+
+// to_value for a value `depth` tables deep
+static bool to_value_at(lua_State *L, int idx, value_t *out, int depth) {
     idx = lua_absindex(L, idx);
     switch (lua_type(L, idx)) {
     case LUA_TNIL:
@@ -768,6 +780,16 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
         break;
     }
     case LUA_TTABLE: {
+        // A cycle (t[1] = t, or _G._G) or absurd nesting: refuse it
+        if (depth >= TO_VALUE_MAX_DEPTH) {
+            lua_pushstring(L, "table nested too deeply (or cyclic)");
+            return false;
+        }
+        // Each level holds a key, a value and the order table on the stack
+        if (!lua_checkstack(L, 4)) {
+            lua_pushstring(L, "out of Lua stack");
+            return false;
+        }
         lua_Integer len = (lua_Integer)lua_rawlen(L, idx);
         // Count the keys: a sequence has exactly len integer keys 1..len.
         lua_Integer nkeys = 0;
@@ -787,7 +809,7 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
             }
             for (lua_Integer i = 1; i <= len; i++) {
                 lua_rawgeti(L, idx, i);
-                if (!to_value(L, -1, &items[i - 1])) {
+                if (!to_value_at(L, -1, &items[i - 1], depth + 1)) {
                     lua_remove(L, -2);
                     for (lua_Integer k = 1; k < i; k++)
                         value_free(&items[k - 1]);
@@ -821,7 +843,7 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
                     continue;
                 }
                 value_t v;
-                if (!to_value(L, -1, &v)) {
+                if (!to_value_at(L, -1, &v, depth + 1)) {
                     // the message is on top: drop the value, the key and the order
                     lua_remove(L, -2);
                     lua_remove(L, -2);
@@ -839,7 +861,7 @@ static bool to_value(lua_State *L, int idx, value_t *out) {
             lua_pushnil(L);
             while (lua_next(L, idx)) {
                 value_t v;
-                if (!to_value(L, -1, &v)) {
+                if (!to_value_at(L, -1, &v, depth + 1)) {
                     lua_remove(L, -2); // the value
                     lua_remove(L, -2); // the key
                     value_t discard = val_map_finish(b);
