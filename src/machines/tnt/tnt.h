@@ -424,7 +424,7 @@ typedef struct tnt_gc {
     struct dbdma *dbdma;
     struct floppy *floppy;
     struct tnt_fdc *fdc;
-    struct mace *mace; // NULL on the Network Servers
+    struct mace *mace; // the Ethernet controller (every board)
     uint32_t mace_tx_bytes; // bytes of the frame in flight on channel 2 (diagnostic, not saved)
     struct scsi_53c96 *scsi96;
     struct mesh *mesh; // NULL where the board has none

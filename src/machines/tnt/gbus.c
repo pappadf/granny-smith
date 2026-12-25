@@ -113,12 +113,12 @@ static void eprom_fill(tnt_gbus_t *g) {
         xsum ^= mac[i];
     }
     g->eprom[6] = 0xAAu; // $60: normal bit ordering
-    g->eprom[7] = (uint8_t)~xsum; // $70: inverted-XOR checksum
     g->eprom[14] = 0x55u; // $E0: reverse bit ordering
-    // The inverted copy's checksum: XOR over six inverted bytes equals the
-    // XOR over the originals (an even number of inversions cancels), so the
-    // two checksum cells necessarily agree.
-    g->eprom[15] = (uint8_t)~xsum;
+    // Each checksum covers the seven bytes above it: $70 is the XOR of the
+    // address and $AA, inverted; $F0 is the XOR of the inverted address and
+    // $55, not inverted.  Six inversions cancel, so both are xsum ^ $55.
+    g->eprom[7] = (uint8_t) ~(xsum ^ 0xAAu);
+    g->eprom[15] = (uint8_t)(xsum ^ 0x55u);
 }
 
 // Any access to the PROM's GBUS space is ALSO the interprocessor doorbell:

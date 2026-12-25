@@ -632,13 +632,6 @@ static bool gc_has_gbus(config_t *cfg) {
     return tnt_board(cfg)->has_gbus;
 }
 
-// The Macintosh boards: no GBUS island.  MACE is wired on these only for
-// now: the Network Servers carry the same cell, but their AIX/NT paths were
-// validated against the open-bus aperture.
-static bool gc_no_gbus(config_t *cfg) {
-    return !tnt_board(cfg)->has_gbus;
-}
-
 // MESH is absent on the Network Servers (board delta #4): the aperture
 // decodes nothing there.
 static bool gc_has_mesh(config_t *cfg) {
@@ -833,7 +826,7 @@ static const board_io_range_t gc_io_ranges[] = {
     {OFF_SCSI0, OFF_SCSI0 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, NULL, NULL, "scsi0", .read_at = gc_scsi_read,
      .write_at = gc_scsi_write, .peek_at = gc_scsi_peek},
     {OFF_MACE, OFF_MACE + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mace", .read_at = gc_mace_read,
-     .write_at = gc_mace_write, .peek_at = gc_mace_peek, .present = gc_no_gbus},
+     .write_at = gc_mace_write, .peek_at = gc_mace_peek},
     {OFF_SCCLEG, OFF_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc_legacy", .reg_shift = 1,
      .reg_mask = 3},
     {OFF_ESCC, OFF_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "escc", .read_at = gc_escc_read,
@@ -1336,20 +1329,16 @@ static void gc_build_children(const void *params, struct object_emit *e) {
     if (bd->has_gbus) {
         object_emit_child(e, "gbus", &tnt_gbus_class, NULL);
         object_emit_child(e, "lcd", &tnt_lcd_class, NULL);
-    } else {
-        object_emit_with(e, "ethernet", &mace_class, &tnt_mace_build, 0, NULL);
     }
+    // MACE on every board, the Network Servers' included (their tree has
+    // /mace@11000, which AIX binds).
+    object_emit_with(e, "ethernet", &mace_class, &tnt_mace_build, 0, NULL);
     object_emit_with(e, "sound", sound_class_named("davbus"), &tnt_awacs_build_ops, 0, NULL);
-    if (bd->kind == TNT_BOARD_MAC) {
-        object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                               &(machine_scsi_params_t){.ncr53c96_hz = 25000000, .bus_master = true});
-        if (bd->has_mesh)
-            object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                                   &(machine_scsi_params_t){.mesh = true});
-        return;
-    }
     object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                            &(machine_scsi_params_t){.ncr53c96_hz = 25000000, .bus_master = true}); // DBDMA channel 0
+    if (bd->kind == TNT_BOARD_MAC && bd->has_mesh)
+        object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                               &(machine_scsi_params_t){.mesh = true});
 }
 
 // The register file at power-on over its store, the typed pointers to its
