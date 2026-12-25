@@ -691,6 +691,42 @@ static void test_da_mult_acc(void) {
     CHECK((S.ctr & 1) == 1);
 }
 
+/* An unmasked DAU overflow aborts the instruction [IM §7.5.2]: aN keeps its
+ * old value and the Z store does not happen.  Masked, the saturated result
+ * is written and stored. */
+static void test_da_overflow_abort(void) {
+    /* *r3 = a1 = 0.0 + *r1 * *r2   (fmt 3, M=100) */
+    const uint32_t p[] = {
+        e_set24(RC(22), 0x400),
+        e_set24(RC(1), 0x100),
+        e_set24(RC(2), 0x104),
+        e_set24(RC(3), 0x108),
+        e_damac(3, 4, 0, 0, 1, DF(2, 0), DF(1, 0), DF(3, 0)),
+    };
+    for (int unmasked = 0; unmasked < 2; unmasked++) {
+        prog(p, 5);
+        dsp3210_poke(&S, 0x100, 4, dsp3210_double_to_dsp32(1e30));
+        dsp3210_poke(&S, 0x104, 4, dsp3210_double_to_dsp32(1e30));
+        dsp3210_poke(&S, 0x108, 4, 0xDEADBEEFu);
+        dsp3210_acc_set(&S, 1, 7.0);
+        if (unmasked)
+            S.emr = 1u << DSP3210_VEC_UV;
+        steps(5);
+        uint32_t v;
+        dsp3210_peek(&S, 0x108, 4, &v);
+        CHECK((S.ps & DSP3210_PS_V) != 0);
+        if (unmasked) {
+            CHECK(S.level == DSP3210_LVL_ERROR);
+            CHECK(fabs(dsp3210_acc_get(&S, 1) - 7.0) < 1e-6); /* aN not written */
+            CHECK(v == 0xDEADBEEFu); /* no Z store */
+        } else {
+            CHECK(S.level == DSP3210_LVL_BASE);
+            CHECK(dsp3210_acc_get(&S, 1) > 1e38); /* saturated */
+            CHECK(v != 0xDEADBEEFu);
+        }
+    }
+}
+
 static void test_da_tap(void) {
     /* a0 = a3 + (*r4++ = *r1++) * *r2  (fmt 2 FMULT-ACC-TAP) */
     const uint32_t p[] = {
@@ -1310,6 +1346,7 @@ int main(void) {
     test_shifts();
     test_da_fadd_store();
     test_da_mult_acc();
+    test_da_overflow_abort();
     test_da_tap();
     test_da_int_float();
     test_da_inplace_convert();

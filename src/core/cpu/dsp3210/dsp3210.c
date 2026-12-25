@@ -1201,7 +1201,7 @@ static void ca_postmod(dsp3210_t *s, unsigned rp, unsigned ri, int size) {
  * 2^127 and >= 1 * 2^-127, i.e. the exponent leaving [1,255] after
  * normalisation [IM §8.2.1].
  */
-static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu) {
+static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu, int *aborted) {
     unsigned N, Z, V = 0, U = 0;
     if (affect_vu && res.e != 0) {
         if (res.e > 255) {
@@ -1218,8 +1218,12 @@ static dsp3210_acc da_flags(dsp3210_t *s, dsp3210_acc res, int affect_vu) {
     s->ps = (uint16_t)((s->ps & ~0xF0u) | (N ? DSP3210_PS_N : 0) | (Z ? DSP3210_PS_Z : 0) | (U ? DSP3210_PS_U : 0) |
                        (V ? DSP3210_PS_V : 0));
     s->ctr = (uint8_t)(((s->ctr << 1) | N) & 0x3F); /* [IM Table 8-4] */
-    if (V || U)
-        take_error(s, DSP3210_VEC_UV); /* masked unless emr[5] */
+    /* Masked unless emr[5].  Taken, it aborts the instruction [IM §7.5.2,
+     * "abort exception model"]: the caller skips the aN write and the Z
+     * store.  The flags above stay set, and post-modifications already made
+     * by the operand reads stand (the IM does not say they are undone). */
+    if ((V || U) && take_error(s, DSP3210_VEC_UV))
+        *aborted = 1;
     return res;
 }
 
@@ -1444,6 +1448,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
     da_opnd Y;
     uint32_t zbits = 0;
     dsp3210_acc res = s->a[n];
+    int aborted = 0; /* an error exception was taken: no aN write, no Z store */
 
     if (da_read(s, y, ysz, &Y))
         return DSP3210_STEP_OK;
@@ -1468,7 +1473,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
             if (res.e)
                 res.e = (int16_t)(res.e - 1);
         }
-        res = da_flags(s, res, 0);
+        res = da_flags(s, res, 0, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1490,7 +1495,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
     case G_FLOAT16: { /* int16 -> float, NZ00 */
         int64_t iv =
             Y.from_acc ? (int64_t)(int16_t)(dsp3210_acc_pack(Y.val) >> 16) : (int64_t)(int16_t)(Y.raw & 0xFFFFu);
-        res = da_flags(s, acc_from_i64(iv), 0);
+        res = da_flags(s, acc_from_i64(iv), 0, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1506,7 +1511,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         } else {
             iv = (int64_t)(int32_t)Y.raw;
         }
-        res = da_flags(s, acc_from_i64(iv), 0);
+        res = da_flags(s, acc_from_i64(iv), 0, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1526,7 +1531,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         break;
     }
     case G_ROUND: { /* float40 -> float32, NZVU */
-        res = da_flags(s, acc_round(da_adder(&Y)), 1);
+        res = da_flags(s, acc_round(da_adder(&Y)), 1, &aborted);
         zbits = dsp3210_acc_pack(res);
         break;
     }
@@ -1561,15 +1566,15 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
             res = dsp3210_acc_unpack(zbits);
             s->ps = (uint16_t)((s->ps & ~0xF0u) | (sgn ? DSP3210_PS_N : 0) | ((!sgn || mant) ? DSP3210_PS_V : 0));
             s->ctr = (uint8_t)(((s->ctr << 1) | (sgn ? 1 : 0)) & 0x3F);
-            if (mant)
-                take_error(s, DSP3210_VEC_NAN);
+            if (mant && take_error(s, DSP3210_VEC_NAN))
+                aborted = 1; /* the abort model, as da_flags */
         } else if (exp == 0) { /* zero / denormal -> +0 */
             res = acc_zero();
             s->ps = (uint16_t)((s->ps & ~0xF0u) | DSP3210_PS_Z | (mant ? DSP3210_PS_U : 0));
             s->ctr = (uint8_t)((s->ctr << 1) & 0x3F);
             zbits = 0;
         } else {
-            res = da_flags(s, acc_from_ieee(iw), 1);
+            res = da_flags(s, acc_from_ieee(iw), 1, &aborted);
             zbits = dsp3210_acc_pack(res);
         }
         break;
@@ -1579,7 +1584,7 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         uint32_t sb = yb ^ 0x7FFFFFFFu; /* invert all but the sign */
         /* SEED page: "DAU FLAGS AFFECTED: NZU, V=0" — inverting an
          * exponent of $FF yields 0, i.e. an underflow to zero */
-        res = da_flags(s, dsp3210_acc_unpack(sb), 0);
+        res = da_flags(s, dsp3210_acc_unpack(sb), 0, &aborted);
         if ((yb & 0xFFu) == 0xFFu && (sb & 0xFFu) == 0)
             s->ps |= DSP3210_PS_U;
         zbits = sb;
@@ -1589,6 +1594,8 @@ static int exec_da_special(dsp3210_t *s, uint32_t w) {
         return DSP3210_STEP_OK;
     }
 
+    if (aborted)
+        return DSP3210_STEP_OK;
     s->a[n] = res;
     if (((z >> 3) & 15) == 15) {
         if (da_store_z_through_y(s, z, zsz, zbits, &Y))
@@ -1616,6 +1623,7 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
     dsp3210_acc adder = {0}, res = {0};
     int64_t pm;
     int pe, tap;
+    int aborted = 0; /* an error exception was taken: no aN write, no Z store */
 
     static const uint32_t ONE = 0x00000080u; /* 1.0 as a DSP32 word */
 
@@ -1670,7 +1678,9 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
     if (ss)
         pm = -pm; /* exact at scale 46 */
 
-    res = da_flags(s, dau_add(adder, pm, pe), 1);
+    res = da_flags(s, dau_add(adder, pm, pe), 1, &aborted);
+    if (aborted)
+        return DSP3210_STEP_OK;
     s->a[n] = res;
 
     if (((zf >> 3) & 15) == 15) {
