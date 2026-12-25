@@ -901,9 +901,9 @@ state that would separate a bit-slip failure from a wrong-track address field.
 
 - **The Command-Busy deviation — an erratum the driver tolerates.** The specification states that when
   Sense Interrupt Status is issued after an interrupt, bit 4 (command busy) of the status register is
-  0 [1] §5.1.7 p. 189, and that the result phase ends at CB = 0 [1] §5.1.1 p. 123. The driver's own
-  comment on its interrupt-status routine records that the real chip "does not always have the Command
-  Busy bit clear, as it should" after an interrupt, and the routine therefore **waits for CB to clear**
+  0 [1] §5.1.7 p. 189, and that the result phase ends at CB = 0 [1] §5.1.1 p. 123. In practice the
+  real chip does not always have CB clear after an interrupt, and the shipped driver's interrupt-status
+  routine therefore **waits for CB to clear**
   before it issues Sense Interrupt Status; its result-collection routine, by contrast, waits for CB to
   be **set** — the result phase — before reading the seven status bytes (*observed* in the ROM's
   driver code). The two waits are exactly the documented idle (CB = 0) and result-phase (CB = 1)

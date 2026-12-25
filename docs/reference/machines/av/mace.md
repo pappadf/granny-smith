@@ -968,8 +968,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
 9. **Register window extent and aliasing.** Whether the core decodes only the 32 slots of
    $50F1C000-$50F1C1FF, whether slots alias above that, what the other byte lanes of a 16-byte
    slot return, and whether the FIFO locations are readable at other widths (§1.4).
-10. **RCVFWU during an in-flight slave read.** The driver's own recorded open question to AMD:
-    whether resetting the receive FIFO while the PSC is mid-transfer can perturb the DMA engine.
+10. **RCVFWU during an in-flight slave read.** Whether resetting the receive FIFO while the PSC is mid-transfer can perturb the DMA engine.
     The data manual only gives the precondition (receiver disabled, FIFO empty) (§4.5).
 11. **PSC behaviour with the burst bits set.** The MACE side of RCVBRST/XMTBRST is fully specified
     (§3.6); whether the PSC's Ethernet channels could use it, and what they would do, is unknown —

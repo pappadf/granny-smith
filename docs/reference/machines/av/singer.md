@@ -179,13 +179,13 @@ a binary encoding of "subframe 1" would have needed two bits and produced $0101 
 input field, by contrast, is never written with any value but 0 by shipped code; its two-bit width is
 structural (§3.1: only one device may drive SDOUT per slot, so one code suffices).
 
-Three constants recur verbatim [3]:
+Three values recur [3]:
 
-| Constant | Value | Written by |
+| Value | Meaning | Written by |
 |---|---|---|
-| sndComCtlInit | $0000 | the boot chime's first write — everything off (a plain `CLR.W`) |
-| soundOutEnable | $0104 | the boot chime's arm write: output subframe 1 + pSndOutEn |
-| (teardown) | $0004 | the boot chime's last write: the subframe mask kept, DMA and interrupts off |
+| $0000 | init: everything off | the boot chime's first write — everything off (a plain `CLR.W`) |
+| $0104 | output enable | the boot chime's arm write: output subframe 1 + pSndOutEn |
+| $0004 | teardown | the boot chime's last write: the subframe mask kept, DMA and interrupts off |
 
 The frame-interrupt enable bit is the one field the DSP driver manages on its own: its enable/disable
 pair reads sndComCtl, sets or clears bit 6, and writes it back [3] ($4099C82A–$4099C87A), and its rate
@@ -229,12 +229,12 @@ maximum, 22.5 dB gain available"; "Audio Line Out — 37 Ω impedance, 0.9 V rms
 reason the gain ladder exists: line-level inputs are padded down, and the +22.5 dB of gain is for
 microphone-level sources.)
 
-Two init constants survive verbatim in the ROM [3] ($408C5C52, $408C5C90):
+The ROM writes two init values [3] ($408C5C52, $408C5C90):
 
 ```
-singerCtlInit = $0045500F   ; pOutputPort=%1111, attenuation L/R = 0 (0 dB),
+init     $0045500F   ; pOutputPort=%1111, attenuation L/R = 0 (0 dB),
                             ; gain L/R = %0101 (+7.5 dB), pMute = 1
-unMute        = $0005500F   ; identical, pMute = 0
+unmute   $0005500F   ; identical, pMute = 0
 ```
 
 The ROM's own field get/set entry points independently confirm the layout from the shipped binary: one
@@ -282,8 +282,7 @@ a register that reads zero everywhere except the sense bits satisfies every read
 
 One numbering caution: the bit-to-pin mapping of the two 4-bit port fields is not fully settled. The
 cell correspondence above puts aux cell 21 (BI1/BO1) at register bit 3 and cell 24 (BI4/BO4) at bit 0
-[2] §3.1 pp. 8–9; the drivers' own register definitions, as reflected in the annotations of the
-disassembly, label the ports the other way round (bit 0 = BI1/BO1) [3]. No shipped code distinguishes
+[2] §3.1 pp. 8–9; Apple's software labels the ports the other way round (bit 0 = BI1/BO1). No shipped code distinguishes
 the pins individually — the contract is "bit 3 is the output-port strap, bits 2 and 0 are the input-source
 straps" — so the conflict is harmless to a re-implementer but unresolved (§6.7).
 
@@ -550,7 +549,7 @@ $408A89AC) — and it is gated on the machine's decoder kind being the AV platfo
 register-level behavior [3]:
 
 ```
-CLR.L   $50036004            ; an unidentified PSC-alias write (§6.8), harmless
+CLR.L   $50036004            ; CIVIC Enable = 0: timing generator off (civic.md §2.3)
 MOVE    SR,D3 / ORI #$0700,SR ; mask ALL interrupts (IPL 7)
 MOVEC   CACR,D4 / MOVEC #0,CACR ; caches OFF
 ; volume: the beep reads PRAM first — XPRAM[$10] must be $A8 (validity) else volume 5;
@@ -738,12 +737,11 @@ Singer-side behavior is here):
 6. **XPRAM[$89] bit 1.** The chime-variant selector (§4.3); which user-visible setting — if any —
    controls it is unknown.
 7. **The BI/BO pin numbering conflict.** The datasheet cell correspondence puts BI1/BO1 at register
-   bit 3 and BI4/BO4 at bit 0 (§2.4); the shipped software's own register definitions, as reflected in
-   the disassembly's annotations, label the ports bit-0-first. No shipped code distinguishes the pins
+   bit 3 and BI4/BO4 at bit 0 (§2.4); Apple's software labels the ports
+   bit-0-first. No shipped code distinguishes the pins
    individually, and no schematic is in the evidence set to settle it.
-8. **PSC + $6004** — the boot chime's opening `CLR.L $50036004` (§4.2) aliases into the PSC's I/O
-   space; two ROM sites touch it and no document or equate names a function. Harmless to accept, but
-   unexplained.
+8. *(Closed.)* **`$50036004`** — the boot chime's opening `CLR.L $50036004` (§4.2) is CIVIC's Enable
+   register (CIVIC's window is `$50036000`, [civic.md](civic.md) §2.3), not a PSC alias.
 9. **The 22.5792 MHz clock family.** Table 2-2 labels C22_5792M "Singer (44.1 KHz)" [1] p. 17, but no
    shipped code switches the codec's master clock — 44.1 kHz is DSP-resampled (§3.2). Whether the
    board can run the codec natively at 44.1 kHz, and what would perform the data sheet's
