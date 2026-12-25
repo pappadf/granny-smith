@@ -226,10 +226,11 @@ void gos_grackle_reset(gos_grackle_t *g) {
     gos_grackle_remap(g);
 }
 
-// Read-only bytes of the file (identity, class, the error address) and the
-// pin-strap bits inside writable registers.
+// Read-only bytes of the file (identity, class, cache line size, latency
+// timer, header type and BIST -- all "Read" in MPC106UM Table 3-10 -- the
+// error address) and the pin-strap bits inside writable registers.
 static bool byte_read_only(uint32_t reg) {
-    return reg < 0x04u || (reg >= 0x08u && reg < 0x0Cu) || reg == 0x0Eu || (reg >= 0x3Cu && reg < 0x40u) ||
+    return reg < 0x04u || (reg >= 0x08u && reg < 0x10u) || (reg >= 0x3Cu && reg < 0x40u) ||
            (reg >= G_ERR_ADDR && reg < G_ERR_ADDR + 4u) || reg == 0x40u || reg == 0x42u || reg == 0x44u ||
            reg == 0x45u || (reg >= 0xE4u && reg < 0xE8u) || (reg >= 0xECu && reg < 0xF0u);
 }
@@ -271,6 +272,12 @@ static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, ui
         value = (uint8_t)((value & ~0x10u) | 0x10u);
         if (value & 0x01u)
             LOG(1, "PICR1 selects address map A; only map B is modelled");
+        break;
+    case G_PICR1:
+        // LE_MODE (bit 5) latches, but the bridge's little-endian byte
+        // swizzle is not modelled: say so rather than move wrong data.
+        if ((value & 0x20u) && !(old & 0x20u))
+            LOG(1, "PICR1 sets LE_MODE; little-endian mode is not modelled (pc $%08X)", ppc_get_pc(g->cpu));
         break;
     case G_MCCR1 + 2:
         value = (uint8_t)(value & ~(uint8_t)(MCCR1_8N64 >> 16)); // 8N64 = 0: a 64-bit ROM
@@ -467,11 +474,15 @@ static void ia_write32(void *ctx, uint32_t o, uint32_t v) {
     ia_write8(ctx, o, (uint8_t)v);
 }
 
-// Master-abort policy for the bus windows: trap only once the guest has
-// enabled TEA or MCP reporting (PICR1 bits 10/11).
+// Master-abort policy for the bus windows: an access no device claims is a
+// master abort, which the PCI status register records (bit 13, received
+// master abort, write-1-to-clear); it traps only once the guest has enabled
+// TEA or MCP reporting (PICR1 bits 10/11).
 static bool grackle_abort_faults(void *ctx, bool write) {
     (void)write;
-    return (cfg32((const gos_grackle_t *)ctx, G_PICR1) & (PICR1_TEA_EN | PICR1_MCP_EN)) != 0;
+    gos_grackle_t *g = ctx;
+    g->cfg[G_STATUS + 1] |= 0x20u;
+    return (cfg32(g, G_PICR1) & (PICR1_TEA_EN | PICR1_MCP_EN)) != 0;
 }
 
 // ============================================================
@@ -522,6 +533,10 @@ static void grackle_init(gos_grackle_t *g, config_t *cfg, gos_dimm_t *const *dim
     pci_bus_add_window(g->bus, PCI_SPACE_MEM, GOS_PCI_ISA_MEM, 0x01000000u, 0x0u, 0x00FFFFFFu,
                        "PCI ISA memory (Grackle)");
     pci_bus_add_window(g->bus, PCI_SPACE_IO, GOS_PCI_IO_BASE, GOS_PCI_IO_SIZE, 0x0u, 0x007FFFFFu, "PCI I/O (Grackle)");
+    // Map B's second I/O window: $FE800000-$FEBFFFFF reaches PCI I/O
+    // $00800000-$00BFFFFF (MPC106UM Table 3-4).
+    pci_bus_add_window(g->bus, PCI_SPACE_IO, GOS_PCI_IO_BASE + GOS_PCI_IO_SIZE, 0x00400000u, GOS_PCI_IO_SIZE,
+                       0x003FFFFFu, "PCI I/O high (Grackle)");
 
     // The RAM decode space is the controller's claim; what it decodes follows
     // the bank registers (gos_grackle_remap).
