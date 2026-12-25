@@ -158,7 +158,8 @@ pulse_t *rtc_one_hz(rtc_t *rtc);
 
 // /CE went high without a clock edge: the VIA driving it was reset, so the
 // line floats to its pull-up.  The serial interface drops whatever transfer
-// was in flight and releases the data line.  The clock and PRAM are
+// was in flight and releases the data line; the clock line floats high too,
+// so the chip takes it as high (no edge until the guest drives it low).  The clock and PRAM are
 // battery-backed and untouched -- the chip itself is not on /RESET.
 void rtc_deselect(rtc_t *rtc);
 

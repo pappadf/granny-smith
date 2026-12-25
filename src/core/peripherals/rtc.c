@@ -447,12 +447,17 @@ void rtc_deselect(rtc_t *rtc) {
     if (!rtc)
         return;
     serial_reset(rtc);
-    // The clock level the chip last saw, back to rtc_init's.  rtc_input acts
-    // only on a rising edge, so a chip still remembering the guest's last
-    // HIGH swallows the ROM's first clock pulse after the reset and frames
-    // every later bit one place off -- which is how a restarted IIci failed
-    // its own RTC test ($8A) and took the diagnostic path into a crash.
-    rtc->clock = false;
+    // The clock level the chip sees: with VIA1's port B in the input state
+    // the clock line floats to its pull-up, as /CE and the data line do, and
+    // the board's port publishes it so (m68k_board.c connect_via, the
+    // compacts' connect: pull 0xFF).  rtc_input acts only on a rising edge,
+    // so the chip must hold the level the pin really shows.  Holding LOW
+    // while the pin floats HIGH turns the first port-B write after the reset
+    // into a phantom rising edge: the ROM drives /CE low with the clock still
+    // undriven, the chip clocks in a bit nobody sent, and every later bit of
+    // the ROM's first transaction is framed one place off (a Quadra 610 read
+    // command $DF instead of the ROM's own after each warm restart).
+    rtc->clock = true;
 }
 
 void rtc_via1_pb_output(rtc_t *restrict rtc, uint8_t port_b) {
