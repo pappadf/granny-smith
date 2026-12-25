@@ -3,10 +3,10 @@
 |
 | gsvrom_equ.i
 | Clean-room equates for the GS generic declaration ROM.  Every value
-| here is sourced from our own documentation — docs/internals/core/peripherals/
-| declaration-rom.md, the three annotated whole-ROM disassemblies under
-| the published *Designing Cards and Drivers for the
-| Macintosh Family* text — NOT from Apple's AIncludes.
+| here is sourced from our own documentation (docs/reference/hardware/
+| nubus/declaration-rom.md) and the published *Designing Cards and Drivers
+| for the Macintosh Family* and *Inside Macintosh* texts -- not copied from
+| Apple's equate files.
 
 | --- Format Block ------------------------------------------------------------
 .equ TestPattern,     0x5A932BC7      | Apple declROM magic
@@ -191,7 +191,7 @@
 .equ JIODone,         0x08FC          | jump vector: Device Manager IODone
 .equ JVBLTask,        0x0D28          | jump vector: run slot VBL tasks (D0=slot)
 .equ MMU32Bit,        0x0CB2          | current addressing-mode flag byte
-.equ MainDevice,      0x08A8          | handle: the boot-screen GDevice
+.equ DeviceList,      0x08A8          | handle: the first GDevice in the device list
 .equ ScrnBase,        0x0824          | long: boot-screen framebuffer base
 .equ UTableBase,      0x011C          | pointer: unit table (DCE handles)
 
