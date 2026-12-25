@@ -370,16 +370,18 @@ path.
 
 ### 4.5 Volume Register Detail
 
-Volume is a **0–7 integer** stored in bits 5–7 only:
+The register holds two 3-bit volumes (ASC spec, register 6): bits 7–5 are
+the external volume (eSV), which drives the Sony analog chips, and bits 4–2
+the internal volume (SV). The Sound Manager writes a **0–7 integer** into
+bits 7–5:
 
 ```asm
 ASL.B   #5, D0              ; shift 3-bit volume into bits 5-7
 MOVE.B  D0, ascVolControl   ; write $00/$20/$40/$60/$80/$A0/$C0/$E0
 ```
 
-Maximum value is `$E0` (volume = 7). Bits 0–4 drive the external Sony
-analog chips — the upper 3 bits of the hardware register map directly to the
-Sony volume control lines.
+Maximum value is `$E0` (volume = 7). Those upper three bits map directly to
+the Sony volume control lines.
 
 The hybrid digital/analog volume architecture avoids pure digital
 attenuation, which would reduce effective bit-depth and introduce
@@ -393,7 +395,8 @@ domain, the full 8-bit dynamic range is preserved even at quiet settings.
 ### 5.1 Mode 0: Off
 
 When `ascMode = 0`, the chip is inactive. No output is produced and no
-interrupts are generated. This is the power-on default state.
+interrupts are generated. Granny Smith takes it as the power-on state;
+the 1986 spec says FIFO mode instead (see §13.1).
 
 ### 5.2 Mode 1: FIFO (Sample Playback)
 
@@ -434,7 +437,7 @@ a PWM pulse, which is then filtered by the external Sony chips.
 
 | `ascClockRate` value | Sample rate | Notes |
 |---|---|---|
-| `0` | 22,257 Hz | Native Mac rate (backward compatible with Mac Plus) |
+| `0` | 22,257 Hz | Native Mac rate (backward compatible with Mac Plus); the spec's label for C16M ÷ 704 = 15.6672 MHz ÷ 704 = 22,254.5 Hz |
 | `2` | 22,050 Hz | CD standard ÷ 2 |
 | `3` | 44,100 Hz | CD standard |
 
@@ -522,8 +525,11 @@ startup tones at approximately 130, 174, and 261 Hz.
 
 #### Triggering Playback
 
-Writing to `ascWaveOneShot` (offset `0x805`) with bits 0–3 set triggers
-playback of the corresponding voices 0–3.
+In mode 2 all four voices **free-run**: each phase accumulator advances on
+every sample clock, with no enable gate; the boot chime never writes
+`ascWaveOneShot`. That register (offset `0x805`) selects a one-shot submode:
+bits 0–3 are per-voice one-shot start controls, and they apply only when its
+OS bit (bit 7) enables the submode (ASC spec, register 5).
 
 #### Limitations
 
@@ -592,9 +598,9 @@ VIAClearSoundInts:
 | Bit | Meaning |
 |---|---|
 | 0 | Channel A half-empty (half of FIFO consumed) — refill interrupt |
-| 1 | Channel A full / overflow |
+| 1 | Channel A full |
 | 2 | Channel B half-empty — refill interrupt |
-| 3 | Channel B full / overflow |
+| 3 | Channel B full |
 
 **Critical behavior: reading this register clears all pending interrupt
 flags.** The ROM always performs a bare read (`tst.b ascFifoInt(aX)`) purely
@@ -616,10 +622,11 @@ value back with `or.b d1,(a0)` to re-generate the interrupt to VIA2 CB1.
 An emulator must call `asc_update_irq()` (or equivalent) after writes to
 this register, not only after hardware-generated status changes.
 
-**Full/overflow bits (1 and 3):** These bits are set when the CPU writes to
-a FIFO that is already at capacity (1,024 bytes). The written byte is
-discarded. The full/overflow bit latches and remains set until the register
-is read (which clears all bits). The MacTest SE/30 diagnostic verifies this:
+**Full bits (1 and 3):** The spec calls them "Full" and says they occur
+only when the FIFO is written into: a bit is set by the CPU write that fills
+its FIFO to capacity (1,024 bytes). A write to a FIFO that is already full
+is discarded, and the bit stays set. It latches until the register is read
+(which clears all bits). The MacTest SE/30 diagnostic verifies this:
 sub-test 3 at `$352BC` writes 4,112 bytes (257 × MOVEM.L of 16 bytes) to
 the 1,024-byte FIFO A and then checks that bit 1 is set. Writing this bit
 also asserts VIA2 CB1, which the diagnostic verifies separately.
@@ -666,6 +673,15 @@ difference.
 **On Sonora and other integrated clones**, the same bit reads `1` anytime
 the FIFO contains fewer than 512 bytes — acting as a plain threshold
 comparator.
+
+On the FIFO-only block of the V8 family the **interrupt output follows the
+level too**: it is asserted while either FIFO holds fewer than 512 bytes,
+whether or not the FIFO was ever filled past half. The System 7.1 Sound
+Manager on an LC II depends on it: it starts a sound by writing the mode and
+clock rate, reading `ascFifoInt` once, and then waiting for the interrupt
+on an empty FIFO — with a transition-only interrupt every SysBeep stays
+silent. A status read clears only the latched bits; the output stays
+asserted while the level holds.
 
 ### 6.5 Interrupt Acknowledgment Lifecycle
 
@@ -1050,6 +1066,13 @@ modeled for faithful emulation of the ASC on the SE/30, IIx, and IIcx.
 
 ### 13.1 Power-On Register State
 
+The 1986 ASC spec gives a different power-up state for its (pre-production)
+part: FIFO mode (`ascMode = 1`) and, for chip version 0, `ascClockRate = 3`
+(44.1 kHz). Whether production parts follow it is not known, and it is not
+observable to the shipped ROMs: traced on the SE/30, IIci and LC II, each ROM
+writes `ascMode` and `ascClockRate` before it ever reads them. Granny Smith
+follows the table below (mode 0, clock rate 0).
+
 After power-on or reset:
 
 | Register | Value | Notes |
@@ -1104,8 +1127,8 @@ with `& 0x3FF` wrapping.
 - `ascMode = 0` stops the chip. No output, no interrupts.
 - `ascMode = 1` (FIFO): output begins when data is present; first interrupt
   fires when the playback pointer crosses the half-empty threshold.
-- `ascMode = 2` (wavetable): output begins when voices are triggered via
-  `ascWaveOneShot`.
+- `ascMode = 2` (wavetable): output begins at once — the voices free-run
+  (`ascWaveOneShot` only matters in its one-shot submode, §5.3).
 
 Writing `1` while the FIFO is empty should **not** generate an immediate
 interrupt.
@@ -1125,10 +1148,9 @@ application audio.
 ### 13.9 FIFO Overflow Detection
 
 An emulator must set `ascFifoInt` bits 1 (channel A) or 3 (channel B) when
-the CPU writes to a FIFO that is already at capacity (1,024 bytes). The
-overflow bit should latch (stay set until the register is read) and must
-also assert VIA2 CB1 to generate an interrupt. Bytes written beyond capacity
-are discarded. The MacTest SE/30 diagnostic (`$352BC`) depends on this: it
+a CPU write fills the FIFO to capacity (1,024 bytes). The full bit should
+latch (stay set until the register is read) and must also assert VIA2 CB1
+to generate an interrupt. Bytes written beyond capacity are discarded. The MacTest SE/30 diagnostic (`$352BC`) depends on this: it
 fills FIFO A with 4,112 bytes and verifies that bit 1 is set and that VIA2
 IFR bit 4 (CB1) has been asserted.
 
