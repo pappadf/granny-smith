@@ -745,7 +745,7 @@ Three OUTPUTs moving 76,640 sample bytes out of ROM, then STOP — meaningful on
 (note the addresses) fetched and read by the engine from ROM physical space. The firmware loads channel 8's CommandPtrLo
 with the program's address, starts it with a single ChannelControl write of `$F0008000` (mask run|pause|flush|wake,
 value run), and polls the channel to completion; the boot does not proceed until the channel completes [5]. Afterwards
-the channel sits parked *on* the STOP descriptor — CommandPtrLo unchanged, run still set, active clear (§3.6) — which is
+the channel sits parked *on* the STOP descriptor — CommandPtrLo `$FFE00090`, run still set, active clear (§3.6) — which is
 the state the Mac OS sound driver later finds and (apparently) writes over (§4.5).
 
 ## 5. Quirks & errata
