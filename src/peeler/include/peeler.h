@@ -62,8 +62,9 @@ typedef struct {
     // peel_path_is_confined -- but check anyway before writing (below).
     // The bytes are otherwise the archive's own, in its own encoding
     // (MacRoman for the Mac formats, UTF-8 or CP437 for zip): converting
-    // them is the caller's business.
-    char name[256];
+    // them is the caller's business.  As long as peel_entry_t's path, so no
+    // archive path is cut short (two long paths would otherwise merge).
+    char name[512];
     uint32_t mac_type; // Classic Mac file type  (e.g. 'TEXT')
     uint32_t mac_creator; // Classic Mac creator    (e.g. 'ttxt')
     uint16_t finder_flags; // Finder flags
