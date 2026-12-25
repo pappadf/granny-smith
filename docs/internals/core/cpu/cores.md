@@ -157,7 +157,7 @@ sprint's entry decides again.  Same semantics, no per-instruction test.
 | site | decoders | status |
 |---|---|---|
 | `if (!g_bus_error_pending)` guarding the `cpu->ir` / `ir_pc` latch | 68000 (switch core) | **kept**: the alternative, an unconditional latch plus a one-deep shadow f_trap restores, measured worse on the Plus boot (124.50 against 123.52 host instructions per emulated instruction).  The predecoded loop latches from its cached raw word with no test; only its generic step carries the guard |
-| `if (cpu->pc & 1) { m68k_fetch_address_error(cpu); break; }` | 68000 (switch core) | open: the fetch half of the odd-PC address error.  The architected place is the control transfer that computes the target.  The predecoded loop pays nothing for it: its relookup already tests `pc & 1` before any block lookup |
+| `if (cpu->pc & 1)` before the fetch: `m68k_fetch_address_error` (68000) or `m68k_odd_pc_address_error` (68020/030/040) | every switch core | **kept**: the odd-PC address error.  The architected place is the control transfer that computes the target.  The predecoded loop pays nothing for it: its relookup already tests `pc & 1` before any block lookup, and an odd PC reaches only the generic step, which carries the test |
 
 ### The 68K decoder prologue
 
@@ -169,10 +169,10 @@ differ only in the `CPU_DECODER_PROLOGUE` / `CPU_DECODER_EPILOGUE` around the
 `m68k_sprint_enter` and `m68k_sprint_exit` in `cpu_sprint.h`, which the
 predecoded run loop calls too: `always_inline` bodies specialised on the
 including core's `CPU_DECODER_IS_*`, so each core compiles to what it had
-when each spelled them out (the 68000 keeps no trace arm), and
+when each spelled them out, and
 `m68k_hw_reset` is the one double-bus-fault reset. What stays per core is
-the per-instruction fetch (the 68000's 24-bit PC mask, odd-PC check and
-`ir` latch). Two details of the per-instruction prologue need more
+the per-instruction fetch (the 68000's 24-bit PC mask and `ir` latch,
+and each core's odd-PC check). Two details of the per-instruction prologue need more
 explanation than fits beside the code.
 
 **Saturating burn-down decrement.** The prologue ends with

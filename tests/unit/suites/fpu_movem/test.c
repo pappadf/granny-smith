@@ -385,9 +385,6 @@ TEST(undefined_fpu_command_words_take_fline) {
     ASSERT_EQ_INT(0x4000, (int)exec_fline(cpu, fsave_dn, 1));
     static const uint16_t fscc_bad[] = {0xF27D, 0x0000};
     ASSERT_EQ_INT(0x4000, (int)exec_fline(cpu, fscc_bad, 2));
-    // An undefined conditional predicate ($20-$3F)
-    static const uint16_t fbcc_bad[] = {0xF2A0, 0x0010};
-    ASSERT_EQ_INT(0x4000, (int)exec_fline(cpu, fbcc_bad, 2));
 }
 
 // A pending enabled exception is taken before every conditional, FBcc.L and

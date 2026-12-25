@@ -1638,19 +1638,15 @@ bool fpu_pre_instruction_check(cpu_t *cpu, fpu_state_t *fpu, bool conditional) {
 // The shared front of the FPU conditional instructions (FBcc, FScc, FDBcc,
 // FTRAPcc).  In order: a pending enabled exception is taken as a
 // pre-instruction exception (for a conditional, UNFL fires even without
-// INEX2); an undefined predicate ($20-$3F) is an undefined command word,
-// which takes the F-line exception; FPIAR is set; the predicate is evaluated,
-// and a BSUN it raises with BSUN enabled replaces the operation.  Returns -1
+// INEX2); FPIAR is set; the predicate is evaluated (bit 5 of the 6-bit field
+// is ignored: $20-$3F act as $00-$1F, as the m68k-test conformance vectors
+// pin), and a BSUN it raises with BSUN enabled replaces the operation.  Returns -1
 // when the instruction ends in one of those exceptions, otherwise the
 // predicate's value (0 or 1).
-int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, uint16_t opcode, unsigned cond) {
+int fpu_conditional_begin(cpu_t *cpu, fpu_state_t *fpu, unsigned cond) {
     fpu->initialized = true;
     if (fpu_pre_instruction_check(cpu, fpu, true))
         return -1;
-    if (cond & 0x20) {
-        f_trap(cpu, opcode);
-        return -1;
-    }
     fpu->fpiar = cpu->instruction_pc;
     bool bsun = (cond & 0x10) && (fpu->fpsr & FPCC_NAN);
     bool cc = fpu_test_condition(fpu, cond);

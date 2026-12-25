@@ -1243,6 +1243,46 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
     exc_trace_record(M68K_VEC_BUS, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, 0);
 }
 
+// MC68020/68030/68040: an instruction prefetch from an odd address (a control
+// transfer to an odd target) takes the address error exception, vector 3,
+// before the instruction at that address starts (MC68030UM 8.1.3, MC68040UM
+// 8.2.2).  Called from the decoders' per-instruction prologue and from the
+// predecoded executor's generic step, which every odd PC reaches (no block
+// covers an odd address), so the predecoded hot path pays nothing.
+//   - 68040: a format $2 frame holding the PC of the instruction that caused
+//     it and the referenced address with bit 0 cleared (MC68040UM 8.4.2).
+//   - 68020/68030: the bus fault frame (format $B) with vector 3 and the odd
+//     address as the fault address.  Its SSW reports no data cycle to rerun:
+//     an address error is repaired in software, not by a rerun.
+// "The instruction that caused it" is the one that transferred control, which
+// cpu->instruction_pc still holds here.  The odd instruction is not executed,
+// so it is not traced.  An odd handler address would fault again during the
+// exception's own processing: a double fault, so the CPU halts.
+static __attribute__((noinline, cold, unused)) void m68k_odd_pc_address_error(cpu_t *restrict cpu) {
+    uint32_t odd = cpu->pc;
+    uint32_t prev = cpu->instruction_pc;
+    uint16_t sr = cpu_get_sr(cpu);
+    g_trace_cancel = true;
+    if (CPU_IS_68040(cpu)) {
+        cpu->instruction_pc = odd & ~1u; // the format $2 frame's address field
+        exception_format(cpu, M68K_VEC_ADDR, prev, sr, 2);
+        cpu->instruction_pc = prev;
+    } else {
+        uint16_t fc = cpu->supervisor ? 6u : 2u; // program space
+        exc_trace_record(M68K_VEC_ADDR, prev, prev, odd, 1, cpu->vbr, sr, 0xB, 0);
+        enter_exception_supervisor(cpu);
+        push_bus_fault_frame_b(cpu, prev, sr, odd, 1, fc);
+        memory_write_uint16(cpu->a[7] + 0x06, 0xB000 | M68K_VEC_ADDR); // format $B, vector 3
+        memory_write_uint16(cpu->a[7] + 0x0A, fc); // SSW: no data fault, no stage fault to rerun
+        cpu->pc = memory_read_uint32(cpu->vbr + M68K_VEC_ADDR);
+        cpu->trace = 0;
+    }
+    if (cpu->pc & 1u) {
+        cpu->halted = 1; // double fault: the next sprint resets
+        memory_end_sprint(g_bus_error_instr_ptr);
+    }
+}
+
 // Check if a pending interrupt should be serviced.  Level 7 is non-maskable on
 // the 68000 family (taken even when the interrupt mask is 7) — the Lisa's
 // parity-error NMI relies on this — but it is also edge-sensitive: it is taken
@@ -1568,55 +1608,6 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
     // MC68030UM 8.1.5: the saved PC is the address of the F-line instruction.
     g_trace_cancel = true; // not executed: no trace (cpu_sprint.h)
     exception(cpu, M68K_VEC_LINEF, cpu->instruction_pc, cpu_get_sr(cpu));
-}
-
-// Advance cpu->pc past EA extension words (68030 exception path only).
-// Called when an invalid EA mode is detected, to ensure the exception PC
-// reflects the words that real hardware would have prefetched.
-// op_size is the operand size in bytes (only needed for #imm; 0 = default word).
-static inline void skip_ea_extension_words(cpu_t *restrict cpu, int mode, int reg, int op_size) {
-    if (mode == 5 || (mode == 7 && reg == 2)) {
-        // (d16,An) or (d16,PC): word displacement
-        cpu->pc += 2;
-    } else if (mode == 6 || (mode == 7 && reg == 3)) {
-        // (d8,An,Xn) or (d8,PC,Xn): brief or full extension word
-        uint16_t ext = memory_read_uint16(cpu->pc);
-        cpu->pc += 2;
-        if (ext & 0x0100) {
-            // Full extension word — skip base and outer displacements.  The
-            // reserved BD size 0 counts as "no BD": this only positions the
-            // stacked PC for the illegal-instruction exception being raised.
-            int bd_size = (ext >> 4) & 3;
-            if (bd_size == 2)
-                cpu->pc += 2; // word BD
-            else if (bd_size == 3)
-                cpu->pc += 4; // long BD
-            int iis = ext & 7;
-            if (!(ext & 0x0040)) {
-                // Index not suppressed
-                if (iis == 2 || iis == 6)
-                    cpu->pc += 2; // word OD
-                else if (iis == 3 || iis == 7)
-                    cpu->pc += 4; // long OD
-            } else {
-                // Index suppressed
-                if (iis == 2)
-                    cpu->pc += 2; // word OD
-                else if (iis == 3)
-                    cpu->pc += 4; // long OD
-            }
-        }
-    } else if (mode == 7 && reg == 0) {
-        // (xxx).W: word absolute address
-        cpu->pc += 2;
-    } else if (mode == 7 && reg == 1) {
-        // (xxx).L: long absolute address
-        cpu->pc += 4;
-    } else if (mode == 7 && reg == 4) {
-        // #imm: byte/word = 1 word, long = 2 words
-        cpu->pc += (op_size <= 2) ? 2 : 4;
-    }
-    // Modes 0-4 (Dn, An, (An), (An)+, -(An)): no extension words
 }
 
 // Raise illegal instruction exception (vector 4).

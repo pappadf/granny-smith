@@ -327,7 +327,7 @@ After each FPU arithmetic operation, the operation sets exception status bits in
 
 Per MC68882UM §6.1.4, before each FPU instruction (except FSAVE/FRESTORE), enabled exceptions pending from a previous operation are checked. The `pre_exc_mask` field in `fpu_state_t` tracks which exceptions have already been taken as pre-instruction exceptions, preventing re-firing after a handler acknowledges them.
 
-For conditional instructions (FBcc, FScc, FDBcc, FTRAPcc), the check always fires even for UNFL without INEX2. All four share one front, `fpu_conditional_begin`: the pre-instruction check, then the F-line exception for an undefined predicate ($20–$3F), then FPIAR, the predicate and a BSUN it raises with BSUN enabled. FSAVE, FRESTORE and FScc check their addressing mode first (control alterable or predecrement; control or postincrement; no mode-7 register 5–7): any other mode takes the F-line exception.
+For conditional instructions (FBcc, FScc, FDBcc, FTRAPcc), the check always fires even for UNFL without INEX2. All four share one front, `fpu_conditional_begin`: the pre-instruction check, then FPIAR, the predicate (bit 5 of the 6-bit field is ignored, $20–$3F acting as $00–$1F) and a BSUN it raises with BSUN enabled. FSAVE, FRESTORE and FScc check their addressing mode first (control alterable or predecrement; control or postincrement; no mode-7 register 5–7): any other mode takes the F-line exception.
 
 ### Post-Instruction Exception Check
 

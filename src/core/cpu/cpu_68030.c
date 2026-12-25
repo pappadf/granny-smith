@@ -285,6 +285,11 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
     uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);                                                       \
     /* Saturating burn-down decrement: see cores.md, "The 68K decoder prologue" */                                     \
     while (*instructions > 0) {                                                                                        \
+        if (__builtin_expect(cpu->pc & 1u, 0)) { /* odd PC: address error before the instruction */                    \
+            (*instructions)--;                                                                                         \
+            m68k_odd_pc_address_error(cpu);                                                                            \
+            continue;                                                                                                  \
+        }                                                                                                              \
         uint32_t fetch = memory_read_prefetch32(cpu->pc);                                                              \
         uint16_t opcode = fetch >> 16;                                                                                 \
         cpu->instruction_pc = cpu->pc;                                                                                 \
