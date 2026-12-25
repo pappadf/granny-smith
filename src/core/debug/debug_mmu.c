@@ -159,6 +159,9 @@ value_t debug_mmu_map(debug_mmu_xlate_fn fn, void *ctx, bool default_supervisor,
         fn(ctx, (uint32_t)addr, sup, fetch, &x, NULL);
 
         // The region this answer covers: its declared uniform span, else one page.
+        // Every MMU kind supplies span_bits today; one that did not would make
+        // an unmapped 4 GB space a million page-by-page translations, so a new
+        // translator should keep supplying it.
         uint32_t bits = x.span_bits ? x.span_bits : page_bits;
         uint64_t block = (bits >= 32) ? (1ull << 32) : (1ull << bits);
         uint64_t seg_end = (addr & ~(block - 1)) + block;

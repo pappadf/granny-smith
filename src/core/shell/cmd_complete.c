@@ -796,10 +796,12 @@ static void complete_arguments(const char *line, const script_stmt_t *st, const 
     int slot = eq ? script_arg_slot(m, 0, partial, (size_t)(eq - partial)) : script_arg_slot(m, pos, NULL, 0);
 
     // The argument context: the method's full path and the declared slot.
-    char path[200];
+    char path[OBJ_PATH_MAX];
     object_compute_path(cmd.obj, path, sizeof(path));
-    snprintf(out->ctx_method, sizeof(out->ctx_method), "%s%s%s", path, path[0] ? "." : "", m->name);
-    out->has_context = true;
+    // A method path too long for the context field gives no context rather
+    // than a cut-short one
+    int cn = snprintf(out->ctx_method, sizeof(out->ctx_method), "%s%s%s", path, path[0] ? "." : "", m->name);
+    out->has_context = cn >= 0 && (size_t)cn < sizeof(out->ctx_method);
     out->ctx_arg_index = slot;
     out->ctx_arg_name = slot >= 0 ? m->method.args[slot].name : NULL;
     complete_method_arg(m, slot, partial, out);

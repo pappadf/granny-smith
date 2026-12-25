@@ -418,7 +418,7 @@ static const member_t shell_members[] = {
 };
 
 const class_desc_t shell_class = {
-    .name = "Shell",
+    .name = "shell",
     .members = shell_members,
     .n_members = sizeof(shell_members) / sizeof(shell_members[0]),
     .doc = "The shell: the terminal's lines, scripts, aliases and commands",

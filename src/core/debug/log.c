@@ -22,6 +22,7 @@
 #include <time.h>
 
 #include "log.h"
+#include "platform_clock.h" // host_time_ms
 
 // Alerts and status lines are records of the `log` object's class
 LOG_GATE(log)
@@ -105,18 +106,12 @@ void log_files_flush(void) {
         }
 }
 
-// The host's monotonic clock in ms
-static double host_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
+// Flushes the files, at most once every LOG_FILE_FLUSH_MS of host time
 void log_files_poll(void) {
     static double s_last_ms;
     if (!s_files)
         return;
-    double now = host_now_ms();
+    double now = host_time_ms();
     if (now - s_last_ms < LOG_FILE_FLUSH_MS)
         return;
     s_last_ms = now;

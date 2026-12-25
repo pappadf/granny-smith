@@ -71,12 +71,8 @@ static DEF_METHOD(method_root_methods) {
 // doc and member lists.  The same text shell.usage returns.
 static DEF_METHOD(method_root_help) {
     const char *path = (argc >= 1 && argv[0].s) ? argv[0].s : "";
-    value_t v = object_usage_text(path);
-    if (v.kind == VK_ERROR) {
-        value_free(&v);
-        return val_err("help: path did not resolve");
-    }
-    return v;
+    // usage's own error says what is wrong ("names no object right now")
+    return object_usage_text(path);
 }
 
 // `find{class=, role=, root=}` — every object under `root` (the whole tree
@@ -98,18 +94,9 @@ static bool find_visit(struct object *o, const member_t *via, const char *path, 
     const class_desc_t *c = object_class(o);
     bool hit = c && ((a->cls && c->name && strcmp(c->name, a->cls) == 0) ||
                      (a->role && c->role && strcmp(c->role, a->role) == 0));
-    if (hit && !a->oom) {
-        if (a->n == a->cap) {
-            size_t cap = a->cap ? a->cap * 2 : 16;
-            value_t *t = realloc(a->items, cap * sizeof *t);
-            if (!t) {
-                a->oom = true;
-                return false;
-            }
-            a->items = t;
-            a->cap = cap;
-        }
-        a->items[a->n++] = val_obj(o);
+    if (hit && !a->oom && !val_list_push(&a->items, &a->n, &a->cap, val_obj(o))) {
+        a->oom = true;
+        return false;
     }
     return true;
 }

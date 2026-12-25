@@ -63,7 +63,8 @@ static void emit(hl_t *h, const char *s, const char *e, const char *cls) {
     if (!s || !e || e <= s)
         return;
     size_t start = (size_t)(s - h->base), end = (size_t)(e - h->base);
-    if (h->len && h->last_cls == cls && h->last_end == start) {
+    // Compared as text: equal class names need not be one pooled literal
+    if (h->len && h->last_cls && strcmp(h->last_cls, cls) == 0 && h->last_end == start) {
         value_t *m = &h->items[h->len - 1];
         for (size_t i = 0; i < m->map.len; i++)
             if (strcmp(m->map.entries[i].key, "end") == 0)
@@ -688,14 +689,14 @@ static void line(hl_t *h, const char *s, const char *e) {
 
 // === Lua =========================================================================
 
-static const char *const LUA_KEYWORDS[] = {"and",      "break",  "do",   "else", "elseif", "end",   "false", "for",
-                                           "function", "goto",   "if",   "in",   "local",  "nil",   "not",   "or",
-                                           "repeat",   "return", "then", "true", "until",  "while", NULL};
-
+// A Lua reserved word: parse.c's one keyword table (object_keyword), less
+// `none`, which is a command line's literal and no Lua word
 static bool lua_keyword(const char *s, const char *e) {
-    for (const char *const *k = LUA_KEYWORDS; *k; k++)
-        if (word_is(s, e, *k))
+    for (size_t i = 0; i < object_keyword_count(); i++) {
+        const char *k = object_keyword(i);
+        if (word_is(s, e, k) && strcmp(k, "none") != 0)
             return true;
+    }
     return false;
 }
 

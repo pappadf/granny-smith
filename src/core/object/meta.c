@@ -142,11 +142,8 @@ static DEF_METHOD(meta_method_member) {
     struct object *insp = meta_inspected(self);
     const class_desc_t *cls = insp ? object_class(insp) : NULL;
     const member_t *mb = class_find_member(cls, argv[0].s);
-    if (!mb) {
-        char buf[160];
-        snprintf(buf, sizeof(buf), "%s: no member named '%s'", cls && cls->name ? cls->name : "?", argv[0].s);
-        return val_err("%s", buf);
-    }
+    if (!mb)
+        return val_err("%s: no member named '%s'", cls && cls->name ? cls->name : "?", argv[0].s);
     const char *kind_str = "?";
     switch (mb->kind) {
     case MK_ATTR:
@@ -159,10 +156,16 @@ static DEF_METHOD(meta_method_member) {
         kind_str = member_is_collection(mb) ? "child[]" : "child";
         break;
     }
-    char buf[320];
-    snprintf(buf, sizeof(buf), "%s: %s%s%s", mb->name ? mb->name : "?", kind_str, mb->doc ? " — " : "",
-             mb->doc ? mb->doc : "");
-    return val_str(buf);
+    // The whole description, however long the doc
+    const char *name = mb->name ? mb->name : "?", *sep = mb->doc ? " — " : "", *doc = mb->doc ? mb->doc : "";
+    int n = snprintf(NULL, 0, "%s: %s%s%s", name, kind_str, sep, doc);
+    char *buf = n >= 0 ? malloc((size_t)n + 1) : NULL;
+    if (!buf)
+        return val_err("meta.member: out of memory");
+    snprintf(buf, (size_t)n + 1, "%s: %s%s%s", name, kind_str, sep, doc);
+    value_t r = val_str(buf);
+    free(buf);
+    return r;
 }
 
 // `member_category(name)` — visibility tier of a named member on the
