@@ -20,10 +20,26 @@ document covers the emulator's model.
 
 ## Chip model
 
-- Full register file with data-manual-faithful reset and interrupt
-  semantics: chip reset, NOP, flush FIFO, SCSI bus reset,
+- Full register file: chip reset, NOP, flush FIFO, SCSI bus reset,
   enable/disable selection, select sequences (with/without ATN, DMA
   variants), Transfer Information, ICCS, message-accepted.
+- Reset Chip (and the hardware reset) follows the manual's reset table:
+  Config 1, 2 and 3 clear to `$00`, the clock conversion factor returns to
+  2, the synchronous period to 5, and the chip stays **locked until a NOP**
+  is written — any other command is ignored (and logged) until then.
+- Terminal Count (Status bit 4) is set when the transfer counter reaches
+  zero on a bus-master board (the PDM's AMIC, the TNT's Grand Central), so
+  a driver sampling Status mid-transfer sees the count still running and a
+  short transfer ends with TC clear and the residual in the counter.  A
+  CPU-drained DMA read (the Quadras' TurboSCSI) still reports TC from the
+  moment it is armed: the ROM's polled drain tests TC before its MOVE.W
+  loop, and the model has no DREQ timing to make the bit come true later.
+  That one early bit is the known deviation.
+- Select-with-ATN discards the selection's message bytes (an IDENTIFY in
+  every guest observed), select-and-stop returns in COMMAND, and there is
+  no MESSAGE OUT phase, so SDTR or ABORT cannot be expressed on this
+  front-end.  No guest in the corpus issues Select-with-ATN-and-stop or
+  ATN3.
 - An initiator command (Transfer Information, ICCS, Message Accepted)
   issued with no target connected — the bus free, as it always is on an
   empty chain — is an illegal command: it posts the illegal-command
