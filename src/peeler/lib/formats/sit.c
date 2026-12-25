@@ -720,6 +720,12 @@ bool sit_detect(const uint8_t *src, size_t len) {
     return false;
 }
 
+// A StuffIt archive that starts at byte 0, not one embedded further in.
+bool sit_detect_at_start(const uint8_t *src, size_t len) {
+    return find_classic_magic(src, len < SIT_CLASSIC_HDR_SIZE ? len : SIT_CLASSIC_HDR_SIZE) == 0 ||
+           find_sit5_magic(src, len < 80 ? len : 80) == 0;
+}
+
 // ============================================================================
 // Structure-first access (peeler.h: peel_open)
 // ============================================================================

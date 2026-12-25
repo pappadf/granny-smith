@@ -70,6 +70,19 @@ static inline bool peel_extent_fits(size_t off, uint64_t len, size_t total) {
 }
 
 // ============================================================================
+// Finder flags cleared when a wrapper is decoded
+// ============================================================================
+
+// Finder flags (Technical Note TN1150, "Finder flags") that describe where a
+// file sat on its old volume, not the file: kIsOnDesk (0x0001) and
+// kHasBeenInited (0x0100).  BinHex and MacBinary clear them on decode, so the
+// Finder places the file afresh and adds its bundle to the desktop database.
+#define PEEL_FINDER_CLEAR_ON_DECODE 0x0101u
+
+// kIsInvisible (0x4000): BinHex also clears it on decode.
+#define PEEL_FINDER_IS_INVISIBLE 0x4000u
+
+// ============================================================================
 // Per-Format Detect Functions
 // ============================================================================
 
@@ -80,6 +93,9 @@ bool hqx_detect(const uint8_t *src, size_t len);
 bool bin_detect(const uint8_t *src, size_t len);
 
 bool sit_detect(const uint8_t *src, size_t len);
+
+// A StuffIt signature at offset 0 (sit_detect also finds embedded ones).
+bool sit_detect_at_start(const uint8_t *src, size_t len);
 
 bool cpt_detect(const uint8_t *src, size_t len);
 

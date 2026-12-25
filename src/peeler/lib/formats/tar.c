@@ -171,6 +171,10 @@ static void tar_pax(const char *rec, size_t len, char *path, size_t path_cap, ui
         if (!end || *end != ' ' || rl == 0 || rl > len - p)
             return;
         const char *kv = end + 1;
+        // The length counts the digits, space and newline too: a record too
+        // short to hold its own prefix, or not ending in '\n', is malformed.
+        if (rl < (size_t)(kv - (rec + p)) + 1 || rec[p + rl - 1] != '\n')
+            return;
         const char *stop = rec + p + rl - 1; // the record's '\n'
         const char *eq = memchr(kv, '=', (size_t)(stop - kv));
         if (eq) {
