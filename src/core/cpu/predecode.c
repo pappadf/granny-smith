@@ -66,9 +66,12 @@ static uint32_t g_pd_pool_count = 0;
 static uint32_t g_pd_pool_next = 0; // round-robin recycle cursor
 static uint32_t g_pd_seq = 0; // allocation sequence
 
-// Per code region: page → block slot, and the demotion stamp per page.
+// Per code region: page → block slot, and the demotion stamp per page: the
+// lookup count at which the page's hold expires (0 = never demoted). It is a
+// full 64-bit lookup count, compared without truncation, so a page that was
+// never demoted is never "held" however long the machine runs.
 static pd_block_t **g_pd_slots[MEM_CODE_REGIONS_MAX];
-static uint32_t *g_pd_demoted[MEM_CODE_REGIONS_MAX];
+static uint64_t *g_pd_demoted[MEM_CODE_REGIONS_MAX];
 static uint8_t *g_pd_demote_count[MEM_CODE_REGIONS_MAX]; // demotions so far per page: the hold backs off
 static uint32_t g_pd_slot_pages[MEM_CODE_REGIONS_MAX];
 uint32_t g_pd_generation = 0; // g_mem_map_generation the slots belong to
@@ -122,7 +125,7 @@ static bool slots_ensure(int r) {
         return true;
     uint32_t pages = (uint32_t)((g_mem_code_regions[r].size + MEM_PAGE_SIZE - 1) >> MEM_PAGE_SHIFT);
     g_pd_slots[r] = (pd_block_t **)calloc(pages, sizeof(pd_block_t *));
-    g_pd_demoted[r] = (uint32_t *)calloc(pages, sizeof(uint32_t));
+    g_pd_demoted[r] = (uint64_t *)calloc(pages, sizeof(uint64_t));
     g_pd_demote_count[r] = (uint8_t *)calloc(pages, sizeof(uint8_t));
     if (!g_pd_slots[r] || !g_pd_demoted[r] || !g_pd_demote_count[r]) {
         free(g_pd_slots[r]);
@@ -240,7 +243,7 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
             // The hold doubles with every demotion of the same page (a page
             // that keeps coming back and thrashing is a data page).
             uint8_t n = g_pd_demote_count[r] ? g_pd_demote_count[r][page] : 0;
-            g_pd_demoted[r][page] = (uint32_t)g_pd_stats.lookups + (g_pd_demote_hold << (n < 8 ? n : 8));
+            g_pd_demoted[r][page] = g_pd_stats.lookups + ((uint64_t)g_pd_demote_hold << (n < 8 ? n : 8));
             if (g_pd_demote_count[r] && n < 255)
                 g_pd_demote_count[r][page] = n + 1;
             block_detach(blk);
@@ -259,7 +262,7 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
         g_pd_tcache[predecode_tcache_slot(host_page)] = blk;
         return blk;
     }
-    if ((uint32_t)g_pd_stats.lookups - g_pd_demoted[r][page] > 0x80000000u) {
+    if (g_pd_stats.lookups < g_pd_demoted[r][page]) {
         g_pd_stats.lookup_held++;
         return NULL; // still held on the generic tier (hold expiry ahead of the lookup count)
     }
