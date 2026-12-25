@@ -629,8 +629,8 @@ static void write_icr(scsi_t *scsi, uint8_t val) {
                     scsi_phase_name(scsi->bus.phase));
         } else {
 
-            // Non-arbitrated selection: A/UX's SCSI driver (and Apple's SCSI Manager
-            // on real hardware) drives SEL without first setting MR_ARBITRATE, so
+            // Non-arbitrated selection: A/UX's SCSI driver drives SEL without
+            // first setting MR_ARBITRATE (the ROM SCSI Managers arbitrate), so
             // bus.initiator was never captured.  Mac hosts are wired to ID 7, so
             // default to 7 when arbitration was skipped.
             if (scsi->bus.initiator >= 8)

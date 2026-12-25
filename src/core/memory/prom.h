@@ -16,8 +16,9 @@
 // and a PCI expansion ROM have in common is the offer-registry shape, and
 // almost nothing else.  A vROM is identified by a NuBus Format-Block CRC in
 // its trailing bytes and comes in two fixed sizes; a PROM is identified by
-// a PCI Data Structure near its head, spans five size classes, and has to
-// tell an Open Firmware image apart from an x86 VGA BIOS.  The validation
+// a PCI Data Structure near its head, comes in any power-of-two size from
+// 2 KB to 256 KB, and has to tell an Open Firmware image apart from an x86
+// VGA BIOS.  The validation
 // gates, the size classes and the identity spans genuinely differ, so they
 // are written out twice rather than parameterised into one thing that
 // serves neither well.
