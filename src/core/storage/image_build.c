@@ -27,7 +27,7 @@ LOG_USE_CLASS(image);
 // medium a second time.  Set only around machine_build_child.
 static struct image *s_adopt;
 
-// The restore the build is part of (media_restore_checkpoint), whose
+// The restore the build is part of (image_build_restore_from), whose
 // consolidated files a read-only medium is filled from.
 static checkpoint_t *s_restore;
 

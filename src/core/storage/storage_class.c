@@ -164,10 +164,9 @@ static const arg_decl_t files_list_dir_args[] = {
 
 // === Disk-image probe / mount surface =======================================
 //
-// The methods below read or mutate the machine's tracked images and the cached
-// image-VFS mount table.
+// The methods below copy, remove and move files and images, and keep the
+// cached image-VFS mount table out of their way.
 
-// `files.cp(src, dst, [recursive])` — copy host/VFS file to a VFS path.
 // Drop the cached image-VFS mounts of `path` and of anything under it before
 // it is removed, moved or overwritten.  A mount holds its file open, and OPFS
 // refuses to remove or rename an open file (Linux allows it, so native runs
@@ -190,6 +189,7 @@ static void release_cached_mounts(const char *path) {
     }
 }
 
+// `files.cp(src, dst, [recursive])` — copy host/VFS file to a VFS path.
 static DEF_METHOD(files_method_cp) {
     const char *src = argv[0].s;
     const char *dst = argv[1].s;
@@ -1785,7 +1785,7 @@ static const member_t files_members[] = {
      .name = "list",
      .examples = EXAMPLES("files.list", "files.list \"/opfs/images/hd/system.img/System Folder\""),
      .doc = "List a directory, descending into disk images and archives",
-     .method = {.result_doc = "a list of {name, kind, size, expandable} maps",
+     .method = {.result_doc = "a list of {name, kind, size, mtime, expandable} maps",
                 .args = files_path_arg_optional,
                 .nargs = 1,
                 .result = VK_LIST,
@@ -1894,16 +1894,16 @@ static const member_t files_mount_members[] = {
     {.kind = MK_ATTR,
      .name = "path",
      .doc = "Canonical host path of the mounted image file",
-     .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PATH}            },
+     .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PATH}                                                                                                      },
     {.kind = MK_ATTR,
      .name = "format",
-     .doc = "Container format: APM, HFS, UFS or raw",
-     .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_FORMAT}          },
+     .doc = "What the mount reads: a volume label (HFS, HFS+, MFS, UFS, ISO 9660, ...) or an archive format (sit, zip, "
+            "...)",                                                                                      .attr = {.type = VK_STRING, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_FORMAT}},
     {.kind = MK_ATTR,
      .name = "partitions",
      .doc = "Partitions the mount exposes",
      .attr =
-         {.type = VK_UINT, .width = 4, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PARTITIONS}},
+         {.type = VK_UINT, .width = 4, .get = mount_attr_get, .user_data = (const void *)(uintptr_t)MOUNT_PARTITIONS}                                                                                          },
     {.kind = MK_ATTR,
      .name = "refcount",
      .doc = "Open handles into the mount",
@@ -1911,25 +1911,25 @@ static const member_t files_mount_members[] = {
               .width = 4,
               .get = mount_attr_get,
               .user_data = (const void *)(uintptr_t)MOUNT_REFCOUNT,
-              .presentation_flags = VFLAG_VOLATILE}                                                                  },
+              .presentation_flags = VFLAG_VOLATILE}                                                                                                                                                            },
     {.kind = MK_ATTR,
      .name = "busy",
      .doc = "True while the mount refuses service (unmount pending, or the image is attached writable)",
      .attr = {.type = VK_BOOL,
               .get = mount_attr_get,
               .user_data = (const void *)(uintptr_t)MOUNT_BUSY,
-              .presentation_flags = VFLAG_VOLATILE}                                                                  },
+              .presentation_flags = VFLAG_VOLATILE}                                                                                                                                                            },
     {.kind = MK_ATTR,
      .name = "stale",
      .doc = "True once the image file changed: a newer mount serves it, this one only its open handles",
      .attr = {.type = VK_BOOL,
               .get = mount_attr_get,
               .user_data = (const void *)(uintptr_t)MOUNT_STALE,
-              .presentation_flags = VFLAG_VOLATILE}                                                                  },
+              .presentation_flags = VFLAG_VOLATILE}                                                                                                                                                            },
     {.kind = MK_METHOD,
      .name = "unmount",
      .doc = "Drop this cached image mount",
-     .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_BOOL, .fn = mount_method_unmount}      },
+     .method = {.ui_flags = MM_MUTATE, .args = NULL, .nargs = 0, .result = VK_BOOL, .fn = mount_method_unmount}                                                                                                },
 };
 
 static const class_desc_t files_mount_class = {

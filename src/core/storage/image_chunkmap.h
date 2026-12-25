@@ -5,7 +5,7 @@
 // Chunk-mapped byte sources: the decoded image of a Disk Copy 6 (NDIF),
 // UDIF (.dmg) or QEMU QCOW2 file, read on demand.
 //
-// Both formats describe the decoded disk as runs of sectors, each zero-fill,
+// All three formats describe the decoded disk as runs of sectors, each zero-fill,
 // a raw copy of a range of the data fork, or a compressed range (ADC, zlib).
 // The source maps a read to its runs: zero runs are zeros, raw runs are read
 // straight through, and a compressed run is decoded whole for any read of

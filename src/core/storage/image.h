@@ -90,10 +90,10 @@ image_t *image_open_readonly_source(const char *name, source_t *data, source_t *
 
 // Create a new writable image instance.  The image subsystem mints an opaque
 // 16-hex-char id internally and creates two files at <delta_dir>/<id>.delta
-// and <delta_dir>/<id>.journal.  If `delta_dir` is NULL, the GS_STORAGE_CACHE
-// environment directory is used when set (the integration runner's per-test
-// sidecar routing), else the directory of `base_path` (legacy
-// adjacent-to-base layout).
+// and <delta_dir>/<id>.journal.  If `delta_dir` is NULL, the scratch root is
+// used (image_scratch_dir: GS_STORAGE_CACHE when set, the integration
+// runner's per-test sidecar routing) -- never the directory of `base_path`;
+// an instance created there is removed by image_close.
 image_t *image_create(const char *base_path, const char *delta_dir);
 
 // Reopen an existing writable image instance.  `instance_path` is the stem
@@ -109,8 +109,9 @@ const char *image_path(const image_t *image);
 // Close a disk image and release resources
 void image_close(image_t *image);
 
-// Close a writable image so that a later open of its instance with
-// image_open_opts_t.resume continues from its current state (an ejected
+// Close a writable image so that a later open of its instance as
+// IMAGE_MEDIUM_RESUME (storage_config_t.resume) continues from its current
+// state (an ejected
 // disk keeps its writes): the delta's current tables are written and the
 // delta marked closed clean, nothing is committed and the journal is kept.
 void image_close_clean(image_t *image);
