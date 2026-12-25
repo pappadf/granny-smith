@@ -56,6 +56,7 @@ static const class_desc_t debug_mac_globals_class;
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 // ============================================================================
 // Type Definitions
@@ -137,6 +138,9 @@ struct debug {
     struct object *mac_object; // debug.mac
     struct object *mac_globals_object; // debug.mac.globals
     struct object *find_object; // debug.find
+    // machine.cpu, cached for the exception events (an A-trap rate lookup);
+    // cleared by the object's invalidator when it is deleted
+    struct object *exc_cpu;
 };
 
 struct breakpoint {
@@ -908,10 +912,25 @@ IRQ_EVENT(irq_ev_ppc, ppc_cpu)
 LOG_EVENT(exc_ev_ppc, ppc_cpu, 3, "exception", LOG_INSTANT, "vec={vector} dar={dar} pc={pc} srr0={srr0} msr={msr}",
           F_X32(vector), F_X32(dar), F_X32(pc), F_X32(srr0), F_X32(msr));
 
-// The running machine's CPU object
+// Forget the cached CPU object (its invalidator: the object is going away)
+static void exc_cpu_forget(void *ud) {
+    ((debug_t *)ud)->exc_cpu = NULL;
+}
+
+// The running machine's CPU object.  Resolved once per debugger and kept
+// until the object is deleted: the exception events ask for it on every
+// exception, which with A-traps is tens of thousands of times a second.
 static struct object *exc_cpu_object(void) {
+    debug_t *debug = system_debug();
+    if (debug && debug->exc_cpu)
+        return debug->exc_cpu;
     node_t n = object_resolve(object_root(), "machine.cpu");
-    return node_valid(n) && !n.member ? n.obj : NULL;
+    struct object *cpu = node_valid(n) && !n.member ? n.obj : NULL;
+    if (debug && cpu) {
+        debug->exc_cpu = cpu;
+        object_register_invalidator(cpu, exc_cpu_forget, debug);
+    }
+    return cpu;
 }
 
 // The 68K exception event of the running CPU's class, its fault event when
@@ -2009,6 +2028,51 @@ static int load_png_to_rgba(const char *filename, int expected_width, int expect
     return 0;
 }
 
+// The last reference PNG decoded for a screen compare, kept so a polling
+// screen.matches does not re-read and re-inflate the file on every call.
+// Keyed by path, size, modification time and the screen's geometry; a
+// re-saved file (match_or_save) changes its time or size and is re-read.
+static struct {
+    char *path;
+    off_t size;
+    time_t mtime;
+    int width, height;
+    uint8_t *rgba;
+} s_png_cache;
+
+// load_png_to_rgba through s_png_cache
+static int load_png_cached(const char *filename, int width, int height, uint8_t *out_rgba) {
+    struct stat st;
+    size_t bytes = (size_t)width * (size_t)height * 4;
+    bool have_stat = stat(filename, &st) == 0;
+    if (have_stat && s_png_cache.rgba && s_png_cache.width == width && s_png_cache.height == height &&
+        s_png_cache.size == st.st_size && s_png_cache.mtime == st.st_mtime && strcmp(s_png_cache.path, filename) == 0) {
+        memcpy(out_rgba, s_png_cache.rgba, bytes);
+        return 0;
+    }
+    int rc = load_png_to_rgba(filename, width, height, out_rgba);
+    if (rc < 0 || !have_stat)
+        return rc;
+    // Remember this one (best effort: a failed allocation just skips caching)
+    uint8_t *copy = malloc(bytes);
+    char *path = strdup(filename);
+    if (!copy || !path) {
+        free(copy);
+        free(path);
+        return rc;
+    }
+    memcpy(copy, out_rgba, bytes);
+    free(s_png_cache.rgba);
+    free(s_png_cache.path);
+    s_png_cache.rgba = copy;
+    s_png_cache.path = path;
+    s_png_cache.size = st.st_size;
+    s_png_cache.mtime = st.st_mtime;
+    s_png_cache.width = width;
+    s_png_cache.height = height;
+    return rc;
+}
+
 // Public wrapper over load_png_to_rgba (debug.h): lets subsystems outside
 // debug.c (machine.videoin.load) reuse the golden PNG decoder.
 int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *out_rgba) {
@@ -2054,7 +2118,7 @@ int match_framebuffer_with_png(const display_t *d, const char *filename, const i
     }
     for (uint32_t y = 0; y < d->height; y++)
         framebuffer_row_to_rgba(d, (int)y, fb_rgba + (size_t)y * d->width * 4);
-    if (load_png_to_rgba(filename, (int)d->width, (int)d->height, ref_rgba) < 0) {
+    if (load_png_cached(filename, (int)d->width, (int)d->height, ref_rgba) < 0) {
         free(fb_rgba);
         free(ref_rgba);
         return -1;
@@ -2337,6 +2401,11 @@ void debug_cleanup(debug_t *debug) {
     // Tear down object-tree nodes before any of the underlying storage
     // is freed (entry objects fired by object_delete reference the
     // breakpoint_t / logpoint_t state). Children first, then root.
+    // The CPU object may outlive this debugger (a machine torn down in parts)
+    if (debug->exc_cpu) {
+        object_unregister_invalidator(debug->exc_cpu, exc_cpu_forget, debug);
+        debug->exc_cpu = NULL;
+    }
     object_destroy(&debug->mac_globals_object);
     object_destroy(&debug->find_object);
     object_destroy(&debug->mac_object);
@@ -3529,25 +3598,42 @@ static const arg_decl_t debug_disasm_args[] = {
 // every instruction is 4 bytes and the first aligned candidate wins.
 static uint32_t frame_anchor(const cpu_debug_if_t *dif, uint32_t pc, int before) {
     char buf[128];
+    uint32_t span = (uint32_t)before * 20; // the farthest start tried
+    if (span == 0)
+        return pc;
+    // Instruction lengths by even offset behind the PC, each decoded at most
+    // once (0: not yet): every candidate start walks the same addresses, so
+    // memoising turns before^2 decodes into at most span / 2.
+    uint8_t *len = (uint8_t *)calloc(span / 2 + 1, 1);
     uint32_t best = pc;
     int best_rows = 0;
-    for (uint32_t back = 2; back <= (uint32_t)before * 20; back += 2) {
+    for (uint32_t back = 2; back <= span; back += 2) {
         uint32_t pos = pc - back;
         int rows = 0;
         while (pos < pc && rows <= before) {
-            int n = dif->disasm(dif->ctx, pos, buf, sizeof(buf));
-            pos += (uint32_t)(n > 0 ? n : 2);
+            uint32_t slot = (pc - pos) / 2;
+            int n = len ? len[slot] : 0;
+            if (!n) {
+                n = dif->disasm(dif->ctx, pos, buf, sizeof(buf));
+                n = n > 0 ? n : 2;
+                if (len && (pc - pos) % 2 == 0)
+                    len[slot] = (uint8_t)n;
+            }
+            pos += (uint32_t)n;
             rows++;
         }
         if (pos != pc || rows > before)
             continue; // stepped over the PC, or too far back
-        if (rows == before)
-            return pc - back; // exactly `before` rows of context
+        if (rows == before) {
+            best = pc - back; // exactly `before` rows of context
+            break;
+        }
         if (rows > best_rows) {
             best_rows = rows;
             best = pc - back;
         }
     }
+    free(len);
     return best;
 }
 

@@ -174,16 +174,21 @@ static bool try_print_object_table(const value_t *v) {
     }
     if (n_cols == 0)
         return false;
-    // Width pass.
+    // Format every cell once (a getter may be costly, or not idempotent),
+    // measuring the columns as it goes; then print.
+    size_t n_cells = v->list.len * (size_t)n_cols;
+    char(*cells)[TABLE_CELL_MAX] = calloc(n_cells, TABLE_CELL_MAX);
+    if (!cells)
+        return false; // the caller's inline list rendering needs no buffer
     int width[TABLE_MAX_COLS];
     for (int c = 0; c < n_cols; c++)
         width[c] = (int)strlen(cls->members[cols[c]].name);
-    char cell[TABLE_CELL_MAX];
     for (size_t i = 0; i < v->list.len; i++) {
         for (int c = 0; c < n_cols; c++) {
             const member_t *mb = &cls->members[cols[c]];
+            char *cell = cells[i * (size_t)n_cols + (size_t)c];
             value_t cv = object_attr_get(v->list.items[i].obj, mb);
-            format_cell(&cv, cell, sizeof(cell));
+            format_cell(&cv, cell, TABLE_CELL_MAX);
             value_free(&cv);
             int len = (int)strlen(cell);
             if (len > width[c])
@@ -193,15 +198,10 @@ static bool try_print_object_table(const value_t *v) {
     // Header + rows.
     for (int c = 0; c < n_cols; c++)
         out_printf("%-*s%s", width[c], cls->members[cols[c]].name, c + 1 < n_cols ? "  " : "\n");
-    for (size_t i = 0; i < v->list.len; i++) {
-        for (int c = 0; c < n_cols; c++) {
-            const member_t *mb = &cls->members[cols[c]];
-            value_t cv = object_attr_get(v->list.items[i].obj, mb);
-            format_cell(&cv, cell, sizeof(cell));
-            value_free(&cv);
-            out_printf("%-*s%s", width[c], cell, c + 1 < n_cols ? "  " : "\n");
-        }
-    }
+    for (size_t i = 0; i < v->list.len; i++)
+        for (int c = 0; c < n_cols; c++)
+            out_printf("%-*s%s", width[c], cells[i * (size_t)n_cols + (size_t)c], c + 1 < n_cols ? "  " : "\n");
+    free(cells);
     return true;
 }
 
