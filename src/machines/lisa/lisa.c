@@ -1241,15 +1241,11 @@ static DEF_METHOD(lisa_power_off) {
 // hears of it (a `power` state event), as a real Lisa goes dark and silent.
 // RAM, parameter memory and media stay as they are, for the next power-on.
 static void lisa_power_down(void *ctx, uint32_t word) {
+    (void)ctx;
     (void)word;
-    config_t *cfg = ((lisa_state_t *)ctx)->cfg;
     // The supply is off (the COPS keeps that, checkpointed): the CPU is held
     // until machine.cops.power.on or machine.restart power-cycles the machine.
-    cpu_power_off(cfg->cpu);
-    scheduler_stop(cfg->scheduler);
-    event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"off\"}");
-    out_printf("machine powered off (machine.cops.power.on starts it again)\n");
-    LOG(2, "power off: the machine is off");
+    system_power_off();
 }
 
 // `state`: "on", or "off" once the OS has switched the supply off.
@@ -1382,10 +1378,9 @@ static void lisa_cops_life_load(void *self, checkpoint_t *cp) {
 // Power-on: the supply is on again after a soft power-off.
 static void lisa_cops_life_power_on(void *self) {
     cops_t *c = self;
-    if (cops_powered_off(c)) {
-        cops_power_restored(c); // the supply is on again
-        event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"on\"}");
-    }
+    // The supply is on again (the power cycle tells the page: system.c)
+    if (cops_powered_off(c))
+        cops_power_restored(c);
 }
 static const object_life_t lisa_cops_life = {
     .save = lisa_cops_life_save, .load = lisa_cops_life_load, .power_on = lisa_cops_life_power_on};

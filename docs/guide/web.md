@@ -323,7 +323,7 @@ callbacks is emitted at its source too; the page's subscribers handle each
 
 | Event | Emitted by | Payload |
 |---|---|---|
-| `state:power` | the Lisa's soft power switch: off when the machine powers itself down, on when it is switched back on | `{state}`, `on` or `off` |
+| `state:power` | soft power (`system_power_off`): off when the guest switches the machine off (Shut Down on a soft-power Mac, the Lisa's COPS), on when a power cycle switches it back on; the status bar says "Powered off" and the toolbar's Run button is Power on meanwhile | `{state}`, `on` or `off` |
 | `state:perf_every` | `log.perf_every` when it is set; the page's own monitor follows it | `{seconds}` |
 | `state:speed` | the scheduler, whenever the effective speed changes (governor step, pin, mode switch) | `{x256}` |
 | `state:breakpoint_hit` | the debugger, at the hit | `{pc, addr}` |
@@ -720,7 +720,14 @@ Enter commits and Esc cancels. A commit takes one of two paths:
   `machine.cpu.d0 = 0x1234`). An error shows under the field and the value
   reverts.
 - **Anything else**, and integers above 2^53: runs as the console statement
-  `<path> = <text>`.
+  `<path> = <text>` (`consoleRun`, which answers the error the job
+  printed); a refused one shows its error under the field as well and the
+  value reverts.
+
+The console says what a line did to the run (state/console.svelte.ts): a
+line that leaves a machine that was running paused, other than a `stop`,
+prints `machine paused — run to continue`, and a Ctrl-C that stops the
+run the terminal started prints `^C  break (paused)`.
 
 **Context menu.**
 - Runs the node's methods. A destructive one asks for confirmation first.

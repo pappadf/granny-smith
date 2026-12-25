@@ -24,7 +24,7 @@ things, and the only way to do some.
 | **↑** / **↓** | Previous / next command from history |
 | **Tab** | Complete the command or path; with a list of choices showing, take the highlighted one |
 | **Ctrl-L** | Clear the terminal |
-| **Ctrl-C** | Copy the selection; with nothing selected, interrupt the running command |
+| **Ctrl-C** | Copy the selection; with nothing selected, interrupt the running command. If that stops a run started with `run` in the Terminal, it prints `^C  break (paused)` |
 | **Ctrl-F** (**⌘-F** on a Mac) | Find in the output (next, previous, match case) |
 | **Ctrl-Shift-Space** | Show the usage of the command being typed |
 | **Ctrl-V** | Paste |
@@ -125,6 +125,12 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `checkpoint.load "<file>"` | Restore it |
 | `checkpoint.auto = false` | Stop the automatic background checkpoints (`true` to resume) |
 | `recorder.start "/opfs/recordings/demo.mkv"`, `recorder.stop` | Record the screen and sound, as the toolbar's **Record** button ([Sound and video](sound-and-video.md) §5); a name without a folder (`recorder.start "demo.mkv"`) goes to `/opfs/recordings` too |
+
+A command that leaves a running machine paused as a side effect says so
+with `machine paused — run to continue`; `run` (or the toolbar's Run)
+continues it.  After the Mac has switched itself off (**Special › Shut
+Down** on a Mac that can), the Terminal prints `machine powered off`, and
+`machine.restart` (or the toolbar's **Power on**) starts it again.
 
 ### 3.4 Input, printing, network, logs
 

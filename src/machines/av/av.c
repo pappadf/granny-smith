@@ -867,6 +867,8 @@ static void av_connect(struct object *self, config_t *cfg) {
     m68k_board_core_connect(cfg, &st->core,
                             &(m68k_board_wiring_t){.scc_irq = av_scc_irq, .via1_irq = av_via1_irq, .board = st});
     machine_connect_cuda_via1(st->cuda, st->core.via1, st->core.rtc);
+    // The AV Quadras have soft power: Cuda's PwrDown switches them off
+    pulse_connect(cuda_power_off(st->cuda), system_power_off_pulse, NULL);
     pulse_connect(av_psc_dsp(st->psc), av_dsp_overrun_hook, dsp);
     av_dsp_connect(dsp, st->psc);
     av_singer_set_dsp(singer, dsp);

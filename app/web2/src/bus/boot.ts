@@ -369,15 +369,28 @@ export async function forgetMachine(): Promise<void> {
 // and microphone sources and the pacing all survive because nothing
 // destroyed them.  There is nothing to re-assert; only run it.
 export async function restartEmulator(): Promise<void> {
+  if (await powerCycleAndRun('Restart', 'Restarted')) showNotification('Machine restarted', 'info');
+}
+
+// Switch on a machine that switched itself off (machine.poweredOff: the
+// guest's Shut Down on a soft-power model, the Lisa's Office System): the
+// power key, which is the same power cycle as Restart.  The toolbar's Run
+// button offers it in place of Run; nothing is lost, so it does not ask.
+export async function powerOnEmulator(): Promise<void> {
+  await powerCycleAndRun('Power on', 'Switched on');
+}
+
+// machine.restart, then run; false (with the reason shown) on a failure.
+async function powerCycleAndRun(what: string, done: string): Promise<boolean> {
   const ok = await gsEval('machine.restart');
   if (!gsOk(ok)) {
-    showNotification(`Restart failed: ${gsErrorText(ok)}`, 'error');
-    return;
+    showNotification(`${what} failed: ${gsErrorText(ok)}`, 'error');
+    return false;
   }
   const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) {
-    showNotification(`Restarted, but could not run: ${gsErrorText(run)}`, 'error');
-    return;
+    showNotification(`${done}, but could not run: ${gsErrorText(run)}`, 'error');
+    return false;
   }
-  showNotification('Machine restarted', 'info');
+  return true;
 }

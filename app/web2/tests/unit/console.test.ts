@@ -6,17 +6,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const runs: string[] = [];
 let release: (() => void) | null = null;
 let failWith: string | null = null;
+// machine.scheduler.running after a line, and what Ctrl-C did.
+let schedRunning: boolean | null = null;
+let interruptDid = 'nothing';
 
 vi.mock('@/bus/emulator', () => ({
   getRuntimePrompt: () => 'gs>',
   isModuleReady: () => true,
   whenModuleReady: async () => {},
-  shellInterrupt: async () => 'nothing',
+  shellInterrupt: async () => interruptDid,
   // shell.highlight: the first word is a method.
   gsEval: async (path: string, args: unknown[]) =>
     path === 'shell.highlight'
       ? [{ start: 0, end: String(args[0]).indexOf(' '), class: 'method' }]
-      : null,
+      : path === 'machine.scheduler.running'
+        ? schedRunning
+        : null,
   gsEvalLine: async (line: string) => {
     runs.push(line);
     await new Promise<void>((r) => (release = r));
@@ -25,6 +30,7 @@ vi.mock('@/bus/emulator', () => ({
 }));
 
 import { createConsole, type Console } from '@/state/console.svelte';
+import { machine } from '@/state/machine.svelte';
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
 const texts = (c: Console) => c.state.entries.map((e) => [e.kind, e.text]);
@@ -34,6 +40,10 @@ beforeEach(() => {
   runs.length = 0;
   release = null;
   failWith = null;
+  schedRunning = null;
+  interruptDid = 'nothing';
+  machine.status = 'no-machine';
+  machine.poweredOff = false;
   c = createConsole();
 });
 afterEach(() => c.dispose());
@@ -138,5 +148,53 @@ describe('createConsole', () => {
       '^C  (nothing to interrupt; Pause stops the machine)',
     ]);
     expect(runs).toEqual(['echo one']);
+  });
+
+  // Decision 21: a side effect that pauses the machine is said, not silent.
+  it('says when a line left a running machine paused', async () => {
+    machine.status = 'running';
+    schedRunning = false;
+    c.submit('reset');
+    await vi.waitFor(() => expect(runs).toEqual(['reset']));
+    release?.();
+    await vi.waitFor(() =>
+      expect(texts(c)).toContainEqual(['text', 'machine paused — run to continue']),
+    );
+  });
+
+  it('says nothing for a line that asked to stop, or a machine left running', async () => {
+    machine.status = 'running';
+    schedRunning = false;
+    c.submit('stop');
+    await vi.waitFor(() => expect(runs).toEqual(['stop']));
+    release?.();
+    schedRunning = true;
+    c.submit('reset');
+    await vi.waitFor(() => expect(runs).toEqual(['stop', 'reset']));
+    release?.();
+    await nextFrame();
+    await nextFrame();
+    expect(texts(c).map((t) => t[1])).not.toContain('machine paused — run to continue');
+  });
+
+  it("Ctrl-C that stops the terminal's run says so", async () => {
+    interruptDid = 'stopped';
+    await c.interrupt();
+    await nextFrame();
+    expect(texts(c)).toContainEqual(['text', '^C  break (paused)']);
+  });
+
+  it('run answers the error its job printed, or null', async () => {
+    const bad = c.run('machine.cpu.d0 = zzz');
+    await vi.waitFor(() => expect(runs).toEqual(['machine.cpu.d0 = zzz']));
+    c.model.push({ kind: 'job_start', job: 7 });
+    c.model.push({ kind: 'error', job: 7, lines: ['machine.cpu.d0 must be uint, got string'] });
+    c.model.push({ kind: 'job_end', job: 7 });
+    release?.();
+    expect(await bad).toBe('machine.cpu.d0 must be uint, got string');
+    const good = c.run('machine.cpu.d0 = 1 + 1');
+    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    release?.();
+    expect(await good).toBeNull();
   });
 });

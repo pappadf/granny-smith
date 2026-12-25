@@ -957,7 +957,7 @@ raise. The emulator reports these as *alerts*, whatever the levels:
 
 In the browser the emulator also watches the running machine, and raises an alert for:
 
-- a Mac OS system error (the bomb), while the guest runs Mac OS;
+- a Mac OS system error (the bomb), while the guest runs Mac OS (the "safe to switch off" box of a Shut Down is not one);
 - the Mac OS `Ticks` not advancing for 15 seconds while the processor runs;
 - a running machine whose processor executes nothing for 15 seconds.
 

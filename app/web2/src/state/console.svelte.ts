@@ -15,13 +15,18 @@
 import { ConsoleModel, type ConsoleEntry } from '@/lib/consoleModel';
 import { bumpImagesRevision } from '@/state/images.svelte';
 import { loadHighlight, type HlSpan } from '@/lib/highlight';
+import { machine } from '@/state/machine.svelte';
 import {
+  gsEval,
   gsEvalLine,
   getRuntimePrompt,
   isModuleReady,
   whenModuleReady,
   shellInterrupt,
 } from '@/bus/emulator';
+
+// A line that stops the machine on purpose: `stop`, `machine.scheduler.stop`.
+const STOP_LINE = /(^|[^\w.])(stop|machine\.scheduler\.stop)\b/;
 
 export interface ConsoleState {
   entries: readonly ConsoleEntry[];
@@ -38,6 +43,9 @@ export interface Console {
   // Queue `text`; `spans` are the input's syntax colours for it, kept on
   // its command entry.
   submit(text: string, spans?: readonly HlSpan[]): void;
+  // Queue `text` like submit; resolves when its job is over, to why it
+  // failed (the error it printed, or a transport failure), or null.
+  run(text: string): Promise<string | null>;
   // Ctrl+C without a selection.
   interrupt(): Promise<void>;
   // A line of the console's own (a notice, not the core's output).
@@ -68,7 +76,11 @@ export function createConsole(): Console {
     cancel: cancelFrame,
     onFlush: (entries) => (state.entries = entries),
   });
-  const queue: Array<{ text: string; spans?: readonly HlSpan[] }> = [];
+  const queue: Array<{
+    text: string;
+    spans?: readonly HlSpan[];
+    done?: (failed: string | null) => void;
+  }> = [];
   let jobDone: Array<() => void> = [];
   let pumping = false;
   let disposed = false;
@@ -81,6 +93,16 @@ export function createConsole(): Console {
     model.push({ kind: 'print', line: text });
   }
 
+  // A line that left a running machine paused says so (reset, restart and
+  // quit can, as a side effect): the screen would otherwise just freeze.
+  // Not for a line that asked for it (stop), nor a machine that switched
+  // itself off (the status bar says "Powered off").
+  async function notePaused(text: string): Promise<void> {
+    if (STOP_LINE.test(text) || machine.poweredOff) return;
+    if ((await gsEval('machine.scheduler.running')) === false)
+      notice('machine paused — run to continue');
+  }
+
   async function pump(): Promise<void> {
     if (pumping) return;
     pumping = true;
@@ -88,7 +110,7 @@ export function createConsole(): Console {
       while (queue.length && !disposed) {
         if (!isModuleReady()) await whenModuleReady();
         if (disposed) return;
-        const { text, spans } = queue.shift()!;
+        const { text, spans, done } = queue.shift()!;
         state.queued = queue.length;
         // Submitted before the input's colours came back (typed and run at
         // once, pasted and run): ask for them now (S1018-78).
@@ -98,13 +120,19 @@ export function createConsole(): Console {
         // `clear` is the console's own: no round trip.
         if (text.trim() === 'clear') {
           model.clear();
+          done?.(null);
           continue;
         }
+        const from = model.mark();
         state.runningSince = performance.now();
+        const wasRunning = machine.status === 'running';
         const failed = await gsEvalLine(text);
         if (disposed) return;
         if (failed) notice(`Command failed: ${failed}`);
         state.runningSince = null;
+        done?.(failed ?? (model.errorsSince(from) || null));
+        if (wasRunning) await notePaused(text);
+        if (disposed) return;
         refreshPrompt();
         // A line that may have changed the stored files (files.create, cp,
         // rm, …) re-scans the Images panel, which otherwise kept its old
@@ -128,6 +156,14 @@ export function createConsole(): Console {
       state.queued = queue.length;
       void pump();
     },
+    run(text) {
+      if (disposed || !text.trim()) return Promise.resolve(null);
+      return new Promise((done) => {
+        queue.push({ text, done });
+        state.queued = queue.length;
+        void pump();
+      });
+    },
     // Drop the type-ahead, then cancel the running job, else stop a run
     // this console started; otherwise say so.
     async interrupt() {
@@ -137,6 +173,9 @@ export function createConsole(): Console {
       try {
         const did = await shellInterrupt();
         if (did === 'nothing') notice('^C  (nothing to interrupt; Pause stops the machine)');
+        // A run the terminal started (its `run`) was stopped: say so, as
+        // Ctrl-C meant to copy would otherwise pause the machine silently.
+        else if (did === 'stopped') notice('^C  break (paused)');
       } catch (err) {
         notice(`Interrupt failed: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -166,6 +205,12 @@ export function consoleEcho(text: string): void {
 
 export function consoleSubmit(text: string, spans?: readonly HlSpan[]): void {
   appConsole.submit(text, spans);
+}
+
+// Run a statement in the Terminal on another surface's behalf, and answer
+// why it failed (null when it did not): SYSTEM shows it at the field.
+export function consoleRun(text: string): Promise<string | null> {
+  return appConsole.run(text);
 }
 
 // Called after every console job (SYSTEM re-reads what it shows).

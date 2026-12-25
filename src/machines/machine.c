@@ -363,6 +363,11 @@ static DEF_GETTER(attr_machine_created) {
     return val_bool(cfg && cfg->machine != NULL);
 }
 
+// machine.powered_off — the guest switched the machine off (system_power_off)
+static DEF_GETTER(attr_machine_powered_off) {
+    return val_bool(system_powered_off());
+}
+
 // Build the `capabilities` map of the profile.  Every field is DERIVED
 // from the hardware facts + mmu_kind so it can never drift from
 // behaviour: the frontend probes this instead of guessing
@@ -976,6 +981,10 @@ static const member_t machine_members[] = {
      .name = "created",
      .doc = "True if a machine has been booted",
      .attr = {.type = VK_BOOL, .get = attr_machine_created, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "powered_off",
+     .doc = "True once the guest has switched the machine off (Shut Down on a soft-power model); machine.restart "
+            "switches it on", .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = attr_machine_powered_off, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "boot",
      .examples = EXAMPLES("machine.boot model=plus rom=\"roms/plus.rom\"",

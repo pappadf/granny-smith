@@ -250,7 +250,8 @@ PC, MIPS and the JIT's share, disk reads/writes per drive kind, the Mac OS
 `Ticks`, `CurApName` and `DSErrCode` (or "not Mac OS"), the screen's
 geometry and whether it is one flat colour, `checkpoint.auto` and the
 alert count. `log.status()` prints the line now. Its detectors raise
-alerts on a Mac OS system error (DSErrCode changes to a positive ID),
+alerts on a Mac OS system error (DSErrCode changes to a positive ID
+other than 40, the start-up greeting, and 42, the Shut Down box),
 `Ticks` frozen for 15 s while the CPU runs (armed only once Ticks has been
 seen moving), and a running machine whose CPU retires nothing for 15 s.
 The two Mac OS detectors and the line's Mac OS part apply only while the

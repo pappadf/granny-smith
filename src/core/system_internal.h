@@ -76,6 +76,10 @@ struct config {
     debug_t *debugger;
 
     scheduler_t *scheduler;
+    // The machine switched its own supply off (system_power_off) and has not
+    // been switched on again (system_machine_power_cycle).  Not
+    // checkpointed: a restored machine is on.
+    bool powered_off;
 
     // The 68k board's interrupt router (machine.interrupt_router), whose
     // state its object owns (machine_irq.h); NULL where the board routes

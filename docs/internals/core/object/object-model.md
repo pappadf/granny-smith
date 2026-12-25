@@ -966,6 +966,16 @@ Level 1 is the 68k `RESET` instruction: the /RESET net alone, with the CPU
 untouched (`system_reset_devices`). It has no verb -- it is an instruction
 and a wire, not something a user does.
 
+A machine can also switch itself **off**: the guest's Shut Down on a
+soft-power model (the board's power-off pin, the Egret's or Cuda's PwrDown,
+the IIfx's OSS, the Lisa's COPS) calls `system_power_off`
+(`src/core/system.c`). The CPU stops executing (a 68K CPU is held as by
+`cpu_power_off`), the run in progress ends, `machine.powered_off` reads
+true and a `power` state event (`off`) goes out; nothing is torn down. The
+level-3 power cycle (`machine.restart`, the web UI's Power on) switches it
+on again and emits `power` `on`. The flag is not checkpointed: a restored
+machine is on.
+
 `machine.boot` and headless startup both go through
 `machine_boot_apply`, so they share one sequence: validate, destroy, build,
 install. Every check runs before the running machine is touched, so a

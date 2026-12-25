@@ -1092,7 +1092,7 @@ static void iifx_oss_control(void *context, uint32_t word) {
     iifx_state_t *st = context;
     if (value & 0x80u) {
         LOG_OBJ(st->board_object, 2, "IIfx soft power-off (OSS ROM control bit 7)");
-        scheduler_stop(st->cfg->scheduler);
+        system_power_off();
     }
     bool new_bit3 = (value & 0x08u) != 0;
     if (new_bit3 && !st->fmc_prev_bit3 && !st->fmc_invert_spent && !st->fmc_rom_invert) {
