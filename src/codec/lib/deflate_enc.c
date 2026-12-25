@@ -60,6 +60,11 @@ typedef struct {
     int32_t *head; // DEFLATE_HASH_SIZE: newest position per hash
     int32_t *prev; // max_len: the previous position with the same hash
     token_t *tok; // max_len: tokens of the current input
+    // Built once per encoder, not per block or per symbol:
+    uint8_t fll[288], fdl[N_DIST]; // the fixed code lengths (RFC 1951 §3.2.6)
+    uint16_t flc[288], fdc[N_DIST]; // and their codes (bit-reversed, see build_codes)
+    uint8_t len_sym[259]; // match length 3..258 -> its length code 0..28
+    uint8_t dist_sym[512]; // distance -> code: [d - 1] below 257, [256 + ((d - 1) >> 7)] above
 } zenc_t;
 
 static size_t zenc_bound(size_t len) {
@@ -68,10 +73,13 @@ static size_t zenc_bound(size_t len) {
 
 static void zenc_delete(zenc_t *st);
 
+static void zenc_tables(zenc_t *st);
+
 static zenc_t *zenc_new(size_t max_len) {
     zenc_t *st = calloc(1, sizeof(*st));
     if (!st)
         return NULL;
+    zenc_tables(st);
     st->max_len = max_len;
     st->head = malloc(DEFLATE_HASH_SIZE * sizeof(int32_t));
     st->prev = malloc((max_len ? max_len : 1) * sizeof(int32_t));
@@ -121,12 +129,10 @@ static void put_bits(deflate_bw_t *w, uint32_t v, int n) {
     }
 }
 
-// Append a Huffman code: the code's most-significant bit goes out first.
+// Append a Huffman code.  build_codes stores codes bit-reversed, so the
+// code's most-significant bit, written first, is already the lowest.
 static void put_code(deflate_bw_t *w, uint32_t code, int n) {
-    uint32_t reversed = 0;
-    for (int i = 0; i < n; i++)
-        reversed |= ((code >> i) & 1u) << (n - 1 - i);
-    put_bits(w, reversed, n);
+    put_bits(w, code, n);
 }
 
 static void align_byte(deflate_bw_t *w) {
@@ -206,20 +212,31 @@ static size_t tokenise(zenc_t *st, const uint8_t *src, size_t len, int max_chain
     return nt;
 }
 
-// The length symbol (257..285) and extra bits of a match length.
-static int len_code(unsigned len) {
+// The length code (0..28; the symbol is 257 + it) of a match length, by
+// search: zenc_tables builds the lookup from it.
+static int len_code_search(unsigned len) {
     int lc = 28;
     while (lc > 0 && len < codec_deflate_len_base[lc])
         lc--;
     return lc;
 }
 
-// The distance code (0..29) of a match distance.
-static int dist_code(unsigned dist) {
+// The distance code (0..29) of a match distance, by search.
+static int dist_code_search(unsigned dist) {
     int dc = 29;
     while (dc > 0 && dist < codec_deflate_dist_base[dc])
         dc--;
     return dc;
+}
+
+// The length code of match length `len` (3..258).
+static inline int len_code(const zenc_t *st, unsigned len) {
+    return st->len_sym[len];
+}
+
+// The distance code of match distance `dist` (1..32768).
+static inline int dist_code(const zenc_t *st, unsigned dist) {
+    return dist <= 256 ? st->dist_sym[dist - 1] : st->dist_sym[256 + ((dist - 1) >> 7)];
 }
 
 // ============================================================================
@@ -322,8 +339,31 @@ static void build_codes(const uint8_t *len, int n, uint16_t *code) {
         c = (uint16_t)((c + bl_count[bits - 1]) << 1);
         next[bits] = c;
     }
-    for (int i = 0; i < n; i++)
-        code[i] = len[i] ? next[len[i]]++ : 0;
+    // Stored bit-reversed: the bit writer is LSB-first and a code goes out
+    // most-significant bit first, so put_code writes it as it is
+    for (int i = 0; i < n; i++) {
+        uint16_t v = len[i] ? next[len[i]]++ : 0, r = 0;
+        for (int b = 0; b < len[i]; b++)
+            r |= (uint16_t)(((v >> b) & 1u) << (len[i] - 1 - b));
+        code[i] = r;
+    }
+}
+
+// The encoder's constant tables: the fixed codes and the length and
+// distance symbol lookups.
+static void zenc_tables(zenc_t *st) {
+    for (int i = 0; i < 288; i++)
+        st->fll[i] = fixed_lit_len((unsigned)i);
+    for (int i = 0; i < N_DIST; i++)
+        st->fdl[i] = 5;
+    build_codes(st->fll, 288, st->flc);
+    build_codes(st->fdl, N_DIST, st->fdc);
+    for (unsigned len = 3; len <= 258; len++)
+        st->len_sym[len] = (uint8_t)len_code_search(len);
+    for (unsigned d = 1; d <= 256; d++)
+        st->dist_sym[d - 1] = (uint8_t)dist_code_search(d);
+    for (unsigned k = 2; k < 256; k++) // distances 257..32768: 128 per entry
+        st->dist_sym[256 + k] = (uint8_t)dist_code_search((k << 7) + 1);
 }
 
 // Make sure at least two symbols of a code are used (a one-symbol code is
@@ -383,27 +423,27 @@ static int rle_lengths(const uint8_t *lens, int n, uint16_t *out) {
 // ============================================================================
 
 // Bits the tokens cost under code lengths `ll` / `dl` (data only).
-static uint64_t data_bits(const token_t *t, size_t n, const uint8_t *ll, const uint8_t *dl) {
+static uint64_t data_bits(const zenc_t *st, const token_t *t, size_t n, const uint8_t *ll, const uint8_t *dl) {
     uint64_t bits = ll[256];
     for (size_t i = 0; i < n; i++) {
         if (!t[i].dist) {
             bits += ll[t[i].len];
         } else {
-            int lc = len_code(t[i].len), dc = dist_code(t[i].dist);
+            int lc = len_code(st, t[i].len), dc = dist_code(st, t[i].dist);
             bits += ll[257 + lc] + codec_deflate_len_extra[lc] + dl[dc] + codec_deflate_dist_extra[dc];
         }
     }
     return bits;
 }
 
-static void write_tokens(deflate_bw_t *w, const token_t *t, size_t n, const uint8_t *ll, const uint16_t *lcode,
-                         const uint8_t *dl, const uint16_t *dcode) {
+static void write_tokens(const zenc_t *st, deflate_bw_t *w, const token_t *t, size_t n, const uint8_t *ll,
+                         const uint16_t *lcode, const uint8_t *dl, const uint16_t *dcode) {
     for (size_t i = 0; i < n; i++) {
         if (!t[i].dist) {
             put_code(w, lcode[t[i].len], ll[t[i].len]);
             continue;
         }
-        int lc = len_code(t[i].len), dc = dist_code(t[i].dist);
+        int lc = len_code(st, t[i].len), dc = dist_code(st, t[i].dist);
         put_code(w, lcode[257 + lc], ll[257 + lc]);
         put_bits(w, (uint32_t)(t[i].len - codec_deflate_len_base[lc]), codec_deflate_len_extra[lc]);
         put_code(w, dcode[dc], dl[dc]);
@@ -431,17 +471,12 @@ static void write_stored(deflate_bw_t *w, const uint8_t *src, size_t len, bool l
 }
 
 // One block of tokens `t` covering input [src, src+len), in its smallest form.
-static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8_t *src, size_t len, bool last) {
-    // Fixed codes.
-    uint8_t fll[288], fdl[N_DIST];
-    uint16_t flc[288], fdc[N_DIST];
-    for (int i = 0; i < 288; i++)
-        fll[i] = fixed_lit_len((unsigned)i);
-    for (int i = 0; i < N_DIST; i++)
-        fdl[i] = 5;
-    build_codes(fll, 288, flc);
-    build_codes(fdl, N_DIST, fdc);
-    uint64_t fixed_cost = 3 + data_bits(t, n, fll, fdl);
+static void write_block(const zenc_t *st, deflate_bw_t *w, const token_t *t, size_t n, const uint8_t *src, size_t len,
+                        bool last) {
+    // Fixed codes (built with the encoder).
+    const uint8_t *fll = st->fll, *fdl = st->fdl;
+    const uint16_t *flc = st->flc, *fdc = st->fdc;
+    uint64_t fixed_cost = 3 + data_bits(st, t, n, fll, fdl);
 
     // Dynamic codes from this block's counts.
     uint32_t lf[N_LITLEN] = {0}, df[N_DIST] = {0};
@@ -449,8 +484,8 @@ static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8
         if (!t[i].dist) {
             lf[t[i].len]++;
         } else {
-            lf[257 + len_code(t[i].len)]++;
-            df[dist_code(t[i].dist)]++;
+            lf[257 + len_code(st, t[i].len)]++;
+            df[dist_code(st, t[i].dist)]++;
         }
     }
     lf[256] = 1;
@@ -485,7 +520,7 @@ static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8
         int s = rle[i] & 0xff;
         header += cl[s] + (s == 16 ? 2 : s == 17 ? 3 : s == 18 ? 7 : 0);
     }
-    uint64_t dyn_cost = header + data_bits(t, n, dll, ddl);
+    uint64_t dyn_cost = header + data_bits(st, t, n, dll, ddl);
 
     // Stored: the header bits, the alignment, then 4 + len bytes per 64 KB.
     uint64_t stored_cost = (uint64_t)(len / DEFLATE_STORED + 1) * (3 + 7 + 32) + 8ull * len;
@@ -495,7 +530,7 @@ static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8
     } else if (fixed_cost <= dyn_cost) {
         put_bits(w, last ? 1 : 0, 1);
         put_bits(w, 1, 2); // BTYPE 01: fixed Huffman
-        write_tokens(w, t, n, fll, flc, fdl, fdc);
+        write_tokens(st, w, t, n, fll, flc, fdl, fdc);
     } else {
         uint16_t dlc[N_LITLEN], ddc[N_DIST];
         build_codes(dll, N_LITLEN, dlc);
@@ -517,7 +552,7 @@ static void write_block(deflate_bw_t *w, const token_t *t, size_t n, const uint8
             else if (s == 18)
                 put_bits(w, (uint32_t)extra, 7);
         }
-        write_tokens(w, t, n, dll, dlc, ddl, ddc);
+        write_tokens(st, w, t, n, dll, dlc, ddl, ddc);
     }
 }
 
@@ -541,7 +576,7 @@ static void deflate_blocks(zenc_t *st, deflate_bw_t *w, const uint8_t *in, size_
         size_t bytes = 0;
         for (size_t i = 0; i < n; i++)
             bytes += token_bytes(&st->tok[at + i]);
-        write_block(w, st->tok + at, n, in + from, bytes, last && at + n == nt);
+        write_block(st, w, st->tok + at, n, in + from, bytes, last && at + n == nt);
         at += n;
         from += bytes;
         if (at >= nt)
