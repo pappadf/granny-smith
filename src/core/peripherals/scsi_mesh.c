@@ -830,6 +830,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         // behaviour the polling loop above depends on.
         if (m->connected && m->bus)
             scsi_external_release(m->bus);
+        scsi_bus_cancel_select_timeout(m->bus); // no time-out reaches the reset cell
         fifo_clear(m);
         m->exception = 0;
         m->error = 0;
@@ -1044,6 +1045,7 @@ void mesh_reset(mesh_t *m) {
         return;
     if (m->connected && m->bus)
         scsi_external_release(m->bus);
+    scsi_bus_cancel_select_timeout(m->bus); // no time-out reaches the reset cell
     // The PLAIN-DATA region only -- the same bound the checkpoint uses.
     //
     // This was sizeof(*m) while the struct had no pointers and lived inside the
@@ -1093,7 +1095,8 @@ void mesh_delete(mesh_t *m) {
     // (remove_event, not scheduler_forget_source: that primitive drops the
     // event-TYPE registration too and is for destructors of the whole
     // scheduler -- scheduler.h, DESTRUCTORS ONLY.)
-    remove_event(m->sched, m->ev_dma_pump);
+    if (m->sched) // a unit-test cell has no scheduler
+        remove_event(m->sched, m->ev_dma_pump);
     free(m);
 }
 
