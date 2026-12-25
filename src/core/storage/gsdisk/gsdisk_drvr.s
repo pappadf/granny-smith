@@ -5,7 +5,7 @@
 | The Granny Smith SCSI disk driver: the 68k boot driver the bare-volume
 | wrapper (image_wrap.c) places in the driver partition of a synthesised
 | Apple Partition Map, so a naked HFS volume boots and mounts as a SCSI
-| hard disk.  See docs/core/storage/bare-volume-wrapper.md.
+| hard disk.  See docs/internals/core/storage/bare-volume-wrapper.md.
 |
 | A fresh implementation against the published contracts (Inside
 | Macintosh: Devices — Device Manager and SCSI Manager chapters) and the
@@ -257,9 +257,9 @@ InstDone:
 | XPT globals that its original-API emulation also uses as its call-in-
 | progress lock, after which every SCSIGet fails with scSequenceErr.  So,
 | like Apple's 4.3-aware drivers, go through SCSIAction when it exists.
-| _SCSIAtomic counts as present only on a ROM with separate OS and Toolbox
-| trap tables (on the Plus and SE the OS trap number aliases a Toolbox
-| entry) whose $A089 is not _Unimplemented.  Then map our original-API ID
+| _SCSIAtomic counts as present only on a ROM whose Toolbox trap table has
+| more than 512 entries (not the Plus or SE, where SCSI Manager 4.3 never
+| exists) and whose $A089 is not _Unimplemented.  Then map our original-API ID
 | to its DeviceIdent (SCSIGetVirtualIDInfo), ask that bus for its
 | SCSIExecIOPB size (SCSIBusInquiry) and allocate one.  Any failure leaves
 | psUse43 clear: the polled API, as before.
@@ -271,7 +271,7 @@ Probe43:
 	move.w	#0xAA6E,d0              | ... and its alias in a 512-entry table
 	dc.w	_GetToolTrapAddr
 	cmpa.l	d1,a0
-	beq	ProbeNo                 | one shared table: no separate OS traps
+	beq	ProbeNo                 | a 512-entry Toolbox table: Plus or SE
 	move.w	#0xA89F,d0              | _Unimplemented
 	dc.w	_GetToolTrapAddr
 	move.l	a0,d1
@@ -362,13 +362,17 @@ ScanMap:
 	bls.s	ScanCountOk
 	moveq	#63,d6
 ScanCountOk:
+	tst.l	d6
+	beq	ScanDone
 	moveq	#1,d7                   | D7 = map block
+	bra.s	ScanHave                | block 1 is in the bounce buffer already
 ScanLoop:
 	cmp.l	d6,d7
 	bhi	ScanDone
 	move.l	d7,d0
 	bsr	ReadBounce
 	bne	ScanNext
+ScanHave:
 	cmp.w	#0x504D,pmSig(a3)
 	bne	ScanNext
 	lea	pmParType(a3),a0
@@ -470,9 +474,9 @@ DrvPrime:
 	movea.l	a1,a5                   | A5 = DCE
 	movea.l	dCtlStorage(a5),a2
 	clr.l	ioActCount(a4)
+	move.l	dCtlPosition(a5),d4     | D4 = byte position (PrimeExit stores it back)
 	bsr	FindDrive               | A3 = drive record
 	bne	PrimeExit
-	move.l	dCtlPosition(a5),d4     | D4 = byte position
 	move.l	ioReqCount(a4),d5       | D5 = bytes left
 	movea.l	ioBuffer(a4),a6         | A6 = user buffer
 	| bounds: position + count must lie inside the partition
@@ -583,8 +587,8 @@ DrvControl:
 	movem.l	d1-d7/a0-a6,-(sp)
 	move.w	csCode(a0),d1
 	moveq	#noErr,d0
-	cmp.w	#1,d1                   | killCode
-	beq.s	CtlDone
+	cmp.w	#1,d1                   | killCode: returns by RTS, never IODone
+	beq.s	CtlKill
 	cmp.w	#5,d1                   | verify: the medium is always good
 	beq.s	CtlDone
 	cmp.w	#6,d1                   | format: preformatted, nothing to do
@@ -600,6 +604,10 @@ DrvControl:
 	moveq	#controlErr,d0
 CtlDone:
 	bra	DrvExit
+CtlKill:
+	movem.l	(sp)+,d1-d7/a0-a6       | nothing is ever in progress to kill
+	moveq	#noErr,d0
+	rts
 CtlIcon:
 	lea	DriveIcon(pc),a1
 	move.l	a1,csParam(a0)          | csParam -> icon + mask
