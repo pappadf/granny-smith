@@ -1134,6 +1134,16 @@
       "suite": "pm8100-24ac-sysinfo"
     },
     {
+      "machine": "pm8100",
+      "system": "7.5",
+      "card": "24ac",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
+      "addr32": true,
+      "suite": "suite-pdm"
+    },
+    {
       "machine": "iisi",
       "system": "7.0.1",
       "card": "v8",
@@ -1199,6 +1209,16 @@
       "card": "mach64_gx",
       "width": 1024,
       "height": 768,
+      "depth": 32,
+      "addr32": true,
+      "suite": "suite-tnt"
+    },
+    {
+      "machine": "pm9500",
+      "system": "7.6",
+      "card": "rage128",
+      "width": 640,
+      "height": 480,
       "depth": 32,
       "addr32": true,
       "suite": "suite-tnt"
@@ -1601,6 +1621,16 @@
       "width": 640,
       "height": 480,
       "depth": 8,
+      "addr32": true,
+      "suite": "suite-wgs9150"
+    },
+    {
+      "machine": "wgs9150",
+      "system": "7.6",
+      "card": "24ac",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
       "addr32": true,
       "suite": "suite-wgs9150"
     },
