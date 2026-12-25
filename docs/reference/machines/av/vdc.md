@@ -811,8 +811,8 @@ checking rejects negative coordinates with a (−1,−1,−1,−1) rect and inve
 rect, and — in 8-bpp video-in only — forces `left` even and the width a multiple of 4 [4].
 
 **Capture size limits** come from the video driver's table of maximum video-in rectangles, indexed
-by monitor sense code, VRAM size and video-in depth, "assum[ing] that the maximum video in window
-to be displayed is FF PAL: 768,576" [4]. The salient leaves: at 8 bpp the full PAL 768 × 576
+by monitor sense code, VRAM size and video-in depth, on the assumption that the largest video-in
+window to be displayed is full-frame PAL, 768 × 576 [4]. The salient leaves: at 8 bpp the full PAL 768 × 576
 window is allowed with 2 MB VRAM on every monitor that can show it; at 16 bpp with only 1 MB of
 VRAM the driver computes the height from the width against a ~512 KB video-in budget (512 tall up
 to 512 wide, 340 at full width) — and past 338 captured lines (NTSC) / 510 (PAL) on a 1 MB machine
@@ -898,7 +898,7 @@ interrupt path, as recovered from the component's slot-0 element [4]:
    VidInSize for the source stride (**1024 or 1536 bytes**), and move the field line by line from
    $50200800 to the client buffer — via a hand-rolled move routine that runs a 100-entry unrolled
    block of 68040 `MOVE16` instructions for 16-byte-aligned transfers and falls back to
-   `_BlockMoveData` otherwise, sized for "768*2 = 1536 bytes max" — the PAL full-field width in
+   `_BlockMoveData` otherwise, sized for at most 1536 bytes (768 × 2) — the PAL full-field width in
    16 bpp. If software line doubling is on, each source line is written **twice** to consecutive
    destination rows; then the client's done flag is set ($FFFF).
 3. **Field filtering and callback:** if the application installed a user interrupt, the handler
