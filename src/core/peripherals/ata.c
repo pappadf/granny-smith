@@ -1046,6 +1046,19 @@ void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp) {
         free_resp(ch);
         checkpoint_set_error(cp);
     }
+    // A checkpoint is an untrusted file: the indices the data paths use
+    // (ch->buf[buf_pos], the response at buf_pos, ch->dev[cur]) must lie
+    // inside what they index before anything uses them
+    uint32_t span = (ch->atapi_resp && ch->xfer == ATA_XFER_PIO_IN) ? ch->atapi_resp_len : ATA_BUF_SIZE;
+    if (ch->cur > 1 || ch->xfer > ATA_XFER_PACKET || ch->buf_len > span || ch->buf_pos > ch->buf_len) {
+        LOG(0, "ch%d: ATA restore: cur=%u xfer=%u buf_pos=%u buf_len=%u is not valid", ch->index, ch->cur, ch->xfer,
+            ch->buf_pos, ch->buf_len);
+        free_resp(ch);
+        ch->cur = 0;
+        ch->xfer = ATA_XFER_NONE;
+        ch->buf_len = ch->buf_pos = 0;
+        checkpoint_set_error(cp);
+    }
     // Each device's disk is the one the restore handed its unit (the
     // owner's image node, image_node_ops_t.hold).  INTRQ's level as saved,
     // restored without calling the interrupt controller, which holds its own

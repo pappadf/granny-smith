@@ -737,6 +737,34 @@ TEST(a_hostile_atapi_response_length_drives_no_read) {
     teardown();
 }
 
+// The cursor, the length, the unit and the transfer kind in the prefix are
+// the file's words too: indices out of range are refused, not used.
+TEST(hostile_indices_in_the_prefix_are_refused) {
+    setup();
+    lba(30, 2, 0);
+    wr(ATA_REG_STATUS, 0x20); // a PIO read in flight
+    s_cp_len = s_cp_pos = 0;
+    ata_checkpoint_save(&s_ch, NULL);
+    uint8_t *saved = malloc(s_cp_len);
+    ASSERT_TRUE(saved != NULL);
+    memcpy(saved, s_cp, s_cp_len);
+    uint32_t big = ATA_BUF_SIZE + 4096u;
+    memcpy(s_cp + offsetof(ata_channel_t, buf_len), &big, sizeof big);
+    restore_fresh();
+    ASSERT_TRUE(s_cp_error);
+    ASSERT_EQ_INT(s_ch.xfer, ATA_XFER_NONE);
+    ASSERT_EQ_INT((int)s_ch.buf_len, 0);
+
+    memcpy(s_cp, saved, s_cp_len);
+    s_cp[offsetof(ata_channel_t, cur)] = 7;
+    restore_fresh();
+    ASSERT_TRUE(s_cp_error);
+    ASSERT_EQ_INT(s_ch.cur, 0);
+    s_cp_error = false;
+    free(saved);
+    teardown();
+}
+
 int main(void) {
     RUN(each_device_reads_back_its_own_signature);
     RUN(identify_device_describes_the_disk);
@@ -759,6 +787,7 @@ int main(void) {
     RUN(a_checkpoint_mid_read_resumes_the_stream);
     RUN(a_unit_keeps_the_disk_it_was_handed);
     RUN(a_hostile_atapi_response_length_drives_no_read);
+    RUN(hostile_indices_in_the_prefix_are_refused);
     free(s_cp);
     printf("All ata tests passed\n");
     return 0;
