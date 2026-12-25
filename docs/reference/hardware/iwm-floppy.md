@@ -242,15 +242,16 @@ state:
 
 - **RD output**: Goes to high impedance (floats to logic 1 via IWM internal
   pullup)
-- **DIRTN latch**: Retains last direction setting (not reset)
+- **DIRTN latch**: Set to zero (Sony specification §3.2.5)
+- **EJECT**: Set to zero (§3.2.8)
 - **MOTORON latch**: Preset to inactive (motor off, reads as 1)
 - **STEP latch**: Preset to inactive (not stepping, reads as 1)
 - **Eject mechanism**: Any in-progress eject continues; new ejects cannot start
 
 "Inactive states" means the drive defaults to a safe, non-operating condition:
 motor stopped, not stepping, ready to accept new commands when re-enabled. The
-direction latch is explicitly _not_ reset, preserving the last step direction
-for subsequent operations.
+direction latch is reset to zero too, so software sets the direction again after
+re-enabling the drive.
 
 The interface of the individual drive is **6 inputs** (`SEL`, `CA2`, `CA1`,
 `CA0`, `/ENBL`, `LSTRB`) and **one output** (`RD`). `/ENBL` must be low for any
@@ -291,7 +292,7 @@ ENABLE on → pulse **LSTRB on → off** (≥1 µs).
 | 0   | 0   | 1   | 0   | /STEP    | Set to 0 to step 1 track in current direction |
 | 0   | 1   | 0   | 0   | /MOTORON | Start motor                                   |
 | 1   | 1   | 0   | 0   | /MOTORON | Stop motor                                    |
-| –   | 1   | 1   | 0   | EJECT    | Eject disk                                    |
+| 1   | 1   | 1   | 0   | EJECT    | Eject disk (hold LSTRB high for 750 ms)       |
 
 - **Head settle:** Allow approximately **12–30 ms** for the head to settle after
   each step; if a **zone change** requires a new target RPM, permit up to **~150
@@ -357,18 +358,19 @@ ROM param bits:  ca1-ca0-sel-ca2
      bit 3        bit 2  bit 1  bit 0
 ```
 
-| ROM Param | Key (CA0+CA1\*2+CA2\*4+SEL\*8) | Function        |
-| --------- | ------------------------------ | --------------- |
-| `$00`     | 0                              | Direction low   |
-| `$01`     | 1                              | Direction high  |
-| `$02`     | 2                              | Disk in place   |
-| `$04`     | 4                              | Step            |
-| `$08`     | 8                              | Motor on        |
-| `$09`     | 9                              | Motor off       |
-| `$0A`     | 10                             | Track 0         |
-| `$0B`     | 11                             | Ready           |
-| `$0E`     | 14                             | Tachometer      |
-| `$0F`     | 15                             | Drive installed |
+| ROM Param | Lines set     | Key (CA0+CA1\*2+CA2\*4+SEL\*8) | Function                    |
+| --------- | ------------- | ------------------------------ | --------------------------- |
+| `$00`     | —             | 0                              | Direction low (DIRTN = 0)   |
+| `$01`     | CA2           | 4                              | Direction high (DIRTN = 1)  |
+| `$02`     | SEL           | 8                              | Disk in place (/CSTIN)      |
+| `$04`     | CA0           | 1                              | Step                        |
+| `$08`     | CA1           | 2                              | Motor on                    |
+| `$09`     | CA1, CA2      | 6                              | Motor off                   |
+| `$0A`     | CA1, SEL      | 10                             | Track 0 (/TK0)              |
+| `$0B`     | CA1, SEL, CA2 | 14                             | Ready (/READY)              |
+| `$0D`     | CA1, CA0, CA2 | 7                              | Drive installed (/DRVIN)    |
+| `$0E`     | CA1, CA0, SEL | 11                             | Tachometer (/TACH)          |
+| `$0F`     | all four      | 15                             | NEWINTF                     |
 
 ### Reading Drive Registers: AdrAndSense Routine
 
@@ -408,7 +410,7 @@ are selected by the combination of ENABLE, Q6, and Q7 lines.
 | on     | on  | on  | W      | **Data** (write track stream)         |
 | on     | on  | off | R      | **Status**                            |
 | on     | off | on  | R      | **Handshake**                         |
-| off    | on  | off | W      | **Mode**                              |
+| off    | on  | on  | W      | **Mode**                              |
 
 ### Mode Register
 
@@ -537,7 +539,7 @@ gap/sync overhead:
 │ Track N (e.g., 9320 bytes for tracks 0–15)                              │
 ├──────────┬──────────┬──────────┬─────┬──────────┬───────────────────────┤
 │ Sector 0 │ Gap/Sync │ Sector 6 │ ... │ Sector 5 │ Remaining Sync Fill   │
-│ (~731 B) │  (FFs)   │ (~731 B) │     │ (~731 B) │        (FFs)          │
+│ (~734 B) │  (FFs)   │ (~734 B) │     │ (~734 B) │        (FFs)          │
 └──────────┴──────────┴──────────┴─────┴──────────┴───────────────────────┘
 ```
 
@@ -665,7 +667,7 @@ structured as follows:
 | `D5 AA 96` | Address marks (identifies this as a header field) |
 | Track      | Encoded low 6 bits of track number                |
 | Sector     | Encoded sector number                             |
-| Side       | Encoded high 2 bits of track number and side bit  |
+| Side       | Encoded high-order bit of track number and side bit |
 | Format     | Encoded format specification                      |
 | Checksum   | XOR of Track, Sector, Side, and Format fields     |
 | `DE AA`    | Bit slip marks (identifies end of field)          |
@@ -780,8 +782,8 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
 4. **Find the matching sector N header; continue to next prologue `D5 AA AD`
    (data).**
 5. **Decode data field:** Convert the series of legal GCR bytes to 512 logical
-   bytes + 12 tag bytes; verify checksum; return the 512 bytes. (Exact 6&2
-   nibblization)
+   bytes + 12 tag bytes; verify checksum; return the 512 bytes. (the 3-into-4 grouping
+   described above)
 6. **Repeat** if multiple sectors requested; respect gaps/self-sync.
 
 ### Writing a Sector
@@ -793,7 +795,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
      gaps), do:
      - Wait Handshake **Ready for data** (bit7=1), then write byte via **Q7 on /
        write to Q6 on**.
-   - After the final byte, wait for **Underrun=0→1** transition to confirm shift
+   - After the final byte, wait for the **Underrun** bit (Handshake bit 6) to go **1→0** to confirm shift
      register emptied and writing stopped.
 
 > **Critical:** The IWM will silently drop a Data-register byte if you post it
@@ -815,7 +817,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
   connected); even-address writes "work" (UDS/LDS both active). If OS/app
   misbehaves, mirror real quirks.
 - **Single vs dual drive:** SELECT chooses internal vs external; Plus supports
-  two drives, 128K/512K effectively one due to PWM-speed logic.
+  two drives (the internal one and an external one).
 
 ---
 
@@ -841,7 +843,7 @@ offset (in hexadecimal) and the corresponding 8 codewords for that range.
   the posted byte; latch Underrun when shift-reg empties and Data is empty.
 - **Tach pulses:** Generate **60 pulses per revolution** accessible via TACH
   drive register (polled by ROM for speed control / calibration).
-- **PWM (128K/512K only):** If you plan to support **pre-Plus** ROMs, implement
+- **PWM speed control:** For drives that take their speed from `/PWM` (the 400K drive), implement
   the sound-buffer-LSB PWM mapping (ROM sums table-mapped values over windows to
   compute duty cycle; the speed bounds vs duty cycle are documented).
 - **ROM driver reliance:** Many protections depend on exact sector headers,
