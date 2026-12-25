@@ -231,7 +231,7 @@ shows black. Writing the monitor code programs AMIC's whole timing set: sync wid
 and the dot-clock selection/division (§1.3). The register is written with blank set during any
 mode change and with blank cleared to start the raster [3] `SonoraPrimaryInit.a` :938–1000.
 At boot, video is shut down by writing **$9F** — blank plus code $1F ("none") [3]
-`SizeMem.a` :1256 (but see §6 on the shipping-ROM literal). Monitor codes from the
+`SizeMem.a` :1256 (in the shipping ROM, the PowerPC hardware init at `$FFF035CC`). Monitor codes from the
 declaration-ROM per-mode parameter blocks ("Monitor code value") [3] `SonoraDeclVideo.r`
 (nodes 2845–2875), confirmed in the shipping ROM's vidParams blocks at $2F2750–$2F28C0 [4]:
 
@@ -278,8 +278,9 @@ source [1] Figure 2-2 p. 23 [3] `HardwarePrivateEqu.a` :1263–1298:
 | $50F26003 | `SonoraVIA2IFR` — device bank flags | `VIA2 IRQ, SCSI-B, FDC, 0, SCSI-A, SCSI-B DRQ, ANY SLOT, SCSI-A DRQ` |
 | $50F26013 | `SonoraVIA2IER` — device bank enables | same layout, with bit 7 = SET/CLR |
 
-SLT3 and the SCSI-B bits exist only on the 7100/8100 (labelled in *italics* in the Developer
-Note's figure, which covers the 7100/66 and 8100/80) [1] p. 23. The flag bits are active-low
+SLT3 exists only on the 7100/8100 and the SCSI-B bits only on the 8100, the one board with the
+fast SCSI bus (labelled in *italics* in the Developer Note's figure, which covers the 7100/66 and
+8100/80) [1] pp. 9, 23, 29. The flag bits are active-low
 and follow classic VIA semantics: a bit reads 0 when pending, and writing 1 to a bit clears
 (deasserts) it; the enable registers use the VIA IER SET/CLR form — bit 7 = 1 sets the
 enabled bits among the 1-bits written, bit 7 = 0 clears them [3] (*observed* in the driver
@@ -751,10 +752,8 @@ the ROM's, and differs from the Developer Note's Table 3-8 (§5).
 2. **CLUT phase semantics.** Whether an address-register write between data bytes resets
    the R/G/B byte phase, and what the data port does through an auto-increment past entry
    $FF, are not established by any observed access pattern [3].
-3. **The `$9F` disable literal** was not found as an immediate in the shipping ROM's 68k
-   code [4]; whether the shipping build of the boot shutdown loads the constant differently
-   or the blank-plus-$1F write happens on the PowerPC side is unresolved. The register
-   semantics are not in doubt.
+3. *(Closed.)* **The `$9F` disable literal** is written by the shipping ROM's hardware init
+   on the PowerPC side, at `$FFF035CC` ([amic.md](amic.md) §3.10).
 4. **Mode-register bits 6–5 and sense-register bits 7 and 3** are never touched by any
    known software; their behaviour is unobserved.
 5. **Sync-on-green gating.** Ariel's SYNC pin drives composite sync onto green [5]; whether

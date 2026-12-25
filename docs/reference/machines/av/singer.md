@@ -223,7 +223,7 @@ The dB ladder, identical in both directions (Table 3-2 for gain, Table 3-3 for a
 
 Analog reference levels: digital full-scale D/A output is 0.94 V RMS (typical) at 0 dB attenuation into
 100 kΩ or more, and the A/D clips at 1.44 V RMS (typical) at 0 dB gain [2] §4.5.3 p. 21. The developer
-note's panel numbers are the same ladder seen from outside the box: "Audio In — 8 Ω impedance, 2 V rms
+note's panel numbers are the same ladder seen from outside the box: "Audio In — 8 kΩ impedance, 2 V rms
 maximum, 22.5 dB gain available"; "Audio Line Out — 37 Ω impedance, 0.9 V rms maximum, attenuated
 −22.5 dB" [1] Table 2-15 p. 38. (The panel's 2 V rms maximum over the 1.44 V rms clipping level is the
 reason the gain ladder exists: line-level inputs are padded down, and the +22.5 dB of gain is for
