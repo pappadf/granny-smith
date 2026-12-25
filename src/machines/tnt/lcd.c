@@ -201,10 +201,10 @@ void tnt_lcd_line(const tnt_lcd_t *l, int line, char *out, size_t out_size) {
 }
 
 // ============================================================
-// machine.lcd — the object node
+// machine.board.pci_bridge[0].gc.lcd — the object node
 // ============================================================
 // `line` is a METHOD rather than an indexed child: a display line carries
-// exactly one value, so `machine.lcd.line(2)` says what `line[2].text`
+// exactly one value, so `machine.board.pci_bridge[0].gc.lcd.line(2)` says what `line[2].text`
 // would, without four child objects to own and tear down.
 
 static DEF_GETTER(lcd_attr_text) {

@@ -413,7 +413,7 @@ static DEF_GETTER(board_attr_doorbell) {
         }                                                                                                              \
     }
 
-// `machine.board.reset_button()` — the fail-safe red button on the logic
+// `machine.board.pci_bridge[0].gc.gbus.reset_button()` — the fail-safe red button on the logic
 // board.  Apple, Network Server Hardware Developer Notes, §2.7: "Parameter
 // RAM is a separate part of a Power Monitor IC, and this is where date, time,
 // and boot beep volume are stored.  The fail-safe red button on the logic
@@ -426,17 +426,17 @@ static DEF_METHOD(board_method_reset_button) {
     return val_bool(true);
 }
 
-// `machine.board.clear_nvram()` — pull the battery.  Deprecated: the same
+// `machine.board.pci_bridge[0].gc.gbus.clear_nvram()` — pull the battery.  Deprecated: the same
 // call as `machine.nvram.clear()`, which every TNT board has.
 static DEF_METHOD(board_method_clear_nvram) {
     tnt_nvram_clear(((tnt_gbus_t *)object_data(self))->gc);
     return val_bool(true);
 }
 
-static const member_t tnt_board_members[] = {
+static const member_t tnt_gbus_members[] = {
     {.kind = MK_ATTR,
      .name = "keyswitch",
-     .doc = "Front three-position keyswitch: locked | service | normal",
+     .doc = "Front three-position keyswitch: locked | service | unlocked (\"normal\" accepted)",
      .attr = {.type = VK_ENUM,
               .enum_values = keyswitch_names,
               .get = board_attr_keyswitch,
@@ -533,9 +533,9 @@ const class_desc_t tnt_gbus_class = {
     .build = &gbus_build,
     .life = &gbus_life,
     .name = "ans_gbus",
-    .doc = "The logic board's system registers: keyswitch, bus clock, NVRAM clear",
-    .members = tnt_board_members,
-    .n_members = sizeof(tnt_board_members) / sizeof(tnt_board_members[0]),
+    .doc = "The Network Server GBUS board registers: keyswitches, timebase enable, environmental faults",
+    .members = tnt_gbus_members,
+    .n_members = sizeof(tnt_gbus_members) / sizeof(tnt_gbus_members[0]),
 };
 
 // ============================================================

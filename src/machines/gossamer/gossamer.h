@@ -140,8 +140,8 @@ struct object;
 
 // === Per-model board descriptor =============================================
 typedef struct gossamer_board_desc {
-    // The board-identification halfword at $FF000004 (machine-
-    // halfword the boot program decodes): bit 15 = SWIM3 floppy (clear = PC MFDC),
+    // The board-identification halfword at $FF000004, which the boot
+    // program decodes: bit 15 = SWIM3 floppy (clear = PC MFDC),
     // bit 14 clear = burst-capable ROM, bits 13-8 = PCI PRSNT# pairs (all
     // ones when the slots are empty), bits 7-5 = processor-module ID (the
     // index into the boot program's L2CR table), bit 4 = 1 unless an

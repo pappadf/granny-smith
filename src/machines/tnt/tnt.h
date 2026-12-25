@@ -192,8 +192,6 @@ typedef struct tnt_board_desc {
     // — 512 KB on the 500, 1 MB on the 700 (ibid., §6).  Reported through
     // Hammerhead +$E0.
     uint32_t l2_kb;
-    // TwoSuppliesH — Board Register 1 bit 15, the redundant-PSU report and
-    // the one register-level difference between a 700 and a 500 (§5.6).
 
     // Chaos (343S1155), the display-bus bridge at $F0000000 that Control
     // sits behind; every board but the 7200's.
@@ -390,9 +388,10 @@ typedef struct tnt_gc {
     // Interrupt controller (little-endian bit numbering, bit 0 = LSB):
     // Events edge-latches source rising edges, Levels is the live source
     // picture.  Two clear modes (grand_central.c): mode 0 (power-on) has
-    // the CPU line follow ((events | levels) & mask); a Clear write with
-    // bit 31 — the NanoKernel's ifMode1Clear acknowledge — selects mode 1,
-    // where the line follows (levels & mask) alone.
+    // the CPU line follow (events & mask); a Clear write with bit 31 — the
+    // NanoKernel's ifMode1Clear acknowledge — selects mode 1, where the line
+    // follows (latch & mask), the latch set by any change of an enabled
+    // source.
     uint32_t int_events;
     uint32_t int_mask;
     uint32_t int_levels; // live source levels (mirror of the source state)
