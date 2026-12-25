@@ -26,8 +26,9 @@ for `src/codec/`.
    source directories.
 
 `src/platform/` and `src/peeler/` are future candidates for the same
-treatment (`platform/`, `peeler/` here) — their docs currently live in
-`guide/web.md` and `guide/peeler.md`.
+treatment (`platform/`, `peeler/` here). Their docs currently live in
+`guide/web.md` and `guide/peeler.md`; peeler also carries its format
+specifications beside the code, in `src/peeler/docs/`.
 
 ## Exceptions
 

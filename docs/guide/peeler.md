@@ -16,7 +16,7 @@ formats:
 | `hqx` | wrapper | BinHex 4.0 (CRC-checked, both forks) |
 | `bin` | wrapper | MacBinary I/II/III (both forks) |
 | `gz`  | wrapper | gzip (multi-member; BGZF is indexed for random access) |
-| `sit` | archive | StuffIt 1.x–5.x (methods 0, 1, 2, 3, 5, 13, 15) |
+| `sit` | archive | StuffIt 1.x–5.x (methods 0, 1, 2, 3, 13, 15) |
 | `cpt` | archive | Compact Pro |
 | `zip` | archive | Zip (stored and deflate; Zip64; data descriptors; self-extracting prefixes; `__MACOSX/` AppleDouble folded back into resource forks and Finder info) |
 | `tar` | archive | tar (ustar, GNU long names, pax `path`/`size`, base-256 sizes, hard links; macOS `._` AppleDouble folded back; every member a view) |
@@ -92,7 +92,7 @@ peel_source_release(src);
   and the fork's source earns its true size with one decoding pass; the
   sink is then created with `PEEL_SIZE_UNKNOWN`.
 - **Buffer API** — `peel()`, `peel_path()` and the per-format
-  `peel_hqx`/`peel_bin`/`peel_sit`/`peel_cpt`/`peel_zip`/`peel_gz`
+  `peel_hqx`/`peel_bin`/`peel_sit`/`peel_cpt`/`peel_zip`/`peel_gz`/`peel_tar`
   remain, as sugar over the structure-first API, for callers that want
   every file decoded into memory at once.
 
