@@ -72,13 +72,6 @@ DENY = [(label, re.compile(r"(?<![A-Za-z0-9-])" + pat + r"(?![A-Za-z0-9-])", re.
 # what makes the lint fail on NEW violations without failing on the old
 # ones.  None of these may grow.
 BASELINE = {
-    ("docs/internals/core/peripherals/mouse_control.md", "MAME"): 2,
-    ("docs/internals/core/peripherals/mouse_control.md", "Basilisk"): 5,
-    ("docs/internals/core/peripherals/mouse_control.md", "SheepShaver"): 2,
-    ("docs/internals/core/peripherals/mouse_control.md", "Mini vMac"): 3,
-    ("docs/internals/core/peripherals/mouse_control.md", "QEMU"): 1,
-    ("docs/internals/core/peripherals/mouse_control.md", "PCE"): 1,
-    ("docs/internals/core/peripherals/mouse_control.md", "other emulator"): 2,
     ("docs/reference/machines/glue/se30.md", "MAME"): 1,
     ("docs/reference/machines/lisa/pram.md", "other emulator"): 1,
     # Rule 3 (Apple-source pointers), as found when the rule was added.  The
