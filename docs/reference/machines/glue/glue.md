@@ -756,9 +756,10 @@ pp. 134, 138. VIA2's T1, free-running with PB7 output, is the 60.15 Hz source: "
 timer T1 to send the 60.15 Hz interrupt request to VIA1 once every 16.63 ms" [1] p. 174, and the boot ROM
 loads the latch with $196E (6510 decimal) in T1 free-run mode, sets DDRB bits 7–6, and arms VIA1's CA1
 path (*observed* [4]: the T1 latch write pair at $4080074C writes T1C-L = $6E, T1C-H = $19; the enable
-sequence at $4080014E writes $02 to VIA2 IER). The count rate implied by 16.63 ms against 6510 is about
-391.68 kHz — one half of the E clock — which is consistent with a VIA counting at Φ2 fed at half the E
-rate, but no document states the VIA's Φ2 on these boards (§7.5). This chain is what holds the VBL at exactly 60.15 Hz — a rate that "must be maintained for software
+sequence at $4080014E writes $02 to VIA2 IER). In free-run mode the 6522 inverts PB7 at each
+time-out and a time-out takes N + 2 counts, so one full PB7 cycle — one falling edge on VIA1 CA1 — is
+2 × 6512 counts; at the E clock's 783.36 kHz that is 16.626 ms, 60.147 Hz — the documented period, with
+the VIA counting at the full E rate. This chain is what holds the VBL at exactly 60.15 Hz — a rate that "must be maintained for software
  timing compatibility" on machines whose displays scan at other frequencies [3] p. 60 — so the
 VIA2-T1 → PB7 → VIA1-CA1 wiring is load-bearing, software-visible behavior, not an internal detail.
 
@@ -871,9 +872,7 @@ outside this family.
    decode. The frame-buffer address the system computes settles it: under the $0178 ROM the Slot Manager gives the video
    sResource (`MinorBaseOS` 0) the base $FEE00000 in 24-bit mode and $FE000000 in 32-bit mode, and `ScrnBase`
    follows (*observed* [4]).
-5. **The 60.15 Hz arithmetic.** The observed T1 latch $196E (6510) against the documented 16.63 ms period
-   implies the VIA counts at about 391.68 kHz — E/2 — which no document states. The VIA's Φ2 frequency on
-   these boards needs a datasheet-plus-schematic confirmation.
+5. *(Closed.)* **The 60.15 Hz arithmetic**: 2 × (6510 + 2) counts at the full E rate is 16.626 ms (§5.6).
 6. **VIA2's timers.** [3] p. 59 says the VIA2 timers "are not used" — yet the boot ROM runs VIA2 T1 as the
    60.15 Hz source [1] p. 174, [4] and the factory diagnostics test VIA2 T2 [5]. The Overview statement
    presumably describes the later ASIC machines; confirm it is not also true of some II-family board
