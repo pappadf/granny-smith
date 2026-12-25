@@ -14,6 +14,7 @@
 #include "log.h"
 #include "machine_checkpoint.h" // machine_indexed_put, the indexed collections
 #include "machine_profile.h" // machine_object
+#include "memory.h" // g_uncached_read_cycles
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -460,6 +461,9 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     s_running = true;
 #endif
     s_failed = NULL;
+    // Process-global prices a machine's board may set while it is built
+    // start from nothing, so none carries over from an earlier machine
+    g_uncached_read_cycles = 0;
     // The root step: the machine node exists.  A family root keeps no state:
     // its children and its connect
     GS_ASSERTF(!family->construct && !family->destroy, "build: a family root keeps no state");

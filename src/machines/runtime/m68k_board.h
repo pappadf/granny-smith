@@ -157,7 +157,7 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
 // the boot ROMs size a bank by parking it on a window boundary and finding
 // where its image repeats.  `span` (0: none) caps every bank's decode at the
 // controller's reach.
-void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
+void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
                           m68k_board_ram_t *ram, struct mmu_state *mmu);
 
 struct nubus_slot_decl;

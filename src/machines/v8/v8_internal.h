@@ -129,10 +129,6 @@ typedef struct v8_chip_ops {
 extern const v8_chip_ops_t v8_chip_ops;
 extern const v8_chip_ops_t sonora_chip_ops; // sonora.c
 
-// The machine's board (machine.board), for what is handed the machine -- the
-// I/O island's row callbacks; NULL before it is built.
-v8_state_t *v8_board_of(config_t *cfg);
-
 static inline const v8_board_t *v8_board(config_t *cfg) {
     return (const v8_board_t *)cfg->machine->board;
 }

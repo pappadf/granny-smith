@@ -143,7 +143,7 @@ static void mcu_map_ram(quadra040_t *q) {
     for (int b = 0; b < ORWELL_MAX_BANKS; b++)
         banks[b] =
             (m68k_board_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, st->bank_image_off[b]};
-    m68k_board_map_banks(q->cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(q->cfg->cpu));
+    m68k_board_map_banks(banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(q->cfg->cpu));
 }
 
 // Recompute bank starts from the staged config register and re-map.  Called

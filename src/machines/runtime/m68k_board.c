@@ -101,7 +101,6 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
                           .via2 = machine_built_child(cfg, machine, "via2"),
                           .scc = machine_built_child(cfg, machine, "serial"),
                           .rtc = machine_built_child(cfg, machine, "rtc")};
-    g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
 }
 
 // Connect one VIA's ports, shift register and interrupt as the wiring says:
@@ -178,9 +177,8 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
         mmu_invalidate_tlb(mmu);
 }
 
-void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
+void m68k_board_map_banks(const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
                           m68k_board_ram_t *ram, struct mmu_state *mmu) {
-    (void)cfg;
     m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
     int n = 0;
     for (int b = 0; b < count && n < M68K_BOARD_RAM_WINDOWS; b++) {

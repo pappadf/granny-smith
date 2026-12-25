@@ -79,9 +79,6 @@ static void v8_ariel_dev_write(void *dev, uint32_t off, uint8_t value) {
     v8_ariel_write((v8_state_t *)dev, off, value);
 }
 
-v8_state_t *v8_board_of(config_t *cfg) {
-    return machine_built_child(cfg, machine_object(), "board");
-}
 static const memory_interface_t v8_ariel_iface = {
     .read_uint8 = v8_ariel_dev_read,
     .write_uint8 = v8_ariel_dev_write,
@@ -98,6 +95,7 @@ static void v8_io_bind(v8_state_t *st) {
     config_t *cfg = st->cfg;
     board_io_t *io = &st->io;
     m68k_board_io_install(io, cfg, &v8_ops(cfg)->desc);
+    board_io_set_owner(io, st); // Sonora's handler rows' context
     io->window_base = V8_ISLAND_BASE; // the island is mapped here, not at the ROM space's end
     board_io_bind_port(io, BOARD_DEV_VIA1, st->core.via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC, st->core.scc, &scc_reg_port);

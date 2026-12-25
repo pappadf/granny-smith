@@ -62,17 +62,17 @@ LOG_USE_CLASS(v8_board);
 
 // $50F26004-$50F2600F: the registers Sonora adds after the RBV-style ones
 // (VRAM size, CPU speed, the Ardbeg's power register): plain latches.
-// The island's handler rows are handed the machine: each finds the board.
-static uint8_t sonora_misc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+// The island's handler rows are owner rows: their context is the board.
+static uint8_t sonora_misc_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     return st->sonora.misc[win_off % sizeof st->sonora.misc];
 }
 
-static void sonora_misc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void sonora_misc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
     LOG(4, "Sonora register $%02X = $%02X", (unsigned)(4 + win_off), value);
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     st->sonora.misc[win_off % sizeof st->sonora.misc] = value;
 }
 
@@ -82,9 +82,9 @@ static uint8_t sonora_sense_lines(v8_state_t *st) {
 }
 
 // $50F28000-: the video control registers.
-static uint8_t sonora_vctl_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t sonora_vctl_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     switch (win_off) {
     case 0:
         return st->sonora.vd_mode;
@@ -97,9 +97,9 @@ static uint8_t sonora_vctl_read(config_t *cfg, uint32_t win_off, uint32_t addr) 
     }
 }
 
-static void sonora_vctl_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void sonora_vctl_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    v8_state_t *st = v8_board_of(cfg);
+    v8_state_t *st = owner;
     switch (win_off) {
     case 0:
         LOG(4, "Sonora video mode = $%02X", value);
@@ -141,9 +141,11 @@ const board_io_range_t sonora_io_ranges_tbl[] = {
     MDU_IO_ROW_ASC,
     MDU_IO_ROW_SWIM("swim2"),
     MDU_IO_ROW_VDAC("ariel"),
-    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_misc_read, sonora_misc_write, "sonora_regs"},
+    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_regs", .read_at = sonora_misc_read,
+      .write_at = sonora_misc_write},
     MDU_IO_ROW_RBV("sonora_via2"),
-    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_vctl_read, sonora_vctl_write, "sonora_video"},
+    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_video", .read_at = sonora_vctl_read,
+      .write_at = sonora_vctl_write},
     {0}, // sentinel
 };
 

@@ -225,8 +225,7 @@ static void memc_map_ram(quadra040_t *q) {
         uint32_t start = b < ops->max_banks ? ops->bank_start(st, b) : 0;
         banks[b] = (m68k_board_bank_t){start, st->bank_size[b], st->bank_image_off[b]};
     }
-    m68k_board_map_banks(q->cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram,
-                         cpu_mmu(q->cfg->cpu));
+    m68k_board_map_banks(banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, cpu_mmu(q->cfg->cpu));
 }
 
 // The register file's power-up state: zero, then the chip's bank placement,
