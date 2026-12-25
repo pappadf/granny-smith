@@ -343,6 +343,22 @@ TEST(test_demotion) {
     predecode_set_enabled(false);
 }
 
+// A page that was never demoted gets a block however far the lookup clock
+// has run: past 2^31 lookups a 32-bit wrapping compare against the zero
+// stamp read every fresh page as "held".
+TEST(test_lookup_clock_past_2_31) {
+    predecode_set_enabled(true);
+    predecode_reset();
+    emit(0x7000, 2, 0x7000, 0x60FE); // MOVEQ #0,D0; BRA.S self
+    g_pd_stats.lookups = 0x80000001ull;
+    uint64_t held = g_pd_stats.lookup_held;
+    ASSERT_TRUE(block_of(0x7000 >> MEM_PAGE_SHIFT) != NULL);
+    ASSERT_EQ_INT((int)held, (int)g_pd_stats.lookup_held);
+    g_pd_stats.lookups = 0xFFFFFFF0ull;
+    ASSERT_TRUE(block_of(0x9000 >> MEM_PAGE_SHIFT) != NULL);
+    predecode_set_enabled(false);
+}
+
 // A one-word instruction in a page's last slot falls through to the next
 // page: the sentinel entry past the last slot hands over to the next block
 // (an entry decoded there would index the raw shadow out of bounds).
@@ -437,6 +453,7 @@ int main(void) {
     RUN(test_logpoint_page);
     RUN(test_eviction);
     RUN(test_demotion);
+    RUN(test_lookup_clock_past_2_31);
     RUN(test_page_end);
     RUN(test_generation_reset);
     test_harness_destroy(CTX);
