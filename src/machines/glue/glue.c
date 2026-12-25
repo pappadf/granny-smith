@@ -222,7 +222,7 @@ static const class_desc_t glue_board_class = {
 static void glue_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const glue_board_t *board = (const glue_board_t *)p->profile->board;
-    m68k_board_core_children_vias(e, p, board->desc, M68K_CORE_VIA2, &board->straps);
+    m68k_board_core_children_vias(e, p, board->desc, M68K_CORE_VIA2 | M68K_CORE_SCC_PCLK_3672, &board->straps);
     object_emit_child(e, "board", &glue_board_class, &p->profile);
     object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
     // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.

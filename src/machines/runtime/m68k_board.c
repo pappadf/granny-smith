@@ -71,8 +71,11 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
     rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
     mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
     object_emit_child(e, "rtc", &rtc_class, &rtc);
-    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac
-    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
+    // The SCC's clocks: RTxC is 3.672 MHz on every 68k Mac, and so is PCLK
+    // before the IIci; from the IIci on PCLK is C8M, 7.8336 MHz (Guide 2e,
+    // ch. 3 and the Figure 10-5 footnote)
+    uint32_t pclk = (flags & M68K_CORE_SCC_PCLK_3672) ? MAC_SCC_CLOCK_HZ : 7833600;
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = pclk, .rtxc_hz = MAC_SCC_CLOCK_HZ});
     // The VIA clock is derived from the CPU's, never a literal divisor
     const m68k_core_vias_t none = {0};
     if (!vias)

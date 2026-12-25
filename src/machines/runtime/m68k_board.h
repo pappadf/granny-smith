@@ -31,10 +31,15 @@ struct m68k_board_desc;
 
 // --- The core every 68k board has, built by the engine (machine_build.h) --
 
+// The 3.672 MHz clock the PALs, the BBU and the GLUE generate for the SCC:
+// its RTxC on every 68k Mac, and its PCLK before the IIci.
+#define MAC_SCC_CLOCK_HZ 3672000u
+
 // What a board's core has beyond the objects every 68k board has.
 enum {
     M68K_CORE_VIA2 = 1 << 0, // a second VIA (the GLUE boards); the others have a chip in its place
     M68K_CORE_NO_IRQ_ROUTER = 1 << 1, // the chipset routes the interrupts and holds their state (the IIfx's OSS)
+    M68K_CORE_SCC_PCLK_3672 = 1 << 2, // the SCC's PCLK is 3.672 MHz (the boards before the IIci), not 7.8336 MHz
 };
 
 // The objects every 68k board has, emitted in the order the core and the
