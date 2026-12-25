@@ -783,9 +783,7 @@ static void lp_release(void) {
 // the user fields expanded now.  `span`/`parent` as log_event_emitv; returns
 // the span of a call's begin.  The templates may edit the logpoint list, so
 // everything is copied out of `lp` first.
-static uint32_t lp_emit(logpoint_t *lp, int access, uint32_t addr, uint32_t value, unsigned size, uint32_t span,
-                        int kind_override) {
-    (void)kind_override;
+static uint32_t lp_emit(logpoint_t *lp, int access, uint32_t addr, uint32_t value, unsigned size, uint32_t span) {
     lp_hold(); // the templates may delete lp: its event and object outlive this record
     log_event_t *ev = access == LP_ACCESS_RETURN ? lp->end_event : lp->event;
     struct object *src = lp->entry_object;
@@ -849,7 +847,7 @@ static void lp_check_returns(debug_t *debug, uint32_t pc) {
             lp->n_calls = i;
             if (lp->event && lp->level <= log_gate_logpoint.level) {
                 int id = lp->id;
-                lp_emit(lp, LP_ACCESS_RETURN, pc, 0, 0, span, 0);
+                lp_emit(lp, LP_ACCESS_RETURN, pc, 0, 0, span);
                 // The templates may edit the list: recount from the start
                 if (!lp_list_by_id(debug->logpoints, id, DP_ANY)) {
                     lp_release();
@@ -1215,7 +1213,7 @@ static void debug_memory_logpoint_hook(uint32_t addr, unsigned size, uint32_t va
         if (!lp_record_on(lp))
             continue;
         int id = lp->id;
-        lp_emit(lp, is_write ? LP_ACCESS_WRITE : LP_ACCESS_READ, addr, value, size, 0, 0);
+        lp_emit(lp, is_write ? LP_ACCESS_WRITE : LP_ACCESS_READ, addr, value, size, 0);
         // The templates may edit the logpoint list: re-find this entry
         lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
         if (!lp)
@@ -1453,7 +1451,7 @@ int debug_break_and_trace(void) {
             if (!lp_record_on(lp))
                 continue;
             int id = lp->id;
-            uint32_t span = lp_emit(lp, LP_ACCESS_EXEC, current_pc, 0, 0, 0, 0);
+            uint32_t span = lp_emit(lp, LP_ACCESS_EXEC, current_pc, 0, 0, 0);
             // The templates may edit the list: re-find this entry
             lp = lp_list_by_id(debug->logpoints, id, DP_ANY);
             if (!lp)
@@ -2545,6 +2543,8 @@ void unimplemented_fail(const char *file, int line, const char *func, const char
 
 // --- breakpoint entry class -------------------------------------------------
 
+// The entry object's breakpoint.  Never NULL: an entry object is deleted
+// together with its record (free_breakpoint), so a live one always has it.
 static breakpoint_t *bp_from(struct object *self) {
     return (breakpoint_t *)object_data(self);
 }
@@ -2566,8 +2566,6 @@ _Static_assert(ADDR_SPACE_LOGICAL == 0 && ADDR_SPACE_PHYSICAL == 1 && DEBUG_SPAC
 
 static DEF_GETTER(bp_attr_addr) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     value_t v = val_uint(4, bp->addr);
     v.flags |= VFLAG_HEX;
     return v;
@@ -2575,25 +2573,17 @@ static DEF_GETTER(bp_attr_addr) {
 
 static DEF_GETTER(bp_attr_space) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_enum((int)bp->space, debug_space_values, DEBUG_SPACE_COUNT);
 }
 
 static DEF_GETTER(bp_attr_condition) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     const char *c = bp->condition;
     return val_str(c ? c : "");
 }
 
 static DEF_SETTER(bp_attr_condition_set) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp) {
-        value_free(&in);
-        return val_err("breakpoint detached");
-    }
     // Empty string clears the condition; one that does not parse is refused
     // and the old one stays.
     if (in.s && *in.s) {
@@ -2611,18 +2601,12 @@ static DEF_SETTER(bp_attr_condition_set) {
 // Read `enabled`.
 static DEF_GETTER(bp_attr_enabled) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_bool(!bp->disabled);
 }
 
 // Write `enabled`: false keeps the breakpoint but stops it firing.
 static DEF_SETTER(bp_attr_enabled_set) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp) {
-        value_free(&in);
-        return val_err("breakpoint detached");
-    }
     bp->disabled = !val_as_bool(&in);
     value_free(&in);
     return val_none();
@@ -2630,15 +2614,11 @@ static DEF_SETTER(bp_attr_enabled_set) {
 
 static DEF_GETTER(bp_attr_hit_count) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_uint(4, bp->hit_count);
 }
 
 static DEF_GETTER(bp_attr_id) {
     breakpoint_t *bp = bp_from(self);
-    if (!bp)
-        return val_err("breakpoint detached");
     return val_int(bp->id);
 }
 
@@ -2703,22 +2683,19 @@ static struct object *make_breakpoint_object(breakpoint_t *bp) {
 
 // --- logpoint entry class ---------------------------------------------------
 
+// The entry object's logpoint or watchpoint; never NULL (see bp_from)
 static logpoint_t *lp_from(struct object *self) {
     return (logpoint_t *)object_data(self);
 }
 
 static DEF_GETTER(lpe_attr_addr) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     value_t v = val_uint(4, lp->addr);
     v.flags |= VFLAG_HEX;
     return v;
 }
 static DEF_GETTER(lpe_attr_end_addr) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     value_t v = val_uint(4, lp->end_addr);
     v.flags |= VFLAG_HEX;
     return v;
@@ -2756,8 +2733,6 @@ static value_t parse_access_range(const char *who, const value_t *addr_v, const 
 
 static DEF_GETTER(lpe_attr_kind) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     // Indexed by enum logpoint_kind; an out-of-range kind is reported as
     // an error rather than shown as one of the known kinds.
     int idx = lp->kind;
@@ -2770,40 +2745,28 @@ static const char *const lp_kind_values[4];
 // The record kind (kind=): instant, state or counter
 static DEF_GETTER(lpe_attr_record_kind) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     int idx = lp->ev_kind == LOG_STATE ? 1 : lp->ev_kind == LOG_COUNTER ? 2 : 0;
     return val_enum(idx, lp_kind_values, 3);
 }
 static DEF_GETTER(lpe_attr_level) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_int(lp->level);
 }
 static DEF_GETTER(lpe_attr_name) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_str(lp->name ? lp->name : "logpoint");
 }
 static DEF_GETTER(lpe_attr_message) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     const char *s = lp->message;
     return val_str(s ? s : "");
 }
 static DEF_GETTER(lpe_attr_hit_count) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_uint(4, lp->hit_count);
 }
 static DEF_GETTER(lpe_attr_id) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("logpoint detached");
     return val_int(lp->id);
 }
 static DEF_METHOD(lpe_method_remove) {
@@ -2883,23 +2846,15 @@ static struct object *make_logpoint_object(logpoint_t *lp) {
 
 static DEF_GETTER(wpe_attr_space) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("watchpoint detached");
     return val_enum((int)lp->space, debug_space_values, DEBUG_SPACE_COUNT);
 }
 static DEF_GETTER(wpe_attr_enabled) {
     logpoint_t *lp = lp_from(self);
-    if (!lp)
-        return val_err("watchpoint detached");
     return val_bool(!lp->disabled);
 }
 // Write `enabled`: false keeps the watchpoint but stops it firing.
 static DEF_SETTER(wpe_attr_enabled_set) {
     logpoint_t *lp = lp_from(self);
-    if (!lp) {
-        value_free(&in);
-        return val_err("watchpoint detached");
-    }
     lp->disabled = !val_as_bool(&in);
     value_free(&in);
     return val_none();

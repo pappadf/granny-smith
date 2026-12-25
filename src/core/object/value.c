@@ -265,10 +265,6 @@ void value_free(value_t *v) {
     v->flags = 0;
 }
 
-void value_free_ptr(value_t *v) {
-    value_free(v);
-}
-
 value_t value_dup(const value_t *v) {
     if (!v)
         return val_none();

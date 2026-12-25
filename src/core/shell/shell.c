@@ -13,11 +13,9 @@
 #include "alias.h"
 #include "cmd_complete.h"
 #include "commands.h"
-#include "cpu.h"
 #include "debug.h"
 #include "gs_lua.h"
 #include "log.h"
-#include "log_context.h"
 #include "meta.h"
 #include "object.h"
 #include "parse.h"
@@ -25,22 +23,16 @@
 #include "system.h"
 #include "usage.h"
 #include "value.h"
-#include "vfs.h"
 #include "job/job.h"
 
 #include <inttypes.h>
 
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/stat.h>
 #include <sys/types.h>
-#include <unistd.h>
 
 // Makes shell_init idempotent.  Read and written only by shell_init, on the
 // emulator thread (core_init), so a plain flag.
@@ -304,8 +296,7 @@ static void format_value_print(const value_t *v) {
 // `value_begin` before it and a `value` after it carrying the value as
 // tagged JSON, so a console can render the text between them as one
 // structured entry.  The text itself does not change.
-static void print_value_here(void *p) {
-    const value_t *v = (const value_t *)p;
+void shell_print_value(const value_t *v) {
     bool annotate = v && v->kind != VK_NONE && v->kind != VK_ERROR;
     if (annotate)
         annotate = job_annotate("value_begin", NULL, NULL, NULL);
@@ -322,10 +313,6 @@ static void print_value_here(void *p) {
     job_annotate("value", &full, &reduced, NULL);
     value_free(&full);
     value_free(&reduced);
-}
-
-void shell_print_value(const value_t *v) {
-    print_value_here((void *)v);
 }
 
 // Compose the current shell prompt.  Short and state-aware:

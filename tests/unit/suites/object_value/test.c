@@ -260,19 +260,6 @@ TEST(test_map_copy) {
     value_free(&cpy);
 }
 
-// Cleanup attribute (VALUE_AUTO) frees on scope exit.
-TEST(test_value_auto_cleanup) {
-    bool ran = true;
-    {
-        VALUE_AUTO v = val_str("scoped");
-        (void)v;
-        ran = (v.kind == VK_STRING);
-    }
-    ASSERT_TRUE(ran);
-    // No leak — confirmed by valgrind in CI; here we just verify the
-    // attribute is accepted by the compiler.
-}
-
 // === One boolean vocabulary ================================================
 //
 // There were two coercion tables that disagreed on case: validate_slot's was
@@ -401,7 +388,6 @@ int main(void) {
     RUN(test_map_builder);
     RUN(test_map_nested_free);
     RUN(test_map_copy);
-    RUN(test_value_auto_cleanup);
     RUN(test_parse_bool_vocabulary);
     RUN(test_parse_bool_is_case_sensitive_and_rejects_junk);
     RUN(test_bytes_invariant_holds);

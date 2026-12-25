@@ -329,10 +329,6 @@ const char *log_site_file(const log_site_t *site);
 
 // === Site macros ================================================================
 
-#ifndef LOG_COMPILE_MIN_LEVEL
-#define LOG_COMPILE_MIN_LEVEL 0
-#endif
-
 // The one compare: `level` against the gate
 #define LOG_GATE_ON(g_, l_) (__builtin_expect((l_) <= (g_)->level, 0))
 

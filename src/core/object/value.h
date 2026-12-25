@@ -176,14 +176,6 @@ void value_free(value_t *v);
 // payloads (VK_STRING, VK_BYTES, VK_LIST, VK_MAP, VK_ERROR).
 value_t value_dup(const value_t *v);
 
-// GCC/Clang cleanup attribute helper, used as:
-//   VALUE_AUTO x = something();
-// to release on scope exit including error paths. Deliberately unguarded:
-// the project builds only with GCC and Clang (Emscripten is Clang), the
-// same requirement the GNU `, ##__VA_ARGS__` in the LOG/assert macros has.
-#define VALUE_AUTO __attribute__((cleanup(value_free_ptr))) value_t
-void value_free_ptr(value_t *v); // wrapper compatible with cleanup attribute
-
 // === Accessors ===============================================================
 
 // Coerce to u64. For numeric kinds this is the natural conversion; for

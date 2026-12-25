@@ -14,29 +14,14 @@
 #include "shell.h"
 #include "value.h"
 
-#include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Default number of hits reported before "... (N more, use 'find … all')".
-#define FIND_DEFAULT_LIMIT 16
-
 // Cap on pattern length; protects against absurd inputs and bounds the scan buffer.
 #define FIND_MAX_PATTERN_LEN 256
-
-// Parse one hex byte token (exactly two hex digits); returns true on success.
-static bool parse_hex_byte(const char *tok, uint8_t *byte_out) {
-    if (!tok || !tok[0] || !tok[1] || tok[2] != '\0')
-        return false;
-    int hi = hex_digit(tok[0]), lo = hex_digit(tok[1]);
-    if (hi < 0 || lo < 0)
-        return false;
-    *byte_out = (uint8_t)((hi << 4) | lo);
-    return true;
-}
 
 // === Object-model class descriptor =========================================
 //
@@ -162,17 +147,14 @@ static DEF_METHOD(find_method_bytes) {
             p++;
         if (!*p)
             break;
-        char tok[3] = {0};
-        if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]))
+        // Exactly two hex digits, then a separator or the end
+        int hi = hex_digit(p[0]), lo = hi < 0 ? -1 : hex_digit(p[1]);
+        if (hi < 0 || lo < 0)
             return val_err("debug.find.bytes: expected 2-digit hex tokens (e.g. \"4E B9\")");
-        tok[0] = p[0];
-        tok[1] = p[1];
         p += 2;
         if (*p && *p != ' ' && *p != '\t')
             return val_err("debug.find.bytes: expected 2-digit hex tokens (e.g. \"4E B9\")");
-        uint8_t b;
-        if (!parse_hex_byte(tok, &b))
-            return val_err("debug.find.bytes: bad hex byte '%s'", tok);
+        uint8_t b = (uint8_t)((hi << 4) | lo);
         if (plen >= FIND_MAX_PATTERN_LEN)
             return val_err("debug.find.bytes: pattern too long (max %d)", FIND_MAX_PATTERN_LEN);
         pattern[plen++] = b;
