@@ -283,7 +283,7 @@ static const arg_decl_t log_set_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL,
      .doc = "An object path: every class with a gate under it, now"},
     {.name = "level",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_POLY,
      .doc = "Verbosity (0 errors only; 1 warnings; 2 state; 3 per transaction; 4+ detail), or \"inherit\""},
     {.name = "stdout", .kind = VK_BOOL, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Print to the console"},

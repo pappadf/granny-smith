@@ -333,9 +333,11 @@ static value_t describe_member(struct object *insp, const member_t *mb, bool val
     switch (mb->kind) {
     case MK_ATTR:
         val_map_put(b, "readonly", val_bool(member_is_readonly(mb)));
-        val_map_put(
-            b, "type",
-            meta_type_descriptor(mb->attr.type, mb->attr.width, mb->attr.presentation_flags, mb->attr.enum_values));
+        val_map_put(b, "type",
+                    // An attribute typed VK_NONE takes any kind (rtc.time): say "any",
+                    // not "none" (which reads as "takes nothing")
+                    meta_type_descriptor(mb->attr.type == VK_NONE ? VK_ANY : mb->attr.type, mb->attr.width,
+                                         mb->attr.presentation_flags, mb->attr.enum_values));
         if (values)
             val_map_put(b, "value", node_get((node_t){.obj = insp, .member = mb, .index = -1}));
         break;

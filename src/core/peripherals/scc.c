@@ -2299,7 +2299,7 @@ static DEF_METHOD(scc_ch_method_sent) {
 
 static const arg_decl_t scc_ch_receive_args[] = {
     {.name = "data",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_POLY,
      .doc = "String to deliver, or a single byte value"},
 };

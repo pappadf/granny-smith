@@ -289,9 +289,9 @@ static const arg_decl_t keyboard_type_args[] = {
 };
 
 static const arg_decl_t keyboard_press_args[] = {
-    // VK_NONE: body accepts either a name string or a numeric ADB keycode.
+    // VK_ANY: body accepts either a name string or a numeric ADB keycode.
     {.name = "key",
-     .kind = VK_NONE,
+     .kind = VK_ANY,
      .validation_flags = OBJ_ARG_POLY,
      .doc = "Key name (\"return\"/\"esc\"/\"a\"/...) or ADB keycode int"},
 };

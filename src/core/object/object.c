@@ -907,6 +907,14 @@ status_t object_validate_class(const class_desc_t *cls, char *err_buf, size_t er
                                  p->name ? p->name : "?");
                     return STATUS_E_INVAL;
                 }
+                // "Any kind" is VK_ANY; VK_NONE on an argument slot reads as
+                // "takes nothing" to every client (meta.members, help)
+                if (p->kind == VK_NONE) {
+                    if (err_buf && err_size)
+                        snprintf(err_buf, err_size, "%s.%s: arg '%s' is VK_NONE (use VK_ANY for any kind)", cls->name,
+                                 m->name, p->name ? p->name : "?");
+                    return STATUS_E_INVAL;
+                }
                 if (p->default_value && !is_opt) {
                     if (err_buf && err_size)
                         snprintf(err_buf, err_size, "%s.%s: arg '%s' has default but is not optional", cls->name,
@@ -1015,8 +1023,8 @@ void object_member_doc_gaps(const member_t *m, object_doc_gap_fn report, void *u
         const arg_decl_t *a = &m->method.args[k];
         if (basic && (!a->doc || !*a->doc))
             report(m, a, "argument has no doc", ud);
-        if ((a->kind == VK_ANY || a->kind == VK_NONE) && !(a->validation_flags & OBJ_ARG_POLY))
-            report(m, a, "untyped argument (VK_ANY/VK_NONE) without OBJ_ARG_POLY", ud);
+        if (a->kind == VK_ANY && !(a->validation_flags & OBJ_ARG_POLY))
+            report(m, a, "untyped argument (VK_ANY) without OBJ_ARG_POLY", ud);
     }
     if (m->method.result == VK_ANY && !m->method.result_doc)
         report(m, NULL, "VK_ANY result without result_doc", ud);
@@ -1957,8 +1965,9 @@ static validate_status_t validate_slot(const typed_slot_t *s, const value_t *in,
     if ((s->flags & OBJ_ARG_NONE_OK) && in->kind == VK_NONE)
         return VALIDATE_OK;
 
-    // VK_ANY — and VK_NONE, its historical spelling on an argument slot —
-    // is the "accept any kind" sentinel: the body sees the value as-is
+    // VK_ANY (and VK_NONE on an attribute, whose type has no VK_ANY: an
+    // attribute that takes several kinds, rtc.time) is the "accept any
+    // kind" sentinel: the body sees the value as-is
     // and does its own discrimination. Used today for slots that
     // legitimately accept multiple kinds (e.g. files.create's size
     // arg, which takes either a string label or an integer count).
@@ -2222,8 +2231,8 @@ static value_t node_validate_args(struct object *obj, const member_t *m, int in_
         const arg_decl_t *rest = &args[nargs - 1];
         typed_slot_t s;
         slot_from_arg(&s, rest);
-        // A VK_ANY / VK_NONE rest slot accepts any kind without coercion.
-        bool accept_any = (rest->kind == VK_NONE || rest->kind == VK_ANY);
+        // A VK_ANY rest slot accepts any kind without coercion.
+        bool accept_any = (rest->kind == VK_ANY);
         for (int i = fixed_n; i < in_argc; i++) {
             char err[160];
             value_t out_v;
@@ -2282,9 +2291,9 @@ static void assert_return_matches(const typed_slot_t *slot, const value_t *out, 
     if (out->kind == VK_ERROR)
         return;
     // VK_ANY declares a polymorphic result; VK_NONE reaches here only from
-    // an argument-shaped slot, where it is the same "any kind" sentinel
-    // (node_call handles a VK_NONE *result* slot itself — there it means
-    // "returns nothing"). Either way there is nothing to check.
+    // an attribute typed "any kind" (rtc.time) (node_call handles a VK_NONE
+    // *result* slot itself — there it means "returns nothing"). Either way
+    // there is nothing to check.
     if (slot->kind == VK_ANY || slot->kind == VK_NONE)
         return;
     // An unset OBJ_ARG_NONE_OK slot answers `none`
@@ -2321,7 +2330,15 @@ value_t object_attr_get(struct object *o, const member_t *m) {
     return v;
 }
 
-static value_t node_get_here(node_t n) {
+// === Gateways ==================================================================
+//
+// node_get / node_set / node_call are the only way to reach guest state.
+// Everything that calls them runs on the emulator thread -- a script's
+// task included (job/job.h) -- so they are direct calls.
+
+// Read what node n names: an attribute's value, a child's object, or the
+// object itself
+value_t node_get(node_t n) {
     if (!node_valid(n))
         return val_err("invalid node");
     if (!n.member)
@@ -2373,7 +2390,8 @@ static value_t node_get_here(node_t n) {
     return val_err("unknown member kind");
 }
 
-static value_t node_set_here(node_t n, value_t v) {
+// Write attribute n (takes ownership of v)
+value_t node_set(node_t n, value_t v) {
     if (!node_valid(n)) {
         value_free(&v);
         return val_err("invalid node");
@@ -2398,7 +2416,8 @@ static value_t node_set_here(node_t n, value_t v) {
     return out;
 }
 
-static value_t node_call_here(node_t n, int argc, const value_t *argv) {
+// Call method n with positional arguments, validated against its declaration
+value_t node_call(node_t n, int argc, const value_t *argv) {
     if (!node_valid(n))
         return val_err("invalid node");
     if (!n.member || n.member->kind != MK_METHOD)
@@ -2428,24 +2447,6 @@ static value_t node_call_here(node_t n, int argc, const value_t *argv) {
     }
 #endif
     return out;
-}
-
-// === Gateways ==================================================================
-//
-// node_get / node_set / node_call are the only way to reach guest state.
-// Everything that calls them runs on the emulator thread -- a script's
-// task included (job/job.h) -- so they are direct calls.
-
-value_t node_get(node_t n) {
-    return node_get_here(n);
-}
-
-value_t node_set(node_t n, value_t v) {
-    return node_set_here(n, v);
-}
-
-value_t node_call(node_t n, int argc, const value_t *argv) {
-    return node_call_here(n, argc, argv);
 }
 
 // Append the method's declared fixed-argument names to buf as a
