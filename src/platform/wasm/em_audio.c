@@ -71,7 +71,7 @@ typedef struct audio_ring {
     _Atomic uint32_t write_idx;
     _Atomic uint32_t read_idx;
     _Atomic int32_t vol;
-    _Atomic int32_t silent_pushes;
+    _Atomic int32_t silent_frames; // consecutive all-equal frames pushed
     _Atomic int32_t fill_pm;
     _Atomic uint32_t push_seq;
     _Atomic uint32_t reset_gen;
@@ -351,7 +351,7 @@ void platform_audio_open(uint32_t src_rate_hz, int channels) {
     // from a previous machine or stream shape can't play into the new one.
     // (Asked, not done: read_idx is the worklet's alone.)
     atomic_fetch_add_explicit(&g_aring.reset_gen, 1, memory_order_release);
-    atomic_store_explicit(&g_aring.silent_pushes, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_aring.silent_frames, 0, memory_order_relaxed);
     atomic_store_explicit(&g_aring.fill_pm, -1, memory_order_relaxed);
     audio_open_on_main((int)src_rate_hz, channels);
 }
@@ -398,10 +398,17 @@ void platform_audio_push(const int16_t *frames, int nframes, int vol_0_7) {
     // acquires — the worklet never reads frames it can't see completely.
     atomic_store_explicit(&ring->write_idx, w_idx + n, memory_order_release);
     atomic_store_explicit(&ring->vol, vol_0_7 & 7, memory_order_relaxed);
-    if (silent)
-        atomic_fetch_add_explicit(&ring->silent_pushes, 1, memory_order_relaxed);
-    else
-        atomic_store_explicit(&ring->silent_pushes, 0, memory_order_relaxed);
+    // Count consecutive silent FRAMES, not pushes: the worklet trims only
+    // when they cover the whole ring depth, so the skipped span is all
+    // silence whatever the push size (saturating, so a long silence cannot
+    // wrap the word negative)
+    if (silent) {
+        int32_t sf = atomic_load_explicit(&ring->silent_frames, memory_order_relaxed);
+        int32_t add = (int32_t)n;
+        atomic_store_explicit(&ring->silent_frames, sf > INT32_MAX - add ? INT32_MAX : sf + add, memory_order_relaxed);
+    } else {
+        atomic_store_explicit(&ring->silent_frames, 0, memory_order_relaxed);
+    }
     atomic_fetch_add_explicit(&ring->push_seq, 1, memory_order_relaxed);
     g_last_push_time = host_time_ms();
 }
