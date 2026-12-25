@@ -7,6 +7,15 @@
 #include <stdio.h>
 #include <string.h>
 
+// debug_mac.c's mouse trace is the host input's event type; no host input
+// here (test.c carries the same stub)
+struct host_input;
+struct event_type *host_input_trace_event(struct host_input *hi);
+struct event_type *host_input_trace_event(struct host_input *hi) {
+    (void)hi;
+    return NULL;
+}
+
 int main(void) {
     // Initialize test harness (creates CPU and memory for us)
     test_context_t *ctx = test_harness_init();

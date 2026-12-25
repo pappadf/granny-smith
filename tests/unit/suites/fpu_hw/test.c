@@ -716,6 +716,21 @@ TEST(exp_family_overflow_sets_ovfl_and_inex2) {
     }
 }
 
+// The FPSP's directed-rounding special cases: a tiny FETOXM1 adds -2^-16382,
+// FACOS(-1) and FCOSH of a denormal add 2^-126, each in the user's mode.
+TEST(fpsp_tiny_results_round_in_the_users_mode) {
+    float80_reg_t r = run_op(OP_FETOXM1, RZ, x80(0x3FB9, 0x8000000000000000ULL), ONE); // 2^-70
+    assert_reg(r, 0x3FB8, 0xFFFFFFFFFFFFFFFFULL); // its predecessor
+    r = run_op(OP_FETOXM1, RN, x80(0x3FB9, 0x8000000000000000ULL), ONE);
+    assert_reg(r, 0x3FB9, 0x8000000000000000ULL);
+    r = run_op(OP_FACOS, RP, x80(0xBFFF, 0x8000000000000000ULL), ONE); // acos(-1)
+    assert_reg(r, 0x4000, 0xC90FDAA22168C236ULL);
+    r = run_op(OP_FCOSH, RP, x80(0x0000, 0x0000000000000001ULL), ONE);
+    assert_reg(r, 0x3FFF, 0x8000000000000001ULL);
+    r = run_op(OP_FCOSH, RN, x80(0x0000, 0x0000000000000001ULL), ONE);
+    assert_reg(r, 0x3FFF, 0x8000000000000000ULL);
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -766,6 +781,7 @@ int main(void) {
     RUN(logs_of_denormal_use_true_exponent);
     RUN(integer_store_of_snan_sets_snan_and_quiets);
     RUN(exp_family_overflow_sets_ovfl_and_inex2);
+    RUN(fpsp_tiny_results_round_in_the_users_mode);
 
     test_harness_destroy(ctx);
     printf("[fpu_hw] all tests passed\n");
