@@ -129,30 +129,19 @@ static DEF_METHOD(files_method_list_dir) {
     int rc = vfs_opendir(argv[0].s, &d, &be);
     if (rc < 0 || !d || !be)
         return val_list(NULL, 0); // empty list (treat unreadable dirs as no entries)
-    size_t cap = 16, n = 0;
-    value_t *items = (value_t *)calloc(cap, sizeof(value_t));
-    if (!items) {
-        be->closedir(d);
-        return val_err("files.list_dir: out of memory");
-    }
+    value_t *items = NULL;
+    size_t n = 0, cap = 0;
     vfs_dirent_t ent;
     while (be->readdir(d, &ent) > 0) {
         if (ent.name[0] == '.' && (ent.name[1] == '\0' || (ent.name[1] == '.' && ent.name[2] == '\0')))
             continue;
-        if (n >= cap) {
-            size_t new_cap = cap * 2;
-            value_t *nb = (value_t *)realloc(items, new_cap * sizeof(value_t));
-            if (!nb) {
-                for (size_t i = 0; i < n; i++)
-                    value_free(&items[i]);
-                free(items);
-                be->closedir(d);
-                return val_err("files.list_dir: out of memory");
-            }
-            items = nb;
-            cap = new_cap;
+        if (!val_list_push(&items, &n, &cap, val_str(ent.name))) {
+            for (size_t i = 0; i < n; i++)
+                value_free(&items[i]);
+            free(items);
+            be->closedir(d);
+            return val_err("files.list_dir: out of memory");
         }
-        items[n++] = val_str(ent.name);
     }
     be->closedir(d);
     return val_list(items, n);
@@ -1345,10 +1334,8 @@ static DEF_METHOD(files_method_udif_open) {
         u->chunk_kb = (uint32_t)kb;
         u->level = level;
         u->codec = codec;
-        if (argc > 3 && argv[3].kind == VK_STRING && argv[3].s && *argv[3].s)
-            u->source_name = gs_strdup(argv[3].s);
-        if (argc > 4 && argv[4].kind == VK_STRING && argv[4].s && *argv[4].s)
-            u->origin = gs_strdup(argv[4].s);
+        u->source_name = io_leaf_opt_str(argc, argv, 3);
+        u->origin = io_leaf_opt_str(argc, argv, 4);
     }
     return udif_dispatch(argv[0].s, NULL, u, work_udif_open, answer_udif_handle, "files.udif_open");
 }
@@ -1419,10 +1406,8 @@ static DEF_METHOD(files_method_convert) {
         u->codec = codec;
         u->raw = strcmp(fmt, "raw") == 0;
         u->moof = strcmp(fmt, "moof") == 0;
-        if (argc > 5 && argv[5].kind == VK_STRING && argv[5].s && *argv[5].s)
-            u->source_name = gs_strdup(argv[5].s);
-        if (argc > 6 && argv[6].kind == VK_STRING && argv[6].s && *argv[6].s)
-            u->origin = gs_strdup(argv[6].s);
+        u->source_name = io_leaf_opt_str(argc, argv, 5);
+        u->origin = io_leaf_opt_str(argc, argv, 6);
     }
     return udif_dispatch(argv[0].s, argv[1].s, u, work_convert, answer_udif_stats, "files.convert");
 }

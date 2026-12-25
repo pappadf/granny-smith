@@ -41,6 +41,10 @@ struct io_leaf {
 // memory.
 io_leaf_t *io_leaf_new(const char *a, const char *b);
 
+// The optional string argument argv[at] as a copy: NULL when it is absent,
+// not a string, or empty (and when out of memory).
+char *io_leaf_opt_str(int argc, const value_t *argv, int at);
+
 // Free a job that was never dispatched: its cleanup (if set), the paths and
 // the job.  NULL is ignored.
 void io_leaf_free(io_leaf_t *j);
