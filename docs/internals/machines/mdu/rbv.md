@@ -58,7 +58,8 @@ IIci kernel spun in its handler on the built-in video's VBL (`RvIRQ0`).
 2. **Built-in video VBL.** The video card asserts `RvIRQ0` (slot 0) once
    per frame; the boot ROM polls `RvSInt` bit 6 for it during video init
    and the OS VBL manager runs off it. `RvSInt` reads clear the `RvIRQ0`
-   bit (clear-on-read VBL flag — one pulse per frame); NuBus slot bits
+   bit (clear-on-read VBL flag — one pulse per frame); on the V8 variant a
+   write of `$40` to the slot register also clears it ([v8.md](../v8/v8.md)); NuBus slot bits
    (0-5) are level and not cleared on read.
 3. **Soft power-off.** Writing 0 to `RvPowerOff` (`RvDataB` bit 2) pulses
    `rbv_power_off`, which the board connects to the machine's power-off

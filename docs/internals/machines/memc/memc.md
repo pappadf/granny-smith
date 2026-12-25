@@ -181,10 +181,10 @@ is the description's built-in sense. `suite-memc`'s
 
 ## 6. Testing
 
-`tests/integration/suite-memc`: eleven rows booting all five models from
+`tests/integration/suite-memc`: ten rows booting all five models from
 SCSI and floppy (System 7.1 with System Enabler 040, 7.5, 7.5.3, 7.6) to
 About This Macintosh, asserting machine id, ROM id and BoxFlag, plus the
-checkpoint row. `tests/integration/suite-memcjr`: seven rows booting the
+checkpoint row `q800-checkpoint` — eleven in all. `tests/integration/suite-memcjr`: seven rows booting the
 LC 475, LC 575 and Quadra 605 from SCSI and floppy (System 7.1 with System
 Enabler 065, 7.5, 7.5.3, 7.6) to About This Macintosh, plus a checkpoint
 row. `machine-capabilities` and `machine-profile-schema` pin the profiles.
