@@ -231,10 +231,11 @@ appears as a child of its own node — `/bandit@F2000000/pci106b,1@B` and a seco
 PCI book's device-tree listing shows the same self-nodes named `/bandit@B` [3] Listing 10-1 p. 284.
 
 The device IDs Apple's ROM enumerates when it scans for host bridges are $0001106B (Bandit),
-$0003106B (Chaos) and an unidentified $0004106B in the same literal pool [5] (§6.4). The
-commonly-repeated claim that Grand Central answers configuration space as device $0002 is not
-supported by this ROM's literal pool [5]; Grand Central's node appears at device 16 (`/gc@10`) on
-Bandit 1's bus [4] p. 2.
+$0003106B (Chaos) and an unidentified $0004106B in the same literal pool [5] (§6.4). Grand
+Central's node appears at device 16 (`/gc@10`) on Bandit 1's bus [4] p. 2, and it answers
+configuration cycles there with Apple's vendor ID: Apple's own diagnostic utility requires `$106B`
+at IDSEL 16 [10]. Its device ID (`$0002` in secondary literature) is not in this ROM's literal pool
+[5] and is unverified.
 
 ### 2.5 Address select (config +$48)
 
@@ -982,3 +983,4 @@ register before any of this runs [5].
    with the "Wait until BANDIT response with the right address" read-back loop, and
    `powermac_is_coherent()`; `MPPlugIn.h` for the Hammerhead multiprocessor registers covering
    the Power Macintosh 9500/MP and the Apple Network Server.
+10. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and fails unless the vendor field is Apple's `$106B`.

@@ -459,7 +459,7 @@ This one program pins the little-endian descriptor fetch, the OUTPUT data path, 
 - **The 53C94's channel reg entry is size $200.** Twice the channel block; whether the extra 256 bytes decode anything is unattested (§6.7).
 - **The 7200 has no channel 10.** The machine has no MESH cell, its tree has no `mesh` node, and the external 53C94 is the only SCSI controller [6].
 - **Reserved means reserved, both ways.** Requirement 15-1: every reserved field is written zero and ignored on read, by hardware and by software alike [1] p. 173.
-- **Grand Central is not a PCI device.** No vendor/device ID pair is published for it; enumeration is by firmware tree, and a PCI-bus-walk driver will never find the DMA engine (§4.1).
+- **Grand Central is enumerated from the firmware tree.** It does answer configuration cycles at IDSEL 16 with Apple's vendor ID `$106B` [12], but its device ID is unpublished and Mac OS, MkLinux and Linux all find the DMA engine through the device tree, not a bus walk (§4.1).
 
 ---
 
@@ -490,3 +490,4 @@ This one program pins the little-endian descriptor fetch, the OUTPUT data path, 
 9. The NetBSD macppc port sources — `sys/arch/macppc/dev/dbdma.h` and `dbdma.c` (channel and command definitions), `meshreg.h` and `mesh.c`, `esp.c`, `zs.c`, `am79c950reg.h` and the MACE driver, `awacs.c`; all describing the same silicon.
 10. Apple Computer, Inc., *Macintosh Technology in the Common Hardware Reference Platform*, Morgan Kaufmann Publishers, Inc., San Francisco, 1996, ISBN 1-55860-393-X — the fuller DBDMA architecture that [1] §15.1 p. 171 points to for features beyond the subset the CHRP devices require.
 11. Mac OS 9.2.1 (the retail install CD's System) on a beige Power Macintosh G3 (Rev C ROM, `$78F57389`) — observed ATA-driver behavior on Heathrow DBDMA channel 11 while booting the CD from an ATAPI drive: a READ(12) of 933 blocks streamed through a 1536-byte descriptor program, the continuation path rewriting CommandPtrLo with ChannelStatus run set and active clear, then writing ChannelControl `$90009000` (run|wake), with the previous program's STOP still at the old CommandPtr.
+12. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and fails unless Grand Central answers with Apple's vendor ID `$106B`.

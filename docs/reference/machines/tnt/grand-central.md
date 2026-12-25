@@ -808,8 +808,9 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
 1. **The Grand Central ERS.** Apple's Network Server notes defer all register-level detail to "the Grand Central ERS"
    [3] §4.6.1 p. 13, which was never published. Everything above §2 is reconstructed from firmware, OS drivers and the
    CHRP/developer-note prose; the ERS is the one document that would settle the rest of this list.
-2. **Grand Central's own PCI header.** Whether the chip presents a vendor/device ID in configuration space, and what it
-   is, is unverified: the device ID pairing `106B:0002` circulates in secondary literature, but the shipped ROM's own
+2. **Grand Central's own PCI header beyond the vendor ID.** The chip answers type-0 configuration cycles at IDSEL 16 on
+   Bandit 1 with vendor `$106B`: Apple's Network Server Diagnostic Utility reads it there and fails the board without it
+   [11]. Its device ID (`$0002` in secondary literature), revision and class are unverified: the shipped ROM's own
    bridge-enumeration literal pool carries only the Bandit (`$0001106B`), Chaos (`$0003106B`) and an unidentified
    `$0004106B` — no Grand Central pair [5]. The ROM's Open Firmware reaches the chip through its programmed base
    address, not through a header match, and both Mac OS and MkLinux enumerate it from the device tree [5], [7].
@@ -910,3 +911,4 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
 10. Power Macintosh G3 (beige) ROM, Rev C (`$78F57389`), and Mac OS 9.2.1 — the MESH driver's REQ waits after the status
     byte (ROM `$FFECE4F0`) and after the message-in byte (`$FFECE574`), observed while booting and installing from a SCSI
     CD-ROM and disk.
+11. Apple Network Server Diagnostic Utility — its PCI bridge test reads configuration dword 0 at IDSEL 16 on Bandit 1 and reports "Grand Central not found" unless the vendor field is Apple's `$106B`.
