@@ -82,6 +82,11 @@ export async function emulatorModule(): Promise<Record<string, unknown>> {
     gsEval: bridge.gsEval,
     // Progress is the real core's; the answer is the canned one.
     gsEvalWithProgress: (path: string, args?: unknown[]) => bridge.gsEval(path, args),
+    // The canned answer, with nothing printed.
+    gsEvalOutput: async (path: string, args?: unknown[]) => ({
+      result: await bridge.gsEval(path, args),
+      output: '',
+    }),
     isModuleReady: () => true,
   };
 }

@@ -129,7 +129,7 @@
     const dropped = await debugPointCounts();
     const ok = await loadCheckpointFile(checkpointFile(row));
     if (ok !== true) {
-      showNotification(`Checkpoint load failed: ${ok}`, 'error');
+      showNotification(`Could not load the checkpoint '${row.label}': ${ok}`, 'error');
       return;
     }
     await reconcileUiWithMachine('restore');

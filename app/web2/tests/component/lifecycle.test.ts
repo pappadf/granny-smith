@@ -42,7 +42,7 @@ describe('emulator lifecycle (no Module in jsdom)', () => {
     machine.status = 'running';
     await shutdownEmulator();
     expect(machine.status).toBe('running');
-    expect(toasts.active.some((t) => /Shut down failed: emulator not ready/.test(t.msg))).toBe(
+    expect(toasts.active.some((t) => /Could not shut down: emulator not ready/.test(t.msg))).toBe(
       true,
     );
   });

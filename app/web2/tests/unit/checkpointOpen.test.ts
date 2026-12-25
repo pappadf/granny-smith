@@ -105,6 +105,8 @@ describe('Open Checkpoint...', () => {
     bridge.reply('checkpoint.load', { error: 'wrong machine' });
     pickerAnswers(checkpoint());
     await pickAndLoadCheckpoint();
-    expect(toasts.active.some((t) => /Checkpoint load failed/.test(t.msg))).toBe(true);
+    expect(
+      toasts.active.some((t) => /Could not load the checkpoint .*: wrong machine/.test(t.msg)),
+    ).toBe(true);
   });
 });

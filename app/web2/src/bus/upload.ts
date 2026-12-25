@@ -35,8 +35,18 @@
 // CD-ROMs) never buffer the whole file.  This mirrors how move/delete route
 // through the worker (files.mv/files.rm).
 
-import { gsEval, gsErrorText, gsOk, isGsObject, isModuleReady, whenModuleReady } from './emulator';
+import {
+  gsEval,
+  gsErrorText,
+  gsOk,
+  gsReason,
+  isGsObject,
+  isModuleReady,
+  whenModuleReady,
+} from './emulator';
+import { loadCheckpoint } from './checkpoint';
 import { routePrintLine } from './logSink';
+import { modelName } from './profile';
 import { xferChunkBytes, xferReadAll, xferWrite } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
@@ -793,9 +803,10 @@ async function persist(
   // "it landed in OPFS". The card's human display name is shown later in the
   // config dialog (sourced from catalog.profile), so we don't duplicate that
   // knowledge here; the id is the identification signal.
+  // Said as what it is, not by the card's internal id (E1-23).
   const cardId = info?.cardId as string | undefined;
-  const cardFor = descriptor.id === 'prom' ? 'PCI expansion ROM' : 'Video ROM';
-  const shown = cardId ? `${originalName} (${cardFor} for '${cardId}')` : originalName;
+  const cardFor = descriptor.id === 'prom' ? 'a PCI card ROM' : 'a video card ROM';
+  const shown = cardId ? `${originalName} (${cardFor})` : originalName;
   // The same file stored before is not news: it is said so.  Stored beside
   // another file of its name ("name 2.ext"): say the name it has now, which
   // is the one the lists show.
@@ -832,7 +843,7 @@ async function persistCompact(
   try {
     const st = await gsEval('files.convert', [sourcePath, part]);
     if (!isGsObject(st)) {
-      if (!quiet) showNotification(`Could not store ${originalName}: ${gsErrorText(st)}`, 'error');
+      if (!quiet) showNotification(`Could not store ${originalName}: ${gsReason(st)}`, 'error');
       return null;
     }
     const { path: dest, same } = await uniquePath(dir, storedDmgName(originalName), {
@@ -1057,7 +1068,13 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
   // and "boot" it.
   const booted = await gsEval('machine.boot', { model, rom: romPath });
   if (booted !== true) {
-    showNotification(`Could not boot ${model}: ${gsErrorText(booted)}`, 'error');
+    // In the UI's words; the core's text goes to the terminal (E1-23).
+    const name = await modelName(model);
+    routePrintLine(`machine.boot refused: ${gsErrorText(booted)}`);
+    showNotification(
+      `Could not start the ${name}: ${gsReason(booted, { [model]: name })}`,
+      'error',
+    );
     return false;
   }
   clearMounts();
@@ -1065,7 +1082,10 @@ async function maybeBootFromRom(romPath: string): Promise<boolean> {
   await recordRecentBoot({ model, rom: romPath });
   await prepareFreshMachine();
   // By the machine's name (reconciled above), not its model id ("iisi").
-  showNotification(`Booted ${machine.model ?? model} from the loaded ROM`, 'info');
+  showNotification(
+    `Started the ${machine.model ?? (await modelName(model))} from the loaded ROM`,
+    'info',
+  );
   return true;
 }
 
@@ -1074,7 +1094,7 @@ async function loadCheckpointFile(file: File): Promise<void> {
   // deleted once loaded.  It used to be read whole into memory and written
   // to the memory-backed /tmp, where it stayed for the session.
   const staged = scratchPath(sanitizeName(file.name) || 'checkpoint');
-  let res: unknown;
+  let res: true | string;
   try {
     if (!(await streamToOpfs(staged, file))) {
       // Copying it into the browser's storage failed -- in practice a full
@@ -1088,7 +1108,7 @@ async function loadCheckpointFile(file: File): Promise<void> {
       return;
     }
     showNotification(`Loading checkpoint ${file.name}…`, 'info');
-    res = await gsEval('checkpoint.load', [staged]);
+    res = await loadCheckpoint(staged);
   } finally {
     await rmPath(staged);
   }
@@ -1096,7 +1116,7 @@ async function loadCheckpointFile(file: File): Promise<void> {
     await reconcileUiWithMachine('restore');
     showNotification(`Checkpoint loaded (${file.name})`, 'info');
   } else {
-    showNotification(`Checkpoint load failed: ${gsErrorText(res)}`, 'error');
+    showNotification(`Could not load the checkpoint ${file.name}: ${res}`, 'error');
   }
 }
 

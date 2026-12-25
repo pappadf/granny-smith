@@ -327,3 +327,10 @@ export async function catalogFamilies(): Promise<ModelFamily[] | null> {
         : [],
     }));
 }
+
+// A model's name as the UI shows it ("Macintosh Plus"), for notices; its
+// id when the core does not know it.
+export async function modelName(id: string): Promise<string> {
+  const p = await getProfile(id).catch(() => null);
+  return p?.name ?? id;
+}

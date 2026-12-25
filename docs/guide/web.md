@@ -872,6 +872,19 @@ Filesystem-tab worker ops reuse the same indicator ("Copying", "Moving",
 "Deleting", "Unpacking", "Saving"; a URL boot's fetch shows "Downloading"). Confirmation toasts are centralised
 in [`state/toasts.svelte.ts`](../../app/web2/src/state/toasts.svelte.ts).
 
+**Notice wording.** A notice names things as the UI does -- a model by its
+name ("Macintosh IIci", `modelName` in `bus/profile.ts`), a drive as its
+row does ("Floppy disk 1", "Hard disk 2": `slotLabel` in
+`state/urlBoot.svelte.ts`), a card ROM as what it is -- and states the
+cause in plain words.  A core error passes through `gsReason`
+(`lib/gsResult.ts`): it drops the method and subsystem prefixes
+(`machine.boot: nvram: `) and names a quoted model id as the UI does; the
+core's own text goes to the Terminal (`routePrintLine`), where a boot
+refusal is printed whole.  A method that answers only `false` and prints
+its reason (`checkpoint.load`) is called through `gsEvalOutput`, and the
+notice gives the printed `Error:` line (`printedError`), or points at the
+Terminal when there is none -- never "the operation reported failure".
+
 ## C-side surfaces the UI consumes
 
 Highlights — see [object-model.md](../internals/core/object/object-model.md) for the

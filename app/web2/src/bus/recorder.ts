@@ -13,7 +13,7 @@
 // terminal looks the same.  Hiding the page finalises the file and showing
 // it again continues in the next one (em_main.c, recorder.suspend/resume).
 
-import { gsEval, gsErrorText, isGsError } from './emulator';
+import { gsEval, gsReason, isGsError } from './emulator';
 import { downloadFiles } from './fsOps';
 import { recorder, setRecordingFinishedHandler, type RecorderRate } from '@/state/recorder.svelte';
 import { storageHealth } from '@/state/storageHealth.svelte';
@@ -37,13 +37,13 @@ export async function startRecording(): Promise<string | null> {
   const audio = await gsEval('recorder.audio', [recorder.audio]);
   const failed = [rate, audio].find(isGsError);
   if (failed) {
-    showNotification(`Recording failed to start: ${gsErrorText(failed)}`, 'error');
+    showNotification(`Recording failed to start: ${gsReason(failed)}`, 'error');
     return null;
   }
   if (storageHealth.volatile) showNotification(VOLATILE_RECORDING_MESSAGE, 'warning');
   const r = await gsEval('recorder.start');
   if (typeof r !== 'string') {
-    showNotification(`Recording failed to start: ${gsErrorText(r)}`, 'error');
+    showNotification(`Recording failed to start: ${gsReason(r)}`, 'error');
     return null;
   }
   return r;
@@ -54,7 +54,7 @@ export async function startRecording(): Promise<string | null> {
 export async function stopRecording(): Promise<string[]> {
   const r = await gsEval('recorder.stop');
   if (!Array.isArray(r)) {
-    showNotification(`Stopping the recording failed: ${gsErrorText(r)}`, 'error');
+    showNotification(`Stopping the recording failed: ${gsReason(r)}`, 'error');
     return [];
   }
   return r.filter((p): p is string => typeof p === 'string');

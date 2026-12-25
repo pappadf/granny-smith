@@ -91,7 +91,8 @@ describe('one post-boot reconciliation, every path', () => {
       ...BOOT,
       media: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
-    expect(bridge.paths()).toEqual(['machine.boot']);
+    // Only the model's name is read, for the notice (E1-23).
+    expect(bridge.paths().filter((p) => p !== 'catalog.profile')).toEqual(['machine.boot']);
   });
 
   // The configuration names the startup device and the core seeds it at
@@ -418,9 +419,7 @@ describe('one post-boot reconciliation, every path', () => {
     expect(bridge.paths()).toEqual(['machine.shutdown']);
     expect(machine.status).toBe('running');
     expect(machine.model).toBe('Macintosh SE/30');
-    expect(toasts.active.map((t) => t.msg)).toContain(
-      'Shut down failed: machine.shutdown: no machine is running',
-    );
+    expect(toasts.active.map((t) => t.msg)).toContain('Could not shut down: no machine is running');
   });
 
   it('the resume prompt reconciles after checkpoint.load', async () => {

@@ -11,7 +11,8 @@
 //      machine.status from scheduler.running.
 
 import { scratchPath } from '@/lib/opfsPaths';
-import { gsEval, gsErrorText, gsOk } from './emulator';
+import { gsEval, gsEvalOutput, gsErrorText, gsOk, gsReason, printedError } from './emulator';
+import { plainCoreError } from '@/lib/gsResult';
 import { rmPath } from './vfs';
 import { reconcileUiWithMachine } from './boot';
 import { machine } from '@/state/machine.svelte';
@@ -45,15 +46,15 @@ export async function maybeOfferBackgroundCheckpoint(): Promise<boolean> {
     if (gsOk(cleared)) showNotification('Starting fresh (checkpoint discarded)', 'info');
     else
       showNotification(
-        `Starting fresh, but the checkpoint could not be discarded: ${gsErrorText(cleared)}`,
+        `Starting fresh, but the checkpoint could not be discarded: ${gsReason(cleared)}`,
         'warning',
       );
     return false;
   }
 
-  const ok = await gsEval('checkpoint.load');
+  const ok = await loadCheckpoint();
   if (ok !== true) {
-    showNotification(`Checkpoint load failed: ${gsErrorText(ok)}`, 'error');
+    showNotification(`Could not resume the saved machine: ${ok}`, 'error');
     return false;
   }
   await reconcileUiWithMachine('restore');
@@ -101,10 +102,10 @@ export async function saveCheckpoint(): Promise<SaveCheckpointResult> {
     // Both methods return VK_BOOL false on failure (a full quota, no machine,
     // a download that could not read the file back) — check each.
     const saved = await gsEval('checkpoint.save', [tmpPath]);
-    if (saved !== true) return { ok: false, step: 'save', message: gsErrorText(saved) };
+    if (saved !== true) return { ok: false, step: 'save', message: gsReason(saved) };
     const downloaded = await gsEval('files.download', [tmpPath]);
     if (downloaded !== true)
-      return { ok: false, step: 'save to computer', message: gsErrorText(downloaded) };
+      return { ok: false, step: 'save to computer', message: gsReason(downloaded) };
     return { ok: true, name };
   } finally {
     // The download has already copied it out, so remove it on every exit
@@ -132,7 +133,7 @@ export async function saveLabelledCheckpoint(
   const ok = await gsEval('checkpoint.save', [`${dir}/state.checkpoint`]);
   if (ok !== true) {
     await rmPath(dir);
-    return { ok: false, reason: gsErrorText(ok) };
+    return { ok: false, reason: gsReason(ok) };
   }
   return { ok: true };
 }
@@ -145,6 +146,20 @@ export async function loadCheckpointFrom(dir: string): Promise<true | string> {
 
 // Load the checkpoint file `file`: true, or the core's reason.
 export async function loadCheckpointFile(file: string): Promise<true | string> {
-  const ok = await gsEval('checkpoint.load', [file]);
-  return ok === true ? true : gsErrorText(ok);
+  return loadCheckpoint(file);
+}
+
+// checkpoint.load (the latest checkpoint, or `file`): true, or why not in
+// plain words.  The core answers a failed load with `false` and prints the
+// reason ("Error: the checkpoint's image x.img is gone"): that reason is
+// the notice's, not "the operation reported failure" (E1-23); with none
+// printed, the notice points at the Terminal, where the core's lines are.
+export async function loadCheckpoint(file?: string): Promise<true | string> {
+  const { result, output } = await gsEvalOutput(
+    'checkpoint.load',
+    file === undefined ? undefined : [file],
+  );
+  if (result === true) return true;
+  if (result === false) return printedError(output) ?? 'the Terminal tab says why';
+  return plainCoreError(gsErrorText(result));
 }

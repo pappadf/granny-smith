@@ -65,6 +65,7 @@ import {
   setUrlBootStage,
   skipQueuedUrlFiles,
   dismissUrlBoot,
+  slotLabel,
 } from '@/state/urlBoot.svelte';
 import { images, setMounted, clearMounts } from '@/state/images.svelte';
 import { configFromMounts } from '@/lib/recentMachines';
@@ -77,7 +78,7 @@ import {
   decodeConfigParam,
   type MediaFetchPlan,
 } from '@/lib/mediaUrl';
-import { formatSize } from '@/lib/format';
+import { formatSize, orList } from '@/lib/format';
 import { identifyRom, MEDIA_TYPES, type MediaTypeId } from '@/lib/media';
 import {
   addUrlConfigParam,
@@ -99,7 +100,14 @@ import {
   type BlankPlan,
   type BlankSpec,
 } from '@/lib/blankMedia';
-import { getProfile, type ConfigDocument, type MachineProfile, type StorageBus } from './profile';
+import { plainCoreError } from '@/lib/gsResult';
+import {
+  getProfile,
+  modelName,
+  type ConfigDocument,
+  type MachineProfile,
+  type StorageBus,
+} from './profile';
 import { locateBay, orderedHardDisks } from '@/lib/machineConfig';
 import {
   attachHardDisk,
@@ -322,7 +330,10 @@ export function hasUrlMedia(params: UrlMediaParams): boolean {
 // Top-level entry. Returns true if a machine was successfully booted.
 export async function processUrlMedia(rawParams: URLSearchParams): Promise<boolean> {
   if (!isModuleReady()) {
-    showNotification('Emulator still starting; URL media skipped', 'warning');
+    showNotification(
+      'The emulator was still starting, so the link’s ROM and disks were not loaded; reload the page',
+      'warning',
+    );
     setUrlBootStage('failed', 'The emulator was not ready to take the URL’s media.');
     return false;
   }
@@ -393,7 +404,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
     if (live) await insertUrlFloppies(params, paths);
     const unused = [...paths]
       .filter(([slot, p]) => p && !(live && slot.startsWith('fd')))
-      .map(([slot]) => slot);
+      .map(([slot]) => slotLabel(slot));
     if (unused.length)
       showNotification(
         `${unused.join(', ')}: stored in Images, not attached: ` +
@@ -418,7 +429,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   }
   const info = await identifyRom(gsEval, romPath);
   if (!info || !info.compatible.length) {
-    showNotification('Unrecognised ROM in URL params', 'error');
+    showNotification('The link’s ROM is not the ROM of a machine Granny Smith emulates', 'error');
     setUrlBootStage(
       'failed',
       'The ROM was downloaded, but it is not one of a machine Granny Smith emulates.',
@@ -428,13 +439,18 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   setUrlBootStage('booting');
   const chosen =
     params.model && info.compatible.includes(params.model) ? params.model : info.compatible[0];
+  // Notices name the machine as the UI does ("Macintosh Plus"), not by id.
+  const name = await modelName(chosen);
   // A model= this ROM cannot boot used to fall back to the ROM's first model
   // without a word, as if the link had named it.
-  if (params.model && chosen !== params.model)
+  if (params.model && chosen !== params.model) {
+    const asked = await modelName(params.model);
+    const names = await Promise.all(info.compatible.map(modelName));
     showNotification(
-      `model=${params.model}: this ROM boots ${info.compatible.join(', ')}; booting ${chosen}`,
+      `The link asks for a ${asked}, but its ROM is for the ${orList(names)}; starting a ${name}`,
       'warning',
     );
+  }
 
   // One boot document: the core validates model/rom together, installs the
   // ROM itself and boots the model's own default RAM (there was a 4096 KB
@@ -444,9 +460,12 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   // it, and says so.
   const vrom = paths.get('vrom');
   if (params.vrom && !vrom)
-    showNotification(`Booting ${chosen} without the URL's video ROM`, 'warning');
+    showNotification(`Starting the ${name} without the link’s video card ROM`, 'warning');
   if (params.configInvalid)
-    showNotification('The URL’s config= is not a configuration; booting the default', 'warning');
+    showNotification(
+      `The link’s configuration (config=) could not be read; starting the ${name} as it comes`,
+      'warning',
+    );
   const profile = await getProfile(chosen);
   let config = urlConfig(profile, params);
   if (profile) {
@@ -475,7 +494,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
         : hardDiskBus(profile, n);
     const plan: BlankPlan = bus
       ? hardDiskBlankPlan(blank.spec, bus.blank_disks)
-      : { ok: false, reason: `${chosen} has no hard disk ${n + 1} to create a blank disk for` };
+      : { ok: false, reason: `the ${name} has no hard disk ${n + 1} to create a blank disk for` };
     paths.set(hd.slot, await provideBlank(hd.slot, blank, plan, HD_DIR, hash));
   }
   // Cancelled while the last disk was made: no machine for a page that
@@ -490,11 +509,12 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   if (booted !== true) {
     // A rejected document leaves the previous machine (or none) in place:
     // do not attach media to it or report a boot.
-    showNotification(
-      `Could not boot ${chosen} from URL parameters: ${gsErrorText(booted)}`,
-      'error',
-    );
-    setUrlBootStage('failed', `Could not boot ${chosen}: ${gsErrorText(booted)}`);
+    // The core's words name its methods and ids: the notice says what went
+    // wrong in the UI's words, the terminal keeps the core's text.
+    const why = plainCoreError(gsErrorText(booted), { [chosen]: name });
+    routePrintLine(`URL boot: machine.boot refused: ${gsErrorText(booted)}`);
+    showNotification(`Could not start the ${name} from the link: ${why}`, 'error');
+    setUrlBootStage('failed', `Could not start the ${name}: ${why}`);
     return false;
   }
   clearMounts();
@@ -550,7 +570,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
     // A stalled download may come through on a second try.
     const stalled = missing.some((f) => f.error === STALLED_TEXT);
     showNotification(
-      `Booted ${chosen} without ${list}`,
+      `Started the ${name} without ${list}`,
       'warning',
       stalled ? [{ label: 'Retry', action: retryUrlBoot }] : undefined,
     );
@@ -559,7 +579,7 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
         `URL boot: ${f.label} (${f.slot}) not attached: ${f.error ?? 'not available'}`,
       );
   } else {
-    showNotification(`Booted ${chosen} from URL parameters`, 'info');
+    showNotification(`Started the ${name} from the link`, 'info');
   }
   return true;
 }
@@ -614,7 +634,7 @@ async function provideBlank(
   dir: string,
   hash: string,
 ): Promise<string | undefined> {
-  const label = slot.toUpperCase();
+  const label = slotLabel(slot);
   const fail = (why: string): undefined => {
     showNotification(`${label}: ${why}`, 'error');
     updateUrlFile(slot, { status: 'failed', error: why });
@@ -710,7 +730,7 @@ function report(slot: string, path: string, r: MediaResult): void {
 // outside a URL boot, a toast says so.
 function notAttached(slot: string, why: string): void {
   updateUrlFile(slot, { status: 'failed', error: why });
-  if (!urlBoot.requested) showNotification(`${slot}: not attached: ${why}`, 'error');
+  if (!urlBoot.requested) showNotification(`${slotLabel(slot)}: not attached: ${why}`, 'error');
 }
 
 // An image of `category` an earlier download of `url` stored: one whose
@@ -748,7 +768,7 @@ async function storedFromUrl(
       total: bytes,
     });
     if (!urlBoot.requested)
-      showNotification(`${slot.toUpperCase()}: ${e.name} (already stored, not downloaded)`, 'info');
+      showNotification(`${slotLabel(slot)}: ${e.name} (already stored, not downloaded)`, 'info');
     return path;
   }
   return null;
@@ -845,7 +865,7 @@ async function storeCompact(
 // on that category is, with the validator's reason, and never attached.
 function rejectDownload(slot: string, name: string, reason: string): void {
   const why = `'${name}' ${reason}`;
-  showNotification(`${slot.toUpperCase()}: ${why}`, 'error');
+  showNotification(`${slotLabel(slot)}: ${why}`, 'error');
   updateUrlFile(slot, { status: 'failed', error: why });
 }
 
@@ -863,7 +883,7 @@ async function fetchAndImport(
   url: string,
   category: DiskCategory,
 ): Promise<string | undefined | false | { archive: string }> {
-  const label = slot.toUpperCase();
+  const label = slotLabel(slot);
   let plan: MediaFetchPlan;
   try {
     plan = planMediaFetch(url, window.location.href);
@@ -1010,7 +1030,7 @@ async function fetchAndStage(
   category: MediaTypeId,
   downloaded?: string,
 ): Promise<{ path: string; name: string } | null> {
-  const label = slot.toUpperCase();
+  const label = slotLabel(slot);
   let plan: MediaFetchPlan;
   try {
     plan = planMediaFetch(url, window.location.href);
@@ -1024,6 +1044,9 @@ async function fetchAndStage(
   const storeAs = urlMediaNameFor(slot, url);
   updateUrlFile(slot, { name: storeAs, status: downloaded ? 'unpacking' : 'downloading' });
   const staged = downloaded ?? scratchPath(`url_${slot}`);
+  // What the file is stored and shown as: the URL's name, or what an
+  // archive it came in held.
+  let shown = storeAs;
   let handedOver = false;
   try {
     let ct = '';
@@ -1058,7 +1081,7 @@ async function fetchAndStage(
     if (plan.member !== null) {
       // The value named a member: take exactly that one out.
       const pick = { member: plan.member, plan };
-      if (!(await unpackArchive(slot, staged, plan.containerName ?? plan.fileName, pick)))
+      if ((await unpackArchive(slot, staged, plan.containerName ?? plan.fileName, pick)) === null)
         return null;
     } else if (archive === 'gz' || (!archive && /gzip/i.test(ct))) {
       // A gzip body: what it holds (a floppy, a ROM).  Not a zip, though its
@@ -1073,10 +1096,15 @@ async function fetchAndStage(
       }).pipeThrough(decompressor('gzip'));
       await rmPath(staged);
       if (!(await streamToOpfs(staged, body))) return null;
+      // Stored and listed as what it holds: System_6_0_8.dsk, not .dsk.gz.
+      shown = storeAs.replace(/\.gz$/i, '') || storeAs;
     } else if (archive === 'zip' || /\bzip/i.test(ct)) {
-      // A bare zip: its first file of the slot's kind.
+      // A bare zip: its first file of the slot's kind, stored and announced
+      // by that file's name, not the zip's.
       updateUrlFile(slot, { status: 'unpacking' });
-      if (!(await unpackArchive(slot, staged, plan.fileName, { first: category }))) return null;
+      const hit = await unpackArchive(slot, staged, plan.fileName, { first: category });
+      if (hit === null) return null;
+      shown = hit.split('/').pop() || storeAs;
     } else if (archive) {
       await unpackArchive(slot, staged, plan.fileName, 'medium');
     }
@@ -1085,13 +1113,14 @@ async function fetchAndStage(
     const sz = typeof size === 'number' ? ` (${formatSize(size)})` : '';
     // The progress view lists each file as it lands; a toast per file is
     // for a page that is not showing it.
-    if (!urlBoot.requested) showNotification(`${label}: ${storeAs}${sz}`, 'info');
+    if (!urlBoot.requested) showNotification(`${label}: ${shown}${sz}`, 'info');
     updateUrlFile(slot, {
+      name: shown,
       status: 'done',
       ...(typeof size === 'number' ? { received: size, total: size } : {}),
     });
     handedOver = true;
-    return { path: staged, name: storeAs };
+    return { path: staged, name: shown };
   } catch (e) {
     console.error(`[urlMedia] fetch ${slot} failed`, e);
     const msg = fetchFailureText(e, plan.fetchUrl);
@@ -1131,9 +1160,9 @@ async function unpackArchive(
   staged: string,
   name: string,
   pick: ArchivePick,
-): Promise<boolean> {
+): Promise<string | null> {
   if (!(await stagedArchiveFormat(staged))) {
-    if (pick === 'medium') return true;
+    if (pick === 'medium') return '';
     throw new MediaUrlError(`${name} is not an archive this page can read`);
   }
   const extractDir = scratchPath(`url_${slot}_unpacked`);
@@ -1142,7 +1171,7 @@ async function unpackArchive(
       throw new MediaUrlError(`could not unpack ${name}`);
     if (pick === 'medium') {
       await gsEval('files.find_media', [extractDir, staged]);
-      return true;
+      return '';
     }
     // A subdirectory that cannot be listed rejects the URL's media, never
     // passes for an empty one.
@@ -1163,7 +1192,7 @@ async function unpackArchive(
       hit = findMember(names, pick.member);
       if (!hit) throw memberNotFound(pick.plan, names);
     }
-    return (await gsEval('files.cp', [`${extractDir}/${hit}`, staged])) === true;
+    return (await gsEval('files.cp', [`${extractDir}/${hit}`, staged])) === true ? hit : null;
   } finally {
     await rmPath(extractDir);
   }

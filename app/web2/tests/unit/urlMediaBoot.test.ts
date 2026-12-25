@@ -25,6 +25,7 @@ vi.mock('@/bus/boot', () => ({
 // Two floppy drives, both present in the default configuration, and one
 // hard disk (SCSI ID 0).
 vi.mock('@/bus/profile', () => ({
+  modelName: vi.fn(async (id: string) => ({ plus: 'Macintosh Plus' })[id] ?? id),
   getProfile: vi.fn(async () => ({
     floppies: [
       {
@@ -164,7 +165,7 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     const boot = bridge.calls.find((c) => c.path === 'machine.boot');
     expect(boot?.args).toEqual({ model: 'plus', rom: '/opfs/images/rom/4D1F8172' });
     expect(media.insertFloppy).not.toHaveBeenCalled();
-    expect(toastText()).toMatch(/FD0: 'bad.dsk' is not a valid Floppy Disk image/);
+    expect(toastText()).toMatch(/Floppy disk 1: 'bad.dsk' is not a valid Floppy Disk image/);
     expect(scratchLeft()).toEqual([]);
   });
 
@@ -173,7 +174,7 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     served['floppy.img'] = FLOPPY;
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&hd0=floppy.img'))).toBe(true);
     expect(media.attachHardDisk).not.toHaveBeenCalled();
-    expect(toastText()).toMatch(/HD0: 'floppy.img' is not a valid Hard Disk image/);
+    expect(toastText()).toMatch(/Hard disk 1: 'floppy.img' is not a valid Hard Disk image/);
     expect(scratchLeft()).toEqual([]);
     expect([...files.keys()].some((p) => p.startsWith('/opfs/images/hd/'))).toBe(false);
   });
@@ -193,7 +194,8 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     });
     await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=sys.dsk.gz'));
     const stored = [...files.keys()].find((p) => p.startsWith('/opfs/images/fd/'));
-    expect(stored).toBeDefined();
+    // Stored as what it holds, not as the .gz (E1-23).
+    expect(stored).toBe('/opfs/images/fd/sys.dsk');
     expect(files.get(stored!)?.length).toBe(819200);
     expect(media.insertFloppy).toHaveBeenCalledWith(stored, null, 0);
     expect(scratchLeft()).toEqual([]);
@@ -239,7 +241,9 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
       _resetUrlBootForTests();
     }
     expect(media.attachHardDisk).not.toHaveBeenCalled();
-    expect(toastText()).toMatch(/Booted plus without Hard disk 2: this machine has no hard disk 2/);
+    expect(toastText()).toMatch(
+      /Started the Macintosh Plus without Hard disk 2: this machine has no hard disk 2/,
+    );
     expect(toastText()).not.toMatch(/machine\.attach_hd/);
   });
 
@@ -371,7 +375,9 @@ describe('URL media without rom=: into the running machine, or said to be unused
     served['sys.dsk'] = FLOPPY;
     expect(await processUrlMedia(new URLSearchParams('fd0=sys.dsk'))).toBe(false);
     expect(media.insertFloppy).not.toHaveBeenCalled();
-    expect(toastText()).toMatch(/fd0: stored in Images, not attached: no machine is running/);
+    expect(toastText()).toMatch(
+      /Floppy disk 1: stored in Images, not attached: no machine is running/,
+    );
     expect(toastText()).not.toMatch(/no floppy drive/);
   });
 });
@@ -396,8 +402,8 @@ describe("the URL's vROM is the boot's", () => {
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&vrom=junk.vrom'))).toBe(true);
     const boot = bridge.calls.find((c) => c.path === 'machine.boot');
     expect(boot?.args).toEqual({ model: 'plus', rom: '/opfs/images/rom/4D1F8172' });
-    expect(toastText()).toMatch(/VROM: 'junk.vrom' is not a valid Video ROM image/);
-    expect(toastText()).toMatch(/Booting plus without the URL's video ROM/);
+    expect(toastText()).toMatch(/Video card ROM: 'junk.vrom' is not a valid Video ROM image/);
+    expect(toastText()).toMatch(/Starting the Macintosh Plus without the link’s video card ROM/);
     expect(scratchLeft()).toEqual([]);
   });
 });
@@ -579,7 +585,7 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
     creators();
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&hd0=blank:HD999SC'))).toBe(true);
     expect(media.attachHardDisk).not.toHaveBeenCalled();
-    expect(toastText()).toMatch(/HD0: could not create a blank disk of "HD999SC"/);
+    expect(toastText()).toMatch(/Hard disk 1: could not create a blank disk of "HD999SC"/);
     expect(bridge.paths()).toContain('machine.boot');
   });
 
@@ -598,7 +604,7 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
     creators();
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=blank:500k'))).toBe(true);
     expect(media.insertFloppy).not.toHaveBeenCalled();
-    expect(toastText()).toMatch(/FD0: "500k" is not a floppy size/);
+    expect(toastText()).toMatch(/Floppy disk 1: "500k" is not a floppy size/);
   });
 });
 
@@ -756,5 +762,31 @@ describe('URL media: cancel and stall', () => {
     expect(toastText()).toMatch(/Download cancelled/);
     // The cancelled download is not reported as a failure of its own.
     expect(toastText()).not.toMatch(/cancelled\b.*error|FD0: cancelled|Floppy disk 1: cancelled/);
+  });
+});
+
+// E1-23: notices named models by id ("Booted mac512ke", "model=iici: this
+// ROM boots plus, mac512ke") and passed on the core's raw refusal.
+describe('URL media: notices in the UI’s words', () => {
+  it('a model= the ROM cannot boot is said with model names', async () => {
+    served['plus.rom'] = PLUS_ROM;
+    await processUrlMedia(new URLSearchParams('rom=plus.rom&model=iici'));
+    expect(toastText()).toMatch(
+      /The link asks for a iici, but its ROM is for the Macintosh Plus; starting a Macintosh Plus/,
+    );
+    expect(toastText()).toMatch(/Started the Macintosh Plus from the link/);
+    expect(toastText()).not.toMatch(/model=|boots plus|Booted plus/);
+  });
+
+  it("a refused boot says why in plain words; the core's text goes to the terminal", async () => {
+    served['plus.rom'] = PLUS_ROM;
+    bridge.reply('machine.boot', {
+      error: "machine.boot: nvram: model 'plus' has no Open Firmware NVRAM a configuration can set",
+    });
+    expect(await processUrlMedia(new URLSearchParams('rom=plus.rom'))).toBe(false);
+    expect(toastText()).toMatch(
+      /Could not start the Macintosh Plus from the link: the Macintosh Plus has no Open Firmware NVRAM/,
+    );
+    expect(toastText()).not.toMatch(/machine\.boot|nvram:/);
   });
 });

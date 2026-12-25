@@ -3,7 +3,16 @@
 // out of emulator.ts, the bridge, because it is built on bus/profile.ts and
 // bus/media.ts, which are built on the bridge.
 
-import { CORE_MODE, gsEval, gsErrorText, gsOk, onCoreEvent, setRunStateMirror } from './emulator';
+import {
+  CORE_MODE,
+  gsEval,
+  gsErrorText,
+  gsOk,
+  gsReason,
+  onCoreEvent,
+  setRunStateMirror,
+} from './emulator';
+import { routePrintLine } from './logSink';
 import { getProfile } from './profile';
 import { attachMedia, insertFloppy, readMounts, type MediaResult } from './media';
 import type { MachineConfig } from './types';
@@ -159,7 +168,13 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   if (config.config) args.config = JSON.stringify(config.config);
   const ok = await gsEval('machine.boot', args);
   if (ok !== true) {
-    showNotification(`Boot failed: ${gsErrorText(ok)}`, 'error');
+    // The notice in the UI's words; the core's text in the terminal (E1-23).
+    const name = (await getProfile(config.model).catch(() => null))?.name ?? config.model;
+    routePrintLine(`machine.boot refused: ${gsErrorText(ok)}`);
+    showNotification(
+      `Could not start the ${name}: ${gsReason(ok, { [config.model]: name })}`,
+      'error',
+    );
     return;
   }
   clearMounts();
@@ -173,7 +188,7 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   for (const [bay, path] of Object.entries(config.floppies ?? {})) {
     const drive = profile?.floppies.findIndex((f) => f.path === bay) ?? -1;
     if (!path || drive < 0) continue;
-    reportMount(path, await insertFloppy(path, null, drive), `Floppy ${drive + 1}`);
+    reportMount(path, await insertFloppy(path, null, drive), `Floppy disk ${drive + 1}`);
   }
   for (const m of config.media ?? []) {
     const what = m.type === 'cd' ? 'CD-ROM' : 'Hard disk';
@@ -282,7 +297,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   if (origin === 'restore' && model) {
     if ((await gsEval('checkpoint.was_running')) === true) {
       const run = await gsEval('machine.scheduler.run');
-      if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
+      if (!gsOk(run)) showNotification(`Could not run the machine: ${gsReason(run)}`, 'error');
     }
     const running = (await gsEval('machine.scheduler.running')) === true;
     setRunStateMirror(running);
@@ -299,7 +314,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
 export async function prepareFreshMachine(): Promise<void> {
   if (machine.capsLock) await gsEval('machine.input.keyboard.down', ['capslock']);
   const run = await gsEval('machine.scheduler.run');
-  if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
+  if (!gsOk(run)) showNotification(`Could not run the machine: ${gsReason(run)}`, 'error');
 }
 
 // Shut the machine down.  machine.shutdown tears it down in the core, so no
@@ -310,7 +325,7 @@ export async function prepareFreshMachine(): Promise<void> {
 export async function shutdownEmulator(): Promise<void> {
   const res = await gsEval('machine.shutdown');
   if (res !== true) {
-    showNotification(`Shut down failed: ${gsErrorText(res)}`, 'error');
+    showNotification(`Could not shut down: ${gsReason(res)}`, 'error');
     return;
   }
   // The autosave goes before the page forgets the machine, so a view that
@@ -322,7 +337,7 @@ export async function shutdownEmulator(): Promise<void> {
   if (cleared === true) showNotification('Machine shut down', 'info');
   else
     showNotification(
-      `Machine shut down, but its saved state could not be discarded: ${gsErrorText(cleared)}`,
+      `Machine shut down, but its saved state could not be discarded: ${gsReason(cleared)}`,
       'warning',
     );
 }
@@ -386,12 +401,12 @@ export async function forgetMachine(): Promise<void> {
 export async function restartEmulator(): Promise<void> {
   const ok = await gsEval('machine.restart');
   if (!gsOk(ok)) {
-    showNotification(`Restart failed: ${gsErrorText(ok)}`, 'error');
+    showNotification(`Could not restart: ${gsReason(ok)}`, 'error');
     return;
   }
   const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) {
-    showNotification(`Restarted, but could not run: ${gsErrorText(run)}`, 'error');
+    showNotification(`Restarted, but could not run: ${gsReason(run)}`, 'error');
     return;
   }
   showNotification('Machine restarted', 'info');
