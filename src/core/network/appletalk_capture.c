@@ -126,8 +126,13 @@ bool atalk_capture_start(const char *path, char *err, size_t err_cap) {
     snprintf(g_cap.path, sizeof g_cap.path, "%s", path);
     g_cap.frames = 0;
     cap_section(NULL);
+    if (!g_cap.f) {
+        // The section header's write failed and closed the stream
+        snprintf(err, err_cap, "cannot write the capture file");
+        return false;
+    }
     LOG(2, "appletalk capture: writing %s", path);
-    return g_cap.f != NULL;
+    return true;
 }
 
 void atalk_capture_stop(void) {

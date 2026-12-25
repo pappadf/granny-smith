@@ -359,7 +359,7 @@ static DEF_METHOD(atalk_volume_method_remove) {
     const char *name = atalk_afp_volume_name(atalk_slot_of(self));
     if (!name)
         return val_err("volume already removed");
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_volume_remove(name, err, sizeof(err)) != 0)
         return atalk_err("cannot remove the volume", err);
     return val_none();
@@ -430,7 +430,7 @@ static struct object *atalk_volumes_lookup(struct object *self, const char *name
 // Constructive methods return the object they made, so a script can chain
 // straight into it.
 static DEF_METHOD(atalk_volumes_method_add) {
-    char err[192];
+    char err[192] = "";
     int slot = atalk_afp_volume_add(argv[0].s, argv[1].s, err, sizeof(err));
     if (slot < 0)
         return atalk_err("cannot add the volume", err);
@@ -440,7 +440,7 @@ static DEF_METHOD(atalk_volumes_method_add) {
 }
 
 static DEF_METHOD(atalk_volumes_method_remove) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_volume_remove(argv[0].s, err, sizeof(err)) != 0)
         return atalk_err("cannot remove the volume", err);
     return val_none();
@@ -629,7 +629,7 @@ static DEF_GETTER(atalk_afp_attr_enabled) {
     return val_bool(atalk_afp_get_enabled());
 }
 static DEF_SETTER(atalk_afp_attr_set_enabled) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_set_enabled(in.b, err, sizeof(err)) != 0)
         return atalk_err("cannot change the AFP server state", err);
     return val_none();
@@ -638,7 +638,7 @@ static DEF_GETTER(atalk_afp_attr_name) {
     return val_str(atalk_afp_get_name());
 }
 static DEF_SETTER(atalk_afp_attr_set_name) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_set_name(in.s, err, sizeof(err)) != 0) {
         value_free(&in);
         return atalk_err("cannot rename the AFP server", err);
@@ -650,7 +650,7 @@ static DEF_GETTER(atalk_afp_attr_message) {
     return val_str(atalk_afp_get_message());
 }
 static DEF_SETTER(atalk_afp_attr_set_message) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_set_message(in.s, err, sizeof(err)) != 0) {
         value_free(&in);
         return atalk_err("cannot set the server message", err);
@@ -704,7 +704,7 @@ static DEF_GETTER(atalk_printer_attr_enabled) {
     return val_bool(atalk_printer_get_enabled());
 }
 static DEF_SETTER(atalk_printer_attr_set_enabled) {
-    char err[192];
+    char err[192] = "";
     if (atalk_printer_set_enabled(in.b, err, sizeof(err)) != 0)
         return atalk_err("cannot change the printer state", err);
     return val_none();
@@ -714,7 +714,7 @@ static DEF_GETTER(atalk_printer_attr_name) {
     return val_str(n ? n : "");
 }
 static DEF_SETTER(atalk_printer_attr_set_name) {
-    char err[192];
+    char err[192] = "";
     if (atalk_printer_set_name(in.s, err, sizeof(err)) != 0) {
         value_free(&in);
         return atalk_err("cannot rename the printer", err);
@@ -751,7 +751,7 @@ static DEF_GETTER(atalk_printer_attr_interpreter_permanent_jobs) {
     return val_int(atalk_printer_interpreter_permanent_jobs());
 }
 static DEF_METHOD(atalk_printer_method_restart) {
-    char err[192];
+    char err[192] = "";
     if (atalk_printer_restart(err, sizeof(err)) != 0)
         return atalk_err("cannot restart the printer", err);
     return val_bool(true);
@@ -838,7 +838,7 @@ static DEF_GETTER(atalk_attr_enabled) {
     return val_bool(atalk_get_enabled());
 }
 static DEF_SETTER(atalk_attr_set_enabled) {
-    char err[192];
+    char err[192] = "";
     if (atalk_set_enabled(in.b, err, sizeof(err)) != 0)
         return atalk_err("cannot change the link state", err);
     return val_none();
@@ -854,7 +854,7 @@ static DEF_METHOD(atalk_method_capture) {
         atalk_capture_stop();
         return val_none();
     }
-    char err[192];
+    char err[192] = "";
     if (!atalk_capture_start(path, err, sizeof err))
         return atalk_err("cannot start the capture", err);
     return val_none();

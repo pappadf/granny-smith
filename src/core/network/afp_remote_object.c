@@ -108,28 +108,28 @@ static DEF_GETTER(remote_attr_failed) {
 }
 
 static DEF_METHOD(remote_method_add_server) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_server_add(argv[0].s, err, sizeof err) < 0)
         return remote_err("cannot add the server", err);
     return val_bool(true);
 }
 
 static DEF_METHOD(remote_method_remove_server) {
-    char err[192];
+    char err[192] = "";
     if (atalk_afp_server_remove(argv[0].s, err, sizeof err) != 0)
         return remote_err("cannot remove the server", err);
     return val_bool(true);
 }
 
 static DEF_METHOD(remote_method_add_volume) {
-    char err[192];
+    char err[192] = "";
     if (afp_remote_volume_add(argv[0].s, argv[1].s, argv[2].s, argv[3].s, err, sizeof err) < 0)
         return remote_err("cannot add the volume", err);
     return val_bool(true);
 }
 
 static DEF_METHOD(remote_method_remove_volume) {
-    char err[192];
+    char err[192] = "";
     if (afp_remote_volume_remove(argv[0].s, argv[1].s, err, sizeof err) != 0)
         return remote_err("cannot remove the volume", err);
     return val_bool(true);
