@@ -457,6 +457,33 @@ TEST(test_line_send_is_paced) {
     scc_delete(scc);
 }
 
+// The character time follows the programmed rate: the BRG divides its
+// source clock by 2 x (time constant + 2) (Z8530 UM, WR12/WR13), so with
+// the Mac's 3.6864 MHz RTxC and a x16 clock, TC 10 is 9600 baud, TC 1 is
+// 38,400 and TC 0 is 57,600.  Ten bits per character.
+TEST(test_line_send_follows_brg_rate) {
+    static int fake_scheduler;
+    static const struct {
+        uint8_t tc;
+        uint64_t ns; // integer arithmetic of the model: (tc+2)e9/3686400, x2 x16 x10
+    } rates[] = {
+        {10, 1041600},
+        {1,  260160 },
+        {0,  173440 }
+    };
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        memset(&g_ev, 0, sizeof g_ev);
+        scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, 0, 3686400);
+        ASSERT_TRUE(scc != NULL);
+        wr(scc, CH_A_CTL, 4, 0x44); // x16 clock, one stop bit
+        wr(scc, CH_A_CTL, 12, rates[i].tc);
+        wr(scc, CH_A_CTL, 13, 0);
+        ASSERT_EQ_INT((int)scc_line_send(scc, 0, (const uint8_t *)"A", 1), 1);
+        ASSERT_TRUE(g_ev.ns == rates[i].ns);
+        scc_delete(scc);
+    }
+}
+
 // ============================================================
 // LocalTalk on channel B: the interrupts a DMA-driven driver waits on
 // ============================================================
@@ -585,6 +612,7 @@ int main(void) {
     RUN(test_ready_line_follows_device);
     RUN(test_device_rx_byte);
     RUN(test_line_send_is_paced);
+    RUN(test_line_send_follows_brg_rate);
     RUN(test_tx_eom_interrupt_waits_for_the_frame);
     RUN(test_tx_eom_latch_without_interrupt);
     RUN(test_end_of_frame_survives_the_crc_reads);

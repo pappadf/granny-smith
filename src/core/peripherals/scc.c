@@ -318,8 +318,11 @@ static uint64_t brg_period_ns(scc_t *scc, scc_channel_t *ch) {
     uint32_t src_hz = ch->brg.pclk_source ? scc->pclk_hz : scc->rtxc_hz;
     if (src_hz == 0)
         return 0;
-    // Period = (time_constant + 1) ticks of source clock, in nanoseconds
-    return (uint64_t)(ch->brg.time_constant + 1) * 1000000000ULL / src_hz;
+    // The counter counts the time constant down to zero and reloads, which
+    // takes (time_constant + 2) source clocks; the BRG output toggles at each
+    // zero count, so one output period is twice this (Z8530 UM, WR12/WR13:
+    // Time Constant = Clock / (2 x Rate x Clock Mode) - 2).
+    return (uint64_t)(ch->brg.time_constant + 2) * 1000000000ULL / src_hz;
 }
 
 // One asynchronous character's time on the line (start, 8 data, stop bits)
@@ -423,7 +426,7 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
         if (ns > 0)
             scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, 0, ns);
         else
-            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 1), 0);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 2), 0);
     }
 }
 
@@ -452,7 +455,7 @@ static void brg_start(scc_channel_t *ch) {
     if (ns > 0)
         scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, 0, ns);
     else
-        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 1), 0);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 2), 0);
 }
 
 // Stop the baud rate generator for a channel
