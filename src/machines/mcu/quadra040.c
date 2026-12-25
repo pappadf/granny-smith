@@ -45,17 +45,15 @@ LOG_USE_CLASS(mcu_board);
 // Construction
 // ============================================================
 
-// The bridge's block: the YANCC / Kiwi register file and the log-once bitmap
-// that guards it (the board re-derives the error request).
+// The bridge's block: the YANCC / Kiwi register file (the board re-derives
+// the error request; the log-once bitmap is logging state, not the chip's).
 static void part_save_yancc(void *obj, checkpoint_t *cp) {
     yancc_t *y = obj;
     CP_ARRAY(system_write_checkpoint_data, cp, y->regs);
-    CP_FIELD(system_write_checkpoint_data, cp, y->touched);
 }
 static void part_load_yancc(void *obj, checkpoint_t *cp) {
     yancc_t *y = obj;
     CP_ARRAY(system_read_checkpoint_data, cp, y->regs);
-    CP_FIELD(system_read_checkpoint_data, cp, y->touched);
 }
 // The bridge is on the NuBus /RESET: its register file clears, and an error
 // request pending at reset no longer holds level 7.
