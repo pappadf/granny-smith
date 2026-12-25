@@ -69,20 +69,24 @@ TEST(geometry_from_rom_mode_set) {
 TEST(depth_matrix_pcbr0) {
     dafb_t *d = make_dafb();
     program_640x480(d);
+    // 640 pixels at 32 bpp need 2560 bytes, more than the 1024-byte stride:
+    // that mode is refused (blank), and display_set_scanout narrows the
+    // advertised width to the 256 pixels a row holds.
     static const struct {
         uint8_t pcbr0;
         pixel_format_t fmt;
+        int width;
     } rows[] = {
-        {0x00, PIXEL_1BPP_MSB  },
-        {0x08, PIXEL_2BPP_MSB  },
-        {0x10, PIXEL_4BPP_MSB  },
-        {0x18, PIXEL_8BPP      },
-        {0x1C, PIXEL_32BPP_XRGB},
+        {0x00, PIXEL_1BPP_MSB,   640},
+        {0x08, PIXEL_2BPP_MSB,   640},
+        {0x10, PIXEL_4BPP_MSB,   640},
+        {0x18, PIXEL_8BPP,       640},
+        {0x1C, PIXEL_32BPP_XRGB, 256},
     };
     for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
         w32(d, 0x220, rows[i].pcbr0);
         ASSERT_EQ_INT((int)rows[i].fmt, (int)dafb_display(d)->format);
-        ASSERT_EQ_INT(640, (int)dafb_display(d)->width);
+        ASSERT_EQ_INT(rows[i].width, (int)dafb_display(d)->width);
     }
     // Undefined depth pattern: mode unchanged, no crash (logged)
     w32(d, 0x220, 0x04);
@@ -93,6 +97,9 @@ TEST(depth_matrix_pcbr0) {
     // used to divide here, which is why every monitor whose CRTC runs below
     // the dot clock (all of them wider or taller than 640x480) came out 1/2
     // or 1/4 size.  See dafb.c's pixel_multiplier() for the measured table.
+    // (A 1280-pixel 8 bpp row needs a 1280-byte stride, or the mode is
+    // refused and the width narrowed to what a row holds.)
+    w32(d, 0x008, 0x140); // stride 320 words = 1280 bytes
     w32(d, 0x220, 0x18 | 0x20);
     ASSERT_EQ_INT(1280, (int)dafb_display(d)->width);
     dafb_delete(d);

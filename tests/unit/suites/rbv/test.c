@@ -98,14 +98,6 @@ static void tick(int n) {
     }
 }
 
-// --- VIA (referenced by asc.c's CB1 adapter; unused in these tests) ---
-void via_input_c(via_t *via, int port, int c, bool value) {
-    (void)via;
-    (void)port;
-    (void)c;
-    (void)value;
-}
-
 // --- audio_out sink: discard ---
 void audio_out_open(uint32_t src_rate_hz, int channels) {
     (void)src_rate_hz;
@@ -118,6 +110,9 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
 }
 void audio_out_set_rate(uint32_t src_rate_hz) {
     (void)src_rate_hz;
+}
+uint32_t audio_out_rate(void) {
+    return 0;
 }
 struct object *audio_out_capture_attach(struct object *parent) {
     (void)parent;
