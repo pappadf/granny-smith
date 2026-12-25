@@ -14,7 +14,7 @@ cat "$out"
 grep -q '^shell-command-words-ok$' "$out" || exit 1
 list="$WORK_DIR/list.txt"
 awk '$0 == "=== LIST" {on = 1; next} $0 == "=== END" {on = 0} on' "$out" > "$list"
-if ! grep -Eq '^name +kind +size +mtime +expandable$' "$list" || ! grep -Eq '^a\.txt +file +409600 ' "$list" ||
+if ! grep -Eq '^name +kind +size +rsrc_size +mtime +expandable$' "$list" || ! grep -Eq '^a\.txt +file +409600 ' "$list" ||
     grep -q '<map:' "$list"; then
     echo "FAIL: files.list did not print as a table:"
     cat "$list"
