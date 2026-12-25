@@ -279,21 +279,23 @@ static const memory_interface_t s_toby_iface = {
 // the slot.  The machine has a small, fixed number of host regions, so not
 // every repeat is mapped -- only those the Mac OS reaches: the window at the
 // slot base (where the 32-bit Slot Manager and A/UX address it), the one at
-// +$900000 (a 24-bit $9xxxxx pointer used as a 32-bit address, as on the
-// JMFB -- see jmfb.c), and the declaration ROM at the slot top -- and at the
-// top of the first megabyte, where a 24-bit $sFFFFF lands ($Fs0FFFFF): the
-// Macintosh II's v1 ROM scans the slots through their 24-bit windows.
+// slot offset $s00000 (the card's 24-bit window, nubus_minor_slot_base: a
+// 24-bit $Fss00000 pointer used as a 32-bit address, as on the JMFB), and the
+// declaration ROM at the slot top -- and at the top of the first megabyte,
+// where a 24-bit $sFFFFF lands ($Fs0FFFFF): the Macintosh II's v1 ROM scans
+// the slots through their 24-bit windows.
 static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     toby_t *t = card->priv;
+    uint32_t minor = nubus_minor_slot_base(card->slot);
     nubus_region_host(rs, "toby_vram", t->vram, t->slot_base, TOBY_VRAM_SIZE, true);
     nubus_region_host(rs, "toby_declrom", t->card->declrom, t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE,
                       TOBY_DECLROM_BUS_SIZE, false);
-    nubus_region_alias(rs, t->slot_base + 0x900000u, t->slot_base);
+    nubus_region_alias(rs, minor, t->slot_base);
     nubus_region_alias(rs, t->slot_base + 0x100000u - TOBY_DECLROM_BUS_SIZE,
                        t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE);
     nubus_region_device(rs, t->slot_base + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE, "TFB regs", &s_toby_iface, t);
-    nubus_region_device(rs, t->slot_base + 0x900000u + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE,
-                        "TFB regs (24-bit alias)", &s_toby_iface, t);
+    nubus_region_device(rs, minor + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE, "TFB regs (24-bit alias)",
+                        &s_toby_iface, t);
 }
 
 // The chip's power-on state: no picture until the driver programs it, the
@@ -415,8 +417,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
         return;
     system_read_checkpoint_data(cp, t->vram, TOBY_VRAM_SIZE);
     checkpoint_load_prefix(cp, t, toby_t);
-    if (t->vint_pending)
-        nubus_assert_irq(card);
+    // The slot line comes back with the card's block (card_slot_load_irq).
     apply_scanout(t);
     t->display.shape_dirty = true;
     t->display.response_dirty = true;

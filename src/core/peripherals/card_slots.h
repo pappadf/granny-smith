@@ -69,9 +69,10 @@ typedef struct card_slot {
     // The slot's interrupt request (NuBus /NMRQ, a PCI slot's strapped INTx),
     // true while the card requests.  The card drives it (card_slot_drive_irq);
     // the board or bridge that aggregates the slots' requests is its receiver,
-    // joined in the family's connect (card_slots_connect_irq).  The level is
-    // not saved: the card's own registers hold the request, and the receiver
-    // keeps the latch the guest reads.
+    // joined in the family's connect (card_slots_connect_irq).  The level
+    // rides the card's checkpoint block (card_slot_save_irq): several cards
+    // keep no pending bit of their own to re-derive it from, and the receiver
+    // keeps only the latch the guest reads.
     line_t irq;
     void (*irq_rx_fn)(void *rx, int slot, bool level);
     void *irq_rx;
@@ -96,6 +97,12 @@ void card_slot_drive_irq(struct config *cfg, int number, bool level);
 // A load puts the request's level back without telling the receiver, which
 // restores its own latch.
 void card_slot_restore_irq(struct config *cfg, int number, bool level);
+
+// The request's level in a checkpoint: the bus's card class writes it at the
+// end of each card's block and a load puts it back (card_slot_restore_irq).
+// A card outside any slot record saves and loads a low line.
+void card_slot_save_irq(struct config *cfg, int number, struct checkpoint *cp);
+void card_slot_load_irq(struct config *cfg, int number, struct checkpoint *cp);
 
 // Join every slot's interrupt request to the board or bridge that aggregates
 // them: `fn(rx, slot, level)` on each drive.  For the family's connect; a
