@@ -120,8 +120,9 @@ machine.input.mouse.click(true)
 machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 machine.scheduler.run(120000000)
--- The info bar's free space is the host filesystem's, so it is left out.
-mac.check_ex("sys7-volume-window.png", 46, 250, 60, 412)
+-- The info bar's space figures ("in disk", "available") are the host
+-- filesystem's, so they are left out.
+mac.check_ex("sys7-volume-window.png", 46, 100, 60, 412)
 assert(appletalk.afp.volumes["My Volume"].cnid_count == 3, "the two files were not listed")
 
 -- --- 6. Copy the 40-character file to the Mac's disk, and look -------------
@@ -153,7 +154,7 @@ mac.wait_mouse_taken(100000000)
 machine.scheduler.run(150000000)
 -- Macintosh HD's window lists the copy under its 31-character name; the
 -- volume window behind it still shows the host's free space.
-mac.check_ex("sys7-copied.png", 46, 250, 60, 412)
+mac.check_ex("sys7-copied.png", 46, 100, 60, 412)
 
 -- --- 7. An alias on the server, resolved by file ID ------------------------
 
@@ -180,8 +181,8 @@ mac.wait_keys_taken(100000000)
 machine.scheduler.run(350000000)
 -- Accept the name the Finder gave it (cut to 31: "...ex alias").
 machine.input.keyboard.press(0x24)
-mac.run_until_match_ex("sys7-alias.png", 46, 250, 60, 412, 60000000, 5000000)
-mac.check_ex("sys7-alias.png", 46, 250, 60, 412)
+mac.run_until_match_ex("sys7-alias.png", 46, 100, 60, 412, 60000000, 5000000)
+mac.check_ex("sys7-alias.png", 46, 100, 60, 412)
 assert(appletalk.afp.stats.ok_by_command["FPCreateID"] >= 1, "making the alias did not get a file ID")
 
 -- Rename the original "Moved": select it, Return, type, Return.
@@ -222,8 +223,8 @@ machine.scheduler.run(1000000)
 machine.input.mouse.click(true)
 machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-mac.run_until_match_ex("sys7-alias-resolved.png", 46, 250, 60, 412, 400000000, 10000000)
-mac.check_ex("sys7-alias-resolved.png", 46, 250, 60, 412)
+mac.run_until_match_ex("sys7-alias-resolved.png", 46, 100, 60, 412, 400000000, 10000000)
+mac.check_ex("sys7-alias-resolved.png", 46, 100, 60, 412)
 -- The frame alone would pass without FPResolveID: the Alias Manager falls
 -- back to searching the alias's folder for the file number it recorded, and a
 -- rename leaves the file there.  So the call itself is asserted.

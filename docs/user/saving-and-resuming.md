@@ -11,6 +11,11 @@ background about every 15 seconds, and again when you switch to another
 browser tab. The **CP** light in the status bar flashes each time; hover
 over it to see when the last one was taken.
 
+If an automatic checkpoint cannot be saved (the browser's storage is full,
+or the machine's memory is too large to copy), a message says so once, and
+the **CP** light stays red until a checkpoint works again; its tooltip
+gives the reason. Until then a reload resumes an older state.
+
 A checkpoint holds the machine's memory and devices, and the changes the
 Mac has made to its disks. It is stored in the browser, in
 `/opfs/checkpoints/`.
@@ -34,6 +39,20 @@ automatic checkpoint along with the machine. To come back to it later, use
 A page opened from a link with a `rom=` parameter boots that link's
 machine instead and does not ask.
 
+**Two tabs.** Each browser tab runs its own machine. If the emulator is
+already open in another tab, the new tab says so and starts without that
+tab's machine: it does not offer to resume it, and nothing it does (Start
+fresh included) changes the other tab's saved state. The new tab keeps an
+automatic checkpoint of its own, which a reload of that tab resumes. The
+Checkpoints panel (§4) lists the other tab's autosave too, but will not
+load or delete it while that tab runs it.
+
+**Camera and microphone.** When a machine saved with the camera or the
+microphone connected (an AV Macintosh) is resumed, the emulator connects
+them again if the browser already lets the page use them; otherwise a
+message asks you to click **Connect camera** / **Connect microphone** in
+the toolbar.
+
 ## 3. Recent machines
 
 The Home screen lists up to eight machines you have started, under
@@ -51,17 +70,24 @@ name, machine, date and size (click a column heading to sort). It holds two
 kinds:
 
 - **Autosave** entries — each machine's automatic checkpoint (§1), always
-  its latest state. Resuming (§2) continues from it. **Shut down** deletes
-  it.
+  its latest state; the name and the date are when it was last saved.
+  Resuming (§2) continues from it. **Shut down** deletes it.
 - **Checkpoints you create** — click **Create Checkpoint** (top right) to
   keep the running machine's state as it is now, under a name of its own.
   Each is a complete, self-contained copy (memory and disks), so you can
   return to it later however much the machine changes; it takes about as
   much space as a saved-state file (§5).
+- **Checkpoint files** saved into `/opfs/checkpoints/` from the Terminal
+  (`checkpoint.save "/opfs/checkpoints/<name>"`) are listed under their
+  file name, and can be loaded, renamed, saved to the computer and deleted
+  like the ones you create.
 
 What you can do with them:
 
 - **Double-click** an entry, or right-click → **Load**, to restore it.
+  The machine it replaces goes, and with it any breakpoints, watchpoints
+  and logpoints you had set: the message that confirms the load says how
+  many were removed.
 - Right-click → **Rename** to give it a meaningful name, or **Delete** to
   remove it.
 - Right-click → **Save to computer…** downloads it as a file you can open

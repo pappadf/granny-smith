@@ -27,12 +27,19 @@
   export type BadgeIntent = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
   // One menu at a time. Subsequent openContextMenu calls dismiss the previous.
-  let current: { instance: ReturnType<typeof mount>; target: HTMLElement } | null = null;
+  let current: {
+    instance: ReturnType<typeof mount>;
+    target: HTMLElement;
+    // The button the menu drops from, and the tooltip it had (see `anchor`).
+    anchor?: { el: HTMLElement; title: string | null };
+  } | null = null;
 
   function closeCurrent(): void {
     if (!current) return;
     unmount(current.instance);
     document.body.removeChild(current.target);
+    const a = current.anchor;
+    if (a && a.title !== null && !a.el.hasAttribute('title')) a.el.setAttribute('title', a.title);
     current = null;
   }
 
@@ -46,6 +53,9 @@
     highlight?: number;
     returnFocus?: HTMLElement;
     above?: number;
+    // The button the menu drops from: its tooltip is held back while the
+    // menu is open, or it pops up over the menu's first entry (E2-04).
+    anchor?: HTMLElement;
   }
 
   export function openContextMenu(
@@ -73,7 +83,11 @@
         above: options.above,
       },
     });
-    current = { instance, target };
+    const anchor = options.anchor
+      ? { el: options.anchor, title: options.anchor.getAttribute('title') }
+      : undefined;
+    anchor?.el.removeAttribute('title');
+    current = { instance, target, anchor };
   }
 
   export function closeContextMenu(): void {

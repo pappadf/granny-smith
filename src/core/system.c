@@ -793,7 +793,13 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
     return STATUS_OK;
 }
 
+// Whether the last quick checkpoint's publish failed (the write runs after
+// system_quick_checkpoint returned; system_background_checkpoint answers
+// with it).
+static bool g_quick_publish_failed = false;
+
 void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
+    g_quick_publish_failed = !ok;
     if (ok) {
         event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"checkpoint_saved\",\"elapsed_ms\":%.2f}", ms);
         if (g_quick_verbose)
@@ -810,9 +816,12 @@ int system_background_checkpoint(const char *reason) {
     // A snapshot promises a complete file when it returns: let a publish in
     // flight land first, save, and wait for this one's publish too.
     checkpoint_quick_wait();
+    g_quick_publish_failed = false;
     status_t rc = system_quick_checkpoint(reason ? reason : "manual", true, false);
     checkpoint_quick_wait();
-    return rc == STATUS_OK ? 0 : -1;
+    // The file is complete only if its publish worked too: a write that
+    // failed on the I/O worker is no snapshot.
+    return rc == STATUS_OK && !g_quick_publish_failed ? 0 : -1;
 }
 
 // Clear checkpoint files inside the current machine directory: drops

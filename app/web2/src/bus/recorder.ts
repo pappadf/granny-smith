@@ -90,11 +90,20 @@ export function recordingActions(paths: string[]): ToastAction[] {
   ];
 }
 
-// Save each file of a recording to the host, through the Filesystem panel's
-// download path.
+// Whether a recording's file is in the browser's storage (/opfs), which the
+// Filesystem panel reads; anywhere else it lives in the page's memory.
+const inOpfs = (p: string): boolean => p.startsWith('/opfs/');
+
+// Save each file of a recording to the host: one in /opfs through the
+// Filesystem panel's download path, one elsewhere (a terminal's
+// `recorder.start "/tmp/x.mkv"`) through the core's files.download.
 export async function downloadRecording(paths: string[]): Promise<void> {
-  const r = await downloadFiles(paths);
-  if (r.failures.length) showNotification(`Download failed: ${r.failures.join(', ')}`, 'error');
+  const r = await downloadFiles(paths.filter(inOpfs));
+  const failures = [...r.failures];
+  for (const p of paths.filter((q) => !inOpfs(q))) {
+    if ((await gsEval('files.download', [p])) !== true) failures.push(basename(p));
+  }
+  if (failures.length) showNotification(`Download failed: ${failures.join(', ')}`, 'error');
 }
 
 // A recording ended (stopped, or ended by a failure): say so, and offer its files.
@@ -103,7 +112,10 @@ export function offerRecording(paths: string[], error: string): void {
   if (!paths.length) return;
   const name =
     paths.length > 1 ? `${basename(paths[0])} and ${paths.length - 1} more` : basename(paths[0]);
-  showNotification(`Recording saved: ${name}`, 'info', recordingActions(paths));
+  // Outside /opfs the file is in the page's memory: say so, as a start on
+  // storage that is not persistent does.
+  const note = paths.every(inOpfs) ? '' : ' (in memory only: download it before closing the page)';
+  showNotification(`Recording saved: ${name}${note}`, 'info', recordingActions(paths));
 }
 
 setRecordingFinishedHandler(offerRecording);

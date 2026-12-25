@@ -508,7 +508,7 @@ describe('FilesystemView — media inside an image or archive', () => {
   }
 
   it('offers no drive action without a machine', async () => {
-    expect(await menuFor('Install 1:2.img')).toEqual(['Save to computer…']);
+    expect(await menuFor('Install 1:2.img')).toEqual(['Save to computer…', 'Save as MacBinary…']);
   });
 
   it('inserts a floppy image into a drive by its in-image path', async () => {
@@ -536,8 +536,8 @@ describe('FilesystemView — media inside an image or archive', () => {
     );
   });
 
-  it('offers only Save to computer for a file that is no medium', async () => {
+  it('offers only the saves for a file that is no medium', async () => {
     core.machineCreated = true;
-    expect(await menuFor('Read Me')).toEqual(['Save to computer…']);
+    expect(await menuFor('Read Me')).toEqual(['Save to computer…', 'Save as MacBinary…']);
   });
 });

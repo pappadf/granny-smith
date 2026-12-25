@@ -4,6 +4,7 @@ import StatusBar from '@/components/status-bar/StatusBar.svelte';
 import { tick } from 'svelte';
 import { machine, setDriveActivity, type MachineStatus } from '@/state/machine.svelte';
 import { layout } from '@/state/layout.svelte';
+import { startActivity, endActivity } from '@/state/activity.svelte';
 import { systemView } from '@/state/system.svelte';
 import {
   printer,
@@ -27,6 +28,21 @@ describe('StatusBar', () => {
   it('renders nothing when machine is in no-machine state', () => {
     const { container } = render(StatusBar);
     expect(container.querySelector('.gs-statusbar')).toBeNull();
+  });
+
+  // E4-10 #13: an upload on Home showed "CP Predecoded" with no machine.
+  it('with no machine, an upload shows no checkpoint light and no CPU engine', () => {
+    machine.engine = 'predecoded';
+    startActivity('disk.img');
+    try {
+      const { container } = render(StatusBar);
+      expect(container.querySelector('.gs-statusbar')).not.toBeNull();
+      const labels = Array.from(container.querySelectorAll('.drive-ico')).map((d) => d.textContent);
+      expect(labels).not.toContain('CP');
+      expect(container.querySelector('.sb-engine')).toBeNull();
+    } finally {
+      endActivity();
+    }
   });
 
   it.each([
@@ -212,5 +228,30 @@ describe('StatusBar', () => {
     item.click();
     expect(systemView.reveal).toBe('machine.printer');
     expect(layout.activeTab).toBe('machine');
+  });
+
+  // E5-02: the AppleTalk ImageWriter names its documents apart from the
+  // serial printer's; its settings are its own node.
+  it("right-click on the AppleTalk ImageWriter's document shows its own settings", async () => {
+    machine.status = 'running';
+    const { container } = render(StatusBar);
+    showPrintedDocument({
+      printer: 'AppleTalk ImageWriter',
+      name: 'appletalk-imagewriter-00001-Finder.pdf',
+      title: 'Finder',
+      pages: 1,
+      pdf: new Uint8Array([0x25]),
+    });
+    printer.viewerOpen = false;
+    await tick();
+    const button = container.querySelector('button.sb-printed') as HTMLButtonElement;
+    button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes('Printer settings'),
+    ) as HTMLElement;
+    expect(item).toBeTruthy();
+    item.click();
+    expect(systemView.reveal).toBe('machine.appletalk.printer');
   });
 });

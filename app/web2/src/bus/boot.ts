@@ -10,6 +10,7 @@ import type { MachineConfig } from './types';
 import {
   machine,
   resetDriveActivity,
+  resetCheckpointState,
   defaultSchedulerMode,
   isSchedulerChosen,
   setSchedulerMode,
@@ -17,6 +18,7 @@ import {
   type AuxCpu,
 } from '@/state/machine.svelte';
 import { images, setMounted, clearMounts } from '@/state/images.svelte';
+import { forgetPrinter } from '@/state/printer.svelte';
 import { reapplyCameraSource } from '@/state/camera.svelte';
 import { reapplyMicrophoneSource } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
@@ -234,6 +236,8 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   // machine's drives (none, if that fails: no badge may claim a drive it
   // cannot name).
   images.fdDriveCount = -1;
+  // The last printed document was the previous machine's (E5-11).
+  forgetPrinter();
   if (origin === 'restore') {
     clearMounts();
     try {
@@ -245,8 +249,8 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   // the digitizer / audioin nodes reset with the machine; re-assert the
   // user's camera and microphone toggles (or drop them if the new model has
   // no digitizer / no audio input).
-  await reapplyCameraSource();
-  await reapplyMicrophoneSource();
+  await reapplyCameraSource(origin === 'restore');
+  await reapplyMicrophoneSource(origin === 'restore');
   // Every new machine starts with the Debug sections collapsed (a user
   // request: each new machine gets a clean debug layout); a restore of the
   // same model keeps the layout the user had (debug.sectionsModel, which
@@ -286,7 +290,7 @@ export async function prepareFreshMachine(): Promise<void> {
 // Shut the machine down.  machine.shutdown tears it down in the core, so no
 // machine is left -- nothing a later Load ROM or Add can be inserted into --
 // and its background checkpoint is discarded, so a reload offers no Resume:
-// the Shut down dialog says anything not saved in the guest is lost.  The
+// the Shut down dialog says so (state/powerConfirm.ts).  The
 // page then shows no machine, as at its first load.
 export async function shutdownEmulator(): Promise<void> {
   const res = await gsEval('machine.shutdown');
@@ -349,8 +353,10 @@ export async function forgetMachine(): Promise<void> {
   machine.auxCpus = [];
   machine.drives = { hd: false, fd: false, cd: false };
   resetDriveActivity();
+  resetCheckpointState();
   clearMounts();
   images.fdDriveCount = -1;
+  forgetPrinter();
   // No digitizer and no audio input any more: the host camera and
   // microphone streams stop.
   await reapplyCameraSource();

@@ -116,18 +116,22 @@
 #define DISPLAY_CARD_24AC_D40_PAGE  0x00D40000u // CONFIG + CONTROL (engine)
 #define DISPLAY_CARD_24AC_D80_PAGE  0x00D80000u // MODE / DEPTH / SENSE / CRTC
 
-// CONTROL (mode) byte values the cdev video driver emits.
-#define DISPLAY_CARD_24AC_MODE_FILL    0x01u // pattern / solid fill (replicate operand)
-#define DISPLAY_CARD_24AC_MODE_STRETCH 0x03u // stretch / scale (driver-side DDA)
+// CONTROL (mode) byte values the cdev video driver emits.  Every code but
+// $7F is a pattern fill; the expanded-pattern fills (QCOD bXMAIN8 / rXMASK8 /
+// slXMASK8) write the pattern row's length in longs minus one: $01, $03, $07
+// for an 8-, 16- or 32-byte row (8, 16, 32 bpp).  SetUpStretch writes $03
+// ahead of an 8-byte pattern.
+#define DISPLAY_CARD_24AC_MODE_FILL    0x01u // pattern / solid fill, 8 bpp row
+#define DISPLAY_CARD_24AC_MODE_STRETCH 0x03u // a fill: 16 bpp row; SetUpStretch's code
 #define DISPLAY_CARD_24AC_MODE_COPY    0x7Fu // fast block copy ("all planes")
-// Other values 0x00..0x3F are computed raster-op / transfer-mode codes.
 
 // Operand-commit command written through the aperture's +0x400000 alias.
 #define DISPLAY_CARD_24AC_COMMIT_CMD 0x00000004u
-// Pattern row latch: written through the alias at aperture+row*8, it means
-// "this row's 8 staged bytes are one row of the 8x8 pattern".  Eight of them
-// precede a commit when QuickDraw is drawing with a real pattern rather than
-// a solid colour (measured on the live cdev).
+// Pattern row latch: written through the alias at a staged row, it means
+// "these N staged bytes are one row of the 8x8 pattern", N = this value at
+// 8 bpp and twice or four times it at 16 or 32 bpp (8 pixels a row).  One
+// precedes the fills of each scanline when QuickDraw is drawing with a real
+// pattern rather than a solid colour (measured on the live cdev).
 #define DISPLAY_CARD_24AC_PATTERN_ROW_BYTES 0x00000008u
 
 // === Declaration ROM ========================================================

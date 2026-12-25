@@ -77,6 +77,10 @@ line_t *dafb_irq(dafb_t *dafb);
 // The monitor strapped to the chip (dafb_init).
 uint8_t dafb_monitor(const dafb_t *dafb);
 
+// The strapped monitor is monochrome (the monitor catalog's `grays`): it
+// shows the blue gun, where the driver loads its grays, as luminance.
+void dafb_set_mono(dafb_t *dafb, bool mono);
+
 // Board revision facts.  `version` is served in DAFB_Test bits
 // 11:9 (Q700/Q900 = 0, Q950 "DAFB 3" = 3 — the driver's
 // 16bpp-always-allowed check reads it on 33 MHz machines).  `ac842a`

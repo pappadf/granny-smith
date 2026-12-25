@@ -86,11 +86,14 @@ chosen in the Monitors control panel changes the picture. `machine.screen.save`
 captures the DAC's bytes, cream included (`display.h`); `recorder.snapshot`
 captures the picture on the monitor.
 
-A **monochrome** monitor (the 15-inch Portrait and the 21-inch Two-Page) has one
-video input, on the blue output: the driver loads its grays into the blue
-channel and leaves red and green at 0. Its display reads a second palette,
-`mono_clut`, with blue in all three channels; the guest still reads back what
-it wrote.
+A monochrome monitor (the catalog's `grays`: the 15" Portrait, the 21"
+two-page) has one video input, wired to blue, and the ROM's driver loads
+its grays into the blue component only. The board marks such a strap
+(`dafb_set_mono`), and the scanout then reads a view of the CLUT with blue
+as luminance (`mono_view`, rebuilt from the CLUT, not checkpointed); the
+palette port still reads back the triple. Measured: a Quadra 700 on the
+Portrait at 2 grays drew its desktop in blue before (E2-10's mechanism);
+row `q700-portrait-mono`.
 
 The direct modes go past the CLUT in this model (`clut` is NULL), so they carry
 no correction and get no response.

@@ -963,6 +963,8 @@ static DEF_GETTER(attr_cpu_cc_bit) {
 static DEF_SETTER(set_cpu_cc_bit) {
     cpu_t *cpu = cpu_settled(self);
     uint16_t mask = (uint16_t)(uintptr_t)m->attr.user_data;
+    if (in.u > 1u)
+        return val_err("must be 0 or 1");
     uint16_t sr = cpu_get_sr(cpu);
     if (in.u & 1u)
         sr |= mask;
@@ -973,8 +975,7 @@ static DEF_SETTER(set_cpu_cc_bit) {
 }
 
 // A hex register attribute.  `width_` (bytes) makes the object layer reject a
-// write that does not fit instead of the setter silently truncating it; 0
-// leaves the value unconstrained (the setter takes the low 32 bits).
+// write that does not fit instead of the setter silently truncating it.
 #define ATTR_RW_HEX_FW(name_, get_, set_, doc_, flags_, width_, user_)                                                 \
     {                                                                                                                  \
         .kind = MK_ATTR, .name = name_, .doc = doc_, .flags = flags_, .attr = {                                        \
@@ -986,7 +987,7 @@ static DEF_SETTER(set_cpu_cc_bit) {
             .user_data = (const void *)(uintptr_t)(user_)                                                              \
         }                                                                                                              \
     }
-#define ATTR_RW_HEX_F(name_, get_, set_, doc_, flags_) ATTR_RW_HEX_FW(name_, get_, set_, doc_, flags_, 0, 0)
+#define ATTR_RW_HEX_F(name_, get_, set_, doc_, flags_) ATTR_RW_HEX_FW(name_, get_, set_, doc_, flags_, 4, 0)
 #define ATTR_RW_HEX(name_, get_, set_, doc_)           ATTR_RW_HEX_F(name_, get_, set_, doc_, 0)
 // The same, shown only under the Advanced toggle.
 #define ATTR_RW_HEX_ADV(name_, get_, set_, doc_) ATTR_RW_HEX_F(name_, get_, set_, doc_, M_CAT_ADVANCED)
@@ -1013,9 +1014,9 @@ static DEF_SETTER(set_cpu_cc_bit) {
 // D0..D7 and A0..A7 differ only by number, so generate their doc text too --
 // sixteen hand-written strings saying "data register 3" would be sixteen
 // chances to write "register 2".
-#define CPU_DREG_MEMBER(N) ATTR_RW_HEX_FW("d" #N, attr_cpu_reg, set_cpu_reg, "Data register D" #N " (32-bit)", 0, 0, N)
+#define CPU_DREG_MEMBER(N) ATTR_RW_HEX_FW("d" #N, attr_cpu_reg, set_cpu_reg, "Data register D" #N " (32-bit)", 0, 4, N)
 #define CPU_AREG_MEMBER(N)                                                                                             \
-    ATTR_RW_HEX_FW("a" #N, attr_cpu_reg, set_cpu_reg, "Address register A" #N " (32-bit)", 0, 0, 8 + N)
+    ATTR_RW_HEX_FW("a" #N, attr_cpu_reg, set_cpu_reg, "Address register A" #N " (32-bit)", 0, 4, 8 + N)
 
 // Static members only: the `fpu` child (and, on the 68040, `mmu`) is attached
 // at runtime by cpu_init, and the 030 PMMU's `mmu` by cpu_attach_mmu.

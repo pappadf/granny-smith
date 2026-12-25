@@ -265,6 +265,11 @@ struct object *machine_build_child(struct config *cfg, struct object *parent, co
                                    const struct class_desc *cls, const void *params);
 void machine_destroy_child(struct config *cfg, struct object *node);
 
+// A medium went into the bay at path `bay` (a run-time insert, not a
+// restore).  When that is the configuration's startup device and the machine
+// has not run yet, the Start Manager is let wait for it (config_seed.c).
+void machine_startup_medium_inserted(struct config *cfg, const char *bay);
+
 // The `nth` object (0: the first) under the machine node whose class carries
 // the role tag `role` (class_desc_t.role), in the tree's depth-first order:
 // its node, or its instance data.  NULL when the machine has none.  How code

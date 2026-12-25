@@ -103,13 +103,15 @@ typedef struct image_facts {
     bool iso; // holds an ISO 9660 volume
     bool disk_contents; // a partition map or a bare HFS / HFS+ / UFS volume
     bool profile_layout; // a ProFile's 532-byte blocks: a raw file of them, or the DiskCopy variant
+    bool rom; // a CPU ROM the ROM table knows (rom_identify_data)
 } image_facts_t;
 
 // Whether a drive presenting `kind` takes a file with these facts: a floppy
 // drive the four floppy sizes; a hard disk anything else of at least the
-// smallest floppy's size (smaller is a ROM or a cut-short dump); a CD-ROM
-// drive a disc (ISO 9660) or anything a disc can carry (a partition map, a
-// bare volume), never floppy-sized; a ProFile its 532-byte layout.
+// smallest floppy's size (smaller is a ROM or a cut-short dump) that is not
+// a known ROM; a CD-ROM drive a disc (ISO 9660) or anything a disc can carry
+// (a partition map, a bare volume), never floppy-sized; a ProFile its
+// 532-byte layout.
 bool image_kind_fits(image_kind_t kind, const image_facts_t *f);
 
 // A writable all-zero image of `kind` with no base file: `blocks` 512-byte

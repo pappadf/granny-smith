@@ -68,3 +68,24 @@ export function describeMachine(name: string, ramBytes: number): string {
   if (ramBytes <= 0) return name;
   return `${name} · ${formatRamKb(ramBytes / 1024)}`;
 }
+
+// The debug points a machine had, by kind (bus/checkpoint.ts debugPointCounts)
+export interface DebugPointCounts {
+  breakpoints: number;
+  watchpoints: number;
+  logpoints: number;
+}
+
+// "2 breakpoints and 1 watchpoint", or '' when there were none: what a
+// checkpoint load removed with the machine it replaced.
+export function droppedPointsText(c: DebugPointCounts): string {
+  const parts: string[] = [];
+  const say = (n: number, one: string) => {
+    if (n > 0) parts.push(`${n} ${one}${n === 1 ? '' : 's'}`);
+  };
+  say(c.breakpoints, 'breakpoint');
+  say(c.watchpoints, 'watchpoint');
+  say(c.logpoints, 'logpoint');
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}

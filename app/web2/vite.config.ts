@@ -74,13 +74,31 @@ const coiHeaders = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
+// @codemirror/view 6.44.1 (the version package-lock.json pins, and the
+// only one available offline) ships a leftover debug line in
+// InputState.handleEvent that logs every editor event ("event: keydown",
+// "event: focus", ...) to the browser console.  Drop that one statement
+// from the module as it is bundled (and as the dev server pre-bundles it);
+// upgrading past it makes this a no-op, and it can go then.
+const CM_VIEW_DEBUG_LOG = 'console.log("event:", event.type);';
+function stripCodemirrorDebugLog(): Plugin {
+  return {
+    name: 'strip-codemirror-view-debug-log',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/codemirror[/_]view/.test(id) || !code.includes(CM_VIEW_DEBUG_LOG)) return null;
+      return { code: code.split(CM_VIEW_DEBUG_LOG).join(''), map: null };
+    },
+  };
+}
+
 export default defineConfig({
   // Relative base so the production bundle works when hosted under any
   // path. GitHub Pages deploys this under /gs-pages/<version>/ and
   // /gs-pages/latest/ — with the default '/' base the emitted asset
   // URLs are origin-rooted and 404 there.
   base: './',
-  plugins: [svelte(), serveBuildArtifacts()],
+  plugins: [svelte(), serveBuildArtifacts(), stripCodemirrorDebugLog()],
   resolve: {
     // The drawing and pivot packages (app/draw, app/pivot) are read from
     // their sources, as app/pivot reads app/draw: no build of either first.

@@ -509,13 +509,20 @@ export function positionKey(d: { bay: string }): string {
   return d.bay;
 }
 
-// A hard disk with no image is dropped before the boot (D15) -- never a
-// reason not to start -- and the startup device moves off it.  Returns the
-// document to boot and the devices dropped, for the notice.
+// The document with every hard disk that has no image left out, and the
+// startup device moved off them -- what "Start up from" may name (a disk
+// with no image cannot start the machine).  Returns that document and the
+// devices left out.  With the disks' volumes known (`partitions`, by bay), a
+// startup device that moved to a disk names that disk's startup volume, as
+// the one chosen in the dialog does: "Start up from" offers a known disk only
+// by volume, so a bare bay would select nothing, and on a G3 Open Firmware
+// would boot no partition (E7-08: an ATA disk beside the default, imageless
+// SCSI disk).
 export function dropImagelessDisks(
   profile: MachineProfile,
   doc: ConfigDocument,
   images: Record<string, string>,
+  partitions: Record<string, DiskPartition[]> = {},
 ): { doc: ConfigDocument; dropped: StorageDevice[] } {
   let next = cloneDocument(doc);
   const dropped: StorageDevice[] = [];
@@ -526,7 +533,25 @@ export function dropImagelessDisks(
       next = removeDevice(profile, next, i);
     }
   }
+  if (dropped.length) next = settleStartupPartition(next, partitions);
   return { doc: next, dropped };
+}
+
+// The document Start boots: every device the dialog configured, a hard disk
+// with no image kept as an empty bay to mount an image into while the
+// machine runs (it used to be dropped, and Mount then found "every hard disk
+// in use", E4-13), and the startup device off any such disk, as
+// dropImagelessDisks moves it.  `empty`: those disks, for the notice.
+export function bootDocument(
+  profile: MachineProfile,
+  doc: ConfigDocument,
+  images: Record<string, string>,
+  partitions: Record<string, DiskPartition[]> = {},
+): { doc: ConfigDocument; empty: StorageDevice[] } {
+  const { doc: settled, dropped } = dropImagelessDisks(profile, doc, images, partitions);
+  const next = cloneDocument(doc);
+  next.startup = settled.startup;
+  return { doc: next, empty: dropped };
 }
 
 // Warnings the dialog shows; none of them blocks Start.
@@ -534,5 +559,28 @@ export function configWarnings(profile: MachineProfile, doc: ConfigDocument): st
   const out: string[] = [];
   if (displayDevices(profile, doc).length === 0 && profile.slots.length > 0)
     out.push('This machine has no built-in video. It will start with no screen.');
+  return out;
+}
+
+// The hard disks of configuration `doc` as a URL's hdN= counts them: in the
+// tree's bus and unit order (the running machine's bays are listed so), the
+// startup disk moved first.  Only devices on a bus of `profile`'s tree.
+export function orderedHardDisks(profile: MachineProfile, doc: ConfigDocument): StorageDevice[] {
+  // A device's place in the tree: bus index, then unit index within it.
+  const place = (d: StorageDevice): number[] => {
+    for (const [i, bus] of profile.storage.entries()) {
+      const j = bus.units.findIndex((u) => u.bay === d.bay);
+      if (j >= 0) return [i, j];
+    }
+    return [-1, -1];
+  };
+  const out = doc.storage
+    .filter((d) => d.type === 'hd' && place(d)[0] >= 0)
+    .sort((a, b) => {
+      const [pa, pb] = [place(a), place(b)];
+      return pa[0] - pb[0] || pa[1] - pb[1];
+    });
+  const i = doc.startup ? out.findIndex((d) => d.bay === doc.startup!.bay) : -1;
+  if (i > 0) out.unshift(...out.splice(i, 1));
   return out;
 }

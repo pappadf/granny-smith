@@ -56,6 +56,29 @@ assert(not gs.ok(function() shell.run("machine.cpu.pc 5") end), "an attribute ta
 assert(not gs.ok(function() shell.run("machine.debug.breakpoints.add space=physical 0x10") end),
     "a positional argument after a named one fails")
 
+-- Register widths are unsigned (E3-03): the whole range is writable, and a
+-- value too wide is refused rather than truncated.
+local sr0 = machine.cpu.sr
+shell.run("machine.cpu.sr = 0xa71f")
+assert(machine.cpu.sr == 0xa71f, "sr takes a value with the trace bit set")
+machine.cpu.sr = sr0
+shell.run("machine.cpu.ccr = 0x1f")
+assert(machine.cpu.ccr == 0x1f, "ccr takes all five flags")
+assert(gs.ok(function() machine.cpu.ccr = 0xff end), "ccr = 0xff fits one byte")
+assert(not gs.ok(function() machine.cpu.sr = 0x10000 end), "a value wider than sr is refused")
+assert(not gs.ok(function() machine.cpu.ccr = 0x100 end), "a value wider than ccr is refused")
+machine.cpu.d0 = 0xffffffff
+assert(machine.cpu.d0 == 0xffffffff, "d0 takes the full 32 bits")
+machine.cpu.d0 = -1
+assert(machine.cpu.d0 == 0xffffffff, "a negative value is its two's complement")
+assert(not gs.ok(function() machine.cpu.d0 = 0x123456789 end), "a value wider than d0 is refused")
+assert(machine.cpu.d0 == 0xffffffff, "and d0 is unchanged")
+assert(not gs.ok(function() machine.cpu.pc = 0x100000000 end), "a value wider than pc is refused")
+assert(not gs.ok(function() machine.cpu.c = 2 end), "a flag is 0 or 1")
+machine.cpu.c = 1
+assert(machine.cpu.c == 1, "a flag takes 1")
+machine.cpu.sr = sr0
+
 -- === Lua lines ==================================================================
 
 shell.run("y = 6 * 7")
@@ -85,6 +108,34 @@ assert(shell.needs_continuation("s = [[long"), "an open long string continues")
 assert(not shell.needs_continuation("for i = 1, 3 do end"), "a closed block does not")
 assert(not shell.needs_continuation("files.ls /tmp"), "a command line never continues")
 assert(not shell.needs_continuation("y = = 1"), "a syntax error is not a continuation")
+
+-- === Blocks (a paste) ============================================================
+
+-- Several command lines run in turn, as typed (E3-01); the terminal's own
+-- "Copy as commands" output is such a block.
+shell.run("machine.cpu.d5 = 5\nmachine.cpu.d6 = 6\n\nmachine.cpu.d7 = machine.cpu.d5 + machine.cpu.d6")
+assert(machine.cpu.d5 == 5 and machine.cpu.d6 == 6 and machine.cpu.d7 == 11, "a block of command lines runs line by line")
+-- Command lines and a multi-line Lua construct mixed.
+shell.run("machine.cpu.d5 = 0\nfor i = 1, 4 do\n  q = (q or 0) + i\nend\nmachine.cpu.d6 = q")
+assert(machine.cpu.d5 == 0 and machine.cpu.d6 == 10, "a multi-line Lua block inside a block of command lines")
+-- An all-Lua block runs as one chunk: its locals carry from line to line.
+shell.run("local a = 20\nlocal b = a + 1\nblk = b * 2")
+assert(blk == 42, "an all-Lua block is one chunk")
+-- The first statement that fails stops the block.
+machine.cpu.d5 = 1
+assert(not gs.ok(function() shell.run("machine.cpu.d5 = 2\nnosuch.member.anywhere\nmachine.cpu.d5 = 3") end),
+    "a failing statement fails the block")
+assert(machine.cpu.d5 == 2, "the statements after the failing one do not run")
+assert(shell.needs_continuation("machine.cpu.d0\nfor i = 1, 3 do"), "a block whose last statement is open continues")
+assert(not shell.needs_continuation("machine.cpu.d0\nobjects machine"), "a block of command lines is whole")
+
+-- A root method the library also has as a global takes argument words when
+-- the line is no Lua (E3-02); a Lua call still is one.
+assert(gs.classify("echo hello world") == "command", "echo with words is a command line")
+assert(gs.classify('echo "a b" c') == "command", "echo with a quoted word and a bare one")
+assert(not shell.needs_continuation('echo "a b" c'), "echo with words does not continue")
+assert(gs.classify('echo("x")') == "lua" and gs.classify('echo "x"') == "lua", "echo as a Lua call")
+assert(gs.ok(function() shell.run("echo hello world") end), "echo hello world runs")
 
 -- === Completion =================================================================
 

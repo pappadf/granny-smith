@@ -62,12 +62,16 @@ When AppleTalk is active, the network has a PostScript printer named
 ## 3. The print viewer
 
 Each finished job opens in a viewer titled with the printer, the document
-name and the number of pages.
+name and the number of pages. The file name starts with the printer
+(`imagewriter2-00001-Finder.pdf` from the serial ImageWriter II,
+`appletalk-imagewriter-00001-Finder.pdf` from the AppleTalk ImageWriter), so
+documents from the two ImageWriters do not overwrite each other.
 
 - **Save to computer…** downloads the PDF.
 - **Open in new tab** shows it in a browser tab.
 - **Close** dismisses the viewer.
 
 Printed documents are not stored by the emulator; save the ones you want.
-The printer button in the status bar reopens the last document. In a
+The printer button in the status bar reopens the last document; it goes
+when the machine is shut down or replaced by another. In a
 browser without a built-in PDF viewer, the PDF is downloaded directly.

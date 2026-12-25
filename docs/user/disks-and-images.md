@@ -57,6 +57,9 @@ allowance, including empty space. So hard-disk and CD images larger than
 nothing and the rest is compressed — a 2 GB disk with a small system on it
 takes tens of MB. They are converted while they load (a zip or gzip is
 unpacked on the way), so the full-size disk never has to fit in storage.
+The rule is the same however the image arrives — a drop, **Load ROM…**,
+a section's add button, or out of an archive or a MacBinary file — and it
+goes by the size of the disk, not of the file you add.
 A `System 7.5.3.img` you add is stored as `System_7.5.3.dmg`.
 
 A **QCOW2** image, the disk format of the QEMU virtualiser, is converted <!-- lint-allow: QEMU -->
@@ -142,14 +145,24 @@ What you can do:
   refused until the machine lets go of it.
 - **Right-click** an item: **Rename**, **Save to computer…** (several
   selected: **Save files…**), **Export as raw image…**, **Unpack** (extract
-  an archive into a folder next to it), **Delete**.
-- **Save to computer…** on a Mac file inside an image saves its data fork
-  only: a browser download has no place for the resource fork, and you are
-  told when one is left out. A 68K application keeps all its code there,
-  so it comes out empty.
-- Inside an image or archive, a disk image found there can be put straight
-  into the machine: **Insert into floppy drive**, **Attach as hard disk**,
-  **Insert into CD-ROM drive**.
+  an archive or a disk's files into a folder next to it), **Delete**. The
+  keys **Delete** and **F2** delete and rename the selection; **←** goes
+  to the folder an item is in.
+- **Save to computer…** on a Mac file saves its data fork only: a browser
+  download has no place for the resource fork, and you are told when one
+  is left out. A 68K application keeps all its code there, so it comes out
+  empty. **Save as MacBinary…** saves the whole Mac file instead — both
+  forks and its Finder information, as one `.bin` that StuffIt Expander
+  or The Unarchiver opens. It is offered for a file inside an image or
+  archive, and for a Mac file in the browser's storage (one copied out of
+  an image, or one the Mac put in the shared folder), whose resource fork
+  is in its hidden `._` companion.
+- A disk image, inside an image or archive or anywhere in the browser's
+  storage, can be put straight into the machine: **Insert into floppy
+  drive**, **Attach as hard disk**, **Insert into CD-ROM drive**.
+- A disk or partition that cannot be listed says why in place of its
+  contents: one the running machine is using ("In use by the running
+  machine"), a partition with no file system the emulator reads.
 - **Drop files** from your computer onto a folder to copy them in. Drag
   items within the panel to move them; drag them out of an image to copy.
 - The folders in the table above stay where they are: they cannot be

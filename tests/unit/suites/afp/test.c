@@ -18,6 +18,7 @@
 #include "afp_catalog.h"
 #include "afp_desktop.h"
 #include "afp_fork.h"
+#include "afp_internal.h"
 #include "afp_meta.h"
 #include "afp_server.h"
 #include "appletalk.h"
@@ -422,6 +423,30 @@ TEST(vol_parms_hold_an_afp20_session_below_1_gb) {
 
     login_as("AFPVersion 2.1");
     fixture_down();
+}
+
+// E4-10: a host larger than the ceiling with more free space than the
+// ceiling read as "0K in disk" (free and total both clamped to it).  The
+// share keeps its used fraction instead.
+TEST(vol_space_keeps_the_used_fraction_above_the_ceiling) {
+    uint32_t free_b, total_b;
+    const uint64_t ceiling = 65535u * 16384u;
+    // 4 GB host, half free: half of the ceiling is used
+    afp_volume_space_fit(2ull << 30, 4ull << 30, ceiling, &free_b, &total_b);
+    ASSERT_EQ_INT((int)ceiling, (int)total_b);
+    ASSERT_TRUE(free_b < total_b);
+    ASSERT_TRUE(free_b >= ceiling / 2 - 512 && free_b <= ceiling / 2);
+    ASSERT_EQ_INT(0, (int)(free_b % 512));
+    // 2 TB host, a quarter free: the 64-bit product does not overflow
+    afp_volume_space_fit(512ull << 30, 2048ull << 30, ceiling, &free_b, &total_b);
+    ASSERT_TRUE(free_b >= ceiling / 4 - 512 && free_b <= ceiling / 4);
+    // Below the ceiling the host's figures stand
+    afp_volume_space_fit(100u << 20, 300u << 20, ceiling, &free_b, &total_b);
+    ASSERT_EQ_INT((int)(100u << 20), (int)free_b);
+    ASSERT_EQ_INT((int)(300u << 20), (int)total_b);
+    // More free than total (a host quirk) is held to the total
+    afp_volume_space_fit(400u << 20, 300u << 20, ceiling, &free_b, &total_b);
+    ASSERT_EQ_INT((int)(300u << 20), (int)free_b);
 }
 
 TEST(set_vol_parms_persists_the_backup_date) {
@@ -4458,6 +4483,7 @@ int main(void) {
     afp_plug(afp_link_new());
     RUN(vol_parms_report_real_sizes_and_dates);
     RUN(vol_parms_hold_an_afp20_session_below_1_gb);
+    RUN(vol_space_keeps_the_used_fraction_above_the_ceiling);
     RUN(set_vol_parms_persists_the_backup_date);
 
     RUN(set_parms_finds_finder_info_behind_every_preceding_bit);

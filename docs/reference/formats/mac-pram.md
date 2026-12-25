@@ -662,7 +662,14 @@ machine, so at construction the RTC writes:
   deliberate departure from a factory-fresh chip, whose first boot waits up
   to 20 s for drives to spin up (and on the single-Curio PDM machines always
   to the end, because its poll cannot succeed).  A row that wants the wait
-  path clears the bit after construction and keeps the token.
+  path clears the bit after construction and keeps the token.  On a 68k
+  machine, a medium put in the configuration's startup bay before the first
+  instruction clears it again (`machine_startup_medium_inserted`,
+  `config_seed.c`): the IIx-family ROM (SE/30, IIx, IIcx) reads block 0 of
+  each SCSI ID once, the power-on UNIT ATTENTION fails that read, and only
+  the wait retries the internal disk — without it a bootable CD at a higher
+  ID boots instead of the disk "Start up from" names.  With the disk there
+  the wait ends as soon as its driver is in the drive queue.
 
 The **SysParam block is left invalid** at construction (its validity byte,
 physical `$10`, is not `$A8`); the seeding step below writes it valid, with

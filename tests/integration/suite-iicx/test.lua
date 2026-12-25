@@ -237,7 +237,10 @@ local function row_iicx_gc_beep()
     machine.input.mouse.click(false)
     machine.scheduler.run(40000000)
 
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
+    -- Re-captured when the Start Manager's startup-drive wait came to run
+    -- with a disk in the startup bay (PRAM $01 bit 7, config_seed.c): 5424
+    -- frames, the same 5,424 samples as the old capture from its fourth on.
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5424)
     -- The pre-volume waveform is the first beep's (up to the timing-phase
     -- effect below): the Sound Manager re-renders the same table and no state
     -- leaks between beeps.  The second beep is

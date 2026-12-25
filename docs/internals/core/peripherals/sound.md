@@ -105,7 +105,7 @@ executes per render quantum (~128 frames @ output rate):
   - Micro rate trim: PI controller computes stepAdj to keep ring depth near target
   - If have < 2 source frames: count underrun, output 0
   - Resample (linear interpolation, per channel) + one-pole LPF + DC blocker
-    + volume ramp
+    + volume ramp (volume 7 = 0.9 of full scale) + clamp to ±1
   - Advance fractional source position & consume ring frames traversed
   - Ring ran dry: re-arm the start gate
   - Silence-aware depth trim: after >= 8 consecutive silent pushes,
@@ -229,7 +229,11 @@ Properties (worklet path):
 * Linear interpolation executed sample-by-sample inside `process()`.
 * Followed by a one-pole low-pass smoothing filter (`lpfY += a*(x - lpfY)`) with cutoff ~8 kHz to soften PWM edges.
 * Then a DC blocker (~20 Hz high-pass, the speaker's AC coupling), so an underrun or the start gate's zero fill never steps against a DC offset — an audible click.
-* Volume ramp applied per frame for click-free volume changes.
+* Volume ramp applied per frame for click-free volume changes. Volume 7 is
+  0.9 of full scale, not 1.0, and every sample is clamped to ±1: the DC
+  blocker overshoots a full-scale square wave (every edge steps from a level
+  that has drooped toward zero), and the Plus's beep at volume 7 peaked at
+  1.08 before the headroom.
 
 ---
 

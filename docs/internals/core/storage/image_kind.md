@@ -184,7 +184,7 @@ longer decides it. One table in `image_kind.c` holds everything kind-specific:
 | Kind | Devices | T | Accepts (also the identify predicate, §4) | Writable | Presentation | Raw export layout |
 |---|---|---|---|---|---|---|
 | `floppy` | Mac floppy controllers, Lisa FDC | 12 when the size is 400K or 800K (GCR media); 0 for 720K or 1440K | sector count 800, 1600, 1440 or 2880 | per insert | none | data only (`.dsk`) |
-| `hd` | SCSI HD, ATA HD | 0 | opens, not floppy-sized, ≥ 400 KB | always | bare-volume wrapper (`image_wrap_volume`) | data |
+| `hd` | SCSI HD, ATA HD | 0 | opens, not floppy-sized, ≥ 400 KB, not a CPU ROM the ROM table knows (the 512 KB IIci ROM and every larger ROM pass the size floor) | always | bare-volume wrapper (`image_wrap_volume`) | data |
 | `cd` | SCSI CD, ATAPI CD | 0 | ISO 9660, or a partition map or bare volume | never | none | data |
 | `profile` | Lisa ProFile | 20 | a whole number of 532-byte units, a LisaEm DiskCopy, or blank <!-- lint-allow: LisaEm --> | per insert | none | units (532, tag-first: today's raw ProFile file) |
 
@@ -450,6 +450,7 @@ error.
 | `floppy` | string | `gcr400`/`gcr800`/`mfm720`/`mfm1440` when floppy-sized, else `""` |
 | `map` | string | `apm` or `""` |
 | `hybrid` | bool | ISO 9660 plus an HFS side |
+| `rom` | string | the ROM table's name for the file when it is a known CPU ROM (`rom_identify_data` over at most 4 MB), else `""`; such a file fits no drive |
 | `volumes` | list | `{partition, name, filesystem, powerpc_booter}`; `filesystem` ∈ `hfs`, `hfs+`, `mfs`, `ufs`, `iso9660`, …; `partition` is the number **as attached as a hard disk** (after the wrapper), which is what an Open Firmware path names |
 | `fits` | list | kinds whose accept predicate (§2.2) passes, in order `floppy`, `hd`, `cd`, `profile` |
 | `kind` | string | the one kind an upload of no stated kind is filed as: ISO 9660 → `cd`; floppy-sized → `floppy`; 532-byte layout only → `profile`; else `hd` when it fits; else `""` |

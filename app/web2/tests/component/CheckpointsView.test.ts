@@ -152,4 +152,28 @@ describe('CheckpointsView', () => {
     expect(items).toContain('Delete');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
+
+  // E4-04: an autosave's date is its latest save, not its directory's stamp
+  it('dates a row by its last save when it has one', async () => {
+    const { checkpointCreatedToDate, formatLocalStamp } = await import('@/lib/checkpointMeta');
+    const stub = new CheckpointStubOpfs();
+    stub.fixtures = [
+      {
+        path: '/opfs/checkpoints/aaaa-20260101T000000Z',
+        dirName: 'aaaa-20260101T000000Z',
+        id: 'aaaa000000000000',
+        created: '20260101T000000Z',
+        label: 'Autosave',
+        model: 'plus',
+        ramBytes: 4194304,
+        sizeBytes: 1,
+        saved: false,
+        savedAt: '20260102T120000Z',
+      },
+    ];
+    setOpfsBackend(stub);
+    const { container } = render(CheckpointsView);
+    const want = formatLocalStamp(checkpointCreatedToDate('20260102T120000Z')!);
+    await waitFor(() => expect(container.querySelector('.tr')?.textContent ?? '').toContain(want));
+  });
 });

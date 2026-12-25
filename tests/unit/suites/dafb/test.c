@@ -276,6 +276,7 @@ TEST(mono_monitors_show_blue_as_gray) {
     static const uint8_t monos[] = {1, 3};
     for (size_t m = 0; m < sizeof monos; m++) {
         dafb_t *d = make_dafb_monitor(monos[m]);
+        dafb_set_mono(d, true); // the board's strap for a monochrome monitor
         program_640x480(d);
         w32(d, 0x220, 0x18); // 8 bpp
         load_clut(d, 7, 0, 0, 163);
