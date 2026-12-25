@@ -71,8 +71,7 @@ offers **Load ROM...**.
 A NuBus display card that can run Granny Smith's own declaration ROM is
 listed once per ROM: **… (generic video ROM)**, on Granny Smith's ROM,
 always; and **… (real video ROM)**, on Apple's, once you have loaded that
-ROM. The Macintosh II Video Card has no generic ROM: it is listed under its
-plain name and needs its own ROM. On the SE/30 the same choice is the
+ROM. On the SE/30 the same choice is the
 **Video ROM** option (§1): **Real video ROM** (once its ROM is loaded) or
 **Generic video ROM**.
 
