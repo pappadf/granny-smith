@@ -12,6 +12,11 @@ local R_CONFIG2 = 0xB0
 -- ATN, then Initiator Command Complete and Message Accepted.  Answers the
 -- status byte.
 local function prevent_once(chip, id)
+    -- A NOP first, as a driver writes after a reset: "The Reset Chip command
+    -- remains at the top of the Command Register FIFO, which locks the chip
+    -- ... until the NOP command is asserted" (NCR 53C94/95/96 data manual,
+    -- Chip Reset, p. 17); the /RESET in chip_reset() left it locked.
+    machine.memory.poke.b(chip + R_COMMAND, 0x00)
     machine.memory.poke.b(chip + R_COMMAND, 0x01)
     machine.memory.poke.b(chip + R_DESTID, id)
     machine.memory.poke.b(chip + R_FIFO, 0x1E)
@@ -35,7 +40,8 @@ local function prevent(model, chip, id)
     assert(gs.try(function() return bus2().device[id].eject() end, "locked") == "locked", F"${model}: the PREVENT did not lock the drive")
 end
 
--- A 53C96's configuration is cleared by /RESET (CONFIG1 keeps its bus ID).
+-- A 53C96's configuration is cleared by /RESET (CONFIG1 keeps its bus ID:
+-- "It is not changed by any reset", data manual p. 33).
 local function chip_reset(model, chip)
     machine.memory.poke.b(chip + R_CONFIG1, 0x47)
     machine.memory.poke.b(chip + R_CONFIG2, 0x18)
