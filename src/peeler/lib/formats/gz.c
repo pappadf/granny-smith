@@ -164,28 +164,34 @@ typedef struct {
     size_t n_blocks;
 } gz_priv_t;
 
-// Walk every BGZF block header once: the index.  0 or -1.
+// Walk every BGZF block header once: the index.  0 or -1.  Through the
+// buffered reader, so a run of small blocks costs a few large reads, not
+// two small ones per block.
 static int bgzf_index(peel_archive_t *a, gz_priv_t *g, uint64_t *total) {
     uint64_t size = peel_source_size(a->src), coff = 0, uoff = 0;
     size_t cap = 0;
+    peel_reader_t rd;
+    if (peel_reader_init(&rd, a->src) != 0)
+        return -1;
+    int rc = -1;
     while (coff < size) {
-        uint8_t hdr[18];
-        if (size - coff < 28 || peel_source_read_exact(a->src, coff, hdr, sizeof(hdr)) != 0)
-            return -1;
+        const uint8_t *hdr = size - coff >= 28 ? peel_reader_at(&rd, coff, 18) : NULL;
+        if (!hdr)
+            goto out;
         gz_header_t h;
-        if (gz_parse_header(hdr, sizeof(hdr), &h) != 0 || !h.bgzf || h.bsize < 28 || h.bsize > size - coff)
-            return -1;
-        uint8_t isz[4];
-        if (peel_source_read_exact(a->src, coff + h.bsize - 4, isz, 4) != 0)
-            return -1;
+        if (gz_parse_header(hdr, 18, &h) != 0 || !h.bgzf || h.bsize < 28 || h.bsize > size - coff)
+            goto out;
+        const uint8_t *isz = peel_reader_at(&rd, coff + h.bsize - 4, 4);
+        if (!isz)
+            goto out;
         uint32_t usize = codec_le32(isz);
         if (usize > GZ_BGZF_MAX_BLOCK)
-            return -1;
+            goto out;
         if (g->n_blocks == cap) {
             cap = cap ? cap * 2 : 256;
             bgzf_block_t *nb = realloc(g->blocks, cap * sizeof(*nb));
             if (!nb)
-                return -1;
+                goto out;
             g->blocks = nb;
         }
         g->blocks[g->n_blocks++] = (bgzf_block_t){coff, uoff, h.bsize, usize};
@@ -193,7 +199,10 @@ static int bgzf_index(peel_archive_t *a, gz_priv_t *g, uint64_t *total) {
         uoff += usize;
     }
     *total = uoff;
-    return 0;
+    rc = 0;
+out:
+    peel_reader_free(&rd);
+    return rc;
 }
 
 static int gz_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {

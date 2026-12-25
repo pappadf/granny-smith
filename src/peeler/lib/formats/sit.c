@@ -536,16 +536,12 @@ static bool parse_sit5_walk(peel_reader_t *rd, uint64_t archive_off, sit_entry_l
         // sit.md § 3.5 "Where CRCs Are Used" — verify header 1 CRC
         // (bytes 32–33 zeroed before computation)
         {
-            uint8_t *tmp = malloc(h1_len);
-            if (!tmp) {
-                *err = make_err("SIT5: out of memory for header CRC");
-                return false;
-            }
-            memcpy(tmp, h1, h1_len);
-            tmp[32] = tmp[33] = 0;
-            uint16_t computed = codec_crc16_arc(0, tmp, h1_len);
+            // Chained over the header with its CRC field read as zeros: no copy
+            static const uint8_t zero2[2] = {0, 0};
+            uint16_t computed = codec_crc16_arc(0, h1, 32);
+            computed = codec_crc16_arc(computed, zero2, 2);
+            computed = codec_crc16_arc(computed, h1 + 34, (size_t)h1_len - 34);
             uint16_t stored = codec_be16(h1 + 32);
-            free(tmp);
             if (computed != stored) {
                 *err = make_err("SIT5: header CRC mismatch at offset %u", cursor);
                 return false;

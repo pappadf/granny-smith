@@ -199,15 +199,28 @@ EMSCRIPTEN_KEEPALIVE recdec_t *recdec_open(int source, double size) {
     d->size = size;
     if (!open_reader(d))
         goto fail;
-    // The scan: packets counted, nothing decoded
-    mkv_packet_t p;
-    int rc;
-    while ((rc = mkv_read_packet(d->r, &p)) == 1) {
-        if (p.track == d->video->number)
-            d->frames_total++;
-        else if (d->audio && p.track == d->audio->number)
-            d->audio_packets++;
+    // The scan: blocks counted from their headers, no payload read (a
+    // recording of several GB is not read twice per export).  A file the
+    // header walk cannot take (an element of unknown size) is counted by
+    // reading its packets instead.
+    uint64_t frames = 0, apackets = 0;
+    int rc = mkv_read_count(d->r, d->video->number, &frames, d->audio ? d->audio->number : 0, &apackets);
+    if (rc == -ENOTSUP) {
+        mkv_read_close(d->r);
+        d->r = NULL;
+        if (!open_reader(d))
+            goto fail;
+        frames = apackets = 0;
+        mkv_packet_t p;
+        while ((rc = mkv_read_packet(d->r, &p)) == 1) {
+            if (p.track == d->video->number)
+                frames++;
+            else if (d->audio && p.track == d->audio->number)
+                apackets++;
+        }
     }
+    d->frames_total += frames;
+    d->audio_packets += apackets;
     if (rc < 0) {
         snprintf(last_error, sizeof last_error, "the file cannot be read (%s)", strerror(-rc));
         goto fail;

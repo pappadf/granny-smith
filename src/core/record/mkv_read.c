@@ -637,6 +637,86 @@ int mkv_read_packet(mkv_reader_t *r, mkv_packet_t *p) {
     }
 }
 
+// The header of the child element at `at` (before `end`): its ID and size,
+// the body's offset in *body.  0, or a negative errno.
+static int child_header(mkv_reader_t *r, uint64_t at, uint64_t end, uint32_t *id, uint64_t *size, uint64_t *body) {
+    uint8_t h[12];
+    size_t n = end - at < sizeof(h) ? (size_t)(end - at) : sizeof(h);
+    if (read_at(r, at, h, n))
+        return -EIO;
+    size_t k = 0;
+    uint64_t i;
+    bool unknown;
+    if (vint(h, n, &k, true, 4, &i, NULL) || vint(h, n, &k, false, 8, size, &unknown) || unknown ||
+        *size > end - (at + k))
+        return -EINVAL;
+    *id = (uint32_t)i;
+    *body = at + k;
+    return 0;
+}
+
+// The track number a block's body at `at` starts with; 0 when unreadable.
+static uint64_t block_track(mkv_reader_t *r, uint64_t at, uint64_t size) {
+    uint8_t b[8];
+    size_t n = size < sizeof(b) ? (size_t)size : sizeof(b), k = 0;
+    uint64_t track = 0;
+    if (read_at(r, at, b, n) || vint(b, n, &k, false, 8, &track, NULL))
+        return 0;
+    return track;
+}
+
+int mkv_read_count(mkv_reader_t *r, uint64_t track_a, uint64_t *n_a, uint64_t track_b, uint64_t *n_b) {
+    *n_a = *n_b = 0;
+    while (!r->done) {
+        uint32_t id;
+        uint64_t size, body;
+        bool unknown;
+        int h = top_header(r, &id, &size, &unknown, &body);
+        if (h <= 0) {
+            r->done = true;
+            r->truncated |= h == -ENODATA;
+            return h == -ENODATA ? 0 : h;
+        }
+        if (unknown)
+            return -ENOTSUP;
+        if (size > r->seg_end - body) {
+            r->done = true; // cut off inside this element, as mkv_read_packet sees it
+            r->truncated = true;
+            return 0;
+        }
+        r->pos = body + size;
+        if (id != ID_CLUSTER)
+            continue;
+        for (uint64_t at = body, end = body + size; at < end;) {
+            uint32_t cid;
+            uint64_t csz, cbody;
+            int rc = child_header(r, at, end, &cid, &csz, &cbody);
+            if (rc)
+                return rc;
+            at = cbody + csz;
+            uint64_t track = 0;
+            if (cid == ID_SIMPLE_BLOCK) {
+                track = block_track(r, cbody, csz);
+            } else if (cid == ID_BLOCK_GROUP) {
+                for (uint64_t g = cbody, gend = cbody + csz; g < gend;) {
+                    uint32_t gid;
+                    uint64_t gsz, gbody;
+                    if ((rc = child_header(r, g, gend, &gid, &gsz, &gbody)) != 0)
+                        return rc;
+                    if (gid == ID_BLOCK)
+                        track = block_track(r, gbody, gsz);
+                    g = gbody + gsz;
+                }
+            }
+            if (track && track == track_a)
+                (*n_a)++;
+            else if (track && track == track_b)
+                (*n_b)++;
+        }
+    }
+    return 0;
+}
+
 bool mkv_read_truncated(const mkv_reader_t *r) {
     return r && r->truncated;
 }
