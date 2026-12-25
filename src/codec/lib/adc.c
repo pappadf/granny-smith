@@ -44,12 +44,12 @@ static int adc_fill(codec_dec_t *d) {
             len = (size_t)(tag & 0x7F) + 1;
             if (len > codec_left(d))
                 len = (size_t)codec_left(d);
-            for (size_t i = 0; i < len; i++) {
-                int b = codec_in_byte(in);
-                if (b < 0)
-                    return codec_fail(d, CODEC_ERR_TRUNCATED, "adc: truncated literal run");
-                ring_put(r, (uint8_t)b);
-            }
+            // At most 128 bytes: one read and one copy, not a byte at a time
+            uint8_t lit[128];
+            size_t got = codec_in_read(in, lit, len);
+            ring_write(r, lit, got);
+            if (got < len)
+                return codec_fail(d, CODEC_ERR_TRUNCATED, "adc: truncated literal run");
             continue;
         }
         int b1 = codec_in_byte(in);
