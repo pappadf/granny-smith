@@ -151,7 +151,7 @@ enum {
     W_I64_SHR_U = 0x88, W_WRAP = 0xA7, W_EXTEND_S = 0xAC, W_EXTEND_U = 0xAD,
     W_EXT8_S = 0xC0, W_EXT16_S = 0xC1,
     W_I64_LOAD = 0x29, W_I64_STORE = 0x37, W_I64_CONST = 0x42, W_I64_AND = 0x83, W_I64_OR = 0x84,
-    W_I64_SHL = 0x86, W_I64_EQZ = 0x50, W_F64_PROMOTE = 0xBB, W_I64_REINTERPRET = 0xBD, W_F32_REINTERPRET = 0xBE,
+    W_I64_SHL = 0x86, W_I64_ROTL = 0x89, W_I64_EQZ = 0x50, W_F64_PROMOTE = 0xBB, W_I64_REINTERPRET = 0xBD, W_F32_REINTERPRET = 0xBE,
     W_I64_EQ = 0x51, W_I64_XOR = 0x85, W_F64_CONST = 0x44, W_F64_NE = 0x62, W_F64_LT = 0x63, W_F64_GT = 0x64, W_F64_GE = 0x66, W_F64_TRUNC = 0x9D, W_I32_TRUNC_F64_S = 0xAA,
     W_F64_ABS = 0x99, W_F64_NEG = 0x9A, W_F64_ADD = 0xA0, W_F64_SUB = 0xA1, W_F64_MUL = 0xA2, W_F32_DEMOTE = 0xB6,
     W_F64_REINTERPRET = 0xBF,
@@ -657,6 +657,18 @@ static void emit_goto_npc(void) {
     op(W_BR_IF);
     uleb(0);
     if (U.it) {
+        // A target on the block's own logical page needs no fetch-TLB
+        // probe: translated code leaves at every MSR or segment change, so
+        // the page's mapping cannot change under a running block (and
+        // straight-line code on the page is not re-checked either).
+        lget(L_NPC);
+        iconst(~(uint32_t)MEM_PAGE_MASK);
+        op(W_AND);
+        iconst(U.pages[g_cur_page].lpage);
+        op(W_NE);
+        op(W_IF);
+        put(BT_VOID);
+        g_depth++;
         // the fetch TLB entry for the target page
         lget(L_NPC);
         iconst(MEM_PAGE_SHIFT);
@@ -682,7 +694,9 @@ static void emit_goto_npc(void) {
         op(W_NE);
         op(W_OR);
         op(W_BR_IF);
-        uleb(0);
+        uleb(1); // $miss, past this if
+        op(W_END);
+        g_depth--;
     }
     lget(L_T2);
     lget(L_T0);
@@ -783,6 +797,29 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
     uleb(depth_out());
 }
 
+// Big-endian <-> little-endian of the i64 on the stack, through the i64
+// temporary local `tmp`: swap the bytes of each halfword, the halfwords of
+// each word, then the words
+static void emit_bswap64(uint32_t tmp) {
+    static const uint64_t masks[2] = {0x00FF00FF00FF00FFull, 0x0000FFFF0000FFFFull};
+    for (int i = 0; i < 2; i++) {
+        uint64_t sh = 8u << i;
+        ltee(tmp);
+        i64const(masks[i]);
+        op(W_I64_AND);
+        i64const(sh);
+        op(W_I64_SHL);
+        lget(tmp);
+        i64const(sh);
+        op(W_I64_SHR_U);
+        i64const(masks[i]);
+        op(W_I64_AND);
+        op(W_I64_OR);
+    }
+    i64const(32);
+    op(W_I64_ROTL);
+}
+
 // Big-endian <-> little-endian of the i32 on the stack (wasm has no bswap),
 // through the i32 temporary local `tmp`
 static void emit_bswap32(uint32_t tmp) {
@@ -870,7 +907,9 @@ static void emit_access_test(uint32_t size, bool store) {
 // a supervisor region is 1.  The 601 keeps its stores inline: its T=1 test
 // reads a local of the function.
 //   (ea, value, table, address mask) -> status
-enum { JH_ST8, JH_ST16, JH_ST32, JH_N };
+// JH_ST32LE stores the word's bytes as they are (stwbrx: the byte-reversed
+// word, which a raw little-endian store of the big-endian value is).
+enum { JH_ST8, JH_ST16, JH_ST32, JH_ST32LE, JH_N };
 #define JH_FN(h) (5u + (h)) // after the four imports and the translation
 static uint32_t jh_store(uint32_t size) {
     return size == 4 ? JH_ST32 : size == 2 ? JH_ST16 : JH_ST8;
@@ -879,7 +918,8 @@ static uint32_t jh_store(uint32_t size) {
 // One helper's code entry (locals: the parameters, then the masked
 // address, the table entry and a byte-swap temporary)
 static void emit_helper(uint32_t h) {
-    uint32_t size = h == JH_ST32 ? 4 : h == JH_ST16 ? 2 : 1;
+    bool le = h == JH_ST32LE;
+    uint32_t size = (h == JH_ST32 || le) ? 4 : h == JH_ST16 ? 2 : 1;
     enum { ea, val, tab, amask, t0, t1, t2 };
     uint32_t at = g_len;
     for (int i = 0; i < 5; i++)
@@ -916,6 +956,8 @@ static void emit_helper(uint32_t h) {
     if (U.pr) { // a code page, the 604's alignment, ...: ppc_jit_code_store
         lget(t0);
         lget(val);
+        if (le) // ppc_jit_code_store takes the big-endian value
+            emit_bswap32(t2);
         iconst(size);
         op(W_CALL);
         uleb(0);
@@ -928,7 +970,9 @@ static void emit_helper(uint32_t h) {
     lget(t0);
     op(W_ADD);
     lget(val);
-    if (size == 4) {
+    if (le) {
+        mem(W_STORE, 0, 0);
+    } else if (size == 4) {
         emit_bswap32(t2);
         mem(W_STORE, 0, 0);
     } else if (size == 2) {
@@ -944,8 +988,10 @@ static void emit_helper(uint32_t h) {
     close_sized(at);
 }
 
-// Load: EA on the stack -> value on the stack (zero- or sign-extended)
-static void emit_load(uint32_t size, bool sign) {
+// Load: EA on the stack -> value on the stack (zero- or sign-extended).
+// `swap` false reads a word's bytes as they lie (lwbrx: a raw
+// little-endian load of the big-endian bytes is the byte-reversed word).
+static void emit_load_ex(uint32_t size, bool sign, bool swap) {
     lset(L_EA);
     emit_access_test(size, false);
     op(W_IF);
@@ -958,7 +1004,8 @@ static void emit_load(uint32_t size, bool sign) {
     op(W_ADD);
     if (size == 4) {
         mem(W_LOAD, 0, 0);
-        emit_bswap32(L_T2);
+        if (swap)
+            emit_bswap32(L_T2);
     } else if (size == 2) {
         mem(W_LOAD16U, 0, 0);
         emit_bswap16(L_T2);
@@ -969,6 +1016,10 @@ static void emit_load(uint32_t size, bool sign) {
     }
     op(W_END);
     g_depth--;
+}
+
+static void emit_load(uint32_t size, bool sign) {
+    emit_load_ex(size, sign, true);
 }
 
 // Leave after the current instruction, which completed: give back the
@@ -993,8 +1044,9 @@ static void emit_exit_after(void) {
 // function goes on -- or leaves right after it when the store invalidated
 // translated code (an update form's rA, upd_reg, updated first; -1: none).
 // The 601 stores inline (its T=1 test reads a local of the function) and
-// leaves at the store on every miss.
-static void emit_store(uint32_t size, int upd_reg) {
+// leaves at the store on every miss.  `raw` (a word only) stores the
+// value's bytes as they are (stwbrx).
+static void emit_store_ex(uint32_t size, int upd_reg, bool raw) {
     if (!U.is601) {
         // status 0: on; 1: leave at the store; 2: stored into translated
         // code, leave after it -- the deopt tail at the next instruction
@@ -1004,7 +1056,7 @@ static void emit_store(uint32_t size, int upd_reg) {
         lget(L_WTAB);
         lget(L_AMASK);
         op(W_CALL);
-        uleb(JH_FN(jh_store(size)));
+        uleb(JH_FN(raw ? JH_ST32LE : jh_store(size)));
         ltee(L_T2);
         op(W_IF);
         put(BT_VOID);
@@ -1041,7 +1093,8 @@ static void emit_store(uint32_t size, int upd_reg) {
     op(W_ADD);
     lget(L_T3);
     if (size == 4) {
-        emit_bswap32(L_T2);
+        if (!raw)
+            emit_bswap32(L_T2);
         mem(W_STORE, 0, 0);
     } else if (size == 2) {
         iconst(0xFFFF);
@@ -1053,6 +1106,10 @@ static void emit_store(uint32_t size, int upd_reg) {
     }
     op(W_END);
     g_depth--;
+}
+
+static void emit_store(uint32_t size, int upd_reg) {
+    emit_store_ex(size, upd_reg, false);
 }
 
 // === Floating point (JX_LFS .. JX_FP) ===
@@ -1159,18 +1216,8 @@ static void emit_lfd(uint32_t frt, int upd_reg) {
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
-    lset(L_T3);
-    lget(L_T3);
-    mem(W_LOAD, 2, 0);
-    emit_bswap32(L_T2);
-    op(W_EXTEND_U);
-    i64const(32);
-    op(W_I64_SHL);
-    lget(L_T3);
-    mem(W_LOAD, 2, 4);
-    emit_bswap32(L_T2);
-    op(W_EXTEND_U);
-    op(W_I64_OR);
+    mem(W_I64_LOAD, 2, 0); // one bounds check for the doubleword (in-page: the access test)
+    emit_bswap64(L_D1);
     op(W_END);
     g_depth--;
     lset(L_D0);
@@ -3096,18 +3143,16 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         op(W_ADD);
         emit_stfd();
         return;
-    case JX_LWBRX: // the word, little-endian
+    case JX_LWBRX: // the word, little-endian: its bytes as they lie
         emit_ea_x(b, c);
-        emit_load(4, false);
-        emit_bswap32(L_T2);
+        emit_load_ex(4, false, false);
         lset(RD(a));
         return;
     case JX_STWBRX:
         lget(RD(a));
-        emit_bswap32(L_T2);
         lset(L_T3);
         emit_ea_x(b, c);
-        emit_store(4, -1);
+        emit_store_ex(4, -1, true);
         return;
     case JX_DCBZ: // ppc_jit_dcbz(ea): 1 when it did nothing (leave at the instruction)
         emit_ea_x(b, c);
