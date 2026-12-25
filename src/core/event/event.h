@@ -39,6 +39,10 @@ void event_emitf(event_kind_t kind, const char *fmt, ...) __attribute__((format(
 // of any length (a log line, an assertion's expression).
 void event_emit_text(event_kind_t kind, const char *event, const char *field, const char *text);
 
+// The payload event_emit_text would emit, malloc'd (the caller frees it);
+// NULL when out of memory.
+char *event_json_text(const char *event, const char *field, const char *text);
+
 // The client whose request the emulator thread is serving right now, or 0
 // when it is not serving one (the tick itself, a signal handler, headless
 // script mode).  A mode started while a request is served belongs to that

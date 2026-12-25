@@ -215,7 +215,7 @@
     --gs-sash-line: transparent;
     --gs-screen-frame-padding: 14px;
     --gs-screen-frame-radius: 18px;
-    --gs-toast-offset-bottom: calc(var(--gs-size-statusbar) + 26px);
+    --gs-toast-offset-bottom: 26px;
     --gs-toast-offset-right: 18px;
 
     /* The display and the status bar.  The display is a deeper champagne

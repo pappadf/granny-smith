@@ -244,12 +244,15 @@ end
 -- --- Guest structures: helpers for logpoint templates ------------------------
 --
 -- What a guest structure holds, read in one call from a template:
--- `${gs.fourcc(value)}`, `${gs.pstr(machine.cpu.a0)}`.  Reads go through the
--- running machine's memory, so they see what the CPU sees.
+-- `${gs.fourcc(value)}`, `${gs.pstr(machine.cpu.a0)}`.  Reads are logical,
+-- through the CPU's translation (memory.peek with space "logical"), so they
+-- see what the running code sees: on a PowerPC machine too, where a plain
+-- machine.memory.peek is physical (#506).  An address with no translation
+-- is an error naming it.
 
 -- The byte at `addr`
 local function peek_b(addr)
-  return machine.memory.peek.b(addr)
+  return machine.memory.peek.b(addr, "logical")
 end
 
 -- gs.fourcc(v): a 32-bit value as its four-character code ('TEXT'); a
@@ -292,9 +295,9 @@ end
 function gs.mem(addr, width)
   local w = width or 4
   local peek = machine.memory.peek
-  if w == 1 then return peek.b(addr) end
-  if w == 2 then return peek.w(addr) end
-  if w == 4 then return peek.l(addr) end
+  if w == 1 then return peek.b(addr, "logical") end
+  if w == 2 then return peek.w(addr, "logical") end
+  if w == 4 then return peek.l(addr, "logical") end
   error("gs.mem: width is 1, 2 or 4", 2)
 end
 

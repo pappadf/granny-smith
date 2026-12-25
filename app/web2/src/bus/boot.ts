@@ -107,6 +107,35 @@ export async function syncMachineIdentity(): Promise<void> {
   machine.ram = typeof ram === 'number' && ram > 0 ? formatRamKb(ram) : null;
 }
 
+// A machine replaced behind the page's back -- `machine.boot` or
+// `checkpoint.load` typed in the Terminal -- goes through none of the
+// page's flows, so nothing reconciled with it: the status bar kept the
+// first machine's name and RAM and the Debug view its MMU (#461, #462).
+// The core says when a machine was installed (state:machine_booted, on
+// every boot and restore), so the machine-derived state the views show --
+// the identity and the capabilities -- follows that event, whoever asked.
+// Both are plain reads of the running machine, so on the page's own paths,
+// whose reconcileUiWithMachine reads them again, the second read changes
+// nothing.  A later change supersedes an earlier one still reading.
+let followGen = 0;
+export async function followMachineChange(): Promise<void> {
+  const gen = ++followGen;
+  const id = await gsEval('machine.id');
+  const model = typeof id === 'string' && id ? id : null;
+  if (gen !== followGen) return;
+  await syncMachineIdentity();
+  if (gen !== followGen || !model) return;
+  await applyCapabilities(model);
+}
+
+// Subscribe followMachineChange to the core's machine_booted event, once,
+// at startup.  Returns the unsubscribe.
+export function followMachineChanges(): () => void {
+  return onCoreEvent((ev) => {
+    if (ev.kind === 'state' && ev.event === 'machine_booted') void followMachineChange();
+  });
+}
+
 // Record where a boot-time medium went (the Images panel's badge), or say
 // that it did not go in.
 function reportMount(path: string, r: MediaResult, what: string): void {

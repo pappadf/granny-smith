@@ -210,6 +210,17 @@ typedef struct m68k_board_desc {
     // the cache tag/data probes and MacTest Pro reported a failed cache card.
     uint32_t io_berr_lo, io_berr_hi;
     asc_mix_t asc_mix; // speaker fold of the ASC stereo pair (SE/30 sums; IIx/IIcx take A)
+    // The clock on the SCC's RTxC pins, the serial ports' baud-rate reference
+    // (Hz).  0: 3.672 MHz (MAC_SCC_CLOCK_HZ, C3.7M), which the PALs, the BBU
+    // and the GLUE and RBV boards' general logic make for it; the IIfx's PIC
+    // makes 3.6864 MHz.
+    uint32_t scc_rtxc_hz;
+    // The SCC's PCLK, the clock its internal logic runs on (Hz).  0: C8M
+    // (7.8336 MHz), the IIci's, IIsi's, IIfx's and later boards', unless the
+    // core flag M68K_CORE_SCC_PCLK_3672 says C3.7M.  The II,
+    // IIx, IIcx and SE/30 run it from C3.7M (3.672 MHz): Macintosh Hardware
+    // Overview, rev. 2 (1991), p. 53.
+    uint32_t scc_pclk_hz;
 } m68k_board_desc_t;
 
 // Strap the CPU's MMU (machine.cpu.mmu, the CPU makes it) with what the board

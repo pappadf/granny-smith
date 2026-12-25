@@ -35,6 +35,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   FakeWorker.last = null;
   setGpuUnavailable.mockClear();
+  sessionStorage.clear();
   vi.stubGlobal('Worker', FakeWorker);
   Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
   gpu = await import('@/gpu/voodoo2Gpu.svelte');
@@ -93,5 +94,19 @@ describe('device loss', () => {
     FakeWorker.last!.answer('lost');
     expect(setGpuUnavailable).toHaveBeenCalled();
     expect(gpu.gpuOverlay.visible).toBe(false);
+  });
+
+  // #438: Resume after a reload put the card back on WebGPU, and the loss
+  // came again; the tab remembers it, so the next page load offers no GPU.
+  it('is remembered for later page loads of this tab', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { gpuLostEarlier } = await import('@/gpu/gpuLost');
+    void gpu.startVoodooGpu(overlayCanvas());
+    FakeWorker.last!.answer('ready');
+    expect(gpuLostEarlier()).toBeNull();
+    FakeWorker.last!.onmessage?.({
+      data: { type: 'lost', reason: 'unknown: GPU process crashed' },
+    } as MessageEvent);
+    expect(gpuLostEarlier()).toBe('unknown: GPU process crashed');
   });
 });

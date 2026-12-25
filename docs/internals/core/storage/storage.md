@@ -94,6 +94,10 @@ status_t storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 storage_export_view_t *storage_export_view_begin(storage_t*); // an export's private read view
 int storage_export_view_write(storage_export_view_t*, void* ctx, storage_write_callback_t cb);
 void storage_export_view_end(storage_export_view_t*);
+storage_export_view_t *storage_read_view_begin(storage_t*);   // a browser's unlocked read view
+status_t storage_view_read_blocks(storage_export_view_t*, uint64_t first, void* out, size_t count);
+uint64_t storage_view_block_count(const storage_export_view_t*);
+uint64_t storage_changes(const storage_t*);
 ```
 
 `storage_config_t` fields:
@@ -109,6 +113,8 @@ void storage_export_view_end(storage_export_view_t*);
 | `lazy` | Create the delta and journal on the first write instead of at `storage_new`, when they do not exist yet. A read-only image's scratch pair is lazy, so a probe or a mount never puts a file on disk. |
 
 `storage_checkpoint` needs a checkpoint stream (NULL is an error); a commit without one is `storage_clear_rollback`.
+
+**Views.** `storage_export_view_begin` snapshots the read side on the emulator thread (the held run written out, a copy of the bitmap and cluster table, a handle of its own on the delta) for an export to stream on the I/O worker; the storage is write-locked until `storage_export_view_end`. `storage_read_view_begin` takes the same snapshot without the lock, for a browser of an attached disk (`image_live_source`, image.h): `storage_view_read_blocks` reads it on any thread while the guest keeps writing. A block in the delta reads as its slot holds it when read; one first written since reads from the base, so the view can be a mix of two moments, which its readers tolerate. `storage_changes` counts every write, rollback and load, and tells the image layer when a view is out of date.
 
 ## 6. Reads & Writes
 
@@ -171,6 +177,7 @@ Unit tests live in `tests/unit/suites/storage/test.c` and exercise:
 - Delta persistence across close/reopen
 - Rollback (preimage journal replay); one preimage per block per commit
 - Delta v2: the last block of a 2 GiB disk costs the metadata and one slot; rollback truncates the slots allocated since the commit; a reopen without one lands at the commit; a v1 delta still opens, reads, and rolls back
+- Read views: the delta and the held run seen, the base for a block written since, the guest not locked out, the change count bumped
 - Write runs: held writes read back (from memory, without writing the run), a non-adjacent write and every barrier (commit, save state, close) write them out; a run the file will not take is an error where it is written, stays held and is written once it can be
 - Write-ahead under a kill: a child process rewriting committed blocks is SIGKILLed at a random moment, 200 times; reopening and rolling back to the commit gives the committed image back byte for byte
 

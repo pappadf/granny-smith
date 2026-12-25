@@ -452,6 +452,16 @@ down unrelated accesses, so the design is:
   This costs the nothing-armed load and nothing more.
   Without it a logpoint on an I/O register reported zero events forever, which
   reads exactly like "the guest never touches this register".
+- **The host side comes from the page entry, and only from it.** With the MMU
+  on, the route translates the address and reads the physical page's entry
+  (`memory_phys_host`); with it off, the entry itself. A device page's entry
+  has no host side, even where the device's window sits inside host memory
+  (the 8•24 GC's command block inside its frame-buffer mirror), so the access
+  falls through to the device's handler and the logpoint only observes it.
+  When the route asked the MMU's host-region list instead, that list still held
+  the mirror: a write logpoint on the GC's doorbell stored into VRAM, the card
+  never saw the write, and the guest hung (#469;
+  `tests/integration/iicx-824gc-logpoint`).
 
 The fast-path inline accessors in `memory.h` are unchanged — there are no extra
 branches or memory loads on the hot path. Only pages with active logpoints

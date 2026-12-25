@@ -340,7 +340,10 @@ What the settings do:
   (*from its part*) or the default is drawn muted, with a dotted underline. The class's **⋯** menu has
   **Follow its part again**, which clears its own level (**Back to default (0)** for a class of no part).
 - **>_** (Terminal, on by default) also prints the class's records in the Terminal as text lines. Turn it
-  off to keep the Terminal for commands; the Logs panel still collects everything.
+  off to keep the Terminal for commands; the Logs panel still collects everything. When records come
+  faster than the Terminal can show them (a busy logpoint at Max speed), it skips some and says so in
+  place, with a line such as `[52 log lines dropped: more output than the Terminal could take; the Logs
+  panel still has the records]`. The Logs panel still receives every record.
 - **Reset all…**, in the drawer's **⋯** menu, puts every class and part back to its default level, turns
   **Terminal** back on everywhere and clears the `log.filter` paths (`log.reset`), once you confirm.
 - **Set by path**, at the foot (click it to open), sets a level on everything under a place in the
@@ -457,7 +460,10 @@ the disk image on your computer: host time, not guest time.
 
 **Density.** Zoomed out, a lane with too many records to draw one by one shows their density instead,
 from counts the store keeps for the whole run. This does not happen while a level or text filter is set
-(§7.4).
+(§7.4). A state's bars are split by the share of time each value held, an event's by its count, and the
+colours mean what they mean zoomed in: by the lane's `colorBy` field when it has one (§10.3), else a
+state's by its value. A `colorBy` the counts cannot answer (a number field, or `colorFrom: end`, as the
+counts do not know how each run ended) leaves the density in the lane's own colour.
 
 **Idle lanes.** Lanes with nothing in the stretch shown are hidden. Tick **Show idle lanes** to see them
 all (it is greyed out when no lane is idle).
@@ -536,7 +542,8 @@ Click **Clear** or press **Esc** to remove the range.
 
 ### 7.6 Saving a picture
 
-**Image** ▾ saves the visible window as **SVG** or **PNG**. Its options apply to the next save:
+**Image** ▾ saves the visible window as **SVG** or **PNG**, every lane drawn, the **Screen** lane's
+thumbnails included (an SVG carries them inside the file). Its options apply to the next save:
 
 - **Dark**: draw in dark colours;
 - **Transparent background**: leave the background out;
@@ -713,6 +720,7 @@ edit the file and load it back with **Load from file…**.
 
 - `addr` is an address (a number, or hex text), or `{"trap": "0xA815"}` for the handler that trap
   dispatches to;
+- `end` (a range's last address) and `value` may be numbers or hex text, as `addr`;
 - `models` lists the machines to install it on (`plus`, `se30`, `q800`…); without it, every machine.
 
 **`names`.** Per field, a map from a value to the name to show: `"op": {"READ(10)": "Read"}`. The key
@@ -730,7 +738,7 @@ filter finds them.
 | `field` | With `state` or `counter`: the field holding the value |
 | `split` | One lane per value of this field |
 | `lane` | The lane's name |
-| `colorBy` | Colour by this field |
+| `colorBy` | Colour by this field, zoomed in and in density alike (a number field only zoomed in; §7.1) |
 | `colorFrom` | For a span: colour by the `begin` record (the default) or by the record that ended it (`end`) |
 | `label` | Text inside a bar, a template such as `{op} {lba}` |
 | `hidden` | `true` hides the records |
@@ -842,8 +850,13 @@ Every logpoint record also has the fields `access`, `addr`, `value`, `size`, `pc
 - `${value:08x}` formats a value: eight hex digits with leading zeros.
 - `value`, `addr` and `size` are the hit's own: the value read or written, the address, and the access size.
   They can also be written `$value`, `$addr` and `$size`.
+- A `$` followed by neither a name nor `{` is plain text: `message="entry $${addr:04x}"` prints
+  `entry $0400`, and `$5` prints `$5`. To print a `$` right before a name, write it as `${"$"}`:
+  `${"$"}value` prints `$value`.
 - `gs.fourcc`, `gs.pstr`, `gs.cstr` and `gs.mem` read guest memory as a four-character code, a Pascal
-  string, a C string or a number.
+  string, a C string or a number. They read the address as the running code sees it, through the
+  CPU's translation, on a PowerPC machine too (where a plain `machine.memory.peek` reads physical
+  memory). An address with no translation at that moment reads `error: <why>`.
 
 A template that does not compile is refused when you add the logpoint. One that fails only when it runs
 reads `error: <why>` in that field.

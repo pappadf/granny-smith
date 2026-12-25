@@ -236,6 +236,7 @@ typedef struct mailbox {
     uint32_t outbuf_len;
     bool outbuf_cut;
     uint32_t held_out_len; // the output that goes with a held answer
+    uint32_t prints_dropped; // log print lines dropped since the last marker
 } mailbox_t;
 
 // Bytes the whole region needs (alignment slack included) for the given
@@ -282,6 +283,18 @@ bool mailbox_has_requests(const mailbox_t *m);
 // (STAT_DROPPED) -- an event never blocks the emulator thread.  A LOG event
 // is dropped already when it would leave less than half the ring free.
 bool mailbox_emit(mailbox_t *m, uint32_t kind, const char *json);
+
+// Writes one log print line (`json` is {"event":"print","line":...}, the
+// Terminal's copy of a log record) as a LOG event.  A line with no room is
+// dropped and counted, never silently: the next line that fits, or the next
+// mailbox_flush_print_drops, is preceded by a print line saying how many
+// were dropped.  False when this line was dropped.
+bool mailbox_emit_print(mailbox_t *m, const char *json);
+
+// Writes the "N log lines dropped" print line owed by mailbox_emit_print,
+// if any and if it fits (the tick calls it, so the count reaches the page
+// when the flood ends).  False when one is still owed.
+bool mailbox_flush_print_drops(mailbox_t *m);
 
 // Writes and publishes one EVT_LREC: a log record message (log_wire.h).
 // Emulator thread only.  Unlike the other events it waits when the ring is

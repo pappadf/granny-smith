@@ -354,6 +354,10 @@ access, read or write, the data value ignored — addresses in the processor-boa
 boot ROM equates them `SEG1OFF = $00FCE008`, `SEG1ON = $00FCE00A`, `SEG2OFF = $00FCE00C`,
 `SEG2ON = $00FCE00E` and the Lisa OS calls the same four `$FCE008`–`$FCE00E` "the memory
 locations to change mmu domain" ([2]; [3] source-starasm1.TEXT `SET_DOMAIN`).
+Software strobes them either way: the Lisa OS writes them, while the boot ROM's context check
+and SCO Xenix's context switch read them (`TST.B $0(A1,D0.W)` / `TST.B $4(A1,D1.W)` with
+`A1 = $FCE008`). A debugger watch on the latch therefore needs `mode=rw` (or `read`) to see
+every switch; a `write` watch sees none under Xenix.
 "Normally, the context is changed while executing in supervisor mode. Execution in the new context
 begins when user mode is entered" [1] §2.3.4 p. 2-9.
 

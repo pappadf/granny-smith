@@ -178,6 +178,27 @@ static void release_cached_mounts(const char *path) {
     }
 }
 
+// A disk attached writable is read through a mount of its live view, which
+// only the emulator thread can take (image_vfs.h): resolve a source path
+// here, before an I/O job reads it on the worker, so the job finds that
+// mount and reads the disk as the guest has it now.
+static void prime_read(const char *src) {
+    vfs_stat_t st;
+    (void)vfs_stat(src, &st);
+}
+
+// True when `path` lies inside a disk image or archive (an attached disk's
+// included): the image VFS is read-only, so nothing there is created,
+// replaced, moved or removed.  The host-file operations below would
+// otherwise answer "Not a directory" for it.
+static bool path_inside_image(const char *path) {
+    char resolved[VFS_PATH_MAX];
+    const vfs_backend_t *be = NULL;
+    void *ctx = NULL;
+    const char *tail = NULL;
+    return vfs_resolve(path, resolved, sizeof resolved, &be, &ctx, &tail) == 0 && (be->flags & VFS_BE_RDONLY);
+}
+
 // `files.cp(src, dst, [recursive])` — copy host/VFS file to a VFS path.
 static DEF_METHOD(files_method_cp) {
     const char *src = argv[0].s;
@@ -185,8 +206,11 @@ static DEF_METHOD(files_method_cp) {
     bool recursive = argc > 2 && argv[2].kind == VK_BOOL && argv[2].b;
     if (destination_attached(dst))
         return val_err("files.cp: '%s' is attached to a device (E_BUSY)", dst);
+    if (path_inside_image(dst))
+        return val_err("files.cp: cannot write '%s': %s", dst, strerror(EROFS));
     release_cached_mounts(dst);
     read_disk_release(dst);
+    prime_read(src);
     io_leaf_t *j = io_leaf_new(src, dst);
     if (!j)
         return val_err("files.cp: out of memory");
@@ -206,6 +230,7 @@ static DEF_METHOD(files_method_export_raw) {
     const char *dst = argv[1].s;
     if (destination_attached(dst))
         return val_err("files.export_raw: '%s' is attached to a device (E_BUSY)", dst);
+    prime_read(src);
     io_leaf_t *j = io_leaf_new(src, dst);
     if (!j)
         return val_err("files.export_raw: out of memory");
@@ -342,6 +367,8 @@ static DEF_METHOD(files_method_rm) {
         return val_err("files.rm: refusing to remove '%s'", path ? path : "(null)");
     if (image_path_holds_open_files(path))
         return val_err("files.rm: '%s' is (or holds) a disk attached to a device (E_BUSY)", path);
+    if (path_inside_image(path))
+        return val_err("files.rm: cannot remove '%s': %s", path, strerror(EROFS));
     release_cached_mounts(path);
     read_disk_release(path);
     int rc = rm_tree(path);
@@ -372,6 +399,8 @@ static DEF_METHOD(files_method_mv) {
     size_t sl = strlen(src);
     if (strncmp(dst, src, sl) == 0 && (dst[sl] == '/' || dst[sl] == '\0'))
         return val_err("files.mv: cannot move '%s' into itself", src);
+    if (path_inside_image(src) || path_inside_image(dst))
+        return val_err("files.mv: cannot move '%s' to '%s': %s", src, dst, strerror(EROFS));
     // Refuse an existing destination outright. rename() would overwrite a
     // file silently, and the copy fallback would nest a directory under an
     // existing same-named one (dst/X/X) — both surprise the user; make them
@@ -777,9 +806,11 @@ static value_t answer_xfer_read(io_leaf_t *j) {
 }
 
 // A transfer-window job over `path`: `work` moves the bytes, `answer` (NULL:
-// true) says how many.
+// true) says how many.  A read resolves its path first (prime_read).
 static value_t xfer_dispatch(const char *path, uint64_t offset, uint64_t len, int (*work)(io_leaf_t *),
                              value_t (*answer)(io_leaf_t *), const char *what) {
+    if (work != work_xfer_write)
+        prime_read(path);
     io_leaf_t *j = io_leaf_new(path, NULL);
     xfer_job_t *x = (xfer_job_t *)calloc(1, sizeof *x);
     if (!j || !x) {
@@ -1790,7 +1821,7 @@ static const member_t files_members[] = {
      .name = "list",
      .examples = EXAMPLES("files.list", "files.list \"/opfs/images/hd/system.img/System Folder\""),
      .doc = "List a directory, descending into disk images and archives",
-     .method = {.result_doc = "a list of {name, kind, size, mtime, expandable} maps",
+     .method = {.result_doc = "a list of {name, kind, size, rsrc_size, mtime, expandable} maps",
                 .args = files_path_arg_optional,
                 .nargs = 1,
                 .result = VK_LIST,

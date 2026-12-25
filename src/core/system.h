@@ -216,6 +216,11 @@ config_t *system_config(void);
 // bare names.
 config_t *system_running(void);
 struct scheduler *system_running_scheduler(void);
+// How many times the board's /RESET net has been asserted
+// (system_reset_devices: the guest's RESET instruction, machine.reset,
+// machine.restart): an observer that samples now and then sees from a
+// change that the machine went back through its boot code in between.
+uint32_t system_reset_count(void);
 
 // Per-kind (DRIVE_KIND_*) sums of the attached images' read / write call
 // counters, for the drive-activity lights (storage/drive_activity.h).

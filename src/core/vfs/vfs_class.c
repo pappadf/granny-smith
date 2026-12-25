@@ -45,9 +45,10 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
 
 // `files.list([path])` — like `files.ls`, but returns a structured listing the
 // GUI can render instead of printing names to stdout. Result is a list of
-//   {name: "...", kind: "file"|"directory", size: <bytes>, mtime: <secs>,
-//    expandable: <bool>}
-// maps.  `mtime` is the modification time in Unix seconds, 0 when the
+//   {name: "...", kind: "file"|"directory", size: <bytes>, rsrc_size: <bytes>,
+//    mtime: <secs>, expandable: <bool>}
+// maps.  `size` is a Mac file's data fork and `rsrc_size` its resource fork
+// (0 where there is none, and on every host file).  `mtime` is the modification time in Unix seconds, 0 when the
 // backend does not know it.  `expandable` is true for a file the format registry recognises as an
 // image or archive the VFS can descend into -- the GUI routes on it rather
 // than guessing from the file's extension.  Descends into disk images and
@@ -80,19 +81,21 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         // has_stat=false, so stat the child path to classify it (dir vs file)
         // and read its size and mtime.
         uint32_t mode = 0;
-        uint64_t size = 0;
+        uint64_t size = 0, rsrc_size = 0;
         int64_t mtime = 0;
         char child[VFS_PATH_MAX]; // the entry's path, built once
         bool have_child = snprintf(child, sizeof(child), "%s/%s", path, entry.name) < (int)sizeof(child);
         if (entry.has_stat) {
             mode = entry.st.mode;
             size = entry.st.size;
+            rsrc_size = entry.st.rsrc_size;
             mtime = entry.st.mtime;
         } else if (have_child) {
             vfs_stat_t st;
             if (vfs_stat(child, &st) == 0) {
                 mode = st.mode;
                 size = st.size;
+                rsrc_size = st.rsrc_size;
                 mtime = st.mtime;
             }
         }
@@ -110,6 +113,7 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
         val_map_put(b, "name", val_str(entry.name));
         val_map_put(b, "kind", val_str((mode & VFS_MODE_DIR) ? "directory" : "file"));
         val_map_put(b, "size", val_int((int64_t)size));
+        val_map_put(b, "rsrc_size", val_int((int64_t)rsrc_size));
         val_map_put(b, "mtime", val_int(mtime));
         val_map_put(b, "expandable", val_bool(expandable));
         val_list_push(&items, &len, &cap, val_map_finish(b));

@@ -206,6 +206,10 @@ int debug_trace_is_active(void);
 // for the breakpoint resume skip (see debug.c).
 void debug_note_pc(void);
 
+// The operator wrote the PC (object setter, debugger redirect): drops a
+// breakpoint resume skip armed for another address (see debug.c).
+void debug_pc_written(uint32_t pc);
+
 // True when the scheduler must single-step and probe after every
 // instruction (an enabled breakpoint, a PC logpoint, ...; see debug.c).
 // Disabled entries, and on 68K memory logpoints and watchpoints, need no

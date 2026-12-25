@@ -6,6 +6,7 @@
   import {
     addBreakpoint,
     listBreakpoints,
+    readPc,
     removeBreakpointAt,
     type DebugFrameRow,
   } from '@/bus/debug';
@@ -63,6 +64,32 @@
     });
   });
 
+  // While the machine runs, where it is: the PC read a few times a second
+  // for the banner (#416 D); the listing itself waits for a pause.
+  const LIVE_PC_MS = 250;
+  let livePc = $state<number | null>(null);
+  $effect(() => {
+    if (machine.status !== 'running') {
+      livePc = null;
+      return;
+    }
+    let alive = true;
+    let busy = false; // one read at a time, however slow the answer
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      const v = await readPc();
+      busy = false;
+      if (alive && v !== null) livePc = v;
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), LIVE_PC_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  });
+
   function bpState(addr: number): 'breakpoint' | 'breakpoint-off' | undefined {
     const on = bps.get(addr >>> 0);
     return on === undefined ? undefined : on ? 'breakpoint' : 'breakpoint-off';
@@ -70,9 +97,12 @@
 
   function bannerLabel(): string {
     const model = machine.model ?? 'Machine';
-    // The frame is read while paused; running, there is no current PC to
-    // show (it read "PC at $00000000").
-    if (machine.status === 'running') return `${model} · running`;
+    // The frame is read while paused; running, the PC comes from the live
+    // read, once it has answered (it read "PC at $00000000" from the frame).
+    if (machine.status === 'running')
+      return livePc === null
+        ? `${model} · running`
+        : `${model} · running · PC $${fmtHex32(livePc)}`;
     if (!machine.mmuEnabled) {
       return `${model} · PC at $${fmtHex32(pc)}`;
     }

@@ -47,7 +47,7 @@ void event_emitf(event_kind_t kind, const char *fmt, ...) {
     free(big);
 }
 
-void event_emit_text(event_kind_t kind, const char *event, const char *field, const char *text) {
+char *event_json_text(const char *event, const char *field, const char *text) {
     if (!text)
         text = "";
     size_t n = strlen(text);
@@ -55,7 +55,7 @@ void event_emit_text(event_kind_t kind, const char *event, const char *field, co
     size_t cap = strlen(event) + strlen(field) + JSON_ESCAPE_MAX * n + 32;
     char *buf = (char *)malloc(cap);
     if (!buf)
-        return;
+        return NULL;
     size_t o = (size_t)snprintf(buf, cap, "{\"event\":\"%s\",\"%s\":\"", event, field);
     for (const unsigned char *c = (const unsigned char *)text; *c; c++) {
         size_t k = json_escape_char(*c, buf + o);
@@ -67,6 +67,13 @@ void event_emit_text(event_kind_t kind, const char *event, const char *field, co
     buf[o++] = '"';
     buf[o++] = '}';
     buf[o] = '\0';
+    return buf;
+}
+
+void event_emit_text(event_kind_t kind, const char *event, const char *field, const char *text) {
+    char *buf = event_json_text(event, field, text);
+    if (!buf)
+        return;
     event_emit(kind, buf);
     free(buf);
 }

@@ -141,7 +141,7 @@ modules (`package.cpath` is empty and `package.loadlib` removed).
 | `gs.template(s)` | the compiled template, a function of an environment table |
 | `gs.bytes(v, w)` | a bytes value, big-endian; `gs.bytes("…")` the string's bytes |
 | `gs.hex(v [, width])`, `gs.contains(s, needle)` | formatting, and a plain substring test (over a list, whether an item is `needle`, as `files.identify(p).fits`) |
-| `gs.fourcc(v)`, `gs.pstr(addr [, max])`, `gs.cstr(addr [, max])`, `gs.mem(addr [, width])` | guest structures for logpoint templates: a four-character code, a Pascal string, a C string, a 1/2/4-byte big-endian read |
+| `gs.fourcc(v)`, `gs.pstr(addr [, max])`, `gs.cstr(addr [, max])`, `gs.mem(addr [, width])` | guest structures for logpoint templates: a four-character code, a Pascal string, a C string, a 1/2/4-byte big-endian read; logical, through the CPU's translation (`machine.memory.peek` with `space="logical"`), so on a PowerPC machine they read what the code sees at the live MSR[DR], not physical memory, and an untranslated address raises |
 | `gs.node(path)` | what a path names (a proxy, or an attribute's value); `gs.path(p)`, `gs.is_node(x)` |
 | `gs.list(x)`, `gs.map(t)` | a collection or list read as a sequence; a table tagged as a map value (so a call passes it positionally, and `gs.str` renders it `{}` when empty) |
 | `gs.fmt(path)` | the attribute's plain text |

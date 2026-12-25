@@ -92,7 +92,8 @@ struct debug {
     // ends when that instruction has run (prev_pc, the start of the
     // instruction just executed, equals skip_pc), or is spent at skip_pc
     // itself when control comes back there before it ran (an interrupt
-    // taken at the resume).
+    // taken at the resume).  An operator write of the PC elsewhere drops it
+    // (debug_pc_written).
     bool skip_pending;
     uint32_t skip_pc;
     uint32_t prev_pc; // where the instruction the next probe follows started
@@ -1427,6 +1428,15 @@ bool debug_take_watch_hit(debug_t *debug) {
         return false;
     debug->watch_hit = false;
     return true;
+}
+
+// The operator moved the PC (machine.cpu.pc = …): a resume skip armed for
+// another address protects nothing now, and left armed it would swallow the
+// next legitimate hit there (#474).
+void debug_pc_written(uint32_t pc) {
+    debug_t *debug = system_debug();
+    if (debug && debug->skip_pending && pc != debug->skip_pc)
+        debug->skip_pending = false;
 }
 
 // Check if execution should break and trace current instruction

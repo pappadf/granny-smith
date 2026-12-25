@@ -171,7 +171,13 @@ transports, installed at module construction:
   (`bootstrap` awaits the answer; one not in within 2 s counts as no
   adapter and is logged), so no boot and no `catalog.profile` read can
   come first: the card catalog's `voodoo2_webgpu` offer and the core's
-  backend choice at machine creation are honest.  The page shows the overlay exactly
+  backend choice at machine creation are honest.  A device lost (the
+  worker's `lost` message, Voodoo2 or Rage 128) clears the word for the
+  page and is remembered in `sessionStorage` for the tab
+  ([`gpu/gpuLost.ts`](../../app/web2/src/gpu/gpuLost.ts)): later loads of
+  that tab write "no GPU" whatever the worker answers, so a resumed
+  checkpoint with `raster=webgpu` falls back to the thread backend instead
+  of losing the device again on every Resume; a new tab tries WebGPU again.  The page shows the overlay exactly
   while GPU mode is engaged (the worker relays the MODE records it
   consumes).  The protocol is
   [`voodoo2_gpu_protocol.h`](../../src/core/peripherals/pci/cards/voodoo2_gpu_protocol.h)
@@ -326,7 +332,7 @@ callbacks is emitted at its source too; the page's subscribers handle each
 | `state:renderer` | the core thread's display update, once, after the render thread gave up: no WebGL 2 context, one lost while it came up, one lost later (checked every animation frame, before any GL call), or display shaders the driver would not build; the page replaces the UI with the graphics error page | `{status, detail}`, `status` one of `no_context`, `context_dead`, `context_lost`, `shader_failed` |
 | `state:screen` | the renderer, where it consumes a shape change, and once when a machine is attached (boot or restore, before any frame) | `{width, height, par_w, par_h}` |
 | `state:machine_replacing` | `system_replace_begin`: a `machine.boot` or `checkpoint.load` that passed validation is about to destroy the running machine; exactly one of `machine_booted` or `machine_shut_down` follows | `{}` |
-| `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing) | `{model, restored}` |
+| `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing); the page re-reads the machine's name, RAM and capabilities on it (`followMachineChanges`, `bus/boot.ts`), so a machine replaced from the Terminal shows too | `{model, restored}` |
 | `state:machine_shut_down` | `system_shut_down` (`machine.shutdown`), or a replace whose build failed (`system_replace_failed`): the machine is gone and none replaces it | `{}` |
 | `state:recorder` | the screen recorder (`record.c`): a recording `started`, at most once a host second while `recording`, a new file (`segment`), the file closed while the page is hidden (`suspended`), an `error` (then `stopped`), `stopped`; `state/recorder.svelte.ts` keeps the page's copy (see "Screen recording" below) | `{state, path, segment, frames, seconds, bytes, dropped, external}`, `message` with `error` |
 | `notify:floppy` | the floppy controller, on insert, eject (guest or host) and restore | `{drive, present, path}`, `path` the controller's object path, wherever the model puts it |
@@ -337,7 +343,7 @@ callbacks is emitted at its source too; the page's subscribers handle each
 | `notify:printer_status` | the PAP layer, when the LaserWriter's status string changes; an ImageWriter, when its status changes (`printer_sink_status`) | `{status}`; an ImageWriter's adds `printer` |
 | `notify:download_chunk` | the download job, per 4 MB chunk | `{id, handle, ptr, len, last, name}`; a printed document adds `kind: "document", printer, job, pages, title` |
 | `notify:afp_remote_request` | a remote AFP volume, when a command needs a folder's listing or a file's data (docs/internals/core/network/afp_remote.md §3); `bus/remoteAfp.ts` answers with `appletalk.remote.complete` | `{id, op, uri, dest}`, `op` `list` or `fetch` |
-| `log:print` | the log's stdout sink, every line of a class with `stdout` on (in place of stdout, whose one-`postMessage`-per-line road could bury the page) | `{line}` |
+| `log:print` | the log's stdout sink, every line of a class with `stdout` on (in place of stdout, whose one-`postMessage`-per-line road could bury the page); lines the ring has no room for are counted, and the next line that fits, or the tick once there is room, is preceded by one saying `[N log lines dropped: …]` (`mailbox_emit_print`) | `{line}` |
 | `log:output` | the job layer, a job's printed text | `{id, client, text}` |
 
 What still crosses as a `Module.on*` callback is a platform transport
@@ -394,7 +400,8 @@ throughout. A script's call is held the same way and a failure is the
 call's error. `REQ_CANCEL` of the request — or of the script whose call it
 is — cancels the job at its next chunk (`io_cancelled`); a cancelled copy
 leaves no partial destination. Writing over, moving or removing a path a
-device has open answers `E_BUSY`. An `image.export` snapshots the disk's
+device has open answers `E_BUSY`; reading inside it (`files.ls`, `files.cat`,
+a copy out) reads the disk as the guest has written it, read-only. An `image.export` snapshots the disk's
 read side (its own handles, a copy of the modification bitmap) on the
 emulator thread and write-locks the device until the file is written: a
 guest write to it fails meanwhile, as a drive being copied does. Without
@@ -770,7 +777,13 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    (`files.identify`'s `archive`: StuffIt, Compact Pro, Zip, BinHex, MacBinary,
    gzip, tar — by content, not name) is not extracted: its members are probed in
    place through the archive's VFS path, and only the first medium that
-   validates is copied out into its store. A floppy goes into the first empty drive the
+   validates is copied out into its store. A disk image in a single-file
+   wrapper (`lib/media.ts` `isWrappedDisk`: a MacBinary NDIF, `encoding`
+   `bin+ndif`, or a wrapped disk with a Mac OS volume or ISO 9660) is no
+   such archive: it is stored as it is, wrapper and all (a hard disk, or a
+   CD when it holds ISO 9660), as the hard-disk section's Load image does (the core reads through the
+   wrapper; an NDIF's block map is in the resource fork the wrapper carries).
+   A floppy goes into the first empty drive the
    model has, a CD into the model's CD bay (`bus/media.ts`; an occupied
    bay is refused, not overwritten); ROMs trigger a full cold boot via
    `maybeBootFromRom`.  **Several files in one drop** each run that
@@ -939,7 +952,10 @@ typed-dispatch and introspection surface.
   never reused, so never walk by `count`);
   **`machine.debug.breakpoints.entries[id].{addr,enabled,condition,hit_count}`** and
   **`.remove()`** — read, toggle, and clear one entry.
-- **`machine.memory.peek.{b,w,l}(addr)`** — single-byte / word / long read.
+- **`machine.memory.peek.{b,w,l}(addr, [space])`** — single-byte / word / long read.
+  `space` omitted reads 68K logical, PowerPC physical; `"logical"` reads
+  through the CPU's translation on every architecture, `"physical"` the
+  physical page table.
 - **`machine.memory.peek.bytes(addr, count)`** — bulk read, `VK_BYTES`,
   capped at 4 KB. The Memory pane uses this so a 128-byte refresh is one
   bridge call.
@@ -1187,7 +1203,9 @@ needs no matching against stderr. The one exception is an error too large
 for a record: its annotation is the shortened `truncated` form, which the
 console skips, and the full text arrives on stderr instead.
 
-New entries are appended once per animation frame. At most 5 000 are kept.
+New entries are appended once per animation frame. At most 5 000 are
+kept; past that the oldest go, and the first entry (kind `trimmed`) says
+how many have gone.
 Off-screen entries skip layout (`content-visibility: auto`). Auto-scroll
 follows only while the view is at the bottom. While a job runs longer than
 1 s, a "running… N s" line shows below the output.

@@ -48,6 +48,9 @@ export interface FileIdentity {
   opens: boolean;
   refusal: string;
   archive: string;
+  // The wrapper layers the image layer peeled to reach the disk, outermost
+  // first ("raw", "dc42", "udif", "bin+ndif", ...); '' when it does not open.
+  encoding: string;
   floppy: string;
   fits: string[];
   kind: string;
@@ -63,11 +66,34 @@ export async function identifyFile(gsEval: GsEval, path: string): Promise<FileId
     opens: o.opens === true,
     refusal: typeof o.refusal === 'string' ? o.refusal : '',
     archive: typeof o.archive === 'string' ? o.archive : '',
+    encoding: typeof o.encoding === 'string' ? o.encoding : '',
     floppy: typeof o.floppy === 'string' ? o.floppy : '',
     fits: Array.isArray(o.fits) ? o.fits.filter((k): k is string => typeof k === 'string') : [],
     kind: typeof o.kind === 'string' ? o.kind : '',
     volumes: Array.isArray(o.volumes) ? o.volumes : [],
   };
+}
+
+// The archive formats that only wrap one file (MacBinary, BinHex, gzip):
+// the image layer reads a disk through them in place.
+const WRAPPER_LAYERS = new Set(['bin', 'hqx', 'gz']);
+
+// Whether `id` is a disk image inside a single-file wrapper -- a MacBinary
+// NDIF ("bin+ndif"), a BinHexed DiskCopy, a MacBinary of a bare HFS volume
+// -- that a hard-disk or CD-ROM drive takes as it is (#437).  Such a file
+// reports an archive too, but it is the disk it holds, not a container of
+// media to search: its encoding names a disk container under the wrapper,
+// or the disk holds a Mac OS volume or ISO 9660.  A wrapper whose data fork
+// merely opens as raw bytes (a MacBinary of a StuffIt archive) is none.
+export function isWrappedDisk(id: FileIdentity | null): boolean {
+  if (!id?.archive || !id.opens) return false;
+  if (id.kind !== 'hd' && id.kind !== 'cd') return false;
+  // Filed as a disc only when it holds ISO 9660 (files.identify).
+  if (id.kind === 'cd' || id.volumes.length > 0) return true;
+  // A disk container (NDIF, UDIF, DiskCopy, ...) under the wrapper layers.
+  return id.encoding
+    .split('+')
+    .some((layer) => layer && layer !== 'raw' && !WRAPPER_LAYERS.has(layer));
 }
 
 // The validate of a drive kind: valid when a drive of `kind` takes the file,

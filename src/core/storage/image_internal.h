@@ -24,6 +24,10 @@ struct image {
     char *format; // Wrapper layers peeled to reach the disk: "raw", "dc42", "bin+ndif", ...
     char *source_canon; // Writable only: canonical form of the path the caller named
     struct image *next_writable; // Writable only: the open-writable list (image_path_is_open_writable)
+    // Writable only: the last live view (image_live_source) and the storage's
+    // change count it was taken at; NULL until a browser asks.
+    source_t *live_src;
+    uint64_t live_changes;
     char *instance_path; // Stem for delta/journal: "<dir>/<id>" — NULL for read-only ghost mounts
     char *delta_path; // Path to delta file (<instance_path>.delta)
     char *journal_path; // Path to preimage journal (<instance_path>.journal)

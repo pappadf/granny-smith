@@ -384,13 +384,15 @@ typedef struct log_setting {
     int show_pc;
     const char *file; // NULL: not given; "off" closes
     int jsonl; // -1 / 0 / 1: the file takes JSON lines
+    int truncate; // -1 / 0 / 1: empty `file` when setting it (else append)
 } log_setting_t;
 
 #define LOG_LEVEL_INHERIT (-2)
 // A level every site passes: the logpoint gate's default, since a logpoint is
 // itself the request to record (a logpoint's own level is at most this)
-#define LOG_LEVEL_ALL    99
-#define LOG_SETTING_NONE {.level = -1, .to_stdout = -1, .timestamp = -1, .show_pc = -1, .file = NULL, .jsonl = -1}
+#define LOG_LEVEL_ALL 99
+#define LOG_SETTING_NONE                                                                                               \
+    {.level = -1, .to_stdout = -1, .timestamp = -1, .show_pc = -1, .file = NULL, .jsonl = -1, .truncate = -1}
 
 // Applies `s` to class `name` (every gate carrying it).  0, or -1 with errno
 // (EINVAL: no gate carries that class; or as fopen set it).
