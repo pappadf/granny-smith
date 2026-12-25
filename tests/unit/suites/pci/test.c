@@ -188,6 +188,10 @@ void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     g_slow_last_addr = addr;
     g_slow_last_value = value;
 }
+void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow(addr + i, bytes[i]);
+}
 // The code-page tracker: a bus-master write into RAM must report to it.
 static uint32_t g_host_written_bytes;
 static const uint8_t *g_host_written_at;

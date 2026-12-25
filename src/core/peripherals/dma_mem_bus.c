@@ -60,7 +60,12 @@ void dma_mem_bus_write_block(memory_map_t *map, bool lanes_reversed, uint32_t ph
         return;
     }
     // Device space or a range straddling the end of RAM: byte writes, each
-    // through the bus (the slow path reports writes over cached code).
+    // through the bus (the slow path reports writes over cached code).  In
+    // order, they stream into a device page without re-deciding it per byte.
+    if (!lanes_reversed) {
+        memory_write_bytes_slow(phys, buf, len);
+        return;
+    }
     for (uint32_t i = 0; i < len; i++)
         memory_write_uint8_slow(lane(phys + i, lanes_reversed), buf[i]);
 }
