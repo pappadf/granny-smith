@@ -115,7 +115,9 @@
     holding = false;
     heldAt = null;
     void refresh().then(() => {
-      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+      if (!scrollEl) return;
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      scrollTop = scrollEl.scrollTop;
     });
   }
 
@@ -178,8 +180,14 @@
   let holding = $state(false);
   // The next scroll event is the selection's own (onKey), not the user's
   let keyScroll = false;
-  const first = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - 10));
-  const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + 10));
+  // The position the rows are drawn for, never past the list's end.  When
+  // the list gets shorter (live, the oldest records leave the window; a
+  // filter narrows it) the browser pulls the list's scroll position back,
+  // but its scroll event comes a frame later: drawn for the old position
+  // meanwhile, the table would show no row at all
+  const drawTop = $derived(Math.min(scrollTop, Math.max(0, rows.length * ROW_H - viewH)));
+  const first = $derived(Math.max(0, Math.floor(drawTop / ROW_H) - 10));
+  const last = $derived(Math.min(rows.length, Math.ceil((drawTop + viewH) / ROW_H) + 10));
   const visible = $derived(rows.slice(first, last));
 
   // Tracks the scroll position: at the bottom it follows the newest again
@@ -201,7 +209,10 @@
     void rows.length;
     if (!scrollEl || !logViews.live || !pinned || holding || logViews.window) return;
     queueMicrotask(() => {
-      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+      if (!scrollEl) return;
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      // Drawn at the bottom at once, not at the scroll event a frame later
+      scrollTop = scrollEl.scrollTop;
     });
   });
 
