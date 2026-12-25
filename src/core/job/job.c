@@ -571,11 +571,6 @@ static char *g_job_out;
 
 int job_layer_service(struct mailbox *m) {
     int written = 0;
-    if (!g_job_out && g_done_head) {
-        g_job_out = malloc(GS_MBX_RESULT_OUT);
-        if (!g_job_out)
-            return 0; // the finished jobs wait for memory, answered later
-    }
     // 0. Output the jobs printed since the last drain, before anything
     // that might answer them.
     jobs_flush_output(m);
@@ -594,6 +589,11 @@ int job_layer_service(struct mailbox *m) {
     }
     // 3. Finished jobs: their result is the shell's prompt (what shell.run
     // returned), or an error.
+    if (!g_job_out && g_done_head) {
+        g_job_out = malloc(GS_MBX_RESULT_OUT);
+        if (!g_job_out)
+            return written; // the finished jobs wait for memory, answered later
+    }
     while (g_done_head) {
         job_t *j = g_done_head;
         bool ok;
