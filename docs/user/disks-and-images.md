@@ -148,6 +148,10 @@ What you can do:
   an archive or a disk's files into a folder next to it), **Delete**. The
   keys **Delete** and **F2** delete and rename the selection; **←** goes
   to the folder an item is in.
+- **New Folder** (right-click a folder, the **/opfs** row, or the empty
+  space below the list, which means **/opfs**) makes an **untitled
+  folder** there (**untitled folder 2** when that name is taken) and asks
+  for its name at once. Not inside a disk image or archive.
 - **Save to computer…** on a Mac file saves its data fork only: a browser
   download has no place for the resource fork, and you are told when one
   is left out. A 68K application keeps all its code there, so it comes out

@@ -80,16 +80,19 @@ describe('FilesystemView', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
-  it('offers no context menu on the /opfs root row (Delete there would wipe storage)', async () => {
+  it('offers only New Folder on the /opfs root row (Delete there would wipe storage)', async () => {
     const { container } = render(FilesystemView);
     await waitFor(() => {
       expect(container.querySelector('.tree-row')).not.toBeNull();
     });
     const root = container.querySelector('.tree-row') as HTMLElement;
     await fireEvent.contextMenu(root);
-    // Give the menu a tick to (not) appear.
-    await new Promise((r) => setTimeout(r, 20));
-    expect(document.querySelector('.context-menu')).toBeNull();
+    await waitFor(() => expect(document.querySelector('.context-menu')).not.toBeNull());
+    const labels = Array.from(document.querySelectorAll('.context-menu .item')).map((e) =>
+      e.textContent?.trim(),
+    );
+    expect(labels).toEqual(['New Folder']);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
   // S1018-72: the app's own folders are not deleted, moved or renamed.
