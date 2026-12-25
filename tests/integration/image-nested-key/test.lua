@@ -14,4 +14,9 @@ end
 assert(#files.list(outer .. "/partition1") == 1, "the outer volume holds inner.img")
 assert(#files.list(outer .. "/PARTITION1") == 1, "the partition name is matched without regard to case")
 
+-- cd takes a bare image path as ls does: into the image (its partitions)
+files.cd(outer)
+assert(files.pwd():sub(-10) == "/outer.img", F"cd into the image: ${files.pwd()}")
+files.cd("/")
+
 quit()
