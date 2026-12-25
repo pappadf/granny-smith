@@ -19,7 +19,10 @@ Even without proprietary test data, you can still:
 - ✅ Build the emulator (`make`)
 - ✅ Run CPU instruction unit tests (`make -C tests/unit run`)
 
-The CPU tests use the open source [ProcessorTests](https://github.com/SingleStepTests/ProcessorTests) which are included in `third-party/single-step-tests/`.
+The CPU tests use open corpora included as submodules:
+[ProcessorTests](https://github.com/SingleStepTests/ProcessorTests) in
+`third-party/single-step-tests/`, and the `third-party/m68k-test/` and
+`third-party/powerpc-test/` suites.
 
 ---
 
@@ -27,11 +30,20 @@ The CPU tests use the open source [ProcessorTests](https://github.com/SingleStep
 
 Everything below lives under `tests/data/`, which is `.gitignored` and
 synced from the private `gs-test-data` repository by
-`scripts/fetch-test-data.sh`. The listing reflects what the integration
-suite actually loads — `scripts/test-matrix.py --tests` prints the
-per-test media mapping if you need to know which test needs what.
+`scripts/fetch-test-data.sh`. The sections below describe the kinds of
+media and the main files; they are **not a complete inventory**. The
+complete, current list is what the tests name: `scripts/test-matrix.py
+--tests` prints the per-test media mapping.
+
+Large images are stored compressed as `<name>.7z` (for example
+`system_7_6_170mb_24ac.img.7z`) and unpacked by the fetch script, so the
+tests see `<name>`. A contributor providing their own copies may supply
+either form; the `.7z` form needs `7z` installed.
 
 ### ROM images (`tests/data/roms/`)
+
+The table lists the main ROMs; the directory holds more (`scripts/test-matrix.py
+--tests` names every one a test uses).
 
 Machine ROMs. Filenames are readable labels and nothing parses them: what
 a file is comes from the emulator's own identification. `rom-catalog`
@@ -88,8 +100,9 @@ machine, so a test can pick its host freely. Naming grammar:
 | `system_7_1_20mb_24ac_cd_32bit_penguin_sarge.dmg` | ULMO (xz) UDIF: `system_7_1_20mb_24ac_cd_32bit.img` plus Penguin 19 and Debian sarge's Linux 2.2.25 kernel in `:Linux:`, with Penguin's saved settings in `Startup Items`, so the machine boots Linux unattended (hold Command to stay in Mac OS); pairs with `debian_3_1_512mb_iici.dmg` at SCSI ID 1 (`iici-debian-sarge`) |
 | `system_7_1_20mb_24ac_cd_32bit_penguin_bookworm.dmg` | the same with Linux 6.1 and its initrd (Penguin's SIZE raised to 40 MB); pairs with `debian_12_2gb_q950_xfce.dmg` (`q950-debian-bookworm`) |
 
-Trait tokens in prepared-image names are a closed vocabulary: `mode32`,
-`24ac`, `824gc`, `32bit`, **`cd` — CD-ROM driver support installed in the
+Trait tokens in prepared-image names describe what is installed; the common
+ones are `mode32`, `24ac`, `8_24gc` (also `gc`), `32bit`, `bare` (nothing
+beyond the System), `plus`, `minimal`, `enabler040`/`enabler065`, **`cd` — CD-ROM driver support installed in the
 System Folder** (not "cdev"), and **`av` — a Quadra 840AV /
 Centris 660AV install carrying System Enabler 088**, which the AV machines
 cannot boot without (its `gbly` gates on machine IDs 72 and 54, so a stock
@@ -173,7 +186,7 @@ prepared 7.1 HD images.
 | `tests/data/apps/` | MacTest diagnostics, Marathon, MusicWorks, Norton System Info, Quake (the Voodoo2 rows), Virtual Wings on Mac OS 7.6 with QuickDraw 3D (`virtual_wings_qd3d.dmg`, a UDIF opened as-is: `tnt-qd3d`'s `qd3d-virtual-wings`) |
 | `tests/data/Lisa/` | Lisa Office System 3.1, Xenix 3.0, MacWorks XL 3.0 (floppies + installed ProFile images) |
 | `tests/data/aux/aux_3.0.1/` | A/UX 3.0.1 retail ISO and an installed 160 MB HD image |
-| `tests/data/cdroms/` | CD-ROM images |
+| `tests/data/printjobs/` | captured PostScript print jobs for the printing rows (`appletalk-print`) |
 | `tests/data/speech/` | Spoken-command WAVs for the AV speech-recognition rows (`sr-<phrase-slug>.wav`, PCM16 mono at the 24 kHz codec rate).  **Generated, not recorded** — an internal generator synthesizes a phrase and conditions it to the PlainTalk microphone's electrical contract; a capture from a phone carries its own AGC and cannot be levelled after the fact.  Used by `suite-av`'s `av-sr-command` and `av-sr-macro`. |
 
 ---
@@ -187,7 +200,7 @@ tests/data/
 ├── apps/          application/diagnostic media
 ├── Lisa/          Lisa Office System, Xenix, MacWorks XL
 ├── aux/           A/UX 3.0.1 installer ISO + installed HD image
-├── cdroms/        CD-ROM images
+├── printjobs/     captured PostScript print jobs
 └── speech/        spoken-command WAVs for the AV speech-recognition rows
 ```
 
