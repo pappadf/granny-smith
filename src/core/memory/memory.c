@@ -1104,19 +1104,12 @@ uint32_t memory_phys_read32(uint32_t phys) {
     return v;
 }
 
-bool memory_phys_write8(uint32_t phys, uint8_t value) {
-    bool writable;
-    uint8_t *host = memory_phys_host(phys, &writable);
-    if (!host || !writable)
-        return false; // unmapped, a device, or ROM
-    memory_host_written(host, 1); // a bus master (the AV's DSP) writing over cached code
-    *host = value;
-    return true;
-}
-
 // All-or-nothing big-endian write of `size` bytes: every byte is resolved to
 // writable host memory first, so a write that would fault part-way writes
-// nothing rather than leaving the leading bytes changed.
+// nothing rather than leaving the leading bytes changed.  Every byte is
+// reported to the code-page tracker (they may sit in different regions): a
+// bus master (the AV's DSP), a debugger poke or an MMU descriptor update may
+// be writing over cached code.
 static bool phys_write_n(uint32_t phys, uint32_t value, unsigned size) {
     uint8_t *host[4];
     for (unsigned i = 0; i < size; i++) {
@@ -1125,9 +1118,15 @@ static bool phys_write_n(uint32_t phys, uint32_t value, unsigned size) {
         if (!host[i] || !writable)
             return false; // unmapped, a device, or ROM: nothing written
     }
-    for (unsigned i = 0; i < size; i++)
+    for (unsigned i = 0; i < size; i++) {
+        memory_host_written(host[i], 1);
         *host[i] = (uint8_t)(value >> (8 * (size - 1 - i))); // most significant byte first
+    }
     return true;
+}
+
+bool memory_phys_write8(uint32_t phys, uint8_t value) {
+    return phys_write_n(phys, value, 1);
 }
 
 bool memory_phys_write16(uint32_t phys, uint16_t value) {
