@@ -28,12 +28,17 @@
 #include "scsi_mesh.h"
 #include "test_assert.h"
 
+#include "memory.h"
 #include "stub_event_type.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// A 5380 DMA send that waits out the target's settle charges memory_io_penalty;
+// cpi_x256 == 0 makes it a no-op.
+sprint_io_t g_sprint_io;
 
 // MESH registers are selected by address bits 4-7 (offset >> 4).
 #define R_COUNT_LO    0x0
@@ -126,10 +131,14 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 struct scheduler *system_scheduler(void) {
     return NULL;
 }
+// The clock the bus's DATA OUT settle is measured against: a bus built with
+// the stand-in scheduler below (setup_settling) sees time stand still at 0,
+// so a target that enters DATA OUT stays settling, REQ low.
 uint64_t scheduler_cpu_cycles(struct scheduler *restrict s) {
     (void)s;
     return 0;
 }
+static int s_fake_scheduler; // its address is the stand-in scheduler
 sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
     return stub_event_type(src, en, cb);
@@ -250,6 +259,22 @@ static void setup(void) {
     s_irq_level = 0;
     s_dbdma_kicks = 0;
     s_bus = scsi_init_named(NULL, "scsi");
+    ASSERT_TRUE(s_bus != NULL);
+    scsi_add_device(s_bus, TARGET, "GS", "SCRATCH", "1.0", NULL, scsi_dev_hd, BLK, false);
+    s_m = mesh_init(NULL);
+    ASSERT_TRUE(s_m != NULL);
+    mesh_attach_bus(s_m, s_bus);
+    line_connect(mesh_irq_line(s_m), on_irq, NULL, NULL);
+    pulse_connect(mesh_dbdma_kick(s_m), on_kick, NULL);
+    mesh_reset(s_m);
+}
+
+// The same, with the bus on the stand-in scheduler: a DATA OUT phase stays
+// in its settle window (no time passes) unless something ends it.
+static void setup_settling(void) {
+    s_irq_level = 0;
+    s_dbdma_kicks = 0;
+    s_bus = scsi_init_named((struct scheduler *)&s_fake_scheduler, "scsi");
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, TARGET, "GS", "SCRATCH", "1.0", NULL, scsi_dev_hd, BLK, false);
     s_m = mesh_init(NULL);
@@ -384,6 +409,57 @@ TEST(status_holds_ack_until_the_next_sequence) {
     teardown();
 }
 
+// MODE SELECT(6) to the disk, its 12-byte parameter list loaded into the
+// FIFO by programmed I/O straight after the CDB: the header and an 8-byte
+// block descriptor with block length `block_len`.  Returns the status byte.
+static int mode_select_by_pio(uint32_t block_len) {
+    static const uint8_t cdb[6] = {0x15, 0x10, 0x00, 0x00, 0x0C, 0x00};
+    uint8_t list[12] = {0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00};
+    list[9] = (uint8_t)(block_len >> 16);
+    list[10] = (uint8_t)(block_len >> 8);
+    list[11] = (uint8_t)block_len;
+    wr(R_DEST_ID, TARGET);
+    wr(R_SEQUENCE, SEQ_SELECT);
+    ASSERT_TRUE(s_m->connected);
+    wr(R_COUNT_HI, 0x00);
+    wr(R_COUNT_LO, 6);
+    wr(R_SEQUENCE, SEQ_COMMAND);
+    for (int i = 0; i < 6; i++)
+        wr(R_FIFO, cdb[i]);
+    wr(R_COUNT_LO, 12);
+    wr(R_SEQUENCE, SEQ_DATAOUT); // no SEQ_DMA_MODE: bytes go as the FIFO fills
+    for (int i = 0; i < 12; i++)
+        wr(R_FIFO, list[i]);
+    // The target took all twelve and moved on to STATUS
+    int bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x07, 0x03); // C/D + I/O: STATUS
+    wr(R_COUNT_LO, 1);
+    wr(R_SEQUENCE, 0x4); // SEQ_STATUS
+    return rd(R_FIFO);
+}
+
+// The sequencer holds a FIFO byte until the target asks for it.  Loaded while
+// the target is still settling into DATA OUT (REQ low), the bytes used to be
+// counted as sent and lost: the target still wanted its parameter list, and
+// Mac OS 9's driver padded it with $EE -- a "block length" of $EEEEEE that
+// stopped the emulator at the G3's Restart at an accelerated speed (E7-01).
+TEST(dataout_by_pio_waits_out_the_targets_settle) {
+    setup_settling();
+    ASSERT_EQ_INT(mode_select_by_pio(BLK), 0x00); // GOOD: the 512 the disk serves
+    teardown();
+}
+
+// A block length the disk does not serve is refused as a drive refuses an
+// unsupported parameter -- CHECK CONDITION, ILLEGAL REQUEST, INVALID FIELD IN
+// PARAMETER LIST -- rather than stopping the emulator.
+TEST(mode_select_of_another_block_length_is_refused) {
+    setup_settling();
+    ASSERT_EQ_INT(mode_select_by_pio(0xEEEEEE), 0x02); // CHECK CONDITION
+    ASSERT_EQ_INT(s_bus->devices[TARGET].sense.key, SENSE_ILLEGAL_REQUEST);
+    ASSERT_EQ_INT(s_bus->devices[TARGET].sense.asc, ASC_INVALID_FIELD_IN_PARAM_LIST);
+    teardown();
+}
+
 // ...and with a channel wired, the DMA form asks it to run.
 TEST(datain_with_dma_asks_the_channel) {
     setup();
@@ -465,6 +541,8 @@ int main(void) {
     RUN(select_absent_target_times_out);
     RUN(interrupt_line_follows_the_mask);
     RUN(reset_clears_state_but_keeps_the_wiring);
+    RUN(dataout_by_pio_waits_out_the_targets_settle);
+    RUN(mode_select_of_another_block_length_is_refused);
     printf("All scsi_mesh tests passed\n");
     return 0;
     return true;

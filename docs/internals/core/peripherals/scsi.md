@@ -497,6 +497,17 @@ such a write (its phase does not match), so it is still dropped.  The
 suite rows `iici-75-hd-accel` and `se30-75-hd-accel` boot System 7.5 at a
 pinned accelerated speed for this.
 
+The MESH's programmed-I/O DATA OUT path (`pump_out`, `scsi_mesh.c`) does
+the same: its sequencer holds FIFO bytes until REQ, so a byte loaded while
+the target settles ends the window and is sent.  It used to be counted as
+sent and lost; Mac OS 9 on the G3, loading a MODE SELECT's parameter list
+straight after the CDB at an accelerated speed, then padded the list with
+`$EE`, and the "block length" `$EEEEEE` stopped the emulator at Restart,
+Shut Down and Sleep (E7-01).  A hard disk now refuses a MODE SELECT block
+length it does not serve the way a drive refuses an unsupported parameter
+-- CHECK CONDITION, ILLEGAL REQUEST, INVALID FIELD IN PARAMETER LIST --
+instead of stopping the emulator (unit suite `scsi_mesh`).
+
 This also protects the case the DRQ window used to protect by accident:
 **classic Mac OS legitimately writes leading `$00` bytes** (an HFS volume
 bitmap or B-tree node), and dropping them broke System 6.0.8 Apple HD SC
