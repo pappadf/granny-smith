@@ -68,6 +68,9 @@ machine.board.sound.capture.stop()
 assert(machine.board.sound.capture.frames == 167674, "unexpected capture length")
 machine.board.sound.match("../plus-musicworks/music.wav")
 local volume = machine.board.sound.volume
+-- Run on a few frames before stopping: the recording ends at its last video
+-- frame, and the window's tail must not fall past it
+machine.scheduler.run(300000)
 local paths = recorder.stop()
 
 local info = recorder.inspect(paths[1])
