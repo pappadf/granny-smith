@@ -307,6 +307,19 @@ static void msgout_complete(mesh_t *m) {
                 target);
     if (r.rejected)
         LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "MESSAGE REJECT from initiator: target %d", target);
+    if (r.abort) {
+        // ABORT / BUS DEVICE RESET: the target lets go of the bus, and a BUS
+        // DEVICE RESET resets it as well
+        LOG_OBJ(scsi_bus_controller_object(m->bus), 2, "%s: target %d goes bus free",
+                r.bdr ? "BUS DEVICE RESET" : "ABORT", target);
+        if (r.bdr)
+            scsi_bus_device_reset(m->bus, target);
+        if (m->connected && m->bus)
+            scsi_external_release(m->bus);
+        m->connected = 0;
+        m->msgout_pending = 0;
+        msg_session_reset(m);
+    }
 }
 
 // ============================================================

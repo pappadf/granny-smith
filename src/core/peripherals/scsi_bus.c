@@ -1946,6 +1946,19 @@ void scsi_bus_register_events(scsi_t *bus) {
 // Reservations (2) need nothing: RESERVE and RELEASE are modelled as always
 // succeeding because a single initiator can never conflict, so there is no
 // reservation state to release.  That is an absence, not an omission.
+void scsi_bus_device_reset(scsi_t *bus, int target) {
+    if (!bus || target < 0 || target > 7 || bus->devices[target].type == scsi_dev_none)
+        return;
+    // Operating modes back to their defaults.
+    bus->devices[target].prevent_removal = false;
+    if (bus->devices[target].default_block_size)
+        bus->devices[target].block_size = bus->devices[target].default_block_size;
+    // S6.1.3: the reset itself raises a unit attention, reported to the first
+    // command that is not exempt.
+    bus->devices[target].unit_attention = true;
+    scsi_set_sense(bus, target, SENSE_UNIT_ATTENTION, ASC_POWER_ON_OR_RESET, 0x00);
+}
+
 void scsi_bus_reset(scsi_t *bus, const char *cause) {
     if (!bus)
         return;
@@ -1956,20 +1969,8 @@ void scsi_bus_reset(scsi_t *bus, const char *cause) {
     bus->buf.size = bus->buf.max = 0;
     bus->buf.pos = 0;
 
-    for (int i = 0; i < 8; i++) {
-        if (bus->devices[i].type == scsi_dev_none)
-            continue;
-
-        // (3) Operating modes back to their defaults.
-        bus->devices[i].prevent_removal = false;
-        if (bus->devices[i].default_block_size)
-            bus->devices[i].block_size = bus->devices[i].default_block_size;
-
-        // S6.1.3: the reset itself raises a unit attention on every target,
-        // reported to the first command that is not exempt.
-        bus->devices[i].unit_attention = true;
-        scsi_set_sense(bus, i, SENSE_UNIT_ATTENTION, ASC_POWER_ON_OR_RESET, 0x00);
-    }
+    for (int i = 0; i < 8; i++)
+        scsi_bus_device_reset(bus, i);
     // A command in flight is abandoned: its span stays open (it never
     // completed), and the next one starts afresh
     bus->log.cmd_span = 0;

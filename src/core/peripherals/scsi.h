@@ -177,6 +177,11 @@ void scsi_reset_pin(scsi_t *scsi);
 // REMOVAL) to their defaults, and raises UNIT ATTENTION 0x29 on every
 // populated target.
 void scsi_bus_reset(scsi_t *bus, const char *cause);
+// One target's share of a reset: what a BUS DEVICE RESET message does to the
+// target it is sent to (X3.131-1986 S5.6.2, 6.1.3) and RST to every target --
+// modes back to their defaults and a pending UNIT ATTENTION.  The bus phase is
+// the caller's.
+void scsi_bus_device_reset(scsi_t *bus, int target);
 // The controller driving `bus` (the bus node's parent), the source of its log records
 struct object *scsi_bus_controller_object(scsi_t *bus);
 // The controller operation running on `bus`, the parent span of the commands it starts (0: none)

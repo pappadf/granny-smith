@@ -555,6 +555,8 @@ static void message_out_ack(scsi_t *scsi) {
     scsi_msg_result_t r;
     scsi_msg_complete(&chip->msg, &SCSI_5380_MSG_CAPS, &r);
     if (r.abort) {
+        if (r.bdr)
+            scsi_bus_device_reset(scsi, scsi->bus.target & 7); // BUS DEVICE RESET resets the target too
         phase_free(scsi); // ABORT / BUS DEVICE RESET: the target lets go of the bus
         return;
     }
