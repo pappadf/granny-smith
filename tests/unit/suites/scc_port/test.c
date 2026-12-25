@@ -622,7 +622,85 @@ TEST(test_reset_values_and_rr3) {
     scc_delete(scc);
 }
 
+// ============================================================
+// Receive interrupt modes (Z8530 UM 2.4.7), through local loopback
+// ============================================================
+
+// Channel A async, local loopback, interrupts on, WR1 = `wr1`
+static scc_t *make_rx_mode(uint8_t wr1) {
+    scc_t *scc = make_async();
+    wr(scc, CH_A_CTL, 14, 0x10); // local loopback
+    wr(scc, CH_A_CTL, 1, wr1);
+    return scc;
+}
+
+#define RR3_A_RX 0x20
+
+// Mode 2 (all characters): the IP follows Rx Character Available, so a
+// character left in the FIFO after a read keeps it standing.
+TEST(test_rx_mode2_ip_follows_fifo) {
+    scc_t *scc = make_rx_mode(0x10);
+    send_a(scc, 'A');
+    send_a(scc, 'B');
+    ASSERT_TRUE(g_irq);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 8), 'A');
+    ASSERT_TRUE(g_irq); // 'B' still waiting
+    ASSERT_TRUE(rd(scc, CH_A_CTL, 3) & RR3_A_RX);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 8), 'B');
+    ASSERT_TRUE(!g_irq);
+    scc_delete(scc);
+}
+
+// An interrupt handler that reads one character per interrupt takes every
+// character, however many arrived back to back.
+TEST(test_rx_mode2_one_char_per_interrupt) {
+    scc_t *scc = make_rx_mode(0x10);
+    send_a(scc, '1');
+    send_a(scc, '2');
+    send_a(scc, '3');
+    int taken = 0;
+    while (g_irq && taken < 10) {
+        rd(scc, CH_A_CTL, 8);
+        taken++;
+    }
+    ASSERT_EQ_INT(taken, 3);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & 0x01));
+    scc_delete(scc);
+}
+
+// Mode 3 (special condition only): a plain character raises no IP.
+TEST(test_rx_mode3_plain_char_no_ip) {
+    scc_t *scc = make_rx_mode(0x18);
+    send_a(scc, 'A');
+    ASSERT_TRUE(rd(scc, CH_A_CTL, 0) & 0x01);
+    ASSERT_TRUE(!g_irq);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 3) & RR3_A_RX));
+    scc_delete(scc);
+}
+
+// Mode 1 (first character): one IP, removed with that character; no more
+// until WR0 "Enable Int on Next Rx Character", which raises it at once for a
+// character already in the FIFO.
+TEST(test_rx_mode1_first_char_rearm) {
+    scc_t *scc = make_rx_mode(0x08);
+    send_a(scc, 'A');
+    ASSERT_TRUE(g_irq);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 8), 'A');
+    ASSERT_TRUE(!g_irq);
+    send_a(scc, 'B');
+    ASSERT_TRUE(!g_irq); // not re-armed
+    scc_wr(scc, CH_A_CTL, 0x20); // Enable Int on Next Rx Character
+    ASSERT_TRUE(g_irq); // 'B' is already in the FIFO
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 8), 'B');
+    ASSERT_TRUE(!g_irq);
+    scc_delete(scc);
+}
+
 int main(void) {
+    RUN(test_rx_mode2_ip_follows_fifo);
+    RUN(test_rx_mode2_one_char_per_interrupt);
+    RUN(test_rx_mode3_plain_char_no_ip);
+    RUN(test_rx_mode1_first_char_rearm);
     RUN(test_reset_values_and_rr3);
     RUN(test_sync_pin_survives_channel_reset);
     RUN(test_sync_pin_not_reported_in_sdlc);
