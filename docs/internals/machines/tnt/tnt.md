@@ -474,7 +474,7 @@ live tick chain.
 the committed high-water rung (currently **T11**: 68k dispatching as an
 identified Power Macintosh 7500, low memory live, the 60.15 Hz tick at
 rate, the DBDMA engine playing Open Firmware's beep — its descriptors
-live in ROM at `$FFE00090` — through the AWACS datapath against a
+live in ROM at `$FFE00060` (STOP at `$FFE00090`) — through the AWACS datapath against a
 sample-exact golden WAV, the interrupt fabric's mode-1 discipline
 visible in the registers, and the ROM's native control driver painting
 the 640x480 gray desktop into the Control VRAM aperture against a
