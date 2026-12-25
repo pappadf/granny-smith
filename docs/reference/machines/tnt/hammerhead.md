@@ -105,8 +105,8 @@ L2 cache SIMM's data pins are labelled `ArDat(63:0)`, "processor data bus" [1] T
 the cache sits directly on the 64-bit AR-bus data lines.
 
 On a TNT machine the bus carries the processor (or processors, on the dual-604 configuration),
-Hammerhead as the slave for RAM, ROM and the L2 cache, the two Bandit bridges (one on the 7500;
-two on the 8500/9500 [4]), and the Chaos display-bus bridge. Everything else — Grand Central,
+Hammerhead as the slave for RAM, ROM and the L2 cache, the two Bandit bridges (one on the 7500/8500;
+two on the 9500 [4]), and the Chaos display-bus bridge. Everything else — Grand Central,
 Curio, MESH, AWACS, Cuda — hangs behind Bandit 1 on the PCI bus [1] pp. 17–19.
 
 There are four kinds of agent on this bus: masters (M), slaves (S), snooping masters (sM), and a
@@ -345,7 +345,7 @@ processor and either proceeds with initialization or spin-waits (§4.5).
 
 Its own registers decode at $F8000000. The rest of the $F0–$F8 segment belongs to the siblings —
 Chaos at $F0000000 (with its device space at $F1000000), Bandit 1 at $F2000000 (with Grand
-Central at the base of its PCI I/O window, $F3000000), Bandit 2 at $F4000000 — and each of those
+Central at the base of its PCI I/O window, $F3000000), Bandit 2 at $F4000000 on the 9500 — and each of those
 decodes its own window, programmably in Bandit's case (see [bandit.md](bandit.md) §4.1) [4].
 Below the segment, PCI memory space opens at $80000000 behind Bandit and at $90000000 behind
 Chaos [4].

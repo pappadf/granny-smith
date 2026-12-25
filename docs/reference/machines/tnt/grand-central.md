@@ -635,7 +635,7 @@ device-tree  (model "Power Macintosh", compatible "AAPL,7500" | "AAPL,8500" | "A
 │       ├── sixty6         display,video-out reg $1C000,                  AAPL,interrupts 27   [AV]
 │       ├── nvram                            reg $1D000 and $1F000
 │       └── power-mgt
-└── bandit@F4000000                         pci2 [8500/9500]
+└── bandit@F4000000                         pci2 [9500 only]
 ```
 
 The `aliases` node names the paths software uses — `fd` (floppy), `kbd` (keyboard), `ttya`/`ttyb` (serial), `enet`,
@@ -819,8 +819,7 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
    explicitly unimplemented optionals [3] §2.2.1 p. 5, [7], [8]. The same question covers Apple's earlier optional
    register set (`+0x10`–`+0x2C` in the prototype header) [6].
 5. **External-interrupt wiring on the 7500/8500.** The 9500's slot-to-EXT assignment is published [3] p. 16; the 7500's
-   and 8500's are not, and nothing pins where the 8500's second Bandit's timeout interrupt lands (EXT6 is Bandit 2 on
-   the 9500 but the built-in video VBL on the 8500). PCI slot interrupt numbers are assigned at firmware probe time and
+   and 8500's are not (EXT6 is Bandit 2 on the 9500 but the built-in video VBL on the one-Bandit 7500/8500). PCI slot interrupt numbers are assigned at firmware probe time and
    were not recoverable statically; the device tree is the contract, per machine.
 6. **Board Register 2 (`+$1E000`).** Its existence on the 9500 is attested [3] p. 15, but only the Network Server's
    fields (fan, thermal, supply bits) are documented. What the 9500/7500/8500 boards carry there is unknown, as is
