@@ -59,9 +59,11 @@ LOG_CLASS(amic, .role = "interrupt_router");
 // DMA channel control bits (common vocabulary)
 #define DMA_RST    0x01u
 #define DMA_RUN    0x02u
+#define DMA_CONT   0x04u // keep moving while IF is set (SCC receive)
 #define DMA_IE     0x08u
 #define DMA_PAUSE  0x10u
 #define DMA_FROZEN 0x20u
+#define DMA_RELOAD 0x40u // reload the count at terminal count (SCC receive)
 #define DMA_IF     0x80u
 
 static void pdm_scsi_pump_arm(pdm_amic_t *a); // SCSI DMA service loop (below)
@@ -520,11 +522,13 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
             if (r < 4) {
                 be_lane8_set(&ch->addr, r, value);
                 ch->xfer_off = 0; // an address write clears the internal offset
-            } else if (r == 4)
+            } else if (r == 4) {
                 ch->count = (uint16_t)((ch->count & 0x00FFu) | ((value & 0x1Fu) << 8));
-            else if (r == 5)
+                ch->count_reload = ch->count;
+            } else if (r == 5) {
                 ch->count = (uint16_t)((ch->count & 0xFF00u) | value);
-            else if (r == 8) {
+                ch->count_reload = ch->count;
+            } else if (r == 8) {
                 if (value & DMA_RST)
                     ch->xfer_off = 0; // RST rewinds the channel to its ring start
                 dma_ctrl_write(a, ch, value, 0x70u); // keep RELOAD/FROZEN/PAUSE
@@ -746,11 +750,17 @@ static void pdm_scc_tx_arm(pdm_amic_t *a, int idx) {
 // wire time.
 #define PDM_SCC_RX_READY_NS 10000.0
 
+// Mac OS's serial driver arms receive with count $400 and RELOAD | CONT |
+// RUN and never rewrites the count: at each terminal count the engine sets
+// IF, reloads the count and keeps filling the ring (CONT: moving on while
+// IF is set).  Without RELOAD a channel is one-shot (the LocalTalk
+// "ReadRest" above, MkLinux).
 static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
-    if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
+    if (!(ch->ctrl & DMA_RUN) || ((ch->ctrl & DMA_IF) && !(ch->ctrl & DMA_CONT)))
         return; // stopped (or already complete) since the event was armed
-    uint32_t ring = dma_window_base(a) + pdm_scc_ring[idx];
+    bool reloaded = false;
+    uint32_t ring = pdm_dma_window_base(a) + pdm_scc_ring[idx];
     unsigned scc_ch = (idx == 1) ? 0u : 1u; // ESCC A / B
     unsigned moved = 0;
     while (ch->count) {
@@ -766,12 +776,23 @@ static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
         ch->xfer_off = (uint16_t)((ch->xfer_off + 1) & 0x1FFFu);
         ch->count--;
         moved++;
+        if (ch->count == 0 && (ch->ctrl & DMA_RELOAD) && ch->count_reload) {
+            ch->ctrl |= DMA_IF; // terminal count
+            ch->count = ch->count_reload;
+            reloaded = true;
+            if (!(ch->ctrl & DMA_CONT))
+                break;
+        }
+    }
+    if (reloaded) {
+        LOG(3, "scc rx dma ch%d reloaded after %u bytes", idx, moved);
+        pdm_amic_recompute(a);
     }
     if (ch->count == 0) {
         ch->ctrl |= DMA_IF; // terminal count
         LOG(3, "scc rx dma ch%d delivered %u bytes", idx, moved);
         pdm_amic_recompute(a);
-    } else {
+    } else if (!(ch->ctrl & DMA_IF) || (ch->ctrl & DMA_CONT)) {
         // Short of the count: look again once more bytes can have arrived.
         sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
         scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)PDM_SCC_RX_POLL_NS);
@@ -803,7 +824,8 @@ static void pdm_scc_rx_arm(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
     remove_event(a->sched, ev);
-    if ((ch->ctrl & DMA_RUN) && !(ch->ctrl & (DMA_IF | DMA_PAUSE)) && ch->count > 0) {
+    bool if_blocks = (ch->ctrl & DMA_IF) && !(ch->ctrl & DMA_CONT);
+    if ((ch->ctrl & DMA_RUN) && !if_blocks && !(ch->ctrl & DMA_PAUSE) && ch->count > 0) {
         unsigned have = scc_channel_rx_pending(a->core.scc, (idx == 1) ? 0u : 1u);
         uint32_t missing = (ch->count > have) ? (uint32_t)(ch->count - have) : 0u;
         double ns = missing ? missing * PDM_SCC_TX_BYTE_NS : PDM_SCC_RX_READY_NS;

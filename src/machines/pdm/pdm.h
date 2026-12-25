@@ -121,6 +121,9 @@ typedef struct pdm_dma_ch {
     // writes the address register at all; it relies on RST rewinding the
     // channel to its ring start for every frame.
     uint16_t xfer_off;
+    // The count last written (SCC receive channels): with RELOAD set the
+    // engine reloads it at terminal count and keeps running.
+    uint16_t count_reload;
 } pdm_dma_ch_t;
 
 // SWIM3 floppy controller ($50F16000, 16 byte-wide registers at stride
