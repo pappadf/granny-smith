@@ -24,7 +24,7 @@ register sub-blocks §2.2–§2.5, reset state §2.6.)
 From the ROM's captured mode-set sequence, cross-checked against the
 reference [R]:
 
-- `width = (HFP − HAL) / pixel_divide`, `height = (VFP − VAL) / 2`
+- `width = (HFP − HAL) × pixel_divide`, `height = (VFP − VAL) / 2`
 - `h_total = HPIX + 2`, `v_total = VFPEQ / 2`
 - frame-buffer base `= (VidBaseHi & $FFF) << 9 | (VidBaseLo & $F) << 5`
 - The DP8531 nibble sequence reproduces the ROM's 640×480 program as
