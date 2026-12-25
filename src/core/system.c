@@ -664,6 +664,7 @@ void system_set_default_share(const char *path) {
 
 static double g_last_quick_checkpoint_ms = 0.0;
 static bool g_quick_verbose = false;
+static bool g_quick_write_reported = false; // the write callback reported a failure itself
 static char g_quick_final_path[QUICK_CHECKPOINT_PATH_MAX];
 
 // Build "<machine_dir>/state.checkpoint" into out_path.  STATUS_E_NOENT
@@ -767,9 +768,17 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
     // system_quick_checkpoint_written -- or, without a worker, inline and
     // before system_checkpoint returns.
     g_quick_verbose = verbose;
+    g_quick_write_reported = false;
     snprintf(g_quick_final_path, sizeof g_quick_final_path, "%s", final_path);
     checkpoint_publish_next(final_path);
     rc = system_checkpoint(tmp_path, CHECKPOINT_KIND_QUICK);
+    if (rc != STATUS_OK && g_quick_write_reported) {
+        // The inline publish failed and its callback has already said so
+        // (system_quick_checkpoint_written): report it once.
+        checkpoint_publish_next(NULL);
+        unlink(tmp_path);
+        return rc;
+    }
     if (rc != STATUS_OK) {
         LOG_ALERT("checkpoint (%s) failed: %s (status %d, %s)", reason ? reason : "background",
                   quick_checkpoint_status_text(rc), rc, tmp_path);
@@ -792,6 +801,7 @@ void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
         if (g_quick_verbose)
             out_printf("Checkpoint saved to %s (%.2f ms)\n", g_quick_final_path, ms);
     } else {
+        g_quick_write_reported = true;
         LOG_ALERT("checkpoint write failed: %s (%s)", error ? error : "?", g_quick_final_path);
         out_printf("[checkpoint] quick checkpoint write failed: %s\n", error ? error : "?");
         // The write runs after the caller had its answer: say it, always.
