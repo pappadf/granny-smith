@@ -372,7 +372,7 @@ offsets inside the Grand Central window are enumerated in §4 and
 | $80000000 – $8FFFFFFF | 256 MB | PCI memory space behind Bandit 1 |
 | $90000000 – $9FFFFFFF | 256 MB | PCI memory space behind Chaos (the display bus) |
 | $F0000000 – $F0FFFFFF | 16 MB | Chaos VCI bridge slice (config port at its base) |
-| $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space: Control registers, RaDACal, the VRAM aperture |
+| $F1000000 – $F1FFFFFF | 16 MB | Chaos-side device space — contents on a TNT board not established (§7 item 11); Platinum's frame buffer on the 7200. Control's registers and VRAM are at firmware-assigned BARs in `$90000000` ([bandit.md](bandit.md) §3.10), RaDACal at Grand Central `+$1B000` |
 | $F2000000 – $F2FFFFFF | 16 MB | Bandit 1 bridge slice, including its configuration ports |
 | $F3000000 – $F3FFFFFF | 16 MB | Bandit 1's PCI memory pass-through window — **Grand Central at its base** |
 | $F4000000 – $F4FFFFFF | 16 MB | Bandit 2 bridge slice (9500 only) |
@@ -411,8 +411,9 @@ by the `ranges` property of a real 9500's bridge node [8] §"The PCI Bus" pp. 6�
 Bandit 2's slice mirrors Bandit 1's exactly at $F4000000 [4], [8]. The one-to-one pass-through
 window is why Grand Central and every legacy cell have physical addresses inside the $F3 segment:
 the 68k decoder table reaches them all as `$F3000000 + aperture` [4]. Chaos's slice is the same
-idea for the display bus, with its own configuration ports and a device space at $F1000000 [4];
-[bandit.md](bandit.md) §3.10.
+idea for the display bus, with its own configuration ports [4]; the devices behind it are reached
+through BARs the firmware assigns in the `$90000000` segment, not through $F1000000
+([bandit.md](bandit.md) §3.10).
 
 ### 3.3 PCI memory space
 
@@ -509,8 +510,8 @@ file and behaviour. Every part number in this table comes from the ROM's device 
 | Bandit 1 — PCI host bridge | 343S1126 | `bandit@F2000000`, alias `pci1` | $F2000000 | [bandit.md](bandit.md) |
 | Bandit 2 — PCI host bridge (9500 only) | 343S1126 | `bandit@F4000000`, alias `pci2` | $F4000000 | [bandit.md](bandit.md) |
 | Chaos — display-bus (VCI) bridge | 343S1155 | `chaos@F0000000`, alias `vci0` | $F0000000 | [bandit.md](bandit.md) §3.10 |
-| Control — display controller | 343S1154 | `control` | Chaos device space, $F1000000 | [bandit.md](bandit.md) §3.10 |
-| RaDACal — RAMDAC / video timing | — | in the Control node | Chaos device space | [bandit.md](bandit.md) §3.10 |
+| Control — display controller | 343S1154 | `control` | VCI device 11; BARs assigned by firmware (registers `$94000000`, VRAM `$90000000`) | [bandit.md](bandit.md) §3.10 |
+| RaDACal — RAMDAC / video timing | — | in the Control node | Grand Central `+$1B000` (`$F301B000`) | [grand-central.md](grand-central.md) §2.5; [bandit.md](bandit.md) §3.10 |
 | Plan B — video-input DBDMA engine | 343S1138 | `planb`, `device_type "video-in"` | — | [dbdma.md](dbdma.md) §1.2 |
 | Sixty6 — RGB-to-YUV convolver | 343S1168 | `sixty6` | Grand Central +$1C000 | — (AV, §6.2) |
 | Grand Central — I/O controller, interrupt collector, DBDMA host | 343S1125 | `gc`, `device_type "dbdma"` | $F3000000 | [grand-central.md](grand-central.md) |
