@@ -47,13 +47,13 @@ typedef mdu_state_t iisi_state_t;
 #define IISI_IO_SIZE   0x10000000UL
 #define IISI_IO_MIRROR 0x0003FFFFUL
 
-// On-board video frame buffer placement (Macintosh IIsi Developer Note §8.2 /
-// MMUTables.a `isVideo` "at physical zero for RBV"): the V8 reads the frame
+// On-board video frame buffer placement (Macintosh IIsi Developer Note §8.2):
+// the V8 reads the frame
 // buffer from the BOTTOM of Bank A — physical address $00000000.  VideoInfoMacIIsi
 // records a screen physical base of 0; the slot-$E screen base ($FEE08000 32-bit
 // / $00E08000 24-bit) is mapped by the OS's PMMU onto physical 0.  So the card
 // renders straight out of Bank A at offset 0 — there is no $8000 wrap offset on
-// the IIsi (unlike the IIci's separate-buffer card).
+// the IIsi, as on the IIci.
 #define IISI_VRAM_BASE 0xFEE00000UL // slot-$E aligned 32-bit aperture base (reference)
 
 // Two physical RAM banks (Developer Note §3.2/§3.3/§6.1):

@@ -82,7 +82,7 @@ LOG_CLASS(rbv);
 #define RVIFR_EXPIRQ  (1u << 2) // RvExpIRQ (reserved)
 #define RVIFR_SCSIRQ  (1u << 3) // RvSCSIRQ
 #define RVIFR_SNDIRQ  (1u << 4) // RvSndIRQ
-#define RVIFR_SETCLR  (1u << 7) // write: 1 = set named bits, 0 = clear them
+#define RVIFR_SETCLR  (1u << 7) // write: the RBV clears the flags written as 1 when this bit is 1
 
 // === RvMonP bits ============================================================
 
@@ -195,8 +195,8 @@ static bool blank_level(void *drv) {
 //     access onto "turn the machine off" is a worse failure than the missing
 //     mirror it would fix.
 //
-// The IIci and IIsi developer notes would settle the real decode width; our
-// copies are image-only scans, so this stays narrow and says why.
+// Neither the IIci nor the IIsi developer note gives the real decode width,
+// so this stays narrow and says why.
 static uint16_t rbv_decode(uint32_t off) {
     switch (off) {
     case RV_DATAB:
@@ -258,8 +258,11 @@ static uint8_t rbv_reg_read(rbv_t *rbv, uint32_t addr, bool peek) {
     case RV_SENB:
         return rbv->reg_senb;
     case RV_IER:
-        // Bit 7 always reads 0 (it is a write-only set/clr selector).
-        return (uint8_t)(rbv->reg_ier & 0x7Fu);
+        // Bit 7 reads 1, as a 6522's IER does.  No document gives the RBV's
+        // read value of bit 7; 1 is chosen for compatibility with code that
+        // saves the VIA2 IER and writes it back, and the known readers (the
+        // IIci ROM's level-2 dispatcher, A/UX) mask it off.
+        return (uint8_t)((rbv->reg_ier & 0x7Fu) | 0x80u);
     default:
         LOG_OBJ(rbv->object, 1, "read unmapped RBV offset $%04X", addr);
         return 0xFF;
@@ -318,11 +321,16 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
         // VIA2/RBV OS code takes) never cleared it, and the machine took a
         // level-2 interrupt continuously.
         //
-        // So honour write-1-to-clear over the latched set, the way the PSC
-        // does with AV_PSC_VIA2_LATCH_MASK: bit 7 = 0 selects clear, and a 1
-        // in RvAnySlot clears the only latched contributor there is.
-        LOG_OBJ(rbv->object, 4, "write RvIFR = $%02X (set/clr=%d)", value, (value & RVIFR_SETCLR) ? 1 : 0);
-        if (!(value & RVIFR_SETCLR) && (value & RVIFR_ANYSLOT) && (rbv->slot_pending & (1u << 6))) {
+        // On the V8 lineage a write with bit 7 = 0 and a 1 in RvAnySlot
+        // clears it, the only latched contributor there is.  The IIci/IIsi
+        // RBV acknowledges flags with bit 7 = 1 instead ($82 for RvAnySlot,
+        // $88/$81 for SCSI), and its ROM acks RvAnySlot BEFORE it reads
+        // RvSInt: an ack that cleared RvIRQ0 would lose the built-in
+        // video's VBL.  There the latch is a slot-register source, cleared
+        // by its own service path (the RvSInt read).
+        LOG_OBJ(rbv->object, 4, "write RvIFR = $%02X (bit 7=%d)", value, (value & RVIFR_SETCLR) ? 1 : 0);
+        if (rbv->variant == RBV_VARIANT_V8 && !(value & RVIFR_SETCLR) && (value & RVIFR_ANYSLOT) &&
+            (rbv->slot_pending & (1u << 6))) {
             rbv->slot_pending &= (uint8_t) ~(1u << 6);
             LOG_OBJ(rbv->object, 5, "  RvIRQ0 latch cleared by RvIFR write");
         }
