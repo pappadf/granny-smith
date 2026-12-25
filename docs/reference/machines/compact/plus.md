@@ -39,7 +39,7 @@ internal disk drive, so those two are not Plus-unique ([compact.md](compact.md) 
 is left — SIMM memory, the SCSI port, the mini-DIN 8 serial connectors and the keypad
 keyboard — plus the enclosure differences, is exactly what this page documents.
 
-The Plus is the family's fully specified member and the one this reference emulates
+The Plus is the family's fully specified member
 ([compact.md](compact.md) §1.3, §6.4). Its evidence base is also the family's: Apple's
 *Guide to the Macintosh Family Hardware* is the only published hardware document for any
 classic Macintosh, and its Plus-specific sections — the SIMM configuration pages of

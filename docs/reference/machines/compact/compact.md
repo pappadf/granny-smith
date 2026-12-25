@@ -32,9 +32,10 @@ p. 4. Apple's own summary matrix classifies the whole group in one row: configur
 CPU MC68000, no other processors, PALs as both the memory-management and general-logic ICs, **one
 VIA**, RAM SIMM expansion, a hardware on/off switch, the Macintosh (non-ADB) mouse and keyboard, an
 800 KB floppy, SCC serial, SCSI, built-in black-and-white video, PWM sound, and *no* expansion method
-[1] Table 1-1 pp. 2–3. This page follows Apple's definition: the family is the **128K, 512K, 512K
-enhanced and Plus**; the compact-cased machines that followed (SE, SE/30, Classic) carry different
-general logic and an expansion slot and are outside it (§6.5).
+[1] Table 1-1 pp. 2–3. This page follows Apple's definition for its core: the family is the **128K, 512K, 512K
+enhanced and Plus** on PAL boards. The compact-cased machines that followed on the BBU custom IC
+(SE, SE FDHD, Classic) share the CPU, the memory map's shape and most devices, and their deltas are
+§6.5; the SE/30 belongs to the GLUE family ([se30.md](../glue/se30.md)).
 
 The family's defining architectural fact is that **one dynamic RAM array is shared between the CPU,
 the video circuitry, the sound generator and the floppy disk-speed controller**. The classic Macintosh
@@ -80,10 +81,10 @@ shipped afterwards:
 ### 1.3 Scope of this page, and the evidence behind it
 
 This page is the **family doc** of the three-level machine set: it holds what the four boards share.
-The Plus — the one member this reference emulates — has its own machine doc,
+The Plus has its own machine doc,
 [plus.md](plus.md), which adds the SCSI port, the SIMM geometry and the per-machine deltas to what
-is written here; the other three members are context and are covered as far as the evidence goes
-(§6). The devices have their own pages, and this page cites them by section instead of restating
+is written here; the other three PAL members are covered as far as the evidence goes, and the BBU boards
+in §6.5. The devices have their own pages, and this page cites them by section instead of restating
 them: [via.md](../../hardware/via.md) for the 6522, [scc.md](../../hardware/scc.md) for the Z8530,
 [iwm-floppy.md](../../hardware/iwm-floppy.md) for the floppy controller and drive interface,
 [rtc.md](../../hardware/rtc.md) for the clock/PRAM chip, [ncr-5380.md](../../hardware/scsi/ncr-5380.md)
@@ -625,7 +626,7 @@ cards, which use them to take the bus from the CPU [1] p. 91.
 
 The four members differ in exactly four dimensions — RAM, ROM, floppy drive and (on the Plus) SCSI
 and connectors — and Apple's text pins each difference [1] p. 4. Everything else in this page is
-common. The Plus is the family's only member with a machine page in this reference.
+common. The Plus is the PAL member with a full machine page; the other machine pages are stubs.
 
 ### 6.1 Macintosh 128K
 
@@ -655,7 +656,7 @@ beyond the ROM and drive is not established by the evidence set (§7.14). Machin
 
 ### 6.4 Macintosh Plus
 
-The family's fully specified member, and the one this reference emulates: 1 MB of SIMM RAM
+The family's fully specified member: 1 MB of SIMM RAM
 expandable to 4 MB, the 128 KB ROM, the 800 KB drive, the SCSI port, mini-DIN 8 serial connectors
 and the keypad keyboard [1] pp. 4, 8. Its machine doc, [plus.md](plus.md), carries the per-machine
 facts: the SIMM geometry and configuration rules (two or four SIMMs, the row-pairing rules, the
@@ -667,14 +668,30 @@ facts observed in this page — the overlay drop, the VIA initialization sequenc
 the IWM reset, the boot beep — are all Plus observations and transfer to the 512K enhanced's ROM
 only where its image is known to share them (§7.13).
 
-### 6.5 Where the family ends
+### 6.5 The BBU boards: SE, SE FDHD and Classic
 
-The Macintosh SE is compact-cased but is not one of Apple's classic Macintosh computers [1] p. 4,
-and its board is a different architecture: the BBU custom IC replaces the PALs, ADB replaces the
-direct-wired keyboard and mouse, a 68000 PDS expansion connector appears, and the SCSI controller
-gains an interrupt line [1] pp. 8, 49–51, 62, 75. This page deliberately stops at the Plus. The
-BBU machines have their own pages, so far stubs: [se.md](se.md), [sefdhd.md](sefdhd.md) and
-[classic.md](classic.md); the SE/30's general logic is in [se30.md](../glue/se30.md).
+The Macintosh SE is compact-cased but is not one of Apple's classic Macintosh computers [1] p. 4:
+the BBU custom IC replaces the PALs, ADB replaces the direct-wired keyboard and mouse, a 68000 PDS
+expansion connector appears, and the SCSI controller gains an interrupt line [1] pp. 8, 49–51, 62,
+75. The SE FDHD and the Classic are the same board generation. Against the PAL boards of this page
+the BBU boards differ in these wired facts [1] ch. 3, ch. 4, ch. 8:
+
+| Area | BBU boards |
+|---|---|
+| Members | SE: BBU, IWM, NCR 5380, two internal drives; SE FDHD: BBU, SWIM, 5380, two internal drives; Classic: BBU, SWIM, 5380, one internal drive plus the external port |
+| Keyboard and mouse | ADB devices behind the VIA shift register; the transceiver's state lines ST0/ST1 are VIA PB4/PB5 and its interrupt is PB3 (vFDBInt) — [adb.md](../../hardware/adb.md) |
+| ROM overlay | **access-dropped**: "The BBU switches from the ROM overlay address map to the normal address map the first time an access is made in the range $40 0000 through $5F FFFF" [1] ch. 3 — VIA PA4 no longer controls it |
+| VIA PA4 | vDriveSel on the two-drive boards: 1 (or undriven) selects the lower internal drive, 0 the upper [1] Tables 4-2, 4-3, 4-12 |
+| VIA PA3 | vSync; there is no alternate sound buffer, so the main one always plays |
+| VIA PB6 | vH4, the SCSI interrupt mask: "When this bit is set high, interrupts on the SCSI controller's IRQ line are disabled" [1] Table 4-12 |
+| Interrupts | the 5380's IRQ joins the VIA on /IPL0, behind the PB6 mask; the SCC stays on /IPL1 and wins, as on the PAL boards; the 5380's DRQ "does not generate an MC68000 interrupt in the Macintosh SE" [1] ch. 3 |
+| SCSI decode | the Plus's: A6–A4 select the register and the other low lines are don't-care, so the whole half-megabyte answers [1] ch. 3 |
+| RAM images | "All unused RAM space is occupied by repeated RAM images" [1] Figure 3-3; the SE ROM's memory sizing depends on the repetition ([1] ch. 5, Figures 5-2 to 5-4) |
+| Reset | the /RESET net reaches "MC68000, VIA, SWIM, SCC, SCSI, BBU" [1] Table 14-2; the BBU re-arms its own overlay |
+| Phase read | none — the phase-read window of §3.3 is a PAL-board feature |
+
+The machine pages are [se.md](se.md), [sefdhd.md](sefdhd.md) and [classic.md](classic.md); the
+SE/30's general logic is in [se30.md](../glue/se30.md).
 
 ## 7. Open questions
 
