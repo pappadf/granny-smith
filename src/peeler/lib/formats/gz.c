@@ -121,14 +121,15 @@ static bool gz_detect_probe(const peel_probe_t *p) {
 peel_buf_t peel_gz(const uint8_t *src, size_t len, peel_err_t **err) {
     *err = NULL;
     codec_dec_opts_t o = {.in.src = src, .in.len = len, .out_len = PEEL_MAX_FORK};
-    codec_dec_t *d = codec_dec_new(CODEC_GZIP, &o, NULL);
+    int rc = 0;
+    codec_dec_t *d = codec_dec_new(CODEC_GZIP, &o, &rc);
     if (!d) {
-        *err = make_err("gzip: out of memory");
+        *err = make_err("gzip: %s", codec_strerror(rc));
         return (peel_buf_t){0};
     }
     // Every member, into a buffer that grows, up to the fork limit.
     size_t n = 0;
-    int rc = 0;
+    rc = 0;
     uint8_t *out = codec_dec_read_alloc(d, (size_t)PEEL_MAX_FORK, &n, &rc);
     if (!out) {
         if (rc == CODEC_ERR_OVERFLOW)

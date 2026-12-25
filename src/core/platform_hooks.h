@@ -69,7 +69,9 @@ int platform_download(const char *path);
 //                              signal-lock status bit).
 //   platform_video_in_frame(rgba)  — fill a 640x480 RGBA8888 top-down buffer
 //                              with the current camera frame; returns 0,
-//                              or -1 when no source is connected.
+//                              1 when it was filled but may be torn (the
+//                              writer outran every copy), or -1 when no
+//                              source is connected.
 //   platform_video_in_state(active)— capture-engine on/off notification (the
 //                              guest gating the VDC clock); the browser
 //                              attaches/stops the camera track on it.

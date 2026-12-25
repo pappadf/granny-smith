@@ -455,6 +455,7 @@ typedef enum render_failure {
     RENDER_CONTEXT_DEAD, // lost while the renderer came up
     RENDER_CONTEXT_LOST, // lost later, between frames
     RENDER_SHADER_FAILED, // the driver would not build the display shaders
+    RENDER_NO_MEMORY, // no memory for the upload buffer
 } render_failure_t;
 static _Atomic int s_render_failure;
 static bool s_render_failure_reported;
@@ -542,6 +543,7 @@ static void init_gl(void) {
     s_upload_scratch = calloc(1, MAX_FB_BYTES);
     if (!s_upload_scratch) {
         LOG(0, "renderer: cannot allocate the %u-byte upload buffer - cannot run", (unsigned)MAX_FB_BYTES);
+        render_failed(RENDER_NO_MEMORY); // the page is told why the screen stays grey
         return;
     }
 
@@ -746,7 +748,10 @@ static void publish_blank(void) {
 // draws whatever the slot holds.  `hide` asks the renderer to hide the
 // overlay once this frame is on the canvas.
 static void publish(display_t *d, bool full, bool hide) {
-    bool shape = full || d->shape_dirty || !s_published_any;
+    // A geometry the slot does not hold is a new shape, whether or not the
+    // producer set shape_dirty (only this thread writes the slot's)
+    bool shape = full || d->shape_dirty || !s_published_any || s_slot.format != d->format || s_slot.width != d->width ||
+                 s_slot.height != d->height || s_slot.stride != d->stride;
     bool clut = (full || d->clut_dirty || shape) && d->clut && d->clut_len > 0;
     bool response = full || d->response_dirty || shape;
     pthread_mutex_lock(&s_slot.lock);
@@ -832,6 +837,10 @@ static void report_render_failure(void) {
     case RENDER_SHADER_FAILED:
         status = "shader_failed";
         detail = "the WebGL driver would not build the display shaders";
+        break;
+    case RENDER_NO_MEMORY:
+        status = "no_memory";
+        detail = "no memory for the screen's upload buffer";
         break;
     default:
         return; // rendering fine

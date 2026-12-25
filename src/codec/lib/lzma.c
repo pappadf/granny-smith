@@ -655,10 +655,10 @@ static int xz_fill(codec_dec_t *d) {
     while (rc == 0) {
         switch (x->state) {
         case X_STREAM: {
-            if (x->alone) {
-                rc = 0;
-                break;
-            }
+            // A .lzma stream (alone_fill) never comes here; one that did
+            // would loop on an unchanged state
+            if (x->alone)
+                return codec_fail(d, CODEC_ERR_DATA, "lzma: internal state error");
             // Stream padding (zeros, in fours), then another stream or the end.
             if (x->streams > 0) {
                 uint64_t pad = 0;
