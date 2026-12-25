@@ -1506,11 +1506,24 @@ int debug_trace_is_active(void) {
     return debug && debug->trace_entries != NULL;
 }
 
-// Check if debug functionality is engaged (breakpoints, logpoints, or tracing)
+// True when something must be checked after every instruction, so the
+// scheduler single-steps: an enabled breakpoint, a PC logpoint (or a call
+// span awaiting its return), an enabled watchpoint or memory logpoint, or the
+// trace.  Disabled entries are kept in their lists but never fire, so they do
+// not cost the machine its sprints.  Computed afresh on each call (once per
+// scheduler run, not per instruction), so an enable/disable needs no index.
 bool debug_active(debug_t *debug) {
     if (!debug)
         return false;
-    return debug->breakpoints != NULL || debug->logpoints != NULL || debug->trace_buffer != NULL;
+    bool probe = debug->trace_buffer != NULL || debug->pc_logpoints != NULL || debug->lp_calls_pending > 0;
+    for (breakpoint_t *bp = debug->breakpoints; bp && !probe; bp = bp->next)
+        probe = !bp->disabled;
+    for (logpoint_t *lp = debug->mem_logpoints; lp && !probe; lp = lp->kind_next)
+        probe = !lp->disabled;
+    // Not probing: a pending resume skip has nothing left to protect
+    if (!probe)
+        debug->skip_pending = false;
+    return probe;
 }
 
 // Capture a log message to the trace buffer
