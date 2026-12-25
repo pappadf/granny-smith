@@ -431,16 +431,16 @@ void av_scc_dma_arm(void *board, uint32_t chan) {
     av_scc_tx_deliver(board, AV_PSC_DMA_SCCA_TX, 0);
 }
 
-// PSC bus-master DMA: guest-physical accesses through the page table
-// (the sonic memory-hook pattern — the CPU MMU is deliberately not in the
-// path).
-// SCC chip INT → PSC level-4 SCCA/SCCB bits.  The chip has one INT line;
-// the ROM's SccDecode handler reads SCC RR3 to find the channel, so both
-// bits track the line.
+// Curio's SCC → PSC level-4 SCCA/SCCB bits, one per channel (the PSC has
+// separate L4SCCA = 1 / L4SCCB = 2 inputs).  The ROM installs the same
+// SccDecode handler in both slots, which reads RR3 and services both
+// channels, so it does not depend on which bit is up; a per-channel guest
+// handler does.
 static void av_scc_irq(void *board, bool active) {
     av_board_state_t *st = board;
-    av_psc_level_source(st->psc, AV_PSC_L4, 1, active);
-    av_psc_level_source(st->psc, AV_PSC_L4, 2, active);
+    unsigned chans = active ? scc_irq_channels(st->core.scc) : 0;
+    av_psc_level_source(st->psc, AV_PSC_L4, 1, (chans & 1) != 0);
+    av_psc_level_source(st->psc, AV_PSC_L4, 2, (chans & 2) != 0);
 }
 
 // ============================================================

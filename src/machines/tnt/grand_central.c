@@ -605,22 +605,26 @@ void tnt_gc_take_core(tnt_gc_t *gc, const ppc_core_t *core, const char *model) {
 }
 
 // The interrupt lines into Grand Central: VIA1's aggregate IRQ -> 18 (level;
-// the NanoKernel classifies it to 68k IPL 1); the SCC's one INT line ->
-// 15 (ch A) and 16 (ch B) together, the guest discriminating channels via
-// RR2B/RR3 exactly as on every other Mac (both IPL 4).
+// the NanoKernel classifies it to 68k IPL 1); the ESCC cell's per-channel
+// lines -> 15 (ch A) and 16 (ch B), separate sources (and separate
+// device-tree interrupts), as on Heathrow.  The ROM's handler reads RR3 and
+// services both channels whichever source called it, so it does not
+// depend on which line is up; a per-channel guest handler does.
 void tnt_gc_via1_irq(void *gc, bool active) {
     tnt_gc_set_source(gc, TNT_INT_VIA1, active);
 }
-void tnt_gc_scc_irq(void *gc, bool active) {
-    tnt_gc_set_source(gc, TNT_INT_SCCA, active);
-    tnt_gc_set_source(gc, TNT_INT_SCCB, active);
+void tnt_gc_scc_irq(void *ctx, bool active) {
+    tnt_gc_t *gc = ctx;
+    unsigned chans = active ? scc_irq_channels(gc->core.scc) : 0;
+    tnt_gc_set_source(gc, TNT_INT_SCCA, (chans & 1) != 0);
+    tnt_gc_set_source(gc, TNT_INT_SCCB, (chans & 2) != 0);
 }
 
 // --- Island byte decode ------------------------------------------------------
 //
 // One row per register block, read / peek / write side by side, walked by the
 // shared I/O engine (board_io.h).  The board deltas (the Network Servers'
-// GBUS blocks, the Macintosh boards' MESH and MACE) are row guards, so each
+// GBUS blocks, the Macintosh boards' MESH) are row guards, so each
 // block and its guard are written once for both directions.
 
 // The Network Server boards (Shiner) carry the GBUS island.
