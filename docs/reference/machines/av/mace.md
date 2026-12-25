@@ -46,7 +46,7 @@ Two further identifications avoid confusion. First, the ROM also contains the st
 and "MACE 6-to-1" — that is the Sound Manager's *Macintosh Audio Compression and Expansion*, an
 unrelated audio codec [3]. Second, the driver that drives this part is the declaration-ROM `.ENET`
 driver "Built-In Ethernet Driver v1.0 ; © Apple Computer, Inc. 1992-1993", whose version string is
-present in the ROM image at $4080D9E [3].
+present in the ROM image at $409E0D9D (file offset $1E0D9D) [3].
 
 ### 1.2 Machines that carry it
 
@@ -1017,7 +1017,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    $4081EEF0 and $4081EF50 (machine-ID keys 43, 78, 60, 79; `MACEBase $50F1C000`,
    `EnetPROM $50F08000`, `XmitFrmCtl $01`, `RecvFrmCtl $00`, `FIFOCfgCtl $2C`, `MACCfgCtl $03`);
    the `.ENET` driver "Built-In Ethernet Driver v1.0 ; © Apple Computer, Inc. 1992-1993" with its
-   version string at $4080D9E; the driver's register stride, bring-up order and configuration
+   version string at $409E0D9D; the driver's register stride, bring-up order and configuration
    writes (UTR $40, IMR $77/$02, BIUCC $20, XMTFC $01, RCVFC $00, FIFOCC $2C, PLSCC $00,
    MACCC $03); the address-PROM read (offsets $01-$71, XOR checksum $FF, per-byte bit reversal,
    `'ecfg'` and `'eadr'` overrides); the IAC/PADR/LADRF programming and multicast hash; the PSC

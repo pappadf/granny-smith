@@ -126,7 +126,7 @@ from the Versatile Interface Adapter (VIA) inputs" [1] p. 13 — the VIA1 regist
 exercises is a PSC question ([PSC](psc.md)). The base address is not in the developer note; it
 is pinned by the ROM, which references **$50F00000** absolutely and loads the same value from its
 decoder-information table on every Cuda call (*observed*: `$50F01C00` and `$50F03C00` — the two IER
-registers — are written during start-up at $4080AD34E–$4080AD36E, and every Cuda routine in the manager
+registers — are written during start-up at $408AD34E–$408AD36E, and every Cuda routine in the manager
 cluster loads its base from table slot +8, e.g. `MOVEA.L $8(A0),A2` at $4080C84C) [3].
 
 Registers follow the classic Macintosh VIA stride, register *n* at offset *n* × $200:
@@ -144,7 +144,7 @@ Registers follow the classic Macintosh VIA stride, register *n* at offset *n* ×
 ### 2.2 What the start-up code writes
 
 The ROM's VIA bring-up probes the two IER registers by writing **$7F** to each — a 6522 write whose top
-bit is clear, i.e. "disable every interrupt source" (*observed* at $4080AD34E–$4080AD36E) [3] — and the
+bit is clear, i.e. "disable every interrupt source" (*observed* at $408AD34E–$408AD36E) [3] — and the
 Cuda sync cycle then leaves the port at idle polarity. The host's port-B writes in the Cuda manager use
 exactly two constants: **$30**, setting PB4 and PB5 together (BYTEACK and TIP both negated — the idle
 line state), and single-bit BSET/BCLR #4 (BYTEACK) and #5 (TIP) operations for the handshake steps
@@ -787,7 +787,7 @@ interrupt that had already been consumed, mid-session and not just at boot.
    block at $4080F1D0); the system-management-controller selector at $4080F252–$4080F280 (the
    $01000000/$02000000/$03000000 three-way test; value 3 branches at $4080F27A to the sync cycle);
    the non-Cuda polled primitive at $4080E3C8; the VIA IER probes and $7F writes at
-   $4080AD34E–$4080AD36E and the VIA1 port writes at $4080AD396–$4080AD3B4; the sync cycle at
+   $408AD34E–$408AD36E and the VIA1 port writes at $408AD396–$408AD3B4; the sync cycle at
    $4080C84C–$4080C8E8 (idle ORI.B #$30, 3333-iteration settle, TREQ/SR-flag tests at $1A00, dummy
    SR reads at $1400, three 15000-iteration timeouts, BCLR/BSET #4 BYTEACK strobe); the polled
    command primitive at $4080C8EA–$4080C9DC (budgets $2000/$0100 in `MOVE.L #$20000100,D4`, ACR

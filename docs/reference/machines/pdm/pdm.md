@@ -439,7 +439,7 @@ detail. The bases, shared by every machine in the family:
 |---|---|---|
 | `$50F00000` | pseudo-VIA1 (classic VIA register layout, stride `$200`) | [amic.md](amic.md) §2.2 |
 | `$50F04000` | SCC (the ESCC cell of Curio): control B/A, data B/A at +0/+2/+4/+6 | [scc.md](../../hardware/scc.md) |
-| `$50F08000` | Ethernet ID PROM (32 bytes; MAC address, odd-byte-lane reads) | [mace.md](../av/mace.md) §2 |
+| `$50F08000` | Ethernet ID PROM (32 bytes; MAC address, odd-byte-lane reads) | [mace.md](../av/mace.md) §4.3 |
 | `$50F0A000` | MACE Ethernet registers (16-byte stride) | [mace.md](../av/mace.md) §2 |
 | `$50F10000` | SCSI channel A — the 53C94-class cell of Curio (16-byte stride) | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §2 |
 | `$50F11000` | SCSI channel B — 53CF96 fast SCSI, **8100 only** | [ncr-53c96.md](../../hardware/scsi/ncr-53c96.md) §1 |

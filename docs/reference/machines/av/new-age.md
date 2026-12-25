@@ -80,7 +80,7 @@ PSC DMA channel, and its interrupt arrives through the PSC's pseudo-VIA2 window.
 | Sector-data transfers to and from RAM | PSC DMA channel 3 — 8 bits wide, 4-byte buffer [2] Table 2-10 p. 29; see [PSC](psc.md) §2.5–2.6 and the arm sequence at §4.4 |
 | Terminal count to the FDC on the last byte of a transfer | the PSC channel's terminal-count completion (§3.4; [PSC](psc.md) §4.4) |
 | The FDC device interrupt | PSC VIA2 window bit 5, level 2, enabled with `$A0` and disabled with `$20` ([PSC](psc.md) §2.8) |
-| I/O-bus and CPU-bus arbitration | the PSC — the FDC channel is highest priority on the I/O bus and third for the CPU bus [2] Table 2-11 p. 29 |
+| I/O-bus and CPU-bus arbitration | the PSC — the FDC channel is highest priority on the I/O bus and third for the CPU bus [2] Table 2-11 p. 30 |
 | Address decode of the window | the PSC, as decoder of the whole I/O region [2] p. 29 ([PSC](psc.md) §1.1) |
 | The drive itself | the Apple SuperDrive, a variable-speed drive of the lineage the original Apple 3.5-inch drive specification defines [4] §2.3.4 |
 

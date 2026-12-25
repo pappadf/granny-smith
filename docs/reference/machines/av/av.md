@@ -56,7 +56,7 @@ YMCA in §2.3–§2.7, the MUNI in §5.4.
 | Machine | Board | CPU / BClk | DSP CKI | Enclosure | NuBus slots | RAM max | VRAM |
 |---|---|---|---|---|---|---|---|
 | Macintosh Quadra 840AV | Cyclone (40 MHz build) | 68040 / 40 MHz | 66.6667 MHz | minitower, Quadra 800 form [1] p. 3 | three ($C/$D/$E) [1] p. 39 | 128 MB [1] p. 3 | 1 MB, expandable to 2 MB [1] p. 6 |
-| Macintosh Centris 660AV (later Quadra 660AV) | Tempest (25 MHz build) | 68040 / 25 MHz | 55.5000 MHz | low-profile desktop, Centris 610 form [1] p. 3 | one short card ($C), via the adapter card that carries the MUNI [1] pp. 3, 39–40 | 68 MB [1] p. 3 | 1 MB, fixed [1] p. 6 |
+| Macintosh Centris 660AV (later Quadra 660AV) | Tempest (25 MHz build) | 68040 / 25 MHz | 55.5000 MHz | low-profile desktop, Centris 610 form [1] p. 3 | one short card ($C per the note; the ROM's slot records say $E — [q660av.md](q660av.md) §6 item 1), via the adapter card that carries the MUNI [1] pp. 3, 39–40 | 68 MB [1] p. 3 | 1 MB, fixed [1] p. 6 |
 
 The boot ROM carries a third and fourth variant as well: the shipped software set includes product records for
 a 33 MHz Cyclone and a 33 MHz Tempest, alongside the two shipping grades [3] (*observed* in the ROM's machine
@@ -246,7 +246,7 @@ other controller skips the writes entirely [3].
 The YMCA drives eight DRAM banks. Its per-bank register block (§2.3) holds, per bank, **seven boundary bits**
 (address bits A20–A26 — a 16 MB bank granularity) and **three size bits**, each bit in its own longword; the
 blocks are 40 ($28) bytes apart, bank 0 at +$50. The shipped sizing algorithm, reconstructed instruction by
-instruction from the ROM [3] (the sizing path at $4080ADAF and the width-write sequence near it, *observed*):
+instruction from the ROM [3] (the sizing path at $408ADAFC and the width-write sequence near it, *observed*):
 
 1. **Zero all four DRAMwidth registers**, forcing every bank pair into standard (equal rows and columns) mode —
    deliberately, because diagnostics may ask for a second sizing pass.
@@ -625,7 +625,7 @@ connector [1] p. 40. The MUNI's documented capabilities [1] p. 14:
 
 The interface follows the NuBus '90 specification (ANSI/IEEE Std 1196-1990); slot geography is fixed: "Each of
 the three Macintosh Quadra 840AV slots has a 4-bit geographic address. The addresses are $C, $D, and $E … The
-Macintosh Centris 660AV slot is address $C" [1] p. 39. Slot space itself — standard ($Fs000000, 16 MB) and
+Macintosh Centris 660AV slot is address $C" [1] p. 39 — though the ROM's slot records for the 660AV name $E, a conflict [q660av.md](q660av.md) §6 item 1 records. Slot space itself — standard ($Fs000000, 16 MB) and
 super ($s0000000, 256 MB) windows, declaration ROMs, arbitration — is [NuBus](../../hardware/nubus/nubus.md)'s
 and [Designing Cards and Drivers][5]'s subject; the MUNI-specific behaviors are:
 
@@ -857,7 +857,7 @@ two box flags and nothing else [4].
    relocation, VIA and Cuda initialization, the YMCA speed dispatch $4080F3B2–$4080F49F with the three
    MUNI_Control writes at $4080F41A/$4080F45C/$4080F496); GetCPUIDReg $4080FDA0 (the $5FFFFFFC read, the
    $A55A signature test, the not-writable test); the strap reads $4080F6EC–$4080F70E and the identity-failure
-   loop at $4080F762; the RAM-sizing path at $4080ADAF and the width-register writes; the MMU page templates
+   loop at $4080F762; the RAM-sizing path at $408ADAFC and the width-register writes; the MMU page templates
    and per-family physical/decoder tables (the I/O island and its $50F40000 alias, the $70000000 E-Disk
    aperture, the 24-bit template with the $900000 ROM alias, the per-variant product records with their
    Gestalt and box-flag values, the deliberately feature-less 660AV expansion record); the MUNI probe under

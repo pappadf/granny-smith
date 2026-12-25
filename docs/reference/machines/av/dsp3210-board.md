@@ -467,7 +467,7 @@ PSC sound engine --> serial frame bus --> Singer codec --> amplifiers --> Audio 
   available; Audio Line Out 37 Ω, 0.9 V rms [1] p. 38.
 - **The DMA.** The PSC's sound output channel is a dedicated double-buffer engine (not one of its
   nine general channels), 1 bit wide on the I/O bus with a 16-byte buffer, and **the highest-priority
-  channel to the CPU bus** [1] Table 2-10, Table 2-11 p. 29. `sndOutBase` holds the ring's physical
+  channel to the CPU bus** [1] Table 2-10, Table 2-11 p. 30. `sndOutBase` holds the ring's physical
   address, `sndSize` the half-buffer size **in sample frames**; the engine plays half A then half
   B and re-latches the base once per pass, with `sndPhase` exposing the position (§2.3) [4]
   (*observed*).
@@ -506,7 +506,7 @@ microphone / line --> Audio In --> Singer A/D --> serial frame bus
   designed for speech recognition applications" [1] p. 38, and the speech software is blunt: "for
   best results with speech recognition, the Macintosh Quadra 840AV or Macintosh Centris 660AV
   microphone is required" [1] p. 318.
-- **Gain and routing.** The A/D gain ladder (bits 16–19 of `singerCtl`, 1.5 dB steps to +22.5 dB)
+- **Gain and routing.** The A/D gain ladder (bits 16–19 left, 12–15 right of `singerCtl`, [singer.md](singer.md) §2.3; 1.5 dB steps to +22.5 dB)
   and the per-channel input mux bits (bits 20–21, selecting between the codec's two input pin pairs
   per channel) are the only input-gain programming anywhere in the ROM driver — both via
   read-modify-write field selectors [4] (*observed*).
@@ -538,13 +538,9 @@ rate field exists for them and is **never written by any shipped code** [4] (*ob
 
 ### 3.10 What the DSP is not wired to
 
-For completeness, the negatives a reimplementation can otherwise waste time on: the video capture
-chain (DMSD → scaler → CIVIC → VRAM) has no DSP involvement [1] pp. 30–33; the DAV connector's
-audio lines are TDM slots on the Singer frame bus, not a DSP port [1] p. 44; SCSI, Ethernet,
-floppy and serial DMA all belong to the PSC's general channels [1] p. 29; and the DSP's own SIO
-and DMAC are unused (§1.6). The one system-level consequence cuts the other way: **the AV
-software set has no non-DSP sound fallback at all** — every Sound Manager stream, including the
-system beep, travels the DSP path once the driver is installed [4][5] (*observed*).
+The negatives are §1.6's. One system-level consequence cuts the other way: **the AV software set
+has no non-DSP sound fallback at all** — every Sound Manager stream, including the system beep,
+travels the DSP path once the driver is installed [4][5] (*observed*).
 
 ## 4. Programming model
 

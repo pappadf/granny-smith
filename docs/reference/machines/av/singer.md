@@ -342,7 +342,7 @@ and the DSP driver's bring-up re-runs the same shape (§4.4).
 
 ### 3.1 The serial frame bus
 
-The codec's serial port is a four-wire bus, and the whole sound subsystem hangs off it. The four lines,
+The codec's serial port is a four-wire bus — bit clock, sync and the two data lines — clocked from a separate master clock, and the whole sound subsystem hangs off it. The five signals,
 named here as the developer note names them at the DAV connector [1] Table 2-20 p. 44:
 
 | Signal | Direction | Role |
