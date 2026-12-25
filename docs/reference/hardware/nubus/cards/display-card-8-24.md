@@ -359,8 +359,7 @@ screen bounds 1152×870, screen size $100000). Writes there must reach the frame
 **Second, the same byte is reachable at two offsets.** In 24-bit mode the MMU translates an
 address of the form $Fssx xxxx to $Fs0x xxxx ([nubus.md](../nubus.md) §2.3), so the pointer
 $F9900080 dereferences to slot offset $000080 in 24-bit mode — while a 32-bit-mode program
-holding the same pointer would reach slot offset $900080, and so do 24-bit-mode supervisor
-*writes* on the IIcx, whose ROM makes them transparent with TT1 = `$F00F8043`
+holding the same pointer would reach slot offset $900080
 ([display-card-24ac.md](display-card-24ac.md) §3.9). Both land on the same frame-buffer
 byte only if the card ignores the slot-space select bits above the first megabyte — i.e. if
 VRAM is decoded on /AD19–/AD0 alone, which is exactly the card-design book's recommendation

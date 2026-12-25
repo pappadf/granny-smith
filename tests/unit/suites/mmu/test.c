@@ -624,12 +624,13 @@ TEST(test_transparent_translation) {
     //   bits 31:24 = logical address base (0x00)
     //   bits 23:16 = logical address mask (0x00 = exact match on upper byte)
     //   bit 15 = enable (1)
-    //   R/W qualifier clear: match both directions
+    //   bit 9 = R/W, bit 8 = RWM (1 = R/W ignored: match both)
     //   bits 6:4 = FC base
     //   bits 2:0 = FC mask (7=match all)
     mmu->tt0 = (0x00u << 24) // base = 0x00
                | (0x00u << 16) // mask = 0x00 (exact match)
                | (1u << 15) // enable
+               | (1u << 8) // RWM = 1: both directions
                | (1u << 4) // FC base = 1
                | (7u << 0); // FC mask = 7 (match all FCs)
 
@@ -650,6 +651,44 @@ TEST(test_transparent_translation) {
     // PTEST should report transparent translation
     uint16_t mmusr = mmu_test_address(mmu, 0x00002000, false, true, NULL);
     ASSERT_TRUE((mmusr & MMUSR_T) != 0);
+
+    cleanup(mem, mmu);
+}
+
+// The TT register's R/W qualifier sits at bits 9 (R/W) and 8 (RWM) --
+// MC68030UM 9.7.3; bits 14-11 are reserved zero.  With RWM = 0 only the
+// direction R/W names is transparent (1 = reads, 0 = writes), and the fill a
+// match plants serves that direction only: the other goes to the tables.
+TEST(test_transparent_translation_rw_qualifier) {
+    memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem);
+    memory_populate_pages(mem, 0x40000000, 0x40080000);
+    mmu_state_t *mmu = test_pmmu(0x8000000, 0);
+    mmu->tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
+    mmu->enabled = true;
+    g_mmu = mmu;
+
+    // Reads only: RWM = 0, R/W = 1
+    mmu->tt0 = (1u << 15) | (1u << 9) | 0x7;
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, false, true));
+    ASSERT_TRUE(!mmu_check_tt(mmu, 0x00001000, true, true));
+    // Writes only: RWM = 0, R/W = 0
+    mmu->tt0 = (1u << 15) | 0x7;
+    ASSERT_TRUE(!mmu_check_tt(mmu, 0x00001000, false, true));
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, true, true));
+    // Both: RWM = 1, whatever R/W says
+    mmu->tt0 = (1u << 15) | (1u << 8) | 0x7;
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, false, true) && mmu_check_tt(mmu, 0x00001000, true, true));
+    // Bits 13/12 are reserved: they qualify nothing
+    mmu->tt0 = (1u << 15) | (1u << 13) | (1u << 12) | (1u << 8) | 0x7;
+    ASSERT_TRUE(mmu_check_tt(mmu, 0x00001000, false, true) && mmu_check_tt(mmu, 0x00001000, true, true));
+
+    // A read-only window fills the read array only
+    mmu->tt0 = (1u << 15) | (1u << 9) | 0x7;
+    mmu_invalidate_tlb(mmu);
+    ASSERT_TRUE(mmu_handle_fault(mmu, 0x00001000, false, true));
+    ASSERT_TRUE(g_supervisor_read[1] != 0);
+    ASSERT_TRUE(g_supervisor_write[1] == 0);
 
     cleanup(mem, mmu);
 }
@@ -721,6 +760,48 @@ TEST(test_device_page_planted_by_the_walk) {
     ASSERT_EQ_INT(0, s_tdev_writes);
     ASSERT_TRUE(g_supervisor_write[1] == 0);
     g_bus_error_pending = false;
+
+    cleanup(mem, mmu);
+}
+
+// An empty NuBus slot reached through the tables times out.  The II-family
+// ROMs set no TT register (reset clears TT0/TT1.E and the IIx/IIcx/SE/30 and
+// IIfx ROMs never load them), so in 32-bit mode the Slot Manager's probes of
+// $Fsxxxxxx go through the ROM's identity table: 16 early-termination
+// descriptors of 256 MB, $F0000059 for slot space.  A read the tables send to
+// a physical page with nothing behind it inside the board's bus-error window
+// must fault with skip semantics, as one with the MMU off does; outside the
+// window it floats.
+TEST(test_table_walk_empty_slot_times_out) {
+    memory_map_t *mem =
+        memory_map_init(32, 0x400000, 0x040000, (memory_bus_err_window_t){.lo = 0xF9000000u, .hi = 0xFEFFFFFFu}, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    mmu_state_t *mmu = test_pmmu(0x400000, 0x40800000);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
+    g_mmu = mmu;
+
+    // The IIcx ROM's 32-bit mode: TC $80F04D00 (PS 32K, TIA 4, TIB 13), one
+    // level-A table of page descriptors identity-mapping each 256 MB.
+    uint32_t level_a_base = 0x10000;
+    for (uint32_t i = 0; i < 16; i++)
+        store_be32(ram + level_a_base + 4 * i, (i << 28) | (i >= 5 ? 0x40u : 0) | 0x08u | DESC_DT_PAGE);
+    mmu->tc = 0x80F04D00u;
+    mmu->crp = ((uint64_t)((0x7FFFu << 16) | DESC_DT_TABLE4) << 32) | level_a_base;
+    mmu->tt0 = mmu->tt1 = 0;
+    mmu->enabled = true;
+    mmu_invalidate_tlb(mmu);
+
+    // Empty slot $A: a bus timeout, not a PMMU fault
+    g_bus_error_is_pmmu = true;
+    ASSERT_TRUE(!mmu_handle_fault(mmu, 0xFAFFFFFFu, false, true));
+    ASSERT_TRUE(!g_bus_error_is_pmmu);
+    // A write there is dropped, as on the transparent path
+    ASSERT_TRUE(mmu_handle_fault(mmu, 0xFAFFFFFCu, true, true));
+    // RAM through the same tables still translates
+    ASSERT_TRUE(mmu_handle_fault(mmu, 0x00001000u, false, true));
+    // Outside the window ($F0, the 040s' PDS) nothing answers and nothing faults
+    ASSERT_TRUE(mmu_handle_fault(mmu, 0xF0000000u, false, true));
 
     cleanup(mem, mmu);
 }
@@ -947,7 +1028,7 @@ TEST(test_debug_walk_trace) {
     ASSERT_TRUE(x.valid && strcmp(x.access, "rw") == 0);
 
     // A TT match bypasses the tables and says which register matched.
-    mmu->tt0 = (0x00u << 24) | (0x00u << 16) | (1u << 15) | 0x7; // $00xxxxxx, any FC
+    mmu->tt0 = (0x00u << 24) | (0x00u << 16) | (1u << 15) | (1u << 8) | 0x7; // $00xxxxxx, both directions, any FC
     t.n_steps = 0;
     mmu_debug_translate(mmu, 0x00002010, true, false, &x, &t);
     ASSERT_TRUE(x.valid && strcmp(x.via, "tt") == 0);
@@ -1211,6 +1292,8 @@ int main(void) {
     RUN(test_physical_read_bounds);
     RUN(test_translate_with_crp_leaves_crp_untouched);
     RUN(test_write_physical_is_all_or_nothing);
+    RUN(test_transparent_translation_rw_qualifier);
+    RUN(test_table_walk_empty_slot_times_out);
     RUN(test_device_page_planted_by_the_walk);
     RUN(test_68851_psr_layout);
     RUN(test_68851_conditions_frames_and_model);

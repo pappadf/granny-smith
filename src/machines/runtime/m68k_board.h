@@ -248,12 +248,21 @@ const machine_irq_route_t *m68k_board_irq_routes(void);
 // Set/clear an IRQ source bit and re-derive the CPU IPL (highest active wins).
 void m68k_board_update_ipl(config_t *cfg, int source, bool active);
 
-// TT1 as the 68030 boards set it (GLUE, the IIsi, the IIfx): a supervisor-
-// only transparent translation of $F0000000-$FFFFFFFF (NuBus slot space), so
-// slot accesses bypass the page tables.  The ROMs never write TT1
-// themselves; the chipset routes $F0-$FF to NuBus and this identity map lets
-// a translated access reach card memory.
-#define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8043u
+// A model shim, not hardware: a supervisor-only transparent translation of
+// $F0000000-$FFFFFFFF (NuBus slot space) in both directions, preset on the
+// GLUE boards, the IIsi and the IIfx.  A reset clears TT1.E on a real 68030
+// and no II-family ROM sets it (the IIx/IIcx/SE/30 and IIfx ROMs never load
+// TT0/TT1; the IIsi's loads 0), so on the real machines every slot access
+// goes through the ROM's tables -- in 24-bit mode, which folds a
+// $Fssxxxxx pointer to $Fs0xxxxx.  Two models still depend on the shim:
+// the 8*24 GC's GCQD command-block window (placed at the minor-slot offset
+// $s08C00, where GCQD's 24-bit-form pointer lands only through the shim)
+// and the substitute declaration ROM for the 8*24 (Sad Mac $0F/$0A on a
+// 24-bit IIcx without it).  Remove the shim with them (review CORE-003).
+// RWM = 1 keeps the both-directions behaviour the model has always had;
+// the old value $F00F8043 (RWM = 0, R/W = 0) is write-only under the
+// MC68030 decode.
+#define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8143u
 
 // The receiver of a board's power-off request (a pulse whose context is the
 // config_t): the supply goes, so the machine stops.  The RBV's RvPowerOff,
