@@ -27,6 +27,7 @@
 #define GS_MACHINES_V8_V8_H
 
 #include "m68k_board.h" // m68k_board_desc_t
+#include "mac_io_rows.h" // MAC_IO_MIRROR
 #include "machine_profile.h" // builtin_video_desc_t
 #include "system_internal.h"
 
@@ -95,7 +96,7 @@ extern const board_io_range_t sonora_io_ranges_tbl[];
 // Fixed addresses shared by every chip of the lineage.
 #define V8_ROM_START     0x40000000UL // ROM space (ROMBase $40A00000 is one mirror)
 #define V8_ROM_END       0x50000000UL
-#define V8_IO_MIRROR     0x0003FFFFUL // 256 KB island
+#define V8_IO_MIRROR     MAC_IO_MIRROR // 256 KB island
 #define V8_ISLAND_BASE   0x50F00000UL // the I/O island proper
 #define V8_ISLAND_SIZE   0x00040000UL
 #define V8_VRAM_BASE     0x50F40000UL // VRAM window ($50F40000-$50FBFFFF)

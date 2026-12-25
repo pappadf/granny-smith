@@ -7,6 +7,7 @@
 #include "appletalk.h"
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
+#include "mac_io_rows.h"
 #include "machine.h"
 #include "machine_build.h"
 #include "slot_tables.h"
@@ -63,7 +64,7 @@ LOG_GATE(iifx_scsi_dma); // the SCSI DMA wrapper's register sites
 #define IIFX_CPUID_VALUE     0xA55A000Du // the machine-ID register at $5FFFFFFC
 
 // IIfx I/O devices mirror through the canonical 0x50Fxxxxx island.
-#define IIFX_IO_MIRROR 0x0003ffffUL
+#define IIFX_IO_MIRROR MAC_IO_MIRROR
 
 // Compact I/O offsets after IIfx mirroring.
 #define IO_VIA1           0x00000
@@ -127,8 +128,7 @@ LOG_GATE(iifx_scsi_dma); // the SCSI DMA wrapper's register sites
 #define IIFX_OSS_60HZ  10
 #define IIFX_OSS_VIA1  11
 
-// I/O bus wait-state penalties.
-#define IIFX_VIA_IO_PENALTY  16
+// I/O bus wait-state penalties (the VIA row's is the shared one).
 #define IIFX_IOP_IO_PENALTY  2
 #define IIFX_SCSI_IO_PENALTY 2
 #define IIFX_ASC_IO_PENALTY  2
@@ -1023,25 +1023,24 @@ static void iifx_io_ossext_write(void *owner, uint32_t win_off, uint32_t addr, u
 //   base           end                device              penalty              xform              rd  wr
 //   read_fn/write_fn                       name
 static const board_io_range_t iifx_io_ranges_tbl[] = {
-    {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
+    MAC_IO_ROW_VIA1,
     {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc_iop",
-     .reg_shift = 1, .reg_mask = 0x1F},
+      .reg_shift = 1, .reg_mask = 0x1F},
     {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "scsi_dma",
-     .read_at = iifx_io_scsidma_read, .write_at = iifx_io_scsidma_write, .peek_at = iifx_io_scsidma_peek},
+      .read_at = iifx_io_scsidma_read, .write_at = iifx_io_scsidma_write, .peek_at = iifx_io_scsidma_peek},
     {IO_SCSI_REG, IO_SCSI_REG_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_reg",
-     .reg_shift = 4, .reg_mask = 7},
+      .reg_shift = 4, .reg_mask = 7},
     // The two pseudo-DMA windows: a /DACK read cycle in one, a /DACK write
     // cycle in the other.
     {IO_SCSI_DRQ_R, IO_SCSI_DRQ_R_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_r",
-     .dir = BOARD_IO_DIR_READ},
+      .dir = BOARD_IO_DIR_READ},
     {IO_SCSI_DRQ_W, IO_SCSI_DRQ_W_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_w",
-     .dir = BOARD_IO_DIR_WRITE},
+      .dir = BOARD_IO_DIR_WRITE},
     {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF},
     {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim_iop",
-     .reg_shift = 1, .reg_mask = 0x1F},
+      .reg_shift = 1, .reg_mask = 0x1F},
     {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "biu",
-     .read_at = iifx_io_biu_read, .write_at = iifx_io_biu_write},
+      .read_at = iifx_io_biu_read, .write_at = iifx_io_biu_write},
     {IO_OSS, IO_OSS_END, BOARD_DEV_OSS, IIFX_OSS_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "oss", .reg_mask = 0x1FFF},
     // FMC ($24000) + RPU-probe ($1e000): no chip present -- the engine
     // bus-errors like the real BIU30 does when the parity controller / RPU
@@ -1049,7 +1048,7 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
     // purpose: the cycle is aborted, so there is no turnaround to pay for.
     {IO_RPU_PROBE, IO_RPU_PROBE_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "rpu_probe", .berr = 1},
     {IO_OSS_EXT_START, IO_OSS_EXT_END, BOARD_DEV_VIA1, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "oss_ext",
-     .read_at = iifx_io_ossext_read, .write_at = iifx_io_ossext_write, .peek_at = iifx_io_ossext_peek},
+      .read_at = iifx_io_ossext_read, .write_at = iifx_io_ossext_write, .peek_at = iifx_io_ossext_peek},
     {IO_FMC_BERR, IO_FMC_BERR_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "fmc_berr", .berr = 1},
     {0}, // sentinel
 };

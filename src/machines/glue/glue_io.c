@@ -12,6 +12,7 @@
 #include "glue.h"
 
 #include "m68k_board.h" // m68k_board_desc_t + m68k_board_io_install
+#include "mac_io_rows.h"
 
 #include "asc.h"
 #include "floppy.h"
@@ -25,38 +26,19 @@
 // GLUE family tables
 // ============================================================
 
-// Per-window access penalties (cycles): VIA syncs to the E-clock (~16),
-// everything else costs ~2 on top of the ~4 baseline.
-#define GLUE_VIA_IO_PENALTY  16
-#define GLUE_SCC_IO_PENALTY  2
-#define GLUE_SCSI_IO_PENALTY 2
-#define GLUE_ASC_IO_PENALTY  2
-#define GLUE_SWIM_IO_PENALTY 2
-
 // The canonical GLUE $50Fxxxxx decode, expressed as data.  Windows are
 // half-open [base, end); the gap [$08000,$10000) and anything past $18000 are
 // unmapped (read 0 / write ignored).  SCSI {DRQ,BLIND} are the pseudo-DMA
 // windows: every access is a /DACK cycle of the 5380, whatever the byte
 // offset within the window (BOARD_IO_DACK).  The two VIA windows are register-port
 // rows: RS3..RS0 on A12..A9, and the chip answers both byte lanes (the
-// board ignores A0 for it).
-//
-//   base     end      device            penalty               xform               rd  wr     name
+// board ignores A0 for it).  The rows are the shared ones (mac_io_rows.h),
+// with their penalties: a VIA syncs to the E clock (~16 cycles), everything
+// else costs ~2 on top of the ~4 baseline.
 const board_io_range_t glue_io_ranges_tbl[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x04000, 0x06000, BOARD_DEV_SCC, GLUE_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
-     .reg_mask = 3},
-    {0x06000, 0x08000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq"},
-    {0x10000, 0x12000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_reg", .reg_shift = 4,
-     .reg_mask = 7},
-    {0x12000, 0x14000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_blind"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, GLUE_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF},
-    {0x16000, 0x18000, BOARD_DEV_FLOPPY, GLUE_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim", .reg_shift = 9,
-     .reg_mask = 15},
-    {0}, // sentinel: end == 0
+    MAC_IO_ROW_VIA1,     MAC_IO_ROW_VIA2,         MAC_IO_ROW_SCC,
+    MAC_IO_ROW_SCSI_DRQ, MAC_IO_ROW_SCSI_REG,     MAC_IO_ROW_SCSI_BLIND,
+    MAC_IO_ROW_ASC,      MAC_IO_ROW_SWIM("swim"), {0}, // sentinel: end == 0
 };
 
 const board_io_range_t *glue_io_ranges(void) {

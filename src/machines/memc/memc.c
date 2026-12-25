@@ -12,6 +12,7 @@
 #include "memc.h"
 
 #include "cpuid_page.h"
+#include "mac_io_rows.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "regfile.h"
@@ -322,7 +323,7 @@ static const reg_port8_t memc_via2_ifr_port = {.read = memc_via2_ifr_read, .writ
 // (1993), Figure 2-4 "Addresses of I/O devices", p. 36.  Penalties follow
 // the Quadra 700's until the IOSB's wait states are measured.
 
-#define MEMC_VIA_IO_PENALTY  16
+#define MEMC_VIA_IO_PENALTY  MAC_IO_VIA_PENALTY
 #define MEMC_IO_PENALTY      2
 #define MEMC_SWIM_IO_PENALTY 5
 
@@ -333,12 +334,10 @@ static const reg_port8_t memc_via2_ifr_port = {.read = memc_via2_ifr_read, .writ
 //   base     end      device            penalty               xform              rd wr  rd_fn/wr_fn  name
 // clang-format off
 #define MEMC_ISLAND_ROWS(memc_name, iosb_name)                                                                         \
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,              \
-     .reg_shift = 9, .reg_mask = 15},                                                                                  \
+    MAC_IO_ROW_VIA1,                                                                                                   \
     {0x03A00, 0x03C00, MEMC_DEV_VIA2_IFR, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2_ifr", .esync = 1,       \
      .reg_mask = 0x1FF},                                                                                               \
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1,              \
-     .reg_shift = 9, .reg_mask = 15},                                                                                  \
+    MAC_IO_ROW_VIA2,                                                                                                   \
     {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,                \
      .reg_mask = 3},                                                                                                   \
     {0x0E000, 0x10000, QUADRA040_DEV_MEMCTL, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, memc_name,                     \

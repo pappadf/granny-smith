@@ -133,7 +133,7 @@ static const m68k_board_desc_t iisi_board_desc = {
     .rom_base = IISI_ROM_START,
     .rom_end = IISI_ROM_END,
     .io_ranges = mdu_io_ranges_tbl,
-    .io_mirror_mask = 0x0003FFFFUL,
+    .io_mirror_mask = IISI_IO_MIRROR,
     .io_unmapped_read = 0xFF, // undecoded island reads float high (see m68k_board.h)
     // No addressable card in slot $E (built-in video is main DRAM mapped by
     // the OS), so the $FExxxxxx slot aperture legitimately bus-errors.

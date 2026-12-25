@@ -9,6 +9,7 @@
 
 #include "mcu.h"
 #include "appletalk.h"
+#include "mac_io_rows.h"
 #include "regfile.h"
 
 #include "mmu040.h"
@@ -239,7 +240,6 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 // plus the handler windows above.  Penalties follow the MDU values until the
 // JDB/Relayer per-device wait-state classes are measured.
 
-#define MCU_VIA_IO_PENALTY  16
 #define MCU_SCC_IO_PENALTY  2
 #define MCU_ASC_IO_PENALTY  2
 #define MCU_SWIM_IO_PENALTY 5
@@ -248,23 +248,31 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 // EASC and pay the same turnaround.
 #define MCU_IO_PENALTY 2
 
+// The rows the Q700 and the towers share: the two VIAs, the Ethernet PROM
+// and SONIC, the memory controller and the internal 53C96, and the EASC.
+// The towers differ in the SCC and SWIM windows (their IOPs) and add the
+// external 53C96.
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
+// clang-format off
+#define MCU_IO_ROWS_HEAD                                                                                               \
+    MAC_IO_ROW_VIA1, MAC_IO_ROW_VIA2, QUADRA040_PROM_ROW("mac_prom", MCU_IO_PENALTY), QUADRA040_SONIC_ROW(MCU_IO_PENALTY)
+#define MCU_IO_ROWS_MEMCTL_SCSI                                                                                        \
+    {0x0E000, 0x0F000, QUADRA040_DEV_MEMCTL, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mcu", .reg_mask = 0xFFF},     \
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,       \
+     .reg_mask = 15},                                                                                                  \
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"}
+#define MCU_IO_ROW_EASC                                                                                                \
+    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF}
+// clang-format on
+
 const board_io_range_t mcu_q700_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    QUADRA040_PROM_ROW("mac_prom", MCU_IO_PENALTY),
-    QUADRA040_SONIC_ROW(MCU_IO_PENALTY),
+    MCU_IO_ROWS_HEAD,
     {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
-     .reg_mask = 3},
-    {0x0E000, 0x0F000, QUADRA040_DEV_MEMCTL, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mcu", .reg_mask = 0xFFF},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
-     .reg_mask = 15},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF},
+      .reg_mask = 3},
+    MCU_IO_ROWS_MEMCTL_SCSI,
+    MCU_IO_ROW_EASC,
     {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim", .reg_shift = 9,
-     .reg_mask = 15},
+      .reg_mask = 15},
     QUADRA040_BRIDGE_ROW("yancc", MCU_IO_PENALTY),
     {0}, // sentinel: end == 0
 };
@@ -282,24 +290,16 @@ const board_io_range_t mcu_q700_io_ranges[] = {
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q900_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
-     .reg_mask = 15},
-    QUADRA040_PROM_ROW("mac_prom", MCU_IO_PENALTY),
-    QUADRA040_SONIC_ROW(MCU_IO_PENALTY),
+    MCU_IO_ROWS_HEAD,
     {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc_iop", .reg_shift = 1,
-     .reg_mask = 0x1F},
-    {0x0E000, 0x0F000, QUADRA040_DEV_MEMCTL, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mcu", .reg_mask = 0xFFF},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
-     .reg_mask = 15},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+      .reg_mask = 0x1F},
+    MCU_IO_ROWS_MEMCTL_SCSI,
     {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi1_53c96", .reg_shift = 4,
-     .reg_mask = 15},
+      .reg_mask = 15},
     {0x0F500, 0x0F510, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi1_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF},
+    MCU_IO_ROW_EASC,
     {0x1E000, 0x20000, BOARD_DEV_SWIM_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim_iop", .reg_shift = 1,
-     .reg_mask = 0x1F},
+      .reg_mask = 0x1F},
     QUADRA040_BRIDGE_ROW("yancc", MCU_IO_PENALTY),
     {0}, // sentinel: end == 0
 };

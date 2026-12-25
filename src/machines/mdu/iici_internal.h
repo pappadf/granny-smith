@@ -51,6 +51,6 @@ typedef mdu_state_t iici_state_t;
 #define IICI_ROM_END   0x50000000UL
 #define IICI_IO_BASE   0x50000000UL
 #define IICI_IO_SIZE   0x10000000UL
-#define IICI_IO_MIRROR 0x0003FFFFUL
+#define IICI_IO_MIRROR MAC_IO_MIRROR
 
 #endif // IICI_INTERNAL_H

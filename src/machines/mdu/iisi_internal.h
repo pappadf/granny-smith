@@ -45,7 +45,7 @@ typedef mdu_state_t iisi_state_t;
 #define IISI_ROM_END   0x50000000UL
 #define IISI_IO_BASE   0x50000000UL
 #define IISI_IO_SIZE   0x10000000UL
-#define IISI_IO_MIRROR 0x0003FFFFUL
+#define IISI_IO_MIRROR MAC_IO_MIRROR
 
 // On-board video frame buffer placement (Macintosh IIsi Developer Note §8.2):
 // the V8 reads the frame

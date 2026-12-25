@@ -132,19 +132,19 @@ static void sonora_vctl_write(void *owner, uint32_t win_off, uint32_t addr, uint
 // learns it is absent.
 //   base     end      device penalty             xform            rd  wr     name
 const board_io_range_t sonora_io_ranges_tbl[] = {
-    MDU_IO_ROW_VIA1,
-    MDU_IO_ROW_SCC,
-    MDU_IO_ROW_SCSI_DRQ,
-    {0x0A000, 0x0C000, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonic", .berr = 1},
-    MDU_IO_ROW_SCSI_REG,
-    MDU_IO_ROW_SCSI_BLIND,
-    MDU_IO_ROW_ASC,
-    MDU_IO_ROW_SWIM("swim2"),
-    MDU_IO_ROW_VDAC("ariel"),
-    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_regs", .read_at = sonora_misc_read,
+    MAC_IO_ROW_VIA1,
+    MAC_IO_ROW_SCC,
+    MAC_IO_ROW_SCSI_DRQ,
+    {0x0A000, 0x0C000, 0, MAC_IO_DEV_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonic", .berr = 1},
+    MAC_IO_ROW_SCSI_REG,
+    MAC_IO_ROW_SCSI_BLIND,
+    MAC_IO_ROW_ASC,
+    MAC_IO_ROW_SWIM("swim2"),
+    MAC_IO_ROW_VDAC("ariel"),
+    {0x26004, 0x26010, 0, MAC_IO_DEV_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_regs", .read_at = sonora_misc_read,
       .write_at = sonora_misc_write},
-    MDU_IO_ROW_RBV("sonora_via2"),
-    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_video", .read_at = sonora_vctl_read,
+    MAC_IO_ROW_RBV("sonora_via2"),
+    {0x28000, 0x28004, 0, MAC_IO_DEV_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonora_video", .read_at = sonora_vctl_read,
       .write_at = sonora_vctl_write},
     {0}, // sentinel
 };

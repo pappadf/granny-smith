@@ -194,7 +194,7 @@ static const m68k_board_desc_t iici_board_desc = {
     .rom_base = IICI_ROM_START,
     .rom_end = IICI_ROM_END,
     .io_ranges = mdu_io_ranges_tbl,
-    .io_mirror_mask = 0x0003FFFFUL,
+    .io_mirror_mask = IICI_IO_MIRROR,
     .io_unmapped_read = 0xFF, // undecoded island reads float high (see m68k_board.h)
     // NuBus expansion slots $9..$E bus-error on unmapped reads.  The built-in
     // video's $FBxxxxxx screen base is logical only: the guest's tables send

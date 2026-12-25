@@ -18,6 +18,7 @@
 #include "m68k_board.h" // m68k_core_t
 #include "m68k_board_io.h" // the shared engine (board_io_t + board_io_*)
 #include "m68k_board_overlay.h"
+#include "mac_io_rows.h"
 #include "memory.h"
 #include "rbv_board.h" // rbv_board_devs_t
 #include "system_internal.h"
@@ -50,37 +51,7 @@ void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc
 extern const board_io_range_t mdu_io_ranges_tbl[];
 const board_io_range_t *mdu_io_ranges(void);
 
-// The table's rows, for the islands that extend it (the V8 family's Sonora,
-// sonora.c, which inserts its own registers between them).  Every window but
-// VIA1's charges the same bus turnaround.
-#define MDU_VIA_IO_PENALTY 16
-#define MDU_DEV_IO_PENALTY 2
-//   base     end      device            penalty             xform               rd  wr     name
-// VIA1, the SCC, the 5380's pseudo-DMA handshake, registers and blind-transfer
-// windows, and the sound block.
-#define MDU_IO_ROW_VIA1                                                                                                \
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MDU_VIA_IO_PENALTY, BOARD_IO_REG,  NULL,                                        \
-     NULL,    "via1",  .esync = 1,     .reg_shift = 9,     .reg_mask = 15}
-#define MDU_IO_ROW_SCC                                                                                                 \
-    {0x04000, 0x06000, BOARD_DEV_SCC, MDU_DEV_IO_PENALTY, BOARD_IO_REG,                                                \
-     NULL,    NULL,    "scc",         .reg_shift = 1,     .reg_mask = 3}
-#define MDU_IO_ROW_SCSI_DRQ                                                                                            \
-    {0x06000, 0x08000, BOARD_DEV_SCSI, MDU_DEV_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq"}
-#define MDU_IO_ROW_SCSI_REG                                                                                            \
-    {0x10000, 0x12000, BOARD_DEV_SCSI, MDU_DEV_IO_PENALTY, BOARD_IO_REG,                                               \
-     NULL,    NULL,    "scsi_reg",     .reg_shift = 4,     .reg_mask = 7}
-#define MDU_IO_ROW_SCSI_BLIND                                                                                          \
-    {0x12000, 0x14000, BOARD_DEV_SCSI, MDU_DEV_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_blind"}
-#define MDU_IO_ROW_ASC                                                                                                 \
-    {0x14000, 0x16000, BOARD_DEV_ASC, MDU_DEV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF}
-// SWIM (SWIM2 on Sonora), the colour DAC (Bt450 / Ariel) and the RBV register file.
-#define MDU_IO_ROW_SWIM(name)                                                                                          \
-    {0x16000, 0x18000, BOARD_DEV_FLOPPY, MDU_DEV_IO_PENALTY, BOARD_IO_REG,                                             \
-     NULL,    NULL,    (name),           .reg_shift = 9,     .reg_mask = 15}
-#define MDU_IO_ROW_VDAC(name)                                                                                          \
-    {0x24000, 0x26000, BOARD_DEV_VDAC, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, (name)}
-#define MDU_IO_ROW_RBV(name)                                                                                           \
-    {0x26000, 0x28000, BOARD_DEV_RBV, MDU_DEV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, (name), .reg_mask = 0x1FFF}
+// The island's rows are the shared ones (mac_io_rows.h).
 
 // The board (machine.board, class mdu_board), one struct for the IIci and
 // IIsi: the MDU's own state -- the overlay and its I/O decode -- and the
