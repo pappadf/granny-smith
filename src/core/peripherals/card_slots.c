@@ -16,7 +16,9 @@
 #include <stddef.h>
 #include <string.h>
 
-LOG_CLASS(card_slots);
+// The class-table diagnostic fires while a machine is built, before any card
+// object exists: it logs as the machine.
+LOG_USE_CLASS(machine);
 
 // ============================================================================
 // Operations
