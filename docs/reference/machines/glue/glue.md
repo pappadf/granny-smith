@@ -317,8 +317,8 @@ POST/StartTest engine at $40802A14, which: builds a temporary stack at $2000; se
 exception table at $40802806 so the destructive RAM passes survive; checks for a diagnostic ROM at
 $58000000 against the signature $AAAA5555 (jumping to its entry if present); writes $3D to VIA1 DDRB;
 clears the overlay bit in VIA1 port A; runs the machine-type and memory-controller detection; verifies the
-ROM checksum; and sizes RAM. On return it stores the machine-type byte at low-memory $012F (CPUFlag; value
-$02 on an SE/30 boot) and MemTop at $0108, honors the warm-start cookie 'WLSC' at $0CFC (clearing low
+ROM checksum; and sizes RAM. On return it stores the processor type at low-memory $012F (CPUFlag; 3 = 68030),
+the box flag at $0CB3 (BoxFlag; §6.4) and MemTop at $0108, honors the warm-start cookie 'WLSC' at $0CFC (clearing low
 memory only on a cold boot), then initializes the peripherals in a fixed order — VIA1 and VIA2
 ($408006F2), SCC channel A ($408007B4), SCC channel B, SCSI ($4080066C), SWIM ($40800532) — and finally
 programs the 68030 PMMU for the 24-bit compatibility map (§3.2). The POST exception table maps every
@@ -823,8 +823,8 @@ related to those in a Macintosh IIx" [1] p. 22. On top of the family baseline it
   power-on from the keyboard; the /POWEROFF VIA2 output exists but reaches only the PDS (§4.3).
 
 Identity: VIA1 port A bit 6 reads high (it is vPage2, an output) and VIA2 port B bit 3 is tied low —
-combined $02 in the ROM's scheme (§6.4); the boot ROM stores machine-type byte $02 at $012F on an SE/30
-boot (*observed* [4]). The machine-level page is [se30.md](se30.md).
+table index 4 in the ROM's scheme, box flag 3 (§6.4); the boot ROM stores BoxFlag 3 at $0CB3 on an
+SE/30 boot (*observed* [4]). The machine-level page is [se30.md](se30.md).
 
 ### 6.4 The identity bits and how the ROM reads them
 
@@ -832,12 +832,17 @@ The universal ROM tells the boards apart with two readable bits — VIA1 port A 
 Table 4-5) and VIA2 port B bit 3 (the vFC3 position, Table 4-15) — and the machine pages record the
 per-board values from the ROM's own flow:
 
-| Machine | VIA1 PA6 | VIA2 PB3 | Combined | Source |
-|---|---|---|---|---|
-| Macintosh IIx | 0 (tied low [1] p. 163) | 0 | $00 | [iix.md](iix.md), [se30.md](se30.md) §"Machine Identification" |
-| Macintosh II | 0 (tied low [1] p. 163) | 1 (vFC3, the AMU control line [1] p. 175) | $01 | [se30.md](se30.md) §"Machine Identification" |
-| Macintosh SE/30 | 1 (vPage2 output [1] p. 163) | 0 (tied low [1] p. 175) | $02 | [se30.md](se30.md) §"Machine Identification"; *observed* machine-type byte $02 [4] |
-| Macintosh IIcx | 1 | 1 | $03 | [iicx.md](iicx.md) (introduction) |
+| Machine | VIA1 PA6 | VIA2 PB3 | Table index | Box flag (`$0CB3`) | Source |
+|---|---|---|---|---|---|
+| Macintosh II | 0 (tied low [1] p. 163) | 1 (vFC3, the AMU control line [1] p. 175) | 3 | $00 | [4] |
+| Macintosh IIx | 0 (tied low [1] p. 163) | 0 | 2 | $01 | [iix.md](iix.md); [4] (*observed*) |
+| Macintosh IIcx | 1 | 1 | 5 | $02 | [iicx.md](iicx.md); [4] (*observed*) |
+| Macintosh SE/30 | 1 (vPage2 output [1] p. 163) | 0 (tied low [1] p. 175) | 4 | $03 | [4] (*observed*) |
+
+The ROM indexes a six-byte table at `$4083F79E` — `$FF, $04, $01, $00, $03, $02` — at 2, plus 2 for a
+set PA6, plus 1 for a set PB3, and stores the byte at `$0CB3` (BoxFlag); CPUFlag (`$012F`) receives the
+processor type (3, a 68030) [4]. Box flags 0–3 are the Gestalt machine types 6–9 less 6 (Macintosh II 6,
+IIx 7, IIcx 8, SE/30 9 [7]).
 
 The printed documents give the bit definitions but not the per-board strap table; the table above is the
 ROM-flow record of the machine pages, consistent with the printed bit functions (the SE/30's PB3 tie-down
@@ -881,9 +886,8 @@ outside this family.
    machine table lists "4M" among the IIx/IIcx SIMM options, and [1] Table 4-10 p. 167 defines the VIA
    encoding for them. The exclusion is taken as fact here; the table's column meaning (SIMM size vs IC
    density) is the likely reconciliation but is unverified.
-9. **The IIx's dates and Gestalt value.** The corpus gives no IIx introduction date and no Gestalt machine
-   type; the IIcx's (6) and SE/30's (9) are recorded in [iicx.md](iicx.md) and [se30.md](se30.md) (their introductions).
-   Fill the IIx column from a printed Apple source when one is in the library.
+9. **The IIx's introduction date.** The corpus gives no IIx introduction date. (Its Gestalt value, 7, is
+   printed [7]; §6.4.)
 10. **The IIcx's NuBus controller.** [1] p. 29 says NuChip30; [3] Table 1.2 says "NUCHIP" for the IIcx.
     Either the Overview abbreviates or the boards varied; a IIcx board photograph would settle it.
 11. **The watchdog on the IIx and IIcx.** The 44 µs figure is printed for the SE/30 and IIsi boards [2]
@@ -947,7 +951,7 @@ outside this family.
    diagnostic-ROM probe $58000000/$AAAA5555, VIA1 DDRB $3D, overlay clear, machine-type and
    memory-controller detection, ROM checksum); peripheral init sequence VIA1/VIA2 $408006F2, SCC
    $408007B4/$408006AA, SCSI $4080066C, SWIM $40800532; low-memory globals VIA1 base $01D4, SCC bases
-   $01D8/$01DC, SCSI base $0C00, machine type $012F, MemTop $0108, warm-start cookie $0CFC; VIA2 T1
+   $01D8/$01DC, SCSI base $0C00, CPU type $012F, box flag $0CB3, MemTop $0108, warm-start cookie $0CFC; VIA2 T1
    setup $4080074C (latch $196E, free-run) with the VIA1 enable writes $50F02000+$1C00; the SCSI Manager
    dispatch and register offsets +$10/+$20/+$30/+$40 from $50F10000 at $408266B8 ff.
 
@@ -960,4 +964,4 @@ outside this family.
    universal ROM ($97221136; the IIcx ROM image is byte-identical to the SE/30's): reset-vector longwords
    at $40800000 ($97221136 SSP, $4080002A PC), the ROM exception vector table at $40802806, the
    $FF01–$FF15 POST error stubs, and Phase 7's vector-table restoration to RAM.
-
+7. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — Gestalt Manager, `gestaltMachineType` response values (`gestaltMacII` = 6, `gestaltMacIIx` = 7, `gestaltMacIIcx` = 8, `gestaltMacSE030` = 9).

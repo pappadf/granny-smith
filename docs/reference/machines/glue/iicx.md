@@ -1,6 +1,6 @@
 # Macintosh IIcx System Architecture
 
-The Macintosh IIcx (Gestalt ID 6, introduced March 1989) is a compact modular desktop Macintosh built around a Motorola 68030 CPU at 15.6672 MHz and a Motorola 68882 FPU. It shares its 256 KB system ROM (ROM ID `$0178`, checksum `$97221136`) with the Macintosh IIx and SE/30, and uses the same GLUE ASIC (344S0602-A) for address decoding and interrupt routing. The IIcx distinguishes itself from its siblings through two hardware ID bits: **VIA1 PA6 = 1** and **VIA2 PB3 = 1**.
+The Macintosh IIcx (Gestalt ID 8, introduced March 1989) is a compact modular desktop Macintosh built around a Motorola 68030 CPU at 15.6672 MHz and a Motorola 68882 FPU. It shares its 256 KB system ROM (ROM ID `$0178`, checksum `$97221136`) with the Macintosh IIx and SE/30, and uses the same GLUE ASIC (344S0602-A) for address decoding and interrupt routing. The IIcx distinguishes itself from its siblings through two hardware ID bits: **VIA1 PA6 = 1** and **VIA2 PB3 = 1**.
 
 This document describes the IIcx's physical memory map, I/O wiring, VIA configuration, interrupt architecture, NuBus expansion, video subsystem, and the specific hardware differences that set it apart from the SE/30 and IIx.
 
