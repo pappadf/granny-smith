@@ -57,8 +57,10 @@ typedef struct offer_registry {
 } offer_registry_t;
 
 // Register one candidate.  Idempotent by content: one entry per key, and a
-// re-offer refreshes the path (the newest locator for these bytes).
-void offer_registry_add(offer_registry_t *r, const char *path);
+// re-offer refreshes the path (the newest locator for these bytes).  True
+// when the file was recognised and is registered (the identification an
+// `offer` method answers with: it identifies once).
+bool offer_registry_add(offer_registry_t *r, const char *path);
 
 // Offer every file in `dir` whose name ends in `ext` (NULL: any name),
 // skipping dotfiles -- each identified by content like any offer.  The one

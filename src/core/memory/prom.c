@@ -45,7 +45,6 @@ LOG_CLASS(prom);
 #define PCIR_VENDOR_ID     0x04 // LE halfword
 #define PCIR_DEVICE_ID     0x06 // LE halfword
 #define PCIR_CLASS_CODE    0x0D // 3 bytes, LE
-#define PCIR_IMAGE_LENGTH  0x10 // LE halfword, in 512-byte blocks
 #define PCIR_CODE_TYPE     0x14 // $00 = x86 BIOS, $01 = Open Firmware
 #define PCIR_MIN_LENGTH    0x18
 #define PROM_CODE_TYPE_X86 0x00
@@ -324,8 +323,8 @@ static offer_registry_t s_offers = {
     .catalog = {.count = PROM_CATALOG_COUNT, .row = prom_catalog_row},
 };
 
-void prom_offer(const char *path) {
-    offer_registry_add(&s_offers, path);
+bool prom_offer(const char *path) {
+    return offer_registry_add(&s_offers, path);
 }
 
 void prom_offer_dir(const char *dir, const char *ext) {
@@ -377,7 +376,10 @@ bool prom_load_card(const char *card_id, const char *rom, uint8_t **out_buf, siz
         LOG(2, "card '%s' takes its expansion ROM from '%s' (%zu bytes)", card_id, path, size);
         return true;
     }
-    LOG(0, "card '%s' needs a PCI expansion ROM but no offered .prom file provides it", card_id);
+    if (rom && *rom)
+        LOG(0, "card '%s' needs a PCI expansion ROM but '%s' cannot be read", card_id, rom);
+    else
+        LOG(0, "card '%s' needs a PCI expansion ROM but no offered .prom file provides it", card_id);
     return false;
 }
 
@@ -392,11 +394,7 @@ static value_t prom_method_offer(struct object *self, const member_t *m, int arg
     (void)self;
     (void)m;
     (void)argc;
-    prom_id_t id;
-    bool recognised = prom_identify_card(argv[0].s, &id);
-    if (recognised)
-        prom_offer(argv[0].s);
-    return val_bool(recognised);
+    return val_bool(prom_offer(argv[0].s)); // identified once, by the registry
 }
 
 // catalog.proms.identify(path) — a typed map of content facts, mirroring

@@ -234,8 +234,8 @@ static offer_registry_t s_offers = {
     .catalog = {.count = VROM_CATALOG_COUNT, .row = vrom_catalog_row},
 };
 
-void vrom_offer(const char *path) {
-    offer_registry_add(&s_offers, path);
+bool vrom_offer(const char *path) {
+    return offer_registry_add(&s_offers, path);
 }
 
 void vrom_offer_dir(const char *dir, const char *ext) {
@@ -271,11 +271,7 @@ static DEF_GETTER(vrom_attr_size) {
 // without a page reload.  Returns true iff the file was recognised and
 // registered; false is "not a vROM", not an error.
 static DEF_METHOD(vrom_method_offer) {
-    vrom_id_t id;
-    bool recognised = vrom_identify_card(argv[0].s, &id);
-    if (recognised)
-        vrom_offer(argv[0].s);
-    return val_bool(recognised);
+    return val_bool(vrom_offer(argv[0].s)); // identified once, by the registry
 }
 
 // catalog.vroms.identify(path) — returns a JSON map of content facts describing the

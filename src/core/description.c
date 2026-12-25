@@ -276,14 +276,10 @@ static value_t field_value(const param_field_t *f, const void *s) {
     case PARAM_CSTR:
         return val_str(*(const char *const *)at ? *(const char *const *)at : "");
     case PARAM_BYTES: {
-        static const char hex[] = "0123456789abcdef";
         char *t = malloc(f->size * 2 + 1);
         if (!t)
             return val_none();
-        for (size_t i = 0; i < f->size; i++) {
-            t[2 * i] = hex[at[i] >> 4];
-            t[2 * i + 1] = hex[at[i] & 15];
-        }
+        hex_encode(t, at, f->size, false);
         t[f->size * 2] = '\0';
         value_t v = val_str(t);
         free(t);
@@ -342,7 +338,7 @@ static bool field_store(const param_field_t *f, const value_t *v, void *s) {
             return false;
         for (size_t i = 0; i < f->size * 2; i++) {
             char c = v->s[i];
-            int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            int d = c >= 'A' && c <= 'F' ? -1 : hex_digit((unsigned char)c); // lower case, as written
             if (d < 0)
                 return false;
             at[i / 2] = (uint8_t)(i & 1 ? (at[i / 2] & 0xF0) | d : d << 4);

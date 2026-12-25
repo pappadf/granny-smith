@@ -634,12 +634,11 @@ void *checkpoint_read_description(checkpoint_t *cp, size_t *len) {
     return buf;
 }
 
-bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
-    if (!cp || cp->is_writing || cp->error || !id || cp->in_file)
-        return false;
-    uint64_t pos, end;
-    if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
-        return false;
+// Scan the files section (the reader positioned at its start) for the entry
+// `id`: true with the reader at its bytes and *size their length.  With
+// `want` other than UINT64_MAX an entry of that id with another length is
+// passed over.  An entry that runs past the section flags the checkpoint.
+static bool cp_find_file(checkpoint_t *cp, const char *id, uint64_t want, uint64_t *size) {
     char name[CP_MAX_FILE_ID + 1];
     while (!cp->error && cp->pos < cp->end) {
         uint32_t il = 0;
@@ -654,22 +653,35 @@ bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
         if (!cp_in(cp, name, il) || !cp_in(cp, &sz, sizeof sz))
             break;
         name[il] = '\0';
-        if (strcmp(name, id) == 0) {
-            if (sz > cp->end - cp->pos) {
-                LOG(0, "Error: checkpoint file '%s' runs past its section", id);
-                cp->error = true;
-                break;
-            }
-            cp->file_ret_pos = pos;
-            cp->file_ret_end = end;
-            cp->in_file = true;
-            cp->cur_part = -1;
-            cp->block_no = 0;
-            cp->end = cp->pos + sz; // the reads see the file's stream and nothing past it
+        if (sz > cp->end - cp->pos) {
+            LOG(0, "Error: checkpoint file '%s' runs past its section", name);
+            cp->error = true;
+            break;
+        }
+        if (strcmp(name, id) == 0 && (want == UINT64_MAX || sz == want)) {
+            *size = sz;
             return true;
         }
         if (!cp_skip(cp, sz))
             break;
+    }
+    return false;
+}
+
+bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
+    if (!cp || cp->is_writing || cp->error || !id || cp->in_file)
+        return false;
+    uint64_t pos, end, sz = 0;
+    if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
+        return false;
+    if (cp_find_file(cp, id, UINT64_MAX, &sz)) {
+        cp->file_ret_pos = pos;
+        cp->file_ret_end = end;
+        cp->in_file = true;
+        cp->cur_part = -1;
+        cp->block_no = 0;
+        cp->end = cp->pos + sz; // the reads see the file's stream and nothing past it
+        return true;
     }
     cp_section_return(cp, pos, end);
     return false;
@@ -691,30 +703,10 @@ bool checkpoint_embedded_close(checkpoint_t *cp) {
 bool checkpoint_read_embedded(checkpoint_t *cp, const char *id, void *dest, size_t len) {
     if (!cp || cp->is_writing || cp->error || !id)
         return false;
-    uint64_t pos, end;
+    uint64_t pos, end, sz = 0;
     if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
         return false;
-    bool found = false;
-    char name[CP_MAX_FILE_ID + 1];
-    while (!cp->error && cp->pos < cp->end && !found) {
-        uint32_t il = 0;
-        uint64_t sz = 0;
-        if (!cp_in(cp, &il, sizeof il))
-            break;
-        if (il == 0 || il > CP_MAX_FILE_ID) {
-            LOG(0, "Error: checkpoint file entry claims a %u-byte id (cap %u)", il, CP_MAX_FILE_ID);
-            cp->error = true;
-            break;
-        }
-        if (!cp_in(cp, name, il) || !cp_in(cp, &sz, sizeof sz))
-            break;
-        name[il] = '\0';
-        if (strcmp(name, id) == 0 && sz == (uint64_t)len) {
-            found = cp_in(cp, dest, len);
-        } else if (!cp_skip(cp, sz)) {
-            break;
-        }
-    }
+    bool found = cp_find_file(cp, id, (uint64_t)len, &sz) && cp_in(cp, dest, len);
     cp_section_return(cp, pos, end);
     return found;
 }
