@@ -672,13 +672,18 @@ static void av_board_power_on(void *obj) {
 }
 
 // The board's share of its /RESET net: the overlay re-arms (the 040's own MMU
-// is reset with the CPU), the floppy CONTROLLER (the drive and its media are
+// is reset with the CPU), YMCA and MUNI, the floppy CONTROLLER (the drive and its media are
 // reset by their own class) and the MACE, whose registers go to their reset
 // values and its FIFOs empty (the station address RAM survives).  The CIVIC,
 // the 53C96 and the other devices on the net are reset by their own classes.
 static void av_board_reset(void *obj) {
     av_board_state_t *st = obj;
     m68k_board_overlay_arm(&st->overlay);
+    // YMCA's bank registers come up split again (the overlay holds low
+    // memory, so the decode follows when it drops), and MUNI's latches clear.
+    av_ymca_split(st);
+    st->muni_control = 0;
+    st->muni_intcntrl = 0;
     av_new_age_reset(st->fdc);
     av_enet_reset(st->enet);
 }

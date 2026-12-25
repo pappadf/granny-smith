@@ -879,7 +879,34 @@ static void psc_life_load(void *self, checkpoint_t *cp) {
 static void psc_life_power_on(void *self) {
     av_singer_start_frames(((av_psc_t *)self)->sound);
 }
-static const object_life_t psc_life = {.save = psc_life_save, .load = psc_life_load, .power_on = psc_life_power_on};
+// /RESET (and a power cycle, which runs the reset net after power-on): the
+// interrupt enable and latch files, the seven DMA channels, the $200 sound
+// block (sndComCtl's output/input/frame-interrupt enables with it), the
+// bus-error enable and the dspOverRun latch go back to zero.  The live
+// source levels belong to the devices that drive them and stay as they are.
+static void psc_life_reset(void *self) {
+    av_psc_t *psc = self;
+    psc->via2_latched = 0;
+    psc->via2_ier = 0;
+    memset(psc->l_latched, 0, sizeof(psc->l_latched));
+    memset(psc->l_ier, 0, sizeof(psc->l_ier));
+    psc->berrie = 0;
+    memset(psc->psctest, 0, sizeof(psc->psctest));
+    memset(psc->snd, 0, sizeof(psc->snd));
+    psc->phase_snap = 0;
+    psc->phase_lane = 0;
+    psc->dsp_overrun = 0;
+    memset(psc->chan, 0, sizeof(psc->chan));
+    psc_update_via2_ipl(psc);
+    for (int level = 0; level < 4; level++)
+        psc_update_level_ipl(psc, level);
+}
+static bool psc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts);
+static const object_life_t psc_life = {.save = psc_life_save,
+                                       .load = psc_life_load,
+                                       .check = psc_life_check,
+                                       .power_on = psc_life_power_on,
+                                       .reset = psc_life_reset};
 
 // Built by the engine (machine_build.h): the PSC with its sound engine, the
 // Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
@@ -964,6 +991,21 @@ av_psc_t *av_psc_init(config_t *cfg) {
 // Load a saved PSC over one as built.
 void av_psc_load(av_psc_t *psc, checkpoint_t *cp) {
     AV_PSC_CP_FIELDS(system_read_checkpoint_data, cp, psc);
+    // A checkpoint is user input: a channel's active register set indexes
+    // two-element arrays, so keep it in range whatever the file said.
+    for (int n = 0; n < AV_PSC_DMA_CHANNELS; n++)
+        psc->chan[n].active_set &= 1u;
+}
+
+// The block's record sizes, in the order AV_PSC_CP_FIELDS writes them.
+#define PSC_CP_SIZE_OP(cp, p, n) (sizes[k++] = (uint64_t)(n), (void)(cp), (void)(p))
+static bool psc_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    static av_psc_t shape; // only for sizeof through the field list
+    uint64_t sizes[128];
+    int k = 0;
+    AV_PSC_CP_FIELDS(PSC_CP_SIZE_OP, cp, &shape);
+    return checkpoint_check_record_sizes(cp, path, sizes, k);
 }
 
 void av_psc_delete(av_psc_t *psc) {
