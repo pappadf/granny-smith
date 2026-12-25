@@ -88,6 +88,11 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *d, size_t n, const 
 config_t *system_config(void) {
     return NULL;
 }
+
+// The machine has not run: a hard disk may be ejected.
+const char *system_hd_eject_refusal(void) {
+    return NULL;
+}
 // An eject closes the image its bay held (ejected_release); this suite
 // has no machine, and its images are its own.
 config_t *system_running(void) {
