@@ -292,7 +292,7 @@ static void av_nubus_slot_irq(void *board, int slot, bool active) {
 
 // The register window and Curio's rDMA pseudo-DMA port at +$100 are device
 // rows on BOARD_DEV_SCSI96 (see av_io_ranges).  The ROM's boot-time SCSI
-// Manager (SCSIMgrHWPSC.a) streams 16-bit words through the port — the engine
+// Manager streams 16-bit words through the port — the engine
 // byte-decomposes them, and byte order equals wire order.
 
 // The chip INT drives ONLY the CB2-position bit (3).  Bit 0 is nominally

@@ -4,8 +4,7 @@
 // enet.c
 // The AV built-in Ethernet -- see enet.h.  The MACE core is the shared
 // model; what lives here is what Curio and the PSC put around it on these
-// boards, as Apple's AV Ethernet driver (DeclData/DeclNet/Mace/Mace.a and
-// MaceEnet.a in the ROM source) programs it:
+// boards, as Apple's AV Ethernet driver in the ROM programs it:
 //
 //   * Transmit, PSC channel 2 (ENetWr).  One frame per register set: Addr
 //     the packet's physical address, Cnt its length in bytes, armed
@@ -56,7 +55,7 @@ LOG_USE_CLASS(mace);
 
 // The Apple address PROM: the station address bytes read backwards from
 // $51 and bit-reversed by the driver's NormAddr; the XOR of all eight bytes
-// must equal $FF (MaceEnet.a Open, "checksum the addresss PROM" -- a
+// must equal $FF (the driver's open checksums the address PROM -- a
 // mismatch fails the open before the MACE is touched).  Locally-
 // administered 02:00:00:09:07:02 -> bit-reversed 40 00 00 90 E0 40, byte 6
 // zero and byte 7 chosen for the checksum: $70 ^ $8F = $FF.  (The register

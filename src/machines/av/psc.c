@@ -204,8 +204,8 @@ uint8_t av_psc_via2_read(av_psc_t *psc, uint32_t off) {
             ifr |= 0x80; // 6522-style: bit 7 = any enabled source pending
         // Bit 0 is NOT an interrupt source on this platform: it publishes the
         // SCSI chip's live DREQ.  The SCSI Manager's HAL polls exactly this
-        // address and bit (InitItt.c `case kCyclone`: dreqAddr = $50F03A00,
-        // intDREQbitNum = 0; the SCSI *interrupt* is bit 3) and treats DREQ
+        // address and bit (on this platform the DREQ address is $50F03A00,
+        // bit 0; the SCSI *interrupt* is bit 3) and treats DREQ
         // as the success signal for a select — "the target selected OK and
         // went to the expected phase, and the chip is asking for the command
         // byte".  Without it the HAL sees no DREQ, reads the select's
@@ -436,7 +436,7 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
     dma_mem_write_block(&psc->mem, base, head, (uint32_t)head_len);
     ch->addr[s] = base + stride;
     ch->cnt[s]--;
-    ch->cs[s] |= PSC_CS_IF; // every buffer interrupts (Mace.a PSCInterrupt)
+    ch->cs[s] |= PSC_CS_IF; // every buffer interrupts (the MACE driver's PSC interrupt handler expects it)
     LOG_OBJ(psc->object, 3, "DMA ch%d set %d: %d-byte frame into $%08X, %u buffers left", chan, s, len, base,
             ch->cnt[s]);
     if (ch->cnt[s] == 0)
