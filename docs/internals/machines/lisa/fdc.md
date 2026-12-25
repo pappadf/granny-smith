@@ -72,25 +72,29 @@ unaffected — `xl-boot` still pixel-matches.)
 
 ### Interrupt mask (byte 44, `$C059` IMSK)
 
-FDIR follows the 6504's `UpdInt`: it is up exactly while `(IST AND IMsk) ≠ 0`,
-where IMsk bit 3 gates IST bits 0–3 and bit 7 gates bits 4–7
+FDIR follows the 6504's `UpdInt`: outside the commands that drive it directly, it
+is up while `(IST AND IMsk) ≠ 0`, where IMsk bit 3 gates IST bits 0–3 and bit 7 gates
+bits 4–7
 ([docs/reference/machines/lisa/fdc.md](../../../reference/machines/lisa/fdc.md) §3.4). `$86` ORs the mask byte (byte 1)
-into IMsk and `$87` clears those bits; both recompute FDIR, and so do the
-completion and disk-insert events. A disabled drive keeps its events latched
+into IMsk and `$87` clears those bits; `$85` clears only the IST bits its mask byte
+names and recomputes the nibble OR bits; all three recompute FDIR, and so do the
+completion and disk-insert events.  `$83` (seek) and `$88` (cold wait) do not raise
+FDIR; `$88`, the controller's warm restart, also clears IST and IMsk. A disabled drive keeps its events latched
 without interrupting, and re-enabling it raises FDIR for what is still pending.
 
-This matters for a diskette that is **in the drive at power-on**. Its insert
-event is latched before the OS has configured the Sony driver, and LOS's
-`SONYINT` (`source-mover`) answers such an interrupt by disabling floppy
-interrupts (`$87`, mask `$88`) and returning. If the mask were ignored and FDIR
-stayed up, the level-1 handler would re-enter forever and the boot would hang
-at the ROM's hourglass. With the mask honoured, the driver's `INITDISK` later
-re-enables it (`$86`) and the pending event mounts the diskette
+The mask matters to LOS's `SONYINT` (`source-mover`), which answers an
+unexpected floppy interrupt by disabling floppy interrupts (`$87`, mask `$88`)
+and returning: if the mask were ignored and FDIR stayed up, the level-1
+handler would re-enter forever and the boot would hang at the ROM's hourglass.
+With the mask honoured, the driver's `INITDISK` later re-enables it (`$86`)
 (`tests/integration/lisa-floppy-at-boot`).
 
-IMsk powers up as `$88` (both drives enabled), and a checkpoint from before
-the mask was modelled (byte 44 = 0) restores as `$88`. Either way, flows
-that never disable a drive behave exactly as before.
+IMsk powers up as 0, as the controller firmware does: a diskette in the drive
+at power-on is clamped (`Clamped` = `$FF`) but its insert event is **not** latched,
+because an insertion latches only while the drive's IMsk bit is set.  The driver's
+`INITDISK` enables the drive (`$86`) and finds the disk through the clamped flag.
+An RWTS issued while FDIR is up is refused with status `$09`, and one to a drive
+that is not enabled with `$08`; both still complete through the completion event.
 
 A checkpoint restore **reattaches** the diskette that was in the drive; it
 does not insert it. The restored shared RAM already holds the true IST and
@@ -122,7 +126,8 @@ track 38+) and loads the Mac environment into high RAM.
 
 ### Disk-in-drive byte (byte 32, `$FCC041`) — Sony driver presence check
 
-Controller RAM **byte 32** (`$FCC041`) is **non-zero when a disk is in the drive**.
+Controller RAM **byte 32** (`$FCC041`) is **non-zero when a disk is in the drive** —
+the model writes `$FF`, because the Xenix loader compares it with `$FF`.
 LisaOS's Sony driver polls it at drive init (`SOURCE-SONYASM` `ISDISKIN`:
 `MOVE.B DISKIN(A2),D0`, `DISKIN .EQU $41`) and only marks the volume present
 (`disk_present := gooddisk`) when it reads non-zero; otherwise `FS_Mount` aborts
@@ -194,7 +199,7 @@ disk and boot. There is **no swap queue or auto-feed** — a disk is inserted th
 normal way (`machine.floppy.drive[0].insert`, routing through `system_fd_insert`), which
 the Lisa machine exposes as a small object tree over its one Sony drive. The
 `xl-boot` row of `tests/integration/suite-lisa/` drives this: run to the eject point, insert the
-system disk, and verify the Finder desktop renders (608×431, §8).
+system disk, and verify the Finder desktop renders (608×431, reference lisa.md §1.1).
 
 Two FDC behaviours this relies on: the `$C05F` status byte holds **latched
 interrupt events** that `CLRSTAT` ($85) drains (not live state — see
