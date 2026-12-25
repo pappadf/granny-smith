@@ -2,7 +2,7 @@
 
 `src/machines/lisa/cops.{c,h}` models the Apple Lisa **COPS** (National
 COP421-class) microcontroller, which services the keyboard, mouse, real-time
-clock, and soft-power through the A-port of VIA1. [docs/reference/machines/lisa/lisa.md](../../../reference/machines/lisa/lisa.md) §11 is
+clock, and soft-power through the A-port of VIA1. [reference lisa.md](../../../reference/machines/lisa/lisa.md) §11 is
 the hardware reference (family level); the device-level page is
 [docs/reference/machines/lisa/cops.md](../../../reference/machines/lisa/cops.md)
 (§2.2 the command byte, §2.3–§2.7 the response streams, §3.5 the clock,
@@ -160,7 +160,7 @@ byte, spins for a CRDY **edge**, drives port A to clock it in, then waits for
 the next edge and releases. We therefore toggle CRDY on a fixed period
 (`cops_crdy_tick`) rather than deriving it from `DDRA`: a static level satisfied
 the boot ROM but hung MacWorks, which waits for a high edge before driving the
-bus. See docs/reference/machines/lisa/lisa.md §11.
+bus. See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §11.
 
 ## Bring-up status
 

@@ -98,7 +98,7 @@ corpus ([§6](#6-open-questions), item 8). For the hardware behind the matrix �
 wiring of the first ProFile, the slot-1 expansion card that carries the second, and the internal
 disk of the 2/10 — see [profile](../machines/lisa/profile.md) §2.6 (the expansion card's port
 images), [profile](../machines/lisa/profile.md) §4.7 (the second drive's documented
-configuration) and [lisa.md §14](../machines/lisa/lisa.md) (the parallel hard-disk subsystem
+configuration) and [lisa.md](../machines/lisa/lisa.md) §14 (the parallel hard-disk subsystem
 summary).
 
 ### 1.4 Machine identification and keyboard conventions
@@ -151,7 +151,7 @@ Power-on (the soft-power relay click [1] §1.5.1; COPS and soft power,
 ```
 
 The Lisa-side half of this chain is documented at machine level elsewhere in this tree and is
-cited, not restated: the ROM's POST milestones are [lisa.md §16.1](../machines/lisa/lisa.md), the
+cited, not restated: the ROM's POST milestones are [lisa.md](../machines/lisa/lisa.md) §16.1, the
 floppy controller's boot sequence is [fdc](../machines/lisa/fdc.md) §4.4, the ProFile bootstrap
 read is [profile](../machines/lisa/profile.md) §4.2, and the MMU map the ROM installs before
 any of it runs is [mmu](../machines/lisa/mmu.md) §4.1. The sections below cover what is
@@ -181,7 +181,7 @@ logical-address anatomy:
 | Self-relocation | `$400`–`$452` | relocates code into segment 122; `JSR (A2)` at `$452` jumps to `$F5FEA4` — segment 122, page `$FF` |
 
 The VIA1 register addresses are the standard Lisa COPS channel — port A at `$FCDD83`, the IFR at
-`$FCDD9B`, register stride 2 — documented in [lisa.md §10.1](../machines/lisa/lisa.md), with the
+`$FCDD9B`, register stride 2 — documented in [lisa.md](../machines/lisa/lisa.md) §10.1, with the
 CA1/CA2 strobe and acknowledge semantics in [cops](../machines/lisa/cops.md) §3.2. The COPS
 byte classes the decoder separates are the standard response stream — reset/status pairs, mouse
 triplets, key events ([cops](../machines/lisa/cops.md) §2.3–§2.6) — with the key code set of
@@ -192,7 +192,7 @@ installs a fault-recovery PC in a low-memory slot and walks the address space un
 faults, which requires that a bus error during the probe can be caught and vectored in the
 already-mapped environment (§3.4). The MMU trampoline wraps every descriptor write in the START
 strobe pair — the setup-mode bypass the MMU provides for exactly this purpose
-([mmu](../machines/lisa/mmu.md) §3.5; [lisa.md §4.7](../machines/lisa/lisa.md), §6.1) — so
+([mmu](../machines/lisa/mmu.md) §3.5; [lisa.md](../machines/lisa/lisa.md) §4.7, §6.1) — so
 the boot program reprograms segments from translated code.
 
 Two boot programs exist: the floppy's (loaded by the ROM's floppy boot sequence,
@@ -305,7 +305,7 @@ segments, per-segment SOR/SLR descriptors and four contexts ([mmu](../machines/l
 ### 2.6 The kernel's trap machinery
 
 The kernel installs its own exception handling over the Lisa's exception vector table
-([lisa.md §7.2](../machines/lisa/lisa.md) — vectors at logical `$0`–`1FF). The recorded
+([lisa.md](../machines/lisa/lisa.md) §7.2 — vectors at logical `$0`–`1FF). The recorded
 disassembly path of a user-mode bus error [2] (*observed*):
 
 | Step | Address (logical) | Role |
@@ -427,7 +427,7 @@ strongest evidence the contract is the hardware's.
 The console is the built-in video display, and the system's terminal type is the machine's own
 name: the maintenance-mode exchange is `TERM = (lisa)` / "Terminal type is lisa" [1] §1.5.5, and
 `/etc/getty` style console bring-up is implied by the respawn of a login over it [1] §1.5.5–§1.5.6.
-The video hardware is [lisa.md §8](../machines/lisa/lisa.md); how the kernel drives the display
+The video hardware is [lisa.md](../machines/lisa/lisa.md) §8; how the kernel drives the display
 (byte order, scroll, cursor) is not traced by the corpus ([§6](#6-open-questions), item 11).
 
 ## 4. Installation & bring-up
@@ -594,7 +594,7 @@ patched kernel changes — is not established ([§6](#6-open-questions), item 6)
 - The keyboard input layer repeats held keys in software (§3.2) [2] (*observed*).
 - The guide's power-on "click" — "listen closely — the click occurs soon after you turn on the
   power" [1] §1.5.1 — is the soft-power relay engaging; the identification is *inferred from
-  the Lisa's soft-power architecture* ([lisa.md §11.6](../machines/lisa/lisa.md)), not from the
+  the Lisa's soft-power architecture* ([lisa.md](../machines/lisa/lisa.md) §11.6), not from the
   guide.
 - `hdinit`'s abort path is a clean halt: `n` at the continue prompt reaches "Normal System
   Shutdown" without touching the disk [1] §1.5.2.

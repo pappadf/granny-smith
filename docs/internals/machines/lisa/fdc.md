@@ -5,7 +5,7 @@ controller (a 6504A coprocessor + 1 KB shared RAM), reached at physical
 `$00C001`. It is **not** an Apple IWM: the 68000 writes a high-level command
 block into the shared RAM and the coprocessor returns logical 512-byte sectors,
 so the model is behavioural (the iop_swim.c pattern) and never touches GCR
-cells. See [docs/reference/machines/lisa/lisa.md](../../../reference/machines/lisa/lisa.md) §13 for the family-level
+cells. See [reference lisa.md](../../../reference/machines/lisa/lisa.md) §13 for the family-level
 hardware reference; the device-level page is
 [docs/reference/machines/lisa/fdc.md](../../../reference/machines/lisa/fdc.md)
 (§2 for the register file, §3 for the behaviour, §4.5 for the loader's block
@@ -36,7 +36,7 @@ instead of to an IWM/SWIM floppy object.
 
 ### Completion — interrupt-driven (IPL 1) and deferred
 
-Completion raises **FDIR**, which goes to **two** places (docs/reference/machines/lisa/lisa.md §7.1/§13):
+Completion raises **FDIR**, which goes to **two** places ([reference lisa.md](../../../reference/machines/lisa/lisa.md) §7.1/§13):
 
 1. **VIA1 PB4** — a pollable level the boot ROM watches (`CHKFIN`). The ROM runs
    with IPL ≥ 1, so it polls PB4 rather than taking the interrupt.
@@ -141,13 +141,13 @@ presence flag, not a one-shot event.
 Controller RAM **byte 24** (`$FCC031`, `idx = (offset>>1)`) is the disk-controller
 ROM id the boot ROM (`SETTYPE`) and Lisa OS (`SOURCE-STARTUP`, `adr_ioboard`) read
 to detect the machine and choose the **Twiggy vs Sony floppy driver** (see
-`docs/reference/machines/lisa/lisa.md` §16.2 for the full byte→model table). It is **not** a command-block
+[reference lisa.md](../../../reference/machines/lisa/lisa.md) §16.2 for the full byte→model table). It is **not** a command-block
 field. A `calloc`-zeroed value reads as a Lisa 1 ⇒ the OS installs the Twiggy
 driver on our Sony hardware and OS startup strands. `machine_lisa` therefore sets
 it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's `diskrom` parameter (`lisa_fd_params_t`);
 `machine_macxl` leaves it `0` (MacWorks XL's loader-eject only matches SYSTYPE 0).
 Parameter memory (boot volume, contrast, etc.) also lives in this shared RAM at
-`$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; `docs/reference/machines/lisa/lisa.md` §13.4).
+`$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; [reference lisa.md](../../../reference/machines/lisa/lisa.md) §13.4).
 
 ## Bring-up status
 
@@ -199,11 +199,11 @@ disk and boot. There is **no swap queue or auto-feed** — a disk is inserted th
 normal way (`machine.floppy.drive[0].insert`, routing through `system_fd_insert`), which
 the Lisa machine exposes as a small object tree over its one Sony drive. The
 `xl-boot` row of `tests/integration/suite-lisa/` drives this: run to the eject point, insert the
-system disk, and verify the Finder desktop renders (608×431, reference lisa.md §1.1).
+system disk, and verify the Finder desktop renders (608×431, [reference lisa.md](../../../reference/machines/lisa/lisa.md) §1.1).
 
 Two FDC behaviours this relies on: the `$C05F` status byte holds **latched
 interrupt events** that `CLRSTAT` ($85) drains (not live state — see
-docs/reference/machines/lisa/lisa.md §13.3); and controller byte 10 reports the **Sony disk type** so
+[reference lisa.md](../../../reference/machines/lisa/lisa.md) §13.3); and controller byte 10 reports the **Sony disk type** so
 the loader picks the right block→(track,sector) geometry (see above).
 
 **Saving an ejected diskette.** An eject, the guest's `unclamp` or the
@@ -217,3 +217,15 @@ the Lisa ejects a diskette itself once the OS has put it away cleanly
 (Housekeeping > Eject Micro Diskette), whereas a diskette exported while
 still in the drive is one the OS later reports "in use when the Lisa
 failed".
+
+### Parameter memory (PRAM)
+
+The 64-byte PRAM ([reference pram.md](../../../reference/machines/lisa/pram.md))
+is `ram[192..255]` of the controller RAM (offset `$180 >> 1`).  The controller
+synthesises a factory-fresh block at construction (`lisa_fdc_pram_init`), and
+the block is part of the checkpointed controller state.  `machine.disk.pram_init
+[boot_vol] [valid] [installed]` rebuilds it, and `machine.disk.pram_save "<path>"`
+/ `machine.disk.pram_load "<path>"` (`lisa_fdc_pram_save` / `lisa_fdc_pram_load`)
+persist and restore it — load before booting, because the ROM reads PRAM at
+startup.  Capturing the PRAM after a finished install and reloading it is the
+simplest way to cold-boot an installed ProFile.
