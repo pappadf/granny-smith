@@ -10,10 +10,33 @@
 #include "cpu.h"
 #include "lisa_mmu.h"
 #include "mmu.h"
+#include "ppc.h"
 #include "system.h"
+#include "system_internal.h" // config_t::cpu / ppc
 
 #include <ctype.h>
+#include <stdio.h>
 #include <strings.h>
+
+uint32_t debug_machine_pc(const struct config *m, uint32_t *r24) {
+    if (r24)
+        *r24 = 0;
+    if (m && m->ppc) {
+        if (r24)
+            *r24 = (uint32_t)ppc_get_gpr(m->ppc, 24);
+        return (uint32_t)ppc_get_pc(m->ppc);
+    }
+    return (m && m->cpu) ? cpu_get_pc(m->cpu) : 0;
+}
+
+void debug_format_machine_pc(const struct config *m, char *buf, size_t size) {
+    uint32_t r24;
+    uint32_t pc = debug_machine_pc(m, &r24);
+    if (m && m->ppc)
+        snprintf(buf, size, "PC=%08x r24=%08x", (unsigned)pc, (unsigned)r24);
+    else
+        snprintf(buf, size, "PC=%08x", (unsigned)pc);
+}
 
 bool debug_cpu_is_supervisor(void) {
     const cpu_debug_if_t *dif = system_cpu_debug_if();

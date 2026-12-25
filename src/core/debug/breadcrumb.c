@@ -6,10 +6,8 @@
 
 #include "breadcrumb.h"
 
-#include "cpu.h" // cpu_get_pc
+#include "debug_cpu.h" // debug_machine_pc
 #include "platform_clock.h" // host_time_ms
-#include "ppc.h" // ppc_get_pc / ppc_get_gpr
-#include "system_internal.h" // config_t::cpu / ppc
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h> // emscripten_date_now
@@ -81,11 +79,7 @@ void crumb_gpu_wait(double ms) {
 }
 
 void crumb_after_vbl(struct config *m, uint64_t instr) {
-    uint32_t pc = 0, r24 = 0;
-    if (m && m->ppc) {
-        pc = ppc_get_pc(m->ppc);
-        r24 = ppc_get_gpr(m->ppc, 24);
-    } else if (m && m->cpu)
-        pc = cpu_get_pc(m->cpu);
+    uint32_t r24;
+    uint32_t pc = debug_machine_pc(m, &r24);
     crumb_vbl_done(instr, pc, r24);
 }

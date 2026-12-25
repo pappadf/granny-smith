@@ -128,10 +128,21 @@ TEST(test_reverse_lookup_whole_table) {
     ASSERT_TRUE(debug_mac_lookup_global_name(0x00FFFFFF) == NULL);
 }
 
+// The ids the emulator's own code reads resolve to the documented addresses
+TEST(test_global_ids) {
+    ASSERT_EQ_INT(0x016A, (int)mac_global_addr(MG_TICKS));
+    ASSERT_EQ_INT(0x0910, (int)mac_global_addr(MG_CUR_AP_NAME));
+    ASSERT_EQ_INT(0x0AF0, (int)mac_global_addr(MG_DS_ERR_CODE));
+    ASSERT_EQ_INT(0x02AE, (int)mac_global_addr(MG_ROM_BASE));
+    ASSERT_EQ_INT(0x02A6, (int)mac_global_addr(MG_SYS_ZONE));
+    ASSERT_EQ_INT(0x02AA, (int)mac_global_addr(MG_APPL_ZONE));
+}
+
 int main(void) {
     RUN(test_scalar_globals_do_not_overlap);
     RUN(test_bracketed_types_match_sizes);
     RUN(test_documented_sizes);
     RUN(test_reverse_lookup_whole_table);
+    RUN(test_global_ids);
     return 0;
 }

@@ -11,6 +11,7 @@
 #include "debug.h"
 #include "debug_data.h"
 #include "host_input.h"
+#include "mac_mem.h"
 #include "memory.h"
 #include "mmu.h"
 #include "mouse.h"
@@ -45,50 +46,16 @@ uint32_t debug_mac_xlate(uint32_t addr) {
     return addr;
 }
 
-// Memory read helpers (mac-world addresses; see debug_mac_xlate above)
-static uint8_t read8(uint32_t addr) {
-    if (!system_memory())
-        return 0;
-    return memory_debug_read_uint8(debug_mac_xlate(addr));
-}
-static uint16_t read16(uint32_t addr) {
-    if (!system_memory())
-        return 0;
-    return memory_debug_read_uint16(debug_mac_xlate(addr));
-}
-static uint32_t read32(uint32_t addr) {
-    if (!system_memory())
-        return 0;
-    return memory_debug_read_uint32(debug_mac_xlate(addr));
-}
-
-// Memory write helpers — same mac-world address translation as the read
-// helpers above.  Load-bearing on the PPC machines, where 68k logical low
-// memory is relocated (framebuffer carve-out): an untranslated write to
-// $0828 lands in the framebuffer instead of MTemp.
-static void write8(uint32_t addr, uint8_t value) {
-    if (system_memory())
-        memory_debug_write_uint8(debug_mac_xlate(addr), value);
-}
-static void write16(uint32_t addr, uint16_t value) {
-    if (system_memory())
-        memory_debug_write_uint16(debug_mac_xlate(addr), value);
-}
-static void write32(uint32_t addr, uint32_t value) {
-    if (system_memory())
-        memory_debug_write_uint32(debug_mac_xlate(addr), value);
-}
-
 // Read the Pascal string (length byte, then that many characters) at addr
 // into buffer as a C string, truncated to fit.  Returns the stored length.
 static size_t read_pstring(uint32_t addr, char *buffer, size_t max_length) {
     if (max_length == 0)
         return 0; // No room for NUL terminator
-    size_t length = read8(addr);
+    size_t length = mac_read8(addr);
     if (length > max_length - 1)
         length = max_length - 1;
     for (size_t i = 0; i < length; i++)
-        buffer[i] = (char)read8(addr + 1 + (uint32_t)i);
+        buffer[i] = (char)mac_read8(addr + 1 + (uint32_t)i);
     buffer[length] = '\0';
     return length;
 }
@@ -98,7 +65,7 @@ static size_t read_pstring(uint32_t addr, char *buffer, size_t max_length) {
 static uint32_t read_global32(const char *name, bool *found) {
     uint32_t addr = debug_mac_lookup_global_address(name);
     *found = addr != 0;
-    return addr ? read32(addr) : 0;
+    return addr ? mac_read32(addr) : 0;
 }
 
 // Print the current application's name and memory layout from the
@@ -184,8 +151,8 @@ void debug_mac_print_target_backtrace(void) {
                 return; // cycle
         visited[n_visited++] = a6;
         // Standard 68K frame: [0]: previous A6, [4]: return address
-        uint32_t prev_a6 = read32(a6 + 0);
-        uint32_t ret = read32(a6 + 4);
+        uint32_t prev_a6 = mac_read32(a6 + 0);
+        uint32_t ret = mac_read32(a6 + 4);
         if (ret == 0 || ret > g_address_mask)
             break;
         out_printf("#%d  $%08X  (frame $%08X)\n", depth, ret, a6);
@@ -215,7 +182,6 @@ static uint64_t mouse_point_pack(int16_t h, int16_t v) {
 }
 
 // Writes absolute cursor position to Mac low-memory globals (MTemp, RawMouse, Mouse, CrsrNew).
-// This is the classic technique used by ChromiVNC/MiniVNC and Basilisk II.
 // Note: on SE/30 (and other NuBus-capable Macs), this updates the position globals
 // but may not redraw the cursor image on screen until the next slot VBL fires.
 static int set_mouse_global(long x, long y) {
@@ -234,23 +200,23 @@ static int set_mouse_global(long x, long y) {
     uint16_t h = (uint16_t)(x & 0xFFFF); // horizontal in low word
 
     // Write new position to MTemp and RawMouse (the interrupt-level inputs)
-    write16(addr_MTemp, v);
-    write16(addr_MTemp + 2, h);
-    write16(addr_RawMouse, v);
-    write16(addr_RawMouse + 2, h);
+    mac_write16(addr_MTemp, v);
+    mac_write16(addr_MTemp + 2, h);
+    mac_write16(addr_RawMouse, v);
+    mac_write16(addr_RawMouse + 2, h);
 
     // Also write Mouse directly so GetMouse returns the correct value immediately
     if (addr_Mouse) {
-        write16(addr_Mouse, v);
-        write16(addr_Mouse + 2, h);
+        mac_write16(addr_Mouse, v);
+        mac_write16(addr_Mouse + 2, h);
     }
 
     // Signal the cursor VBL task: copy CrsrCouple → CrsrNew (standard technique)
     if (addr_CrsrCouple) {
-        uint8_t couple = read8(addr_CrsrCouple);
-        write8(addr_CrsrNew, couple);
+        uint8_t couple = mac_read8(addr_CrsrCouple);
+        mac_write8(addr_CrsrNew, couple);
     } else {
-        write8(addr_CrsrNew, 0xFF);
+        mac_write8(addr_CrsrNew, 0xFF);
     }
     return 0;
 }
@@ -402,8 +368,8 @@ static int set_mouse_default(long x, long y) {
     }
 
     // Read current cursor position from MTemp
-    int16_t cur_v = (int16_t)read16(addr_MTemp);
-    int16_t cur_h = (int16_t)read16(addr_MTemp + 2);
+    int16_t cur_v = (int16_t)mac_read16(addr_MTemp);
+    int16_t cur_h = (int16_t)mac_read16(addr_MTemp + 2);
     int dx = (int)x - (int)cur_h;
     int dy = (int)y - (int)cur_v;
 
@@ -480,8 +446,8 @@ void debug_mac_mouse_trace_tick(void *source, uint64_t data) {
         return;
     }
     // Mac-world address, like every other global read here (debug_mac_xlate)
-    int16_t v = (int16_t)read16(addr_Mouse);
-    int16_t h = (int16_t)read16(addr_Mouse + 2);
+    int16_t v = (int16_t)mac_read16(addr_Mouse);
+    int16_t h = (int16_t)mac_read16(addr_Mouse + 2);
     uint64_t sample = mouse_point_pack(h, v) | TRACE_MOUSE_HAVE_LAST;
     if (sample != data)
         out_printf("[trace-mouse] h=%d v=%d\n", h, v);
@@ -524,15 +490,15 @@ static void mouse_button_global(bool button_down) {
     }
 
     // MBState bit 7: 0 = button down, 0x80 = button up
-    write8(addr_MBState, button_down ? 0x00 : 0x80);
+    mac_write8(addr_MBState, button_down ? 0x00 : 0x80);
 
     // MBTicks hack: set MBTicks to a far-future value to prevent the VIA
     // interrupt from overwriting MBState.  Required on Mac Plus where the
     // VIA ISR continuously polls the physical button.  Safe on ADB machines
     // too (the field is unused there).
     if (addr_MBTicks && addr_Ticks) {
-        uint32_t ticks = read32(addr_Ticks);
-        write32(addr_MBTicks, ticks + 100);
+        uint32_t ticks = mac_read32(addr_Ticks);
+        mac_write32(addr_MBTicks, ticks + 100);
     }
 }
 

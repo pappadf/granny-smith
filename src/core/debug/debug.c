@@ -26,6 +26,7 @@
 #include "gs_lua.h"
 #include "lisa_mmu.h"
 #include "log.h"
+#include "mac_mem.h"
 #include "memory.h"
 #include "mmu.h"
 #include "object.h"
@@ -3886,9 +3887,11 @@ static bool debug_mac_world(void) {
 }
 
 // Mac OS's low-memory globals and vector debug_mac_os_running reads
-#define MAC_ROMBASE    0x02AEu // ROMBase: the base of the ROM the system runs from
-#define MAC_SYSZONE    0x02A6u // SysZone: the system heap's zone
-#define MAC_APPLZONE   0x02AAu // ApplZone: the application heap's zone (above the system heap)
+// (ROMBase: the base of the ROM the system runs from; SysZone: the system
+// heap's zone; ApplZone: the application heap's zone, above the system heap)
+#define MAC_ROMBASE    mac_global_addr(MG_ROM_BASE)
+#define MAC_SYSZONE    mac_global_addr(MG_SYS_ZONE)
+#define MAC_APPLZONE   mac_global_addr(MG_APPL_ZONE)
 #define MAC_LINEA_VECT 0x0028u // the line-A (A-trap) exception vector (VBR 0)
 
 // Whether the guest is running the Macintosh Operating System now (debug.h).
@@ -3916,7 +3919,7 @@ bool debug_mac_os_running(void) {
         return false;
     // The ROM's checksum, its first longword (big-endian)
     uint32_t sum = (uint32_t)rom[0] << 24 | (uint32_t)rom[1] << 16 | (uint32_t)rom[2] << 8 | rom[3];
-    uint32_t base = memory_debug_read_uint32(debug_mac_xlate(MAC_ROMBASE));
+    uint32_t base = mac_read32(MAC_ROMBASE);
     // 0 is no ROMBase: at reset the ROM overlay answers at address 0
     if (base == 0 || memory_debug_read_uint32(base) != sum)
         return false;
@@ -3925,9 +3928,9 @@ bool debug_mac_os_running(void) {
         return true;
     // 24-bit pointers may carry flags in their high byte
     uint32_t mask = base < 0x01000000u ? 0x00FFFFFFu : 0xFFFFFFFFu;
-    uint32_t line_a = memory_debug_read_uint32(debug_mac_xlate(MAC_LINEA_VECT)) & mask;
-    uint32_t sys_zone = memory_debug_read_uint32(debug_mac_xlate(MAC_SYSZONE)) & mask;
-    uint32_t appl_zone = memory_debug_read_uint32(debug_mac_xlate(MAC_APPLZONE)) & mask;
+    uint32_t line_a = mac_read32(MAC_LINEA_VECT) & mask;
+    uint32_t sys_zone = mac_read32(MAC_SYSZONE) & mask;
+    uint32_t appl_zone = mac_read32(MAC_APPLZONE) & mask;
     bool in_rom = line_a - (base & mask) < memory_rom_size(mem); // the ROM's dispatcher
     bool in_sys_heap = sys_zone < appl_zone && line_a >= sys_zone && line_a < appl_zone; // a patched one
     return in_rom || in_sys_heap;
@@ -3941,8 +3944,8 @@ bool debug_mac_cursor(int *x, int *y) {
     if (!addr)
         return false;
     // A Point is {v, h}
-    *y = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr));
-    *x = (int16_t)memory_debug_read_uint16(debug_mac_xlate(addr + 2));
+    *y = (int16_t)mac_read16(addr);
+    *x = (int16_t)mac_read16(addr + 2);
     return true;
 }
 
@@ -3988,17 +3991,17 @@ static DEF_METHOD(method_mac_globals_read) {
     int sz = g->size;
     switch (sz) {
     case 1: {
-        value_t v = val_uint(1, memory_debug_read_uint8(debug_mac_xlate(addr)));
+        value_t v = val_uint(1, mac_read8(addr));
         v.flags |= VFLAG_HEX;
         return v;
     }
     case 2: {
-        value_t v = val_uint(2, memory_debug_read_uint16(debug_mac_xlate(addr)));
+        value_t v = val_uint(2, mac_read16(addr));
         v.flags |= VFLAG_HEX;
         return v;
     }
     case 4: {
-        value_t v = val_uint(4, memory_debug_read_uint32(debug_mac_xlate(addr)));
+        value_t v = val_uint(4, mac_read32(addr));
         v.flags |= VFLAG_HEX;
         return v;
     }
@@ -4014,7 +4017,7 @@ static DEF_METHOD(method_mac_globals_read) {
         if (sz > (int)sizeof(buf))
             return val_err("debug.mac.globals.read: '%s' is %d bytes (max %zu)", argv[0].s, sz, sizeof(buf));
         for (int i = 0; i < sz; i++)
-            buf[i] = memory_debug_read_uint8(debug_mac_xlate(addr + (uint32_t)i));
+            buf[i] = mac_read8(addr + (uint32_t)i);
         return val_bytes(buf, (size_t)sz);
     }
     }
@@ -4029,29 +4032,19 @@ static DEF_METHOD(method_mac_globals_write) {
     uint64_t v = argv[1].u;
     uint32_t addr = g->address;
     int sz = g->size;
-    // On a mac-world-translated machine (PDM) the resolved address is
-    // physical, so the write must take the debug path; 68K machines keep
-    // the historical live-CPU write.
-    const cpu_debug_if_t *dif = system_cpu_debug_if();
-    bool xl = dif && dif->translate_mac;
+    // The side-effect-free debug path on every machine, as read uses: a
+    // debugger write must not take the guest's bus-error path, fire
+    // logpoints or charge I/O time (and on a mac-world-translated machine
+    // the resolved address is physical anyway)
     switch (sz) {
     case 1:
-        if (xl)
-            memory_debug_write_uint8(debug_mac_xlate(addr), (uint8_t)v);
-        else
-            memory_write_uint8(addr, (uint8_t)v);
+        mac_write8(addr, (uint8_t)v);
         break;
     case 2:
-        if (xl)
-            memory_debug_write_uint16(debug_mac_xlate(addr), (uint16_t)v);
-        else
-            memory_write_uint16(addr, (uint16_t)v);
+        mac_write16(addr, (uint16_t)v);
         break;
     case 4:
-        if (xl)
-            memory_debug_write_uint32(debug_mac_xlate(addr), (uint32_t)v);
-        else
-            memory_write_uint32(addr, (uint32_t)v);
+        mac_write32(addr, (uint32_t)v);
         break;
     default:
         return val_err("debug.mac.globals.write: '%s' is %d bytes (only 1/2/4 supported)", argv[0].s, sz);

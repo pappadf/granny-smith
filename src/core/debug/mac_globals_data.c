@@ -537,6 +537,22 @@ __attribute__((constructor)) static void build_name_index(void) {
     qsort(g_name_index, mac_global_vars_count, sizeof(g_name_index[0]), name_index_cmp);
 }
 
+// The names behind mac_global_id_t, and their addresses (filled at load)
+static const char *const k_global_id_names[MG_COUNT] = {"Ticks",   "CurApName", "DSErrCode",
+                                                        "ROMBase", "SysZone",   "ApplZone"};
+static uint32_t g_global_id_addr[MG_COUNT];
+
+uint32_t mac_global_addr(mac_global_id_t id) {
+    // Resolved on first use, after the name index is built
+    if ((unsigned)id >= MG_COUNT)
+        return 0;
+    if (!g_global_id_addr[id]) {
+        const mac_global_info_t *g = mac_global_find(k_global_id_names[id]);
+        g_global_id_addr[id] = g ? g->address : 0;
+    }
+    return g_global_id_addr[id];
+}
+
 const mac_global_info_t *mac_global_find(const char *name) {
     if (!name)
         return NULL;
