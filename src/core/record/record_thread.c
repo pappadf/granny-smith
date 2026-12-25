@@ -91,6 +91,7 @@ struct rec_worker {
     pthread_mutex_t mu;
     pthread_cond_t cv_work, cv_room;
     bool consumer_waiting, producer_waiting; // under mu
+    bool dead; // under mu: the recorder thread has left (a corrupt ring); waiters give up
     uint32_t last_kind; // the kind of the record reserved last (the producer's)
 };
 
@@ -654,8 +655,17 @@ static void *worker_main(void *arg) {
         }
         uint32_t used = ring_used(w);
         pthread_mutex_unlock(&w->mu);
-        if (got < 0)
-            break; // corrupt framing: the producer is broken, nothing more is trusted
+        if (got < 0) {
+            // Corrupt framing: the producer is broken, nothing more is
+            // trusted.  The recording fails, and whoever waits for room or
+            // for the ring to empty is told the thread is gone.
+            fail(w->coder, -EIO, "ring");
+            pthread_mutex_lock(&w->mu);
+            w->dead = true;
+            pthread_cond_broadcast(&w->cv_room);
+            pthread_mutex_unlock(&w->mu);
+            break;
+        }
         uint32_t kind = rec.kind;
         if (kind != MBX_R_PAD)
             rec_coder_record(w->coder, kind, mbx_rec_payload(&w->ring, &rec), rec.len - MBX_HDR_BYTES,
@@ -738,12 +748,15 @@ uint8_t *rec_worker_reserve(rec_worker_t *w, uint32_t kind, size_t len, size_t r
         pthread_mutex_lock(&w->mu);
         if (w->consumer_waiting)
             pthread_cond_signal(&w->cv_work);
-        while (!room_for(w, total, reserve_room)) {
+        while (!room_for(w, total, reserve_room) && !w->dead) {
             w->producer_waiting = true;
             pthread_cond_wait(&w->cv_room, &w->mu);
             w->producer_waiting = false;
         }
+        bool dead = w->dead;
         pthread_mutex_unlock(&w->mu);
+        if (dead)
+            return NULL; // nothing will ever take it
     }
 }
 
@@ -785,10 +798,17 @@ int rec_worker_fit(rec_worker_t *w, size_t len) {
     // The ring changes only while it is empty: the recorder thread is then
     // idle, waiting under the lock it takes before reading a record
     pthread_mutex_lock(&w->mu);
-    while (ring_used(w) != 0) {
+    if (w->consumer_waiting)
+        pthread_cond_signal(&w->cv_work); // as reserve and sync do: it may be idle on its timer
+    while (ring_used(w) != 0 && !w->dead) {
         w->producer_waiting = true;
         pthread_cond_wait(&w->cv_room, &w->mu);
         w->producer_waiting = false;
+    }
+    if (w->dead) {
+        pthread_mutex_unlock(&w->mu);
+        free(nb);
+        return -1;
     }
     free(w->buf);
     w->buf = nb;
@@ -808,7 +828,7 @@ void rec_worker_sync(rec_worker_t *w) {
     pthread_mutex_lock(&w->mu);
     if (w->consumer_waiting)
         pthread_cond_signal(&w->cv_work);
-    while (ring_used(w) != 0) {
+    while (ring_used(w) != 0 && !w->dead) {
         w->producer_waiting = true;
         pthread_cond_wait(&w->cv_room, &w->mu);
         w->producer_waiting = false;
