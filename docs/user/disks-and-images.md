@@ -120,9 +120,12 @@ The **Filesystem** tab shows the browser storage the emulator uses:
 | Folder | Holds |
 |---|---|
 | `/opfs/images/rom`, `vrom`, `prom`, `fd`, `hd`, `cd` | Your stored images, by kind |
+| `/opfs/images/fdhd` | 1.4 MB floppies stored by an earlier version; the Images panel lists them with the other floppies |
 | `/opfs/checkpoints` | Saved machines ([Saving and resuming](saving-and-resuming.md)) |
 | `/opfs/shared` | The folder shared with the Mac over AppleTalk ([Sharing files](sharing-files.md)) |
-| `/opfs/upload` | Yours to use for anything |
+| `/opfs/afp-remote` | What the Mac has opened from the Internet Archive server ([Sharing files](sharing-files.md) §4) |
+| `/opfs/recordings` | Screen recordings and their MP4 exports ([Sound, camera and 3D](sound-and-video.md) §5) |
+| `/opfs/upload` | Yours to use for anything. Its `.scratch` folder holds files on their way somewhere else (an upload being checked, a download); the emulator empties it itself |
 
 What you can do:
 

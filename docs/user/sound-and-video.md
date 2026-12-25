@@ -94,7 +94,7 @@ speed records the same video, only sooner.
    file's size.
 2. Click the red stop button to finish. A notice names the file, with
    **Download** (saves it to your computer), **Export MP4…** (below) and
-   **Show in Files** (the Files tab, where every recording is kept, in
+   **Show in Files** (the Filesystem tab, where every recording is kept, in
    `/opfs/recordings/`).
 
 The file is a Matroska video (`.mkv`). It plays in VLC, mpv and ffplay,
@@ -103,7 +103,7 @@ not play it.
 
 **Export MP4…** makes the version that plays everywhere: an `.mp4` with
 H.264 video and AAC sound, made by the browser itself from the recording.
-It is in the notice when a recording finishes, and in the Files tab on any
+It is in the notice when a recording finishes, and in the Filesystem tab on any
 `.mkv` (right-click it).
 
 1. Choose the size: the recording's own (a Plus at 512 × 342) or two,

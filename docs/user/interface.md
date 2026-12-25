@@ -69,6 +69,7 @@ it with `speed=` ([URL parameters](url-parameters.md) §4).
 | State | **Running**, **Paused**, **Stopped** or **Crashed**. |
 | Speed | How fast the machine runs compared with the original: **1×** is the original's speed. In Faster mode it is the processor's speed factor (for example **3×**); when your computer cannot keep up it drops below 1× (for example **0.5×**, see §2); in Max mode it is how much faster than real time everything is running (for example **12×**). |
 | MIPS | How fast your computer emulates this machine: emulated instructions, in millions, per second while the processor is awake. Time the processor spends asleep waiting for an interrupt (an idle Mac OS X, a STOP) is not counted, as the original would sleep too. It is your computer's rate, not the machine's: in Real mode the processor is held to the original's speed, so this says how fast it *could* go. An idle machine reads low because its short wake-ups cost more per instruction than steady work; the figure to compare computers or CPU engines by is a busy machine's. |
+| CPU engine | How the processor is emulated: **Predecoded** (the default on 68K machines), **Interpreter**, or on a PowerPC machine **JIT** with the share of the last second's instructions that ran as translated code (for example **JIT 85%**, the default there). Click it for a menu to switch engines at any time: **Interpreter**, **Predecoded**, and on PowerPC **JIT (user code)** and **JIT + kernel code**. All give the same results; the predecoded engine and the JIT are faster, and the plain interpreter is there for comparison or to rule the faster engines out when something misbehaves. Hover over it for details. |
 | Recording | While recording: a red dot, the time recorded (the Mac's own time: it stands still, marked **paused**, while the machine is paused), the file's size, and how many frames were dropped because your computer could not keep up, when any were. |
 | **HD**, **FD**, **CD** | Hard disk, floppy and CD-ROM activity lights; shown only for drives the machine has. |
 | **CP** | Flashes on each automatic checkpoint (every ~15 seconds); hover to see when the last one was taken. |
@@ -98,7 +99,9 @@ is remembered.
 ## 7. Panels
 
 The tool panel has seven tabs. Drag the edge between the panel and the
-display to resize it.
+display to resize it. Tabs that do not fit (often with the panel at the
+left or right) move into the **»** menu (**More views**) at the end of the
+tab row.
 
 | Tab | Use it to | Details |
 |---|---|---|
@@ -116,12 +119,14 @@ display to resize it.
 
 - **MACHINE** lists the running machine's components (processor, memory,
   scheduler, screen, drives, serial ports, …); **EMULATOR** the emulator's
-  own settings (speed, checkpoints, recorder, files, logs, …); **NETWORK**
-  the simulated AppleTalk network. With no machine running, MACHINE says
-  so.
+  own parts (checkpoints, the recorder, files, logs, the shell and the
+  catalog of machines); **NETWORK** the simulated AppleTalk network. With
+  no machine running, MACHINE says so.
 - Expand a row with its arrow (or the arrow keys); press **Enter** or
   **F2** to edit or toggle the selected value. Read-only values cannot be
   edited.
 - Right-click a row to **Copy path** or **Copy value**. The path is what
   you type in the [terminal](terminal.md) to reach the same value.
-- Tick **Advanced** to show more detail.
+- Tick **Advanced** to show more detail. Under EMULATOR it adds the
+  speed governor (`pacing`) and the CPU engines' settings (`predecode`,
+  `jit`).

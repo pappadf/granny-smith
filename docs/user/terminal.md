@@ -49,7 +49,8 @@ every record, and `log.set … file=` writes them all to a file.
 Everything is a path of names separated by dots, rooted at a few objects:
 `machine` (the emulated computer, with its `machine.scheduler`,
 `machine.debug`, `machine.input` and `machine.screen`), `files`,
-`checkpoint`, `recorder`, `pacing`, `log`, `appletalk`, `catalog`, `shell`.
+`checkpoint`, `recorder`, `pacing`, `predecode`, `jit`, `log`,
+`appletalk`, `catalog`, `shell`.
 
 ```
 help                         what is at the top level
