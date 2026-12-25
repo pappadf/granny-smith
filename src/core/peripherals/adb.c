@@ -1663,6 +1663,15 @@ bool adb_keyboard_input_pending(const adb_t *adb) {
     return adb && !kbd_queue_empty(adb);
 }
 
+// True while the keyboard holds a key transition the host has not read: one
+// queued, or one a prepared Talk R0 reply carries that has not been fetched
+// (kbd_peeked -- an aborted Talk re-presents it).  keyboard.type holds its
+// next transition back until this is false, so each lands in a report of
+// its own.
+bool adb_keyboard_report_waiting(const adb_t *adb) {
+    return adb && ring_count(&adb->kbd_queue) > 0;
+}
+
 // True while host mouse input waits for the guest: motion or a button
 // change not yet carried by a Talk R0, or events queued behind one.
 bool adb_mouse_input_pending(const adb_t *adb) {
