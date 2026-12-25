@@ -547,10 +547,12 @@ TEST(test_tx_eom_interrupt_waits_for_the_frame) {
 }
 
 // Without the enable the latch reads 1 as soon as the frame is ended, which
-// the classic .MPP polls for, and nothing interrupts.
+// the classic .MPP polls for, and nothing interrupts.  (WR15 is $F8 after a
+// reset, so the driver clears the enable itself.)
 TEST(test_tx_eom_latch_without_interrupt) {
     static int fake_scheduler;
     scc_t *scc = make_sdlc((struct scheduler *)&fake_scheduler);
+    wr(scc, CH_B_CTL, 15, 0x00);
     wr(scc, CH_B_CTL, 1, 0x01);
     int before = g_ev.count;
 
@@ -597,7 +599,31 @@ TEST(test_device_rx_byte) {
     scc_delete(scc);
 }
 
+// Reset values (Z8530 UM Table 2-4): WR15 $F8, RR0 Tx Underrun/EOM and Tx
+// Buffer Empty, RR1 residue 011 and All Sent.  A channel reset clears only
+// that channel's RR3 pending bits.
+TEST(test_reset_values_and_rr3) {
+    scc_t *scc = make_async();
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 15), 0xF8);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 0) & 0x44, 0x44);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 1) & 0x07, 0x07);
+
+    // Pending Tx interrupts on both channels (a freshly reset channel is armed)
+    wr(scc, CH_A_CTL, 1, 0x02);
+    wr(scc, CH_B_CTL, 1, 0x02);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x12);
+
+    wr(scc, CH_A_CTL, 9, 0x48); // channel reset B, MIE kept
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x10); // B's bit gone, A's kept
+    wr(scc, CH_B_CTL, 1, 0x02);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x12);
+    wr(scc, CH_A_CTL, 9, 0x88); // channel reset A
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x02); // A's bit gone, B's kept
+    scc_delete(scc);
+}
+
 int main(void) {
+    RUN(test_reset_values_and_rr3);
     RUN(test_sync_pin_survives_channel_reset);
     RUN(test_sync_pin_not_reported_in_sdlc);
     RUN(test_cts_pin_reported);
