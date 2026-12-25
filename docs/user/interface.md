@@ -12,7 +12,7 @@ From left to right:
 
 | Control | What it does |
 |---|---|
-| **Run** / **Pause** | Pause the machine, or let it run again. A paused machine keeps its state; the Debug panel can inspect it. |
+| **Run** / **Pause** | Pause the machine, or let it run again. A paused machine keeps its state; the Debug panel can inspect it. When the Mac has switched itself off (see **Powered off** below), the button is **Power on**: it starts the machine again, like its power key. |
 | **Shut down** | Turn the machine off for good and return to the Home screen. A dialog asks first, and says what goes: the machine's automatic checkpoint and everything it wrote to its disks (the stored images are never written to). It asks every time. A reload then offers no **Resume**; to keep the machine, use **Save State** or **Create Checkpoint** first. |
 | **Real · Faster · Max** | The speed mode — see §2. |
 | **Zoom out**, zoom level, **Zoom in** | Scale the screen, from 50 % to 300 % in steps of 10 % (a button is greyed at its limit). You can also type a value into the zoom field. Until you choose a zoom, the screen is fitted to the display area (up to 200 %). Where each Mac pixel covers a whole number of your display's pixels (100 % or 200 % on most displays) the picture is drawn sharp; at other zooms, such as 150 %, it is smoothed, because sharp pixels of two widths would show fine patterns as stripes. |
@@ -66,7 +66,7 @@ it with `speed=` ([URL parameters](url-parameters.md) §4).
 
 | Item | Meaning |
 |---|---|
-| State | **Running**, **Paused**, **Stopped** or **Crashed**. |
+| State | **Running**, **Paused**, **Powered off**, **Stopped** or **Crashed**. **Powered off** means the guest switched the machine off: **Special › Shut Down** on a Mac that can turn itself off, such as the IIci or the IIsi, or the Lisa Office System's power-off. Its RAM, PRAM and disks stay as they are; **Power on** in the toolbar starts it again. A Mac that cannot turn itself off shows its "It is now safe to switch off" box instead and keeps running; so, for now, do the Macintosh II and IIx, the AV Quadras and the Power Macintosh models, although the real machines switch themselves off. Use **Shut down** in the toolbar to end such a machine. |
 | Speed | How fast the machine runs compared with the original: **1×** is the original's speed. In Faster mode it is the processor's speed factor (for example **3×**); when your computer cannot keep up it drops below 1× (for example **0.5×**, see §2); in Max mode it is how much faster than real time everything is running (for example **12×**). |
 | MIPS | How fast your computer emulates this machine: emulated instructions, in millions, per second while the processor is awake. Time the processor spends asleep waiting for an interrupt (an idle Mac OS X, a STOP) is not counted, as the original would sleep too. It is your computer's rate, not the machine's: in Real mode the processor is held to the original's speed, so this says how fast it *could* go. An idle machine reads low because its short wake-ups cost more per instruction than steady work; the figure to compare computers or CPU engines by is a busy machine's. |
 | Recording | While recording: a red dot, the time recorded (the Mac's own time: it stands still, marked **paused**, while the machine is paused), the file's size, and how many frames were dropped because your computer could not keep up, when any were. |

@@ -1,4 +1,4 @@
-export { initEmulator, shutdownEmulator } from './boot';
+export { initEmulator, powerOnEmulator, shutdownEmulator } from './boot';
 export {
   pauseEmulator,
   resumeEmulator,

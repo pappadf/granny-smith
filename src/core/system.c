@@ -224,6 +224,9 @@ void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
         return;
+    // The supply is on again after a soft power-off
+    bool was_off = cfg->powered_off;
+    cfg->powered_off = false;
     // power_on over the machine's tree: each object's own (DRAM loses its
     // contents, the ADB devices lose power, a board's power-on-only latches
     // come back, ...)
@@ -232,6 +235,36 @@ void system_machine_power_cycle(void) {
     card_slots_power_cycle(cfg);
     system_reset_devices();
     consistency_check(cfg, "power_on");
+    // The page leaves "Powered off" (the Lisa's COPS says so itself)
+    if (was_off)
+        event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"on\"}");
+}
+
+// The machine switches its own supply off (system.h).  A 68K CPU is held as
+// a switched-off one (cpu_power_off: stopped, interrupts masked) until the
+// power cycle's reset; a PowerPC simply is not run again.
+void system_power_off(void) {
+    config_t *cfg = global_emulator;
+    if (!cfg || cfg->powered_off)
+        return;
+    cfg->powered_off = true;
+    if (cfg->cpu)
+        cpu_power_off(cfg->cpu);
+    if (cfg->scheduler)
+        scheduler_stop(cfg->scheduler);
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"off\"}");
+    out_printf("machine powered off (machine.restart switches it on again)\n");
+    LOG(2, "%s soft power-off: the machine is off", cfg->machine ? cfg->machine->name : "machine");
+}
+
+void system_power_off_pulse(void *context, uint32_t word) {
+    (void)context;
+    (void)word;
+    system_power_off();
+}
+
+bool system_powered_off(void) {
+    return global_emulator && global_emulator->powered_off;
 }
 
 // Level 1 -- the board's /RESET net: the 68k RESET instruction asserts it,

@@ -136,13 +136,15 @@ A `$2x` mode byte with `p = 0` (`$20`, `$21`, `$23`: the OS's `PowerDown`,
 the boot ROM's `PowerOff`) **switches the machine off**: the COPS drops the
 ON line (`supply_off`, checkpointed with the COPS) and pulses its power-off
 output (`cops_power_off`), which `lisa.c` connects to `lisa_power_down`; that
-holds the CPU
+switches the machine off as every soft-power machine is (`system_power_off`,
+system.c): it holds the CPU
 (`cpu_power_off`: stopped, levels 1–6 masked), ends the run in progress and
 emits a `power` state event; the web UI's status bar then says "Powered
-off". `machine.cops.power.state` reads `on`/`off`; `machine.cops.power.on` (or
+off" and its Run button becomes Power on (`machine.restart`). `machine.cops.power.state` reads `on`/`off`; `machine.cops.power.on` (or
 `machine.restart`) power-cycles the machine, keeping parameter memory and
 media, and the COPS's power-on (`lisa_cops_life_power_on`) tells it the
-supply is back (`cops_power_restored`). The `$23`
+supply is back (`cops_power_restored`); the power cycle emits the `power`
+`on` event. The `$23`
 wake-up alarm is not modelled: the machine stays off. Before this the CPU
 went on looping in the OS with a black screen.
 

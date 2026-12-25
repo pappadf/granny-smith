@@ -79,12 +79,14 @@ void cuda_checkpoint(cuda_t *cuda, checkpoint_t *cp);
 // clocks into the host's shift register (cuda_sr_out, a pulse).  The clock
 // and PRAM are the RTC's store
 // (cuda_rtc_store, rtc.h).  New data on its ADB bus arrives as adb_data's
-// pulse (cuda_adb_data_in).
+// pulse (cuda_adb_data_in).  The PwrDown ($0A) pseudo-command fires
+// cuda_power_off, which a board with soft power connects to its supply.
 void cuda_pb_in(void *rx, uint8_t level, uint8_t changed);
 void cuda_sr_in(void *rx, uint32_t byte);
 void cuda_adb_data_in(void *rx, uint32_t word);
 line_t *cuda_treq(cuda_t *cuda);
 pulse_t *cuda_sr_out(cuda_t *cuda);
+pulse_t *cuda_power_off(cuda_t *cuda);
 rtc_store_t *cuda_rtc_store(cuda_t *cuda);
 
 // The host shifted a byte OUT to Cuda; the host's port B changed.  The

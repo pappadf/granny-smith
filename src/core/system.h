@@ -174,6 +174,18 @@ void system_machine_reset(void);
 // survive for the hardware's own reason: nothing destroyed them.
 void system_machine_power_cycle(void);
 
+// The machine switches its own supply off (soft power: Shut Down through the
+// board's power pin, the Egret's or Cuda's PwrDown, the Lisa's COPS): the CPU
+// executes nothing more, the run in progress ends, and the page hears of it
+// (a `power` state event) and says "Powered off".  RAM, PRAM and the media
+// stay as they are; system_machine_power_cycle (machine.restart, the page's
+// Power on) switches it on again.  system_power_off_pulse is the same as a
+// pulse receiver, for a board to connect to its power-off output.
+void system_power_off(void);
+void system_power_off_pulse(void *context, uint32_t word);
+// True while the machine is switched off (system_power_off)
+bool system_powered_off(void);
+
 // Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: each
 // object of the machine's tree on the net reset by its own lifecycle
 // (object_life_t.reset), leaving the CPU core (registers / caches / MMU)

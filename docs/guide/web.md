@@ -323,7 +323,7 @@ callbacks is emitted at its source too; the page's subscribers handle each
 
 | Event | Emitted by | Payload |
 |---|---|---|
-| `state:power` | the Lisa's soft power switch: off when the machine powers itself down, on when it is switched back on | `{state}`, `on` or `off` |
+| `state:power` | soft power (`system_power_off`): off when the guest switches the machine off (Shut Down on a soft-power Mac, the Lisa's COPS), on when a power cycle switches it back on; the status bar says "Powered off" and the toolbar's Run button is Power on meanwhile | `{state}`, `on` or `off` |
 | `state:perf_every` | `log.perf_every` when it is set; the page's own monitor follows it | `{seconds}` |
 | `state:speed` | the scheduler, whenever the effective speed changes (governor step, pin, mode switch) | `{x256}` |
 | `state:breakpoint_hit` | the debugger, at the hit | `{pc, addr}` |

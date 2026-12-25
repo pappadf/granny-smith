@@ -26,6 +26,7 @@
   import {
     pauseEmulator,
     resumeEmulator,
+    powerOnEmulator,
     shutdownEmulator,
     saveCheckpoint,
     applySchedulerMode,
@@ -110,12 +111,18 @@
     openContextMenu(items, r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
-  // Run/Pause icon flip.
-  const runIcon: IconName = $derived(machine.status === 'running' ? 'pause' : 'play');
-  const runTitle = $derived(machine.status === 'running' ? 'Pause' : 'Run');
+  // Run/Pause icon flip.  A machine that switched itself off (the guest's
+  // Shut Down) has nothing to run on: the button is its power key then.
+  const runIcon: IconName = $derived(
+    machine.status === 'running' && !machine.poweredOff ? 'pause' : 'play',
+  );
+  const runTitle = $derived(
+    machine.poweredOff ? 'Power on' : machine.status === 'running' ? 'Pause' : 'Run',
+  );
 
   async function onRunPause() {
-    if (machine.status === 'running') await pauseEmulator();
+    if (machine.poweredOff) await powerOnEmulator();
+    else if (machine.status === 'running') await pauseEmulator();
     else if (machine.status === 'paused') await resumeEmulator();
   }
 
