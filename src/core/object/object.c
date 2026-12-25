@@ -169,19 +169,50 @@ void object_root_reset(void) {
 // A failure prints and continues rather than refusing the object: the node
 // staying absent is the quiet failure this is here to end.  Stripped entirely
 // under GS_FAST -- the shipping build trusts what the debug build proved.
-#define OBJ_VALIDATED_CACHE 192
-static const class_desc_t *g_validated[OBJ_VALIDATED_CACHE];
-static size_t g_validated_count;
+// The validated descriptors: an open-addressing set keyed by address,
+// grown by doubling at half full.  The tree declares over 200 classes and
+// collections make more at run time, so a fixed array (192 once) filled up in
+// a session that boots several models, after which every object_new of an
+// uncached class re-validated it (and re-printed its error).
+static const class_desc_t **g_validated;
+static size_t g_validated_cap, g_validated_count;
 
-static void validate_class_once(const class_desc_t *cls) {
-    for (size_t i = 0; i < g_validated_count; i++)
-        if (g_validated[i] == cls)
+// Slot of `cls` in a table of `cap` (a power of two): its own, or the empty
+// one where it would go
+static size_t validated_slot(const class_desc_t **tab, size_t cap, const class_desc_t *cls) {
+    size_t i = ((uintptr_t)cls >> 4) * 0x9E3779B97F4A7C15ull & (cap - 1);
+    while (tab[i] && tab[i] != cls)
+        i = (i + 1) & (cap - 1);
+    return i;
+}
+
+// Remember `cls` as validated; quietly does nothing when memory runs out
+// (the class is then validated again next time, as before)
+static void validated_add(const class_desc_t *cls) {
+    if (2 * (g_validated_count + 1) > g_validated_cap) {
+        size_t ncap = g_validated_cap ? 2 * g_validated_cap : 512;
+        const class_desc_t **ntab = (const class_desc_t **)calloc(ncap, sizeof(*ntab));
+        if (!ntab)
             return;
+        for (size_t i = 0; i < g_validated_cap; i++)
+            if (g_validated[i])
+                ntab[validated_slot(ntab, ncap, g_validated[i])] = g_validated[i];
+        free(g_validated);
+        g_validated = ntab;
+        g_validated_cap = ncap;
+    }
+    g_validated[validated_slot(g_validated, g_validated_cap, cls)] = cls;
+    g_validated_count++;
+}
+
+// Validate `cls` the first time an object of it is made
+static void validate_class_once(const class_desc_t *cls) {
+    if (g_validated_cap && g_validated[validated_slot(g_validated, g_validated_cap, cls)] == cls)
+        return;
     char err[200];
     if (object_validate_class(cls, err, sizeof(err)) != STATUS_OK)
         fprintf(stderr, "object: class '%s' invalid: %s\n", cls->name ? cls->name : "(unnamed)", err);
-    if (g_validated_count < OBJ_VALIDATED_CACHE)
-        g_validated[g_validated_count++] = cls;
+    validated_add(cls);
 }
 #endif
 
