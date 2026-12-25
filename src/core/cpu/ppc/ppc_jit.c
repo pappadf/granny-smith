@@ -127,7 +127,8 @@ static void uleb(uint32_t v) {
         put(v ? (b | 0x80) : b);
     } while (v);
 }
-static void sleb(int32_t v) {
+// Signed LEB128 of a 64-bit value (an i32 immediate is its sign extension)
+static void sleb64(int64_t v) {
     for (;;) {
         uint8_t b = v & 0x7F;
         v >>= 7;
@@ -137,6 +138,9 @@ static void sleb(int32_t v) {
         }
         put(b | 0x80);
     }
+}
+static void sleb(int32_t v) {
+    sleb64(v);
 }
 
 // clang-format off
@@ -171,16 +175,7 @@ static void iconst(uint32_t v) {
 }
 static void i64const(uint64_t v) {
     put(W_I64_CONST);
-    int64_t x = (int64_t)v;
-    for (;;) { // signed LEB128, 64-bit
-        uint8_t b = x & 0x7F;
-        x >>= 7;
-        if ((x == 0 && !(b & 0x40)) || (x == -1 && (b & 0x40))) {
-            put(b);
-            return;
-        }
-        put(b | 0x80);
-    }
+    sleb64((int64_t)v);
 }
 static void lget(uint32_t l) {
     put(W_LGET);
@@ -292,6 +287,7 @@ static struct {
     jt_page_t *pages;
     uint32_t n;
     int16_t slot[JIT_REGION_PAGES]; // region page -> index in pages, or -1
+    const uint32_t *slot_page; // index in pages -> region page (slot's inverse)
     uint32_t lbase; // the region's logical base
     bool it, pr; // the fetch mode it runs under (MSR[IT], MSR[PR])
     const jt_ref_t *refs; // the region's refs (indirect branches)
@@ -432,6 +428,36 @@ static void emit_fetch_check(uint32_t target, uint32_t host_adjust) {
     g_depth--;
 }
 
+// Push 1 when the fetch TLB does not map L_NPC's page, for the unit's
+// privilege, to the host page whose host_adjust is the i32 at `hadj_off`
+// past local `hadj_base`; `tmp` is a scratch i32 local.  The test the
+// chain stub and the indirect branches make before entering a block.
+static void emit_ftlb_mismatch(uint32_t tmp, uint32_t hadj_base, uint32_t hadj_off) {
+    lget(L_NPC);
+    iconst(MEM_PAGE_SHIFT);
+    op(W_SHR_U);
+    iconst(PPC_FTLB_SIZE - 1);
+    op(W_AND);
+    iconst(sizeof(ppc_ftlb_entry_t));
+    op(W_MUL);
+    iconst(addr_of(g_ppc_ftlb));
+    op(W_ADD);
+    ltee(tmp);
+    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
+    lget(L_NPC);
+    iconst(~(uint32_t)MEM_PAGE_MASK);
+    op(W_AND);
+    iconst((U.pr ? 2u : 0u) | 1u);
+    op(W_OR);
+    op(W_NE);
+    lget(tmp);
+    mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
+    lget(hadj_base);
+    mem(W_LOAD, 2, hadj_off);
+    op(W_NE);
+    op(W_OR);
+}
+
 // The function's chain stub, after $chain (the registers stored, the
 // guest address in L_NPC): go there through another chunk -- of this
 // region or any other of the mode (g_rdirect) -- by looking its block up in
@@ -497,13 +523,14 @@ static void emit_chain_stub(void) {
     op(W_BR_IF);
     uleb(0);
     lget(L_T2);
+    mem(W_LOAD, 2, U.chunk_maps); // its maps (allocated: it has a function)
     lget(L_T0);
     iconst(MEM_PAGE_SHIFT);
     op(W_SHR_U);
     iconst(2);
     op(W_SHL);
     op(W_ADD);
-    mem(W_LOAD, 2, U.chunk_maps);
+    mem(W_LOAD, 2, 0);
     ltee(L_EA); // its map of the page
     op(W_EQZ);
     op(W_BR_IF);
@@ -522,29 +549,7 @@ static void emit_chain_stub(void) {
     op(W_BR_IF);
     uleb(0);
     if (U.it) {
-        lget(L_NPC);
-        iconst(MEM_PAGE_SHIFT);
-        op(W_SHR_U);
-        iconst(PPC_FTLB_SIZE - 1);
-        op(W_AND);
-        iconst(sizeof(ppc_ftlb_entry_t));
-        op(W_MUL);
-        iconst(addr_of(g_ppc_ftlb));
-        op(W_ADD);
-        ltee(L_T2);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
-        lget(L_NPC);
-        iconst(~(uint32_t)MEM_PAGE_MASK);
-        op(W_AND);
-        iconst((U.pr ? 2u : 0u) | 1u);
-        op(W_OR);
-        op(W_NE);
-        lget(L_T2);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
-        lget(L_T1);
-        mem(W_LOAD, 2, U.slot_hadj);
-        op(W_NE);
-        op(W_OR);
+        emit_ftlb_mismatch(L_T2, L_T1, U.slot_hadj); // the slot's mapping
         op(W_BR_IF);
         uleb(0);
     }
@@ -669,30 +674,7 @@ static void emit_goto_npc(void) {
         op(W_IF);
         put(BT_VOID);
         g_depth++;
-        // the fetch TLB entry for the target page
-        lget(L_NPC);
-        iconst(MEM_PAGE_SHIFT);
-        op(W_SHR_U);
-        iconst(PPC_FTLB_SIZE - 1);
-        op(W_AND);
-        iconst(sizeof(ppc_ftlb_entry_t));
-        op(W_MUL);
-        iconst(addr_of(g_ppc_ftlb));
-        op(W_ADD);
-        ltee(L_T3);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, tag));
-        lget(L_NPC);
-        iconst(~(uint32_t)MEM_PAGE_MASK);
-        op(W_AND);
-        iconst((U.pr ? 2u : 0u) | 1u);
-        op(W_OR);
-        op(W_NE);
-        lget(L_T3);
-        mem(W_LOAD, 2, offsetof(ppc_ftlb_entry_t, host_adjust));
-        lget(L_T1);
-        mem(W_LOAD, 2, offsetof(jt_ref_t, host_adjust));
-        op(W_NE);
-        op(W_OR);
+        emit_ftlb_mismatch(L_T3, L_T1, offsetof(jt_ref_t, host_adjust)); // the ref's mapping
         op(W_BR_IF);
         uleb(1); // $miss, past this if
         op(W_END);
@@ -1873,12 +1855,10 @@ static void emit_add_carry(uint32_t a_local, uint32_t b_local, uint32_t cin, uin
     op(W_EXTEND_U);
     op(W_I64_ADD);
     if (cin) {
-        put(0x42); // i64.const
-        sleb((int32_t)cin);
+        i64const((uint64_t)(int64_t)(int32_t)cin);
         op(W_I64_ADD);
     }
-    put(0x42);
-    sleb(32);
+    i64const(32);
     op(W_I64_SHR_U);
     op(W_WRAP);
 }
@@ -2782,8 +2762,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lget(RD(src));
             op(kind == XK_MULHW ? W_EXTEND_S : W_EXTEND_U);
             op(W_I64_MUL);
-            put(0x42); // i64.const
-            sleb(32);
+            i64const(32);
             op(W_I64_SHR_U);
             op(W_WRAP);
             break;
@@ -2994,8 +2973,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
                 lget(L_T2);
                 op(W_EXTEND_U);
                 op(W_I64_ADD);
-                put(0x42);
-                sleb(32);
+                i64const(32);
                 op(W_I64_SHR_U);
                 op(W_WRAP);
                 emit_set_ca();
@@ -3282,23 +3260,18 @@ typedef struct jt_block {
 
 static jt_block_t *g_blocks;
 static uint32_t g_blocks_cap;
-static pd_entry_t *g_ents; // classified entries, per unit word
-static uint16_t *g_ids;
-static uint32_t g_ents_cap;
 
 // Translate the unit in U into a module in g_buf.  Returns the number of
 // blocks (0: nothing translatable; no module).
 static uint32_t translate(void) {
     // Classify every leader-reachable word, find the blocks
     uint32_t words = U.n * JIT_PAGE_INSNS;
-    if (words > g_ents_cap) {
-        g_ents_cap = words;
-        g_ents = realloc(g_ents, words * sizeof *g_ents);
-        g_ids = realloc(g_ids, words * sizeof *g_ids);
-    }
     if (words + 1 > g_blocks_cap) {
+        jt_block_t *nbl = realloc(g_blocks, (words + 1) * sizeof *g_blocks);
+        if (!nbl)
+            return 0; // out of memory: nothing translated
+        g_blocks = nbl;
         g_blocks_cap = words + 1;
-        g_blocks = realloc(g_blocks, g_blocks_cap * sizeof *g_blocks);
     }
     uint32_t nb = 0;
     g_nsegs = 0;
@@ -3315,27 +3288,20 @@ static uint32_t translate(void) {
         if (!own)
             continue;
         for (uint32_t i = 0; i < JIT_PAGE_INSNS; i++) {
-            uint32_t x = k * JIT_PAGE_INSNS + i;
-            g_ids[x] = pg->ids[i];
-            g_ents[x] = pg->ents[i];
-        }
-        for (uint32_t i = 0; i < JIT_PAGE_INSNS; i++) {
             if (pg->leader[i] != 1)
                 continue; // (2: a leader of another chunk: a block stops there, none starts)
-            uint32_t x0 = k * JIT_PAGE_INSNS + i;
-            if (!translatable(g_ids[x0], pg->words[i], pg->lpage + 4 * i))
+            if (!translatable(pg->ids[i], pg->words[i], pg->lpage + 4 * i))
                 continue; // the predecoded loop runs it: no block
             if (nb >= NONE16)
                 break;
             uint32_t n = 0, nbr = 0;
             for (uint32_t j = i; j < JIT_PAGE_INSNS; j++) {
-                uint32_t x = k * JIT_PAGE_INSNS + j;
                 if (j > i && pg->leader[j])
                     break;
-                if (!translatable(g_ids[x], pg->words[j], pg->lpage + 4 * j))
+                if (!translatable(pg->ids[j], pg->words[j], pg->lpage + 4 * j))
                     break;
                 n++;
-                if (is_branch_id(g_ids[x])) {
+                if (is_branch_id(pg->ids[j])) {
                     nbr++;
                     break;
                 }
@@ -3344,8 +3310,12 @@ static uint32_t translate(void) {
             for (uint32_t j = i; j < i + n; j++)
                 pg->cov[j] = (uint16_t)nb;
             if (g_nsegs + JIT_INL_SEGS + 1 > g_segs_cap) {
-                g_segs_cap = g_segs_cap ? 2 * g_segs_cap : 4096;
-                g_segs = realloc(g_segs, g_segs_cap * sizeof *g_segs);
+                uint32_t cap = g_segs_cap ? 2 * g_segs_cap : 4096;
+                jt_seg_t *ns = realloc(g_segs, cap * sizeof *g_segs);
+                if (!ns)
+                    return 0; // out of memory: nothing translated
+                g_segs = ns;
+                g_segs_cap = cap;
             }
             uint32_t seg0 = g_nsegs, nseg = 1;
             g_segs[g_nsegs++] = (jt_seg_t){(uint16_t)k, (uint16_t)i, (uint16_t)n};
@@ -3874,8 +3844,11 @@ typedef struct jit_chunk {
     uint32_t fn_dead; // the function while the chunk is dead (fn 0): revalidated or released later
     bool guarded; // translated with per-block valid-flag tests: it was invalidated before
     bool dead; // a code write hit it since its translation and its blocks carry no tests: not entered
-    jt_ref_t refs[JIT_REGION_PAGES]; // read by the function: its maps of the member pages
-    uint16_t *maps[JIT_REGION_PAGES]; // per member page: block per leader word (NONE16)
+    // Allocated when the chunk is first translated (JIT_REGION_PAGES entries
+    // each) and freed with the region: a region holds 255 chunks and a
+    // typical one uses a handful, so inline arrays cost 0.8 MB per region.
+    jt_ref_t *refs; // read by the function: its maps of the member pages
+    uint16_t **maps; // per member page: block per leader word (NONE16)
     uint8_t *bvalid; // per block, 1 = valid
     uint32_t bcap; // bvalid's size
     uint32_t nb; // blocks
@@ -3906,14 +3879,10 @@ typedef struct jit_region {
 // jit.inline: the chunk being translated holds a copy of word `i` of the
 // unit's page `u`
 static void jit_note_dep(uint32_t u, uint32_t i) {
-    for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
-        if (U.slot[k] == (int16_t)u) {
-            jit_slot_t *s = U.R->slot[k];
-            s->copied[i >> 3] |= (uint8_t)(1u << (i & 7));
-            s->deps[U.ci >> 3] |= (uint8_t)(1u << (U.ci & 7));
-            s->has_deps = true;
-            return;
-        }
+    jit_slot_t *s = U.R->slot[U.slot_page[u]]; // (unit page -> region page: compile_region's inverse table)
+    s->copied[i >> 3] |= (uint8_t)(1u << (i & 7));
+    s->deps[U.ci >> 3] |= (uint8_t)(1u << (U.ci & 7));
+    s->has_deps = true;
 }
 
 // Stop the chunks that hold copies of the page's words: they are generated
@@ -4017,8 +3986,12 @@ static void release_fn(uint32_t fn) {
         return;
     jit_release_slot(fn);
     if (g_nfree == g_free_cap) {
-        g_free_cap = g_free_cap ? 2 * g_free_cap : 64;
-        g_free_slots = realloc(g_free_slots, g_free_cap * sizeof *g_free_slots);
+        uint32_t cap = g_free_cap ? 2 * g_free_cap : 64;
+        uint32_t *nf = realloc(g_free_slots, cap * sizeof *g_free_slots);
+        if (!nf)
+            return; // out of memory: the slot is not reused
+        g_free_slots = nf;
+        g_free_cap = cap;
     }
     g_free_slots[g_nfree++] = fn;
 }
@@ -4027,20 +4000,35 @@ static uint32_t host_hash(const uint8_t *host) {
     return (uint32_t)(((uintptr_t)host >> MEM_PAGE_SHIFT) * 2654435761u) % JIT_HOST_HASH;
 }
 
+// A chunk with no code: both functions released, nothing pending, no
+// blocks, no signature (translated afresh next time), no refs
+static void chunk_clear(jit_chunk_t *ch) {
+    release_fn(ch->fn);
+    release_fn(ch->fn_dead);
+    ch->fn = ch->fn_dead = 0;
+    ch->guarded = ch->dead = false;
+    ch->pending = 0;
+    ch->nb = 0;
+    ch->sig = 0;
+    ch->empty = false;
+    if (ch->refs)
+        memset(ch->refs, 0, JIT_REGION_PAGES * sizeof *ch->refs);
+}
+
+// A chunk's refs and maps arrays, allocated on first use; false when out
+// of memory
+static bool chunk_tables(jit_chunk_t *ch) {
+    if (!ch->refs)
+        ch->refs = calloc(JIT_REGION_PAGES, sizeof *ch->refs);
+    if (!ch->maps)
+        ch->maps = calloc(JIT_REGION_PAGES, sizeof *ch->maps);
+    return ch->refs && ch->maps;
+}
+
 // Drop a region's functions (its members stay)
 static void region_drop_code(jit_region_t *R) {
-    for (uint32_t c = 0; c < R->nchunks; c++) {
-        jit_chunk_t *ch = &R->chunk[c];
-        release_fn(ch->fn);
-        release_fn(ch->fn_dead);
-        ch->fn = ch->fn_dead = 0;
-        ch->guarded = ch->dead = false;
-        ch->pending = 0;
-        ch->nb = 0;
-        ch->sig = 0;
-        ch->empty = false;
-        memset(ch->refs, 0, sizeof ch->refs);
-    }
+    for (uint32_t c = 0; c < R->nchunks; c++)
+        chunk_clear(&R->chunk[c]);
     R->nchunks = 0;
     for (uint32_t k = 0; k < JIT_REGION_PAGES; k++) {
         jit_slot_t *s = R->slot[k];
@@ -4073,9 +4061,13 @@ void ppc_jit_reset(void) {
             jit_region_t *nx = r->next;
             region_drop_code(r);
             for (uint32_t c = 0; c < JIT_MAX_CHUNKS; c++) {
-                for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
-                    free(r->chunk[c].maps[k]);
-                free(r->chunk[c].bvalid);
+                jit_chunk_t *ch = &r->chunk[c];
+                if (ch->maps) // (only the chunks ever translated have them)
+                    for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
+                        free(ch->maps[k]);
+                free(ch->maps);
+                free(ch->refs);
+                free(ch->bvalid);
             }
             for (uint32_t k = 0; k < JIT_REGION_PAGES; k++)
                 if (r->slot[k]) {
@@ -4097,8 +4089,24 @@ void ppc_jit_reset(void) {
     g_decodegen = g_ppc_decode_gen;
 }
 
+// The region key of a pc in the fetch mode of msr: logical megabyte |
+// MSR[IT] << 1 | MSR[PR]
+static uint32_t jit_region_key(uint32_t pc, uint32_t msr) {
+    return (pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((msr & PPC_MSR_IT) ? 2u : 0u) |
+           ((msr & PPC_MSR_PR) ? 1u : 0u);
+}
+// The region hash and the lookup cache's slot: both mix in the mode bits,
+// so a megabyte's supervisor-real and user-translated regions (the
+// kernel's megabyte 0, every exception entry) do not evict each other
+static uint32_t jit_region_hash(uint32_t key) {
+    return ((key >> JIT_REGION_SHIFT) * 31u + (key & 3u) * 7u) % JIT_HASH;
+}
+static uint32_t jit_rcache_slot(uint32_t key) {
+    return ((key >> JIT_REGION_SHIFT) ^ ((key & 3u) << 4)) & (JIT_RCACHE - 1);
+}
+
 static jit_region_t *region_find(uint32_t key) {
-    uint32_t h = (key >> JIT_REGION_SHIFT) * 31u % JIT_HASH;
+    uint32_t h = jit_region_hash(key);
     for (jit_region_t *r = g_regions[h]; r; r = r->next)
         if (r->key == key)
             return r;
@@ -4108,10 +4116,10 @@ static jit_region_t *region_get(uint32_t key) {
     jit_region_t *r = region_find(key);
     if (r)
         return r;
-    uint32_t h = (key >> JIT_REGION_SHIFT) * 31u % JIT_HASH;
     r = calloc(1, sizeof *r);
     if (!r)
         return NULL;
+    uint32_t h = jit_region_hash(key);
     r->key = key;
     r->next = g_regions[h];
     g_regions[h] = r;
@@ -4201,15 +4209,37 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     g_regen = g_regen_new = 0;
     static jt_page_t pages[JIT_REGION_PAGES];
     static uint32_t slot_page[JIT_REGION_PAGES]; // unit index -> region page
-    static uint8_t leader[JIT_REGION_PAGES][JIT_PAGE_INSNS];
-    static uint8_t reached[JIT_REGION_PAGES][JIT_PAGE_INSNS];
+    // The work arrays (3.6 MB together) are allocated at the first compile,
+    // not carried in the module's data segment from start-up
+#define JIT_STACK_N (2u * JIT_REGION_PAGES * JIT_PAGE_INSNS)
+    static uint8_t(*leader)[JIT_PAGE_INSNS], (*reached)[JIT_PAGE_INSNS];
     // A word the walk stopped at without reaching it (rewritten, or never
     // decoded): expanded once, or every branch into a run of them would walk
     // the whole run again (quadratic: 227 M pushes, seconds, on Quake III)
-    static uint8_t walked[JIT_REGION_PAGES][JIT_PAGE_INSNS];
-    static uint8_t cleader[JIT_REGION_PAGES][JIT_PAGE_INSNS]; // one chunk's leaders
-    static uint16_t ccov[JIT_REGION_PAGES][JIT_PAGE_INSNS]; // one chunk's coverage
-    static uint32_t stack[2 * JIT_REGION_PAGES * JIT_PAGE_INSNS];
+    static uint8_t(*walked)[JIT_PAGE_INSNS];
+    static uint8_t(*cleader)[JIT_PAGE_INSNS]; // one chunk's leaders
+    static uint16_t(*ccov)[JIT_PAGE_INSNS]; // one chunk's coverage
+    static uint32_t *stack;
+    if (!stack) {
+        leader = malloc(JIT_REGION_PAGES * sizeof *leader);
+        reached = malloc(JIT_REGION_PAGES * sizeof *reached);
+        walked = malloc(JIT_REGION_PAGES * sizeof *walked);
+        cleader = malloc(JIT_REGION_PAGES * sizeof *cleader);
+        ccov = malloc(JIT_REGION_PAGES * sizeof *ccov);
+        stack = malloc(JIT_STACK_N * sizeof *stack);
+        if (!leader || !reached || !walked || !cleader || !ccov || !stack) {
+            free(leader);
+            free(reached);
+            free(walked);
+            free(cleader);
+            free(ccov);
+            free(stack);
+            leader = reached = walked = cleader = NULL;
+            ccov = NULL;
+            stack = NULL;
+            return; // out of memory: no translation
+        }
+    }
     static const pd_entry_t *ran[JIT_REGION_PAGES]; // per unit page: the predecoded entries, or NULL
     double t0 = emscripten_get_now();
     uint32_t lbase = R->key & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1);
@@ -4302,7 +4332,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     do {                                                                                                               \
         uint32_t a_ = (addr_), o_ = a_ - lbase;                                                                        \
         if (!(a_ & 3) && o_ < (JIT_REGION_PAGES << MEM_PAGE_SHIFT) && U.slot[o_ >> MEM_PAGE_SHIFT] >= 0 &&             \
-            sp < sizeof stack / sizeof stack[0]) {                                                                     \
+            sp < JIT_STACK_N) {                                                                                        \
             uint32_t s_ = (uint32_t)U.slot[o_ >> MEM_PAGE_SHIFT], i_ = (o_ & MEM_PAGE_MASK) >> 2;                      \
             leader[s_][i_] = 1;                                                                                        \
             if (!reached[s_][i_] && !walked[s_][i_])                                                                   \
@@ -4456,6 +4486,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     U.slot_owner = offsetof(jit_slot_t, owner);
     U.slot_hadj = offsetof(jit_slot_t, host_adjust);
     U.pages = pages;
+    U.slot_page = slot_page;
     U.n = n;
     uint32_t nchunks = 0;
     for (uint32_t ci = 0; ci < JIT_MAX_CHUNKS; ci++)
@@ -4499,20 +4530,17 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
 #undef MIX
 #undef MIXW
     R->ncompiles++;
+    // Every member page gets the tier's code-page mark before any chunk is
+    // installed (the words were read above, in this same call), so stores
+    // reach the tier even when a chunk below fails to allocate
+    for (uint32_t u = 0; u < n; u++)
+        memory_code_page_mark_owner(R->slot[slot_page[u]]->host, MEM_CODE_JIT);
     for (uint32_t ci = 0; ci < nchunks; ci++) {
         jit_chunk_t *ch = &R->chunk[ci];
         uint64_t sig = sigs[ci];
         uint32_t words = nwords[ci];
         if (!used[ci]) { // no pages any more
-            release_fn(ch->fn);
-            release_fn(ch->fn_dead);
-            ch->fn = ch->fn_dead = 0;
-            ch->guarded = ch->dead = false;
-            ch->pending = 0;
-            ch->empty = false;
-            ch->nb = 0;
-            ch->sig = 0;
-            memset(ch->refs, 0, sizeof ch->refs);
+            chunk_clear(ch);
             continue;
         }
         // Only new leaders inside it (new code branching into the middle of
@@ -4562,7 +4590,12 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         ch->dead = ch->dep_killed = false;
         ch->nb = 0;
         ch->sig = sig;
-        memset(ch->refs, 0, sizeof ch->refs);
+        if (!chunk_tables(ch)) {
+            ch->sig = 0; // (translated again next time)
+            break; // out of memory
+        }
+        memset(ch->refs, 0, JIT_REGION_PAGES * sizeof *ch->refs);
+        bool oom = false;
         for (uint32_t u = 0; u < n; u++) {
             uint32_t k = slot_page[u];
             jit_slot_t *s = R->slot[k];
@@ -4577,20 +4610,26 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
                 }
             if (own && !ch->maps[k])
                 ch->maps[k] = malloc(JIT_PAGE_INSNS * sizeof(uint16_t));
-            if (own && !ch->maps[k])
-                return;
+            if (own && !ch->maps[k]) {
+                oom = true;
+                break;
+            }
             pages[u] = (jt_page_t){s->lpage,   s->words,       cleader[u], own ? ch->maps[k] : NULL,
                                    ccov[u],    s->host_adjust, s->ids,     s->ents,
                                    reached[u], s->owner,       s->churny};
         }
-        if (words + 1 > ch->bcap) { // at most one block per word
+        if (!oom && words + 1 > ch->bcap) { // at most one block per word
             free(ch->bvalid);
             ch->bcap = words + 1;
             ch->bvalid = malloc(ch->bcap);
             if (!ch->bvalid) {
                 ch->bcap = 0;
-                return;
+                oom = true;
             }
+        }
+        if (oom) { // out of memory: the chunk stays empty-handed, translated again next time
+            ch->sig = 0;
+            break;
         }
         memset(ch->bvalid, 1, words + 1);
         U.refs = ch->refs;
@@ -4658,8 +4697,6 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
             ch->refs[k].host_adjust = R->slot[k]->host_adjust;
         }
     }
-    for (uint32_t u = 0; u < n; u++)
-        memory_code_page_mark_owner(R->slot[slot_page[u]]->host, MEM_CODE_JIT);
     g_prof[3] += emscripten_get_now() - tp;
     if (g_trace == 6)
         printf("jit:   -> %u chunks regenerated (%u new), %llu bytes\n", g_regen, g_regen_new,
@@ -4706,7 +4743,7 @@ static bool region_entry(jit_region_t *R, jit_slot_t *s, uint32_t k, uint32_t id
     if (c == NONE8 || c >= R->nchunks)
         return false;
     jit_chunk_t *ch = &R->chunk[c];
-    if (!ch->fn || !ch->maps[k])
+    if (!ch->fn || !ch->maps || !ch->maps[k])
         return false;
     uint16_t b = ch->maps[k][idx];
     if (b == NONE16 || !ch->bvalid[b])
@@ -4741,9 +4778,7 @@ static void exit_hist_add(uint32_t pc, bool deopt, uint32_t ea) {
 }
 // The EA of a D-form access at p->pc (the deopt histogram)
 static uint32_t deopt_ea(ppc_t *p) {
-    uint32_t key = (p->pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((p->msr & PPC_MSR_IT) ? 2u : 0u) |
-                   ((p->msr & PPC_MSR_PR) ? 1u : 0u);
-    jit_region_t *R = region_get(key);
+    jit_region_t *R = region_find(jit_region_key(p->pc, p->msr)); // (a diagnostic creates no region)
     jit_slot_t *s = R ? R->slot[(p->pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
     if (!s)
         return 0;
@@ -4758,9 +4793,7 @@ static void exit_kind(ppc_t *p, jit_region_t *R, jit_chunk_t *ch) {
         g_xh_kind[0]++;
         return;
     }
-    uint32_t key = (p->pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((p->msr & PPC_MSR_IT) ? 2u : 0u) |
-                   ((p->msr & PPC_MSR_PR) ? 1u : 0u);
-    jit_region_t *T = region_find(key);
+    jit_region_t *T = region_find(jit_region_key(p->pc, p->msr));
     jit_slot_t *s = T ? T->slot[(p->pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
     uint8_t o = s ? s->owner[(p->pc & MEM_PAGE_MASK) >> 2] : NONE8;
     if (!s || o == NONE8)
@@ -4789,9 +4822,7 @@ static void exit_hist_dump(ppc_t *p) {
     uint32_t msr = p->msr;
     for (uint32_t j = 0; j < 40 && g_xh[j].n; j++) {
         uint32_t pc = g_xh[j].pc;
-        uint32_t key = (pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((msr & PPC_MSR_IT) ? 2u : 0u) |
-                       ((msr & PPC_MSR_PR) ? 1u : 0u);
-        jit_region_t *R = region_get(key);
+        jit_region_t *R = region_find(jit_region_key(pc, msr)); // (a diagnostic creates no region)
         jit_slot_t *s = R ? R->slot[(pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1)] : NULL;
         const char *why = "no member";
         uint32_t w = 0;
@@ -4900,14 +4931,13 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         g_model = (uint32_t)p->cpu_model;
     }
     uint32_t pc = p->pc;
-    uint32_t key = (pc & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1)) | ((msr & PPC_MSR_IT) ? 2u : 0u) |
-                   ((msr & PPC_MSR_PR) ? 1u : 0u);
-    jit_region_t *R = g_rcache[(key >> JIT_REGION_SHIFT) & (JIT_RCACHE - 1)];
+    uint32_t key = jit_region_key(pc, msr);
+    jit_region_t *R = g_rcache[jit_rcache_slot(key)];
     if (!R || R->key != key) {
         R = region_get(key);
         if (!R)
             return false;
-        g_rcache[(key >> JIT_REGION_SHIFT) & (JIT_RCACHE - 1)] = R;
+        g_rcache[jit_rcache_slot(key)] = R;
     }
     uint32_t k = (pc >> MEM_PAGE_SHIFT) & (JIT_REGION_PAGES - 1);
     uint32_t idx = (pc & MEM_PAGE_MASK) >> 2;
