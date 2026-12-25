@@ -98,8 +98,6 @@ bool afp_meta_is_hidden(const char *name) {
     size_t n = strlen(name);
     if (n >= 2 && name[0] == '.' && name[1] == '_')
         return true;
-    if (path_has_suffix(name, ".rsrc"))
-        return true;
     if (strcmp(name, AFP_CONTROL_DIR) == 0)
         return true;
     return false;

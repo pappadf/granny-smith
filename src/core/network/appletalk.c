@@ -152,7 +152,21 @@ struct atp_request_handle {
     void *cb_ctx;
     uint32_t span, parent; // the transaction's log span and what it runs inside
     bool one_way; // no response comes (a tickle): its span ends with its frame
+    // Responses are handed up in sequence order: next_seq is the lowest
+    // requested sequence number not yet delivered, held_mask the packets
+    // that arrived ahead of it (their bytes wait in the connection's
+    // atp_held table, indexed like atp_requests).
+    uint8_t next_seq;
+    uint8_t held_mask;
 };
+
+// A response packet that arrived ahead of a lower-numbered one it follows
+typedef struct {
+    bool eom, sts;
+    uint8_t user[4];
+    int len;
+    uint8_t data[ATP_MAX_ATP_PAYLOAD];
+} atp_held_packet_t;
 
 typedef struct {
     bool valid;
@@ -298,6 +312,7 @@ struct atalk_conn {
 
     // ATP
     atp_request_handle_t atp_requests[ATP_MAX_OUTGOING];
+    atp_held_packet_t atp_held[ATP_MAX_OUTGOING][ATP_MAX_RESPONSE_FRAGMENTS];
     atp_xo_entry_t xo_entries[ATP_MAX_XO_CACHE];
     uint32_t next_tid; // atalk_id_alloc cursor
     // Per-request retry and per-transaction XO release; many can be pending at
@@ -3340,6 +3355,62 @@ static atp_request_handle_t *atp_match_request(atalk_conn_t *c, const ddp_header
     return NULL;
 }
 
+// The lowest requested sequence number at or after `seq` (8 when none)
+static uint8_t atp_requested_from(const atp_request_handle_t *req, uint8_t seq) {
+    while (seq < ATP_MAX_RESPONSE_FRAGMENTS && !(req->initial_bitmap & (1u << seq)))
+        seq++;
+    return seq;
+}
+
+static void atp_hand_up(atp_request_handle_t *req, uint8_t seq, bool eom, bool sts, const uint8_t user[4],
+                        const uint8_t *data, int len) {
+    if (!req->callbacks.on_response)
+        return;
+    atp_response_fragment_t fragment = {.seq = seq,
+                                        .duplicate = false,
+                                        .eom = eom,
+                                        .sts = sts,
+                                        .bitmap_remaining = req->pending_bitmap,
+                                        .data = data,
+                                        .data_len = len};
+    memcpy(fragment.user, user, sizeof(fragment.user));
+    req->callbacks.on_response(&fragment, req->cb_ctx);
+}
+
+// Hand a new response packet to the layer above in sequence order.  ATP
+// retransmits by bitmap, so a lost packet arrives after its successors
+// (Inside AppleTalk ch. 9); the layers above append what they are given, so
+// a packet ahead of a missing one is held until the gap is filled.
+static void atp_deliver_response(atalk_conn_t *c, atp_request_handle_t *req, uint8_t seq, const atp_packet_t *atp) {
+    size_t index = (size_t)(req - c->atp_requests);
+    bool eom = (atp->ctl & ATP_CONTROL_EOM) != 0;
+    bool sts = (atp->ctl & ATP_CONTROL_STS) != 0;
+    req->next_seq = atp_requested_from(req, req->next_seq);
+    if (seq != req->next_seq) {
+        atp_held_packet_t *h = &c->atp_held[index][seq];
+        int len = atp->data_len < 0 ? 0 : atp->data_len;
+        if (len > ATP_MAX_ATP_PAYLOAD)
+            len = ATP_MAX_ATP_PAYLOAD;
+        h->eom = eom;
+        h->sts = sts;
+        memcpy(h->user, atp->user, sizeof(h->user));
+        h->len = len;
+        if (len > 0)
+            memcpy(h->data, atp->data, (size_t)len);
+        req->held_mask |= (uint8_t)(1u << seq);
+        return;
+    }
+    atp_hand_up(req, seq, eom, sts, atp->user, atp->data, atp->data_len);
+    req->next_seq = atp_requested_from(req, (uint8_t)(seq + 1));
+    while (req->in_use && req->next_seq < ATP_MAX_RESPONSE_FRAGMENTS && (req->held_mask & (1u << req->next_seq))) {
+        uint8_t s = req->next_seq;
+        req->held_mask &= (uint8_t) ~(1u << s);
+        const atp_held_packet_t *h = &c->atp_held[index][s];
+        atp_hand_up(req, s, h->eom, h->sts, h->user, h->data, h->len);
+        req->next_seq = atp_requested_from(req, (uint8_t)(s + 1));
+    }
+}
+
 static void atp_handle_response(atalk_conn_t *c, const ddp_header_t *ddp, const atp_packet_t *atp) {
     atp_request_handle_t *req = atp_match_request(c, ddp, atp);
     if (!req) {
@@ -3355,22 +3426,16 @@ static void atp_handle_response(atalk_conn_t *c, const ddp_header_t *ddp, const 
             uint8_t higher = (uint8_t)(mask - 1u);
             req->pending_bitmap &= higher;
         }
-        if (req->callbacks.on_response) {
-            atp_response_fragment_t fragment = {.seq = seq,
-                                                .duplicate = false,
-                                                .eom = (atp->ctl & ATP_CONTROL_EOM) != 0,
-                                                .sts = (atp->ctl & ATP_CONTROL_STS) != 0,
-                                                .bitmap_remaining = req->pending_bitmap,
-                                                .data = atp->data,
-                                                .data_len = atp->data_len};
-            memcpy(fragment.user, atp->user, sizeof(fragment.user));
-            req->callbacks.on_response(&fragment, req->cb_ctx);
-        }
+        atp_deliver_response(c, req, seq, atp);
+        if (!req->in_use)
+            return; // the layer above ended the request from its callback
     }
-    if (atp->ctl & ATP_CONTROL_STS) {
+    // STS asks for the outstanding packets again at once (Inside AppleTalk
+    // ch. 9); the completion test below still applies, so an STS on the
+    // last missing packet completes the request (atp_retry_request does
+    // nothing when nothing is pending).
+    if (atp->ctl & ATP_CONTROL_STS)
         atp_retry_request(c, req, false);
-        return;
-    }
     if (req->pending_bitmap == 0) {
         atp_send_trel(c, req);
         atp_request_complete(c, req, ATP_REQUEST_RESULT_OK);
