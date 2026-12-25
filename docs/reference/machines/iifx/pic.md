@@ -56,8 +56,9 @@ per-machine descriptor block (descriptor slot `$48` = `$50F1A000`) [5].
 
 The registers are **byte-wide**, decoded by their byte offset within the window. The boot ROM
 accesses them exclusively with byte operations at the listed offsets [5]. Adjacent windows
-`$50F1C000` and `$50F1E000` belong to the BIU30/"OSS-extension" hardware and the optional RPU,
-not to the interrupt controller.
+`$50F1C000` (an OSS-extension serial shift register exercised by POST) and `$50F1E000` (the
+optional RPU) are not the interrupt controller; the BIU30's configuration window is `$50F18000`
+([iifx.md](iifx.md) §3.2).
 
 ### 2.2 Register summary
 
@@ -68,7 +69,7 @@ not to the interrupt controller.
 | `$201`       | (unknown)                   | ?      | ?         | Unestablished; see §6                                 |
 | `$202`       | pending, sources 8–15       | R/W1C  | 0 (*inf.*) | Pending bitmap, high byte; word read with `$203`      |
 | `$203`       | pending, sources 0–7        | R/W1C  | 0 (*inf.*) | Pending bitmap, low byte                              |
-| `$204`       | ROM control (`ROM_CTRL`)    | R/W    | unknown   | 5 bits; boot ROM writes `$0D` here; see §2.3          |
+| `$204`       | ROM control and power-off   | R/W    | unknown   | bits 0–4 read/write (boot ROM writes `$0D`); bit 7 write-only power-off strobe; see §2.5 |
 | `$205`       | counter control             | R/W    | unknown   | 2 bits; stops/starts the free-running counter         |
 | `$206`       | input status                | R      | ?         | Unestablished; candidate /SNDEXT bit; see §6          |
 | `$207`       | 60.15 Hz acknowledge        | R/W    | —         | Writing (any value) clears source 10's pending bit   |
@@ -124,7 +125,9 @@ control of the system software" to generate the processor interrupts [1] p. 393.
 
 ### 2.5 ROM control and counter (`$204`–`$205`, `$208`–`20F`)
 
-`$204` is a 5-bit control register (POST round-trips values 0…`$1F` with mask `$1F` [5]). The
+`$204` holds five read/write bits, 0–4 (POST round-trips values 0…`$1F` with mask `$1F` [5]),
+plus a write-only **power-off strobe in bit 7**: setting it asserts /POWEROFF, which is how
+software shuts an IIfx down (§3.7) [5]. The
 boot ROM writes `$0D` to it very early in POST, gated on the descriptor's "OSS present" bit [5].
 Bit 3 is exercised by the ROM's FMC self-test and interacts with the Fast Memory Controller's
 ROM-path behaviour; its exact function is not established from available material (§6).
@@ -280,8 +283,8 @@ Two requestors reach level 7, which the 68030 cannot mask:
 
 When the user chooses Shut Down, the software causes the OSS to assert the /POWEROFF signal;
 the power supply switches off within 2 ms of the assertion [1] pp. 119, 256. Apple states only
-that this is "a control register in the OSS" [1] p. 119; its offset is not established from
-the available material (§6).
+that this is "a control register in the OSS" [1] p. 119; it is bit 7 of `$204`, set by the
+ROM's shutdown path (§2.5) [5].
 
 ### 3.8 Non-interrupt functions of the OSS
 
@@ -444,9 +447,7 @@ priority assignment is not documented in the available material (§6).
 3. **Sources 12, 13 and 15.** The ROM programs levels for sources 12 and 13, but nothing in
    the available material names their wiring. Whether a 16th source (level register at `$00F`)
    exists — implied by "any one of 16 possible interrupts" [2] p. 14–15 — is unknown.
-4. **The shutdown register.** /POWEROFF is attested [1] pp. 119, 256, but its offset and trigger
-   value are not established; one reconstruction places a power-off register at `$201`, another
-   does not model one at all.
+4. *(Closed.)* **The shutdown register** is bit 7 of `$204` (§2.5).
 5. **`$204` semantics.** Five bits, boot-written `$0D`, with bit 3 involved in the ROM's FMC
    self-test — the exact function of every bit is unknown.
 6. **The free-running counter.** The register block at `$208`–`$20F` and the run/stop bit of

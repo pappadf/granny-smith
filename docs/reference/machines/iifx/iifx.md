@@ -330,10 +330,10 @@ Macintosh II map [1] p. 141. The coarse structure:
 | $5000 0000–$5FFF FFFF | on-board I/O, the whole 256 MB repeating with the IIfx's own mirror period (§3.2) [1] p. 141, [5] |
 | $6000 0000–$6FFF FFFF | processor-direct-slot "slow" space [3] p. 355; the speed-shift PAL runs the fast clock here [1] p. 61 |
 | $7000 0000–$7FFF FFFF | processor-direct-slot "fast" space [3] p. 355 |
-| $6000 0000–$FFFF FFFF | NuBus super slot space: a 32-bit address of the form $ssxx xxxx accesses super slot space for slot $s; slots $9–$E hold $1000 0000–$EFFF FFFF [1] p. 138 |
+| $6000 0000–$FFFF FFFF | NuBus super slot space: a 32-bit address of the form $ssxx xxxx accesses super slot space for slot $s; slots $9–$E hold $9000 0000–$EFFF FFFF [1] p. 138 |
 | $F100 0000–$F8FF FFFF | presently unused standard slot space [1] Table 3-10 p. 140 |
 | $F900 0000–$FEFF FFFF | standard slot space, slots $9–$E: $Fsxx xxxx [1] p. 138 |
-| $F000 0000–$F0FF FFFF | NuBus card to main logic board: RAM ($0000 0000–$3FFF FFFF), I/O ($F000 0000–$F070 FFFF → $5000 0000–$507F FFFF) and ROM ($F080 0000–$F0FF FFFF → $4080 0000–$40FF FFFF). A main-processor access here generates an immediate bus error and no NuBus transaction [1] Table 3-10 p. 140 |
+| $F000 0000–$F0FF FFFF | NuBus card to main logic board: RAM ($0000 0000–$3FFF FFFF), I/O ($F000 0000–$F07F FFFF → $5000 0000–$507F FFFF) and ROM ($F080 0000–$F0FF FFFF → $4080 0000–$40FF FFFF). A main-processor access here generates an immediate bus error and no NuBus transaction [1] Table 3-10 p. 140 |
 
 A 24-bit address of the form $sx xxxx, with s in $9–$E, translates to $Fs0x xxxx, so only
 the lower 1 MB of each card's standard slot space is addressable in 24-bit mode [1]
@@ -375,7 +375,7 @@ software:
 | $50F1 0000 | offset $10000 | 8 KB | ASC (Apple Sound Chip) [5]; byte-wide register set, FIFO longword-loadable [4] |
 | $50F1 2000 | offset $12000 | 8 KB | SWIM IOP host registers, incl. the SWIM/ISM bypass window at $50F1 2020 [5], [iop.md](iop.md) §2 |
 | $50F1 8000 | offset $18000 | 8 KB | NuBus bridge (BIU30) configuration window [5] |
-| $50F1 A000 | offset $1A000 | 8 KB | OSS interrupt controller [5] — [pic.md](pic.md) §2 |
+| $50F1 A000 | offset $1A000 | 8 KB | OSS interrupt controller [5] — [pic.md](pic.md) §2 (the page is named for Apple's "PIC" label but documents the OSS; Apple's PIC is the IOP chip, [iop.md](iop.md)) |
 | $50F1 C000 | offset $1C000 | 8 KB | OSS extension: a 16-bit serial shift register exercised by POST (§7.3) [5] |
 | $50F1 E000 | offset $1E000 | 8 KB | the optional RPU, when the parity feature is installed; the address is otherwise undecoded and every access bus-errors, which is how POST detects the parity option's absence (§7.3) [5], [iop.md](iop.md) §19 |
 | $50F2 4000 | offset $24000 | 16 KB | undecoded: accesses here reliably take a bus error, and the ROM's detect uses exactly this as its machine probe (§7.2) [5] |
@@ -604,11 +604,9 @@ the ADB connector pin 2 is the keyboard's secondary power switch [4].
 **Shutdown.** When the user chooses Shut Down, the computer first closes all files and
 finishes pending activity; when the software is ready it causes a control IC — VIA2 on
 the two-VIA machines, the OSS on the IIfx — to assert the /POWEROFF signal, and the
-power supply switches off within 2 ms [1] pp. 119, 245. On the IIfx the /POWEROFF bit
-lives in the OSS's VIA2-emulation bank (bit 2 of its Data register B equivalent,
-[2] Table 13.1 pp. 63–64); the F19 theory of operation describes the same flip-flop
-circuit while still naming its source "VIA2" [4] — the register is the emulation bank
-the OSS carries. The rear power switch generates a hard off that turns the machine off
+power supply switches off within 2 ms [1] pp. 119, 245. On the IIfx software asserts /POWEROFF by setting bit 7 of OSS register `$204`
+([pic.md](pic.md) §2.5) [5]; the F19 theory of operation describes the same flip-flop
+circuit while still naming its source "VIA2" [4]. The rear power switch generates a hard off that turns the machine off
 after 2 ms without going through software [4]. A sustained reset brings the OSS to a
 known state [1] p. 256.
 
