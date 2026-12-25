@@ -75,24 +75,12 @@ static uint64_t awacs_half_ns(const pdm_amic_t *a) {
     return (uint64_t)awacs_frames(a) * 1000000000ull / awacs_rate(a);
 }
 
-// Physical DMA window base: bytes [31:24]/[23:16] at $50F31000/1, low 18
-// bits ignored (256 KB alignment).
-static uint32_t awacs_window_base(const pdm_amic_t *a) {
-    return (((uint32_t)a->dma_base[0] << 24) | ((uint32_t)a->dma_base[1] << 16)) & 0xFFFC0000u;
-}
-
-// Physical RAM read through the identity page table — the window sits in
-// DRAM wherever the HMC mapped it (the fixed 7100/8100 bank windows are not
-// host-identity, so no raw RAM-offset shortcut).  Samples are 4-byte
-// aligned inside 8 KB-aligned regions, so a 16-bit read never crosses a
-// page.
+// Physical RAM read through the page table (pdm_dma_host_ptr).  Samples
+// are 4-byte aligned inside 8 KB-aligned regions, so a 16-bit read never
+// crosses a page.
 static uint16_t awacs_phys_read16(uint32_t phys) {
-    const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
-    uint8_t *host = pe ? pe->host_rd : NULL;
-    if (!host)
-        return 0;
-    host += phys & ((1u << MEM_PAGE_SHIFT) - 1u);
-    return RD_BE16(host);
+    const uint8_t *host = pdm_dma_host_ptr(phys, false);
+    return host ? RD_BE16(host) : 0;
 }
 
 // ============================================================
@@ -107,7 +95,7 @@ static void awacs_render_half(pdm_amic_t *a, uint32_t half) {
     if (!a->awacs->stage)
         return;
     uint32_t frames = awacs_frames(a);
-    uint32_t base = awacs_window_base(a) + (half ? AWACS_OUT_HALF1 : AWACS_OUT_HALF0);
+    uint32_t base = pdm_dma_window_base(a) + (half ? AWACS_OUT_HALF1 : AWACS_OUT_HALF0);
     // Speaker path (the headphone jack is never connected): register 4
     // attenuation + register 1 mute, via the shared codec law.
     bool mute;

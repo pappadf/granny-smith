@@ -393,6 +393,13 @@ void pdm_amic_write(pdm_amic_t *a, uint32_t offset, uint8_t value);
 // Recompute the ICR source levels and drive the 601 EXT line (level-
 // sensitive; called after every flag/enable write).
 void pdm_amic_recompute(pdm_amic_t *a);
+// The AMIC DMA window's physical base (256 KB aligned), shared by every
+// channel and the sound engine.
+uint32_t pdm_dma_window_base(const pdm_amic_t *a);
+// The host byte a bus master reaches at physical `phys`, through the page
+// table (the 7100/8100 fixed bank windows are not host-identity): NULL
+// where no host memory decodes it (device space, ROM on a write).
+uint8_t *pdm_dma_host_ptr(uint32_t phys, bool write);
 // External source lines into the ICR
 #define PDM_ICR_VIA1 0
 #define PDM_ICR_VIA2 1

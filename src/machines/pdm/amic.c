@@ -500,7 +500,7 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
         // register must hold the full PHYSICAL address, not the offset —
         // the ROM programs a non-zero window base ($05780000 at HWInit).
         if (value & DMA_RST)
-            a->floppy.addr = dma_window_base(a) + 0x15000u;
+            a->floppy.addr = pdm_dma_window_base(a) + 0x15000u;
         dma_ctrl_write(a, &a->floppy, value, 0);
         LOG(4, "floppy dma ctrl=$%02X addr=$%08X count=%u", a->floppy.ctrl, a->floppy.addr, a->floppy.count);
         return;
@@ -570,7 +570,7 @@ static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
 // not host-identity).  Shared by the SCSI pump and the floppy movers.
 // `write`: the side the transfer takes -- NULL for a page that cannot be
 // written (ROM), which the DMA then drops.
-static uint8_t *dma_host_ptr(uint32_t phys, bool write) {
+uint8_t *pdm_dma_host_ptr(uint32_t phys, bool write) {
     const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
     uint8_t *host = pe ? (write ? pe->host_wr : pe->host_rd) : NULL;
     return host ? host + (phys & ((1u << MEM_PAGE_SHIFT) - 1u)) : NULL;
@@ -631,7 +631,7 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
         bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
         int moved = 0;
         while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(a) && scsi_53c96_dreq(c96)) {
-            uint8_t *host = dma_host_ptr(ch->addr, !mem_to_scsi);
+            uint8_t *host = pdm_dma_host_ptr(ch->addr, !mem_to_scsi);
             if (!host)
                 break; // window points outside RAM (or at ROM): drop the request
             if (mem_to_scsi) {
@@ -701,10 +701,10 @@ static void pdm_scc_tx_complete(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
         return; // stopped (or already complete) since the event was armed
-    uint32_t ring = dma_window_base(a) + pdm_scc_ring[idx];
+    uint32_t ring = pdm_dma_window_base(a) + pdm_scc_ring[idx];
     uint16_t n = ch->count;
     for (uint16_t i = 0; i < n; i++) {
-        uint8_t *host = dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
+        uint8_t *host = pdm_dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
         scc_reg_write(a->core.scc, idx == 0 ? 0u : 1u, true, host ? *host : 0xFFu); // aData / bData
     }
     scc_dma_tx_complete(a->core.scc, idx == 0 ? 0u : 1u);
@@ -768,7 +768,7 @@ static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
         if (scc_dma_rx(a->core.scc, scc_ch, &byte, 1) == 0)
             break; // FIFO empty: the rest has not arrived yet
         uint32_t phys = ring + ((ch->addr + ch->xfer_off) & 0x1FFFu);
-        uint8_t *host = dma_host_ptr(phys, true);
+        uint8_t *host = pdm_dma_host_ptr(phys, true);
         if (host) {
             memory_host_written(host, 1); // DMA byte over cached code
             *host = byte;
@@ -871,7 +871,7 @@ bool pdm_amic_fd_dma_get(pdm_amic_t *a, uint8_t *out) {
     pdm_dma_ch_t *ch = &a->floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
-    uint8_t *host = dma_host_ptr(ch->addr, false);
+    uint8_t *host = pdm_dma_host_ptr(ch->addr, false);
     if (!host)
         return false;
     *out = *host;
@@ -884,7 +884,7 @@ bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value) {
     pdm_dma_ch_t *ch = &a->floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
-    uint8_t *host = dma_host_ptr(ch->addr, true);
+    uint8_t *host = pdm_dma_host_ptr(ch->addr, true);
     if (!host)
         return false;
     memory_host_written(host, 1); // DMA byte over cached code
