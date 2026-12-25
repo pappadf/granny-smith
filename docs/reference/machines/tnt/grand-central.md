@@ -361,7 +361,9 @@ interprocessor-interrupt doorbell [3] §4.2 p. 16.
 
 **GBus device 1 — Board Register 1 / BoxID (`+$1A000`).** The machine-identification register. The ROM reads it with a
 byte-reversed load and decodes model bits from it ([5]; detail in §3.4 and §4.1): with the Network Server's naming, bits
-11–12 are `BoxId0`/`BoxId1` [3] §4.6.1 p. 15. Bit 8 is a factory-test strap that must read clear for a normal boot [5].
+11–12 are `BoxId0`/`BoxId1` [3] §4.6.1 p. 15. Bit 8 is a factory-test strap that idles high: POST reads it (`$FFF201FC`, a byte-reversed load masked with `$100`)
+on every boot whose NVRAM already carries POST's log signature, and a *clear* bit sends the machine into the ROM's
+Serial Test Manager [5] (*observed*).
 
 **GBus device 2 (`+$1B000`).** Listed "Reserved" in the Network Server table [3] p. 14; on the TNT machines the space
 carries the RaDACal colormap bank of the built-in video — MkLinux's Control driver constant `CONTROL_CLUT_BASE_PHYS` is
@@ -793,8 +795,10 @@ the state the Mac OS sound driver later finds and (apparently) writes over (§4.
   TNT ROM releases' firmware and the OS constants that copied them [3] §4.2.1 p. 12, [5], [7].
 - **Unmapped space answers.** Writes to unmapped offsets in the 128 KB window are discarded and reads return zero [3]
   §4.6.1 p. 13 — a probe will not fault, it will just read nothing.
-- **Board Register 1's bit 8 is a factory strap.** Set, it diverts the boot into the ROM's serial test monitor [5]
-  (*observed*); it must read clear on a production machine.
+- **Board Register 1's bit 8 is a factory strap that idles high.** Clear, on any boot whose NVRAM store already
+  carries POST's log signature (every boot but the first on a formatted store), it diverts the boot into the ROM's
+  Serial Test Manager (POST test at `$FFF201FC`) [5] (*observed*); a production machine reads it set. A model that
+  straps it low boots once and then stops at a serial `>` prompt with a black screen.
 - **Grand Central wins PCI arbitration, always.** It is priority 1 against the round-robin of the slots and the Bandit
   master [1] p. 18, [2] p. 11 — a saturated PCI bus cannot starve the DMA engine, though it can starve everything else.
 

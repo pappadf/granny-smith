@@ -804,8 +804,9 @@ startup identification patch turns into BoxFlag $67, Gestalt 109 ([pm7300.md](pm
    (§2.6), the rest of the Hammerhead identifier, the low bytes of `+$20` and the whole of
    `+$30` are unattested — only their consumption is known
    ([hammerhead.md](hammerhead.md) §2.2, §2.4 and the §6 open questions).
-4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap (set, the boot
-   detours into the ROM's serial test monitor — *observed*), but no document states it; and the
+4. **BoxID's remaining bits.** Bit 8 is behaviourally a factory-test strap that idles high
+   (clear, on a boot with a formatted NVRAM store, POST at `$FFF201FC` detours into the ROM's
+   Serial Test Manager — *observed*), but no document states it; and the
    meaning of the register's other bits (slot power present, SCC modem-line images, strap
    pulls) is only community-attested, not established from Apple material or the ROM [4].
 5. **The VIA timer input clock.** The Mac OS `Ticks` rate is behaviorally exact at the classic
