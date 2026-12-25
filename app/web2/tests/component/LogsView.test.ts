@@ -1,7 +1,7 @@
 // The Logs panel's table over the record store: records arrive as core
 // log messages, show newest last, and filter by class, event and text;
 // one event chosen makes its fields the columns.
-import { describe, it, expect, beforeEach, onTestFinished } from 'vitest';
+import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import LogsView from '@/components/panel-views/logs/LogsView.svelte';
 import {
@@ -9,6 +9,7 @@ import {
   flushLogRecords,
   resetLogStoreForTests,
   logStore,
+  logQuery,
 } from '@/state/logStore.svelte';
 import { logViews, followLive, setInView } from '@/state/logViews.svelte';
 import { logFilter, resetLogFilter } from '@/components/panel-views/logs/logFilter.svelte';
@@ -121,6 +122,37 @@ describe('LogsView (table)', () => {
     ) as HTMLElement;
     back.click();
     await waitFor(() => expect(logViews.window).toBeNull());
+  });
+
+  it("counts the new filter's rows while records keep arriving during its query", async () => {
+    const { container } = render(LogsView);
+    await feed();
+    const status = () => container.querySelector('.logs-status')?.textContent ?? '';
+    logFilter.cls = 'scsi_bus';
+    await waitFor(() => expect(status()).toMatch(/^[\d,]+ records/));
+    const before = status().match(/^([\d,]+) records/)![1];
+    // Every answer comes after a new store report (records arriving while
+    // the query ran), so the table's query loop goes round again and again
+    let busy = true;
+    const real = logQuery.rows;
+    const spy = vi.spyOn(logQuery, 'rows').mockImplementation(async (q) => {
+      const got = await real(q);
+      // A turn of the event loop, as a real query takes
+      await new Promise((r) => setTimeout(r, 5));
+      const m = logStore.meta;
+      if (busy && m) logStore.meta = { ...m, generation: m.generation + 1 };
+      return got;
+    });
+    onTestFinished(() => {
+      busy = false;
+      spy.mockRestore();
+    });
+    logFilter.cls = '';
+    await waitFor(() => {
+      const now = status().match(/^([\d,]+)\+? records/);
+      expect(now && now[1]).not.toBe(before);
+    });
+    busy = false;
   });
 
   it('counts what a view drew of how many, when it drew only some', async () => {

@@ -199,13 +199,24 @@ once (`gs.classify`, nothing evaluated):
    Lua call (`machine.memory.poke.l(a, v)`).
 
 A line whose first word is a Lua global is Lua, so a script's function of
-the same name shadows a command.  A Lua chunk that does not compile because
+the same name shadows a command -- except a root method the library also
+defines as a global (`echo`), when the line has no Lua reading: `echo hello
+world` and `echo "a b" c` are the method's argument form, `echo "x"` and
+`echo(1, 2)` Lua calls.  A Lua chunk that does not compile because
 the input ended (`for i = 1, 3 do`) asks for another line
 (`gs.needs_continuation`, the daemon's statement assembler and the page's
 Enter key); a command line never does.  `shell.highlight` colours the two
 forms as they run (`highlight.c`: argument-mode classes for a command line,
 a Lua lexer's for a chunk, tree paths resolved against the live tree) and
 `shell.complete` completes tree paths, arguments and aliases.
+
+Text of several lines (a paste in the page; `shell.run` with newlines) is
+cut into statements the way the daemon's assembler cuts its input: line by
+line, a line joining the one before while that is an open Lua chunk.  The
+statements run in turn and the first that fails ends the block, unless
+every one is Lua and the whole text compiles as one chunk, which then runs
+as that chunk (its `local`s carry over).  `gs.needs_continuation` of such
+text asks for its last statement.
 
 ## Conditions and templates
 

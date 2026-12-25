@@ -45,7 +45,9 @@ Pick whichever of the three routes suits you.
 
 1. Click **Load ROM...** and choose one or more ROM files. A notice
    confirms each one (for several files, a summary such as
-   "32 stored (6 video ROMs, 22 ROMs, …)").
+   "32 stored (6 video ROMs, 22 ROMs, …)", which names every file it
+   refused and why; a ROM you had loaded before is counted as "already
+   stored").
 2. Click **New Machine...**.
 3. Choose the **Model**. Only models whose ROM you have loaded are listed.
 4. Under **Floppy drives** or **Storage**, open the drive's menu and choose

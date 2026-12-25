@@ -11,7 +11,7 @@
 #   make test-suite-compact TEST_VARS="REGEN=1"          recapture goldens
 
 TEST_NAME := Compact Macintosh suite
-TEST_DESC := 128K/512K/512Ke floppy rows, SE/SE FDHD/Classic floppy and SCSI rows, Classic ROM disk, About boxes
+TEST_DESC := 128K/512K/512Ke floppy rows, SE/SE FDHD/Classic floppy and SCSI rows, Classic ROM disk, About boxes, guest Restart on Plus/SE/Classic
 
 # Each row names its own ROM; this one starts the daemon.
 TEST_ROM := roms/se-b2e362a8.rom

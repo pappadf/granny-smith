@@ -19,6 +19,25 @@ shell.run("cd ..")
 assert(files.pwd() == dir, "cd .. goes up")
 shell.run("ls")
 assert(not gs.ok(function() shell.run(F"cd ${dir}/nosuch") end), "cd refuses a missing directory")
+
+-- cp, mv and rm resolve a relative path against the current directory, as
+-- mkdir and ls do, and say when they fail (E8-07).
+files.create(dir .. "/a.txt", "floppy", "400K")
+shell.run("cp a.txt b.txt")
+assert(files.path_exists(dir .. "/b.txt"), "cp writes a relative destination in the current directory")
+shell.run("cp a.txt sub/c.txt")
+assert(files.path_exists(dir .. "/sub/c.txt"), "cp into a relative subdirectory")
+shell.run("cp a.txt sub")
+assert(files.path_exists(dir .. "/sub/a.txt"), "cp into a relative directory keeps the name")
+shell.run("mv b.txt d.txt")
+assert(files.path_exists(dir .. "/d.txt") and not files.path_exists(dir .. "/b.txt"), "mv renames in the current directory")
+shell.run("rm d.txt")
+assert(not files.path_exists(dir .. "/d.txt"), "rm removes a relative path")
+shell.run("rm sub/c.txt")
+assert(not files.path_exists(dir .. "/sub/c.txt"), "rm removes a relative path in a subdirectory")
+assert(not gs.ok(function() shell.run("rm nosuchfile") end), "rm of nothing fails")
+assert(not gs.ok(function() shell.run("mv nosuchfile e.txt") end), "mv of nothing fails")
+assert(not gs.ok(function() shell.run("cp nosuchfile e.txt") end), "cp of nothing fails")
 shell.run("run 1000")
 shell.run("stop")
 
@@ -33,7 +52,11 @@ for _, c in ipairs(shell.command.list()) do
     end
 end
 assert(found, "ll is listed")
+-- A list of maps with the same keys prints as a table (E8-08); run.sh
+-- checks the lines between the markers.
+print("=== LIST")
 shell.run("ll")
+print("=== END")
 assert(not gs.ok(function() shell.command.add("pcv", "machine.cpu.pc") end), "a command needs a method")
 assert(not gs.ok(function() shell.command.add("nope", "no.such.method") end), "a command needs a target that resolves")
 assert(not gs.ok(function() shell.command.add("files", "files.ls") end), "a root path cannot be a command")

@@ -144,6 +144,9 @@ bool image_build_mount(struct object *bay, struct image *img) {
         LOG(0, "Error: %s: the medium has no object", p.path);
         return false;
     }
+    // The startup device's medium, before the first instruction: the
+    // parameter memory's startup-drive wait follows it
+    machine_startup_medium_inserted(cfg, path);
     return true;
 }
 

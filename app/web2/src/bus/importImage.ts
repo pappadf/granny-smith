@@ -313,6 +313,13 @@ export function storageFullHint(free: number | null, stored: number): string {
 // Validate the UDIF at `part` as the first of `categories` it is (`unstated`:
 // see ImportOptions), and move it into that category's directory.  Removes
 // `part` either way.
+// " as 'name 2.dmg'" when the image went in under another name than the one
+// it was offered as (one of that name is stored already), else "".
+export function storedAsSuffix(name: string, path: string): string {
+  const stored = path.split('/').pop() ?? '';
+  return stored && stored !== storedDmgName(name) ? ` as '${stored}'` : '';
+}
+
 async function placeUdif(
   part: string,
   name: string,
@@ -347,7 +354,9 @@ async function placeUdif(
     return { path: dest, category: cat };
   }
   await rmPath(part);
-  const what = categories.map((c) => MEDIA_TYPES[c].label).join(' or ');
+  const what = categories.length
+    ? categories.map((c) => MEDIA_TYPES[c].label).join(' or ')
+    : 'medium of that kind';
   // The reason, when the core has one (a UDIF in a compression it cannot
   // decode), in place of the bare verdict.
   showNotification(`'${name}' ${reject ?? `is not a valid ${what}`}`, 'error');
@@ -461,11 +470,16 @@ async function importDecoded(
   const known = reader.total;
   if (opts.onSmall && !isQcow2 && (known === null || known <= LARGE_IMPORT_BYTES)) {
     let gathered = first?.length ?? 0;
+    opts.onProgress?.(reader.read, reader.total, 0);
     while (gathered <= LARGE_IMPORT_BYTES) {
       const win = await reader.next();
       if (!win) break;
       pump.pending.push(win);
       gathered += win.length;
+      // The download's progress while it is gathered (from the first
+      // window on): a small disk's row read "0 B of 10 MB" until it had
+      // all arrived (E1-08).
+      opts.onProgress?.(reader.read, reader.total, 0);
     }
     if (gathered <= LARGE_IMPORT_BYTES) {
       const staged = scratchPath(base);
@@ -514,7 +528,7 @@ async function importDecoded(
         await rmPath(staged);
       }
       const placed = await placeUdif(part, shown, opts.categories, opts.unstated);
-      if (placed) showNotification(`${shown} stored`, 'info');
+      if (placed) showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
       return { handled: true, path: placed?.path ?? null, category: placed?.category };
     }
     if (isUdif) {
@@ -536,12 +550,13 @@ async function importDecoded(
         await rmPath(part);
         if (!isGsObject(r)) throw new Error(gsErrorText(r));
         const placed = await placeUdif(dmg, shown, opts.categories, opts.unstated);
-        if (placed) showNotification(`${shown} stored`, 'info');
+        if (placed)
+          showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
         return { handled: true, path: placed?.path ?? null, category: placed?.category };
       }
       const settled = await settleUdif(part, name, opts.origin);
       const placed = await placeUdif(settled, shown, opts.categories, opts.unstated);
-      if (placed) showNotification(`${shown} stored`, 'info');
+      if (placed) showNotification(`${shown} stored${storedAsSuffix(shown, placed.path)}`, 'info');
       return { handled: true, path: placed?.path ?? null, category: placed?.category };
     }
 
@@ -549,7 +564,7 @@ async function importDecoded(
     const placed = await placeUdif(part, shown, opts.categories, opts.unstated);
     if (placed)
       showNotification(
-        `${shown}: ${formatSize(st.bytes_in)} disk stored in ${formatSize(st.stored_bytes)}`,
+        `${shown}: ${formatSize(st.bytes_in)} disk stored in ${formatSize(st.stored_bytes)}${storedAsSuffix(shown, placed.path)}`,
         'info',
       );
     return { handled: true, path: placed?.path ?? null, category: placed?.category };
@@ -609,7 +624,7 @@ async function importMacArchive(
         const placed = await placeUdif(part, shown, [cat], opts.unstated);
         if (placed && r.bytes_in && r.stored_bytes)
           showNotification(
-            `${shown}: ${formatSize(r.bytes_in)} disk stored in ${formatSize(r.stored_bytes)}`,
+            `${shown}: ${formatSize(r.bytes_in)} disk stored in ${formatSize(r.stored_bytes)}${storedAsSuffix(shown, placed.path)}`,
             'info',
           );
         return { handled: true, path: placed?.path ?? null, category: placed?.category };

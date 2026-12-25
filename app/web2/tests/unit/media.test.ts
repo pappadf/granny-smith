@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   MEDIA_TYPES,
   isWrappedDisk,
+  romSizeText,
   validateUnstated,
   type FileIdentity,
   type GsEval,
@@ -132,6 +133,13 @@ describe('rom media descriptor — a cut-short dump', () => {
       'looks like the Macintosh Plus (Rev 3, Loud Harmonicas), but it is 64 KB where that ROM is 128 KB — the dump is probably damaged',
     );
   });
+
+  it('a size that is not whole kilobytes is a byte count (E1-03)', () => {
+    expect(romSizeText(100000)).toBe('100,000 bytes');
+    expect(romSizeText(131088)).toBe('131,088 bytes');
+    expect(romSizeText(512)).toBe('512 bytes');
+    expect(romSizeText(128 * 1024)).toBe('128 KB');
+  });
 });
 
 // A files.identify answer (src/core/storage/storage_class.c), defaults filled.
@@ -260,6 +268,36 @@ describe('prom media descriptor', () => {
   });
 });
 
+// files.identify of a known ROM (S1018-26): the core says what it is and that
+// no drive takes it; the hard-disk and CD-ROM validates say so in words.
+describe('a ROM offered as a disk', () => {
+  const romFile: GsEval = async (evalPath: string) => {
+    expect(evalPath).toBe('files.identify');
+    return {
+      opens: true,
+      refusal: '',
+      archive: '',
+      floppy: '',
+      fits: [],
+      kind: '',
+      volumes: [],
+      rom: 'Macintosh IIci ROM',
+    };
+  };
+
+  it('is refused as a hard disk with the ROM named', async () => {
+    const r = await MEDIA_TYPES.hd.validate('/opfs/upload/iici.rom', romFile);
+    expect(r.valid).toBe(false);
+    expect(r.reject).toBe('is the Macintosh IIci ROM, not a disk: load it with Load ROM…');
+  });
+
+  it('is refused as a CD-ROM the same way', async () => {
+    const r = await MEDIA_TYPES.cdrom.validate('/opfs/upload/iici.rom', romFile);
+    expect(r.valid).toBe(false);
+    expect(r.reject).toContain('is the Macintosh IIci ROM');
+  });
+});
+
 // #437: a MacBinary-wrapped NDIF reports archive "bin" as well as the disk
 // it holds; it is that disk, not an archive of media to search.
 describe('isWrappedDisk', () => {
@@ -268,6 +306,8 @@ describe('isWrappedDisk', () => {
     refusal: '',
     archive: 'bin',
     encoding: 'bin',
+    size: 0,
+    rom: '',
     floppy: '',
     fits: ['hd'],
     kind: 'hd',

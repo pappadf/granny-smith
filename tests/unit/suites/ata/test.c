@@ -15,12 +15,17 @@
 #include "scsi_internal.h"
 #include "test_assert.h"
 
+#include "memory.h"
 #include "stub_event_type.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// A 5380 DMA send that waits out the target's settle charges memory_io_penalty;
+// cpi_x256 == 0 makes it a no-op.
+sprint_io_t g_sprint_io;
 
 #define HD_SECTORS 2048u
 #define CD_BLOCKS  64u

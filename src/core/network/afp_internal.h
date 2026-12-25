@@ -75,6 +75,11 @@
 // wrap to 0).
 #define AFP_VOL_SIZE_CEILING_20 (65535u * 16384u)
 
+// A host volume's free and total bytes fitted under `ceiling`: a larger host
+// scales down whole, keeping its used fraction (afp_params.c).
+void afp_volume_space_fit(uint64_t free_bytes, uint64_t total_bytes, uint64_t ceiling, uint32_t *out_free,
+                          uint32_t *out_total);
+
 // The sessions holding one handle -- a volume, or its desktop database.
 typedef struct {
     uint16_t ids[AFP_MAX_SESSIONS];

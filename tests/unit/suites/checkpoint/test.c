@@ -854,6 +854,76 @@ TEST(a_missing_or_repeated_part_is_an_error) {
 // The description and the files come before the first part, are found by
 // the header and by content id, and are bounded like everything else off
 // disk.
+// === The reader's seeks (E4-03) ==============================================
+//
+// A consolidated checkpoint carries a disk as one record per 512-byte block,
+// and the load walks every record twice (checkpoint_validate_records, then
+// the restore).  The reader used to fseeko over each record's payload; musl
+// (the wasm build's libc) drops the 1 MiB stdio buffer on every fseeko, so
+// each record cost a megabyte refilled from OPFS and a 20 MB disk took
+// minutes to load.  glibc keeps the buffer, so here only the seek count can
+// show it: it must not grow with the number of records.
+
+static unsigned g_heartbeats;
+
+// Counts the bumps; the default (weak) one in checkpoint.c does nothing
+void checkpoint_busy_heartbeat(void) {
+    g_heartbeats++;
+}
+
+TEST(record_walk_does_not_seek_per_record) {
+    enum { RECORDS = 20000, BLOCK = 512 };
+    cp_unlink();
+    checkpoint_t *cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
+    ASSERT_TRUE(cp != NULL);
+    uint8_t blk[BLOCK];
+    uint32_t x = 777u;
+    checkpoint_part_begin(cp, "ram");
+    uint32_t a = BLOCK_A;
+    system_write_checkpoint_data(cp, &a, sizeof a, "a");
+    checkpoint_part_begin(cp, "disk");
+    for (int r = 0; r < RECORDS; r++) {
+        // mostly literals, with a short run, so every record is RLE-encoded
+        for (int i = 0; i < BLOCK; i++) {
+            x = x * 1103515245u + 12345u;
+            blk[i] = (uint8_t)(x >> 24);
+        }
+        memset(blk, (uint8_t)r, 16);
+        system_write_checkpoint_data(cp, blk, sizeof blk);
+    }
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    ASSERT_TRUE(checkpoint_close(cp));
+
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    uint64_t seeks = checkpoint_read_seek_count();
+    unsigned beats = g_heartbeats;
+    // The validation pass: framing of every record, the payloads skipped
+    ASSERT_TRUE(checkpoint_validate_records(cp));
+    // a handful of part and section moves, not one per record
+    ASSERT_TRUE(checkpoint_read_seek_count() - seeks < 16);
+    // and the walk proves it is alive while it runs
+    ASSERT_TRUE(g_heartbeats - beats >= RECORDS / 4096);
+
+    // The restore: the parts in the opposite order, every record read
+    seeks = checkpoint_read_seek_count();
+    ASSERT_TRUE(checkpoint_part_open(cp, "disk"));
+    for (int r = 0; r < RECORDS; r++) {
+        system_read_checkpoint_data(cp, blk, sizeof blk);
+        ASSERT_TRUE(blk[0] == (uint8_t)r && blk[15] == (uint8_t)r);
+    }
+    ASSERT_TRUE(checkpoint_part_end(cp));
+    uint32_t got = 0;
+    ASSERT_TRUE(checkpoint_part_open(cp, "ram"));
+    system_read_checkpoint_data(cp, &got, sizeof got, "a");
+    ASSERT_TRUE(checkpoint_part_end(cp));
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    ASSERT_TRUE(got == BLOCK_A);
+    ASSERT_TRUE(checkpoint_read_seek_count() - seeks < 16);
+    checkpoint_close(cp);
+    cp_unlink();
+}
+
 TEST(description_and_files_round_trip_and_are_bounded) {
     static const char desc[] = "a machine";
     static const uint8_t rom[] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -1051,6 +1121,7 @@ int main(void) {
     RUN(a_part_bounds_its_reads);
     RUN(a_part_left_partly_unread_is_an_error);
     RUN(a_missing_or_repeated_part_is_an_error);
+    RUN(record_walk_does_not_seek_per_record);
     RUN(description_and_files_round_trip_and_are_bounded);
     RUN(matching_tags_round_trip);
     RUN(swapped_same_sized_blocks_fail_by_name);

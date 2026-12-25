@@ -205,13 +205,58 @@ static bool try_print_object_table(const value_t *v) {
     return true;
 }
 
+// A VK_LIST whose elements are all maps with the same keys, in the same
+// order (`files.list`: name, type, size, ...), prints as a table: the keys
+// are the columns.  Returns false when the list isn't table-shaped.
+static bool try_print_map_table(const value_t *v) {
+    if (v->kind != VK_LIST || v->list.len == 0)
+        return false;
+    const value_t *first = &v->list.items[0];
+    if (first->kind != VK_MAP || first->map.len == 0 || first->map.len > TABLE_MAX_COLS)
+        return false;
+    size_t n_cols = first->map.len;
+    for (size_t i = 0; i < v->list.len; i++) {
+        const value_t *e = &v->list.items[i];
+        if (e->kind != VK_MAP || e->map.len != n_cols)
+            return false;
+        for (size_t c = 0; c < n_cols; c++) {
+            const char *k = e->map.entries[c].key, *k0 = first->map.entries[c].key;
+            if (!k || !k0 || strcmp(k, k0) != 0)
+                return false;
+        }
+    }
+    int width[TABLE_MAX_COLS];
+    char cell[TABLE_CELL_MAX];
+    for (size_t c = 0; c < n_cols; c++)
+        width[c] = (int)strlen(first->map.entries[c].key);
+    for (size_t i = 0; i < v->list.len; i++) {
+        for (size_t c = 0; c < n_cols; c++) {
+            format_cell(&v->list.items[i].map.entries[c].val, cell, sizeof(cell));
+            int len = (int)strlen(cell);
+            if (len > width[c])
+                width[c] = len;
+        }
+    }
+    // The last column is not padded: no trailing blanks.
+    for (size_t c = 0; c < n_cols; c++)
+        out_printf("%-*s%s", c + 1 < n_cols ? width[c] : 0, first->map.entries[c].key, c + 1 < n_cols ? "  " : "\n");
+    for (size_t i = 0; i < v->list.len; i++) {
+        for (size_t c = 0; c < n_cols; c++) {
+            format_cell(&v->list.items[i].map.entries[c].val, cell, sizeof(cell));
+            out_printf("%-*s%s", c + 1 < n_cols ? width[c] : 0, cell, c + 1 < n_cols ? "  " : "\n");
+        }
+    }
+    return true;
+}
+
 // Top-level REPL result printing.
 //
 // The per-kind rendering is value_format's; what stays here is the
 // PRESENTATION this surface adds and no other does: a list of same-class
 // objects becomes an attribute table, a map becomes aligned `key : value`
 // rows, and a bare object becomes its attribute table.  Those are layout
-// decisions about a terminal, not renderings of a value.
+// decisions about a terminal, not renderings of a value.  A list of maps
+// with the same keys becomes a table too.
 //
 // Scalars render in VFMT_REPL, which differs from the VFMT_TEXT that `${x}`
 // uses in exactly one respect: VK_BYTES carries its `0x` and is never capped,
@@ -226,6 +271,9 @@ static void format_value_print(const value_t *v) {
     case VK_LIST: {
         // A list of same-class objects renders as an attribute table.
         if (try_print_object_table(v))
+            break;
+        // A list of maps with the same keys renders as a table of them.
+        if (try_print_map_table(v))
             break;
         out_putc('[');
         for (size_t i = 0; i < v->list.len; i++) {

@@ -57,7 +57,9 @@ bool image_kind_fits(image_kind_t kind, const image_facts_t *f) {
     case IMAGE_KIND_FLOPPY:
         return floppy_sized;
     case IMAGE_KIND_HD:
-        return f->opens && !floppy_sized && f->size >= FITS_HD_MIN_BYTES;
+        // A known ROM is never a disk, whatever its size (the 512 KB IIci ROM
+        // and every larger one pass the size floor, S1018-26).
+        return f->opens && !floppy_sized && f->size >= FITS_HD_MIN_BYTES && !f->rom;
     case IMAGE_KIND_CD:
         return f->opens && !floppy_sized && (f->iso || f->disk_contents);
     case IMAGE_KIND_PROFILE:

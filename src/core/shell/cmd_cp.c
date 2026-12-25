@@ -500,6 +500,11 @@ int shell_cp_contents(const char *src, const char *dst, uint64_t *files, uint64_
         err_buf[0] = '\0';
     if (refuse_into_itself(src, dst, err_buf, err_cap))
         return -EINVAL;
+    // The writes are plain host calls: a relative destination is made
+    // absolute against the current directory, as the source's reads are.
+    char dst_abs[VFS_PATH_MAX];
+    if (dst && *dst && vfs_normalise_path(dst, dst_abs, sizeof(dst_abs)) == 0)
+        dst = dst_abs;
     struct cp_stats s = {0};
     // Descend: `src` may be an image or archive file, whose root is listed.
     char **names = NULL;
@@ -533,6 +538,11 @@ int shell_cp_to_host(const char *src, const char *dst, bool recursive, char *err
             snprintf(err_buf, err_cap, "usage: files.cp <src> <dst> [recursive]");
         return -EINVAL;
     }
+    // The writes are plain host calls (fopen): a relative destination is made
+    // absolute against the current directory, as the source's reads are.
+    char dst_abs[VFS_PATH_MAX];
+    if (*dst && vfs_normalise_path(dst, dst_abs, sizeof(dst_abs)) == 0)
+        dst = dst_abs;
 
     vfs_stat_t src_st = {0};
     int rc = vfs_stat(src, &src_st);

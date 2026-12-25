@@ -347,6 +347,16 @@ static void pump_out(mesh_t *m) {
             if (!scsi_msg_collect(&m->msg, b))
                 LOG_OBJ(scsi_bus_controller_object(m->bus), 1, "message-out overflow (byte $%02X dropped)", b);
         } else if (m->bus) {
+            // The sequencer holds a FIFO byte until the target asks for it.
+            // Right after a WRITE's or MODE SELECT's CDB the target shows
+            // DATA OUT but is still settling with REQ low, and a driver
+            // that loads the FIFO at once -- Mac OS 9's, at an accelerated
+            // speed -- reached that window: the byte was counted as sent
+            // and lost, the target still wanted bytes, the driver padded
+            // with $EE (E7-01).  The FIFO absorbs the wait, so the settle
+            // ends here and the byte is transferred.
+            if (m->active == CMD_DATAOUT)
+                (void)scsi_bus_await_data_out_req(m->bus);
             scsi_push_data_out_byte(m->bus, b);
         }
         m->remaining--;

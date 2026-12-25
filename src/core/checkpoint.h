@@ -122,8 +122,16 @@ const char *checkpoint_part_name(checkpoint_t *checkpoint, uint32_t i);
 // disk streams every block of it, which can take many seconds in one
 // synchronous request; a platform whose client watches for a stalled core
 // (the browser's heartbeat watchdog) overrides this to prove the core is
-// still working.  The default does nothing.
+// still working.  The default does nothing.  Other long synchronous requests
+// (files.path_compare's whole-file compare) call it too, once per chunk.
 void checkpoint_busy_heartbeat(void);
+
+// The number of seeks the checkpoint readers have made since the process
+// started.  A read seeks only when the next byte is behind it or more than
+// the stdio buffer ahead: under musl (the wasm build) every seek throws the
+// 1 MiB read buffer away, so the count is what a load costs there, and the
+// unit suite bounds it (glibc keeps the buffer, so time alone hides it).
+uint64_t checkpoint_read_seek_count(void);
 
 // === Block I/O (the call site's file:line names it in a diagnostic) ===
 

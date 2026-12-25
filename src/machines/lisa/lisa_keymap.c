@@ -66,9 +66,9 @@ const unsigned char lisa_rom_ascii_table[96] = {
 // reported rather than silently substituted.  The Lisa has no Control and no
 // function keys.  The Final US keyboard adds three keys the Old US one lacks:
 // \| at $42 (mapped), Alpha-Enter at $46 (no ADB key; the keypad Enter is
-// $2F) and Right-Option (the host's right Option arrives as ADB's left
-// Option code, so it types the left one).  The ADB keypad's *, +, / and =
-// have no Lisa equivalent.
+// $2F) and right Option at $4E (the host's right Option arrives as ADB's
+// left Option code, so it types the left one).  The ADB keypad's *, +, / and
+// = have no Lisa equivalent.
 uint8_t lisa_keycode_for_adb(int adb) {
     static const uint8_t map[128] = {
         // Letters, ADB's Apple-II-descended numbering on the left.

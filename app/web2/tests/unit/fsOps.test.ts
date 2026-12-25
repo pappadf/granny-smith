@@ -11,7 +11,14 @@ vi.mock('@/bus/emulator', () => ({
   isModuleReady: () => true,
 }));
 
-import { adSidecarPath, copyOutOfImage, deleteItems, moveItems, opfsSafeName } from '@/bus/fsOps';
+import {
+  adSidecarPath,
+  copyOutOfImage,
+  deleteItems,
+  moveItems,
+  opfsSafeName,
+  unpackArchive,
+} from '@/bus/fsOps';
 import { setOpfsBackend } from '@/bus/opfs';
 import { MockOpfs } from '../helpers/mockOpfs';
 import type { OpfsEntry } from '@/bus/types';
@@ -140,5 +147,37 @@ describe('sidecar pairing on move/delete', () => {
     expect(res.failures).toEqual([]);
     expect(deletes).toContain('/opfs/upload/CD-ROM Setup.img');
     expect(deletes).toContain('/opfs/upload/._CD-ROM Setup.img');
+  });
+});
+
+// E4-10 #10: a .moof (no partition map) unpacked into "partition1/" while
+// browsing it shows the files directly.  The lone synthetic partition is
+// unpacked instead; a partitioned disk unpacks as it is.
+describe('unpackArchive', () => {
+  it('unpacks the volume of a disk with one synthetic partition', async () => {
+    gsEvalMock.mockImplementation(async (p: string) =>
+      p === 'files.list' ? [{ name: 'partition1', kind: 'directory' }] : true,
+    );
+    expect(await unpackArchive('/opfs/upload/Game.moof')).toEqual({ ok: true, base: 'Game' });
+    expect(gsEvalMock).toHaveBeenCalledWith('files.archive.extract', [
+      '/opfs/upload/Game.moof/partition1',
+      '/opfs/upload/Game_unpacked',
+    ]);
+  });
+
+  it('unpacks an archive or a partitioned disk from its top', async () => {
+    gsEvalMock.mockImplementation(async (p: string) =>
+      p === 'files.list'
+        ? [
+            { name: 'partition1', kind: 'directory' },
+            { name: 'partition2', kind: 'directory' },
+          ]
+        : true,
+    );
+    await unpackArchive('/opfs/upload/hd1.img');
+    expect(gsEvalMock).toHaveBeenCalledWith('files.archive.extract', [
+      '/opfs/upload/hd1.img',
+      '/opfs/upload/hd1_unpacked',
+    ]);
   });
 });

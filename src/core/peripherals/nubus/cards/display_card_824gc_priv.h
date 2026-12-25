@@ -105,11 +105,13 @@ struct display_card_824gc_priv {
     uint32_t sync_hb; // read counter for the 0x4C00000 video heartbeat (bit 31)
     // Am29000 serial command latch ($04C00000): the decl-ROM driver bit-bangs
     // 12-bit frames into it (serialWrite $39C6: one long write per bit,
-    // bit 31, MSB first).  Command 1 = run -> slot VBL generation on
-    // (enableCardVBL $304A); 3 = idle/stop -> off (disableCardVBL $2FFA,
-    // also PrimaryInit's icache echo-fill terminator).
+    // bit 31, MSB first) and strobes $0440003C (CLR.L) after each frame;
+    // the command is the last 12 bits at the strobe.  cardSync's delayTouch
+    // also writes the register back, so the bits are not counted.  Command
+    // 1 = run -> slot VBL generation on (enableCardVBL $304A); 3 =
+    // idle/stop -> off (disableCardVBL $2FFA, also PrimaryInit's icache
+    // echo-fill terminator).
     uint16_t risc_cmd_shift;
-    int risc_cmd_bits;
     bool vbl_enabled; // slot VBL armed by RISC command 1
 
     // --- DrawMultiObject interpreter state ---

@@ -1096,6 +1096,72 @@ TEST(test_governor_starts_at_floor_accelerated) {
     starts_at_floor(schedule_accelerated);
 }
 
+// A guest measuring its own CPU clock (the PDM ROM's HWInit, E7-05) holds the
+// governor at 1x for the instructions scheduler_hold_authentic_speed names:
+// the first tick does not drop to the floor, a slow host falls behind instead
+// of slowing the guest, and once the window is past the governor backs off
+// as usual.
+TEST(test_governor_hold_authentic_speed) {
+    uint64_t pf1 = authentic_per_frame();
+
+    // A host that keeps up: never below 1x, not even on the first tick
+    scheduler_t *s = fresh_scheduler(false);
+    scheduler_hold_authentic_speed(s, 40 * pf1);
+    g_host.secs_per_instr = 0.05 * VBL_PERIOD / (double)pf1;
+    double now = 0.0;
+    gov_drive(&now, 1, false);
+    ASSERT_TRUE(speed_now(s, pf1) == 1.0);
+    teardown(s);
+
+    // A slow host (1x utilization 1.3): 1x throughout the window...
+    s = fresh_scheduler(false);
+    scheduler_hold_authentic_speed(s, 40 * pf1);
+    g_host.secs_per_instr = 1.3 * VBL_PERIOD / (double)pf1;
+    now = 0.0;
+    while (cpu_instr_count() < 30 * pf1) {
+        gov_drive(&now, 1, false);
+        ASSERT_TRUE(speed_now(s, pf1) == 1.0);
+    }
+    // ...and the usual back-off once it is past
+    gov_drive_until(&now, now + 3.0);
+    double settled = speed_now(s, pf1);
+    ASSERT_TRUE(settled > 0.615 && settled < 0.635);
+    teardown(s);
+}
+
+// A speed-mode change on a machine that has already run restarts the governor
+// at 1x and stays there on a host that keeps up: the floor start is a fresh
+// boot's, not every mode click's (E2-03: 0.25x for half a second after each).
+// A slow host still backs off, on measured pressure.
+TEST(test_governor_mode_switch_mid_run_stays_at_1x) {
+    uint64_t pf1 = authentic_per_frame();
+
+    scheduler_t *s = fresh_scheduler(false);
+    g_host.secs_per_instr = 0.05 * VBL_PERIOD / (double)pf1;
+    double now = 0.0;
+    gov_drive_until(&now, 1.0); // booted: floor, then 1x
+    ASSERT_TRUE(speed_now(s, pf1) == 1.0);
+    test_set_mode(s, schedule_accelerated);
+    for (int i = 0; i < 20; i++) {
+        gov_drive(&now, 1, false);
+        ASSERT_TRUE(speed_now(s, pf1) >= 1.0);
+    }
+    test_set_mode(s, schedule_paced);
+    gov_drive(&now, 1, false);
+    ASSERT_TRUE(speed_now(s, pf1) == 1.0);
+    teardown(s);
+
+    s = fresh_scheduler(false);
+    g_host.secs_per_instr = 1.3 * VBL_PERIOD / (double)pf1;
+    now = 0.0;
+    gov_drive_until(&now, 1.0);
+    test_set_mode(s, schedule_accelerated);
+    gov_drive_until(&now, now + 3.0);
+    double settled = speed_now(s, pf1);
+    ASSERT_TRUE(settled > 0.615 && settled < 0.635);
+    teardown(s);
+}
+
 // Steady fast host: above 1x the governor climbs the ladder one rung at a
 // time — monotonically, each step after at least the dwell time — and
 // settles at the 8x cap without ever overshooting it.
@@ -2101,6 +2167,8 @@ int main(void) {
     RUN(test_accelerated_paced_pacing);
     RUN(test_governor_starts_at_floor_paced);
     RUN(test_governor_starts_at_floor_accelerated);
+    RUN(test_governor_hold_authentic_speed);
+    RUN(test_governor_mode_switch_mid_run_stays_at_1x);
     RUN(test_governor_climbs_to_cap);
     RUN(test_governor_slow_host_slows_to_fit_paced);
     RUN(test_governor_slow_host_slows_to_fit_accelerated);

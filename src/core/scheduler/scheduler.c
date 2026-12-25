@@ -1509,8 +1509,15 @@ void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *p
     // Any change of mode, speed, floor or cap symmetrically re-derives the
     // effective CPI and clears the sub-cycle remainder, so no governed or
     // accelerated speed leaks across the change.  The governor restarts from
-    // the authentic speed with fresh estimators.
-    governor_reset(&s->governor);
+    // the authentic speed with fresh estimators -- on a machine that has
+    // already run, staying there rather than starting again at the floor:
+    // the floor start is for a fresh boot (the boot chime on a host that
+    // cannot keep up), and on a running machine it showed as 0.25x for half
+    // a second after every speed-mode click (E2-03).
+    if (scheduler_instr_count(s) > 0)
+        governor_reset_running(&s->governor);
+    else
+        governor_reset(&s->governor);
     scheduler_update_cpi_eff(s);
 }
 
@@ -1568,6 +1575,13 @@ void scheduler_set_cpi(struct scheduler *restrict s, uint32_t cpi) {
     s->saved.cpi = cpi;
     // The effective CPI is derived from the authentic one; keep it in step
     scheduler_update_cpi_eff(s);
+}
+
+// See the header: from here, `instructions` more at 1x or faster.
+void scheduler_hold_authentic_speed(struct scheduler *s, uint64_t instructions) {
+    if (!s)
+        return;
+    s->authentic_until = scheduler_instr_count(s) + instructions;
 }
 
 // Run the scheduler for a specified number of instructions
@@ -2045,10 +2059,17 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
     // *tick* (a busy page, a throttled tab) is debt the accumulator catches
     // up, not load a slower guest CPU would relieve, and the cost is what
     // tells the two apart.
-    if (governor_active(&s->pacing) && executed_vbls > 0 &&
-        governor_tick(&s->governor, &s->pacing, delta / denom, current_period, budget.behind,
-                      platform_audio_ring_fill()))
-        scheduler_update_cpi_eff(s); // the rung stepped: new effective CPI, between sprints
+    if (governor_active(&s->pacing) && executed_vbls > 0) {
+        // While the guest measures its clock (scheduler_hold_authentic_speed)
+        // the floor is 1x: the first tick does not drop to the pacing's
+        // floor, and a slow host falls behind for those instructions instead
+        host_pacing_t gov_pacing = s->pacing;
+        if (scheduler_instr_count(s) < s->authentic_until && gov_pacing.min_speed_x256 < SPEED_X256_ONE)
+            gov_pacing.min_speed_x256 = SPEED_X256_ONE;
+        if (governor_tick(&s->governor, &gov_pacing, delta / denom, current_period, budget.behind,
+                          platform_audio_ring_fill()))
+            scheduler_update_cpi_eff(s); // the rung stepped: new effective CPI, between sprints
+    }
 }
 
 // The scheduler's node in the machine's tree (see the header).

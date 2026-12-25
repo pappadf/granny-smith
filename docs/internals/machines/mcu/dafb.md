@@ -70,6 +70,15 @@ read PCBR0 back: `$06` ⇒ AC842a, 0 ⇒ AC842) [R]. On the AC842a
   ("Thousands"; written only when entering the FifthVidMode);
 - PCBR1 also latches the acdcPCS clock-select bit (unmodeled).
 
+A monochrome monitor (the catalog's `grays`: the 15" Portrait, the 21"
+two-page) has one video input, wired to blue, and the ROM's driver loads
+its grays into the blue component only. The board marks such a strap
+(`dafb_set_mono`), and the scanout then reads a view of the CLUT with blue
+as luminance (`mono_view`, rebuilt from the CLUT, not checkpointed); the
+palette port still reads back the triple. Measured: a Quadra 700 on the
+Portrait at 2 grays drew its desktop in blue before (E2-10's mechanism);
+row `q700-portrait-mono`.
+
 `DAFB_Test` (`$2C`) carries the chip version in bits 11:9
 (the `version` parameter, `dafb_set_version`): 0 on Q700/Q900, **3 on the Q950 ("DAFB 3")** — the
 driver's 33 MHz path shifts by 9 and compares with DAFB3Vers to decide

@@ -27,6 +27,33 @@
 #define WRITE16(addr, x) cpu_dwrite16(cpu, addr, x)
 #define WRITE32(addr, x) cpu_dwrite32(cpu, addr, x)
 
+// RESET on the MC68000: the opcode that follows is already in the prefetch
+// queue (IRC) when the /RESET pulse goes out, so it executes even when the
+// pulse changes what its address decodes to.  The compact Macintosh restart
+// relies on it: the System's ShutDown code runs `RESET; JMP (A0)` out of RAM
+// with A0 = the ROM's restart entry, and RESET puts the ROM overlay back over
+// that RAM (VIA PA4 floats high on the PAL boards, the BBU re-arms its own).
+// Only when the word at the PC changed across the pulse is the latched opcode
+// run here; its extension words are fetched after the pulse, as the chip's are.
+static __attribute__((noinline)) void cpu_pd_step_68000(cpu_t *restrict cpu, uint32_t *instructions, uint16_t opcode,
+                                                        uint16_t ext_word);
+#define CPU_RESET_INSTRUCTION()                                                                                        \
+    {                                                                                                                  \
+        uint32_t next_pc_ = cpu->pc & 0x00FFFFFFu;                                                                     \
+        uint16_t irc_ = (uint16_t)(memory_read_prefetch32(next_pc_) >> 16);                                            \
+        system_reset_devices();                                                                                        \
+        uint32_t after_ = memory_read_prefetch32(next_pc_);                                                            \
+        if ((uint16_t)(after_ >> 16) != irc_ && irc_ != 0x4E70) {                                                      \
+            cpu->instruction_pc = next_pc_;                                                                            \
+            cpu->ir = irc_;                                                                                            \
+            cpu->ir_pc = next_pc_;                                                                                     \
+            cpu->pc = next_pc_ + 2;                                                                                    \
+            if (*instructions > 0)                                                                                     \
+                (*instructions)--;                                                                                     \
+            cpu_pd_step_68000(cpu, instructions, irc_, (uint16_t)(memory_read_prefetch32(next_pc_ + 2) >> 16));        \
+        }                                                                                                              \
+    }
+
 #include "cpu_ops.h"
 
 // Generate the cpu_run_68000 decoder function

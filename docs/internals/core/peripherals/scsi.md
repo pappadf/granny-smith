@@ -497,6 +497,37 @@ the primer pushes it past the settle — A/UX 1.1 takes clock ticks there,
 and the primer went to disk as byte 0 of the payload, shifting a whole
 block (fsck "EXCESSIVE BAD BLKS" on `/bin/pr`'s indirect block).
 
+**An armed DMA send waits for REQ instead.**  The table's distances are
+guest instructions counted at the authentic CPI.  In accelerated mode an
+instruction costs `1/speed` of the cycles, so the same code reaches the
+transfer in `464 / speed` cycles: inside the 256-cycle window from 2x up.
+System 7's SCSI Manager writes its payload blind, `MOVE.L (A2)+,(A0)` to
+the pseudo-DMA window with no poll, and its first bytes used to be dropped
+there; the target then still wanted bytes at the end, the ROM padded with
+`$EE`, every block went to disk shifted, and the Manager retried each write
+(Finder error 41 on the IIci, -127 on the SE/30, A/UX never launching;
+E3-08, E4-09, E6-04, E6-12 of the 2026-12-24 review).  A real 5380 in DMA
+send mode does not lose such a byte: it latches it and completes the
+handshake when the target asserts REQ (design manual §6.8.1).  So
+`ncr5380_dack_write()` -- a /DACK write with Start DMA Send armed and the
+phase matching TCR -- ends the settle at once
+(`scsi_bus_await_data_out_req()`, the 53C96 and MESH models' path) and
+charges the remaining cycles to the CPU as bus time.  The primer is not
+such a write (its phase does not match), so it is still dropped.  The
+suite rows `iici-75-hd-accel` and `se30-75-hd-accel` boot System 7.5 at a
+pinned accelerated speed for this.
+
+The MESH's programmed-I/O DATA OUT path (`pump_out`, `scsi_mesh.c`) does
+the same: its sequencer holds FIFO bytes until REQ, so a byte loaded while
+the target settles ends the window and is sent.  It used to be counted as
+sent and lost; Mac OS 9 on the G3, loading a MODE SELECT's parameter list
+straight after the CDB at an accelerated speed, then padded the list with
+`$EE`, and the "block length" `$EEEEEE` stopped the emulator at Restart,
+Shut Down and Sleep (E7-01).  A hard disk now refuses a MODE SELECT block
+length it does not serve the way a drive refuses an unsupported parameter
+-- CHECK CONDITION, ILLEGAL REQUEST, INVALID FIELD IN PARAMETER LIST --
+instead of stopping the emulator (unit suite `scsi_mesh`).
+
 This also protects the case the DRQ window used to protect by accident:
 **classic Mac OS legitimately writes leading `$00` bytes** (an HFS volume
 bitmap or B-tree node), and dropping them broke System 6.0.8 Apple HD SC

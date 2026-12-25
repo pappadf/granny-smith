@@ -183,11 +183,31 @@
   // A 720K disk is MFM, which those (GCR) drives do not read, though it is
   // smaller than an 800K one.
   const MFM_720K = new Set([737_280, 737_280 + 84]);
+  // A MOOF file holds the disk's tracks as bit streams with their timing:
+  // its size says nothing of the disk's (an 800K disk is a larger file), so
+  // it is never judged by size (E6-09).
+  const BY_TRACKS = /\.moof$/i;
   function floppyChoices(type: string): string[] {
     const max = FLOPPY_MAX[type];
     if (!max) return fdNames;
     const fits = fitsUnder(fdPaths, max);
-    return fdNames.filter((n) => fits(n) && !MFM_720K.has(mediaSizes[fdPaths[n]]));
+    return fdNames.filter(
+      (n) => BY_TRACKS.test(n) || (fits(n) && !MFM_720K.has(mediaSizes[fdPaths[n]])),
+    );
+  }
+
+  // The floppy images drive `id`'s menu offers: its type's, less any another
+  // drive has (a drive set to none has nothing).  One image in two drives
+  // is two drives writing one file (E1-21; S1018-27 for floppies).
+  function floppyChoicesFor(type: string, id: string): string[] {
+    const typeOf = (k: string) =>
+      doc?.floppies[k] ?? profile?.floppies.find((p) => p.path === k)?.default ?? 'none';
+    const taken = new Set(
+      Object.entries(floppyImages)
+        .filter(([k, v]) => k !== id && v && typeOf(k) !== 'none')
+        .map(([, v]) => v),
+    );
+    return floppyChoices(type).filter((n) => !taken.has(n));
   }
   // A bus whose blank disks are no hard disks (the ProFile port's) takes
   // disks of their size: its menu left out nothing, so the Lisa's ProFile
@@ -298,13 +318,6 @@
   );
   let modeChoices = $derived(connected ? (connected.modes[monitorId] ?? []) : []);
   let modeValue = $derived(connected && doc ? (doc.displays[connected.id]?.mode ?? '') : '');
-  // What Start will boot: a hard disk with no image is dropped and the
-  // startup device moves off it, so "Start up from" offers and shows that
-  // document's -- "No default" while the only hard disk (a Lisa's ProFile)
-  // has no image, the disk again once it has one (S1018-55).
-  let booting = $derived(
-    profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages).doc : null,
-  );
   // The Mac OS volumes of each hard disk image chosen, by OPFS path
   // (files.identify's volumes, numbered as the attached disk's partitions), and by
   // storage position: "Start up from" offers a disk's volumes by name.
@@ -343,6 +356,13 @@
     const next = mc.settleStartupPartition(doc, v);
     if (next !== doc) doc = next;
   });
+  // What Start will boot from: a hard disk with no image cannot start the
+  // machine, and the startup device moves off it, so "Start up from" offers
+  // and shows that document's -- "No default" while the only hard disk (a Lisa's ProFile)
+  // has no image, the disk again once it has one (S1018-55).
+  let booting = $derived(
+    profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages, volumes).doc : null,
+  );
   let startups = $derived(profile && booting ? mc.startupChoices(profile, booting, volumes) : []);
   let warnings = $derived(profile && doc ? mc.configWarnings(profile, doc) : []);
   // A card entry's display status, for its row.
@@ -569,19 +589,38 @@
     setWelcomeSlide('home');
   }
 
+  // A Start in progress: a second click (a double-click) built the machine
+  // again (E1-19).  Start is disabled meanwhile.
+  let starting = $state(false);
+
   async function onSubmit(e: Event) {
     e.preventDefault();
+    if (starting) return;
+    starting = true;
+    try {
+      await start();
+    } finally {
+      starting = false;
+    }
+  }
+
+  // Build and start the machine the form describes.
+  async function start() {
     if (!modelId || !romsForCurrentModel.length || !profile || !doc) {
       showNotification('Load a ROM first (drag it in, or use Load ROM)', 'warning');
       return;
     }
     const selected = romsForCurrentModel.find((r) => r.path === romPath) ?? romsForCurrentModel[0];
-    // A hard disk with no image is dropped, never a reason not to start.
-    // Leaving a slot empty is a choice (a Lisa started from a diskette), so
-    // this is a note, not a warning.
-    const { doc: booted, dropped } = mc.dropImagelessDisks(profile, doc, mediaImages);
-    for (const d of dropped)
-      showNotification(`Started with no hard disk at ${mc.storageLabel(profile, d)}`, 'info');
+    // A hard disk with no image is never a reason not to start: it is an
+    // empty bay, to mount an image into from the Images tab while the
+    // machine runs.  Leaving a slot empty is a choice (a Lisa started from a
+    // diskette), so this is a note, not a warning.
+    const { doc: booted, empty } = mc.bootDocument(profile, doc, mediaImages, volumes);
+    for (const d of empty)
+      showNotification(
+        `Started with no disk in the hard disk at ${mc.storageLabel(profile, d)}: mount one from the Images tab`,
+        'info',
+      );
     const floppies: Record<string, string> = {};
     for (const [id, name] of Object.entries(floppyImages)) {
       if (name && (booted.floppies[id] ?? 'none') !== 'none')
@@ -605,7 +644,9 @@
     setWelcomeSlide('home');
   }
 
-  let canStart = $derived(!scanning && !!modelId && romsForCurrentModel.length > 0 && !!doc);
+  let canStart = $derived(
+    !scanning && !starting && !!modelId && romsForCurrentModel.length > 0 && !!doc,
+  );
 </script>
 
 {#snippet optionSelect(o: ConfigOption, id: string, value: string, set: (v: string) => void)}
@@ -860,7 +901,7 @@
                     onchange={(e) => onFloppyImage(e, pos.path)}
                   >
                     <option>{NO_DISK}</option>
-                    {#each floppyChoices(type) as n (n)}
+                    {#each floppyChoicesFor(type, pos.path) as n (n)}
                       <option>{n}</option>
                     {/each}
                     <option>{UPLOAD_SENTINEL}</option>

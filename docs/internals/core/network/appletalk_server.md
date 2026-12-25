@@ -858,6 +858,12 @@ Finder then reports every file as about 2 GB on disk ("16 bytes used,
 2,097,600K on disk"). At 16 KB blocks it reports "16K on disk". System 7.5
 (AFP 2.1) handles 32 KB blocks and keeps the 2 GB figure.
 
+A host volume larger than the ceiling is scaled down whole
+(`afp_volume_space_fit`): Bytes Total is the ceiling and Bytes Free the same
+fraction of it as on the host, so the share keeps its used part. Clamping the
+two separately made both the ceiling on any host with that much free space,
+and the Finder read the share as "0K in disk" (E4-10).
+
 **Volume Attributes bits (bit 0 of bitmap selects this 16-bit field)**
 
 |  Bit | Name                        | Meaning                                        |

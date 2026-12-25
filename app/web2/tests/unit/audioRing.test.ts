@@ -23,10 +23,10 @@ function makeRing() {
   const data = new Int16Array(sab, PTR + L.ARING_HDR_BYTES, FRAMES * 2);
   // The producer: a square wave, so the DC blocker leaves something audible.
   let phase = 0;
-  const push = (n: number) => {
+  const push = (n: number, amp = 8000, half = 16) => {
     let w = hdr[L.ARING_W_WRITE] >>> 0;
     for (let i = 0; i < n; i++, w = (w + 1) >>> 0) {
-      const s = (phase++ >> 4) & 1 ? 8000 : -8000;
+      const s = Math.floor(phase++ / half) & 1 ? amp : -amp;
       data[(w & (FRAMES - 1)) * 2] = s;
       data[(w & (FRAMES - 1)) * 2 + 1] = s;
     }
@@ -198,6 +198,38 @@ describe('AudioRingConsumer', () => {
     c.process(quantum());
     expect((r.write() - r.read()) >>> 0).toBeGreaterThan(480);
     expect((r.write() - r.read()) >>> 0).toBeLessThanOrEqual(before);
+  });
+
+  // E5-06: a full-scale 1 kHz square (the Plus's beep at volume 7) came
+  // out of the DC blocker at 1.08, past full scale.
+  it('keeps a full-scale tone at volume 7 below full scale', () => {
+    const r = makeRing();
+    const c = r.consumer();
+    c.process(quantum());
+    let peak = 0;
+    for (let q = 0; q < 200; q++) {
+      r.push(128, 32767, 24);
+      const out = quantum();
+      c.process(out);
+      for (const ch of out) for (const x of ch) peak = Math.max(peak, Math.abs(x));
+    }
+    expect(peak).toBeLessThan(1);
+    expect(peak).toBeGreaterThan(0.85);
+  });
+
+  it('holds every sample to full scale', () => {
+    const r = makeRing();
+    const c = r.consumer();
+    c.process(quantum());
+    let peak = 0;
+    // A slow full-scale square: the blocker's droop is deep before each edge.
+    for (let q = 0; q < 200; q++) {
+      r.push(128, 32767, 2000);
+      const out = quantum();
+      c.process(out);
+      for (const ch of out) for (const x of ch) peak = Math.max(peak, Math.abs(x));
+    }
+    expect(peak).toBeLessThanOrEqual(1);
   });
 
   it('reports the fill level every 32 quanta', () => {

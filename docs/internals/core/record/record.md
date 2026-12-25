@@ -357,7 +357,7 @@ registered by `core_init`.
 
 | Member | Kind | Meaning |
 |---|---|---|
-| `start([path])` | method | Begin recording to `path` (`.mkv`); returns the path. No path: the platform's default directory, `<dir>/<machine>-<YYYYmmdd-HHMMSS>.mkv` — the core's default is the browser's `/opfs/recordings`; headless has none and requires a path. Error if already recording or no machine with a screen |
+| `start([path])` | method | Begin recording to `path` (`.mkv`); returns the path. No path: the platform's default directory, `<dir>/<machine>-<YYYYmmdd-HHMMSS>.mkv` — the core's default is the browser's `/opfs/recordings`; headless has none and requires a path. A relative path goes to that directory too (so `demo.mkv` outlives the page), or, with none, starts at the current directory. Only the default directory and folders under it are made on demand; elsewhere a folder that does not exist is an error. Error if already recording or no machine with a screen |
 | `stop()` | method | Finalise; returns the paths written (one per segment) once the file is closed |
 | `rate` | attr, rw | `full`, `half` or `quarter`; fixed while recording |
 | `audio` | attr, rw | Include sound (default true); fixed while recording |

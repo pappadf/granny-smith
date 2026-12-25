@@ -78,6 +78,25 @@ describe('the deadline and the heartbeat', () => {
     stop();
   });
 
+  it('a stall says whether only known-long requests were pending', () => {
+    vi.useFakeTimers();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    let heartbeat = 1;
+    let longOnly = true;
+    const stalls: boolean[] = [];
+    const stop = watchHeartbeat(
+      () => ({ heartbeat, inFlight: 1, longOnly }),
+      (_r, long) => stalls.push(long),
+    );
+    vi.advanceTimersByTime(4_000);
+    expect(stalls).toEqual([true]);
+    heartbeat++;
+    longOnly = false;
+    vi.advanceTimersByTime(5_000);
+    expect(stalls).toEqual([true, false]);
+    stop();
+  });
+
   it('hidden time does not count against the heartbeat', () => {
     vi.useFakeTimers();
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });

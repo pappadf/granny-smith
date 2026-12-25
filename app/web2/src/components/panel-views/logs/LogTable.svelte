@@ -68,6 +68,10 @@
   // Whether a query has answered since the filters or window last changed
   let answered = $state(false);
   let again = false;
+  // Counts those changes: a query answers for the change it started after.
+  // (The loop in refresh can go round for as long as records keep coming
+  // in, so `answered` is set per round, not once the loop ends.)
+  let changes = 0;
 
   // The filters as one value, so an effect reruns only when one changes (a
   // new store generation rebuilds the streams array, not its contents)
@@ -89,6 +93,7 @@
     // every new record re-run this effect (the next one decides that)
     untrack(() => {
       answered = false;
+      changes++;
       void refresh();
     });
   });
@@ -139,9 +144,11 @@
     try {
       do {
         again = false;
+        const asked = changes;
         if (!meta || streams.length === 0) {
           rows = [];
           truncated = false;
+          if (asked === changes) answered = true;
           continue;
         }
         const got: Row[] = await logQuery.rows({
@@ -154,8 +161,8 @@
         if (!alive) return;
         rows = got.map((r) => decorate(r));
         truncated = got.length >= LIMIT;
+        if (asked === changes) answered = true;
       } while (again);
-      answered = true;
     } finally {
       querying = false;
     }

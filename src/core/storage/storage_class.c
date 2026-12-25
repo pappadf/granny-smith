@@ -38,6 +38,7 @@
 #include "object.h"
 #include "object_order.h"
 #include "platform_hooks.h"
+#include "rom.h"
 #include "root.h"
 #include "shell.h"
 #include "storage_util.h"
@@ -78,6 +79,17 @@ static bool destination_attached(const char *dst) {
 }
 
 static void read_disk_release(const char *path); // the download cache (files.xfer_read_disk)
+
+// `path` made absolute against the current directory (`cd`), with `.` and
+// `..` resolved, in `buf` (VFS_PATH_MAX): the copy, move and remove methods
+// write through plain host calls, which would read a relative path against
+// the process's directory instead.  `path` itself when it is empty or does
+// not fit.
+static const char *files_abs_path(const char *path, char *buf) {
+    if (!path || !*path || vfs_normalise_path(path, buf, VFS_PATH_MAX) < 0)
+        return path;
+    return buf;
+}
 
 static int work_cp(io_leaf_t *j) {
     return shell_cp_to_host(j->a, j->b, j->flag, j->err, sizeof j->err);
@@ -201,8 +213,9 @@ static bool path_inside_image(const char *path) {
 
 // `files.cp(src, dst, [recursive])` — copy host/VFS file to a VFS path.
 static DEF_METHOD(files_method_cp) {
-    const char *src = argv[0].s;
-    const char *dst = argv[1].s;
+    char src_abs[VFS_PATH_MAX], dst_abs[VFS_PATH_MAX];
+    const char *src = files_abs_path(argv[0].s, src_abs);
+    const char *dst = files_abs_path(argv[1].s, dst_abs);
     bool recursive = argc > 2 && argv[2].kind == VK_BOOL && argv[2].b;
     if (destination_attached(dst))
         return val_err("files.cp: '%s' is attached to a device (E_BUSY)", dst);
@@ -362,13 +375,19 @@ static DEF_METHOD(files_method_rm) {
     (void)self;
     (void)m;
     (void)argc;
-    const char *path = argv[0].s;
+    char abs[VFS_PATH_MAX];
+    const char *path = files_abs_path(argv[0].s, abs);
     if (files_path_is_protected(path))
         return val_err("files.rm: refusing to remove '%s'", path ? path : "(null)");
     if (image_path_holds_open_files(path))
         return val_err("files.rm: '%s' is (or holds) a disk attached to a device (E_BUSY)", path);
     if (path_inside_image(path))
         return val_err("files.rm: cannot remove '%s': %s", path, strerror(EROFS));
+    // Nothing there is an error, as for any rm: a mistyped name must not
+    // pass as removed.
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return val_err("files.rm: cannot remove '%s': %s", path, strerror(errno));
     release_cached_mounts(path);
     read_disk_release(path);
     int rc = rm_tree(path);
@@ -386,8 +405,9 @@ static DEF_METHOD(files_method_mv) {
     (void)self;
     (void)m;
     (void)argc;
-    const char *src = argv[0].s;
-    const char *dst = argv[1].s;
+    char src_abs[VFS_PATH_MAX], dst_abs[VFS_PATH_MAX];
+    const char *src = files_abs_path(argv[0].s, src_abs);
+    const char *dst = files_abs_path(argv[1].s, dst_abs);
     if (!src || !*src || !dst || !*dst)
         return val_err("files.mv: expected (src, dst)");
     if (files_path_is_protected(src) || files_path_is_protected(dst))
@@ -539,6 +559,26 @@ static const char *identify_floppy_name(image_layout_t l) {
     }
 }
 
+// The largest CPU ROM in the ROM table: a file over it is no ROM.
+#define IDENTIFY_ROM_MAX_BYTES (4u * 1024u * 1024u)
+
+// The ROM table's row for the `size` bytes `img` holds, or NULL when they
+// are no known ROM (or `size` is 0 or over IDENTIFY_ROM_MAX_BYTES).
+static const rom_info_t *identify_rom(image_t *img, uint64_t size) {
+    if (!img || !size || size > IDENTIFY_ROM_MAX_BYTES)
+        return NULL;
+    source_t *src = image_source(img);
+    uint8_t *data = NULL;
+    size_t len = 0;
+    const rom_info_t *row = NULL;
+    // The bytes the drive would see: a ROM wrapped in a container counts too.
+    if (src && source_read_all(src, IDENTIFY_ROM_MAX_BYTES, &data, &len) == 0 && data)
+        row = rom_identify_data(data, len, NULL);
+    free(data);
+    source_release(src);
+    return row;
+}
+
 // `files.identify(path)` -- what a file is, as one map: whether the image
 // layer opens it (and why not), the archive it is, its wrapper layers, its
 // size and tags, the floppy layout its size implies, its partition map and
@@ -585,6 +625,10 @@ static DEF_METHOD(files_method_identify) {
         apm = v.kind == VOL_APM;
         hybrid = v.iso && (apm || volume_kind_is_hfs(v.kind));
     }
+    // A known CPU ROM (the largest is 4 MB): never a disk, whatever its size.
+    const rom_info_t *rom = identify_rom(img, f.opens ? size : 0);
+    f.rom = rom != NULL;
+    val_map_put(b, "rom", val_str(rom ? rom->family_name : ""));
     // A ProFile's 532-byte layout: opened as one, a DiskCopy that unwraps to
     // one, or a raw file of whole 532-byte blocks.
     f.profile_layout = profile_open || (img && img->format && strstr(img->format, "lisaem")) ||
@@ -639,6 +683,9 @@ static DEF_METHOD(files_method_path_size) {
     return val_uint(8, st.size);
 }
 
+// files.path_compare reads both files this many bytes at a time
+#define PATH_COMPARE_CHUNK ((size_t)1024 * 1024)
+
 // `files.path_compare(a, b)` — byte-for-byte comparison of two VFS files.
 // Returns -1 when they are identical, otherwise the offset of the first
 // difference (or of the end of the shorter file).  A fork-fidelity test that
@@ -658,23 +705,27 @@ static DEF_METHOD(files_method_path_compare) {
         return val_err("cannot open '%s': %s", argv[1].s, strerror(-rc));
     }
 
-    // 1 MB steps, as the converter reads (CONVERT_STEP): on OPFS each read
-    // is a host round trip, and 8 KB steps made a compare two per 8 KB.
-    const size_t step = 1u << 20;
-    uint8_t *buf_a = malloc(step), *buf_b = malloc(step);
+    // Large reads, so a stored image under OPFS costs a few round trips per
+    // megabyte rather than one per 8 KB.  The whole compare is one
+    // synchronous request: every chunk bumps the heartbeat so the page's
+    // stall watch sees a busy core, not a dead one (E1-09).
+    const size_t chunk = PATH_COMPARE_CHUNK;
+    uint8_t *buf_a = malloc(chunk);
+    uint8_t *buf_b = malloc(chunk);
     if (!buf_a || !buf_b) {
         free(buf_a);
         free(buf_b);
         ba->close(fa);
         bb->close(fb);
-        return val_err("files.path_compare: out of memory");
+        return val_err("files.path_compare: out of memory comparing '%s' and '%s'", argv[0].s, argv[1].s);
     }
     uint64_t offset = 0;
     int64_t diff = -1;
     for (;;) {
         size_t na = 0, nb = 0;
-        int ra = ba->read(fa, offset, buf_a, step, &na);
-        int rb = bb->read(fb, offset, buf_b, step, &nb);
+        checkpoint_busy_heartbeat();
+        int ra = ba->read(fa, offset, buf_a, chunk, &na);
+        int rb = bb->read(fb, offset, buf_b, chunk, &nb);
         if (ra < 0 || rb < 0) {
             diff = (int64_t)offset;
             break;
@@ -1792,7 +1843,7 @@ static const member_t files_members[] = {
      .doc = "What a file is: whether it opens as a disk image (and why not), its archive, wrapper layers, size, "
             "tags, floppy layout, partition map, Mac OS volumes, and which kinds of drive take it", .method = {.result_doc =
                     "{opens, refusal, archive, encoding, file_size, size, sectors, tags, floppy, map, hybrid, "
-                    "fits, kind, volumes}",
+                    "fits, kind, rom, volumes}",
                 .args = files_path_arg,
                 .nargs = 1,
                 .result = VK_MAP,

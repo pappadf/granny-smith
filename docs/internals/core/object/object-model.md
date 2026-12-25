@@ -442,7 +442,8 @@ bool-typed argument slots only.
   not found; in Lua the list is a 1-based sequence, so `[1]` is the first hit). `*.list` printers are retired:
   an indexed collection read without an index (`machine.debug.breakpoints.entries`)
   returns the entry objects as a list, and the REPL renders a list of
-  same-class objects as a table.
+  same-class objects as a table -- and a list of maps with the same keys
+  (`files.list`) as a table of those keys (`shell.c`).
 - **Success/failure flows as value-or-`VK_ERROR`**, never a printed
   message plus a bool. `VK_BOOL` returns are reserved for methods whose
   *answer* is a boolean (`files.path_exists`).
@@ -519,10 +520,14 @@ Cross-kind input is accepted in a small, deliberate set of cases.
 The body always sees a value matching the declared slot kind:
 
 - **`VK_INT` ↔ `VK_UINT`.** Width fit is checked under the input's
-  signedness, then the bit pattern is reinterpreted under the
-  declared signedness. So `machine.cpu.pc = -1` succeeds and stores
-  `0xFFFFFFFF`; `machine.cpu.d0 = 0xDEADBEEFCAFE` against `width=4` is
-  rejected.
+  signedness -- except that a non-negative `VK_INT` (a script's
+  integer) into a `VK_UINT` slot may use the slot's whole unsigned
+  range -- then the bit pattern is reinterpreted under the declared
+  signedness. So `machine.cpu.pc = -1` succeeds and stores
+  `0xFFFFFFFF`, `machine.cpu.sr = 0x8000` fits `width=2`, and
+  `machine.cpu.d0 = 0xDEADBEEFCAFE` against `width=4` is rejected.
+  The 68K register attributes all declare their width (4, `sr` 2,
+  `ccr` 1), so a value too wide is refused, never truncated.
 - **`VK_INT` / `VK_UINT` → `VK_FLOAT`.** Numeric input widens to
   double. The reverse (`VK_FLOAT` to integer slot) is rejected;
   callers needing truncation must cast in the expression.

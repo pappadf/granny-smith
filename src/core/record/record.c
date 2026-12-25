@@ -21,6 +21,7 @@
 #include "scheduler.h"
 #include "storage_util.h"
 #include "system.h"
+#include "vfs.h"
 #include "event/event.h"
 #include "mailbox/mailbox_ring.h"
 
@@ -29,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 LOG_CLASS(recorder);
@@ -585,21 +587,47 @@ int recorder_start(const char *path, char *err, size_t err_len) {
     if (!d || !d->bits || !d->width || !d->height || !rec_pix_bpp(d->format))
         return start_error(err, err_len, "the machine has no screen");
     char file[MAX_PATH_LEN];
+    if (!s_default_dir_set && !s_default_dir)
+        s_default_dir = gs_strdup("/opfs/recordings"); // the core's default is the browser's
+    // Only the default directory (and folders under it) is made on demand;
+    // anywhere else the folder must exist, so a mistyped one is an error.
+    bool in_default = false;
     if (!path || !*path) {
-        if (!s_default_dir_set && !s_default_dir)
-            s_default_dir = gs_strdup("/opfs/recordings"); // the core's default is the browser's
         if (default_path(file, sizeof file) < 0)
             return start_error(err, err_len, "a path is required (none is the default on this platform)");
+        in_default = true;
     } else {
         if (strlen(path) >= sizeof file - 16)
             return start_error(err, err_len, "path too long");
-        snprintf(file, sizeof file, "%s", path);
+        if (path[0] != '/' && s_default_dir) {
+            // A relative name goes to the default directory, beside the
+            // recordings made without a path (in the browser that is
+            // /opfs/recordings, which outlives the page; the in-memory
+            // current directory does not).
+            if (!path_join(file, sizeof file, s_default_dir, path))
+                return start_error(err, err_len, "path too long");
+            in_default = true;
+        } else if (vfs_normalise_path(path, file, sizeof file) < 0) {
+            // Absolute, or relative to the current directory (`cd`)
+            return start_error(err, err_len, "path too long");
+        }
     }
     if (!path_has_ext(file, ".mkv"))
         return start_error(err, err_len, "path must end in .mkv (got '%s')", file);
-    int mrc = mkdir_parents(file);
-    if (mrc < 0)
-        return start_error(err, err_len, "cannot create the directory for '%s': %s", file, strerror(-mrc));
+    if (in_default) {
+        int mrc = mkdir_parents(file);
+        if (mrc < 0)
+            return start_error(err, err_len, "cannot create the directory for '%s': %s", file, strerror(-mrc));
+    } else {
+        char dir[MAX_PATH_LEN];
+        snprintf(dir, sizeof dir, "%s", file);
+        char *slash = strrchr(dir, '/');
+        if (slash)
+            *(slash == dir ? slash + 1 : slash) = '\0';
+        struct stat st;
+        if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))
+            return start_error(err, err_len, "no such directory '%s'", dir);
+    }
 
     // A fresh recording
     free_paths();

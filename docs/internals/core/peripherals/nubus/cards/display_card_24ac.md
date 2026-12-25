@@ -15,7 +15,7 @@ vROM byte-layout reference in
 | **Slot** | any NuBus socket — IIcx video slot `$9` in the tests, and slot `$C` of a Power Macintosh 7100/8100 behind BART (selectable via `machine.boot video_card=` or `slots=`) |
 | **VRAM** | 4 MB, flat aperture at slot offset 0 (no VideoBase/RowWords register) |
 | **Depths** | 1 / 4 / 8 / 16 / 32 bpp (no 2 bpp) |
-| **Distinctive** | a fill/copy/ROP accelerator the OS's cdev drives in 32-bit mode |
+| **Distinctive** | a pattern-fill/copy accelerator the OS's cdev drives in 32-bit mode |
 
 ## 1. What is modelled
 
@@ -28,7 +28,7 @@ Two halves:
   command, serial PLL) so an OS write that should be a no-op never bus-errors.
 - **Engine** — STATUS/CONFIG/CONTROL registers, the operand aperture (+ commit
   alias), and the `+0x400000` active-bank alias that transforms writes into
-  run-length fills / block copies / ROPs. Implemented as a synchronous
+  run-length pattern fills / block copies. Implemented as a synchronous
   software-equivalent straight into the passive VRAM model; its output must
   match the driver's own CPU fallback (the built-in oracle, §3.5). **The engine
   only engages in 32-bit addressing mode with the cdev installed** — a 24-bit
@@ -51,7 +51,7 @@ All display registers are byte-wide on lane 3. Offsets are slot-relative
 | `0x3D3000`–`0x3FFFFF` | rest of the bank | VRAM too, through a device region, because the operand aperture is here |
 | *(driver's choice)* | **Operand aperture** | where the driver stages the operand / pattern bytes — **not a fixed offset**, see below |
 | `0x400000`+ | **Active-bank alias** | engine-transforming write window (see §3) |
-| aperture + `0x400000` | operand **commit** / pattern-row select | write `4` = latch 4 bytes; write `8` = latch this row's 8 pattern bytes |
+| aperture + `0x400000` | operand **commit** / pattern-row select | write `4` = latch 4 bytes; write `8`, `16` or `32` = latch this row's pattern bytes (8 pixels at 8, 16 or 32 bpp) |
 | `$s00000`, 1 MB | **24-bit window** | VRAM mirrored at the card's minor-slot offset (`nubus_minor_slot_base`; `$900000` in slot `$9`), where 24-bit-mode boot drawing lands; the register pages keep precedence over it in slots `$C`/`$D` |
 | `0xC8000A` / `0xC8000E` | CLUT init data / index | |
 | `0xC80016` | CLUT end-of-load strobe | accept-and-log |
@@ -75,18 +75,31 @@ fill or copy at every mode), and takes the pattern bytes from the VRAM the
 driver just staged them in. That works at any aperture base, the
 1152×870×32 mode included (its raster ends at `0x3D2C00`).
 
-Two command widths arrive, and both mean "these N bytes are the current
-pattern, aligned to absolute VRAM columns":
+Two kinds of command arrive, and both mean "these N bytes are the current
+pattern":
 
 - **`4` — operand commit.** The solid-colour path: one longword, replicated.
-- **`8` — pattern-row select.** QuickDraw expands an 8×8 pattern into 8 rows
-  of 8 bytes and the driver stages all 64 at the aperture; before each
-  scanline's fill it points the engine at the row that scanline needs,
-  cycling 0–7. This is the ROM's per-row pattern selector, offloaded. The
-  selects are interleaved *between* the fills, one per row, and are **not**
-  followed by a commit — which is what makes a dither alternate line to line.
-  Treating them as fills collapses every patterned fill to a solid colour
-  (the symptom: a white or black Finder desktop instead of the 50% gray).
+- **`8`, `16`, `32` — pattern-row select.** QuickDraw expands an 8×8 pattern
+  into 8 rows of 8 pixels — 8, 16 or 32 bytes at 8, 16 or 32 bpp — and the
+  driver stages them at the aperture; before each scanline's fill it points
+  the engine at the row that scanline needs, cycling 0–7. The command is the
+  row's length (`QCOD 0` `bXMAIN8` `$110A`: 4 + QuickDraw's pattern-row mask).
+  This is the ROM's per-row pattern selector, offloaded. The selects are
+  interleaved *between* the fills, one per row, and are **not** followed by a
+  commit — which is what makes a dither alternate line to line. Treating them
+  as fills collapses every patterned fill to a solid colour (the symptom: a
+  white or black Finder desktop instead of the 50% gray). The model used to
+  take only `8`, so at Thousands and Millions every select was refused and
+  the desktop came out white with dashes (E5-10).
+
+The pattern's phase is the **run's**, not the address's: the driver stages
+the row already rotated to the phase of the run's first long (`$10FE`) and
+continues one run across several executes when it straddles a stripe
+boundary. So the engine's position in the pattern starts at 0 on each load
+and runs on across the executes (`engine_pat_pos`). A phase taken from the
+VRAM address agreed only for runs starting on a multiple of the row length;
+at 8 bpp a 50% dither hid the difference, at 32 bpp it seamed the dither
+wherever a region-masked run started on an odd pixel.
 
 ⚠ The RAMDAC/CLUT port is **active-low**: both the palette index and each R/G/B
 component arrive as the one's-complement; the model inverts them back
@@ -102,20 +115,25 @@ component arrive as the one's-complement; the model inverts them back
 ## 3. Acceleration engine
 
 `CONTROL` (`0xD40403`) latches the op mode; writes through the **active-bank
-alias** (`dst + 0x400000`) then drive it. Modes: `$01` **fill**, `$03`
-**stretch**, `$7F` **block copy**; computed ROP codes `$00`–`$3F` fall back to a
-straight copy with a log (still oracle-checkable, never corrupts the image).
+alias** (`dst + 0x400000`) then drive it. `$7F` is the **block copy**; every
+other code is a **pattern fill**. The expanded-pattern fills (`QCOD 0`
+`bXMAIN8`, `rXMASK8`, `slXMASK8`) write the pattern row's length in longs
+minus one — `$01`, `$03`, `$07` for an 8-, 16- or 32-byte row — not a raster
+op; `SetUpStretch` writes `$03` ahead of an 8-byte pattern. (The model used to
+fill on `$01` only and run every other code as a block copy, from a source
+nobody had latched.)
 
 Two command flags ride the longword: **bit 30 (`0x40000000`)** marks the
 "execute" write, for fill and copy alike, and **bit 31 (`0x80000000`)** marks a
 backward copy (destination above source, a left scroll).  The byte count is the
 low bits with both flags stripped.
 
-### 3.1 Fill (`$01`) — errata E8
+### 3.1 Fill (`$01`, `$03`, `$07`) — errata E8
 The cdev OR-s the command flag into every run-length write (a 640-byte scanline
 fill arrives as `$40000280`). The run length is the low bits; **mask the flag**
 before using it as a byte count. Modelled in `engine_fill_run`, which replicates
-the latched pattern across `len` bytes (a `memset` when its bytes are equal,
+the current pattern (the operand, or the selected row) across `len` bytes from
+the run's pattern position (a `memset` when the pattern's bytes are all equal,
 whole pattern periods otherwise).
 
 ### 3.2 Copy (`$7F`) — two-write handshake, errata E9
@@ -176,7 +194,8 @@ identify result. See [`declaration-rom.md`](../../../../../reference/hardware/nu
 |---|---|
 | `tests/integration/suite-iicx` (rows `iicx-24ac` / `iicx-24ac-restart`) | end-to-end 32-bit SCSI boot → 8-bpp colour Finder; Apple-menu fill (E8); Control-Panels list scroll (E9/E10) — all pixel-exact |
 | `tests/integration/iicx-24ac-sysinfo` | the same boot, launching the Symantec "System Info" application (its benchmark window reads back "Apple Macintosh 24AC (8 bit)") |
-| `tests/integration/iicx-display-card-24ac` | engine decode + engine-vs-CPU-fallback oracle; copy-handshake Part A; object-model nodes |
+| `tests/integration/iicx-display-card-24ac` | engine decode + engine-vs-CPU-fallback oracle; 16- and 32-byte pattern rows with a split run off the row's phase; copy-handshake Part A; object-model nodes |
+| `tests/integration/iicx-24ac-direct-depths` | System 7.1, Monitors → Millions, then Thousands: each screen pixel-exact (the expanded-pattern fills at 32 and 16 bpp) |
 | `tests/integration/vrom-identify` | CRC identity + `card_id` / `compatible` |
 
 ## 6. Provenance

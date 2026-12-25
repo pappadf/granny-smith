@@ -73,7 +73,9 @@ typedef struct pram_defaults {
 // $01 bit 7: disable the dynamic startup-drive wait.  Set at construction:
 // a deliberate departure from a factory-fresh chip, whose first boot
 // waits up to 20 s for drives to spin up.  A row that wants that path
-// clears the bit after construction and keeps the token.
+// clears the bit after construction and keeps the token; a 68k machine
+// clears it when a medium goes into its startup bay before it first runs
+// (machine_startup_medium_inserted, config_seed.c).
 #define PRAM_STARTMGR_NO_WAIT 0x80
 
 // MMFlags bit 0 selects 32-bit addressing; a System that has booted in 32-bit

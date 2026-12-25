@@ -193,6 +193,10 @@ job. A job that put nothing on
 paper (the Macintosh driver's lone `ESC ?`) makes no document and gives its
 number to the next job. The interpreter's settings persist from job to job,
 as a printer keeps them until reset.
+Until a job has put something on paper (a sheet, or marks on the page or the
+line), its status reads `idle`: the driver's query job would otherwise show as
+printing, then idle, then the real job printing again (E5-03; `mac-imagewriter`
+polls the status through a print, `imagewriter-names` feeds a query).
 
 ## 7. Output
 
@@ -212,7 +216,10 @@ the page's `documentName` mirrors; unit suite `printer_sink`:
 
 - **Headless** (`headless_main.c`): `<print-dir>/<slug>-<job:05>-<title>.pdf`
   (`imagewriter2-00001-Finder.pdf`), and with `capture` the job's raw input as
-  `<slug>-<job:05>.iw` beside it.
+  `<slug>-<job:05>.iw` beside it. The AppleTalk ImageWriter is a printer of
+  its own, with its own job numbers: its name is "AppleTalk ImageWriter" and
+  its slug `appletalk-imagewriter`, so its first document does not take the
+  serial printer's first document's name (E5-02).
 - **Browser** (`em_main.c`): the same names (the browser used to write one
   `_` per character, `My__Doc`); the bytes go to the page over the download path
   (I/O job, transfer buffer, `download_chunk` events) with

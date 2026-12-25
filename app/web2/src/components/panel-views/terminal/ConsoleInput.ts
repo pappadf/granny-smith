@@ -19,6 +19,7 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands';
 import {
+  acceptCompletion,
   autocompletion,
   closeCompletion,
   completionStatus,
@@ -217,7 +218,9 @@ export function createConsoleInput(
   // Tab: a lone candidate or a longer common prefix is inserted at once;
   // otherwise the popup opens.
   const tab: Command = (v) => {
-    // With the popup open, Tab completes afresh from what is typed now.
+    // With the popup showing, Tab takes the highlighted candidate, as Enter
+    // does; while it is still being asked for, Tab completes afresh.
+    if (completionStatus(v.state) === 'active' && acceptCompletion(v)) return true;
     if (completionStatus(v.state) !== null) closeCompletion(v);
     const doc = v.state.doc.toString();
     const cursor = v.state.selection.main.head;

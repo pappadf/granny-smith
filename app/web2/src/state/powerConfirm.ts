@@ -30,7 +30,12 @@ export async function confirmPowerAction(action: PowerAction): Promise<boolean> 
   const shutdown = action === 'shutdown';
   const { ok, optOut } = await askConfirmWithOptOut({
     title: shutdown ? 'Shut Down' : 'Restart',
-    message: `${shutdown ? 'Shut down' : 'Restart'} ${name}? Anything not saved in the guest is lost.`,
+    // Shut down deletes the machine's automatic checkpoint and what it wrote
+    // to its disks (kept with the machine, never in the stored images:
+    // checkpoint.clear, bus/boot.ts shutdownEmulator).
+    message: shutdown
+      ? `Shut down ${name}? Its automatic checkpoint is discarded, with everything it wrote to its disks, so it cannot be resumed. To keep it, use Save State or Create Checkpoint first.`
+      : `Restart ${name}? Anything not saved in the guest is lost.`,
     confirmText: shutdown ? 'Shut Down' : 'Restart',
     danger: true,
     optOutLabel: "Don't ask again",

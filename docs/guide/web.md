@@ -679,6 +679,9 @@ a refresh runs is kept when the refresh lands.
 
 **Rows.**
 - The root's children sit under their domain dividers.
+- With no machine running (`machine.created` false: before the first
+  boot, after Shut down) the `machine` row reads "No machine running" and
+  does not open.
 - A node's attributes and children follow in model order.
 - A collection expands to its live entries (`path[i]` / `path["k"]`).
 - Internal members are never shown; advanced ones only with the Advanced
@@ -902,7 +905,9 @@ typed-dispatch and introspection surface.
 - **`files.cp(src, dst, [recursive])`** — copy, including *out of* an image into
   OPFS (backs copy-out and Save to computer…). **`files.rm(path)`** /
   **`files.mv(src, dst)`** — recursive remove / move, run worker-side so
-  WasmFS stays coherent (see Persistence above).
+  WasmFS stays coherent (see Persistence above); removing nothing is an
+  error. All three read a relative path against the current directory
+  (`files.cd`), as every VFS call does.
 - **`files.create(path, kind, size)`** — create a blank image file of a
   kind (`floppy`, `hd`, `profile`) holding `size` data bytes (a count, a
   drive model, or a size string); it inserts nothing. **`catalog.hd_models`** →
@@ -1163,7 +1168,14 @@ a CodeMirror 6 input, in
 [`ConsoleView.svelte`](../../app/web2/src/components/panel-views/terminal/ConsoleView.svelte)
 and [`ConsoleInput.ts`](../../app/web2/src/components/panel-views/terminal/ConsoleInput.ts).
 CodeMirror is code-split (dynamically imported when the console first
-mounts). The view is assembled from:
+mounts). `@codemirror/view` 6.44.1, the pinned version, logs every editor
+event to the browser console from `InputState.handleEvent`; a plugin in
+[`vite.config.ts`](../../app/web2/vite.config.ts)
+(`stripCodemirrorDebugLog`) removes that one statement as the module is
+bundled or pre-bundled, and `vitest.config.ts` runs `@codemirror` through
+Vite's plugins so the tests see the same module (`ConsoleInput.test.ts`
+checks a key press logs nothing). It is a no-op once the dependency no
+longer has the line. The view is assembled from:
 
 | Module | Does |
 |---|---|
@@ -1217,7 +1229,7 @@ follows only while the view is at the bottom. While a job runs longer than
 | Enter | submit, unless `shell.needs_continuation(text)` says the block continues (then a newline) |
 | Shift+Enter | newline |
 | ↑ / ↓ | history, on the first / last line |
-| Tab | completion: a lone candidate or a longer common prefix at once, else a popup of `shell.complete(line, cursor, true)` candidates coloured by kind, with their doc (the answer the command browser's sync asked for is reused while the text and cursor are unchanged) |
+| Tab | completion: a lone candidate or a longer common prefix at once, else a popup of `shell.complete(line, cursor, true)` candidates coloured by kind, with their doc (the answer the command browser's sync asked for is reused while the text and cursor are unchanged); with the popup showing, Tab (like Enter) takes the highlighted candidate |
 | Ctrl+C | copy a selection (input or output); otherwise interrupt |
 | Ctrl+L | clear the output |
 | Mod+F | find in the output |
@@ -1242,7 +1254,9 @@ turbo, the round trip's 95th percentile over 200 requests is about 17 ms
 - Submitted text is queued; the queue runs one script job at a time via
   `gsEvalLine` (`REQ_SCRIPT`, "Jobs" above), so type-ahead runs in order.
 - A pasted block (CRLF → LF, trailing blanks and a leading `› ` / `> ` per
-  line removed) is reviewed in the input and runs as **one** job on Enter.
+  line removed) is reviewed in the input and runs as **one** job on Enter;
+  the shell runs its statements in turn (`gs.shell_line`,
+  docs/internals/core/lua/lua.md "The terminal").
 - The job's result is the shell's new prompt, shown beside the input.
 - History is the last 500 submissions, in `localStorage`
   (`gs.console.history`).

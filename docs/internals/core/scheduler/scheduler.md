@@ -244,6 +244,25 @@ executed frame-units, it:
    beats starting at 1× and relying on the back-off: at 1× the first catch-up
    bursts run before anything is known, and on an interpreter-only CPU that is the
    boot chime's first half second.
+   The floor start is a fresh machine's only: a pacing change on a machine that
+   has already run (a speed-mode click) resets the estimators but keeps 1× and
+   slows only on measured pressure (`governor_reset_running`), so the click is
+   not followed by half a second at 0.25×.
+5. **Clock calibration hold**: a machine whose ROM measures its own CPU clock
+   against a timer calls `scheduler_hold_authentic_speed(s, n)`; for the next `n`
+   instructions the governor's floor is 1×, so neither the start drop nor a
+   back-off takes the guest below the authentic speed while it measures. A
+   sub-1× rung there would be measured as a slower CPU. The PDM board holds the
+   first 16 M instructions after power-on and after every reset: HWInit's clock
+   measurement runs about 11.0 M instructions in, and an 8100/80 measured at
+   0.25× read 20 MHz and took box flag 55, an unknown model. The cost is
+   that a host which cannot keep up falls behind real time for those
+   instructions (0.2 s of guest time on an 8100) instead of slowing the guest.
+   The 68K ROMs' boot-time delay-loop calibrations (`TimeDBRA` and its
+   siblings) can land in the floor window too, and have no hold: a loop
+   calibrated at 0.25× and run at 1× is 4× short, which is what accelerated mode
+   does to every such loop anyway; the 68K ROMs identify the machine from
+   hardware registers, not from the measurement.
 
 Below 1× the governor is what keeps a host that cannot emulate a whole frame-unit
 per VBL period on the real-time clock: fewer instructions per frame-unit, the

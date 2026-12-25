@@ -247,6 +247,23 @@ describe('dropSummary', () => {
       ),
     ).toEqual({ msg: '2 stored (1 hard disk, 1 CD-ROM)', severity: 'info' });
   });
+
+  it('counts a file stored before as already stored, not as new (E1-04)', () => {
+    const rom = { stored: true as const, category: 'rom' as const, path: '/opfs/images/rom/x' };
+    expect(dropSummary(['a', 'b'], [rom, { ...rom, already: true }])).toEqual({
+      msg: '1 stored (1 ROM), 1 already stored',
+      severity: 'info',
+    });
+    expect(
+      dropSummary(
+        ['a', 'b'],
+        [
+          { ...rom, already: true },
+          { ...rom, already: true },
+        ],
+      ),
+    ).toEqual({ msg: '2 already stored', severity: 'info' });
+  });
 });
 
 // S1018-25: a Filesystem-tab drop keeps the file's name; only what OPFS
@@ -376,6 +393,125 @@ describe('a floppy in a dropped Mac archive', () => {
     expect([...files.keys()].filter((p) => p.startsWith('/opfs/images/'))).toEqual([
       '/opfs/images/fd/MacTest Disk.image',
     ]);
+  });
+});
+
+// E4-10 #5 / #14a / #14c (S1018-46): the ways in -- a drop or Load ROM, an
+// Images section's Add -- stored the same file differently.  One rule now:
+// a hard disk or CD whose disk is over 16 MB is stored compressed as a .dmg
+// whatever wraps it; an archive or gzip holding a medium gives that medium
+// to a section as it does to a drop.
+describe('one import rule for every way in', () => {
+  const MB = 1024 * 1024;
+  const stored = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
+  // The fake core's files.convert: a small UDIF at the destination.
+  const replyConvert = () =>
+    bridge.reply('files.convert', (a: unknown) => {
+      const [, to] = a as [string, string];
+      files.set(to, new TextEncoder().encode('koly-udif'));
+      return { bytes_in: 20 * MB, stored_bytes: 1.2 * MB };
+    });
+
+  it('stores a 20 MB disk inside a small zip compressed, through Load ROM', async () => {
+    const zip = new File([new TextEncoder().encode('PK\x03\x04 zip of hd1.img')], 'hd1.zip');
+    const isZip = (p: string) => /hd1\.zip$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      if (isZip(p)) return { ...fakeIdentify(p), opens: false, archive: 'zip' };
+      // The member: a 20 MB HFS disk, raw.
+      if (/hd1\.zip\/hd1\.img$/.test(p))
+        return {
+          ...fakeIdentify(p),
+          fits: ['hd', 'cd'],
+          kind: 'hd',
+          size: 20 * MB,
+          encoding: 'raw',
+        };
+      return fakeIdentify(p);
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      if (!isZip(dir)) return [];
+      files.set(`${dir}/hd1.img`, new Uint8Array(1024).fill(0x48));
+      return [{ name: 'hd1.img', kind: 'file' }];
+    });
+    replyConvert();
+    await acceptFiles([zip]);
+    expect(stored()).toEqual(['/opfs/images/hd/hd1.dmg']);
+    expect(bridge.paths()).toContain('files.convert');
+    expect(toastText().some((m) => /^hd1.img: .* disk stored in /.test(m))).toBe(true);
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('stores a small file whose disk is over 16 MB compressed, through the Hard Disk section', async () => {
+    // A 43 MB disk in a MacBinary file under the streamed import's size.
+    const bin = new File([new Uint8Array(1024).fill(0x48)], 'OpenGL.img_.bin');
+    bridge.reply('files.identify', (a: unknown) => ({
+      ...fakeIdentify((a as [string])[0]),
+      opens: true,
+      fits: ['hd'],
+      kind: 'hd',
+      size: 43 * MB,
+      encoding: 'macbinary+ndif',
+    }));
+    replyConvert();
+    await acceptFilesIntoCategory([bin], 'hd');
+    expect(stored()).toEqual(['/opfs/images/hd/OpenGL.img_.dmg']);
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('keeps a disk that is a UDIF already as it is', async () => {
+    const dmg = new File([new Uint8Array(1024).fill(0x48)], 'big.dmg');
+    bridge.reply('files.identify', (a: unknown) => ({
+      ...fakeIdentify((a as [string])[0]),
+      opens: true,
+      fits: ['hd'],
+      kind: 'hd',
+      size: 100 * MB,
+      encoding: 'udif',
+    }));
+    await acceptFilesIntoCategory([dmg], 'hd');
+    expect(stored()).toEqual(['/opfs/images/hd/big.dmg']);
+    expect(bridge.paths()).not.toContain('files.convert');
+  });
+
+  it('gives the Floppy section the floppy inside an archive, as a drop does', async () => {
+    const archive = new File(
+      [new TextEncoder().encode('(This file must be converted with BinHex')],
+      'MacTest_Disk.image_.sit_.hqx',
+    );
+    const isArchive = (p: string) => /\.sit_\.hqx$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      return isArchive(p) ? { ...fakeIdentify(p), opens: false, archive: 'hqx' } : fakeIdentify(p);
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      if (!isArchive(dir)) return [];
+      files.set(`${dir}/MacTest Disk.image`, new Uint8Array(819200).fill(0xa5));
+      return [{ name: 'MacTest Disk.image', kind: 'file' }];
+    });
+    expect(await acceptFilesIntoCategory([archive], 'fd')).toBe(true);
+    expect(stored()).toEqual(['/opfs/images/fd/MacTest Disk.image']);
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('unpacks a gzipped floppy added to the Floppy section, as a drop does', async () => {
+    const gz = new File([gzipSync(new Uint8Array(819200).fill(0xa5))], 'sys608.dsk.gz');
+    await acceptFilesIntoCategory([gz], 'fd');
+    expect(stored()).toEqual(['/opfs/images/fd/sys608.dsk']);
+    expect(scratchLeft()).toEqual([]);
+  });
+});
+
+// E4-10 #4: a different file of a name stored already goes in beside it as
+// "name 2"; the message said "name added", the name it does not have.
+describe('the name a file is stored under', () => {
+  it('is the one the message gives', async () => {
+    await acceptFilesIntoCategory([floppy('sys.dsk')], 'fd');
+    const other = new File([new Uint8Array(819200).fill(0x5a)], 'sys.dsk');
+    await acceptFilesIntoCategory([other], 'fd');
+    expect(toastText()).toContain("sys.dsk added as 'sys 2.dsk'");
   });
 });
 

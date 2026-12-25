@@ -247,7 +247,8 @@ TEST(test_absent_keys_are_refused) {
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x80));
 }
 
-// Backslash exists on the Final US keyboard only, at $42.
+// The COPS reports the Final US keyboard (COPS_KBD_ID $3F), which has the
+// `\ |` key at $42 (the Old US one has none): Xenix types `\` from it.
 TEST(test_final_us_backslash) {
     uint8_t lisa = lisa_keycode_for_adb(0x2A);
     ASSERT_EQ_INT(lisa, 0x42);

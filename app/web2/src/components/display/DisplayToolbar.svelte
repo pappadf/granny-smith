@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { machine, setZoom } from '@/state/machine.svelte';
+  import { machine, setZoom, ZOOM_MIN, ZOOM_MAX } from '@/state/machine.svelte';
   import {
     layout,
     setPanelPos,
@@ -91,7 +91,7 @@
           showNotification('Full screen blocked by the browser', 'warning'),
         ),
     }));
-    openContextMenu(items, r.left, r.bottom);
+    openContextMenu(items, r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
   // Note: layout.fullscreen is kept in sync with the browser's native
@@ -107,7 +107,7 @@
       checked: resolved.skin === s.id,
       action: () => setSkin(s.id),
     }));
-    openContextMenu(items, r.left, r.bottom);
+    openContextMenu(items, r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
   // Run/Pause icon flip.
@@ -249,7 +249,7 @@
           action: () => void setMicrophoneDevice(d.id),
         })),
     ];
-    openContextMenu(items, r.left, r.bottom);
+    openContextMenu(items, r.left, r.bottom, { anchor: btn });
   }
 
   // The record button: while recording, a red stop button; otherwise its
@@ -309,7 +309,7 @@
   function onRecordMenu(ev: MouseEvent) {
     ev.preventDefault();
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(recordItems(), r.left, r.bottom);
+    openContextMenu(recordItems(), r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
   function onRecordClick(ev: MouseEvent) {
@@ -391,13 +391,13 @@
         {
           label: 'Zoom Out',
           icon: 'minus',
-          disabled: !isLive,
+          disabled: !isLive || machine.zoom <= ZOOM_MIN,
           action: () => setZoom(machine.zoom - 10),
         },
         {
           label: 'Zoom In',
           icon: 'plus',
-          disabled: !isLive,
+          disabled: !isLive || machine.zoom >= ZOOM_MAX,
           action: () => setZoom(machine.zoom + 10),
         },
       ]);
@@ -479,7 +479,7 @@
 
   function onOverflowMenu(ev: MouseEvent) {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(overflowItems(), r.left, r.bottom);
+    openContextMenu(overflowItems(), r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 </script>
 
@@ -521,7 +521,7 @@
         class="tbtn"
         icon="minus"
         label="Zoom out"
-        disabled={!isLive}
+        disabled={!isLive || machine.zoom <= ZOOM_MIN}
         onclick={() => setZoom(machine.zoom - 10)}
       />
       <TextInput
@@ -537,7 +537,7 @@
         class="tbtn"
         icon="plus"
         label="Zoom in"
-        disabled={!isLive}
+        disabled={!isLive || machine.zoom >= ZOOM_MAX}
         onclick={() => setZoom(machine.zoom + 10)}
       />
     </div>

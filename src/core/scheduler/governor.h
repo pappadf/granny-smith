@@ -45,6 +45,12 @@ bool governor_active(const host_pacing_t *pacing);
 // from scratch rather than acting on stale utilization.
 void governor_reset(governor_t *g);
 
+// governor_reset for a machine that is already running (a pacing change
+// mid-run): fresh estimators at the authentic speed, but without the drop to
+// the floor on the next tick that a fresh boot takes -- the guest stays at 1x
+// and slows only when the host is measured falling behind.
+void governor_reset_running(governor_t *g);
+
 // The speed multiplier (x256) at the governor's current rung, before the
 // pacing's floor and cap are applied (the scheduler clamps).
 uint32_t governor_speed_x256(const governor_t *g);

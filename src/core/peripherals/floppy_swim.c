@@ -143,11 +143,20 @@ static void mfm_buf_emit(void *ctx, uint8_t byte, bool is_mark) {
     sink->buf[sink->pos++] = byte;
 }
 
+// Empty the MFM read buffer.  The read position goes with the length: an
+// empty buffer has no position, and floppy_restored_state_valid refuses a
+// checkpoint whose position is past the length (E4-11: a write left 23/0,
+// and every later checkpoint of the machine could not be restored).
+static void mfm_buf_drop(floppy_t *floppy) {
+    floppy->mfm_buf_len = 0;
+    floppy->mfm_buf_pos = 0;
+}
+
 static void mfm_build_sector(floppy_t *floppy) {
     int drv = ISM_DRIVE_INDEX(floppy);
     image_t *img = floppy_cabled_disk(floppy, drv);
     if (!img) {
-        floppy->mfm_buf_len = 0;
+        mfm_buf_drop(floppy);
         return;
     }
 
@@ -167,7 +176,7 @@ static void mfm_build_sector(floppy_t *floppy) {
     // compares the chip's framing against what is WRITTEN on the disk, and the
     // image's byte size can only ever say what KIND of disk it is.
     if (!ism_encoding_matches(floppy, drv)) {
-        floppy->mfm_buf_len = 0;
+        mfm_buf_drop(floppy);
         LOG_OBJ(floppy->object, 4,
                 "ISM: framing (setup=0x%02X) does not match the medium's format; no fields under the head",
                 floppy->ism_setup);
@@ -177,7 +186,7 @@ static void mfm_build_sector(floppy_t *floppy) {
     int sectors_per_track = ism_mfm_spt(floppy, drv);
 
     if (sector < 1 || sector > sectors_per_track) {
-        floppy->mfm_buf_len = 0;
+        mfm_buf_drop(floppy);
         return;
     }
 
@@ -186,7 +195,7 @@ static void mfm_build_sector(floppy_t *floppy) {
     size_t block = (size_t)(track * 2 + side) * sectors_per_track + (sector - 1);
     size_t offset = block * 512;
     if (offset + 512 > disk_size(img)) {
-        floppy->mfm_buf_len = 0;
+        mfm_buf_drop(floppy);
         return;
     }
 
@@ -485,7 +494,7 @@ static void ism_write_capture_flush(floppy_t *floppy) {
     floppy->mfm_cur_sector = (uint8_t)(sector >= sectors_per_track ? 1 : sector + 1);
 
     // Invalidate MFM read buffer so subsequent reads pick up the new data
-    floppy->mfm_buf_len = 0;
+    mfm_buf_drop(floppy);
 }
 
 // ============================================================================
@@ -560,8 +569,7 @@ static void swim_ism_reset(floppy_t *floppy) {
     memset(floppy->ism_fifo, 0, sizeof(floppy->ism_fifo));
     memset(floppy->ism_fifo_mark, 0, sizeof(floppy->ism_fifo_mark));
     floppy->ism_crc = FLOPPY_MFM_CRC_INIT;
-    floppy->mfm_buf_len = 0;
-    floppy->mfm_buf_pos = 0;
+    mfm_buf_drop(floppy);
     floppy->mfm_cur_sector = 1;
     floppy->mfm_cur_side = 0;
     ism_write_capture_reset(floppy);
@@ -837,7 +845,7 @@ static void swim_handle_action_set(floppy_t *floppy, uint8_t old_mode) {
         floppy->mfm_cur_track = d ? (uint8_t)d->track : 0;
         // The read buffer describes the old position; drop it if that moved.
         if (floppy->mfm_cur_side != buf_side || floppy->mfm_cur_track != buf_track)
-            floppy->mfm_buf_len = 0;
+            mfm_buf_drop(floppy);
         LOG_OBJ(floppy->object, 3, "ISM: ACTION set for write, track=%d side=%d sector=%d", floppy->mfm_cur_track,
                 floppy->mfm_cur_side, floppy->mfm_cur_sector);
     }
@@ -853,7 +861,7 @@ static void swim_handle_action_set(floppy_t *floppy, uint8_t old_mode) {
             int cur_trk = d ? d->track : 0;
             // Invalidate buffer only when side or track changed
             if (floppy->mfm_buf_len > 0 && (floppy->mfm_cur_side != buf_side || cur_trk != buf_track)) {
-                floppy->mfm_buf_len = 0;
+                mfm_buf_drop(floppy);
             }
             // Simulate disk rotation
             if (floppy->mfm_buf_len > 0 && floppy->mfm_buf_pos >= MFM_DATA_START_OFFSET) {

@@ -255,6 +255,12 @@ Notes:
   converted QCOW2 image) needs nothing typed at the Open Firmware prompt.
   Mac OS X does not start from a SCSI disk yet: Open Firmware's SCSI
   driver cannot read one in the emulator.
+- AIX on the Network Server shows a date in 1956. The emulator starts
+  every machine's clock at your local time counted the Mac way (seconds
+  since 1904), which is what Mac OS and the Windows NT HAL read; AIX reads
+  the same counter as seconds since 1970 (UTC). Set the date in AIX as root
+  (`date mmddHHMMyy`); AIX writes it back to the clock, and it stays right
+  until the machine is booted afresh.
 
 ## 8. Expansion cards
 

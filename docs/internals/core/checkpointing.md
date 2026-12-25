@@ -97,7 +97,18 @@ index         one entry per part: name (an object path), offset, size, flags
   freely, as long as its save and load change together.
 - Both kinds are read by streaming from the file through a 1 MB stdio
   buffer, records straight into place, so neither costs a second RAM-sized
-  buffer. A quick write's buffer starts at 8 MB and is kept between saves
+  buffer. The reader's seeks are lazy: skipping a payload or opening a part
+  only moves the read position, and the file follows at the next read --
+  forward by at most the buffer's size by reading through it, otherwise by
+  one `fseeko`. musl's `fseeko` (the wasm build's libc) throws the read
+  buffer away, so a reader that sought over every record re-read a megabyte
+  from OPFS per record, and a consolidated checkpoint (one record per
+  512-byte disk block) took minutes to load in the browser while glibc
+  hid it. `checkpoint_read_seek_count` counts the seeks the readers make;
+  the unit suite (`checkpoint`, `record_walk_does_not_seek_per_record`)
+  bounds it for a 20,000-record part. The framing walk
+  (`checkpoint_validate_records`) calls `checkpoint_busy_heartbeat` every
+  4,096 records. A quick write's buffer starts at 8 MB and is kept between saves
   (doubling while small, past 64 MB growing by a sixteenth); opening a
   checkpoint for reading frees a grown idle buffer first.
 
@@ -348,6 +359,9 @@ before anything is built.
    run's paths (a block of no object the description makes is a file of
    another machine, or a damaged one); and every invariant across blocks
    over the facts the checks emitted. A failure here leaves the running machine as it was.
+   The floppy controller's `check` applies its load's state test (the FIFO
+   count and the MFM sector buffer's position within its length) to a copy,
+   so a file it would refuse is refused here.
 2. **Destroy** the running machine (`system_replace_begin`: emits
    `machine_replacing`, waits for a quick publish in flight, closes its
    disks), then bring each ejected medium the description lists to the
@@ -376,7 +390,8 @@ holds it, and a restored machine is stopped until the caller runs it. The
 header's flag byte notes it for that caller (`checkpoint.was_running` after a
 load), so the web app runs a machine that was saved running and leaves one
 saved paused as it was. The debugger is part of the machine, so
-breakpoints and logpoints do not survive a load.
+breakpoints, watchpoints and logpoints do not survive a load; the
+Checkpoints panel's Load counts them first and says which it removed.
 
 Two kinds of derived state are deliberately not carried, and a restored
 run starts them afresh:
@@ -502,6 +517,13 @@ Each machine owns a directory under `/opfs/checkpoints/`:
 
 - `<machine_id>` is 16 hex characters kept in `localStorage`
   (`app/web2/src/lib/machineId.ts`), rotated only by a "new machine" action;
+  a tab holds the Web Lock `gs-machine:<machine_id>-<created>` for as long
+  as it runs under that identity (`claimMachine`). A second tab of the
+  browser finds the lock taken and runs under an identity of its own, kept
+  in `sessionStorage` (so its reload resumes its own machine), and says so;
+  it is never offered, and cannot clear, another tab's autosave, and the
+  Checkpoints panel refuses to load or delete an autosave whose lock
+  another tab holds;
   `<created>` is a compact UTC timestamp, never parsed. The page calls
   `machine.register(id, created)` once at startup, before any image is
   opened (`system_register_machine` -> `checkpoint_machine_set`); the
@@ -521,11 +543,14 @@ instruction), and
 the buffer; the I/O worker writes it to `state.checkpoint.tmp` in 1 MB
 chunks and renames it over `state.checkpoint`, so the file is always
 complete or absent. Completion is the `checkpoint_saved` event, failure
-`checkpoint_failed`. While a publish is in flight the buffer is the
-worker's: an autosave that comes due is skipped.
+`checkpoint_failed` (the page toasts once per run of failures and the CP
+light stays red, its tooltip saying why, until a save works). While a
+publish is in flight the buffer is the worker's: an autosave that comes due
+is skipped and counted.
 `checkpoint.snapshot` waits for a publish in flight, saves and waits for its
-own; `checkpoint.load`, `checkpoint.clear`, `files.rm` and `files.mv` wait
-for a publish in flight first. Without the worker (`--io=sync`, the unit
+own, and answers false when that publish failed; `checkpoint.load`,
+`checkpoint.clear`, `files.rm` and `files.mv` wait for a publish in flight
+first. Without the worker (`--io=sync`, the unit
 suites) the write runs inline.
 
 **Resume on page load** (`app/web2/src/bus/checkpoint.ts`):
@@ -539,7 +564,10 @@ snapshot, then a consolidated `checkpoint.save` into
 `/opfs/checkpoints/saved/<machine_id>-<now>/state.checkpoint` with a copy of
 the machine's manifest carrying a `label`. Save State (the toolbar
 download) is a consolidated `checkpoint.save` into the OPFS scratch area,
-then `files.download`.
+then `files.download`. The panel also lists a checkpoint file saved
+straight into `/opfs/checkpoints/` (a file that starts with the
+signature), as a self-contained row named after the file; an autosave
+row's name and date are its `state.checkpoint`'s last write.
 
 ## Headless
 
