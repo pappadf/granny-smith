@@ -524,12 +524,26 @@ afp_fork_status_t afp_fork_write(afp_fork_t *fk, uint32_t offset, const uint8_t 
         return AFP_FORK_LOCK_ERR;
     if (fseeko(fk->backing->f, (off_t)offset, SEEK_SET) != 0)
         return AFP_FORK_IO_ERR;
+    errno = 0;
     size_t wrote = count ? fwrite(buf, 1, count, fk->backing->f) : 0;
-    fflush(fk->backing->f); // make writes visible to every other handle at once
+    // Flush at once so every other handle sees the bytes -- and so a full
+    // disk is reported here: with stdio buffering the error surfaces at the
+    // flush, not at the fwrite.
+    bool flushed = fflush(fk->backing->f) == 0;
+    int err = errno;
     if (wrote)
         fk->backing->dirty = true;
     if (out_written)
         *out_written = (uint32_t)wrote;
+    if (wrote < count || !flushed) {
+        clearerr(fk->backing->f);
+        bool full = err == ENOSPC || err == EFBIG
+#ifdef EDQUOT
+                    || err == EDQUOT
+#endif
+            ;
+        return (full || err == 0) ? AFP_FORK_DISK_FULL : AFP_FORK_IO_ERR;
+    }
     return AFP_FORK_OK;
 }
 
