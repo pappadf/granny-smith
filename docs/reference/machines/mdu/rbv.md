@@ -305,8 +305,10 @@ $1C03 does not select the IER (§2.6).
 Same bit order as the IFR, bits 0–6; bit 7 is the direction select: "When a program writes an 8-bit
 value to the Interrupt Enable register, if bit 7 is a 1, each 1 in bits 0 through 6 enables the
 corresponding interrupt; if bit 7 is a 0, each 1 in bits 0 through 6 disables the corresponding
-interrupt. In either case, 0's in bits 0 through 6 … have no effect" [3] p. 187. When read, "bit 7
-is always read as a 1" [3] p. 187. An interrupt disabled here still sets its IFR flag; it just does
+interrupt. In either case, 0's in bits 0 through 6 … have no effect" [3] p. 187 — the 6522 VIA's rule,
+which the RBV follows for writes. On a VIA, "bit 7 is always read as a 1" [3] p. 187; that the RBV
+also reads bit 7 as 1 is *inferred* (6522-compatible): no RBV source states it, and both known
+readers — the IIci ROM's level-2 dispatcher and A/UX's `via2intr` — mask bit 7 off. An interrupt disabled here still sets its IFR flag; it just does
 not assert the IRQ aggregate [3] p. 187.
 
 The IER alias carries the strangest decode rule in the file: it answers at **+$1C13** — the VIA2

@@ -103,6 +103,11 @@ registers and initialising the interrupt vectors to match [1] p. 119.
 source 10's pending bit, and a write of 0 clears it. The ROM's POST interrupt-level self-test
 depends on this behaviour (§4.2) [5]. No other level register has a pending side effect [5].
 
+Two behaviours on this page are **fitted to the POST**, not documented: this level-10 pending
+pulse (needed by POST phase $92) and the Fast Memory Controller's ROM-invert flip-flop that
+`$204` bit 3 drives (exercised by POST phase $90, §2.5). Both are the smallest behaviour that lets
+the shipping POST pass; neither is described by any Apple document.
+
 ### 2.4 Pending / status registers (`$200`–`$203`)
 
 The pending state is a 16-bit bitmap, one bit per source, readable as a big-endian word at
