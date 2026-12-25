@@ -262,8 +262,10 @@ static inline void ppc_sra_mq_ca(ppc_t *p, uint32_t rot, uint32_t mask, uint32_t
 #define FP()    if (ppc_fp_check(p)) break
 #define M601()  if (ppc_is_604(p)) { ppc_illegal_op(p, iw); break; }
 #define M604()  if (!ppc_is_604(p)) { ppc_illegal_op(p, iw); break; }
-#define CHKA_LD(ea, sz) uint32_t xa = ea; uint64_t lv_ = 0; int lg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, false, &lv_); if (lg_ < 0) break
-#define CHKA_ST(ea, sz, vexpr) uint32_t xa = ea; uint64_t sv_ = (vexpr); int sg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, true, &sv_); if (sg_ < 0) break
+// Both try the fused fast path first (ppc_fast_host): a hit delivers the
+// value through lv_ / consumes sv_ exactly as a gate that split would.
+#define CHKA_LD(ea, sz) uint32_t xa = ea; uint64_t lv_ = 0; int lg_; { uint8_t *fh_ = ppc_fast_host(p, xa, sz, false, false); if (__builtin_expect(fh_ != NULL, 1)) { lv_ = ppc_host_load(fh_, sz); lg_ = 1; } else { lg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, false, &lv_); if (lg_ < 0) break; } }
+#define CHKA_ST(ea, sz, vexpr) uint32_t xa = ea; uint64_t sv_ = (vexpr); int sg_; { uint8_t *fh_ = ppc_fast_host(p, xa, sz, true, false); if (__builtin_expect(fh_ != NULL, 1)) { ppc_host_store(fh_, sz, sv_); sg_ = 1; } else { sg_ = ppc_scalar_gate_inl(p, iw, &xa, sz, true, &sv_); if (sg_ < 0) break; } }
 #define LDV(bits)       (lg_ ? (uint##bits##_t)lv_ : READ(bits, xa))
 #define STV(bits)       do { if (!sg_) WRITE(bits, xa, (uint##bits##_t)sv_); } while (0) // gate already stored byte-wise when it split — but the op body (update forms) must still run
 // Byte accesses skip the scalar gate (no alignment class applies) but

@@ -646,6 +646,72 @@ static inline int ppc_scalar_gate_int_inl(ppc_t *p, uint32_t iw, uint32_t *addr,
     return ppc_scalar_gate(p, iw, addr, size, store, val);
 }
 
+// The fused fast path of a load or store: the conjunction of the inline
+// gate's fast case (ppc_scalar_gate_inl, or ppc_scalar_gate_int_inl with
+// int_split) and the memory accessor's RAM case, decided with one table
+// lookup.  Returns the host address of the access, or NULL to take the
+// unchanged slow chain (gate -> ppc_dxlate_slow -> memory_*), which then
+// decides exactly as before:
+//   - MSR[LE] clear, and the access naturally aligned -- or, for the
+//     integer D-forms on the 604/750 (int_split), misaligned inside its
+//     page;
+//   - DT=1 with the logical maps active (the physical view under
+//     translation needs the walk), or DT=0 outside the 601's T=1 segments;
+//   - the active table's entry is RAM and the access stays in its page.
+// The PowerPC machines' address mask is all ones, so the masked index the
+// memory accessor uses is the EA's page, as ppc_dxlate's test is.
+static inline __attribute__((always_inline)) uint8_t *ppc_fast_host(const ppc_t *p, uint32_t ea, uint32_t size,
+                                                                    bool store, bool int_split) {
+    uint32_t msr = p->msr;
+    if (__builtin_expect(msr & PPC_MSR_LE, 0))
+        return NULL;
+    if ((ea & (size - 1u)) && !(int_split && ppc_is_604(p) && (ea & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size))
+        return NULL;
+    if (msr & PPC_MSR_DT) {
+        if (g_active_read == g_supervisor_read)
+            return NULL;
+    } else if (p->sr_t_mask & (1u << (ea >> 28))) {
+        return NULL;
+    }
+    uint32_t masked = ea & g_address_mask;
+    uintptr_t e = (store ? g_active_write : g_active_read)[masked >> MEM_PAGE_SHIFT];
+    if (!MEM_ENTRY_IS_RAM(e) || (masked & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size)
+        return NULL;
+    return MEM_ENTRY_HOST(e, masked);
+}
+
+// Big-endian load / store of a constant size at a host address the fused
+// fast path returned.
+static inline __attribute__((always_inline)) uint64_t ppc_host_load(const uint8_t *h, uint32_t size) {
+    switch (size) {
+    case 1:
+        return LOAD_BE8(h);
+    case 2:
+        return LOAD_BE16(h);
+    case 4:
+        return LOAD_BE32(h);
+    default:
+        return ((uint64_t)LOAD_BE32(h) << 32) | LOAD_BE32(h + 4);
+    }
+}
+static inline __attribute__((always_inline)) void ppc_host_store(uint8_t *h, uint32_t size, uint64_t v) {
+    switch (size) {
+    case 1:
+        STORE_BE8(h, v);
+        break;
+    case 2:
+        STORE_BE16(h, (uint16_t)v);
+        break;
+    case 4:
+        STORE_BE32(h, (uint32_t)v);
+        break;
+    default:
+        STORE_BE32(h, (uint32_t)(v >> 32));
+        STORE_BE32(h + 4, (uint32_t)v);
+        break;
+    }
+}
+
 // Multi-statement instruction bodies (ppc_run.c) referenced by the OP_
 // one-liner table: branches, divides with their deterministic-undefined
 // results, string transfers, and the store-conditional.
