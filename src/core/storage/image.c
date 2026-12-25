@@ -248,25 +248,57 @@ static int64_t tagged_read(source_t *s, uint64_t off, void *buf, size_t len) {
         return 0;
     if (len > size - off)
         len = (size_t)(size - off);
-    uint8_t block[STORAGE_MAX_BLOCK_SIZE];
+    // The sectors the request touches, their data and their tags read a run
+    // at a time (one read of each, not two per sector), then interleaved.
+    enum { RUN = 64 };
+    uint8_t *data = malloc((size_t)RUN * STORAGE_BLOCK_SIZE);
+    uint8_t *tags = malloc((size_t)RUN * (m->t ? m->t : 1));
+    if (!data || !tags) {
+        free(data);
+        free(tags);
+        return -ENOMEM;
+    }
     size_t done = 0;
+    int rc = 0;
     while (done < len) {
         uint64_t pos = off + done;
-        uint64_t sector = pos / unit;
-        uint32_t within = (uint32_t)(pos % unit);
-        // Assemble the sector's block: its tag, then its data.
-        memset(block, 0, m->t);
-        int rc = m->tags ? source_read_exact(m->tags, m->tags_at + sector * m->t, block, m->t) : 0;
+        uint64_t first = pos / unit;
+        uint64_t last = (off + len - 1) / unit;
+        uint64_t n = last - first + 1;
+        if (n > RUN)
+            n = RUN;
+        memset(tags, 0, (size_t)n * m->t);
+        rc = m->tags ? source_read_exact(m->tags, m->tags_at + first * m->t, tags, (size_t)n * m->t) : 0;
         if (!rc)
-            rc = source_read_exact(m->data, sector * STORAGE_BLOCK_SIZE, block + m->t, STORAGE_BLOCK_SIZE);
+            rc = source_read_exact(m->data, first * STORAGE_BLOCK_SIZE, data, (size_t)n * STORAGE_BLOCK_SIZE);
         if (rc)
-            return done ? (int64_t)done : rc;
-        size_t n = unit - within;
-        if (n > len - done)
-            n = len - done;
-        memcpy((uint8_t *)buf + done, block + within, n);
-        done += n;
+            break;
+        for (uint64_t i = 0; i < n && done < len; i++) {
+            uint64_t sector = first + i;
+            uint32_t within = (uint32_t)((off + done) - sector * unit);
+            while (within < unit && done < len) {
+                // The tag, then the data.
+                size_t k;
+                const uint8_t *from;
+                if (within < m->t) {
+                    from = tags + i * m->t + within;
+                    k = m->t - within;
+                } else {
+                    from = data + i * STORAGE_BLOCK_SIZE + (within - m->t);
+                    k = unit - within;
+                }
+                if (k > len - done)
+                    k = len - done;
+                memcpy((uint8_t *)buf + done, from, k);
+                done += k;
+                within += (uint32_t)k;
+            }
+        }
     }
+    free(data);
+    free(tags);
+    if (rc)
+        return done ? (int64_t)done : rc;
     return (int64_t)done;
 }
 
@@ -398,41 +430,80 @@ size_t disk_write_units(image_t *disk, uint64_t first, const uint8_t *buf, size_
     return count * disk->block_size;
 }
 
+// Sectors a tagged read or write moves per storage call.
+#define TAGGED_RUN_SECTORS 64
+
 // The data plane of a tagged image: whole 512-byte sectors at `offset`,
 // each the data half of its block.  A read past the end is blank media.
+// The blocks are read a run at a time and split in memory.
 static size_t tagged_read_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    uint8_t block[STORAGE_MAX_BLOCK_SIZE];
-    for (size_t done = 0; done < size; done += STORAGE_BLOCK_SIZE) {
+    uint64_t sectors = tagged_sectors(disk);
+    uint8_t *run = malloc((size_t)TAGGED_RUN_SECTORS * disk->block_size);
+    if (!run)
+        return 0;
+    size_t done = 0;
+    while (done < size) {
         uint64_t sector = (offset + done) / STORAGE_BLOCK_SIZE;
-        if (sector >= tagged_sectors(disk)) {
+        if (sector >= sectors) {
             memset(buf + done, 0, size - done);
             break;
         }
-        if (storage_read_block(disk->storage, sector * disk->block_size, block) != STATUS_OK) {
-            note_read_error(disk, offset + done, STORAGE_BLOCK_SIZE);
+        uint64_t n = (size - done) / STORAGE_BLOCK_SIZE;
+        if (n > TAGGED_RUN_SECTORS)
+            n = TAGGED_RUN_SECTORS;
+        if (n > sectors - sector)
+            n = sectors - sector;
+        if (n == 0)
+            break; // (callers move whole sectors)
+        if (storage_read_blocks(disk->storage, sector * disk->block_size, run, (size_t)n) != STATUS_OK) {
+            note_read_error(disk, offset + done, (size_t)n * STORAGE_BLOCK_SIZE);
+            free(run);
             return 0;
         }
-        memcpy(buf + done, block + disk->tag_bytes, STORAGE_BLOCK_SIZE);
+        for (uint64_t i = 0; i < n; i++)
+            memcpy(buf + done + i * STORAGE_BLOCK_SIZE, run + i * disk->block_size + disk->tag_bytes,
+                   STORAGE_BLOCK_SIZE);
+        done += (size_t)n * STORAGE_BLOCK_SIZE;
     }
+    free(run);
     return size;
 }
 
 // ...and its writes: each sector's data replaces the data half of its block,
-// whose tag stays as it was.  A write past the end is dropped.
+// whose tag stays as it was.  A write past the end is dropped.  The blocks
+// are read a run at a time, patched, and written back.
 static size_t tagged_write_data(image_t *disk, uint64_t offset, const uint8_t *buf, size_t size) {
-    uint8_t block[STORAGE_MAX_BLOCK_SIZE];
-    for (size_t done = 0; done < size; done += STORAGE_BLOCK_SIZE) {
+    uint64_t sectors = tagged_sectors(disk);
+    uint8_t *run = malloc((size_t)TAGGED_RUN_SECTORS * disk->block_size);
+    if (!run)
+        return 0;
+    size_t done = 0;
+    while (done < size) {
         uint64_t sector = (offset + done) / STORAGE_BLOCK_SIZE;
-        if (sector >= tagged_sectors(disk))
+        if (sector >= sectors)
             break;
-        uint64_t at = sector * disk->block_size;
-        if (storage_read_block(disk->storage, at, block) != STATUS_OK)
-            return done;
-        memcpy(block + disk->tag_bytes, buf + done, STORAGE_BLOCK_SIZE);
-        if (storage_write_block(disk->storage, at, block) != STATUS_OK)
-            return done;
+        uint64_t n = (size - done) / STORAGE_BLOCK_SIZE;
+        if (n > TAGGED_RUN_SECTORS)
+            n = TAGGED_RUN_SECTORS;
+        if (n > sectors - sector)
+            n = sectors - sector;
+        if (n == 0)
+            break; // (callers move whole sectors)
+        if (storage_read_blocks(disk->storage, sector * disk->block_size, run, (size_t)n) != STATUS_OK)
+            break;
+        uint64_t i = 0;
+        for (; i < n; i++) {
+            uint8_t *block = run + i * disk->block_size;
+            memcpy(block + disk->tag_bytes, buf + done + i * STORAGE_BLOCK_SIZE, STORAGE_BLOCK_SIZE);
+            if (storage_write_block(disk->storage, (sector + i) * disk->block_size, block) != STATUS_OK)
+                break;
+        }
+        done += (size_t)i * STORAGE_BLOCK_SIZE;
+        if (i < n)
+            break;
     }
-    return size;
+    free(run);
+    return done < size && (offset + done) / STORAGE_BLOCK_SIZE < sectors ? done : size;
 }
 
 // Scratch sidecars -- read-only deltas and blank-image deltas -- live under
@@ -894,16 +965,14 @@ size_t disk_write_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size
     GS_ASSERT((size % disk->block_size) == 0);
     uint64_t pre = wrap_bytes(disk);
     if (offset < pre) {
-        // A write into the wrapper's prefix (a partitioning tool rewriting
-        // the map) lands in the in-memory prefix only: the volume file is
-        // never given a partition map, and the prefix is rebuilt on reopen.
-        size_t n = pre - offset < size ? (size_t)(pre - offset) : size;
-        memcpy(disk->wrap_prefix + offset, buf, n);
-        LOG(1, "disk_write_data: %zu-byte write into the wrapper prefix at %llu kept in memory only", n,
+        // The wrapper's prefix (partition map and driver) is synthesised
+        // from the volume and rebuilt on every open, so a write into it (a
+        // partitioning tool rewriting the map) could not persist: it is
+        // refused, as a write-protected range.  The SCSI layer refuses it
+        // with DATA PROTECT before it gets here; this is the backstop.
+        LOG(1, "disk_write_data: %zu-byte write into the wrapper prefix at %llu refused", size,
             (unsigned long long)offset);
-        if (n == size)
-            return size;
-        return n + storage_write_range(disk, 0, buf + n, size - n);
+        return 0;
     }
     return storage_write_range(disk, offset - pre, buf, size);
 }
@@ -926,9 +995,17 @@ static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, 
     size_t transferred = 0;
     while (transferred < backed) {
         status_t rc = storage_write_block(disk->storage, disk->wrap_base + offset + transferred, buf + transferred);
-        GS_ASSERTF(rc == STATUS_OK, "storage_write_block failed (%d)", rc);
-        if (rc != STATUS_OK)
-            return transferred; // genuine in-bounds backing-store failure
+        // A refused write (the drive is being exported) or a host failure
+        // (the delta cannot grow) is the guest's write error to see -- a
+        // short count -- never a halt; only this function's own arithmetic
+        // can produce the other two.
+        GS_ASSERTF(rc != STATUS_E_INVAL && rc != STATUS_E_RANGE, "storage_write_block failed (%d)", rc);
+        if (rc != STATUS_OK) {
+            if (disk->write_errors++ == 0)
+                LOG(0, "%s: write at offset %llu failed (status %d); the guest sees a write error",
+                    disk->filename ? disk->filename : "image", (unsigned long long)(offset + transferred), rc);
+            return transferred;
+        }
         transferred += disk->block_size;
     }
     // Accepted the write; any portion past EOF was intentionally dropped.

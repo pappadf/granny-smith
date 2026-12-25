@@ -742,6 +742,15 @@ static bool scsi_seek_lba_ok(const scsi_t *scsi, int target, uint32_t lba) {
     return scsi_blocks_ok(scsi, target, lba, 1, NULL, NULL);
 }
 
+// Whether the decoded WRITE starts inside the synthesised prefix of a wrapped
+// bare volume (its partition map and driver): such a write could not
+// persist -- the prefix is rebuilt from the volume on every open -- so it is
+// refused as write-protected rather than accepted and silently lost.
+static bool write_hits_wrapper(scsi_t *scsi, int target) {
+    uint64_t pre = image_wrap_prefix_bytes(scsi->device_images[target]);
+    return pre && (uint64_t)scsi->cmd.lba * scsi->devices[target].block_size < pre;
+}
+
 // The shared tail of READ/WRITE(6) and READ/WRITE(10)/READ(12), once the
 // CDB is decoded into cmd.lba/cmd.tl: range check, staging buffer, the data
 // phase and, for a read, the medium copy.  `tag` ("" or "_10") only labels
@@ -963,8 +972,10 @@ void run_cmd(scsi_t *scsi) {
         LOG_OBJ(scsi->bus_object, 4, "command: FORMAT UNIT target=%d fmtdata=%d byte1=%02X", target, fmtdata,
                 scsi->buf.data[1]);
 
-        // Reject FORMAT on read-only devices
-        if (scsi->devices[target].read_only) {
+        // Reject FORMAT on read-only devices, and on a wrapped bare volume
+        // (its partition map and driver are synthesised: nothing a format
+        // writes there could persist)
+        if (scsi->devices[target].read_only || image_wrap_prefix_bytes(scsi->device_images[target]) > 0) {
             scsi_check_condition(scsi, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00);
             break;
         }
@@ -1020,8 +1031,9 @@ void run_cmd(scsi_t *scsi) {
                 scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz,
                 scsi->device_images[target] ? (unsigned long long)image_get_raw_size(scsi->device_images[target]) : 0);
 
-        // Reject writes on read-only devices (CD-ROM, etc.)
-        if (scsi->cmd.opcode == CMD_WRITE && scsi->devices[target].read_only) {
+        // Reject writes on read-only devices (CD-ROM, etc.), and into a
+        // wrapped bare volume's synthesised prefix
+        if (scsi->cmd.opcode == CMD_WRITE && (scsi->devices[target].read_only || write_hits_wrapper(scsi, target))) {
             scsi_check_condition(scsi, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00);
             break;
         }
@@ -1057,8 +1069,9 @@ void run_cmd(scsi_t *scsi) {
         LOG_OBJ(scsi->bus_object, 4, "SCSI %s(10) target=%d lba=%u tl=%u blk_sz=%u",
                 scsi->cmd.opcode == CMD_WRITE_10 ? "WRITE" : "READ", target, scsi->cmd.lba, scsi->cmd.tl, blk_sz);
 
-        // Reject writes on read-only devices
-        if (scsi->cmd.opcode == CMD_WRITE_10 && scsi->devices[target].read_only) {
+        // Reject writes on read-only devices, and into a wrapped bare
+        // volume's synthesised prefix
+        if (scsi->cmd.opcode == CMD_WRITE_10 && (scsi->devices[target].read_only || write_hits_wrapper(scsi, target))) {
             scsi_check_condition(scsi, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00);
             break;
         }

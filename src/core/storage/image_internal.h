@@ -63,6 +63,9 @@ struct image {
     // archive member, a host I/O error): the guest gets a device-level read
     // error for each; only the first is logged at level 0.
     uint64_t read_errors;
+    // Writes the backing store refused or failed (an export in flight, a
+    // full host disk): the guest gets a short count; the first is logged.
+    uint64_t write_errors;
 
     // How a DiskCopy 4.2 export names and labels the disk: the source
     // header's own values for a DiskCopy image, a machine's for one it

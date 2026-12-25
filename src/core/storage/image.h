@@ -37,6 +37,10 @@ image_layout_t image_layout(const image_t *image);
 bool image_is_writable(const image_t *image);
 // Logical size in bytes (a synthesised wrapper prefix included)
 uint64_t image_get_raw_size(const image_t *image);
+// Bytes of the synthesised wrapper prefix at the start of a wrapped bare
+// volume (partition map and driver; rebuilt on every open, so writes into
+// it are refused), 0 for any other image
+uint64_t image_wrap_prefix_bytes(const image_t *image);
 // Wrapper layers peeled to reach the disk: "raw", "dc42", "bin+ndif", ...
 const char *image_get_format(const image_t *image);
 // Key of the source the image's path opened (source.h), or NULL
