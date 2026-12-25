@@ -37,10 +37,13 @@ and so on. [Supported machines](machines.md) lists what each model offers.
 
 ## 2. Monitor
 
-1. **Monitor** — the display connected to the built-in video (or to the
-   display card marked *connected*). Machines with a built-in screen show
-   it here without a choice.
-2. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
+1. **Connected to** — shown when the machine has more than one place to
+   plug the monitor in (built-in video and a display card, or two display
+   cards): the one the monitor is connected to. The card list in §3 marks
+   that card **connected** and the others **no monitor**.
+2. **Monitor** — the display connected there. Machines with a built-in
+   screen show it here without a choice.
+3. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
    a new Mac would; or choose a resolution and colour depth to start in.
 
 ## 3. Expansion cards
@@ -53,16 +56,31 @@ whether the monitor is plugged into it (**connected** / **no monitor**).
 1. Click **Add card**, choose the card and the slot, and click **Add**.
 2. Remove a card with its **×**.
 
-The cards are listed in [Supported machines](machines.md) §8. In the card
-list, a card marked **ROM
-needed** cannot be added until its ROM is loaded: choose it, and the form
-says which ROM it needs and offers **Load ROM...**.
+The list offers only the cards the model takes. Every card is in
+[Supported machines](machines.md) §8: four NuBus cards (the Macintosh
+Display Cards 8•24, 24AC and 8•24 GC, and the Macintosh II Video Card) and
+six PCI cards (the Apple Accelerated PCI Graphics Card, the ATI Rage 128 GL,
+the 3dfx Voodoo2, the Apple QuickDraw 3D Accelerator Card, the Cirrus Logic
+54M30 VGA card and the Symbios 53C825A SCSI card).
 
-A NuBus display card is listed once per declaration ROM it can run:
-**… (generic video ROM)**, on Granny Smith's own ROM, always; and **… (real
-video ROM)**, on Apple's, once you have loaded that ROM. On the SE/30 the
-same choice is the **Video ROM** option (§1): **Real video ROM** (once its
-ROM is loaded) or **Generic video ROM**.
+A card marked **ROM needed** cannot be added until its ROM is loaded:
+choose it, and the form says "Needs the card's expansion ROM (.prom)" (a
+PCI card) or "Needs the card's declaration ROM (.vrom)" (a NuBus card) and
+offers **Load ROM...**.
+
+A NuBus display card that can run Granny Smith's own declaration ROM is
+listed once per ROM: **… (generic video ROM)**, on Granny Smith's ROM,
+always; and **… (real video ROM)**, on Apple's, once you have loaded that
+ROM. The Macintosh II Video Card has no generic ROM: it is listed under its
+plain name and needs its own ROM. On the SE/30 the same choice is the
+**Video ROM** option (§1): **Real video ROM** (once its ROM is loaded) or
+**Generic video ROM**.
+
+Some cards have options on their row. Where your browser supports WebGPU,
+the 3dfx Voodoo2 and the ATI Rage 128 have a **Rendering** menu,
+**Software** or **WebGPU** (see [Sound, camera and 3D](sound-and-video.md)
+§3); the Rage 128 also has **Video memory**. The options of the card the
+monitor is connected to are shown in the Monitor section (§2) instead.
 
 ## 4. Floppy drives
 

@@ -50,12 +50,14 @@ a **3dfx Voodoo2** 3D card: in the [New Machine dialog](new-machine.md),
 **Add card** → **3dfx Voodoo2**. Games that use it (Glide or the Mac's 3D
 drivers) then render through it.
 
-The card has a **Rendering** option:
+The card has a **Rendering** option, a menu on its row in the dialog's
+card list:
 
 - **Software** works in any browser.
-- **WebGPU** uses your graphics card; it is offered only
-  when your browser supports WebGPU (the card list then also shows
-  **3dfx Voodoo2 (WebGPU)**, the same card with this option chosen).
+- **WebGPU** uses your graphics card. The menu is shown only when your
+  browser supports WebGPU; without it the card renders in software.
+
+The ATI Rage 128 has the same option.
 
 A machine saved with WebGPU rendering and restored in a browser without
 WebGPU falls back to software rendering.
