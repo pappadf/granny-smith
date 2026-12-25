@@ -127,6 +127,13 @@ local function row_se30_701_gsvrom()
     assert(machine.ram == 8192, "se30-701-gsvrom: machine.ram != 8192")
     assert(machine.nubus.slot[14].card.declrom.path == "builtin:builtin_se30_video", "se30-701-gsvrom: not the generated vROM")
     mac.assert_addr(false)
+    -- The cursor follows the mouse: the Mac II-family ROM moves it from the
+    -- main screen's slot VBL task, which runs only once the substitute ROM's
+    -- driver enables the slot-$E vSync interrupt (VIA1 PB6).  Without it the
+    -- low-memory mouse position moves and the picture does not.
+    local before = machine.screen.checksum()
+    machine.input.mouse.move(256, 200, "global")
+    mac.wait_change(before, 100000000)
     mac.report_row("7.0.1", "gsvrom", "fd-boot substitute-vrom")
     mac.report_perf("suite-se30/se30-701-gsvrom", machine.scheduler.instr_count)
 end

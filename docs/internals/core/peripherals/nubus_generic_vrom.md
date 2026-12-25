@@ -204,7 +204,12 @@ Selection and identification:
   and `gsvrom-custom-mode` (the JMFB personality booting at a `custom=`
   resolution (800×600×8) that fits the minor window).
 - `suite-se30` row `se30-701-gsvrom` — the SE30 personality booting to the
-  Finder on the substitute ROM.
+  Finder on the substitute ROM, and the cursor following a mouse move.  The
+  SE30 personality has no card registers, but its VBL ops are real: the
+  built-in video's vertical-sync interrupt is a slot-$E request gated by
+  VIA1 PB6 (vSyncEnA, active low), and the Mac II-family ROM moves the cursor
+  from the main screen's slot VBL task.  `VblEnable` drives PB6 low,
+  `VblDisable` high, `VblAck` pulses it; page switching touches only PA6.
 - `boot-vrom-unoffered`, `checkpoint-card-roms` — a card with no ROM offered
   boots its substitute; a checkpoint restores the ROM it carries.
 
