@@ -61,7 +61,37 @@ end
 -- The spec is the rightmost `:` at the top level of the body, when what
 -- follows it is a spec.
 
-local compiled = {}
+-- The compiled-code caches below map source text to a function.  Text built
+-- at run time (a template per loop iteration) would grow them for the life
+-- of the process, so each is a bounded cache: at CACHE_MAX entries it starts
+-- over (a recompile costs about 20 us).
+local CACHE_MAX = 1024
+local function new_cache() return { n = 0, t = {} } end
+local function cache_put(c, k, v)
+  if c.n >= CACHE_MAX then c.t, c.n = {}, 0 end
+  c.t[k] = v
+  c.n = c.n + 1
+end
+
+local compiled = new_cache()
+
+-- The index just past the `}` closing a `${` whose body starts at `j`, and
+-- the depth left open (0 when closed).  Braces inside a "..." or '...'
+-- string literal (with \ escapes) do not count: `${ "}" }` is one splice.
+local function close_brace(s, j)
+  local depth, quote = 1, nil
+  while j <= #s and depth > 0 do
+    local c = s:sub(j, j)
+    if quote then
+      if c == "\\" then j = j + 1
+      elseif c == quote then quote = nil end
+    elseif c == '"' or c == "'" then quote = c
+    elseif c == "{" then depth = depth + 1
+    elseif c == "}" then depth = depth - 1 end
+    j = j + 1
+  end
+  return j, depth
+end
 
 -- Split one `${...}` body into its expression and its format spec.
 local function split_spec(body)
@@ -97,12 +127,7 @@ local function compile(s)
     end
     parts[#parts + 1] = string.format("%q", s:sub(pos, a - 1))
     -- the matching close brace
-    local depth, j = 1, b + 1
-    while j <= #s and depth > 0 do
-      local c = s:sub(j, j)
-      if c == "{" then depth = depth + 1 elseif c == "}" then depth = depth - 1 end
-      j = j + 1
-    end
+    local j, depth = close_brace(s, b + 1)
     if depth ~= 0 then error("template: unclosed ${ in " .. s, 3) end
     local expr, spec = split_spec(s:sub(b + 1, j - 2))
     if spec then
@@ -120,10 +145,10 @@ end
 
 -- gs.template(s): the compiled template, a function of an environment table.
 function gs.template(s)
-  local f = compiled[s]
+  local f = compiled.t[s]
   if not f then
     f = compile(s)
-    compiled[s] = f
+    cache_put(compiled, s, f)
   end
   return f
 end
@@ -316,14 +341,14 @@ end
 -- `$name` read when the code runs (an alias may come and go after a
 -- condition or a template was compiled): the aliased path's value, else the
 -- environment's `name`.
-local alias_readers = {}
+local alias_readers = new_cache()
 function gs._dref(env, name)
   local p = gs._alias(name)
   if not p then return env[name] end
-  local f = alias_readers[p]
+  local f = alias_readers.t[p]
   if not f then
     f = assert(load("return " .. p, "=alias", "t"))
-    alias_readers[p] = f
+    cache_put(alias_readers, p, f)
   end
   return f()
 end
@@ -355,17 +380,17 @@ local function shell_expr(code)
   end)
 end
 
-local conditions = {}
+local conditions = new_cache()
 
 -- gs.condition(text): a breakpoint condition compiled to a function (nil
 -- and the message when it does not compile).
 function gs.condition(text)
-  local f = conditions[text]
+  local f = conditions.t[text]
   if f then return f end
   local err
   f, err = load("return (" .. shell_expr(text) .. ")", "=condition", "t")
   if not f then return nil, err end
-  conditions[text] = f
+  cache_put(conditions, text, f)
   return f
 end
 
@@ -384,14 +409,14 @@ local function tree_path(body)
   return gs.ok(function() gs.node(root) end) and body:find("[%.%[]") ~= nil
 end
 
-local shell_templates = {}
+local shell_templates = new_cache()
 
 -- gs.shell_template(text): a template in the shell's spelling compiled to
 -- a function of an environment.  `$name` is `${name}`; inside `${}` the
 -- body is a shell expression; a bare tree path keeps the tree's text; the
 -- bindings `value` and `addr` (a logpoint's) read as hex.
 function gs.shell_template(text)
-  local f = shell_templates[text]
+  local f = shell_templates.t[text]
   if f then return f end
   -- `$name` outside `${...}` is `${name}`.
   local t, pos, out = text, 1, {}
@@ -400,12 +425,7 @@ function gs.shell_template(text)
     if not a then out[#out + 1] = t:sub(pos); break end
     out[#out + 1] = t:sub(pos, a - 1)
     if t:sub(a + 1, a + 1) == "{" then
-      local depth, j = 1, a + 2
-      while j <= #t and depth > 0 do
-        local c = t:sub(j, j)
-        if c == "{" then depth = depth + 1 elseif c == "}" then depth = depth - 1 end
-        j = j + 1
-      end
+      local j = close_brace(t, a + 2)
       local body = t:sub(a + 2, j - 2)
       local expr, spec = body:match("^(.-):(%%?[-+ 0#]*%d*%.?%d*[dixXsfeEgGoc])$")
       expr = expr or body
@@ -434,7 +454,7 @@ function gs.shell_template(text)
     end
   end
   f = gs.template(table.concat(out))
-  shell_templates[text] = f
+  cache_put(shell_templates, text, f)
   return f
 end
 
