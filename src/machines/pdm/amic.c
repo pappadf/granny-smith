@@ -197,6 +197,12 @@ static uint8_t dma_irq_summary(pdm_amic_t *a) {
 //     redelivers the stale level forever (the 68k dispatcher's "no
 //     source" jump-table entry exists precisely for these change
 //     interrupts).
+// The CPU external-interrupt line the AMIC drives: in INTMODE 1 the change
+// latch (which a deassertion sets too), in INTMODE 0 any ICR source.
+static bool amic_line(const pdm_amic_t *a) {
+    return a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0;
+}
+
 void pdm_amic_recompute(pdm_amic_t *a) {
     // Fold the pseudo-VIA2 aggregate into the source picture first
     uint8_t dev = via2_dev_ifr(a, false);
@@ -218,14 +224,14 @@ void pdm_amic_recompute(pdm_amic_t *a) {
     a->icr_seen = a->icr_sources;
     if (changed)
         a->icr_latch = 1;
-    ppc_set_ext_irq(a->cpu, a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0);
+    ppc_set_ext_irq(a->cpu, amic_line(a));
 }
 
 // The consistency pass's invariant: the CPU's latched external-interrupt
 // level is the one the AMIC's saved sources and latch drive.
 static bool pdm_amic_irq_consistent(void *ctx, char *why, size_t n) {
     const pdm_amic_t *a = ctx;
-    bool want = a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0;
+    bool want = amic_line(a);
     if (ppc_ext_irq(a->cpu) == want)
         return true;
     snprintf(why, n, "the AMIC drives %d, the CPU's input is %d", want, !want);
@@ -963,7 +969,7 @@ static uint32_t amic_obj_active(void *ctx) {
     return a->icr_sources & 0x3Fu;
 }
 static int amic_obj_ipl(void *ctx) {
-    return amic_obj_active(ctx) ? 1 : 0; // one PowerPC external-interrupt pin
+    return amic_line(ctx) ? 1 : 0; // one PowerPC external-interrupt pin, as driven
 }
 
 static const irq_controller_ops_t amic_irq_ops = {
