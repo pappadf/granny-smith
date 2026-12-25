@@ -34,9 +34,8 @@ reset and the interrupt wiring.)
   `$50040000`: that address is only the kernel's hmem heap ceiling
   (kernel data `+$1A8`/`+$1F8`), all FIFO rings live in host RAM via
   `DSPFIFO` records, and anything that lands there is a runaway
-  pointer that should fault (see
-  the DSP3210 errata E10 for the bug that once made it
-  look like a sound-FIFO window).
+  pointer that should fault (a since-fixed model bug once
+  made it look like a sound-FIFO window).
 - **Reset lifecycle** — the PSC's `dspOverRun` ($21C) pulse (`av_psc_dsp`,
   which the family's connect joins to the DSP glue): a bit-0 CLEAR
   write releases the DSP (the power-on release finds the latch already

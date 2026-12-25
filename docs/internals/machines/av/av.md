@@ -160,7 +160,7 @@ hangs forever inside `SCSIComplete`'s phase wait (whose deadline is
   boot, video-in, beep, TTS, sound-record and speech-recognition rows for
   both machines, and the floppy rows (mount, 800K, write/eject, format and
   a cold boot from the 7.6 install floppy). Every row gates on `have_media()`; the 2 MB ROM and the
-  7.1 AV hard-disk image are in gs-test-data (revision 2937e56), so the
+  7.1 AV hard-disk image are in the project's test corpus, so the
   gating is a stale-checkout guard rather than a pending-data placeholder.
 
 ## What is deliberately not modelled
