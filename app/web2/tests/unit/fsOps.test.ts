@@ -148,6 +148,20 @@ describe('sidecar pairing on move/delete', () => {
     expect(deletes).toContain('/opfs/upload/CD-ROM Setup.img');
     expect(deletes).toContain('/opfs/upload/._CD-ROM Setup.img');
   });
+
+  it('counts an item inside a selected folder as deleted with it', async () => {
+    const be = new MockOpfs();
+    setOpfsBackend(be);
+    const deletes: string[] = [];
+    vi.spyOn(be, 'delete').mockImplementation(async (p: string) => {
+      // files.rm of a path already gone is an error
+      if (deletes.some((d) => p === d || p.startsWith(`${d}/`))) throw new Error('No such file');
+      deletes.push(p);
+    });
+    const res = await deleteItems(['/opfs/upload/dir', '/opfs/upload/dir/a.img']);
+    expect(res.failures).toEqual([]);
+    expect(deletes).not.toContain('/opfs/upload/dir/a.img');
+  });
 });
 
 // E4-10 #10: a .moof (no partition map) unpacked into "partition1/" while
