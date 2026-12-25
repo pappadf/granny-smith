@@ -113,12 +113,15 @@ void ata_hard_reset(ata_channel_t *ch) {
     update_line(ch);
 }
 
-void ata_channel_init(ata_channel_t *ch, int index) {
+bool ata_channel_init(ata_channel_t *ch, int index) {
     memset(ch, 0, sizeof *ch);
     ch->index = index;
     ch->buf = (uint8_t *)calloc(1, ATA_BUF_SIZE);
+    if (!ch->buf)
+        return false; // nothing below may touch a NULL buffer
     ch->dev[0].scsi_id = ch->dev[1].scsi_id = -1;
     ata_hard_reset(ch);
+    return true;
 }
 
 void ata_channel_free(ata_channel_t *ch) {

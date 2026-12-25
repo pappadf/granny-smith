@@ -681,7 +681,17 @@ static void *ata_build_construct(struct object *self, const void *params, config
         machine_node_move(scsi_object(a->atapi), self, NULL);
     for (int c = 0; c < 2; c++) {
         ata_channel_t *ch = &a->ata[c];
-        ata_channel_init(ch, c);
+        if (!ata_channel_init(ch, c)) {
+            // Out of memory: undo what this construct made so far
+            for (int k = 0; k < c; k++)
+                scheduler_forget_source(cfg->scheduler, &a->ata_ctx[k]);
+            for (int k = 0; k <= c; k++)
+                ata_channel_free(&a->ata[k]);
+            if (a->atapi)
+                scsi_delete(a->atapi);
+            free(a);
+            return NULL;
+        }
         gos_ata_ctx_t *ctx = &a->ata_ctx[c];
         *ctx = (gos_ata_ctx_t){.ata = a, .cell = c};
         // The channel is this cell's own part: its outputs are joined here
