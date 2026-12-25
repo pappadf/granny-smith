@@ -115,8 +115,7 @@ device-tree dump of a live card [7]; the IBM RGB514 palette-DAC data sheet for t
 RAMDAC [8]; and a recorded-observation log of the card running under Mac OS [9]. Claims that
 rest on a single reading are marked *inferred*; claims no shipped code exercises are left to
 [§6](#6-open-questions). What is *not* in the evidence set: ATI's chip-level specification for
-the 88800GX (GCS-C012001-00, not publicly available [5]), the 5500/6500 developer note's
-onboard-video chapter in extractable form, and any FCode decode of the VT card's ROM — the
+the 88800GX (GCS-C012001-00, not publicly available [5]) and any FCode decode of the VT card's ROM — the
 honest consequence is a register file complete at the documented level but thin on silicon
 internals, and a large Open questions section.
 
@@ -948,10 +947,10 @@ re-implementation must reproduce:
     640×480 arm is present in the token stream but not transcribed (§4.5) [4] — the card's
     full mode list (the 9500 note's multisync/VGA/19-inch set [6] p. 15) cannot be
     tabulated from the evidence.
-14. **The onboard Rage II's exact configuration.** The 5500/6500 developer note is present
-    but not in extractable form [10]; the onboard GT-B's VRAM, sense wiring and device-tree
-    node (`ATY,264GT-B`) are known from the register family and the card record, not from
-    Apple text (§1.3).
+14. **The onboard Rage II's sense wiring.** The 5500/6500 developer note gives the ATI264GT
+    with 2 MB of SGRAM and its display modes [10] pp. 21–22 (see
+    [rage-ii.md](rage-ii.md) §1.4); its sense wiring and the device-tree node's
+    (`ATY,264GT-B`) properties are not established.
 15. **Direct modes on the GX card.** The GX's 15/16/24/32 bpp support is register-level fact
     (§2.5) and the RGB514 is a direct-colour DAC [8], but no observed Mac OS session
     exercises a direct-colour mode on the Apple GX card — the boot path is 8 bpp throughout
@@ -1016,9 +1015,8 @@ re-implementation must reproduce:
    difference against built-in video, and the register-level overlapping-scroll reproduction
    in both directions.
 10. Apple Computer, Inc., *Power Macintosh 5500/6500 Developer Note*, 1997 — the onboard
-    ATI 3D Rage II (mach64 GT-B) video subsystem of the Gazelle platform (present in the
-    evidence corpus as a page-image PDF; cited for the part's presence, not page-level
-    detail).
+    ATI 3D Rage II (mach64 GT-B) video subsystem of the Gazelle platform — §"ATI264GT
+    Graphics Controller" p. 21 and §"Display RAM" p. 22.
 11. ATI Technologies Inc., *mach64 Software Development Kit* (m64sdkr3), headers
     `CHAP5/DEFINES.H` and `CHAP5/ATIM64.H` — the context command constants and the
     CONTEXT_MASK/CONTEXT_LOAD_CNTL offsets, confirming the encoding of [1] p. 3-15.

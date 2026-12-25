@@ -134,8 +134,13 @@ The **onboard fits** are where the Rage II generation matters most on the Macint
   machines with "the ATI RAGE II graphics accelerator", bringing "QuickTime and QuickTime MPEG
   acceleration for full-screen animation playback ... QuickDraw and QuickDraw 3D acceleration ...
   and accelerated video capture for video editing" [5]. The Power Macintosh 5500/6500 developer
-  note documents the subsystem in detail but is present in the evidence corpus only as a page-image
-  PDF (§6.13) [6]. The onboard part's Open Firmware node is `/bandit/ATY,264GT-B` — the on-board
+  note documents the logic board's ATI264GT graphics controller (the "ATI 3D RAGE II 64-bit graphics and
+  multimedia accelerator") with a 2 MB frame buffer of 12 ns SGRAM on a 64-bit display-memory bus,
+  not expandable, clocked by a 67 MHz MEM_CLK [6] pp. 21–22; display modes on the built-in monitor
+  port of 640 × 480, 800 × 600 and 832 × 624 at 32 bpp, 1024 × 768 and 1152 × 870 at 16 bpp and
+  1280 × 1024 at 8 bpp [6] p. 2, p. 22; the graphics driver as an Open Firmware driver plus a
+  native runtime driver, both in the logic-board ROM, with the acceleration extensions of
+  Chapter 5 [6] p. 71. The onboard part's Open Firmware node is `/bandit/ATY,264GT-B` — the on-board
   video `output-device` of the Performa 5500/6500 [8].
 - **Gossamer (Power Macintosh G3, "beige", 1997-98).** The original G3's logic boards (ROM subversion
   V4.0 F2) carry the "ATI 3D RAGE II+DVD 64-bit graphics and multimedia accelerator" as one of five
@@ -166,12 +171,11 @@ annotated with the generation deltas the programmer's guide records. The **Macin
 FCode program structure, and embedded PowerPC driver with its loader tables and function-name
 table) [3]; the board photographs of the same card [3]; the ATI driver-archive readmes and installer
 sets [7]; Apple's Power Macintosh G3 developer note [4]; the 6500 press release [5]; the 5500/6500
-developer note as a page-image PDF [6]; and the NetBSD/macppc model-support list for the onboard
+developer note [6]; and the NetBSD/macppc model-support list for the onboard
 node path [8]. What is *not* in the evidence set: any configuration-space dump of a live card, any
 recorded run-time observation of a Mac boot (the mach64 GX card has such a log —
 [mach64.md](mach64.md) §4.8 — the Rage II cards do not), any Xclaim VR ROM, any decode of the
-Apple-branded card, and the VT/GT-era CONFIG_CHIP_ID and CONFIG_STAT0 bit charts, which did not
-survive text extraction of [1] (§6.2). The honest consequence is a page whose register file is dense
+Apple-branded card, and a reading of the VT/GT-era CONFIG_CHIP_ID and CONFIG_STAT0 bit charts of [1] (§6.2). The honest consequence is a page whose register file is dense
 at the documented GT-A2 level, whose Macintosh programming model rests on one retail card's
 firmware, and whose Open questions section is correspondingly long.
 
@@ -304,8 +308,7 @@ p. 4-16 — the GT's offset registers address 8 MB, not the GX's 4 MB ([mach64.m
 
 **CONFIG_CHIP_ID** (I/O 1Bh, MM 0_38h, read-only) returns "the chip type, class, and revision"
 [2] §3.3.4 — the letter-coded identification the GX chart shows ([mach64.md](mach64.md) §2.4).
-The VT/GT-era bit chart (RRG p. 4-17) did not survive text extraction of the register reference,
-so the exact field layout for this generation is unverified (§6.2); the two documented
+The exact field layout of the VT/GT-era bit chart (RRG p. 4-17) is unverified (§6.2); the two documented
 identification routes are the ASIC ID byte at PCI configuration offset 08h (§4.1) and the BIOS
 query structure's ASIC-type code, which distinguishes GT (0x4700), GT-A2/NEC (0x4701), GT-B/SGS
 (0x473A) and GT-B/UMC (0x475C) [2] Table A-6.
@@ -606,7 +609,7 @@ access goes through them (*observed* in the driver's function-name table [3]). T
 endianness control is the mach64 core's `HOST_BIG_ENDIAN_EN` ([mach64.md](mach64.md) §3.1): it
 governs only the HOST_DATA path's byte order within pixels, not the register file. The family's
 big-endian "extended linear aperture" of the programmer's guide's product table [2] Table 1-1 is
-a host-order framebuffer option whose GT-column marking did not survive the table's extraction
+a host-order framebuffer option; whether the GT column carries it is not established
 (§6.12); no Macintosh evidence exercises it.
 
 ### 3.2 The command FIFO and engine status
@@ -1016,8 +1019,8 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
    3D RAGE [1] and the programmer's guide carries only feature-level deltas [2]. Whether GT-B
    adds or changes registers beyond those deltas (the source-FIFO depth 16x32 and 83 MHz memory
    are stated as characteristics, not as register contents) is unestablished.
-2. **CONFIG_CHIP_ID and CONFIG_STAT0 for the VT/GT.** The bit charts at [1] pp. 4-17-4-18 did
-   not survive text extraction; the identification fields of this generation are known only
+2. **CONFIG_CHIP_ID and CONFIG_STAT0 for the VT/GT.** The field layouts of the bit charts at [1]
+   pp. 4-17-4-18 are not established; the identification fields of this generation are known only
    through the PCI ASIC ID byte [1] §7-2 and the query-structure ASIC-type list [2] Table A-6.
 3. **Which silicon generation the Macintosh parts carry.** The Xclaim 3D's ROM reports device
    $4754 with model `ATY,GT-B` (*observed* [3]); Apple calls the onboard part "3D RAGE II+DVD"
@@ -1055,13 +1058,12 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
     AppleSense lines, is not documented for this generation (the Rage 128 answers explicitly —
     [rage-128.md](rage-128.md) §3.6).
 12. **The big-endian extended linear aperture.** The programmer's guide's product table lists
-    an "Extended Linear Aperture (big endian)" for the CT/VT generations [2] Table 1-1, but the
-    GT column's marking did not survive the table's extraction; whether the GT has the mode, and
+    an "Extended Linear Aperture (big endian)" for the CT/VT generations [2] Table 1-1; whether
+    the GT has the mode, and
     whether any Apple board uses it, is untested.
-13. **The Gazelle onboard wiring.** The 5500/6500 developer note is present only as a page-image
-    PDF [6]; the onboard Rage II's memory size, connector, sense wiring and node properties are
-    known only from the node path [8], the press-release feature list [5] and the connector
-    pin-assignment continuity stated by the G3 note [4].
+13. **The Gazelle onboard wiring.** The developer note gives the controller, the 2 MB SGRAM, its
+    clock and the display modes (§1.4) [6]; the sense wiring and the node's properties beyond its
+    path [8] are not established.
 14. **Draw-engine, scaler and 3D power-on values.** Undocumented for the GT as for the GX
     ([mach64.md](mach64.md) §2.11); reachable by any driver that draws before full setup.
 15. **"II+DVD" as a name.** No ATI document defines a II+DVD silicon variant (§1.2); whether the
@@ -1112,8 +1114,10 @@ capabilities for the onboard Rage II [5]. No recorded run-time observation of an
    onboard "accelerateur graphique RAGE II d'ATI" with QuickTime and QuickTime MPEG, QuickDraw
    and QuickDraw 3D acceleration, and accelerated video capture.
 6. Apple Computer, Inc., *Developer Note: Power Macintosh 5500/6500*, 1997 — the onboard ATI
-   3D Rage II video subsystem of the Gazelle platform (present in the evidence corpus as a
-   page-image PDF; cited for the subsystem's presence, not page-level detail).
+   3D Rage II video subsystem of the Gazelle platform: the features summary p. 2; §"ATI264GT
+   Graphics Controller" p. 21 and §"Display RAM" p. 22 (2 MB SGRAM, 64-bit bus, 67 MHz MEM_CLK,
+   pixel depths per display size); Chapter 5, "Software Components for the 2D and 3D Hardware
+   Graphics Accelerator" p. 71.
 7. The ATI Macintosh driver-archive record — the Xclaim 3D software updates 2.01, 2.1 (readme
    dated December 9, 1997) and 3.1 (readme dated March 19, 1998); the Xclaim VR software updates
    2.01, 2.1, 3.0 (readme dated December 11, 1997) and 3.1; the ATI MPEG Accelerator 2.0 readme
