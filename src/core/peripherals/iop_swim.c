@@ -683,36 +683,29 @@ static bool swim_validate_drive(iop_t *iop, int *out_floppy_idx, uint8_t *out_dr
 }
 
 // CurrentFormat / FormatsAllowed for the medium in the drive (NULL = empty).
-// Bit numbering is the ERS's, not IM:VI's -- see SWIM_FMT_BIT_* above.  The
-// policy is unchanged from before the numbering fix: a disk can be reformatted
-// to any capacity its media supports, and an empty SuperDrive accepts the
-// whole floppy family.
+// Bit numbering is the ERS's, not IM:VI's -- see SWIM_FMT_BIT_* above.
 //
-// Derived from image_t::type, which is what classify_image() produced; a 720K
-// image is misclassified as a hard disk there, so it reaches this function
-// as "not a floppy" and reports no formats at all.  Fixing that belongs to
-// the image's media descriptor, not to this controller.
+// Capacity belongs to the image -- storage_t is built on a fixed
+// block_count -- so a present disk can be formatted only to the capacity it
+// already has: FormatsAllowed is CurrentFormat.  Offering the other
+// capacities its media could take on hardware (400K on an 800K disk, 800K on
+// a 1.44 MB one) let the guest format to a size the image cannot hold and be
+// told it had succeeded.  An empty SuperDrive accepts the whole floppy family.
+// A geometry this driver cannot present reports no formats at all.
 static void swim_format_masks(const image_t *img, uint16_t *current, uint16_t *allowed) {
     uint16_t cur = 0;
     uint16_t all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | SWIM_FMT_MASK(SWIM_FMT_BIT_800K) |
                    SWIM_FMT_MASK(SWIM_FMT_BIT_720K) | SWIM_FMT_MASK(SWIM_FMT_BIT_1440K);
     if (img) {
-        if (image_layout(img) == IMAGE_LAYOUT_GCR400) {
+        if (image_layout(img) == IMAGE_LAYOUT_GCR400)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_400K);
-            all = cur;
-        } else if (image_layout(img) == IMAGE_LAYOUT_GCR800) {
+        else if (image_layout(img) == IMAGE_LAYOUT_GCR800)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_800K);
-            all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | cur;
-        } else if (image_layout(img) == IMAGE_LAYOUT_MFM720) {
+        else if (image_layout(img) == IMAGE_LAYOUT_MFM720)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_720K);
-            // DD media: any DD capacity, but not 1440K -- that needs HD media.
-            all = SWIM_FMT_MASK(SWIM_FMT_BIT_400K) | SWIM_FMT_MASK(SWIM_FMT_BIT_800K) | cur;
-        } else if (image_layout(img) == IMAGE_LAYOUT_MFM1440) {
+        else if (image_layout(img) == IMAGE_LAYOUT_MFM1440)
             cur = SWIM_FMT_MASK(SWIM_FMT_BIT_1440K);
-            // HD media takes every floppy capacity.
-        } else {
-            all = 0; // present, but not a geometry this driver can present
-        }
+        all = cur; // a present disk keeps its capacity; 0 for an unknown geometry
     }
     if (current)
         *current = cur;
