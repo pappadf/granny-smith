@@ -51,6 +51,7 @@ import {
   LARGE_IMPORT_BYTES,
   identifyFile,
   identifyRom,
+  isWrappedDisk,
   validateUnstated,
   type MediaTypeId,
   type MediaTypeDescriptor,
@@ -569,8 +570,13 @@ async function probeStaged(path: string, name: string, quiet: boolean): Promise<
   // the core's format registry's call, from its content, not its name.  The
   // archive is a VFS namespace, so its members are probed where they are
   // and only the first medium that validates is copied out: nothing else is
-  // unpacked.
-  if (await stagedArchiveFormat(path))
+  // unpacked.  A disk image in a single-file wrapper (a MacBinary NDIF) is
+  // no archive of media but the disk itself, which the core reads through
+  // the wrapper: it is stored as it is, as a hard disk, as the hard-disk
+  // section's Load image stores it (#437).  Searching its volume for media
+  // inside found none, and took minutes on a large disk.
+  const id = await identifyFile(gsEval, path).catch(() => null);
+  if (id?.archive && !isWrappedDisk(id))
     return (
       (await probeArchive(path, quiet)) ?? {
         stored: false,

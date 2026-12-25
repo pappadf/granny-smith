@@ -386,6 +386,7 @@
     color: var(--gs-console-error-fg);
   }
   .entry.echo,
+  .entry.trimmed,
   .entry.progress {
     color: var(--gs-console-muted-fg);
   }

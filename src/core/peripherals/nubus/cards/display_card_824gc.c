@@ -1151,6 +1151,58 @@ static void ckpt_restore_ent(checkpoint_t *cp, struct gc_cache_ent *e) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(display_card_824gc_priv_t, card);
 
+// Which buffer `display.bits` points into (priv.scan_store).
+typedef enum { GC_SCAN_NONE = 0, GC_SCAN_DRAM, GC_SCAN_VRAM, GC_SCAN_BLANK } gc_scan_store_t;
+
+// Record where the scanout points, as a store + offset the stream can carry.
+static void gc_scan_capture(display_card_824gc_priv_t *p) {
+    const uint8_t *b = p->display.bits;
+    p->scan_store = GC_SCAN_NONE;
+    p->scan_off = 0;
+    if (!b)
+        return;
+    if (b >= p->dram && b < p->dram + GC824_DRAM_SIZE) {
+        p->scan_store = GC_SCAN_DRAM;
+        p->scan_off = (uint32_t)(b - p->dram);
+    } else if (b >= p->vram && b < p->vram + GC824_VRAM_SIZE) {
+        p->scan_store = GC_SCAN_VRAM;
+        p->scan_off = (uint32_t)(b - p->vram);
+    } else if (p->blank && b >= p->blank && b < p->blank + GC824_DRAM_SIZE) {
+        p->scan_store = GC_SCAN_BLANK;
+        p->scan_off = (uint32_t)(b - p->blank);
+    }
+}
+
+// The inverse, after the prefix and the display head are restored.  A
+// location the restored geometry does not fit in (a corrupt stream) scans
+// nothing, as display_set_scanout does with no blank, rather than reading
+// past a buffer.
+static void gc_scan_resolve(display_card_824gc_priv_t *p) {
+    uint8_t *base = NULL;
+    size_t size = 0;
+    switch (p->scan_store) {
+    case GC_SCAN_DRAM:
+        base = p->dram, size = GC824_DRAM_SIZE;
+        break;
+    case GC_SCAN_VRAM:
+        base = p->vram, size = GC824_VRAM_SIZE;
+        break;
+    case GC_SCAN_BLANK:
+        base = p->blank, size = GC824_DRAM_SIZE;
+        break;
+    default:
+        break;
+    }
+    uint64_t span = (uint64_t)p->display.stride * p->display.height;
+    if (base && (uint64_t)p->scan_off + span <= size) {
+        p->display.bits = base + p->scan_off;
+        return;
+    }
+    p->display.bits = NULL;
+    p->display.height = 0;
+    p->display.stride = 0;
+}
+
 // The card's checkpoint, one list for save and restore: the prefix, the
 // display head, the memories, the sparse register window, the host-keyed
 // caches, and the clip/vis REGIONS (guest state: ops $6A/$6C replace them;
@@ -1175,6 +1227,7 @@ static void card_checkpoint_save(nubus_card_t *card, checkpoint_t *cp) {
     display_card_824gc_priv_t *p = card ? card->priv : NULL;
     if (!p)
         return;
+    gc_scan_capture(p);
     GC824_CP_FIELDS(system_write_checkpoint_data, cp, p);
 }
 
@@ -1197,7 +1250,13 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
             break;
         }
 
-    jmfb_apply_scanout(&p->jmfb, &p->jmfb_bind);
+    // Re-point the scanout where it was saved.  NOT jmfb_apply_scanout: that
+    // re-derives the descriptor from the JMFB registers into the standard-slot
+    // VRAM, but this card's live screen is normally the accelerator DRAM at
+    // stride 1024 (power-on / VidComm), where the JMFB ROW_WORDS (20 at
+    // 640 px) mean nothing -- at 8 bpp it turned the restored screen into an
+    // 80x480 raster at stride 80 scanning the wrong buffer (#468).
+    gc_scan_resolve(p);
     gc824_clip_rebuild(p); // masks derive from the restored regions
 
     display_mark_all_dirty(&p->display);

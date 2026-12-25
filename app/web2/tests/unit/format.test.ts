@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatSize } from '@/lib/format';
+import { fileSizeCell, formatSize } from '@/lib/format';
 
 describe('formatSize', () => {
   it('counts bytes below 1 KB', () => {
@@ -25,5 +25,19 @@ describe('formatSize', () => {
     expect(formatSize(0)).toBe('0 B');
     expect(formatSize(-1)).toBe('0 B');
     expect(formatSize(NaN)).toBe('0 B');
+  });
+});
+
+describe('fileSizeCell', () => {
+  it('shows the data size alone, with no hover text, when there is no resource fork', () => {
+    expect(fileSizeCell(860)).toEqual({ text: '860 B' });
+    expect(fileSizeCell(860, 0)).toEqual({ text: '860 B' });
+  });
+  it('counts the resource fork, so a file that is all resource fork is not 0 B (#416)', () => {
+    expect(fileSizeCell(0, 4522)).toEqual({
+      text: '4.4 KB',
+      title: 'data fork 0 B, resource fork 4.4 KB',
+    });
+    expect(fileSizeCell(860, 2048 - 860).text).toBe('2.0 KB');
   });
 });

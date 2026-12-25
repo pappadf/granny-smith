@@ -692,6 +692,8 @@ static void em_timed_tick(void) {
     double t0 = emscripten_get_now();
     tick_poll_ms_current = 0;
     em_main_tick();
+    // The count of log lines the console missed, once the ring has room
+    mailbox_flush_print_drops(&g_mailbox);
     int slot = tick_counter % PERF_UPDATE_INTERVAL;
     tick_wall_ms[slot] = emscripten_get_now() - t0;
     tick_poll_ms[slot] = tick_poll_ms_current;
@@ -710,12 +712,17 @@ static bool em_log_wire_write(const void *msg, size_t len, void *user) {
 // pthread to the page, unbounded: a verbose category at Max speed queued
 // them faster than the page could take them and hung it for good
 // (S1018-04).  The event ring is bounded and drops what the page cannot
-// keep up with.
+// keep up with -- counted, and said in the console as "N log lines
+// dropped" (mailbox_emit_print), never silently.
 static void js_log_stdout_sink(const char *line, void *user) {
     (void)user;
     if (!line)
         return;
-    event_emit_text(GS_EVENT_LOG, "print", "line", line);
+    char *json = event_json_text("print", "line", line);
+    if (!json)
+        return;
+    mailbox_emit_print(&g_mailbox, json);
+    free(json);
 }
 
 // ============================================================================

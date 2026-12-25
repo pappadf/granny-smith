@@ -275,6 +275,11 @@ machine.cpu.mmu.peek 0x2000 4 physical
   and a fault carries `reason`. The last step is where the walk ended:
   `w = machine.cpu.mmu.walk(a)` then `w.steps[#w.steps]`.
 - The walk never sets U/M (68K) or R/C (PowerPC) bits; it is safe mid-boot.
+- PowerPC: translate / walk / map / peek follow the live MSR[IR]/MSR[DR].
+  Stopped in real mode (nanokernel, an exception vector), a logical address
+  IS physical: answers carry `translation = "off"`, `map` is one identity
+  run, and `peek` reads physical memory. For the OS's view stop where
+  translation is on, or use `machine.debug.mac.globals` for low memory.
 - Field reference: `docs/internals/core/debug/debug_mmu.md`.
 
 ## Mac OS globals and traps

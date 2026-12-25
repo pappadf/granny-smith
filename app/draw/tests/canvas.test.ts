@@ -36,6 +36,22 @@ describe('CanvasSurface', () => {
     expect(ops).toContainEqual(['fillText', 'x', 0, 0]);
   });
 
+  it('draws a decoded image fitted and centred, and skips one not decoded', () => {
+    const { ctx, ops } = recordingContext();
+    const s = new CanvasSurface(ctx, { width: 100, height: 100 });
+    const bitmap = { width: 96, height: 72 } as unknown as ImageBitmap;
+    s.image(0, 0, 60, 40, { url: 'data:,', bitmap });
+    // 96x72 into 60x40: height-bound, 53.33 wide, centred
+    const draw = ops.find((o) => o[0] === 'drawImage');
+    expect(draw?.[1]).toBe(bitmap);
+    expect(draw?.slice(2).map((n) => Math.round((n as number) * 100) / 100)).toEqual([
+      3.33, 0, 53.33, 40,
+    ]);
+    const n = ops.length;
+    s.image(0, 0, 60, 40, { url: 'data:,' });
+    expect(ops.length).toBe(n);
+  });
+
   it('balances clip and save/restore', () => {
     const { ctx, ops } = recordingContext();
     const s = new CanvasSurface(ctx, { width: 10, height: 10 });

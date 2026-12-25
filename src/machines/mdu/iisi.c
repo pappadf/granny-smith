@@ -156,6 +156,9 @@ static const m68k_board_desc_t iisi_board_desc = {
     // the OS), so the $FExxxxxx slot aperture legitimately bus-errors.
     .bus_err_lo = NUBUS_BERR_LO,
     .bus_err_hi = NUBUS_BERR_HI,
+    // RTxC: the RBV's 3.672 MHz SCC clock, Apple, Guide to the Macintosh
+    // Family Hardware, 2nd ed., p. 116
+    .scc_rtxc_hz = 3672000,
 };
 
 // ============================================================
