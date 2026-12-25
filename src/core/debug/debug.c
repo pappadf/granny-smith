@@ -1800,6 +1800,57 @@ static int framebuffer_check_exportable(const display_t *d, const char *verb) {
     return 0;
 }
 
+// The Paeth predictor (PNG spec §9.4): whichever of left, up and upper-left
+// is closest to left + up - upper-left
+static uint8_t png_paeth(uint8_t a, uint8_t b, uint8_t c) {
+    int p = (int)a + (int)b - (int)c;
+    int pa = abs(p - (int)a), pb = abs(p - (int)b), pc = abs(p - (int)c);
+    if (pa <= pb && pa <= pc)
+        return a;
+    return pb <= pc ? b : c;
+}
+
+// Reverse the per-row filters of an inflated, non-interlaced 8-bit image:
+// `rows` rows of `row_size` bytes, each a filter-type byte then the
+// scanline, `bpp` bytes per pixel.  Works in place, top to bottom, so each
+// row is predicted from the reconstructed row above.  False on a filter
+// type outside 0..4.
+static bool png_unfilter(uint8_t *data, size_t row_size, size_t rows, size_t bpp) {
+    size_t n = row_size - 1;
+    for (size_t y = 0; y < rows; y++) {
+        uint8_t *row = data + y * row_size;
+        uint8_t ft = row[0];
+        uint8_t *cur = row + 1;
+        // The row above (reconstructed already); the first row has none
+        const uint8_t *up = y ? data + (y - 1) * row_size + 1 : NULL;
+        for (size_t i = 0; i < n; i++) {
+            uint8_t a = i >= bpp ? cur[i - bpp] : 0; // left
+            uint8_t b = up ? up[i] : 0; // above
+            uint8_t c = (up && i >= bpp) ? up[i - bpp] : 0; // upper-left
+            switch (ft) {
+            case 0:
+                break;
+            case 1:
+                cur[i] = (uint8_t)(cur[i] + a);
+                break;
+            case 2:
+                cur[i] = (uint8_t)(cur[i] + b);
+                break;
+            case 3:
+                cur[i] = (uint8_t)(cur[i] + (uint8_t)(((unsigned)a + b) >> 1));
+                break;
+            case 4:
+                cur[i] = (uint8_t)(cur[i] + png_paeth(a, b, c));
+                break;
+            default:
+                return false;
+            }
+        }
+        row[0] = 0; // now plain data
+    }
+    return true;
+}
+
 // Largest PNG load_png_to_rgba reads.
 #define PNG_FILE_MAX (64u << 20)
 
@@ -1827,7 +1878,7 @@ static int load_png_to_rgba(const char *filename, int expected_width, int expect
     }
 
     size_t pos = 8;
-    int width = 0, height = 0, bit_depth = 0, color_type = 0;
+    int width = 0, height = 0, bit_depth = 0, color_type = 0, interlace = 0;
     uint8_t *idat_data = NULL;
     size_t idat_len = 0;
     size_t idat_capacity = 0;
@@ -1848,6 +1899,7 @@ static int load_png_to_rgba(const char *filename, int expected_width, int expect
             height = RD_BE32(file_data + pos + 12);
             bit_depth = file_data[pos + 16];
             color_type = file_data[pos + 17];
+            interlace = file_data[pos + 20];
         } else if (strcmp(chunk_type, "IDAT") == 0) {
             if (idat_len + chunk_len > idat_capacity) {
                 idat_capacity = (idat_len + chunk_len) * 2;
@@ -1885,6 +1937,11 @@ static int load_png_to_rgba(const char *filename, int expected_width, int expect
         out_printf("Error: PNG bit depth %d unsupported (only 8).\n", bit_depth);
         return -1;
     }
+    if (interlace != 0) {
+        free(idat_data);
+        out_printf("Error: interlaced PNG unsupported (re-save it without interlacing).\n");
+        return -1;
+    }
 
     size_t raw_size = 0;
     // At most 8-bit RGBA plus a filter byte per row, at dimensions already
@@ -1916,8 +1973,16 @@ static int load_png_to_rgba(const char *filename, int expected_width, int expect
         return -1;
     }
 
+    // Undo each row's filter in place (PNG spec §9: None, Sub, Up, Average,
+    // Paeth), against the already-unfiltered row above
+    if (!png_unfilter(raw_data, row_size, (size_t)height, bpp_in)) {
+        free(raw_data);
+        out_printf("Error: PNG row has an invalid filter type.\n");
+        return -1;
+    }
+
     for (int y = 0; y < height; y++) {
-        const uint8_t *row = raw_data + (size_t)y * row_size + 1; // skip filter byte
+        const uint8_t *row = raw_data + (size_t)y * row_size + 1; // past the filter byte
         uint8_t *out_row = out_rgba + (size_t)y * (size_t)width * 4;
         for (int x = 0; x < width; x++) {
             uint8_t r, g, b, a;
