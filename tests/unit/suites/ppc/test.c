@@ -1841,6 +1841,47 @@ static void test_sc_srr1_and_fe_enable(void) {
     }
 }
 
+// Machine check entry clears MSR[ME] on the 601 too (601UM Table 5-9).  With
+// ME already clear the 604 checkstops; the 601 only with HID0[CE] and
+// HID0[EM] set (601UM Table 2-22), and takes the exception otherwise.
+static void test_machine_check_me(void) {
+    fresh();
+    memory_write_uint32(0x1000, 0x60000000u); // nop
+    g_bus_error_pending = true;
+    g_bus_error_address = 0xF2000000u;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000200u);
+    CHECK(!(P->msr & PPC_MSR_ME));
+    // 601, ME clear, EM off (the hard-reset HID0): still the exception
+    fresh();
+    P->msr &= ~PPC_MSR_ME;
+    g_bus_error_pending = true;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x00000200u);
+    CHECK_EQ(P->dozing, 0u);
+    // 601, ME clear, CE and EM on: checkstop
+    fresh();
+    P->msr &= ~PPC_MSR_ME;
+    P->hid0 |= 0x80008000u;
+    g_bus_error_pending = true;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    CHECK_EQ(P->dozing, PPC_CHECKSTOP);
+    // 604, ME clear: checkstop, and no interrupt wakes it
+    fresh604();
+    P->msr &= ~PPC_MSR_ME;
+    g_bus_error_pending = true;
+    run_at(0x1000, 1);
+    CHECK_EQ(P->pc, 0x1004u);
+    CHECK_EQ(P->dozing, PPC_CHECKSTOP);
+    P->msr |= PPC_MSR_EE;
+    P->dec_pending = 1;
+    ppc_poll_interrupt(P);
+    CHECK_EQ(P->pc, 0x1004u);
+    fresh604(); // a reset restarts it
+    CHECK_EQ(P->dozing, 0u);
+}
+
 int main(void) {
     // 32-bit address space: 8 MB RAM at 0, 128 KB ROM at $40800000 (the
     // canonical OS base) — the harness's own init is Plus-shaped (24-bit),
@@ -1903,6 +1944,7 @@ int main(void) {
     test_604_optional_fp();
     test_fpscr_reserved_bits();
     test_sc_srr1_and_fe_enable();
+    test_machine_check_me();
 
     ppc_delete(P);
     printf("ppc: %d checks, %d failures\n", checks, failures);

@@ -231,7 +231,7 @@ static void PPC_PD_RUN_NAME(ppc_t *restrict p, uint32_t *instructions) {
     p->fold = 0;
     // The switch loop's bound on branches folded without a budget slot (two
     // branches folding to each other must not spin a sprint forever).
-    uint64_t folds_left = (uint64_t)*instructions * 4u;
+    uint64_t folds_left = ppc_fold_allowance(*instructions);
     ppc_poll_interrupt(p);
     pd_block_t *blk = NULL; // block of the page being executed (NULL: generic tier)
     pd_entry_t *cur = NULL; // the entry to dispatch next
@@ -266,7 +266,7 @@ irq_check:
     // T0 entries skip the test (retire_plain); every other entry gets it
     // (retire_access, and the paths through top).  An interrupt is taken on
     // exactly the boundary the switch loop takes it on.
-    if (__builtin_expect((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE), 0)) {
+    if (__builtin_expect(ppc_irq_deliverable(p), 0)) {
         p->pc = page_lo + ((uint32_t)(cur - blk->e) << 2);
         ppc_poll_interrupt(p);
         goto relookup;
@@ -522,44 +522,20 @@ retire_access:
     }
 
 retire:
-    // The switch loop's tail: a folded branch keeps its slot unless it is
-    // the last one; the budget decrement saturates (an I/O penalty may have
-    // zeroed it).
-    if (__builtin_expect(p->fold != 0, 0)) {
-        p->fold = 0;
-        if (*instructions > 1 && folds_left != 0) {
-            folds_left--;
-            goto top;
-        }
-    }
-    if (*instructions > 0)
-        (*instructions)--;
+    // The switch loop's tail (ppc_retire: the fold rule and the budget)
+    ppc_retire(p, instructions, &folds_left);
     goto top;
 
 retire_relookup:
-    if (__builtin_expect(p->fold != 0, 0)) {
-        p->fold = 0;
-        if (*instructions > 1 && folds_left != 0) {
-            folds_left--;
-            goto relookup;
-        }
-    }
-    if (*instructions > 0)
-        (*instructions)--;
+    ppc_retire(p, instructions, &folds_left);
     goto relookup;
 
 t2_step:
-    // Generic tier: the switch loop's iteration, verbatim.
+    // Generic tier: the switch loop's iteration (ppc_step_generic).
     g_pd_stats.generic_steps++;
-    {
-        p->instruction_pc = p->pc;
-        ipc = p->pc;
-        uint32_t iw;
-        if (!ppc_fetch(p, &iw))
-            goto relookup; // ISI (pc at the vector), or a fetch fault (burndown zeroed)
-        p->pc += 4;
-        ppc_execute(p, iw);
-    }
+    ipc = p->pc;
+    if (!ppc_step_generic(p))
+        goto relookup; // ISI (pc at the vector), or a fetch fault (burndown zeroed)
     goto retire_relookup;
 
 relookup:
@@ -587,7 +563,7 @@ relookup:
             // budget and interrupt checks.
             if (*instructions == 0)
                 goto done;
-            if ((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE))
+            if (ppc_irq_deliverable(p))
                 ppc_poll_interrupt(p);
             goto t2_step;
         }
@@ -655,7 +631,7 @@ relookup:
         // demoted page, or an unaligned PC: one generic instruction (whose
         // fetch fills the window), then look again.
     }
-    if ((p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE))
+    if (ppc_irq_deliverable(p))
         ppc_poll_interrupt(p);
     goto t2_step;
 
@@ -664,20 +640,7 @@ done:
         p->pc = page_lo + ((uint32_t)(cur - blk->e) << 2);
     p->instruction_pc = ipc;
     predecode_enter(NULL, *instructions);
-    // Deferred data/fetch fault → machine check (the switch loop's epilogue).
-    if (__builtin_expect(g_bus_error_pending, 0)) {
-        g_bus_error_pending = false;
-        p->dar = g_bus_error_address;
-        LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address,
-                p->instruction_pc, p->gpr[24]);
-        if (ppc_is_604(p)) {
-            ppc_exception(p, PPC_VEC_MCHECK, 0x00040000u, p->instruction_pc);
-            p->srr1 &= ~PPC_MSR_RI;
-            p->msr &= ~PPC_MSR_ME;
-        } else {
-            ppc_exception(p, PPC_VEC_MCHECK, 0, p->instruction_pc);
-        }
-    }
+    ppc_sprint_epilogue(p); // deferred data/fetch fault → machine check
     *instructions = 0;
 }
 

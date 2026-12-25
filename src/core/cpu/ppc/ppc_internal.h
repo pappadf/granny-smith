@@ -168,6 +168,8 @@ struct ppc {
     // The scheduler's is_stopped path then sleeps emulated time to the next
     // event instead of running the idle loop, as the 68K core does for
     // STOP.  Any exception entry clears it.
+    // PPC_CHECKSTOP: a machine check with MSR[ME] clear stopped the core
+    // for good; only a reset (which zeroes the field) restarts it.
     uint32_t dozing;
     // A power-on's reset not yet taken: set by power_on and taken when the
     // core next runs (ppc_reset, which clears it), after the board's /RESET
@@ -215,6 +217,16 @@ struct ppc {
 static inline uint32_t ppc_ra0(ppc_t *p, uint32_t iw) {
     uint32_t a = PPC_RA(iw);
     return a ? p->gpr[a] : 0;
+}
+
+// ppc_t.dozing's checkstop value (any nonzero value stops the core).
+#define PPC_CHECKSTOP 2u
+
+// A deliverable interrupt: an input pending (external or decrementer) and
+// MSR[EE] set.  The boundary test every tier makes before
+// ppc_poll_interrupt.
+static inline bool ppc_irq_deliverable(const ppc_t *p) {
+    return (p->ext_irq | p->dec_pending) && (p->msr & PPC_MSR_EE);
 }
 
 // Model discrimination (the cpu.c 68000/030/040 pattern).  ppc_is_604 is

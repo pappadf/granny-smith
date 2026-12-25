@@ -108,7 +108,7 @@ void ppc_exception(ppc_t *p, uint32_t vector, uint32_t srr1_hi, uint32_t resume_
 // Level-sensitive: called before each instruction and from the sched-if
 // poll hook (the just-re-enabled case after rfi/mtmsr).
 void ppc_poll_interrupt(ppc_t *p) {
-    if (!(p->msr & PPC_MSR_EE))
+    if (!(p->msr & PPC_MSR_EE) || p->dozing == PPC_CHECKSTOP)
         return;
     if (p->ext_irq) {
         ppc_exception(p, PPC_VEC_EXTERNAL, 0, p->pc);

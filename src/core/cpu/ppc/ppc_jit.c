@@ -4880,7 +4880,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     if ((msr & PPC_MSR_LE) ||
         ((msr & (PPC_MSR_DT | PPC_MSR_PR)) == PPC_MSR_DT && (!g_supervisor || g_active_read == g_supervisor_read)))
         return false;
-    if ((p->ext_irq | p->dec_pending) && (msr & PPC_MSR_EE))
+    if (ppc_irq_deliverable(p))
         return false;
     uint32_t budget = *instructions;
     // The page the last entry declined: what the predecoded loop ran there
