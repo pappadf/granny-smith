@@ -234,7 +234,7 @@ static EM_BOOL key_down_cb(int type, const EmscriptenKeyboardEvent *e, void *ud)
     // preventDefault().  While the screen has the keyboard, the browser's
     // defaults are suppressed on the main thread instead (app/web2
     // lib/screenKeys.ts, #352), whether the machine took the key or not.
-    return host_keys_down(&g_host_keys, k, host_key_sink) ? EM_TRUE : EM_FALSE;
+    return host_keys_down(&g_host_keys, k, e->repeat != 0, host_key_sink) ? EM_TRUE : EM_FALSE;
 }
 
 // Key up callback
