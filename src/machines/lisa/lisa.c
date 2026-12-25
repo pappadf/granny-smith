@@ -964,6 +964,9 @@ static DEF_METHOD(lisa_hd_eject) {
     lisa_state_t *ls = cfg ? lisa_st(cfg) : NULL;
     if (!ls || !lisa_profile_attached(ls->profile))
         return val_err("profile: no disk attached");
+    const char *busy = system_hd_eject_refusal();
+    if (busy)
+        return val_err("profile: %s", busy);
     lisa_profile_eject(cfg);
     return val_none();
 }

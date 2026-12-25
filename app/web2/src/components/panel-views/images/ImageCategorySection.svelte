@@ -13,6 +13,9 @@
     detectFdDriveCount,
     ejectMedia,
     imageInUseUnder,
+    romInUseUnder,
+    HD_UNMOUNT_REFUSAL,
+    ROM_IN_USE_REFUSAL,
     mountImage,
     machineDevices,
     deviceLabel,
@@ -191,6 +194,11 @@
       return;
     }
     const mounted = isMounted(entry);
+    // A running machine's hard disk stays in, and its ROM stays where it is:
+    // greyed, with the reason (E4-07, E4-01).
+    const live = machine.status === 'running' || machine.status === 'paused';
+    const pinnedDisk = live && cat === 'hd' && mounted;
+    const pinnedRom = cat === 'rom' && live && (await romInUseUnder([entry.path])) !== null;
     if (outside.some((e) => e.path === entry.path)) {
       openContextMenu(
         [{ label: isRemovable ? 'Eject' : 'Unmount', action: () => unmount(entry) }],
@@ -205,6 +213,7 @@
       items.push({
         label: verb,
         action: () => (mounted ? unmount(entry) : mount(entry)),
+        ...(pinnedDisk ? { disabled: true, title: HD_UNMOUNT_REFUSAL } : {}),
       });
       // With several devices that take it, each one by name.
       const devices = !mounted && cat !== 'fd' ? await machineDevices(cat) : [];
@@ -231,8 +240,9 @@
       items.push({ label: 'Export as raw image…', action: () => doDownloadRaw(entry) });
     if ((cat === 'hd' || cat === 'cd') && !/\.dmg$/i.test(entry.name) && !mounted)
       items.push({ label: 'Compact (store as .dmg)', action: () => doCompact(entry) });
-    items.push({ label: 'Rename', action: () => doRename(entry) });
-    items.push({ label: 'Delete', action: () => doDelete(entry), danger: true });
+    const romPin = pinnedRom ? { disabled: true, title: ROM_IN_USE_REFUSAL } : {};
+    items.push({ label: 'Rename', action: () => doRename(entry), ...romPin });
+    items.push({ label: 'Delete', action: () => doDelete(entry), danger: true, ...romPin });
     openContextMenu(items, ev.clientX, ev.clientY);
   }
 
@@ -261,6 +271,10 @@
 
   async function unmount(entry: OpfsEntry) {
     if (!images.mounted[entry.path]) return;
+    if (cat === 'hd' && (machine.status === 'running' || machine.status === 'paused')) {
+      showNotification(`Can't unmount '${entry.name}'. ${HD_UNMOUNT_REFUSAL}.`, 'warning');
+      return;
+    }
     // A floppy in a running (or paused) machine is one the Mac has mounted:
     // pulling it out here loses what the Mac has not yet written to it, and
     // the Mac goes on showing it (S1018-03).  Asked first.
@@ -370,6 +384,10 @@
   // it by path, and its checkpoints name it, so a rename or delete under it
   // made every later checkpoint, Save State and Resume fail.
   async function refuseInUse(entry: OpfsEntry, what: string): Promise<boolean> {
+    if (await romInUseUnder([entry.path])) {
+      showNotification(`Can't ${what} '${entry.name}'. ${ROM_IN_USE_REFUSAL}.`, 'warning');
+      return true;
+    }
     if (!(await imageInUseUnder([entry.path]))) return false;
     showNotification(
       `Can't ${what} '${entry.name}' while the machine is using it. ${isRemovable ? 'Eject' : 'Unmount'} it first.`,

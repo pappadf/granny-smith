@@ -15,11 +15,13 @@ import {
   identifyFile,
   identifyRom,
   identifyCardRom,
+  floppyFitRefusal,
   type MediaTypeId,
   type RomIdentity,
 } from '@/lib/media';
 import { images, type MountInfo } from '@/state/images.svelte';
 import { findRole } from '@/lib/objectFind';
+import { getActiveProfile } from './profile';
 import { isTaggedEnum, isTaggedObject } from '@/lib/taggedValue';
 
 // The running machine's floppy drives, by their paths: the drives it was
@@ -164,6 +166,47 @@ export async function attachCdrom(path: string): Promise<MediaResult> {
   return bayResult('cd', await gsEval('machine.attach_cdrom', [path]));
 }
 
+// Why the running machine has no drive for a medium of `category` at
+// `path`, completing "'<name>' …", or null when it has one (full or not: a
+// full drive is said when the disk does not go in).  What a drop onto a
+// running machine checks before it stores anything: a disk it can never use
+// is not stored (E1-13).
+export async function noDriveFor(category: MediaTypeId, path: string): Promise<string | null> {
+  if (category === 'fd') {
+    const count = await detectFdDriveCount(true);
+    if (!count) return 'is a floppy disk, and this machine has no floppy drive: not stored';
+    const layout = await identifyFloppy(path).catch(() => '');
+    const profile = layout ? await getActiveProfile().catch(() => null) : null;
+    let why: string | null = null;
+    for (let d = 0; d < count; d++) {
+      const type = profile?.floppies[d]?.types.find((t) => t.id !== 'none')?.id ?? '';
+      why = floppyFitRefusal(layout, type);
+      if (!why) return null;
+    }
+    return `${why}: not stored`;
+  }
+  if (category === 'cdrom') {
+    if ((await machineDevices('cd')).length) return null;
+    return 'is a CD image, and this machine has no CD-ROM drive: not stored';
+  }
+  if (category === 'hd') {
+    const bays = await machineBays();
+    if (bays.some((b) => b.type === 'hd' && !b.present)) return null;
+    // A Mac CD image with no ISO 9660 is filed as a hard disk: on a machine
+    // with a CD-ROM drive, the CD-ROM section's Add takes it as a disc.
+    const disc =
+      bays.some((b) => b.type === 'cd') &&
+      ((await identifyFile(gsEval, path).catch(() => null))?.fits.includes('cd') ?? false);
+    return (
+      'is a hard-disk image, and a running machine takes no new hard disk: not stored. ' +
+      (disc
+        ? 'To use it as a disc, add it in Images › CD-ROM'
+        : 'Add it in Images › Hard Disk to use it in New Machine')
+    );
+  }
+  return null;
+}
+
 // Insert a floppy into `drive`, or, with no drive, into the first empty one
 // of the machine's drives — the physical
 // metaphor of dropping a disk into a Mac.  Every UI path inserts the disk as
@@ -175,7 +218,18 @@ export async function insertFloppy(
   writable: boolean | null,
   drive?: number,
 ): Promise<MediaResult> {
+  // A disk the drive cannot read is refused with the reason (E1-11): the
+  // core refuses it too, but answers only false.
+  const layout = await identifyFloppy(path).catch(() => '');
+  const profile = layout ? await getActiveProfile().catch(() => null) : null;
+  const unfit = (d: number): string | null => {
+    const type = profile?.floppies[d]?.types.find((t) => t.id !== 'none')?.id ?? '';
+    const why = floppyFitRefusal(layout, type);
+    return why ? `${path.split('/').pop()} ${why}` : null;
+  };
   const insert = async (d: number): Promise<MediaResult> => {
+    const why = unfit(d);
+    if (why) return { ok: false, reason: why };
     const args = writable === null ? [path] : [path, writable];
     const bay = await fdDrive(d);
     const r = await gsEval(`${bay}.insert`, args);
@@ -185,12 +239,20 @@ export async function insertFloppy(
   };
   if (drive !== undefined) return insert(drive);
   const count = await detectFdDriveCount(true);
+  let refusal: string | null = null;
   for (let d = 0; d < count; d++) {
     if ((await gsEval(`${await fdDrive(d)}.present`)) === true) continue;
+    // An empty drive that cannot read this kind of disk: another may.
+    const why = unfit(d);
+    if (why) {
+      refusal ??= why;
+      continue;
+    }
     // An empty drive that refuses means the image could not be opened, not
     // that the drives are full; the next drive would refuse it too.
     return insert(d);
   }
+  if (refusal) return { ok: false, reason: refusal };
   return {
     ok: false,
     full: count > 0,
@@ -259,6 +321,37 @@ export async function imageInUseUnder(paths: string[]): Promise<string | null> {
   return null;
 }
 
+// The files the running machine's ROM was loaded from (one, or both chips
+// of a Lisa pair: machine.config's rom), or [] with no machine.
+export async function machineRomPaths(): Promise<string[]> {
+  const cfg = await gsEval('machine.config');
+  if (!isGsObject(cfg)) return [];
+  // The description's root: {class, params, children}; the ROM is a param.
+  type Rom = { path?: unknown; path2?: unknown };
+  const rom = (cfg as { params?: { rom?: Rom } }).params?.rom;
+  return [rom?.path, rom?.path2].filter((p): p is string => typeof p === 'string' && p !== '');
+}
+
+// The first of `paths` that is, or holds, the running machine's ROM, or
+// null.  Deleting or moving it under the machine left every later
+// checkpoint, Save State and Resume without it (E4-01); the core refuses
+// too (files.rm, files.mv).
+export async function romInUseUnder(paths: string[]): Promise<string | null> {
+  const roms = await machineRomPaths().catch(() => []);
+  for (const p of paths) for (const r of roms) if (r === p || r.startsWith(`${p}/`)) return p;
+  return null;
+}
+
+// Why a running machine's hard disk is not unmounted from the page: the
+// Mac has it mounted, and pulling it out crashes it (E4-07).  The core's
+// bay eject refuses too, once the machine has run.
+export const HD_UNMOUNT_REFUSAL =
+  'Shut the machine down first: the Mac may be using this disk, and unmounting it now crashes the Mac';
+
+// Why the running machine's ROM is not deleted, moved or renamed.
+export const ROM_IN_USE_REFUSAL =
+  "This is the running machine's ROM: shut the machine down first (its saved states need it)";
+
 // Whether a machine exists to attach to: asked of the core, since a machine
 // booted from the terminal exists before it first runs.
 export async function machineCreated(): Promise<boolean> {
@@ -274,6 +367,12 @@ export async function fdDrivePresent(d: number): Promise<boolean> {
 // it is no floppy (files.identify).
 export async function identifyFloppy(path: string): Promise<string> {
   return (await identifyFile(gsEval, path))?.floppy ?? '';
+}
+
+// The kinds of drive that take the image at `path` (files.identify's
+// `fits`: floppy, hd, cd, profile), or null when the core cannot say.
+export async function diskFits(path: string): Promise<string[] | null> {
+  return (await identifyFile(gsEval, path).catch(() => null))?.fits ?? null;
 }
 
 // Whether the core takes `path` as a medium of type `id` (lib/media).

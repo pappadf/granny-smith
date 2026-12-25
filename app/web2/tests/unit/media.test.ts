@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   MEDIA_TYPES,
   isWrappedDisk,
+  floppyFitRefusal,
   romSizeText,
   validateUnstated,
   type FileIdentity,
@@ -339,5 +340,20 @@ describe('isWrappedDisk', () => {
     expect(isWrappedDisk(id({ encoding: 'bin+ndif', fits: [], kind: '' }))).toBe(false);
     expect(isWrappedDisk(id({ archive: '', encoding: 'ndif' }))).toBe(false);
     expect(isWrappedDisk(null)).toBe(false);
+  });
+});
+
+// Which floppies a drive reads (E1-11): its own kind's and the smaller ones of
+// its family; a 720K disk is MFM, which the GCR drives do not read.
+describe('floppyFitRefusal', () => {
+  it('lets each drive read its family and refuses the rest with the reason', () => {
+    expect(floppyFitRefusal('gcr400', '400k')).toBeNull();
+    expect(floppyFitRefusal('gcr800', '400k')).toBe('is an 800K disk; this drive reads 400K disks');
+    expect(floppyFitRefusal('gcr800', '800k')).toBeNull();
+    expect(floppyFitRefusal('mfm720', '800k')).toMatch(/720K disk; this drive reads 400K and 800K/);
+    expect(floppyFitRefusal('mfm1440', 'hd')).toBeNull();
+    // Not known: the core decides.
+    expect(floppyFitRefusal('', '800k')).toBeNull();
+    expect(floppyFitRefusal('mfm1440', '')).toBeNull();
   });
 });

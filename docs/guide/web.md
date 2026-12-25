@@ -789,7 +789,9 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    (`files.identify`'s `archive`: StuffIt, Compact Pro, Zip, BinHex, MacBinary,
    gzip, tar — by content, not name) is not extracted: its members are probed in
    place through the archive's VFS path, and only the first medium that
-   validates is copied out into its store. A disk image in a single-file
+   validates is copied out into its store -- except ROMs: when the first is
+   a ROM, every other ROM member is stored too (`moreRoms`; a ROM set is
+   commonly one zip, E1-02) and one message lists them. A disk image in a single-file
    wrapper (`lib/media.ts` `isWrappedDisk`: a MacBinary NDIF, `encoding`
    `bin+ndif`, or a wrapped disk with a Mac OS volume or ISO 9660) is no
    such archive: it is stored as it is, wrapper and all (a hard disk, or a
@@ -798,7 +800,13 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    A floppy goes into the first empty drive the
    model has, a CD into the model's CD bay (`bus/media.ts`; an occupied
    bay is refused, not overwritten); ROMs trigger a full cold boot via
-   `maybeBootFromRom`.  **Several files in one drop** each run that
+   `maybeBootFromRom` -- unless the drop lands on the New Machine form
+   (`layout.welcomeSlide === 'configuration'` with no machine): then the
+   ROM is stored without booting and the form selects it
+   (`requestConfigRom`, E1-18).  A drop onto a **running** machine stores
+   only what it has a drive for (`bus/media.ts` `noDriveFor`, passed as the
+   import's `admit`): a hard disk, a CD with no CD-ROM drive, or a floppy
+   no drive reads is refused before it is stored (E1-13).  **Several files in one drop** each run that
    single-file flow on their own (`acceptOne`: stage, probe, store or
    reject, discard; a large one streamed as below), and the drop ends with
    one summary instead of a message per file — "3 stored (2 floppies,
@@ -829,6 +837,17 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    wraps each section in a drop host. Drop calls
    `acceptFilesAsCategory(files, mediaIdFor(cat))`. Same strict
    per-category validation as path 1.
+
+**One stored copy per disk.** Every way in stores through `persist` /
+`persistCompact` (`bus/upload.ts`) or `placeUdif` (`bus/importImage.ts`),
+and each first asks `findStoredCopy` (`bus/vfs.ts`) for a file of the same
+content in the target store: a UDIF by its decoded disk (`files.udif_info`'s
+`bytes` and `crc`, read from the trailer, never the chunks -- a stored
+`.dmg` records its origin and name, so two imports of one disk never match
+byte for byte), anything else byte for byte against the files of its size.
+A match is the answer: nothing new is stored, and the message says
+"already stored" (E6-05, E7-07).  A different file of a stored name goes in
+beside it (`uniquePath`, "name 2.dmg").
 
 **Large disk images are imported streamed, never staged expanded.** The
 browser charges a file's logical length against the origin's quota, zeros

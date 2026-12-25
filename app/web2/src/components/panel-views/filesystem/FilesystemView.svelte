@@ -24,6 +24,8 @@
     mountImage,
     insertFloppy,
     imageInUseUnder,
+    romInUseUnder,
+    ROM_IN_USE_REFUSAL,
     pathsInUse,
     machineCreated,
     identifyFloppy,
@@ -97,6 +99,14 @@
     if (folder) {
       showNotification(
         `Can't ${verb} '${folder}': the app keeps its files there. Its contents can be changed.`,
+        'warning',
+      );
+      return true;
+    }
+    const rom = await romInUseUnder(paths);
+    if (rom) {
+      showNotification(
+        `Can't ${verb} '${rom.split('/').pop()}'. ${ROM_IN_USE_REFUSAL}.`,
         'warning',
       );
       return true;
@@ -562,7 +572,12 @@
     const items: ContextMenuItem[] = [];
     if (!multi && !isFile(path))
       items.push({ label: 'New Folder', action: () => void doNewFolder(path) }, { sep: true });
-    if (!multi) items.push({ label: 'Rename', action: () => beginRename(path) });
+    // The running machine's ROM (or a folder holding it) is not renamed,
+    // moved or deleted: greyed, with the reason (E4-01).
+    const romPin = (await romInUseUnder(targets.map((t) => t[t.length - 1])))
+      ? { disabled: true, title: ROM_IN_USE_REFUSAL }
+      : {};
+    if (!multi) items.push({ label: 'Rename', action: () => beginRename(path), ...romPin });
     if (targets.some((t) => isFile(t)))
       items.push({
         label: multi ? 'Save files…' : 'Save to computer…',
@@ -604,6 +619,7 @@
       label: multi ? `Delete ${targets.length} items` : 'Delete',
       action: () => doDelete(targets),
       danger: true,
+      ...romPin,
     });
     openContextMenu(items, clientX, clientY);
   }

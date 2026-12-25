@@ -505,6 +505,9 @@ static const arg_decl_t ata_dev_insert_args[] = {
 
 static DEF_METHOD(ata_dev_method_eject) {
     const image_node_t *n = ata_dev_node(self);
+    const char *busy = ata_node_held(n->dev, n->slot) ? system_hd_eject_refusal() : NULL;
+    if (busy)
+        return val_err("ata.device[%u].eject: %s", n->slot, busy);
     switch (ata_node_eject(n->dev, n->slot)) {
     case IMAGE_EJECT_OK:
         return val_bool(true);

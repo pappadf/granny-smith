@@ -104,6 +104,19 @@ config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const
 // id, size, CRC-64, checksum id, and the file(s) it came from as a hint).
 void system_describe_rom(machine_desc_t *d, const rom_image_t *rom);
 
+// True when a machine exists and its ROM was loaded from the file at `path`
+// (absolute, normalised) or from one under it -- either chip of a Lisa
+// pair.  files.rm and files.mv refuse such a path: a checkpoint names the
+// ROM's file, and Resume needs it (E4-01).
+bool system_path_holds_rom(const char *path);
+
+// Why a hard disk cannot come out of its bay now, or NULL when it can: once
+// the machine has run an instruction its guest may have the disk mounted,
+// and pulling it out from under the Mac crashes it (E4-07).  Before the
+// first instruction (a machine being configured) the bay's eject is the
+// host's detach.  A disc and a floppy are the guest's to eject (and lock).
+const char *system_hd_eject_refusal(void);
+
 // Replacing the machine: announce machine_replacing, stop the running
 // machine and destroy it (no-op with none).  Called once everything that can
 // be checked without a machine has been; a recording carries over.

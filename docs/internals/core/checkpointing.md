@@ -176,7 +176,7 @@ What the root entry (`machine`) holds (`machine_params.h`):
 |---|---|
 | `model` | The profile id |
 | `ram_kb` | RAM in KB |
-| `rom` | The ROM by content: `{id, size, crc64, checksum, path, path2}`, the id `rom-<size>-<crc64>`, the paths a hint |
+| `rom` | The ROM by content: `{id, size, crc64, checksum, path, path2}`, the id `rom-<size>-<crc64>`, the paths a hint. While the machine exists, `files.rm` and `files.mv` refuse those paths (or a folder holding them): a quick checkpoint names the ROM by its file, and Resume needs it (`system_path_holds_rom`; E4-01) |
 | `floppies` | How many floppy drives the machine has |
 | `options` | Every declared option's value, by option id |
 | `startup` | The startup device: `{none, bay, type, partition}` |

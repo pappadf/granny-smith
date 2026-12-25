@@ -584,3 +584,16 @@ export function orderedHardDisks(profile: MachineProfile, doc: ConfigDocument): 
   if (i > 0) out.unshift(...out.splice(i, 1));
   return out;
 }
+
+// Whether a stored disk image whose drive kinds are `fits` (files.identify:
+// floppy, hd, cd, profile) belongs in the menu of a bus of kind `busKind`
+// (scsi, ata, profile).  A ProFile port takes only disks laid out as ProFile
+// blocks (532 bytes); any other bus takes hard disks that are not -- a Lisa
+// ProFile image or blank opens as a raw disk too, and was offered at SCSI
+// IDs, while the ProFile port offered Mac SCSI disks (E1-20).  Not known
+// yet (null): offered.
+export function diskSuitsBus(fits: string[] | null | undefined, busKind: string): boolean {
+  if (!fits) return true;
+  if (busKind === 'profile') return fits.includes('profile');
+  return !fits.includes('profile');
+}

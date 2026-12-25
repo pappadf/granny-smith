@@ -31,6 +31,9 @@ interface LayoutState {
   hideChrome: boolean;
   activeTab: PanelTab;
   welcomeSlide: WelcomeSlide;
+  // A ROM dropped on the New Machine form, stored, for the form to select
+  // (its model and the ROM) once it has scanned it; null when none waits.
+  configRomPick: string | null;
 }
 
 export const layout: LayoutState = $state({
@@ -41,10 +44,16 @@ export const layout: LayoutState = $state({
   hideChrome: false,
   activeTab: 'terminal',
   welcomeSlide: 'home',
+  configRomPick: null,
 });
 
 export function setWelcomeSlide(slide: WelcomeSlide): void {
   layout.welcomeSlide = slide;
+}
+
+// Ask the New Machine form to select the ROM stored at `path` (null: done).
+export function requestConfigRom(path: string | null): void {
+  layout.configRomPick = path;
 }
 
 export function setPanelPos(pos: PanelPos): void {

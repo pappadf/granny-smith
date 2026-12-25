@@ -6,10 +6,10 @@
   // only state the dialog adds is the images: which file goes into which
   // floppy drive, hard disk and CD-ROM drive.
   import { onMount, tick, untrack } from 'svelte';
-  import { setWelcomeSlide } from '@/state/layout.svelte';
+  import { layout, requestConfigRom, setWelcomeSlide } from '@/state/layout.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import { initEmulator, opfs, whenModuleReady } from '@/bus';
-  import { romIdentity } from '@/bus/media';
+  import { diskFits, romIdentity } from '@/bus/media';
   import { diskPartitions } from '@/bus/vfs';
   import { pickAndUploadAs } from '@/bus/upload';
   import {
@@ -213,12 +213,29 @@
   // disks of their size: its menu left out nothing, so the Lisa's ProFile
   // port offered 170 MB SCSI disks.  Four times the largest blank disk's
   // data size (twice its blocks at 1 KB each) is a generous ceiling.
+  // Only images of the bus's kind (mc.diskSuitsBus, from each image's
+  // files.identify): no Mac SCSI disk at the ProFile port, no ProFile at a
+  // SCSI ID (E1-20).
   function diskChoices(bus: StorageBus): string[] {
+    const suits = hdNames.filter((n) => mc.diskSuitsBus(hdFits[hdPaths[n]], bus.kind));
     const blanks = bus.blank_disks;
     const small = blanks.length > 0 && blanks.every((b) => b.kind !== 'hd');
-    if (!small) return hdNames;
+    if (!small) return suits;
     const max = 4 * Math.max(...blanks.map((b) => Number(b.size) || 0));
-    return hdNames.filter(fitsUnder(hdPaths, max));
+    return suits.filter(fitsUnder(hdPaths, max));
+  }
+  // The drive kinds each stored hard-disk image fits, by path, as the core
+  // answers them (asked once per path, in the background).
+  let hdFits = $state<Record<string, string[] | null>>({});
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not state
+  const fitsAsked = new Set<string>();
+  async function lookUpFits(paths: string[]): Promise<void> {
+    for (const p of paths) {
+      if (fitsAsked.has(p)) continue;
+      fitsAsked.add(p);
+      const fits = await diskFits(p);
+      hdFits = { ...hdFits, [p]: fits };
+    }
   }
 
   // The hard-disk images `key`'s menu offers: the bus's, less any another
@@ -268,12 +285,29 @@
       const cd = mediaOptions(cds);
       [fdNames, fdPaths] = [fd.names, fd.paths];
       [hdNames, hdPaths] = [hd.names, hd.paths];
+      void lookUpFits(Object.values(hd.paths));
       [cdNames, cdPaths] = [cd.names, cd.paths];
     } finally {
       // Never leave the dialog pinned on "Scanning ROMs…".
       scanning = false;
     }
   }
+
+  // A ROM dropped on this form (bus/upload processDataTransfer): once the
+  // scan has it, select it -- the current model when the ROM boots it, else
+  // the ROM's first model.  The form is kept, not booted (E1-18).
+  $effect(() => {
+    const want = layout.configRomPick;
+    if (!want) return;
+    const rom = allRoms.find((r) => r.path === want);
+    if (!rom) return;
+    if (rom.compatible.length)
+      untrack(() => {
+        if (!rom.compatible.includes(modelId)) modelId = rom.compatible[0];
+        romPath = rom.path;
+      });
+    requestConfigRom(null);
+  });
 
   // Keep romPath one of the current model's ROMs.
   $effect(() => {
