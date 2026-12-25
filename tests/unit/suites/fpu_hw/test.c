@@ -673,6 +673,24 @@ TEST(logs_of_denormal_use_true_exponent) {
     ASSERT_TRUE(close_to(l10, -4936.5908988936276205, 1e-9));
 }
 
+// FMOVE.L/W/B of a signalling NaN sets SNAN (not OPERR) and stores the top
+// bits with the quiet bit set; a quiet NaN keeps OPERR (881UM 6.1.2,
+// Table 6-2).
+TEST(integer_store_of_snan_sets_snan_and_quiets) {
+    float80_reg_t snan = x80(0x7FFF, 0x8000000000001234ULL);
+    ASSERT_EQ_INT((int)0xC0000000u, (int)store_fp1(0, RN, snan)); // .L
+    ASSERT_EQ_INT((int)FPEXC_SNAN, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+    store_fp1(4, RN, snan); // .W
+    ASSERT_EQ_INT(0xC000, (int)(memory_read_uint32(DATA_ADDR) >> 16));
+    ASSERT_EQ_INT((int)FPEXC_SNAN, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+    store_fp1(6, RN, snan); // .B
+    ASSERT_EQ_INT(0xC0, (int)(memory_read_uint32(DATA_ADDR) >> 24));
+    ASSERT_EQ_INT((int)FPEXC_SNAN, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+    float80_reg_t qnan = x80(0x7FFF, 0xC000000000001234ULL);
+    ASSERT_EQ_INT((int)0xC0000000u, (int)store_fp1(0, RN, qnan));
+    ASSERT_EQ_INT((int)FPEXC_OPERR, (int)(exc() & (FPEXC_SNAN | FPEXC_OPERR)));
+}
+
 int main(void) {
     test_context_t *ctx = test_harness_init();
     if (!ctx) {
@@ -721,6 +739,7 @@ int main(void) {
     RUN(trig_of_large_arguments_reduces_with_remainder_sign);
     RUN(flog2_of_negative_power_of_two_is_operr);
     RUN(logs_of_denormal_use_true_exponent);
+    RUN(integer_store_of_snan_sets_snan_and_quiets);
 
     test_harness_destroy(ctx);
     printf("[fpu_hw] all tests passed\n");
