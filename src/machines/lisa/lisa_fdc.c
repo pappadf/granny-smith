@@ -265,7 +265,7 @@ static uint8_t fdc_validate(const lisa_fdc_t *fdc, uint8_t tests) {
 // Format `track` (both sides of a double-sided disk): every sector's data and
 // 12-byte tag become zeros.
 static bool fdc_format_track(lisa_fdc_t *fdc, int track) {
-    static const uint8_t zeros[512];
+    static uint8_t zeros[512]; // never written: disk_write_data takes a non-const buffer
     int spt = floppy_zone_sectors_per_track(track);
     for (int side = 0; side < fdc->num_sides; side++)
         for (int sector = 0; sector < spt; sector++) {

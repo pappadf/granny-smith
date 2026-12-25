@@ -92,6 +92,15 @@ static int rom_ascii(uint8_t lisa_code) {
     return lisa_rom_ascii_table[lisa_code - 0x20];
 }
 
+// The Final US keyboard the COPS reports (keyboard ID $3F) has keys the Old
+// US ROM table marks unused.  Its $40 row, from the OS's Final US legends:
+// - = \ unused P BackSpace Alpha-Enter unused.
+static const uint8_t final_us_row40[8] = {0x2D, 0x3D, 0x5C, 0x00, 0x50, 0x08, 0x03, 0x00};
+
+static int final_us_ascii(uint8_t lisa_code) {
+    return (lisa_code >= 0x40 && lisa_code < 0x48) ? final_us_row40[lisa_code - 0x40] : -1;
+}
+
 static char upper(char c) {
     return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
 }
@@ -213,7 +222,7 @@ TEST(test_every_mapped_code_is_a_real_lisa_key) {
         // $30..$3F and a handful of others are marked "unused" in the ROM.
         // A key with no ASCII is fine ONLY if it is one of the named ones.
         static const uint8_t no_ascii_but_real[] = {0x68, 0x78, 0x7C, 0x7D, 0x7E, 0x7F};
-        if (rom_ascii(lisa) == 0x00) {
+        if (rom_ascii(lisa) == 0x00 && final_us_ascii(lisa) <= 0) {
             bool ok = false;
             for (size_t k = 0; k < sizeof no_ascii_but_real; k++)
                 if (lisa == no_ascii_but_real[k])
@@ -232,11 +241,17 @@ TEST(test_every_mapped_code_is_a_real_lisa_key) {
 TEST(test_absent_keys_are_refused) {
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x36)); // Control
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x7A)); // F1
-    ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x2A)); // backslash
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x43)); // keypad *
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x45)); // keypad +
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(-1));
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x80));
+}
+
+// Backslash exists on the Final US keyboard only, at $42.
+TEST(test_final_us_backslash) {
+    uint8_t lisa = lisa_keycode_for_adb(0x2A);
+    ASSERT_EQ_INT(lisa, 0x42);
+    ASSERT_EQ_INT(final_us_ascii(lisa), '\\');
 }
 
 int main(void) {
@@ -246,6 +261,7 @@ int main(void) {
     RUN(test_the_map_is_injective);
     RUN(test_every_mapped_code_is_a_real_lisa_key);
     RUN(test_absent_keys_are_refused);
+    RUN(test_final_us_backslash);
     printf("[PASS] All Lisa keymap tests passed\n");
     return 0;
 }
