@@ -256,12 +256,12 @@ The IIci assignment, from the Hardware Overview [4] pp. 63–64 ("Slot Interrupt
 The six slot positions are the geographic NuBus slots $9–$E of the six-slot II family; on the IIci
 only slots $C, $D and $E have connectors [5] ch. 6, and "The Macintosh IIci can also generate a slot
 interrupt ($0) for its built-in video circuits" [3] ch. 4, Table 4-20 — the built-in video's VBL is
-delivered through this register family and "handled like a NuBus interrupt" [3] ch. 3, p. 99. Exactly
-which bit position the slot-$0 video interrupt occupies is not printed anywhere, and the printed
-evidence conflicts: the Hardware Overview labels bits 6–7 of this register as RAM-size strapping
-(§6.4). The RAM-size labels themselves are
-plausible but unexplained in print — on these machines the ROM sizes RAM by bank-wrap probing [1]
-p. 22, so what the two bits strap is unknown (§6.4).
+delivered through this register family and "handled like a NuBus interrupt" [3] ch. 3, p. 99. The Guide
+prints the bit: "In the Macintosh IIci, memory mapping is taken care of by the MC68030, so RAM-size
+bits are not needed; instead, bit 6 is named v2IRQ0 and is used for the interrupt from the internal
+video circuits; bit 7 is reserved" [3] Table 4-9 note p. 166. **Bit 6 is the video interrupt; bit 7
+is reserved.** The Hardware Overview's RAM-size labels for bits 6–7 [4] pp. 63–64 are the
+II/IIx assignment of the same position.
 
 The register is read-polled: an interrupting slot reads 0 in its bit (*observed*: A/UX's level-2
 drainer reads this register and NOTs it before masking [6]). It is also reachable at the VIA2
@@ -284,10 +284,12 @@ the Hardware Overview [4] pp. 63–64:
 | 6 | Timer T1 — likewise not used / not implemented |
 | 7 | read: IRQ — set while any enabled VIA2 interrupt flag is set; write: the set/clear select for bits 0–6 |
 
-Write semantics follow the classic VIA contract: "if bit 7 is a 1, each 1 in bits 0 through 6
-[sets] the corresponding [flag]; if bit 7 is a 0, each 1 in bits 0 through 6 [clears] it" — the
-Guide describes the mechanism for the IER [3] p. 187, and the flag register behaves the same way
-(*observed*: A/UX acknowledges the level-2 path by writing $82 to the IFR alias [6]). Bit 7 on
+**Writes clear flags:** a write with bit 7 = 1 clears each flag whose bit is 1. The IIci ROM's
+acknowledgements are all of that form — `$82` (ANY.SLOT) from its slot-interrupt poll at
+`$40806EAA`, `$88`/`$81` (SCSI) at `$4080A0E2`/`$4080A0DA` — and every IFR write it makes in a boot
+has bit 7 set [10] (*observed*); A/UX also acknowledges the level-2 path with `$82` [6]. A write
+with bit 7 = 0 has no documented effect on the IIci/IIsi RBV (the LC III's V8-lineage part clears
+with bit 7 = 0, [v8.md](../v8/v8.md)). Bit 7 on
 read is the aggregate: "Bit 7 of the Interrupt Flag register remains set high (and the /IRQ line to
 the general logic circuits is held low) as long as any VIA interrupt flag is set" [3] p. 185.
 
@@ -797,11 +799,7 @@ write is required is an open question (§6.11).
    to matter" for $1A03/$1C13 while bits 0, 1 and 4 select the register — but no source explains the
    rule that makes $1C13 work and $1C03 and $1813 fail. Whether A9–A12 are gated into the decode at
    all, and why the IFR and IER differ, is unresolved.
-4. **The slot-$0 video interrupt's bit position, and the RAM.SIZ bits.** The Hardware Overview labels
-   slot-status bits 6–7 as RAM.SIZ0/1 [4] pp. 63–64, yet the built-in video's slot-$0 interrupt is
-   documented to arrive "like a NuBus interrupt" [3] p. 99, Table 4-20. Which bit carries it, and
-   what the RAM-size bits actually strap on machines that size RAM by wrap probing [1] p. 22, is
-   unknown.
+4. *(Closed.)* **The slot-$0 video interrupt's bit position**: bit 6 (v2IRQ0), bit 7 reserved [3] p. 166 (§2.4).
 5. **The monitor parameters register's bit layout.** The depth/sense/off/tri-state fielding of §2.8
    is inferred, consistent with the printed behavior but never printed itself; likewise the depth
    encoding 000/001/010/011 = 1/2/4/8 bpp.
@@ -874,3 +872,4 @@ write is required is an open question (§6.11).
 9. Apple Computer, Inc., *Power Macintosh Computers* (Developer Note, March 1994), Developer
    Press — interrupt emulation and register diagram Figure 2-2 pp. 22–23, showing the AMIC
    pseudo-VIA2 slot bank in the RBV layout at base $50F26000.
+10. Macintosh IIci boot ROM, annotated disassembly — the RBV slot-interrupt poll at `$40806EAA` (`MOVE.B #$82` to the IFR, then a read of the slot register), and the SCSI acknowledgements at `$4080A0DA`/`$4080A0E2` (`$81`/`$88` to the IFR alias); every IFR write the ROM makes in a full boot has bit 7 set (*observed*).
