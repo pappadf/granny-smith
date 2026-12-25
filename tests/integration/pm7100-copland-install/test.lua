@@ -192,7 +192,10 @@ local function phase3_export()
     -- 7.5 Installer writes a volume, it does not re-partition the drive, and
     -- Copland's rule 207 will look for this again in phase 4.
     files.partmap(F"${vars.WORK_DIR}/installed.img")
-    assert(#files.list(F"${vars.WORK_DIR}/installed.img") == 7, "the install disturbed the partition map")
+    -- (a listing names only the readable partitions; every map entry is a path)
+    assert(files.path_exists(F"${vars.WORK_DIR}/installed.img/partition7") and not gs.truthy(function()
+        return files.path_exists(F"${vars.WORK_DIR}/installed.img/partition8")
+    end), "the install disturbed the partition map")
 
     files.cp(F"${vars.WORK_DIR}/installed.img", tostring(media) .. "/copland_target_75_230mb.img")
     assert(files.path_exists(tostring(media) .. "/copland_target_75_230mb.img"), "the installed volume was not published to media/")
