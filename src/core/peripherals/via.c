@@ -119,6 +119,10 @@ struct via {
         // the padding after it are part of the checkpoint format -- add
         // fields at the end, and expect a format change if you do.
         bool started;
+        // What the counter reads before start_timestamp: the loaded value
+        // during the half cycle after a T1C-H/T2C-H write, and $FFFF during
+        // the cycle a free-running T1 spends between 0 and its reload.
+        uint16_t pre_value;
     } timers[2];
 
     struct {
@@ -251,7 +255,8 @@ static uint16_t read_timer(const via_t *restrict via, int timer) {
     // 0x0000 to 0xFFFF. Per R6522 spec: "the counter will continue to decrement"
     // after timeout.
     uint64_t now = scheduler_cpu_cycles(via->scheduler);
-    GS_ASSERT(now >= via->timers[timer].start_timestamp);
+    if (now < via->timers[timer].start_timestamp)
+        return via->timers[timer].pre_value;
     uint64_t delta = cpu_to_via_cycles(via, now - via->timers[timer].start_timestamp);
 
     // Both operands are unsigned, so the subtraction wraps mod 2^N and the
@@ -273,27 +278,39 @@ static void t1_set_pb7(via_t *restrict via, bool level) {
     publish(via, PORT_B);
 }
 
-// Arm a VIA timer with the specified counter value and callback.
-// `dequeued` is true when called from the timer's own callback: the
-// scheduler unlinks a one-shot event before running it, so there is nothing
-// to cancel and the O(n) remove_event() queue scan can be skipped on the
-// free-run re-arm path.  Every other caller must pass false.
-static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued) {
+// Timer arithmetic (W65C22 data sheet, Figures 2-3 and 2-4, the CMOS second
+// source of the R6522): after a T1C-H/T2C-H write the counter reads N from
+// half a cycle later, counts down to 0 and sets the interrupt flag as it
+// passes to $FFFF, N + 1.5 cycles after the write.  A free-running T1 reads
+// $FFFF for one cycle and then the reloaded N, so every following period is
+// N + 2 cycles.
+enum { ARM_LOAD, ARM_RELOAD };
+
+// Arm a VIA timer with the specified counter value and callback.  `how` is
+// ARM_LOAD for a counter write (start half a cycle from now) and ARM_RELOAD
+// for a free-run reload at the time-out (start one cycle from now, $FFFF
+// until then).  `dequeued` is true when called from the timer's own
+// callback: the scheduler unlinks a one-shot event before running it, so
+// there is nothing to cancel and the O(n) remove_event() queue scan can be
+// skipped on the free-run re-arm path.  Every other caller must pass false.
+static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued, int how) {
     // Cancel any existing event
     if (!dequeued)
         remove_event(via->scheduler, ev);
 
     LOG_OBJ(via->object, 5, "arm_timer: timer=%d counter=0x%04x", timer, counter);
 
+    uint64_t lead = how == ARM_RELOAD ? via_cycles_to_cpu(via, 1) : via_cycles_to_cpu(via, 1) / 2;
     via->timers[timer].start_value = counter;
     via->timers[timer].counter = counter;
-    via->timers[timer].start_timestamp = scheduler_cpu_cycles(via->scheduler);
+    via->timers[timer].pre_value = how == ARM_RELOAD ? 0xFFFF : counter;
+    via->timers[timer].start_timestamp = scheduler_cpu_cycles(via->scheduler) + lead;
     via->timers[timer].started = true;
 
-    // Timer interrupt fires when the counter wraps around, i.e. delay is counter + 1.
-    // Promote to uint64_t before the multiply so an exotic int-width host can't
-    // sign-overflow the intermediate.
-    scheduler_new_cpu_event(via->scheduler, ev, 0, via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
+    // The flag is set when the counter passes from 0 to $FFFF: counter + 1
+    // cycles after the start.  Promote to uint64_t before the multiply so an
+    // exotic int-width host can't sign-overflow the intermediate.
+    scheduler_new_cpu_event(via->scheduler, ev, 0, lead + via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
 }
 
 // Shift register completion callback - fires after 8 clock cycles
@@ -349,13 +366,13 @@ static void t1_callback(void *source, uint64_t data) {
         // the datasheet names for the running counter.
         break;
     case 1: // Free‑run
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD);
         break;
     case 2: // One-shot w/ PB7 output
         t1_set_pb7(via, true); // PB7 is set high when the timer expires
         break;
     case 3: // Free‑run w/ PB7 output
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true, ARM_RELOAD);
         t1_set_pb7(via, !via->t1_pb7); // PB7 toggles on each timeout
         break;
     default:
@@ -396,7 +413,7 @@ static void set_t1c_high(via_t *restrict via, uint8_t value) {
     // In both PB7 modes the output goes low when the counter is loaded
     if (via->acr & 0x80)
         t1_set_pb7(via, false);
-    arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false);
+    arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false, ARM_LOAD);
 }
 
 // Write to Timer 2 counter high byte - starts the timer
@@ -408,7 +425,7 @@ static void set_t2c_high(via_t *restrict via, uint8_t value) {
     update_ifr(via, via->ifr & ~IFR_T2);
 
     if ((via->acr & 0x20) == 0) { // one-shot interval timer
-        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false);
+        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false, ARM_LOAD);
     } else { // pulse counting timer
         // Pulse counting is not modelled: hold the loaded count.  Drop any arm
         // left over from interval mode, or read_timer keeps decrementing from

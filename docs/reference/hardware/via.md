@@ -544,7 +544,8 @@ The SR interrupt flag (IFR bit 2) is cleared by:
 
 **The T1 interrupt flag is set when the counter underflows (wraps) from $0000 to $FFFF**, not when it reaches $0000.
 
-- If you load the timer with a value of N, the interrupt will occur after N+1 clock cycles.
+- If you load the timer with a value of N, the interrupt occurs N + 1.5 clock cycles after the write to T1C-H: the counter loads half a cycle after the write, then reads N … 0 and sets the flag as it passes to $FFFF (W65C22 data sheet, Figure 2-3).
+- In free-run mode the counter reads $FFFF for one cycle and then the reloaded N, so every period after the first is N + 2 cycles (W65C22 data sheet, Figure 2-4).
 - Many datasheets ambiguously state "interrupt occurs upon reaching zero," but detailed timing analysis and hardware behavior confirm the flag is set on the clock edge **after** the zero state, when the counter transitions to $FFFF.
 - After underflow, the counter continues to decrement: $FFFF, $FFFE, $FFFD, etc.
 
@@ -596,7 +597,7 @@ Timer 2 has two modes, controlled by ACR bit 5:
 
 Like T1, the **T2 interrupt flag is set when the counter underflows from $0000 to $FFFF**, not when it reaches zero.
 
-- If you load the timer with a value of N, it will take N+1 clock cycles (or N+1 pulses on PB6 in pulse mode) to trigger the interrupt.
+- If you load the timer with a value of N, the interval-mode interrupt occurs N + 1.5 clock cycles after the write to T2C-H (W65C22 data sheet, Figure 2-3); in pulse mode it takes N + 1 pulses on PB6.
 - This behavior is explicitly confirmed in **Synertek SY6522 Application Note (AN5)**, which was written to correct ambiguity in earlier datasheets.
 
 ### Timer Countdown Sequence Example
