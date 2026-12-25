@@ -247,8 +247,8 @@ The 68k machine-identification routine reads `$3010` from a 6100's register, pro
 revision, and *promotes* the answer to `$3011` before matching the ROM's product records —
 production 6100s never answer `$3011` from hardware, and code that tests the raw register value
 against the product table gets the wrong answer [4] (promotion verified at ROM file offset
-`$10070`). The 1995 ROM adds a fourth product record, `$3014`, for an as-yet unidentified
-member of the family [5]; see §7.
+`$10070`). The 1995 ROM adds a fourth product record, `$3014`: the Workgroup Server 9150, whose
+machine-ID register reads `%100` [9] Table 1 ([wgs9150.md](wgs9150.md)).
 
 On top of the register, the ROM synthesises the Gestalt machine type (the `$4B`/`$70`/`$41`
 values of Table 1-5) from the machine-ID low bits plus the *measured* CPU clock — one identity
@@ -837,8 +837,9 @@ The same two ROM images carry decoder and product records beyond the three boxes
 **PowerPC processor upgrade cards** (601 cards for PDS-equipped Quadra-class machines) with
 classic Quadra-style I/O maps — the upgrade card boots from the same 4 MB image and
 identifies as its own platform record [4] — and the 1995 ROM's fourth product record
-`$3014` [5] (§7). The Workgroup Server variants of the three boxes are reported to share the
-platform (*inferred — unverified*; no server unit is in the evidence set). The AV variants of
+`$3014` [5], the Workgroup Server 9150's [9] Table 1. The Workgroup Server 8150 and 9150 share the
+platform: Apple documents them as deltas against the 8100, with the same BART generations [9]
+Tables 2, 4. The AV variants of
 all three machines are the same motherboards with the AV card occupying the PDS slot; the
 card's components and the DAV connector that lets NuBus cards tap the AV audio and video
 streams are described with the AV subsystem [1] §"AV Card" p. 42, §"DAV Interface" p. 53.
@@ -866,18 +867,17 @@ ROM image.
    windows of §3.6) has not been written out.
 6. **The ConfigInfo region at ROM offset +$44** (`$FFF30000`, 64 KB): its contents and purpose
    are unidentified (suspected emulator data/tables).
-7. **The `$3014` product record of the 1995 ROM** — which machine it identifies is unknown;
-   the 8100/110 class is the natural candidate but is not established (*inferred —
-   unverified*).
+7. *(Closed.)* **The `$3014` product record of the 1995 ROM** is the Workgroup Server 9150
+   ([9] Table 1; [wgs9150.md](wgs9150.md)).
 8. **The pseudo-VIA2 monitor-parameters register** (`$50F26010`) — its bit layout is
    undecoded (also open in [amic.md](amic.md) §6).
 9. **The Enhanced models' silicon deltas.** Apple states that some of the ASIC chips "have
    been updated" [2] §"Revised ROM and ASICs" p. 3, but beyond BART 21 and the clock
    chip no document says which; whether the 6100/66, 7100/80 and 8100/100 AMICs and HMCs
    differ from the 1994 parts is unverified.
-10. **Workgroup Server membership.** The server variants of the three boxes are reported to
-    be PDM machines; the evidence set contains no server documentation, so their
-    membership, IDs and deltas are unverified.
+10. **Workgroup Server 8150 identity.** The 8150 is a PDM machine (8100 clocks and BART
+    revisions, [9] Tables 2, 4), but its machine-ID value and other deltas are undocumented.
+    The 9150 is documented ([wgs9150.md](wgs9150.md)).
 11. **The warm-restart details on the 68k side** — which low-memory flag shortens the 68k
     RAM test on a warm boot, and precisely how the 68k ROM re-enters after a restart, are
     traced only partially.
@@ -953,3 +953,4 @@ ROM image.
    the same silicon: the HMC configuration state that places the framebuffer at physical
    $00100000 (configuration bit 33 clear, the contrast case for §3.7), the AMIC DMA
    register offsets and buffer layout, and the pseudo-VIA interrupt model.
+9. Apple Computer, Inc., *Developer Note: Workgroup Server 9150*, June 1995 — Table 1 p. 4 (9150/80 Gestalt `$27`, 9150/120 `$39`, machine-ID register value `%100`); Table 2 (clocks of the 8100, 8150 and 9150 grades); Table 3 p. 5 (L2 cache-size bits: 11 = 512 KB, 10 = 256 KB, 01 = 1 MB, 00 = none; the cache controller is inside the HMC); Tables 4–5 pp. 6–7 (BART 4 / BART 21 per machine); Figure 1 p. 8 (the FAT AMIC's slot-$A interrupt bit).

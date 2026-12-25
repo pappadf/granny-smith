@@ -143,8 +143,12 @@ connector: an empty socket's pull-up resistors make the HMC read "no cache" and 
 external cache operations [1] p. 15. The boot ROM decodes the code as size = $10000 << code —
 1 = 128 KB, 2 = 256 KB, 3 = 512 KB, 0 = none (*observed*, [3] $FFF032DC) — and both the POST
 and the cache test gate on `readback & 3 == 0` as "no cache SIMM" [3]. The Dev Note documents
-cache sizes of 128 KB to 256 KB [1] p. 15, [2]; which physical SIMM sizes produce which code is
-*inferred* only (a 256 KB SIMM presumably reads 2). The write value is ignored by the hardware:
+cache sizes of 128 KB to 256 KB [1] p. 15, [2]. Apple's Workgroup Server 9150 note gives the SIMM
+mapping for the larger server SIMMs, read by the same HMC cache controller: **3 = 512 KB, 2 =
+256 KB, 1 = 1 MB, 0 = none** [7] Table 3 p. 5. The two decodes agree on codes 0, 2 and 3 and
+disagree on code 1: the 8100-class ROM's arithmetic reads it as 128 KB, the 9150's table as 1 MB.
+On the 8100 family (128–256 KB SIMMs) the ROM's decode applies; on the 8150/9150 with 1 MB SIMMs,
+the note's (*inferred*: the 9150 ROMs were not checked for their decode). The write value is ignored by the hardware:
 the ROM's tables always write 0 here.
 
 **DRAM timing (bits 2–15, 22–23, 26).** The per-bus-speed timing value comes from the ROM's
@@ -659,8 +663,8 @@ in the reset configuration, and the full 35-bit register must support read-modif
 5. **Flash and larger ROMs**: the write strobe and two spare address lines exist [5], but
    whether any shipped software ever writes ROM space, and what part the socket accepts, is
    unknown.
-6. **The cache SIMM sense-pin encoding** for 128/256/512 KB parts (the ROM's decode is known;
-   which physical SIMM reads which code is not), and **which disk-loaded component performs
+6. **The cache SIMM sense-pin encoding on the 8100 family**: whether a 128 KB SIMM really reads
+   code 1 there (the 9150 note gives code 1 to the 1 MB server SIMM, §2.3), and **which disk-loaded component performs
    the production cache enable**.
 7. **Bit 24 and bit 28 hardware meaning** — the ROM's use of both is observed (§2.3), but
    what the HMC does with them is not.
@@ -716,3 +720,4 @@ in the reset configuration, and the full 35-bit register must support read-modif
 6. Apple Computer, Inc. and Prime Time Freeware, *MkLinux DR3* kernel sources, Power Macintosh
    platform support (frame buffer placed at physical $00100000 with HMC configuration bit 33
    clear), 1997.
+7. Apple Computer, Inc., *Developer Note: Workgroup Server 9150*, June 1995 — Table 1 p. 4 (9150/80 Gestalt `$27`, 9150/120 `$39`, machine-ID register value `%100`); Table 2 (clocks of the 8100, 8150 and 9150 grades); Table 3 p. 5 (L2 cache-size bits: 11 = 512 KB, 10 = 256 KB, 01 = 1 MB, 00 = none; the cache controller is inside the HMC); Tables 4–5 pp. 6–7 (BART 4 / BART 21 per machine); Figure 1 p. 8 (the FAT AMIC's slot-$A interrupt bit).
