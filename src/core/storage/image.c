@@ -131,8 +131,17 @@ bool image_path_holds_open_files(const char *path) {
         return false;
     char canon[PATH_MAX];
     image_canonicalise(path, canon, sizeof(canon));
-    for (const image_t *im = g_open_writable; im; im = im->next_writable) {
-        const char *files[] = {im->source_canon, im->delta_path, im->journal_path};
+    for (image_t *im = g_open_writable; im; im = im->next_writable) {
+        // A MOOF capture's disk is decoded into memory when it opens, and the
+        // capture store reads the file once more, lazily; with the store
+        // built (or given up on), nothing reads the base file again, so it
+        // may move or go (a consolidated checkpoint restores without it).
+        bool base_in_use = true;
+        if (im->capture_src) {
+            (void)image_capture(im);
+            base_in_use = false;
+        }
+        const char *files[] = {base_in_use ? im->source_canon : NULL, im->delta_path, im->journal_path};
         for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
             if (path_within(files[i], canon) || path_within(files[i], path))
                 return true;

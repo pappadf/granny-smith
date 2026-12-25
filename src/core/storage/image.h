@@ -128,7 +128,8 @@ bool image_has_blocks(const image_t *image);
 bool image_path_is_open_writable(const char *path);
 
 // True when `path` (a file or a directory) is, or holds, a file an image
-// opened writable is using: its base, its delta or its journal.  What
+// opened writable is using: its base (unless the image holds it whole in
+// memory, as a MOOF capture's), its delta or its journal.  What
 // files.rm and files.mv refuse to remove or move away under a device.
 bool image_path_holds_open_files(const char *path);
 
