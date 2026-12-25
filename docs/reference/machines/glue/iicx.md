@@ -1,6 +1,6 @@
 # Macintosh IIcx System Architecture
 
-The Macintosh IIcx (Gestalt ID 6, introduced March 1989) is a compact modular desktop Macintosh built around a Motorola 68030 CPU at 15.6672 MHz and a Motorola 68882 FPU. It shares its 256 KB system ROM (ROM ID `$0178`, checksum `$97221136`) with the Macintosh IIx and SE/30, and uses the same GLUE ASIC (344S0602-A) for address decoding and interrupt routing. The IIcx distinguishes itself from its siblings through two hardware ID bits: **VIA1 PA6 = 1** and **VIA2 PB3 = 1**.
+The Macintosh IIcx (Gestalt ID 8, `gestaltMacIIcx` — *Inside Macintosh*, Volume VI, p. 3-42; introduced March 1989) is a compact modular desktop Macintosh built around a Motorola 68030 CPU at 15.6672 MHz and a Motorola 68882 FPU. It shares its 256 KB system ROM (ROM ID `$0178`, checksum `$97221136`) with the Macintosh IIx and SE/30, and uses the same GLUE ASIC (344S0602-A) for address decoding and interrupt routing. The IIcx distinguishes itself from its siblings through two hardware ID bits: **VIA1 PA6 = 1** and **VIA2 PB3 = 1**.
 
 This document describes the IIcx's physical memory map, I/O wiring, VIA configuration, interrupt architecture, NuBus expansion, video subsystem, and the specific hardware differences that set it apart from the SE/30 and IIx.
 
@@ -53,7 +53,7 @@ On reset, the GLUE maps the system ROM at address `$00000000` so the 68030 can f
 
 ### RAM Banking
 
-The GLUE's memory controller maps eight SIMM slots into Bank A (4 SIMMs) and Bank B (4 SIMMs). A hardware restriction requires Bank A ≥ Bank B in capacity. The `$0178` ROM limits recognized RAM to 8 MB at boot. MODE32 reprograms the GLUE's memory controller registers to expose more RAM and reconfigures the 68030 PMMU to remap physically fragmented banks into a contiguous logical block.
+The GLUE's memory controller maps eight SIMM slots into Bank A (4 SIMMs) and Bank B (4 SIMMs). A hardware restriction requires Bank A ≥ Bank B in capacity. The `$0178` ROM sizes all installed RAM (MemTop covers it all) and places the boot-time heap below 8 MB; in 24-bit mode only the first 8 MB is usable, so 32-bit mode (System 7 with 32-bit addressing, or MODE32 under System 6) is needed beyond it (*Guide to the Macintosh Family Hardware*, 2nd ed., p. 192). In 32-bit mode the 68030 PMMU maps the physically fragmented banks into a contiguous logical block.
 
 The IIcx supports 256 Kbit, 1 Mbit, and 16 Mbit DRAM ICs. 4 Mbit ICs are **not supported** due to a GLUE-related refresh timing issue shared with the SE/30. SIMMs must be 120 ns or faster.
 

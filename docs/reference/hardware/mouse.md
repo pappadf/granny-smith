@@ -113,7 +113,7 @@ vDIRA  = $0600        ; Data Direction Register A
 **Absolute Addresses:**
 ```
 AVBufB = $EFE1FE      ; VIA Buffer B (mouse state)
-AVBufA = $F001FE      ; VIA Buffer A (VBase + $1E00)
+AVBufA = $EFFFFE      ; VIA Buffer A (VBase + $1E00)
 ```
 
 **Data Direction for Buffer B (vBOut):**
