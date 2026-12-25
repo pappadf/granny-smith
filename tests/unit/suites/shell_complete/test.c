@@ -117,7 +117,11 @@ static int unit_next(struct object *self, int prev) {
     return prev + 1 < 2 ? prev + 1 : -1;
 }
 static const collection_desc_t unit_entries = {
-    .entry = &unit_class, .by_index = {.get = unit_get, .next = unit_next}
+    .name = "units",
+    .doc = "Units",
+    .entries_doc = "A unit",
+    .entry = &unit_class,
+    .by_index = {.get = unit_get, .next = unit_next}
 };
 
 static void build_tree(void) {

@@ -156,6 +156,12 @@ int debug_break_and_trace(void) {
 
 void debug_note_pc(void) {}
 
+// No watchpoints here: a sprint never ends on one
+bool debug_take_watch_hit(debug_t *debug) {
+    (void)debug;
+    return false;
+}
+
 // The screen's frame event: nothing to count here
 void screen_frame_done(void) {}
 const struct cpu_debug_if *system_cpu_debug_if(void) {
