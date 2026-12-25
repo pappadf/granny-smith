@@ -31,6 +31,7 @@ interface Surface {
   line(x1, y1, x2, y2, style: LineStyle): void; // { stroke, lineWidth, dash, opacity, cap }
   path(input: Point[] | PathCommand[], style: ShapeStyle): void; // ['M',x,y] ['L',x,y] ['Q',..] ['C',..] ['Z']
   text(x, y, str, style: TextStyle): void; // { size, family, weight, color, align, baseline, rotate, opacity }
+  image(x, y, w, h, img: SurfaceImage): void; // { url, bitmap? }, fitted inside, centred
   measureText(str, style: TextStyle): number;
   pushClip(x, y, w, h): void;
   popClip(): void;
@@ -50,6 +51,9 @@ Backends:
   standalone SVG document. All text and attribute values are escaped. Text is
   measured with a character-width heuristic (`approxTextWidth`) unless a
   `measure` function is given.
+
+An image is drawn from its `url` in SVG (give a `data:` URL so the file stands
+alone) and from its decoded `bitmap` on a canvas (nothing is drawn without one).
 
 ## Themes
 

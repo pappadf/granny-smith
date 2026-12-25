@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { bridge } from '../helpers/bridgeMock';
 
-vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
+vi.mock('@/bus/emulator', async () => {
+  const { emulatorModule, bridge: b } = await import('../helpers/bridgeMock');
+  // Continue goes through the bridge too, so a test sees the run it starts
+  return { ...(await emulatorModule()), resumeEmulator: () => b.gsEval('machine.scheduler.run') };
+});
 
 const {
   listBreakpoints,
@@ -10,9 +14,13 @@ const {
   removeBreakpointAt,
   writeRegister,
   stepInto,
+  stepOver,
+  isStepOverCall,
   loadDebugFrame,
   listWatchpoints,
 } = await import('@/bus/debug');
+const { dispatchCoreEvent } = await import('@/bus/emulator');
+const { EVT_STATE } = await import('@/bus/mailbox');
 const { debug } = await import('@/state/debug.svelte');
 
 // Teach the double two sparse breakpoints, ids 2 and 5 (0, 1, 3, 4 removed).
@@ -172,5 +180,121 @@ describe('bus/debug against the real object-model paths', () => {
   it('refuses a core name that is not one identifier, without calling the core', async () => {
     expect(await loadDebugFrame(undefined, 8, 0, 'cpu.mmu')).toBeNull();
     expect(bridge.calls).toEqual([]);
+  });
+});
+
+// Step Over (#416 E): a call runs to the next instruction through a
+// temporary breakpoint that goes when the run ends; anything else steps.
+describe('stepOver', () => {
+  // A 68K frame at `pc` whose first row is `mnem`, the next instruction at `next`
+  function frameAt(mnem: string, pc = 0x400ab6, next = 0x400abc, a7 = 0x1ff0) {
+    bridge.reply('machine.cpu.frame', {
+      arch: 'm68k',
+      pc,
+      regs: { pc, a7 },
+      rows: [
+        { addr: pc, phys: pc, valid: true, mnem, ops: '$401F62' },
+        { addr: next, phys: next, valid: true, mnem: 'MOVE.L', ops: 'D0,D1' },
+      ],
+    });
+  }
+  // A breakpoint table the bus can add to and remove from
+  function breakpointTable(initial: Array<{ addr: number; condition?: string }> = []) {
+    const table = new Map<number, { addr: number; condition: string }>();
+    let nextId = 1;
+    for (const b of initial) table.set(nextId++, { addr: b.addr, condition: b.condition ?? '' });
+    bridge.reply('machine.debug.breakpoints.meta.indices', () => [...table.keys()]);
+    bridge.reply('machine.debug.breakpoints.add', (args: unknown) => {
+      const [addr, condition] = args as [number, string?];
+      const id = nextId++;
+      table.set(id, { addr, condition: condition ?? '' });
+      for (const k of ['addr', 'enabled', 'condition', 'hit_count'])
+        bridge.reply(`machine.debug.breakpoints.entries[${id}].${k}`, () =>
+          k === 'addr' ? addr : k === 'condition' ? (condition ?? '') : k === 'enabled' ? true : 0,
+        );
+      bridge.reply(`machine.debug.breakpoints.entries[${id}].remove`, () => {
+        table.delete(id);
+        return null;
+      });
+      return { object: 'breakpoint', path: `machine.debug.breakpoints.entries[${id}]` };
+    });
+    for (const [id, b] of table) {
+      bridge.reply(`machine.debug.breakpoints.entries[${id}].addr`, b.addr);
+      bridge.reply(`machine.debug.breakpoints.entries[${id}].condition`, b.condition);
+    }
+    bridge.reply('machine.scheduler.run', null);
+    bridge.reply('machine.debug.step', null);
+    return table;
+  }
+  const runEnds = () => {
+    dispatchCoreEvent(EVT_STATE, JSON.stringify({ event: 'mode_started', mode: 'run' }));
+    dispatchCoreEvent(EVT_STATE, JSON.stringify({ event: 'mode_ended', reason: 'breakpoint' }));
+  };
+
+  beforeEach(() => bridge.reset());
+
+  it('knows a call from any other instruction', () => {
+    for (const m of ['JSR', 'BSR', 'BSR.S', 'bsr.l', 'TRAP', '_GetResource', '_A9A0', 'LINEA'])
+      expect(isStepOverCall(m)).toBe(true);
+    for (const m of ['MOVE.L', 'BRA', 'JMP', 'RTS', 'DBF', 'BEQ.S'])
+      expect(isStepOverCall(m)).toBe(false);
+  });
+
+  it('runs over a call to a temporary breakpoint on the next instruction, removed when the run ends', async () => {
+    frameAt('JSR');
+    const table = breakpointTable();
+    await stepOver();
+    const add = bridge.calls.find((c) => c.path === 'machine.debug.breakpoints.add');
+    // Stopped only once the stack is back where it was: not in a recursive call
+    expect(add?.args).toEqual([0x400abc, 'machine.cpu.a7 >= 0x1ff0']);
+    expect(bridge.paths()).toContain('machine.scheduler.run');
+    expect(bridge.paths()).not.toContain('machine.debug.step');
+    expect(table.size).toBe(1);
+    runEnds();
+    await vi.waitFor(() => expect(table.size).toBe(0));
+  });
+
+  it('runs over an A-line trap the same way', async () => {
+    frameAt('_GetResource', 0x401f62, 0x401f64);
+    breakpointTable();
+    await stepOver();
+    expect(bridge.calls.find((c) => c.path === 'machine.debug.breakpoints.add')?.args?.[0]).toBe(
+      0x401f64,
+    );
+  });
+
+  it('keeps a breakpoint the user already has on the next instruction', async () => {
+    frameAt('JSR');
+    const table = breakpointTable([{ addr: 0x400abc }]);
+    await stepOver();
+    expect(bridge.paths()).not.toContain('machine.debug.breakpoints.add');
+    expect(bridge.paths()).toContain('machine.scheduler.run');
+    runEnds();
+    await Promise.resolve();
+    expect(table.size).toBe(1);
+  });
+
+  it('steps once on anything that is not a call', async () => {
+    frameAt('MOVE.L');
+    breakpointTable();
+    await stepOver();
+    expect(bridge.calls.find((c) => c.path === 'machine.debug.step')?.args).toEqual([1]);
+    expect(bridge.paths()).not.toContain('machine.scheduler.run');
+  });
+
+  it('steps once on a core that is not a 68K', async () => {
+    bridge.reply('machine.cpu.frame', {
+      arch: 'ppc',
+      pc: 0x100,
+      regs: { pc: 0x100 },
+      rows: [
+        { addr: 0x100, phys: 0x100, valid: true, mnem: 'bl', ops: '0x200' },
+        { addr: 0x104, phys: 0x104, valid: true, mnem: 'nop', ops: '' },
+      ],
+    });
+    breakpointTable();
+    await stepOver();
+    expect(bridge.paths()).toContain('machine.debug.step');
+    expect(bridge.paths()).not.toContain('machine.debug.breakpoints.add');
   });
 });

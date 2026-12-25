@@ -19,8 +19,11 @@ them, and how to manage the ones you have stored.
 Wrappers and archives are opened for you: **zip**, **gzip** (`.gz`),
 **StuffIt** (`.sit`, `.sea`), **Compact Pro** (`.cpt`), **BinHex**
 (`.hqx`), **MacBinary** (`.bin`) and **tar**. A disk inside one of them is
-found and taken out automatically. (7-Zip archives are not supported:
-extract them on your computer first.)
+found and taken out automatically. A disk image that is only wrapped
+(a MacBinary or BinHex Disk Copy 6 image, such as `name.img.bin`) is
+the disk itself: it is stored and used as a hard disk as it is, wrapper
+and all. (7-Zip archives are not supported: extract them on your
+computer first.)
 
 ### 1.1 How a file is recognised
 
@@ -128,6 +131,18 @@ What you can do:
   so on (read-only). A disk or archive stored compressed inside an archive
   (a disk in a `.sit.hqx`, say) expands too when it is at most 64 MB
   unpacked; a larger one does not, so a listing never unpacks one that big.
+  A Mac file's **Size** counts both its forks, so a file that is all
+  resource fork (a Control Panel, the Finder) does not show as 0 B; hover
+  it to see the data and resource fork sizes apart. The tree does not open
+  a resource fork: `files.ls ".../System Folder/System/rsrc"` in the
+  Terminal lists its resources.
+- A disk the running machine is using opens the same way: you see it as the
+  Mac had written it when you opened each folder, read-only (nothing can be
+  copied into it, renamed or deleted inside it). Switch to another tab and
+  back to see what the Mac has written since. While the Mac is busy
+  changing the disk, a folder can briefly fail to open; try again a moment
+  later. Replacing the disk's file itself (copying another file over it) is
+  refused until the machine lets go of it.
 - **Right-click** an item: **Rename**, **Save to computer…** (several
   selected: **Save files…**), **Export as raw image…**, **Unpack** (extract
   an archive or a disk's files into a folder next to it), **Delete**. The

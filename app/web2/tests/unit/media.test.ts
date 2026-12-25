@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { MEDIA_TYPES, romSizeText, validateUnstated, type GsEval } from '@/lib/media';
+import {
+  MEDIA_TYPES,
+  isWrappedDisk,
+  romSizeText,
+  validateUnstated,
+  type FileIdentity,
+  type GsEval,
+} from '@/lib/media';
 import { VROMS_DIR } from '@/lib/opfsPaths';
 
 // The OPFS store is content-addressed for both media types: CPU ROMs are
@@ -288,5 +295,49 @@ describe('a ROM offered as a disk', () => {
     const r = await MEDIA_TYPES.cdrom.validate('/opfs/upload/iici.rom', romFile);
     expect(r.valid).toBe(false);
     expect(r.reject).toContain('is the Macintosh IIci ROM');
+  });
+});
+
+// #437: a MacBinary-wrapped NDIF reports archive "bin" as well as the disk
+// it holds; it is that disk, not an archive of media to search.
+describe('isWrappedDisk', () => {
+  const id = (o: Partial<FileIdentity>): FileIdentity => ({
+    opens: true,
+    refusal: '',
+    archive: 'bin',
+    encoding: 'bin',
+    size: 0,
+    rom: '',
+    floppy: '',
+    fits: ['hd'],
+    kind: 'hd',
+    volumes: [],
+    ...o,
+  });
+
+  it('is a disk container under a wrapper', () => {
+    expect(isWrappedDisk(id({ encoding: 'bin+ndif', fits: ['hd', 'cd'] }))).toBe(true);
+    expect(isWrappedDisk(id({ archive: 'hqx', encoding: 'hqx+dc42' }))).toBe(true);
+  });
+
+  it('is a wrapped disk that holds a Mac OS volume or ISO 9660', () => {
+    expect(isWrappedDisk(id({ volumes: [{ partition: 3, name: 'X', filesystem: 'HFS' }] }))).toBe(
+      true,
+    );
+    expect(isWrappedDisk(id({ fits: ['hd', 'cd'], kind: 'cd' }))).toBe(true);
+  });
+
+  it('is not a wrapper whose data fork merely opens as raw bytes', () => {
+    expect(isWrappedDisk(id({}))).toBe(false);
+    expect(isWrappedDisk(id({ encoding: 'bin+raw' }))).toBe(false);
+  });
+
+  it('is not an archive, nor a file no drive takes, nor a plain image', () => {
+    expect(
+      isWrappedDisk(id({ archive: 'sit', opens: false, encoding: '', fits: [], kind: '' })),
+    ).toBe(false);
+    expect(isWrappedDisk(id({ encoding: 'bin+ndif', fits: [], kind: '' }))).toBe(false);
+    expect(isWrappedDisk(id({ archive: '', encoding: 'ndif' }))).toBe(false);
+    expect(isWrappedDisk(null)).toBe(false);
   });
 });

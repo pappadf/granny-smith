@@ -5,7 +5,7 @@
   import { listBreakpoints, addBreakpoint, removeBreakpoint, type Breakpoint } from '@/bus/debug';
   import { machine } from '@/state/machine.svelte';
   import { debug, bumpBreakpoints } from '@/state/debug.svelte';
-  import { translateMany, addrLabel, type Translation } from '@/bus/mmu';
+  import { translateMany, translateManyAnyContext, addrLabel, type Translation } from '@/bus/mmu';
   import { fmtHex32 } from '@/lib/hex';
   import TextInput from '@/components/ui/TextInput.svelte';
 
@@ -19,12 +19,16 @@
     return added === true ? true : `Failed to add breakpoint: ${added}`;
   }
 
-  // Real translations for the L:/P: labels (the core's, bus/mmu.ts).
+  // Real translations for the L:/P: labels (the core's, bus/mmu.ts).  A
+  // breakpoint is a logical PC that fires in whichever Lisa context runs,
+  // so one in a user program is shown through that program's context
+  // (marked CTX n) while the machine stops in another, not as INVALID.
   let xl = $state<Record<number, Translation>>({});
   $effect(() => {
     const addrs = rows.map((r) => r.addr);
     if (!machine.mmuEnabled || addrs.length === 0) return;
-    void translateMany(addrs).then((m) => (xl = m));
+    const xlate = machine.mmuKind === 'lisa_segment' ? translateManyAnyContext : translateMany;
+    void xlate(addrs).then((m) => (xl = m));
   });
 
   function labelFor(addr: number): string {

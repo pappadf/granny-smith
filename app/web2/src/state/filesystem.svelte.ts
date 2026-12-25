@@ -10,7 +10,7 @@
 
 import { SvelteSet } from 'svelte/reactivity';
 import { setActiveTab } from './layout.svelte';
-import { pathKey } from '@/lib/treePath';
+import { pathKey, PATH_SEP } from '@/lib/treePath';
 
 interface FilesystemState {
   expanded: Record<string, boolean>;
@@ -30,8 +30,17 @@ export const filesystem: FilesystemState = $state({
   anchor: null,
 });
 
+// Closing a folder also closes every folder inside it, so reopening it shows
+// its own entries only, not the subfolders that were open before (#470 D).
 export function toggleFsExpanded(key: string): void {
-  filesystem.expanded[key] = !filesystem.expanded[key];
+  if (!filesystem.expanded[key]) {
+    filesystem.expanded[key] = true;
+    return;
+  }
+  const inside = key + PATH_SEP;
+  for (const k of Object.keys(filesystem.expanded)) {
+    if (k === key || k.startsWith(inside)) delete filesystem.expanded[k];
+  }
 }
 
 export function setFsExpanded(key: string, open: boolean): void {

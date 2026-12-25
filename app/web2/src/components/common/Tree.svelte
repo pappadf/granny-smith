@@ -22,6 +22,8 @@
      *  row's right edge as `.tree-col.tree-col-<i>` for the consumer to
      *  size and style. */
     columns?: string[];
+    /** Hover text of the column cells, by index (absent: none). */
+    columnTitles?: (string | undefined)[];
     /** Pre-computed children (static mode). When omitted + !leaf, children
      *  are fetched lazily via loadChildren on first expand. */
     children?: TreeNode[];
@@ -323,7 +325,7 @@
       >
         {#snippet trailing()}
           {#each node.columns ?? [] as text, i (i)}
-            <span class="tree-col tree-col-{i}">{text}</span>
+            <span class="tree-col tree-col-{i}" title={node.columnTitles?.[i]}>{text}</span>
           {/each}
         {/snippet}
       </TreeItem>

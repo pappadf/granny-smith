@@ -77,6 +77,7 @@
     drawTimeline,
     exportHeight,
     legendOf,
+    thumbPlacements,
     type HitDatum,
     type TimelineGeom,
     type TimelineScene,
@@ -647,18 +648,12 @@
   const thumbs = $derived.by(() => {
     const g = geom;
     if (!g || !logFrames.thumbs.length || !model) return [];
-    const row = g.rows.find((r) => r.row.kind === 'frames');
-    if (!row || row.y < g.plot.y || row.y > g.plot.y + g.plot.h) return [];
-    const out: { left: number; top: number; url: string; key: string }[] = [];
-    const tw = 56;
-    for (let px = g.plot.x; px + tw <= g.plot.x + g.plot.w; px += tw + 2) {
-      const t = g.x.invert(px + tw / 2);
-      const f = frameAt(t);
-      if (!f || f.time > modelWin.t1 || f.time < modelWin.t0 - (modelWin.t1 - modelWin.t0))
-        continue;
-      out.push({ left: px, top: row.y + 2, url: f.url, key: `${px}` });
-    }
-    return out;
+    return thumbPlacements(g, modelWin.t0, modelWin.t1, frameAt).map((p) => ({
+      left: p.x,
+      top: p.y,
+      url: p.thumb.url,
+      key: `${p.x}`,
+    }));
   });
 
   // --- Assistive technology ------------------------------------------------------
@@ -711,9 +706,41 @@
   let exportTransparent = $state(false);
   let exportGuides = $state(true);
 
-  // The scene an export draws: every row, no range or selection
-  function exportScene(): TimelineScene {
-    return { ...scene(), scrollY: 0, range: null, selection: { span: null, seq: null } };
+  // The scene an export draws: every row, no range or selection, and the
+  // screen thumbnails the live view lays over the frame lane (decoded
+  // first for a PNG)
+  function exportScene(bitmaps?: Map<string, HTMLImageElement>): TimelineScene {
+    return {
+      ...scene(),
+      scrollY: 0,
+      range: null,
+      selection: { span: null, seq: null },
+      thumbs: logFrames.thumbs.length ? { at: frameAt, bitmaps } : undefined,
+    };
+  }
+
+  // The thumbnails an export of the window can show (those thumbPlacements
+  // lets through), decoded; one that fails to decode is left out
+  async function decodeThumbs(): Promise<Map<string, HTMLImageElement>> {
+    const { t0, t1 } = modelWin;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, not state
+    const urls = new Set<string>();
+    for (const f of logFrames.thumbs) if (f.time >= t0 - (t1 - t0) && f.time <= t1) urls.add(f.url);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, not state
+    const out = new Map<string, HTMLImageElement>();
+    await Promise.all(
+      [...urls].map(async (url) => {
+        const img = new Image();
+        img.src = url;
+        try {
+          await img.decode();
+          out.set(url, img);
+        } catch {
+          // left out
+        }
+      }),
+    );
+    return out;
   }
 
   // An export's title: the profile and the window
@@ -725,7 +752,7 @@
   // Saves the drawing as SVG or PNG
   async function save(kind: 'svg' | 'png'): Promise<void> {
     if (!model) return;
-    const sc = exportScene();
+    const sc = exportScene(kind === 'png' ? await decodeThumbs() : undefined);
     const t = exportDark ? darkTheme : lightTheme;
     const w = Math.max(800, width);
     const title = exportGuides ? exportTitle() : undefined;

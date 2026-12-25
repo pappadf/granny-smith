@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "log.h"
 
@@ -139,14 +140,21 @@ static void file_write(FILE *fp, const char *p, size_t n) {
         f->dirty = true;
 }
 
-// The open file for `path`, opened (append) on first use; NULL with errno set
-static log_file_t *file_acquire(const char *path) {
+// The open file for `path`, opened (append) on first use; NULL with errno
+// set.  `truncate` empties it first, whether it was open already or not.
+static log_file_t *file_acquire(const char *path, bool truncate) {
     for (log_file_t *f = s_files; f; f = f->next)
         if (strcmp(f->path, path) == 0) {
+            if (truncate) {
+                fflush(f->fp); // what is buffered goes too, but not later
+                if (ftruncate(fileno(f->fp), 0) != 0)
+                    return NULL;
+                f->dirty = false;
+            }
             f->users++;
             return f;
         }
-    FILE *fp = fopen(path, "a");
+    FILE *fp = fopen(path, truncate ? "w" : "a");
     if (!fp)
         return NULL;
     static bool s_exit_hooked;
@@ -305,7 +313,7 @@ static int gate_resolve(log_gate_t *g) {
     if (!want && !g->file_path)
         return 0;
     log_file_t *f = NULL;
-    if (want && !(f = file_acquire(want)))
+    if (want && !(f = file_acquire(want, false)))
         return -1;
     file_release(g->file_path);
     g->file_fp = f ? f->fp : NULL;
@@ -320,7 +328,7 @@ static int setting_apply(setting_t *s, const log_setting_t *in) {
     char *file = NULL;
     bool file_given = in->file != NULL;
     if (file_given && strcmp(in->file, "off") != 0 && *in->file) {
-        log_file_t *f = file_acquire(in->file);
+        log_file_t *f = file_acquire(in->file, in->truncate > 0);
         if (!f)
             return -1;
         file = strdup(in->file);

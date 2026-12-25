@@ -13,6 +13,9 @@ import { recordClass, type SiteInfo, type SourceInfo } from './types';
 
 export const PROFILE_VERSION = 1;
 
+// Hex text, as JSON has no hex numbers (an address, a range's end, a value)
+const HEX = /^(0x)?[0-9a-f]+$/i;
+
 // Where a logpoint sits: an address, or the handler a trap dispatches to now
 export type LogpointAddr = number | string | { trap: number | string };
 
@@ -21,11 +24,11 @@ export interface LogpointSpec {
   addr: LogpointAddr;
   mode?: string; // pc (default), read, write, rw
   width?: string;
-  end?: number;
+  end?: number | string; // a number or hex text, as addr
   message?: string;
   level?: number;
   name?: string;
-  value?: number;
+  value?: number | string; // a number or hex text, as addr
   space?: string;
   kind?: 'instant' | 'state' | 'counter';
   field?: string;
@@ -144,9 +147,14 @@ export function validateProfile(input: unknown): ProfileResult {
     const a = p.addr;
     const okAddr =
       typeof a === 'number' ||
-      (typeof a === 'string' && /^(0x)?[0-9a-f]+$/i.test(a)) ||
+      (typeof a === 'string' && HEX.test(a)) ||
       (isObj(a) && (typeof a.trap === 'number' || typeof a.trap === 'string'));
     if (!okAddr) errors.push(`logpoints[${i}]: addr must be a number, a hex string or {trap}`);
+    for (const k of ['end', 'value']) {
+      const v = p[k];
+      if (v !== undefined && !(typeof v === 'number' || (typeof v === 'string' && HEX.test(v))))
+        errors.push(`logpoints[${i}]: ${k} must be a number or a hex string`);
+    }
   });
   if (input.timeline !== undefined && !isObj(input.timeline))
     errors.push('timeline must be an object');
@@ -277,7 +285,7 @@ async function logpointIds(host: ProfileHost): Promise<number[]> {
 // A plain address: a number, or hex text with or without 0x
 function plainAddress(a: number | string): number | null {
   if (typeof a === 'number') return a;
-  return /^(0x)?[0-9a-f]+$/i.test(a) ? parseInt(a.replace(/^0x/i, ''), 16) : null;
+  return HEX.test(a) ? parseInt(a.replace(/^0x/i, ''), 16) : null;
 }
 
 // The running machine's model (machine.id), or null when there is none
@@ -483,6 +491,14 @@ async function installLogpoint(
   // Named arguments; fields stays an object (a map argument)
   const args: Record<string, unknown> = { ...spec, addr };
   delete args.models;
+  // end and value may be hex text like addr; the core takes numbers
+  for (const k of ['end', 'value'] as const) {
+    const v = spec[k];
+    if (v === undefined) continue;
+    const n = plainAddress(v);
+    if (n === null) throw new Error(`bad ${k} ${String(v)}`);
+    args[k] = n;
+  }
   if (spec.fields) args.fields = { ...spec.fields };
   const before = new Set(await logpointIds(host));
   const r = await host.eval('machine.debug.logpoints.add', args);

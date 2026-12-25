@@ -6,6 +6,16 @@ const UNITS = ['KB', 'MB', 'GB', 'TB'];
 
 // "512 B", "4.4 KB", "800 KB", "1.4 MB": binary units, one decimal below 10;
 // "0 B" for nothing, a negative or a non-number.
+// A file's Size cell: both forks of a Mac file counted (one that is all
+// resource fork is not "0 B"), with the two apart for its hover text.
+export function fileSizeCell(size: number, rsrcSize = 0): { text: string; title?: string } {
+  if (!(rsrcSize > 0)) return { text: formatSize(size) };
+  return {
+    text: formatSize(size + rsrcSize),
+    title: `data fork ${formatSize(size)}, resource fork ${formatSize(rsrcSize)}`,
+  };
+}
+
 export function formatSize(bytes: number): string {
   if (!(bytes > 0)) return '0 B';
   if (bytes < 1024) return `${Math.round(bytes)} B`;

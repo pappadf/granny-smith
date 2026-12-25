@@ -104,6 +104,12 @@ try:
     # loop on the next connection aborted at once with "interrupted" (#171).
     out = session(port, ['n = 0\nwhile n < 3 do\nmachine.scheduler.run(100000)\nn = n + 1\nend\nprint(F"n=${n}")\n'])
     check("n=3" in out and "interrupted" not in out, "a cancelled run does not interrupt the next connection's loop")
+
+    # A reply over 1 MB arrives whole, not cut at 1 MiB with "..." (#477).
+    out = session(port, ['echo(string.rep("x", 2000000))\nprint("after-big")\n'], timeout=30.0)
+    run = max((len(l) for l in out.splitlines() if l and set(l) == {"x"}), default=0)
+    check(run == 2000000 and "truncated" not in out and "after-big" in out,
+          f"a 2 MB reply arrives whole (longest run of x: {run})")
 finally:
     proc.kill()
     proc.wait()

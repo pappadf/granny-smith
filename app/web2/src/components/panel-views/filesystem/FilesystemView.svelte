@@ -60,7 +60,7 @@
   } from '@/state/filesystem.svelte';
   import { iconForFsEntry } from '@/lib/iconForFsEntry';
   import { formatMtime } from '@/lib/fileInfo';
-  import { formatSize } from '@/lib/format';
+  import { fileSizeCell } from '@/lib/format';
   import type { OpfsEntry } from '@/bus/types';
   import { pathIsAncestorOrSelf, pathKey, pathKeyToArray } from '@/lib/treePath';
 
@@ -168,6 +168,9 @@
           // at any depth: expanding it lists its partitions or members via
           // the VFS.
           const expandableImage = e.kind === 'file' && e.expandable === true;
+          // A Mac file's size counts its resource fork too (#416)
+          const sizeCell =
+            e.kind === 'file' && e.size !== undefined ? fileSizeCell(e.size, e.rsrcSize) : null;
           return {
             id: e.path,
             label: e.name,
@@ -181,10 +184,8 @@
             draggable: true,
             // Size and Date modified; a directory has no size, and an unknown
             // date (0) is blank.
-            columns: [
-              e.kind === 'file' && e.size !== undefined ? formatSize(e.size) : '',
-              formatMtime(e.mtime ?? 0),
-            ],
+            columns: [sizeCell?.text ?? '', formatMtime(e.mtime ?? 0)],
+            columnTitles: [sizeCell?.title],
           };
         })
     );

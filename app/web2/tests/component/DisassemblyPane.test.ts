@@ -9,7 +9,10 @@ import type { ContextMenuItem } from '@/components/common/ContextMenu.svelte';
 let bpList: Breakpoint[] = [];
 let menu: ContextMenuItem[] = [];
 
+let livePc = 0x400ab6;
+
 vi.mock('@/bus/debug', () => ({
+  readPc: vi.fn(async () => livePc),
   listBreakpoints: vi.fn(async () => bpList.slice()),
   addBreakpoint: vi.fn(async (addr: number) => {
     bpList.push({ id: bpList.length + 1, addr, enabled: true, hits: 0 });
@@ -85,5 +88,20 @@ describe('DisassemblyPane breakpoints', () => {
     await waitFor(() =>
       expect(container.querySelectorAll('.row')[2].getAttribute('data-state')).toBe('breakpoint'),
     );
+  });
+});
+
+// While the machine runs the listing waits for a pause, but the banner
+// shows the PC, read a few times a second (#416 D).
+describe('DisassemblyPane while running', () => {
+  it('shows the live PC in the banner and follows it', async () => {
+    machine.status = 'running';
+    livePc = 0x400ab6;
+    const { container } = render(DisassemblyPane);
+    const banner = () => container.querySelector('.banner')?.textContent ?? '';
+    await waitFor(() => expect(banner()).toContain('running · PC $00400AB6'));
+    livePc = 0x401f62;
+    await waitFor(() => expect(banner()).toContain('PC $00401F62'), { timeout: 2000 });
+    expect(container.textContent).toContain('Pause the machine to see the disasm listing.');
   });
 });

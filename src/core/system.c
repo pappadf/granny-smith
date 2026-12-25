@@ -250,11 +250,18 @@ void system_machine_power_cycle(void) {
 // holds (the ROM overlay) and the chips whose reset it fans out, a card's its
 // bus's RST#.  Weak so the single-step CPU suite, which executes the RESET
 // opcode without system.c, links its stub instead.
+static uint32_t s_reset_count; // assertions of the /RESET net (system_reset_count)
+
 __attribute__((weak)) void system_reset_devices(void) {
     config_t *cfg = global_emulator;
     if (!cfg)
         return;
+    s_reset_count++; // the machine goes back through its boot code
     object_reset_tree(machine_object(), machine_object_life, cfg);
+}
+
+uint32_t system_reset_count(void) {
+    return s_reset_count;
 }
 
 // One accessor for the active machine's subsystem `field`: NULL with no

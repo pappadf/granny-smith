@@ -38,6 +38,12 @@ that fails. A Lua block that spans lines (`for … do` up to its `end`) counts
 as one. So the output of **Copy as commands**, or an example of several
 lines from these pages, can be pasted back and run.
 
+The output keeps the last 5 000 lines. Past that the oldest go, and the
+first line says how many: `[1234 earlier lines no longer shown: …]`. Log
+lines that come faster than the Terminal can take are skipped the same way,
+with a line saying how many (see [Logs](logs.md)); the Logs panel receives
+every record, and `log.set … file=` writes them all to a file.
+
 ## 2. Finding your way
 
 Everything is a path of names separated by dots, rooted at a few objects:

@@ -12,6 +12,7 @@
 
 import { attachSharedWorker, getModule, setGpuUnavailable } from '@/bus/emulator';
 import { showNotification } from '@/state/toasts.svelte';
+import { rememberGpuLost } from './gpuLost';
 
 // Reactive overlay state, read by ScreenView.
 export const gpuOverlay = $state({ visible: false, width: 640, height: 480 });
@@ -81,6 +82,9 @@ export function startVoodooGpu(canvas3d: HTMLCanvasElement): Promise<boolean> {
           showNotification('WebGPU device lost: Voodoo2 3D falls back to software', 'warning');
         deviceReady = false;
         setGpuUnavailable();
+        // And on later page loads of this tab: Resume would restore the card
+        // on WebGPU again and fail the same way (#438).
+        rememberGpuLost(m.reason ?? 'lost');
       }
     };
     worker.onerror = (e) => {

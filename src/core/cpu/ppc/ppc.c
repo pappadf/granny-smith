@@ -1029,6 +1029,7 @@ static uint32_t ppc_dbgif_get_pc(void *ctx) {
 
 static void ppc_dbgif_set_pc(void *ctx, uint32_t pc) {
     ((ppc_t *)ctx)->pc = pc;
+    debug_pc_written(pc); // a redirect, not guest code: drop a stale resume skip
 }
 
 // One instruction at pc through the debug memory view; always 4 bytes.
@@ -1253,6 +1254,9 @@ static DEF_SETTER(attr_ppc_set) {
     if (!slot)
         return val_err("bad register id");
     *slot = (uint32_t)in.u;
+    // A PC poke drops a breakpoint resume skip armed for another address
+    if (id == PA_PC)
+        debug_pc_written(p->pc);
     // An MSR poke must keep the SoA maps coherent (ppc_update_active_maps);
     // SR/BAT/SDR1 pokes invalidate the translation caches like their
     // instruction-level counterparts do.
@@ -1554,19 +1558,44 @@ static DEF_METHOD(mmu_method_descriptor) {
     return val_list(items, len);
 }
 
-// One peek read: "logical" goes through the data-side translation byte by
-// byte (a word may straddle pages); "physical" reads the address as is.
+// Translate one peek address on the data side at the CPU's live MSR[DR] and
+// MSR[PR].  With MSR[DR] clear that is the identity (logical = physical),
+// except in a 601 T=1 segment, as the hardware sees it.  A miss is an error
+// naming the address asked for and the reason.
+static bool ppc_peek_translate(ppc_t *p, uint32_t ea, uint32_t *pa, value_t *err) {
+    bool ok;
+    const char *via = NULL;
+    *pa = ppc_mmu_translate_debug_ex(p, ea, true, (p->msr & PPC_MSR_PR) != 0, &ok, &via);
+    if (ok)
+        return true;
+    const char *why = (via && strcmp(via, "segment") == 0) ? "T=1 direct-store segment" : "no page-table entry";
+    *err = val_err("peek: no translation for $%08X (%s, MSR[DR]=%d)", ea, why, (p->msr & PPC_MSR_DT) ? 1 : 0);
+    return false;
+}
+
+// One peek read: "logical" goes through the data-side translation (above),
+// "physical" reads the address as is.  Within one 4 KB page one translation
+// covers every byte, so the read is made at full width, exactly as
+// machine.memory.peek reads that physical address (a device register
+// answers at its own width; unbacked space reads as all ones).  A read that
+// straddles a page translates byte by byte.
 static value_t ppc_peek_read(void *ctx, uint32_t addr, unsigned size, bool physical, uint32_t *out) {
     ppc_t *p = (ppc_t *)ctx;
+    value_t err;
+    if ((addr & 0xFFFu) <= 0x1000u - size) {
+        uint32_t pa = addr;
+        if (!physical && !ppc_peek_translate(p, addr, &pa, &err))
+            return err;
+        *out = size == 1   ? memory_debug_read_uint8(pa)
+               : size == 2 ? memory_debug_read_uint16(pa)
+                           : memory_debug_read_uint32(pa);
+        return val_none();
+    }
     uint32_t raw = 0;
     for (uint32_t i = 0; i < size; i++) {
         uint32_t pa = addr + i;
-        if (!physical) {
-            bool ok;
-            pa = ppc_mmu_translate_debug(p, pa, true, &ok);
-            if (!ok)
-                return val_err("peek: no translation for $%08X", addr + i);
-        }
+        if (!physical && !ppc_peek_translate(p, addr + i, &pa, &err))
+            return err;
         raw = (raw << 8) | memory_debug_read_uint8(pa);
     }
     *out = raw;

@@ -9,7 +9,7 @@
   import { createCheckpoint } from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import { openContextMenu, type ContextMenuItem } from '../common/ContextMenu.svelte';
   import { machine } from '@/state/machine.svelte';
-  import { continueExec, pauseExec, stepInto, stopMachine, restart } from '@/bus/debug';
+  import { continueExec, pauseExec, stepInto, stepOver, stopMachine, restart } from '@/bus/debug';
   import { confirmThen } from '@/state/powerConfirm';
 
   // Display labels, in this order.  Written in title case; the skin's
@@ -109,6 +109,12 @@
             icon: 'step-into',
             disabled: machine.status !== 'paused',
             action: () => void stepInto(1),
+          },
+          {
+            label: 'Step Over',
+            icon: 'step-over',
+            disabled: machine.status !== 'paused',
+            action: () => void stepOver(),
           },
           { label: 'Stop', icon: 'stop', action: () => void confirmThen('shutdown', stopMachine) },
           { label: 'Restart', icon: 'restart', action: () => void confirmThen('restart', restart) },

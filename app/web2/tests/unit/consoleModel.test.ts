@@ -229,13 +229,43 @@ describe('ConsoleModel batching and cap', () => {
     expect(shown[0]).toBe(first);
   });
 
-  it('drops the oldest entries beyond the cap', () => {
+  it('drops the oldest entries beyond the cap, and says how many (#416)', () => {
     const m = make(5000);
     for (let i = 0; i < 5010; i++) m.push({ kind: 'print', line: `l${i}` });
     frame();
     expect(shown.length).toBe(5000);
-    expect(shown[0].text).toBe('l10');
+    // The count takes the oldest kept entry's place
+    expect(shown[0]).toMatchObject({
+      kind: 'trimmed',
+      text: '[11 earlier lines no longer shown: the Terminal keeps the last 5000]',
+    });
+    expect(shown[1].text).toBe('l11');
     expect(shown[4999].text).toBe('l5009');
+    // Ids stay unique and in order (entryById's binary search)
+    for (let i = 1; i < shown.length; i++) expect(shown[i].id).toBeGreaterThan(shown[i - 1].id);
+  });
+
+  it('keeps one count, growing, as more is dropped; clear starts it over', () => {
+    const m = make(3);
+    for (let i = 0; i < 4; i++) m.push({ kind: 'print', line: `l${i}` });
+    frame();
+    expect(shown.map((e) => e.text)).toEqual([
+      '[2 earlier lines no longer shown: the Terminal keeps the last 3]',
+      'l2',
+      'l3',
+    ]);
+    m.push({ kind: 'print', line: 'l4' });
+    frame();
+    expect(shown.map((e) => e.text)).toEqual([
+      '[3 earlier lines no longer shown: the Terminal keeps the last 3]',
+      'l3',
+      'l4',
+    ]);
+    expect(shown.filter((e) => e.kind === 'trimmed').length).toBe(1);
+    m.clear();
+    for (let i = 0; i < 4; i++) m.push({ kind: 'print', line: `m${i}` });
+    frame();
+    expect(shown[0].text).toBe('[2 earlier lines no longer shown: the Terminal keeps the last 3]');
   });
 
   it('clear empties the list', () => {
