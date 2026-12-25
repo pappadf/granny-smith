@@ -160,7 +160,7 @@ register between shift-in and shift-out without touching the SR-mode bits below 
 | 3 | input | **TREQ** (transaction request) | active **low**: Cuda holds it low while it has a packet to send, and raises it **with the last byte** of that packet (§3.4) |
 | 4 | output | **BYTEACK** (byte acknowledge) | a **level**, toggled by the host once per byte — its *change* means "byte consumed, next please"; also the sync-cycle strobe (§3.5). Idle high. |
 | 5 | output | **TIP** (transaction in progress) | active **low**: the host asserts it to start a transaction and negates it to end one. Idle high. |
-| 0–2, 6–7 | — | reserved | the ROM's port-B definitions mark these three plus two bits "reserved" for unnamed internal uses; nothing in the Cuda manager touches them, and their loads are unidentified (§6.3) |
+| 0–2, 6–7 | — | reserved | reserved for unnamed internal uses; nothing in the Cuda manager touches them, and their loads are unidentified (§6.3) |
 
 BYTEACK is called TACK in the published Linux driver for this interface, which documents the same three
 bits on the same port lines [7].
@@ -240,7 +240,7 @@ data itself.
 ### 3.2 Line states
 
 The transport's state is the tuple (shift direction, TIP, BYTEACK, TREQ). The complete line-state table,
-as the host-side manager of the era defines it, with the physical active-low levels of TIP and TREQ:
+with the physical active-low levels of TIP and TREQ:
 
 | Shift dir | /TIP | BYTEACK | /TREQ | Meaning |
 |---|---|---|---|---|
@@ -362,15 +362,15 @@ equality, $4080C9A2–$4080C9A8) [3]. Error codes witnessed in the firmware: **2
 
 Dispatch inside the firmware is a model of economy: the command byte is compared against **$25** (37),
 anything at or above is rejected, and the value ×3 indexes a 37-entry jump table at $12E4 [4]. The count
-37 matches the host-side command definitions of the era — the same interface seen from both ends
-(*observed*: the dispatch at $12C4 is `CMP #$25 / out-of-range → error`, and the host-side bound of the
-day is the same number) [4] [6].
+37 is the size of the host-side command set — the same interface seen from both ends
+(*observed*: the dispatch at $12C4 is `CMP #$25 / out-of-range → error`, and the host side uses the same
+bound) [4] [6].
 
-Twenty-five commands are implemented; **twelve opcodes the host-side definitions of the era name are
+Twenty-five commands are implemented; **twelve opcodes of the host-side command set are
 rejected by this firmware** — their dispatch slots jump straight to the error path, returning an error
 packet with code 2 [4]:
 
-| Opcode | Host-side name of the era | Status |
+| Opcode | Command name | Status |
 |---|---|---|
 | $04 | read ROM size | **rejected** |
 | $05 | read ROM base | **rejected** |
@@ -403,7 +403,7 @@ The implemented set:
 | $0E | write DFAC string | data bytes | — | legacy sound-control serial string; on these machines the sound path is the PSC/Singer chain — whether anything sends it is unestablished (§6.14) |
 | $10 | read battery/control panel | — | 1 | battery-changed / control-panel sense |
 | $11 | restart | — | ack | **system restart**: Cuda pulses the reset line, after the ack (§3.11) |
-| $12 | set IPL / legacy Vpp | 1 | — | legacy line on machines of the era |
+| $12 | set IPL / legacy Vpp | 1 | — | legacy line on earlier machines |
 | $13 | enable/disable file-server mode | 1 | — | governs auto-repower after power loss (§3.11) |
 | $14 | set autopoll rate | 1 | — | §3.8 |
 | $16 | read autopoll rate | — | 1 | — |
@@ -549,7 +549,7 @@ $40800000) actually does with the chip, from reset to a running session [3].
 ### 4.1 Where Cuda sits in the boot
 
 The 68040 fetches its reset vector from the ROM's header and lands in the start-up path at $40800074;
-the Phase-B initialization block at $4080F1D0 — bus-error vector, hardware identification, relocation,
+the second-stage initialization block at $4080F1D0 — bus-error vector, hardware identification, relocation,
 VIA bring-up, the system-management controller init, memory-controller setup — runs **before** the
 power-on self tests and before RAM is sized [3]. The controller init is selected by the three-valued
 product-configuration field of §1.1; on these machines the field reads 3 and control enters the sync
@@ -666,7 +666,7 @@ interrupt that had already been consumed, mid-session and not just at boot.
 - **The default clock date is 27 August 1956.** RESET seeds the seconds counter with $630BD178 =
   1956-08-27 20:35:04 in the Macintosh epoch [4] — a dead battery gives a machine stuck in the summer
   of 1956, and a re-implementation that seeds with zero (1904) is wrong in an observable way.
-- **Twelve named commands must be rejected, not implemented.** The host-side interface of the era names
+- **Twelve named commands must be rejected, not implemented.** The host-side command set has
   37 opcodes; this firmware implements 25 and errors the rest with code 2 [4] (§3.7). A generous
   implementation that answers them breaks nothing — until software reads a value the real chip never
   provides.
@@ -677,7 +677,7 @@ interrupt that had already been consumed, mid-session and not just at boot.
   host toggles rather than strobes [3]. Treating it as a one-shot loses every second byte.
 - **TIP is active low, and Cuda aborts on seeing it high.** Mid-transfer, a high TIP is the abort
   condition, routed to the firmware's abort routine [4] (§3.12) — the polarity is the opposite of the
-  predecessor controller's session line, and the ROM's Phase-B selector (§1.1) is the visible place
+  predecessor controller's session line, and the ROM's second-stage selector (§1.1) is the visible place
   where the two conventions meet.
 - **Cuda is the shift-clock master.** One CB1 pulse per bit, both directions, MSB first, no inversion
   [4] (§3.1). The host cannot clock the bus at all; a host that tries to generate its own bit clock
@@ -783,7 +783,7 @@ interrupt that had already been consumed, mid-session and not just at boot.
    clock frequencies p. 20 (Cuda, 0.0320 MHz crystal, "Cuda real-time clock"); Table 3-1 ADB pin
    assignments p. 27.
 3. Macintosh Quadra 840AV / Macintosh Centris 660AV boot ROM, 2 MB image, checksum $5BF10FD1, mapped
-   at $40800000 — disassembly: the start-up path (reset vectors to $4080002A → $40800074; Phase-B
+   at $40800000 — disassembly: the start-up path (reset vectors to $4080002A → $40800074; second-stage
    block at $4080F1D0); the system-management-controller selector at $4080F252–$4080F280 (the
    $01000000/$02000000/$03000000 three-way test; value 3 branches at $4080F27A to the sync cycle);
    the non-Cuda polled primitive at $4080E3C8; the VIA IER probes and $7F writes at
@@ -819,10 +819,9 @@ interrupt that had already been consumed, mid-session and not just at boot.
 6. Power Macintosh 6100/7100/8100 boot ROM, version $077D, header checksum $9FEB69B3 (March 1994) —
    disassembly of the Cuda manager cluster (dispatcher at $FFC0C2E0 with the level-7 mask window at
    $FFC0C33C; the sync cycle at $FFC0C7FA, matching [3]'s shape instruction-for-instruction;
-   DeadCuda; the per-byte budgets), read together with the host-side interface of the era whose
-   definitions match the AV firmware's dispatch bound (37), packet types, flags bits, response
-   header, error codes, power-message selectors and ADB enumeration flow — the same interface, one
-   ROM generation later.
+   DeadCuda; the per-byte budgets). The host side agrees with the AV firmware on the dispatch bound
+   (37), packet types, flags bits, response header, error codes, power-message selectors and ADB
+   enumeration flow — the same interface, one ROM generation later.
 7. Linux kernel source, *drivers/macintosh/via-cuda.c* (the published Cuda host driver for 68k and
    PowerPC Macintosh; GPL) — the PB3/PB4/PB5 line assignment with active-low TREQ ("TIP"), TACK and
    the level-toggled acknowledge; read termination on TREQ rising; the bus-initialization ("sync")
