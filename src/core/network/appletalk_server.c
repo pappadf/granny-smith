@@ -2628,15 +2628,16 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
     case AFP_SetVolParms:
     case AFP_DeleteID:
     case AFP_ExchangeFiles:
-    case AFP_CreateID:
-    // The desktop calls address the volume by DTRefNum, which is its volume
-    // ID (afp_dt_ref), at the same offset; they write the sidecar's comment,
-    // the desktop stores or the catalog log.
+    // A comment lives in the file's own sidecar, which is file metadata; the
+    // call addresses the volume by DTRefNum, its volume ID (afp_dt_ref), at
+    // the same offset.  The desktop database proper (FPAddIcon, FPAddAPPL,
+    // FPRemoveAPPL) and FPCreateID stay allowed: they change only
+    // server-side stores (the desktop files and the CNID catalog, which
+    // lazy adoption writes on a read-only volume anyway), as AppleShare
+    // maintains a locked or CD volume's desktop -- and the Finder registers
+    // the icons it draws a read-only share's files with through them.
     case AFP_AddComment:
     case AFP_RmvComment:
-    case AFP_AddAPPL:
-    case AFP_RmvAPPL:
-    case AFP_AddIcon:
         vol_at = 1;
         break;
     case AFP_CopyFile:
