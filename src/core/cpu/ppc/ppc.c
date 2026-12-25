@@ -939,9 +939,11 @@ void ppc_load(ppc_t *p, checkpoint_t *checkpoint) {
     // The MMU caches are derived state and refill lazily; the T-bit
     // mask is derived from the restored SRs.
     ppc_recompute_sr_t_mask(p);
-    ppc_mmu_invalidate_all(p);
+    ppc_mmu_invalidate_all(p); // also drops the fetch window and fetch TLB
     ppc_update_active_maps(p);
-    ppc_context_sync(p); // restoring a checkpoint is context-synchronizing
+    // No context synchronization: the restored ibatu_cs/ibatl_cs are the
+    // fetch side's view at the save, and a save taken between a BAT write
+    // and its isync must resume on that view, as the uninterrupted run does.
 }
 
 void ppc_delete(ppc_t *p) {
