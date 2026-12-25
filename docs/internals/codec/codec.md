@@ -362,7 +362,9 @@ and nothing else is taken from it.
   (version 9, dcmp 2: byte-to-word tables, static or saved, optionally
   bitmapped) or InstaCompOne (version 9, dcmp 3: LZ77 with static prefix
   codes, literals in runs, a distance code that widens as the output
-  grows). Other decompressors are `UNSUPPORTED`, so callers keep the raw
+  grows). The Installer's Installation Tomes are a second carrier of the
+  dcmp 3 bitstream, with their own 10-byte stream header and chunk driver
+  ([instacompone.md](../../reference/formats/instacompone.md)). Other decompressors are `UNSUPPORTED`, so callers keep the raw
   bytes. A resource is at most 16 MiB (`CODEC_DCMP_MAX_SIZE`). Its header
   states its size, which makes the stream exact at it, and its window is
   the whole resource (dcmp 3 refers back anywhere in it), so all three
