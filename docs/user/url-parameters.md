@@ -76,8 +76,9 @@ fd1=https://example.com/files/Games.sit/Dark%20Castle.img
 
 The archive is downloaded whole and the named member taken out (matched
 exactly, then ignoring case, then by a unique base name). An archive named
-with no member gives its first suitable file. Compressed `.gz` files and
-zip members are unpacked as they download.
+with no member gives its first suitable file: the first that is a medium
+of the parameter's kind (a read-me beside the disk is passed over).
+Compressed `.gz` files and zip members are unpacked as they download.
 
 ## 3. Configuration
 
@@ -96,7 +97,7 @@ spaces.
 | `mode=` | `mode=1152x870x8` | Startup video mode: width × height × bits per pixel; `1152x870` alone picks the deepest mode at that size. |
 | `display=` | `display=nubus_9` | Which display device the monitor is plugged into, on a machine with several. |
 | model options | `keyswitch=service`, `power_supplies=two` | Any other option the model has. |
-| `storage=` | `storage=machine.scsi.bus.device[0]:hd,machine.scsi.bus.device[4]:cd` | The drives, replacing the model's default list: `bay:type` entries (`hd` or `cd`), separated by commas, each drive by its bay's path in the machine (`machine.scsi.bus.device[0]` is SCSI ID 0 on a 68K Mac; on a G3 the primary ATA bus's master is `machine.board.grackle.heathrow.ata.channel[0].device[0]`; `catalog.profile` in the terminal lists every bus's bays). `hd0=`, `hd1=` and `cd=` then go to these drives. A SCSI CD-ROM drive may name which Apple drive it is, `machine.scsi.bus.device[3]:cd@applecd600i`: `applecd` (AppleCD SC Plus), `applecd300i`, `applecd300iplus`, `applecd600i`, `applecd600i-sony`, `applecd1200i`, `applecd1600i` or `applecd24x`. Without one, it is the drive the model shipped with. |
+| `storage=` | `storage=machine.scsi.bus.device[0]:hd,machine.scsi.bus.device[4]:cd` | The drives, replacing the model's default list: `bay:type` entries (`hd` or `cd`), separated by commas, each drive by its bay's path in the machine (`machine.scsi.bus.device[0]` is SCSI ID 0 on a 68K Mac; on a G3 the primary ATA bus's master is `machine.board.grackle.heathrow.ata.channel[0].device[0]`; `catalog.profile` in the terminal lists every bus's bays). `hd0=`, `hd1=` and `cd=` then go to these drives (blank disks included): `hd0=` to the startup disk, the others in bus and ID order. A SCSI CD-ROM drive may name which Apple drive it is, `machine.scsi.bus.device[3]:cd@applecd600i`: `applecd` (AppleCD SC Plus), `applecd300i`, `applecd300iplus`, `applecd600i`, `applecd600i-sony`, `applecd1200i`, `applecd1600i` or `applecd24x`. Without one, it is the drive the model shipped with. |
 | `startup=` | `startup=machine.scsi.bus.device[0]`, `startup=machine.scsi.bus.device[0]:3`, `startup=none` | The startup device, as its bay's path, and on the Power Mac G3 optionally the startup volume's partition number on that disk, as `bay:partition` (`files.identify` in the terminal lists a disk's volumes and their numbers). Without it, a `storage=` starts up from its first hard disk on a bus the startup record can name. The Plus has no startup device setting, so it ignores `startup=`. |
 | `nvram.<variable>=` | `nvram.boot-command=0 bootr` | An Open Firmware variable, set before the machine first runs (Power Mac 7500/8500/9500, the G3): any variable `printenv` lists, booleans `true`/`false`, numbers hex, strings as given. `nvram.nvramrc=` may span lines (`%0A`). One the firmware does not have stops the boot with a message naming it. |
 | `config=` | `config=<…>` | A complete configuration, as the dialog holds it (base64url-encoded JSON). The other parameters then edit it. Everything but the expansion cards can be said with the readable parameters above, so links rarely need it. |

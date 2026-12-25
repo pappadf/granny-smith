@@ -238,6 +238,32 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(labels($(c, '#cfg-media-machine-scsi-bus-device-0'))).toContain('hd1.img');
   });
 
+  // E1-21: S1018-27 for floppies.
+  it('a floppy image the other drive has is not offered', async () => {
+    const c = await open('plus');
+    choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
+    await waitFor(() => expect(labels($(c, '#cfg-fd1'))).not.toContain('Disk_Tools.dsk'));
+    expect(labels($(c, '#cfg-fd0'))).toContain('Disk_Tools.dsk');
+  });
+
+  // E6-09: a MOOF file is larger than the disk it holds.
+  it('an 800K drive offers a stored .moof disk, and a 1.4 MB raw one not', async () => {
+    const backend = new MockOpfs();
+    backend.addFile('/opfs/images/fd/Dark Castle.moof', 1_300_000);
+    const scan = backend.scanImages.bind(backend);
+    const sizes: Record<string, number> = {
+      'System_7.0_Install.dsk': 1440 * 1024,
+      'Disk_Tools.dsk': 800 * 1024,
+      'Dark Castle.moof': 1_300_000,
+    };
+    backend.scanImages = async (cat) =>
+      (await scan(cat)).map((e) => (cat === 'fd' ? { ...e, size: sizes[e.name] } : e));
+    setOpfsBackend(backend);
+    const c = await open('plus');
+    expect(labels($(c, '#cfg-fd0'))).toContain('Dark Castle.moof');
+    expect(labels($(c, '#cfg-fd0'))).not.toContain('System_7.0_Install.dsk');
+  });
+
   it('removing the startup disk moves the startup choice', async () => {
     const c = await open('iix');
     choose($(c, '#cfg-media-machine-scsi-bus-device-0')!, 'hd1.img');
@@ -310,7 +336,8 @@ describe('WelcomeConfigSlide: storage', () => {
     await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('machine.disk'));
   });
 
-  it('a hard disk with no image is dropped at Start, with a notice; images go to their device', async () => {
+  // E4-13: kept as an empty bay, to mount into while the machine runs.
+  it('a hard disk with no image is an empty bay at Start, with a notice; images go to their device', async () => {
     const c = await open('plus');
     choose($(c, '#cfg-media-machine-scsi-bus-device-3')!, 'system7.iso');
     choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
@@ -319,11 +346,18 @@ describe('WelcomeConfigSlide: storage', () => {
     );
     await start(c);
     const boot = lastBoot();
-    expect(boot.config.storage).toEqual([{ bay: 'machine.scsi.bus.device[3]', type: 'cd' }]);
+    expect(boot.config.storage).toEqual([
+      { bay: 'machine.scsi.bus.device[0]', type: 'hd' },
+      { bay: 'machine.scsi.bus.device[3]', type: 'cd' },
+    ]);
     expect(boot.config.startup).toBeNull();
     expect(
-      [...toasts.active, ...toasts.queued].some((t) => t.msg.includes('no hard disk at')),
+      [...toasts.active, ...toasts.queued].some((t) =>
+        t.msg.includes('no disk in the hard disk at'),
+      ),
     ).toBe(true);
+    // Nothing is inserted into the empty bay.
+    expect(fake.calls.some((x) => x.path === 'machine.scsi.bus.device[0].insert')).toBe(false);
     await waitFor(() => {
       const attach = fake.calls.find((x) => x.path === 'machine.scsi.bus.device[3].insert');
       expect(attach?.args).toEqual(['/opfs/images/cd/system7.iso']);
@@ -468,5 +502,15 @@ describe('WelcomeConfigSlide: navigation', () => {
     expect(boot.rom).toBe('/opfs/images/rom/plus-v3-4d1f8172.rom');
     expect(boot.config.options.memory).toBe('4096');
     await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
+  });
+
+  // E1-19: a double-click on Start built the machine twice.
+  it('a second Start while one is under way is ignored', async () => {
+    const c = await open('plus');
+    const form = c.querySelector('form') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
+    expect(fake.calls.filter((x) => x.path === 'machine.boot')).toHaveLength(1);
   });
 });

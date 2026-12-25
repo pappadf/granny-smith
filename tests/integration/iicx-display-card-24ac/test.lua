@@ -110,6 +110,31 @@ assert(machine.memory.peek.l(0xF9003004) == machine.memory.peek.l(0xF9003044), "
 assert(machine.memory.peek.l(0xF900300C) == machine.memory.peek.l(0xF900304C), "oracle: engine fill != CPU fallback (long 3)")
 assert(machine.memory.peek.l(0xF9003000) == 0xA1B2C3D4, "oracle: engine fill pattern wrong")
 
+-- Pattern rows at 16 and 32 bpp (E5-10): the cdev writes CONTROL $03 / $07
+-- (the row's length in longs minus one) and selects a 16- or 32-byte row
+-- (8 pixels).  The phase is the run's: the driver stages the row rotated to
+-- the run's first long, and a run split in two executes continues where
+-- the first part stopped.  So a run that starts off a multiple of the row
+-- length still lays the row from its first byte.
+for _, row in ipairs({{control = 0x07, len = 32, dest = 0x3104}, {control = 0x03, len = 16, dest = 0x3204}}) do
+    machine.memory.poke.b(0xF9D40403, row.control)
+    for i = 0, row.len - 4, 4 do
+        machine.memory.poke.l(0xF93FE000 + i, 0x10203040 + i * 0x01010101)
+    end
+    machine.memory.poke.l(0xF97FE000, row.len) -- the row select
+    machine.memory.poke.l(0xF9400000 + row.dest, 0x40000000 | 12) -- the run, in two executes
+    machine.memory.poke.l(0xF9400000 + row.dest + 12, 0x40000000 | (row.len + 4))
+    for i = 0, row.len - 4, 4 do
+        local want = 0x10203040 + i * 0x01010101
+        assert(machine.memory.peek.l(0xF9000000 + row.dest + i) == want,
+            F"${row.len}-byte row: long ${i // 4} of the run is not the row's")
+    end
+    -- ...and the run's last long is the row's first again
+    assert(machine.memory.peek.l(0xF9000000 + row.dest + row.len) == 0x10203040,
+        F"${row.len}-byte row: the run does not wrap to the row's start")
+end
+machine.memory.poke.b(0xF9D40403, 0x01)
+
 -- Object-model surface: the populated slot projects a card
 -- node with framebuffer / declrom / clut / mode / engine children.
 assert(machine.nubus.slot[9].number == 0x9, "object model: slot[9].number")

@@ -18,6 +18,22 @@ afterEach(() => {
 });
 
 describe('ContextMenu', () => {
+  // E2-04: the button's tooltip popped up over the menu's first entry.
+  it("holds the anchor button's tooltip back while its menu is open", async () => {
+    const btn = document.createElement('button');
+    btn.title = 'Appearance';
+    document.body.appendChild(btn);
+    try {
+      openContextMenu([{ label: 'Midnight', action: () => undefined }], 40, 40, { anchor: btn });
+      await flushFrames();
+      expect(btn.hasAttribute('title')).toBe(false);
+      closeContextMenu();
+      expect(btn.title).toBe('Appearance');
+    } finally {
+      btn.remove();
+    }
+  });
+
   it('renders one menu item per non-separator item', async () => {
     openContextMenu(
       [

@@ -6,6 +6,7 @@ import {
   closePrintedDocument,
   reopenPrintedDocument,
   _resetPrinterForTests,
+  forgetPrinter,
 } from '@/state/printer.svelte';
 
 // jsdom has no object URLs.
@@ -116,5 +117,20 @@ describe('printed documents', () => {
   it('reopening with nothing printed does nothing', () => {
     reopenPrintedDocument();
     expect(printer.viewerOpen).toBe(false);
+  });
+});
+
+// E5-11: the last document went on offering itself in the next machine's
+// status bar.
+describe('forgetPrinter', () => {
+  it('drops the document and the status with the machine', () => {
+    showPrintedDocument(doc('00004-Macintosh_HD.pdf'));
+    setPrinterStatus('status: printing; job: X; page: 1', 'ImageWriter II');
+    forgetPrinter();
+    expect(printer.document).toBeNull();
+    expect(printer.viewerOpen).toBe(false);
+    expect(printer.activity).toBe('idle');
+    expect(printer.name).toBe('LaserWriter');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:doc-1');
   });
 });

@@ -16,15 +16,16 @@
   import {
     checkpointCreatedToDate,
     describeMachine,
+    droppedPointsText,
     formatCheckpointLabel,
     formatLocalStamp,
   } from '@/lib/checkpointMeta';
   import { formatSize } from '@/lib/format';
   import { getProfile } from '@/bus/profile';
-  import type { CheckpointEntry } from '@/bus/types';
+  import { checkpointFile, type CheckpointEntry } from '@/bus/types';
   import { saveBlob } from '@/bus/download';
-  import { saveCheckpoint, loadCheckpointFrom } from '@/bus/checkpoint';
-  import { getOrCreateMachine } from '@/lib/machineId';
+  import { saveCheckpoint, loadCheckpointFile, debugPointCounts } from '@/bus/checkpoint';
+  import { getOrCreateMachine, heldByAnotherTab } from '@/lib/machineId';
   import { sanitizeName } from '@/lib/fileName';
   import { machine } from '@/state/machine.svelte';
 
@@ -99,8 +100,8 @@
       key: 'date',
       label: 'Date',
       width: 'var(--gs-checkpoints-col-date)',
-      cmp: (a, b) => a.created.localeCompare(b.created),
-      text: (row) => formatDate(row.created),
+      cmp: (a, b) => (a.savedAt ?? a.created).localeCompare(b.savedAt ?? b.created),
+      text: (row) => formatDate(row.savedAt ?? row.created),
     },
     {
       key: 'size',
@@ -111,14 +112,32 @@
     },
   ];
 
+  // An autosave another tab is writing is that tab's running machine
+  async function inUseElsewhere(row: CheckpointEntry, what: string): Promise<boolean> {
+    if (row.saved || !(await heldByAnotherTab(row.dirName))) return false;
+    showNotification(
+      `'${row.label}' is the machine running in another tab of this browser: ${what} it there, or close that tab first`,
+      'warning',
+    );
+    return true;
+  }
+
   async function loadCheckpoint(row: CheckpointEntry) {
-    const ok = await loadCheckpointFrom(row.path);
+    if (await inUseElsewhere(row, 'use')) return;
+    // The debug points belong to the machine a load replaces, so they go
+    // with it: count them first, to say so afterwards.
+    const dropped = await debugPointCounts();
+    const ok = await loadCheckpointFile(checkpointFile(row));
     if (ok !== true) {
       showNotification(`Checkpoint load failed: ${ok}`, 'error');
       return;
     }
     await reconcileUiWithMachine('restore');
-    showNotification(`Loaded checkpoint '${row.label}'`, 'info');
+    const gone = droppedPointsText(dropped);
+    showNotification(
+      `Loaded checkpoint '${row.label}'${gone ? `. Removed with the machine it replaced: ${gone}` : ''}`,
+      'info',
+    );
   }
 
   function onContext(key: string, ev: MouseEvent) {
@@ -145,6 +164,15 @@
     });
     if (!next || next === row.label) return;
     try {
+      if (row.file) {
+        // A file saved loose in the folder has no manifest: its name is its label
+        const name = sanitizeName(next);
+        if (!name) throw new Error('empty name');
+        await opfs.rename(row.path, name);
+        await refresh();
+        showNotification(`Renamed checkpoint to '${name}'`, 'info');
+        return;
+      }
       // Only the label changes: the rest of the manifest is the core's.
       const path = `${row.path}/manifest.json`;
       const manifest = (await opfs.readJson<Record<string, unknown>>(path)) ?? {};
@@ -164,7 +192,7 @@
   async function doDownload(row: CheckpointEntry) {
     if (row.saved) {
       try {
-        const blob = await opfs.readFile(`${row.path}/state.checkpoint`);
+        const blob = await opfs.readFile(checkpointFile(row));
         saveBlob(blob, `${sanitizeName(row.label) || 'checkpoint'}.bin`);
       } catch {
         showNotification(`Could not read '${row.label}'`, 'error');
@@ -186,6 +214,7 @@
   }
 
   async function doDelete(row: CheckpointEntry) {
+    if (await inUseElsewhere(row, 'shut it down')) return;
     const ok = await askConfirm({
       title: 'Delete',
       message: `Delete checkpoint '${row.label}'?`,

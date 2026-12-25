@@ -572,7 +572,16 @@ local function command_head(line, eval)
     return base .. cont, i
   end
   local root = line:match("^[%a_][%w_]*")
-  if not root or rawget(_G, root) ~= nil then return nil end
+  if not root then return nil end
+  -- A global shadows a command of the same name, except a root method the
+  -- library also offers as a global (`echo`) followed by words that are not
+  -- Lua (`echo hello world`): that line has no Lua reading, so it is the
+  -- method's argument form.
+  if rawget(_G, root) ~= nil then
+    if gs._kind(root) ~= "method" or not line:sub(#root + 1, #root + 1):match("%s") then return nil end
+    local src = dollar_rewrite(line)
+    if load("return " .. src, "=stdin", "t") or load(src, "=stdin", "t") then return nil end
+  end
   local cont, i = scan_continuation(line, 1 + #root, eval)
   if not cont then return nil end
   local path = root .. cont
@@ -808,8 +817,9 @@ function gs.classify(text)
   return "lua"
 end
 
--- gs.shell_line(text): run one line the terminal or the daemon sent.
-function gs.shell_line(text)
+-- One statement the terminal or the daemon sent: a command line, or a Lua
+-- chunk (several lines when it was continued).
+local function shell_statement(text)
   local line = trim(text)
   if line == "" then return end
   if gs.classify(line) == "command" then
@@ -833,13 +843,54 @@ function gs.shell_line(text)
   return run_lua(line)
 end
 
--- gs.needs_continuation(text): true while `text` is an incomplete Lua chunk
--- (its error is at the end of the input); a command line is always whole.
-function gs.needs_continuation(text)
+-- Whether one statement is an incomplete Lua chunk (its error is at the end
+-- of the input); a command line is always whole.
+local function statement_open(text)
   if trim(text) == "" or gs.classify(text) == "command" then return false end
   local src = dollar_rewrite(text)
   if load("return " .. src, "=stdin", "t") then return false end
   local f, err = load(src, "=stdin", "t")
   if f then return false end
   return err:sub(-5) == "<eof>"
+end
+
+-- A block of lines (a paste) cut into statements the way the daemon's
+-- statement assembler cuts its input: line by line, a line joining the one
+-- before while that one is an open Lua chunk.  Returns the statements (blank
+-- ones left out) and the trailing open chunk, if any.
+local function split_statements(text)
+  local stmts, cur = {}, nil
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    cur = cur and (cur .. "\n" .. line) or line
+    if not statement_open(cur) then
+      if trim(cur) ~= "" then stmts[#stmts + 1] = cur end
+      cur = nil
+    end
+  end
+  return stmts, cur
+end
+
+-- gs.shell_line(text): run what the terminal or the daemon sent.  A block of
+-- several statements (a paste) runs them in turn, as if typed one by one,
+-- and stops at the first that fails -- except a block that is all Lua and
+-- compiles as one chunk, which runs as that chunk (so its `local`s carry
+-- from line to line).
+function gs.shell_line(text)
+  if not text:find("\n") then return shell_statement(text) end
+  local stmts, open = split_statements(text)
+  if open then stmts[#stmts + 1] = open end
+  if #stmts <= 1 then return shell_statement(stmts[1] or "") end
+  local all_lua = true
+  for _, st in ipairs(stmts) do
+    if gs.classify(st) == "command" then all_lua = false break end
+  end
+  if all_lua and load(dollar_rewrite(text), "=stdin", "t") then return shell_statement(text) end
+  for _, st in ipairs(stmts) do shell_statement(st) end
+end
+
+-- gs.needs_continuation(text): true while the last statement of `text` is an
+-- incomplete Lua chunk; a command line is always whole.
+function gs.needs_continuation(text)
+  local _, open = split_statements(text)
+  return open ~= nil
 end

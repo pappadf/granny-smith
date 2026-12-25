@@ -14,6 +14,7 @@
     deleteItems,
     downloadFiles,
     downloadRawImage,
+    downloadMacBinary,
     unpackArchive,
     type BulkResult,
     type ProgressFn,
@@ -23,6 +24,7 @@
     mountImage,
     insertFloppy,
     imageInUseUnder,
+    pathsInUse,
     machineCreated,
     identifyFloppy,
     validateMedium,
@@ -44,6 +46,7 @@
   import { exportActionState, openExportDialog, probeExportSupport } from '@/recorder/mp4Export';
   import { mp4Export } from '@/state/mp4Export.svelte';
   import { images, bumpImagesRevision, setMounted } from '@/state/images.svelte';
+  import { machine } from '@/state/machine.svelte';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import {
     filesystem,
@@ -136,44 +139,63 @@
   // invalidated and leaves untouched ones cached.
   let treeKey = $state(0);
 
+  // OPFS files listed with an AppleDouble "._" sidecar beside them: Mac files
+  // whose resource fork and Finder info are there (Save as MacBinary).
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read by the menu only
+  const sidecarOf = new Set<string>();
+
   function entriesToNodes(entries: OpfsEntry[]): TreeNode[] {
     // Hide AppleDouble sidecars ("._<name>") whose data file is present in the
     // same listing: the pair is one logical Mac file. An orphaned "._x" (no
     // sibling "x") stays visible so it can be cleaned up.
     const present = new Set(entries.map((e) => e.name));
-    return entries
-      .filter((e) => !(e.name.startsWith('._') && present.has(e.name.slice(2))))
-      .slice()
-      .sort((a, b) => {
-        if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      })
-      .map((e) => {
-        // A file the core recognises as an image or archive is expandable --
-        // at any depth: expanding it lists its partitions or members via
-        // the VFS.
-        const expandableImage = e.kind === 'file' && e.expandable === true;
-        // A Mac file's size counts its resource fork too (#416)
-        const sizeCell =
-          e.kind === 'file' && e.size !== undefined ? fileSizeCell(e.size, e.rsrcSize) : null;
-        return {
-          id: e.path,
-          label: e.name,
-          icon: iconForFsEntry(e),
-          leaf: e.kind === 'file' && !expandableImage,
-          // Keep the true kind: `leaf` is repurposed for expandable images, so
-          // it can't tell us whether a node is downloadable / needs -r.
-          kind: e.kind,
-          // Every entry is draggable. An OPFS node moves; a node inside a
-          // (read-only) image is instead copied out to the drop target.
-          draggable: true,
-          // Size and Date modified; a directory has no size, and an unknown
-          // date (0) is blank.
-          columns: [sizeCell?.text ?? '', formatMtime(e.mtime ?? 0)],
-          columnTitles: [sizeCell?.title],
-        };
-      });
+    for (const e of entries)
+      if (e.name.startsWith('._') && present.has(e.name.slice(2)))
+        sidecarOf.add(e.path.replace(/\/\._([^/]*)$/, '/$1'));
+    return (
+      entries
+        .filter((e) => !(e.name.startsWith('._') && present.has(e.name.slice(2))))
+        // The importer's scratch area: files on their way somewhere else, each
+        // tab's in a folder of its own while it lives (bus/scratch.ts).
+        .filter((e) => e.path !== SCRATCH_DIR)
+        .slice()
+        .sort((a, b) => {
+          if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        })
+        .map((e) => {
+          // A file the core recognises as an image or archive is expandable --
+          // at any depth: expanding it lists its partitions or members via
+          // the VFS.
+          const expandableImage = e.kind === 'file' && e.expandable === true;
+          // A Mac file's size counts its resource fork too (#416)
+          const sizeCell =
+            e.kind === 'file' && e.size !== undefined ? fileSizeCell(e.size, e.rsrcSize) : null;
+          return {
+            id: e.path,
+            label: e.name,
+            icon: iconForFsEntry(e),
+            leaf: e.kind === 'file' && !expandableImage,
+            // Keep the true kind: `leaf` is repurposed for expandable images, so
+            // it can't tell us whether a node is downloadable / needs -r.
+            kind: e.kind,
+            // Every entry is draggable. An OPFS node moves; a node inside a
+            // (read-only) image is instead copied out to the drop target.
+            draggable: true,
+            // Size and Date modified; a directory has no size, and an unknown
+            // date (0) is blank.
+            columns: [sizeCell?.text ?? '', formatMtime(e.mtime ?? 0)],
+            columnTitles: [sizeCell?.title],
+          };
+        })
+    );
   }
+
+  // Why a folder or image could not be listed, by its pathKey: shown once,
+  // in place of "(empty)" under the node.  A toast here fired again on every
+  // tree rebuild (an add in the Images tab, a delete, an unpack elsewhere)
+  // while the node stayed open.
+  const listErrors = $state<Record<string, string>>({});
 
   async function loadChildren(path: string[]): Promise<TreeNode[]> {
     const dir = path[path.length - 1];
@@ -183,21 +205,44 @@
     try {
       entries = await listDir(dir);
     } catch (err) {
-      // Don't cache a failed listing — an empty array is indistinguishable
-      // from a genuinely empty dir and would pin e.g. an image expanded
-      // before the module was ready as permanently empty. Uncached, the next
-      // expand retries.
-      const name = dir.split('/').pop() ?? dir;
-      showNotification(
-        `Cannot list '${name}': ${err instanceof Error ? err.message : err}`,
-        'error',
-      );
+      // Not cached here: the tree keeps the empty answer for this mount
+      // only, and any rebuild, mount or eject lists the node again (an image
+      // expanded before the module was ready is not pinned empty).
+      listErrors[k] = listErrorText(err instanceof Error ? err.message : String(err));
       return [];
     }
+    delete listErrors[k];
     const nodes = entriesToNodes(entries);
     childrenCache[k] = nodes;
     return nodes;
   }
+
+  // A listing failure in plain words, for the row under the node.
+  function listErrorText(raw: string): string {
+    // The image is attached writable: the core will not serve its stale base
+    // (image_vfs.c, mount_busy).
+    if (/resource busy/i.test(raw))
+      return 'In use by the running machine: eject or unmount it to look inside';
+    // A partition with no file system the core reads (a driver, the map).
+    if (/not a directory/i.test(raw)) return 'No file system Granny Smith can read';
+    // The core's reason without its call prefix and the path the row names.
+    return raw.replace(/^files\.list: cannot open directory '[^']*': /, '');
+  }
+
+  // A mount, an eject or a new machine changes which images can be listed:
+  // list the nodes that failed again (the busy one may be free now).
+  let seenMounts = '';
+  $effect(() => {
+    const mounts = Object.keys(images.mounted).sort().join('\n') + `|${machine.status}`;
+    if (mounts === seenMounts) return;
+    seenMounts = mounts;
+    untrack(() => {
+      const failed = Object.keys(listErrors);
+      if (!failed.length) return;
+      for (const k of failed) delete childrenCache[k];
+      treeKey++;
+    });
+  });
 
   // Force the tree to re-read its (shared) children cache. Callers delete
   // the affected dir keys from childrenCache first; remounting then refetches
@@ -495,6 +540,11 @@
           action: () => doDownload(targets),
         },
       ];
+      if (!multi && isFile(path))
+        items.push({
+          label: 'Save as MacBinary…',
+          action: () => doDownloadMacBinary(path[path.length - 1]),
+        });
       if (!multi) items.push(...(await mediaItems(path[path.length - 1])));
       openContextMenu(items, clientX, clientY);
       return;
@@ -508,6 +558,12 @@
         label: multi ? 'Save files…' : 'Save to computer…',
         action: () => doDownload(targets),
       });
+    // A Mac file kept in OPFS: its resource fork is in the "._" sidecar.
+    if (!multi && isFile(path) && sidecarOf.has(path[path.length - 1]))
+      items.push({
+        label: 'Save as MacBinary…',
+        action: () => doDownloadMacBinary(path[path.length - 1]),
+      });
     if (!multi && isFile(path) && /\.dmg$/i.test(path[path.length - 1]))
       items.push({
         label: 'Export as raw image…',
@@ -515,6 +571,10 @@
       });
     if (!multi && isFile(path) && isExpandable(path[path.length - 1]))
       items.push({ label: 'Unpack', action: () => doUnpack(path) });
+    // An image file anywhere in OPFS (a floppy in /opfs/upload) goes into a
+    // drive as one inside an image or archive does.
+    if (!multi && isFile(path) && isExpandable(path[path.length - 1]))
+      items.push(...(await mediaItems(path[path.length - 1])));
     // Recordings (.mkv) convert to MP4 -- disabled, with the reason, where
     // this browser cannot encode H.264
     const recordings = targets.filter((t) => isFile(t) && /\.mkv$/i.test(t[t.length - 1]));
@@ -604,7 +664,17 @@
       endActivity();
     }
     if (!result.ok) {
-      showNotification(`Failed to unpack '${name}'`, 'error');
+      // The core's reason does not reach here; the usual one is an image the
+      // machine has attached writable, which it will not read under it.
+      const used = [...(await pathsInUse())].some(
+        (u) => target === u || target.startsWith(`${u}/`),
+      );
+      showNotification(
+        used
+          ? `Couldn't unpack '${name}': the running machine is using it. Eject or unmount it first.`
+          : `Failed to unpack '${name}'`,
+        'error',
+      );
       return;
     }
     // Reveal the new folder: invalidate the parent listing and refresh.
@@ -647,6 +717,22 @@
     } catch (err) {
       showNotification(`Rename failed: ${err instanceof Error ? err.message : err}`, 'error');
     }
+  }
+
+  // The tree's own keys, as the context menu offers them: Delete removes the
+  // selection, F2 renames the one selected item.  Nothing inside an image or
+  // archive (read-only), and not the /opfs root.
+  function onTreeKey(ev: KeyboardEvent) {
+    if (ev.key !== 'Delete' && ev.key !== 'F2') return;
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    let last: string | null = null;
+    for (const k of filesystem.selected) last = k;
+    if (!last) return;
+    const path = pathKeyToArray(last);
+    if (path.length <= 1 || isInImageSpace(path[path.length - 1])) return;
+    ev.preventDefault();
+    if (ev.key === 'Delete') void doDelete(effectiveTargets(path));
+    else if (filesystem.selected.size === 1) void beginRename(path);
   }
 
   // Open the styled confirmation; the actual delete runs on confirm.
@@ -705,8 +791,22 @@
       const r = await downloadRawImage(target, (done, total) =>
         setActivityDetail(`${Math.round((100 * done) / total)} %`),
       );
-      if (!r.ok && r.error !== 'cancelled')
+      if (r.ok) showNotification(`Exported '${name}' as a raw image`, 'info');
+      else if (r.error !== 'cancelled')
         showNotification(`Could not export '${name}' as a raw image: ${r.error}`, 'error');
+    } finally {
+      endActivity();
+    }
+  }
+
+  // Save one Mac file as MacBinary: both forks and its Finder info.
+  async function doDownloadMacBinary(target: string) {
+    const name = target.split('/').pop() ?? target;
+    startActivity(name, 'Saving');
+    try {
+      if (await downloadMacBinary(target))
+        showNotification(`Saving '${name}.bin' (MacBinary: both forks)`, 'info');
+      else showNotification(`Could not save '${name}' as MacBinary`, 'error');
     } finally {
       endActivity();
     }
@@ -741,14 +841,15 @@
       const names =
         result.forkless.slice(0, 3).join("', '") + (result.forkless.length > 3 ? '…' : '');
       showNotification(
-        `Saved the data fork only: '${names}' also has a resource fork, which a browser download cannot hold (a 68K application keeps all its code there).`,
+        `Saved the data fork only: '${names}' also has a resource fork, which a browser download cannot hold (a 68K application keeps all its code there). Save as MacBinary… keeps both.`,
         'warning',
       );
     }
   }
 </script>
 
-<div class="fs-view">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="fs-view" onkeydown={onTreeKey}>
   <div class="fs-header" aria-hidden="true">
     <span class="fs-header-name">Name</span>
     <span class="tree-col tree-col-0">Size</span>
@@ -771,6 +872,7 @@
       onDragEnd={handleDragEnd}
       onDrop={handleDrop}
       {loadChildren}
+      emptyNote={(k) => listErrors[k]}
     />
   {/key}
 </div>

@@ -8,7 +8,7 @@
    VIDCTL; the engine CONFIG/CONTROL pair; the mode/clock block; the board-configuration
    block; reset state
 3. [Behaviour](#3-behaviour) — access discipline, monitor sensing, pixel-clock PLL, CLUT
-   loading, the acceleration engine (apertures, fill, copy, raster-op, stretch), the
+   loading, the acceleration engine (apertures, fill, copy, expanded-pattern fills, stretch), the
    24-bit framebuffer alias, the vertical-blank interrupt
 4. [Programming model](#4-programming-model) — declaration-ROM structure, PrimaryInit,
    SecondaryInit, the video driver (Open/Close, Control, Status), depth and mode
@@ -28,11 +28,11 @@ The **Apple Macintosh Display Card 24AC** is an Apple-branded NuBus video card o
 Macintosh II/Quadra generation: a full-length NuBus card carrying video RAM, a colour
 palette (RAMDAC), a CRTC/timing generator, a pixel-clock synthesizer, a monitor-sense
 interface, and — the feature that distinguishes it from the plain "display card" line — a
-**hardware pattern/raster-op fill engine** that QuickDraw extensions drive through a second,
+**hardware pattern-fill and copy engine** that QuickDraw extensions drive through a second,
 transforming window onto the card's VRAM. It is a *smart framebuffer*: the CPU still walks
 the geometry of every drawing operation, but the inner per-pixel work of fills, region-masked
 blits and scaled blits is handed to the engine, which replicates a latched pattern longword
-or copies VRAM blocks under a latched raster-op.
+or pattern row, or copies VRAM blocks.
 
 The card presents itself to the host through the standard NuBus mechanisms: a declaration
 ROM in the top of the slot space (format and contents per
@@ -235,9 +235,9 @@ set of values emitted by shipped code is [1] [2]:
 | Value | Operation | Written by |
 |---|---|---|
 | $01 | **Pattern/solid fill** — replicate the latched operand | accelerator `bSETUP8`/`rMASK8`/`FastSlabMode` paths [2]; driver `cscGrayPage` deep modes and mode-switch VRAM clear [1] (chip $23E0, $2764) |
-| $03 | **Stretch/scale** mode | accelerator `SetUpStretch` [2] |
+| $01 / $03 / $07 (computed) | **Expanded-pattern fill**: the pattern row's length in longs minus one — an 8-, 16- or 32-byte row (8 pixels at 8, 16, 32 bpp) | accelerator `bXMAIN8`/`rXMASK8`/`slXMASK8` [2] (§3.8) |
+| $03 | **Stretch/scale**: a fill code ahead of an 8-byte pattern | accelerator `SetUpStretch` [2] |
 | $7F | **Fast block copy** ("all planes") | accelerator `bSetup0`/`bLeft0`/`rMASK0` paths [2] |
-| $00–$3F (computed) | **Raster-op / transfer-mode code** derived from the QuickDraw transfer mode | accelerator `bXMAIN8`/`rXMASK8`/`slXMASK8` [2] (§3.8) |
 
 ### 2.5 The mode/clock block ($D80000)
 
@@ -549,29 +549,39 @@ The count is recovered by masking **both** flag bits off the written longword: t
 count word is `{bit 31 direction}{bit 30 execute} | L` [2]. Copy lengths are
 software-clamped to the stripe width before the flags are OR-ed in, exactly as for fill.
 
-### 3.8 Raster-op modes (computed CONTROL codes) and stretch
+### 3.8 Expanded-pattern fills (computed CONTROL codes) and stretch
 
-For transfer-mode operations (XOR and friends) the accelerator computes a CONTROL code in
-`$00`–`$3F` from the QuickDraw transfer-mode word `D7` [2] (QCOD+`$1094`):
+The "X" routines (`bXMAIN8` QCOD+`$1010`, `rXMASK8` +`$0BAA`, `slXMASK8` +`$0DEA`) are the
+e**X**panded-pattern fills. `D7` in them is QuickDraw's pattern-row mask — the row's bytes
+minus 4: `$4`, `$C`, `$1C` for an 8-pixel row at 8, 16 and 32 bpp — and the code they
+compute and write to CONTROL is that row's length in longs minus one [2]:
 
 ```
-if (D7 & 4) code = D7 >> 2; else code = ((D7 << 1) + 4) >> 2
+$1094  code = D7 >> 2              ; 1, 3, 7                 -> CONTROL ($D40403)
+$10FE  copy (D7 >> 2) + 1 longs of the pattern row, rotated to the run's phase,
+       to the operand aperture
+$110A  D4 = 4 + D7                 ; 8, $10, $20             -> aperture + $400000 (row select)
+$1126  $40000000 | count at dst + $400000   (the run, split at the stripe boundary)
 ```
 
-and writes it to CONTROL before streaming. The mapping QuickDraw-mode → engine code is
-proven; **the raster-op each code selects is not** — no observed session exercises the
-codes end-to-end (the Finder's XOR work is all narrower than the 32-long eligibility
-threshold, §4.9), so the per-code logic is open (§6.8) [2].
+So the codes are not raster ops: at 8 bpp the fill is `$01` with an 8-byte row select
+(the §3.6 pattern path), at 16 bpp `$03` with a 16-byte select, at 32 bpp `$07` with a
+32-byte select (*observed*: every Finder desktop repaint at Thousands and Millions issues
+them, several hundred selects a repaint). The row is staged already rotated to the phase
+of the run's first long, and a run that straddles a stripe boundary continues across two
+executes: the engine's pattern position starts at the row's first byte on each select and
+runs on across the executes, independent of the destination address [2].
 
 Two further engine-adjacent behaviours:
 
-- **Stretch (CONTROL=$03).** `SetUpStretch` latches $03 once at the start of a scaled blit;
+- **Stretch (CONTROL=$03).** `SetUpStretch` latches $03 once at the start of a scaled blit,
+  then loads an 8-byte pattern with two `8` selects — a fill code, as above;
   the per-scanline work is still driven by a software DDA (the patched `_stScanLoop`), which
   fans out to the same fill/copy routines per output row — no additional engine registers
   are involved [2].
 - **Off-card sources.** The `bXMAIN8` path streams the actual source pixels through the
   active aperture (a `DBF` loop of `MOVE.L src,(A2)+` writes at the destination's active
-  alias), letting the engine apply the raster-op to host-RAM source data [2] (QCOD+`$10FE`).
+  alias) [2] (QCOD+`$10FE`).
   The observed boots never take this path (their copies are all VRAM-to-VRAM via §3.7), so
   its exact contract is unverified (§6.9).
 
@@ -1060,11 +1070,12 @@ chain back to it when they decline [2].
    and the driver's passive-base pattern pair + `$8` kick are both proven rituals; whether
    they address the same register file, what `$4` versus `$8` commands, and why the commit
    is written twice, are unresolved (§3.5, §3.6).
-8. **The raster-op codes.** The QuickDraw-mode → CONTROL code formula is proven; the
-   raster-op each of the 64 codes selects has never been observed end-to-end (§3.8).
+8. **CONTROL codes beyond the observed ones.** The shipped code writes `$01`, `$03`, `$07`
+   (pattern rows of 2, 4, 8 longs) and `$7F` (copy); whether any other value selects
+   something else in the engine (a true raster op) is unknown (§3.8).
 9. **The off-card source stream.** `bXMAIN8` streams source pixels through the active
    aperture for off-card sources; no observed session exercises it, so its handshake (if
-   any) and raster-op behaviour are unverified (§3.8).
+   any) is unverified (§3.8).
 10. **Gamma block headers.** The three tables' names, sizes and 256×8 ramps are read; the
     exact field alignment between the name and the ramps (one word per table resists the
     standard layout) and how the Monitors panel selects among them are open (§4.1, §4.5).

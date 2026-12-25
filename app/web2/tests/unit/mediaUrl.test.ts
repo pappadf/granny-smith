@@ -3,6 +3,8 @@ import {
   canonicalParamName,
   planMediaFetch,
   findMember,
+  pickArchiveFile,
+  type MemberFit,
   splitContainer,
   MediaUrlError,
   interleaveHalves,
@@ -168,6 +170,34 @@ describe('findMember', () => {
   it('an ambiguous base name without an exact hit', () =>
     expect(findMember(names, 'Elsewhere/README.TXT')).toBeNull());
   it('absent', () => expect(findMember(names, 'nope.rom')).toBeNull());
+});
+
+describe('pickArchiveFile', () => {
+  // A fit from a table: unlisted names are 'no'.
+  const fits = (t: Record<string, MemberFit>) => async (n: string) => t[n] ?? 'no';
+
+  it('takes the first file of the kind, passing over a read-me (E1-06)', async () => {
+    const names = ['notes.txt', 'System608.dsk'];
+    expect(await pickArchiveFile(names, fits({ 'System608.dsk': 'fits' }))).toBe('System608.dsk');
+  });
+
+  it('takes the first fitting file in name order, whatever the listing order', async () => {
+    const names = ['notes.txt', 'folder/se.rom', 'classic.rom'];
+    const t = fits({ 'folder/se.rom': 'fits', 'classic.rom': 'fits' });
+    expect(await pickArchiveFile(names, t)).toBe('classic.rom');
+  });
+
+  it('never takes a resource sidecar', async () => {
+    expect(await pickArchiveFile(['._disk.dsk', 'disk.dsk'], fits({ '._disk.dsk': 'fits' }))).toBe(
+      'disk.dsk',
+    );
+  });
+
+  it('falls back to a refused file of the kind, then to the first file', async () => {
+    expect(await pickArchiveFile(['a.txt', 'b.rom'], fits({ 'b.rom': 'refused' }))).toBe('b.rom');
+    expect(await pickArchiveFile(['b.txt', 'a.txt'], fits({}))).toBe('a.txt');
+    expect(await pickArchiveFile(['._x'], fits({}))).toBeNull();
+  });
 });
 
 describe('interleaveHalves', () => {

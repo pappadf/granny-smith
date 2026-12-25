@@ -10,6 +10,8 @@ type Listener = (ev: { kind: string; event: string; data: Record<string, unknown
 const listeners: Listener[] = [];
 const calls: Array<[string, unknown[]]> = [];
 let d0 = '0x1f';
+// machine.created: false after Shut down
+let created: boolean | null = null;
 
 const hex = { kind: 'uint', width: 4, presentation: 'hex', enum: null };
 const int = { kind: 'int', width: 4, presentation: null, enum: null };
@@ -178,6 +180,7 @@ vi.mock('@/bus/emulator', () => ({
       d0 = `0x${(args[0] as number).toString(16)}`;
       return null;
     }
+    if (path === 'machine.created') return created;
     if (path === 'machine.reset' || path === 'files.create') return true;
     return null;
   },
@@ -203,6 +206,7 @@ beforeEach(() => {
   calls.length = 0;
   listeners.length = 0;
   d0 = '0x1f';
+  created = null;
   echo.mockClear();
   submit.mockClear();
   systemView.expanded = {};
@@ -252,6 +256,18 @@ describe('SystemView structure and values', () => {
     expect(rowEl(container, 'machine')?.textContent).toContain('Macintosh SE/30');
     expect(rowEl(container, 'secret')).toBeNull();
     expect(rowEl(container, 'echo')).toBeNull(); // methods are menu items, not rows
+  });
+
+  it('with no machine running the machine row says so and opens to nothing', async () => {
+    created = false;
+    systemView.expanded = { machine: true };
+    const { container } = render(SystemView);
+    await waitFor(() =>
+      expect(rowEl(container, 'machine')?.textContent).toContain('No machine running'),
+    );
+    expect(rowEl(container, 'machine')?.getAttribute('aria-expanded')).toBeNull();
+    expect(rowEl(container, 'machine.model')).toBeNull();
+    expect(calls.some(([p]) => p === 'machine.meta.members')).toBe(false);
   });
 
   it('shows values as the REPL prints them, in model order; methods-only nodes are not folders', async () => {

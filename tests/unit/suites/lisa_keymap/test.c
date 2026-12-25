@@ -211,8 +211,10 @@ TEST(test_every_mapped_code_is_a_real_lisa_key) {
             exit(1);
         }
         // $30..$3F and a handful of others are marked "unused" in the ROM.
-        // A key with no ASCII is fine ONLY if it is one of the named ones.
-        static const uint8_t no_ascii_but_real[] = {0x68, 0x78, 0x7C, 0x7D, 0x7E, 0x7F};
+        // A key with no ASCII is fine ONLY if it is one of the named ones,
+        // or $42, the Final US keyboard's `\ |` that the ROM's Old US table
+        // leaves unnamed (libhw-LEGENDS.TEXT).
+        static const uint8_t no_ascii_but_real[] = {0x42, 0x68, 0x78, 0x7C, 0x7D, 0x7E, 0x7F};
         if (rom_ascii(lisa) == 0x00) {
             bool ok = false;
             for (size_t k = 0; k < sizeof no_ascii_but_real; k++)
@@ -232,11 +234,16 @@ TEST(test_every_mapped_code_is_a_real_lisa_key) {
 TEST(test_absent_keys_are_refused) {
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x36)); // Control
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x7A)); // F1
-    ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x2A)); // backslash
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x43)); // keypad *
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x45)); // keypad +
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(-1));
     ASSERT_EQ_INT(LISA_NO_KEY, lisa_keycode_for_adb(0x80));
+}
+
+// The COPS reports the Final US keyboard (COPS_KBD_ID $3F), which has the
+// `\ |` key at $42: Xenix types `\` from it, and `|` with Shift.
+TEST(test_final_us_backslash_key) {
+    ASSERT_EQ_INT(0x42, lisa_keycode_for_adb(0x2A));
 }
 
 int main(void) {
@@ -246,6 +253,7 @@ int main(void) {
     RUN(test_the_map_is_injective);
     RUN(test_every_mapped_code_is_a_real_lisa_key);
     RUN(test_absent_keys_are_refused);
+    RUN(test_final_us_backslash_key);
     printf("[PASS] All Lisa keymap tests passed\n");
     return 0;
 }

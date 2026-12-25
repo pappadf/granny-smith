@@ -105,6 +105,16 @@ monitor but the 13" RGB.  (The printed sense quirks of ignoring monitor
 ID bit 1 and reading `011` as VGA are the LC's V8, a different part from
 the IIsi's RBV ([rbv.md](../../../reference/machines/mdu/rbv.md) §1.5), so they do not apply here.)
 
+**A monochrome monitor shows the blue gun.** The 15" Portrait has one
+video input, and the ROM's RBV driver loads its grays into the VDAC's blue
+component only (measured: the 2 bpp table is `00 00 FF`, `00 00 C8`,
+`00 00 89`, `00 00 00`). When the strapped monitor is one the monitor
+catalog marks `grays`, the card scans its active CLUT window through a view
+that shows blue as luminance (`builtin_rbv_video.c`, `mono_view`); the VDAC
+read-back still returns the triple the driver wrote. Showing the triple
+drew a Portrait desktop at 2 or 4 grays in blue (E2-10, as S1018-58 on the
+PDM); row `iici-portrait-mono`.
+
 The chip-test register, the genuine NuBus transfer-mode pins, the
 parity-error generation, and the external-cache side effects are
 accept-and-log in v1.

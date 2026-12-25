@@ -128,6 +128,34 @@ describe('storage', () => {
     });
   });
 
+  it('the startup device that moves off a dropped disk names a volume Start up from offers', () => {
+    // E7-08: a G3 with its default SCSI disk left empty and a disk on the
+    // ATA bus.  The startup device moves to the ATA disk; with its volumes
+    // known it must name one, or the menu selects nothing and Open Firmware
+    // boots no partition.
+    const p = profile('pmg3dt');
+    const doc = mc.addDevice(p, mc.defaultDocument(p), ATA0, 'hd');
+    const images = { [bay(ATA0, 0)]: 'osx.dmg' };
+    const volumes = {
+      [bay(ATA0, 0)]: [3, 4].map((n) => ({
+        partition: n,
+        name: `V${n}`,
+        filesystem: 'HFS+',
+        powerpc_booter: n === 4,
+      })),
+    };
+    const booted = mc.dropImagelessDisks(p, doc, images, volumes).doc;
+    expect(booted.startup).toEqual({ bay: bay(ATA0, 0), partition: 4 });
+    const keys = mc.startupChoices(p, booted, volumes).map((s) => mc.startupKey(s));
+    expect(keys).toContain(mc.startupKey(booted.startup!));
+    // Volumes not looked at yet: the bare disk, which the menu offers as such.
+    const early = mc.dropImagelessDisks(p, doc, images).doc;
+    expect(early.startup).toEqual({ bay: bay(ATA0, 0) });
+    expect(mc.startupChoices(p, early).map((s) => mc.startupKey(s))).toContain(
+      mc.startupKey(early.startup!),
+    );
+  });
+
   it('the startup list names devices by unit number, not by bay', () => {
     const p = profile('iici');
     expect(mc.startupChoices(p, mc.defaultDocument(p)).map((s) => s.label)).toEqual([
@@ -142,6 +170,48 @@ describe('storage', () => {
     expect(dropped).toEqual([{ bay: bay(SCSI, 0), type: 'hd' }]);
     expect(doc.storage).toEqual([{ bay: bay(SCSI, 3), type: 'cd' }]);
     expect(doc.startup).toBeNull();
+  });
+
+  // E4-13: the disk left without an image is still a bay of the running
+  // machine, to mount into; only the startup record moves off it.
+  it('Start keeps a hard disk with no image as an empty bay, not the startup disk', () => {
+    const p = profile('plus');
+    const { doc, empty } = mc.bootDocument(p, mc.defaultDocument(p), {});
+    expect(empty).toEqual([{ bay: bay(SCSI, 0), type: 'hd' }]);
+    expect(doc.storage).toEqual([
+      { bay: bay(SCSI, 0), type: 'hd' },
+      { bay: bay(SCSI, 3), type: 'cd' },
+    ]);
+    expect(doc.startup).toBeNull();
+    // On a model with "Start up from", the record moves off the empty disk;
+    // with an image the disk is the startup disk as before.
+    const ci = profile('iici');
+    const start = mc.defaultDocument(ci).startup;
+    expect(start?.bay).toBe(bay(SCSI, 0));
+    expect(mc.bootDocument(ci, mc.defaultDocument(ci), {}).doc.startup).toBeNull();
+    const withDisk = mc.bootDocument(ci, mc.defaultDocument(ci), { [bay(SCSI, 0)]: 'hd1.dmg' });
+    expect(withDisk.empty).toEqual([]);
+    expect(withDisk.doc.startup).toEqual(start);
+  });
+});
+
+describe('orderedHardDisks', () => {
+  it("a storage= link's hard disks, startup first, then by unit (E1-07)", () => {
+    const p = profile('iici');
+    const doc = {
+      ...mc.defaultDocument(p),
+      storage: [
+        { bay: bay(SCSI, 2), type: 'hd' },
+        { bay: bay(SCSI, 6), type: 'cd' },
+        { bay: bay(SCSI, 4), type: 'hd' },
+      ],
+      startup: { bay: bay(SCSI, 4) },
+    };
+    expect(mc.orderedHardDisks(p, doc).map((d) => d.bay)).toEqual([bay(SCSI, 4), bay(SCSI, 2)]);
+    expect(mc.orderedHardDisks(p, { ...doc, startup: null }).map((d) => d.bay)).toEqual([
+      bay(SCSI, 2),
+      bay(SCSI, 4),
+    ]);
   });
 });
 

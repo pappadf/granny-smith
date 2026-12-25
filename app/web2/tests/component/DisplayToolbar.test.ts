@@ -22,6 +22,25 @@ describe('DisplayToolbar', () => {
     expect(disabled.length).toBeGreaterThanOrEqual(7);
   });
 
+  // E2-06: at a limit, its zoom button did nothing but stayed enabled.
+  it.each([
+    [50, true, false],
+    [100, false, false],
+    [300, false, true],
+  ])('at %i %% zoom, Zoom out disabled: %s, Zoom in disabled: %s', (zoom, outOff, inOff) => {
+    machine.status = 'running';
+    machine.zoom = zoom;
+    try {
+      const { container } = render(DisplayToolbar);
+      const btn = (l: string) =>
+        container.querySelector(`button[aria-label="${l}"]`) as HTMLButtonElement;
+      expect(btn('Zoom out').disabled).toBe(outOff);
+      expect(btn('Zoom in').disabled).toBe(inOff);
+    } finally {
+      machine.zoom = 100;
+    }
+  });
+
   it('keeps layout, theme, and fullscreen buttons enabled', () => {
     const { container } = render(DisplayToolbar);
     const layoutBtns = container.querySelectorAll('.layout-controls .tbtn');

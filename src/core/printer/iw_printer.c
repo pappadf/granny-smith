@@ -196,12 +196,26 @@ static uint32_t buffer_size(const iw_printer_t *p) {
 
 // --- Names ---------------------------------------------------------------------
 
+// The AppleTalk ImageWriter is a printer of its own beside a serial
+// ImageWriter II, with its own job numbers: its documents carry its own
+// name, so two first documents are not both "imagewriter2-00001-...".
 const char *iw_printer_name(const iw_printer_t *p) {
+    if (p->network)
+        return "AppleTalk ImageWriter";
     return p->set.icfg.model == IW_MODEL_IW1 ? "ImageWriter" : "ImageWriter II";
 }
 
 static const char *printer_slug(const iw_printer_t *p) {
+    if (p->network)
+        return "appletalk-imagewriter";
     return p->set.icfg.model == IW_MODEL_IW1 ? "imagewriter" : "imagewriter2";
+}
+
+// Whether the job has put anything on paper: a sheet, or marks on the
+// current page or line.  A job before that may be the driver's status
+// query (its lone `ESC ?`), which ends with no document.
+static bool job_printed(const iw_printer_t *p) {
+    return p->pdf || iw_page_marked(&p->interp.page) || p->interp.st.n_marks;
 }
 
 // --- Status --------------------------------------------------------------------
@@ -213,15 +227,17 @@ static void update_status(iw_printer_t *p) {
         snprintf(s, sizeof(s), "status: out of paper");
     else if (p->set.panel_deselected || !p->interp.st.selected)
         snprintf(s, sizeof(s), "status: deselected");
-    else if (p->job.job_active && strcmp(p->job.title, "Print") != 0 && !strchr(p->job.title, ';'))
+    else if (!p->job.job_active || !job_printed(p))
+        // Idle until the job prints: a query job would otherwise flash
+        // "printing" and then go back to idle without a document.
+        snprintf(s, sizeof(s), "status: idle");
+    else if (strcmp(p->job.title, "Print") != 0 && !strchr(p->job.title, ';'))
         // The job's name, as the LaserWriter's status gives it (not the
         // stand-in title, nor one the "; " separators would split)
         snprintf(s, sizeof(s), "status: printing; job: %s; page: %u", p->job.title,
                  (unsigned)p->interp.st.pages_done + 1);
-    else if (p->job.job_active)
-        snprintf(s, sizeof(s), "status: printing; page: %u", (unsigned)p->interp.st.pages_done + 1);
     else
-        snprintf(s, sizeof(s), "status: idle");
+        snprintf(s, sizeof(s), "status: printing; page: %u", (unsigned)p->interp.st.pages_done + 1);
     if (strcmp(s, p->status) == 0)
         return;
     memcpy(p->status, s, sizeof(s));
@@ -458,7 +474,7 @@ static void interpret(iw_printer_t *p, const uint8_t *data, size_t len) {
         bool normal = p->interp.st.ps == IW_PS_NORMAL;
         if (data[i] == 0x18 && normal) {
             // A long CAN run on a job that has printed: the next job's start
-            if (++j->can_run == IW_CAN_JOB_RUN && (p->pdf || iw_page_marked(&p->interp.page) || p->interp.st.n_marks)) {
+            if (++j->can_run == IW_CAN_JOB_RUN && job_printed(p)) {
                 iw_interp_feed(&p->interp, data + start, i - start);
                 start = i;
                 job_end(p);

@@ -172,6 +172,11 @@ struct scheduler {
     // never checkpointed: it picks the speed rung behind cpi_eff_x256 when
     // the pacing's speed is auto.
     governor_t governor;
+    // Instruction count below which the governor may not go under 1x: the
+    // guest is measuring its own CPU clock against a timer (the PDM ROM's
+    // HWInit), and a sub-1x rung there would be measured as a slower CPU.
+    // Set by scheduler_hold_authentic_speed; live state, never checkpointed.
+    uint64_t authentic_until;
 
     // Sprint execution counters (previously file-scope globals)
     uint32_t sprint_total; // instructions planned for current sprint

@@ -62,9 +62,27 @@ machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 machine.scheduler.run(40000000)
 
--- Faster
+-- Faster.  The status, polled through the job, goes from idle to printing
+-- once and back to idle once (E5-03: the driver's status query used to read
+-- as a job printing, then idle, then the real job printing again).
 print_directory(227)
-machine.scheduler.run(200000000)
+local states, last = {}, nil
+for _ = 1, 200 do
+    machine.scheduler.run(1000000)
+    local st = machine.printer.status:match("^status: (%a+)")
+    if st ~= last then
+        states[#states + 1] = st
+        last = st
+    end
+end
+echo("faster: status " .. table.concat(states, " -> "))
+local flips = 0
+for i = 2, #states do
+    if states[i] ~= states[i - 1] then
+        flips = flips + 1
+    end
+end
+assert(flips <= 2, "the status left printing and came back during one job: " .. table.concat(states, " -> "))
 echo(F"faster: ${machine.printer.bytes} bytes, jobs ${machine.printer.jobs}, ${machine.printer.last_job_pages} page(s), ${machine.printer.last_outcome}, crc ${machine.printer.last_pdf_crc}")
 assert(machine.printer.jobs == 1, "the Faster print did not become one document")
 assert(machine.printer.last_job_pages == 1, "the directory listing is one page")

@@ -359,6 +359,16 @@
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
     pointer-events: none;
   }
+  /* A side panel folded away is nothing at all: its padding and box drew
+     two lines and a sliver of the active tab at the window's edge. */
+  :root[data-skin='aqua'] .gs-workbench.panel-collapsed.panel-left > .gs-panel,
+  :root[data-skin='aqua'] .gs-workbench.panel-collapsed.panel-right > .gs-panel {
+    padding: 0;
+  }
+  :root[data-skin='aqua'] .gs-workbench.panel-collapsed.panel-left > .gs-panel::before,
+  :root[data-skin='aqua'] .gs-workbench.panel-collapsed.panel-right > .gs-panel::before {
+    display: none;
+  }
   /* The tab capsule, centred, across the box's top edge; the view's
      buttons on the same line at the right, so they take no row of their
      own (on a row under it, inside the box, only when the line is too
@@ -375,10 +385,13 @@
     border-bottom: 0;
     background: transparent;
   }
+  /* The strip takes the line's free room and centres its tabs in it: the
+     room it is given is what the tabs measure to decide which fold into
+     "»", so a strip only as wide as its tabs never unfolded them when the
+     panel grew (moved from a side to the bottom). */
   :root[data-skin='aqua'] .gs-tabs--panel {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-width: 0;
-    margin-inline: auto;
     justify-content: safe center;
     padding: 2px 3px 3px;
   }

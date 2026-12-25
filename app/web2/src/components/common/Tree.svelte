@@ -65,6 +65,9 @@
     onDrop?: (path: string[], ev: DragEvent) => void;
     /** Lazy children loader; result is cached in `lazyCache`. */
     loadChildren?: (path: string[]) => Promise<TreeNode[]>;
+    /** What an open branch with no children says, by its pathKey: why it
+     *  could not be listed, shown in place of "(empty)".  Undefined: "(empty)". */
+    emptyNote?: (key: string) => string | undefined;
   }
   let {
     nodes,
@@ -86,6 +89,7 @@
     onDragEnd,
     onDrop,
     loadChildren,
+    emptyNote,
   }: Props = $props();
 
   // Root creates its own cache via $state; recursive children receive
@@ -243,6 +247,14 @@
         return;
       }
       const wantOpen = ev.key === 'ArrowRight';
+      // ← on a closed branch goes to its parent, as on a leaf.
+      if (!wantOpen && !row.open) {
+        if (row.path.length > parentPath.length + 1) {
+          ev.preventDefault();
+          onSelect?.(row.path.slice(0, -1));
+        }
+        return;
+      }
       if (row.open !== wantOpen) {
         ev.preventDefault();
         onToggle(row.path);
@@ -320,7 +332,7 @@
       {#if branch && open && kids?.length === 0}
         <ul class="tree" role="group">
           <li role="none">
-            <TreeItem depth={depth + 1} variant="placeholder" label="(empty)" />
+            <TreeItem depth={depth + 1} variant="placeholder" label={emptyNote?.(k) ?? '(empty)'} />
           </li>
         </ul>
       {:else if branch && open && kids}
@@ -344,6 +356,7 @@
           {onDragEnd}
           {onDrop}
           {loadChildren}
+          {emptyNote}
         />
       {/if}
     </li>

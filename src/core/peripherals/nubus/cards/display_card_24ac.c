@@ -18,7 +18,7 @@
 //     display_card_24ac.h).
 //   * Engine: STATUS/CONFIG/CONTROL registers, the operand aperture
 //     (+ commit alias), and the +0x400000 active-bank alias that transforms
-//     writes (run-length fill / block copy / ROP).  Modelled as a synchronous
+//     writes (run-length pattern fill / block copy).  Modelled as a synchronous
 //     software-equivalent straight into the passive VRAM model — its output
 //     must match the driver's own CPU fallback (the built-in oracle).
 //
@@ -105,21 +105,24 @@ struct display_card_24ac_priv {
 
     // === Acceleration engine ===
     bool engine_enabled; // false ⇒ active bank behaves as plain VRAM (oracle)
-    uint8_t engine_mode; // latched CONTROL byte ($01 fill / $03 stretch /
-                         // $7F copy / computed ROP)
+    uint8_t engine_mode; // latched CONTROL byte: $7F copy, anything else a
+                         // fill ($01/$03/$07: pattern row of 2/4/8 longs)
     uint32_t engine_operand; // latched 32-bit operand (fill colour / pattern)
     // The 8x8 pattern block.  QuickDraw expands a pattern into 8 rows of 8
     // bytes (at 8 bpp) and the driver stages all 64 bytes in the operand
     // aperture, then latches them a row at a time before committing.  A
     // commit that saw row latches uses this block; one that did not uses the
     // 4-byte `engine_operand` replicated, which is how solid fills arrive.
-    // The engine's CURRENT pattern, replicated across every fill.  Two widths
-    // arrive and both mean the same thing — "these N bytes, aligned to
-    // absolute VRAM columns": 4 bytes from an operand commit (a solid colour,
-    // or a pattern whose period divides 4), and 8 bytes from a pattern-row
-    // select, which is one row of QuickDraw's expanded 8x8 pattern.
-    uint8_t engine_pat[8];
-    uint32_t engine_pat_len; // 4 or 8
+    // The engine's CURRENT pattern, replicated across every fill: 4 bytes
+    // from an operand commit (a solid colour, or a pattern whose period
+    // divides 4), or one row of QuickDraw's expanded 8x8 pattern from a
+    // pattern-row select -- 8, 16 or 32 bytes at 8, 16 or 32 bpp.  The
+    // driver stages the row already rotated to the run's phase, so the
+    // pattern position starts at 0 on each load and runs on across the
+    // executes of one run (a run split at a stripe boundary continues).
+    uint8_t engine_pat[32];
+    uint32_t engine_pat_len; // 4, 8, 16 or 32
+    uint32_t engine_pat_pos; // where the next fill byte is in the pattern
     uint32_t engine_copy_src; // block-copy handshake: latched source VRAM offset
     uint32_t engine_copy_len; // block-copy handshake: latched length (low bits)
     // Engine activity counters (diagnostic; see engine.fill_ops/copy_ops object
@@ -306,20 +309,23 @@ static void engine_fill_run(display_card_24ac_priv_t *p, uint32_t dest, uint32_t
         return;
     if (len > DISPLAY_CARD_24AC_VRAM_SIZE - dest)
         len = DISPLAY_CARD_24AC_VRAM_SIZE - dest; // clamp to VRAM
-    // Replicate the current pattern, phase-aligned to absolute VRAM columns
-    // (pattern byte i lands wherever addr % len == i).  Every stride this
-    // card scans out is a multiple of 8, so the column phase is also the
-    // screen-x phase — which is what makes a dither alternate along the
-    // scanline instead of smearing into a solid colour.
+    // Replicate the current pattern from where the last fill left it: the
+    // phase is the run's, not the address's (the driver rotates the staged
+    // row to the run's first long, and a run split at a stripe boundary
+    // continues where the first part stopped).  An address-based phase
+    // agreed only for runs starting on a multiple of the row length, and
+    // seamed the dither of region-masked runs at 32 bpp.
     uint32_t plen = p->engine_pat_len ? p->engine_pat_len : 4u;
+    uint32_t pos = p->engine_pat_pos;
     for (uint32_t i = 0; i < len; i++)
-        p->vram[dest + i] = p->engine_pat[(dest + i) % plen];
+        p->vram[dest + i] = p->engine_pat[(pos + i) % plen];
+    p->engine_pat_pos = (pos + len) % plen;
     p->fill_ops++;
     p->fill_bytes += len;
     p->display.fb_dirty = true;
 }
 
-// Copy / raster-op through the active aperture (`CONTROL=$7F` or computed ROP).
+// Block copy through the active aperture (`CONTROL=$7F`).
 // This is a VRAM→VRAM block copy driven by a two-write handshake (the path
 // ScrollRect and window CopyBits use, RE'd from the live cdev — errata E9):
 //
@@ -345,9 +351,8 @@ static void engine_fill_run(display_card_24ac_priv_t *p, uint32_t dest, uint32_t
 // `val` is the raw longword written through the active alias.  The earlier "the
 // written longword IS the source pixels, store it at dest" model was an
 // over-broad reading of an unverified inference: it stored the run-length/flag
-// *command words* as pixels, which tore scrolled windows apart.  Straight copy
-// for $7F / stretch $03; computed raster-op codes ($00..$3F) fall back to a
-// straight copy with a log (still oracle-checkable, never corrupts the image).
+// *command words* as pixels, which tore scrolled windows apart.  Every other
+// CONTROL code is a pattern fill (engine_fill_run), never a copy.
 static void engine_store_long(display_card_24ac_priv_t *p, uint32_t dest, uint32_t val) {
     if (!(val & DISPLAY_CARD_24AC_ENGINE_CMD_FLAG)) {
         // Source-latch: remember where to copy FROM (and how many bytes).
@@ -370,10 +375,6 @@ static void engine_store_long(display_card_24ac_priv_t *p, uint32_t dest, uint32
         len = DISPLAY_CARD_24AC_VRAM_SIZE - src;
     if (len > DISPLAY_CARD_24AC_VRAM_SIZE - dest)
         len = DISPLAY_CARD_24AC_VRAM_SIZE - dest;
-    if (p->engine_mode != DISPLAY_CARD_24AC_MODE_COPY && p->engine_mode != DISPLAY_CARD_24AC_MODE_STRETCH)
-        LOG_OBJ(p->card->object, 1,
-                "24AC: engine: ROP mode $%02x block-copy %u bytes src $%06x → dest $%06x (copy fallback)",
-                p->engine_mode, len, src, dest);
     memmove(p->vram + dest, p->vram + src, len); // source/dest may overlap
     p->copy_ops++;
     p->copy_bytes += len;
@@ -564,19 +565,25 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
                 p->engine_operand = LOAD_BE32(p->vram + dest);
                 memcpy(p->engine_pat, p->vram + dest, 4);
                 p->engine_pat_len = 4;
+                p->engine_pat_pos = 0;
                 LOG_OBJ(p->card->object, 3, "24AC: engine: operand commit from $%06x ($%08x)", dest, p->engine_operand);
                 return;
             }
-            if (val == DISPLAY_CARD_24AC_PATTERN_ROW_BYTES && dest + 8 <= DISPLAY_CARD_24AC_VRAM_SIZE) {
-                // Pattern-row select.  QuickDraw expands an 8x8 pattern into
-                // 8 rows of 8 bytes and stages all 64 at the aperture; before
+            if ((val == DISPLAY_CARD_24AC_PATTERN_ROW_BYTES || val == 2 * DISPLAY_CARD_24AC_PATTERN_ROW_BYTES ||
+                 val == 4 * DISPLAY_CARD_24AC_PATTERN_ROW_BYTES) &&
+                dest + val <= DISPLAY_CARD_24AC_VRAM_SIZE) {
+                // Pattern-row select.  The row is 8 pixels: 8, 16 or 32
+                // bytes at 8, 16 or 32 bpp, and the command is its length
+                // (QCOD bXMAIN8 $110A: 4 + patHMask).  QuickDraw expands an
+                // 8x8 pattern into 8 rows and stages them at the aperture; before
                 // each scanline's fill the driver points the engine at the
                 // row that scanline needs, cycling 0..7 (the ROM's pattern
                 // selector, offloaded).  Measured on the live cdev: the
                 // select is interleaved BETWEEN the fills, one per row, and
                 // is not followed by a commit.
-                memcpy(p->engine_pat, p->vram + dest, 8);
-                p->engine_pat_len = 8;
+                memcpy(p->engine_pat, p->vram + dest, val);
+                p->engine_pat_len = val;
+                p->engine_pat_pos = 0;
                 return;
             }
             LOG_OBJ(p->card->object, 1, "24AC: engine: unmodeled aperture command $%08x at $%06x", val, dest);
@@ -596,10 +603,14 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
             p->display.fb_dirty = true;
             return;
         }
-        if (p->engine_mode == DISPLAY_CARD_24AC_MODE_FILL)
+        // CONTROL $7F is the block copy; every other code the accelerator
+        // writes is a pattern fill: bXMAIN8 / rXMASK8 / slXMASK8 compute
+        // (patHMask >> 2) = 1, 3, 7 for an 8-, 16- or 32-byte row, and
+        // SetUpStretch writes 3 ahead of an 8-byte pattern.
+        if (p->engine_mode != DISPLAY_CARD_24AC_MODE_COPY)
             engine_fill_run(p, dest, val); // longword value == run length
         else
-            engine_store_long(p, dest, val); // longword value == source pixels
+            engine_store_long(p, dest, val); // source latch / copy execute
         return;
     }
     LOG_OBJ(p->card->object, 1, "24AC: unmodeled write off $%06x = $%08x width %u", off, val, width);
@@ -762,6 +773,7 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     p->engine_operand = 0;
     memset(p->engine_pat, 0, sizeof p->engine_pat);
     p->engine_pat_len = 4;
+    p->engine_pat_pos = 0;
     p->engine_copy_src = 0;
     p->engine_copy_len = 0;
     p->status_depth_code = depth_code_for_format(PIXEL_8BPP);
@@ -1131,7 +1143,7 @@ static const member_t engine_members[] = {
      .attr = {.type = VK_BOOL, .get = eng_attr_enabled_get, .set = eng_attr_enabled_set}},
     {.kind = MK_ATTR,
      .name = "mode",
-     .doc = "Latched CONTROL op byte ($01 fill / $03 stretch / $7F copy / ROP)",
+     .doc = "Latched CONTROL op byte ($7F copy; $01/$03/$07 fill with an 8/16/32-byte pattern row)",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = eng_attr_mode}   },
     {.kind = MK_ATTR,
      .name = "operand",
@@ -1147,7 +1159,7 @@ static const member_t engine_members[] = {
      .attr = {.type = VK_UINT, .get = eng_attr_fill_bytes}                              },
     {.kind = MK_ATTR,
      .name = "copy_ops",
-     .doc = "Diagnostic: hardware block-copy/ROP executes by the engine",
+     .doc = "Diagnostic: hardware block-copy executes by the engine",
      .attr = {.type = VK_UINT, .get = eng_attr_copy_ops}                                },
     {.kind = MK_ATTR,
      .name = "copy_bytes",

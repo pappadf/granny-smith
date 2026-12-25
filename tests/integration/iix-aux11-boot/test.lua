@@ -27,8 +27,12 @@ local function row_iix_aux11()
     assert(machine.nubus.slot[9].card.declrom.crc == 0x729755F8, "slot 9 is not running Apple's 342-0008 ROM")
 
     -- sash's Standalone Shell window: measured at under 0.3 G instructions.
-    mac.run_until_match("sash.png", 1500000000, 50000000)
-    mac.check("sash.png")
+    -- The text caret after the prompt blinks, and which phase a 50 M step
+    -- lands on moves with any change in boot timing (the Start Manager's
+    -- startup-drive wait, which now runs with the disk in the startup bay,
+    -- moved it to "on" at every poll), so the caret's cell is left out.
+    mac.run_until_match_ex("sash.png", 90, 100, 106, 116, 1500000000, 50000000)
+    mac.check_ex("sash.png", 90, 100, 106, 116)
 
     -- The kernel banner and the root file system question: about 0.1 G
     -- instructions of disk reads, then A/UX waits at the prompt.

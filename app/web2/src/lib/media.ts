@@ -51,10 +51,15 @@ export interface FileIdentity {
   // The wrapper layers the image layer peeled to reach the disk, outermost
   // first ("raw", "dc42", "udif", "bin+ndif", ...); '' when it does not open.
   encoding: string;
+  // The disk's data bytes, decoded (0 when it does not open).
+  size: number;
   floppy: string;
   fits: string[];
   kind: string;
   volumes: unknown[];
+  // The ROM table's name when the file is a known CPU ROM ("" otherwise):
+  // such a file fits no drive.
+  rom: string;
 }
 
 // The file at `path` as the core identifies it, or null when it cannot say.
@@ -67,10 +72,12 @@ export async function identifyFile(gsEval: GsEval, path: string): Promise<FileId
     refusal: typeof o.refusal === 'string' ? o.refusal : '',
     archive: typeof o.archive === 'string' ? o.archive : '',
     encoding: typeof o.encoding === 'string' ? o.encoding : '',
+    size: typeof o.size === 'number' ? o.size : 0,
     floppy: typeof o.floppy === 'string' ? o.floppy : '',
     fits: Array.isArray(o.fits) ? o.fits.filter((k): k is string => typeof k === 'string') : [],
     kind: typeof o.kind === 'string' ? o.kind : '',
     volumes: Array.isArray(o.volumes) ? o.volumes : [],
+    rom: typeof o.rom === 'string' ? o.rom : '',
   };
 }
 
@@ -103,6 +110,9 @@ export function isWrappedDisk(id: FileIdentity | null): boolean {
 async function validateFits(path: string, gsEval: GsEval, kind: string): Promise<ValidateResult> {
   const id = await identifyFile(gsEval, path);
   if (id?.fits.includes(kind)) return { valid: true };
+  // A known ROM is never a disk (S1018-26): say what it is and where it goes.
+  if (id?.rom)
+    return { valid: false, reject: `is the ${id.rom}, not a disk: load it with Load ROM…` };
   return { valid: false, reject: id?.refusal ? `is ${id.refusal}` : undefined };
 }
 
@@ -160,6 +170,13 @@ interface PromIdentifyResult {
   id?: string;
   intact?: boolean;
   reason?: string;
+}
+
+// A ROM file's size for a message: whole kilobytes as "128 KB", any other
+// size as a byte count ("100,000 bytes") -- never "97.65625 KB".
+export function romSizeText(bytes: number): string {
+  if (bytes % 1024 === 0) return `${bytes / 1024} KB`;
+  return `${String(bytes).replace(/\B(?=(\d{3})+$)/g, ',')} bytes`;
 }
 
 async function parseRomIdentify(gsEval: GsEval, path: string): Promise<RomIdentifyResult | null> {
@@ -248,7 +265,7 @@ export const MEDIA_TYPES: Record<MediaTypeId, MediaTypeDescriptor> = {
       if (!info?.recognised && info?.expected_size && info.size)
         return {
           valid: false,
-          reject: `looks like the ${info.expected_name}, but it is ${info.size / 1024} KB where that ROM is ${info.expected_size / 1024} KB — the dump is probably damaged`,
+          reject: `looks like the ${info.expected_name}, but it is ${romSizeText(info.size)} where that ROM is ${romSizeText(info.expected_size)} — the dump is probably damaged`,
         };
       if (!info?.recognised) return { valid: false };
       // A known ROM that fails its own checksum is never stored: its id is

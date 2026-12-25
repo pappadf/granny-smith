@@ -224,7 +224,17 @@ export async function readMounts(): Promise<Record<string, MountInfo>> {
 // Take a medium back out of the bay that holds it.
 export async function ejectMedia(mount: MountInfo): Promise<{ ok: boolean; reason?: string }> {
   const r = await gsEval(`${mount.bay}.eject`);
-  return gsOk(r) ? { ok: true } : { ok: false, reason: gsErrorText(r) };
+  return gsOk(r) ? { ok: true } : { ok: false, reason: ejectRefusalText(gsErrorText(r)) };
+}
+
+// A refused eject in plain words: the core's text names the bay and the SCSI
+// command ("device[3].eject: the guest has locked the drive (PREVENT MEDIUM
+// REMOVAL)").
+export function ejectRefusalText(raw: string): string {
+  if (/locked the drive|PREVENT MEDIUM REMOVAL/i.test(raw))
+    return 'the Mac is using this disc. Eject it in the Mac (drag it to the Trash or press ⌘E)';
+  // The bay path the core puts first means nothing to the user.
+  return raw.replace(/^[\w.[\]]*\.eject: /, '');
 }
 
 // Every image the running machine is using: what its drives hold (readMounts)

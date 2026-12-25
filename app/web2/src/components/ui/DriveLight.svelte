@@ -16,8 +16,10 @@
     label: string;
     title: string;
     activity: DriveActivity;
+    // Lit in the danger colour while true (the CP light: autosaves failing)
+    failed?: boolean;
   }
-  let { label, title, activity }: Props = $props();
+  let { label, title, activity, failed = false }: Props = $props();
 
   let style = $state('text');
   // The skin's chosen style, read again when the skin changes.
@@ -33,6 +35,7 @@
   class:active-read={activity === 'read'}
   class:active-write={activity === 'write'}
   data-activity={activity}
+  data-failed={failed ? 'true' : undefined}
   data-style={style}
   {title}
 >
@@ -80,5 +83,10 @@
   }
   .gs-drive[data-style='led'][data-activity='idle'] {
     color: var(--gs-text-subtle);
+  }
+  /* Failing (the CP light): after the idle rules, so it wins in every style. */
+  .gs-drive[data-failed='true'][data-activity] {
+    opacity: 1;
+    color: var(--gs-danger-fg);
   }
 </style>

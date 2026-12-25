@@ -36,8 +36,9 @@
   <span class="gs-toast__icon sev-icon {toast.severity}" data-icon={SEV_ICON[toast.severity]}>
     <Icon name={SEV_ICON[toast.severity]} />
   </span>
-  <!-- One line, cut at the edge: the whole message on hover. -->
-  <span class="gs-toast__msg msg" title={toast.msg}>{toast.msg}</span>
+  <!-- One line, cut at the edge: the whole message on hover.  A wrapping
+       toast shows it all, scrolling past a few lines. -->
+  <span class="gs-toast__msg msg" class:wrap={toast.wrap} title={toast.msg}>{toast.msg}</span>
   {#each toast.actions ?? [] as a (a.label)}
     <Button
       class="gs-toast__action toast-action"
@@ -91,6 +92,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .gs-toast__msg.wrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: var(--gs-line-height-base);
+    max-height: 10lh;
+    overflow-y: auto;
   }
   .gs-toast :global(.gs-toast__action) {
     flex-shrink: 0;

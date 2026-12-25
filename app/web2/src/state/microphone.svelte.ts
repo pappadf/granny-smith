@@ -51,7 +51,7 @@ import { micRingSlot } from './micRing';
 import { gsEval } from '@/bus/emulator';
 import { opfs } from '@/bus/opfs';
 import { machine } from './machine.svelte';
-import { showNotification } from './toasts.svelte';
+import { showNotification, toastShown } from './toasts.svelte';
 import { exposeDebug } from '@/lib/debugGlobal';
 import { findClass } from '@/lib/objectFind';
 
@@ -166,6 +166,9 @@ if (typeof window !== 'undefined') {
   }));
 }
 
+// The "no microphone" notice last shown (its toast id), 0 for none.
+let noMicNotice = 0;
+
 export function onAudioInState(active: boolean): void {
   const started = active && !microphone.guestActive;
   microphone.guestActive = active;
@@ -176,8 +179,12 @@ export function onAudioInState(active: boolean): void {
   // never connected. Say so. The connection stays a deliberate user act
   // (attaching a microphone because the guest asked would be exactly the
   // wrong default), but silence about it is not a defensible one.
-  if (started && !microphone.enabled && machine.audioIn) {
-    showNotification(
+  // Once at a time: a guest that opens sound input can switch the codec's
+  // input on and off several times in a row (Video Monitor did, and the
+  // notice stacked two or three times), and while one is on screen or
+  // queued a second says nothing new.
+  if (started && !microphone.enabled && machine.audioIn && !toastShown(noMicNotice)) {
+    noMicNotice = showNotification(
       'The Mac is recording, but no microphone is connected — click the microphone button in the toolbar',
       'warning',
     );
@@ -559,7 +566,7 @@ export async function onAudioInInjected(path: string): Promise<void> {
 // Re-apply the user's microphone intent after a (re)boot: the audioin node
 // resets to `none` with the machine, while `microphone.enabled` is UI intent
 // that survives it. Called from initEmulator once capabilities are known.
-export async function reapplyMicrophoneSource(): Promise<void> {
+export async function reapplyMicrophoneSource(restored = false): Promise<void> {
   if (!machine.audioIn) {
     // The new machine has no audio input: drop the stream and the intent.
     if (microphone.enabled) await setMicrophoneEnabled(false);
@@ -569,5 +576,32 @@ export async function reapplyMicrophoneSource(): Promise<void> {
   if (microphone.enabled) {
     setConnected(true);
     await gsEval(`${await audioInPath()}.source`, ['host']);
+  } else if (restored) {
+    await reconnectRestoredMicrophone();
   }
+}
+
+// A restored machine whose microphone was connected when it was saved (its
+// source is `host` again, but a reloaded page starts with the toggle off,
+// so the guest found no microphone): connect it again when the browser already
+// lets this page use it, else say how to (a permission prompt needs a click).
+async function reconnectRestoredMicrophone(): Promise<void> {
+  const src = await gsEval(`${await audioInPath()}.source`);
+  if (src !== 'host') return;
+  let granted = false;
+  try {
+    const st = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
+    granted = st?.state === 'granted';
+  } catch {
+    // This browser cannot say: ask the user
+  }
+  if (granted) {
+    // (a device that fails now says so itself)
+    await setMicrophoneEnabled(true);
+    return;
+  }
+  showNotification(
+    'The microphone was connected when this machine was saved. Click “Connect microphone” in the toolbar to connect it again.',
+    'info',
+  );
 }

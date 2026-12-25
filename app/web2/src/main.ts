@@ -36,7 +36,11 @@ import { emulatorHealth } from '@/state/emulatorHealth.svelte';
 import { claimScratch } from '@/bus/scratch';
 import { installRemoteAfp } from '@/bus/remoteAfp';
 import { checkStoragePersistence } from '@/bus/storageHealth';
-import { markSchedulerChosen, setSchedulerMode } from '@/state/machine.svelte';
+import {
+  defaultSchedulerMode,
+  markSchedulerChosen,
+  setSchedulerMode,
+} from '@/state/machine.svelte';
 import { beginUrlBoot } from '@/state/urlBoot.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { installEvalHookForAutomation, installUiHookForAutomation } from '@/bus/testHook';
@@ -192,19 +196,29 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
       showConsole();
       void dumpDiagnostics('crash', reason);
     });
-    onEmulatorStall((reason) => {
+    // A stall while only known-long requests are pending (a checkpoint
+    // load, a file copy) is most likely a busy core: it gets the banner and
+    // the dump, but the page keeps pointer lock, full screen and the panel
+    // it shows until the stall has lasted STALL_TAKEOVER_LONG_S.
+    const STALL_TAKEOVER_LONG_S = 30;
+    onEmulatorStall((reason, longOnly) => {
       emulatorHealth.stalled = true;
       emulatorHealth.stallSince = performance.now() - 3_000;
       emulatorHealth.stallReason = reason;
       emulatorHealth.stalls++;
       ensureLagProbe();
-      showConsole();
+      let tookOver = !longOnly;
+      if (tookOver) showConsole();
       void dumpDiagnostics('stall', reason);
       // While it lasts: where the emulator thread is, every 5 s
       if (stallTimer) clearInterval(stallTimer);
       stallTimer = setInterval(() => {
         const s = Math.round((performance.now() - emulatorHealth.stallSince) / 1000);
         routePrintLine(`diag: still stalled after ${s} s: ${stallTrace()}`);
+        if (!tookOver && s >= STALL_TAKEOVER_LONG_S) {
+          tookOver = true;
+          showConsole();
+        }
       }, 5_000);
     });
     onEmulatorResume((ms) => {
@@ -252,7 +266,13 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
     // The Internet Archive file server, beside Shared Folders;
     // not awaited: a slow network must not hold up the page.
     void installRemoteAfp();
+    // Without one, the toolbar shows -- and the core runs -- the pacing the
+    // next machine gets unless its model asks otherwise: Faster
+    // (reconcileUiWithMachine moves a Real-default model, the Lisa, on boot).
+    // The state's initial 'live' mirrors the core's paced default, which
+    // showed Real on Home although every machine then started in Faster.
     if (urlMode) await applySchedulerMode(urlMode);
+    else await applySchedulerMode(defaultSchedulerMode(false));
 
     // The machine the URL names wins over the one this browser saved: the
     // saved checkpoint is left as it is, unoffered.

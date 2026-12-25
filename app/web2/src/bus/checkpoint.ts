@@ -22,6 +22,7 @@ import {
 } from '@/state/checkpointPrompt.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { compactLocalStamp } from '@/lib/time';
+import type { DebugPointCounts } from '@/lib/checkpointMeta';
 
 export function isResumePending(): boolean {
   return checkpointPrompt.shown;
@@ -63,6 +64,21 @@ export async function maybeOfferBackgroundCheckpoint(): Promise<boolean> {
     'info',
   );
   return true;
+}
+
+// How many breakpoints, watchpoints and logpoints the running machine has
+// (none without a machine): a checkpoint load replaces the machine, and its
+// debug points go with it.
+export async function debugPointCounts(): Promise<DebugPointCounts> {
+  const count = async (path: string) => {
+    const n = await gsEval(path);
+    return typeof n === 'number' ? n : 0;
+  };
+  return {
+    breakpoints: await count('machine.debug.breakpoints.count'),
+    watchpoints: await count('machine.debug.watchpoints.count'),
+    logpoints: await count('machine.debug.logpoints.count'),
+  };
 }
 
 // --- Save State (the toolbar's download) ---------------------------------
@@ -124,6 +140,11 @@ export async function saveLabelledCheckpoint(
 // Load the checkpoint in `dir`: true, or the core's reason.  gsEval never
 // rejects: a transport failure is an {error} result too.
 export async function loadCheckpointFrom(dir: string): Promise<true | string> {
-  const ok = await gsEval('checkpoint.load', [`${dir}/state.checkpoint`]);
+  return loadCheckpointFile(`${dir}/state.checkpoint`);
+}
+
+// Load the checkpoint file `file`: true, or the core's reason.
+export async function loadCheckpointFile(file: string): Promise<true | string> {
+  const ok = await gsEval('checkpoint.load', [file]);
   return ok === true ? true : gsErrorText(ok);
 }

@@ -42,14 +42,32 @@ describe('MockOpfs', () => {
 describe('scanImages/scanRoms hide AppleDouble sidecars', () => {
   class FakeListOpfs extends BrowserOpfs {
     entries: string[] = [];
+    dirs: string[] = [];
     async list(dir: string): Promise<OpfsEntry[]> {
-      return this.entries.map((name) => ({
-        name,
-        path: `${dir}/${name}`,
-        kind: 'file' as const,
-      }));
+      return [
+        ...this.entries.map((name) => ({
+          name,
+          path: `${dir}/${name}`,
+          kind: 'file' as const,
+        })),
+        ...this.dirs.map((name) => ({
+          name,
+          path: `${dir}/${name}`,
+          kind: 'directory' as const,
+        })),
+      ];
     }
   }
+
+  // An Unpack inside /opfs/images/hd leaves "<base>_unpacked/" there (E4-06):
+  // a folder is no image, and was listed with Mount / Save / Compact.
+  it('excludes folders from an image category', async () => {
+    const be = new FakeListOpfs();
+    be.entries = ['hd1.img'];
+    be.dirs = ['hd1_unpacked'];
+    const names = (await be.scanImages('hd')).map((e) => e.name);
+    expect(names).toEqual(['hd1.img']);
+  });
 
   it('excludes "._<name>" from an image category', async () => {
     const be = new FakeListOpfs();

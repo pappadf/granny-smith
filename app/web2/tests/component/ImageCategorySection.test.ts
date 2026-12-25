@@ -182,10 +182,58 @@ describe('ImageCategorySection — eject of a floppy in use', () => {
     }
   });
 
+  // E4-10 #16: the question spoke of the Mac and ⌘E on a Lisa.
+  it('on a Lisa, speaks of the Lisa, not the Mac and ⌘E', async () => {
+    machine.status = 'running';
+    machine.mmuKind = 'lisa_segment';
+    try {
+      await eject();
+      await waitFor(() => expect(dialogs.current?.kind).toBe('confirm'));
+      const q = dialogs.current as { message: string; resolve: (ok: boolean) => void };
+      expect(q.message).toMatch(/The Lisa may be using/);
+      expect(q.message).not.toMatch(/Mac|⌘E/);
+      dialogs.current = null;
+      q.resolve(false);
+    } finally {
+      machine.status = 'no-machine';
+      machine.mmuKind = 'none';
+    }
+  });
+
   it('ejects without asking when no machine is running', async () => {
     machine.status = 'no-machine';
     await eject();
     await waitFor(() => expect(ejectMedia).toHaveBeenCalledWith(where));
     expect(dialogs.current).toBeNull();
+  });
+});
+
+// E4-10 #17: a medium a drive holds from outside the store (a floppy or CD
+// inserted from an archive in /opfs/upload) is listed, to be ejected here.
+describe('ImageCategorySection — media from outside the store', () => {
+  it('lists what a drive holds from elsewhere, with Eject only', async () => {
+    images.mounted = {
+      '/opfs/upload/Games.sit/Lode Runner.dsk': {
+        kind: 'fd',
+        bay: 'machine.floppy.drive[0]',
+        drive: 0,
+      },
+    };
+    const items = await menuFor('Lode Runner.dsk');
+    expect(labelsOf(items)).toEqual(['Eject']);
+    expect(document.body.textContent).toContain('in Games.sit');
+  });
+});
+
+// E4-10 #12: the core's refusal names the bay and a SCSI command.
+describe('ejectRefusalText', () => {
+  it('says a locked disc in words', async () => {
+    const { ejectRefusalText } = await vi.importActual<typeof import('@/bus/media')>('@/bus/media');
+    expect(
+      ejectRefusalText('device[3].eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)'),
+    ).toBe('the Mac is using this disc. Eject it in the Mac (drag it to the Trash or press ⌘E)');
+    expect(ejectRefusalText('machine.scsi.bus.device[3].eject: no medium present')).toBe(
+      'no medium present',
+    );
   });
 });

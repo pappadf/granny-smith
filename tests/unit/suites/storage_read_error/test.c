@@ -32,6 +32,10 @@
 #include <string.h>
 #include <unistd.h>
 
+// A 5380 DMA send that waits out the target's settle charges memory_io_penalty;
+// cpi_x256 == 0 makes it a no-op.
+sprint_io_t g_sprint_io;
+
 // ---- Link stubs: scsi.c's shell-facing helpers reach the wider emulator ----
 
 config_t *system_config(void) {
