@@ -309,14 +309,12 @@ struct object *machine_build_child(config_t *cfg, struct object *parent, const c
     if (!s_failed && cfg->n_built > before && cfg->built[before].state)
         node = cfg->built[before].node;
     else if (cfg->n_built > before) {
-        // Nothing half-built stays: what was made goes, as an eject takes it
-        for (int i = cfg->n_built - 1; i >= before; i--) {
-            struct machine_built *b = &cfg->built[i];
-            if (b->ops && b->ops->destroy && b->state)
-                b->ops->destroy(b->state, cfg);
-            else
-                object_delete(b->node);
-        }
+        if (!s_failed)
+            s_failed = "its class constructs no state";
+        // Nothing half-built stays: what was made goes, as an eject takes
+        // it -- the same teardown as machine_destroy_child's
+        for (int i = cfg->n_built - 1; i >= before; i--)
+            machine_destroy_child(cfg, cfg->built[i].node);
         cfg->n_built = before;
     }
     if (s_failed)
@@ -352,6 +350,47 @@ static const event_decl_t *class_event_decl(const class_desc_t *cls, const char 
     return NULL;
 }
 
+// A growable table of (path, class): the objects a dry run lists, looked up
+// by path.
+struct path_table {
+    char (*paths)[BUILD_PATH_MAX];
+    const class_desc_t **classes;
+    int n, cap;
+};
+
+// Add one; false when it does not fit (out of memory).
+static bool path_table_add(struct path_table *t, const char *path, const class_desc_t *cls) {
+    if (t->n == t->cap) {
+        int cap = t->cap ? t->cap * 2 : 256;
+        char(*p)[BUILD_PATH_MAX] = realloc(t->paths, (size_t)cap * sizeof *p);
+        if (p)
+            t->paths = p;
+        const class_desc_t **c = realloc(t->classes, (size_t)cap * sizeof *c);
+        if (c)
+            t->classes = c;
+        if (!p || !c)
+            return false;
+        t->cap = cap;
+    }
+    t->classes[t->n] = cls;
+    snprintf(t->paths[t->n++], BUILD_PATH_MAX, "%s", path);
+    return true;
+}
+
+// The entry for `path`: its index, or -1.
+static int path_table_find(const struct path_table *t, const char *path) {
+    for (int k = 0; k < t->n; k++)
+        if (strcmp(t->paths[k], path) == 0)
+            return k;
+    return -1;
+}
+
+static void path_table_free(struct path_table *t) {
+    free(t->paths);
+    free(t->classes);
+    *t = (struct path_table){0};
+}
+
 #ifndef GS_FAST
 // The debug consistency pass: the dry run lists exactly the objects the
 // build made -- the same count, in the same order, each with the same class
@@ -385,29 +424,10 @@ static void consistency_one(void *ud, const char *path, const class_desc_t *cls,
 }
 // Every object the dry run lists, made ones included, with its class: what
 // a restore's validation finds an event's source by.
-struct described_classes {
-    char (*paths)[BUILD_PATH_MAX];
-    const class_desc_t **classes;
-    int n, cap;
-};
 static void described_class_one(void *ud, const char *path, const class_desc_t *cls, const object_build_ops_t *ops,
                                 const object_life_t *life, const void *params, bool made) {
     (void)ops, (void)life, (void)params, (void)made;
-    struct described_classes *d = ud;
-    if (d->n == d->cap) {
-        int cap = d->cap ? d->cap * 2 : 256;
-        char(*p)[BUILD_PATH_MAX] = realloc(d->paths, (size_t)cap * sizeof *p);
-        if (p)
-            d->paths = p;
-        const class_desc_t **c = realloc(d->classes, (size_t)cap * sizeof *c);
-        if (c)
-            d->classes = c;
-        if (!p || !c)
-            return;
-        d->cap = cap;
-    }
-    d->classes[d->n] = cls;
-    snprintf(d->paths[d->n++], BUILD_PATH_MAX, "%s", path);
+    path_table_add(ud, path, cls);
 }
 
 // Every event type the build registered is one its source's class declares,
@@ -415,7 +435,7 @@ static void described_class_one(void *ud, const char *path, const class_desc_t *
 // lists: a saved event a restore's validation could not check (no table, an
 // undeclared name) is caught here, on every build.
 static void consistency_events(config_t *cfg, const object_build_ops_t *family, const void *params) {
-    struct described_classes d = {0};
+    struct path_table d = {0};
     machine_describe(family, params, cfg->desc, described_class_one, &d);
     for (int i = 0; i < scheduler_event_type_count(cfg->scheduler); i++) {
         sched_event_t ev = scheduler_event_type_at(cfg->scheduler, i);
@@ -426,10 +446,8 @@ static void consistency_events(config_t *cfg, const object_build_ops_t *family, 
                        name);
             continue;
         }
-        const class_desc_t *cls = NULL;
-        for (int k = 0; k < d.n && !cls; k++)
-            if (strcmp(d.paths[k], path) == 0)
-                cls = d.classes[k];
+        int at = path_table_find(&d, path);
+        const class_desc_t *cls = at >= 0 ? d.classes[at] : NULL;
         const event_decl_t *decl = class_event_decl(cls, name);
         // An unsaved type's source may be an object the machine makes for
         // itself (the AppleTalk peer): no checkpoint names it
@@ -442,8 +460,7 @@ static void consistency_events(config_t *cfg, const object_build_ops_t *family, 
                    "build: the event '%s.%s' is registered %s, its class's table says %s", path, name,
                    scheduler_event_type_saved(ev) ? "saved" : "unsaved", decl && decl->saved ? "saved" : "unsaved");
     }
-    free(d.paths);
-    free(d.classes);
+    path_table_free(&d);
 }
 
 static void consistency_pass(config_t *cfg, const object_build_ops_t *family, const void *params) {
@@ -608,12 +625,7 @@ struct object *machine_built_node(config_t *cfg, struct object *parent, const ch
 }
 
 void *machine_built_child(config_t *cfg, struct object *parent, const char *name) {
-    for (int i = 0; parent && i < cfg->n_built; i++) {
-        struct object *o = cfg->built[i].node;
-        if (o && (object_parent(o) == parent || cfg->built[i].emitter == parent) && strcmp(object_name(o), name) == 0)
-            return cfg->built[i].state;
-    }
-    return NULL;
+    return machine_built_state(cfg, machine_built_node(cfg, parent, name));
 }
 
 void machine_build_destroy(config_t *cfg) {
@@ -674,28 +686,12 @@ struct validate {
     int n_invariants;
     // Every object the description makes, by path: what the index may name;
     // and its class (what the events its queue holds are checked against)
-    char (*paths)[BUILD_PATH_MAX];
-    const class_desc_t **classes;
-    int n_paths, cap_paths;
+    struct path_table paths;
 };
 
 static void validate_note_path(struct validate *v, const char *path, const class_desc_t *cls) {
-    if (v->n_paths == v->cap_paths) {
-        int cap = v->cap_paths ? v->cap_paths * 2 : 256;
-        char(*p)[BUILD_PATH_MAX] = realloc(v->paths, (size_t)cap * sizeof *p);
-        if (p)
-            v->paths = p;
-        const class_desc_t **c = realloc(v->classes, (size_t)cap * sizeof *c);
-        if (c)
-            v->classes = c;
-        if (!p || !c) {
-            v->ok = false;
-            return;
-        }
-        v->cap_paths = cap;
-    }
-    v->classes[v->n_paths] = cls;
-    snprintf(v->paths[v->n_paths++], BUILD_PATH_MAX, "%s", path);
+    if (!path_table_add(&v->paths, path, cls))
+        v->ok = false;
 }
 
 // The pending events the scheduler's check found ("event:<name>" facts, by
@@ -709,10 +705,8 @@ static void validate_events(struct validate *v) {
             continue;
         name += 6;
         const char *src = check_fact_path_at(v->facts, i);
-        const class_desc_t *cls = NULL;
-        for (int k = 0; k < v->n_paths && !cls; k++)
-            if (strcmp(v->paths[k], src) == 0)
-                cls = v->classes[k];
+        int at = path_table_find(&v->paths, src);
+        const class_desc_t *cls = at >= 0 ? v->paths.classes[at] : NULL;
         const event_decl_t *d = class_event_decl(cls, name);
         if (!d || !d->saved) {
             LOG(0, "Error: the checkpoint holds a pending '%s.%s' event, %s", src, name,
@@ -742,8 +736,16 @@ static void validate_one(void *ud, const char *path, const class_desc_t *cls, co
         bool seen = false;
         for (int i = 0; i < v->n_invariants && !seen; i++)
             seen = v->invariants[i] == inv;
-        if (!seen && v->n_invariants < VALIDATE_INVARIANTS_MAX)
-            v->invariants[v->n_invariants++] = inv;
+        if (seen)
+            continue;
+        if (v->n_invariants >= VALIDATE_INVARIANTS_MAX) {
+            // An invariant left out would not be checked: fail instead
+            LOG(0, "Error: more than %d cross-block invariants; the validation cannot check them all",
+                VALIDATE_INVARIANTS_MAX);
+            v->ok = false;
+            break;
+        }
+        v->invariants[v->n_invariants++] = inv;
     }
     // An object whose block depends on what it holds (a writable medium's
     // image) is checked when the file has its block; one a construct makes
@@ -779,10 +781,7 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
     // machine, or a damaged one
     for (uint32_t i = 0; i < checkpoint_part_count(cp); i++) {
         const char *part = checkpoint_part_name(cp, i);
-        bool known = false;
-        for (int k = 0; k < v.n_paths && !known; k++)
-            known = strcmp(v.paths[k], part) == 0;
-        if (!known) {
+        if (path_table_find(&v.paths, part) < 0) {
             LOG(0, "Error: the checkpoint's block '%s' belongs to no object of the machine it describes", part);
             v.ok = false;
         }
@@ -799,8 +798,7 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
         }
     }
     check_facts_free(v.facts);
-    free(v.paths);
-    free(v.classes);
+    path_table_free(&v.paths);
     return v.ok && !checkpoint_has_error(cp);
 }
 

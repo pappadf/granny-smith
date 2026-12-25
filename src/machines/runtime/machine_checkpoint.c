@@ -442,7 +442,12 @@ struct object *machine_indexed_node(config_t *cfg, struct object *parent, const 
         if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
             return o;
     }
-    GS_ASSERTF(cfg->n_indexed < (int)(sizeof cfg->indexed / sizeof cfg->indexed[0]), "too many indexed nodes");
+    if (cfg->n_indexed >= (int)(sizeof cfg->indexed / sizeof cfg->indexed[0])) {
+        // A fixed table (system_internal.h): one more indexed node fails the
+        // build rather than writing past it
+        machine_build_fail("too many indexed nodes");
+        return NULL;
+    }
     struct machine_indexed *x = &cfg->indexed[cfg->n_indexed++];
     x->node = object_new(&machine_indexed_class, x, name);
     if (x->node) {
@@ -456,8 +461,12 @@ struct object *machine_indexed_node(config_t *cfg, struct object *parent, const 
 void machine_indexed_put(config_t *cfg, struct object *parent, const char *name, int index, struct object *node) {
     struct object *coll = machine_indexed_node(cfg, parent, name);
     struct machine_indexed *x = coll ? object_data(coll) : NULL;
-    if (!x || !node || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
+    if (!x || !node)
         return;
+    if (index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0])) {
+        machine_build_fail("an indexed entry's index is out of range");
+        return;
+    }
     if (object_parent(node))
         object_detach(node);
     object_set_owned_elsewhere(node); // its maker still deletes it
