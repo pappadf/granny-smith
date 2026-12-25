@@ -436,7 +436,7 @@ void lisa_fdc_eject(lisa_fdc_t *fdc) {
     // Closed now, as every drive's ejected disk is; one with writes is listed
     // as ejected, so inserting the same file again continues where it left
     // off (the boot diskette's overmount stamp survives).
-    ejected_release(system_config(), disk);
+    ejected_release(system_running(), disk);
     fdc_update_disktype(fdc);
     fdc->ram[FDC_DRVSTAT] = 0; // no media → no pending drive events
 }

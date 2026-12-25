@@ -35,7 +35,6 @@
 
 #include "checkpoint.h"
 #include "config_space.h"
-#include "dma_mem.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "memory.h"
@@ -82,16 +81,43 @@ static bool lanes_reversed(const sym53c8xx_t *s) {
     return s->dev && s->dev->bus && pci_bus_lane_reverse(s->dev->bus);
 }
 
-// The engine moves through the shared whole-bus mover, NOT pci_dma_read/
-// _write: it is not gated on the command register's Bus Master bit (the
-// QD3D and Rage 128 cards are).  Kept as it was; enabling the gate here
-// wants a boot of every guest that drives this chip first.
 void sym53c8xx_read_block(sym53c8xx_t *s, uint32_t phys, uint8_t *buf, uint32_t len) {
-    dma_mem_bus_read_block(s->cfg ? s->cfg->memory_map : NULL, lanes_reversed(s), phys, buf, len);
+    config_t *cfg = s->cfg;
+    bool rev = lanes_reversed(s);
+    if (cfg && cfg->memory_map && phys < memory_ram_size(cfg->memory_map) &&
+        len <= memory_ram_size(cfg->memory_map) - phys) {
+        const uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+        if (!rev)
+            memcpy(buf, ram + phys, len);
+        else
+            for (uint32_t i = 0; i < len; i++)
+                buf[i] = ram[(phys + i) ^ 7u];
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        buf[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
 }
 
 void sym53c8xx_write_block(sym53c8xx_t *s, uint32_t phys, const uint8_t *buf, uint32_t len) {
-    dma_mem_bus_write_block(s->cfg ? s->cfg->memory_map : NULL, lanes_reversed(s), phys, buf, len);
+    config_t *cfg = s->cfg;
+    bool rev = lanes_reversed(s);
+    if (cfg && cfg->memory_map && phys < memory_ram_size(cfg->memory_map) &&
+        len <= memory_ram_size(cfg->memory_map) - phys) {
+        uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+        if (!rev) {
+            memory_host_written(ram + phys, len); // bus-master DMA over cached code
+            memcpy(ram + phys, buf, len);
+        } else {
+            // Reversed lanes keep each byte within its aligned doubleword.
+            uint32_t lo = phys & ~7u;
+            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
+            for (uint32_t i = 0; i < len; i++)
+                ram[(phys + i) ^ 7u] = buf[i];
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
 }
 
 // ============================================================

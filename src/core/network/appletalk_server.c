@@ -2620,7 +2620,7 @@ static uint32_t afp_read_only_gate(const afp_ctx_t *ctx, uint8_t opcode, const u
 
 // Names the opcodes for the call events: the command table's, without "FP"
 __attribute__((constructor)) static void afp_name_commands(void) {
-    for (size_t i = 0; i < (int)GS_ARRAY_LEN(k_afp_command_handlers); i++) {
+    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
         const char *n = k_afp_command_handlers[i].name;
         s_afp_cmds[k_afp_command_handlers[i].opcode] = strncmp(n, "FP", 2) == 0 ? n + 2 : n;
     }
@@ -2630,7 +2630,7 @@ __attribute__((constructor)) static void afp_name_commands(void) {
 }
 
 static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
-    for (size_t i = 0; i < (int)GS_ARRAY_LEN(k_afp_command_handlers); i++)
+    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++)
         if (k_afp_command_handlers[i].opcode == opcode)
             return &k_afp_command_handlers[i];
     return NULL;
@@ -2638,7 +2638,7 @@ static const afp_command_handler_t *afp_find_handler(uint8_t opcode) {
 
 int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_count) {
     int seen = 0;
-    for (size_t i = 0; i < (int)GS_ARRAY_LEN(k_afp_command_handlers); i++) {
+    for (size_t i = 0; i < ARRAY_LEN(k_afp_command_handlers); i++) {
         uint64_t n = afp_ok_count(k_afp_command_handlers[i].opcode);
         if (!n || seen++ != index)
             continue;

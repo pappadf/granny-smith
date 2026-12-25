@@ -19,7 +19,6 @@
 //     the state is made.
 
 #include "gs_lua.h"
-#include "platform.h" // host_time_ms
 
 #include "alias.h"
 #include "object.h"
@@ -1175,6 +1174,12 @@ static void raise_interrupt(lua_State *L) {
     lua_error(L);
 }
 
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
 // The count hook: unwind when the script was interrupted or its job
 // cancelled; hand the emulator thread back to the drain when the task's
 // time slice is spent.
@@ -1186,7 +1191,7 @@ static void count_hook(lua_State *L, lua_Debug *ar) {
         raise_interrupt(L);
         return;
     }
-    if (L == g_task_co && lua_isyieldable(L) && host_time_ms() - g_slice_t0 >= SLICE_MS)
+    if (L == g_task_co && lua_isyieldable(L) && now_ms() - g_slice_t0 >= SLICE_MS)
         lua_yield(L, 0);
 }
 
@@ -1750,7 +1755,7 @@ bool job_glue_task_step(job_task_t *t, int *rc) {
     lua_State *co = t->co;
     lua_State *prev = g_task_co;
     g_task_co = co;
-    g_slice_t0 = host_time_ms();
+    g_slice_t0 = now_ms();
     int nres = 0;
     int nargs = lua_status(co) == LUA_OK ? 1 : 0; // the first resume passes the source
     int st = lua_resume(co, NULL, nargs, &nres);

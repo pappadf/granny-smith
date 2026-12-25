@@ -5,7 +5,6 @@
 // MacRoman -> UTF-8 transcoder. See macroman.h.
 
 #include "macroman.h"
-#include "common.h" // RD_BE16
 
 #include <errno.h>
 #include <string.h>
@@ -314,53 +313,4 @@ bool mac_name_eq(const char *a, const char *b) {
         if (!ca)
             return true;
     }
-}
-
-// Decode `units` UTF-16 big-endian code units to UTF-8 in `dst` (always
-// NUL-terminated when dstcap > 0).  Handles surrogate pairs; on a lone
-// surrogate emits the replacement character.  Output is truncated rather
-// than overflowed.
-void utf16be_to_utf8(const uint8_t *src, size_t units, char *dst, size_t dstcap) {
-    size_t o = 0;
-    if (dstcap == 0)
-        return;
-    for (size_t i = 0; i < units; i++) {
-        uint32_t c = RD_BE16(src + i * 2);
-        if (c >= 0xD800 && c <= 0xDBFF) {
-            // High surrogate: combine with the following low surrogate.
-            uint32_t lo = (i + 1 < units) ? RD_BE16(src + (i + 1) * 2) : 0;
-            if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
-                i++;
-            } else {
-                c = 0xFFFD; // unpaired surrogate
-            }
-        } else if (c >= 0xDC00 && c <= 0xDFFF) {
-            c = 0xFFFD; // stray low surrogate
-        }
-        if (c < 0x80) {
-            if (o + 1 >= dstcap)
-                break;
-            dst[o++] = (char)c;
-        } else if (c < 0x800) {
-            if (o + 2 >= dstcap)
-                break;
-            dst[o++] = (char)(0xC0 | (c >> 6));
-            dst[o++] = (char)(0x80 | (c & 0x3F));
-        } else if (c < 0x10000) {
-            if (o + 3 >= dstcap)
-                break;
-            dst[o++] = (char)(0xE0 | (c >> 12));
-            dst[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
-            dst[o++] = (char)(0x80 | (c & 0x3F));
-        } else {
-            if (o + 4 >= dstcap)
-                break;
-            dst[o++] = (char)(0xF0 | (c >> 18));
-            dst[o++] = (char)(0x80 | ((c >> 12) & 0x3F));
-            dst[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
-            dst[o++] = (char)(0x80 | (c & 0x3F));
-        }
-    }
-    dst[o] = '\0';
 }

@@ -665,7 +665,7 @@ static bool lp_record_on(logpoint_t *lp) {
 // The function's return address at a pc logpoint's hit: on 68K the long at
 // (A7) on entry, on PowerPC the link register
 static uint32_t lp_return_address(void) {
-    config_t *running = system_config();
+    config_t *running = system_running();
     if (running && running->ppc)
         return ppc_get_lr(running->ppc);
     if (running && running->cpu)
@@ -1501,7 +1501,7 @@ static int delete_all_breakpoints(debug_t *debug) {
 // The ACTIVE machine's trace: a log line goes there whichever machine wrote
 // it, including one being built alongside it.
 int debug_trace_is_active(void) {
-    config_t *cfg = system_config();
+    config_t *cfg = system_running();
     debug_t *debug = cfg ? cfg->debugger : NULL;
     return debug && debug->trace_entries != NULL;
 }
@@ -3828,7 +3828,7 @@ bool debug_mac_os_running(void) {
     // 0 is no ROMBase: at reset the ROM overlay answers at address 0
     if (base == 0 || memory_debug_read_uint32(base) != sum)
         return false;
-    config_t *m = system_config();
+    config_t *m = system_running();
     if (m && m->ppc)
         return true;
     // 24-bit pointers may carry flags in their high byte
@@ -4113,7 +4113,7 @@ LOG_EVENT_EX(frame_ev, screen, 3, "frame", LOG_INSTANT, (.doc = "A frame-unit ra
              F_U64(n))
 
 void screen_frame_done(void) {
-    config_t *cfg = system_config();
+    config_t *cfg = system_running();
     screen_t *sc = cfg ? cfg->screen : NULL;
     if (!sc)
         return;

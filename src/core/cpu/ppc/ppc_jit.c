@@ -108,17 +108,6 @@ static uint16_t jit_classify(uint32_t iw, uint32_t ipc, uint32_t page_lo, pd_ent
 static uint8_t *g_buf;
 static uint32_t g_len, g_cap;
 
-// realloc, or abort with a message (as put() does): the JIT's tables are
-// small, and a NULL here would be written through on the next line.
-static void *jit_realloc(void *p, size_t bytes) {
-    void *q = realloc(p, bytes);
-    if (!q && bytes) {
-        fprintf(stderr, "ppcjit: out of memory\n");
-        abort();
-    }
-    return q;
-}
-
 static void put(uint8_t b) {
     if (g_len == g_cap) {
         g_cap = g_cap ? g_cap * 2 : (256u << 10);
@@ -3312,12 +3301,12 @@ static uint32_t translate(void) {
     uint32_t words = U.n * JIT_PAGE_INSNS;
     if (words > g_ents_cap) {
         g_ents_cap = words;
-        g_ents = jit_realloc(g_ents, words * sizeof *g_ents);
-        g_ids = jit_realloc(g_ids, words * sizeof *g_ids);
+        g_ents = realloc(g_ents, words * sizeof *g_ents);
+        g_ids = realloc(g_ids, words * sizeof *g_ids);
     }
     if (words + 1 > g_blocks_cap) {
         g_blocks_cap = words + 1;
-        g_blocks = jit_realloc(g_blocks, g_blocks_cap * sizeof *g_blocks);
+        g_blocks = realloc(g_blocks, g_blocks_cap * sizeof *g_blocks);
     }
     uint32_t nb = 0;
     g_nsegs = 0;
@@ -3364,7 +3353,7 @@ static uint32_t translate(void) {
                 pg->cov[j] = (uint16_t)nb;
             if (g_nsegs + JIT_INL_SEGS + 1 > g_segs_cap) {
                 g_segs_cap = g_segs_cap ? 2 * g_segs_cap : 4096;
-                g_segs = jit_realloc(g_segs, g_segs_cap * sizeof *g_segs);
+                g_segs = realloc(g_segs, g_segs_cap * sizeof *g_segs);
             }
             uint32_t seg0 = g_nsegs, nseg = 1;
             g_segs[g_nsegs++] = (jt_seg_t){(uint16_t)k, (uint16_t)i, (uint16_t)n};
@@ -4035,7 +4024,7 @@ static void release_fn(uint32_t fn) {
     jit_release_slot(fn);
     if (g_nfree == g_free_cap) {
         g_free_cap = g_free_cap ? 2 * g_free_cap : 64;
-        g_free_slots = jit_realloc(g_free_slots, g_free_cap * sizeof *g_free_slots);
+        g_free_slots = realloc(g_free_slots, g_free_cap * sizeof *g_free_slots);
     }
     g_free_slots[g_nfree++] = fn;
 }

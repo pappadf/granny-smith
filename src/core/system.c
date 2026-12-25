@@ -282,6 +282,14 @@ config_t *system_config(void) {
     return global_emulator;
 }
 
+config_t *system_running(void) {
+    return system_config();
+}
+
+struct scheduler *system_running_scheduler(void) {
+    return system_scheduler();
+}
+
 // One held image's counters into its kind's sums.
 typedef struct {
     uint64_t *reads, *writes;

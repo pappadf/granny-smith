@@ -14,6 +14,5 @@ STUBS        := assert checkpoint prom machine_object
 EXTRA_SRCS   := ../../../../src/core/peripherals/pci/pci.c \
                 ../../../../src/core/peripherals/card_registry.c \
                 ../../../../src/core/object/value.c \
-                ../../../../src/core/peripherals/pci/config_space.c \
-                ../../../../src/core/peripherals/dma_mem_bus.c
+                ../../../../src/core/peripherals/pci/config_space.c
 include ../../common.mk

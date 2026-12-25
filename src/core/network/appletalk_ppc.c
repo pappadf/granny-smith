@@ -34,6 +34,10 @@
 
 LOG_CLASS(ppc);
 
+#ifndef ARRAY_LEN
+#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#endif
+
 // ============================================================================
 // Constants and Macros
 // ============================================================================
@@ -567,7 +571,7 @@ static void ppc_handle_session_answer(ppc_session_t *s, const uint8_t *msg, int 
             "guest program linking is not enabled on that machine",
             "program linking is switched off on that machine",
         };
-        const char *why = (detail < (int)GS_ARRAY_LEN(REASONS)) ? REASONS[detail] : "the far side rejected the session";
+        const char *why = (detail < ARRAY_LEN(REASONS)) ? REASONS[detail] : "the far side rejected the session";
         g_ppc->stats.sessions_rejected++;
         ppc_session_release(s, why, true);
         return;
@@ -1087,7 +1091,7 @@ static const member_t ppc_port_members[] = {
 static const class_desc_t ppc_port_class = {
     .name = "ppc_port",
     .members = ppc_port_members,
-    .n_members = (int)GS_ARRAY_LEN(ppc_port_members),
+    .n_members = ARRAY_LEN(ppc_port_members),
 };
 
 // --- appletalk.ppc.ports -----------------------------------------------------
@@ -1118,7 +1122,7 @@ static const class_desc_t ppc_ports_class = {
     .name = "ppc_ports",
     .doc = "Program-linking ports found on the network by browse",
     .members = ppc_ports_members,
-    .n_members = (int)GS_ARRAY_LEN(ppc_ports_members),
+    .n_members = ARRAY_LEN(ppc_ports_members),
 };
 
 // --- appletalk.ppc.sessions[i] -----------------------------------------------
@@ -1186,7 +1190,7 @@ static const member_t ppc_session_members[] = {
 static const class_desc_t ppc_session_class = {
     .name = "ppc_session",
     .members = ppc_session_members,
-    .n_members = (int)GS_ARRAY_LEN(ppc_session_members),
+    .n_members = ARRAY_LEN(ppc_session_members),
 };
 
 static struct object *ppc_sessions_get(struct object *self, int index) {
@@ -1220,7 +1224,7 @@ static const member_t ppc_sessions_members[] = {
 static const class_desc_t ppc_sessions_class = {
     .name = "ppc_sessions",
     .members = ppc_sessions_members,
-    .n_members = (int)GS_ARRAY_LEN(ppc_sessions_members),
+    .n_members = ARRAY_LEN(ppc_sessions_members),
 };
 
 // --- appletalk.ppc.stats -----------------------------------------------------
@@ -1243,7 +1247,7 @@ static const member_t ppc_stats_members[] = {
 static const class_desc_t ppc_stats_class = {
     .name = "ppc_stats",
     .members = ppc_stats_members,
-    .n_members = (int)GS_ARRAY_LEN(ppc_stats_members),
+    .n_members = ARRAY_LEN(ppc_stats_members),
 };
 
 // --- appletalk.ppc -----------------------------------------------------------
@@ -1274,7 +1278,7 @@ static const class_desc_t ppc_class = {
     .name = "ppc",
     .doc = "Program-to-program communication: network ports, sessions, statistics",
     .members = ppc_members,
-    .n_members = (int)GS_ARRAY_LEN(ppc_members),
+    .n_members = ARRAY_LEN(ppc_members),
 };
 
 void atalk_ppc_install_objects(struct object *parent) {

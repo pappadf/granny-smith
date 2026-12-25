@@ -193,6 +193,11 @@ const struct cpu_debug_if *system_cpu_debug_if(void);
 // PC decoration) describes while another is being built; constructors use
 // their own cfg.
 config_t *system_config(void);
+// Older names of system_config() and system_scheduler(), kept as calls of
+// them (one implementation each) until the callers outside core move to the
+// bare names.
+config_t *system_running(void);
+struct scheduler *system_running_scheduler(void);
 
 // Per-kind (DRIVE_KIND_*) sums of the attached images' read / write call
 // counters, for the drive-activity lights (storage/drive_activity.h).

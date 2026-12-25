@@ -43,6 +43,10 @@
 #define AFP_MAX_REL_PATH AFP_CAT_MAX_PATH
 #define AFP_LOG_HEX_MAX  64
 
+#ifndef ARRAY_LEN
+#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#endif
+
 // Volume table size.  One entry per share; the object model exposes the live
 // ones as `appletalk.afp.volumes`.
 #define AFP_MAX_VOLUMES ATALK_AFP_MAX_VOLUMES

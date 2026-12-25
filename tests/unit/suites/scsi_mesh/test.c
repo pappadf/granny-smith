@@ -85,6 +85,9 @@ config_t *system_config(void) {
 }
 // An eject closes the image its bay held (ejected_release); this suite
 // has no machine, and its images are its own.
+config_t *system_running(void) {
+    return NULL;
+}
 void ejected_release(config_t *cfg, image_t *image) {
     (void)cfg;
     (void)image;

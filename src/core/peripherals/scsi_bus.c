@@ -2207,7 +2207,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // The bay owns the image: closed now, as the floppy's eject does, so the
     // file is free at once; one with writes is listed as ejected
     // (media_ejected.h).
-    ejected_release(system_config(), img);
+    ejected_release(system_running(), img);
     // Deliberately NOT clearing prevent_removal: S5.2.14 terminates the lock on
     // ALLOW, BUS DEVICE RESET or a reset condition, and never on removal.  It
     // cannot be set here anyway -- the check above returned, and a locked-but-

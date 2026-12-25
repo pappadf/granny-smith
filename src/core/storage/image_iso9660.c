@@ -50,6 +50,34 @@ struct iso_dir_iter {
     const uint8_t *assoc; // the associated-file record just passed, if any
 };
 
+// A run of `n` UCS-2 big-endian code units as UTF-8 (Joliet names).
+static void ucs2_to_utf8(const uint8_t *p, size_t n, char *out, size_t cap) {
+    size_t o = 0;
+    for (size_t u = 0; u < n; u++) {
+        uint32_t c = (uint32_t)p[2 * u] << 8 | p[2 * u + 1];
+        char tmp[3];
+        size_t k;
+        if (c < 0x80) {
+            tmp[0] = (char)c;
+            k = 1;
+        } else if (c < 0x800) {
+            tmp[0] = (char)(0xC0 | c >> 6);
+            tmp[1] = (char)(0x80 | (c & 0x3F));
+            k = 2;
+        } else {
+            tmp[0] = (char)(0xE0 | c >> 12);
+            tmp[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+            tmp[2] = (char)(0x80 | (c & 0x3F));
+            k = 3;
+        }
+        if (o + k >= cap)
+            break;
+        memcpy(out + o, tmp, k);
+        o += k;
+    }
+    out[o] = '\0';
+}
+
 // Names as the VFS shows them: a '/' (legal in a Joliet or Rock Ridge name)
 // becomes ':', as it does for HFS.
 static void slash_to_colon(char *s) {
@@ -105,7 +133,7 @@ static bool record_name(const iso_volume_t *v, const uint8_t *r, size_t rlen, ch
         }
     }
     if (v->joliet) {
-        utf16be_to_utf8(id, idlen / 2, out, cap);
+        ucs2_to_utf8(id, idlen / 2, out, cap);
     } else {
         size_t k = idlen < cap - 1 ? idlen : cap - 1;
         memcpy(out, id, k);

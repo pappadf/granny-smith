@@ -903,7 +903,7 @@ bool floppy_drive_eject(floppy_t *floppy, unsigned drive) {
     // free at once (copy, rename, delete, replace) the way a real disk is out
     // of the drive.  One with writes is listed as ejected, and inserting it
     // again continues its delta (media_ejected.h).
-    ejected_release(system_config(), disk);
+    ejected_release(system_running(), disk);
     floppy_notify_present(floppy, (int)drive, false);
     return true;
 }

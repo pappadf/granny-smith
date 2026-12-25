@@ -25,7 +25,6 @@
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
-#include "dma_mem.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "prom.h"
@@ -1066,20 +1065,57 @@ static bool dma_permitted(const pci_device_t *dev, const char *dir, uint32_t phy
     return true;
 }
 
-// Both directions go through the shared whole-bus mover (dma_mem.h), whose
-// write reports to the code-page tracker.
+// Does [phys, phys+len) lie wholly inside the machine's RAM?
+static bool dma_in_ram(const config_t *cfg, uint32_t phys, uint32_t len) {
+    return cfg->memory_map && phys < memory_ram_size(cfg->memory_map) && len <= memory_ram_size(cfg->memory_map) - phys;
+}
+
 uint32_t pci_dma_read(pci_device_t *dev, uint32_t phys, void *buf, uint32_t len) {
+    uint8_t *out = (uint8_t *)buf;
     if (!dma_permitted(dev, "read", phys, len)) {
-        memset(buf, 0xFF, len); // nothing drove the bus: all-ones
+        memset(out, 0xFF, len); // nothing drove the bus: all-ones
         return 0;
     }
-    dma_mem_bus_read_block(dev->bus->cfg->memory_map, pci_bus_lane_reverse(dev->bus), phys, (uint8_t *)buf, len);
+    config_t *cfg = dev->bus->cfg;
+    bool rev = pci_bus_lane_reverse(dev->bus);
+    if (dma_in_ram(cfg, phys, len)) {
+        const uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+        if (!rev)
+            memcpy(out, ram + phys, len);
+        else
+            // The XOR never leaves the aligned 8-byte group, so a block
+            // inside RAM stays inside RAM.
+            for (uint32_t i = 0; i < len; i++)
+                out[i] = ram[(phys + i) ^ 7u];
+        return len;
+    }
+    // Device space or a range straddling the end of RAM: the slow path.
+    for (uint32_t i = 0; i < len; i++)
+        out[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
     return len;
 }
 
 uint32_t pci_dma_write(pci_device_t *dev, uint32_t phys, const void *buf, uint32_t len) {
+    const uint8_t *in = (const uint8_t *)buf;
     if (!dma_permitted(dev, "write", phys, len))
         return 0;
-    dma_mem_bus_write_block(dev->bus->cfg->memory_map, pci_bus_lane_reverse(dev->bus), phys, (const uint8_t *)buf, len);
+    config_t *cfg = dev->bus->cfg;
+    bool rev = pci_bus_lane_reverse(dev->bus);
+    if (dma_in_ram(cfg, phys, len)) {
+        uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+        if (!rev)
+            memcpy(ram + phys, in, len);
+        else
+            for (uint32_t i = 0; i < len; i++)
+                ram[(phys + i) ^ 7u] = in[i];
+        return len;
+    }
+    // Device space or a range straddling the end of RAM: byte writes.
+    if (!rev) {
+        memory_write_bytes_slow(phys, in, len);
+        return len;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow((phys + i) ^ 7u, in[i]);
     return len;
 }

@@ -362,7 +362,7 @@ const char *atalk_afp_get_message(void) {
 
 const char *const *atalk_afp_versions(int *count) {
     if (count)
-        *count = (int)GS_ARRAY_LEN(k_afp_versions);
+        *count = ARRAY_LEN(k_afp_versions);
     return k_afp_versions;
 }
 
@@ -655,9 +655,9 @@ int atalk_build_status_block(const char *server_name, const char *machine_type, 
     *out_buf = NULL;
     *out_len = 0;
 
-    const size_t versions_count = (int)GS_ARRAY_LEN(k_afp_versions);
+    const size_t versions_count = ARRAY_LEN(k_afp_versions);
     static const char *const kUams[] = {"No User Authent"};
-    const size_t uams_count = (int)GS_ARRAY_LEN(kUams);
+    const size_t uams_count = ARRAY_LEN(kUams);
 
     // First, compute total size by simulating layout
     size_t pos = 10; // after the 2-byte offsets (0,2,4,6) + 2-byte Flags (8)

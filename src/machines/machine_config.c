@@ -577,7 +577,7 @@ void machine_bay_label(const char *bay, char *label, size_t label_len, char *pos
         label[0] = '\0';
     if (position_len)
         position[0] = '\0';
-    config_t *cfg = system_config();
+    config_t *cfg = system_running();
     const hw_profile_t *p = cfg ? cfg->machine : NULL;
     if (!p || !bay)
         return;
@@ -605,7 +605,7 @@ void machine_bay_label(const char *bay, char *label, size_t label_len, char *pos
 }
 
 unsigned machine_bay_type(const char *bay) {
-    config_t *cfg = system_config();
+    config_t *cfg = system_running();
     return cfg && bay ? machine_desc_bay_type(cfg->desc, bay) : 0;
 }
 

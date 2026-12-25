@@ -38,6 +38,10 @@
 
 LOG_CLASS(aevt);
 
+#ifndef ARRAY_LEN
+#define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#endif
+
 // ============================================================================
 // Constants and Macros
 // ============================================================================
@@ -725,7 +729,7 @@ static const member_t aevt_event_members[] = {
 static const class_desc_t aevt_event_class = {
     .name = "aevt_event",
     .members = aevt_event_members,
-    .n_members = (int)GS_ARRAY_LEN(aevt_event_members),
+    .n_members = ARRAY_LEN(aevt_event_members),
 };
 
 // --- appletalk.aevt.events ---------------------------------------------------
@@ -759,7 +763,7 @@ static const class_desc_t aevt_events_class = {
     .name = "aevt_events",
     .doc = "Apple events sent from the host, by index or by tag",
     .members = aevt_events_members,
-    .n_members = (int)GS_ARRAY_LEN(aevt_events_members),
+    .n_members = ARRAY_LEN(aevt_events_members),
 };
 
 // --- appletalk.aevt.inbox[i] -------------------------------------------------
@@ -824,7 +828,7 @@ static const member_t aevt_inbox_entry_members[] = {
 static const class_desc_t aevt_inbox_entry_class = {
     .name = "aevt_inbox_entry",
     .members = aevt_inbox_entry_members,
-    .n_members = (int)GS_ARRAY_LEN(aevt_inbox_entry_members),
+    .n_members = ARRAY_LEN(aevt_inbox_entry_members),
 };
 
 static struct object *aevt_inbox_get(struct object *self, int index) {
@@ -859,7 +863,7 @@ static const class_desc_t aevt_inbox_class = {
     .name = "aevt_inbox",
     .doc = "Apple events the guest sent to the host",
     .members = aevt_inbox_members,
-    .n_members = (int)GS_ARRAY_LEN(aevt_inbox_members),
+    .n_members = ARRAY_LEN(aevt_inbox_members),
 };
 
 // --- appletalk.aevt.stats ----------------------------------------------------
@@ -884,7 +888,7 @@ static const member_t aevt_stats_members[] = {
 static const class_desc_t aevt_stats_class = {
     .name = "aevt_stats",
     .members = aevt_stats_members,
-    .n_members = (int)GS_ARRAY_LEN(aevt_stats_members),
+    .n_members = ARRAY_LEN(aevt_stats_members),
 };
 
 // --- appletalk.aevt ----------------------------------------------------------
@@ -1110,7 +1114,7 @@ static const member_t aevt_members[] = {
      .name = "send",
      .doc = "Send an Apple event to a guest application; returns the event object, does not wait",
      .method = {.args = aevt_send_args,
-                .nargs = (int)GS_ARRAY_LEN(aevt_send_args),
+                .nargs = ARRAY_LEN(aevt_send_args),
                 .result = VK_OBJECT,
                 .fn = aevt_method_send,
                 .ui_flags = MM_MUTATE}},
@@ -1119,7 +1123,7 @@ static const member_t aevt_members[] = {
      .flags = M_CAT_ADVANCED,
      .doc = "Send a pre-flattened event stream verbatim (golden and fuzz path)",
      .method = {.args = aevt_send_raw_args,
-                .nargs = (int)GS_ARRAY_LEN(aevt_send_raw_args),
+                .nargs = ARRAY_LEN(aevt_send_raw_args),
                 .result = VK_OBJECT,
                 .fn = aevt_method_send_raw,
                 .ui_flags = MM_MUTATE}},
@@ -1129,7 +1133,7 @@ static const class_desc_t aevt_class = {
     .name = "aevt",
     .doc = "Apple events over AppleTalk: send to guest ports, receive replies and events",
     .members = aevt_members,
-    .n_members = (int)GS_ARRAY_LEN(aevt_members),
+    .n_members = ARRAY_LEN(aevt_members),
 };
 
 void atalk_aevt_install_objects(struct object *parent) {
