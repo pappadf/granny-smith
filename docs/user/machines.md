@@ -121,9 +121,7 @@ would.
 | Macintosh LC II (Performa 400–430) | `lcii` | 10 MB; 4, 6, 8, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 
 All have SCSI with a hard disk at ID 0 and a CD-ROM drive at ID 3 by
-default. Cards you can add: **Macintosh Display Card 8•24**, **Macintosh
-Display Card 24AC**, **Macintosh Display Card 8•24 GC** and **Macintosh
-II Video Card**.
+default. The NuBus cards you can add are listed in §8.
 
 **Addressing.** These machines start in 24-bit mode (as System 6 needs).
 Mac OS 7.6 and later need 32-bit: choose **32-bit** under **Addressing**
@@ -163,8 +161,8 @@ disk without that enabler stops with "This startup disk will not work on
 this Macintosh model". System 7.5 and later start them without an enabler.
 
 The LC 475, Quadra 605 and LC 575 share one ROM. The LC 475 and Quadra 605
-have a 68LC040 (no floating-point unit); the LC 575 has a full 68040 and a
-built-in 14″ colour screen. They shipped with System 7.1 and **System
+all have a 68LC040 (no floating-point unit); the LC 575 adds a built-in
+14″ colour screen. They shipped with System 7.1 and **System
 Enabler 065**; as with the Centris, System 7.1 without it refuses to start,
 and System 7.5 and later need no enabler.
 
@@ -196,9 +194,8 @@ a 90 MHz 601, built-in video with 1 MB of video memory (thousands of colours
 at 640×480), and a single SCSI bus for the hard disk, the CD-ROM drive and
 the external connector. The 7500, 8500 and 9500 (and their 1997 successors) have their
 CD-ROM drive at ID 3 on a second SCSI bus, the one that also goes to the
-external connector; the hard disk bays are on the fast internal bus. PCI cards you can add: the **Apple
-Accelerated PCI Graphics Card** (ATI Mach64 GX) and the **3dfx Voodoo2** 3D
-card.
+external connector; the hard disk bays are on the fast internal bus. The PCI
+cards you can add are listed in §8.
 
 ## 6. Apple Network Server
 
@@ -258,3 +255,25 @@ Notes:
   converted QCOW2 image) needs nothing typed at the Open Firmware prompt.
   Mac OS X does not start from a SCSI disk yet: Open Firmware's SCSI
   driver cannot read one in the emulator.
+
+## 8. Expansion cards
+
+Cards are added in the New Machine dialog ([New machine](new-machine.md) §3),
+in a machine's NuBus or PCI slots. A card whose ROM is needed cannot be added
+until that ROM is loaded ([Disks and images](disks-and-images.md)).
+
+| Card | Bus | ROM | Notes |
+|---|---|---|---|
+| Macintosh Display Card 8•24 | NuBus | Video ROM | |
+| Macintosh Display Card 24AC | NuBus | Video ROM | |
+| Macintosh Display Card 8•24 GC | NuBus | Video ROM | accelerated |
+| Macintosh II Video Card | NuBus | Video ROM | |
+| Apple Accelerated PCI Graphics Card (ATI Mach64 GX) | PCI | PCI ROM needed | |
+| ATI Rage 128 GL (Rage Orion / Xclaim VR 128 / Nexus 128) | PCI | PCI ROM needed | can render with WebGPU |
+| 3dfx Voodoo2 | PCI | none | 3D card; can render with WebGPU |
+| Apple QuickDraw 3D Accelerator Card | PCI | none | |
+| Cirrus Logic 54M30 VGA card | PCI | none | |
+| Symbios 53C825A SCSI card | PCI | none | a second SCSI bus |
+
+A card goes in a machine with slots of its bus — the Slots column of the
+tables in §2–§6; the New Machine dialog lists only the cards a model takes.
