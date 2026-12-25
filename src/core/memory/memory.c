@@ -422,12 +422,13 @@ static inline void logpoint_notify_device(uint32_t addr, unsigned size, uint32_t
 // pushing an exception frame with a garbage A7 lands on exactly such a page.
 // Composing is both the safe answer and the hardware-shaped one.  Slow path
 // only; the fast path never reaches a device page.
+// The interface contract's composition (memory.h, memory_iface_*) over a
+// page's device.
 static inline uint8_t dev_raw8(const page_entry_t *pe, uint32_t off) {
-    return pe->dev->read_uint8 ? pe->dev->read_uint8(pe->dev_context, off) : 0xFF;
+    return memory_iface_read8(pe->dev, pe->dev_context, off, false);
 }
 static inline void dev_raw_w8(const page_entry_t *pe, uint32_t off, uint8_t v) {
-    if (pe->dev->write_uint8)
-        pe->dev->write_uint8(pe->dev_context, off, v);
+    memory_iface_write8(pe->dev, pe->dev_context, off, v);
 }
 
 static inline uint8_t dev_read8(const page_entry_t *pe, uint32_t addr, uint32_t off) {
@@ -435,31 +436,11 @@ static inline uint8_t dev_read8(const page_entry_t *pe, uint32_t addr, uint32_t 
     logpoint_notify_device(addr, 1, v, false);
     return v;
 }
-// A wide access at an address that is not a multiple of its width is several
-// bus cycles on the real machine -- the 68030/68040 split it by byte lane, the
-// byte at the lowest address landing in the most significant byte -- and a
-// device sees each of them at its own address.  Handing the device one wide
-// access at the odd address instead made it answer for the aligned register
-// pair: MacTest Pro's Expansion Card test reads the 24AC's sense register with
-// a longword move at $D8000D, and Mac OS 8.1 on a Power Macintosh polls the
-// 8*24's Stopwatch status with a longword read at +$C3 (both hung or misread).
-// The split goes to byte reads, which every device composes consistently.
 static inline uint16_t dev_read16_raw(const page_entry_t *pe, uint32_t off) {
-    if ((off & 1u) == 0 && pe->dev->read_uint16)
-        return pe->dev->read_uint16(pe->dev_context, off);
-    return (uint16_t)((dev_raw8(pe, off) << 8) | dev_raw8(pe, off + 1));
+    return memory_iface_read16(pe->dev, pe->dev_context, off);
 }
 static inline uint32_t dev_read32_raw(const page_entry_t *pe, uint32_t off) {
-    if (__builtin_expect((off & 3u) != 0, 0))
-        return ((uint32_t)dev_raw8(pe, off) << 24) | ((uint32_t)dev_raw8(pe, off + 1) << 16) |
-               ((uint32_t)dev_raw8(pe, off + 2) << 8) | dev_raw8(pe, off + 3);
-    if (pe->dev->read_uint32)
-        return pe->dev->read_uint32(pe->dev_context, off);
-    if (pe->dev->read_uint16)
-        return ((uint32_t)pe->dev->read_uint16(pe->dev_context, off) << 16) |
-               pe->dev->read_uint16(pe->dev_context, off + 2);
-    return ((uint32_t)dev_raw8(pe, off) << 24) | ((uint32_t)dev_raw8(pe, off + 1) << 16) |
-           ((uint32_t)dev_raw8(pe, off + 2) << 8) | dev_raw8(pe, off + 3);
+    return memory_iface_read32(pe->dev, pe->dev_context, off);
 }
 static inline uint16_t dev_read16(const page_entry_t *pe, uint32_t addr, uint32_t off) {
     uint16_t v = dev_read16_raw(pe, off);
@@ -476,34 +457,10 @@ static inline void dev_write8(const page_entry_t *pe, uint32_t addr, uint32_t of
     logpoint_notify_device(addr, 1, value, true);
 }
 static inline void dev_write16_raw(const page_entry_t *pe, uint32_t off, uint16_t value) {
-    if ((off & 1u) == 0 && pe->dev->write_uint16) {
-        pe->dev->write_uint16(pe->dev_context, off, value);
-        return;
-    }
-    dev_raw_w8(pe, off, (uint8_t)(value >> 8));
-    dev_raw_w8(pe, off + 1, (uint8_t)value);
+    memory_iface_write16(pe->dev, pe->dev_context, off, value);
 }
 static inline void dev_write32_raw(const page_entry_t *pe, uint32_t off, uint32_t value) {
-    if (__builtin_expect((off & 3u) != 0, 0)) { // split by byte lane (see dev_read16_raw)
-        dev_raw_w8(pe, off, (uint8_t)(value >> 24));
-        dev_raw_w8(pe, off + 1, (uint8_t)(value >> 16));
-        dev_raw_w8(pe, off + 2, (uint8_t)(value >> 8));
-        dev_raw_w8(pe, off + 3, (uint8_t)value);
-        return;
-    }
-    if (pe->dev->write_uint32) {
-        pe->dev->write_uint32(pe->dev_context, off, value);
-        return;
-    }
-    if (pe->dev->write_uint16) {
-        pe->dev->write_uint16(pe->dev_context, off, (uint16_t)(value >> 16));
-        pe->dev->write_uint16(pe->dev_context, off + 2, (uint16_t)value);
-        return;
-    }
-    dev_raw_w8(pe, off, (uint8_t)(value >> 24));
-    dev_raw_w8(pe, off + 1, (uint8_t)(value >> 16));
-    dev_raw_w8(pe, off + 2, (uint8_t)(value >> 8));
-    dev_raw_w8(pe, off + 3, (uint8_t)value);
+    memory_iface_write32(pe->dev, pe->dev_context, off, value);
 }
 static inline void dev_write16(const page_entry_t *pe, uint32_t addr, uint32_t off, uint16_t value) {
     dev_write16_raw(pe, off, value);
@@ -1459,21 +1416,13 @@ uint32_t memory_read_uint32_slow(uint32_t addr) {
 // device without peek_* has none to avoid, so its read_* serves.  A missing
 // width composes from the narrower peek, as the guest path composes reads.
 static inline uint8_t dev_peek8(const page_entry_t *pe, uint32_t off) {
-    return pe->dev->peek_uint8 ? pe->dev->peek_uint8(pe->dev_context, off) : dev_raw8(pe, off);
+    return memory_iface_peek8(pe->dev, pe->dev_context, off);
 }
 static inline uint16_t dev_peek16(const page_entry_t *pe, uint32_t off) {
-    if (pe->dev->peek_uint16)
-        return pe->dev->peek_uint16(pe->dev_context, off);
-    if (pe->dev->peek_uint8)
-        return (uint16_t)((dev_peek8(pe, off) << 8) | dev_peek8(pe, off + 1));
-    return dev_read16_raw(pe, off);
+    return memory_iface_peek16(pe->dev, pe->dev_context, off);
 }
 static inline uint32_t dev_peek32(const page_entry_t *pe, uint32_t off) {
-    if (pe->dev->peek_uint32)
-        return pe->dev->peek_uint32(pe->dev_context, off);
-    if (pe->dev->peek_uint16 || pe->dev->peek_uint8)
-        return ((uint32_t)dev_peek16(pe, off) << 16) | dev_peek16(pe, off + 2);
-    return dev_read32_raw(pe, off);
+    return memory_iface_peek32(pe->dev, pe->dev_context, off);
 }
 
 static inline uint32_t debug_dev_read(const page_entry_t *pe, uint32_t phys, unsigned size) {

@@ -58,6 +58,18 @@ struct lisa_mmu;
 // castout puts on the bus as one burst.  Without it a line arrives as
 // write_uint32 calls in address order.
 struct mem_dev_desc;
+// A device's handlers.  The contract every dispatcher follows (the memory
+// map, the Lisa I/O space, a PCI window) through the memory_iface_* helpers
+// below:
+//   - a NULL wide slot (16/32) is composed from the narrower ones,
+//     big-endian: a 32-bit access from two 16-bit ones where there is a
+//     16-bit slot, else from four bytes;
+//   - a wide access at an address that is not a multiple of its width is
+//     split into byte accesses (the bus cycles the CPU makes);
+//   - a NULL byte slot reads 0xFF and drops writes;
+//   - a NULL peek slot falls back to the narrower peek, then to the read.
+// So a device implements only the widths it decodes differently; a wide
+// handler that only composes bytes is redundant.
 typedef struct memory_interface {
     uint8_t (*read_uint8)(void *device, uint32_t addr);
     uint16_t (*read_uint16)(void *device, uint32_t addr);
@@ -85,6 +97,87 @@ static inline uint8_t memory_iface_read8(const memory_interface_t *m, void *dev,
     if (peek && m->peek_uint8)
         return m->peek_uint8(dev, addr);
     return m->read_uint8 ? m->read_uint8(dev, addr) : 0xFF;
+}
+
+// The wide accesses by the interface contract above (the one composition).
+// A wide access at an address that is not a multiple of its width is several
+// bus cycles on the real machine -- the 68030/68040 split it by byte lane,
+// the byte at the lowest address landing in the most significant byte -- and
+// a device sees each of them at its own address (MacTest Pro reads the 24AC's
+// sense register with a longword move at $D8000D).
+static inline uint32_t memory_iface_read_bytes(const memory_interface_t *m, void *dev, uint32_t addr, unsigned n) {
+    uint32_t v = 0;
+    for (unsigned i = 0; i < n; i++)
+        v = (v << 8) | memory_iface_read8(m, dev, addr + i, false);
+    return v;
+}
+static inline void memory_iface_write_bytes(const memory_interface_t *m, void *dev, uint32_t addr, uint32_t value,
+                                            unsigned n) {
+    if (!m->write_uint8)
+        return;
+    for (unsigned i = 0; i < n; i++) // most significant byte first
+        m->write_uint8(dev, addr + i, (uint8_t)(value >> ((n - 1 - i) * 8)));
+}
+static inline uint16_t memory_iface_read16(const memory_interface_t *m, void *dev, uint32_t addr) {
+    if ((addr & 1u) == 0 && m->read_uint16)
+        return m->read_uint16(dev, addr);
+    return (uint16_t)memory_iface_read_bytes(m, dev, addr, 2);
+}
+static inline uint32_t memory_iface_read32(const memory_interface_t *m, void *dev, uint32_t addr) {
+    if (__builtin_expect((addr & 3u) != 0, 0))
+        return memory_iface_read_bytes(m, dev, addr, 4);
+    if (m->read_uint32)
+        return m->read_uint32(dev, addr);
+    if (m->read_uint16)
+        return ((uint32_t)m->read_uint16(dev, addr) << 16) | m->read_uint16(dev, addr + 2);
+    return memory_iface_read_bytes(m, dev, addr, 4);
+}
+static inline void memory_iface_write8(const memory_interface_t *m, void *dev, uint32_t addr, uint8_t value) {
+    if (m->write_uint8)
+        m->write_uint8(dev, addr, value);
+}
+static inline void memory_iface_write16(const memory_interface_t *m, void *dev, uint32_t addr, uint16_t value) {
+    if ((addr & 1u) == 0 && m->write_uint16) {
+        m->write_uint16(dev, addr, value);
+        return;
+    }
+    memory_iface_write_bytes(m, dev, addr, value, 2);
+}
+static inline void memory_iface_write32(const memory_interface_t *m, void *dev, uint32_t addr, uint32_t value) {
+    if (__builtin_expect((addr & 3u) != 0, 0)) {
+        memory_iface_write_bytes(m, dev, addr, value, 4);
+        return;
+    }
+    if (m->write_uint32) {
+        m->write_uint32(dev, addr, value);
+        return;
+    }
+    if (m->write_uint16) {
+        m->write_uint16(dev, addr, (uint16_t)(value >> 16));
+        m->write_uint16(dev, addr + 2, (uint16_t)value);
+        return;
+    }
+    memory_iface_write_bytes(m, dev, addr, value, 4);
+}
+// An inspection: the device's peek where it has one, composed from the
+// narrower peek, else the read (a device without peek_* has no read side
+// effects to avoid).
+static inline uint8_t memory_iface_peek8(const memory_interface_t *m, void *dev, uint32_t addr) {
+    return memory_iface_read8(m, dev, addr, true);
+}
+static inline uint16_t memory_iface_peek16(const memory_interface_t *m, void *dev, uint32_t addr) {
+    if (m->peek_uint16)
+        return m->peek_uint16(dev, addr);
+    if (m->peek_uint8)
+        return (uint16_t)((memory_iface_peek8(m, dev, addr) << 8) | memory_iface_peek8(m, dev, addr + 1));
+    return memory_iface_read16(m, dev, addr);
+}
+static inline uint32_t memory_iface_peek32(const memory_interface_t *m, void *dev, uint32_t addr) {
+    if (m->peek_uint32)
+        return m->peek_uint32(dev, addr);
+    if (m->peek_uint16 || m->peek_uint8)
+        return ((uint32_t)memory_iface_peek16(m, dev, addr) << 16) | memory_iface_peek16(m, dev, addr + 2);
+    return memory_iface_read32(m, dev, addr);
 }
 
 // A register face that reads through one `<face>_rd8/16/32(ctx, addr, peek)`:

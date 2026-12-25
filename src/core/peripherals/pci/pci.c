@@ -338,24 +338,17 @@ static inline uint32_t lane_offset(const pci_window_t *w, uint32_t offset, uint3
 // device's peek_* (memory_interface_t), falling back to read_* where the
 // device has none and composing a missing width from the narrower peek, as
 // memory_debug_read_* does for a device mapped directly.
+// By the interface contract (memory.h, memory_iface_*): a width the card's
+// interface leaves NULL is composed from the narrower ones, as the memory
+// map does for a board device.
 static uint8_t decode_read8(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint8)
-        return d->iface->peek_uint8(d->ctx, sub);
-    return d->iface->read_uint8(d->ctx, sub);
+    return memory_iface_read8(d->iface, d->ctx, sub, peek);
 }
 static uint16_t decode_read16(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint16)
-        return d->iface->peek_uint16(d->ctx, sub);
-    if (peek && d->iface->peek_uint8)
-        return (uint16_t)((decode_read8(d, sub, true) << 8) | decode_read8(d, sub + 1, true));
-    return d->iface->read_uint16(d->ctx, sub);
+    return peek ? memory_iface_peek16(d->iface, d->ctx, sub) : memory_iface_read16(d->iface, d->ctx, sub);
 }
 static uint32_t decode_read32(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint32)
-        return d->iface->peek_uint32(d->ctx, sub);
-    if (peek && (d->iface->peek_uint16 || d->iface->peek_uint8))
-        return ((uint32_t)decode_read16(d, sub, true) << 16) | decode_read16(d, sub + 2, true);
-    return d->iface->read_uint32(d->ctx, sub);
+    return peek ? memory_iface_peek32(d->iface, d->ctx, sub) : memory_iface_read32(d->iface, d->ctx, sub);
 }
 
 // One window read of `size` bytes: the guest's (`peek` false) or an
@@ -407,7 +400,7 @@ static void window_write8(void *ctx, uint32_t offset, uint8_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint8(d.ctx, d.sub, value);
+    memory_iface_write8(d.iface, d.ctx, d.sub, value);
 }
 
 static void window_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -418,7 +411,7 @@ static void window_write16(void *ctx, uint32_t offset, uint16_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint16(d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap16(value) : value);
+    memory_iface_write16(d.iface, d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap16(value) : value);
 }
 
 static void window_write32(void *ctx, uint32_t offset, uint32_t value) {
@@ -429,7 +422,7 @@ static void window_write32(void *ctx, uint32_t offset, uint32_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint32(d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap32(value) : value);
+    memory_iface_write32(d.iface, d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap32(value) : value);
 }
 
 // A cache line (memory.h, write_line), `bytes` in the window's address

@@ -127,24 +127,6 @@ static void pdm_io_write8(void *ctx, uint32_t offset, uint8_t value) {
         pdm_amic_write(b->amic, offset, value);
 }
 
-static uint16_t pdm_io_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((pdm_io_read8(ctx, offset) << 8) | pdm_io_read8(ctx, offset + 1));
-}
-
-static uint32_t pdm_io_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)pdm_io_read16(ctx, offset) << 16) | pdm_io_read16(ctx, offset + 2);
-}
-
-static void pdm_io_write16(void *ctx, uint32_t offset, uint16_t value) {
-    pdm_io_write8(ctx, offset, (uint8_t)(value >> 8));
-    pdm_io_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static void pdm_io_write32(void *ctx, uint32_t offset, uint32_t value) {
-    pdm_io_write16(ctx, offset, (uint16_t)(value >> 16));
-    pdm_io_write16(ctx, offset + 2, (uint16_t)value);
-}
-
 // ============================================================
 // Memory layout
 // ============================================================
@@ -167,11 +149,7 @@ static void pdm_memory_layout(pdm_board_t *b, config_t *cfg) {
 
     // The AMIC/HMC I/O island.
     b->io_interface.read_uint8 = pdm_io_read8;
-    b->io_interface.read_uint16 = pdm_io_read16;
-    b->io_interface.read_uint32 = pdm_io_read32;
     b->io_interface.write_uint8 = pdm_io_write8;
-    b->io_interface.write_uint16 = pdm_io_write16;
-    b->io_interface.write_uint32 = pdm_io_write32;
     b->io_interface.peek_uint8 = pdm_io_peek8; // wider peeks compose
     memory_map_add(cfg->memory_map, 0x50F00000u, 0x00050000u, "I/O", &b->io_interface, b);
 
