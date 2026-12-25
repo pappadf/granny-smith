@@ -87,7 +87,7 @@ static const dc3_step_t DC3_S_540[] = {
 static const dc3_step_t DC3_S_A80[] = {
     {642u,  1,  641u},
     {644u,  2,  641u},
-    {648u,  4,  641u},
+    {648u,  3,  641u},
     {656u,  4,  641u},
     {672u,  5,  641u},
     {704u,  6,  641u},

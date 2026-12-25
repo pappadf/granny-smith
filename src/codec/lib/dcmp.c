@@ -925,10 +925,11 @@ static int32_t dc3_decode(codec_in_t *br, const dc3_code_t *tbl, size_t n) {
 //   prefix 11  -> a step ladder keyed on `mag`, so the encoder spends only as
 //                 many bits as the current output length can possibly need.
 //
-// The ladder is genuinely irregular — some steps repeat a width, and one
-// threshold in band 0xA80 reproduces an off-by-one in Apple's original
-// encoder.  It therefore cannot be reduced to a closed form; the table in
-// dcmp3_tables.h is the specification.
+// The ladder follows the closed form {5·2^n + 2^i, i, 5·2^n + 1} except for
+// two thresholds the original decompressor has: 1644 in band 0xA80 (not
+// 1664) and 8204 in band 0x54000 (not 82048).  Both are on rungs no `mag`
+// in their band reaches, so the table in dcmp3_tables.h, not the closed
+// form, is the specification.  The last rung of each band has no compare.
 static int64_t dc3_distance(codec_in_t *br, uint32_t mag) {
     if (mag == 0)
         return -1;
@@ -954,11 +955,12 @@ static int64_t dc3_distance(codec_in_t *br, uint32_t mag) {
         return (int64_t)bitr_get(br, b->t0_bits) + b->t0_base;
     if (bitr_get(br, 1) == 0)
         return (int64_t)bitr_get(br, b->t1_bits) + b->t1_base;
-    for (uint8_t j = 0; j < b->nsteps; j++) {
-        if (mag <= b->steps[j].max)
-            return (int64_t)bitr_get(br, b->steps[j].bits) + b->steps[j].base;
-    }
-    return -1;
+    // Every rung but the last compares; the last is the fall-through, taken
+    // whatever `mag` is (its `max` is not a bound).
+    uint8_t j = 0;
+    while (j + 1 < b->nsteps && mag > b->steps[j].max)
+        j++;
+    return (int64_t)bitr_get(br, b->steps[j].bits) + b->steps[j].base;
 }
 
 // Token loop.  `after_literal` overloads length code 0: false means "a
