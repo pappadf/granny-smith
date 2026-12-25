@@ -339,7 +339,7 @@ The family map, with every window's owner and byte lane:
 | $9FFFF8–$9FFFFF | SCC read window (top of the $9xxxxx megabyte): control B/A and data B/A on $2 strides, even addresses (upper byte) | byte | [1] p. 364; [2] |
 | $BFFFF9–$BFFFFF | SCC write window (top of the $Bxxxxx megabyte), odd addresses | byte | [1] p. 364; [2] |
 | $DFE000–$DFFFFF | IWM softswitch window (lower byte, odd addresses) | byte | [2]; [iwm-floppy.md](../../hardware/iwm-floppy.md) §"Macintosh Plus CPU-visible interface" |
-| $EFE000–$EFFFFF | VIA register block (upper byte, even addresses) | byte | [1] pp. 159–160; [2]; [via.md](../../hardware/via.md) §"Accessing the VIA" |
+| $EFE000–$EFFFFF | VIA register block (upper byte, even addresses) | byte | [1] pp. 159–160; [2]; [via.md](../../hardware/via.md) §4.1 |
 | $F00000–$F7FFFF | Phase read: the startup timing probe (§3.3) | — | [1] p. 123 |
 | $F80000, $F80080 | Test-software hook probes of the boot ROM; no documented device (§7.3) | — | [2] |
 | $FFFFF0–$FFFFFF | Interrupt acknowledge: /VPA, automatic vectoring, no device activated | — | [1] p. 124 |
@@ -540,8 +540,8 @@ list for the classic Macintosh VIA [1] pp. 151–152:
 - the floppy state-control line SEL (vHeadSel) [1] pp. 151–152.
 
 The classic VIA's port assignments are Apple's Tables 4-2 and 4-11 [1] pp. 160–161, 167–168,
-reproduced with the driver-side semantics in [via.md](../../hardware/via.md) §"Peripheral Ports A
-and B" and §"Interrupt Flag Register (IFR) - Register 13"; the interrupt sources map onto the VIA's
+reproduced with the driver-side semantics in [via.md](../../hardware/via.md) §4.2–§4.4
+and §2.7; the interrupt sources map onto the VIA's
 CA1 (vertical blanking), CA2 (the RTC's one-second tick), CB1/CB2 (keyboard clock and data), the
 shift register (keyboard byte complete) and the two timers [1] pp. 183–184. The boot ROM enables
 only the vertical blanking interrupt at reset (IER write $82 — bit 1, CA1) and clears the

@@ -180,7 +180,7 @@ Values the released ROM and OS driver write, which together pin the required 652
 
 | Register | Value | Effect | Evidence |
 |---|---|---|---|
-| PCR | `$6B` (bit 4 preserved) | CA1 interrupts on the **rising** edge (busy released); CA2 = **pulse output** (one `PSTRB/` pulse per port-A access); CB1 = negative edge | [3] `PROINIT`, [4] `PROF_INIT`; mode table [via.md](../../hardware/via.md) §"Peripheral Control Register" |
+| PCR | `$6B` (bit 4 preserved) | CA1 interrupts on the **rising** edge (busy released); CA2 = **pulse output** (one `PSTRB/` pulse per port-A access); CB1 = negative edge | [3] `PROINIT`, [4] `PROF_INIT`; mode table [via.md](../../hardware/via.md) §2.6 |
 | PCR bit 0 | 0 while waiting for the controller to go busy, 1 otherwise | the driver flips CA1's edge between "busy asserted" and "busy released" phases | [4] `PROFASM` `S1`/`RESPOND` |
 | ACR | bits 0–1 cleared (`ANDI #$DC`) | no input latching on ports A/B; timer/shift modes untouched | [4] `PROF_INIT` |
 | IER | `$3B` (disable) at init/down, then `$A2` (enable) | enabled sources: **CA1** (busy edge) and **T2** (bit 5, the poll tick); the state machine's completion event is the CA1 flag | [4] `PROF_INIT`, `PROF_DOWN`, `DRIVER` entry; the level-1 handler tests IFR & IER & `$22`, "I/O completion or Timer 2" [6] `Level1` |
@@ -642,7 +642,7 @@ the protocol facts behind them are [3]/[4] above):
     CA1/T2/CB1 flags it read, writes `0` to T2 (low then high byte, one `MOVEP.W`), and then writes `$20`
     to IFR; its comment says the clearing write is meant to come after the zeroed timer has expired
     [4] `DRIVER`. A one-shot loaded with N sets its flag N + 1 E cycles after the high-byte write
-    ([via.md](../../hardware/via.md), Timer 2; the data sheet's timing diagram puts the IRQ edge half a
+    ([via.md](../../hardware/via.md) §3.4, §5.1; the data sheet's timing diagram puts the IRQ edge half a
     cycle later), so with N = 0 the flag must already be set when the IFR write arrives, or that write
     clears nothing and the stale flag re-enters the driver. On the Lisa it always is: the 6522 runs on E
     and is selected with VMA [1] §6.5.1, so each access is a synchronous 6800-type cycle aligned to E, and
