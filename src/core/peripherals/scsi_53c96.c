@@ -388,7 +388,7 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
             post_interrupt(c, IR_FUNC_COMPLETE | IR_BUS_SERVICE);
             break;
         }
-        // CDB from the FIFO; run_cmd dispatches on the full CDB and moves
+        // CDB from the FIFO; scsi_run_cmd dispatches on the full CDB and moves
         // the bus out of COMMAND phase.
         while (byte_fifo_count(&c->fifo) > 0 && scsi_get_bus_phase(c->bus) == scsi_command)
             scsi_push_data_out_byte(c->bus, fifo_pop(c));

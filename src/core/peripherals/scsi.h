@@ -288,8 +288,8 @@ bool scsi_peek_data_in_byte(const scsi_t *scsi, size_t index, uint8_t *out);
 // Push one byte into the chip's data-out / command buffer.  Mirrors the chip's
 // auto-handshake ODR alias semantics: the byte is taken only if the target is
 // asking for one, so a byte offered before the target has entered DATA OUT
-// goes nowhere.  When the buffer fills, the chip dispatches: run_cmd() if
-// currently in COMMAND phase, command_complete() if currently in DATA_OUT.
+// goes nowhere.  When the buffer fills, the chip dispatches: scsi_run_cmd() if
+// currently in COMMAND phase, scsi_command_complete() if currently in DATA_OUT.
 void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte);
 
 // Signal "end of DMA" from an external bus master.  Equivalent to the
@@ -306,7 +306,7 @@ void scsi_signal_eop(scsi_t *scsi);
 // front of the same bus/target/CD-ROM model.  It drives the bus through
 // these calls instead of the 5380 register file: select puts the bus in
 // COMMAND phase (CDB bytes then arrive via scsi_push_data_out_byte, and
-// run_cmd dispatches on the full CDB exactly as for the 5380 paths); data
+// scsi_run_cmd dispatches on the full CDB exactly as for the 5380 paths); data
 // phases use the pop/push helpers above; the status/message tail is
 // stepped explicitly.
 

@@ -114,7 +114,7 @@ __attribute__((constructor)) static void scsi_op_names_init(void) {
 static const char *const s_select_results[] = {"ok", "timeout", NULL};
 static const char *const s_dirs[] = {"in", "out", NULL};
 // Phase names, indexed by scsi_phase_t and NULL-terminated: the log's phase
-// enum, phase_name() and the object model's (scsi.c) all render from it.
+// enum, scsi_phase_name() and the object model's (scsi.c) all render from it.
 const char *const SCSI_PHASE_NAMES[] = {"bus_free", "arbitration", "selection",  "reselection", "command", "data_in",
                                         "data_out", "status",      "message_in", "message_out", NULL};
 
@@ -222,12 +222,12 @@ void scsi_bus_log_select_timeout(scsi_t *bus, int target) {
 //                              $C1 runs byte 0 through byte 9).
 //   group 7  $E0-$FF  10   Vendor unique; "always treated as ten byte".
 //
-// This is not a cosmetic table.  run_cmd() fires the instant the accumulated
+// This is not a cosmetic table.  scsi_run_cmd() fires the instant the accumulated
 // byte count matches, so an undersized answer dispatches the command early and
 // spills the tail of the CDB into whichever phase follows.  An opcode we do not
-// implement still has to be *counted* correctly, so that run_cmd can decline it
+// implement still has to be *counted* correctly, so that scsi_run_cmd can decline it
 // with ILLEGAL REQUEST / INVALID OPCODE instead of corrupting the next phase.
-size_t cmd_size(uint8_t opcode) {
+size_t scsi_cmd_size(uint8_t opcode) {
     switch (opcode >> 5) {
     case 0:
         return 6;
@@ -258,7 +258,7 @@ size_t cmd_size(uint8_t opcode) {
 // On allocation failure the old buffer and capacity are kept and false is
 // returned: assigning a NULL realloc result lost the buffer and left callers
 // writing through NULL.  The guest-sized transfers (READ/WRITE/VERIFY) reserve
-// before their phase change and fail the command; phase_data_in/out clamp.
+// before their phase change and fail the command; scsi_phase_data_in/out clamp.
 bool scsi_buf_ensure(scsi_t *scsi, size_t bytes) {
     if (bytes <= scsi->buf.cap)
         return true;
@@ -276,7 +276,7 @@ bool scsi_buf_ensure(scsi_t *scsi, size_t bytes) {
 // a read cursor (buf.pos) rather than memmove-ing the remainder down on every
 // byte — the latter is O(n^2) and stalls multi-hundred-KB transfers.  buf.size
 // still tracks remaining bytes so every "drained" (size == 0) check is unchanged.
-uint8_t next_byte(scsi_t *scsi) {
+uint8_t scsi_next_byte(scsi_t *scsi) {
     assert(scsi->buf.size > 0);
 
     uint8_t byte = scsi->buf.data[scsi->buf.pos++];
@@ -286,7 +286,7 @@ uint8_t next_byte(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to the free/idle state
-void phase_free(scsi_t *scsi) {
+void scsi_phase_free(scsi_t *scsi) {
     scsi->bus.phase = scsi_bus_free;
     scsi->bus.req = false;
     scsi->bus.bsy = false;
@@ -312,18 +312,18 @@ void phase_free(scsi_t *scsi) {
     do {                                                                                                               \
         if (!(cond)) {                                                                                                 \
             LOG_OBJ(scsi->bus_object, 1, "scsi: %s declined from phase %s (guest drove an out-of-order transition)",   \
-                    __func__, phase_name((scsi)->bus.phase));                                                          \
+                    __func__, scsi_phase_name((scsi)->bus.phase));                                                     \
             return;                                                                                                    \
         }                                                                                                              \
     } while (0)
 
-const char *phase_name(int p) {
+const char *scsi_phase_name(int p) {
     return (p >= 0 && p < (int)(sizeof(SCSI_PHASE_NAMES) / sizeof(SCSI_PHASE_NAMES[0])) - 1) ? SCSI_PHASE_NAMES[p]
                                                                                              : "?";
 }
 
 // Transition SCSI bus to arbitration phase
-void phase_arbitration(scsi_t *scsi) {
+void scsi_phase_arbitration(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_bus_free);
 
     scsi->bus.phase = scsi_arbitration;
@@ -331,7 +331,7 @@ void phase_arbitration(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to selection phase (from arbitration or bus-free for non-arbitrated selection)
-void phase_selection(scsi_t *scsi) {
+void scsi_phase_selection(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_arbitration || scsi->bus.phase == scsi_bus_free);
 
     scsi->bus.phase = scsi_selection;
@@ -339,7 +339,7 @@ void phase_selection(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to command phase
-void phase_command(scsi_t *scsi) {
+void scsi_phase_command(scsi_t *scsi) {
     PHASE_REQUIRE(scsi, scsi->bus.phase == scsi_selection);
 
     // by not asserting MSG, we indicate that we don't support any messages (other than command complete)
@@ -360,7 +360,7 @@ void phase_command(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to data-in phase (target to initiator)
-void phase_data_in(scsi_t *scsi, int bytes) {
+void scsi_phase_data_in(scsi_t *scsi, int bytes) {
     assert(scsi->bus.phase == scsi_command);
 
     scsi->bus.phase = scsi_data_in;
@@ -391,10 +391,10 @@ int scsi_data_in_alloc(scsi_t *scsi, int have, int alloc) {
         // avoids parking the bus in DATA IN with bytes the initiator never
         // allocated for -- every exit from DATA IN is guarded by buf.size == 0,
         // so a phase armed with data nobody drains does not leave on its own.
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         return 0;
     }
-    phase_data_in(scsi, len);
+    scsi_phase_data_in(scsi, len);
     return len;
 }
 
@@ -434,7 +434,7 @@ void scsi_bus_settle_poll(scsi_t *scsi) {
     // REQ/ACK handshake(s) with C/D, I/O and MSG in such a manner that these
     // control signals are valid for a bus settle delay before the assertion of
     // REQ of the first handshake".  The phase lines went valid in
-    // phase_data_out(); REQ goes true here.
+    // scsi_phase_data_out(); REQ goes true here.
     scsi->bus.data_out_pending = false;
     scsi->bus.req = true;
 }
@@ -465,7 +465,7 @@ uint64_t scsi_bus_await_data_out_req(scsi_t *scsi) {
 // scsi_internal.h.  The command is done, so REQ drops; the target spends
 // SCSI_DATA_OUT_SETTLE_CYCLES preparing, and anything the initiator offers in
 // that window is offered with no REQ to meet it and is not transferred.
-void phase_data_out(scsi_t *scsi, int bytes) {
+void scsi_phase_data_out(scsi_t *scsi, int bytes) {
     assert(scsi->bus.phase == scsi_command);
 
     // X3.131 5.1.5: the target drives C/D, I/O and MSG and they must be "valid
@@ -504,7 +504,7 @@ void phase_data_out(scsi_t *scsi, int bytes) {
 // Transition SCSI bus to message-out phase (initiator to target).
 // SCSI targets enter this phase when the initiator asserts ATN,
 // allowing the initiator to send messages such as IDENTIFY or ABORT.
-void phase_message_out(scsi_t *scsi) {
+void scsi_phase_message_out(scsi_t *scsi) {
     scsi->bus.saved_phase = scsi->bus.phase;
     scsi->bus.saved_data = scsi->bus.data;
     scsi->bus.phase = scsi_message_out;
@@ -520,17 +520,17 @@ void phase_message_out(scsi_t *scsi) {
 // or the write's completion); STATUS and MESSAGE IN present their byte again.
 // MESSAGE OUT from any other phase (the 5380 honours ATN only in these four)
 // completes the command.
-void phase_resume(scsi_t *scsi) {
+void scsi_phase_resume(scsi_t *scsi) {
     switch (scsi->bus.saved_phase) {
     case scsi_data_in:
         if (scsi->buf.size == 0) {
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             return;
         }
         break;
     case scsi_data_out:
         if (scsi->buf.size >= scsi->buf.max) {
-            command_complete(scsi);
+            scsi_command_complete(scsi);
             return;
         }
         break;
@@ -539,7 +539,7 @@ void phase_resume(scsi_t *scsi) {
         scsi->bus.data = scsi->bus.saved_data; // the byte the message interrupted
         break;
     default:
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         return;
     }
     scsi->bus.phase = scsi->bus.saved_phase;
@@ -549,7 +549,7 @@ void phase_resume(scsi_t *scsi) {
 }
 
 // Transition SCSI bus to status phase
-void phase_status(scsi_t *scsi, uint8_t status) {
+void scsi_phase_status(scsi_t *scsi, uint8_t status) {
     assert(scsi->bus.phase == scsi_command || scsi->bus.phase == scsi_data_in || scsi->bus.phase == scsi_data_out ||
            scsi->bus.phase == scsi_message_out || scsi->bus.phase == scsi_message_in);
 
@@ -580,12 +580,12 @@ void phase_status(scsi_t *scsi, uint8_t status) {
     // STATUS is the end of every data phase, so the staging buffer is spent:
     // this function owns resetting it, and no caller should clear it again.
     //
-    // It matters because the buffer outlives the phase.  phase_free() does not
-    // touch it and phase_command() resets `size` but not `pos`, so whatever the
-    // last transfer left stands until the next phase_data_in() -- across BUS
+    // It matters because the buffer outlives the phase.  scsi_phase_free() does not
+    // touch it and scsi_phase_command() resets `size` but not `pos`, so whatever the
+    // last transfer left stands until the next scsi_phase_data_in() -- across BUS
     // FREE and the whole of the next command.  Nothing READS it there (every
     // buf.size test in the tree is gated on the phase being DATA IN first, and
-    // phase_data_in assigns all three rather than reading them), with one
+    // scsi_phase_data_in assigns all three rather than reading them), with one
     // exception: the checkpoint, which saves [0 .. pos + size) so an in-flight
     // transfer round-trips.  Parked in STATUS there is no transfer in flight,
     // and that span is dead payload -- measured at 518 bytes on the
@@ -608,7 +608,7 @@ void phase_status(scsi_t *scsi, uint8_t status) {
 
 // Transition SCSI bus to message-in phase: COMMAND COMPLETE after STATUS, or
 // a byte of the target's reply to a MESSAGE OUT (the 5380's message session)
-void phase_message_in(scsi_t *scsi, uint8_t message) {
+void scsi_phase_message_in(scsi_t *scsi, uint8_t message) {
     assert(scsi->bus.phase == scsi_status || scsi->bus.phase == scsi_message_out || scsi->bus.phase == scsi_message_in);
 
     scsi->bus.phase = scsi_message_in;
@@ -710,14 +710,14 @@ void scsi_check_condition(scsi_t *scsi, uint8_t sense_key, uint8_t asc, uint8_t 
         LOG_ALERT("SCSI ID %d: MEDIUM ERROR returned to the guest (command %02x, ASC %02x/%02x)", scsi->bus.target,
                   scsi->cmd.opcode, asc, ascq);
     scsi_set_sense(scsi, scsi->bus.target, sense_key, asc, ascq);
-    phase_status(scsi, STATUS_CHECK_CONDITION);
+    scsi_phase_status(scsi, STATUS_CHECK_CONDITION);
 }
 
 // Does the block range [lba, lba + blocks) fit inside the medium?
 //
 // One answer for READ, WRITE and VERIFY on both CDB lengths, and for SEEK
 // through scsi_seek_lba_ok below.  WRITE had none at all:
-// its only guards were two assert()s in command_complete, and assert is
+// its only guards were two assert()s in scsi_command_complete, and assert is
 // compiled out by -DNDEBUG in the release wasm profile (Makefile:131), so an
 // out-of-range WRITE reached disk_write_data, which drops the unbacked tail --
 // and the SCSI layer then reported STATUS GOOD.  Silent data loss reported as
@@ -787,11 +787,11 @@ static bool scsi_seek_lba_ok(const scsi_t *scsi, int target, uint32_t lba) {
 // reports the refused read as "Not enough memory is available".
 //
 // Grow the staging buffer instead, exactly as the 10-byte path
-// already does (see scsi_buf_ensure in phase_data_in/out).  Promote
+// already does (see scsi_buf_ensure in scsi_phase_data_in/out).  Promote
 // both operands before the multiply so an overflow can't slip past a
 // 32-bit-int host.
 // Validate the range BEFORE any phase change, for READ and WRITE alike.
-// phase_data_in/out call scsi_buf_ensure, which reallocs the staging
+// scsi_phase_data_in/out call scsi_buf_ensure, which reallocs the staging
 // buffer to the full requested size -- and the buffer never shrinks.
 // With the check second, a READ(10) of tl=0xFFFF against a 32 KB
 // medium was correctly refused with CHECK CONDITION and STILL left a
@@ -839,10 +839,10 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
         return;
     }
     if (write) {
-        phase_data_out(scsi, (int)byte_cnt);
+        scsi_phase_data_out(scsi, (int)byte_cnt);
         return;
     }
-    phase_data_in(scsi, (int)byte_cnt);
+    scsi_phase_data_in(scsi, (int)byte_cnt);
     // The range is already known to fit, so a short read is a backing-store
     // failure: report it as a MEDIUM ERROR, never as GOOD over stale bytes
     // (an assert() here was compiled out by -DNDEBUG in the release build).
@@ -1050,7 +1050,7 @@ void scsi_mode_sense(scsi_t *scsi, bool ten) {
 // length in byte 4 -- raw, so 0 stays 0 here), 10-byte (LBA bytes 2-5, length
 // 7-8), 12-byte (LBA bytes 2-5, length 6-9).  Other sizes decode to 0, 0.
 static void cdb_decode(const uint8_t *c, uint32_t *lba, uint32_t *len) {
-    switch (cmd_size(c[0])) {
+    switch (scsi_cmd_size(c[0])) {
     case 6:
         *lba = ((uint32_t)(c[1] & 0x1F) << 16) | ((uint32_t)c[2] << 8) | c[3];
         *len = c[4];
@@ -1070,7 +1070,7 @@ static void cdb_decode(const uint8_t *c, uint32_t *lba, uint32_t *len) {
 }
 
 // Execute a SCSI command after receiving it from the initiator
-void run_cmd(scsi_t *scsi) {
+void scsi_run_cmd(scsi_t *scsi) {
     scsi->cmd.opcode = scsi->buf.data[0];
     // WRITE AND VERIFY(10) (SCSI-2 §9.2.22) is WRITE(10) plus a medium
     // verification that cannot fail against a disk image, and its CDB has
@@ -1091,7 +1091,7 @@ void run_cmd(scsi_t *scsi) {
     if (log_event_on(&scsi_ev_cmd)) {
         // The address and length every READ/WRITE-shaped CDB has, by group
         const uint8_t *c = scsi->buf.data;
-        size_t len = cmd_size(c[0]);
+        size_t len = scsi_cmd_size(c[0]);
         uint32_t lba, blocks;
         cdb_decode(c, &lba, &blocks);
         if (len == 6 && !blocks && (c[0] == CMD_READ || c[0] == CMD_WRITE))
@@ -1188,14 +1188,14 @@ void run_cmd(scsi_t *scsi) {
         if (!scsi_device_medium_present(scsi, (unsigned)target)) {
             scsi_check_no_medium(scsi, target);
         } else {
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         }
         break;
 
     case CMD_REZERO_UNIT:
         LOG_OBJ(scsi->bus_object, 4, "command: REZERO UNIT");
         // Seek to block 0 — no-op in emulation
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_REQUEST_SENSE:
@@ -1221,7 +1221,7 @@ void run_cmd(scsi_t *scsi) {
             // This is the mandatory form, and the only one anything in the
             // corpus sends: both Apple HD SC Setup versions issue exactly one
             // FORMAT UNIT per format, `04 00 00 00 01 00`.
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
         // FmtData set: "format data is supplied during the DATA OUT phase".
@@ -1229,13 +1229,13 @@ void run_cmd(scsi_t *scsi) {
         // defect list header, whose last two bytes are the length of the
         // descriptors that follow -- so it asks for the header first and keeps
         // REQ'ing for the rest of the SAME phase afterwards.  That is what
-        // command_complete does below.
+        // scsi_command_complete does below.
         //
         // CmpLst is not consulted, and there is nothing for it to do: it
         // chooses whether the initiator's list replaces the drive's grown
         // defect list or adds to it, and a disk image has neither a Glist nor
         // any defects to put in one.
-        phase_data_out(scsi, SCSI_FORMAT_DEFECT_HEADER);
+        scsi_phase_data_out(scsi, SCSI_FORMAT_DEFECT_HEADER);
         break;
     }
 
@@ -1304,7 +1304,7 @@ void run_cmd(scsi_t *scsi) {
 
         if (scsi->cmd.tl == 0) {
             // Transfer length 0: no data transfer, just return good status
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
 
@@ -1312,9 +1312,9 @@ void run_cmd(scsi_t *scsi) {
         // can move far more than the 256-block (BUF_LIMIT) staging buffer holds
         // — the Apple SCSI driver does exactly this writing the System file
         // during a System 7.1 install.  The staging buffer grows to fit (see
-        // scsi_buf_ensure in phase_data_in/out); no cap, no assert.  The
+        // scsi_buf_ensure in scsi_phase_data_in/out); no cap, no assert.  The
         // largest product that can reach the transfer is 65535 blocks x 2048
-        // bytes = 134,215,680, which fits the int that phase_data_in/out take;
+        // bytes = 134,215,680, which fits the int that scsi_phase_data_in/out take;
         // a block size of 32 KB or more would overflow it, so the transfer
         // casts from the checked size_t rather than recomputing the multiply.
         scsi_rw_transfer(scsi, target, scsi->cmd.opcode == CMD_WRITE_10, "_10");
@@ -1348,7 +1348,7 @@ void run_cmd(scsi_t *scsi) {
             scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0x00);
             break;
         }
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         break;
     }
 
@@ -1509,9 +1509,9 @@ void run_cmd(scsi_t *scsi) {
         // no data phase — A/UX's HD driver issues this as a no-op probe.
         int param_len = scsi->buf.data[4];
         if (param_len == 0)
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         else
-            phase_data_out(scsi, param_len);
+            scsi_phase_data_out(scsi, param_len);
         break;
     }
 
@@ -1524,9 +1524,9 @@ void run_cmd(scsi_t *scsi) {
         int param_len = RD_BE16(scsi->buf.data + 3);
         LOG_OBJ(scsi->bus_object, 4, "command: SEND DIAGNOSTIC (len=%d)", param_len);
         if (param_len == 0)
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         else
-            phase_data_out(scsi, param_len);
+            scsi_phase_data_out(scsi, param_len);
         break;
     }
 
@@ -1547,14 +1547,14 @@ void run_cmd(scsi_t *scsi) {
         if (scsi->devices[target].type == scsi_dev_cdrom)
             scsi_cdrom_start_stop_unit(scsi);
         else
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_PREVENT_ALLOW:
         if (scsi->devices[target].type == scsi_dev_cdrom)
             scsi_cdrom_prevent_allow(scsi);
         else
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_READ_CAPACITY: {
@@ -1577,7 +1577,7 @@ void run_cmd(scsi_t *scsi) {
         uint16_t blk_sz = scsi->devices[target].block_size;
         uint64_t sz = disk_size(image) / blk_sz;
 
-        phase_data_in(scsi, 8);
+        scsi_phase_data_in(scsi, 8);
         // The data is the address of the LAST block, so a block count has to
         // lose one -- and an unsigned zero that loses one is 0xFFFFFFFF, four
         // billion blocks of disk that is not there, reported with GOOD.
@@ -1622,7 +1622,7 @@ void run_cmd(scsi_t *scsi) {
             // the drive still seeks to the address, so a strict reading would
             // check it, but one command in this file disagreeing with its
             // neighbour about what a zero length means is the worse outcome.
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
 
@@ -1654,7 +1654,7 @@ void run_cmd(scsi_t *scsi) {
                 scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR, 0x00);
                 break;
             }
-            phase_status(scsi, STATUS_GOOD);
+            scsi_phase_status(scsi, STATUS_GOOD);
             break;
         }
 
@@ -1662,12 +1662,12 @@ void run_cmd(scsi_t *scsi) {
         // medium and the data transferred from the initiator" -- so the
         // initiator is about to send the blocks, and a target that goes
         // straight to STATUS is not the target it was promised.  The compare
-        // happens in command_complete once they have all arrived.
+        // happens in scsi_command_complete once they have all arrived.
         if (!scsi_buf_ensure(scsi, byte_cnt)) {
             scsi_check_condition(scsi, SENSE_MEDIUM_ERROR, ASC_NO_ASC, 0x00);
             break;
         }
-        phase_data_out(scsi, (int)byte_cnt);
+        scsi_phase_data_out(scsi, (int)byte_cnt);
         break;
     }
 
@@ -1679,7 +1679,7 @@ void run_cmd(scsi_t *scsi) {
         // errno EINVAL, an unusable hdisk — when the reservation does not
         // take.
         LOG_OBJ(scsi->bus_object, 4, "command: %s", scsi->cmd.opcode == CMD_RESERVE ? "RESERVE" : "RELEASE");
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         break;
 
     case CMD_READ_TOC:
@@ -1739,7 +1739,7 @@ void run_cmd(scsi_t *scsi) {
 }
 
 // Finalize a SCSI command after data transfer is complete
-void command_complete(scsi_t *scsi) {
+void scsi_command_complete(scsi_t *scsi) {
     int target = scsi->bus.target & 7;
     uint16_t blk_sz = scsi->devices[target].block_size;
 
@@ -1747,7 +1747,7 @@ void command_complete(scsi_t *scsi) {
 
     case CMD_WRITE:
     case CMD_WRITE_10: {
-        // run_cmd already refused an out-of-range range at CDB decode; this is
+        // scsi_run_cmd already refused an out-of-range range at CDB decode; this is
         // the check for a data phase that did not deliver what was asked for.
         // Both used to be assert()s, which -DNDEBUG removes from the release
         // wasm build -- so the failure they were meant to catch became a silent
@@ -1846,7 +1846,7 @@ void command_complete(scsi_t *scsi) {
         // Everything the initiator had to say has been heard, and the list is
         // discarded: the defects it names are locations on a physical platter,
         // and an image has none to map out.  Accepting it and formatting
-        // anyway is what a drive with a clean medium does.  phase_status()
+        // anyway is what a drive with a clean medium does.  scsi_phase_status()
         // resets the staging buffer on the way out.
     } break;
 
@@ -1854,7 +1854,7 @@ void command_complete(scsi_t *scsi) {
         // Process MODE SELECT data for CD-ROM (block size switching, etc.)
         if (scsi->devices[target].type == scsi_dev_cdrom) {
             scsi_cdrom_mode_select(scsi);
-            return; // scsi_cdrom_mode_select calls phase_status itself
+            return; // scsi_cdrom_mode_select calls scsi_phase_status itself
         }
         // A hard disk here.  The parameter list is discarded -- with PF=0 that
         // is what it is, "all parameters after the block descriptors are
@@ -1883,7 +1883,7 @@ void command_complete(scsi_t *scsi) {
         break;
     }
 
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 // Add a SCSI device to the bus at the specified SCSI ID
@@ -1989,7 +1989,7 @@ void scsi_bus_reset(scsi_t *bus, const char *cause) {
 
     // (1) Whatever was in flight is abandoned, and the wire goes free.
     scsi_bus_cancel_select_timeout(bus);
-    phase_free(bus);
+    scsi_phase_free(bus);
     bus->buf.size = bus->buf.max = 0;
     bus->buf.pos = 0;
 
@@ -2081,7 +2081,7 @@ void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, con
     // (caddy inserted)" is the code it reports.  SCSI-2 gives a tray drive the
     // same code, 28h/00h NOT READY TO READY TRANSITION (X3.131-1994 table 71),
     // so it is the same for every drive family.  Stage it here, where the cause
-    // is known, so the UNIT ATTENTION gate in run_cmd can simply report what is
+    // is known, so the UNIT ATTENTION gate in scsi_run_cmd can simply report what is
     // pending instead of guessing.
     if (type == scsi_dev_cdrom && image != NULL) {
         scsi->devices[scsi_id].unit_attention = true;
@@ -2100,7 +2100,7 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
         return false;
     if (scsi->buf.size == 0)
         return false;
-    *out = next_byte(scsi); // decrements buf.size
+    *out = scsi_next_byte(scsi); // decrements buf.size
     // REQ/ACK handshake (MR_DMA pop path only).  A real SCSI target in
     // DATA IN asserts /REQ whenever it has another byte ready for the
     // initiator: after each byte is ACK'd /REQ drops briefly and then
@@ -2139,9 +2139,9 @@ bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
     // reload → chunks naturally concatenate at advancing physical
     // addresses).  Only fires on the bus-master DMA pop path; the
     // CPU's PIO/pseudo-DMA reads of $060 go through read_uint8
-    // case ODR (which calls next_byte directly) and are unaffected.
+    // case ODR (which calls scsi_next_byte directly) and are unaffected.
     if (scsi->buf.size == 0)
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
     return true;
 }
 
@@ -2155,7 +2155,7 @@ bool scsi_peek_data_in_byte(const scsi_t *scsi, size_t index, uint8_t *out) {
 // Take one DATA OUT / COMMAND byte onto the bus.
 //
 // This is the wire's half: stage the byte, and when the phase's expected count
-// is reached, dispatch -- run_cmd for a complete CDB, command_complete for a
+// is reached, dispatch -- scsi_run_cmd for a complete CDB, scsi_command_complete for a
 // complete payload.  No chip is involved.
 void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value) {
     if (!scsi)
@@ -2180,10 +2180,10 @@ void scsi_bus_accept_data_out_byte(scsi_t *scsi, uint8_t value) {
     scsi->buf.data[scsi->buf.size++] = value;
 
     if (scsi->bus.phase == scsi_command) {
-        if (scsi->buf.size == cmd_size(scsi->buf.data[0]))
-            run_cmd(scsi);
+        if (scsi->buf.size == scsi_cmd_size(scsi->buf.data[0]))
+            scsi_run_cmd(scsi);
     } else if (scsi->buf.size == scsi->buf.max) {
-        command_complete(scsi);
+        scsi_command_complete(scsi);
     }
 }
 
@@ -2220,26 +2220,26 @@ bool scsi_external_select(scsi_t *scsi, int target) {
         return false;
     }
     if (scsi->bus.phase != scsi_bus_free)
-        phase_free(scsi); // a stuck prior transaction never blocks a select
+        scsi_phase_free(scsi); // a stuck prior transaction never blocks a select
     scsi->bus.initiator = 7; // Macintosh host ID
     scsi->bus.target = target;
-    phase_arbitration(scsi);
-    phase_selection(scsi);
-    phase_command(scsi);
+    scsi_phase_arbitration(scsi);
+    scsi_phase_selection(scsi);
+    scsi_phase_command(scsi);
     return true;
 }
 
 void scsi_external_data_in_complete(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_data_in || scsi->buf.size != 0)
         return;
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 int scsi_external_status_byte(scsi_t *scsi) {
     if (!scsi || scsi->bus.phase != scsi_status)
         return -1;
     int status = scsi->bus.data;
-    phase_message_in(scsi, 0x00); // COMMAND COMPLETE
+    scsi_phase_message_in(scsi, 0x00); // COMMAND COMPLETE
     return status;
 }
 
@@ -2252,14 +2252,14 @@ int scsi_external_message_byte(scsi_t *scsi) {
 void scsi_external_release(scsi_t *scsi) {
     if (!scsi)
         return;
-    phase_free(scsi);
+    scsi_phase_free(scsi);
 }
 
 void scsi_external_refuse(scsi_t *scsi, int target, uint8_t key, uint8_t asc, uint8_t ascq) {
     if (!scsi)
         return;
     scsi->buf.size = scsi->buf.max = scsi->buf.pos = 0;
-    phase_free(scsi);
+    scsi_phase_free(scsi);
     scsi_set_sense(scsi, target, key, asc, ascq);
 }
 
@@ -2306,7 +2306,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // four causes -- power-on, reset, *insertion* of a caddy with successful TOC
     // recovery, and MODE SELECT from another initiator -- and its UNIT ATTENTION
     // table has no code for removal.  An empty bay is a persistent NOT READY
-    // state instead, handled in run_cmd for as long as it lasts.  That lifetime
+    // state instead, handled in scsi_run_cmd for as long as it lasts.  That lifetime
     // is the point: a UNIT ATTENTION is a one-shot cleared by the first CHECK
     // CONDITION, so a guest that ejected, took one error and retried used to
     // find the second command succeeding against an empty drive.

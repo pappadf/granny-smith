@@ -190,7 +190,7 @@ Drawbacks:
 ### 3.4 What the emulator implements
 
 * Full register model at `$580000–$5FFFFF` (512 KB, every alias).
-* `phase_data_in` / `phase_data_out` that stuff the buffer with
+* `scsi_phase_data_in` / `scsi_phase_data_out` that stuff the buffer with
   exactly the expected number of bytes, so blind reads always
   succeed.
 * No `/DTACK` modelling — pseudo-DMA aliases return bytes
@@ -281,7 +281,7 @@ drive later chips with roughly the same state machine.  Key properties:
 1. **Selection.**  Write target ID to ODR; `ICR = DATA|BSY|SEL`; clear
    BSY; chip enters SELECTION, target drives BSY; chip enters COMMAND.
 2. **Command bytes.**  For each of 6 bytes: `TCR=COMMAND(0x02)`; write
-   ODR; toggle `ICR.ACK` (assert, then clear).  `run_cmd` fires after
+   ODR; toggle `ICR.ACK` (assert, then clear).  `scsi_run_cmd` fires after
    the 6th ACK-clear.
 3. **Data in.**  `TCR=DATA_IN(0x01)`; set `MR.DMA=1`; read 36 bytes
    from `$06000` — each read transfers one byte via pseudo-DMA.  After
@@ -469,7 +469,7 @@ and nothing moves.
 The target reaches that point in two steps, not one.  §5.1.5: the C/D,
 I/O and MSG lines "are valid for a **bus settle delay** before the
 assertion of REQ of the first handshake" — 400 ns per §4.7.6.  So
-`phase_data_out()` makes the phase visible immediately (an initiator
+`scsi_phase_data_out()` makes the phase visible immediately (an initiator
 arming a transfer must see DATA OUT) and leaves REQ false for
 `SCSI_DATA_OUT_SETTLE_CYCLES`.  The primer arrives inside that window
 and is never handshaked.
@@ -575,7 +575,7 @@ Modern emulation abstracts away CHS addressing in favour of LBA.
 The top three bits of the opcode are its *group code*, and the group code fixes
 the CDB's length. ANSI X3.131-1986 (SCSI-1) §6.2.1 defines groups 0, 1 and 5 and
 leaves 2, 3 and 4 reserved; the Am53C94 datasheet (STATREG bit 3, "Group Code
-Valid") records how a target of this era sizes the rest. `cmd_size()` in
+Valid") records how a target of this era sizes the rest. `scsi_cmd_size()` in
 `scsi_bus.c` implements the combined table:
 
 | Group | Opcodes     | Length | Source                                                     |
@@ -598,7 +598,7 @@ six bytes for group 6, but a vendor group's length is defined by the device, and
 the device we model is a Sony CDU-541 whose vendor commands are 10-byte CDBs
 (CDU-541 SCSI manual §5.2.23: READ TOC `0xC1` runs byte 0 through byte 9).
 
-Length matters beyond bookkeeping: `run_cmd()` dispatches the moment the
+Length matters beyond bookkeeping: `scsi_run_cmd()` dispatches the moment the
 accumulated byte count matches, so an undersized entry dispatches the command
 early and spills the remainder of the CDB into the following bus phase. An
 opcode we do not implement must still be counted correctly, so that it can be

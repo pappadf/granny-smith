@@ -432,7 +432,7 @@ void scsi_cdrom_mode_select(scsi_t *scsi) {
 
     // Parse mode parameter header (4 bytes minimum)
     if (len < 4) {
-        phase_status(scsi, STATUS_GOOD);
+        scsi_phase_status(scsi, STATUS_GOOD);
         return;
     }
 
@@ -486,7 +486,7 @@ void scsi_cdrom_mode_select(scsi_t *scsi) {
 
     // Accept any remaining page data silently (truncated MODE SELECT is OK).
     // PF=0 (byte 1 bit 4 cleared) for page 0x00 is accepted per A/UX compat.
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 // ============================================================================
@@ -858,7 +858,7 @@ void scsi_cdrom_start_stop_unit(scsi_t *scsi) {
         }
     }
     // Start=1 (spin up) or Start=0,LoEj=0 (spin down): no-op
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 // ============================================================================
@@ -887,5 +887,5 @@ void scsi_cdrom_prevent_allow(scsi_t *scsi) {
     }
 
     scsi->devices[target].prevent_removal = prevent;
-    phase_status(scsi, STATUS_GOOD);
+    scsi_phase_status(scsi, STATUS_GOOD);
 }
