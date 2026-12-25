@@ -902,6 +902,22 @@ void run_cmd(scsi_t *scsi) {
                                           (unsigned)c[0], (unsigned)lba, (unsigned)blocks, (const void *)c, len);
     }
 
+    // A logical unit other than 0.  Every device this model has is single-LUN,
+    // so a command naming another LUN in its CDB (byte 1 bits 7-5, groups 0-5)
+    // is refused with LOGICAL UNIT NOT SUPPORTED (SCSI-2 S7.5.3) before it can
+    // reach the LUN-0 device -- a prober walking LUNs with TEST UNIT READY or
+    // READ CAPACITY would otherwise see eight copies of each drive.  INQUIRY
+    // answers for the absent unit itself (peripheral qualifier 011b, below)
+    // and REQUEST SENSE is exempt, as S7.5.3 makes them.  The vendor groups
+    // (6 and 7) define byte 1 themselves and are left alone.
+    if ((scsi->buf.data[1] >> 5) != 0 && scsi->cmd.opcode < 0xC0 && scsi->cmd.opcode != CMD_INQUIRY &&
+        scsi->cmd.opcode != CMD_REQUEST_SENSE) {
+        LOG_OBJ(scsi->bus_object, 2, "SCSI op %02X to target=%d lun=%u -- logical unit not supported", scsi->cmd.opcode,
+                target, (unsigned)(scsi->buf.data[1] >> 5));
+        scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_LUN_NOT_SUPPORTED, 0x00);
+        return;
+    }
+
     // Pending UNIT ATTENTION, reported on the first command that is not exempt.
     //
     // Three commands are exempt, per the CDU-541 manual 4.1.3: INQUIRY and
@@ -1037,12 +1053,13 @@ void run_cmd(scsi_t *scsi) {
         // 256 + 1 to convert; mask after the subtract to keep it inside uint8.
         scsi->cmd.tl = (uint16_t)((((uint16_t)scsi->buf.data[4] - 1) & 0xFF) + 1);
 
-        // FLAG/LINK and non-zero LUN aren't modeled. Decline with CHECK
-        // CONDITION rather than asserting — the guest may legitimately try.
-        if ((scsi->buf.data[5] & 0x3) != 0 || scsi->cmd.lun != 0) {
-            LOG_OBJ(scsi->bus_object, 1, "SCSI %s with FLAG/LINK or LUN!=0 (data[5]=0x%02X lun=%u) — declining",
-                    scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", scsi->buf.data[5], scsi->cmd.lun);
-            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_OPCODE, 0x00);
+        // FLAG/LINK aren't modeled (a non-zero LUN was refused above).
+        // Decline with CHECK CONDITION rather than asserting — the guest may
+        // legitimately try.
+        if ((scsi->buf.data[5] & 0x3) != 0) {
+            LOG_OBJ(scsi->bus_object, 1, "SCSI %s with FLAG/LINK (data[5]=0x%02X) — declining",
+                    scsi->cmd.opcode == CMD_WRITE ? "WRITE" : "READ", scsi->buf.data[5]);
+            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0x00);
             break;
         }
 

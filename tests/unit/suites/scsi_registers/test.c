@@ -674,6 +674,27 @@ TEST(message_out_during_data_out_resumes_the_transfer) {
     scsi_delete(scsi);
 }
 
+// A command to a logical unit other than 0 is refused with LOGICAL UNIT NOT
+// SUPPORTED (SCSI-2 7.5.3) rather than reaching the LUN-0 device.
+TEST(command_to_lun_1_is_refused) {
+    scsi_t *scsi = attach_disk();
+    wr(scsi, ODR, 1 << TARGET | 1 << 7);
+    wr(scsi, ICR, ICR_SEL);
+    wr(scsi, ICR, ICR_SEL | ICR_BSY);
+    wr(scsi, ICR, ICR_SEL);
+    const uint8_t cdb[6] = {0x00, 0x20, 0x00, 0x00, 0x00, 0x00}; // TEST UNIT READY, LUN 1
+    for (int i = 0; i < 6; i++) {
+        wr(scsi, ODR, cdb[i]);
+        wr(scsi, ICR, ICR_DB | ICR_ACK);
+        wr(scsi, ICR, ICR_DB);
+    }
+    ASSERT_EQ_INT(scsi_get_bus_phase(scsi), scsi_status);
+    ASSERT_EQ_INT(rd(scsi, CDR), STATUS_CHECK_CONDITION);
+    ASSERT_EQ_INT(scsi->devices[TARGET].sense.key, SENSE_ILLEGAL_REQUEST);
+    ASSERT_EQ_INT(scsi->devices[TARGET].sense.asc, ASC_LUN_NOT_SUPPORTED);
+    scsi_delete(scsi);
+}
+
 int main(void) {
     make_disk();
     RUN(phase_wire_bits_match_ansi_table_5_1);
@@ -701,6 +722,7 @@ int main(void) {
     RUN(icr_aip_is_derived_not_stored);
     RUN(bsr_and_csr_reflect_icr_driven_lines);
     RUN(message_out_during_data_out_resumes_the_transfer);
+    RUN(command_to_lun_1_is_refused);
     unlink(g_path);
     printf("All scsi_registers tests passed\n");
     return 0;

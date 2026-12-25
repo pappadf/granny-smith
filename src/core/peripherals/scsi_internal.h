@@ -148,6 +148,7 @@
 #define ASC_INVALID_OPCODE       0x20
 #define ASC_LBA_OUT_OF_RANGE     0x21
 #define ASC_INVALID_FIELD_IN_CDB 0x24
+#define ASC_LUN_NOT_SUPPORTED    0x25 // LOGICAL UNIT NOT SUPPORTED
 // 26h, for a bad value inside the DATA OUT parameter list rather than the CDB.
 // X3.131-1994 S8.2.8 makes it MODE SELECT's answer to a field reported as not
 // changeable, an unsupported block descriptor value, or a page length that does
