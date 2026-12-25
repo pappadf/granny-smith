@@ -593,7 +593,7 @@ drive the bus, and the host's poll times out.  `adb.c` models exactly that:
 
 ## 11. The mouse object surface
 
-The mouse is `machine.input.mouse` (`mouse_class.c`); the sections below
+The mouse is `machine.input.mouse` (`src/core/host_mouse.c`); the sections below
 name its members by their short form, `mouse.<member>`.
 
 > **Rewritten 2026-09-21.** This section documented `set-mouse` and

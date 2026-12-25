@@ -13,9 +13,9 @@
 #include "cops.h"
 
 #include "checkpoint.h"
+#include "host_input.h"
 #include "lisa_mmu.h"
 #include "log.h"
-#include "mouse.h"
 #include "scheduler.h"
 #include "via.h"
 
@@ -42,7 +42,7 @@ LOG_CLASS(cops, .role = "input_controller");
 
 // Accumulated mouse movement clamps to the signed-byte report range
 // (lisa.md §11.4).  This was a function-like macro that evaluated its argument
-// three times; the shared input_clamp_delta() in mouse.h replaced it.
+// three times; the shared input_clamp_delta() in host_input.h replaced it.
 #define COPS_DELTA_MAX 127
 
 // Mouse report interval: nnn (command low 3 bits) × 4 ms.  At the Lisa's

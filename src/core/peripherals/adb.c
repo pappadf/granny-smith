@@ -20,11 +20,11 @@
 #include "adb.h"
 #include "checkpoint.h"
 #include "debug_mac.h"
+#include "host_input.h"
 #include "key_queue.h"
 #include "keyboard.h"
 #include "log.h"
 #include "machine_profile.h"
-#include "mouse.h"
 #include "object.h"
 #include "object_order.h"
 #include "ring.h"
@@ -341,7 +341,7 @@ static void kbd_queue_reset(adb_t *adb) {
 }
 
 // Clamps a mouse axis delta to ADB's 7-bit signed range (-64..+63), carrying
-// the remainder.  The shared helper is in mouse.h; the range is ADB's own.
+// the remainder.  The shared helper is in host_input.h; the range is ADB's own.
 static int clamp_delta(int delta, int *remaining) {
     return input_clamp_delta(delta, -64, 63, remaining);
 }
