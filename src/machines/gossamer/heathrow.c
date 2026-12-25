@@ -48,9 +48,16 @@
 // INTRQ nobody has serviced) requests nothing once its event is cleared.
 // Mac OS X's Heathrow driver is built on exactly that: it dispatches
 // (Events & ~$1FF00000) | (Levels & Mask & $1FF00000), clears with
-// $1FF00000 | events, and reads no Levels for bank 2; Linux notes that
-// enabling a source whose line is already high does not set its event or
-// request an interrupt (arch/powerpc/platforms/powermac/pic.c).
+// $1FF00000 | events, and reads no Levels for bank 2.
+//
+// Events latch whatever the mask says: a source edge sets its Events bit
+// even while the source is masked, and Events reads those raw bits (the
+// mask gates the CPU line, not the latch).  The drivers are consistent with
+// that -- Linux and Apple's both AND Events with their own copy of the
+// mask.  Linux's note that enabling a source whose line is already high
+// does not set its event or request an interrupt is about a source with no
+// new edge, which both a gated and an ungated latch agree on.  Writes to
+// Events change nothing; every driver clears through Clear.
 
 #include "gossamer.h"
 
@@ -226,14 +233,21 @@ static uint32_t int_read(gos_heathrow_t *hr, int b, uint32_t reg) {
     }
 }
 
-static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value) {
+// `top_lane` says whether the access covers bit 31 (a 32-bit write, or the
+// byte lane that carries it): only such a write selects the clear mode; a
+// byte write to another lane of Clear is a plain write-1-to-clear.
+static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value, bool top_lane) {
     switch (reg) {
     case INT_EVENTS:
+        // No driver surveyed clears through Events (all use Clear), so a
+        // write here changes nothing until one is found that does.
+        LOG(2, "write to Events%d ($%08X) ignored", b + 1, value);
+        break;
     case INT_CLEAR:
         // Write-1-to-clear into Events, bit 31 excepted: $80000000 is the
         // NanoKernel's mode acknowledge and clears no device bits.
         hr->events[b] &= ~(value & ~INT_MODE_ACK);
-        if (reg == INT_CLEAR) {
+        if (top_lane) {
             hr->mode1[b] = (value & INT_MODE_ACK) != 0;
             if (hr->mode1[b])
                 hr->latch[b] = 0; // the acknowledge drops the line
@@ -420,7 +434,7 @@ static void hr_ints_write8(void *owner, uint32_t off, uint32_t addr, uint8_t val
     uint32_t reg = (off - base) & 0xCu;
     uint32_t cur = (reg == INT_MASK) ? hr->mask[b] : 0;
     le_lane8_set(&cur, off, value);
-    int_write(hr, b, reg, cur);
+    int_write(hr, b, reg, cur, (off & 3u) == 3u);
 }
 
 // The byte-accessible control block (+$30..+$3F), addressed by island offset.
@@ -638,7 +652,7 @@ static void hr_write32(void *ctx, uint32_t off, uint32_t value) {
     gos_heathrow_t *hr = ctx;
     if (off >= HR_INTS2 && off < HR_CTRL) {
         int b = (off < HR_INTS1) ? 1 : 0;
-        int_write(hr, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu, GOS_LE32(value));
+        int_write(hr, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu, GOS_LE32(value), true);
         return;
     }
     if (off >= HR_CTRL && off < 0x40u) {
