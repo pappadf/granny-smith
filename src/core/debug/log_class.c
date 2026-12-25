@@ -655,13 +655,12 @@ static const member_t log_members[] = {
      .examples = EXAMPLES("log.set class=scsi_bus level=3", "log.set path=machine.scsi level=4 stdout=false",
      "log.set role=scsi_controller level=3 file=/opfs/upload/scsi.jsonl format=jsonl", "log.set class=scsi_bus level=inherit file=off"),
      .doc = "Set the level and sinks of a class, a role, or every class under a path: log.set(class=|role=|path=, "
-            "level=, stdout=, file=, format=, ts=, pc=)", .method = {.ui_flags = MM_MUTATE, .args = log_set_args, .nargs = 9, .result = VK_STRING, .fn = log_method_set}},
+            "level=, stdout=, file=, format=, ts=, pc=)", .method = {.ui_flags = MM_MUTATE, METHOD_ARGS(log_set_args), .result = VK_STRING, .fn = log_method_set}},
     {.kind = MK_METHOD,
      .name = "filter",
      .examples = EXAMPLES("log.filter machine.scsi.bus.device[0]", "log.filter"),
      .doc = "Limit the classes under a path to records from that subtree (repeatable); no path clears",
-     .method =
-         {.ui_flags = MM_MUTATE, .args = log_filter_args, .nargs = 1, .result = VK_NONE, .fn = log_method_filter}},
+     .method = {.ui_flags = MM_MUTATE, METHOD_ARGS(log_filter_args), .result = VK_NONE, .fn = log_method_filter}},
     {.kind = MK_METHOD,
      .name = "reset",
      .doc = "Every class and role back to its default level and sinks, and the filters cleared (log.set's and "
@@ -669,7 +668,7 @@ static const member_t log_members[] = {
     {.kind = MK_METHOD,
      .name = "levels",
      .doc = "The gates with a setting or a level above 0 (all=true: every gate; present: the running machine has one), "
-            "the role settings, and the active filters", .method = {.args = log_levels_args, .nargs = 1, .result = VK_MAP, .fn = log_method_levels}},
+            "the role settings, and the active filters", .method = {METHOD_ARGS(log_levels_args), .result = VK_MAP, .fn = log_method_levels}},
     {.kind = MK_ATTR,
      .name = "events",
      .doc = "Every declared log event type: class, name, level, kind, template and typed fields",

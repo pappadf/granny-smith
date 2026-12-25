@@ -3361,11 +3361,8 @@ static const member_t bp_collection_members[] = {
      .examples = EXAMPLES("machine.debug.breakpoints.add 0x408986",
      "machine.debug.breakpoints.add 0x408986 \"$d0 == 0\" physical"),
      .doc = "Add a breakpoint; adding an address that already has one returns that entry. space=physical stops on a "
-            "physical address (through the 68030 PMMU)", .method = {.result_doc = "the breakpoint entry",
-                .args = bp_add_args,
-                .nargs = 3,
-                .result = VK_OBJECT,
-                .fn = bp_method_add}},
+            "physical address (through the 68030 PMMU)", .method =
+         {.result_doc = "the breakpoint entry", METHOD_ARGS(bp_add_args), .result = VK_OBJECT, .fn = bp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
      .examples = EXAMPLES("machine.debug.breakpoints.clear"),
@@ -3393,11 +3390,8 @@ static const member_t lp_collection_members[] = {
      .examples = EXAMPLES("machine.debug.logpoints.add 0x40800000 message=\"reached\"",
      "machine.debug.logpoints.add 0x16a mode=write width=l message=\"Ticks=${$value:08x}\""),
      .doc = "Install a logpoint: emit a record (class logpoint) when the PC reaches addr, or when memory in [addr, "
-            "end] is accessed, without stopping; message and fields are templates filled in at each fire", .method = {.result_doc = "the logpoint entry",
-                .args = lp_add_args,
-                .nargs = 14,
-                .result = VK_OBJECT,
-                .fn = lp_method_add}},
+            "end] is accessed, without stopping; message and fields are templates filled in at each fire", .method =
+         {.result_doc = "the logpoint entry", METHOD_ARGS(lp_add_args), .result = VK_OBJECT, .fn = lp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
      .examples = EXAMPLES("machine.debug.logpoints.clear"),
@@ -3510,11 +3504,8 @@ static const member_t wp_collection_members[] = {
      .examples =
          EXAMPLES("machine.debug.watchpoints.add 0x16a", "machine.debug.watchpoints.add 0x400 mode=rw end=0x4ff"),
      .doc = "Install a watchpoint: stop the machine after an instruction that accesses the address or range",
-     .method = {.result_doc = "the watchpoint entry",
-                .args = wp_add_args,
-                .nargs = 5,
-                .result = VK_OBJECT,
-                .fn = wp_method_add}},
+     .method =
+         {.result_doc = "the watchpoint entry", METHOD_ARGS(wp_add_args), .result = VK_OBJECT, .fn = wp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
      .examples = EXAMPLES("machine.debug.watchpoints.clear"),
@@ -3878,7 +3869,7 @@ static const member_t debug_members[] = {
      .examples = EXAMPLES("machine.debug.disasm", "machine.debug.disasm 8", "machine.debug.disasm 0x40800000 20",
      "machine.debug.disasm 0x20000 8 context=1"),
      .doc = "Disassemble forward from the PC, or from an address",
-     .method = {.args = debug_disasm_args, .nargs = 3, .result = VK_NONE, .fn = debug_method_disasm}},
+     .method = {METHOD_ARGS(debug_disasm_args), .result = VK_NONE, .fn = debug_method_disasm}},
     {.kind = MK_METHOD,
      .name = "frame",
      .examples = EXAMPLES("machine.debug.frame", "machine.debug.frame count=8 before=3"),
@@ -3894,12 +3885,12 @@ static const member_t debug_members[] = {
      .name = "step",
      .examples = EXAMPLES("machine.debug.step", "machine.debug.step 100"),
      .doc = "Run count instructions and stop, through the frame loop exactly as scheduler.run does (VBL and timers "
-            "keep running)", .method = {.args = debug_step_args, .nargs = 1, .result = VK_NONE, .fn = debug_method_step}},
+            "keep running)", .method = {METHOD_ARGS(debug_step_args), .result = VK_NONE, .fn = debug_method_step}},
     {.kind = MK_METHOD,
      .name = "exceptions",
      .examples = EXAMPLES("machine.debug.exceptions", "machine.debug.exceptions 1"),
      .doc = "Dump the always-on 256-entry exception trace ring",
-     .method = {.args = debug_exceptions_args, .nargs = 1, .result = VK_NONE, .fn = debug_method_exceptions}},
+     .method = {METHOD_ARGS(debug_exceptions_args), .result = VK_NONE, .fn = debug_method_exceptions}},
 };
 
 static const class_desc_t debug_class = {
@@ -4155,20 +4146,19 @@ static const member_t debug_mac_globals_members[] = {
      // VK_ANY, not VK_UINT: the result kind follows the entry's width — 49
      // of the 471 globals are wider than 4 bytes and read as VK_BYTES.
      .method = {.result_doc = "a hex uint for a 1-, 2- or 4-byte global; bytes for a wider one",
-                .args = mac_globals_name_arg,
-                .nargs = 1,
+                METHOD_ARGS(mac_globals_name_arg),
                 .result = VK_ANY,
                 .fn = method_mac_globals_read}},
     {.kind = MK_METHOD,
      .name = "write",
      .examples = EXAMPLES("machine.debug.mac.globals.write \"CrsrNew\" 1"),
      .doc = "Write a 1/2/4-byte Mac low-memory global by name",
-     .method = {.args = mac_globals_write_args, .nargs = 2, .result = VK_NONE, .fn = method_mac_globals_write}},
+     .method = {METHOD_ARGS(mac_globals_write_args), .result = VK_NONE, .fn = method_mac_globals_write}},
     {.kind = MK_METHOD,
      .name = "address",
      .examples = EXAMPLES("machine.debug.mac.globals.address \"Ticks\""),
      .doc = "Return the address of a named Mac low-memory global",
-     .method = {.args = mac_globals_name_arg, .nargs = 1, .result = VK_UINT, .fn = method_mac_globals_address}},
+     .method = {METHOD_ARGS(mac_globals_name_arg), .result = VK_UINT, .fn = method_mac_globals_address}},
     {.kind = MK_METHOD,
      .name = "list",
      .examples = EXAMPLES("machine.debug.mac.globals.list"),
@@ -4223,8 +4213,7 @@ static const member_t debug_mac_members[] = {
      .examples = EXAMPLES("machine.debug.mac.atrap 0xa9a0"),
      .doc = "Resolve an A-trap opcode to its symbolic name",
      .method = {.result_doc = "the trap name, e.g. \"_GetResource\"",
-                .args = mac_atrap_args,
-                .nargs = 1,
+                METHOD_ARGS(mac_atrap_args),
                 .result = VK_STRING,
                 .fn = method_mac_atrap}},
 };
@@ -4504,7 +4493,7 @@ static const member_t screen_members[] = {
     {.kind = MK_METHOD,
      .name = "save",
      .doc = "Save the current framebuffer to a PNG file",
-     .method = {.args = screen_save_args, .nargs = 1, .result = VK_NONE, .fn = screen_method_save}},
+     .method = {METHOD_ARGS(screen_save_args), .result = VK_NONE, .fn = screen_method_save}},
     {.kind = MK_METHOD,
      .name = "match",
      .flags = M_CAT_ADVANCED,
@@ -4519,12 +4508,12 @@ static const member_t screen_members[] = {
      .name = "match_or_save",
      .flags = M_CAT_ADVANCED,
      .doc = "Like `match`, but also write the current screen to `actual` on mismatch",
-     .method = {.args = screen_match_or_save_args, .nargs = 2, .result = VK_BOOL, .fn = screen_method_match_or_save}},
+     .method = {METHOD_ARGS(screen_match_or_save_args), .result = VK_BOOL, .fn = screen_method_match_or_save}},
     {.kind = MK_METHOD,
      .name = "checksum",
      .flags = M_CAT_ADVANCED,
      .doc = "Polynomial hash of the framebuffer (full screen or top/left/bottom/right region)",
-     .method = {.args = screen_checksum_args, .nargs = 4, .result = VK_UINT, .fn = screen_method_checksum}},
+     .method = {METHOD_ARGS(screen_checksum_args), .result = VK_UINT, .fn = screen_method_checksum}},
 };
 
 static const class_desc_t screen_class = {

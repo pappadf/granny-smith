@@ -64,17 +64,17 @@ static const member_t shell_alias_members[] = {
      .name = "add",
      .doc = "Register a user alias",
      .flags = 0,
-     .method = {.args = alias_add_args, .nargs = 2, .result = VK_NONE, .fn = alias_method_add}      },
+     .method = {METHOD_ARGS(alias_add_args), .result = VK_NONE, .fn = alias_method_add}      },
     {.kind = MK_METHOD,
      .name = "remove",
      .doc = "Remove a user alias",
      .flags = 0,
-     .method = {.args = alias_remove_args, .nargs = 1, .result = VK_NONE, .fn = alias_method_remove}},
+     .method = {METHOD_ARGS(alias_remove_args), .result = VK_NONE, .fn = alias_method_remove}},
     {.kind = MK_METHOD,
      .name = "list",
      .doc = "List aliases as 'name=path' strings",
      .flags = 0,
-     .method = {.args = NULL, .nargs = 0, .result = VK_LIST, .fn = alias_method_list}               },
+     .method = {.args = NULL, .nargs = 0, .result = VK_LIST, .fn = alias_method_list}        },
 };
 
 const class_desc_t shell_alias_class = {
