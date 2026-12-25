@@ -72,7 +72,8 @@ typedef enum {
 struct av_singer {
     // --- plain data (checkpointed up to `cfg`) ---
     uint64_t frames; // output sample frames pushed since power-on (machine.sound.frames)
-    uint32_t overruns; // frame boundaries that passed unserviced
+    uint32_t overruns; // category-two frame overruns raised to the host
+    uint32_t missed; // consecutive gated ticks that found the previous EXT1 unserviced
     uint32_t open_rate; // rate the host stream was opened at
     uint16_t last_com; // previous sndComCtl (edge-triggered logging)
 
@@ -655,26 +656,30 @@ static void singer_frame_event(void *source, uint64_t data) {
     s->last_com = com;
 
     if (com & SND_FRM_INT_EN) {
-        // Frame overrun: the previous tick's EXT1 is still latched — the
-        // kernel never serviced it.  Sticky $21C bit 2 + L5 bit 1; the
-        // host's FRMOVRNhndlr kills the DSP, no restart.
+        // Frame overruns, by the developer note's categories: a tick that
+        // finds the previous EXT1 still latched is category one, the DSP's
+        // own business; the SECOND such tick in a row (two interrupts
+        // received, none acknowledged) is category two, which the interrupt
+        // logic reports to the host: sticky $21C bit 2 + L5 bit 1, after
+        // which the real-time manager resets the DSP.  (Category three, the
+        // logic's own DSP reset by the sixth frame, is not modelled.)
         if (av_dsp_running(s->dsp) && av_dsp_ext1_pending(s->dsp)) {
-            s->overruns++;
-            LOG_OBJ(s->ain_object, 1, "frame overrun (frame %llu)", (unsigned long long)frame);
-            av_psc_dsp_frame_overrun(s->psc);
+            if (++s->missed == 2) {
+                s->overruns++;
+                LOG_OBJ(s->ain_object, 1, "frame overrun (frame %llu)", (unsigned long long)frame);
+                av_psc_dsp_frame_overrun(s->psc);
+            }
+        } else {
+            s->missed = 0;
         }
         // The host IFR bit and the DSP tick are the SAME gated tick.
         av_psc_via2_latch(s->psc, AV_PSC_VIA2_SNDFRM);
         av_dsp_ext1_tick(s->dsp);
     }
 
-    // Next boundary of the absolute formula (re-reads rate/size next tick
-    // so reprogramming takes effect at a frame edge, like the hardware).
-    double next_ns = (double)((frame + 1) * size) * 1e9 / (double)rate;
-    double delta = next_ns - now_ns;
-    if (delta < 1000.0)
-        delta = 1000.0; // guard: never re-arm in the past
-    scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)delta);
+    // Next boundary (a cadence the guest reprograms re-arms on its own grid
+    // at once: av_singer_cadence_changed).
+    singer_arm_next(s);
 }
 
 // ============================================================
@@ -1256,7 +1261,24 @@ static void singer_life_save(void *self, checkpoint_t *cp) {
 static void singer_life_load(void *self, checkpoint_t *cp) {
     av_singer_load((av_singer_t *)self, cp);
 }
-static const object_life_t singer_life = {.save = singer_life_save, .load = singer_life_load};
+// /RESET: the PSC's sound block clears with the PSC (psc.c), so the engine's
+// own edge and overrun state starts over; the frame clock keeps its phase.
+static void singer_life_reset(void *self) {
+    av_singer_t *s = self;
+    if (s->last_com & SND_IN_EN)
+        platform_audio_in_state(false); // the guest's recording gate closed
+    s->last_com = 0;
+    s->missed = 0;
+}
+// The block: the prefix, then the WAV blob's length (its bytes, if any,
+// follow and are checked by the load).
+static bool singer_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {av_singer_t_cp_prefix, sizeof(uint32_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+}
+static const object_life_t singer_life = {
+    .save = singer_life_save, .load = singer_life_load, .check = singer_life_check, .reset = singer_life_reset};
 static void singer_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     av_singer_delete(state);
