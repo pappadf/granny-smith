@@ -318,8 +318,11 @@ static uint64_t brg_period_ns(scc_t *scc, scc_channel_t *ch) {
     uint32_t src_hz = ch->brg.pclk_source ? scc->pclk_hz : scc->rtxc_hz;
     if (src_hz == 0)
         return 0;
-    // Period = (time_constant + 1) ticks of source clock, in nanoseconds
-    return (uint64_t)(ch->brg.time_constant + 1) * 1000000000ULL / src_hz;
+    // The counter counts the time constant down to zero and reloads, which
+    // takes (time_constant + 2) source clocks; the BRG output toggles at each
+    // zero count, so one output period is twice this (Z8530 UM, WR12/WR13:
+    // Time Constant = Clock / (2 x Rate x Clock Mode) - 2).
+    return (uint64_t)(ch->brg.time_constant + 2) * 1000000000ULL / src_hz;
 }
 
 // One asynchronous character's time on the line (start, 8 data, stop bits)
@@ -423,7 +426,7 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
         if (ns > 0)
             scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, 0, ns);
         else
-            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 1), 0);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 2), 0);
     }
 }
 
@@ -452,7 +455,7 @@ static void brg_start(scc_channel_t *ch) {
     if (ns > 0)
         scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, 0, ns);
     else
-        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 1), 0);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 2), 0);
 }
 
 // Stop the baud rate generator for a channel
@@ -1676,29 +1679,16 @@ void scc_dcd_in(void *rx, bool level) {
 
 void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
     // `ch` indexes scc->ch[2] from machine glue, so it is checked the way
-    // scc_dma_tx_complete checks the same parameter, not asserted.  `dcd`
-    // needs no bound: the negation below maps every value onto 0 or 1, which
-    // is why the old `dcd < 2` half of this assert guarded nothing.
+    // scc_dma_tx_complete checks the same parameter, not asserted.
     if (!scc || ch > 1) {
         LOG(1, "scc_dcd: channel %u does not exist", ch);
         return;
     }
-
-    dcd = !dcd; // dcd is acitive low - not sure if the bit in rr0 should reflect this or not
-
-    if (dcd == (scc->ch[ch].rr[0] >> 3 & 1))
-        return;
-
-    scc->ch[ch].rr[0] ^= RR0_DCD;
-    LOG_OBJ(scc->object, 11, "scc:dcd ch=%u new=%u rr0=0x%02X wr15=0x%02X", ch, dcd, scc->ch[ch].rr[0],
-            scc->ch[ch].wr[15]);
-
-    if ((scc->ch[ch].wr[15] & WR15_DCD) && (scc->ch[ch].wr[1] & WR1_EXT_STAT_INT)) {
-
-        scc->ch[0].rr[3] |= ch ? RR3_CHANNEL_B_EXT : RR3_CHANNEL_A_EXT;
-
-        update_irqs(scc);
-    }
+    // `dcd` is the level of the active-low /DCD pin; RR0 bit 3 reads 1 while
+    // the pin is low (asserted).  The level goes through the same input-pin
+    // store as scc_set_input_pin, so a channel reset re-applies it.
+    LOG_OBJ(scc->object, 11, "scc:dcd ch=%u pin=%u", ch, !!dcd);
+    scc_set_input_pin(scc, ch, SCC_PIN_DCD, !dcd);
 }
 
 // Reflects the input pins a device drives on channel `ch` into RR0 (SYNC
@@ -1739,9 +1729,16 @@ static void reset_ch(scc_t *restrict scc, int ch) {
     // wr2: interrupt vector (shared/global logic)
     uint8_t save_wr9 = scc->ch[ch].wr[9];
     uint8_t save_wr2 = scc->ch[ch].wr[2];
+    // RR3 holds both channels' pending bits and lives in channel A: a reset
+    // clears only the three bits of the channel being reset (Z8530 UM
+    // Table 2-4), whichever channel's structure is wiped below.
+    uint8_t own_ip = ch ? (RR3_CHANNEL_B_EXT | RR3_CHANNEL_B_TX | RR3_CHANNEL_B_RX)
+                        : (RR3_CHANNEL_A_EXT | RR3_CHANNEL_A_TX | RR3_CHANNEL_A_RX);
+    uint8_t save_rr3 = (uint8_t)(scc->ch[0].rr[3] & ~own_ip);
 
     // clear the channel structure
     memset(&scc->ch[ch], 0, sizeof(scc_channel_t));
+    scc->ch[0].rr[3] = save_rr3;
 
     // restore the pointers and index
     scc->ch[ch].index = ch;
@@ -1759,16 +1756,26 @@ static void reset_ch(scc_t *restrict scc, int ch) {
 
     rx_queue_reset(&scc->ch[ch]);
 
-    // A frame still draining from the Tx FIFO is gone with the reset
-    if (scc->scheduler)
+    // The channel's pending events go with the reset: a frame still draining
+    // from the Tx FIFO, a paced character, the BRG's zero count
+    if (scc->scheduler) {
         remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_tx, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_brg, (uint64_t)ch);
+    }
 
-    // the transmit buffer is empty upon reset
-    scc->ch[ch].rr[0] |= RR0_TX_BUFFER_EMPTY;
+    // Reset values (Z8530 UM Table 2-4, the same for a hardware and a
+    // channel reset in the bits modelled here):
+    //   WR4  bit 2 set (one stop bit: asynchronous mode);
+    //   WR15 $F8 (every External/Status source enabled; WR1 still gates
+    //        them off, so nothing interrupts until the guest asks);
+    //   RR0  Tx Underrun/EOM (bit 6) and Tx Buffer Empty (bit 2) set;
+    //   RR1  residue code 011 and All Sent.
+    scc->ch[ch].wr[4] = 0x04;
+    scc->ch[ch].wr[15] = 0xF8;
+    scc->ch[ch].rr[0] = RR0_TX_UNDERRUN_EOM | RR0_TX_BUFFER_EMPTY;
+    scc->ch[ch].rr[1] = 0x07;
     scc->ch[ch].tx_ip_armed = true;
-
-    // shift register empty on reset — All Sent = 1 (Z8530 spec)
-    scc->ch[ch].rr[1] = 0x01;
 
     // A device's input pins are the cable's: the reset does not move them
     apply_input_pins(scc, ch);

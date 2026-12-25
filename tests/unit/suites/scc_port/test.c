@@ -457,6 +457,33 @@ TEST(test_line_send_is_paced) {
     scc_delete(scc);
 }
 
+// The character time follows the programmed rate: the BRG divides its
+// source clock by 2 x (time constant + 2) (Z8530 UM, WR12/WR13), so with
+// the Mac's 3.6864 MHz RTxC and a x16 clock, TC 10 is 9600 baud, TC 1 is
+// 38,400 and TC 0 is 57,600.  Ten bits per character.
+TEST(test_line_send_follows_brg_rate) {
+    static int fake_scheduler;
+    static const struct {
+        uint8_t tc;
+        uint64_t ns; // integer arithmetic of the model: (tc+2)e9/3686400, x2 x16 x10
+    } rates[] = {
+        {10, 1041600},
+        {1,  260160 },
+        {0,  173440 }
+    };
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        memset(&g_ev, 0, sizeof g_ev);
+        scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, 0, 3686400);
+        ASSERT_TRUE(scc != NULL);
+        wr(scc, CH_A_CTL, 4, 0x44); // x16 clock, one stop bit
+        wr(scc, CH_A_CTL, 12, rates[i].tc);
+        wr(scc, CH_A_CTL, 13, 0);
+        ASSERT_EQ_INT((int)scc_line_send(scc, 0, (const uint8_t *)"A", 1), 1);
+        ASSERT_TRUE(g_ev.ns == rates[i].ns);
+        scc_delete(scc);
+    }
+}
+
 // ============================================================
 // LocalTalk on channel B: the interrupts a DMA-driven driver waits on
 // ============================================================
@@ -520,10 +547,12 @@ TEST(test_tx_eom_interrupt_waits_for_the_frame) {
 }
 
 // Without the enable the latch reads 1 as soon as the frame is ended, which
-// the classic .MPP polls for, and nothing interrupts.
+// the classic .MPP polls for, and nothing interrupts.  (WR15 is $F8 after a
+// reset, so the driver clears the enable itself.)
 TEST(test_tx_eom_latch_without_interrupt) {
     static int fake_scheduler;
     scc_t *scc = make_sdlc((struct scheduler *)&fake_scheduler);
+    wr(scc, CH_B_CTL, 15, 0x00);
     wr(scc, CH_B_CTL, 1, 0x01);
     int before = g_ev.count;
 
@@ -570,7 +599,31 @@ TEST(test_device_rx_byte) {
     scc_delete(scc);
 }
 
+// Reset values (Z8530 UM Table 2-4): WR15 $F8, RR0 Tx Underrun/EOM and Tx
+// Buffer Empty, RR1 residue 011 and All Sent.  A channel reset clears only
+// that channel's RR3 pending bits.
+TEST(test_reset_values_and_rr3) {
+    scc_t *scc = make_async();
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 15), 0xF8);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 0) & 0x44, 0x44);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 1) & 0x07, 0x07);
+
+    // Pending Tx interrupts on both channels (a freshly reset channel is armed)
+    wr(scc, CH_A_CTL, 1, 0x02);
+    wr(scc, CH_B_CTL, 1, 0x02);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x12);
+
+    wr(scc, CH_A_CTL, 9, 0x48); // channel reset B, MIE kept
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x10); // B's bit gone, A's kept
+    wr(scc, CH_B_CTL, 1, 0x02);
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x12);
+    wr(scc, CH_A_CTL, 9, 0x88); // channel reset A
+    ASSERT_EQ_INT(rd(scc, CH_A_CTL, 3) & 0x12, 0x02); // A's bit gone, B's kept
+    scc_delete(scc);
+}
+
 int main(void) {
+    RUN(test_reset_values_and_rr3);
     RUN(test_sync_pin_survives_channel_reset);
     RUN(test_sync_pin_not_reported_in_sdlc);
     RUN(test_cts_pin_reported);
@@ -585,6 +638,7 @@ int main(void) {
     RUN(test_ready_line_follows_device);
     RUN(test_device_rx_byte);
     RUN(test_line_send_is_paced);
+    RUN(test_line_send_follows_brg_rate);
     RUN(test_tx_eom_interrupt_waits_for_the_frame);
     RUN(test_tx_eom_latch_without_interrupt);
     RUN(test_end_of_frame_survives_the_crc_reads);
