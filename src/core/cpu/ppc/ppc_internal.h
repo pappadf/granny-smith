@@ -256,8 +256,15 @@ static inline uint32_t ppc_msr_mask(const ppc_t *p) {
 // causes no 0->1 transition and therefore does NOT set FX.  The 604 keeps
 // both bits — the 604UM has no FPSCR table of its own and defers to the
 // architecture, where bits 21 and 22 are ordinary sticky bits.
+//
+// The same argument covers two more bits.  Bit 20 is reserved on every
+// model (MPCFPE32B Table 2-4; 601UM Table 2-1), so no model stores it.
+// Bit 29 is "Reserved" on the 601 (601UM Table 2-1) but is NI, the
+// non-IEEE mode bit, on the 604 and 750 (604UM/750UM "non-IEEE mode"), so
+// only the 601 drops it.
 static inline uint32_t ppc_fpscr_nowrite(const ppc_t *p) {
-    return PPC_FPSCR_UNWRITABLE | (ppc_is_604(p) ? 0u : (PPC_FPSCR_VXSOFT | PPC_FPSCR_VXSQRT));
+    return PPC_FPSCR_UNWRITABLE | PPC_FPSCR_RSVD20 |
+           (ppc_is_604(p) ? 0u : (PPC_FPSCR_VXSOFT | PPC_FPSCR_VXSQRT | PPC_FPSCR_NI));
 }
 
 // MSR bits an exception entry preserves: ME and EP on both models, plus PM
