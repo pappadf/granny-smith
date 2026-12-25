@@ -619,22 +619,27 @@ diagnostics object and the 68k Toolbox image, the firmware components being byte
 [4]:
 
 1. **Reset fetch.** The processor comes out of reset at $FFF00100, inside Hammerhead's ROM
-   decode, and enters the NanoKernel's reset entry [3] §3, [4].
-2. **NanoKernel bring-up.** The kernel builds its BAT and page-table mappings from the ROM's
-   configuration record: ROM at $FFC00000 (and overlaid at zero for early boot), the firmware
-   image at $FF800000 logical / $00400000 physical, and the I/O region 1:1 and cache-inhibited
-   [4].
-3. **Open Firmware** (version 1.0.5) runs, probes Hammerhead, both Bandits, Chaos and Grand
-   Central, sizes memory, builds the device tree, and sets up `/chosen` [4].
-4. **POST** (the ROM's diagnostics object — entry points `.POST`, `.L2DataCacheTest`,
-   `.SerialTestManager`) runs its checks, logging results into NVRAM through Grand Central's
-   bank-select and data ports, and executes the L2 test of §4.4 [4].
-5. **`boot /AAPL,ROM`** loads the Mac OS boot path, the **68k emulator** starts, and the Toolbox
-   ROM runs its machine identification (§4.3), low-memory setup and driver loading [4].
-6. **Native drivers** load through the Name Registry and driver loader [4].
+   decode, and runs the ROM's boot program [3] §3, [4].
+2. **POST** (the ROM's diagnostics object — entry points `.POST`, `.L2DataCacheTest`,
+   `.SerialTestManager`), called through a `blrl` at `$FFF04C48` and entered at `$FFF2003C`,
+   reads the Hammerhead identifier, runs its checks and logs results into NVRAM through Grand
+   Central's bank-select and data ports [4] (*observed*).
+3. **Boot program: Hammerhead timing and L2.** The routine at `$FFF03FD4` programs `+$50`–`+$80`
+   from the `+$30` timing row (§2.4), and the L2 bring-up at `$FFF03BD4` enables the cache if
+   one is present (§4.4) [4] (*observed*).
+4. **Open Firmware** (version 1.0.5), entered at `$FFF3003C` through a `blrl` at `$FFF04C7C`,
+   reads the identity registers again, probes Hammerhead, the Bandits, Chaos and Grand Central,
+   sizes memory, builds the device tree, and sets up `/chosen` [4].
+5. **NanoKernel bring-up.** Open Firmware's `boot /AAPL,ROM` enters the NanoKernel at
+   `$FFF10000`. The kernel builds its BAT and page-table mappings from the ROM's configuration
+   record: ROM at $FFC00000 (and overlaid at zero for early boot), the firmware image at
+   $FF800000 logical / $00400000 physical, and the I/O region 1:1 and cache-inhibited [4].
+6. **The 68k emulator** starts, and the Toolbox ROM runs its machine identification (§4.3),
+   low-memory setup and driver loading; **native drivers** load through the Name Registry and
+   driver loader [4].
 
-The identity reads of §4.3 happen at steps 3 and 5, and the L2 registers are touched at steps 3
-and 4. Everything else in the window belongs to memory sizing (§2.10).
+The identity reads of §4.3 happen at steps 2–4 and 6, and the L2 registers are touched at steps
+2 and 3. Everything else in the window belongs to memory sizing (§2.10).
 
 ### 4.3 Machine-identity dispatch
 

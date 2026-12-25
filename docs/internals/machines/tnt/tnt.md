@@ -454,21 +454,25 @@ $90000000-$9FFFFFFF Chaos/VCI memory (Bandit 2's on the 9500) — likewise
 $F0000000-$F1FFFFFF Chaos bridge + display-bus device space
 $F2000000-$F2FFFFFF Bandit 1: PCI I/O (8 MB) + config ports at +$800000/+$C00000
 $F3000000-$F3FFFFFF Bandit 1 pass-through memory — Grand Central at the base
-$F4000000-$F5FFFFFF Bandit 2 (8500/9500): PCI I/O + ports, then pass-through
+$F4000000-$F5FFFFFF Bandit 2 (9500 only): PCI I/O + ports, then pass-through
 $F8000000           Hammerhead register window
 $FFC00000-$FFFFFFFF the 4 MB ROM (reset vector $FFF00100)
 ```
 
 ## Boot shape and verification
 
-Cold boot: NanoKernel reset entry (`$FFF00100`) consumes ConfigInfo and
-builds the MMU; the exception-table code programs the Cuda pixel-clock
-I2C triple; **Open Firmware** probes Hammerhead/Bandit/Grand Central,
+Cold boot (traced; reference tnt.md §2.7): the boot program at the reset
+vector (`$FFF00100`) calls **POST** (`blrl` at `$FFF04C48`, entry
+`$FFF2003C`), which logs to NVRAM; back in the boot program it programs
+Hammerhead's timing row (`$FFF03FD4`) and the L2 (`$FFF03BD4`); then it
+calls **Open Firmware** (`blrl` at `$FFF04C7C`, entry `$FFF3003C`, about
+1.6 M instructions in), which probes Hammerhead/Bandit/Grand Central,
 sizes memory, writes its environment into a blank NVRAM (`boot`, `ttya`,
 `/AAPL,ROM` — observed, settling the seeded-vs-self-initialised
-question), and hands off; POST logs to NVRAM; the 68k emulator dispatches
-the SuperMario ROM through low-memory init, timer calibration and the <!-- lint-allow: SuperMario -->
-live tick chain.
+question), and on `boot /AAPL,ROM` enters the **NanoKernel** at
+`$FFF10000` (about 158 M instructions), which consumes ConfigInfo and
+builds the MMU; the 68k emulator then dispatches the Toolbox ROM through
+low-memory init, timer calibration and the live tick chain.
 
 `tests/integration/tnt-rom-ladder` asserts the ladder markers up to
 the committed high-water rung (currently **T11**: 68k dispatching as an
