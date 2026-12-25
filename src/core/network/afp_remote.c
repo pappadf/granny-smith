@@ -378,21 +378,73 @@ static bool sanitize_name(const char *in, char *out, size_t cap) {
 // Listings
 // ============================================================================
 
-// Whether a listing names an entry `name` (case-insensitively, as the host
-// and the Finder compare names).
-static bool listing_names(const char *text, const char *name) {
-    size_t nl = strlen(name);
-    for (const char *line = text; line && *line;) {
-        const char *tab = strchr(line, '\t');
-        const char *eol = strchr(line, '\n');
-        if (tab && (!eol || tab < eol) && line[0] != '#') {
-            const char *end = strchr(tab + 1, '\t');
-            if (end && (!eol || end < eol) && (size_t)(end - tab - 1) == nl && strncasecmp(tab + 1, name, nl) == 0)
-                return true;
+// The names a listing gives (its second field), sorted case-insensitively
+// -- as the host and the Finder compare names -- so a container's folder name
+// is checked against them by binary search, not by rescanning the listing
+// once per container.
+typedef struct {
+    char *text; // a copy of the listing, cut into names in place
+    const char **names;
+    size_t count;
+} listing_names_t;
+
+static int listing_name_cmp(const void *a, const void *b) {
+    return strcasecmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static bool listing_names_build(listing_names_t *ln, const char *listing) {
+    memset(ln, 0, sizeof *ln);
+    ln->text = gs_strdup(listing);
+    if (!ln->text)
+        return false;
+    size_t cap = 0;
+    for (char *line = ln->text, *next; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = '\0';
+        char *tab = line[0] != '#' ? strchr(line, '\t') : NULL;
+        char *end = tab ? strchr(tab + 1, '\t') : NULL;
+        if (!end)
+            continue;
+        *end = '\0';
+        if (ln->count == cap) {
+            cap = cap ? cap * 2 : 64;
+            const char **grown = realloc(ln->names, cap * sizeof *grown);
+            if (!grown)
+                return false;
+            ln->names = grown;
         }
-        line = eol ? eol + 1 : NULL;
+        ln->names[ln->count++] = tab + 1;
     }
-    return false;
+    if (ln->count)
+        qsort(ln->names, ln->count, sizeof *ln->names, listing_name_cmp);
+    return true;
+}
+
+static bool listing_names(const listing_names_t *ln, const char *name) {
+    return ln->count && bsearch(&name, ln->names, ln->count, sizeof *ln->names, listing_name_cmp) != NULL;
+}
+
+static void listing_names_free(listing_names_t *ln) {
+    free(ln->names);
+    free(ln->text);
+}
+
+// The length of a URI's scheme ("dir" in "dir:///x"), or 0 when it has none
+static size_t uri_scheme_len(const char *uri) {
+    const char *sep = strstr(uri, "://");
+    return sep ? (size_t)(sep - uri) : 0;
+}
+
+// Whether a listed entry's URI has its volume root's scheme.  The core serves
+// dir:// itself, from the host filesystem, so a provider must not be able to
+// name host paths by putting one in a listing of another scheme.
+static bool listing_uri_allowed(const vol_t *v, const char *uri) {
+    const remote_node_t *root = rnode_get(v->remote, "");
+    if (!root || !root->uri)
+        return false;
+    size_t n = uri_scheme_len(root->uri);
+    return n > 0 && uri_scheme_len(uri) == n && strncasecmp(uri, root->uri, n) == 0;
 }
 
 // Make `parent`'s children from its listing at `path`: the folders and
@@ -411,8 +463,9 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
         return;
     }
     text[len] = '\0';
-    char *names = gs_strdup(text); // the listing as read, for name clashes
-    if (!names) {
+    listing_names_t names; // the listing's names, for name clashes
+    if (!listing_names_build(&names, text)) {
+        listing_names_free(&names);
         free(text);
         return;
     }
@@ -440,6 +493,10 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
         }
         if (nf < 7 || (f[0][0] != RN_DIR && f[0][0] != RN_FILE) || !f[6][0])
             continue;
+        if (!listing_uri_allowed(v, f[6])) {
+            LOG(1, "AFP remote: '%s' lists '%s' under another scheme; ignored", parent->rel, f[6]);
+            continue;
+        }
         char name[AFP_MAX_NAME * 3 + 1];
         if (!sanitize_name(f[1], name, sizeof name))
             continue;
@@ -461,7 +518,7 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
             }
             char rel_try[AFP_MAX_REL_PATH];
             if (stripped[0] && afp_build_child_path(parent->rel, stripped, rel_try, sizeof rel_try) &&
-                !rnode_get(v->remote, rel_try) && !listing_names(names, stripped))
+                !rnode_get(v->remote, rel_try) && !listing_names(&names, stripped))
                 snprintf(shown, sizeof shown, "%s", stripped);
         }
         char rel[AFP_MAX_REL_PATH], host[PATH_MAX];
@@ -512,7 +569,7 @@ static void listing_apply(vol_t *v, remote_node_t *parent, const char *path) {
             n->state = RS_DONE; // nothing to fetch
         made++;
     }
-    free(names);
+    listing_names_free(&names);
     free(text);
     parent->state = RS_DONE;
     v->mutations++; // listings taken before this one are stale

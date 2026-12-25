@@ -4511,13 +4511,15 @@ TEST(a_command_waits_for_the_page_and_runs_again) {
     // The page answers: the waiting commands run again, and now succeed.
     put_host_file(
         dest, "# a listing\nf\tdoc.txt\t42\t1000000000\tTEXT\tttxt\ttest://doc\nd\tFolder\t0\t0\t\t\ttest://folder\n"
-              "f\tbad/name\t1\t0\t\t\ttest://bad\nx\tignored\t1\t0\t\t\ttest://x\n");
+              "f\tbad/name\t1\t0\t\t\ttest://bad\nx\tignored\t1\t0\t\t\ttest://x\n"
+              // a provider cannot name host paths: dir:// is the core's own scheme
+              "d\tHost\t0\t0\t\t\tdir:///etc\n");
     int retries = stub_retries;
     ASSERT_EQ_INT(0, afp_remote_complete(id, 0, ""));
     ASSERT_EQ_INT(retries + 1, stub_retries);
     ASSERT_EQ_INT(-1, afp_remote_complete(id, 0, "")); // answered once
     ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("", &n));
-    ASSERT_EQ_INT(3, (int)n); // doc.txt, Folder, bad-name
+    ASSERT_EQ_INT(3, (int)n); // doc.txt, Folder, bad-name -- not Host
     uint32_t len = 0;
     ASSERT_EQ_INT((int)ERR_OK, (int)rdata_len("doc.txt", &len));
     ASSERT_EQ_INT(42, (int)len);
