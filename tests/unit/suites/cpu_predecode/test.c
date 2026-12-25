@@ -354,6 +354,7 @@ TEST(test_lookup_clock_past_2_31) {
     uint64_t held = g_pd_stats.lookup_held;
     ASSERT_TRUE(block_of(0x7000 >> MEM_PAGE_SHIFT) != NULL);
     ASSERT_EQ_INT((int)held, (int)g_pd_stats.lookup_held);
+    emit(0x9000, 2, 0x7000, 0x60FE);
     g_pd_stats.lookups = 0xFFFFFFF0ull;
     ASSERT_TRUE(block_of(0x9000 >> MEM_PAGE_SHIFT) != NULL);
     predecode_set_enabled(false);
