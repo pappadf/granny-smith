@@ -18,6 +18,7 @@
 #include "source.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,27 @@
 // on first use.  Always a normalised absolute path; one inside an image
 // keeps its in-image part, which the resolver re-walks on each use.
 static char s_cwd[VFS_PATH_MAX] = "";
+
+// The VFS lock (vfs.h, "Threading"): recursive, made once.
+static pthread_mutex_t s_vfs_mu;
+static pthread_once_t s_vfs_mu_once = PTHREAD_ONCE_INIT;
+
+static void vfs_mu_init(void) {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_vfs_mu, &a);
+    pthread_mutexattr_destroy(&a);
+}
+
+void vfs_lock(void) {
+    pthread_once(&s_vfs_mu_once, vfs_mu_init);
+    pthread_mutex_lock(&s_vfs_mu);
+}
+
+void vfs_unlock(void) {
+    pthread_mutex_unlock(&s_vfs_mu);
+}
 
 static void prime_cwd(void) {
     if (s_cwd[0] != '\0')
@@ -341,17 +363,17 @@ static int resolve_impl(const char *input, char *resolved, size_t resolved_len, 
     return 0;
 }
 
-int vfs_resolve(const char *input, char *resolved, size_t resolved_len, const vfs_backend_t **be, void **ctx,
-                const char **tail) {
+static int vfs_resolve_unlocked(const char *input, char *resolved, size_t resolved_len, const vfs_backend_t **be,
+                                void **ctx, const char **tail) {
     return resolve_impl(input, resolved, resolved_len, be, ctx, tail, false);
 }
 
-int vfs_resolve_descend(const char *input, char *resolved, size_t resolved_len, const vfs_backend_t **be, void **ctx,
-                        const char **tail) {
+static int vfs_resolve_descend_unlocked(const char *input, char *resolved, size_t resolved_len,
+                                        const vfs_backend_t **be, void **ctx, const char **tail) {
     return resolve_impl(input, resolved, resolved_len, be, ctx, tail, true);
 }
 
-int vfs_stat(const char *path, vfs_stat_t *out) {
+static int vfs_stat_unlocked(const char *path, vfs_stat_t *out) {
     char resolved[VFS_PATH_MAX];
     const vfs_backend_t *be = NULL;
     void *ctx = NULL;
@@ -362,7 +384,7 @@ int vfs_stat(const char *path, vfs_stat_t *out) {
     return be->stat(ctx, tail, out);
 }
 
-int vfs_lstat(const char *path, vfs_stat_t *out) {
+static int vfs_lstat_unlocked(const char *path, vfs_stat_t *out) {
     char resolved[VFS_PATH_MAX];
     const vfs_backend_t *be = NULL;
     void *ctx = NULL;
@@ -373,7 +395,7 @@ int vfs_lstat(const char *path, vfs_stat_t *out) {
     return be->lstat ? be->lstat(ctx, tail, out) : be->stat(ctx, tail, out);
 }
 
-int vfs_opendir(const char *path, vfs_dir_t **out, const vfs_backend_t **be_out) {
+static int vfs_opendir_unlocked(const char *path, vfs_dir_t **out, const vfs_backend_t **be_out) {
     char resolved[VFS_PATH_MAX];
     const vfs_backend_t *be = NULL;
     void *ctx = NULL;
@@ -389,7 +411,7 @@ int vfs_opendir(const char *path, vfs_dir_t **out, const vfs_backend_t **be_out)
     return rc;
 }
 
-int vfs_open(const char *path, vfs_file_t **out, const vfs_backend_t **be_out) {
+static int vfs_open_unlocked(const char *path, vfs_file_t **out, const vfs_backend_t **be_out) {
     char resolved[VFS_PATH_MAX];
     const vfs_backend_t *be = NULL;
     void *ctx = NULL;
@@ -416,7 +438,7 @@ static int resolve_writable(const char *path, char *resolved, const vfs_backend_
     return ((*be)->flags & VFS_BE_RDONLY) ? -EROFS : 0;
 }
 
-int vfs_mkdir(const char *path) {
+static int vfs_mkdir_unlocked(const char *path) {
     char resolved[VFS_PATH_MAX];
     const vfs_backend_t *be = NULL;
     void *ctx = NULL;
@@ -427,7 +449,7 @@ int vfs_mkdir(const char *path) {
     return be->mkdir(ctx, tail);
 }
 
-int vfs_rename(const char *src, const char *dst, unsigned flags) {
+static int vfs_rename_unlocked(const char *src, const char *dst, unsigned flags) {
     // Both tails point into these two buffers, which outlive the backend
     // call below; nothing keeps a tail past it.
     char src_resolved[VFS_PATH_MAX];
@@ -454,7 +476,7 @@ static void set_err(char *err, size_t cap, const char *msg) {
         snprintf(err, cap, "%s", msg);
 }
 
-int vfs_export_raw_image(const char *src, const char *dst, char *err, size_t err_cap) {
+static int vfs_export_raw_image_unlocked(const char *src, const char *dst, char *err, size_t err_cap) {
     if (!src || !dst) {
         set_err(err, err_cap, "export_raw: missing src/dst");
         return -EINVAL;
@@ -507,7 +529,7 @@ int vfs_export_raw_image(const char *src, const char *dst, char *err, size_t err
     return 0;
 }
 
-source_t *vfs_open_source(const char *path, source_fork_t fork, int *err) {
+static source_t *vfs_open_source_unlocked(const char *path, source_fork_t fork, int *err) {
     int e = 0;
     if (!err)
         err = &e;
@@ -540,7 +562,7 @@ void vfs_init(void) {
 // probed (decoding it would cost more than a listing should).
 #define VFS_EXPAND_DECODE_MAX (64ull * 1024 * 1024)
 
-bool vfs_is_expandable(const char *path) {
+static bool vfs_is_expandable_unlocked(const char *path) {
     int err = 0;
     source_t *data = vfs_open_source(path, GS_FORK_DATA, &err);
     if (!data)
@@ -560,11 +582,13 @@ bool vfs_is_expandable(const char *path) {
 }
 
 const char *vfs_get_cwd(void) {
+    vfs_lock();
     prime_cwd();
-    return s_cwd;
+    vfs_unlock();
+    return s_cwd; // read by the shell's thread, the one that sets it
 }
 
-int vfs_set_cwd(const char *path) {
+static int vfs_set_cwd_unlocked(const char *path) {
     if (!path)
         return -EINVAL;
     char abs[VFS_PATH_MAX];
@@ -589,4 +613,94 @@ int vfs_set_cwd(const char *path) {
         return -ENOTDIR;
     memcpy(s_cwd, abs, strlen(abs) + 1); // fits: both are VFS_PATH_MAX
     return 0;
+}
+
+// ============================================================================
+// The entry points, under the VFS lock
+// ============================================================================
+
+int vfs_resolve(const char *input, char *resolved, size_t resolved_len, const vfs_backend_t **be, void **ctx,
+                const char **tail) {
+    vfs_lock();
+    int r = vfs_resolve_unlocked(input, resolved, resolved_len, be, ctx, tail);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_resolve_descend(const char *input, char *resolved, size_t resolved_len, const vfs_backend_t **be, void **ctx,
+                        const char **tail) {
+    vfs_lock();
+    int r = vfs_resolve_descend_unlocked(input, resolved, resolved_len, be, ctx, tail);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_stat(const char *path, vfs_stat_t *out) {
+    vfs_lock();
+    int r = vfs_stat_unlocked(path, out);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_lstat(const char *path, vfs_stat_t *out) {
+    vfs_lock();
+    int r = vfs_lstat_unlocked(path, out);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_opendir(const char *path, vfs_dir_t **out, const vfs_backend_t **be_out) {
+    vfs_lock();
+    int r = vfs_opendir_unlocked(path, out, be_out);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_open(const char *path, vfs_file_t **out, const vfs_backend_t **be_out) {
+    vfs_lock();
+    int r = vfs_open_unlocked(path, out, be_out);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_mkdir(const char *path) {
+    vfs_lock();
+    int r = vfs_mkdir_unlocked(path);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_rename(const char *src, const char *dst, unsigned flags) {
+    vfs_lock();
+    int r = vfs_rename_unlocked(src, dst, flags);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_export_raw_image(const char *src, const char *dst, char *err, size_t err_cap) {
+    vfs_lock();
+    int r = vfs_export_raw_image_unlocked(src, dst, err, err_cap);
+    vfs_unlock();
+    return r;
+}
+
+source_t *vfs_open_source(const char *path, source_fork_t fork, int *err) {
+    vfs_lock();
+    source_t *r = vfs_open_source_unlocked(path, fork, err);
+    vfs_unlock();
+    return r;
+}
+
+bool vfs_is_expandable(const char *path) {
+    vfs_lock();
+    bool r = vfs_is_expandable_unlocked(path);
+    vfs_unlock();
+    return r;
+}
+
+int vfs_set_cwd(const char *path) {
+    vfs_lock();
+    int r = vfs_set_cwd_unlocked(path);
+    vfs_unlock();
+    return r;
 }

@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,24 @@ static char g_writable[PATH_MAX + 64];
 // With image.c's own rule: the key itself, or anything inside it.
 bool image_key_is_open_writable(const char *key) {
     return g_writable[0] && source_key_within(key, g_writable);
+}
+
+// The VFS lock, as vfs.c makes it (vfs.c is not linked here): recursive.
+static pthread_mutex_t g_vfs_mu;
+static pthread_once_t g_vfs_mu_once = PTHREAD_ONCE_INIT;
+static void vfs_mu_init(void) {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&g_vfs_mu, &a);
+    pthread_mutexattr_destroy(&a);
+}
+void vfs_lock(void) {
+    pthread_once(&g_vfs_mu_once, vfs_mu_init);
+    pthread_mutex_lock(&g_vfs_mu);
+}
+void vfs_unlock(void) {
+    pthread_mutex_unlock(&g_vfs_mu);
 }
 
 // The volume lives in a real host file, mounted like any other.
@@ -136,6 +155,54 @@ TEST(test_reads_a_data_fork_and_a_resource) {
     ASSERT_EQ_INT(0, read_all(be, m, "/partition1/A/rsrc/TEXT/128", buf, sizeof(buf), &got));
     ASSERT_EQ_INT(9, (int)got);
     ASSERT_TRUE(memcmp(buf, "resource!", 9) == 0);
+    unmount_volume();
+}
+
+// The mount table is used from two threads at once (the shell's and the I/O
+// worker's): one opens and releases sources and resource views while the
+// other lists and stats, both through the mount.  Under the VFS lock the
+// refcounts and the resource cache stay consistent (ASan, and a final
+// refcount of zero, would show otherwise).
+static void *vfs_thread_worker(void *arg) {
+    image_mount_t *m = arg;
+    const vfs_backend_t *be = vfs_image_backend();
+    for (int i = 0; i < 300; i++) {
+        int err = 0;
+        source_t *s = image_vfs_open_source(m, "/partition1/A", GS_FORK_DATA, &err);
+        if (s)
+            source_release(s);
+        char buf[16];
+        size_t got = 0;
+        read_all(be, m, "/partition1/A/rsrc/TEXT/128", buf, sizeof(buf), &got);
+    }
+    return NULL;
+}
+
+TEST(test_two_threads_share_a_mount) {
+    static uint8_t rsrc[1024];
+    size_t rlen = text_rsrc(rsrc, sizeof(rsrc), "resource!");
+    hfsb_file_t files[] = {
+        {.name = "A", .data = (const uint8_t *)"data", .data_len = 4, .rsrc = rsrc, .rsrc_len = rlen}
+    };
+    image_mount_t *m = mount_volume(files, 1);
+    const vfs_backend_t *be = vfs_image_backend();
+    pthread_t t;
+    ASSERT_EQ_INT(0, pthread_create(&t, NULL, vfs_thread_worker, m));
+    for (int i = 0; i < 300; i++) {
+        vfs_dir_t *d = NULL;
+        if (be->opendir(m, "/partition1", &d) == 0) {
+            vfs_dirent_t e;
+            while (be->readdir(d, &e) > 0)
+                ;
+            be->closedir(d);
+        }
+        vfs_stat_t st;
+        be->stat(m, "/partition1/A/rsrc", &st);
+    }
+    pthread_join(t, NULL);
+    image_vfs_mount_info_t info;
+    ASSERT_TRUE(image_vfs_mount_info(image_vfs_serial_for_path(g_host_canon), &info));
+    ASSERT_EQ_INT(0, (int)info.refcount);
     unmount_volume();
 }
 
@@ -928,6 +995,7 @@ int main(void) {
     RUN(test_volume_sniff_names_each_kind);
     RUN(test_disk_detection_agrees_with_open);
     RUN(test_reads_a_data_fork_and_a_resource);
+    RUN(test_two_threads_share_a_mount);
     RUN(test_open_resource_survives_cache_pressure);
     RUN(test_open_resource_directory_survives_cache_pressure);
     RUN(test_all_entries_pinned_refuses_a_ninth_fork);

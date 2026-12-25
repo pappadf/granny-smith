@@ -17,10 +17,14 @@
 // less trusted party) must confine them itself before calling in.  (The
 // AppleTalk file server does not use the VFS; it confines its own paths.)
 //
-// Threading: the VFS has no locks of its own beyond the mount table's
-// slot-identity mutex (image_vfs.c).  The current directory, the resolver
-// and every backend call run on one thread at a time -- the shell's job
-// thread; a caller on another thread must serialise with it.
+// Threading: the VFS is entered from the shell's thread and from the I/O
+// worker's jobs (import, extract, copy, export, convert, verify) at once.
+// One recursive lock (vfs_lock) is taken by every public vfs_* entry point
+// and by the image backend's mount table, its operations and its
+// resource-fork cache; it guards the mount table and its refcounts, the
+// current directory and the caches.  Reads through a source already open
+// do not take it (sources have their own locks).  Lock order: the VFS lock,
+// then any source or image lock -- never a VFS call while holding one.
 
 #pragma once
 
@@ -203,5 +207,11 @@ int vfs_set_cwd(const char *path);
 // resolving `.` and `..`: an absolute path in `out`.  0 on success,
 // -ENAMETOOLONG when it does not fit.
 int vfs_normalise_path(const char *input, char *out, size_t outlen);
+
+// The VFS lock (see "Threading" above): recursive, so an entry point may
+// call another.  For the VFS's own backends; callers of the vfs_* API need
+// not take it.
+void vfs_lock(void);
+void vfs_unlock(void);
 
 #endif // VFS_H
