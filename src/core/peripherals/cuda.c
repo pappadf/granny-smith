@@ -989,7 +989,9 @@ static bool cuda_present_parked_autopoll(cuda_t *cuda) {
 static void cuda_tick_event(void *source, uint64_t data) {
     (void)data;
     cuda_t *cuda = (cuda_t *)source;
-    if (cuda->onesec_enabled && cuda_bus_idle(cuda) && !cuda_present_parked_autopoll(cuda)) {
+    // The tick yields to a parked auto-poll packet, and to a reaped reply
+    // waiting in tx_buf for its re-presentation
+    if (cuda->onesec_enabled && cuda_bus_idle(cuda) && !cuda->resend_pending && !cuda_present_parked_autopoll(cuda)) {
         if (cuda->onesec_mode == 3 && cuda->mode3_clock) {
             // Mode3Clock: the tick is an RdTime response carrying the
             // 32-bit BE seconds, so the OS's CudaTickHandler seeds lowmem
