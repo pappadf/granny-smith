@@ -41,6 +41,10 @@ struct io_leaf {
 // memory.
 io_leaf_t *io_leaf_new(const char *a, const char *b);
 
+// Free a job that was never dispatched: its cleanup (if set), the paths and
+// the job.  NULL is ignored.
+void io_leaf_free(io_leaf_t *j);
+
 // Runs the leaf's work as an I/O job when it can answer later, else now.
 // Consumes `j`.  A failure is the work's reason (j->err) as is, whichever
 // way it ran.

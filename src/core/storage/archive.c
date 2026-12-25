@@ -414,8 +414,7 @@ static DEF_METHOD(archive_method_import) {
     import_job_t *u = calloc(1, sizeof *u);
     if (!j || !u) {
         free(u);
-        if (j)
-            free(j->a), free(j->b), free(j);
+        io_leaf_free(j);
         return val_err("files.archive.import: out of memory");
     }
     u->want = member ? strdup(member) : NULL;

@@ -115,6 +115,30 @@ bool image_path_is_open_writable(const char *path) {
     return false;
 }
 
+// Whether `p` is `dir` or lies under it.
+static bool path_within(const char *p, const char *dir) {
+    if (!p || !dir)
+        return false;
+    size_t n = strlen(dir);
+    while (n > 1 && dir[n - 1] == '/')
+        n--;
+    return strncmp(p, dir, n) == 0 && (p[n] == '\0' || p[n] == '/' || (n == 1 && dir[0] == '/'));
+}
+
+bool image_path_holds_open_files(const char *path) {
+    if (!path || !*path)
+        return false;
+    char canon[PATH_MAX];
+    image_canonicalise(path, canon, sizeof(canon));
+    for (const image_t *im = g_open_writable; im; im = im->next_writable) {
+        const char *files[] = {im->source_canon, im->delta_path, im->journal_path};
+        for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+            if (path_within(files[i], canon) || path_within(files[i], path))
+                return true;
+    }
+    return false;
+}
+
 bool image_key_is_open_writable(const char *key) {
     if (!key || !*key)
         return false;

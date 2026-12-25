@@ -126,6 +126,11 @@ bool image_has_blocks(const image_t *image);
 // (or taken as given when that fails), not a decoded scratch copy.
 bool image_path_is_open_writable(const char *path);
 
+// True when `path` (a file or a directory) is, or holds, a file an image
+// opened writable is using: its base, its delta or its journal.  What
+// files.rm and files.mv refuse to remove or move away under a device.
+bool image_path_holds_open_files(const char *path);
+
 // True while a writable image's source key is `key` or contains it (a key
 // naming something inside that image: "<key>/partition1/...", "<key>#dc42").
 // The VFS asks this of every mount, whatever path reached it.

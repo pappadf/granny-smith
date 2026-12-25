@@ -50,6 +50,8 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,6 +76,8 @@
 static bool destination_attached(const char *dst) {
     return io_leaf_destination_attached(dst);
 }
+
+static void read_disk_release(const char *path); // the download cache (files.xfer_read_disk)
 
 static int work_cp(io_leaf_t *j) {
     return shell_cp_to_host(j->a, j->b, j->flag, j->err, sizeof j->err);
@@ -193,6 +197,7 @@ static DEF_METHOD(files_method_cp) {
     if (destination_attached(dst))
         return val_err("files.cp: '%s' is attached to a device (E_BUSY)", dst);
     release_cached_mounts(dst);
+    read_disk_release(dst);
     io_leaf_t *j = io_leaf_new(src, dst);
     if (!j)
         return val_err("files.cp: out of memory");
@@ -267,17 +272,70 @@ static DEF_METHOD(files_method_create) {
     return io_leaf_dispatch(j);
 }
 
+// `p` made absolute (against the working directory) and normalised
+// lexically -- repeated slashes, "." and ".." resolved -- then through
+// realpath() when it exists, so every spelling of a path ("/opfs/.",
+// "//opfs", "/opfs/../opfs", a relative path, a symlink) reduces to one.
+// False when it does not fit.
+static bool files_path_canon(const char *p, char *out, size_t cap) {
+    char abs[PATH_MAX];
+    if (p[0] == '/')
+        snprintf(abs, sizeof abs, "%s", p);
+    else {
+        char cwd[PATH_MAX];
+        if (!getcwd(cwd, sizeof cwd))
+            return false;
+        if ((size_t)snprintf(abs, sizeof abs, "%s/%s", cwd, p) >= sizeof abs)
+            return false;
+    }
+    // Lexical: copy component by component.
+    size_t o = 0;
+    out[o++] = '/';
+    for (const char *c = abs; *c;) {
+        while (*c == '/')
+            c++;
+        const char *e = c;
+        while (*e && *e != '/')
+            e++;
+        size_t len = (size_t)(e - c);
+        if (len == 0 || (len == 1 && c[0] == '.')) {
+            // nothing
+        } else if (len == 2 && c[0] == '.' && c[1] == '.') {
+            while (o > 1 && out[o - 1] != '/')
+                o--;
+            if (o > 1)
+                o--; // the slash before the dropped component
+        } else {
+            if (o + (o > 1) + len + 1 > cap)
+                return false;
+            if (o > 1)
+                out[o++] = '/';
+            memcpy(out + o, c, len);
+            o += len;
+        }
+        c = e;
+    }
+    out[o] = '\0';
+    char *real = realpath(out, NULL);
+    if (real) {
+        if (strlen(real) < cap)
+            strcpy(out, real);
+        free(real);
+    }
+    return true;
+}
+
 // Paths files.rm / files.mv must never destroy: the filesystem root and
 // the OPFS mount root (all persisted browser state lives under /opfs — a
-// recursive rm there wipes every ROM, image and checkpoint). Tolerates a
-// trailing slash.
+// recursive rm there wipes every ROM, image and checkpoint).  Checked on
+// the canonical path, so no other spelling of either slips past.
 static bool files_path_is_protected(const char *p) {
     if (!p || !*p)
         return true;
-    size_t n = strlen(p);
-    while (n > 1 && p[n - 1] == '/')
-        n--;
-    return (n == 1 && p[0] == '/') || (n == 5 && strncmp(p, "/opfs", 5) == 0);
+    char canon[PATH_MAX];
+    if (!files_path_canon(p, canon, sizeof canon))
+        return true;
+    return strcmp(canon, "/") == 0 || strcmp(canon, "/opfs") == 0;
 }
 
 // `files.rm(path)` — recursively remove a file or directory. Routing the
@@ -293,7 +351,10 @@ static DEF_METHOD(files_method_rm) {
     const char *path = argv[0].s;
     if (files_path_is_protected(path))
         return val_err("files.rm: refusing to remove '%s'", path ? path : "(null)");
+    if (image_path_holds_open_files(path))
+        return val_err("files.rm: '%s' is (or holds) a disk attached to a device (E_BUSY)", path);
     release_cached_mounts(path);
+    read_disk_release(path);
     int rc = rm_tree(path);
     if (rc < 0)
         return val_err("files.rm: cannot remove '%s': %s", path, strerror(-rc));
@@ -315,6 +376,8 @@ static DEF_METHOD(files_method_mv) {
         return val_err("files.mv: expected (src, dst)");
     if (files_path_is_protected(src) || files_path_is_protected(dst))
         return val_err("files.mv: refusing to move '%s'", src);
+    if (image_path_holds_open_files(src))
+        return val_err("files.mv: '%s' is (or holds) a disk attached to a device (E_BUSY)", src);
     // Moving a directory into its own subtree would recurse forever in the
     // copy fallback (the copy lists the source after creating dst inside it).
     size_t sl = strlen(src);
@@ -328,6 +391,7 @@ static DEF_METHOD(files_method_mv) {
     if (vfs_stat(dst, &st) == 0)
         return val_err("files.mv: destination '%s' already exists", dst);
     release_cached_mounts(src);
+    read_disk_release(src);
     if (rename(src, dst) == 0)
         return val_none();
     char err[256] = {0};
@@ -520,8 +584,12 @@ static DEF_METHOD(files_method_identify) {
         if ((fit[order[i]] = image_kind_fits(order[i], &f)))
             fits[nfits++] = val_str(image_kind_name(order[i]));
     value_t *fl = nfits ? calloc(nfits, sizeof *fl) : NULL;
-    for (size_t i = 0; fl && i < nfits; i++)
-        fl[i] = fits[i];
+    for (size_t i = 0; i < nfits; i++) {
+        if (fl)
+            fl[i] = fits[i];
+        else
+            value_free(&fits[i]); // out of memory: the names go unlisted, not leaked
+    }
     val_map_put(b, "fits", val_list(fl, fl ? nfits : 0));
     image_kind_t kind = fit[IMAGE_KIND_CD] && f.iso ? IMAGE_KIND_CD
                         : fit[IMAGE_KIND_FLOPPY]    ? IMAGE_KIND_FLOPPY
@@ -572,13 +640,23 @@ static DEF_METHOD(files_method_path_compare) {
         return val_err("cannot open '%s': %s", argv[1].s, strerror(-rc));
     }
 
-    uint8_t buf_a[8192], buf_b[8192];
+    // 1 MB steps, as the converter reads (CONVERT_STEP): on OPFS each read
+    // is a host round trip, and 8 KB steps made a compare two per 8 KB.
+    const size_t step = 1u << 20;
+    uint8_t *buf_a = malloc(step), *buf_b = malloc(step);
+    if (!buf_a || !buf_b) {
+        free(buf_a);
+        free(buf_b);
+        ba->close(fa);
+        bb->close(fb);
+        return val_err("files.path_compare: out of memory");
+    }
     uint64_t offset = 0;
     int64_t diff = -1;
     for (;;) {
         size_t na = 0, nb = 0;
-        int ra = ba->read(fa, offset, buf_a, sizeof(buf_a), &na);
-        int rb = bb->read(fb, offset, buf_b, sizeof(buf_b), &nb);
+        int ra = ba->read(fa, offset, buf_a, step, &na);
+        int rb = bb->read(fb, offset, buf_b, step, &nb);
         if (ra < 0 || rb < 0) {
             diff = (int64_t)offset;
             break;
@@ -600,6 +678,8 @@ static DEF_METHOD(files_method_path_compare) {
             break; // both hit EOF with everything matched
         offset += (uint64_t)na;
     }
+    free(buf_a);
+    free(buf_b);
     ba->close(fa);
     bb->close(fb);
     return val_int(diff);
@@ -688,9 +768,18 @@ static int work_xfer_read(io_leaf_t *j) {
         return -e;
     }
     x->got = 0;
-    if (fseeko(f, (off_t)x->offset, SEEK_SET) == 0)
+    bool ok = fseeko(f, (off_t)x->offset, SEEK_SET) == 0;
+    if (ok) {
         x->got = fread(g_xfer, 1, (size_t)x->len, f);
+        ok = !ferror(f);
+    }
     fclose(f);
+    if (!ok) {
+        // A failed read is an error, not the end of the file: a download
+        // must not end short and look whole.
+        snprintf(j->err, sizeof j->err, "read of '%s' at %llu failed", j->a, (unsigned long long)x->offset);
+        return -EIO;
+    }
     return 0;
 }
 
@@ -698,21 +787,23 @@ static value_t answer_xfer_read(io_leaf_t *j) {
     return val_uint(4, (uint32_t)((xfer_job_t *)j->ud)->got);
 }
 
-static value_t xfer_dispatch(const char *path, uint64_t offset, uint64_t len, bool write, const char *what) {
+// A transfer-window job over `path`: `work` moves the bytes, `answer` (NULL:
+// true) says how many.
+static value_t xfer_dispatch(const char *path, uint64_t offset, uint64_t len, int (*work)(io_leaf_t *),
+                             value_t (*answer)(io_leaf_t *), const char *what) {
     io_leaf_t *j = io_leaf_new(path, NULL);
     xfer_job_t *x = (xfer_job_t *)calloc(1, sizeof *x);
     if (!j || !x) {
         free(x);
-        if (j)
-            free(j->a), free(j);
+        io_leaf_free(j);
         return val_err("%s: out of memory", what);
     }
     x->offset = offset;
     x->len = len;
     j->ud = x;
     j->cleanup = xfer_cleanup;
-    j->work = write ? work_xfer_write : work_xfer_read;
-    j->answer = write ? NULL : answer_xfer_read;
+    j->work = work;
+    j->answer = answer;
     return io_leaf_dispatch(j);
 }
 
@@ -723,7 +814,10 @@ static DEF_METHOD(files_method_xfer_write) {
     if (len > STORAGE_XFER_BYTES)
         return val_err("files.xfer_write: %llu bytes is more than the %u-byte window", (unsigned long long)len,
                        STORAGE_XFER_BYTES);
-    return xfer_dispatch(argv[0].s, offset, len, true, "files.xfer_write");
+    if (destination_attached(argv[0].s))
+        return val_err("files.xfer_write: '%s' is attached to a device (E_BUSY)", argv[0].s);
+    read_disk_release(argv[0].s);
+    return xfer_dispatch(argv[0].s, offset, len, work_xfer_write, NULL, "files.xfer_write");
 }
 
 // `files.xfer_read(path, offset, len)` — read up to `len` bytes of `path`
@@ -732,7 +826,7 @@ static DEF_METHOD(files_method_xfer_read) {
     uint64_t offset = argv[1].u, len = argv[2].u;
     if (len > STORAGE_XFER_BYTES)
         len = STORAGE_XFER_BYTES;
-    return xfer_dispatch(argv[0].s, offset, len, false, "files.xfer_read");
+    return xfer_dispatch(argv[0].s, offset, len, work_xfer_read, answer_xfer_read, "files.xfer_read");
 }
 
 static const arg_decl_t files_xfer_args[] = {
@@ -979,7 +1073,7 @@ static int work_convert(io_leaf_t *j) {
     int rc = buf ? 0 : -ENOMEM;
     mkdir_parents(j->b);
     if (!rc && u->raw) {
-        raw = fopen(j->b, "wb");
+        raw = fopen(j->b, "wbx"); // exclusive: never truncates a file that appeared since the check
         if (!raw) {
             rc = errno ? -errno : -EIO;
             snprintf(j->err, sizeof j->err, "cannot create '%s': %s", j->b, strerror(-rc));
@@ -1013,8 +1107,8 @@ static int work_convert(io_leaf_t *j) {
         crc = codec_crc32(crc, buf, n);
         if (raw) {
             if (fwrite(buf, 1, n, raw) != n) {
-                rc = -EIO;
-                udif_errmsg(j, "write", -ENOSPC);
+                rc = errno ? -errno : -EIO;
+                udif_errmsg(j, "write", rc);
             }
         } else if ((rc = udif_writer_append(w, buf, n)) != 0) {
             udif_errmsg(j, "write", rc);
@@ -1082,10 +1176,9 @@ static value_t udif_dispatch(const char *a, const char *b, udif_job_t *u, int (*
     io_leaf_t *j = io_leaf_new(a, b);
     if (!j || !u) {
         if (u)
-            free(u->source_name);
+            free(u->source_name), free(u->origin);
         free(u);
-        if (j)
-            free(j->a), free(j->b), free(j);
+        io_leaf_free(j);
         return val_err("%s: out of memory", what);
     }
     j->ud = u;
@@ -1096,13 +1189,19 @@ static value_t udif_dispatch(const char *a, const char *b, udif_job_t *u, int (*
 }
 
 // An integer argument that may be absent (VK_NONE) or given as a string.
+// A string that is not a whole integer ("abc", "5x") is INT64_MAX, which
+// every caller's range check refuses.
 static int64_t opt_int(const value_t *v, int64_t dflt) {
     if (v->kind == VK_INT)
         return v->i;
     if (v->kind == VK_UINT)
         return (int64_t)v->u;
-    if (v->kind == VK_STRING && v->s && *v->s)
-        return strtoll(v->s, NULL, 10);
+    if (v->kind == VK_STRING && v->s && *v->s) {
+        char *end = NULL;
+        errno = 0;
+        long long n = strtoll(v->s, &end, 10);
+        return (errno || !end || *end) ? INT64_MAX : n;
+    }
     return dflt;
 }
 
@@ -1115,10 +1214,15 @@ static bool chunk_kb_ok(int64_t kb) {
 // `offset` into the transfer window; answers how many (0 at the end).  How
 // the page downloads a stored .dmg as a raw image without the raw image
 // ever existing.  The decoded source stays open between calls for the same
-// path (on the I/O worker, which serialises these jobs).
+// path (on the I/O worker, which serialises these jobs) until a read reaches
+// the end, fails, asks for another path, or asks for 0 bytes (how the page
+// ends a download it abandons) -- or files.rm, mv, cp or xfer_write touch
+// the file, which OPFS would otherwise refuse while it is open.  The lock
+// covers those, which run on the emulator thread.
 static source_t *g_rd_src;
 static image_t *g_rd_img;
 static char *g_rd_path;
+static pthread_mutex_t g_rd_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void read_disk_close(void) {
     source_release(g_rd_src);
@@ -1129,8 +1233,26 @@ static void read_disk_close(void) {
     g_rd_path = NULL;
 }
 
-static int work_xfer_read_disk(io_leaf_t *j) {
+// Close the cached download source when it is `path` or lies under it.
+static void read_disk_release(const char *path) {
+    if (!path || !*path)
+        return;
+    pthread_mutex_lock(&g_rd_mu);
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/')
+        n--;
+    if (g_rd_path && strncmp(g_rd_path, path, n) == 0 && (g_rd_path[n] == '\0' || g_rd_path[n] == '/'))
+        read_disk_close();
+    pthread_mutex_unlock(&g_rd_mu);
+}
+
+static int work_xfer_read_disk_locked(io_leaf_t *j) {
     xfer_job_t *x = (xfer_job_t *)j->ud;
+    x->got = 0;
+    if (x->len == 0) {
+        read_disk_close(); // the page is done with it
+        return 0;
+    }
     if (!g_rd_path || strcmp(g_rd_path, j->a) != 0 || x->offset == 0) {
         read_disk_close();
         g_rd_src = open_decoded(j->a, &g_rd_img, j->err, sizeof j->err);
@@ -1141,7 +1263,6 @@ static int work_xfer_read_disk(io_leaf_t *j) {
         g_rd_path = gs_strdup(j->a);
     }
     uint64_t size = source_size(g_rd_src);
-    x->got = 0;
     if (x->offset >= size) {
         read_disk_close(); // done with it
         return 0;
@@ -1156,25 +1277,18 @@ static int work_xfer_read_disk(io_leaf_t *j) {
     return 0;
 }
 
+static int work_xfer_read_disk(io_leaf_t *j) {
+    pthread_mutex_lock(&g_rd_mu);
+    int rc = work_xfer_read_disk_locked(j);
+    pthread_mutex_unlock(&g_rd_mu);
+    return rc;
+}
+
 static DEF_METHOD(files_method_xfer_read_disk) {
     uint64_t offset = argv[1].u, len = argv[2].u;
     if (len > STORAGE_XFER_BYTES)
         len = STORAGE_XFER_BYTES;
-    io_leaf_t *j = io_leaf_new(argv[0].s, NULL);
-    xfer_job_t *x = (xfer_job_t *)calloc(1, sizeof *x);
-    if (!j || !x) {
-        free(x);
-        if (j)
-            free(j->a), free(j);
-        return val_err("files.xfer_read_disk: out of memory");
-    }
-    x->offset = offset;
-    x->len = len;
-    j->ud = x;
-    j->cleanup = xfer_cleanup;
-    j->work = work_xfer_read_disk;
-    j->answer = answer_xfer_read;
-    return io_leaf_dispatch(j);
+    return xfer_dispatch(argv[0].s, offset, len, work_xfer_read_disk, answer_xfer_read, "files.xfer_read_disk");
 }
 
 // The optional `level` argument: 0..9, or (absent) the codec's default.
@@ -1495,8 +1609,8 @@ static const member_t files_members[] = {
     {.kind = MK_METHOD,
      .name = "xfer_read_disk",
      .flags = M_CAT_INTERNAL,
-     .doc = "Read up to len bytes of an image's decoded disk at offset into the transfer window; answers the count",
-     .method = {.ui_flags = MM_IO,
+     .doc = "Read up to len bytes of an image's decoded disk at offset into the transfer window; answers the count "
+            "(len 0 ends the read and closes the image)", .method = {.ui_flags = MM_IO,
                 .args = files_xfer_args,
                 .nargs = 3,
                 .result = VK_UINT,
@@ -1905,6 +2019,8 @@ static DEF_GETTER(cache_attr_memory_mb) {
 static DEF_SETTER(cache_attr_memory_mb_set) {
     if (in.u < 1 || in.u > 1u << 20)
         return val_err("files.cache.memory_mb: %llu out of range (1..1048576)", (unsigned long long)in.u);
+    if (in.u > SIZE_MAX >> 20) // a 32-bit host (wasm32): the byte count must fit size_t
+        return val_err("files.cache.memory_mb: %llu MB is more than this build can address", (unsigned long long)in.u);
     uint64_t spill = 0;
     chunk_cache_budgets(chunk_cache_default(), NULL, &spill);
     chunk_cache_set_budgets(chunk_cache_default(), (size_t)(in.u << 20), spill);
@@ -1935,6 +2051,8 @@ static DEF_GETTER(cache_attr_image_mb) {
 static DEF_SETTER(cache_attr_image_mb_set) {
     if (in.u < 1 || in.u > 1u << 16)
         return val_err("files.cache.image_mb: %llu out of range (1..65536)", (unsigned long long)in.u);
+    if (in.u > SIZE_MAX >> 20) // a 32-bit host (wasm32): the byte count must fit size_t
+        return val_err("files.cache.image_mb: %llu MB is more than this build can address", (unsigned long long)in.u);
     chunk_cache_images_set_budget(chunk_cache_images(), (size_t)(in.u << 20));
     return val_none();
 }

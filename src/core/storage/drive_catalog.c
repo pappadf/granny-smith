@@ -71,15 +71,6 @@ const struct drive_model *drive_catalog_find_closest(uint64_t size) {
     return &catalog[catalog_count - 1];
 }
 
-// check if str ends with a case-insensitive suffix
-static int ends_with_ci(const char *str, const char *suffix) {
-    size_t slen = strlen(str);
-    size_t xlen = strlen(suffix);
-    if (slen < xlen)
-        return 0;
-    return strcasecmp(str + slen - xlen, suffix) == 0;
-}
-
 // Parse a human-friendly size string into exact drive model bytes.
 //
 // Two unit conventions are accepted intentionally, matching how period
@@ -92,7 +83,7 @@ static int ends_with_ci(const char *str, const char *suffix) {
 //                     model rounding.  Matches dd / mkfs / hdiutil
 //                     long-standing Unix tooling convention.
 // The two differ by ~5 % at "20mb" vs "20m"; this is deliberate.
-size_t drive_catalog_parse_size(const char *str) {
+uint64_t drive_catalog_parse_size(const char *str) {
     if (!str || !*str)
         return 0;
 
@@ -102,18 +93,18 @@ size_t drive_catalog_parse_size(const char *str) {
             return catalog[i].size;
     }
 
-    // try "mb" / "gb" suffix -> model-aware rounding
-    if (ends_with_ci(str, "mb") || ends_with_ci(str, "gb")) {
-        char *end = NULL;
-        unsigned long long val = strtoull(str, &end, 10);
-        if (end == str || val == 0)
-            return 0;
-        // compute target bytes from the human-friendly unit
-        size_t target;
-        if (ends_with_ci(end, "gb"))
-            target = (size_t)(val * 1000ULL * 1000ULL * 1000ULL);
-        else
-            target = (size_t)(val * 1000ULL * 1000ULL);
+    // The leading number; anything absurd (past 2^40, a terabyte of
+    // kilobytes) is refused before it is scaled, so no multiply wraps.
+    char *end = NULL;
+    unsigned long long val = strtoull(str, &end, 10);
+    if (end == str || val == 0 || val > (1ULL << 40))
+        return 0;
+
+    // "mb" / "gb" suffix, right after the digits -> model-aware rounding.
+    // Computed in 64 bits: on wasm32 a size_t target wrapped ("5gb" made a
+    // 1 GB disk).
+    if (strcasecmp(end, "mb") == 0 || strcasecmp(end, "gb") == 0) {
+        uint64_t target = (uint64_t)val * ((end[0] == 'g' || end[0] == 'G') ? 1000000000ULL : 1000000ULL);
         // find the closest model >= target; past the largest there is none
         // (it used to answer the largest: blank:3gb made a 1 GB disk)
         if (target > catalog[catalog_count - 1].size)
@@ -122,11 +113,7 @@ size_t drive_catalog_parse_size(const char *str) {
         return m->size;
     }
 
-    // try exact binary suffixes: K/k, M/m (backward-compatible)
-    char *end = NULL;
-    unsigned long long val = strtoull(str, &end, 10);
-    if (end == str || val == 0)
-        return 0;
+    // exact binary suffixes: K/k, M/m (backward-compatible)
     if (*end == 'K' || *end == 'k') {
         val *= 1024;
         end++;
@@ -137,5 +124,5 @@ size_t drive_catalog_parse_size(const char *str) {
     // reject trailing garbage
     if (*end != '\0')
         return 0;
-    return (size_t)val;
+    return (uint64_t)val;
 }
