@@ -32,7 +32,7 @@ signal to the appropriate device" [1] p. 113. The name is Apple's own pun: "base
 general logic unit and the fact that the GLUE IC 'glues together' the other chips by providing handshaking
 between the I/O devices and the main processor" [1] p. 114, [1] p. 22. It must not be confused with the
 smaller **GLU** PAL of the Macintosh SE, which Apple explicitly warns about: "Do not confuse the GLU IC in
-the Macintosh SE with the GLUE IC in the Macintosh SE/30 and Macintosh II–family computers" [1] p. 114.
+the Macintosh SE with the GLUE IC in the Macintosh SE/30 and Macintosh II–family computers" [1] p. 113.
 
 The Guide's summary table of general-logic circuits lists GLUE for exactly this set: "Macintosh SE/30 —
 GLUE and video PALs; Macintosh II — GLUE; Macintosh IIx — GLUE; Macintosh IIcx — GLUE" [1] Table 3-7
