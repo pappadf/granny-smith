@@ -231,7 +231,9 @@ Slot bit *n* corresponds to slot `$9 + n`: bits 2–4 are the three physical NuB
 are active-low and level-sensitive: the register **reads an asserted line as 0**; unused
 bits 1–0 read 1; reset value is `$7F` (nothing asserted). The interrupt handler ORs the
 read with `~$7F`, inverts, and ANDs with the IER — the RBV convention. Bits 6–2, gated by
-the IER, OR together into the device bank's "ANY SLOT" bit. Writable IER bits: `$78`.
+the IER, OR together into the device bank's "ANY SLOT" bit. Writable IER bits: `$7C` (bits 6–2;
+`$7E` on the Workgroup Server 9150's FAT AMIC, which adds bit 1 for slot `$A`), as the AMIC ≥ 3
+probe of §1 requires.
 
 Only VBL is software-clearable: it latches on vertical blank (driving the bit low in the
 active-low register) and is deasserted by writing `$40` — in the active-low convention,
@@ -569,8 +571,8 @@ at `$50F32080 + n·$10` (n = 0–3, block layout: address long at `+$0`, count w
 - **Count** (`+$4` high — only 5 bits valid — `+$5` low): a 13-bit byte count, 8 KB
   maximum.
 - **Control** (`+$8`): the common vocabulary of §2.5, with CONT in bit 2 and FROZEN
-  (read-only) in bit 5. Bit 6 is set by the ROM's receive-arm sequence; its function
-  (direction vs reload/circular control) is unresolved (§6).
+  (read-only) in bit 5. Bit 6 is set by the ROM's receive-arm sequence and behaves as
+  the count reload (§3.5).
 
 Operation, as driven by the ROM's serial DMA hardware-abstraction layer [4] (construct
 `$4099A390`, receive arm `$4099AA70`, transmit `$4099A930`), in agreement with MkLinux
@@ -581,11 +583,13 @@ Operation, as driven by the ROM's serial DMA hardware-abstraction layer [4] (con
 - **Pause**: set `PAUSE`, poll until `FROZEN` reads 1 (a model must assert FROZEN or
   drivers spin); unpause by clearing PAUSE. Pausing brackets the driver's reads of the
   live receive pointer.
-- **Receive**: runs in continuous mode — the driver writes count `$0400` and sets DIR, a
-  mode bit (bit 6) and RUN; bytes land in the ring, the address pointer advances and wraps
-  at `$2000` (8 KB), and the channel raises IF every `$400` bytes, with the count
-  auto-reloading (*observed*: the ROM's receive interrupt handler never rewrites the
-  count) [4]. Sub-`$400`-byte tails reach the client through a periodic flush that pauses
+- **Receive**: runs in continuous mode — the driver writes count `$0400` and arms the
+  channel with bit 6 (`$40`, reload), CONT and RUN [4] ($4099AA90–$4099AAF4); bytes land in
+  the ring, the address pointer advances and wraps at `$2000` (8 KB), and the channel raises
+  IF every `$400` bytes, with the count auto-reloading: the receive interrupt handler
+  ($4099B9E0) only pauses the channel, reads the pointer and acknowledges IF — it never
+  rewrites the count [4]. A channel that stopped at count 0 would stall Mac OS serial input
+  after 1 024 bytes. Sub-`$400`-byte tails reach the client through a periodic flush that pauses
   the channel and samples the pointer [4].
 - **Transmit**: the driver copies data into the ring, **adds** the length to the count
   register (low byte first, then high — the count accumulates bytes to send), sets RUN;
@@ -620,12 +624,14 @@ The channel is hard-wired into the window's second 64 KB: the effective memory a
 `(window_base \| $10000) + (offset & $FFFF)`, so the floppy buffer must sit there, and a
 transfer that runs off the end of the 64 KB wraps inside it rather than walking into the
 next region (*inferred*: established by model cross-checking; consistent with the
-overlay of §3.3 and the ROM driver's use) [4], [5]. The address register's reset value is
-`$15000` (*inferred — unverified*).
+overlay of §3.3 and the ROM driver's use) [4], [5]. `RST` does not clear the address to zero: it loads the
+full physical address window base + `$15000` — the start of the floppy buffer region — and
+the ROM's `.Sony` driver derives its whole track-cache pointer from that value, so a model
+that reset to an offset would hand the driver a pointer outside the DMA window [4].
 
 Transfers are byte-at-a-time on the SWIM III DMA request, incrementing the offset and
 decrementing the 16-bit count; at count zero the channel sets IF (selector 6) and clears
-RUN. Control bits: `RST` (clears offset and IF), `RUN`, `IE`, `DIR` (bit 6; 1 = write to
+RUN. Control bits: `RST` (reloads the address and clears IF), `RUN`, `IE`, `DIR` (bit 6; 1 = write to
 disk), `IF` (write-1-to-clear). The write-to-disk direction is used by the ROM's floppy
 driver; its low-level behavior is assumed symmetric with the read path (§6) [4].
 
@@ -891,9 +897,8 @@ per-machine sound-control vector table for this platform is entirely no-op stubs
 
 ## 6. Open questions
 
-1. **SCC control bit 6**: named "direction" in one recovered analysis and "reload" in
-   another; the receive-arm path sets it. Is it a direction select, a reload/circular
-   control, or something else? Unresolved.
+1. **SCC control bit 6 outside receive.** On the receive channels it is the count reload
+   (§3.5); whether it means anything on the transmit channels is unknown.
 2. **SCC channel-to-ring pairing**: Apple's block names (Tx A/Rx A/Tx B/Rx B) and the
    released MkLinux labels disagree (§3.5); the observed pairing is per-driver. A
    definitive physical assignment needs an end-to-end serial-DMA exercise on hardware.
@@ -918,7 +923,7 @@ per-machine sound-control vector table for this platform is entirely no-op stubs
    lanes only? masking?) is unknown; only the ROM's requirement that it fail is
    established. The power-on value of the video mode register (before the ROM's `$9F`
    write) is likewise unknown.
-10. **Floppy channel reset value** `$15000`, the SCSI current-address registers, the
+10. The SCSI current-address registers, the
     SCSI pseudo-DMA port at `$50F10100`, the sound buffer-size register width (11 vs 10
     bits), and the video beam/test registers: all established by model cross-checking
     only, unverified against hardware.

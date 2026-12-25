@@ -110,8 +110,9 @@ for the DMA buffer window.)
 The register surface stores and reads back with the documented semantics
 (RST self-clears and stops a channel; SCSI keeps DIR and the bus-speed
 field — bits 3:2 of `$50F32008` must stick, the ROM's AMIC-revision probe
-depends on it; SCSI FLUSH self-clears; the floppy channel's address
-resets to `$15000`; Enet Tx SET0/SET1 read 1 = "buffer free").  The
+depends on it; SCSI FLUSH self-clears; RST loads the floppy channel's
+address with the full physical address, window base + `$15000`, which the
+`.Sony` driver's track-cache pointer is derived from; Enet Tx SET0/SET1 read 1 = "buffer free").  The
 transfer engines live with their devices — SCSI and floppy in their own
 files, the SCC serial engines below.
 
