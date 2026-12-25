@@ -22,6 +22,7 @@
 #include "sound_surface.h"
 #include "test_assert.h"
 #include "value.h"
+#include "via.h"
 
 #include "stub_event_type.h"
 #include <stdint.h>
@@ -118,6 +119,9 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
 }
 void audio_out_set_rate(uint32_t src_rate_hz) {
     (void)src_rate_hz;
+}
+uint32_t audio_out_rate(void) {
+    return 0;
 }
 struct object *audio_out_capture_attach(struct object *parent) {
     (void)parent;
