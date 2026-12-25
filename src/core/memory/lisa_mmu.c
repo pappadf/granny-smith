@@ -317,6 +317,47 @@ static bool lisa_mmu_checkpoint_check(checkpoint_t *cp) {
     return !checkpoint_has_error(cp) && lisa_mmu_cp_valid(&c);
 }
 
+void lisa_mmu_map_io(lisa_mmu_t *m, uint32_t phys_base, uint32_t size, const memory_interface_t *iface, void *dev) {
+    if (!m || m->io_count >= LISA_MAX_IO_DEVS)
+        return;
+    m->io[m->io_count].base = phys_base;
+    m->io[m->io_count].size = size;
+    m->io[m->io_count].iface = iface;
+    m->io[m->io_count].dev = dev;
+    m->io_count++;
+}
+
+uint32_t lisa_mmu_video_base(const lisa_mmu_t *m) {
+    if (!m)
+        return 0;
+    // Latch holds A15-A20; framebuffer physical base = latch << 15.  Return the
+    // offset into the installed-RAM buffer (RAM is based at ram_min, not 0).
+    uint32_t base = (uint32_t)m->vidlatch << 15;
+    if (base >= m->ram_min && base < m->ram_max)
+        return base - m->ram_min;
+    if (m->ram_size) // fallback: keep within the buffer
+        return base & (m->ram_size - 1);
+    return base;
+}
+
+bool lisa_mmu_vbl_enabled(const lisa_mmu_t *m) {
+    return m && m->vtir_enabled;
+}
+
+void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active) {
+    if (m)
+        m->vbl_active = active;
+}
+
+pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m) {
+    return &m->vbl_ack;
+}
+
+void lisa_mmu_set_clock(lisa_mmu_t *m, struct scheduler *sched) {
+    if (m)
+        m->sched = sched;
+}
+
 // === Control-block strobes & registers ($00E000-$00FFFF physical) ==========
 
 // Strobe a control latch.  Triggered by ANY access (read or write) to a strobe
