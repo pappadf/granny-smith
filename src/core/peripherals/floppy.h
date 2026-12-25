@@ -50,8 +50,9 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);
 // Bus /RESET: the IWM's state bits and mode register and a SWIM's ISM
-// registers back to power-on.  Media, decoded tracks, head position, the
-// drives' latches and SEL are NOT disturbed.
+// registers back to power-on, and the drives' control latches preset (motor
+// off, DIRTN 0) because both /ENBL lines go high.  Media, decoded tracks,
+// head position and SEL are NOT disturbed.
 void floppy_reset(floppy_t *floppy);
 
 // Frees all resources associated with the floppy controller

@@ -512,6 +512,54 @@ TEST(test_swim_write_addressed_by_id_field) {
     stub_disk_size = 0;
 }
 
+// A drive's /ENBL follows the ISM mode register's MotorOn and Drive bits, and
+// a drive whose /ENBL goes high presets its latches (motor off; drive spec
+// 3.2.14).  floppy.c does the preset; the SWIM's part is to report every
+// change of those bits, and the IWM->ISM switch, once the register holds
+// the new value.
+extern void (*stub_enbl_hook)(struct floppy *floppy);
+static int stub_enbl_updates;
+static uint8_t stub_enbl_last_mode;
+static bool stub_enbl_last_ism;
+static void record_enbl(struct floppy *f) {
+    stub_enbl_updates++;
+    stub_enbl_last_mode = f->ism_mode;
+    stub_enbl_last_ism = f->in_ism_mode;
+}
+TEST(test_swim_reports_enable_changes) {
+    static floppy_t f;
+    static uint8_t disk[1440 * 1024];
+    image_t img;
+
+    swim_ism_rig(&f, &img, disk, 0, 1);
+    stub_enbl_hook = record_enbl;
+    stub_enbl_updates = 0;
+    floppy_swim_write(&f, W_ONES, ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1);
+    ASSERT_EQ_INT(stub_enbl_updates, 1);
+    ASSERT_TRUE((stub_enbl_last_mode & (ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1)) == (ISM_MODE_MOTOR_ON | ISM_MODE_DRIVE1));
+    floppy_swim_write(&f, W_ZEROS, ISM_MODE_MOTOR_ON);
+    ASSERT_EQ_INT(stub_enbl_updates, 2);
+    ASSERT_TRUE(!(stub_enbl_last_mode & ISM_MODE_MOTOR_ON));
+
+    // Back to the IWM register set: reported with the chip already there
+    floppy_swim_write(&f, W_ZEROS, ISM_MODE_ISM_IWM);
+    ASSERT_EQ_INT(stub_enbl_updates, 3);
+    ASSERT_TRUE(!stub_enbl_last_ism);
+
+    // And into the ISM again through the four mode-register writes
+    stub_enbl_updates = 0;
+    static const uint8_t seq[4] = {0x40, 0x00, 0x40, 0x40};
+    for (int i = 0; i < 4; i++)
+        floppy_swim_mode_write_hook(&f, seq[i]);
+    ASSERT_EQ_INT(stub_enbl_updates, 1);
+    ASSERT_TRUE(stub_enbl_last_ism);
+
+    stub_enbl_hook = NULL;
+    stub_disk_buf = NULL;
+    stub_drive_image = NULL;
+    stub_disk_size = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Address -> register decode
 // ---------------------------------------------------------------------------
@@ -864,6 +912,7 @@ int main(void) {
     RUN(test_write_through_rejects_side_beyond_medium);
     RUN(test_swim_write_addressed_by_id_field);
     RUN(test_register_strides);
+    RUN(test_swim_reports_enable_changes);
     printf("All floppy tests passed\n");
     return 0;
 }

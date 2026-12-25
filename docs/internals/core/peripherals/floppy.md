@@ -48,10 +48,22 @@ eight state bits (CA0–CA2, LSTRB, ENABLE, SELECT, Q6, Q7 — the chip's own,
 latched from the address lines) and its mode register clear; a SWIM's ISM
 register file resets and it returns to IWM mode.  SEL (VIA1 PA5), the
 media, the head position and any step or speed settle in flight are kept.
-On hardware /RESET also drives /ENBL inactive, which presets the drives'
-control latches (motor off, DIRTN 0; drive specification §3.2.14); the
-model does not, because it would move every floppy boot's timing (a motor
-that must spin up again) — that preset is an open decision.
+/RESET also drives /ENBL1 and /ENBL2 inactive, and a drive whose /ENBL is
+high presets its control latches (motor off, DIRTN 0; drive specification
+§3.2.14), so both drives' latches preset too.  The drive has no reset pin:
+/ENBL is the only way the reset reaches it.
+
+The same rule holds outside a reset.  `floppy_enbl_update` tracks which
+drive the controller enables — in IWM mode the Motor-On state bit with
+Drive-Sel, in ISM mode the mode register's MotorOn with Drive1/Drive2 — and
+presets the latches of a drive that loses its enable: Motor-On cleared, the
+select moved to the other drive, or the switch between the IWM and ISM
+register sets with the motor bit clear in between.  At power-on every drive
+starts with its motor off.  The guest drivers expect this: after each such
+drop they send MotorOn again and wait for the spin-up.  The motor-off timer
+(IWM mode bit 2 = 0, ISM Setup bit 7) that holds an enable low for about a
+second is not modelled; with it enabled the drive keeps its latches.  Every
+ROM measured disables the IWM timer (mode $1F, $57).
 
 The SWIM's switch from the IWM register set into the ISM's carries only the
 phase lines over; Setup, Mode, Error and the parameter RAM keep what the

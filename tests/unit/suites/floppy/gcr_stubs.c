@@ -127,6 +127,14 @@ void floppy_disk_control(struct floppy *floppy) {
     (void)floppy;
 }
 
+// The drive-enable tracker is floppy.c's: handed to the test's hook, so a
+// test can see the controller state each report was made in.
+void (*stub_enbl_hook)(struct floppy *floppy);
+void floppy_enbl_update(struct floppy *floppy) {
+    if (stub_enbl_hook)
+        stub_enbl_hook(floppy);
+}
+
 // The capture store (image_capture.c) is the storage layer's: these suites'
 // media have none.
 #include "image_capture.h"

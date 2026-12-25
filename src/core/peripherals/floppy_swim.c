@@ -515,6 +515,7 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte) {
             floppy->in_ism_mode = true;
             floppy->mode_switch_count = 0;
             swim_ism_enter(floppy);
+            floppy_enbl_update(floppy);
             LOG_OBJ(floppy->object, 2, "SWIM: Switched to ISM mode");
             return true;
         }
@@ -1042,6 +1043,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
             LOG_OBJ(floppy->object, 2, "SWIM: Switched back to IWM mode (iwm_lines=0x%02X)", floppy->iwm_lines);
         }
 
+        floppy_enbl_update(floppy);
         swim_handle_fifo_clear(floppy, old_mode);
         swim_handle_action_set(floppy, old_mode);
         if (floppy->ism_mode & ISM_MODE_ACTION)
@@ -1060,6 +1062,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         if (!(old_mode & ISM_MODE_WRITE) && (floppy->ism_mode & ISM_MODE_WRITE))
             ism_write_capture_reset(floppy);
 
+        floppy_enbl_update(floppy);
         swim_handle_fifo_clear(floppy, old_mode);
         swim_handle_action_set(floppy, old_mode);
         if (floppy->ism_mode & ISM_MODE_ACTION)
