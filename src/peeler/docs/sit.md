@@ -146,7 +146,7 @@ generating polynomial 0xA001.  The complete table is provided in Appendix A.
 | Classic fork data | Decompressed (post-decompression) bytes of each fork | Stored in the file header as `rsrc_crc` and `data_crc`. |
 | SIT5 entry header 1 | The full header 1 (bytes 32–33 of the header zeroed before calculation) | Stored at bytes 32–33 of header 1. |
 | SIT5 fork data | Decompressed bytes of each fork | Stored as `data_crc` and `rsrc_crc` in headers 1 and 2. |
-| Method 15 exception | CRC fields may be zero and are **not validated** | Method 15 handles integrity internally. |
+| Method 15 exception | CRC fields may be zero and are **not validated** | The Arsenic stream carries its own CRC-32 of the decoded fork, which is verified instead (`sit15.md` §5.2.3). |
 
 ---
 
@@ -560,8 +560,8 @@ When extracting a file entry, forks are processed in a defined order:
 
 Each fork is decompressed independently using its own method.  A running CRC
 is computed over the decompressed output and verified against the stored CRC
-at the end of the fork — except for method 15, which handles integrity
-checking internally and whose CRC fields may be zero.
+at the end of the fork — except for method 15, whose container CRC fields
+may be zero and whose stream carries its own CRC-32, verified instead.
 
 ### 6.3  CRC Verification Rule
 
@@ -570,8 +570,9 @@ bytes must match the CRC stored in the entry header.  A mismatch indicates
 data corruption and is treated as a fatal error.
 
 **Exception:** For method 15 (Arsenic), the CRC field in the container header
-may be zero and is **not verified** by the container layer.  Method 15 has its
-own internal integrity mechanisms.
+may be zero and is **not verified** by the container layer.  The Arsenic
+stream's footer carries a CRC-32 of the decoded fork, which the method 15
+decoder verifies instead.
 
 ---
 
@@ -871,9 +872,8 @@ are:
 - **Output:** The decompressor produces the original uncompressed fork bytes.
 - **CRC skip:** The CRC fields in the container header (both `data_crc` and
   `rsrc_crc`) **may be zero** for method 15 forks.  The container layer skips
-  CRC verification for method 15 because Arsenic has its own internal
-  integrity checking (a 32-bit CRC in the stream footer, though it is
-  typically not verified by decompressors either).
+  CRC verification for method 15 because Arsenic has its own: a CRC-32 of
+  the decoded fork in the stream footer, which the decoder verifies.
 - **Streaming:** Decompression is streaming, with a pull-based demand-driven
   interface.
 
@@ -917,7 +917,7 @@ A conforming implementation must treat the following as fatal errors:
 ### 13.2  Decompression Errors
 
 - **Unsupported method:** The compression method ID is not one of the
-  implemented methods (0, 1, 2, 13, 15).
+  implemented methods (0, 1, 2, 3, 13, 15).
 - **Encrypted entry:** The encryption flag is set with non-zero password
   lengths.
 - **Fork CRC mismatch:** The computed CRC-16 of the decompressed fork data

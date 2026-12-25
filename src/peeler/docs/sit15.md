@@ -134,7 +134,7 @@ models.
 | Entropy coder | Static Huffman with multiple tables | Adaptive arithmetic coding |
 | Randomization | Yes, identical table | Yes, identical table (§9.1) |
 | Block sizes | 100k–900k (increments of 100k) | 512 to 16 MiB (powers of 2) |
-| Block CRC | CRC-32, verified | CRC-32, present but not verified |
+| Block CRC | CRC-32 per block, verified | One CRC-32 of the whole decoded fork, in the last block's footer, verified |
 | Stream magic | `"BZ"` + version byte | `"As"` (arithmetic-coded) |
 
 The zero-run coding deserves special note: bzip2 uses a bijective base-2
@@ -401,7 +401,7 @@ Then, from the **primary model**:
 | Field | Width | Description |
 |-------|-------|-------------|
 | End-of-stream flag | 1 symbol | If 1, this was the final block. |
-| CRC (conditional) | 32-bit field (§4.4) | Present **only** when end-of-stream = 1.  The CRC value is read and **discarded** (decompressors do not verify it). |
+| CRC (conditional) | 32-bit field (§4.4) | Present **only** when end-of-stream = 1.  The CRC-32 of the whole decoded fork: the zlib CRC-32 (polynomial `04C11DB7` reflected, initial value and final XOR `FFFFFFFF`).  peeler verifies it once the fork's last byte has been produced. |
 
 If the end-of-stream flag is 0, the decoder proceeds to the next block
 (back to §5.2.1).
@@ -868,6 +868,7 @@ all the stages described above.
    c. Pass through the final RLE expander (§8).
 
 7. **Parse block footer** (§5.2.3): Reset per-block models.  Decode the
-   end-of-stream flag.  If set, decode and discard the 32-bit CRC.
+   end-of-stream flag.  If set, decode the 32-bit CRC, and check it against
+   the CRC-32 of the decoded fork once the fork is complete.
 
 8. If not end-of-stream, go to step 2 for the next block.

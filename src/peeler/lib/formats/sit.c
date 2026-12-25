@@ -216,8 +216,8 @@ static int sit_method_codec(int method) {
 // A fork's decoder: its method over the packed bytes of `src` at fi->off,
 // pulled as it reads, making exactly the fork's size -- the size wins, as
 // it always has: a stream that decodes past it is cut there -- with the
-// fork's CRC-16 checked over all of it (sit.md § 6.3; method 15 checks its
-// own stream instead).  NULL + *err when the fork is refused.
+// fork's CRC-16 checked over all of it (sit.md § 6.3; method 15's decoder
+// checks the CRC-32 in its own stream instead).  NULL + *err when the fork is refused.
 static codec_dec_t *sit_fork_decoder(const sit_fork_info_t *fi, peel_source_t *src, peel_err_t **err) {
     // Bound what the header declares before anything is read or allocated.
     if (fi->raw_len > PEEL_MAX_FORK) {
