@@ -1055,8 +1055,13 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
     memset(floppy, 0, sizeof(floppy_t));
     floppy->n_drives = n_drives < 0 ? 0 : n_drives > NUM_DRIVES ? NUM_DRIVES : n_drives;
-    for (int d = 0; d < NUM_DRIVES; d++)
+    for (int d = 0; d < NUM_DRIVES; d++) {
         floppy->drives[d].write_hdr_start = -1;
+        // /MOTORON is active low and the drive presets it inactive while
+        // /ENBL is high, as it is at power-on (drive spec 3.2.14): every
+        // drive starts with its motor off
+        floppy->drives[d].motoron = true;
+    }
     floppy->type = type;
     static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
     LOG_OBJ(NULL, 2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
@@ -1247,35 +1252,49 @@ static void floppy_drive_load(floppy_t *floppy, int d, checkpoint_t *checkpoint)
     }
 }
 
-// Frees all resources associated with the floppy controller
 // Bus /RESET: the floppy controller is on every Macintosh board's reset net.
 // Guide to the Macintosh Family Hardware 2e, the 68000 PDS signal table:
 // "/RESET ... MC68000, VIA, SWIM, SCC, SCSI, BBU."
 //
-// WHAT RESETS IS THE CHIP'S OWN REGISTER FILE, AND ONLY THAT.  Three classes
-// of state in this struct are deliberately untouched:
+// What resets:
+//
+//   - The IWM's state bits and mode register.  CA0-CA2, LSTRB, ENABLE,
+//     SELECT, Q6 and Q7 are the IWM's own state register, latched from the
+//     CPU's address lines, not VIA outputs; IWM spec rev 19: "All eight
+//     state bits are reset to 0 by /RESET low", and the same for the mode
+//     register.
+//   - The drives' control latches.  /RESET "places all IWM outputs in their
+//     inactive state", so /ENBL goes high, and with /ENBL high "the control
+//     latches in the drive are preset to their inactive states" (Apple 3.5"
+//     drive spec 3.2.14): motor off (/MOTORON = 1), /DIRTN = 0.
+//   - On a SWIM, the ISM register file and the IWM/ISM mode latch.
+//
+// What does not:
 //
 //   - The MEDIA.  A reset line is not an eject: the disk images, their
 //     decoded tracks, the modified flags and each drive's current format all
 //     survive, and so does the head position -- nothing moves the head.
-//   - What ANOTHER CHIP DRIVES.  iwm_lines (the CA0-CA2/LSTRB phase lines),
-//     `sel` and each drive's motor enable are VIA OUTPUTS that this model
-//     mirrors, not IWM registers.  Resetting the VIA is what clears them;
-//     clearing them here as well double-resets and desynchronises the two.
-//     (Measured: doing it breaks suite-iix's iix-jmfb-sweep, because the row
-//     boots through RESET instructions and loses the drive state the ROM had
-//     set up through the VIA.)
-//   - The DRIVE MECHANICS.  A step or speed settle in flight is the physical
-//     drive's business, not the controller's, so those events keep running.
-//
-// Before this existed there was no floppy_reset at all: the IWM mode register
-// and the whole ISM register file survived every reset path.
+//   - SEL, which VIA1 PA5 drives: resetting the VIA clears it.
+//   - The drive mechanics in flight: a step or speed settle is the physical
+//     drive's business, so those events keep running.
 void floppy_reset(floppy_t *floppy) {
     if (!floppy)
         return;
 
-    // The IWM mode register is the chip's own; the phase lines are not.
+    // The IWM's state bits and mode register
     floppy->mode = 0;
+    floppy->iwm_lines = 0;
+
+    // With /ENBL inactive the drives preset their control latches
+    if (floppy->type == FLOPPY_TYPE_IWM || floppy->type == FLOPPY_TYPE_SWIM) {
+        for (int d = 0; d < NUM_DRIVES; d++) {
+            floppy->drives[d].motoron = true; // motor off
+            floppy->drives[d].motor_spinning_up = false;
+            floppy->drives[d].dirtn = false;
+            if (floppy->scheduler)
+                remove_event_by_data(floppy->scheduler, floppy->ev_motor_spinup, (uint64_t)d);
+        }
+    }
 
     // The SWIM's ISM register file, and the IWM/ISM mode latch with it.
     if (floppy->type == FLOPPY_TYPE_SWIM) {
@@ -1286,7 +1305,7 @@ void floppy_reset(floppy_t *floppy) {
         floppy_swim_bus_reset(floppy);
     }
 
-    LOG_OBJ(floppy->object, 2, "floppy_reset: controller registers cleared (media, head and VIA-driven lines kept)");
+    LOG_OBJ(floppy->object, 2, "floppy_reset: controller registers and drive latches cleared (media, head, SEL kept)");
 }
 
 void floppy_delete(floppy_t *floppy) {
