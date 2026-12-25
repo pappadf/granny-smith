@@ -525,13 +525,12 @@ typedef struct tnt_control {
 // registry publishes and validates `monitor=` through it.
 extern const builtin_video_desc_t tnt_builtin_video;
 
-// === MESH state (mesh.c) ====================================================
+// === MESH =====================================================================
 // MESH (343S1146) — Apple's fast internal-bus SCSI cell: sixteen
 // byte-wide registers on $10 centres at island +$18000, a 16-byte FIFO
 // for the non-data phases, and DBDMA channel 10 for the data phases.
 // The register core drives the shared bus/target model through the same
 // scsi_external_* API the 53C96 front-end uses.
-#define TNT_MESH_FIFO 16
 
 // The MESH controller now lives in core/peripherals/scsi_mesh.[ch], with the
 // same shape as the 53C96: an opaque handle, its own lifecycle, its own

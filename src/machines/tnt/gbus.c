@@ -86,7 +86,7 @@ uint32_t tnt_gbus_boxid_bits(const tnt_gbus_t *g) {
 // boards' and nothing on this machine is documented to drive it, so it
 // idles high like every other undriven line on the register.
 static uint16_t breg2_value(const tnt_gbus_t *g) {
-    return (uint16_t)(0xFFFFu & ~(g ? g->env_faults : 0u));
+    return (uint16_t)(0xFFFFu & ~g->env_faults);
 }
 
 // ============================================================
@@ -259,7 +259,7 @@ void tnt_gbus_tben_write(tnt_gbus_t *g, uint16_t value) {
 }
 
 uint16_t tnt_gbus_tben_read(tnt_gbus_t *g) {
-    return g ? g->tb_enable : 0;
+    return g->tb_enable;
 }
 
 // $1C030 — undocumented.  The production ROM writes $FFFF here exactly once,
@@ -274,11 +274,11 @@ void tnt_gbus_misc_write(tnt_gbus_t *g, uint16_t value) {
 }
 
 uint16_t tnt_gbus_misc_read(tnt_gbus_t *g) {
-    return g ? g->misc : 0;
+    return g->misc;
 }
 
 // ============================================================
-// machine.board — the object node
+// machine.board.pci_bridge[0].gc.gbus — the object node
 // ============================================================
 // The environmental bits are deliberately WRITABLE: they are the only way
 // to exercise the "Safe Server" path at all, POST prints a published string
@@ -349,7 +349,7 @@ static value_t board_attr_rear_key_set(struct object *self, const member_t *m, v
     static value_t fn##_get(struct object *self, const member_t *m) {                                                  \
         (void)m;                                                                                                       \
         tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));                                                             \
-        return val_bool(g && (g->env_faults & (MASK)));                                                                \
+        return val_bool((g->env_faults & (MASK)) != 0);                                                                \
     }                                                                                                                  \
     static value_t fn##_set(struct object *self, const member_t *m, value_t v) {                                       \
         (void)m;                                                                                                       \
@@ -383,7 +383,7 @@ static DEF_GETTER(board_attr_breg2) {
 
 static DEF_GETTER(board_attr_two_supplies) {
     const tnt_gbus_t *g = object_data(self);
-    return val_bool(g && g->two_supplies);
+    return val_bool(g->two_supplies);
 }
 
 static DEF_GETTER(board_attr_parity) {
@@ -400,7 +400,7 @@ static DEF_GETTER(board_attr_bus_hz) {
 
 static DEF_GETTER(board_attr_doorbell) {
     tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
-    return val_uint(4, g ? g->doorbell : 0);
+    return val_uint(4, g->doorbell);
 }
 
 #define BOARD_ENV_MEMBER(attr_name, fn, attr_doc)                                                                      \

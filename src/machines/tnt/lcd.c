@@ -81,7 +81,6 @@ static const uint8_t lcd_line_base[ANS_LCD_LINES] = {0x00u, 0x40u, 0x14u, 0x54u}
 // The HD44780 command set is a priority encoding on the highest set bit.
 static void lcd_command(tnt_lcd_t *l, uint8_t cmd) {
     l->commands++;
-    l->last_cmd = cmd;
     if (cmd & 0x80u) { // Set DDRAM address
         l->addr = cmd & 0x7Fu;
         l->cgram = false;
@@ -320,7 +319,6 @@ void tnt_lcd_reset(tnt_lcd_t *l) {
     l->cgram = false;
     l->entry_inc = true;
     l->display_on = false;
-    l->last_cmd = 0;
     l->writes = 0;
     l->commands = 0;
 }

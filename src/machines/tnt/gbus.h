@@ -139,7 +139,6 @@ typedef struct tnt_lcd {
     bool cgram; // the counter currently addresses CGRAM, not DDRAM
     bool entry_inc; // entry mode: the counter increments after each write
     bool display_on;
-    uint8_t last_cmd; // most recent command byte (diagnostics)
     uint32_t writes; // data writes since power-on
     uint32_t commands; // command writes since power-on
 
