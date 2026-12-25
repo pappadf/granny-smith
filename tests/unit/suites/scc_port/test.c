@@ -589,6 +589,40 @@ TEST(test_end_of_frame_survives_the_crc_reads) {
     scc_delete(scc);
 }
 
+// Mode 1 in SDLC, the way the LocalTalk driver runs it: the first character
+// interrupts, the driver reads the frame to End of Frame, issues Error Reset
+// and Enable Int on Next Rx Character, then reads the CRC trailer left in the
+// FIFO.  The trailer belongs to the ended frame: it neither raises the
+// first-character interrupt nor uses it up, so the next frame interrupts.
+TEST(test_sdlc_mode1_next_frame_interrupts_after_trailer) {
+    scc_t *scc = make_sdlc(NULL);
+    wr(scc, CH_B_CTL, 6, 0x01); // node 1
+    wr(scc, CH_B_CTL, 1, 0x08); // Rx interrupt on first character or special condition
+    wr(scc, CH_B_CTL, 3, 0xDD); // 8 bits, hunt, Rx CRC, address search, Rx enable
+    uint8_t rts[] = {0x01, 0x02, 0x84};
+    ASSERT_EQ_INT(scc_sdlc_send(scc, rts, sizeof rts), 0);
+    ASSERT_TRUE(g_irq);
+    int n = 0;
+    while (!(rd(scc, CH_B_CTL, 1) & RR1_EOF) && n < 8) {
+        scc_rd(scc, CH_B_DATA);
+        n++;
+    }
+    ASSERT_TRUE(n >= 3); // the frame's bytes came first
+    scc_wr(scc, CH_B_CTL, 0x30); // Error Reset
+    scc_wr(scc, CH_B_CTL, 0x20); // Enable Int on Next Rx Character
+    ASSERT_TRUE(!g_irq); // the trailer is not a first character
+    while (rd(scc, CH_B_CTL, 0) & 0x01)
+        scc_rd(scc, CH_B_DATA);
+    scc_wr(scc, CH_B_CTL, 0x30); // Error Reset (the trailer's own end)
+    ASSERT_TRUE(!g_irq);
+
+    uint8_t data[] = {0x01, 0x02, 0x01, 0x00, 0x27};
+    ASSERT_EQ_INT(scc_sdlc_send(scc, data, sizeof data), 0);
+    ASSERT_TRUE(g_irq); // still armed: the next frame interrupts
+    ASSERT_TRUE(rd(scc, CH_A_CTL, 3) & RR3_B_RX);
+    scc_delete(scc);
+}
+
 // A device's reply arrives in the receive FIFO with Rx Character Available.
 TEST(test_device_rx_byte) {
     scc_t *scc = make_async();
@@ -716,6 +750,7 @@ TEST(test_register_images_and_status_high) {
 int main(void) {
     RUN(test_register_images_and_status_high);
     RUN(test_rx_mode2_ip_follows_fifo);
+    RUN(test_sdlc_mode1_next_frame_interrupts_after_trailer);
     RUN(test_rx_mode2_one_char_per_interrupt);
     RUN(test_rx_mode3_plain_char_no_ip);
     RUN(test_rx_mode1_first_char_rearm);

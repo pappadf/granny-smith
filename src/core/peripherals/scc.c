@@ -151,6 +151,12 @@ struct scc_channel {
     // receive IP, and removing that character disarms it (Z8530 UM 2.4.7.3).
     bool rx_first_armed;
 
+    // The receive FIFO holds only the CRC trailer of an SDLC frame whose
+    // end-of-frame character has been read (rx_in_trailer).  Set by rr8 at
+    // End of Frame, cleared when the FIFO drains or the next frame arrives;
+    // Error Reset does not clear it.
+    bool rx_trailer;
+
     scc_t *scc;
 };
 
@@ -344,15 +350,29 @@ static void ext_status_change(scc_channel_t *ch, uint8_t wr15_bit) {
         ip_set(ch, IP_EXT);
 }
 
+// True while the receive FIFO holds only what follows a received SDLC
+// frame's end-of-frame character: the CRC trailer the model leaves for the
+// guest to read after it (check_rx).  On the chip End of Frame comes with the
+// frame's last character, so nothing of the ended frame is left to be the
+// "first character" of the next block; here the trailer still is.  Its bytes
+// neither raise nor use up the first-character interrupt (rx_ip_update,
+// rx_popped): the LocalTalk driver issues Enable Int on Next Rx Character
+// after the end-of-frame Error Reset, and the next frame must interrupt.
+static bool rx_in_trailer(const scc_channel_t *ch) {
+    return ch->rx_trailer && !RX_EMPTY(ch);
+}
+
 // The receive IP, computed from the receive interrupt mode (WR1 bits 4:3,
 // Z8530 UM 2.4.7): a latched Special Receive Condition in every mode but 0;
 // in mode 2 (all characters) whenever a character is available; in mode 1
 // (first character) when a character is available and the first-character
-// latch is armed; in mode 3 (special condition only) nothing else.
+// latch is armed, the trailer of an ended SDLC frame excepted; in mode 3
+// (special condition only) nothing else.
 static void rx_ip_update(scc_channel_t *ch) {
     unsigned mode = ch->wr[1] >> 3 & 3;
     bool avail = (ch->rr[0] & RR0_RX_CHAR_AVAILABLE) != 0;
-    bool ip = mode != 0 && (ch->rx_special || (mode == 2 && avail) || (mode == 1 && ch->rx_first_armed && avail));
+    bool first = mode == 1 && ch->rx_first_armed && avail && !rx_in_trailer(ch);
+    bool ip = mode != 0 && (ch->rx_special || (mode == 2 && avail) || first);
     if (ip)
         ip_set(ch, IP_RX);
     else
@@ -602,6 +622,7 @@ static void check_rx(scc_channel_t *ch) {
     pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
     ch->rr[1] &= (uint8_t) ~(RR1_END_OF_FRAME | RR1_RESIDUE_8BIT);
     ch->rx_special = false; // a new frame supersedes the last one's EOF latch
+    ch->rx_trailer = false;
 
     size_t frame_len = ch->sdlc_in.len;
     uint8_t dest = ch->sdlc_in.buf[0];
@@ -789,8 +810,8 @@ static uint8_t rr2(scc_t *scc, int ch) {
 // bytes after the end-of-frame byte (Heathrow's DBDMA under the Open
 // Transport LocalTalk driver) must leave the end-of-frame interrupt standing
 // for the driver to take.
-static void rx_popped(scc_channel_t *ch) {
-    if ((ch->wr[1] >> 3 & 3) == 1)
+static void rx_popped(scc_channel_t *ch, bool trailer) {
+    if ((ch->wr[1] >> 3 & 3) == 1 && !trailer)
         ch->rx_first_armed = false;
     rx_ip_update(ch);
 }
@@ -832,11 +853,13 @@ static uint8_t rr8(scc_channel_t *ch) {
         }
 
         LOG_OBJ(ch->scc->object, 4, "rr8: async/loopback mode, read byte=0x%02X, remaining=%zu", value, RX_LEN(ch));
-        rx_popped(ch);
+        rx_popped(ch, false);
         return value;
     }
 
-    // SDLC mode handling
+    // SDLC mode handling.  A byte read after the end-of-frame character is
+    // the ended frame's CRC trailer (rx_in_trailer).
+    bool trailer = rx_in_trailer(ch);
     if (RX_LEN(ch) < 3) {
         bool was_eof = (ch->rr[1] & RR1_END_OF_FRAME) != 0;
         ch->rr[1] |= RR1_END_OF_FRAME | RR1_RESIDUE_8BIT;
@@ -852,10 +875,14 @@ static uint8_t rr8(scc_channel_t *ch) {
         ch->rr[0] &= ~RR0_RX_CHAR_AVAILABLE;
 
     uint8_t value = ch->rx.buf[ch->rx.tail++];
-    rx_popped(ch);
+    // What is left after the end-of-frame character is the frame's trailer
+    if (ch->rr[1] & RR1_END_OF_FRAME)
+        ch->rx_trailer = true;
+    rx_popped(ch, trailer);
 
     if (RX_EMPTY(ch)) {
         ch->rx.head = ch->rx.tail = 0;
+        ch->rx_trailer = false;
         ch->rr[0] |= RR0_SYNC_HUNT;
         if (scc_should_log(3)) {
             LOG_OBJ(ch->scc->object, 3, "scc:rx fifo drained pending=%d", ch->pending_rx.count);
