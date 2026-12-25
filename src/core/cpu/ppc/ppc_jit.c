@@ -783,25 +783,26 @@ static void emit_deopt_tail(uint32_t slots, uint32_t nbr, const uint16_t *brpos,
     uleb(depth_out());
 }
 
-// Big-endian <-> little-endian of the i32 on the stack (wasm has no bswap)
-static void emit_bswap32(void) {
-    ltee(L_T2);
+// Big-endian <-> little-endian of the i32 on the stack (wasm has no bswap),
+// through the i32 temporary local `tmp`
+static void emit_bswap32(uint32_t tmp) {
+    ltee(tmp);
     iconst(8);
     op(W_ROTL);
     iconst(0x00FF00FFu);
     op(W_AND);
-    lget(L_T2);
+    lget(tmp);
     iconst(8);
     op(W_ROTR);
     iconst(0xFF00FF00u);
     op(W_AND);
     op(W_OR);
 }
-static void emit_bswap16(void) { // low 16 bits, upper zero
-    ltee(L_T2);
+static void emit_bswap16(uint32_t tmp) { // low 16 bits in, upper zero; upper zero out
+    ltee(tmp);
     iconst(8);
     op(W_SHL);
-    lget(L_T2);
+    lget(tmp);
     iconst(8);
     op(W_SHR_U);
     op(W_OR);
@@ -928,28 +929,12 @@ static void emit_helper(uint32_t h) {
     op(W_ADD);
     lget(val);
     if (size == 4) {
-        ltee(t2);
-        iconst(8);
-        op(W_ROTL);
-        iconst(0x00FF00FFu);
-        op(W_AND);
-        lget(t2);
-        iconst(8);
-        op(W_ROTR);
-        iconst(0xFF00FF00u);
-        op(W_AND);
-        op(W_OR);
+        emit_bswap32(t2);
         mem(W_STORE, 0, 0);
     } else if (size == 2) {
-        ltee(t2);
-        iconst(8);
-        op(W_SHL);
-        lget(t2);
-        iconst(8);
-        op(W_SHR_U);
-        iconst(0xFF);
+        iconst(0xFFFF);
         op(W_AND);
-        op(W_OR);
+        emit_bswap16(t2);
         mem(W_STORE16, 0, 0);
     } else {
         mem(W_STORE8, 0, 0);
@@ -973,10 +958,10 @@ static void emit_load(uint32_t size, bool sign) {
     op(W_ADD);
     if (size == 4) {
         mem(W_LOAD, 0, 0);
-        emit_bswap32();
+        emit_bswap32(L_T2);
     } else if (size == 2) {
         mem(W_LOAD16U, 0, 0);
-        emit_bswap16();
+        emit_bswap16(L_T2);
         if (sign)
             op(W_EXT16_S);
     } else {
@@ -1002,12 +987,14 @@ static void emit_exit_after(void) {
     exit_const(g_cur_addr + 4);
 }
 
-// Store: EA on the stack, value in L_T3.  `helper`: a store that misses the
-// fast path may still complete through ppc_jit_code_store (a code page,
-// user mode, the 604), and the function goes on -- or leaves right after it
-// when the store invalidated translated code (an update form's rA, upd_reg,
-// updated first; -1: none).
-static void emit_store(uint32_t size, bool helper, int upd_reg) {
+// Store: EA on the stack, value in L_T3.  On the 604 and 750 through the
+// module's store helper: a store that misses the fast path may still
+// complete through ppc_jit_code_store (a code page, user mode), and the
+// function goes on -- or leaves right after it when the store invalidated
+// translated code (an update form's rA, upd_reg, updated first; -1: none).
+// The 601 stores inline (its T=1 test reads a local of the function) and
+// leaves at the store on every miss.
+static void emit_store(uint32_t size, int upd_reg) {
     if (!U.is601) {
         // status 0: on; 1: leave at the store; 2: stored into translated
         // code, leave after it -- the deopt tail at the next instruction
@@ -1047,47 +1034,19 @@ static void emit_store(uint32_t size, bool helper, int upd_reg) {
     op(W_IF);
     put(BT_VOID);
     g_depth++;
-    if (helper && U.pr && !U.is601) {
-        lget(L_T0);
-        lget(L_T3);
-        iconst(size);
-        op(W_CALL);
-        uleb(0);
-        ltee(L_T2);
-        op(W_IF); // 1: not completed, leave at the store; 2: completed, leave after it
-        put(BT_VOID);
-        g_depth++;
-        lget(L_T2);
-        iconst(1);
-        op(W_EQ);
-        op(W_IF);
-        put(BT_VOID);
-        g_depth++;
-        emit_deopt();
-        op(W_END);
-        g_depth--;
-        if (upd_reg >= 0) { // the update form completes before it leaves
-            lget(L_EA);
-            lset(GPR(upd_reg));
-        }
-        emit_exit_after();
-        op(W_END);
-        g_depth--;
-    } else {
-        emit_deopt();
-    }
+    emit_deopt();
     op(W_ELSE);
     lget(L_T1);
     lget(L_T0);
     op(W_ADD);
     lget(L_T3);
     if (size == 4) {
-        emit_bswap32();
+        emit_bswap32(L_T2);
         mem(W_STORE, 0, 0);
     } else if (size == 2) {
         iconst(0xFFFF);
         op(W_AND);
-        emit_bswap16();
+        emit_bswap16(L_T2);
         mem(W_STORE16, 0, 0);
     } else {
         mem(W_STORE8, 0, 0);
@@ -1203,13 +1162,13 @@ static void emit_lfd(uint32_t frt, int upd_reg) {
     lset(L_T3);
     lget(L_T3);
     mem(W_LOAD, 2, 0);
-    emit_bswap32();
+    emit_bswap32(L_T2);
     op(W_EXTEND_U);
     i64const(32);
     op(W_I64_SHL);
     lget(L_T3);
     mem(W_LOAD, 2, 4);
-    emit_bswap32();
+    emit_bswap32(L_T2);
     op(W_EXTEND_U);
     op(W_I64_OR);
     op(W_END);
@@ -2499,7 +2458,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(RD(a));
         lset(L_T3);
         emit_ea_d(b, c);
-        emit_store(size, true, upd ? (int)(b >> 2) : -1);
+        emit_store(size, upd ? (int)(b >> 2) : -1);
         if (upd) { // after the store: rS == rA stores the old value
             lget(L_EA);
             lset(RD(b));
@@ -2696,7 +2655,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             lget(L_T0);
             op(W_ADD);
             mem(W_LOAD, 0, 0);
-            emit_bswap32();
+            emit_bswap32(L_T2);
             lset(L_T3);
             lget(L_P);
             iconst(1);
@@ -2727,7 +2686,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(L_T0);
         op(W_ADD);
         lget(RD(a));
-        emit_bswap32();
+        emit_bswap32(L_T2);
         mem(W_STORE, 0, 0);
         lget(L_T3);
         iconst(0x20000000u); // EQ: stored
@@ -2862,12 +2821,12 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
             if (store) {
                 lget(L_EA);
                 lget(GPR(reg));
-                emit_bswap32();
+                emit_bswap32(L_T2);
                 mem(W_STORE, 0, 4 * k);
             } else if (b == JX_RA0 || reg != (b >> 2u)) { // rA in range is skipped (ppc_do_lmw)
                 lget(L_EA);
                 mem(W_LOAD, 0, 4 * k);
-                emit_bswap32();
+                emit_bswap32(L_T2);
                 lset(GPR(reg));
             }
         }
@@ -3061,7 +3020,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lget(RD(a));
         lset(L_T3);
         emit_ea_x(b, c);
-        emit_store(size, true, upd ? (int)(b >> 2) : -1);
+        emit_store(size, upd ? (int)(b >> 2) : -1);
         if (upd) { // after the store: rS == rA stores the old value
             lget(L_EA);
             lset(RD(b));
@@ -3113,7 +3072,7 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
         lset(L_EA);
         emit_align_gate();
         lget(L_EA);
-        emit_store(4, true, upd ? (int)(b >> 2) : -1);
+        emit_store(4, upd ? (int)(b >> 2) : -1);
         if (upd) {
             lget(L_EA);
             lset(RD(b));
@@ -3140,15 +3099,15 @@ static void emit_insn(uint16_t id, const pd_entry_t *e, uint32_t iw, uint32_t ip
     case JX_LWBRX: // the word, little-endian
         emit_ea_x(b, c);
         emit_load(4, false);
-        emit_bswap32();
+        emit_bswap32(L_T2);
         lset(RD(a));
         return;
     case JX_STWBRX:
         lget(RD(a));
-        emit_bswap32();
+        emit_bswap32(L_T2);
         lset(L_T3);
         emit_ea_x(b, c);
-        emit_store(4, true, -1);
+        emit_store(4, -1);
         return;
     case JX_DCBZ: // ppc_jit_dcbz(ea): 1 when it did nothing (leave at the instruction)
         emit_ea_x(b, c);
@@ -3468,10 +3427,12 @@ static uint32_t translate(void) {
     put(0x00);
     uleb(0);
     close_sized(s);
-    // Functions: the translation, then the store helpers (all type 0)
+    // Functions: the translation, then the store helpers (all type 0; the
+    // 601 stores inline, so its modules carry none)
+    uint32_t nhelpers = U.is601 ? 0 : JH_N;
     s = open_section(3);
-    uleb(1 + JH_N);
-    for (uint32_t h = 0; h <= JH_N; h++)
+    uleb(1 + nhelpers);
+    for (uint32_t h = 0; h <= nhelpers; h++)
         uleb(0);
     close_sized(s);
     s = open_section(7);
@@ -3481,7 +3442,7 @@ static uint32_t translate(void) {
     uleb(4); // after the four imported helpers
     close_sized(s);
     s = open_section(10);
-    uleb(1 + JH_N);
+    uleb(1 + nhelpers);
     uint32_t body = g_len;
     for (int i = 0; i < 5; i++)
         put(0);
@@ -3728,7 +3689,7 @@ static uint32_t translate(void) {
     g_jb[JB_PROLOGUE] += g_len - len_end;
     close_sized(body);
     uint32_t len_h = g_len;
-    for (uint32_t h = 0; h < JH_N; h++)
+    for (uint32_t h = 0; h < nhelpers; h++)
         emit_helper(h);
     g_jb[JB_PROLOGUE] += g_len - len_h;
     close_sized(s);
