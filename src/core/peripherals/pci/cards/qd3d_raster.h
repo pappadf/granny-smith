@@ -109,8 +109,8 @@ typedef struct q3_target {
     // still live, in the same order.
     q3_obj_t *objs;
     uint32_t n_objs, cap_objs;
-    uint32_t *live;
-    uint32_t n_live, cap_live;
+    uint32_t *live; // as long as objs (cap_objs)
+    uint32_t n_live;
     // The scanline being rendered.
     q3_frag_t *frags; // [Q3_LAYERS * Q3_MAX_WIDTH]
     uint8_t *nfrags; // [Q3_MAX_WIDTH]
