@@ -70,6 +70,28 @@ row{label = "macii-71-hd", model = "macii", rom_rev = "v2", hd = hd_71, system =
     feature = "hd-boot scsi amu about",
     finder = "goldens/macii-71-hd-finder.png", about = "goldens/macii-71-hd-about.png"}
 
+-- The card's generic declaration ROM (the emulator's stand-in, run when
+-- Apple's .vrom is not offered, as on a link boot in a fresh browser): the
+-- same desktop and About box as on Apple's ROM, from both ROM revisions.
+local GENERIC = "{\"cards\":[{\"slot\":\"nubus_9\",\"card\":\"mac_ii_video_card_generic\"}]}"
+local function generic_check(label)
+    return function()
+        assert(machine.nubus.slot[9].card.substitute, F"${label}: the card does not run the generic ROM")
+        assert(machine.nubus.slot[9].card.declrom.path == "builtin:mac_ii_video_card",
+            F"${label}: the card is not on the generated ROM")
+    end
+end
+row{label = "macii-generic-71-hd", model = "macii", rom_rev = "v2", hd = hd_71, system = "7.1",
+    feature = "hd-boot scsi amu generic-vrom about", card = "mac_ii_video_card_generic",
+    boot = {config = GENERIC}, check = generic_check("macii-generic-71-hd"),
+    finder = "goldens/macii-71-hd-finder.png", about = "goldens/macii-71-hd-about.png"}
+row{label = "macii-v1-generic-608-fd", model = "macii", rom_rev = "v1", fd = ssw_608, system = "6.0.8",
+    feature = "fd-boot iwm 800k-gcr amu v1-rom generic-vrom about", card = "mac_ii_video_card_generic",
+    boot = {config = GENERIC}, check = generic_check("macii-v1-generic-608-fd"),
+    -- the System heap holds the generic driver, not Apple's: 1K moves
+    -- from the Finder's figure to the System's
+    finder = "goldens/macii-v1-608-fd-finder.png", about = "goldens/macii-v1-generic-608-fd-about.png"}
+
 -- The MC68851 in the PMMU socket: the ROM finds it and programs it for the
 -- 24-bit map; SwapMMUMode turns it off for 32-bit mode.
 row{label = "maciipmmu-71-hd", model = "macii_pmmu", rom_rev = "v2", hd = hd_71, system = "7.1",

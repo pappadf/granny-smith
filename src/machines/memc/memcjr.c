@@ -83,6 +83,8 @@ static const builtin_video_desc_t lc575_builtin_video = {
 const hw_profile_t machine_lc475 = {
     .name = "Macintosh LC 475",
     .id = "lc475",
+    .menu_family = "Macintosh LC",
+    .menu_order = 6,
     MEMCJR_PROFILE_COMMON,
     .freq = 25000000,
     .fpu_absent = true, // 68LC040
@@ -94,6 +96,8 @@ const hw_profile_t machine_lc475 = {
 const hw_profile_t machine_q605 = {
     .name = "Macintosh Quadra 605",
     .id = "q605",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 9,
     MEMCJR_PROFILE_COMMON,
     .freq = 25000000,
     .fpu_absent = true, // 68LC040
@@ -105,6 +109,8 @@ const hw_profile_t machine_q605 = {
 const hw_profile_t machine_lc575 = {
     .name = "Macintosh LC 575",
     .id = "lc575",
+    .menu_family = "Macintosh LC",
+    .menu_order = 8,
     MEMCJR_PROFILE_COMMON,
     .freq = 33333333,
     .fpu_absent = true, // 68LC040

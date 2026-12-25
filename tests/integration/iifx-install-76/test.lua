@@ -171,7 +171,10 @@ check("done.png")
 -- partition and an HFS volume — flatten base + delta and read it back.
 machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/formatted.img")
 files.partmap(F"${vars.WORK_DIR}/formatted.img")
-assert(#files.list(F"${vars.WORK_DIR}/formatted.img") == 4, "formatted HD partition map != 4 entries")
+-- (a listing names only the readable partitions; every map entry is a path)
+assert(files.path_exists(F"${vars.WORK_DIR}/formatted.img/partition4") and not gs.truthy(function()
+    return files.path_exists(F"${vars.WORK_DIR}/formatted.img/partition5")
+end), "formatted HD partition map != 4 entries")
 
 -- --- Part 2: start a Custom Install of the minimum system --------------------
 -- Fresh machine, same card/mode; the formatted HD is re-attached (empty, so

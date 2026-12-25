@@ -1,6 +1,7 @@
 export {
   machine,
   setZoom,
+  setZoomFit,
   setSchedulerMode,
   markSchedulerChosen,
   isSchedulerChosen,

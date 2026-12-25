@@ -73,6 +73,11 @@ static const nubus_monitor_t se30_mons[] = {
     {0},
 };
 
+static const nubus_monitor_t toby_mons[] = {
+    {.id = "13in_rgb", .width = 640, .height = 480, .depths = depths4, .srsrc_sister = 0x80},
+    {0},
+};
+
 static const struct {
     gsvrom_personality_t p;
     const nubus_monitor_t *mons;
@@ -84,6 +89,7 @@ static const struct {
     {GSVROM_BOOGIE, boogie_mons, 0x05FA, "Display_Video_Apple_Boogie", 3},
     {GSVROM_MDCGC,  gc_mons,     0x002C, "Display_Video_Apple_MDCGC",  2},
     {GSVROM_SE30,   se30_mons,   0x000C, "Display_Video_Apple_SE30",   1},
+    {GSVROM_TOBY,   toby_mons,   0x0005, "Display_Video_Apple_TFB",    1},
 };
 
 // --- Image walking helpers ---------------------------------------------------
@@ -228,6 +234,10 @@ TEST(test_generate_all_personalities) {
             ASSERT_TRUE(frag && si != (size_t)-1 && memcmp(img + si, frag, fn) == 0);
         else
             ASSERT_TRUE(!frag && si == (size_t)-1);
+        // The Macintosh II Video Card's window for its declaration ROM is
+        // 16 KB (TOBY_DECLROM_BUS_SIZE): the dense image must fit it.
+        if (PERSONALITIES[i].p == GSVROM_TOBY)
+            ASSERT_TRUE(n <= 0x4000);
         declrom_builder_free(b);
     }
 }

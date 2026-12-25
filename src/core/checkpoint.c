@@ -182,6 +182,10 @@ struct checkpoint {
     // when checkpoint_set_publish named one, renamed over final_path; the
     // callback hears how the write ended.
     checkpoint_published_fn published;
+    // A quick checkpoint written straight to `file` (checkpoint_open_write_streamed),
+    // and when it was opened (the publish callback's time)
+    bool streamed;
+    double opened_ms;
     // stdio buffer for `file` (CHECKPOINT_STDIO_BUFFER_BYTES; present only
     // when the handle was allocated with a FILE to stream)
     char stdio_buf[];
@@ -1347,29 +1351,43 @@ checkpoint_t *checkpoint_open_read(const char *filename) {
     return cp;
 }
 
-// Open a checkpoint file for writing
-checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind) {
-    // A quick save is written by the I/O worker at close (or inline by the
-    // same code); only the consolidated kind streams to a FILE here, so only
-    // it carries a stdio buffer.
-    size_t stdio_bytes = kind != CHECKPOINT_KIND_QUICK ? CHECKPOINT_STDIO_BUFFER_BYTES : 0;
+size_t checkpoint_quick_buffer_capacity(void) {
+    return g_quick_write_cap;
+}
+
+// Open a checkpoint for writing: into the quick buffer, or streamed to a
+// FILE (the consolidated kind always, a quick one when `stream`).
+static checkpoint_t *open_write(const char *filename, checkpoint_kind_t kind, bool stream) {
+    // A buffered quick save is written by the I/O worker at close (or inline
+    // by the same code); only a FILE written here carries a stdio buffer.
+    bool to_file = stream || kind != CHECKPOINT_KIND_QUICK;
+    size_t stdio_bytes = to_file ? CHECKPOINT_STDIO_BUFFER_BYTES : 0;
     checkpoint_t *cp = cp_alloc(stdio_bytes);
     if (!cp)
         return NULL;
     cp->is_writing = true;
     cp->kind = kind;
+    cp->streamed = stream && kind == CHECKPOINT_KIND_QUICK;
+    cp->opened_ms = host_time_ms();
     // Both sections start empty just after the header
     cp->desc_off = cp->files_off = CP_HDR_LEN;
-    if (kind != CHECKPOINT_KIND_QUICK) {
+    if (to_file) {
         size_t n = strlen(filename);
-        cp->final_path = malloc(n + 1);
-        cp->tmp_path = malloc(n + 5);
-        if (cp->final_path && cp->tmp_path) {
-            memcpy(cp->final_path, filename, n + 1);
-            memcpy(cp->tmp_path, filename, n);
-            memcpy(cp->tmp_path + n, ".tmp", 5);
-            cp->file = fopen(cp->tmp_path, "wb");
+        if (cp->streamed) {
+            // Written as `filename` (the caller's .tmp), renamed over the
+            // file checkpoint_set_publish names at close
+            cp->tmp_path = strdup(filename);
+        } else {
+            cp->final_path = malloc(n + 1);
+            cp->tmp_path = malloc(n + 5);
+            if (cp->final_path && cp->tmp_path) {
+                memcpy(cp->final_path, filename, n + 1);
+                memcpy(cp->tmp_path, filename, n);
+                memcpy(cp->tmp_path + n, ".tmp", 5);
+            }
         }
+        if (cp->tmp_path && (cp->streamed || cp->final_path))
+            cp->file = fopen(cp->tmp_path, "wb");
         if (!cp->file) {
             free(cp->final_path);
             free(cp->tmp_path);
@@ -1412,6 +1430,15 @@ checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind
         cp->pos = CP_HDR_LEN;
     }
     return cp;
+}
+
+// Open a checkpoint file for writing
+checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind) {
+    return open_write(filename, kind, false);
+}
+
+checkpoint_t *checkpoint_open_write_streamed(const char *filename) {
+    return open_write(filename, CHECKPOINT_KIND_QUICK, true);
 }
 
 void checkpoint_set_was_running(checkpoint_t *checkpoint, bool running) {
@@ -1533,14 +1560,20 @@ bool checkpoint_close(checkpoint_t *checkpoint) {
         bool closed = fclose(checkpoint->file) == 0;
         ok = ok && closed;
         if (checkpoint->tmp_path) {
-            // Consolidated: publish the finished file, or drop the partial one.
-            if (ok && rename(checkpoint->tmp_path, checkpoint->final_path) != 0) {
+            // Publish the finished file, or drop the partial one.  A
+            // streamed quick one with no publish named stays where it is.
+            if (ok && checkpoint->final_path && rename(checkpoint->tmp_path, checkpoint->final_path) != 0) {
                 LOG(0, "Error: cannot rename %s over %s", checkpoint->tmp_path, checkpoint->final_path);
                 ok = false;
             }
             if (!ok)
                 remove(checkpoint->tmp_path);
         }
+        // A streamed quick save's publish has ended: tell whoever named it,
+        // as a buffered one's completion would
+        if (checkpoint->streamed && checkpoint->published)
+            checkpoint->published(ok, host_time_ms() - checkpoint->opened_ms,
+                                  ok ? NULL : "the file could not be written");
     }
     free(checkpoint->parts);
     free(checkpoint->final_path);

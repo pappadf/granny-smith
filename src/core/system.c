@@ -51,6 +51,7 @@
 #include "sound.h"
 #include "status.h"
 #include "storage_util.h"
+#include "vfs.h"
 #include "via.h"
 #include "vrom.h"
 #include "event/event.h"
@@ -224,6 +225,9 @@ void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
         return;
+    // The supply is on again after a soft power-off
+    bool was_off = cfg->powered_off;
+    cfg->powered_off = false;
     // power_on over the machine's tree: each object's own (DRAM loses its
     // contents, the ADB devices lose power, a board's power-on-only latches
     // come back, ...)
@@ -232,6 +236,36 @@ void system_machine_power_cycle(void) {
     card_slots_power_cycle(cfg);
     system_reset_devices();
     consistency_check(cfg, "power_on");
+    // The page leaves "Powered off" (the Lisa's COPS says so itself)
+    if (was_off)
+        event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"on\"}");
+}
+
+// The machine switches its own supply off (system.h).  A 68K CPU is held as
+// a switched-off one (cpu_power_off: stopped, interrupts masked) until the
+// power cycle's reset; a PowerPC simply is not run again.
+void system_power_off(void) {
+    config_t *cfg = global_emulator;
+    if (!cfg || cfg->powered_off)
+        return;
+    cfg->powered_off = true;
+    if (cfg->cpu)
+        cpu_power_off(cfg->cpu);
+    if (cfg->scheduler)
+        scheduler_stop(cfg->scheduler);
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"off\"}");
+    out_printf("machine powered off (machine.restart switches it on again)\n");
+    LOG(2, "%s soft power-off: the machine is off", cfg->machine ? cfg->machine->name : "machine");
+}
+
+void system_power_off_pulse(void *context, uint32_t word) {
+    (void)context;
+    (void)word;
+    system_power_off();
+}
+
+bool system_powered_off(void) {
+    return global_emulator && global_emulator->powered_off;
 }
 
 // Level 1 -- the board's /RESET net: the 68k RESET instruction asserts it,
@@ -429,6 +463,17 @@ display_t *system_display(void) {
     return system_display_of(global_emulator);
 }
 
+// The last boot's note on an emptied seat (system_display_note)
+static char s_display_note[192];
+
+void system_set_display_note(const char *note) {
+    snprintf(s_display_note, sizeof s_display_note, "%s", note ? note : "");
+}
+
+const char *system_display_note(void) {
+    return s_display_note;
+}
+
 display_t *system_display_of(config_t *cfg) {
     if (!cfg || !cfg->machine)
         return NULL;
@@ -538,6 +583,31 @@ static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
     return -1;
 }
 
+// Why floppy drive `drive` of `cfg` cannot read `disk`, or NULL when it can.
+// A drive reads its own kind's disks and the smaller ones of its family
+// (machine_profile.h: a 400K drive 400K disks, an 800K drive 400K and 800K
+// GCR ones, a SuperDrive all four): a 1.4 MB disk in a Plus's 800K drive was
+// taken, and the Mac ejected it (E1-11).  Drive N is the profile's position
+// N: positions fill in order (machine_config.c, "needs a drive first").
+static const char *fd_fit_refusal(config_t *cfg, int drive, image_layout_t layout) {
+    const floppy_slot_t *slots = cfg && cfg->machine ? cfg->machine->floppy_slots : NULL;
+    for (int i = 0; slots && slots[i].label; i++) {
+        if (i != drive)
+            continue;
+        switch (slots[i].kind) {
+        case FLOPPY_400K:
+            return layout == IMAGE_LAYOUT_GCR400 ? NULL : "this drive reads 400K disks only";
+        case FLOPPY_800K:
+            return layout == IMAGE_LAYOUT_GCR400 || layout == IMAGE_LAYOUT_GCR800
+                       ? NULL
+                       : "this drive reads 400K and 800K disks only";
+        default:
+            return NULL;
+        }
+    }
+    return NULL; // a drive the profile does not describe: the drive decides
+}
+
 static int do_insert_fd(const char *path, int preferred, int writable_flag) {
     // Writable unless explicitly 0; by default a medium's own write
     // protection (a MOOF capture's INFO flag) still holds.
@@ -562,6 +632,13 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         sizeof err);
     if (!disk) {
         out_printf("fd insert: %s\n", err);
+        return -1;
+    }
+    // A disk the drive cannot read is refused, not inserted to be ejected.
+    const char *unfit = fd_fit_refusal(config, target, image_layout(disk));
+    if (unfit) {
+        out_printf("fd insert: %s: %s.\n", path, unfit);
+        image_close(disk);
         return -1;
     }
 
@@ -1038,6 +1115,34 @@ void system_describe_rom(machine_desc_t *d, const rom_image_t *rom) {
     desc_set(desc_root(d), "rom", val_map_finish(b));
 }
 
+const char *system_hd_eject_refusal(void) {
+    config_t *cfg = global_emulator;
+    if (!cfg || !scheduler_instr_count(cfg->scheduler))
+        return NULL;
+    return "the machine has started, and the guest may be using this disk: shut the machine down first";
+}
+
+bool system_path_holds_rom(const char *path) {
+    config_t *cfg = global_emulator;
+    if (!cfg || !cfg->desc || !path || !*path)
+        return false;
+    const value_t *rom = desc_get(desc_root(cfg->desc), "rom");
+    static const char *const keys[] = {"path", "path2"};
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/')
+        n--; // "/opfs/images/rom/" holds what "/opfs/images/rom" does
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        const value_t *v = value_map_get(rom, keys[i]);
+        char abs[VFS_PATH_MAX];
+        if (!v || v->kind != VK_STRING || !v->s || !v->s[0] || vfs_normalise_path(v->s, abs, sizeof abs) < 0)
+            continue;
+        // The file itself, or a folder above it.
+        if (strncmp(abs, path, n) == 0 && (abs[n] == '\0' || abs[n] == '/' || (n == 1 && path[0] == '/')))
+            return true;
+    }
+    return false;
+}
+
 // The bracket around every machine teardown: stop the scheduler so no device
 // callback fires mid-teardown, drop the debugger, then the engine destroys
 // what it built, each object's destroy freeing what its construct made (the
@@ -1246,10 +1351,12 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     // Mac vanish; the network itself is untouched.
     atalk_conn_plug(machine_find_role("appletalk", 0));
 
-    // Cold boot: stamp out a manifest documenting what was set up.  Skipped
-    // on checkpoint restore — the manifest is fixed at original creation
-    // time and is purely informational.  Failure is non-fatal.
-    if (!restored && checkpoint_machine_dir())
+    // Stamp out a manifest documenting what was set up -- on a restore too:
+    // a checkpoint opened from a file becomes this directory's machine, and
+    // the Checkpoints panel reads its model from here (it read "unknown" for
+    // a Save State opened in a fresh browser).  Purely informational;
+    // failure is non-fatal.
+    if (checkpoint_machine_dir())
         checkpoint_machine_write_manifest(cfg);
 
     // A new machine is running: machine.boot and checkpoint.load both end here
@@ -1633,11 +1740,71 @@ struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdr
     return bay_call_ok(r, err, errlen, why) ? o : NULL;
 }
 
+// The ROM file(s) last found to hold the running ROM (rom_hint_holds): the
+// paths, the ROM's CRC-64 and size, and each file's size and modification
+// time when it was read.
+static struct {
+    char *path, *path2;
+    uint64_t crc;
+    size_t size;
+    struct stat st, st2;
+} s_rom_hint;
+
+// True when `path` is still the file `was` describes (same size and time).
+static bool rom_hint_unchanged(const char *path, const struct stat *was) {
+    struct stat st;
+    return stat(path, &st) == 0 && st.st_size == was->st_size && st.st_mtime == was->st_mtime;
+}
+
+// Whether the files the description names the ROM by (`path`, and `path2`
+// for a two-chip ROM) hold `rom` now.  A quick checkpoint names the ROM by
+// them instead of carrying it, and a restore that finds them gone or changed
+// has no ROM: a machine restored from a file that carries its ROM keeps the
+// saved machine's paths, which in another browser hold nothing (E4-12).  The
+// files are read and compared once per path and ROM, then only checked to be
+// unchanged, so an autosave every few seconds does not re-read them.
+static bool rom_hint_holds(const char *path, const char *path2, const uint8_t *rom, size_t size) {
+    uint64_t crc = codec_crc64(0, rom, size);
+    if (s_rom_hint.path && strcmp(s_rom_hint.path, path) == 0 &&
+        strcmp(s_rom_hint.path2 ? s_rom_hint.path2 : "", path2) == 0 && s_rom_hint.crc == crc &&
+        s_rom_hint.size == size && rom_hint_unchanged(path, &s_rom_hint.st) &&
+        (!path2[0] || rom_hint_unchanged(path2, &s_rom_hint.st2)))
+        return true;
+    // Forget the last answer, then read the files afresh
+    free(s_rom_hint.path);
+    free(s_rom_hint.path2);
+    memset(&s_rom_hint, 0, sizeof s_rom_hint);
+    struct stat st = {0}, st2 = {0};
+    if (stat(path, &st) != 0 || (path2[0] && stat(path2, &st2) != 0))
+        return false;
+    size_t n = 0;
+    uint8_t *f = path2[0] ? rom_load_lisa_pair(path, path2, &n) : rom_read_file(path, &n, true);
+    bool same = f && n == size && memcmp(f, rom, size) == 0;
+    free(f);
+    if (!same)
+        return false;
+    // Remember the files that hold it
+    s_rom_hint.path = strdup(path);
+    s_rom_hint.path2 = path2[0] ? strdup(path2) : NULL;
+    if (!s_rom_hint.path || (path2[0] && !s_rom_hint.path2)) {
+        free(s_rom_hint.path);
+        free(s_rom_hint.path2);
+        memset(&s_rom_hint, 0, sizeof s_rom_hint);
+        return true; // held, just not remembered
+    }
+    s_rom_hint.crc = crc;
+    s_rom_hint.size = size;
+    s_rom_hint.st = st;
+    s_rom_hint.st2 = st2;
+    return true;
+}
+
 // Write the running machine's description, then the files the checkpoint
 // carries: each card's ROM, the main ROM -- its bytes as they are in the
 // machine's memory, never re-read from the file -- when this kind carries it
 // (always in a consolidated checkpoint, in a quick one unless the file it was
-// booted from persists), and the disks a consolidated checkpoint carries.
+// booted from persists and still holds it), and the disks a consolidated
+// checkpoint carries.
 static void write_description(config_t *cfg, checkpoint_t *cp) {
     // The media up to the moment: a quick save commits each writable disk
     // here, so the description records the commit the checkpoint's disk is at
@@ -1681,11 +1848,12 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
     const char *path2 = p2 && p2->kind == VK_STRING ? p2->s : "";
     const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
     uint32_t rom_size = memory_rom_size(cfg->memory_map);
-    // A file that outlives the session (platform_path_persists) may be named
-    // by a quick checkpoint rather than carried
+    // A file that outlives the session (platform_path_persists) and holds
+    // the running ROM may be named by a quick checkpoint rather than carried
+    bool quick = checkpoint_get_kind(cp) == CHECKPOINT_KIND_QUICK;
     bool hint_persists = platform_path_persists(path) && (!path2[0] || platform_path_persists(path2));
-    if (rom && rom_id && rom_id->kind == VK_STRING &&
-        (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists))
+    bool named = quick && rom && hint_persists && rom_hint_holds(path, path2, rom, rom_size);
+    if (rom && rom_id && rom_id->kind == VK_STRING && !named)
         checkpoint_write_embedded(cp, rom_id->s, rom, rom_size);
     // The disks a consolidated checkpoint carries as files of its own: each
     // read-only one once, and each ejected one
@@ -1709,7 +1877,11 @@ static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, co
     }
     double start_time = host_time_ms();
 
-    checkpoint_t *checkpoint = checkpoint_open_write(filename, kind);
+    // A large machine's quick save streams to its file: built in memory it
+    // needs a second RAM-sized allocation, which the wasm heap may not have
+    bool large = memory_ram_size(global_emulator->memory_map) > CHECKPOINT_LARGE_RAM_BYTES;
+    checkpoint_t *checkpoint = kind == CHECKPOINT_KIND_QUICK && large ? checkpoint_open_write_streamed(filename)
+                                                                      : checkpoint_open_write(filename, kind);
     if (!checkpoint) {
         LOG_CLASS_OBJ(checkpoint, NULL, 0, "Error: failed to open checkpoint file for writing: %s", filename);
         return STATUS_E_IO;

@@ -17,10 +17,12 @@ local function card_name(id)
         return "Macintosh Display Card 8•24"
     elseif id == "display_card_24ac" then
         return "Macintosh Display Card 24AC"
+    elseif id == "mac_ii_video_card" then
+        return "Macintosh II Video Card"
     end
     return "Macintosh Display Card 8•24 GC"
 end
-for _, id in ipairs({"mdc_8_24", "display_card_24ac", "824gc"}) do
+for _, id in ipairs({"mdc_8_24", "display_card_24ac", "824gc", "mac_ii_video_card"}) do
     local c = card(id)
     local g = card(F"${id}_generic")
     assert(c ~= nil, F"the card ${id} is not listed")
@@ -40,7 +42,7 @@ assert(machine.boot{model = "iicx", rom = ROM, config = "{\"cards\":[{\"slot\":\
 assert(machine.nubus.slot[9].card.substitute == false, "the plain card does not run Apple's ROM")
 
 -- The generic variant runs the substitute although Apple's is offered
-for _, id in ipairs({"mdc_8_24", "display_card_24ac", "824gc"}) do
+for _, id in ipairs({"mdc_8_24", "display_card_24ac", "824gc", "mac_ii_video_card"}) do
     assert(machine.boot{model = "iicx", rom = ROM, config = F"{\"cards\":[{\"slot\":\"nubus_9\",\"card\":\"${id}_generic\"}]}"}, F"the generic ${id} boots")
     assert(machine.nubus.slot[9].card.substitute, F"the generic ${id} runs Apple's ROM")
     assert(machine.nubus.slot[9].card.declrom.path == F"builtin:${id}", F"the generic ${id} is not on the generated ROM")

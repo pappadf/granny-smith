@@ -107,3 +107,11 @@ describe('loadPersistedState — view-state keys', () => {
     expect(appearance.skin).toBe('midnight');
   });
 });
+
+describe('loadPersistedState — retired keys', () => {
+  it('removes the Shut down "Don\'t ask again" preference (it always asks now)', () => {
+    localStorage.setItem('gs-confirm-power-off', '1');
+    loadPersistedState();
+    expect(localStorage.getItem('gs-confirm-power-off')).toBeNull();
+  });
+});

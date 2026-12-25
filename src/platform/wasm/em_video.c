@@ -45,6 +45,7 @@
 
 #include "display.h"
 #include "log.h"
+#include "storage_util.h"
 #include "system.h"
 #include "event/event.h"
 
@@ -506,14 +507,29 @@ static void resize_canvas(uint32_t width, uint32_t height) {
     glViewport(0, 0, (int)width, (int)height);
 }
 
+static bool s_no_display; // the page was last told the machine has no display
+
 // (core thread) Announce the display's geometry to the page (a `screen` state event):
 // the framebuffer size and the monitor's pixel aspect ratio, so the page can
 // reflow its screen wrapper and show non-square pixels (the Lisa's 720x364
 // raster is 2:3).  Sent where a shape change is consumed and once when a
 // machine is attached; the page holds the only copy.
 static void announce_geometry(const display_t *d) {
-    event_emitf(GS_EVENT_STATE, "{\"event\":\"screen\",\"width\":%u,\"height\":%u,\"par_w\":%u,\"par_h\":%u}", d->width,
-                d->height, d->par_w ? d->par_w : 1u, d->par_h ? d->par_h : 1u);
+    s_no_display = false;
+    event_emitf(GS_EVENT_STATE,
+                "{\"event\":\"screen\",\"present\":true,\"width\":%u,\"height\":%u,\"par_w\":%u,\"par_h\":%u}",
+                d->width, d->height, d->par_w ? d->par_w : 1u, d->par_h ? d->par_h : 1u);
+}
+
+// Tell the page the machine has no screen at all (system_display NULL: no
+// display card seated, none connected), with the boot's note on an emptied
+// seat when there is one, so it shows a placeholder instead of a black frame.
+static void announce_no_display(void) {
+    s_no_display = true;
+    char why[400];
+    if (json_escape(system_display_note(), why, sizeof why) < 0)
+        why[0] = '\0';
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"screen\",\"present\":false,\"why\":\"%s\"}", why);
 }
 
 // ============================================================================
@@ -898,6 +914,12 @@ void em_video_update(void) {
     report_render_failure();
     log_refused_formats();
     display_t *d = system_display();
+    // The machine gained or lost its display while running (a monitor
+    // connected or disconnected): tell the page
+    if (!d && !s_no_display)
+        announce_no_display();
+    else if (d && s_no_display && d->width && d->height)
+        announce_geometry(d);
     if (!d || !d->bits) {
         publish_blank(); // ...and hide the overlay: nothing for it to cover
         return;
@@ -963,9 +985,11 @@ void platform_force_redraw(void) {
 
 // A machine was attached: announce its display's geometry before any frame,
 // so a restored machine whose mode never changes in this page still shows
-// at the right size.
+// at the right size -- or that it has no display.
 void em_video_machine_attached(void) {
     display_t *d = system_display();
     if (d && d->width && d->height)
         announce_geometry(d);
+    else if (!d)
+        announce_no_display();
 }

@@ -32,6 +32,8 @@ static const tnt_board_desc_t pm9600_board = {
 const hw_profile_t machine_pm9600 = {
     .name = "Power Macintosh 9600",
     .id = "pm9600",
+    .menu_family = "Power Macintosh (PCI)",
+    .menu_order = 7,
 
     TNT_MAC_PROFILE_COMMON, // the ROM: $960E4BE9 / $960FC647
     TNT_CPU_604, // the 604e card, run as a 604 (tnt.h)

@@ -77,6 +77,24 @@ export function installFakeCoreFs(
     return true;
   });
   bridge.reply('files.mkdir', null);
+  // A directory's children, as the core lists them: its files, and a
+  // directory for each deeper path.
+  bridge.reply('files.list', (args: unknown) => {
+    const dir = (args as [string])[0].replace(/\/+$/, '');
+    const seen = new Map<string, { name: string; kind: string; size: number }>();
+    for (const [p, f] of files) {
+      if (!p.startsWith(`${dir}/`)) continue;
+      const [name, ...rest] = p.slice(dir.length + 1).split('/');
+      if (!seen.has(name))
+        seen.set(
+          name,
+          rest.length
+            ? { name, kind: 'directory', size: 0 }
+            : { name, kind: 'file', size: f.length },
+        );
+    }
+    return [...seen.values()];
+  });
   bridge.reply('files.path_exists', (args: unknown) => files.has((args as [string])[0]));
   bridge.reply('files.path_size', (args: unknown) => {
     const f = files.get((args as [string])[0]);

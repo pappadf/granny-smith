@@ -99,7 +99,7 @@ test("the 3D engine's triangles drawn on the GPU read back as the walker drew th
   await gotoWeb2(page);
   await upload(page, TNT_ROM, "pm7500-pm8500-pm9500-96cd923d.rom added");
   // The toast naming the card is the "identified it" signal.
-  await upload(page, R128_PROM, "PCI expansion ROM for 'rage128'");
+  await upload(page, R128_PROM, "rage128-xclaimvr128-108-d0c84d42.prom (a PCI card ROM)");
   await page.waitForFunction(() => (window as { __gsReady?: boolean }).__gsReady === true, undefined, {
     timeout: 60_000,
   });

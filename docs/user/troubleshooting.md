@@ -22,7 +22,7 @@ problem.
 |---|---|
 | New Machine says **No ROMs in storage** | Load a ROM first: **Back**, then **Load ROM...** ([Getting started](getting-started.md)). |
 | The model I want is not in the list | Its ROM is not loaded, or the file is not that ROM. ROMs are recognised by checksum — compare with [Supported machines](machines.md) §1. |
-| A link's notice says **Booted … without …** | A disk in the link could not be downloaded or is not valid for its slot; the notice (and the terminal) give the reason. See [URL parameters](url-parameters.md) §5.4. |
+| A link's notice says **Started the … without …** | A disk in the link could not be downloaded or is not valid for its slot; the notice (and the terminal) give the reason. See [URL parameters](url-parameters.md) §5.4. |
 | A link's notice says **speed=…** or **model=…** was ignored | The value is not one the page knows (`speed` is `paced`, `accelerated` or `turbo`), or the ROM cannot boot that model. The machine starts without that setting. |
 | A link shows **The machine could not be started** | The reason is under the ROM's row. A network or CORS error means the file's server does not allow other sites to read it; `http://` files cannot be used from an `https://` page; a 404 means the address is wrong. See [URL parameters](url-parameters.md) §5. |
 | The machine starts but shows a floppy with a blinking **?** | It found no startup disk. Check the notices: a disk from a link may have failed to download, or may not be bootable on this model. In the New Machine dialog, check **Start up from**. |

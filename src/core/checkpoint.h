@@ -34,6 +34,25 @@ checkpoint_t *checkpoint_open_read(const char *filename);
 // Opens a checkpoint file for writing with the specified kind
 checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind);
 
+// Opens a quick checkpoint that streams to `filename` as it is written,
+// rather than into the memory buffer the I/O worker publishes: a large
+// machine's RAM is never copied whole.  The write runs on the calling thread
+// (the guest waits for it), and the publish -- the rename over the file
+// checkpoint_set_publish names, and its callback -- happens inside
+// checkpoint_close.  Used for machines past CHECKPOINT_LARGE_RAM_BYTES.
+checkpoint_t *checkpoint_open_write_streamed(const char *filename);
+
+// RAM above which a machine is large for checkpointing: in the browser its
+// automatic checkpoints are off by default, and its quick checkpoints
+// stream to their file (checkpoint_open_write_streamed).  A quick save
+// built in memory needs a second, contiguous, RAM-sized allocation, which a
+// 768 MB machine on the 2 GB wasm heap often cannot get (E7-09).
+#define CHECKPOINT_LARGE_RAM_BYTES (128u * 1024u * 1024u)
+
+// The capacity of the quick checkpoints' memory buffer now (0 before the
+// first buffered save): what the largest buffered save so far needed.
+size_t checkpoint_quick_buffer_capacity(void);
+
 // Whether the machine was running when the checkpoint was saved: an
 // annotation for the caller of a load, which decides whether to run the
 // restored machine.  It is not machine state and no load reads it (a

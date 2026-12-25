@@ -45,9 +45,10 @@ import { setOpfsBackend } from '@/bus/opfs';
 import { MockOpfs } from '../helpers/mockOpfs';
 import { images } from '@/state/images.svelte';
 import { dialogs } from '@/state/dialogs.svelte';
-import { toasts, _resetForTests as resetToasts } from '@/state/toasts.svelte';
+import { _resetForTests as resetToasts } from '@/state/toasts.svelte';
 import { machine } from '@/state/machine.svelte';
 import { ejectMedia } from '@/bus/media';
+import { closeContextMenu } from '@/components/common/ContextMenu.svelte';
 
 beforeEach(() => {
   setOpfsBackend(new MockOpfs());
@@ -122,17 +123,24 @@ describe('ImageCategorySection — rename and delete', () => {
 
   // S1018-02: a rename or delete under a running machine made every later
   // checkpoint, Save State and Resume fail.
+  // The items are greyed, with the reason, so the refusal is seen before a
+  // click (decision 8).
   it.each(['Rename', 'Delete'])('refuses %s of a mounted image', async (label) => {
     images.mounted['/opfs/images/fd/Disk_Tools.dsk'] = {
       kind: 'fd',
       bay: 'machine.floppy.drive[0]',
       drive: 0,
     };
-    await click(await menuFor('Disk_Tools.dsk'), label);
-    await waitFor(() =>
-      expect(toasts.active.some((t) => /while the machine is using it/.test(t.msg))).toBe(true),
-    );
-    expect(dialogs.current).toBeNull();
+    try {
+      const item = (await menuFor('Disk_Tools.dsk')).find((e) => e.textContent?.trim() === label)!;
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(item.getAttribute('title')).toMatch(/eject it first/);
+      await fireEvent.click(item);
+      expect(dialogs.current).toBeNull();
+    } finally {
+      closeContextMenu();
+      delete images.mounted['/opfs/images/fd/Disk_Tools.dsk'];
+    }
   });
 
   // S1018-70: a name another image has is refused under the field.

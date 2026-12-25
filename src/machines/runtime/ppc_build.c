@@ -86,4 +86,6 @@ void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_
     line_connect(via_irq(core->via1), l->via1_irq, irq_rx, NULL);
     machine_serial_connect(cfg, machine_object(), core->scc, false);
     machine_connect_cuda_via1(core->cuda, core->via1, core->rtc);
+    // Every PowerPC model here has soft power: Cuda's PwrDown switches it off
+    pulse_connect(cuda_power_off(core->cuda), system_power_off_pulse, NULL);
 }

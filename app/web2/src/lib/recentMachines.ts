@@ -5,7 +5,7 @@
 // Pure helpers; the state and its persistence are state/recent.svelte.ts and
 // state/persist.svelte.ts.
 
-import type { MachineConfig, OpfsEntry } from '@/bus/types';
+import type { MachineConfig, MediaImage, OpfsEntry } from '@/bus/types';
 
 // One started machine.
 export interface RecentMachine {
@@ -13,6 +13,9 @@ export interface RecentMachine {
   config: MachineConfig;
   /** Readable summary ("Macintosh IIcx · 8 MB · 8•24 GC · System_7_1.img"). */
   label: string;
+  /** The whole configuration, one line each (the row's tooltip); absent in
+   *  an entry recorded before there was one. */
+  detail?: string;
   /** When it was last started (ms since the epoch). */
   lastUsed: number;
 }
@@ -80,11 +83,11 @@ export function parseRecent(raw: unknown, max: number = RECENT_MAX): RecentMachi
   const out: RecentMachine[] = [];
   for (const e of raw) {
     if (!e || typeof e !== 'object') continue;
-    const { config, label, lastUsed } = e as Partial<RecentMachine>;
+    const { config, label, detail, lastUsed } = e as Partial<RecentMachine>;
     if (!config || typeof config !== 'object' || typeof config.model !== 'string') continue;
     if (typeof label !== 'string' || typeof lastUsed !== 'number') continue;
     if (!byBayPath(config)) continue;
-    out.push({ config, label, lastUsed });
+    out.push({ config, label, lastUsed, ...(typeof detail === 'string' ? { detail } : {}) });
   }
   return out.slice(0, max);
 }
@@ -104,18 +107,80 @@ export function baseName(path: string): string {
   return path.split('/').pop() ?? path;
 }
 
+// Every disk image of a configuration, hard disks and CDs before floppies.
+function diskPaths(config: MachineConfig): string[] {
+  return [
+    ...(config.media ?? []).map((m) => m.path),
+    ...Object.values(config.floppies ?? {}).filter((p) => !!p),
+  ];
+}
+
 // The row's label: the machine's name, its RAM, its slot cards and the
-// first disk image (a hard disk or CD before a floppy), joined with " · ".
+// first disk image (a hard disk or CD before a floppy), joined with " · ",
+// and how many more disks it has ("+2 more disks"), so two machines that
+// differ only in their other disks read differently (E1-22).
 export function recentLabel(parts: {
   name: string;
   ram?: string | null;
   cards?: string[];
   config: MachineConfig;
 }): string {
-  const disk = parts.config.media?.[0]?.path ?? Object.values(parts.config.floppies ?? {})[0];
-  return [parts.name, parts.ram, ...(parts.cards ?? []), disk ? baseName(disk) : null]
+  const disks = diskPaths(parts.config);
+  const more = disks.length - 1;
+  return [
+    parts.name,
+    parts.ram,
+    ...(parts.cards ?? []),
+    disks.length ? baseName(disks[0]) : null,
+    more > 0 ? `+${more} more disk${more === 1 ? '' : 's'}` : null,
+  ]
     .filter((s): s is string => !!s)
     .join(' · ');
+}
+
+// The row's tooltip: the whole configuration, one line each -- the machine
+// and its RAM, each option set (by its label), each card, and every disk
+// by its drive ("Floppy disk 1: System_6_0_8.dsk", "Hard disk 2: …").
+export function recentDetail(parts: {
+  name: string;
+  ram?: string | null;
+  options?: string[];
+  cards?: string[];
+  config: MachineConfig;
+}): string {
+  const lines = [[parts.name, parts.ram].filter((s) => !!s).join(' · ')];
+  lines.push(...(parts.options ?? []));
+  for (const c of parts.cards ?? []) lines.push(`Card: ${c}`);
+  Object.values(parts.config.floppies ?? {})
+    .filter((p) => !!p)
+    .forEach((p, i) => lines.push(`Floppy disk ${i + 1}: ${baseName(p)}`));
+  const hds = (parts.config.media ?? []).filter((m) => m.type !== 'cd');
+  const cds = (parts.config.media ?? []).filter((m) => m.type === 'cd');
+  hds.forEach((m, i) => lines.push(`Hard disk ${i + 1}: ${baseName(m.path)}`));
+  cds.forEach((m) => lines.push(`CD-ROM: ${baseName(m.path)}`));
+  return lines.join('\n');
+}
+
+// The configuration a machine started from a link can be started again
+// from (the Recent list): its boot document and the media the page
+// attached after the boot (images.mounted: path -> its drive), each from
+// where the link's download is stored.
+export function configFromMounts(
+  base: Pick<MachineConfig, 'model' | 'rom' | 'config'>,
+  mounted: Record<string, { kind: string; bay: string }>,
+): MachineConfig {
+  const floppies: Record<string, string> = {};
+  const media: MediaImage[] = [];
+  for (const [path, m] of Object.entries(mounted)) {
+    if (m.kind === 'fd') floppies[m.bay] = path;
+    else if (m.kind === 'hd' || m.kind === 'cd') media.push({ bay: m.bay, type: m.kind, path });
+  }
+  const out: MachineConfig = { model: base.model };
+  if (base.rom) out.rom = base.rom;
+  if (base.config) out.config = base.config;
+  if (Object.keys(floppies).length) out.floppies = floppies;
+  if (media.length) out.media = media;
+  return out;
 }
 
 // For each entry (by recentKey) whose ROM or an image is gone, the first

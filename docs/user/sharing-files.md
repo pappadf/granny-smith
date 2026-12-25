@@ -57,6 +57,17 @@ creator, icon position) in hidden companion files named `._<name>` next to
 each file. File names longer than 31 characters — longer than a Mac allows
 — are shown to the Mac in a shortened form.
 
+### 1.4 After Resume or a checkpoint
+
+A checkpoint does not keep the Mac's connection to the file server. When
+a machine is resumed (after a reload, from the Checkpoints panel or from a
+saved file), the **Shared** icon is still on the desktop, but the Mac finds
+the server restarted and removes the volume the first time it is used.
+Connect again from the Chooser (§1.1). The files in `/opfs/shared` are not
+affected, but a document left open from **Shared** loses the changes not
+yet saved: save it, or work on the Mac's own disk, before you leave the
+page. The same holds for the Internet Archive volumes (§4).
+
 ## 2. Disk images
 
 - **Into the Mac:** put files on a floppy or hard-disk image on your

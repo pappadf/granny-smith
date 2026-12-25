@@ -499,9 +499,20 @@ static int disk_list(ns_t *ns, const char *path, ns_dirent_t *out, int cap, int 
         return rc;
     *count = 0;
     if (dp.is_root) {
-        // Every partition, including ones we cannot descend into (map,
-        // driver, free space): they list as directories that do not open.
+        // The partitions whose file system opens; the others (the map, a
+        // driver, free space, A/UX swap, a Linux volume) are left out of the
+        // listing -- they would list as folders that do not open (E4-02).
+        // Opening is the test because a partition type can promise a file
+        // system that is not there (A/UX swap is typed Apple_UNIX_SVR2, as
+        // its UFS volumes are); an opened volume stays open for the next
+        // access.  The rest keep their numbers, so partitionN names the same
+        // entry as the partition map, and a path to one still answers (stat;
+        // listing it says why it does not open).  files.partmap and
+        // files.identify report the whole map.
         for (uint32_t i = 1; i <= n_slots(d); i++) {
+            int err = 0;
+            if (!disk_fs(ns, i, &err))
+                continue;
             if (*count < cap)
                 part_dirent(d, i, &out[*count]);
             (*count)++;

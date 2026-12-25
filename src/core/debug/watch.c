@@ -39,6 +39,7 @@
 #define MAC_CUR_AP      mac_global_addr(MG_CUR_AP_NAME)
 #define MAC_DS_ERRCODE  mac_global_addr(MG_DS_ERR_CODE)
 #define MAC_DS_GREETING 40 // dsGreeting: the start-up "Welcome to Macintosh", not an error
+#define MAC_DS_SHUTDOWN 42 // dsShutDownOrRestart: "It is now safe to switch off", not an error
 
 // The detectors' thresholds, in wall-clock seconds
 #define WATCH_TICKS_FROZEN_S 15 // Ticks still this long while the CPU runs: the OS is hung
@@ -403,9 +404,11 @@ static void detect_mac_os(config_t *m, double now_ms, bool running) {
     // DSErrCode changes to the error's ID.  Those are positive; the start-up
     // code leaves negative status values there in passing (-14134, -1), and
     // the "Welcome to Macintosh" box goes through SysError as ID 40
-    // (dsGreeting) on every boot.
+    // (dsGreeting) on every boot, and a Shut Down that leaves the machine on
+    // shows its "safe to switch off" box as ID 42 (dsShutDownOrRestart).
     uint16_t ds = mac_read16(MAC_DS_ERRCODE);
-    if (ds != g_watch.ds_err && (int16_t)ds > 0 && ds != MAC_DS_GREETING && g_watch.ticks_alive) {
+    if (ds != g_watch.ds_err && (int16_t)ds > 0 && ds != MAC_DS_GREETING && ds != MAC_DS_SHUTDOWN &&
+        g_watch.ticks_alive) {
         debug_format_machine_pc(m, pc, sizeof pc);
         LOG_ALERT("Mac OS system error %d (DSErrCode changed from %d): the guest crashed (%s)", (int)(int16_t)ds,
                   (int)(int16_t)g_watch.ds_err, pc);
@@ -442,7 +445,9 @@ static void detect_mac_os(config_t *m, double now_ms, bool running) {
 // not advancing (every guest)
 static void detect(config_t *m, double now_ms) {
     scheduler_t *sched = m->scheduler;
-    bool running = sched && scheduler_is_running(sched);
+    // A switched-off machine (system_power_off) is not stuck: run, it
+    // retires nothing until it is switched on again
+    bool running = sched && scheduler_is_running(sched) && !system_powered_off();
     char pc[48];
 
     // The Mac OS detectors read Mac OS's low-memory globals, which under

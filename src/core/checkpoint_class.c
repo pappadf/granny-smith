@@ -79,7 +79,8 @@ static DEF_METHOD(checkpoint_method_snapshot) {
 
 // `checkpoint.auto` (VK_BOOL, RW) — exposes the WASM background-checkpoint
 // loop's enabled flag.  A platform with no such loop (headless) reads false
-// and refuses the set.
+// and refuses the set.  It reads false for a machine with more RAM than
+// CHECKPOINT_LARGE_RAM_BYTES until it is set true.
 static DEF_GETTER(checkpoint_attr_auto_get) {
     return val_bool(platform_checkpoint_auto_get());
 }
@@ -116,8 +117,8 @@ static const arg_decl_t checkpoint_snapshot_args[] = {
 static const member_t checkpoint_members[] = {
     {.kind = MK_ATTR,
      .name = "auto",
-     .doc = "Automatic background checkpoints enabled: the periodic save and the tab-hidden save (WASM only)",
-     .flags = 0,
+     .doc = "Automatic background checkpoints enabled: the periodic save and the tab-hidden save (WASM only; "
+            "off by default for a machine with more than 128 MB of RAM)", .flags = 0,
      .attr = {.type = VK_BOOL, .get = checkpoint_attr_auto_get, .set = checkpoint_attr_auto_set}},
     {.kind = MK_ATTR,
      .name = "was_running",

@@ -267,6 +267,8 @@ static const mdu_board_t iici_board = {
 const hw_profile_t machine_iici = {
     .name = "Macintosh IIci",
     .id = "iici",
+    .menu_family = "Macintosh II",
+    .menu_order = 6,
 
     .cpu_model = 68030,
     .freq = 25000000, // 25 MHz

@@ -25,8 +25,7 @@
     message={q.message}
     confirmText={q.confirmText}
     danger={q.danger}
-    optOutLabel={q.optOutLabel}
-    onConfirm={(optOut) => answerConfirm(true, optOut)}
+    onConfirm={() => answerConfirm(true)}
     onClose={() => answerConfirm(false)}
   />
 {/if}

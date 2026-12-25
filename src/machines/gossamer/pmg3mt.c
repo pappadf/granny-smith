@@ -27,6 +27,8 @@ static const gossamer_board_desc_t pmg3mt_board = {
 const hw_profile_t machine_pmg3mt = {
     .name = "Power Macintosh G3 Minitower",
     .id = "pmg3mt",
+    .menu_family = "Power Macintosh G3",
+    .menu_order = 2,
     .freq = 300690000, // bus x 4.5
     GOSSAMER_PROFILE_COMMON,
     .board = &pmg3mt_board,

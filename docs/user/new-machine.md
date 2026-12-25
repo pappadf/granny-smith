@@ -13,10 +13,15 @@ and so on. [Supported machines](machines.md) lists what each model offers.
 
 ## 1. Machine
 
-1. **Model** — every model whose ROM you have loaded, in family order: the compact
-   Macs, then the Macintosh II, Quadra, Power Macintosh, Network Server and G3
-   families, then the Lisa 2 and Macintosh XL. If the list is empty
-   ("No ROMs in storage"), go **Back** and use **Load ROM...** first.
+1. **Model** — every model whose ROM you have loaded, under a heading for
+   its family: Compact Macs, Macintosh II, Macintosh LC, Quadra and Centris,
+   Power Macintosh (NuBus), Power Macintosh (PCI), Power Macintosh G3,
+   Servers (the Workgroup Server 9150 and the Network Server) and Lisa (the
+   Lisa 2 and Macintosh XL); oldest first within each. If the list is empty
+   ("No ROMs in storage"), go **Back** and use **Load ROM...** first, or
+   drop a ROM file on the dialog: it is stored and selected here (its model,
+   or the one chosen when the ROM starts it too), and nothing starts until
+   you click **Start**.
 2. **Memory** — the RAM installed. The default is a typical configuration
    for the model.
 3. **AppleTalk** — **Active** (default) connects the Mac to Granny Smith's
@@ -37,10 +42,13 @@ and so on. [Supported machines](machines.md) lists what each model offers.
 
 ## 2. Monitor
 
-1. **Monitor** — the display connected to the built-in video (or to the
-   display card marked *connected*). Machines with a built-in screen show
-   it here without a choice.
-2. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
+1. **Connected to** — shown when the machine has more than one place to
+   plug the monitor in (built-in video and a display card, or two display
+   cards): the one the monitor is connected to. The card list in §3 marks
+   that card **connected** and the others **no monitor**.
+2. **Monitor** — the display connected there. Machines with a built-in
+   screen show it here without a choice.
+3. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
    a new Mac would; or choose a resolution and colour depth to start in.
 
 ## 3. Expansion cards
@@ -53,16 +61,30 @@ whether the monitor is plugged into it (**connected** / **no monitor**).
 1. Click **Add card**, choose the card and the slot, and click **Add**.
 2. Remove a card with its **×**.
 
-The cards are listed in [Supported machines](machines.md) §8. In the card
-list, a card marked **ROM
-needed** cannot be added until its ROM is loaded: choose it, and the form
-says which ROM it needs and offers **Load ROM...**.
+The list offers only the cards the model takes. Every card is in
+[Supported machines](machines.md) §8: four NuBus cards (the Macintosh
+Display Cards 8•24, 24AC and 8•24 GC, and the Macintosh II Video Card) and
+six PCI cards (the Apple Accelerated PCI Graphics Card, the ATI Rage 128 GL,
+the 3dfx Voodoo2, the Apple QuickDraw 3D Accelerator Card, the Cirrus Logic
+54M30 VGA card and the Symbios 53C825A SCSI card).
 
-A NuBus display card is listed once per declaration ROM it can run:
-**… (generic video ROM)**, on Granny Smith's own ROM, always; and **… (real
-video ROM)**, on Apple's, once you have loaded that ROM. On the SE/30 the
-same choice is the **Video ROM** option (§1): **Real video ROM** (once its
-ROM is loaded) or **Generic video ROM**.
+A card marked **ROM needed** cannot be added until its ROM is loaded:
+choose it, and the form says "Needs the card's expansion ROM (.prom)" (a
+PCI card) or "Needs the card's declaration ROM (.vrom)" (a NuBus card) and
+offers **Load ROM...**.
+
+A NuBus display card that can run Granny Smith's own declaration ROM is
+listed once per ROM: **… (generic video ROM)**, on Granny Smith's ROM,
+always; and **… (real video ROM)**, on Apple's, once you have loaded that
+ROM. On the SE/30 the same choice is the
+**Video ROM** option (§1): **Real video ROM** (once its ROM is loaded) or
+**Generic video ROM**.
+
+Some cards have options on their row. Where your browser supports WebGPU,
+the 3dfx Voodoo2 and the ATI Rage 128 have a **Rendering** menu,
+**Software** or **WebGPU** (see [Sound, camera and 3D](sound-and-video.md)
+§3); the Rage 128 also has **Video memory**. The options of the card the
+monitor is connected to are shown in the Monitor section (§2) instead.
 
 ## 4. Floppy drives
 
@@ -74,7 +96,10 @@ Each drive has a menu:
   drive does not have.
 - **Load image...** — pick a floppy image from your computer; it is stored
   and selected.
-- **Create blank image...** — a new, empty 800K or 1.4 MB floppy.
+- **Create blank image...** — a new, empty 800K or 1.4 MB floppy. The
+  dialog asks for its name, filled in as **Untitled 800 KB** or
+  **Untitled 1.4 MB**; a name already taken gets a number (**Untitled
+  800 KB 2**).
 
 Where the model allows a second drive, its type menu offers **None** or
 the drive type (for example **SuperDrive (1.4 MB)**, or an **800K drive**
@@ -85,11 +110,16 @@ on the Plus).
 1. Each bus (SCSI, ATA, or the Lisa's ProFile port) lists its devices. A
    hard disk and a CD-ROM drive have an **ID** menu and a media menu; the
    **×** removes the device, and **Add device** adds another.
-2. The hard disk's menu offers the disks you have stored, **Load image...**
+2. The hard disk's menu offers the disks you have stored that suit the bus
+   (the Lisa's ProFile port lists ProFile images only, and a SCSI or ATA bus
+   lists no ProFile image), **Load image...**
    and **Create blank image...**. A blank hard disk is made at the size of
    a real Apple drive (from 20 MB, HD20SC, up to 1 GB, HD1000SC) and is
    unformatted, like a new drive: initialise it from the installer or with
-   Apple HD SC Setup / Drive Setup.
+   Apple HD SC Setup / Drive Setup. The dialog's **Name** is filled in from
+   the size (**Untitled 20 MB**) and can be changed before **Create**; it
+   becomes the image's file name, with a number added if the name is
+   taken.
 
    ![Creating a blank hard disk](images/create-blank.png)
 

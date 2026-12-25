@@ -5,7 +5,7 @@
   import RenameDialog from './RenameDialog.svelte';
   import ConfirmDialog from '@/components/dialogs/ConfirmDialog.svelte';
   import { opfs } from '@/bus/opfs';
-  import { listDir } from '@/bus/vfs';
+  import { listDir, makeDir, uniquePath } from '@/bus/vfs';
   import { acceptFilesRaw } from '@/bus/upload';
   import {
     adSidecarPath,
@@ -24,6 +24,8 @@
     mountImage,
     insertFloppy,
     imageInUseUnder,
+    romInUseUnder,
+    ROM_IN_USE_REFUSAL,
     pathsInUse,
     machineCreated,
     identifyFloppy,
@@ -51,6 +53,7 @@
   import {
     filesystem,
     toggleFsExpanded,
+    setFsExpanded,
     setFsDragSource,
     selectOnly,
     toggleSelected,
@@ -96,6 +99,14 @@
     if (folder) {
       showNotification(
         `Can't ${verb} '${folder}': the app keeps its files there. Its contents can be changed.`,
+        'warning',
+      );
+      return true;
+    }
+    const rom = await romInUseUnder(paths);
+    if (rom) {
+      showNotification(
+        `Can't ${verb} '${rom.split('/').pop()}'. ${ROM_IN_USE_REFUSAL}.`,
         'warning',
       );
       return true;
@@ -519,8 +530,15 @@
   async function handleContextMenu(path: string[], ev: MouseEvent) {
     ev.preventDefault();
     // The '/opfs' root is the storage mount itself — never offer Rename or
-    // Delete on it (the C side refuses too, but don't even show the menu).
-    if (path.length <= 1) return;
+    // Delete on it (the C side refuses too); a new folder is all it offers.
+    if (path.length <= 1) {
+      openContextMenu(
+        [{ label: 'New Folder', action: () => void doNewFolder(path) }],
+        ev.clientX,
+        ev.clientY,
+      );
+      return;
+    }
     // Right-clicking outside the selection selects just that row; right-
     // clicking within it keeps the multi-selection.
     if (!filesystem.selected.has(pathKey(path))) selectOnly(pathKey(path));
@@ -550,9 +568,16 @@
       return;
     }
 
-    // Plain OPFS nodes.
+    // Plain OPFS nodes.  A folder can take a new folder.
     const items: ContextMenuItem[] = [];
-    if (!multi) items.push({ label: 'Rename', action: () => beginRename(path) });
+    if (!multi && !isFile(path))
+      items.push({ label: 'New Folder', action: () => void doNewFolder(path) }, { sep: true });
+    // The running machine's ROM (or a folder holding it) is not renamed,
+    // moved or deleted: greyed, with the reason (E4-01).
+    const romPin = (await romInUseUnder(targets.map((t) => t[t.length - 1])))
+      ? { disabled: true, title: ROM_IN_USE_REFUSAL }
+      : {};
+    if (!multi) items.push({ label: 'Rename', action: () => beginRename(path), ...romPin });
     if (targets.some((t) => isFile(t)))
       items.push({
         label: multi ? 'Save files…' : 'Save to computer…',
@@ -594,6 +619,7 @@
       label: multi ? `Delete ${targets.length} items` : 'Delete',
       action: () => doDelete(targets),
       danger: true,
+      ...romPin,
     });
     openContextMenu(items, clientX, clientY);
   }
@@ -681,6 +707,39 @@
     delete childrenCache[pathKey(path.slice(0, -1))];
     await refresh();
     showNotification(`Unpacked '${name}' to '${result.base}_unpacked'`, 'info');
+  }
+
+  // New Folder (decision 29): an "untitled folder" in the folder at `dirPath`
+  // ("untitled folder 2" when that is taken, the Finder's way), shown open
+  // in the tree, selected, and offered for rename at once.
+  async function doNewFolder(dirPath: string[]) {
+    const dir = dirPath[dirPath.length - 1];
+    const { path } = await uniquePath(dir, 'untitled folder');
+    const res = await makeDir(path);
+    if (res !== true) {
+      showNotification(`Couldn't create a folder in '${dir}': ${res}`, 'error');
+      return;
+    }
+    const dirKey = pathKey(dirPath);
+    delete childrenCache[dirKey];
+    setFsExpanded(dirKey, true);
+    await refresh();
+    const folder = [...dirPath, path];
+    selectOnly(pathKey(folder));
+    renameTarget = path;
+    renameParentKey = dirKey;
+    renameOpen = true;
+  }
+
+  // The empty area below the rows: a new folder at the top, in /opfs.
+  function handleAreaContextMenu(ev: MouseEvent) {
+    if (ev.defaultPrevented) return; // a row's own menu
+    ev.preventDefault();
+    openContextMenu(
+      [{ label: 'New Folder', action: () => void doNewFolder(['/opfs']) }],
+      ev.clientX,
+      ev.clientY,
+    );
   }
 
   // Cache key of the renamed node's parent dir, captured at begin so commit
@@ -849,7 +908,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="fs-view" onkeydown={onTreeKey}>
+<div class="fs-view" onkeydown={onTreeKey} oncontextmenu={handleAreaContextMenu}>
   <div class="fs-header" aria-hidden="true">
     <span class="fs-header-name">Name</span>
     <span class="tree-col tree-col-0">Size</span>

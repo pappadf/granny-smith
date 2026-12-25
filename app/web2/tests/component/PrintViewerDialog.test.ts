@@ -2,7 +2,12 @@ import { render, fireEvent } from '@testing-library/svelte';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { tick } from 'svelte';
 import PrintViewerDialog from '@/components/dialogs/PrintViewerDialog.svelte';
-import { printer, showPrintedDocument, _resetPrinterForTests } from '@/state/printer.svelte';
+import {
+  printer,
+  showPrintedDocument,
+  reopenPrintedDocument,
+  _resetPrinterForTests,
+} from '@/state/printer.svelte';
 
 beforeEach(() => {
   (URL as unknown as { createObjectURL: unknown }).createObjectURL = () => 'blob:the-pdf';
@@ -10,17 +15,27 @@ beforeEach(() => {
   _resetPrinterForTests();
 });
 
-const show = () =>
+// A finished document, opened from its notice.
+const show = () => {
   showPrintedDocument({
     name: '00002-MacOS7.pdf',
     title: 'MacOS7',
     pages: 3,
     pdf: new Uint8Array([0x25, 0x50, 0x44, 0x46]),
   });
+  reopenPrintedDocument();
+};
 
 describe('PrintViewerDialog', () => {
   it('shows nothing until a document is printed', () => {
     const { container } = render(PrintViewerDialog);
+    expect(container.querySelector('.modal-backdrop')).toBeNull();
+  });
+
+  it('a printed document does not open by itself', async () => {
+    const { container } = render(PrintViewerDialog);
+    showPrintedDocument({ name: 'x.pdf', title: 'X', pages: 1, pdf: new Uint8Array([0x25]) });
+    await tick();
     expect(container.querySelector('.modal-backdrop')).toBeNull();
   });
 

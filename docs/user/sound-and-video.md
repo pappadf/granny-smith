@@ -10,6 +10,11 @@ be silent until then).
 There is no volume control in the emulator: use the Mac's own **Sound**
 control panel (levels 0–7) and your computer's volume.
 
+In **Real** and **Faster** the sound plays at its proper speed and pitch.
+In **Max** it does not run fast: once the machine runs at more than a few
+times the original's speed you hear nothing (see
+[The interface](interface.md) §2).
+
 ## 2. Microphone and camera (Quadra 840AV, Centris/Quadra 660AV)
 
 The AV Macs have a sound input and a video input. Granny Smith can connect
@@ -50,12 +55,14 @@ a **3dfx Voodoo2** 3D card: in the [New Machine dialog](new-machine.md),
 **Add card** → **3dfx Voodoo2**. Games that use it (Glide or the Mac's 3D
 drivers) then render through it.
 
-The card has a **Rendering** option:
+The card has a **Rendering** option, a menu on its row in the dialog's
+card list:
 
 - **Software** works in any browser.
-- **WebGPU** uses your graphics card; it is offered only
-  when your browser supports WebGPU (the card list then also shows
-  **3dfx Voodoo2 (WebGPU)**, the same card with this option chosen).
+- **WebGPU** uses your graphics card. The menu is shown only when your
+  browser supports WebGPU; without it the card renders in software.
+
+The ATI Rage 128 has the same option.
 
 A machine saved with WebGPU rendering and restored in a browser without
 WebGPU falls back to software rendering.
@@ -92,7 +99,7 @@ speed records the same video, only sooner.
    file's size.
 2. Click the red stop button to finish. A notice names the file, with
    **Download** (saves it to your computer), **Export MP4…** (below) and
-   **Show in Files** (the Files tab, where every recording is kept, in
+   **Show in Files** (the Filesystem tab, where every recording is kept, in
    `/opfs/recordings/`).
 
 The file is a Matroska video (`.mkv`). It plays in VLC, mpv and ffplay,
@@ -101,7 +108,7 @@ not play it.
 
 **Export MP4…** makes the version that plays everywhere: an `.mp4` with
 H.264 video and AAC sound, made by the browser itself from the recording.
-It is in the notice when a recording finishes, and in the Files tab on any
+It is in the notice when a recording finishes, and in the Filesystem tab on any
 `.mkv` (right-click it).
 
 1. Choose the size: the recording's own (a Plus at 512 × 342) or two,

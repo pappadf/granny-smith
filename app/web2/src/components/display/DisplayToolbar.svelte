@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { machine, setZoom, ZOOM_MIN, ZOOM_MAX } from '@/state/machine.svelte';
+  import { machine, setZoom, setZoomFit, ZOOM_MIN, ZOOM_MAX } from '@/state/machine.svelte';
   import {
     layout,
     setPanelPos,
@@ -26,6 +26,7 @@
   import {
     pauseEmulator,
     resumeEmulator,
+    powerOnEmulator,
     shutdownEmulator,
     saveCheckpoint,
     applySchedulerMode,
@@ -35,6 +36,7 @@
     setRecorderAudio,
   } from '@/bus';
   import { recorder, type RecorderRate } from '@/state/recorder.svelte';
+  import Button from '../ui/Button.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import SegmentedControl from '../ui/SegmentedControl.svelte';
   import Separator from '../ui/Separator.svelte';
@@ -110,12 +112,18 @@
     openContextMenu(items, r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
   }
 
-  // Run/Pause icon flip.
-  const runIcon: IconName = $derived(machine.status === 'running' ? 'pause' : 'play');
-  const runTitle = $derived(machine.status === 'running' ? 'Pause' : 'Run');
+  // Run/Pause icon flip.  A machine that switched itself off (the guest's
+  // Shut Down) has nothing to run on: the button is its power key then.
+  const runIcon: IconName = $derived(
+    machine.status === 'running' && !machine.poweredOff ? 'pause' : 'play',
+  );
+  const runTitle = $derived(
+    machine.poweredOff ? 'Power on' : machine.status === 'running' ? 'Pause' : 'Run',
+  );
 
   async function onRunPause() {
-    if (machine.status === 'running') await pauseEmulator();
+    if (machine.poweredOff) await powerOnEmulator();
+    else if (machine.status === 'running') await pauseEmulator();
     else if (machine.status === 'paused') await resumeEmulator();
   }
 
@@ -400,6 +408,12 @@
           disabled: !isLive || machine.zoom >= ZOOM_MAX,
           action: () => setZoom(machine.zoom + 10),
         },
+        {
+          label: 'Fit',
+          checked: machine.zoomFit,
+          disabled: !isLive,
+          action: setZoomFit,
+        },
       ]);
     if (off('actions')) {
       const g: ContextMenuItem[] = [
@@ -497,7 +511,7 @@
       class="tbtn"
       icon="power"
       label="Shut down"
-      title="Shut down — return to Welcome view"
+      title="Shut down — return to the Home screen"
       disabled={!isLive}
       onclick={onShutdown}
     />
@@ -540,6 +554,17 @@
         disabled={!isLive || machine.zoom >= ZOOM_MAX}
         onclick={() => setZoom(machine.zoom + 10)}
       />
+      <!-- Back to the automatic fit after a zoom was chosen (E2-06). -->
+      <Button
+        variant="ghost"
+        class="zoom-fit"
+        title="Fit the screen to the window, at a whole-number zoom"
+        aria-pressed={machine.zoomFit}
+        disabled={!isLive}
+        onclick={setZoomFit}
+      >
+        Fit
+      </Button>
     </div>
   {/if}
   {#if !off('actions')}
@@ -650,6 +675,10 @@
   /* Recording: the stop button is red. */
   .tg.actions :global(.record-btn[data-recording]) {
     color: var(--gs-danger-solid);
+  }
+  /* Fit is a toggle: pressed while the zoom follows the display area. */
+  .tg :global(.zoom-fit[aria-pressed='true']) {
+    background: var(--gs-icon-button-bg-pressed);
   }
   .layout-controls {
     display: flex;

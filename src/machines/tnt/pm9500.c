@@ -43,6 +43,8 @@ static const tnt_board_desc_t pm9500_board = {
 const hw_profile_t machine_pm9500 = {
     .name = "Power Macintosh 9500",
     .id = "pm9500",
+    .menu_family = "Power Macintosh (PCI)",
+    .menu_order = 1,
 
     TNT_MAC_PROFILE_COMMON, // the ROM: $96CD923D / $9630C68B
     TNT_CPU_604,

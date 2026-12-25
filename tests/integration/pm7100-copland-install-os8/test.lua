@@ -149,7 +149,10 @@ local function export_volume()
     -- what rule 207 checked on the way in, and what the ROM's secondary loader
     -- will need on the way out.
     files.partmap(F"${vars.WORK_DIR}/copland-installed.img")
-    assert(#files.list(F"${vars.WORK_DIR}/copland-installed.img") == 7, "the install disturbed the partition map")
+    -- (a listing names only the readable partitions; every map entry is a path)
+    assert(files.path_exists(F"${vars.WORK_DIR}/copland-installed.img/partition7") and not gs.truthy(function()
+        return files.path_exists(F"${vars.WORK_DIR}/copland-installed.img/partition8")
+    end), "the install disturbed the partition map")
 
     files.cp(F"${vars.WORK_DIR}/copland-installed.img", tostring(media) .. "/copland_d11e4_installed_230mb.img")
     assert(files.path_exists(tostring(media) .. "/copland_d11e4_installed_230mb.img"), "the installed volume was not published to media/")

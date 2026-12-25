@@ -100,6 +100,21 @@ export class ConsoleModel {
     return this.entries;
   }
 
+  // The id the next entry will get: with errorsSince, what a job reported.
+  mark(): number {
+    return this.nextId;
+  }
+
+  // The text of the `error` entries added from id `from` on, committed or
+  // not yet flushed ('' when none).
+  errorsSince(from: number): string {
+    return this.entries
+      .concat(this.pending)
+      .filter((e) => e.id >= from && e.kind === 'error')
+      .map((e) => e.text)
+      .join('\n');
+  }
+
   command(text: string, spans?: readonly HlSpan[]): void {
     this.add('command', text, null, undefined, spans);
   }

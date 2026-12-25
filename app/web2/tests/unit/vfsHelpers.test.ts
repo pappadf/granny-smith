@@ -11,7 +11,7 @@ vi.mock('@/bus/emulator', async () => ({
   getModuleHeap: () => heap,
 }));
 
-const { uniquePath, walkFiles, rmPath, vfsList } = await import('@/bus/vfs');
+const { uniquePath, walkFiles, rmPath, vfsList, findStoredCopy } = await import('@/bus/vfs');
 
 let files: Map<string, Uint8Array>;
 beforeEach(() => {
@@ -98,5 +98,42 @@ describe('rmPath', () => {
     bridge.reply('files.rm', { error: "refusing to remove '/opfs'" });
     expect(await rmPath('/opfs')).toBe(false);
     await expect(rmPath('/opfs', { checked: true })).rejects.toThrow(/refusing to remove/);
+  });
+});
+
+// E6-05, E7-07: a stored .dmg records its origin and name, so two imports of
+// one disk never compare equal byte for byte; they are matched by the disk
+// they decode to (files.udif_info's size and CRC-32).
+describe('findStoredCopy', () => {
+  // The fake UDIFs: a file's first byte is its CRC, its length its disk.
+  beforeEach(() => {
+    bridge.reply('files.udif_info', (args: unknown) => {
+      const f = files.get((args as [string])[0]);
+      if (!f || f[0] === 0) return { error: 'not a UDIF' };
+      return { bytes: f.length * 1000, crc: f[0], tables: 1 };
+    });
+  });
+
+  it('finds a stored .dmg of the same disk, whatever its bytes and name', async () => {
+    files.set('/d/other.dmg', new Uint8Array([7, 1]));
+    files.set('/d/disk.dmg', new Uint8Array([9, 1, 2]));
+    files.set('/s/new.dmg.part', new Uint8Array([9, 5, 5]));
+    expect(await findStoredCopy('/d', '/s/new.dmg.part')).toBe('/d/disk.dmg');
+  });
+
+  it('answers null for another disk of the same size', async () => {
+    files.set('/d/disk.dmg', new Uint8Array([9, 1, 2]));
+    files.set('/s/new.dmg.part', new Uint8Array([8, 1, 2]));
+    expect(await findStoredCopy('/d', '/s/new.dmg.part')).toBeNull();
+  });
+
+  it('compares any other file byte for byte with the files of its size', async () => {
+    files.set('/d/a.dsk', new Uint8Array([0, 1, 2]));
+    files.set('/d/b.dsk', new Uint8Array([0, 1, 3]));
+    files.set('/d/c.dsk', new Uint8Array([0, 1]));
+    files.set('/s/x', new Uint8Array([0, 1, 3]));
+    expect(await findStoredCopy('/d', '/s/x')).toBe('/d/b.dsk');
+    files.set('/s/y', new Uint8Array([0, 2, 3]));
+    expect(await findStoredCopy('/d', '/s/y')).toBeNull();
   });
 });

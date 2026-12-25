@@ -53,6 +53,14 @@
     mq.addEventListener?.('change', update);
     return () => mq.removeEventListener?.('change', update);
   });
+  // The machine has no display at all (no display card seated, none
+  // connected): a placeholder says so in the canvas's place, and nothing
+  // grabs the pointer.  Only for a live machine -- with none, Welcome covers
+  // the area anyway.
+  const noDisplay = $derived(
+    !machine.screen.present && (machine.status === 'running' || machine.status === 'paused'),
+  );
+
   const smooth = $derived(
     screenRendering(cssWidth, cssHeight, machine.screen.width, machine.screen.height, dpr) ===
       'auto',
@@ -81,10 +89,12 @@
     const w = machine.screen.width;
     const h = machine.screen.height;
     const aspect = machine.screen.parH / machine.screen.parW;
+    // Read here so that choosing Fit refits at once.
+    const auto = machine.zoomFit;
     // Only a machine's screen is fitted: with none, the display is the
     // Welcome view's and the zoom stays as it is.
     const live = machine.status === 'running' || machine.status === 'paused';
-    if (!view || !wrap || !live) return;
+    if (!view || !wrap || !live || !auto) return;
     const cs = getComputedStyle(wrap);
     const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
     const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
@@ -110,7 +120,7 @@
   // right-click on the unlocked screen is the browser's (its context menu),
   // and used to take the pointer as well.
   function grab(e: MouseEvent): void {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || noDisplay) return;
     if (!canvas || machine.status !== 'running' || document.pointerLockElement === canvas) return;
     try {
       // A promise where the browser has one; a refusal also fires
@@ -169,9 +179,19 @@
       onmousedown={grab}
       width="512"
       height="342"
+      hidden={noDisplay}
       style="width: {cssWidth}px; height: {cssHeight}px"
       class:smooth
     ></canvas>
+    {#if noDisplay}
+      <div class="no-display" role="status" data-testid="no-display">
+        <p class="no-display-title">No display</p>
+        <p>This machine is running without a screen: it has no display card or built-in video.</p>
+        {#if machine.screen.why}
+          <p class="no-display-why">{machine.screen.why}</p>
+        {/if}
+      </div>
+    {/if}
     <canvas
       id="screen3d"
       class="overlay"
@@ -250,7 +270,23 @@
     top: var(--gs-screen-frame-padding);
     pointer-events: none;
   }
-  canvas.overlay[hidden] {
+  canvas[hidden] {
     display: none;
+  }
+  /* In the screen's place on a machine with no display. */
+  .no-display {
+    max-width: 36em;
+    padding: var(--gs-space-6);
+    text-align: center;
+    color: var(--gs-text-muted);
+    font-size: var(--gs-font-size-sm);
+  }
+  .no-display p {
+    margin: 0 0 var(--gs-space-2);
+  }
+  .no-display .no-display-title {
+    color: var(--gs-text-strong);
+    font-size: var(--gs-font-size-lg);
+    font-weight: var(--gs-font-weight-semibold);
   }
 </style>

@@ -35,6 +35,7 @@
 #include "nubus.h"
 #include "out.h"
 #include "prom.h"
+#include "system.h"
 #include "value.h"
 #include "vrom.h"
 #include "nubus/card.h"
@@ -454,9 +455,14 @@ static value_t settle_pci_defaults(const hw_profile_t *p, machine_slots_t *out) 
         const pci_card_kind_t *k = pci_card_find(d->default_card);
         if (!k || !k->requires_prom || prom_card_resolvable(pci_card_rom_id(k), e && e->rom[0] ? e->rom : NULL))
             continue;
-        out_printf("PCI slot %d: no expansion ROM available for the %s; the card cannot enumerate without its own "
-                   "FCode, so the slot is left empty\n",
-                   d->slot, k->display_name ? k->display_name : k->id);
+        char note[192];
+        snprintf(note, sizeof note,
+                 "PCI slot %d: no expansion ROM available for the %s; the card cannot enumerate without its own "
+                 "FCode, so the slot is left empty",
+                 d->slot, k->display_name ? k->display_name : k->id);
+        out_printf("%s\n", note);
+        if (k->monitors)
+            system_set_display_note(note); // a display card: the machine may have no screen
         slot_opts_t *empty = machine_slots_get_or_add(out, d->slot);
         if (!empty)
             return val_err("machine.boot: slots= names too many slots");
@@ -495,8 +501,13 @@ static value_t settle_nubus_seats(const hw_profile_t *p, machine_slots_t *out) {
         if (!w)
             return val_err("machine.boot: slots= names too many slots");
         if (missing) {
-            out_printf("NuBus slot $%X: %s: the declaration ROM could not be loaded, so the slot is left empty\n",
-                       d->slot, k->display_name ? k->display_name : k->id);
+            char note[192];
+            snprintf(note, sizeof note,
+                     "NuBus slot $%X: %s: the declaration ROM could not be loaded, so the slot is left empty", d->slot,
+                     k->display_name ? k->display_name : k->id);
+            out_printf("%s\n", note);
+            if (k->monitors)
+                system_set_display_note(note); // a display card: the machine may have no screen
             *w = (slot_opts_t){.slot = d->slot, .empty = true};
         } else {
             w->substitute = true;
@@ -590,6 +601,7 @@ value_t machine_slots_settle(const hw_profile_t *p, machine_slots_t *st, machine
 value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_slots_t *out) {
     slots_bus_t bus = model_bus(profile);
     out->n_slots = 0;
+    system_set_display_note(NULL); // this boot's notes only
     value_t err = val_none();
     if (doc->slots && *doc->slots) {
         err = parse_slots(profile, bus, doc->slots, out);

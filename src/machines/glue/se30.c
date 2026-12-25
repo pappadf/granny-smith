@@ -334,6 +334,8 @@ static const builtin_video_desc_t se30_builtin_video = {
 const hw_profile_t machine_se30 = {
     .name = "Macintosh SE/30",
     .id = "se30",
+    .menu_family = "Compact Macs",
+    .menu_order = 6,
 
     // 68030 at 15.6672 MHz
     .cpu_model = 68030,

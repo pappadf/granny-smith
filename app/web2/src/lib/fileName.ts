@@ -27,3 +27,20 @@ export function sanitizeName(name: string, opts: { collapse?: boolean } = {}): s
 export function slug(s: string, fallback: string): string {
   return s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || fallback;
 }
+
+// The name the Create blank disk dialog offers for a new disk of `bytes`
+// (decision 28): "Untitled 20 MB", "Untitled 800 KB", "Untitled 1.4 MB" --
+// a readable default the user can change before Create.  The size is the
+// one the size list's `label` starts with when it has one ("10 MB Widget
+// (19448 blocks)" is a 10 MB disk, though 9.5 binary megabytes), else the
+// bytes in binary megabytes, rounded as that list rounds them; the 1.4 MB
+// floppy keeps its familiar name.
+export function blankDiskDefaultName(bytes: number, label = ''): string {
+  const size = /^(\d+(?:\.\d+)?) ?([KMG]B)\b/.exec(label);
+  if (size) return `Untitled ${size[1]} ${size[2]}`;
+  const KB = 1024;
+  const MB = 1024 * KB;
+  if (bytes === 1440 * KB) return 'Untitled 1.4 MB';
+  if (bytes < MB) return `Untitled ${Math.round(bytes / KB)} KB`;
+  return `Untitled ${Math.round(bytes / MB)} MB`;
+}

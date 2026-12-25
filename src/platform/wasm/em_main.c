@@ -52,6 +52,7 @@
 #include "log.h"
 #include "log_wire.h"
 #include "machine.h"
+#include "memory.h"
 #include "mouse.h"
 #include "platform.h"
 #include "platform_hooks.h"
@@ -284,6 +285,26 @@ static double checkpoint_last_ms = -1.0; // host time of the last background che
 // an object_eval served by the drain) and its readers (the tick, the visibility
 // callback) all run on this, the emulator thread.
 static bool checkpoint_auto_enabled = true; // Can be disabled for tests
+// The running machine has more RAM than CHECKPOINT_LARGE_RAM_BYTES: its
+// automatic checkpoints are off until checkpoint.auto is set true.  Each
+// autosave of such a machine would copy and write all its memory every
+// 15 s (E7-09).  Settled when a machine attaches.
+static bool checkpoint_auto_large_off = false;
+
+// Whether automatic checkpoints are on for the running machine.
+static bool checkpoint_auto_on(void) {
+    return checkpoint_auto_enabled && !checkpoint_auto_large_off;
+}
+
+// Tell the page whether automatic checkpoints are on, and whether a large
+// machine is why they are off (the CP light says so); `attached`: a machine
+// has just attached (the page says it once then).
+static void checkpoint_auto_announce(bool attached) {
+    event_emitf(GS_EVENT_NOTIFY,
+                "{\"event\":\"checkpoint_auto\",\"on\":%s,\"large_ram\":%s,\"limit_mb\":%u,\"attached\":%s}",
+                checkpoint_auto_on() ? "true" : "false", checkpoint_auto_large_off ? "true" : "false",
+                CHECKPOINT_LARGE_RAM_BYTES / (1024u * 1024u), attached ? "true" : "false");
+}
 static double last_time = 0;
 // The page's pacing (the toolbar, ?speed=, scheduler.mode / speed /
 // max_speed): host state, so it outlives every machine, is never in a
@@ -547,7 +568,7 @@ static void em_main_tick(void) {
         // A background checkpoint every CHECKPOINT_INTERVAL_MS of host time
         // while running (if enabled): counted in milliseconds, not ticks, so
         // the interval does not shrink on a 120 or 144 Hz display
-        if (checkpoint_auto_enabled) {
+        if (checkpoint_auto_on()) {
             if (checkpoint_last_ms < 0)
                 checkpoint_last_ms = now;
             if (now - checkpoint_last_ms >= CHECKPOINT_INTERVAL_MS) {
@@ -659,6 +680,11 @@ void platform_machine_attached(void) {
     }
     memset(&lights, 0, sizeof(lights));
     em_video_machine_attached();
+    // A large machine starts with its automatic checkpoints off
+    memory_map_t *mem = system_memory();
+    checkpoint_auto_large_off = mem && memory_ram_size(mem) > CHECKPOINT_LARGE_RAM_BYTES;
+    checkpoint_last_ms = -1.0; // a new machine waits a full interval
+    checkpoint_auto_announce(true);
 }
 
 // The Emscripten main loop's callback: em_main_tick, timed.  Records the
@@ -1040,7 +1066,7 @@ static bool g_background_handlers_installed = false;
 // like the tick loop does: with automatic saving off, hiding the tab must not
 // write a checkpoint either (#148).  Explicit checkpoint.save is unaffected.
 static void maybe_request_background_checkpoint(const char *reason, bool rate_limit) {
-    if (!checkpoint_auto_enabled)
+    if (!checkpoint_auto_on())
         return;
     status_t rc = system_quick_checkpoint(reason, false, rate_limit);
     if (rc != STATUS_OK) {
@@ -1269,14 +1295,19 @@ bool platform_path_persists(const char *path) {
 // Background auto-checkpoint accessors — override the weak defaults in
 // system.c so the `auto_checkpoint` attribute reads/writes the live flag.
 bool platform_checkpoint_auto_get(void) {
-    return checkpoint_auto_enabled;
+    return checkpoint_auto_on();
 }
 
 // Either way the interval restarts: turning saving on waits a full
 // CHECKPOINT_INTERVAL_MS for its first save, whatever was counted before.
+// Turning it on also turns it on for a large machine (until the next
+// machine attaches).
 int platform_checkpoint_auto_set(bool enabled) {
     checkpoint_auto_enabled = enabled;
+    if (enabled)
+        checkpoint_auto_large_off = false;
     checkpoint_last_ms = -1.0; // counted from the next running tick
+    checkpoint_auto_announce(false);
     return 0;
 }
 

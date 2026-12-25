@@ -122,6 +122,24 @@ static const hw_profile_t *const builtin_machines[] = {
 // clang-format on
 static const size_t builtin_machine_count = sizeof(builtin_machines) / sizeof(builtin_machines[0]);
 
+// The families the Model menu groups the models by, in menu order
+// (catalog.families; the New Machine dialog's Model menu).  Each model's own
+// profile says which one it is in and where (hw_profile_t.menu_family,
+// menu_order): no model is named here.  A registered model whose family is
+// not one of these is listed under "Other" -- the catalog-families
+// integration row fails on that, so a new machine is filed.
+static const char *const family_labels[] = {
+    "Compact Macs",
+    "Macintosh II",
+    "Macintosh LC",
+    "Quadra and Centris",
+    "Power Macintosh (NuBus)",
+    "Power Macintosh (PCI)",
+    "Power Macintosh G3",
+    "Servers",
+    "Lisa",
+};
+
 // Convert a floppy_kind_t to its wire string ("400k" / "800k" / "hd").
 const char *floppy_kind_to_string(floppy_kind_t kind) {
     switch (kind) {
@@ -288,6 +306,72 @@ static DEF_GETTER(attr_catalog_models) {
     return val_list(items, n);
 }
 
+// Whether profile `p` is filed under one of family_labels.
+static bool model_in_families(const hw_profile_t *p) {
+    if (!p->menu_family)
+        return false;
+    for (size_t f = 0; f < sizeof(family_labels) / sizeof(family_labels[0]); f++)
+        if (strcmp(family_labels[f], p->menu_family) == 0)
+            return true;
+    return false;
+}
+
+// One `catalog.families` entry: {label, models}.
+static value_t family_value(const char *label, value_t *models, size_t n) {
+    value_map_builder_t *b = val_map_new();
+    val_map_put(b, "label", val_str(label));
+    val_map_put(b, "models", val_list(models, n));
+    return val_map_finish(b);
+}
+
+// `catalog.families` -- every registered model once, grouped by family in
+// menu order, each family in its profiles' menu_order (oldest first):
+// [{label, models}].  Models in no known family end in a last "Other" group.
+static DEF_GETTER(attr_catalog_families) {
+    const size_t nf = sizeof(family_labels) / sizeof(family_labels[0]);
+    value_t *groups = (value_t *)calloc(nf + 1, sizeof(value_t));
+    const hw_profile_t **members = (const hw_profile_t **)calloc(builtin_machine_count, sizeof(*members));
+    if (!groups || !members) {
+        free(groups);
+        free(members);
+        return val_err("catalog.families: out of memory");
+    }
+    size_t ng = 0;
+    for (size_t f = 0; f <= nf; f++) {
+        // The family's profiles in menu_order (insertion sort: a few dozen);
+        // the pass after the last label gathers the unfiled ones.
+        size_t n = 0;
+        for (size_t i = 0; i < builtin_machine_count; i++) {
+            const hw_profile_t *p = builtin_machines[i];
+            bool in =
+                f < nf ? (p->menu_family && strcmp(p->menu_family, family_labels[f]) == 0) : !model_in_families(p);
+            if (!in)
+                continue;
+            size_t j = n++;
+            while (j > 0 && members[j - 1]->menu_order > p->menu_order) {
+                members[j] = members[j - 1];
+                j--;
+            }
+            members[j] = p;
+        }
+        if (f == nf && n == 0)
+            break;
+        value_t *items = (value_t *)calloc(n ? n : 1, sizeof(value_t));
+        if (!items) {
+            for (size_t g = 0; g < ng; g++)
+                value_free(&groups[g]);
+            free(groups);
+            free(members);
+            return val_err("catalog.families: out of memory");
+        }
+        for (size_t k = 0; k < n; k++)
+            items[k] = val_str(members[k]->id);
+        groups[ng++] = family_value(f < nf ? family_labels[f] : "Other", items, n);
+    }
+    free(members);
+    return val_list(groups, ng);
+}
+
 // `machine.config` -- the machine's description as it is now: every
 // object's construction parameters, nested as the objects are
 // (description.h).  It follows the machine: a run-time attach or eject is in
@@ -361,6 +445,11 @@ static DEF_GETTER(attr_machine_ipl) {
 static DEF_GETTER(attr_machine_created) {
     config_t *cfg = system_config();
     return val_bool(cfg && cfg->machine != NULL);
+}
+
+// machine.powered_off — the guest switched the machine off (system_power_off)
+static DEF_GETTER(attr_machine_powered_off) {
+    return val_bool(system_powered_off());
 }
 
 // Build the `capabilities` map of the profile.  Every field is DERIVED
@@ -976,6 +1065,10 @@ static const member_t machine_members[] = {
      .name = "created",
      .doc = "True if a machine has been booted",
      .attr = {.type = VK_BOOL, .get = attr_machine_created, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "powered_off",
+     .doc = "True once the guest has switched the machine off (Shut Down on a soft-power model); machine.restart "
+            "switches it on", .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = attr_machine_powered_off, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "boot",
      .examples = EXAMPLES("machine.boot model=plus rom=\"roms/plus.rom\"",
@@ -1110,6 +1203,10 @@ static const member_t catalog_members[] = {
      .name = "models",
      .doc = "Every registered model id, in registry order (no machine needed)",
      .attr = {.type = VK_LIST, .get = attr_catalog_models, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "families",
+     .doc = "Every registered model grouped by family, each family oldest first: [{label, models}]",
+     .attr = {.type = VK_LIST, .get = attr_catalog_families, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "profile",
      .doc = "A model's full configuration shape (typed map, static)",

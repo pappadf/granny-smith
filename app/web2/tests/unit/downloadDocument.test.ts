@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 
 describe('a printed document from the core', () => {
-  it('opens in the print viewer, named after its printer', () => {
+  it('is kept for the print viewer, named after its printer', () => {
     heap.set(100, new Uint8Array([0x25, 0x50]));
     heap.set(200, new Uint8Array([0x44, 0x46]));
     const meta = { kind: 'document', printer: 'ImageWriter II', job: 3, pages: 2, title: 'Print' };
@@ -42,7 +42,8 @@ describe('a printed document from the core', () => {
       ...meta,
     });
     expect(pendingDownloads()).toBe(0);
-    expect(printer.viewerOpen).toBe(true);
+    // Announced, not opened (E5-14).
+    expect(printer.viewerOpen).toBe(false);
     expect(printer.document?.printer).toBe('ImageWriter II');
     expect(printer.document?.pages).toBe(2);
     expect(printer.document?.name).toBe('imagewriter2-00003-Print.pdf');

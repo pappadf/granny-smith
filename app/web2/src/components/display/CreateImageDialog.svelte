@@ -1,9 +1,14 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Modal from '@/components/common/Modal.svelte';
   import Button from '@/components/ui/Button.svelte';
   import Hint from '@/components/ui/Hint.svelte';
   import RadioGroup from '@/components/ui/RadioGroup.svelte';
+  import Field from '@/components/ui/Field.svelte';
+  import TextInput from '@/components/ui/TextInput.svelte';
   import { createBlankImage } from '@/bus/media';
+  import { uniquePath } from '@/bus/vfs';
+  import { blankDiskDefaultName, safeFileName } from '@/lib/fileName';
   import type { BlankDisk } from '@/bus/profile';
   import { FD_DIR, HD_DIR } from '@/lib/opfsPaths';
 
@@ -42,34 +47,67 @@
     if (!highDensity) fdDensity = '800K';
   });
 
-  // Timestamp keeps generated names unique without a manual rename step.
-  function stamp(): number {
-    return Date.now();
+  // The disk's name (decision 28): prefilled with a readable default for
+  // the chosen size ("Untitled 20 MB"), which follows the size until the
+  // user types their own.  The stored file is this name plus the format's
+  // extension, made OPFS-safe and unique in its folder ("Untitled 20 MB
+  // 2.dmg", the Finder's scheme).
+  const FD_BYTES = { '800K': 800 * 1024, '1440K': 1440 * 1024 } as const;
+  const defaultName = $derived(
+    kind === 'hd'
+      ? disks[diskIndex]
+        ? blankDiskDefaultName(disks[diskIndex].size, disks[diskIndex].label)
+        : 'Untitled'
+      : blankDiskDefaultName(FD_BYTES[fdDensity]),
+  );
+  let name = $state('');
+  let nameEdited = $state(false);
+  $effect(() => {
+    if (!nameEdited) name = defaultName;
+  });
+  // Each opening starts from the default again (the size the dialog opens
+  // at is read, not followed: a size change keeps a typed name).
+  $effect(() => {
+    if (open)
+      untrack(() => {
+        nameEdited = false;
+        name = defaultName;
+      });
+  });
+  // The stored file's name: the typed name (its extension, if typed too,
+  // not doubled) plus the format's.
+  function fileName(ext: string): string {
+    let stem = name.trim();
+    if (stem.toLowerCase().endsWith(ext.toLowerCase())) stem = stem.slice(0, -ext.length);
+    return `${safeFileName(stem.trim(), defaultName)}${ext}`;
   }
+  const nameError = $derived(
+    name.includes('/') || name.includes('\\') ? 'A name cannot contain slashes' : '',
+  );
 
   async function create() {
     error = '';
     creating = true;
     try {
-      let name: string;
       let res: true | string;
+      let path: string;
       if (kind === 'hd') {
         const disk = disks[diskIndex];
         if (!disk) {
           error = 'This device takes no hard disk.';
           return;
         }
-        name = `${disk.name}_${stamp()}${disk.ext}`;
-        res = await createBlankImage(disk, `${HD_DIR}/${name}`);
+        path = (await uniquePath(HD_DIR, fileName(disk.ext))).path;
+        res = await createBlankImage(disk, path);
       } else {
-        name = `blank_${fdDensity}_${stamp()}.dsk`;
-        res = await createBlankImage({ kind: 'floppy', size: fdDensity }, `${FD_DIR}/${name}`);
+        path = (await uniquePath(FD_DIR, fileName('.dsk'))).path;
+        res = await createBlankImage({ kind: 'floppy', size: fdDensity }, path);
       }
       if (res !== true) {
         error = `Failed to create the disk image: ${res}`;
         return;
       }
-      onCreated(name);
+      onCreated(path.slice(path.lastIndexOf('/') + 1));
     } finally {
       creating = false;
     }
@@ -102,6 +140,15 @@
         ]}
       />
     {/if}
+    <Field label="Name" for="create-image-name" stacked class="dlg-name" error={nameError}>
+      <TextInput
+        id="create-image-name"
+        size="lg"
+        bind:value={name}
+        invalid={!!nameError}
+        oninput={() => (nameEdited = true)}
+      />
+    </Field>
     {#if error}<Hint as="div" tone="error" class="dlg-error">{error}</Hint>{/if}
   </div>
 
@@ -112,7 +159,7 @@
       variant="primary"
       onclick={create}
       busy={creating}
-      disabled={creating || (kind === 'hd' && disks.length === 0)}
+      disabled={creating || !!nameError || (kind === 'hd' && disks.length === 0)}
     >
       {creating ? 'Creating…' : 'Create'}
     </Button>
@@ -122,6 +169,9 @@
 <style>
   .dlg-body :global(.dlg-help) {
     margin: 0 0 var(--gs-space-3) 0;
+  }
+  .dlg-body :global(.dlg-name) {
+    margin-top: var(--gs-space-3);
   }
   .dlg-body :global(.dlg-error) {
     margin-top: var(--gs-space-3);

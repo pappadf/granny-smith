@@ -25,7 +25,7 @@
   import { TreeState } from '@/lib/treeState.svelte';
   import { machine } from '@/state/machine.svelte';
   import { systemView } from '@/state/system.svelte';
-  import { consoleEcho, consoleSubmit } from '@/state/console.svelte';
+  import { consoleEcho, consoleRun } from '@/state/console.svelte';
   import { formatValue, parseCommit, assignStatement, callStatement } from '@/lib/typeDescriptor';
   import { askText } from '@/state/dialogs.svelte';
   import { isContainer } from '@/lib/taggedValue';
@@ -138,7 +138,10 @@
   async function commit(row: SysRow, text: string): Promise<string | null> {
     const c = parseCommit(text, row.type);
     if (c.mode === 'statement') {
-      consoleSubmit(`${row.path} = ${text.trim()}`);
+      // Run in the Terminal (its command entry is the record); a refusal
+      // shows at the field too, not only there.
+      const err = await consoleRun(`${row.path} = ${text.trim()}`);
+      if (err) return err.split('\n')[0];
       endEdit();
       return null;
     }
@@ -393,7 +396,7 @@
     <Hint class="hint" inset="view">Loading system tree…</Hint>
   {:else if root.length === 0}
     <Hint class="hint" inset="view">
-      No machine is running yet. Start one from the Welcome view.
+      No machine is running yet. Start one from the Home screen.
     </Hint>
   {:else}
     <ul class="sys-tree" role="tree" tabindex="0" bind:this={listEl} onkeydown={onKey}>

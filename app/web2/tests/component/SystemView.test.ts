@@ -190,7 +190,7 @@ const echo = vi.fn();
 const submit = vi.fn();
 vi.mock('@/state/console.svelte', () => ({
   consoleEcho: (s: string) => echo(s),
-  consoleSubmit: (s: string) => submit(s),
+  consoleRun: async (s: string) => submit(s) ?? null,
   onConsoleJobDone: () => () => {},
 }));
 
@@ -350,6 +350,22 @@ describe('SystemView editing', () => {
     );
     expect(input.value).toBe('0x1f');
     expect(echo).not.toHaveBeenCalled();
+  });
+
+  // Decision 21 (E3-07): a statement the Terminal refuses shows its error at
+  // the field too, not only in the Terminal.
+  it("shows a refused statement's error under the field", async () => {
+    submit.mockReturnValueOnce('machine.cpu.d0 must be uint, got string\nstack traceback:');
+    systemView.expanded = { machine: true, 'machine.cpu': true };
+    const { container } = render(SystemView);
+    const input = await editD0(container, 'zzz');
+    expect(submit).toHaveBeenCalledWith('machine.cpu.d0 = zzz');
+    await waitFor(() =>
+      expect(rowEl(container, 'machine.cpu.d0')?.querySelector('.error')?.textContent).toBe(
+        'machine.cpu.d0 must be uint, got string',
+      ),
+    );
+    expect(input.value).toBe('0x1f');
   });
 
   it('a bool toggles with one click; an enum edits with a dropdown', async () => {
