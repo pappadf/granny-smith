@@ -461,45 +461,6 @@ static void bat_trace_hit(mmu_trace_step_t *ts, int index, uint32_t bu, uint32_t
     mmu_trace_outcome(ts, "hit");
 }
 
-// 601 BAT match + protection (601UM §6.7, Tables 6-11/6-12): BATU =
-// BLPI[0:14] | WIM[25:27] | Ks[28] | Ku[29] | PP[30:31]; BATL =
-// PBN[0:14] | V[25] | BSM[26:31].  Returns true when a BAT matched
-// (result in *res); protection key = Ks supervisor / Ku user.
-static bool bat_xlate(const uint32_t *batu, const uint32_t *batl, uint32_t ea, bool user, bool store, xl_out_t *out,
-                      xl_result_t *res, xl_debug_t *dbg) {
-    mmu_trace_step_t *ts = dbg ? mmu_trace_step(dbg->trace, "bat") : NULL;
-    mmu_trace_str(ts, "name", dbg ? dbg->bat_file : NULL);
-    for (int i = 0; i < 4; i++) {
-        uint32_t bl = batl[i];
-        if (!(bl & 0x40u))
-            continue; // V
-        uint32_t cmp_mask = ~(((bl & 0x3Fu) << 17) | 0x1FFFFu);
-        if ((ea & cmp_mask) != (batu[i] & cmp_mask))
-            continue;
-        uint32_t bu = batu[i];
-        uint32_t key = user ? ((bu >> 2) & 1u) : ((bu >> 3) & 1u);
-        uint32_t pp = bu & 3u;
-        if (dbg) {
-            uint32_t pa = ((bl & 0xFFFE0000u) & cmp_mask) | (ea & ~cmp_mask);
-            dbg->via = "bat";
-            dbg->readable = pp_allows(key, pp, false);
-            dbg->writable = pp_allows(key, pp, true);
-            dbg->span_bits = 17; // every BAT block boundary is 128 KB aligned
-            bat_trace_hit(ts, i, bu, bl, key, pp, ~cmp_mask + 1u, pa);
-        }
-        if (!pp_allows(key, pp, store)) {
-            *res = XL_PROT;
-            return true;
-        }
-        out->pa = ((bl & 0xFFFE0000u) & cmp_mask) | (ea & ~cmp_mask);
-        out->wimg = (bu >> 4) & 7u;
-        out->w_ok = pp_allows(key, pp, true); // no C bit on BAT mappings
-        *res = XL_OK;
-        return true;
-    }
-    return false;
-}
-
 // Architected BAT protection (PEM Table 7-16): PP 00 = no access,
 // x1 = read-only, 10 = read/write.  No key participates.
 static inline bool bat604_pp_allows(uint32_t pp, bool store) {
@@ -510,38 +471,72 @@ static inline bool bat604_pp_allows(uint32_t pp, bool store) {
     return true;
 }
 
-// 604 BAT match + protection over one of the split files (PEM §7.4.2,
-// Figure 7-13): BATU = BEPI[0:14] | BL[19:29] | Vs[30] | Vp[31]; BATL =
-// BRPN[0:14] | WIMG[25:28] | PP[30:31].  Validity is per-mode (Vs
-// supervisor / Vp user), block sizes 128 KB (BL=0) through 256 MB.
-static bool bat604_xlate(const uint32_t *batu, const uint32_t *batl, uint32_t ea, bool user, bool store, xl_out_t *out,
-                         xl_result_t *res, xl_debug_t *dbg) {
+// One BAT pair, decoded from either format into what the match needs.
+typedef struct {
+    bool valid; // valid for the access's privilege
+    uint32_t cmp_mask; // the EA bits the block compares (BL/BSM applied)
+    uint32_t bepi; // the block's effective address (compared under cmp_mask)
+    uint32_t wimg; // W/I/M in the shared 3-bit convention
+    uint32_t key; // the 601's protection key (the 604's: the privilege, trace only)
+    uint32_t pp;
+} bat_decoded_t;
+
+// 601 BAT format (601UM §6.7, Tables 6-11/6-12): BATU = BLPI[0:14] |
+// WIM[25:27] | Ks[28] | Ku[29] | PP[30:31]; BATL = PBN[0:14] | V[25] |
+// BSM[26:31].  Protection key = Ks supervisor / Ku user.
+// 604 format (PEM §7.4.2, Figure 7-13): BATU = BEPI[0:14] | BL[19:29] |
+// Vs[30] | Vp[31]; BATL = BRPN[0:14] | WIMG[25:28] | PP[30:31].  Validity is
+// per-mode (Vs supervisor / Vp user), block sizes 128 KB (BL=0) through
+// 256 MB; G is unmodeled.  Both formats keep the physical block number in
+// BATL[0:14].
+static inline bat_decoded_t bat_decode(bool arch, uint32_t bu, uint32_t bl, bool user) {
+    bat_decoded_t d;
+    if (arch) {
+        d.valid = (bu & (user ? 1u : 2u)) != 0; // Vp / Vs
+        d.cmp_mask = ~((((bu >> 2) & 0x7FFu) << 17) | 0x1FFFFu);
+        d.bepi = bu & 0xFFFE0000u;
+        d.wimg = (bl >> 4) & 7u;
+        d.key = user ? 1u : 0u;
+        d.pp = bl & 3u;
+    } else {
+        d.valid = (bl & 0x40u) != 0; // V
+        d.cmp_mask = ~(((bl & 0x3Fu) << 17) | 0x1FFFFu);
+        d.bepi = bu;
+        d.wimg = (bu >> 4) & 7u;
+        d.key = user ? ((bu >> 2) & 1u) : ((bu >> 3) & 1u);
+        d.pp = bu & 3u;
+    }
+    return d;
+}
+
+// BAT match + protection over one file: the 601's unified BATs (arch =
+// false) or one of the 604's split files (arch = true).  Returns true when
+// a BAT matched (result in *res).
+static bool bat_xlate(bool arch, const uint32_t *batu, const uint32_t *batl, uint32_t ea, bool user, bool store,
+                      xl_out_t *out, xl_result_t *res, xl_debug_t *dbg) {
     mmu_trace_step_t *ts = dbg ? mmu_trace_step(dbg->trace, "bat") : NULL;
     mmu_trace_str(ts, "name", dbg ? dbg->bat_file : NULL);
     for (int i = 0; i < 4; i++) {
-        uint32_t bu = batu[i];
-        if (!(bu & (user ? 1u : 2u)))
-            continue; // Vp / Vs
-        uint32_t cmp_mask = ~((((bu >> 2) & 0x7FFu) << 17) | 0x1FFFFu);
-        if ((ea & cmp_mask) != (bu & 0xFFFE0000u & cmp_mask))
+        bat_decoded_t d = bat_decode(arch, batu[i], batl[i], user);
+        if (!d.valid || (ea & d.cmp_mask) != (d.bepi & d.cmp_mask))
             continue;
-        uint32_t bl = batl[i];
-        uint32_t pp = bl & 3u;
+        bool can_read = arch ? bat604_pp_allows(d.pp, false) : pp_allows(d.key, d.pp, false);
+        bool can_write = arch ? bat604_pp_allows(d.pp, true) : pp_allows(d.key, d.pp, true);
+        uint32_t pa = ((batl[i] & 0xFFFE0000u) & d.cmp_mask) | (ea & ~d.cmp_mask);
         if (dbg) {
-            uint32_t pa = ((bl & 0xFFFE0000u) & cmp_mask) | (ea & ~cmp_mask);
             dbg->via = "bat";
-            dbg->readable = bat604_pp_allows(pp, false);
-            dbg->writable = bat604_pp_allows(pp, true);
+            dbg->readable = can_read;
+            dbg->writable = can_write;
             dbg->span_bits = 17; // every BAT block boundary is 128 KB aligned
-            bat_trace_hit(ts, i, bu, bl, user ? 1u : 0u, pp, ~cmp_mask + 1u, pa);
+            bat_trace_hit(ts, i, batu[i], batl[i], d.key, d.pp, ~d.cmp_mask + 1u, pa);
         }
-        if (!bat604_pp_allows(pp, store)) {
+        if (!(store ? can_write : can_read)) {
             *res = XL_PROT;
             return true;
         }
-        out->pa = ((bl & 0xFFFE0000u) & cmp_mask) | (ea & ~cmp_mask);
-        out->wimg = (bl >> 4) & 7u; // W/I/M in the shared 3-bit convention (G unmodeled)
-        out->w_ok = bat604_pp_allows(pp, true); // no C bit on BAT mappings
+        out->pa = pa;
+        out->wimg = d.wimg;
+        out->w_ok = can_write; // no C bit on BAT mappings
         *res = XL_OK;
         return true;
     }
@@ -669,13 +664,23 @@ static xl_result_t htab_search(ppc_t *p, uint32_t ea, uint32_t sr, bool user, bo
 // The memory-forced direct-store case shared by both models: a T=1
 // segment with BUID $07F maps straight to memory (601UM §6.10.4; PEM
 // §7.8 defines the same encoding architecturally).
+static inline bool tseg_buid_memory(uint32_t sr) {
+    return ((sr >> 20) & 0x1FFu) == 0x07Fu;
+}
+
 static inline bool tseg_memory_forced(uint32_t sr, uint32_t ea, xl_out_t *out) {
-    if (((sr >> 20) & 0x1FFu) != 0x07Fu)
+    if (!tseg_buid_memory(sr))
         return false;
     out->pa = ((sr & 0xFu) << 28) | (ea & 0x0FFFFFFFu);
     out->wimg = 0x3u; // WIM assumed 011 (§6.10.4)
     out->w_ok = true; // bypasses all protection
     return true;
+}
+
+// A T=1 segment that is not memory-forced: an I/O controller interface
+// (601) / direct-store (604) segment.
+static inline bool tseg_io(uint32_t sr) {
+    return (sr & 0x80000000u) && !tseg_buid_memory(sr);
 }
 
 // Record the segment register consult in the debugger's trace, and the
@@ -744,8 +749,8 @@ static xl_result_t xlate(ppc_t *p, uint32_t ea, bool user, bool store, bool ifet
         xl_result_t res;
         if (dbg)
             dbg->bat_file = ifetch ? "ibat" : "dbat";
-        if (bat604_xlate(ifetch ? p->ibatu_cs : p->dbatu, ifetch ? p->ibatl_cs : p->dbatl, ea, user, store, out, &res,
-                         dbg))
+        if (bat_xlate(true, ifetch ? p->ibatu_cs : p->dbatu, ifetch ? p->ibatl_cs : p->dbatl, ea, user, store, out,
+                      &res, dbg))
             return res;
         uint32_t sr = p->sr[ea >> 28];
         if (dbg)
@@ -777,7 +782,8 @@ static xl_result_t xlate(ppc_t *p, uint32_t ea, bool user, bool store, bool ifet
     xl_result_t res;
     if (dbg)
         dbg->bat_file = "bat"; // the 601's BATs are unified
-    if (bat_xlate(ifetch ? p->ibatu_cs : p->batu, ifetch ? p->ibatl_cs : p->batl, ea, user, store, out, &res, dbg))
+    if (bat_xlate(false, ifetch ? p->ibatu_cs : p->batu, ifetch ? p->ibatl_cs : p->batl, ea, user, store, out, &res,
+                  dbg))
         return res;
     return htab_search(p, ea, sr, user, store, nosideffect, out, dbg);
 }
@@ -853,6 +859,23 @@ static void soa_phys_fallback(const soa_set_t *s, uint32_t pa, bool store) {
         if (s->user)
             user_wok_zero(ppage);
     }
+}
+
+// Give the privilege's logical SoA set a fill for ea -> pa (the walk's
+// w_ok), and say whether the active table now serves the access by its EA.
+// The supervisor arrays count only while they are the active ones (an MSR
+// poked without ppc_update_active_maps leaves the identity view in place);
+// ppc_update_active_maps switches the read and write pointers together, so
+// testing the read pair answers for stores too.
+static bool soa_try_logical(ppc_t *p, bool user, uint32_t ea, uint32_t pa, bool w_ok, bool store) {
+    uint32_t lpage = ea >> MEM_PAGE_SHIFT;
+    if (user) {
+        soa_fill(&k_user, p, ea, pa, w_ok);
+        return (store ? g_user_write : g_user_read)[lpage] != 0;
+    }
+    soa_fill(&k_sv, p, ea, pa, w_ok);
+    uintptr_t *tab = store ? g_ppc_sv_write : g_ppc_sv_read;
+    return tab && g_active_read == g_ppc_sv_read && tab[lpage];
 }
 
 // ============================================================
@@ -939,22 +962,12 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
         uint32_t tppage = te->pa_page >> MEM_PAGE_SHIFT;
         if (dt && tppage < g_page_count &&
             (memory_phys_page(tppage)->dev || (TLB_HIT_FILLS_RAM() && (!store || memory_phys_page(tppage)->host_wr)))) {
-            if (user) {
-                soa_fill(&k_user, p, ea, te->pa_page, te->w_ok);
-                if ((store ? g_user_write : g_user_read)[ea >> MEM_PAGE_SHIFT])
-                    return false; // *addr stays the EA
-            } else {
-                soa_fill(&k_sv, p, ea, te->pa_page, te->w_ok);
-                uintptr_t *tab = store ? g_ppc_sv_write : g_ppc_sv_read;
-                if (tab && g_active_read == g_ppc_sv_read && tab[ea >> MEM_PAGE_SHIFT])
-                    return false;
-            }
+            if (soa_try_logical(p, user, ea, te->pa_page, te->w_ok, store))
+                return false; // *addr stays the EA
         }
         *addr = te->pa_page | (ea & 0xFFFu);
-        if (user && dt)
-            soa_phys_fallback(&k_user, *addr, store); // the slot may have refilled since the miss
-        else if (dt)
-            soa_phys_fallback(&k_sv, *addr, store);
+        if (dt)
+            soa_phys_fallback(user ? &k_user : &k_sv, *addr, store); // the slot may have refilled since the miss
         return false;
     }
 
@@ -1006,25 +1019,13 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
             return false; // *addr stays the EA
     }
 
-    if (user && dt) {
+    if (dt) {
         // Prefer a logical SoA fill so the page goes fast-path.
-        soa_fill(&k_user, p, ea, out.pa, out.w_ok);
-        uintptr_t filled = (store ? g_user_write : g_user_read)[ea >> MEM_PAGE_SHIFT];
-        if (filled) {
+        if (soa_try_logical(p, user, ea, out.pa, out.w_ok, store)) {
             *addr = ea;
             return false;
         }
-        soa_phys_fallback(&k_user, out.pa, store);
-    } else if (dt) {
-        soa_fill(&k_sv, p, ea, out.pa, out.w_ok);
-        uintptr_t *tab = store ? g_ppc_sv_write : g_ppc_sv_read;
-        // (the EA only while these arrays are the active ones: an MSR poked
-        // without ppc_update_active_maps leaves the identity view in place)
-        if (tab && g_active_read == g_ppc_sv_read && tab[ea >> MEM_PAGE_SHIFT]) {
-            *addr = ea;
-            return false;
-        }
-        soa_phys_fallback(&k_sv, out.pa, store);
+        soa_phys_fallback(user ? &k_user : &k_sv, out.pa, store);
     }
     // Not SoA-fillable (device page, logpointed, a store owing C):
     // cache in the translation TLB and access physically.
@@ -1093,7 +1094,7 @@ int ppc_dxlate_dcbz(ppc_t *p, uint32_t iw, uint32_t *addr) {
     uint32_t sr = p->sr[ea >> 28];
     // 601 order: T=1 prevails, so the no-op is decided before any walk.
     // The 604 checks T only after a BAT miss — the xlate result decides.
-    if (!is604 && (sr & 0x80000000u) && ((sr >> 20) & 0x1FFu) != 0x07Fu)
+    if (!is604 && tseg_io(sr))
         return 2; // T=1 I/O controller: no-op (§6.10.6)
 
     xl_out_t out;
@@ -1120,20 +1121,12 @@ int ppc_dxlate_dcbz(ppc_t *p, uint32_t iw, uint32_t *addr) {
         *addr = out.pa;
         return 3;
     }
-    if (user && dt) {
-        soa_fill(&k_user, p, ea, out.pa, out.w_ok);
-        if (g_user_write[ea >> MEM_PAGE_SHIFT]) {
+    if (dt) {
+        if (soa_try_logical(p, user, ea, out.pa, out.w_ok, true)) {
             *addr = ea;
             return 0;
         }
-        soa_phys_fallback(&k_user, out.pa, true);
-    } else if (dt) {
-        soa_fill(&k_sv, p, ea, out.pa, out.w_ok);
-        if (g_ppc_sv_write && g_active_write == g_ppc_sv_write && g_ppc_sv_write[ea >> MEM_PAGE_SHIFT]) {
-            *addr = ea;
-            return 0;
-        }
-        soa_phys_fallback(&k_sv, out.pa, true);
+        soa_phys_fallback(user ? &k_user : &k_sv, out.pa, true);
     }
     *addr = out.pa;
     return 0;
@@ -1156,7 +1149,7 @@ bool ppc_dxlate_cacheop(ppc_t *p, uint32_t ea, bool store) {
         return false; // real addressing: nothing to translate
     bool user = (p->msr & PPC_MSR_PR) != 0;
     uint32_t sr = p->sr[ea >> 28];
-    if (!ppc_is_604(p) && (sr & 0x80000000u) && ((sr >> 20) & 0x1FFu) != 0x07Fu)
+    if (!ppc_is_604(p) && tseg_io(sr))
         return false; // 601, T=1 I/O controller segment: no-op (§6.10.6)
     xl_out_t out;
     xl_result_t res = xlate(p, ea, user, store, false, dt, true, &out, NULL);
@@ -1221,17 +1214,14 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     g_ppc_fetch.le_xor = le_xor;
 
     if (p->msr & PPC_MSR_IT) {
-        uint32_t tag = page | (user ? 2u : 0u) | 1u;
-        ppc_ftlb_entry_t *fe = &g_ppc_ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
-        if (fe->tag == tag) {
-            g_ppc_fetch.lo = page;
-            g_ppc_fetch.span = MEM_PAGE_SIZE;
-            g_ppc_fetch.host_adjust = fe->host_adjust;
-            g_ppc_fetch.blk = fe->blk; // re-validated by the predecoded loop before use
-            g_ppc_fetch.fe = fe;
-            *iw = LOAD_BE32((uint8_t *)(fe->host_adjust + (pc ^ le_xor)));
+        // A fetch-TLB hit (its block is re-validated by the predecoded loop
+        // before use)
+        if (ppc_fetch_window_hit(p->msr, pc)) {
+            *iw = LOAD_BE32((uint8_t *)(g_ppc_fetch.host_adjust + (pc ^ le_xor)));
             return true;
         }
+        uint32_t tag = page | (user ? 2u : 0u) | 1u;
+        ppc_ftlb_entry_t *fe = &g_ppc_ftlb[(pc >> MEM_PAGE_SHIFT) & (PPC_FTLB_SIZE - 1)];
         xl_out_t out;
         xl_result_t res = xlate(p, pc, user, false, true, true, false, &out, NULL);
         if (res == XL_IOSEG || res == XL_NOEXEC) {
