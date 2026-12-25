@@ -421,7 +421,7 @@ int image_vfs_next_serial(int prev) {
 bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out) {
     pthread_mutex_lock(&s_mounts_mu);
     image_mount_t *m = mount_by_serial_locked(serial);
-    char key[1024] = "";
+    char *key = NULL; // the whole key: a cut-short one would answer for another file
     if (m && out) {
         out->serial = m->serial;
         snprintf(out->path, sizeof(out->path), "%s", m->path ? m->path : "");
@@ -430,14 +430,16 @@ bool image_vfs_mount_info(int serial, image_vfs_mount_info_t *out) {
         out->refcount = m->refcount;
         out->unmounting = m->unmounting;
         out->stale = m->stale;
-        snprintf(key, sizeof(key), "%s", m->key);
+        key = gs_strdup(m->key ? m->key : "");
     }
     pthread_mutex_unlock(&s_mounts_mu);
     if (!m)
         return false;
     // Asked outside the lock: it consults the image layer's open-file table.
+    // Without memory for the key, report the mount busy (the safe answer).
     if (out)
-        out->busy = out->unmounting || image_key_is_open_writable(key);
+        out->busy = out->unmounting || !key || image_key_is_open_writable(key);
+    free(key);
     return true;
 }
 
@@ -858,7 +860,9 @@ static int img_readdir(vfs_dir_t *vd, vfs_dirent_t *out) {
         if (d->next_entry >= d->n_entries)
             return 0;
         const ns_dirent_t *e = &d->entries[d->next_entry++];
-        snprintf(out->name, sizeof(out->name), "%s", e->name);
+        if (strlen(e->name) >= sizeof(out->name))
+            return -ENAMETOOLONG; // as the host backend: never a cut-short name
+        memcpy(out->name, e->name, strlen(e->name) + 1);
         to_stat(e, &out->st);
         out->has_stat = true;
         return 1;
