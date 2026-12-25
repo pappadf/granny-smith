@@ -59,6 +59,27 @@ describe('Select', () => {
     await fireEvent.change(s);
     expect(onchange).toHaveBeenCalled();
   });
+
+  // E1-01: the Model menu's families are <optgroup>s, drawn as headings.
+  it("draws an optgroup's label as a heading in its menu", async () => {
+    const grouped = createRawSnippet(() => ({
+      render: () =>
+        '<optgroup label="Compact Macs"><option value="a">A</option><option value="b">B</option></optgroup>',
+    }));
+    const { container } = render(Select, { id: 'cfg-model', value: 'b', children: grouped });
+    const s = container.querySelector('select#cfg-model') as HTMLSelectElement;
+    s.value = 'b';
+    await fireEvent.mouseDown(s, { button: 0 });
+    const menu = document.querySelector('.gs-menu')!;
+    expect(menu.querySelector('.gs-menu__heading')!.textContent).toBe('Compact Macs');
+    const items = Array.from(menu.querySelectorAll('.gs-menu__item'));
+    expect(items.map((i) => i.textContent?.trim())).toEqual(['A', 'B']);
+    // The highlight is on the chosen option, past the heading.
+    expect(items[1].classList.contains('highlight')).toBe(true);
+    await fireEvent.click(items[0]);
+    expect(s.value).toBe('a');
+    expect(document.querySelector('.gs-menu')).toBeNull();
+  });
 });
 
 describe('Checkbox', () => {

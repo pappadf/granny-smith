@@ -97,6 +97,8 @@ static const tnt_board_desc_t ans500_board = {
 const hw_profile_t machine_ans500 = {
     .name = "Apple Network Server 500",
     .id = "ans500",
+    .menu_family = "Servers",
+    .menu_order = 3,
     .freq = 132000000, // 132 MHz 604 processor card
     // Eight DIMM slots in four interleaved bank pairs, 512 MB the ROM's
     // decode ceiling, not the chipset's (tnt.c, ans_ram_options_kb)

@@ -199,6 +199,8 @@ static const mdu_board_t iisi_board = {
 const hw_profile_t machine_iisi = {
     .name = "Macintosh IIsi",
     .id = "iisi",
+    .menu_family = "Macintosh II",
+    .menu_order = 8,
 
     .cpu_model = 68030,
     .freq = 20000000, // 20 MHz

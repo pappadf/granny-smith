@@ -224,6 +224,24 @@ TEST(test_driverless_disk_is_found) {
     ASSERT_EQ_INT(start, 64);
 }
 
+// A CD's map (its DDM in 2048-byte blocks) names drivers, and carries
+// driver partitions, for a CD-ROM drive: attached as a 512-byte hard disk it
+// has no driver the ROM can load, so its HFS partition is found (decision
+// 30).  A hard disk's (512-byte) DDM naming a driver is still left alone.
+TEST(test_cd_map_is_driverless) {
+    uint8_t head[DL_HEAD_BLOCKS * BLK];
+    uint64_t start = 0, blocks = 0;
+    driverless_head(head);
+    head[2] = 0x08; // sbBlkSize 2048
+    head[3] = 0x00;
+    head[17] = 1; // names a driver, in 2048-byte blocks
+    map_entry(head, 3, 3, 245744, 16, "Apple_Driver43");
+    ASSERT_TRUE(image_wrap_find_driverless_hfs(head, sizeof(head), &start, &blocks));
+    ASSERT_EQ_INT(start, 64);
+    head[2] = 0x02; // the same at 512 bytes: a hard disk with a driver
+    ASSERT_TRUE(!image_wrap_find_driverless_hfs(head, sizeof(head), &start, &blocks));
+}
+
 // Anything that has a driver, more or less than one HFS partition, an A/UX
 // partition, or a map the buffer cannot hold whole is left alone.
 TEST(test_driverless_sniff_rejects) {
@@ -448,6 +466,7 @@ int main(void) {
     RUN(test_bare_volume_sniff);
     RUN(test_driverless_disk_is_found);
     RUN(test_driverless_sniff_rejects);
+    RUN(test_cd_map_is_driverless);
     RUN(test_volume_blocks);
     RUN(test_extended_blocks_bare);
     RUN(test_extended_blocks_driverless);

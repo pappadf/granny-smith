@@ -26,7 +26,9 @@ export const KEYS = {
   remoteAfp: 'gs-remote-afp', // bus/remoteAfp.ts settings (JSON)
   checkpointMachine: 'gs.checkpoint.machine', // lib/machineId.ts identity (JSON)
   consoleHistory: 'gs.console.history', // lib/consoleHistory.ts (JSON array)
-  confirmPowerOff: 'gs-confirm-power-off', // state/powerConfirm.ts opt-out ('1')
+  // Retired: the Shut down confirmation's old "Don't ask again" ('1'); it
+  // always asks now, and loadPersistedState removes the key.
+  confirmPowerOff: 'gs-confirm-power-off',
   previewNoticeDismissed: 'gs-preview-notice-dismissed-v1', // PreviewNoticeDialog ('1')
 } as const;
 

@@ -115,7 +115,9 @@
               type="button"
               class="recent-launch"
               disabled={!!gone || launching}
-              title={gone ? `${entry.label} (missing: ${gone})` : entry.label}
+              title={gone
+                ? `${entry.detail ?? entry.label}\n(missing: ${gone})`
+                : (entry.detail ?? entry.label)}
               onclick={() => launchRecent(entry)}
             >
               <Icon name="mac" class="recent-icon" />

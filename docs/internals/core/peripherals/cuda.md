@@ -107,8 +107,11 @@ fifth byte only for `errorPkt`).
 Implemented: RdTime/WrTime against the RTC, RdPram/WrPram and Rd6805/Wr6805
 over the PRAM window, APoll/SetAutopoll, Wr1SecMode, Reset, RdDevList (`$1A`,
 the 16-bit bitmap of ADB addresses the firmware polls, high byte first —
-built from where the keyboard and mouse live now), and accept-and-log for
-the rest.
+built from where the keyboard and mouse live now), PwrDown (`$0A`: pulses
+`cuda_power_off`, which the AV Quadras and every PowerPC board connect to
+`system_power_off`, so a guest Shut Down switches the machine off; a board
+that leaves it unconnected keeps running into the OS's "safe to switch off"
+box), and accept-and-log for the rest.
 
 RdDevList is the command the Macintosh never sends and AIX cannot do
 without: its `cfgcuda` method defines the keyboard and mouse adapters from
@@ -169,4 +172,4 @@ startup.
 
 Autopoll uses
 the shared ADB device model rather than reproducing the firmware's polling
-state machine. Power-off logs rather than acting.
+state machine.

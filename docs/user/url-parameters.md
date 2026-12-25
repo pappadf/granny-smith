@@ -20,7 +20,9 @@ https://<emulator page>/?rom=https://example.com/roms/MacIIci.rom&hd0=https://ex
 2. It downloads the hard-disk image, stores it, and attaches it as the
    startup disk.
 3. The machine starts. While files download, the screen shows one row per
-   file with its progress.
+   file with its progress, and **Cancel**, which stops the downloads,
+   removes the partly downloaded files and goes back to the Home screen
+   (files already downloaded stay in Images).
 
 ![Downloading the machine's ROM and disks](images/url-boot-progress.png)
 
@@ -174,16 +176,25 @@ size (a 2 GB disk is several minutes on a fast connection).
   with the running machine. Reopening the link therefore starts from the
   original disk again. To continue a machine you started from a link, use
   **Resume** or the Home screen (see [Saving and resuming](saving-and-resuming.md)).
+  The machine is also listed under **RECENT** on the Home screen, which
+  starts a new one from the stored disks without downloading them again.
 
 ### 5.4 When something fails
 
 - **The ROM** cannot be downloaded or is not a ROM: the page says "The
   machine could not be started", shows the reason under the file, and
-  offers **Go to the start screen**.
+  offers **Try again** (the link again; what was already stored is not
+  downloaded twice) and **Go to the start screen**.
+- **A download stalls**: a file that brings no data for 60 seconds fails
+  with "no data for 60 seconds: the download stalled", as any failed
+  download does. When it was a disk, the notice that the machine booted
+  without it has **Retry**.
 
   ![A link whose ROM could not be downloaded](images/boot-error.png)
 
 - **A disk** cannot be downloaded or is not valid for its slot (an 800K
-  floppy image given as `hd0=`): the machine boots without it, and says so
-  — "Booted plus without Hard disk 1: … not found" — in a notice and in the
+  floppy image given as `hd0=`), or the drive cannot read it (a 1.4 MB
+  floppy, or `blank:1440k`, for the 800K drive of a Plus): the machine
+  boots without it, and says so
+  — "Started the Macintosh Plus without Hard disk 1: … not found" — in a notice and in the
   terminal.

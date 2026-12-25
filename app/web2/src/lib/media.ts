@@ -405,3 +405,32 @@ export async function validateUnstated(
   if ((await identifyFile(gsEval, path))?.kind === 'cd') return result;
   return { valid: false };
 }
+
+// The floppy layouts (files.identify's `floppy`) each drive type reads: its
+// own kind's disks and the smaller ones of its family (src/core/
+// machine_profile.h).  A 720K disk is MFM, which the GCR drives do not read.
+const DRIVE_READS: Record<string, string[]> = {
+  '400k': ['gcr400'],
+  '800k': ['gcr400', 'gcr800'],
+  hd: ['gcr400', 'gcr800', 'mfm720', 'mfm1440'],
+};
+
+// The disk sizes of the floppy layouts, as a message names them.
+const LAYOUT_TEXT: Record<string, string> = {
+  gcr400: '400K',
+  gcr800: '800K',
+  mfm720: '720K',
+  mfm1440: '1.4 MB',
+};
+
+// Why a drive of type `drive` ("400k", "800k", "hd") cannot read a floppy of
+// `layout`, completing "'<name>' …" -- "is a 1.4 MB disk; this drive reads
+// 400K and 800K disks" -- or null when it can (or either is unknown: the
+// core decides then, and refuses too).
+export function floppyFitRefusal(layout: string, drive: string): string | null {
+  const reads = DRIVE_READS[drive];
+  if (!reads || !layout || reads.includes(layout)) return null;
+  const what = reads.map((l) => LAYOUT_TEXT[l]).join(' and ');
+  const size = LAYOUT_TEXT[layout] ?? layout;
+  return `is ${/^8/.test(size) ? 'an' : 'a'} ${size} disk; this drive reads ${what} disks`;
+}

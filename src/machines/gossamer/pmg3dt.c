@@ -31,6 +31,8 @@ static const gossamer_board_desc_t pmg3dt_board = {
 const hw_profile_t machine_pmg3dt = {
     .name = "Power Macintosh G3 Desktop",
     .id = "pmg3dt",
+    .menu_family = "Power Macintosh G3",
+    .menu_order = 1,
     .freq = 267280000, // bus x 4
     GOSSAMER_PROFILE_COMMON,
     .board = &pmg3dt_board,

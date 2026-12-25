@@ -1146,6 +1146,8 @@ static const floppy_slot_t plus_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "E
 const hw_profile_t machine_plus = {
     .name = "Macintosh Plus",
     .id = "plus",
+    .menu_family = "Compact Macs",
+    .menu_order = 3,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000, // 4 MB max
@@ -1170,6 +1172,8 @@ static const floppy_slot_t mac400k_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_400K,
 const hw_profile_t machine_mac128k = {
     .name = "Macintosh 128K",
     .id = "mac128k",
+    .menu_family = "Compact Macs",
+    .menu_order = 1,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x020000, // 128 KB
     .ram_max = 0x020000,
@@ -1182,6 +1186,8 @@ const hw_profile_t machine_mac128k = {
 const hw_profile_t machine_mac512k = {
     .name = "Macintosh 512K",
     .id = "mac512k",
+    .menu_family = "Compact Macs",
+    .menu_order = 2,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x080000, // 512 KB
     .ram_max = 0x080000,
@@ -1201,6 +1207,8 @@ static const floppy_slot_t mac512ke_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K
 const hw_profile_t machine_mac512ke = {
     .name = "Macintosh 512K enhanced",
     .id = "mac512ke",
+    .menu_family = "Compact Macs",
+    .menu_order = 4,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x080000, // 512 KB
     .ram_max = 0x080000,
@@ -1223,6 +1231,8 @@ static const floppy_slot_t sefdhd_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_HD, "S
 const hw_profile_t machine_se = {
     .name = "Macintosh SE",
     .id = "se",
+    .menu_family = "Compact Macs",
+    .menu_order = 5,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000,
@@ -1237,6 +1247,8 @@ const hw_profile_t machine_se = {
 const hw_profile_t machine_sefdhd = {
     .name = "Macintosh SE FDHD",
     .id = "sefdhd",
+    .menu_family = "Compact Macs",
+    .menu_order = 7,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000,
@@ -1251,6 +1263,8 @@ const hw_profile_t machine_sefdhd = {
 const hw_profile_t machine_classic = {
     .name = "Macintosh Classic",
     .id = "classic",
+    .menu_family = "Compact Macs",
+    .menu_order = 8,
     COMPACT_PROFILE_COMMON,
     .ram_default = 0x400000, // 4 MB
     .ram_max = 0x400000,

@@ -21,8 +21,9 @@ The register interfaces of the emulated cards differ sharply: the 8•24
 (JMFB) exposes 16-bit registers in a `+$200000` block, the Display Card 24AC
 uses byte-wide registers on lane 3 at high slot offsets with an active-low
 RAMDAC, the 8•24 GC drives an accelerator in super-slot space with a RISC
-heartbeat, and the SE/30 built-in video is a bare framebuffer with no
-registers at all. A single ROM image can only drive one of these interfaces,
+heartbeat, the Macintosh II Video Card puts its TFB registers and RAMDAC
+behind an inverted data bus, and the SE/30 built-in video is a bare
+framebuffer with no registers at all. A single ROM image can only drive one of these interfaces,
 so we build **one image per card model**.
 
 The insight that keeps this maintainable is that those images are almost
@@ -49,8 +50,9 @@ through the personality's leaf routines. Adding support for another card
 model is therefore a new personality (a few register equates, its tables,
 its eight routines), not a new ROM.
 
-There are four personalities today — **JMFB** (8•24), **Boogie** (Display
-Card 24AC), **MDCGC** (8•24 GC), and **SE30** (built-in video).
+There are five personalities today — **JMFB** (8•24), **Boogie** (Display
+Card 24AC), **MDCGC** (8•24 GC), **TOBY** (Macintosh II Video Card), and
+**SE30** (built-in video).
 
 A structural constraint worth knowing when reading the source: the Slot
 Manager copies each executable block (`PrimaryInit`, the `DRVR`) out of the
@@ -136,6 +138,7 @@ model; only the declaration ROM differs:
 | `mdc_8_24` | JMFB | 4 monitors × 1/2/4/8 bpp; identity gamma |
 | `display_card_24ac` | Boogie | 3 multisync monitors; extended-sense probe; 1/4/8/16/32 bpp |
 | `824gc` | MDCGC | config 0 (640×480) only (`substitute_monitors`); GC accelerator bring-up (see gaps) |
+| `mac_ii_video_card` | TOBY | its one 13″ RGB at 1/2/4/8 bpp (a 1024-pixel line at every depth, the page base at `$20` as in Apple's ROM) |
 | `builtin_se30_video` | SE30 | the built-in 9″ screen |
 
 Which ROM a card runs is decided once, as the bus seats it
@@ -210,8 +213,14 @@ Selection and identification:
   VIA1 PB6 (vSyncEnA, active low), and the Mac II-family ROM moves the cursor
   from the main screen's slot VBL task.  `VblEnable` drives PB6 low,
   `VblDisable` high, `VblAck` pulses it; page switching touches only PA6.
+- `suite-macii` rows `macii-generic-71-hd` and `macii-v1-generic-608-fd` —
+  the TOBY personality booting System 7.1 and 6.0.8 (on the v1 ROM, which
+  scans the slots through their 24-bit windows) to the Finder, matched
+  against the goldens of the rows on Apple's ROM.  Apple's ROM declares no
+  `sRsrcFlags`, and neither does this one (only `fOpenAtStart`).
 - `boot-vrom-unoffered`, `checkpoint-card-roms` — a card with no ROM offered
-  boots its substitute; a checkpoint restores the ROM it carries.
+  boots its substitute (a Macintosh II's factory card included: a link boot
+  in a fresh browser has a screen); a checkpoint restores the ROM it carries.
 
 A host-side unit suite (`tests/unit/suites/declrom`) generates every
 personality's image without booting a guest and checks its structure

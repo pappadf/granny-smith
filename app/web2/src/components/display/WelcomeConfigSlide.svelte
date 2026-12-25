@@ -6,16 +6,17 @@
   // only state the dialog adds is the images: which file goes into which
   // floppy drive, hard disk and CD-ROM drive.
   import { onMount, tick, untrack } from 'svelte';
-  import { setWelcomeSlide } from '@/state/layout.svelte';
+  import { layout, requestConfigRom, setWelcomeSlide } from '@/state/layout.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import { initEmulator, opfs, whenModuleReady } from '@/bus';
-  import { romIdentity } from '@/bus/media';
+  import { diskFits, romIdentity } from '@/bus/media';
   import { diskPartitions } from '@/bus/vfs';
   import { pickAndUploadAs } from '@/bus/upload';
   import {
     getProfile,
     clearProfileCache,
     catalogModels,
+    catalogFamilies,
     type BlankDisk,
     type Card,
     type ConfigDocument,
@@ -66,11 +67,13 @@
   });
   // One Model entry per model/ROM pair, so every ROM a model can run is
   // directly choosable: "<model> (<variant>)" when several ROMs boot it.
-  // The core's model list (catalog.models) is in family order, oldest first;
-  // the Model menu follows it.  It used to follow the ROMs' scan order --
-  // newest checksum first -- and opened on whichever model that put first
-  // (the Macintosh XL).
+  // The Model menu groups the models by family (catalog.families: compact
+  // Macs, Macintosh II, ... Lisa), oldest first in each (E1-01).  It used to
+  // follow the ROMs' scan order -- newest checksum first -- and opened on
+  // whichever model that put first (the Macintosh XL), then the registry's.
   let modelOrder = $state<string[]>([]);
+  // model id -> its family's heading; empty when the core gave no families.
+  let familyOf = $state<Record<string, string>>({});
   const orderOf = (id: string) => {
     const i = modelOrder.indexOf(id);
     return i < 0 ? modelOrder.length : i;
@@ -84,6 +87,7 @@
           return {
             key: roms.length > 1 ? `${id}/${r.id}` : id,
             model: id,
+            family: familyOf[id] ?? '',
             rom: r,
             label: r.variant
               ? `${model} (${r.variant})`
@@ -94,6 +98,16 @@
         }),
       ),
   );
+  // The options in runs of one family, for the menu's <optgroup>s.
+  let modelGroups = $derived.by(() => {
+    const out: { family: string; options: typeof modelOptions }[] = [];
+    for (const o of modelOptions) {
+      const last = out[out.length - 1];
+      if (last && last.family === o.family) last.options.push(o);
+      else out.push({ family: o.family, options: [o] });
+    }
+    return out;
+  });
   let romsForCurrentModel = $derived(modelId ? (romsByModel[modelId] ?? []) : []);
   let currentRomId = $derived(romsForCurrentModel.find((r) => r.path === romPath)?.id ?? '');
   let profile = $derived(modelId ? profiles[modelId] : undefined);
@@ -213,12 +227,34 @@
   // disks of their size: its menu left out nothing, so the Lisa's ProFile
   // port offered 170 MB SCSI disks.  Four times the largest blank disk's
   // data size (twice its blocks at 1 KB each) is a generous ceiling.
+  // Only images of the bus's kind (mc.diskSuitsBus, from each image's
+  // files.identify): no Mac SCSI disk at the ProFile port, no ProFile at a
+  // SCSI ID (E1-20).
   function diskChoices(bus: StorageBus): string[] {
+    const suits = hdNames.filter((n) =>
+      mc.diskSuitsBus(
+        hdFits[hdPaths[n]],
+        bus.blank_disks.map((b) => b.kind),
+      ),
+    );
     const blanks = bus.blank_disks;
     const small = blanks.length > 0 && blanks.every((b) => b.kind !== 'hd');
-    if (!small) return hdNames;
+    if (!small) return suits;
     const max = 4 * Math.max(...blanks.map((b) => Number(b.size) || 0));
-    return hdNames.filter(fitsUnder(hdPaths, max));
+    return suits.filter(fitsUnder(hdPaths, max));
+  }
+  // The drive kinds each stored hard-disk image fits, by path, as the core
+  // answers them (asked once per path, in the background).
+  let hdFits = $state<Record<string, string[] | null>>({});
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not state
+  const fitsAsked = new Set<string>();
+  async function lookUpFits(paths: string[]): Promise<void> {
+    for (const p of paths) {
+      if (fitsAsked.has(p)) continue;
+      fitsAsked.add(p);
+      const fits = await diskFits(p);
+      hdFits = { ...hdFits, [p]: fits };
+    }
   }
 
   // The hard-disk images `key`'s menu offers: the bus's, less any another
@@ -247,8 +283,12 @@
       // A card's availability follows the card ROMs stored, which may just
       // have changed: ask the core again.
       clearProfileCache();
-      const order = await catalogModels();
+      const families = await catalogFamilies();
+      const order = families ? families.flatMap((f) => f.models) : await catalogModels();
       if (order) modelOrder = order;
+      familyOf = Object.fromEntries(
+        (families ?? []).flatMap((f) => f.models.map((m) => [m, f.label])),
+      );
       const ids = [...new Set(identified.flatMap((r) => r.compatible))].sort(
         (a, b) => orderOf(a) - orderOf(b),
       );
@@ -268,12 +308,29 @@
       const cd = mediaOptions(cds);
       [fdNames, fdPaths] = [fd.names, fd.paths];
       [hdNames, hdPaths] = [hd.names, hd.paths];
+      void lookUpFits(Object.values(hd.paths));
       [cdNames, cdPaths] = [cd.names, cd.paths];
     } finally {
       // Never leave the dialog pinned on "Scanning ROMs…".
       scanning = false;
     }
   }
+
+  // A ROM dropped on this form (bus/upload processDataTransfer): once the
+  // scan has it, select it -- the current model when the ROM boots it, else
+  // the ROM's first model.  The form is kept, not booted (E1-18).
+  $effect(() => {
+    const want = layout.configRomPick;
+    if (!want) return;
+    const rom = allRoms.find((r) => r.path === want);
+    if (!rom) return;
+    if (rom.compatible.length)
+      untrack(() => {
+        if (!rom.compatible.includes(modelId)) modelId = rom.compatible[0];
+        romPath = rom.path;
+      });
+    requestConfigRom(null);
+  });
 
   // Keep romPath one of the current model's ROMs.
   $effect(() => {
@@ -671,7 +728,7 @@
       <Field
         class="form-row"
         label="Model"
-        help="No ROMs in storage. Drag a ROM file in, or use Load ROM on the Home slide."
+        help="No ROMs in storage. Drag a ROM file in, or use Load ROM on the Home screen."
       />
     {:else}
       <SectionHeading class="config-section">Machine</SectionHeading>
@@ -691,8 +748,18 @@
             }
           }
         >
-          {#each modelOptions as opt (opt.key)}
-            <option value={opt.key} data-model={opt.model}>{opt.label}</option>
+          {#each modelGroups as g, gi (gi)}
+            {#if g.family}
+              <optgroup label={g.family}>
+                {#each g.options as opt (opt.key)}
+                  <option value={opt.key} data-model={opt.model}>{opt.label}</option>
+                {/each}
+              </optgroup>
+            {:else}
+              {#each g.options as opt (opt.key)}
+                <option value={opt.key} data-model={opt.model}>{opt.label}</option>
+              {/each}
+            {/if}
           {/each}
         </Select>
       </Field>

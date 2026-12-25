@@ -8,6 +8,7 @@ import {
   _resetPrinterForTests,
   forgetPrinter,
 } from '@/state/printer.svelte';
+import { toasts, _resetForTests as resetToasts } from '@/state/toasts.svelte';
 
 // jsdom has no object URLs.
 let urls = 0;
@@ -18,6 +19,7 @@ beforeEach(() => {
   (URL as unknown as { createObjectURL: unknown }).createObjectURL = createObjectURL;
   (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = revokeObjectURL;
   _resetPrinterForTests();
+  resetToasts();
   urls = 0;
   createObjectURL.mockClear();
   revokeObjectURL.mockClear();
@@ -66,21 +68,59 @@ describe('printer status', () => {
 });
 
 describe('printed documents', () => {
-  it('a document opens the viewer; closing keeps it for the status bar', () => {
+  // E5-14: the viewer opening by itself took the pointer lock and the
+  // guest's clicks; a notice offers it instead.
+  it('a document is announced with a notice; Open shows the viewer', () => {
     showPrintedDocument(doc('00002-MacOS7.pdf'));
-    expect(printer.viewerOpen).toBe(true);
+    expect(printer.viewerOpen).toBe(false);
     expect(printer.document).toMatchObject({
       name: '00002-MacOS7.pdf',
       title: 'MacOS7',
       pages: 1,
       url: 'blob:doc-1',
     });
+    expect(toasts.active).toHaveLength(1);
+    const notice = toasts.active[0];
+    expect(notice.msg).toBe('Printed: MacOS7');
+    expect(notice.actions?.map((a) => a.label)).toEqual(['Open', 'Save']);
+    notice.actions![0].action();
+    expect(printer.viewerOpen).toBe(true);
+    // The viewer took over from the notice.
+    expect(toasts.active).toHaveLength(0);
     closePrintedDocument();
     expect(printer.viewerOpen).toBe(false);
     expect(printer.document).not.toBeNull();
     expect(revokeObjectURL).not.toHaveBeenCalled();
     reopenPrintedDocument();
     expect(printer.viewerOpen).toBe(true);
+  });
+
+  it("the notice's Save downloads the PDF under the document's name", () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      showPrintedDocument(doc('00002-MacOS7.pdf'));
+      const anchors: HTMLAnchorElement[] = [];
+      click.mockImplementation(function (this: HTMLAnchorElement) {
+        anchors.push(this);
+      });
+      toasts.active[0].actions![1].action();
+      expect(anchors).toHaveLength(1);
+      expect(anchors[0].download).toBe('00002-MacOS7.pdf');
+      expect(printer.viewerOpen).toBe(false);
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it('a document without a title is announced by its file name', () => {
+    showPrintedDocument({ ...doc('00003-x.pdf'), title: '' });
+    expect(toasts.active[0].msg).toBe('Printed: 00003-x.pdf');
+  });
+
+  it('the next document replaces the notice of the last', () => {
+    showPrintedDocument(doc('00002-MacOS7.pdf'));
+    showPrintedDocument({ ...doc('00004-Other.pdf'), title: 'Other' });
+    expect(toasts.active.map((t) => t.msg)).toEqual(['Printed: Other']);
   });
 
   it('the next document replaces the last and releases its URL', () => {
@@ -90,7 +130,7 @@ describe('printed documents', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:doc-1');
   });
 
-  it('lets go of the pointer lock when a document opens', () => {
+  it('keeps the pointer lock when a document arrives; lets go when it is opened', () => {
     const exitPointerLock = vi.fn();
     const canvas = document.createElement('canvas');
     Object.defineProperty(document, 'pointerLockElement', { value: canvas, configurable: true });
@@ -100,14 +140,14 @@ describe('printed documents', () => {
     });
     try {
       showPrintedDocument(doc('00002-MacOS7.pdf'));
-      expect(exitPointerLock).toHaveBeenCalledTimes(1);
-      closePrintedDocument();
+      expect(exitPointerLock).not.toHaveBeenCalled();
       reopenPrintedDocument();
-      expect(exitPointerLock).toHaveBeenCalledTimes(2);
+      expect(exitPointerLock).toHaveBeenCalledTimes(1);
       // Not locked: nothing to let go of.
       Object.defineProperty(document, 'pointerLockElement', { value: null, configurable: true });
-      showPrintedDocument(doc('00004-MacOS7.pdf'));
-      expect(exitPointerLock).toHaveBeenCalledTimes(2);
+      closePrintedDocument();
+      reopenPrintedDocument();
+      expect(exitPointerLock).toHaveBeenCalledTimes(1);
     } finally {
       delete (document as unknown as Record<string, unknown>).pointerLockElement;
       delete (document as unknown as Record<string, unknown>).exitPointerLock;
@@ -129,6 +169,7 @@ describe('forgetPrinter', () => {
     forgetPrinter();
     expect(printer.document).toBeNull();
     expect(printer.viewerOpen).toBe(false);
+    expect(toasts.active).toHaveLength(0);
     expect(printer.activity).toBe('idle');
     expect(printer.name).toBe('LaserWriter');
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:doc-1');

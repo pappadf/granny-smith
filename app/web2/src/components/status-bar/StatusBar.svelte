@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { machine, type MachineStatus } from '@/state/machine.svelte';
+  import { machine, checkpointAutoOffText, type MachineStatus } from '@/state/machine.svelte';
   import { activity, bridgeBusy } from '@/state/activity.svelte';
   import { printer, reopenPrintedDocument } from '@/state/printer.svelte';
   import { setCapsLock, setCpuEngine } from '@/bus/emulator';
@@ -197,10 +197,13 @@
       : 'Background checkpoint: none yet this session',
   );
   // A failed autosave stays visible here after its toast has gone.
+  const cpOff = $derived(checkpointAutoOffText(machine.checkpointAuto));
   const cpTitle = $derived(
     machine.checkpointFailed
       ? `Automatic checkpoints are failing (${machine.checkpointFailed}): a reload resumes an older state. ${cpLast}`
-      : cpLast,
+      : cpOff
+        ? `${cpOff} ${cpLast}`
+        : cpLast,
   );
 </script>
 

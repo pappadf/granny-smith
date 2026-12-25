@@ -298,7 +298,13 @@ written in either case.
   reinsert cache are gone.) A SCSI CD keeps
   its (empty) drive. The guest's PREVENT MEDIUM REMOVAL still refuses
   (`scsi_eject_device` `-2`). The host may eject an HD on every bus, which
-  is SCSI's behaviour today, so ATA's refusal goes (§1.4 item 9).
+  is SCSI's behaviour today, so ATA's refusal goes (§1.4 item 9) -- but
+  only while the machine has not run: once it has executed an instruction
+  (`system_hd_eject_refusal`, `system.c`) every hard-disk bay's eject (SCSI
+  `device[N]`, ATA `device[N]`, the Lisa's `machine.disk`) refuses with
+  "shut the machine down first", since the guest may have the disk mounted
+  and pulling it out crashed the Mac (E4-07). A disc and a floppy stay the
+  guest's to eject (and to lock).
 - **One delta directory rule.** `image_delta_dir(path)` moves into
   `image_kind.c` and uses `platform_path_is_volatile`. Both copies of
   `pick_delta_dir` are removed.

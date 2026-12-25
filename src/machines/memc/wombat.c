@@ -80,6 +80,8 @@ static const memc_board_desc_t q800_board = WOMBAT_BOARD(0x12); // Frigidaire pa
 const hw_profile_t machine_c610 = {
     .name = "Macintosh Centris 610",
     .id = "c610",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 4,
     MEMC_PROFILE_COMMON,
     .freq = 20000000,
     .fpu_absent = true, // 68LC040
@@ -93,6 +95,8 @@ const hw_profile_t machine_c610 = {
 const hw_profile_t machine_q610 = {
     .name = "Macintosh Quadra 610",
     .id = "q610",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 10,
     MEMC_PROFILE_COMMON,
     .freq = 25000000,
     .ram_default = 0x00800000u,
@@ -105,6 +109,8 @@ const hw_profile_t machine_q610 = {
 const hw_profile_t machine_c650 = {
     .name = "Macintosh Centris 650",
     .id = "c650",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 5,
     MEMC_PROFILE_COMMON,
     .freq = 25000000,
     .ram_default = 0x01000000u,
@@ -117,6 +123,8 @@ const hw_profile_t machine_c650 = {
 const hw_profile_t machine_q650 = {
     .name = "Macintosh Quadra 650",
     .id = "q650",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 11,
     MEMC_PROFILE_COMMON,
     .freq = 33333333,
     .ram_default = 0x01000000u,
@@ -129,6 +137,8 @@ const hw_profile_t machine_q650 = {
 const hw_profile_t machine_q800 = {
     .name = "Macintosh Quadra 800",
     .id = "q800",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 6,
     MEMC_PROFILE_COMMON,
     .freq = 33333333,
     .ram_default = 0x01000000u,

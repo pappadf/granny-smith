@@ -79,6 +79,11 @@ sprint_io_t g_sprint_io;
 config_t *system_config(void) {
     return NULL;
 }
+
+// The machine has not run: a hard disk may be ejected.
+const char *system_hd_eject_refusal(void) {
+    return NULL;
+}
 // An eject closes the image its bay held (ejected_release); this suite
 // has no machine, and its images are its own.
 config_t *system_running(void) {

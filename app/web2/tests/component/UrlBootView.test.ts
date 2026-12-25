@@ -139,6 +139,28 @@ describe('UrlBootView', () => {
     expect(urlBoot.showProgress).toBe(false);
   });
 
+  // E1-10: the progress view had no Cancel, and a failed boot no retry.
+  it('offers Cancel while downloading: back to Home', async () => {
+    beginUrlBoot(null);
+    queueUrlFile('rom', 'https://h/rom.img');
+    updateUrlFile('rom', { status: 'downloading', received: 100, total: 1000 });
+    const { getByRole, queryByRole } = render(UrlBootView);
+    expect(queryByRole('button', { name: 'Try again' })).toBeNull();
+    await fireEvent.click(getByRole('button', { name: 'Cancel' }));
+    expect(urlBoot.showProgress).toBe(false);
+    expect(urlBoot.files[0].status).toBe('downloading');
+  });
+
+  it('offers Try again when the boot failed, and no Cancel', () => {
+    beginUrlBoot(null);
+    queueUrlFile('rom', 'https://h/rom.img');
+    updateUrlFile('rom', { status: 'failed', error: 'stalled' });
+    setUrlBootStage('failed', 'There is no ROM to boot.');
+    const { getByRole, queryByRole } = render(UrlBootView);
+    expect(getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
   it('marks the disks still waiting as not needed when the ROM fails', () => {
     beginUrlBoot(null);
     queueUrlFile('rom', 'https://h/rom.img');

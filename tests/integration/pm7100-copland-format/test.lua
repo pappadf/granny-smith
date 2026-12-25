@@ -258,7 +258,10 @@ end
 local function phase2_export_formatted()
     machine.board.amic.scsi[0].bus.device[1].image.export(F"${vars.WORK_DIR}/formatted.img")
     files.partmap(F"${vars.WORK_DIR}/formatted.img")
-    assert(#files.list(F"${vars.WORK_DIR}/formatted.img") == 7, F"formatted drive has ${#files.list(F\"${vars.WORK_DIR}/formatted.img\")} partitions, want 7 (a Drive Setup 2.0d5c2 map)")
+    -- (a listing names only the readable partitions; every map entry is a path)
+    assert(files.path_exists(F"${vars.WORK_DIR}/formatted.img/partition7") and not gs.truthy(function()
+        return files.path_exists(F"${vars.WORK_DIR}/formatted.img/partition8")
+    end), "formatted drive does not have 7 partitions (a Drive Setup 2.0d5c2 map)")
     -- The HFS volume is real and readable: a freshly initialized one, so its
     -- root is empty apart from whatever the mount wrote back.
     local root = files.list(F"${vars.WORK_DIR}/formatted.img/partition6")

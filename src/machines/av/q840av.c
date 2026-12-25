@@ -46,6 +46,8 @@ static const struct aux_cpu_slot q840av_aux_cpus[] = {
 const hw_profile_t machine_q840av = {
     .name = "Macintosh Quadra 840AV",
     .id = "q840av",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 7,
 
     .cpu_model = 68040,
     .freq = 40000000, // 40 MHz

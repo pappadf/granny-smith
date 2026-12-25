@@ -40,7 +40,7 @@ async function bootFromUrl(page: Page, query: string): Promise<void> {
     page
       .locator(".toast .msg")
       // "… without <disk>: <why>" when a disk could not be had.
-      .filter({ hasText: /Booted plus (from URL parameters|without )/ }),
+      .filter({ hasText: /Started the Macintosh Plus (from the link|without )/ }),
   ).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".gs-statusbar .sb-state .label")).toHaveText(
     "Running",
@@ -108,7 +108,7 @@ test("?hd0=blank: with an unknown model boots without the disk and says why", as
   await expect(
     page
       .locator(".toast .msg")
-      .filter({ hasText: 'HD0: could not create a blank disk of "HD999SC"' }),
+      .filter({ hasText: /^Hard disk 1: could not create a blank disk of "HD999SC"/ }),
   ).toBeVisible();
   expect(await blankDisks(page)).toEqual([]);
 });

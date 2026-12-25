@@ -214,6 +214,8 @@ static const mcu_board_t q900_board = {
 const hw_profile_t machine_q900 = {
     .name = "Macintosh Quadra 900",
     .id = "q900",
+    .menu_family = "Quadra and Centris",
+    .menu_order = 2,
 
     .cpu_model = 68040,
     .freq = 25000000, // 25 MHz
