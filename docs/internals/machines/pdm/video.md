@@ -42,7 +42,7 @@ the Ariel II cell, §2.4 for the AMIC video-control registers.)
 
 - **Video control** (`$50F28000`, decoded in amic.c → here):
   `+0` mode — bit 7 = blank, low bits = monitor code (6 = Hi-Res 640×480
-  66.67 Hz, the wired monitor; codes 1/2/9/11/13 decode their raster
+  66.67 Hz, the default monitor — the monitor is selectable; codes 1/2/9/11/13 decode their raster
   geometry too); `+1` depth code 0–4 = 1/2/4/8/16 bpp; `+2` sense
   (amic.md "Monitor sense"); `+3` vtest.
 - **Ariel II** (`$50F24000`): address / data (R,G,B per entry,
@@ -63,11 +63,13 @@ for the fetch pipeline and the framebuffer's three addresses, §3.4 for the
 depth-windowed palette.)
 
 The video class's display operation (`display_role_ops_t`) publishes a `display_t` over host RAM at
-physical 0 — always inside the soldered bank, which the HMC never
+the scan base, which HMC serial-configuration bit 33 selects: set =
+physical 0 (the ROM's and Mac OS's constant state), clear = `$100000`
+(MkLinux's and Copland's base, which keep their vector page at 0); there is
+no framebuffer-base register (`hmc.c`, `ariel.c`).  Both bases are inside the soldered bank, which the HMC never
 relocates, so the window is host-contiguous on every model and every RAM
 configuration.  Geometry derives entirely from mode + depth (stride =
-width × depth / 8, packed — there is no scan-base or stride register on
-this hardware); the VBL raster marks the framebuffer dirty every frame.
+width × depth / 8, packed — there is no stride register on this hardware); the VBL raster marks the framebuffer dirty every frame.
 
 While the blank bit is set (or the mode code selects no timing set, e.g.
 the `$9F` power-on state), the descriptor presents a black stub buffer
