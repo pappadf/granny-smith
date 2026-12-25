@@ -39,7 +39,9 @@
 // ============================================================================
 
 #if GS_RASTER_THREAD_BACKEND
-// One iteration of a busy-wait: a pause hint where the ISA has one.
+#if !defined(__wasm__)
+// One iteration of a busy-wait: a pause hint where the ISA has one.  (The
+// wasm spin is time-bounded instead and has no hint to give.)
 static inline void rq_cpu_relax(void) {
 #if defined(__x86_64__) || defined(__i386__)
     __builtin_ia32_pause();
@@ -49,6 +51,7 @@ static inline void rq_cpu_relax(void) {
     __asm__ volatile("" ::: "memory");
 #endif
 }
+#endif
 
 // The worker: drain the ring, execute in order, retire, sleep when dry.
 static void *rq_worker_main(void *arg) {
