@@ -454,7 +454,7 @@ file's blocks, but keeps nothing of its own in one.)
   states the rate; each frame's CRC-16 recomputed, every decoded sample
   compared, a flipped bit and a cut frame refused; STREAMINFO's bytes.
 - `tests/unit/suites/peeler` and `peeler_corpus` (and `make -C src/peeler
-  test`, 38 real archives) decode every method through the containers;
+  test`, 40 cases: 22 real archives and 18 generated fixtures) decode every method through the containers;
   `zipgz.c` covers DEFLATE with a writer of its own (every block type,
   resuming at every output boundary, truncation, bad codes).
 - `tests/unit/suites/udif` decodes every compressed chunk type and reads a
