@@ -19,6 +19,7 @@
 #include "adb.h"
 #include "checkpoint.h"
 #include "debug_mac.h"
+#include "key_queue.h"
 #include "keyboard.h"
 #include "log.h"
 #include "machine_profile.h"
@@ -112,7 +113,6 @@ static const uint8_t k_mouse_reg1[8] = {'g', 's', 'm', 's', 0x00, 72, 0x01, 0x01
 #define ADB_STATE_IDLE 3 // Idle; transceiver may auto-poll every ~11 ms
 
 // Keyboard event queue size (ring buffer capacity)
-#define KBD_QUEUE_SIZE 128
 // Mouse events waiting behind an unreported button change (adb_mouse_event)
 #define MOUSE_QUEUE_SIZE 16
 
@@ -169,12 +169,12 @@ struct adb {
     uint8_t listen_addr; // target device address for the current Listen
     uint8_t listen_reg; // target register for the current Listen
 
-    // Keyboard event queue (ring buffer of ADB Register 0 bytes)
-    struct {
-        unsigned int head; // next free slot index
-        unsigned int tail; // next byte to dequeue index
-        uint8_t buf[KBD_QUEUE_SIZE];
-    } kbd_queue;
+    // Keyboard event queue (ADB Register 0 bytes), and how many of its oldest
+    // bytes a prepared Talk R0 reply already carries (kbd_peeked): they stay
+    // in the queue until the reply is delivered (kbd_commit), so a Talk the
+    // host aborts before fetching anything leaves them to be re-presented.
+    key_queue_t kbd_queue;
+    uint8_t kbd_peeked;
 
     // Tracks which ADB keys are currently held to suppress auto-repeat
     bool kbd_pressed[128];
@@ -227,15 +227,11 @@ struct adb {
     // as register 2 and the key-down was dropped.
     bool last_cmd_talk_r0;
 
-    // Aborted-keyboard-Talk recovery.  prepare_kbd_reply destructively dequeues
-    // up to 2 bytes whenever the ROM issues a Talk R0 to the keyboard — but the
-    // ROM probes the keyboard during its SRQ scan and may transition CMD->IDLE
-    // without ever fetching those bytes.  These two fields let the IDLE handler
-    // un-do the dequeue (dequeue only advances tail; the bytes are still in the
-    // ring buffer) so the key transitions are re-presented on the next poll
-    // instead of being silently lost.  Real ADB keyboards retain unread data.
-    bool reply_from_kbd_queue; // reply_buf holds freshly-dequeued keyboard bytes
-    unsigned int kbd_reply_tail; // kbd_queue.tail snapshot taken before the dequeue
+    // Aborted-mouse-Talk recovery.  prepare_mouse_reply consumes the deltas it
+    // reports, but the ROM probes the mouse during its SRQ scan and may
+    // transition CMD->IDLE without ever fetching the reply; these fields let
+    // the IDLE handler put them back.  (The keyboard's bytes are only peeked
+    // until delivery: kbd_peeked.)
     bool reply_from_mouse; // reply_buf holds freshly-consumed mouse deltas
     int mouse_reply_dx, mouse_reply_dy; // the consumed deltas (for abort restore)
     bool mouse_reply_unreported; // mouse_button_unreported before the reply (for abort restore)
@@ -291,116 +287,48 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd);
 // Static Helpers
 // ============================================================================
 
-// Enqueues one byte into the keyboard ring buffer; drops the oldest on overflow
-static inline unsigned kbd_queue_next(unsigned i) {
-    return (i + 1 == KBD_QUEUE_SIZE) ? 0 : i + 1;
-}
-
-// Take one byte out of the middle of the ring, closing the gap behind it.
-static void kbd_queue_remove(adb_t *adb, unsigned idx) {
-    unsigned i = idx;
-    for (unsigned next = kbd_queue_next(i); next != adb->kbd_queue.head; next = kbd_queue_next(next)) {
-        adb->kbd_queue.buf[i] = adb->kbd_queue.buf[next];
-        i = next;
-    }
-    adb->kbd_queue.head = i;
-}
-
-// Drop the oldest queued byte that satisfies `want`, if there is one.
-static bool kbd_queue_drop_first(adb_t *adb, bool (*want)(uint8_t, uint8_t), uint8_t arg) {
-    for (unsigned i = adb->kbd_queue.tail; i != adb->kbd_queue.head; i = kbd_queue_next(i)) {
-        if (want(adb->kbd_queue.buf[i], arg)) {
-            kbd_queue_remove(adb, i);
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool kbd_byte_is_press(uint8_t b, uint8_t arg) {
-    (void)arg;
-    return (b & 0x80u) == 0u; // Register 0 bit 7: 0 = down, 1 = up
-}
-
-static bool kbd_byte_same_key(uint8_t b, uint8_t arg) {
-    return b == arg; // an identical transition already queued: dropping it changes nothing
-}
-
-// WHICH BYTE GOES WHEN THE QUEUE IS FULL decides whether the guest loses a
-// character or is left with a stuck modifier, and the two are not close.
-//
-// Register 0 reports a release as bit 7 of the keycode, so a dropped RELEASE
-// leaves the guest holding a key it will never see let go.  For Shift that
-// silently converts every character after it: in a digits-only field the
-// digits arrive as `!@#$%^&*()` and the field discards them without a sound,
-// which reads exactly like software rejecting the input.  Nothing corrects it
-// either, because this side's kbd_pressed[] has already moved on -- the two
-// halves disagree from then on.  A dropped PRESS costs one character and
-// nothing else.
-//
-// So a release always gets in, at the cost of the oldest press still queued;
-// and a press that will not fit is refused rather than displacing anything.
-// Dropping a press does leave its own release to be delivered unpaired, which
-// a guest treats as a release of a key it does not think is held -- harmless,
-// and the benign direction of the two.
-//
-// Threading: the queue has no locking, and the full-queue paths move the
-// READ side (tail) from the writer.  That is sound because every producer
-// (host key events, delivered through the shell/input layer) and the
-// consumer (the transceiver's Talk replies) run on the emulator thread.
+// Queue one key transition under key_queue.h's full-queue policy; the bytes
+// a prepared reply already carries are never displaced.
 static void kbd_enqueue(adb_t *adb, uint8_t byte) {
-    unsigned int head = kbd_queue_next(adb->kbd_queue.head);
-    if (head == adb->kbd_queue.tail) {
-        if (!(byte & 0x80u)) {
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full, refusing key-down $%02X rather than displace a queued release",
-                    byte);
-            return;
-        }
-        if (kbd_queue_drop_first(adb, kbd_byte_is_press, 0)) {
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X",
-                    byte);
-        } else if (kbd_queue_drop_first(adb, kbd_byte_same_key, byte)) {
-            // Nothing but releases left, so a press was refused earlier and its
-            // release is now unpaired.  An identical one is already waiting;
-            // dropping that costs nothing and leaves every OTHER key's release
-            // where it is -- which is the whole point of the exercise.
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
-        } else {
-            // Every entry is a release for a different key, which would mean
-            // more keys held than a keyboard has.  Refuse rather than evict
-            // someone else's release.
-            LOG_OBJ(adb->bus_object, 1, "kbd_queue full of distinct releases, refusing $%02X", byte);
-            return;
-        }
-        head = kbd_queue_next(adb->kbd_queue.head);
+    switch (key_queue_push(&adb->kbd_queue, &byte, 1, adb->kbd_peeked, key_seq_len_one)) {
+    case KEY_PUSHED:
+        break;
+    case KEY_PUSHED_DROPPED_PRESS:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X", byte);
+        break;
+    case KEY_PUSHED_DROPPED_DUP:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
+        break;
+    case KEY_REFUSED_PRESS:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full, refusing key-down $%02X rather than displace a queued release",
+                byte);
+        return;
+    case KEY_REFUSED_FULL:
+        LOG_OBJ(adb->bus_object, 1, "kbd_queue full of distinct releases, refusing $%02X", byte);
+        return;
     }
-    adb->kbd_queue.buf[adb->kbd_queue.head] = byte;
-    adb->kbd_queue.head = head;
     device_data_arrived(adb);
 }
 
-// Dequeues one byte from the keyboard ring buffer; returns KBD_NO_KEY ($FF)
-// when empty.  No assert: a guest that polls the keyboard register without
-// first checking host availability would otherwise crash the emulator (same
-// assert-on-guest-action class as ef003fe in scc.c).
-static uint8_t kbd_dequeue(adb_t *adb) {
-    if (adb->kbd_queue.tail == adb->kbd_queue.head)
-        return KBD_NO_KEY;
-    uint8_t byte = adb->kbd_queue.buf[adb->kbd_queue.tail];
-    adb->kbd_queue.tail++;
-    if (adb->kbd_queue.tail == KBD_QUEUE_SIZE)
-        adb->kbd_queue.tail = 0;
-    return byte;
+// True when no keyboard byte waits beyond those a prepared reply carries
+static bool kbd_queue_empty(const adb_t *adb) {
+    return ring_count(&adb->kbd_queue) <= adb->kbd_peeked;
 }
 
-// Returns true if the keyboard queue is empty
-static bool kbd_queue_empty(const adb_t *adb) {
-    return adb->kbd_queue.head == adb->kbd_queue.tail;
+// The keyboard bytes a prepared reply carries were delivered: they leave
+// the queue
+static void kbd_commit(adb_t *adb) {
+    unsigned n = adb->kbd_peeked;
+    if (n > ring_count(&adb->kbd_queue))
+        n = ring_count(&adb->kbd_queue);
+    ring_remove_at(&adb->kbd_queue, 0, n);
+    adb->kbd_peeked = 0;
 }
 
 // Clears the keyboard queue (does not reset pressed[] — call adb_reset for that)
 static void kbd_queue_reset(adb_t *adb) {
-    adb->kbd_queue.head = adb->kbd_queue.tail = 0;
+    ring_clear(&adb->kbd_queue);
+    adb->kbd_peeked = 0;
 }
 
 // Clamps a mouse axis delta to ADB's 7-bit signed range (-64..+63), carrying
@@ -729,22 +657,16 @@ static void flush_device(adb_t *adb, uint8_t addr) {
     }
 }
 
-// Populates reply_buf with up to 2 pending keyboard key bytes, or 0xFF 0xFF if none
+// Populates reply_buf with up to 2 pending keyboard key bytes, or 0xFF 0xFF
+// if none.  The bytes are peeked, not taken: they leave the queue when the
+// reply is delivered (kbd_commit), so a Talk the host aborts (the ROM probes
+// during its SRQ scan but never fetches the reply) re-presents them.
 static void prepare_kbd_reply(adb_t *adb) {
-    // Savepoint so an aborted Talk (ROM probes during its SRQ scan but never
-    // fetches the reply) can restore the queue rather than drop the bytes.
-    adb->kbd_reply_tail = adb->kbd_queue.tail;
-    adb->reply_from_kbd_queue = true;
-    if (kbd_queue_empty(adb)) {
-        // No pending events: return the idle/null response
-        adb->reply_buf[0] = KBD_NO_KEY;
-        adb->reply_buf[1] = KBD_NO_KEY;
-        adb->reply_from_kbd_queue = false; // nothing dequeued, nothing to restore
-    } else {
-        adb->reply_buf[0] = kbd_dequeue(adb);
-        // Pad with 0xFF if only one key is queued; otherwise deliver the second
-        adb->reply_buf[1] = kbd_queue_empty(adb) ? KBD_NO_KEY : kbd_dequeue(adb);
-    }
+    unsigned avail = ring_count(&adb->kbd_queue);
+    adb->kbd_peeked = (uint8_t)(avail < 2 ? avail : 2);
+    adb->reply_buf[0] = avail > 0 ? ring_at(&adb->kbd_queue, 0) : KBD_NO_KEY;
+    // Pad with 0xFF if only one key is queued; otherwise deliver the second
+    adb->reply_buf[1] = avail > 1 ? ring_at(&adb->kbd_queue, 1) : KBD_NO_KEY;
     adb->reply_len = 2;
 }
 
@@ -884,9 +806,10 @@ static void prepare_no_device_reply(adb_t *adb) {
 // Prepares the reply buffer for a Talk command targeting the given address + register
 static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
     adb->reply_index = 0;
-    // Cleared here; prepare_kbd_reply / prepare_mouse_reply re-set them when
-    // they consume data.
-    adb->reply_from_kbd_queue = false;
+    // A previous reply's keyboard bytes not put back by an abort were taken
+    // (kbd_commit); prepare_mouse_reply re-sets reply_from_mouse when it
+    // consumes data.
+    kbd_commit(adb);
     adb->reply_from_mouse = false;
 
     if (reg == 0) {
@@ -1124,6 +1047,7 @@ static void adb_deliver_next_byte(adb_t *adb) {
         // before jumping to the resume handler; bit3=HIGH (Z=0) means "no SRQ,
         // normal data", while bit3=LOW (Z=1) signals SRQ/end-of-transfer.
         uint8_t byte = adb->reply_buf[adb->reply_index++];
+        kbd_commit(adb); // the host is fetching the reply: its keyboard bytes are taken
         LOG_OBJ(adb->bus_object, 4, "adb_deliver_next_byte: byte[%d]=0x%02X (%d remaining)", adb->reply_index - 1, byte,
                 adb->reply_len - adb->reply_index);
         set_adb_int(adb, true); // bit3=1 → continue fetching
@@ -1370,6 +1294,8 @@ void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
     // user supplies: out of range, the queued events are dropped
     if (!ring_valid(&adb->mouse_queue))
         ring_clear(&adb->mouse_queue);
+    if (!ring_valid(&adb->kbd_queue) || adb->kbd_peeked > ring_count(&adb->kbd_queue))
+        kbd_queue_reset(adb);
 }
 
 // ============================================================================
@@ -1541,16 +1467,12 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
         // expectations.  Recover the un-fetched data so the next auto-poll can
         // re-present it; without this a transition is lost forever.
         if (adb->reply_len > 0 && adb->reply_index == 0 && !adb->dummy_sent) {
-            if (adb->reply_from_kbd_queue) {
-                // The aborted Talk was a Talk R0 to the keyboard, which already
-                // dequeued up to 2 key bytes.  dequeue() only advances tail, so
-                // restoring the saved tail puts those exact bytes back at the
-                // front of the queue to be re-presented next poll.  This is the
-                // keyboard's discrete-event analogue of the mouse re-mark below:
-                // a real ADB keyboard keeps unread data until the host reads it.
-                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted kbd Talk, restoring queue tail (re-present %d byte(s))",
-                        adb->reply_len);
-                adb->kbd_queue.tail = adb->kbd_reply_tail;
+            if (adb->kbd_peeked) {
+                // The aborted Talk was a Talk R0 to the keyboard: the bytes it
+                // peeked were never taken, so they are re-presented next poll.
+                // A real ADB keyboard keeps unread data until the host reads it.
+                LOG_OBJ(adb->bus_object, 3, "IDLE: aborted kbd Talk, re-presenting %d byte(s)", adb->kbd_peeked);
+                adb->kbd_peeked = 0;
             } else if (adb->reply_from_mouse) {
                 // Put the consumed deltas back into the accumulators
                 // (additive — new motion may have arrived since the prepare).
@@ -1749,6 +1671,7 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
             n = (int)sizeof adb->reply_buf;
         memcpy(out_data, adb->reply_buf, (size_t)n);
         *out_data_len = n;
+        kbd_commit(adb); // this path delivers the reply at once
         // Drain the reply buffer so a follow-up Talk poll on the same
         // address with no new data returns NoReply (matches real-hw
         // autopoll behaviour — devices only respond once per change).
