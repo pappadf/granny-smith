@@ -664,12 +664,12 @@ static void plat_win_write32(void *ctx, uint32_t offset, uint32_t value) {
 static void plat_life_save(void *self, checkpoint_t *cp) {
     tnt_platinum_t *p = self;
     system_write_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
-    system_write_checkpoint_data(cp, p->fb.vram, TNT_VRAM_SIZE);
+    system_write_checkpoint_data(cp, p->fb.vram, p->vram_size); // the fitted VRAM only
 }
 static void plat_life_load(void *self, checkpoint_t *cp) {
     tnt_platinum_t *p = self;
     system_read_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
-    system_read_checkpoint_data(cp, p->fb.vram, TNT_VRAM_SIZE);
+    system_read_checkpoint_data(cp, p->fb.vram, p->vram_size);
     tnt_plat_remap(p);
     p->fb.stale = true;
 }
@@ -680,10 +680,11 @@ static void plat_life_load(void *self, checkpoint_t *cp) {
 static void plat_power_on(void *self) {
     plat_vbl_arm(self);
 }
-// The block: the registers, then the VRAM, each its size in this build
+// The block: the registers, then the fitted VRAM (its size is board data,
+// which the load reads the record against; any size passes here).
 static bool plat_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
     (void)params, (void)facts;
-    const uint64_t sizes[] = {offsetof(tnt_platinum_t, bank_size), TNT_VRAM_SIZE};
+    const uint64_t sizes[] = {offsetof(tnt_platinum_t, bank_size), 0};
     return checkpoint_check_record_sizes(cp, path, sizes, 2);
 }
 static const object_life_t plat_life = {

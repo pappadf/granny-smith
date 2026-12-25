@@ -394,7 +394,17 @@ static uint16_t cdata_read16(void *ctx, uint32_t offset) {
     return (uint16_t)((cdata_read8(ctx, offset) << 8) | cdata_read8(ctx, offset + 1));
 }
 
+// An aligned longword is one decode and one configuration cycle: the four
+// bytes of the little-endian register in port order.
 static uint32_t cdata_read32(void *ctx, uint32_t offset) {
+    gos_grackle_t *g = ctx;
+    int dev;
+    uint32_t fn, reg;
+    if ((offset & 3u) == 0) {
+        if (!cfg_decode(g, &dev, &fn, &reg))
+            return 0xFFFFFFFFu;
+        return __builtin_bswap32(pci_bus_cfg_read(g->bus, dev, fn, reg));
+    }
     uint32_t v = 0;
     for (uint32_t i = 0; i < 4; i++)
         v = (v << 8) | cdata_read8(ctx, offset + i);
@@ -410,7 +420,19 @@ static void cdata_write16(void *ctx, uint32_t offset, uint16_t value) {
     cdata_write8(ctx, offset + 1, (uint8_t)value);
 }
 
+// An aligned longword decodes once; the bus takes its four bytes in order.
 static void cdata_write32(void *ctx, uint32_t offset, uint32_t value) {
+    gos_grackle_t *g = ctx;
+    int dev;
+    uint32_t fn, reg;
+    if ((offset & 3u) == 0) {
+        if (!cfg_decode(g, &dev, &fn, &reg))
+            return;
+        LOG(4, "config write dev $%02X reg $%02X = $%08X", dev, reg, __builtin_bswap32(value));
+        for (uint32_t i = 0; i < 4; i++)
+            pci_bus_cfg_write(g->bus, dev, fn, reg, i, (uint8_t)(value >> (24 - 8 * i)));
+        return;
+    }
     for (uint32_t i = 0; i < 4; i++)
         cdata_write8(ctx, offset + i, (uint8_t)(value >> (24 - 8 * i)));
 }
