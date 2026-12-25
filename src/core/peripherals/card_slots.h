@@ -99,10 +99,13 @@ void card_slot_drive_irq(struct config *cfg, int number, bool level);
 void card_slot_restore_irq(struct config *cfg, int number, bool level);
 
 // The request's level in a checkpoint: the bus's card class writes it at the
-// end of each card's block and a load puts it back (card_slot_restore_irq).
-// A card outside any slot record saves and loads a low line.
+// head of each card's block (ahead of the card's own records, which a card's
+// check reads to the end of the block) and a load puts it back
+// (card_slot_restore_irq).  A card outside any slot record saves and loads a
+// low line.  card_slot_check_irq is the pure check's step over the record.
 void card_slot_save_irq(struct config *cfg, int number, struct checkpoint *cp);
 void card_slot_load_irq(struct config *cfg, int number, struct checkpoint *cp);
+bool card_slot_check_irq(struct checkpoint *cp, const char *path);
 
 // Join every slot's interrupt request to the board or bridge that aggregates
 // them: `fn(rx, slot, level)` on each drive.  For the family's connect; a

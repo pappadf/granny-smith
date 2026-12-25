@@ -53,6 +53,11 @@ void card_slot_save_irq(struct config *cfg, int number, struct checkpoint *cp) {
     system_write_checkpoint_data(cp, &level, sizeof level);
 }
 
+bool card_slot_check_irq(struct checkpoint *cp, const char *path) {
+    const uint64_t size = 1;
+    return checkpoint_check_record_sizes(cp, path, &size, 1);
+}
+
 void card_slot_load_irq(struct config *cfg, int number, struct checkpoint *cp) {
     uint8_t level = 0;
     system_read_checkpoint_data(cp, &level, sizeof level);
