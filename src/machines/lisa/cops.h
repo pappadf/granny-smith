@@ -35,8 +35,6 @@ typedef struct cops cops_t;
 
 // Create the COPS; its connections start unconnected (below).
 cops_t *cops_init(struct scheduler *scheduler);
-// A fresh machine's COPS: CRDY ready and toggling.
-void cops_power_on(cops_t *c);
 // Load a saved COPS over one as built (cops_checkpoint's block).
 void cops_load(cops_t *c, checkpoint_t *cp);
 void cops_delete(cops_t *cops);
@@ -44,13 +42,15 @@ void cops_checkpoint(cops_t *cops, checkpoint_t *cp);
 
 // === Connections (line.h), connected by the board ==========================
 //
-// The COPS talks through VIA1: CRDY on PB6 (cops_crdy, a line driven on
-// every toggle), and each response byte presented on port A's input pins
-// with a CA1 edge (cops_host: the host side of port A, an interface whose
-// `unread` says the host has not yet taken the last byte -- IFR CA1).  The
-// host's power-off request -- a `0010 spmm` command with p = 0 ($20, $21,
-// $23: what the OS's PowerDown and the boot ROM's PowerOff send), on which
-// the COPS drops the ON line -- fires cops_power_off.
+// The COPS talks through VIA1: CRDY on PB6 (cops_crdy_level, a square wave
+// of CPU time the board samples when the host reads port B), and each
+// response byte presented on port A's input pins with a CA1 edge
+// (cops_host: the host side of port A, an interface whose `unread` says the
+// host has not yet taken the last byte -- IFR CA1; the board reports the
+// take with cops_host_taken).  The host's power-off request -- a `0010 spmm`
+// command with p = 0 ($20, $21, $23: what the OS's PowerDown and the boot
+// ROM's PowerOff send), on which the COPS drops the ON line -- fires
+// cops_power_off.  The programmed NMI key fires cops_nmi.
 typedef struct cops_host_ops {
     void (*present)(void *peer, uint8_t byte);
     bool (*unread)(void *peer);
@@ -59,9 +59,12 @@ typedef struct cops_host {
     const cops_host_ops_t *ops;
     void *peer;
 } cops_host_t;
-line_t *cops_crdy(cops_t *c);
+bool cops_crdy_level(const cops_t *c);
 cops_host_t *cops_host(cops_t *c);
+// The host took the byte on port A (IFR CA1 went clear).
+void cops_host_taken(cops_t *c);
 pulse_t *cops_power_off(cops_t *c);
+pulse_t *cops_nmi(cops_t *c);
 
 // === VIA1's ports into it ===================================================
 

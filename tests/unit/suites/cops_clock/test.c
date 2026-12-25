@@ -82,11 +82,14 @@ void via_output(via_t *via, int port, uint8_t value) {
 
 // The host side of port A the COPS is connected to: the byte on the pins,
 // then CA1's rising edge
+static cops_t *s_cops; // the COPS under test, told when the host takes a byte
+
 static void host_present(void *peer, uint8_t byte) {
     for (int pin = 0; pin < 8; pin++)
         via_input(peer, 0, pin, (byte >> pin) & 1);
     via_input_c(peer, 0, 0, false);
     via_input_c(peer, 0, 0, true);
+    cops_host_taken(s_cops); // the host takes every byte at once
 }
 static bool host_unread(void *peer) {
     return (via_get_ifr(peer) & 0x02) != 0;
@@ -155,6 +158,10 @@ double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return s_now_ns;
 }
+uint64_t scheduler_cpu_cycles(struct scheduler *restrict s) {
+    (void)s;
+    return 0;
+}
 void scheduler_forget_source(struct scheduler *s, void *source) {
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -163,11 +170,10 @@ void scheduler_forget_source(struct scheduler *s, void *source) {
 }
 
 // Fire everything currently queued, in passes.  A pass snapshots the live
-// slots and runs those, so a self-re-arming event (the CRDY toggler runs
-// forever by design) cannot starve the response pump — which needs several
-// passes of its own, one per byte of a reply.
+// slots and runs those, so a self-re-arming event cannot starve the response
+// pump — which needs several passes of its own, one per byte of a reply.
 static void run_events(void) {
-    for (int pass = 0; pass < 16; pass++) {
+    for (int pass = 0; pass < 32; pass++) {
         bool snapshot[MAX_EVENTS];
         bool any = false;
         for (int i = 0; i < MAX_EVENTS; i++) {
@@ -221,7 +227,7 @@ static cops_t *setup(void) {
     cops_t *c = cops_init((struct scheduler *)1);
     ASSERT_TRUE(c != NULL);
     *cops_host(c) = (cops_host_t){.ops = &test_host, .peer = (void *)1};
-    cops_power_on(c);
+    s_cops = c;
     return c;
 }
 
@@ -441,6 +447,59 @@ TEST(test_the_year_nibble_wraps_after_1995) {
     ASSERT_EQ_INT(0x10, r[2]);
 }
 
+// A mode byte with mm = 00 stops the clock; one with mm = 01 restarts it.
+TEST(test_mode_00_stops_the_clock) {
+    cops_t *c = setup();
+    uint8_t before[6], after[6];
+    command(c, 0x24); // s = 0, p = 1, mm = 00
+    read_clock(c, before);
+    s_now_ns += 5e9;
+    read_clock(c, after);
+    ASSERT_TRUE(memcmp(before, after, 6) == 0);
+    command(c, 0x25); // mm = 01: the clock runs again
+    s_now_ns += 1e9;
+    read_clock(c, after);
+    ASSERT_TRUE(memcmp(before, after, 6) != 0);
+    cops_delete(c);
+}
+
+// $2D writes only the alarm digits: the clock keeps its time.
+TEST(test_an_alarm_write_leaves_the_clock) {
+    cops_t *c = setup();
+    uint8_t before[6], after[6];
+    read_clock(c, before);
+    command(c, 0x2D);
+    for (int i = 0; i < 5; i++)
+        command(c, (uint8_t)(0x10 | 3));
+    command(c, 0x25);
+    read_clock(c, after);
+    ASSERT_TRUE(memcmp(before, after, 6) == 0);
+    cops_delete(c);
+}
+
+// The programmed NMI key raises the NMI instead of reporting the key.
+static int s_nmi_count;
+static void nmi_rx(void *rx, uint32_t word) {
+    (void)rx, (void)word;
+    s_nmi_count++;
+}
+TEST(test_the_nmi_key_raises_nmi) {
+    cops_t *c = setup();
+    pulse_connect(cops_nmi(c), nmi_rx, NULL);
+    s_nmi_count = 0;
+    command(c, 0x5C); // key-down $C2: high nibble
+    command(c, 0x62); // low nibble
+    s_delivered_len = 0;
+    cops_inject_key(c, 0xC2);
+    run_events();
+    ASSERT_EQ_INT(1, s_nmi_count);
+    ASSERT_EQ_INT(0, s_delivered_len);
+    cops_inject_key(c, 0xC3); // any other key is reported
+    run_events();
+    ASSERT_EQ_INT(1, s_delivered_len);
+    cops_delete(c);
+}
+
 int main(void) {
     RUN(test_the_reply_has_the_shape_readclk_expects);
     RUN(test_the_clock_powers_up_at_new_year_1984);
@@ -453,6 +512,9 @@ int main(void) {
     RUN(test_a_leap_year_has_366_days);
     RUN(test_a_common_year_has_365_days);
     RUN(test_the_year_nibble_wraps_after_1995);
+    RUN(test_mode_00_stops_the_clock);
+    RUN(test_an_alarm_write_leaves_the_clock);
+    RUN(test_the_nmi_key_raises_nmi);
     printf("[PASS] All COPS clock tests passed\n");
     return 0;
 }
