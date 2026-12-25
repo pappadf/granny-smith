@@ -3,8 +3,8 @@
 
 // grand_central.c
 // Grand Central (343S1125) — the I/O controller behind almost every
-// non-video device: a 128 KB window at the base of Bandit 1's PCI I/O
-// space ($F3000000) holding the interrupt controller, eleven DBDMA
+// non-video device: a 128 KB window at the base of Bandit 1's pass-through
+// memory region ($F3000000) holding the interrupt controller, eleven DBDMA
 // engines, and the apertures of every legacy I/O cell.
 //
 // The chip is LITTLE-ENDIAN behind a big-endian bus with no byte-lane

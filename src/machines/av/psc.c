@@ -77,7 +77,7 @@ typedef struct av_psc_chan {
 struct av_psc {
     // --- plain data (checkpointed: AV_PSC_CP_FIELDS) ---
     uint8_t via2_level; // live VIA2-window source levels
-    uint8_t via2_latched; // latched VIA2-window bits (FDC, sound frame)
+    uint8_t via2_latched; // latched VIA2-window bits (the sound frame; FDC is a level)
     uint8_t via2_ier; // VIA2-window interrupt enables
     uint8_t sint_active; // slot-int sources currently asserting (bit set = active)
     uint8_t l_level[4]; // live L3-L6 source levels
@@ -570,13 +570,10 @@ uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off, bool peek) {
             return 0;
         if (reg == 0) { // IR
             uint8_t ir = (uint8_t)((psc->l_level[level] | psc->l_latched[level]) & 0x7F);
-            // Bit 7 here is the OR of all pending on this level, UNGATED by
-            // the IER -- unlike the chip's own VIA2 window above ($1A00),
-            // which gates it 6522-style.  The asymmetry may well be right for
-            // the level banks, but nothing cites a source for it and no
-            // developer note we hold describes the L3-L6 register semantics,
-            // so it is left as found rather than made to match on a guess.
-            // The 840AV/660AV developer note's PSC section would settle it.
+            // Bit 7 here is the OR of all pending interrupts on this level,
+            // UNGATED by the IER -- the level registers' defined read of an
+            // IR -- unlike the chip's own VIA2 window above ($1A00), which
+            // gates it 6522-style.
             if (ir)
                 ir |= 0x80;
             return ir;

@@ -341,7 +341,8 @@ static void *awacs_build_construct(struct object *self, const void *params, conf
     w->stage = calloc(AWACS_MAX_FRAMES, 2 * sizeof(int16_t));
     if (!w->stage)
         LOG(0, "Error: out of memory allocating the AWACS staging buffer; this machine plays no sound");
-    // The shared host stream + capture sink: stereo at the codec's power-on rate
+    // The shared host stream + capture sink, stereo (re-opened at the
+    // programmed rate by audio_out_ensure_rate; 44 100 is only the opening)
     audio_out_open(44100, 2);
     const sound_surface_t surface = {
         .sample_rate = pdm_snd_sample_rate,

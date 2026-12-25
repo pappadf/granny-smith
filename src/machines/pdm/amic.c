@@ -373,7 +373,7 @@ static uint8_t dma_read(pdm_amic_t *a, uint32_t off) {
     case 0x1011:
     case 0x1012:
     case 0x1013:
-        return be_lane8(a->scsi[0].addr, off & 3); // current = base (no engine yet)
+        return be_lane8(a->scsi[0].addr, off & 3); // the live address: the pump advances it
     case 0x1014:
     case 0x1015:
     case 0x1016:
@@ -684,9 +684,8 @@ static void pdm_scsi_pump_arm(pdm_amic_t *a) {
 // service and desynchronizing the Cuda/ADB byte stream.
 //
 // The whole frame is delivered in one slot after the wire time of `count`
-// SDLC bytes at LocalTalk's 230.4 kbps.  The Rx channels stay unmodeled:
-// inbound frames still arrive only through the chip's Rx register path,
-// so an Rx DMA model is needed before a DMA-era guest can hear replies.
+// SDLC bytes at LocalTalk's 230.4 kbps.  The receive channels are the
+// engine below (pdm_scc_rx_complete).
 #define PDM_SCC_TX_BYTE_NS 35000.0 // one SDLC byte at 230.4 kbps
 
 // Fixed 8 KB ring bases inside the DMA window, per register block
