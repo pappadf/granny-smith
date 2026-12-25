@@ -34,6 +34,7 @@
 // live card state — the snapshot is the whole input, as for the walker.
 
 #include "voodoo2_gpu.h"
+#include "platform.h" // host_time_ms
 
 #include "display.h" // display_expand5/6 -- the shared channel expansion
 #include "log.h"
@@ -157,16 +158,6 @@ static inline void v2gpu_store(v2_gpu_t *g, int word, uint32_t v) {
     mbx_store(g->ctrl, word, v);
 }
 
-// Real elapsed milliseconds for the wait loops below: they bound TIME,
-// not wakeups — a worker draining a backlog acks continuously, and every
-// notify ends a 20 ms wait early (counted as 20 ms, a 5 s budget once
-// expired in well under a second on a busy software adapter).
-static double v2gpu_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
 // The worker reported the device gone (or stopped answering): drop to
 // walker mode for good.  Logged once.
 static void v2gpu_mark_lost(v2_gpu_t *g, const char *why) {
@@ -210,7 +201,11 @@ static void v2gpu_publish(v2_gpu_t *g) {
 // the ring is full (the GPU policy: block with a deadline, then lost).
 // Returns its ring offset or UINT32_MAX when lost.
 static uint32_t v2gpu_reserve(v2_gpu_t *g, uint32_t kind, uint32_t len) {
-    double t0 = v2gpu_now_ms();
+    // The wait loops here and below bound real elapsed TIME (host_time_ms),
+    // not wakeups -- a worker draining a backlog acks continuously, and every
+    // notify ends a 20 ms wait early (counted as 20 ms, a 5 s budget once
+    // expired in well under a second on a busy software adapter).
+    double t0 = host_time_ms();
     for (;;) {
         uint32_t tail = v2gpu_load(g, V2GPU_C_TAIL);
         uint32_t at = mbx_reserve(&g->ring, kind, len);
@@ -221,7 +216,7 @@ static uint32_t v2gpu_reserve(v2_gpu_t *g, uint32_t kind, uint32_t len) {
         v2gpu_publish(g); // the worker can only free what it can see
         platform_wait(&g->ctrl[V2GPU_C_TAIL], tail, 20);
         platform_gpu_keepalive(); // the page's stall watch: busy, not dead
-        if (v2gpu_now_ms() - t0 > (double)V2GPU_ACK_MS) {
+        if (host_time_ms() - t0 > (double)V2GPU_ACK_MS) {
             v2gpu_mark_lost(g, "the GPU worker stopped consuming the op ring");
             return UINT32_MAX;
         }
@@ -245,7 +240,7 @@ static bool v2gpu_emit(v2_gpu_t *g, uint32_t kind, const uint32_t *words, uint32
 // Publish and wait until the worker has acknowledged `seq`.
 static bool v2gpu_wait_ack(v2_gpu_t *g, uint32_t seq) {
     v2gpu_publish(g);
-    double t0 = v2gpu_now_ms();
+    double t0 = host_time_ms();
     for (;;) {
         uint32_t ack = v2gpu_load(g, V2GPU_C_ACK);
         if ((int32_t)(ack - seq) >= 0)
@@ -254,7 +249,7 @@ static bool v2gpu_wait_ack(v2_gpu_t *g, uint32_t seq) {
             return false;
         platform_wait(&g->ctrl[V2GPU_C_ACK], ack, 20);
         platform_gpu_keepalive(); // the page's stall watch: busy, not dead
-        if (v2gpu_now_ms() - t0 > (double)V2GPU_ACK_MS) {
+        if (host_time_ms() - t0 > (double)V2GPU_ACK_MS) {
             v2gpu_mark_lost(g, "the GPU worker stopped answering");
             return false;
         }
@@ -1424,7 +1419,7 @@ static void v2gpu_lfb_pixel(v2_gpu_t *g, const v2_draw_state_t *st, v2_target_t 
 static void v2gpu_present(v2_gpu_t *g, const v2_draw_state_t *st, uint32_t fb_base) {
     g->frame++;
     g->bands_this_frame = 0;
-    g->window_t0 = v2gpu_now_ms();
+    g->window_t0 = host_time_ms();
     if (!atomic_load(&g->engaged)) {
         if (g->want && !g->lost && ++g->quiet_frames >= V2GPU_QUIET_FRAMES) {
             g->quiet_frames = 0;
@@ -1476,7 +1471,7 @@ static void v2gpu_readback_range(v2_gpu_t *g, uint32_t addr, uint32_t len, bool 
     // (a halted scheduler, a client that never swaps), a bounded slice of
     // host time: a client reading the frame wholesale reads it in a
     // burst, never spread over a quarter second.
-    double now = v2gpu_now_ms();
+    double now = host_time_ms();
     if (now - g->window_t0 > V2GPU_STORM_WINDOW_MS) {
         g->bands_this_frame = 0;
         g->window_t0 = now;
@@ -1654,9 +1649,9 @@ v2_gpu_t *v2_gpu_create(v2_target_t *tgt) {
         v2_gpu_destroy(g);
         return NULL;
     }
-    double t0 = v2gpu_now_ms();
+    double t0 = host_time_ms();
     while (v2gpu_load(g, V2GPU_C_STATUS) != V2GPU_STATUS_ATTACHED) {
-        if (v2gpu_now_ms() - t0 >= (double)V2GPU_ATTACH_MS) {
+        if (host_time_ms() - t0 >= (double)V2GPU_ATTACH_MS) {
             LOG(0, "raster=webgpu: the GPU worker did not attach within %u ms — using the thread backend",
                 V2GPU_ATTACH_MS);
             platform_gpu_detach((void *)g->ctrl);

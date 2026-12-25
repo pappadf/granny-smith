@@ -84,21 +84,9 @@ static uint8_t board_read8(void *ctx, uint32_t o) {
         return (uint8_t)id;
     return 0xFF;
 }
-static uint16_t board_read16(void *ctx, uint32_t o) {
-    return (uint16_t)((board_read8(ctx, o) << 8) | board_read8(ctx, o + 1));
-}
-static uint32_t board_read32(void *ctx, uint32_t o) {
-    return ((uint32_t)board_read16(ctx, o) << 16) | board_read16(ctx, o + 2);
-}
 static void board_write8(void *ctx, uint32_t o, uint8_t v) {
     (void)ctx;
     LOG(1, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
-}
-static void board_write16(void *ctx, uint32_t o, uint16_t v) {
-    board_write8(ctx, o, (uint8_t)v);
-}
-static void board_write32(void *ctx, uint32_t o, uint32_t v) {
-    board_write8(ctx, o, (uint8_t)v);
 }
 
 // Its chip: Grackle, with Heathrow and the slots behind it.
@@ -121,12 +109,7 @@ static void *gos_board_construct(struct object *self, const void *params, config
     uint32_t rom_size = cfg->machine->rom_size;
     memory_claim_host(cfg->memory_map, GOS_ROM_BASE, rom_size, rom, rom_size, false, 1, "ROM");
     memory_claim_host(cfg->memory_map, GOS_ROM_BANK0, rom_size, rom, rom_size, false, 1, "ROM alias");
-    b->board_if = (memory_interface_t){.read_uint8 = board_read8,
-                                       .read_uint16 = board_read16,
-                                       .read_uint32 = board_read32,
-                                       .write_uint8 = board_write8,
-                                       .write_uint16 = board_write16,
-                                       .write_uint32 = board_write32};
+    b->board_if = (memory_interface_t){.read_uint8 = board_read8, .write_uint8 = board_write8};
     memory_map_add(cfg->memory_map, GOS_BOARD_BASE, GOS_BOARD_SIZE, "board register", &b->board_if, b);
     return b;
 }

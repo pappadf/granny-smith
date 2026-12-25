@@ -24,6 +24,14 @@
 #include "object.h"
 #include "platform.h"
 #include "rom.h"
+#include "shell.h"
+#include "system.h"
+#include "system_internal.h"
+#include "value.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 // The category memory logpoints already use (AGENTS.md); log.set memory N.
 LOG_CLASS(memory);
@@ -44,16 +52,6 @@ static uint32_t g_bus_err_hi = 0;
 bool memory_addr_faults_when_unmapped(uint32_t addr) {
     return addr >= g_bus_err_lo && addr <= g_bus_err_hi;
 }
-
-#include "shell.h"
-#include "system.h"
-#include "system_internal.h"
-#include "value.h"
-
-#include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 // ============================================================================
 // Constants and Macros
@@ -275,6 +273,7 @@ typedef struct memory {
     // when the ROM came from bytes with no file behind them.  The ROM's
     // identity is computed from the bytes on demand (rom.c), not stored.
     char *rom_filename;
+    uint64_t serial; // this map's number, unique in the process (memory_map_serial)
 
     // Device pages in the fast tables: one descriptor per physical page
     // (allocated on first resolve), the generation a flush bumps, and every
@@ -423,12 +422,13 @@ static inline void logpoint_notify_device(uint32_t addr, unsigned size, uint32_t
 // pushing an exception frame with a garbage A7 lands on exactly such a page.
 // Composing is both the safe answer and the hardware-shaped one.  Slow path
 // only; the fast path never reaches a device page.
+// The interface contract's composition (memory.h, memory_iface_*) over a
+// page's device.
 static inline uint8_t dev_raw8(const page_entry_t *pe, uint32_t off) {
-    return pe->dev->read_uint8 ? pe->dev->read_uint8(pe->dev_context, off) : 0xFF;
+    return memory_iface_read8(pe->dev, pe->dev_context, off, false);
 }
 static inline void dev_raw_w8(const page_entry_t *pe, uint32_t off, uint8_t v) {
-    if (pe->dev->write_uint8)
-        pe->dev->write_uint8(pe->dev_context, off, v);
+    memory_iface_write8(pe->dev, pe->dev_context, off, v);
 }
 
 static inline uint8_t dev_read8(const page_entry_t *pe, uint32_t addr, uint32_t off) {
@@ -436,31 +436,11 @@ static inline uint8_t dev_read8(const page_entry_t *pe, uint32_t addr, uint32_t 
     logpoint_notify_device(addr, 1, v, false);
     return v;
 }
-// A wide access at an address that is not a multiple of its width is several
-// bus cycles on the real machine -- the 68030/68040 split it by byte lane, the
-// byte at the lowest address landing in the most significant byte -- and a
-// device sees each of them at its own address.  Handing the device one wide
-// access at the odd address instead made it answer for the aligned register
-// pair: MacTest Pro's Expansion Card test reads the 24AC's sense register with
-// a longword move at $D8000D, and Mac OS 8.1 on a Power Macintosh polls the
-// 8*24's Stopwatch status with a longword read at +$C3 (both hung or misread).
-// The split goes to byte reads, which every device composes consistently.
 static inline uint16_t dev_read16_raw(const page_entry_t *pe, uint32_t off) {
-    if ((off & 1u) == 0 && pe->dev->read_uint16)
-        return pe->dev->read_uint16(pe->dev_context, off);
-    return (uint16_t)((dev_raw8(pe, off) << 8) | dev_raw8(pe, off + 1));
+    return memory_iface_read16(pe->dev, pe->dev_context, off);
 }
 static inline uint32_t dev_read32_raw(const page_entry_t *pe, uint32_t off) {
-    if (__builtin_expect((off & 3u) != 0, 0))
-        return ((uint32_t)dev_raw8(pe, off) << 24) | ((uint32_t)dev_raw8(pe, off + 1) << 16) |
-               ((uint32_t)dev_raw8(pe, off + 2) << 8) | dev_raw8(pe, off + 3);
-    if (pe->dev->read_uint32)
-        return pe->dev->read_uint32(pe->dev_context, off);
-    if (pe->dev->read_uint16)
-        return ((uint32_t)pe->dev->read_uint16(pe->dev_context, off) << 16) |
-               pe->dev->read_uint16(pe->dev_context, off + 2);
-    return ((uint32_t)dev_raw8(pe, off) << 24) | ((uint32_t)dev_raw8(pe, off + 1) << 16) |
-           ((uint32_t)dev_raw8(pe, off + 2) << 8) | dev_raw8(pe, off + 3);
+    return memory_iface_read32(pe->dev, pe->dev_context, off);
 }
 static inline uint16_t dev_read16(const page_entry_t *pe, uint32_t addr, uint32_t off) {
     uint16_t v = dev_read16_raw(pe, off);
@@ -477,34 +457,10 @@ static inline void dev_write8(const page_entry_t *pe, uint32_t addr, uint32_t of
     logpoint_notify_device(addr, 1, value, true);
 }
 static inline void dev_write16_raw(const page_entry_t *pe, uint32_t off, uint16_t value) {
-    if ((off & 1u) == 0 && pe->dev->write_uint16) {
-        pe->dev->write_uint16(pe->dev_context, off, value);
-        return;
-    }
-    dev_raw_w8(pe, off, (uint8_t)(value >> 8));
-    dev_raw_w8(pe, off + 1, (uint8_t)value);
+    memory_iface_write16(pe->dev, pe->dev_context, off, value);
 }
 static inline void dev_write32_raw(const page_entry_t *pe, uint32_t off, uint32_t value) {
-    if (__builtin_expect((off & 3u) != 0, 0)) { // split by byte lane (see dev_read16_raw)
-        dev_raw_w8(pe, off, (uint8_t)(value >> 24));
-        dev_raw_w8(pe, off + 1, (uint8_t)(value >> 16));
-        dev_raw_w8(pe, off + 2, (uint8_t)(value >> 8));
-        dev_raw_w8(pe, off + 3, (uint8_t)value);
-        return;
-    }
-    if (pe->dev->write_uint32) {
-        pe->dev->write_uint32(pe->dev_context, off, value);
-        return;
-    }
-    if (pe->dev->write_uint16) {
-        pe->dev->write_uint16(pe->dev_context, off, (uint16_t)(value >> 16));
-        pe->dev->write_uint16(pe->dev_context, off + 2, (uint16_t)value);
-        return;
-    }
-    dev_raw_w8(pe, off, (uint8_t)(value >> 24));
-    dev_raw_w8(pe, off + 1, (uint8_t)(value >> 16));
-    dev_raw_w8(pe, off + 2, (uint8_t)(value >> 8));
-    dev_raw_w8(pe, off + 3, (uint8_t)value);
+    memory_iface_write32(pe->dev, pe->dev_context, off, value);
 }
 static inline void dev_write16(const page_entry_t *pe, uint32_t addr, uint32_t off, uint16_t value) {
     dev_write16_raw(pe, off, value);
@@ -572,48 +528,6 @@ static inline bool line_write_store(uint32_t phys, unsigned size, uint32_t value
     return true;
 }
 
-// Decide whether a device registered at this logical page should be
-// dispatched directly, or whether the access must instead fall through to the
-// MMU table walk.
-//
-// The motivating case is the 24-bit Memory Manager: a master pointer's high
-// byte carries lock/purge/resource flags, so a relocatable block at physical
-// $00xxxxxx is dereferenced as logical $40xxxxxx.  The 24-bit MMU tree
-// (TC.IS=8) strips the flag byte back to $00xxxxxx (real RAM), but the static
-// page-table device mapping for the $40xxxxxx ROM/I-O window would otherwise
-// shadow that translation and return ROM garbage — corrupting the heap and
-// hanging the OS (observed booting the IIfx 8bpp under memory pressure, where
-// the Font Manager's purgeable strikes acquire the $40 purge flag).
-//
-// We must NOT, however, divert legitimate device I/O: in 24-bit mode the MMU
-// remaps essentially every access non-identically, so a plain "is it
-// identity?" test would strand the VIA/SCC/IOP registers.  Diversion is
-// therefore limited to the case that actually matters: the MMU points the
-// page at real host-backed RAM.  Anything still resolving to device or
-// unmapped space keeps its direct dispatch, leaving 24-bit I/O untouched.
-static inline bool dispatch_device_at_logical(uint32_t addr, bool supervisor) {
-    if (!(g_mmu && g_mmu->enabled))
-        return true; // MMU off: logical == physical
-    uint32_t phys;
-    // A FAILED walk (invalid PTE) must fault, never dispatch to a device — even
-    // when a device is registered at this logical page.  This is not academic:
-    // a user virtual address can legitimately land in a host-machine device
-    // window (e.g. A/UX maps a process's image at virtual $47F00000, which sits
-    // inside the IIfx ROM device window $40000000-$4FFFFFFF).  When such a page
-    // is still demand-zero, copyout's touch must fault so the kernel pages it
-    // in — dispatching the write to the ROM device instead silently drops it,
-    // the page is never allocated, and the subsequent copy lands on physical 0
-    // (the vector table).  mmu_translate_debug can't catch this on its own: a
-    // failed walk returns phys==logical, indistinguishable from a true identity
-    // map, so use the validity-reporting walk here.
-    if (!mmu_translate_checked(g_mmu, addr, supervisor, &phys))
-        return false; // translation failed → fall through to the MMU fault path
-    if ((phys & ~(uint32_t)MEM_PAGE_MASK) == (addr & ~(uint32_t)MEM_PAGE_MASK))
-        return true; // identity mapping — dispatch as usual
-    // Non-identity: only divert to the table walk when the target is real RAM.
-    return memory_phys_host(phys & ~(uint32_t)MEM_PAGE_MASK, NULL) == NULL;
-}
-
 // Latch a deferred bus error on behalf of a DEVICE that terminates an
 // access with a transfer error — the PDM's BART windows, where an empty
 // slot answers the Slot Manager's declaration-ROM probe with a recoverable
@@ -622,18 +536,25 @@ static inline bool dispatch_device_at_logical(uint32_t addr, bool supervisor) {
 // bus error / 601 machine check).  Signalling one from a read is a read
 // side effect, so such a device implements peek_* (memory_interface_t) and
 // an inspection never reaches here through it.
-void memory_signal_bus_error(uint32_t addr, bool write) {
+bool memory_bus_error_latch(uint32_t addr, bool is_read, bool supervisor, unsigned snapshot_size) {
     if (g_bus_error_pending)
-        return;
+        return false;
     g_bus_error_pending = true;
     g_bus_error_address = addr;
-    g_bus_error_rw = !write; // the flag reads "true = read"
-    g_bus_error_fc = (g_active_read == g_supervisor_read) ? 5 : 1;
-    g_bus_error_is_pmmu = false; // a plain bus timeout, not a descriptor fix-up
+    g_bus_error_rw = is_read;
+    g_bus_error_fc = supervisor ? 5 : 1; // data space
+    if (snapshot_size)
+        bus_fault_snapshot_regs(snapshot_size);
     memory_end_sprint(g_bus_error_instr_ptr); // force the decoder loop to exit
+    return true;
 }
 
-// Slow path for 8-bit reads: device I/O, MMU TLB miss, or unmapped
+void memory_signal_bus_error(uint32_t addr, bool write) {
+    if (memory_bus_error_latch(addr, !write, g_active_read == g_supervisor_read, 0))
+        g_bus_error_is_pmmu = false; // a plain bus timeout, not a descriptor fix-up
+}
+
+// Slow path for reads: device I/O, MMU TLB miss, or unmapped
 // One body for memory_read_uint{8,16,32}_slow.
 //
 // `size` is a compile-time constant at every call site, so every `size ==`
@@ -676,9 +597,9 @@ extern struct pd_block *g_pd_current;
 // ---- Device pages in the fast tables (memory.h, mem_dev_desc_t) -----------
 // A device page's fast-table entry points at a descriptor naming the handler
 // that decodes it, resolved once here instead of per access (for a PCI
-// window, through the bus's decode).  Installed by the PowerPC MMU fills
-// (logical tables) and, on PowerPC machines, by the slow path for the
-// real-mode view.  The selected map owns the descriptors and the record of
+// window, through the bus's decode).  Installed by the PowerPC and 68K MMU
+// fills (logical tables: mmu_fill_soa_page) and, on PowerPC machines, by the
+// slow path for the real-mode view.  The selected map owns the descriptors and the record of
 // every installed entry, so a flush is O(installed entries).
 
 bool g_mem_dev_entries_phys;
@@ -1023,6 +944,9 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
 void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
     if (!m || !m->unres_chunk)
         return;
+    // A page-aligned base, as a claim has: an unaligned one would cut the
+    // range's last page off (first from base, end from the aligned base + size).
+    GS_ASSERTF((base & MEM_PAGE_MASK) == 0, "memory_decode_changed: unaligned base $%08X", base);
     if (m->n_cpu_decode)
         memory_cpu_decode_changed(m);
     uint32_t first = base >> MEM_PAGE_SHIFT, end = claim_end_page(m, base & ~(uint32_t)MEM_PAGE_MASK, size);
@@ -1041,14 +965,7 @@ void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
     // the MMU off, the tracked sweep otherwise
     if (n <= 256 && !(g_mmu && g_mmu->enabled)) {
         for (uint32_t p = first; p < end; p++) {
-            if (g_supervisor_read)
-                g_supervisor_read[p] = 0;
-            if (g_supervisor_write)
-                g_supervisor_write[p] = 0;
-            if (g_user_read)
-                g_user_read[p] = 0;
-            if (g_user_write)
-                g_user_write[p] = 0;
+            memory_soa_clear_page(p);
             memory_write_refused_clear(p, MEM_WT_SUPER | MEM_WT_USER);
         }
     } else {
@@ -1137,13 +1054,17 @@ bool memory_phys_write32(uint32_t phys, uint32_t value) {
     return phys_write_n(phys, value, 4);
 }
 
+// A table's device entry must be a live descriptor of the selected map.
+#define DEV_DESC_ASSERT_LIVE(d, addr)                                                                                  \
+    GS_ASSERTF(g_installed_map && g_installed_map->dev_desc && (d)->ppage < g_page_count &&                            \
+                   g_installed_map->dev_desc[(d)->ppage] == (d) && (d)->valid && (d)->gen == g_installed_map->dev_gen, \
+               "stale device entry at $%08X", (addr))
+
 // The direct dispatch: device offset from the descriptor, lane reversal as
 // the PCI window applies it, the same width composition and logpoint notify
 // as dev_read_n / dev_write_n.
 static inline uint32_t dev_desc_read(const mem_dev_desc_t *d, uint32_t addr, unsigned size) {
-    GS_ASSERTF(g_installed_map && g_installed_map->dev_desc && d->ppage < g_page_count &&
-                   g_installed_map->dev_desc[d->ppage] == d && d->valid && d->gen == g_installed_map->dev_gen,
-               "stale device entry at $%08X", addr);
+    DEV_DESC_ASSERT_LIVE(d, addr);
     uint32_t off = addr & MEM_PAGE_MASK;
     uint32_t lv;
     if (__builtin_expect(g_mem_lines != NULL, 0) && line_read((d->ppage << MEM_PAGE_SHIFT) | off, size, &lv)) {
@@ -1170,9 +1091,7 @@ static inline uint32_t dev_desc_read(const mem_dev_desc_t *d, uint32_t addr, uns
 }
 
 static inline void dev_desc_write(const mem_dev_desc_t *d, uint32_t addr, uint32_t value, unsigned size) {
-    GS_ASSERTF(g_installed_map && g_installed_map->dev_desc && d->ppage < g_page_count &&
-                   g_installed_map->dev_desc[d->ppage] == d && d->valid && d->gen == g_installed_map->dev_gen,
-               "stale device entry at $%08X", addr);
+    DEV_DESC_ASSERT_LIVE(d, addr);
     uint32_t off = addr & MEM_PAGE_MASK;
     if (__builtin_expect(g_mem_lines != NULL, 0) && line_write_store((d->ppage << MEM_PAGE_SHIFT) | off, size, value)) {
         logpoint_notify_device(addr, size, value, true);
@@ -1339,6 +1258,15 @@ static inline void dev_phys_install(uint32_t page) {
     memory_dev_entry_install(g_supervisor_write, page, d);
 }
 
+// A RAM page a memory logpoint keeps on the slow path: the access through
+// the (translated) host pointer, then the hook.
+static inline uint32_t logpoint_ram_read(const uint8_t *host, uint32_t addr, unsigned size) {
+    uint32_t v = load_be_n(host, size);
+    if (g_mem_logpoint_hook)
+        g_mem_logpoint_hook(addr, size, v, false);
+    return v;
+}
+
 static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr, unsigned size) {
     g_mem_slowpath_count++;
     PD_PROF_SLOW();
@@ -1371,12 +1299,8 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     // Read through the MMU-translated host pointer, then notify the hook.
     uint8_t *lp_host;
     bool lp_writable;
-    if (in_page && logpoint_lookup(addr, false, &lp_host, &lp_writable) && lp_host) {
-        uint32_t v = load_be_n(lp_host, size);
-        if (g_mem_logpoint_hook)
-            g_mem_logpoint_hook(addr, size, v, false);
-        return v;
-    }
+    if (in_page && logpoint_lookup(addr, false, &lp_host, &lp_writable) && lp_host)
+        return logpoint_ram_read(lp_host, addr, size);
 
     // Lazy-install identity SoA for a host-backed page when the MMU is off.
     if (in_page && can_lazy_install(page, pe)) {
@@ -1384,12 +1308,10 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
         return load_be_n(pe->host_rd + (addr & MEM_PAGE_MASK), size);
     }
 
-    // Gate logical-device dispatch via dispatch_device_at_logical(): identity /
-    // MMU-off / non-identity-to-device cases dispatch immediately; non-identity-
-    // to-RAM (e.g. 24-bit Memory Manager flag-tagged master pointers $40xxxxxx
-    // -> $00xxxxxx) falls through to the MMU walk below so the translated RAM
-    // is read instead of returning ROM bytes from the $40000000 device window.
-    if (pe->dev && in_page && dispatch_device_at_logical(addr, supervisor)) {
+    // MMU off (or none): logical == physical, dispatch on the logical page.
+    // With the MMU on, the logical page's device means nothing until the
+    // walk below says where the access goes.
+    if (pe->dev && in_page && !(g_mmu && g_mmu->enabled)) {
         if (g_mem_dev_entries_phys && supervisor && !g_mmu)
             dev_phys_install(page); // the next access dispatches from the table
         return dev_read_n(pe, addr, addr - pe->base_addr, size);
@@ -1400,10 +1322,14 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     // address whose upper byte coincides with a host MMIO range (virtual
     // $47f01000 hitting the IIfx ROM window at $40000000-$4FFFFFFF) silently
     // returns the device's value instead of faulting, and A/UX's copyin depends
-    // on that fault to demand-page user pages.  A TT match means logical ==
+    // on that fault to demand-page user pages; and a 24-bit flag-tagged master
+    // pointer ($40xxxxxx -> RAM) reads the RAM, not the ROM window.  The walk
+    // plants the physical page's device descriptor in the table
+    // (mmu_fill_soa_page), so every later access to the page dispatches from
+    // the first branch above with no walk.  A TT match means logical ==
     // physical, so the logical entry IS the right dispatch and the walk is
-    // skipped -- kernel I/O is typically TT-mapped.  Cross-page accesses fall
-    // through to the split below, whose halves handle the MMU correctly.
+    // skipped.  Cross-page accesses fall through to the split below, whose
+    // halves handle the MMU correctly.
     if (g_mmu && g_mmu->enabled && in_page) {
         if (pe->dev && mmu_check_tt(g_mmu, addr, false, supervisor))
             return dev_read_n(pe, addr, addr - pe->base_addr, size);
@@ -1411,6 +1337,8 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             uintptr_t base = g_active_read[addr >> MEM_PAGE_SHIFT];
             if (MEM_ENTRY_IS_RAM(base))
                 return load_be_n(MEM_ENTRY_HOST(base, addr), size);
+            if (base) // the walk planted the physical page's device
+                return dev_desc_read((const mem_dev_desc_t *)base, addr, size);
             // SoA still 0: the physical page is a device, unmapped, or
             // logpointed.  Translate and dispatch on the PHYSICAL entry.
             uint32_t phys = mmu_translate_debug(g_mmu, addr, supervisor);
@@ -1422,12 +1350,8 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             }
             // Re-check the logpoint now that mmu_handle_fault has run:
             // physical-space logpoints suppress the fill and need translation.
-            if (logpoint_lookup(addr, false, &lp_host, &lp_writable) && lp_host) {
-                uint32_t v = load_be_n(lp_host, size);
-                if (g_mem_logpoint_hook)
-                    g_mem_logpoint_hook(addr, size, v, false);
-                return v;
-            }
+            if (logpoint_lookup(addr, false, &lp_host, &lp_writable) && lp_host)
+                return logpoint_ram_read(lp_host, addr, size);
             // A cache-inhibited RAM page the 040 MMU kept off the fast path:
             // the read goes to the bus, so it pays the memory controller.
             if (g_uncached_read_cycles) {
@@ -1437,14 +1361,9 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
                     return load_be_n(host, size);
                 }
             }
-        } else if (!g_bus_error_pending) {
+        } else {
             // MMU fault: invalid descriptor, unmapped physical, permission.
-            g_bus_error_pending = true;
-            g_bus_error_address = addr;
-            g_bus_error_rw = true; // read
-            g_bus_error_fc = supervisor ? 5 : 1;
-            bus_fault_snapshot_regs(size);
-            memory_end_sprint(g_bus_error_instr_ptr); // force decoder loop exit
+            memory_bus_error_latch(addr, true, supervisor, size);
         }
         return fill; // unmapped physical reads $FF
     }
@@ -1453,7 +1372,10 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     if (pe->dev && in_page)
         return dev_read_n(pe, addr, addr - pe->base_addr, size);
 
-    if (size == 1) {
+    // An in-page access to a page with nothing behind it ends here whatever
+    // its width: splitting it would only re-enter as bytes (3 or 7 slow-path
+    // entries for one access) to reach the same answer.
+    if (size == 1 || (in_page && !pe->host_rd && !pe->dev)) {
         // Nothing answered.  Inside the board's bus-error window the watchdog
         // fires; outside it the bus floats to the pull-ups and reads $FF.  The
         // window used to be consulted only on the transparent-translation path,
@@ -1465,7 +1387,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
         // for the POST memory test.
         if (memory_addr_faults_when_unmapped(addr))
             memory_signal_bus_error(addr, false);
-        return 0xFF;
+        return fill;
     }
 
     // Cross-page, or host memory at a page boundary: split into two halves.
@@ -1494,21 +1416,13 @@ uint32_t memory_read_uint32_slow(uint32_t addr) {
 // device without peek_* has none to avoid, so its read_* serves.  A missing
 // width composes from the narrower peek, as the guest path composes reads.
 static inline uint8_t dev_peek8(const page_entry_t *pe, uint32_t off) {
-    return pe->dev->peek_uint8 ? pe->dev->peek_uint8(pe->dev_context, off) : dev_raw8(pe, off);
+    return memory_iface_peek8(pe->dev, pe->dev_context, off);
 }
 static inline uint16_t dev_peek16(const page_entry_t *pe, uint32_t off) {
-    if (pe->dev->peek_uint16)
-        return pe->dev->peek_uint16(pe->dev_context, off);
-    if (pe->dev->peek_uint8)
-        return (uint16_t)((dev_peek8(pe, off) << 8) | dev_peek8(pe, off + 1));
-    return dev_read16_raw(pe, off);
+    return memory_iface_peek16(pe->dev, pe->dev_context, off);
 }
 static inline uint32_t dev_peek32(const page_entry_t *pe, uint32_t off) {
-    if (pe->dev->peek_uint32)
-        return pe->dev->peek_uint32(pe->dev_context, off);
-    if (pe->dev->peek_uint16 || pe->dev->peek_uint8)
-        return ((uint32_t)dev_peek16(pe, off) << 16) | dev_peek16(pe, off + 2);
-    return dev_read32_raw(pe, off);
+    return memory_iface_peek32(pe->dev, pe->dev_context, off);
 }
 
 static inline uint32_t debug_dev_read(const page_entry_t *pe, uint32_t phys, unsigned size) {
@@ -1728,7 +1642,7 @@ bool memory_debug_write_uint32(uint32_t addr, uint32_t value) {
     return debug_write_n(addr, 4, value);
 }
 
-// Slow path for 8-bit writes: device I/O, MMU TLB miss, or unmapped
+// Slow path for writes: device I/O, MMU TLB miss, or unmapped
 // One body for memory_write_uint{8,16,32}_slow -- the write-side twin of
 // read_slow_n above, and the same reasoning applies: `size` is a compile-time
 // constant, so the in-page guard and every `size ==` test fold away, and the
@@ -1755,6 +1669,14 @@ static inline __attribute__((always_inline)) void dev_write_n(const page_entry_t
         dev_write16(pe, addr, off, (uint16_t)value);
     else
         dev_write32(pe, addr, off, value);
+}
+
+// The write twin of logpoint_ram_read (the store may land on cached code).
+static inline void logpoint_ram_write(uint8_t *host, uint32_t addr, uint32_t value, unsigned size) {
+    code_write_notify(host, size);
+    store_be_n(host, value, size);
+    if (g_mem_logpoint_hook)
+        g_mem_logpoint_hook(addr, size, value, true);
 }
 
 static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, uint32_t value, unsigned size) {
@@ -1794,10 +1716,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
     uint8_t *lp_host;
     bool lp_writable;
     if (in_page && logpoint_lookup(addr, true, &lp_host, &lp_writable) && lp_host && lp_writable) {
-        code_write_notify(lp_host, size);
-        store_be_n(lp_host, value, size);
-        if (g_mem_logpoint_hook)
-            g_mem_logpoint_hook(addr, size, value, true);
+        logpoint_ram_write(lp_host, addr, value, size);
         return;
     }
 
@@ -1812,9 +1731,8 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
         return;
     }
 
-    // Gate logical-device dispatch (24-bit Mac OS master-pointer fix -- see
-    // dispatch_device_at_logical above).
-    if (pe->dev && in_page && dispatch_device_at_logical(addr, supervisor)) {
+    // MMU off (or none): logical == physical (see read_slow_n).
+    if (pe->dev && in_page && !(g_mmu && g_mmu->enabled)) {
         if (g_mem_dev_entries_phys && supervisor && !g_mmu)
             dev_phys_install(page); // the next access dispatches from the table
         dev_write_n(pe, addr, addr - pe->base_addr, value, size);
@@ -1862,6 +1780,10 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
                 store_be_n(MEM_ENTRY_HOST(base, addr), value, size);
                 return;
             }
+            if (base) { // the walk planted the physical page's device
+                dev_desc_write((const mem_dev_desc_t *)base, addr, value, size);
+                return;
+            }
             // SoA still 0: the physical page is a device, unmapped, or covered
             // by a logpoint.  Translate and dispatch on the PHYSICAL entry.
             uint32_t phys = mmu_translate_debug(g_mmu, addr, supervisor);
@@ -1876,10 +1798,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
             // Re-check the logpoint now the fault has run: physical-space
             // logpoints are only detectable after mmu_translate_debug.
             if (logpoint_lookup(addr, true, &lp_host, &lp_writable) && lp_host && lp_writable) {
-                code_write_notify(lp_host, size);
-                store_be_n(lp_host, value, size);
-                if (g_mem_logpoint_hook)
-                    g_mem_logpoint_hook(addr, size, value, true);
+                logpoint_ram_write(lp_host, addr, value, size);
                 return;
             }
             // Code page: the write entry stays suppressed by the mark, so
@@ -1894,14 +1813,9 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
                 }
             }
             // Unmapped physical but no fault: drop the write.
-        } else if (!g_bus_error_pending) {
+        } else {
             // MMU fault: invalid descriptor, unmapped physical, permission.
-            g_bus_error_pending = true;
-            g_bus_error_address = addr;
-            g_bus_error_rw = false; // write
-            g_bus_error_fc = supervisor ? 5 : 1;
-            bus_fault_snapshot_regs(size);
-            memory_end_sprint(g_bus_error_instr_ptr); // force decoder loop exit
+            memory_bus_error_latch(addr, false, supervisor, size);
         }
         return;
     }
@@ -1912,8 +1826,8 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
         return;
     }
 
-    if (size == 1)
-        return; // nothing answered: the write is dropped
+    if (size == 1 || (in_page && !pe->host_wr && !pe->dev))
+        return; // nothing answered: the write is dropped (whatever its width: no split)
 
     // Cross-page, or host memory at a page boundary: split into two halves.
     if (size == 2) {
@@ -2117,14 +2031,7 @@ void memory_soa_invalidate(void) {
             uint32_t p = m->track_page[i];
             if (p >= g_page_count)
                 continue;
-            if (g_supervisor_read)
-                g_supervisor_read[p] = 0;
-            if (g_supervisor_write)
-                g_supervisor_write[p] = 0;
-            if (g_user_read)
-                g_user_read[p] = 0;
-            if (g_user_write)
-                g_user_write[p] = 0;
+            memory_soa_clear_page(p);
         }
     }
     if (m)
@@ -2151,14 +2058,7 @@ void memory_logpoint_install(uint32_t start_page, uint32_t end_page) {
         else
             GS_ASSERTF(false, "logpoint refcount saturated on page %u", p);
         // Zero the SoA entries to force slow path for this page
-        if (g_supervisor_read)
-            g_supervisor_read[p] = 0;
-        if (g_supervisor_write)
-            g_supervisor_write[p] = 0;
-        if (g_user_read)
-            g_user_read[p] = 0;
-        if (g_user_write)
-            g_user_write[p] = 0;
+        memory_soa_clear_page(p);
     }
     if (g_mem_map_changed)
         g_mem_map_changed(); // CPU-side caches must drop bypassing entries
@@ -2594,6 +2494,10 @@ const char *memory_rom_filename(memory_map_t *mem) {
     return mem ? mem->rom_filename : NULL;
 }
 
+uint64_t memory_map_serial(memory_map_t *mem) {
+    return mem ? mem->serial : 0;
+}
+
 // Direct read access to the ROM region (read-only). Returns NULL if the
 // memory map has no ROM bytes loaded yet.
 const uint8_t *memory_rom_bytes(memory_map_t *mem) {
@@ -2626,8 +2530,6 @@ void memory_populate_pages(memory_map_t *mem, uint32_t rom_start_addr, uint32_t 
                       2 * mem->rom_size, false, 1, "ROM");
 }
 
-// ============================================================================
-// Lifecycle: Constructor
 // ============================================================================
 // Selection: the fast-path aliases
 // ============================================================================
@@ -2712,6 +2614,8 @@ void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu) {
 }
 
 // ============================================================================
+// Lifecycle: Constructor
+// ============================================================================
 
 // Allocate and initialise a memory map for the given address space and RAM/ROM sizes.
 // The page table is allocated dynamically based on address_bits.
@@ -2741,6 +2645,8 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     // way, unused.
     mem->track_overflow = true;
     mem->dev_gen = 1; // a descriptor's gen 0 is never current
+    static uint64_t serials;
+    mem->serial = ++serials;
 
     // Allocate the flat RAM+ROM image (ram_size + rom_size bytes).  RAM is
     // left uncleared: a new machine's power_on clears it and a restore reads
@@ -2748,7 +2654,11 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     // The ROM region is filled below.
     size_t image_size = (size_t)ram_size + (size_t)rom_size;
     mem->image = malloc(image_size);
-    GS_ASSERTF(mem->image != NULL, "memory_map_init: out of memory allocating %zu-byte image", image_size);
+    if (!mem->image) {
+        LOG(0, "Error: memory_map_init: out of memory allocating the %zu-byte RAM/ROM image", image_size);
+        memory_map_delete(mem);
+        return NULL; // the build fails cleanly
+    }
 
     // Allocate page table sized for the given address space
     if (address_bits == 32) {
@@ -2764,25 +2674,29 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
 
     // AoS cold-path page table (device dispatch)
     mem->page_table = (page_entry_t *)calloc(pages, sizeof(page_entry_t));
-    assert(mem->page_table != NULL && "failed to allocate page table");
 
     // SoA fast-path arrays (calloc → zero = slow path for all pages initially)
     mem->supervisor_read = (uintptr_t *)calloc(pages, sizeof(uintptr_t));
     mem->supervisor_write = (uintptr_t *)calloc(pages, sizeof(uintptr_t));
     mem->user_read = (uintptr_t *)calloc(pages, sizeof(uintptr_t));
     mem->user_write = (uintptr_t *)calloc(pages, sizeof(uintptr_t));
-    assert(mem->supervisor_read && mem->supervisor_write && mem->user_read && mem->user_write);
 
     // Memory logpoint reference-count array (zero = no logpoint on that page),
     // and the physical-page one, sized the same way so any physical page the
     // guest can reach is coverable.
     mem->logpoint_page_count = (uint16_t *)calloc(pages, sizeof(uint16_t));
     mem->logpoint_phys_page_count = (uint16_t *)calloc(pages, sizeof(uint16_t));
-    assert(mem->logpoint_page_count && mem->logpoint_phys_page_count);
 
     // Write-entry occupancy per 256-page chunk (code-page reverse scan).
     mem->soa_chunk = (uint8_t *)calloc((pages + 255) / 256, sizeof(uint8_t));
-    assert(mem->soa_chunk);
+    // A failed allocation fails the build in every build (an assert would be
+    // compiled out of the shipped one, leaving a NULL dereference for later).
+    if (!mem->page_table || !mem->supervisor_read || !mem->supervisor_write || !mem->user_read || !mem->user_write ||
+        !mem->logpoint_page_count || !mem->logpoint_phys_page_count || !mem->soa_chunk) {
+        LOG(0, "Error: memory_map_init: out of memory allocating the %zu-page tables", pages);
+        memory_map_delete(mem);
+        return NULL;
+    }
     // The machine under construction builds into its own map: select it.
     // Selection also makes its image code region 0 (memory_map_select).
     memory_map_select(mem);

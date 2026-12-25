@@ -618,19 +618,19 @@ void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040) {
 //
 // `fill_read` = false fills the write arrays only (a write-only transparent
 // window); the read arrays are left for the tables.
+//
+// A physical page with no host memory but a device behind it is planted as
+// the device's descriptor (memory_dev_entry_install), as the PowerPC fills
+// do: later accesses dispatch from the table to the PHYSICAL device at its
+// physical offset, with no table walk.  The installation is recorded, and
+// the page tracked, so every TLB invalidation and decode change clears it.
 static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
                                bool fill_read, bool writable) {
-    bool host_writable;
-    uint8_t *host_ptr = phys_resolve(physical_page, &host_writable);
-    if (!host_ptr)
-        return; // unmapped physical address — leave SoA entry as zero
-
-    host_writable = host_writable && writable;
     uint32_t page_index = logical_page >> MEM_PAGE_SHIFT;
     if (page_index >= g_page_count)
         return;
 
-    // Memory logpoints force the slow path — see mmu_fill_soa_entry.  The
+    // Memory logpoints force the slow path (memory.md, Memory logpoints).  The
     // physical array is sized by the page table like the logical one, so a
     // physical page past it cannot be watched (and must not be indexed).
     uint32_t phys_index = physical_page >> MEM_PAGE_SHIFT;
@@ -638,6 +638,30 @@ static void fill_soa_page_dirs(uint32_t logical_page, uint32_t physical_page, bo
         return;
     if (g_mem_logpoint_phys_page_count && phys_index < g_page_count && g_mem_logpoint_phys_page_count[phys_index])
         return;
+
+    bool host_writable;
+    uint8_t *host_ptr = phys_resolve(physical_page, &host_writable);
+    if (!host_ptr) {
+        const mem_dev_desc_t *d = phys_index < g_page_count ? memory_dev_desc_for_page(phys_index) : NULL;
+        if (!d)
+            return; // unmapped physical address — leave SoA entry as zero
+        if (fill_super) {
+            if (fill_read)
+                memory_dev_entry_install(g_supervisor_read, page_index, d);
+            if (writable)
+                memory_dev_entry_install(g_supervisor_write, page_index, d);
+        }
+        if (fill_user) {
+            if (fill_read)
+                memory_dev_entry_install(g_user_read, page_index, d);
+            if (writable)
+                memory_dev_entry_install(g_user_write, page_index, d);
+        }
+        tlb_track_page(page_index);
+        return;
+    }
+
+    host_writable = host_writable && writable;
 
     uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host_ptr - logical_page);
     uintptr_t wadj = memory_write_fill(
@@ -997,23 +1021,9 @@ uint16_t mmu_ptest(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool sup
 // Debug-only translation: resolve logical address to physical without side effects.
 // Returns the physical address, or logical_addr if translation fails.
 uint32_t mmu_translate_debug(mmu_state_t *mmu, uint32_t logical_addr, bool supervisor) {
-    if (!mmu || !mmu->enabled)
-        return logical_addr;
-
-    if (mmu->m040) {
-        uint32_t pa;
-        return mmu040_translate_checked(mmu, logical_addr, supervisor, &pa) ? pa : logical_addr;
-    }
-
-    if (mmu_check_tt(mmu, logical_addr, false, supervisor))
-        return logical_addr;
-
-    mmu_walk_result_t result = mmu_table_walk(mmu, logical_addr, false, supervisor, /*update_um=*/false, NULL);
-
-    if (result.valid)
-        return result.physical_addr;
-
-    return logical_addr;
+    uint32_t pa;
+    mmu_translate_checked(mmu, logical_addr, supervisor, &pa); // leaves logical_addr on failure
+    return pa;
 }
 
 // Validity-reporting sibling of mmu_translate_debug.  Same side-effect-free

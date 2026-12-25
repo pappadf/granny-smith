@@ -25,7 +25,6 @@
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
-#include "dma_mem.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "prom.h"
@@ -338,24 +337,17 @@ static inline uint32_t lane_offset(const pci_window_t *w, uint32_t offset, uint3
 // device's peek_* (memory_interface_t), falling back to read_* where the
 // device has none and composing a missing width from the narrower peek, as
 // memory_debug_read_* does for a device mapped directly.
+// By the interface contract (memory.h, memory_iface_*): a width the card's
+// interface leaves NULL is composed from the narrower ones, as the memory
+// map does for a board device.
 static uint8_t decode_read8(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint8)
-        return d->iface->peek_uint8(d->ctx, sub);
-    return d->iface->read_uint8(d->ctx, sub);
+    return memory_iface_read8(d->iface, d->ctx, sub, peek);
 }
 static uint16_t decode_read16(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint16)
-        return d->iface->peek_uint16(d->ctx, sub);
-    if (peek && d->iface->peek_uint8)
-        return (uint16_t)((decode_read8(d, sub, true) << 8) | decode_read8(d, sub + 1, true));
-    return d->iface->read_uint16(d->ctx, sub);
+    return peek ? memory_iface_peek16(d->iface, d->ctx, sub) : memory_iface_read16(d->iface, d->ctx, sub);
 }
 static uint32_t decode_read32(const pci_decode_t *d, uint32_t sub, bool peek) {
-    if (peek && d->iface->peek_uint32)
-        return d->iface->peek_uint32(d->ctx, sub);
-    if (peek && (d->iface->peek_uint16 || d->iface->peek_uint8))
-        return ((uint32_t)decode_read16(d, sub, true) << 16) | decode_read16(d, sub + 2, true);
-    return d->iface->read_uint32(d->ctx, sub);
+    return peek ? memory_iface_peek32(d->iface, d->ctx, sub) : memory_iface_read32(d->iface, d->ctx, sub);
 }
 
 // One window read of `size` bytes: the guest's (`peek` false) or an
@@ -407,7 +399,7 @@ static void window_write8(void *ctx, uint32_t offset, uint8_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint8(d.ctx, d.sub, value);
+    memory_iface_write8(d.iface, d.ctx, d.sub, value);
 }
 
 static void window_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -418,7 +410,7 @@ static void window_write16(void *ctx, uint32_t offset, uint16_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint16(d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap16(value) : value);
+    memory_iface_write16(d.iface, d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap16(value) : value);
 }
 
 static void window_write32(void *ctx, uint32_t offset, uint32_t value) {
@@ -429,7 +421,7 @@ static void window_write32(void *ctx, uint32_t offset, uint32_t value) {
         window_fault(w, offset, true);
         return;
     }
-    d.iface->write_uint32(d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap32(value) : value);
+    memory_iface_write32(d.iface, d.ctx, d.sub, pci_bus_lane_reverse(w->bus) ? __builtin_bswap32(value) : value);
 }
 
 // A cache line (memory.h, write_line), `bytes` in the window's address
@@ -1073,20 +1065,57 @@ static bool dma_permitted(const pci_device_t *dev, const char *dir, uint32_t phy
     return true;
 }
 
-// Both directions go through the shared whole-bus mover (dma_mem.h), whose
-// write reports to the code-page tracker.
+// Does [phys, phys+len) lie wholly inside the machine's RAM?
+static bool dma_in_ram(const config_t *cfg, uint32_t phys, uint32_t len) {
+    return cfg->memory_map && phys < memory_ram_size(cfg->memory_map) && len <= memory_ram_size(cfg->memory_map) - phys;
+}
+
 uint32_t pci_dma_read(pci_device_t *dev, uint32_t phys, void *buf, uint32_t len) {
+    uint8_t *out = (uint8_t *)buf;
     if (!dma_permitted(dev, "read", phys, len)) {
-        memset(buf, 0xFF, len); // nothing drove the bus: all-ones
+        memset(out, 0xFF, len); // nothing drove the bus: all-ones
         return 0;
     }
-    dma_mem_bus_read_block(dev->bus->cfg->memory_map, pci_bus_lane_reverse(dev->bus), phys, (uint8_t *)buf, len);
+    config_t *cfg = dev->bus->cfg;
+    bool rev = pci_bus_lane_reverse(dev->bus);
+    if (dma_in_ram(cfg, phys, len)) {
+        const uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+        if (!rev)
+            memcpy(out, ram + phys, len);
+        else
+            // The XOR never leaves the aligned 8-byte group, so a block
+            // inside RAM stays inside RAM.
+            for (uint32_t i = 0; i < len; i++)
+                out[i] = ram[(phys + i) ^ 7u];
+        return len;
+    }
+    // Device space or a range straddling the end of RAM: the slow path.
+    for (uint32_t i = 0; i < len; i++)
+        out[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
     return len;
 }
 
 uint32_t pci_dma_write(pci_device_t *dev, uint32_t phys, const void *buf, uint32_t len) {
+    const uint8_t *in = (const uint8_t *)buf;
     if (!dma_permitted(dev, "write", phys, len))
         return 0;
-    dma_mem_bus_write_block(dev->bus->cfg->memory_map, pci_bus_lane_reverse(dev->bus), phys, (const uint8_t *)buf, len);
+    config_t *cfg = dev->bus->cfg;
+    bool rev = pci_bus_lane_reverse(dev->bus);
+    if (dma_in_ram(cfg, phys, len)) {
+        uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+        if (!rev)
+            memcpy(ram + phys, in, len);
+        else
+            for (uint32_t i = 0; i < len; i++)
+                ram[(phys + i) ^ 7u] = in[i];
+        return len;
+    }
+    // Device space or a range straddling the end of RAM: byte writes.
+    if (!rev) {
+        memory_write_bytes_slow(phys, in, len);
+        return len;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow((phys + i) ^ 7u, in[i]);
     return len;
 }

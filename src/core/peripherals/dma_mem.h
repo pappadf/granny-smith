@@ -71,8 +71,8 @@ bool dma_mem_port_bound(const dma_mem_port_t *p);
 // n is host byte n^7.  The write reports to the code-page tracker
 // (memory_host_written), so a bus master writing over cached code
 // invalidates it.  The CPU MMU is not in the path: `phys` is a bus address.
-// Grand Central's and Heathrow's DBDMA, the 53C8xx SCRIPTS engine and
-// pci_dma_read/_write all move through these two (dma_mem_bus.c).
+// Grand Central's and Heathrow's DBDMA move through these two
+// (dma_mem_bus.c); pci_dma_read/_write are the PCI layer's own.
 struct memory;
 void dma_mem_bus_read_block(struct memory *map, bool lanes_reversed, uint32_t phys, uint8_t *buf, uint32_t len);
 void dma_mem_bus_write_block(struct memory *map, bool lanes_reversed, uint32_t phys, const uint8_t *buf, uint32_t len);

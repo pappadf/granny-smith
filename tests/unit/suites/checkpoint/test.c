@@ -153,7 +153,7 @@ static void poke(const char *path, long off, const void *data, size_t len) {
 // four reserved bytes.
 #define HDR_INDEX_OFF   (8 + BUILD_ID_LEN + 4 + 4 * 8)
 #define HDR_INDEX_COUNT (HDR_INDEX_OFF + 8)
-#define INDEX_NAME_LEN  64
+#define INDEX_NAME_LEN  CHECKPOINT_PART_NAME_MAX
 #define INDEX_ENTRY_LEN (INDEX_NAME_LEN + 8 + 8 + 4 + 4)
 
 // Read `len` bytes at `off`
@@ -842,7 +842,10 @@ TEST(a_missing_or_repeated_part_is_an_error) {
     ASSERT_TRUE(!checkpoint_close(cp));
     cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_QUICK);
     ASSERT_TRUE(cp != NULL);
-    checkpoint_part_begin(cp, "machine.a-part-name-of-sixty-four-bytes.0123456789abcdef0123456789!");
+    char too_long[CHECKPOINT_PART_NAME_MAX + 1];
+    memset(too_long, 'x', CHECKPOINT_PART_NAME_MAX);
+    too_long[CHECKPOINT_PART_NAME_MAX] = '\0'; // one byte more than the index holds with its NUL
+    checkpoint_part_begin(cp, too_long);
     ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
     checkpoint_close(cp);
     cp_unlink();

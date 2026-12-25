@@ -20,9 +20,9 @@
 // many key-transition bytes the machine's queue can hold before it starts
 // dropping, which its input controller declares.
 //
-// The object is also the source of the mouse trace's event (debug_mac.c), for
-// the same reason: it belongs to one machine, and a checkpoint taken with it
-// running must restore it.
+// The object is also the source of the mouse trace's event (debug_mac.c): it
+// belongs to one machine.  The trace is a debugging aid, registered unsaved,
+// so a checkpoint leaves it out.
 
 #ifndef HOST_INPUT_H
 #define HOST_INPUT_H

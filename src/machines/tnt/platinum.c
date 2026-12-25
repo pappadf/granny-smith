@@ -633,20 +633,6 @@ static uint8_t plat_win_read8(void *ctx, uint32_t offset) {
 static void plat_win_write8(void *ctx, uint32_t offset, uint8_t value) {
     tnt_plat_write(ctx, offset, value);
 }
-static uint16_t plat_win_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((plat_win_read8(ctx, offset) << 8) | plat_win_read8(ctx, offset + 1));
-}
-static uint32_t plat_win_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)plat_win_read16(ctx, offset) << 16) | plat_win_read16(ctx, offset + 2);
-}
-static void plat_win_write16(void *ctx, uint32_t offset, uint16_t value) {
-    plat_win_write8(ctx, offset, (uint8_t)(value >> 8));
-    plat_win_write8(ctx, offset + 1, (uint8_t)value);
-}
-static void plat_win_write32(void *ctx, uint32_t offset, uint32_t value) {
-    plat_win_write16(ctx, offset, (uint16_t)(value >> 16));
-    plat_win_write16(ctx, offset + 2, (uint16_t)value);
-}
 
 // ============================================================
 // The object (machine_build.h)
@@ -705,12 +691,7 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
         return NULL;
     }
     p->ev_vbl = scheduler_new_event_type(p->fb.sched, p, "vbl", plat_vbl_event);
-    p->window = (memory_interface_t){.read_uint8 = plat_win_read8,
-                                     .read_uint16 = plat_win_read16,
-                                     .read_uint32 = plat_win_read32,
-                                     .write_uint8 = plat_win_write8,
-                                     .write_uint16 = plat_win_write16,
-                                     .write_uint32 = plat_win_write32};
+    p->window = (memory_interface_t){.read_uint8 = plat_win_read8, .write_uint8 = plat_win_write8};
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Platinum", &p->window, p);
     // The aperture's claim: the fitted VRAM (plat_vram_resolve), the rest
     // of it answering as empty sockets.

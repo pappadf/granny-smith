@@ -21,6 +21,7 @@
 // runs it again when a request completes, or when the workstation retries.
 
 #include "afp_internal.h"
+#include "platform.h" // host_time_ms
 
 #include "afp_meta.h"
 #include "afp_remote.h"
@@ -118,12 +119,6 @@ static bool g_cmd_deferred, g_cmd_failed;
 // ============================================================================
 // Small helpers
 // ============================================================================
-
-static double remote_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
 
 // FNV-1a over a path: the cache file names of its listing and marker.
 static uint64_t remote_hash(const char *s) {
@@ -916,7 +911,7 @@ static void remote_issue(vol_t *v, remote_node_t *n) {
     unlink(q->dest);
     n->state = RS_PENDING;
     n->req = q->id;
-    n->started_ms = remote_now_ms();
+    n->started_ms = host_time_ms();
     g_issued++;
     LOG(3, "AFP remote: request %u: %s %s", q->id, q->op == RQ_LIST ? "list" : "fetch", q->uri);
     if (strncmp(q->uri, "dir://", 6) == 0) {
@@ -1086,7 +1081,7 @@ bool afp_remote_command_failed(void) {
 
 // What a node's state means for the command that needs it.
 static bool remote_ready(vol_t *v, remote_node_t *n) {
-    if (n->state == RS_PENDING && remote_now_ms() - n->started_ms > REMOTE_TIMEOUT_MS) {
+    if (n->state == RS_PENDING && host_time_ms() - n->started_ms > REMOTE_TIMEOUT_MS) {
         remote_req_t *q = req_find(n->req);
         if (!q || !req_is_local(q)) {
             if (q)

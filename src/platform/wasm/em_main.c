@@ -234,7 +234,7 @@ static EM_BOOL key_down_cb(int type, const EmscriptenKeyboardEvent *e, void *ud)
     // preventDefault().  While the screen has the keyboard, the browser's
     // defaults are suppressed on the main thread instead (app/web2
     // lib/screenKeys.ts, #352), whether the machine took the key or not.
-    return host_keys_down(&g_host_keys, k, host_key_sink) ? EM_TRUE : EM_FALSE;
+    return host_keys_down(&g_host_keys, k, e->repeat != 0, host_key_sink) ? EM_TRUE : EM_FALSE;
 }
 
 // Key up callback
@@ -1243,6 +1243,11 @@ static void em_assertion_callback(const char *kind, const char *expr, const char
 // files.persistent: false once main() fell back to a memory-backed /opfs.
 bool platform_storage_persistent(void) {
     return g_storage_persistent;
+}
+
+// Only OPFS outlives the page: a quick checkpoint names a ROM kept there.
+bool platform_path_persists(const char *path) {
+    return g_storage_persistent && path && strncmp(path, "/opfs/", 6) == 0;
 }
 
 // Background auto-checkpoint accessors — override the weak defaults in

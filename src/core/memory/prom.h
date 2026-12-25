@@ -90,7 +90,7 @@ prom_id_result_t prom_identify_detail(const char *path, prom_id_t *out, size_t *
 // a log, not errors — the platform offers whole directories and strays are
 // expected.  Offers persist across machine.boot.
 
-void prom_offer(const char *path);
+bool prom_offer(const char *path); // true when recognised and registered
 // Offer every file in `dir` ending in `ext` (NULL: any), skipping dotfiles.
 void prom_offer_dir(const char *dir, const char *ext);
 

@@ -80,9 +80,6 @@ void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) 
     for (uint32_t i = 0; i < len; i++)
         memory_write_uint8_slow(addr + i, bytes[i]);
 }
-void memory_host_written(const uint8_t *host, uint32_t len) {
-    (void)host, (void)len;
-}
 
 // The one card kind this suite does NOT stub: cirrus54m30.c is linked in and defines it.
 extern const pci_card_kind_t cirrus_54m30_kind;

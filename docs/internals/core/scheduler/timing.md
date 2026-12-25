@@ -71,122 +71,18 @@ mode and accelerated once the boot ROM has handed over. The sub-cycle remainder 
 exact integers and no fraction is ever dropped. Formulas below are written with
 plain `CPI`; read `cpi_eff_x256 / 256` for the general case.
 
-## The Sprint Model
+## Sprints and events
 
-CPU execution is organized into **sprints** — bursts of N instructions executed
-without returning to the scheduler. Sprints are the fundamental unit of
-work scheduling.
-
-### Sprint Lifecycle
-
-```
-1. PLAN      Calculate cycle budget from remaining work and next event
-2. SIZE      Convert cycle budget to instructions: N = budget / CPI
-3. SETUP     sprint_total = sprint_burndown = N
-4. EXECUTE   cpu_run_sprint(cpu, &sprint_burndown)
-             CPU decoder loop decrements sprint_burndown per instruction
-5. ACCOUNT   executed_cycles = sprint_total * CPI
-             cpu_cycles += executed_cycles
-             total_instructions += real instructions executed
-6. EVENTS    Fire any events with timestamp <= cpu_cycles
-```
-
-### Sprint Planning and Events
-
-When a sprint begins, the scheduler calculates how many cycles it can execute
-before the next pending event:
-
-```c
-cycles_to_event = event->timestamp - cpu_cycles;
-cycles_to_execute = min(cycles_to_event, remaining_cycles);
-instr_to_exec = cycles_to_execute / CPI;
-```
-
-This ensures the sprint ends at or just before the event's timestamp. After the
-sprint, `cpu_cycles` is advanced and due events are processed.
-
-### Mid-Sprint Queries
-
-During a sprint, `current_cpu_cycles()` returns the correct "now" including
-in-progress execution:
-
-```c
-current_cpu_cycles(s) = cpu_cycles + (sprint_total - sprint_burndown) * CPI
-```
-
-This is used when device writes trigger mid-sprint event scheduling (e.g., a
-VIA timer reload). The scheduler's `reconcile_sprint()` stabilizes the counters
-before inserting the event, then the sprint terminates early.
-
-### Instruction Atomicity and Event Overshoot
-
-Instructions are atomic — the emulator cannot stop mid-instruction. When the
-cycle budget is not an exact multiple of CPI, the sprint must execute at least
-one instruction, potentially overshooting the target by up to CPI-1 cycles.
-
-The scheduler handles this by:
-
-1. Processing all events with `timestamp <= cpu_cycles` (including slightly
-   overshot ones)
-2. Allowing up to CPI cycles of overshoot in invariant checks
-3. Letting event callbacks schedule new events while overshot events remain
-   in the queue
-
-## Event Scheduling
-
-Events are the mechanism by which time-dependent hardware behaviour is
-modelled: VIA timers, VBL interrupts, ADB polling, sound buffer refills, and
-so on.
-
-### Event Structure
-
-Each event carries an absolute cycle timestamp and its **event type**, which
-its owner registered once (`scheduler_new_event_type`: source, name, callback)
-and keeps as a handle:
-
-```c
-struct event {
-    event_t *next;              // linked-list pointer (sorted queue)
-    uint64_t timestamp;         // absolute cycle count when event fires
-    struct event_type *type;    // its source, name and callback
-    uint64_t data;              // opaque payload
-    uint64_t interval_cycles;   // a periodic's interval
-    bool periodic;
-};
-```
-
-### Scheduling an Event
-
-Events are created via `scheduler_new_cpu_event()`, which accepts a delay in
-either cycles or nanoseconds (exactly one must be non-zero). Nanosecond delays
-are converted to cycles using the machine's clock frequency (computed in two
-parts so the product cannot overflow), and a delay shorter than one cycle
-rounds up to one:
-
-```c
-cycles = max(1, floor(ns * frequency / 1e9))
-```
-
-The event's absolute timestamp is `current_cpu_cycles() + delay_cycles`. The
-event is inserted into a sorted linked-list priority queue.
-
-### Event Processing
-
-At the end of each sprint, the scheduler processes all due events:
-
-```c
-while (first_event->timestamp <= cpu_cycles) {
-    remove event from queue
-    call event->type->callback(event->type->source, data)
-    // callback may schedule new events
-}
-```
-
-An event is one-shot unless it was armed periodic (`scheduler_new_cpu_event`'s
-optional sixth argument): a periodic re-arms itself inside the scheduler at its
-scheduled time plus its interval, before its callback runs, so it never drifts
-(scheduler.md §5.2). Other repeating behaviour is the callback scheduling a new
-event before returning.
+CPU execution runs in **sprints** — bursts of instructions executed without
+returning to the scheduler, sized so the sprint ends at (or, by instruction
+atomicity, up to one instruction past) the next pending event — and
+time-dependent hardware (VIA timers, VBL interrupts, ADB polling, sound buffer
+refills) is modelled by **events**: absolute-cycle callbacks in a sorted queue.
+This page is about *why* the timeline is built the way it is (bus timing, the E
+clock, I/O penalties); the mechanism — the sprint lifecycle and its counters,
+the mid-sprint "now", the event struct and queue, periodic events, firing
+order, and the overshoot bound — is documented once, in
+[scheduler.md](scheduler.md) (§3–§8).
 
 ## I/O Bus Cycle Penalties
 
@@ -269,6 +165,11 @@ paths that charge a sprint from inside it:
 | `g_sprint_io.cpi_x256` | `uint32_t` | Effective CPI for conversion, x256 fixed point; 0 = disabled |
 | `g_sprint_io.burndown` | `uint32_t *` | Points to scheduler's `sprint_burndown` during sprint |
 | `g_sprint_io.frac_x256` | `uint32_t` | Scheduler's sub-cycle remainder at sprint start (E-sync "now" reconstruction) |
+| `g_sprint_io.base_cycles` | `uint64_t` | The scheduler's `cpu_cycles` at sprint start (E-sync "now" reconstruction) |
+| `g_sprint_io.total_slots` | `uint32_t` | The sprint's slot budget; set to the slots consumed when the sprint is reconciled mid-instruction |
+| `g_sprint_io.esync_period_x256` | `uint32_t` | The E-clock period in CPU cycles, x256 (0: no E grid) |
+| `g_sprint_io.stall_owed` | `uint32_t` | Sprint-time alias of the scheduler's `io_stall_slots`: stall slots a penalty owes beyond this sprint, carried to the next |
+| `g_sprint_io.unrun_slots` | `uint32_t` | Slots the running sprint planned but will not spend (`memory_end_sprint`: an exception, a STOP, a trace step); neither the clock nor the instruction count advances for them |
 
 The scheduler sets `g_sprint_io.cpi_x256` (to its `cpi_eff_x256`), `g_sprint_io.frac_x256`
 and `g_sprint_io.burndown` at sprint start and clears `g_sprint_io.burndown`
@@ -336,7 +237,7 @@ target — the headless target ignores host time entirely (see
 
 | Mode | Behaviour (WASM target) |
 |------|-------------------------|
-| `schedule_paced` (default; "Real") | Wall-clock accumulator: one frame-unit per accumulated VBL period, capped at `PACED_MAX_CATCHUP` (4) per host tick. Long-term rate converges to 60.147 Hz on any display refresh rate. On a host that cannot emulate a frame-unit per VBL period the governor slows the guest CPU (effective CPI up, as far as `min_speed`) so the frame-units stay on time. |
+| `schedule_paced` (default; "Real") | Wall-clock accumulator: one frame-unit per accumulated VBL period, capped at `PACED_MAX_CATCHUP` (4) per host tick. Long-term rate converges to 60.15 Hz (`MAC_VBL_FREQUENCY`) on any display refresh rate. On a host that cannot emulate a frame-unit per VBL period the governor slows the guest CPU (effective CPI up, as far as `min_speed`) so the frame-units stay on time. |
 | `schedule_unthrottled` ("Max") | As many frame-units as fit in the turbo slice (`scheduler_set_turbo_slice`: 16 ms in web2, whose loop re-enters at once in turbo), or, without one, in `TURBO_HOST_HEADROOM` (70%) of the host loop period — as fast as the host allows. The achieved ratio of emulated to host time is measured per tick and is the mode's speed figure (scheduler.md §10.6). |
 
 Both modes use the same sprint and event machinery, the same per-machine CPI,
@@ -411,9 +312,11 @@ The scheduler enforces these invariants at key transition points:
 
 ### Sprint Counters
 
-1. `sprint_burndown <= sprint_total` (always)
+1. `sprint_burndown <= sprint_total` (always; both are unsigned)
 2. `sprint_total == 0` between sprints
-3. `sprint_total > 0 && sprint_burndown >= 0` during sprints
+3. During a sprint `sprint_total` is the sprint's size — or, once a mid-sprint
+   reconcile has run, the instructions executed so far (0 if it ran before
+   the first instruction), with `sprint_burndown` 0
 
 ### Cycle Counter
 

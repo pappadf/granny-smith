@@ -471,35 +471,22 @@ static uint32_t lisa_mealtch_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
     return size == 4 ? (v << 16) | v : v;
 }
 
-// Read `size` bytes from a registered device; a width the interface leaves
-// NULL is composed from byte accesses (as memory.c's dev_read* do) instead
-// of jumping through a NULL handler and taking the host down.
+// Read / write `size` bytes on a registered device by the interface
+// contract (memory.h, memory_iface_*): a width the interface leaves NULL is
+// composed from the narrower ones; unclaimed byte lanes float high.
 static uint32_t lisa_io_dev_read(const lisa_io_dev_t *d, uint32_t off, unsigned size) {
-    const memory_interface_t *f = d->iface;
-    if (size == 2 && f->read_uint16)
-        return f->read_uint16(d->dev, off);
-    if (size == 4 && f->read_uint32)
-        return f->read_uint32(d->dev, off);
-    uint32_t v = 0;
-    for (unsigned i = 0; i < size; i++) // big-endian byte lanes; unclaimed lanes float high
-        v = (v << 8) | (f->read_uint8 ? f->read_uint8(d->dev, off + i) : 0xFFu);
-    return v;
+    return size == 1   ? memory_iface_read8(d->iface, d->dev, off, false)
+           : size == 2 ? memory_iface_read16(d->iface, d->dev, off)
+                       : memory_iface_read32(d->iface, d->dev, off);
 }
 
-// Write `size` bytes to a registered device, composing missing widths from
-// byte writes (a NULL byte handler drops the write).
 static void lisa_io_dev_write(const lisa_io_dev_t *d, uint32_t off, unsigned size, uint32_t value) {
-    const memory_interface_t *f = d->iface;
-    if (size == 2 && f->write_uint16) {
-        f->write_uint16(d->dev, off, (uint16_t)value);
-        return;
-    }
-    if (size == 4 && f->write_uint32) {
-        f->write_uint32(d->dev, off, value);
-        return;
-    }
-    for (unsigned i = 0; i < size && f->write_uint8; i++) // most significant byte first
-        f->write_uint8(d->dev, off + i, (uint8_t)(value >> ((size - 1 - i) * 8)));
+    if (size == 1)
+        memory_iface_write8(d->iface, d->dev, off, (uint8_t)value);
+    else if (size == 2)
+        memory_iface_write16(d->iface, d->dev, off, (uint16_t)value);
+    else
+        memory_iface_write32(d->iface, d->dev, off, value);
 }
 
 // Dispatch an I/O-space read at physical I/O address `phys` (size bytes).
@@ -822,14 +809,8 @@ static void lisa_raise_bus_error(lisa_mmu_t *m, const lisa_resolved_t *r, uint32
                                  bool supervisor) {
     if (r->timeout)
         m->bus_timeout = true;
-    if (g_bus_error_pending)
-        return;
-    g_bus_error_pending = true;
-    g_bus_error_address = addr;
-    g_bus_error_rw = is_read;
-    g_bus_error_fc = supervisor ? 5 : 1;
-    g_bus_error_is_pmmu = false;
-    memory_end_sprint(g_bus_error_instr_ptr); // force decoder loop exit
+    if (memory_bus_error_latch(addr, is_read, supervisor, 0))
+        g_bus_error_is_pmmu = false;
 }
 
 // A big-endian value of `size` (1, 2 or 4) bytes at `p`.

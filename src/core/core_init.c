@@ -7,10 +7,16 @@
 
 #include "core_init.h"
 
+#include "checkpoint.h"
 #include "core_singletons.h"
 #include "log_context.h"
+#include "rom.h"
+#include "root.h"
+#include "scheduler.h" // pacing_init
 #include "shell.h"
+#include "storage.h"
 #include "job/job.h"
+#include "record/record.h"
 
 #include <stdbool.h>
 

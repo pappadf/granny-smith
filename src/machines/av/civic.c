@@ -546,26 +546,8 @@ static uint8_t civic_lo_read8(void *ctx, uint32_t off) {
     return civic_slot_read((av_civic_t *)ctx, off & 0x1FFFu);
 }
 
-static uint16_t civic_lo_read16(void *ctx, uint32_t off) {
-    return (uint16_t)((civic_lo_read8(ctx, off) << 8) | civic_lo_read8(ctx, off + 1));
-}
-
-static uint32_t civic_lo_read32(void *ctx, uint32_t off) {
-    return ((uint32_t)civic_lo_read16(ctx, off) << 16) | civic_lo_read16(ctx, off + 2);
-}
-
 static void civic_lo_write8(void *ctx, uint32_t off, uint8_t value) {
     civic_slot_write((av_civic_t *)ctx, off & 0x1FFFu, value);
-}
-
-static void civic_lo_write16(void *ctx, uint32_t off, uint16_t value) {
-    civic_lo_write8(ctx, off, (uint8_t)(value >> 8));
-    civic_lo_write8(ctx, off + 1, (uint8_t)value);
-}
-
-static void civic_lo_write32(void *ctx, uint32_t off, uint32_t value) {
-    civic_lo_write16(ctx, off, (uint16_t)(value >> 16));
-    civic_lo_write16(ctx, off + 2, (uint16_t)value);
 }
 
 // ============================================================
@@ -676,11 +658,7 @@ void av_civic_install_memory(config_t *cfg, av_civic_t *cv) {
     // The low CIVIC register alias at $50036000 (the island row at $36000
     // serves the $50F36000 face).
     cv->lo_iface.read_uint8 = civic_lo_read8;
-    cv->lo_iface.read_uint16 = civic_lo_read16;
-    cv->lo_iface.read_uint32 = civic_lo_read32;
     cv->lo_iface.write_uint8 = civic_lo_write8;
-    cv->lo_iface.write_uint16 = civic_lo_write16;
-    cv->lo_iface.write_uint32 = civic_lo_write32;
     memory_map_add(cfg->memory_map, 0x50036000u, 0x00002000u, "CIVIC", &cv->lo_iface, cv);
 }
 

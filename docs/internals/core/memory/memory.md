@@ -113,8 +113,9 @@ static inline uint8_t memory_read_uint8(uint32_t addr)
 
 The fast path reads a **structure-of-arrays** table, not the `page_entry_t`
 array: `g_active_read` and `g_active_write` hold one `uintptr_t` per page, and
-a **zero entry means "take the slow path"** — device window, unmapped page, or
-a page covered by a memory logpoint. The stored value is a host pointer
+an entry that is **not a RAM entry means "take the slow path"**: zero for an
+unmapped page, a page not yet filled or a page covered by a memory logpoint,
+or a device page's descriptor, which the slow path dispatches from. The stored value is a host pointer
 pre-biased by the guest address, so the fast path indexes it directly with no
 second add.
 
@@ -370,9 +371,23 @@ to physical addresses. The page table serves as the translation layer:
   `$40000000`–`$4FFFFFFF`) must fault, not silently return the device's
   value — A/UX's `copyin` depends on that fault to demand-page user pages. A
   transparent-translation (TT) match means logical == physical, so there the
-  logical entry is the right dispatch and the walk is skipped (kernel I/O is
-  typically TT-mapped). Cross-page accesses split into byte halves, each of
-  which goes through this path.
+  logical entry is the right dispatch and the walk is skipped. Cross-page
+  accesses split into byte halves, each of which goes through this path.
+- **A device page is walked once, not per access.** When the walk ends on a
+  physical page with no host memory but a device behind it,
+  `mmu_fill_soa_page` plants that device's descriptor (`mem_dev_desc_t`, as
+  the PowerPC fills do) in the logical table, for the privilege and
+  directions the walk allowed. Later accesses take the slow path's first
+  branch, which dispatches from the descriptor to the physical device at its
+  physical offset with no walk. The installation is recorded, so a TLB
+  invalidation or a decode change clears it. In 24-bit mode, where every I/O
+  access is a translation onto a mirror (logical `$50F0xxxx` → physical
+  `$500xxxxx`), the device therefore sees its physical offset.
+- **Transparent translation does not tell fetches from data.** The fast path has
+  one read table for instruction fetch and data, so the 68030's TT match treats
+  every access as data (FC 1 or 5) and the 68040 consults all four TTRs for any
+  access. Mac OS programs ITTx = DTTx; a guest that maps data transparently but
+  keeps code translated is not modelled.
 - For the Plus (no MMU), the SoA is populated lazily from the identity map and
   changes only when a device window or logpoint is installed.
 
@@ -409,8 +424,13 @@ implementation must not slow down unrelated accesses, so the design is:
   incremented and **its SoA fast-path entries (`g_supervisor_read`,
   `g_supervisor_write`, `g_user_read`, `g_user_write`) zeroed**. Subsequent
   accesses to those pages take the slow path.
-- `mmu_fill_soa_entry()` (called from MMU TLB misses) checks the same refcount
-  and skips the fill, so the page stays slow-path even after the MMU re-walks.
+- `mmu_fill_soa_page()` (every 68K MMU fill from a TLB miss goes through it)
+  checks the same refcount and skips the fill, so the page stays slow-path even
+  after the MMU re-walks.
+- **Physical-space logpoints** (`memory_logpoint_install_phys`) count the
+  physical pages they cover in `g_mem_logpoint_phys_page_count[]`; a fill whose
+  physical page is counted is skipped the same way, so a physical watch fires
+  whichever logical address (or MMU context) reaches the page.
 - The slow-path functions detect this case (the page has host memory and the
   refcount is non-zero), perform the access directly through the side the access takes, then
   invoke the registered logpoint hook. The hook lives in `debug.c` and walks
@@ -423,8 +443,10 @@ implementation must not slow down unrelated accesses, so the design is:
   host backing, so the route above — which goes through a host side —
   cannot see it. The device dispatch sites therefore go through the
   `dev_read8/16/32` / `dev_write8/16/32` wrappers, which notify the hook with
-  the value the device answered (or was given). Device pages never sit in the
-  SoA fast path anyway, so this costs the nothing-armed load and nothing more.
+  the value the device answered (or was given), as the descriptor dispatch
+  (`dev_desc_read/write`) does for a device page planted in a table; a
+  device entry is never a RAM entry, so the inline fast path never takes it.
+  This costs the nothing-armed load and nothing more.
   Without it a logpoint on an I/O register reported zero events forever, which
   reads exactly like "the guest never touches this register".
 
@@ -483,7 +505,7 @@ without a check on the fast path.
 
 | Writer | Where | Hook call |
 |---|---|---|
-| `memory.write` / debug pokes | `memory_debug_write_*` (memory.c) | after the store |
+| `memory.poke.b/w/l` (debug pokes) | `memory_debug_write_*` (memory.c) | after the store |
 | ROM installation | `memory_map_init` (memory.c), before the map's first instruction | a new map is a new code region (`memory_map_select`) |
 | Checkpoint restore of the image | a restore builds a new map (`memory_map_init`), selected when the machine is installed | generation bump (`g_mem_map_generation`) resets the pool |
 | PowerPC HTAB R/C write-back | `ppc_mmu.c` | `memory_host_written` |
@@ -507,9 +529,10 @@ call `memory_host_written(host, len)` after the copy.  The debug-build
 audit in the executors (`PD_AUDIT_*`) traps on the first stale entry a
 missing call would leave behind.
 
-Counters: `g_mem_code_write_count` (stores that reached a marked page),
-`g_mem_slowpath_count` (every slow-path access; the elision level-2
-guard), both visible through `machine.memory`.
+Counters: `g_mem_code_write_count` (stores that reached a marked page;
+an attribute of the predecode node), and `g_mem_slowpath_count` (every
+slow-path access; the elision level-2 guard), which `machine.memory` shows
+as `slowpath_count`, beside the per-address-bucket `slowpath_hist`.
 
 ## Key Files
 

@@ -5,6 +5,7 @@
 // Machine profile registry plus the machine.* object-model surface.
 
 #include "machine.h"
+#include "core_singletons.h" // machine_init, catalog_init
 #include "drive_catalog.h"
 #include "machine_config.h"
 
@@ -253,7 +254,7 @@ const hw_profile_t *const *machine_list(size_t *out_count) {
 //
 // machine is a process-singleton namespace: registered once by core_init
 // (machine_init below) and never torn down.  Per-instance attribute getters
-// read the running machine (system_running(): an observer, safe to call
+// read the running machine (system_config(): an observer, safe to call
 // while another machine is being built) rather than `object_data(self)` so the live
 // machine state is reflected regardless of when the object was attached
 // and how many cfg lifetimes have come and gone since.  Pre-boot reads
@@ -264,7 +265,7 @@ const hw_profile_t *const *machine_list(size_t *out_count) {
 // through this (or active_profile_or_error), so the "no machine" answer is
 // worded once.
 static config_t *active_cfg_or_error(const char *attr_name, value_t *out_err) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     if (!cfg || !cfg->machine) {
         *out_err = val_err("machine.%s: no machine booted; check machine.created first", attr_name);
         return NULL;
@@ -361,7 +362,7 @@ static DEF_GETTER(attr_machine_ram) {
 // `machine.ipl` — the level the CPU is actually seeing.  The sources it is
 // resolved from are the interrupt router's `pending` (machine_checkpoint.c).
 static DEF_GETTER(attr_machine_ipl) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     if (!cfg || !cfg->machine)
         return val_err("machine.ipl: no machine");
     if (!cfg->cpu)
@@ -370,7 +371,7 @@ static DEF_GETTER(attr_machine_ipl) {
 }
 
 static DEF_GETTER(attr_machine_created) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     return val_bool(cfg && cfg->machine != NULL);
 }
 
@@ -894,7 +895,7 @@ static const arg_decl_t catalog_profile_args[] = {
 // insert and eject.
 
 static DEF_METHOD(machine_method_attach_hd) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     if (!cfg || !cfg->machine)
         return val_err("machine.attach_hd: no machine is running");
     media_bay_t bays[MEDIA_HD_BAYS_MAX];
@@ -912,7 +913,7 @@ static DEF_METHOD(machine_method_attach_hd) {
 }
 
 static DEF_METHOD(machine_method_attach_cdrom) {
-    config_t *cfg = system_running();
+    config_t *cfg = system_config();
     if (!cfg || !cfg->machine)
         return val_err("machine.attach_cdrom: no machine is running");
     media_bay_t bay;
@@ -1046,7 +1047,7 @@ static const class_desc_t machine_class = {
 // === Lifecycle ============================================================
 //
 // machine is a process-singleton — registered once by core_init and
-// never detached.  Attribute getters read system_running() so the live
+// never detached.  Attribute getters read system_config() so the live
 // state is reflected regardless of how many cfg lifetimes have come and
 // gone since the object was attached.  Both functions are idempotent.
 

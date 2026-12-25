@@ -28,6 +28,11 @@ __attribute__((weak)) bool platform_storage_persistent(void) {
     return true;
 }
 
+// On the host filesystem, everything but the volatile scratch persists.
+__attribute__((weak)) bool platform_path_persists(const char *path) {
+    return path && *path && !platform_path_is_volatile(path) && platform_storage_persistent();
+}
+
 // Background-checkpoint auto state.  The headless build has no auto-checkpoint
 // loop, so the defaults stub out; em_main.c overrides them to read/write the
 // live `checkpoint_auto_enabled` flag.

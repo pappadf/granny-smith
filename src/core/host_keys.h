@@ -51,10 +51,14 @@ const char *host_keymap_adb_to_name(int adb_code, char *buf, size_t size);
 typedef int (*host_key_sink_t)(int adb_code, bool down);
 
 // The keys the host holds down: for each host key (by its ADB code), the
-// code actually delivered for it (+1; 0 = not held).  They differ when
-// Control was delivered as Command.
+// code actually delivered for it (+1; 0 = not held) -- they differ when
+// Control was delivered as Command -- and how many host keys hold it: the
+// left and right Shift, Control, Option and Command keys share one code,
+// and, as on the real keyboards (the pairs are wired in parallel), the
+// guest sees the key up only when both are released.
 typedef struct host_keys {
     uint8_t sent[128];
+    uint8_t holders[128];
 } host_keys_t;
 
 // A host key went down.  Delivers it; if the machine refuses Control, retries
@@ -62,12 +66,16 @@ typedef struct host_keys {
 // Lisa's) gets the key its software uses in Control's place (SCO Xenix reads
 // Apple-D as Control-D).  Returns true when a key was delivered, so the
 // caller consumes the event (an unconsumed Control-D is the browser's
-// "bookmark").  A repeat of a held key delivers nothing and returns true.
-bool host_keys_down(host_keys_t *k, int adb_code, host_key_sink_t sink);
+// "bookmark").  A repeat of a held key (`repeat`, the host's auto-repeat)
+// delivers nothing and returns true; a second host key of a held code (the
+// other Shift) delivers nothing either, and holds the code until it too is
+// released.
+bool host_keys_down(host_keys_t *k, int adb_code, bool repeat, host_key_sink_t sink);
 
 // A host key went up.  Delivers the up for whatever its down delivered --
-// whether or not the page still has focus, so a key never sticks.  Returns
-// true when the key was held.
+// whether or not the page still has focus, so a key never sticks -- once
+// the last host key holding the code is released.  Returns true when the
+// key was held.
 bool host_keys_up(host_keys_t *k, int adb_code, host_key_sink_t sink);
 
 // Release every held key (focus or pointer lock lost: the ups will land

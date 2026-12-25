@@ -23,10 +23,11 @@
 #include "system.h"
 #include "value.h"
 
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 // ============================================================================
 // Content identity
@@ -220,10 +221,27 @@ const char *rom_kind_name(rom_kind_t kind) {
 // Read an entire ROM file into a fresh buffer. Caller frees on success.  The
 // path goes through the VFS, so a ROM may be a member of an archive or a
 // file inside a disk image (roms.zip/Plus.rom).
+int rom_file_read(const char *path, size_t cap, uint8_t **out, size_t *out_size) {
+    *out = NULL;
+    *out_size = 0;
+    if (!path || !*path)
+        return -ENOENT;
+    int err = 0;
+    source_t *s = source_open_path(path, GS_FORK_DATA, &err);
+    if (!s)
+        return err ? err : -ENOENT;
+    uint64_t size = source_size(s);
+    *out_size = size > SIZE_MAX ? SIZE_MAX : (size_t)size;
+    size_t got = 0;
+    int rc = source_read_all(s, cap, out, &got);
+    source_release(s);
+    return rc;
+}
+
 uint8_t *rom_read_file(const char *filename, size_t *out_size, bool quiet) {
     uint8_t *rom_data = NULL;
     size_t file_size = 0;
-    int rc = source_read_path(filename, ROM_FILE_MAX, &rom_data, &file_size);
+    int rc = rom_file_read(filename, ROM_FILE_MAX, &rom_data, &file_size);
     if (rc != 0 || file_size == 0) {
         free(rom_data);
         if (!quiet)
@@ -350,12 +368,32 @@ static DEF_GETTER(rom_attr_loaded) {
     return val_bool(memory_rom_filename(system_memory()) != NULL);
 }
 
+// The running machine's ROM identity, computed once per memory map: the ROM
+// of a running machine never changes, and identifying it sums up to 4 MiB
+// twice, which rom.id, rom.intact and rom.name each used to do per read.
+static struct {
+    uint64_t serial; // the map it describes (memory_map_serial; 0: none)
+    const rom_info_t *info;
+    rom_identity_t id;
+} g_loaded_ident;
+
+static const rom_info_t *loaded_rom_ident(memory_map_t *mem, rom_identity_t *id) {
+    uint64_t serial = memory_map_serial(mem);
+    if (g_loaded_ident.serial != serial) {
+        g_loaded_ident.info = rom_identify_data(memory_rom_bytes(mem), memory_rom_size(mem), &g_loaded_ident.id);
+        g_loaded_ident.serial = serial;
+    }
+    if (id)
+        *id = g_loaded_ident.id;
+    return g_loaded_ident.info;
+}
+
 // Identity of the loaded ROM's bytes; false when no ROM is loaded.
 static bool loaded_rom_identity(rom_identity_t *id) {
     memory_map_t *mem = system_memory();
     if (!mem || !memory_rom_filename(mem))
         return false;
-    rom_identify_data(memory_rom_bytes(mem), memory_rom_size(mem), id);
+    loaded_rom_ident(mem, id);
     return true;
 }
 
@@ -383,8 +421,9 @@ static DEF_GETTER(rom_attr_name) {
     memory_map_t *mem = system_memory();
     if (!mem || !memory_rom_filename(mem))
         return val_str("");
-    // Identify from ROM content, the same pass rom.identify runs on a file.
-    const rom_info_t *info = rom_identify_data(memory_rom_bytes(mem), memory_rom_size(mem), NULL);
+    // Identify from ROM content, the same pass rom.identify runs on a file
+    // (once per map).
+    const rom_info_t *info = loaded_rom_ident(mem, NULL);
     return val_str(info ? info->family_name : "");
 }
 

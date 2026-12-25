@@ -531,24 +531,6 @@ static void ram_write8(void *ctx, uint32_t offset, uint8_t value) {
     s->script_ram[offset & (SYM825_SCRIPTS_RAM - 1u)] = value;
 }
 
-static uint16_t ram_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((ram_read8(ctx, offset) << 8) | ram_read8(ctx, offset + 1));
-}
-
-static void ram_write16(void *ctx, uint32_t offset, uint16_t value) {
-    ram_write8(ctx, offset, (uint8_t)(value >> 8));
-    ram_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static uint32_t ram_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)ram_read16(ctx, offset) << 16) | ram_read16(ctx, offset + 2);
-}
-
-static void ram_write32(void *ctx, uint32_t offset, uint32_t value) {
-    ram_write16(ctx, offset, (uint16_t)(value >> 16));
-    ram_write16(ctx, offset + 2, (uint16_t)value);
-}
-
 // ============================================================
 // Device lifecycle
 // ============================================================
@@ -620,11 +602,7 @@ static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     s->regs_if.peek_uint16 = regs_peek16;
     s->regs_if.peek_uint32 = regs_peek32;
     s->ram_if.read_uint8 = ram_read8;
-    s->ram_if.read_uint16 = ram_read16;
-    s->ram_if.read_uint32 = ram_read32;
     s->ram_if.write_uint8 = ram_write8;
-    s->ram_if.write_uint16 = ram_write16;
-    s->ram_if.write_uint32 = ram_write32;
 
     pci_bar_backing_iface(dev, SYM825_BAR_IO, &s->regs_if, s);
     pci_bar_backing_iface(dev, SYM825_BAR_MEM, &s->regs_if, s);

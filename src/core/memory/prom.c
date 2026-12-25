@@ -19,7 +19,7 @@
 #include "common.h"
 #include "offer_registry.h"
 #include "out.h"
-#include "storage_util.h"
+#include "rom.h"
 
 #include "log.h"
 #include "machine_profile.h"
@@ -30,7 +30,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 LOG_CLASS(prom);
 
@@ -46,7 +45,6 @@ LOG_CLASS(prom);
 #define PCIR_VENDOR_ID     0x04 // LE halfword
 #define PCIR_DEVICE_ID     0x06 // LE halfword
 #define PCIR_CLASS_CODE    0x0D // 3 bytes, LE
-#define PCIR_IMAGE_LENGTH  0x10 // LE halfword, in 512-byte blocks
 #define PCIR_CODE_TYPE     0x14 // $00 = x86 BIOS, $01 = Open Firmware
 #define PCIR_MIN_LENGTH    0x18
 #define PROM_CODE_TYPE_X86 0x00
@@ -215,21 +213,18 @@ prom_id_result_t prom_identify_detail(const char *path, prom_id_t *out, size_t *
 
     size_t size = 0;
     uint8_t *buf = NULL;
-    // Refuse to slurp something that cannot be a ROM; an empty file is none
-    int rc = read_file(path, PROM_MAX_SIZE, &buf, &size);
-    if (rc == 0 && size == 0) {
-        free(buf);
-        rc = -EIO;
+    // Refuse to slurp something that cannot be a ROM; an empty file is none.
+    // Through the VFS, as the main ROM is read (rom_file_read).
+    int rc = rom_file_read(path, PROM_MAX_SIZE, &buf, &size);
+    if (rc == -EFBIG) {
+        // "Present but implausible" is not "cannot read": a file that is
+        // simply too large is the wrong size, not an error.
+        if (out_size)
+            *out_size = size;
+        return PROM_ID_WRONG_SIZE;
     }
-    if (rc != 0) {
-        // Distinguish "cannot read" from "present but implausible": a file
-        // that exists and is simply the wrong size is not an error.
-        struct stat st;
-        if (stat(path, &st) == 0 && st.st_size > 0) {
-            if (out_size)
-                *out_size = (size_t)st.st_size;
-            return PROM_ID_WRONG_SIZE;
-        }
+    if (rc != 0 || size == 0) {
+        free(buf);
         return PROM_ID_UNREADABLE;
     }
     if (out_size)
@@ -328,8 +323,8 @@ static offer_registry_t s_offers = {
     .catalog = {.count = PROM_CATALOG_COUNT, .row = prom_catalog_row},
 };
 
-void prom_offer(const char *path) {
-    offer_registry_add(&s_offers, path);
+bool prom_offer(const char *path) {
+    return offer_registry_add(&s_offers, path);
 }
 
 void prom_offer_dir(const char *dir, const char *ext) {
@@ -364,7 +359,7 @@ bool prom_load_card(const char *card_id, const char *rom, uint8_t **out_buf, siz
             break;
         size_t size = 0;
         uint8_t *buf = NULL;
-        if (read_file(path, PROM_MAX_SIZE, &buf, &size) != 0 || size == 0) {
+        if (rom_file_read(path, PROM_MAX_SIZE, &buf, &size) != 0 || size == 0) {
             free(buf);
             // The file was readable when it was offered and is not now.
             LOG(1, "prom_load_card('%s'): '%s' can no longer be read; trying the next candidate", card_id, path);
@@ -381,7 +376,10 @@ bool prom_load_card(const char *card_id, const char *rom, uint8_t **out_buf, siz
         LOG(2, "card '%s' takes its expansion ROM from '%s' (%zu bytes)", card_id, path, size);
         return true;
     }
-    LOG(0, "card '%s' needs a PCI expansion ROM but no offered .prom file provides it", card_id);
+    if (rom && *rom)
+        LOG(0, "card '%s' needs a PCI expansion ROM but '%s' cannot be read", card_id, rom);
+    else
+        LOG(0, "card '%s' needs a PCI expansion ROM but no offered .prom file provides it", card_id);
     return false;
 }
 
@@ -396,11 +394,7 @@ static value_t prom_method_offer(struct object *self, const member_t *m, int arg
     (void)self;
     (void)m;
     (void)argc;
-    prom_id_t id;
-    bool recognised = prom_identify_card(argv[0].s, &id);
-    if (recognised)
-        prom_offer(argv[0].s);
-    return val_bool(recognised);
+    return val_bool(prom_offer(argv[0].s)); // identified once, by the registry
 }
 
 // catalog.proms.identify(path) — a typed map of content facts, mirroring

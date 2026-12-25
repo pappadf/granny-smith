@@ -150,13 +150,6 @@ static struct object *bay_object(const scsi_t *scsi, int target) {
     return scsi->bus_object;
 }
 
-// The host's monotonic clock, for the storage time of a data phase
-static uint64_t host_now_ns(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
-
 // Logs the bus phase, and BSY/REQ when they changed
 static void log_bus_state(scsi_t *scsi) {
     if (log_event_on(&scsi_ev_phase))
@@ -856,10 +849,10 @@ static void scsi_rw_transfer_(scsi_t *scsi, int target, bool write, const char *
     // failure: report it as a MEDIUM ERROR, never as GOOD over stale bytes
     // (an assert() here was compiled out by -DNDEBUG in the release build).
     bool timed = log_event_on(&scsi_ev_data);
-    uint64_t t0 = timed ? host_now_ns() : 0;
+    uint64_t t0 = timed ? host_time_ns() : 0;
     size_t n = disk_read_data(scsi->device_images[target], byte_off, scsi->buf.data, byte_cnt);
     if (timed)
-        log_data(scsi, false, (uint32_t)n, host_now_ns() - t0);
+        log_data(scsi, false, (uint32_t)n, host_time_ns() - t0);
     if (n != byte_cnt) {
         LOG_OBJ(scsi->bus_object, 1, "SCSI READ%s: storage gave %zu of %zu bytes at offset %llu", tag, n, byte_cnt,
                 (unsigned long long)byte_off);
@@ -1778,10 +1771,10 @@ void command_complete(scsi_t *scsi) {
         // And report a short write rather than discarding the count: an
         // in-bounds backing-store failure is a MEDIUM ERROR, not success.
         bool timed = log_event_on(&scsi_ev_data);
-        uint64_t t0 = timed ? host_now_ns() : 0;
+        uint64_t t0 = timed ? host_time_ns() : 0;
         size_t wrote = disk_write_data(scsi->device_images[target], byte_off, scsi->buf.data, byte_cnt);
         if (timed)
-            log_data(scsi, true, (uint32_t)wrote, host_now_ns() - t0);
+            log_data(scsi, true, (uint32_t)wrote, host_time_ns() - t0);
         if (wrote != byte_cnt) {
             LOG_OBJ(scsi->bus_object, 1, "SCSI WRITE: storage took %zu of %zu bytes at offset %llu", wrote, byte_cnt,
                     (unsigned long long)byte_off);
