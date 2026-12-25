@@ -6,7 +6,7 @@ local roms = "../../data/roms/"
 local sys_701 = "../../data/systems/System_7_0_1.image"
 local av_hd = "../../data/systems/system_7_1_77mb_av.img"
 local hd_75 = "../../data/systems/system_7_5_0_77mb_mode32_24ac.img"
-local fd_608 = "../../data/systems/System_6_0_8.dsk"
+local fd_605 = "../../data/systems/System_6_0_5.dsk"
 
 -- Special > Shut Down: press on the Special title at (x, 10), drag down to
 -- the item at row y, release.  Quadrature mice take plain moves, ADB mice
@@ -110,7 +110,7 @@ end)
 -- machine stays on.
 mac.row("plus", function()
   machine.boot{model = "plus", ram = 4096, rom = roms .. "plus-v3-4d1f8172.rom"}
-  machine.floppy.drive[0].insert(fd_608)
+  machine.floppy.drive[0].insert(fd_605)
   machine.scheduler.run(100000000)
   mac.wait_stable(600000000)
   shut_down(180, 123, true)

@@ -12,7 +12,7 @@ TEST_DESC := files.list marks a disk inside a deflated zip member or a .sit.hqx 
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 
-TEST_SETUP := python3 archive-expand-compressed/make_fixtures.py "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(WORK_DIR)" && cp "$(TEST_DATA)/apps/MacTest_Disk.image_.sit_.hqx" "$(WORK_DIR)/mactest.sit.hqx"
+TEST_SETUP := python3 archive-expand-compressed/make_fixtures.py "$(TEST_DATA)/systems/System_6_0_5.dsk" "$(WORK_DIR)" && cp "$(TEST_DATA)/apps/MacTest_Disk.image_.sit_.hqx" "$(WORK_DIR)/mactest.sit.hqx"
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended
 TEST_TIER := unit

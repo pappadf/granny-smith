@@ -23,7 +23,7 @@ import { gsEvalInPage, scratchFiles } from '../helpers/web2-eval';
 import { DATA } from '../helpers/paths';
 
 const PLUS_ROM = path.join(DATA, 'roms', 'plus-v3-4d1f8172.rom');
-const SYSTEM_FD = path.join(DATA, 'systems', 'System_6_0_8.dsk');
+const SYSTEM_FD = path.join(DATA, 'systems', 'System_6_0_5.dsk');
 // A StuffIt archive in BinHex holding one 400K Disk Copy 4.2 image (with
 // tag data), "MacTest Disk.image".
 const ARCHIVE = path.join(DATA, 'apps', 'MacTest_Disk.image_.sit_.hqx');
@@ -98,7 +98,7 @@ test('drop workflow: ROM auto-boots, floppy auto-mounts, unknown file warns', as
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Running');
 
   // 2. Floppy image → persisted and auto-inserted into the first empty drive.
-  await dropOnDisplay(page, 'System_6_0_8.dsk', SYSTEM_FD);
+  await dropOnDisplay(page, 'System_6_0_5.dsk', SYSTEM_FD);
   await expect(toast(page, 'Inserted into floppy drive 1')).toBeVisible({ timeout: 60_000 });
 
   // 3. A non-media file → rejected with the classifier warning, not mounted.
@@ -147,23 +147,24 @@ test('drop several files: each is stored or rejected, with one summary', async (
   await gotoWeb2(page);
   await dropFilesOnDisplay(page, [
     ['plus-v3-4d1f8172.rom', PLUS_ROM],
-    ['System_6_0_8.dsk', SYSTEM_FD],
-    ['System_6_0_5.dsk', path.join(DATA, 'systems', 'System_6_0_5.dsk')],
+    ['System_6_0_5.dsk', SYSTEM_FD],
+    ['System_6_0_3.dsk', path.join(DATA, 'systems', 'System_6_0_3.dsk')],
     ['notes.txt', new Uint8Array(Buffer.from('just some notes\n'))],
   ]);
   await expect(
     toast(
       page,
-      "2 stored (1 ROM, 1 floppy), 1 already stored, 1 rejected: 'notes.txt' doesn't look like a ROM, floppy, HD, CD, or archive",
+      "3 stored (1 ROM, 2 floppies), 1 rejected: 'notes.txt' doesn't look like a ROM, floppy, HD, CD, or archive",
     ),
   ).toBeVisible({ timeout: 60_000 });
   await expect(toast(page, 'Started the Macintosh Plus from the loaded ROM')).toBeVisible({ timeout: 60_000 });
   await expect(toast(page, 'Inserted into floppy drive 1')).toBeVisible({ timeout: 60_000 });
 
   const fd = (await gsEvalInPage(page, 'files.list', ['/opfs/images/fd'])) as { name: string }[];
-  // The two floppy images of the fixture are byte-identical: the second is
-  // the first's content, so it is not stored again (decision 7).
-  expect(fd.map((e) => e.name).filter((n) => n.endsWith('.dsk'))).toEqual(['System_6_0_8.dsk']);
+  expect(fd.map((e) => e.name).filter((n) => n.endsWith('.dsk')).sort()).toEqual([
+    'System_6_0_3.dsk',
+    'System_6_0_5.dsk',
+  ]);
   expect(await scratchFiles(page)).toEqual([]);
 });
 
@@ -300,7 +301,7 @@ test('Save State with a floppy re-opens through Open Checkpoint', async ({ page 
   await gotoWeb2(page);
   await dropOnDisplay(page, 'plus-v3-4d1f8172.rom', PLUS_ROM);
   await expect(toast(page, 'Started the Macintosh Plus from the loaded ROM')).toBeVisible({ timeout: 60_000 });
-  await dropOnDisplay(page, 'System_6_0_8.dsk', SYSTEM_FD);
+  await dropOnDisplay(page, 'System_6_0_5.dsk', SYSTEM_FD);
   await expect(toast(page, 'Inserted into floppy drive 1')).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(5_000);
 

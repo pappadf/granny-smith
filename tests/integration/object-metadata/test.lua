@@ -53,7 +53,7 @@ assert(pac.domain == "emulator", "pacing domain")
 
 -- A lookup-backed child of a collection entry has the entry's path.  (Id 2:
 -- the IIcx's id 3 is its CD bay, which takes only the CD-ROM drive.)
-machine.scsi.bus.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
+machine.scsi.bus.attach_hd("../../data/systems/System_6_0_5.dsk", 2)
 assert(machine.scsi.bus.device[2].image.meta.path == "machine.scsi.bus.device[2].image", "lookup child path")
 
 -- Tiers: statistics and plumbing.

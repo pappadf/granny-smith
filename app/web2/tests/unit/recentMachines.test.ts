@@ -195,7 +195,7 @@ describe('recent machines', () => {
     const c = configFromMounts(
       { model: 'plus', rom: ROM },
       {
-        '/opfs/images/fd/System_6_0_8.dsk': { kind: 'fd', bay: 'machine.floppy.drive[0]' },
+        '/opfs/images/fd/System_6_0_5.dsk': { kind: 'fd', bay: 'machine.floppy.drive[0]' },
         '/opfs/images/hd/Sys.img': { kind: 'hd', bay: 'machine.scsi.bus.device[0]' },
         '/opfs/images/cd/C.iso': { kind: 'cd', bay: 'machine.scsi.bus.device[3]' },
       },
@@ -203,7 +203,7 @@ describe('recent machines', () => {
     expect(c).toEqual({
       model: 'plus',
       rom: ROM,
-      floppies: { 'machine.floppy.drive[0]': '/opfs/images/fd/System_6_0_8.dsk' },
+      floppies: { 'machine.floppy.drive[0]': '/opfs/images/fd/System_6_0_5.dsk' },
       media: [
         { bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/Sys.img' },
         { bay: 'machine.scsi.bus.device[3]', type: 'cd', path: '/opfs/images/cd/C.iso' },

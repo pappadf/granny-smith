@@ -6,7 +6,7 @@
 
 local dmg = F"${vars.WORK_DIR}/fixture.dmg"
 local fd = F"${vars.WORK_DIR}/floppy.dsk"
-local ro = "../../data/systems/System_6_0_8.dsk"
+local ro = "../../data/systems/System_6_0_5.dsk"
 local raw = F"${vars.WORK_DIR}/hd.img"
 
 -- True when `path` lists with at least one entry.

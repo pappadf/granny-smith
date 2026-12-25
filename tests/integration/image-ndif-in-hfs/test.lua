@@ -3,7 +3,7 @@
 
 local toast = F"${vars.WORK_DIR}/toast.img"
 local ndif = F"${toast}/partition1/Disk.ndif"
-local fd = F"${vars.TEST_DATA}/systems/System_6_0_8.dsk"
+local fd = F"${vars.TEST_DATA}/systems/System_6_0_5.dsk"
 
 -- The outer volume holds the NDIF file: its chunks in the data fork, the
 -- chunk map in the resource fork.
