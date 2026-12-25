@@ -35,8 +35,15 @@ LOG_SHARED(iop, .classes = {"iop_scc", "iop_swim"});
 // ============================================================================
 
 // Drives the IOP `hint` line based on whether any host-visible interrupt
-// bits are asserted in iopStatCtl.
+// bits are asserted in iopStatCtl.  PINT (D6) is recomputed first: it is the
+// front-side chip's interrupt while the PIC is in bypass, a live input rather
+// than a latch (in non-bypass mode the interrupt goes to the 65C02 and host
+// PINT is inactive).
 static void iop_update_host_irq(iop_t *iop) {
+    if (iop->pic_bypass && iop->periph_int)
+        iop->stat_ctl |= iopBypassIntReqBit;
+    else
+        iop->stat_ctl &= (uint8_t)~iopBypassIntReqBit;
     bool active = (iop->stat_ctl & (iopInt0ActiveBit | iopInt1ActiveBit | iopBypassIntReqBit)) != 0;
     if (active == iop->host_irq)
         return;
@@ -46,6 +53,18 @@ static void iop_update_host_irq(iop_t *iop) {
 
 static bool irq_level(void *drv) {
     return ((iop_t *)drv)->host_irq;
+}
+
+void iop_set_peripheral_irq(iop_t *iop, bool active) {
+    if (!iop)
+        return;
+    iop->periph_int = active;
+    iop_update_host_irq(iop);
+}
+
+void iop_set_bypass(iop_t *iop, bool on) {
+    iop->pic_bypass = on;
+    iop_update_host_irq(iop); // PINT follows the mode
 }
 
 void iop_raise_int0(iop_t *iop) {
@@ -152,9 +171,10 @@ static void iop_verify_firmware(iop_t *iop) {
 // ============================================================================
 //  Bypass-mode passthrough
 //
-// When the host has set the bypass-mode bit (which on real silicon would
-// suspend the 65C02 and route the +$20..+$3F window to the front-side
-// device), we forward reads/writes to the device's memory_interface_t.
+// While the PIC's BYPASS signal is set (at reset, and whenever the IOP's
+// firmware sets it) the +$20..+$3F window reaches the front-side device, and
+// we forward reads and writes to its register port.  Otherwise only the IOP
+// may drive the device: the host reads open bus and its writes go nowhere.
 // ============================================================================
 
 // The front-side chip's register in bypass mode, from the PIC's register
@@ -170,14 +190,14 @@ static int bypass_reg(const iop_t *iop, unsigned reg) {
 
 static uint8_t iop_bypass_read(iop_t *iop, unsigned sel, bool peek) {
     int reg = bypass_reg(iop, sel);
-    if (reg < 0 || !iop->bypass_port || !iop->bypass_device)
+    if (reg < 0 || !iop->pic_bypass || !iop->bypass_port || !iop->bypass_device)
         return 0xff;
     return iop->bypass_port->read(iop->bypass_device, (unsigned)reg, peek);
 }
 
 static void iop_bypass_write(iop_t *iop, unsigned sel, uint8_t value) {
     int reg = bypass_reg(iop, sel);
-    if (reg >= 0 && iop->bypass_port && iop->bypass_device)
+    if (reg >= 0 && iop->pic_bypass && iop->bypass_port && iop->bypass_device)
         iop->bypass_port->write(iop->bypass_device, (unsigned)reg, value);
 }
 
@@ -225,13 +245,11 @@ static uint8_t iop_reg_read(iop_t *iop, unsigned reg, bool peek) {
     case IOP_REG_ADDR_LO:
         return (uint8_t)iop->ram_addr;
     case IOP_REG_STATUS:
-        // iopSCCWrReq (bit 7) is a read-only live signal reflecting the
-        // front-side device's /REQ line.  It reads as 1 (inactive) when
-        // no SCC TX/RX request is pending, which is the steady state
-        // outside an active bypass transaction.  IOPMgr's status reads
-        // depend on this bit being 1 in the absence of front-side
-        // activity, so we OR it in unconditionally.
-        return (uint8_t)(iop->stat_ctl | iopSCCWrReqBit);
+        // D0 is the PIC's BYPASS signal, read-only.  D7, /REQ, is the
+        // front-side device's DMA request in bypass mode: SCC W/REQ is not
+        // modelled, so the PIC reports /REQ inactive (1).
+        return (uint8_t)((iop->stat_ctl & ~iopInBypassModeBit) | (iop->pic_bypass ? iopInBypassModeBit : 0) |
+                         iopSCCWrReqBit);
     case IOP_REG_RAM_DATA: {
         uint8_t value = iop->ram[iop->ram_addr];
         if ((iop->stat_ctl & iopIncEnableBit) && !peek)
@@ -260,11 +278,12 @@ static void iop_write_stat_ctl(iop_t *iop, uint8_t value) {
 
     // 1. Layer the write through the W1C semantics for INT0/INT1 first:
     //    preserve pending bits but clear any that were set in `value`.
-    uint8_t pending = iop->stat_ctl & (iopInt0ActiveBit | iopInt1ActiveBit | iopBypassIntReqBit);
+    uint8_t pending = iop->stat_ctl & (iopInt0ActiveBit | iopInt1ActiveBit);
     pending &= (uint8_t) ~(value & (iopInt0ActiveBit | iopInt1ActiveBit));
 
-    // 2. Compose: store iopInBypassMode/iopIncEnable/iopRun + carry pending.
-    iop->stat_ctl = (uint8_t)((value & (iopInBypassModeBit | iopIncEnableBit | iopRunBit)) | pending);
+    // 2. Compose: store iopIncEnable/iopRun + carry pending.  D0 (BYPASS)
+    //    is the PIC's and D6 (PINT) a live input: a host write sets neither.
+    iop->stat_ctl = (uint8_t)((value & (iopIncEnableBit | iopRunBit)) | pending);
 
     // 3. RUN-bit 0→1 transition: the host has just released the 65C02
     //    from reset.  Seed the canonical mailbox state, verify firmware
@@ -276,9 +295,10 @@ static void iop_write_stat_ctl(iop_t *iop, uint8_t value) {
             iop->behavior->on_run_start(iop);
     }
 
-    // 4. RUN cleared: host-side interrupt bits go away.
+    // 4. RUN cleared: the 65C02's interrupt bits go away (PINT is
+    //    recomputed from its input by iop_update_host_irq).
     if ((iop->stat_ctl & iopRunBit) == 0)
-        iop->stat_ctl &= (uint8_t) ~(iopInt0ActiveBit | iopInt1ActiveBit | iopBypassIntReqBit);
+        iop->stat_ctl &= (uint8_t) ~(iopInt0ActiveBit | iopInt1ActiveBit);
 
     // The host acknowledged an interrupt the IOP raised.
     uint8_t acked = (uint8_t)(old & value & (iopInt0ActiveBit | iopInt1ActiveBit));
@@ -371,6 +391,7 @@ iop_t *iop_init(iop_kind_t kind, struct scheduler *scheduler) {
     iop->scheduler = scheduler;
     iop->behavior = (kind == SccIopNum) ? &iop_scc_behavior : &iop_swim_behavior;
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0)
+    iop->pic_bypass = true; // after reset the host owns the front-side chip
     iop_init_mailbox(iop);
 
     // Register periodic-event types with the scheduler so checkpoint
@@ -395,12 +416,10 @@ void iop_reset(iop_t *iop) {
         return;
     if (iop->behavior->cancel_events)
         iop->behavior->cancel_events(iop);
-    bool was_irq = iop->host_irq;
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0), as at power-on
     iop->ram_addr = 0;
-    iop->host_irq = false;
-    if (was_irq)
-        line_notify(&iop->irq);
+    iop->pic_bypass = true; // after reset the host owns the front-side chip
+    iop_update_host_irq(iop); // the 65C02's interrupts drop; PINT follows its input
 }
 
 // See iop.h.  The prefix before `behavior` is the PIC's own state.
@@ -410,11 +429,14 @@ void iop_power_on(iop_t *iop) {
     if (iop->behavior->cancel_events)
         iop->behavior->cancel_events(iop);
     bool was_irq = iop->host_irq;
+    bool periph_int = iop->periph_int; // the front-side chip's line is its own
     memset(iop, 0, offsetof(iop_t, behavior));
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0), as iop_init
+    iop->pic_bypass = true; // after reset the host owns the front-side chip
+    iop->periph_int = periph_int;
+    iop->host_irq = was_irq; // the line as it stands, so a change is heard
     iop_init_mailbox(iop);
-    if (was_irq)
-        line_notify(&iop->irq); // the host interrupt line drops with it
+    iop_update_host_irq(iop);
 }
 
 void iop_delete(iop_t *iop) {
