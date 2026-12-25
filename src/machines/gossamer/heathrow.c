@@ -828,6 +828,7 @@ HR_U32_ATTR(events2, hr->events[1])
 HR_U32_ATTR(levels2, hr->levels[1])
 HR_U32_ATTR(mask2, hr->mask[1])
 HR_U32_ATTR(latch2, hr->latch[1])
+HR_U32_ATTR(active2, hr_request(hr, 1))
 HR_U32_ATTR(fcr, hr->fcr)
 HR_U32_ATTR(mbcr, hr->mbcr)
 
@@ -859,11 +860,13 @@ static const member_t hr_members[] = {
     HR_RO_ATTR(levels2, "Bank 2 live source picture", VFLAG_HEX | VFLAG_VOLATILE),
     HR_RO_ATTR(mask2, "Bank 2 per-source enables", VFLAG_HEX),
     HR_RO_ATTR(latch2, "Bank 2 mode-1 output latch", VFLAG_HEX | VFLAG_VOLATILE),
+    HR_RO_ATTR(active2, "Bank 2 sources requesting the CPU line (pending/enabled/active cover bank 1; ipl both)",
+               VFLAG_HEX | VFLAG_VOLATILE),
     HR_RO_ATTR(fcr, "Feature Control Register (+$38)", VFLAG_HEX),
     HR_RO_ATTR(mbcr, "Media-bay control / ID register (+$34)", VFLAG_HEX),
     {.kind = MK_ATTR,
                                                                                        .name = "clear_mode",
-                                                                                       .doc = "Bank 1: 0 = power-on ((events|levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
+                                                                                       .doc = "Bank 1: 0 = power-on ((events | level-type levels) & mask); 1 = NanoKernel acknowledge (latch & mask)",
                                                                                        .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                                              },
 };
 
