@@ -616,11 +616,11 @@ core and the PSC. What is established:
   the high half so frames land in ascending order in memory. Nothing in the shipped software ever
   sets BSWP [3].
 - How the status bytes reach **offset zero** of the driver's receive buffer, when the MACE emits
-  status *after* data. The AV driver's source [5] pins everything software can observe, and it is
+  status *after* data. The AV driver pins everything software can observe, and it is
   consistent only with a receive engine that skips the first 16-byte granule of each buffer,
   streams frame data from offset $10 until EOF, performs the four FIFO-direct status reads and
   back-fills the first granule, consuming one buffer per frame (§4.5): the buffer template is
-  status (8), fill (8, "PSC DMAs quad-lw chunks"), packet, 2048-aligned; the driver reads the
+  status (8), fill (8, so that the packet starts on a 16-byte DMA granule), packet, 2048-aligned; the driver reads the
   status block only after the channel has interrupted for the frame, and at no other time; and
   nothing in the driver ever reads a partly filled buffer. *How* the PSC sequences the two
   writes — buffering the first granule, or a second write pass — is invisible to software and
@@ -754,7 +754,7 @@ read as four words whose low halves are RFS0-RFS3, then the frame length is take
 assembled RCVCNT, and packets with any of OFLO/CLSN/FRAM/FCS set are dropped before protocol
 dispatch [3].
 
-The driver source [5] also settles the channel protocol around the chain:
+The AV driver also settles the channel protocol around the chain:
 
 - **Every frame interrupts.** The channel sets the set's IF per buffer filled, not only at
   terminal count. The completion handler clears IF *and IE* on a set whose chain is not full
@@ -941,7 +941,7 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    the MACE core and PSC channels 1 and 2 inside Curio, whether the embedded core exposes the TC
    (2 vs 3 SCLK cycle) and SCLK choices of the discrete part, and what logic — if any — a driver
    could use to reconfigure them. Only the externally observable behaviour is established (§3.8).
-2. **The receive-status back-fill.** What software sees is settled by the driver source (§3.8,
+2. **The receive-status back-fill.** What software sees is settled by the AV driver (§3.8,
    §4.5): status at offset 0, frame at $10, both in memory when the frame's interrupt is raised,
    one buffer and one IF per frame. The mechanism inside the PSC — first-granule buffering, a
    separate write pass, or a Curio-side modification of the core — is not observable from
@@ -1037,12 +1037,3 @@ confirms the duplication is a PSC-channel behaviour, not a property of the MACE 
    the 80-byte loopback self-test frame; promiscuous mode compiled out; and the packed four-byte
    receive status longword of the AMIC ring, contrasted with the AV chain buffers'
    word-duplicated status.
-5. Apple Computer, Inc., SuperMario Macintosh ROM project source snapshot, internal, dated 1994-02-09 — <!-- lint-allow: SuperMario -->
-   the AV Ethernet driver, `DeclData/DeclNet/Mace/`: `Mace.a` (`RecvBuff` — `MaceStat DS.b 8`, `DS.b 8 ; fill,
-   PSC DMAs quad-lw chunks`, `Packet`, `ALIGN 2048`; `InitRecv` writing the chain's Limit into Cnt with
-   `SENSE|IE|ENABLED` and never DIR; `PrimeRecv`/`PrimeXmitRS`; `PSCInterrupt`'s per-set IF/IE handling and its
-   chain-full test `Cnt == 0`; `MaceRecv`'s `In = Limit - Cnt` and the IE re-enable at its exit; `GetPkt`'s
-   status decode; `RecvBusErr` reading Addr as "addr that caused bus error"; `MaceInterrupt`), `MaceEnet.a` (the
-   open: `'ecfg'` by machine type, the address-PROM XOR check, the three loopback tests) and
-   `DeclData/DeclNet/Loopback.c` (`LOOPBACKTEST`: EAttachPH `$809B`, the self-addressed frame, the 3-second
-   poll); `Internal/Asm/PSCEqu.a` (channel register sets and CmdStat bits).

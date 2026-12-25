@@ -33,14 +33,14 @@ The architecture's own summary of itself, from that standard [1] §15.2 p. 171:
 
 | Machine | Apple codename | DMA engine | Channels | Notes |
 |---|---|---|---|---|
-| Power Macintosh 7200 | Catalyst | Grand Central (Apple 343S1125) | 10 populated | no MESH cell, so channel 10 is unused; the 53C94 is the machine's only SCSI controller [6] |
+| Power Macintosh 7200 | Catalyst | Grand Central (Apple 343S1125) | 10 populated | no MESH cell, so channel 10 is unused; the 53C94 is the machine's only SCSI controller [5] |
 | Power Macintosh 7500 | TNT | Grand Central | 11 | plus two channels in the Plan B IC for video input [2] p. 21 |
 | Power Macintosh 8500 | TNT | Grand Central | 11 | plus Plan B's two video-input channels [2] p. 21 |
 | Power Macintosh 9500 | TNT | Grand Central | 11 | [3] p. 11 |
 
-Grand Central is "a custom IC that provides core I/O services" [2] p. 33 hanging off the first Bandit PCI bridge, decoding a 128 KB window at the base of that bridge's PCI I/O space; its eleven channel register blocks occupy the block at offset +$8000 within that window (§2.1). The Open Firmware device tree publishes the chip as the node `gc` with `device_type "dbdma"` and `model "AAPL,343S1125"` [6]. On the 7500 and 8500 a second, smaller DBDMA engine lives in the **Plan B** IC (Apple 343S1138, tree node `planb`, `device_type "video-in"`): "The Plan B IC provides two DBDMA channels for the 7196 DESC IC: a DBDMA write channel and a DBDMA read channel. The DBDMA write channel takes data from the pixel FIFO buffer in the 7196 IC, attaches an appropriate DMA address, and performs a PCI write operation. The DBDMA read channel reads the 1-bit-per-pixel clip mask from main memory" [2] p. 21. Apple used the one architecture everywhere; Plan B's channels follow the same conventions as Grand Central's (§4.6.7).
+Grand Central is "a custom IC that provides core I/O services" [2] p. 33 hanging off the first Bandit PCI bridge, decoding a 128 KB window at the base of that bridge's PCI I/O space; its eleven channel register blocks occupy the block at offset +$8000 within that window (§2.1). The Open Firmware device tree publishes the chip as the node `gc` with `device_type "dbdma"` and `model "AAPL,343S1125"` [5]. On the 7500 and 8500 a second, smaller DBDMA engine lives in the **Plan B** IC (Apple 343S1138, tree node `planb`, `device_type "video-in"`): "The Plan B IC provides two DBDMA channels for the 7196 DESC IC: a DBDMA write channel and a DBDMA read channel. The DBDMA write channel takes data from the pixel FIFO buffer in the 7196 IC, attaches an appropriate DMA address, and performs a PCI write operation. The DBDMA read channel reads the 1-bit-per-pixel clip mask from main memory" [2] p. 21. Apple used the one architecture everywhere; Plan B's channels follow the same conventions as Grand Central's (§4.6.7).
 
-The architecture outlives this family: the CHRP I/O Device Reference (1996) mandates the identical channel model for CHRP's Apple legacy devices [1] Chapter 15, and points to the book *Macintosh Technology in the Common Hardware Reference Platform* for "a more extensive DBDMA architecture" [1] §15.1 p. 171, [10].
+The architecture outlives this family: the CHRP I/O Device Reference (1996) mandates the identical channel model for CHRP's Apple legacy devices [1] Chapter 15, and points to the book *Macintosh Technology in the Common Hardware Reference Platform* for "a more extensive DBDMA architecture" [1] §15.1 p. 171, [9].
 
 ### 1.3 Division of labor: engine and device cell
 
@@ -48,7 +48,7 @@ The standard is explicit that a DBDMA controller has "two distinct sets of regis
 
 ### 1.4 The eleven channels and their addresses
 
-Each channel occupies a 256-byte-aligned block; on the TNT machines the channel blocks are 256 bytes apart at Grand Central + $8000 + n × $100. Channel number and Grand Central interrupt number coincide — the identity is published by the firmware itself: the `mesh` node declares its DMA register at offset $8A00 and its `AAPL,interrupts` property contains 10, and every other channel's address comes from its own node's `reg` property [6]. The full assignment, from the firmware tree and the shipped interrupt classification [6]:
+Each channel occupies a 256-byte-aligned block; on the TNT machines the channel blocks are 256 bytes apart at Grand Central + $8000 + n × $100. Channel number and Grand Central interrupt number coincide — the identity is published by the firmware itself: the `mesh` node declares its DMA register at offset $8A00 and its `AAPL,interrupts` property contains 10, and every other channel's address comes from its own node's `reg` property [5]. The full assignment, from the firmware tree and the shipped interrupt classification [5]:
 
 | Ch | Address | Device cell | Direction | Device's own interrupt | 68k IPL |
 |---|---|---|---|---|---|
@@ -64,7 +64,7 @@ Each channel occupies a 256-byte-aligned block; on the TNT machines the channel 
 | 9 | $F3008900 | AWACS audio | input | 17 | 4 (DMA), 2 (chip) |
 | 10 | $F3008A00 | MESH internal SCSI (bus interface via Grand Central) | data in/out | 13 | 4 (DMA), 2 (chip) |
 
-The machine's NanoKernel classifies every Grand Central interrupt number 0 through 10 — all eleven channels — into emulated 68k interrupt priority level 4, alongside both ESCC channels (15, 16); the kernel's own annotation reads "all DMA IRQs will get the priority level 4" [6]. A device whose DMA is running therefore raises two independently maskable interrupts: its chip number and its channel number (§3.8).
+The machine's NanoKernel classifies every Grand Central interrupt number 0 through 10 — all eleven channels — into emulated 68k interrupt priority level 4, alongside both ESCC channels (15, 16); the kernel's own annotation reads "all DMA IRQs will get the priority level 4" [5]. A device whose DMA is running therefore raises two independently maskable interrupts: its chip number and its channel number (§3.8).
 
 The full-duplex pairing is the architecture's "logically distinct channels" rule made concrete: Ethernet gets one transmit and one receive channel, each ESCC channel gets one of each, audio gets output and input. Half-duplex devices — both SCSI cells, the floppy — get one channel each [1] §15.5.1 p. 179.
 
@@ -78,24 +78,24 @@ Grand Central "is connected to the PCI bus and uses the 33 MHz PCI bus clock" [2
 
 ### 2.1 The channel register block
 
-Every channel presents the same register block, summarized here from the CHRP channel-register table [1] Table 321 p. 173 and the firmware-observed layout [6]. All registers are 32-bit and **little-endian** (§3.9). The offset appears literally in the command's address field when a register is accessed indirectly (`Command.key = KEY_REGS`); accessed directly by the host, the address is the system-defined channel base plus the offset [1] §15.4.1 p. 173.
+Every channel presents the same register block, summarized here from the CHRP channel-register table [1] Table 321 p. 173 and the firmware-observed layout [5]. All registers are 32-bit and **little-endian** (§3.9). The offset appears literally in the command's address field when a register is accessed indirectly (`Command.key = KEY_REGS`); accessed directly by the host, the address is the system-defined channel base plus the offset [1] §15.4.1 p. 173.
 
 | Offset | Register | Required/optional | Function |
 |---|---|---|---|
 | +$00 | ChannelControl | required | write port for the bits presented in ChannelStatus |
 | +$04 | ChannelStatus | required | observe the channel; writes ignored |
-| +$08 | reserved (CommandPtrHi in Apple's header [5]) | — | 64-bit addressing; unused on a 32-bit-physical machine |
+| +$08 | reserved (CommandPtrHi, implementation-optional) | — | 64-bit addressing; unused on a 32-bit-physical machine |
 | +$0C | CommandPtrLo | required | physical address of the next descriptor |
 | +$10 | InterruptSelect | optional [1]; not attested on Grand Central (§6.1) | interrupt condition select |
 | +$14 | BranchSelect | optional [1]; not attested on Grand Central | branch condition select |
 | +$18 | WaitSelect | optional [1]; not attested on Grand Central | wait condition select |
 | +$1C and above | optional extended registers (§2.7) | — | no shipped software touches them |
 
-Apple's own interface header lays the block out to a full 256 bytes — the required registers, then `dataPtrHi/Lo`, `byteCount`, `data2PtrHi/Lo`, `transferModes` and `addressHi` at +$10 through +$2C, everything beyond +$30 unimplemented, padding the block to 256 bytes [5]. All of those extended registers are marked implementation-optional, and none of them appears in the CHRP channel set; whether Grand Central decodes anything above +$18 is unattested (§6.2). The shipped software contract uses only +$00, +$04 and +$0C: the ROM's own SWIM III driver carries exactly $F3008100, $F3008104 and $F300810C in its literal pool — the channel's ChannelControl, ChannelStatus and CommandPtrLo [6].
+An earlier revision of the architecture lays the block out to a full 256 bytes — the required registers, then `dataPtrHi/Lo`, `byteCount`, `data2PtrHi/Lo`, `transferModes` and `addressHi` at +$10 through +$2C, everything beyond +$30 unimplemented, padding the block to 256 bytes. All of those extended registers are marked implementation-optional, and none of them appears in the CHRP channel set; whether Grand Central decodes anything above +$18 is unattested (§6.2). The shipped software contract uses only +$00, +$04 and +$0C: the ROM's own SWIM III driver carries exactly $F3008100, $F3008104 and $F300810C in its literal pool — the channel's ChannelControl, ChannelStatus and CommandPtrLo [5].
 
 ### 2.2 ChannelControl (+$00)
 
-ChannelControl is "the writing port for bits that are presented in the ChannelStatus register" [1] Table 324 p. 174. A write is a **mask/value pair** in one 32-bit word: bits 31–16 are the mask, bits 15–0 the value, and "bits in the lower half of the ChannelControl register are written only if the corresponding bits in ChannelControl.mask are set" [1] Table 324 p. 174. Bits not selected by the mask are untouched. This is why every driver on the platform writes paired constants — set run is $80008000, clear run is $80000000 — and Apple's header defines the full set [5]:
+ChannelControl is "the writing port for bits that are presented in the ChannelStatus register" [1] Table 324 p. 174. A write is a **mask/value pair** in one 32-bit word: bits 31–16 are the mask, bits 15–0 the value, and "bits in the lower half of the ChannelControl register are written only if the corresponding bits in ChannelControl.mask are set" [1] Table 324 p. 174. Bits not selected by the mask are untouched. This is why every driver on the platform writes paired constants — set run is $80008000, clear run is $80000000 — and the full set is:
 
 ```
 kdbdmaSetRun     $80008000     kdbdmaClrRun     $80000000
@@ -149,7 +149,7 @@ The address of the next command entry to be fetched. "Since all channel commands
 
 ### 2.5 Reserved +$08 (CommandPtrHi)
 
-Reserved in the shipping architecture [1] Table 321 p. 173. Apple's interface header names it `commandPtrHi` and marks it implementation-optional [5] — the upper half of a 64-bit command-list address, meaningless on machines with 32-bit physical addressing. No software in any observed corpus reads or writes it; whether Grand Central decodes it is unattested.
+Reserved in the shipping architecture [1] Table 321 p. 173. Its name is `commandPtrHi`, and it is implementation-optional — the upper half of a 64-bit command-list address, meaningless on machines with 32-bit physical addressing. No software in any observed corpus reads or writes it; whether Grand Central decodes it is unattested.
 
 ### 2.6 InterruptSelect (+$10), BranchSelect (+$14), WaitSelect (+$18)
 
@@ -165,7 +165,7 @@ The ESCC chapters of the CHRP standard document a real implementation narrowing 
 
 ### 2.7 The optional extended region (+$1C and above)
 
-Apple's header extends the block with optional registers that the CHRP channel set does not carry: `dataPtrHi/Lo` (+$10/+$14), `byteCount` (+$18), a reserved +$1C, `data2PtrHi/Lo` (+$20/+$24) — the second address for the two-address transfers the key field selects (§3.3) — `transferModes` (+$28) and `addressHi` (+$2C), then unimplemented space to +$7F and undefined padding to the 256-byte boundary [5]. The driver corpora name +$10..+$1C differently (`intr_sel`, `br_sel`, `wait_sel`, `xfer_mode`) [7], consistent with the shipping layout of the select registers at +$10/+$14/+$18. Nothing beyond +$18 is attested on Grand Central: no shipped software reads or writes any of it, and a driver that assumed a live `byteCount` or `data2Ptr` on these machines would be writing to undecoded space (§6.2).
+The earlier architecture revision extends the block with optional registers that the CHRP channel set does not carry: `dataPtrHi/Lo` (+$10/+$14), `byteCount` (+$18), a reserved +$1C, `data2PtrHi/Lo` (+$20/+$24) — the second address for the two-address transfers the key field selects (§3.3) — `transferModes` (+$28) and `addressHi` (+$2C), then unimplemented space to +$7F and undefined padding to the 256-byte boundary. The driver corpora name +$10..+$1C differently (`intr_sel`, `br_sel`, `wait_sel`, `xfer_mode`) [6], consistent with the shipping layout of the select registers at +$10/+$14/+$18. Nothing beyond +$18 is attested on Grand Central: no shipped software reads or writes any of it, and a driver that assumed a live `byteCount` or `data2Ptr` on these machines would be writing to undecoded space (§6.2).
 
 ### 2.8 Reset state
 
@@ -177,7 +177,7 @@ The only architected initial value is ChannelStatus = $00000000 [1] Table 322 p.
 
 ### 3.1 The command descriptor
 
-A channel program is an array of **command descriptors** in initiator-resident memory — "structured as linked arrays", allocated and filled by software before ownership passes to the engine [1] §15.1 p. 171. Each descriptor is **16 bytes, 16-byte aligned, little-endian** [1] §15.2 p. 171, requirement 15-2 p. 173, [5]:
+A channel program is an array of **command descriptors** in initiator-resident memory — "structured as linked arrays", allocated and filled by software before ownership passes to the engine [1] §15.1 p. 171. Each descriptor is **16 bytes, 16-byte aligned, little-endian** [1] §15.2 p. 171, requirement 15-2 p. 173:
 
 | Offset | Word | Field |
 |---|---|---|
@@ -186,7 +186,7 @@ A channel program is an array of **command descriptors** in initiator-resident m
 | +$08 | Word 1 | cmdDep — command-dependent (branch target, immediate data) |
 | +$0C | Word 0 | result: xferStatus (bits 31–16), resCount (bits 15–0) |
 
-Software publishes a descriptor **operation-word-last**. Apple's own descriptor-building macros write the result, cmdDep and address words first and the operation word last, with a NOP between the stores — the operation word is the commit point, the only write that makes the descriptor live [5]. A channel that latched a descriptor on any other field would race with a correct driver; conversely, a driver that published the operation word before the payload words would let the engine fetch a half-built command.
+Software publishes a descriptor **operation-word-last**. Software writes the result, cmdDep and address words first and the operation word last, with a NOP between the stores — the operation word is the commit point, the only write that makes the descriptor live. A channel that latched a descriptor on any other field would race with a correct driver; conversely, a driver that published the operation word before the payload words would let the engine fetch a half-built command.
 
 ### 3.2 The command word
 
@@ -278,7 +278,7 @@ On completion the engine writes the descriptor's **result word**: the low 16 bit
 
 Software therefore builds each descriptor with the active bit of the (cleared) result word at zero and polls or interrupts on its reappearance — the done-flag idiom every driver on the platform uses. The flush path gives partial status mid-command: a forced or device-initiated flush updates xferStatus and resCount for the bytes actually moved, with "1 in the flush bit of the xferStatus field" marking the update partial [1] §15.4.3 p. 174. Devices may provide intermediate status autonomously by setting the flush bit themselves — useful "in cases such as terminal input, where the host needs to respond quickly to input data but would like to avoid interrupts on every byte"; the capability is optional and the trigger conditions device-dependent [1] p. 187.
 
-The residual count is how short transfers are detected: both SCSI cells end a data phase early when the target disconnects, and the driver learns the true length from resCount [7], [8], [9] (§4.6).
+The residual count is how short transfers are detected: both SCSI cells end a data phase early when the target disconnects, and the driver learns the true length from resCount [6], [7], [8] (§4.6).
 
 ### 3.6 Conditional actions
 
@@ -295,9 +295,9 @@ If a hardwired interrupt signal is implemented, dead generates an unconditional 
 
 ### 3.8 Interrupts
 
-The architecture's interrupt budget is one per I/O operation, raised per-command by the `i` field against the InterruptSelect condition [1] §§15.2, 15.7.1 pp. 171, 184–185. The CHRP requirement for PCI devices is a single system interrupt each, "shared with the other interrupt requirements of the device as described in the device chapters" [1] requirement 15-3 p. 191; the CHRP MESH device, for instance, wire-ORs its chip interrupt and its DBDMA interrupt into one line [1] requirement 12-4 p. 148. The TNT machines do it differently and more finely: Grand Central collects each channel as its own interrupt **number**, identical to the channel number (§1.4), alongside a separate interrupt number for each device cell — the firmware tree publishes both per device, so MESH's node carries `AAPL,interrupts` {13, 10} [6]. Every source is independently maskable in Grand Central's interrupt block at +$20..+$2C of the chip (see [grand-central.md](grand-central.md)).
+The architecture's interrupt budget is one per I/O operation, raised per-command by the `i` field against the InterruptSelect condition [1] §§15.2, 15.7.1 pp. 171, 184–185. The CHRP requirement for PCI devices is a single system interrupt each, "shared with the other interrupt requirements of the device as described in the device chapters" [1] requirement 15-3 p. 191; the CHRP MESH device, for instance, wire-ORs its chip interrupt and its DBDMA interrupt into one line [1] requirement 12-4 p. 148. The TNT machines do it differently and more finely: Grand Central collects each channel as its own interrupt **number**, identical to the channel number (§1.4), alongside a separate interrupt number for each device cell — the firmware tree publishes both per device, so MESH's node carries `AAPL,interrupts` {13, 10} [5]. Every source is independently maskable in Grand Central's interrupt block at +$20..+$2C of the chip (see [grand-central.md](grand-central.md)).
 
-Observed on the shipped machines [6]:
+Observed on the shipped machines [5]:
 
 - All eleven channel interrupts classify into emulated 68k interrupt level 4, the same level as the ESCC channels; the devices' own chip interrupts classify lower (levels 2 or 3). A DMA completion therefore preempts device-housekeeping work but not the serial data path.
 - A channel completion behaves as a **level**, held until acknowledged — not a one-shot edge. Mac OS 8.1's Sound Manager enables mask bit 8 (audio-out DMA), starts a two-buffer ring with an interrupt on each buffer, and acknowledges by writing bit 8 to Grand Central's InterruptClear both before starting the channel and again from its completion handler — an acknowledge of a standing request. MkLinux instead reads the interrupt block's Events register and writes the same bits back to Clear, which also drops the level.
@@ -307,9 +307,9 @@ The architecture also defines an **optional event channel** — a shared channel
 
 ### 3.9 Endianness, coherency and memory placement
 
-DBDMA on these machines is **little-endian without exception**: "Since the devices defined herein that use DBDMA are PCI devices, only little endian addressing for DBDMA is supported... For such quadlets, the data byte with the smallest address is the least significant byte" [1] §15.3 p. 172. The 7500/8500 platform straddles two conventions — processor-bus big-endian, PCI little-endian, with the Bandit bridge performing byte swapping between them [2] p. 18 — and Grand Central sits on the PCI side: every 32-bit register and every in-memory descriptor field is little-endian, so PowerPC software reaches the whole channel file with `lwbrx`/`stwbrx` [6]. The standard's requirement 15-1 also binds all reserved fields: zero on write, ignored on read, "whether the reserved field is accessed by the DBDMA hardware or by device driver software" [1] p. 173.
+DBDMA on these machines is **little-endian without exception**: "Since the devices defined herein that use DBDMA are PCI devices, only little endian addressing for DBDMA is supported... For such quadlets, the data byte with the smallest address is the least significant byte" [1] §15.3 p. 172. The 7500/8500 platform straddles two conventions — processor-bus big-endian, PCI little-endian, with the Bandit bridge performing byte swapping between them [2] p. 18 — and Grand Central sits on the PCI side: every 32-bit register and every in-memory descriptor field is little-endian, so PowerPC software reaches the whole channel file with `lwbrx`/`stwbrx` [5]. The standard's requirement 15-1 also binds all reserved fields: zero on write, ignored on read, "whether the reserved field is accessed by the DBDMA hardware or by device driver software" [1] p. 173.
 
-Descriptor and status traffic is coherent with the processor caches on this platform: the first Bandit bridge's coherency mode bit (PCI configuration offset $50, bit $40) is set by every observed system start, making DBDMA descriptor writes, data transfers and result write-backs visible to the CPU without an explicit cache flush [8], [9]. That is load-bearing for the done-flag idiom of §3.5 — software polls a descriptor field the engine just wrote and expects to see it.
+Descriptor and status traffic is coherent with the processor caches on this platform: the first Bandit bridge's coherency mode bit (PCI configuration offset $50, bit $40) is set by every observed system start, making DBDMA descriptor writes, data transfers and result write-backs visible to the CPU without an explicit cache flush [7], [8]. That is load-bearing for the done-flag idiom of §3.5 — software polls a descriptor field the engine just wrote and expects to see it.
 
 Descriptor fetches and data transfers go through the machine's **full physical map**, not a RAM-only path: the firmware's own audio program keeps both its descriptors and its sample data in read-only memory (§4.7), which the engine reads like any other physical address.
 
@@ -319,7 +319,7 @@ Descriptor fetches and data transfers go through the machine's **full physical m
 
 ### 4.1 Enumeration: the device tree, not a PCI probe
 
-Grand Central is not enumerated through PCI configuration space. The ROM discloses no PCI vendor/device ID pair for the chip — the firmware image carries $0001106B (Bandit) and $0003106B (Chaos) but no Grand Central header — and every system, from Open Firmware to Mac OS to Linux and NetBSD, attaches the device from its Open Firmware node, `gc` with `device_type "dbdma"` [6], [7], [8], [9]. Each device node under `gc` publishes its channel address in its `reg` property — offsets relative to the Grand Central base $F3000000 — and its interrupt numbers in `AAPL,interrupts` [6]:
+Grand Central is not enumerated through PCI configuration space. The ROM discloses no PCI vendor/device ID pair for the chip — the firmware image carries $0001106B (Bandit) and $0003106B (Chaos) but no Grand Central header — and every system, from Open Firmware to Mac OS to Linux and NetBSD, attaches the device from its Open Firmware node, `gc` with `device_type "dbdma"` [5], [6], [7], [8]. Each device node under `gc` publishes its channel address in its `reg` property — offsets relative to the Grand Central base $F3000000 — and its interrupt numbers in `AAPL,interrupts` [5]:
 
 | Node | I/O reg | Channel reg entries | AAPL,interrupts |
 |---|---|---|---|
@@ -331,29 +331,29 @@ Grand Central is not enumerated through PCI configuration space. The ROM disclos
 | `swim3` | $15000 | $8100 | 19 |
 | `mesh` | $18000 | $8A00 | 13, 10 |
 
-The firmware's own construction code emits the entries with named constants — `c94-iooffset` ($10000) and `c94-dmaoffset` ($8000) for the external SCSI cell [6]. A device with a channel therefore shows *two or three* reg entries: its device-register aperture plus one per channel. Note the 53C94's channel entry is published with size $200, twice the 256-byte channel block — whether the second half decodes anything is unattested (§6.7). The 7200's tree omits the `mesh` node entirely (the machine has no MESH cell) [6].
+The firmware's own construction code emits the entries with named constants — `c94-iooffset` ($10000) and `c94-dmaoffset` ($8000) for the external SCSI cell [5]. A device with a channel therefore shows *two or three* reg entries: its device-register aperture plus one per channel. Note the 53C94's channel entry is published with size $200, twice the 256-byte channel block — whether the second half decodes anything is unattested (§6.7). The 7200's tree omits the `mesh` node entirely (the machine has no MESH cell) [5].
 
 ### 4.2 Bring-up
 
-The boot sequence that touches the channels, in order [6], [8]:
+The boot sequence that touches the channels, in order [5], [7]:
 
 1. The first Bandit bridge is configured, including the coherency bit (§3.9).
 2. Grand Central's base address register is programmed so its window lands at $F3000000.
-3. The interrupt block is initialized — mask cleared, a $FFFFFFFF write to InterruptClear flushing stale events, mask cleared again (MkLinux's init is the reference spelling of this) [8].
+3. The interrupt block is initialized — mask cleared, a $FFFFFFFF write to InterruptClear flushing stale events, mask cleared again (MkLinux's init is the reference spelling of this) [7].
 4. **Every channel is reset** with the clear-all mask/value write and polled until run drops:
    ```
    ChannelControl = (ACTIVE|DEAD|WAKE|FLUSH|PAUSE|RUN) << 16
    while (ChannelStatus & RUN) ;
    ```
-   This is the canonical reset sequence of the driver corpora [7], exercised by the firmware on the audio channel before it plays the boot beep [6].
+   This is the canonical reset sequence of the driver corpora [6], exercised by the firmware on the audio channel before it plays the boot beep [5].
 5. Devices are probed in device-tree order; each receives its `reg` and `AAPL,interrupts`.
 6. The interrupt mask is set per enabled device.
 
-Nothing else in bring-up programs a channel: no select register, no extended register, is written by any observed system start [6], [7], [8], [9].
+Nothing else in bring-up programs a channel: no select register, no extended register, is written by any observed system start [5], [6], [7], [8].
 
 ### 4.3 Start, stop and reset
 
-The three canonical sequences, as every driver in the corpora writes them [7]:
+The three canonical sequences, as every driver in the corpora writes them [6]:
 
 **Start a program:**
 ```
@@ -376,11 +376,11 @@ while (ChannelStatus & RUN) ;
 ```
 Clearing run is also the defined exit from dead (§3.7).
 
-Drivers also read CommandPtrLo on a stopped channel to find where the program halted [7] — and after a STOP it reads as the STOP descriptor's own address, because STOP does not advance the pointer (§3.3).
+Drivers also read CommandPtrLo on a stopped channel to find where the program halted [6] — and after a STOP it reads as the STOP descriptor's own address, because STOP does not advance the pointer (§3.3).
 
 ### 4.4 Building a program
 
-The per-descriptor contract, assembled from the standard and Apple's macros [1], [5]:
+The per-descriptor contract, assembled from the standard and the commit rule of §3.1 [1]:
 
 1. Allocate the array 16-byte aligned; every pointer field is 16-byte aligned with its low bits written zero (requirement 15-2).
 2. Write the result word with the active bit clear — this is the done flag the engine will set (§3.5).
@@ -388,7 +388,7 @@ The per-descriptor contract, assembled from the standard and Apple's macros [1],
 4. Write the operation word last — the commit point (§3.1).
 5. Terminate the list with STOP.
 
-reqCount is 16 bits, so no single data command moves more than 65 535 bytes; larger transfers chain MORE commands. The MESH driver chunks its data phases to at most $FFF0 bytes per command [7], [8], [9] — a conservative bound below the architectural maximum that also fits the cell's 16-bit transfer-count register pair.
+reqCount is 16 bits, so no single data command moves more than 65 535 bytes; larger transfers chain MORE commands. The MESH driver chunks its data phases to at most $FFF0 bytes per command [6], [7], [8] — a conservative bound below the architectural maximum that also fits the cell's 16-bit transfer-count register pair.
 
 ### 4.5 Appending commands and building rings
 
@@ -402,15 +402,15 @@ Because STOP parks the channel on the STOP descriptor itself (§3.3), the wake r
 
 ### 4.6 How each device drives its channels
 
-**53C94 external SCSI (channel 0).** The external bus's cell, in the Curio IC, at Grand Central +$10000; the tree publishes a 25 MHz `clock-frequency` for it [6]. Data phases run through channel 0 with ordinary OUTPUT/INPUT lists; the cell's non-data phases (command, status, messages) go through its own FIFO, not the DMA engine [7], [9].
+**53C94 external SCSI (channel 0).** The external bus's cell, in the Curio IC, at Grand Central +$10000; the tree publishes a 25 MHz `clock-frequency` for it [5]. Data phases run through channel 0 with ordinary OUTPUT/INPUT lists; the cell's non-data phases (command, status, messages) go through its own FIFO, not the DMA engine [6], [8].
 
-**MESH internal SCSI (channel 10).** The fastest device on the engine, at up to 10 MB/s [2] p. 19. The driver's data-phase sequence: build the descriptor list; write CommandPtrLo, then `ChannelControl = (RUN<<16)|RUN` on channel 10; write the cell's 16-bit transfer count — chunked to at most $FFF0; then issue the cell's data-phase sequence command with its DMA-mode modifier set [7], [8], [9]. Short transfers — the target disconnecting early — are detected from the descriptor's resCount write-back [7]. Initialization stops the channel *before* resetting the cell: the clear-mask write of §4.3 is the first operation of the chip's init sequence [7].
+**MESH internal SCSI (channel 10).** The fastest device on the engine, at up to 10 MB/s [2] p. 19. The driver's data-phase sequence: build the descriptor list; write CommandPtrLo, then `ChannelControl = (RUN<<16)|RUN` on channel 10; write the cell's 16-bit transfer count — chunked to at most $FFF0; then issue the cell's data-phase sequence command with its DMA-mode modifier set [6], [7], [8]. Short transfers — the target disconnecting early — are detected from the descriptor's resCount write-back [6]. Initialization stops the channel *before* resetting the cell: the clear-mask write of §4.3 is the first operation of the chip's init sequence [6].
 
-**MACE Ethernet (channels 2 and 3).** One channel per direction. Transmit is OUTPUT_MORE/OUTPUT_LAST per frame; receive is a ring of INPUT_MORE/INPUT_LAST descriptors that branches back to its head, with each frame's true length taken from the LAST descriptor's resCount [7], [9]. The ROM's own MACE driver literal pool carries the channel addresses $F3008200/$F3008300 alongside the DBDMA control-word constants $80008000, $80000000 and $70000000 (STOP) — the mask/value convention and the STOP terminator in the shipping driver's own constants [6].
+**MACE Ethernet (channels 2 and 3).** One channel per direction. Transmit is OUTPUT_MORE/OUTPUT_LAST per frame; receive is a ring of INPUT_MORE/INPUT_LAST descriptors that branches back to its head, with each frame's true length taken from the LAST descriptor's resCount [6], [8]. The ROM's own MACE driver literal pool carries the channel addresses $F3008200/$F3008300 alongside the DBDMA control-word constants $80008000, $80000000 and $70000000 (STOP) — the mask/value convention and the STOP terminator in the shipping driver's own constants [5].
 
 **ESCC serial (channels 4–7).** Two channels per Zilog ESCC channel — A gets 4/5, B gets 6/7 — giving "high-speed, full-duplex operation" [1] §9 p. 115. The ESCC is the one device whose DBDMA status-bit assignment is publicly documented: on the transmit channels, s0 is the wait bit (externally controlled) and s5 is the LocalTalk protocol controller's end-of-packet detect bit; on the receive channels only s0 is implemented; and only those bits are implemented in that device's select registers [1] §§9.9–9.10 pp. 127–128. The LTPC uses its detect bit to terminate a LocalTalk transmit: after about 15 mark bits it tristates the line and "set[s] the corresponding detect bit in the DBDMA S-bits" [1] §9.8 pp. 125–126 — the concrete example of a device cell driving a command's branch or wait condition.
 
-**SWIM III floppy (channel 1).** The floppy cell inside Grand Central [2] p. 18. Its driver builds a descriptor list, writes CommandPtrLo, starts with `(RUN<<16)|RUN`, and terminates the list with a STOP command — nothing floppy-specific [7]. The ROM's driver literal pool confirms the channel's three load-bearing registers ($F3008100/$04/$0C) [6]. The Developer Note records the system-level payoff of moving this device onto descriptor DMA: "The SWIM III controller supports DMA data transfers and does not require disabling of interrupts during floppy disk accesses" [2] p. 18 — on the pre-PCI machines a floppy access was an interrupt-locking event.
+**SWIM III floppy (channel 1).** The floppy cell inside Grand Central [2] p. 18. Its driver builds a descriptor list, writes CommandPtrLo, starts with `(RUN<<16)|RUN`, and terminates the list with a STOP command — nothing floppy-specific [6]. The ROM's driver literal pool confirms the channel's three load-bearing registers ($F3008100/$04/$0C) [5]. The Developer Note records the system-level payoff of moving this device onto descriptor DMA: "The SWIM III controller supports DMA data transfers and does not require disabling of interrupts during floppy disk accesses" [2] p. 18 — on the pre-PCI machines a floppy access was an interrupt-locking event.
 
 **AWACS audio (channels 8 and 9).** Output and input. Playback is a ring of buffers with an interrupt on each buffer's LAST command; the codec's own byte-swap register selects the sample data's endianness independently of the register endianness (§3.9). Observed under Mac OS 8.1: the Sound Manager runs a two-buffer output ring, acknowledging the channel-8 interrupt through Grand Central's InterruptClear on every completion (§3.8).
 
@@ -418,7 +418,7 @@ Because STOP parks the channel on the STOP descriptor itself (§3.3), the wake r
 
 ### 4.7 The firmware boot beep
 
-The machines' Open Firmware exercises the engine before any operating system exists. On every cold start, during memory sizing, it plays the startup beep through channel 8 [6]:
+The machines' Open Firmware exercises the engine before any operating system exists. On every cold start, during memory sizing, it plays the startup beep through channel 8 [5]:
 
 - The **descriptor program lives in the boot ROM**, at physical $FFE00060–$FFE0009F, and the sample data lives in ROM too, at $FFE200A0, $FFE280A0 and $FFE300A0 — four descriptors, three of them data:
 
@@ -429,23 +429,23 @@ The machines' Open Firmware exercises the engine before any operating system exi
 | $FFE00080 | $10002B60 | OUTPUT_LAST, reqCount $2B60 | $FFE300A0 |
 | $FFE00090 | $70000000 | STOP | — |
 
-  76 640 sample bytes, then STOP. The opcodes are only meaningful under the shipping command encoding of §3.2 — under the pre-release encoding of Apple's 1994 header the same words are garbage (§5).
+  76 640 sample bytes, then STOP. The opcodes are only meaningful under the shipping command encoding of §3.2 — under the pre-release encoding (§5) the same words are garbage.
 
-- The start sequence is a single write after loading CommandPtrLo: `ChannelControl = $F0008000` — mask RUN|PAUSE|FLUSH|WAKE, value RUN — set run while explicitly clearing the other three (§2.2) [6].
-- Open Firmware **polls** the channel for completion; a channel that never completes hangs the boot inside firmware [6].
-- After the STOP, the channel reads back `ChannelStatus = $00008000` (run set, active clear) with `CommandPtrLo = $FFE00090` — parked on the STOP descriptor, exactly as the standard's no-increment rule predicts (§3.3) [6].
+- The start sequence is a single write after loading CommandPtrLo: `ChannelControl = $F0008000` — mask RUN|PAUSE|FLUSH|WAKE, value RUN — set run while explicitly clearing the other three (§2.2) [5].
+- Open Firmware **polls** the channel for completion; a channel that never completes hangs the boot inside firmware [5].
+- After the STOP, the channel reads back `ChannelStatus = $00008000` (run set, active clear) with `CommandPtrLo = $FFE00090` — parked on the STOP descriptor, exactly as the standard's no-increment rule predicts (§3.3) [5].
 
-This one program pins the little-endian descriptor fetch, the OUTPUT data path, descriptor-and-data fetch through the physical map including ROM, and the STOP-parking rule, all against the shipping ROM [6].
+This one program pins the little-endian descriptor fetch, the OUTPUT data path, descriptor-and-data fetch through the physical map including ROM, and the STOP-parking rule, all against the shipping ROM [5].
 
 ---
 
 ## 5. Quirks & errata
 
-- **Apple's 1994 interface header does not describe shipping silicon.** The header in Apple's system-software sources (February 1994 snapshot) encodes the command nibble at a different position, defines distinct JUMP/WAIT/STOP opcodes and a `test` modifier field, and names the status bits one position shifted — "Halted" at bit 13, "Dead" at 12, "Active" at 11, "Paused" at 10, where the shipping architecture (and the CHRP standard, and every driver written for these machines) has flush, wake, dead and active [5], [1], [7]. The header is a pre-release architecture revision. It remains authoritative for the register-file layout, the mask/value ChannelControl convention, and the descriptor commit rule — and nothing else.
+- **The 1994 pre-release DBDMA architecture does not describe shipping silicon.** The pre-release revision encodes the command nibble at a different position, defines distinct JUMP/WAIT/STOP opcodes and a `test` modifier field, and names the status bits one position shifted — "Halted" at bit 13, "Dead" at 12, "Active" at 11, "Paused" at 10, where the shipping architecture (and the CHRP standard, and every driver written for these machines) has flush, wake, dead and active [1], [6]. Only its register-file layout, the mask/value ChannelControl convention and the descriptor commit rule carry over to the shipping part.
 - **There is no JUMP and no WAIT command.** A jump is a NOP (or data command) with `b` = BR_ALWAYS; a wait is the `w` modifier. Driver code written against the header's JUMP/WAIT opcodes will not run.
-- **`0x0100` in a status image is BT, not "done".** The header's `kTStatDone`-style constants belong to the pre-release revision; in the shipping architecture bit 8 of an xferStatus image means the branch was taken. The done flag is the **active** bit (bit 10), which the engine always sets on write-back (§3.5).
+- **`0x0100` in a status image is BT, not "done".** A "done" bit 8 belongs to the pre-release revision; in the shipping architecture bit 8 of an xferStatus image means the branch was taken. The done flag is the **active** bit (bit 10), which the engine always sets on write-back (§3.5).
 - **ChannelStatus writes are ignored; ChannelControl reads as zero.** Control goes only through the mask/value port; observation only through ChannelStatus. A write to +$04 is silently dropped [1] §15.4.3.
-- **CommandPtrLo writes require run and active both clear — on paper.** The architecture says so [1] §15.4.4 — yet the shipped ROM's native sound driver writes channel 8's CommandPtrLo while the channel is parked on the firmware's STOP with run still set and active clear, and never restarts that program [6]; and on the beige G3's Heathrow, whose engine is this design, Mac OS 9.2.1's ATA driver streams a long ATAPI read through a short channel-11 program by rewriting CommandPtrLo on the parked channel (run set, active clear, the device transfer still in progress so run cannot be cleared) and setting wake — with the old STOP still in place, so the transfer can only continue if the write is taken [11]. A parked channel therefore accepts the write (*inferred*; §6.6).
+- **CommandPtrLo writes require run and active both clear — on paper.** The architecture says so [1] §15.4.4 — yet the shipped ROM's native sound driver writes channel 8's CommandPtrLo while the channel is parked on the firmware's STOP with run still set and active clear, and never restarts that program [5]; and on the beige G3's Heathrow, whose engine is this design, Mac OS 9.2.1's ATA driver streams a long ATAPI read through a short channel-11 program by rewriting CommandPtrLo on the parked channel (run set, active clear, the device transfer still in progress so run cannot be cleared) and setting wake — with the old STOP still in place, so the transfer can only continue if the write is taken [10]. A parked channel therefore accepts the write (*inferred*; §6.6).
 - **STOP parks on itself.** CommandPtr is left pointing at the STOP descriptor, run stays set, active drops. Every ring-extension idiom depends on this; a model or driver that advances past STOP breaks the overwrite-then-wake sequence (§4.5).
 - **The done flag must be pre-cleared by software.** The engine unconditionally sets the active bit in xferStatus on write-back; the descriptor is not "done" unless software zeroed it first [1] p. 187.
 - **resCount and xferStatus update indivisibly.** A driver that can see one without the other is racing the engine [1] p. 187.
@@ -453,11 +453,11 @@ This one program pins the little-endian descriptor fetch, the OUTPUT data path, 
 - **The low status byte is the device's.** s7..s0 meanings are per-device; only the ESCC's are publicly documented (s0 wait, s5 LTPC detect). Assuming MESH's or the 53C94's s-bits mean anything specific is unsupported (§6.3).
 - **Flush only means something on INPUT.** It exists to drain device-supplied bytes from channel buffers to memory; an OUTPUT channel has nothing buffered to flush [1] §15.4.3.
 - **Descriptors and data can live in ROM.** The firmware's beep program keeps both in the boot ROM; the engine's fetch path covers the whole physical map (§4.7).
-- **Everything is little-endian behind a big-endian CPU.** Registers, descriptors, results — all LE, all reached with byte-reversed loads and stores, with no swapper in the path [1] §15.3, [6] (§3.9).
+- **Everything is little-endian behind a big-endian CPU.** Registers, descriptors, results — all LE, all reached with byte-reversed loads and stores, with no swapper in the path [1] §15.3, [5] (§3.9).
 - **Channel number equals interrupt number.** Eleven channels, interrupt numbers 0–10, all at 68k IPL 4; each device additionally carries its own chip interrupt at a lower level (§1.4, §3.8).
 - **Channel completions are levels, acknowledged by a Clear write.** Software that treats a completion as a one-shot edge loses every completion after the first — the observed Mac OS acknowledge idiom writes the channel's bit to Grand Central's InterruptClear before starting and again per completion (§3.8).
 - **The 53C94's channel reg entry is size $200.** Twice the channel block; whether the extra 256 bytes decode anything is unattested (§6.7).
-- **The 7200 has no channel 10.** The machine has no MESH cell, its tree has no `mesh` node, and the external 53C94 is the only SCSI controller [6].
+- **The 7200 has no channel 10.** The machine has no MESH cell, its tree has no `mesh` node, and the external 53C94 is the only SCSI controller [5].
 - **Reserved means reserved, both ways.** Requirement 15-1: every reserved field is written zero and ignored on read, by hardware and by software alike [1] p. 173.
 - **Grand Central is not a PCI device.** No vendor/device ID pair is published for it; enumeration is by firmware tree, and a PCI-bus-walk driver will never find the DMA engine (§4.1).
 
@@ -466,12 +466,12 @@ This one program pins the little-endian descriptor fetch, the OUTPUT data path, 
 ## 6. Open questions
 
 1. **Whether Grand Central implements the three condition-select registers.** They are optional in the architecture [1] §15.4, and no shipped driver on these machines programs InterruptSelect, BranchSelect or WaitSelect — a power-on zero register makes every masked-equality condition read true, which is behaviorally identical to `*_ALWAYS` for every driver in the observed corpus, so the two possibilities are indistinguishable from software seen so far. The ESCC chapters document a device that narrows them to s0/s5 [1] §9.10; whether Grand Central's cells narrow or hardwire them is unattested.
-2. **The optional extended registers.** Whether Grand Central decodes CommandPtrHi (+$08), anything at +$1C, the Data2Ptr pair (required for the architecture's two-address KEY_SYSTEM/KEY_DEVICE transfers), byteCount, transferModes or addressHi — Apple's header maps them all into the 256-byte block and marks them implementation-optional [5]; no shipped software touches any of them.
+2. **The optional extended registers.** Whether Grand Central decodes CommandPtrHi (+$08), anything at +$1C, the Data2Ptr pair (required for the architecture's two-address KEY_SYSTEM/KEY_DEVICE transfers), byteCount, transferModes or addressHi — the pre-release architecture maps them all into the 256-byte block as implementation-optional; no shipped software touches any of them.
 3. **The s-bit meanings of the SCSI, floppy, Ethernet and audio cells.** MESH and the 53C94 clearly drive device-status bits that a descriptor can branch or wait on — the drivers' flow control depends on the wait mechanism — but the bit assignments are documented in no public source and no observed driver; they would have to come from Apple's SCSI HAL in the ROM.
 4. **Plan B's channel addresses and register map.** The 7500/8500 Developer Note establishes that the IC contains a DBDMA write channel and a read channel [2] p. 21, but not where its channel register blocks live or how its engine differs, if at all, from Grand Central's.
 5. **The asynchronous event channel.** The architecture defines an optional shared event channel for reporting low-frequency events from any device [1] §§15.5.1, 15.8. Nothing on these machines is observed to use one; whether Grand Central implements one at all is unknown.
-6. **The parked-pointer write.** The shipped ROM's sound driver writes CommandPtrLo to a channel parked on a STOP with run set (§5), against the register's "both bits zero" write condition [1] §15.4.4, and never starts that program. The Heathrow ATA driver does start one — a parked-pointer write followed by wake, mid-transfer, with the old STOP unchanged — and only works if the write is accepted [11], so acceptance on a parked channel is *inferred*. What a write does to a channel that is *active* (mid-program) is still unobserved; no driver in the corpus does it.
-7. **The 53C94's $200-size channel reg entry.** The firmware publishes channel 0 with size $200 rather than $100 [6]. Whether the upper 256 bytes of that entry decode anything (a second aperture, or padding in the tree) is unattested.
+6. **The parked-pointer write.** The shipped ROM's sound driver writes CommandPtrLo to a channel parked on a STOP with run set (§5), against the register's "both bits zero" write condition [1] §15.4.4, and never starts that program. The Heathrow ATA driver does start one — a parked-pointer write followed by wake, mid-transfer, with the old STOP unchanged — and only works if the write is accepted [10], so acceptance on a parked channel is *inferred*. What a write does to a channel that is *active* (mid-program) is still unobserved; no driver in the corpus does it.
+7. **The 53C94's $200-size channel reg entry.** The firmware publishes channel 0 with size $200 rather than $100 [5]. Whether the upper 256 bytes of that entry decode anything (a second aperture, or padding in the tree) is unattested.
 8. **Command fetch granularity and buffering.** The standard does not state how many descriptors the engine prefetches or buffers; observable software behavior (STOP parking, wake refetch semantics) is consistent with a strict fetch-execute-writeback machine, but the microarchitecture is unknown.
 9. **Whether any TNT driver ever uses the conditional `i`/`b`/`w` fields beyond ALWAYS.** The CHRP examples show conditional branch and interrupt patterns (end-of-frame tests, flow control) [1] §15.10, and the ESCC's documented s-bits exist to be tested [1] §9.9, but the shipped Mac OS, MkLinux, Linux and NetBSD drivers observed for these machines use only the unconditional settings. Which ROM-native drivers (if any) exercise the conditional machinery is unexamined.
 
@@ -483,10 +483,9 @@ This one program pins the little-endian descriptor fetch, the OUTPUT data path, 
 2. Apple Computer, Inc., *Developer Note: Power Macintosh 7500 and Power Macintosh 8500 Computers*, Developer Press, 1995 — Chapter 2 "Architecture": §"Bandit PCI Bridge IC" and the PCI arbitration list p. 18, §"Big-Endian and Little-Endian Bus Addressing" p. 18, §"Grand Central I/O Subsystem IC" p. 18 (the DMA controller; SWIM III DMA and the no-interrupt-disable note), §"Curio I/O Controller IC" p. 19, §"MESH High-Speed SCSI Interface" p. 19 (10 MB/s internal, 5 MB/s external), §"Video Input" p. 21 (Plan B's two DBDMA channels and the clip-mask read channel); Glossary ("DBDMA", "Grand Central", "descriptor-based direct memory access").
 3. Apple Computer, Inc., *Developer Note: Power Macintosh 9500 Computers*, Developer Press, 1995 — §"Grand Central I/O System IC" p. 11 ("It provides DBDMA support for all I/O transfers, including transfers through its internal I/O controllers as well as transfers through the Curio IC for other I/O devices"; PCI arbitration priority); abbreviations p. 13; Glossary p. 76; Index p. 79.
 4. Apple Computer, Inc., *Designing PCI Cards and Drivers for Power Macintosh Computers*, Developer Press — Chapter "Descriptor-Based DMA" (the published Apple treatment of the DBDMA programming interface; Part One "The PCI Bus" is cited by [2] p. 18 for the byte-order bridge behavior; the 7500/8500 Developer Note p. 10 records the book as in preparation with preliminary drafts available from Apple Developer Support).
-5. Apple Computer, Inc., `DBDMA.h`, DBDMA interface definitions from the SuperMario system-software sources, snapshot dated 9 February 1994 — the channel register layout (including the implementation-optional `commandPtrHi`, `dataPtrHi/Lo`, `byteCount`, `data2PtrHi/Lo`, `transferModes`, `addressHi` fields), the mask/value ChannelControl constants (kdbdmaSetRun $80008000, kdbdmaClrAll $F00F0000 and kin), the descriptor-building macros (result/data32/address first, operation word last, with a NOP between — the commit rule), and the pre-release command and status encoding (cmd mask $0F00, JUMP/WAIT/STOP opcodes 6/7/8, kdbdmaHalted/Dead/Active/Paused at bits 13/12/11/10, kTStat* constants) that shipping silicon does not implement. <!-- lint-allow: SuperMario -->
-6. Power Macintosh 7200/7500/8500/9500 boot ROM (4 MB image: Open Firmware, NanoKernel, 68k Toolbox ROM with native-driver resources) — the Open Firmware device tree (`gc` node, `device_type "dbdma"`, `model "AAPL,343S1125"`, per-device `reg`/`AAPL,interrupts` properties, the `c94-iooffset`/`c94-dmaoffset` constants, the 7200's missing `mesh` node, absence of a Grand Central PCI vendor/device pair); Open Firmware's channel-8 boot-beep program at physical $FFE00060–$FFE0009F with sample data at $FFE200A0–$FFE32C5F, the start write $F0008000, the polled completion, and the parked end state (ChannelStatus $00008000, CommandPtrLo $FFE00090); the SWIM III driver literal pool ($F3008100/$F3008104/$F300810C); the MACE driver literal pool ($F3008200/$F3008300, $80008000/$80000000/$70000000); the NanoKernel's external-interrupt classification (all DBDMA channel numbers 0–10 at emulated 68k IPL 4); the native sound driver's parked-pointer write to channel 8; observed Mac OS 8.1 Sound Manager behavior on the audio-output ring and its InterruptClear acknowledges.
-7. P. Mackerras et al., Linux kernel PowerPC sources, 1996 onward — `arch/powerpc/include/asm/dbdma.h` (register offsets, status bits RUN/PAUSE/FLUSH/WAKE/DEAD/ACTIVE/BT, command encoding, the canonical stop/reset/start sequences) and the Power Macintosh drivers written against it: `drivers/scsi/mesh.c` and `mesh.h` (channel-10 data-phase order, the $FFF0 chunk bound, resCount short-transfer detection, the stop-channel-first init sequence), `drivers/scsi/mac53c94.c` (channel 0), `drivers/net/ethernet/apple/mace.c` (channels 2/3, the receive ring), `drivers/block/swim3.c` (channel 1, the STOP-terminated list), `drivers/tty/serial/pmac_zilog.c` (channels 4–7), `sound/ppc/pmac.c` and `awacs.h` (channels 8/9, the output ring), `arch/powerpc/platforms/powermac/pic.c`.
-8. Apple Computer, Inc. and the Open Software Foundation, MkLinux (OSF Research Institute) POWERMAC platform sources — `powermac_pci.h` (Grand Central base $F3000000, size $20000, per-device DMA offsets including `PCI_DMA_BASE_PHYS +0x8000`), `interrupt_pci.c` (the 32-bit interrupt table with the DBDMA channel entries), `mesh.c` (DR3; the channel-10 data path and the chip reset sequence).
-9. The NetBSD macppc port sources — `sys/arch/macppc/dev/dbdma.h` and `dbdma.c` (channel and command definitions), `meshreg.h` and `mesh.c`, `esp.c`, `zs.c`, `am79c950reg.h` and the MACE driver, `awacs.c`; all describing the same silicon.
-10. Apple Computer, Inc., *Macintosh Technology in the Common Hardware Reference Platform*, Morgan Kaufmann Publishers, Inc., San Francisco, 1996, ISBN 1-55860-393-X — the fuller DBDMA architecture that [1] §15.1 p. 171 points to for features beyond the subset the CHRP devices require.
-11. Mac OS 9.2.1 (the retail install CD's System) on a beige Power Macintosh G3 (Rev C ROM, `$78F57389`) — observed ATA-driver behavior on Heathrow DBDMA channel 11 while booting the CD from an ATAPI drive: a READ(12) of 933 blocks streamed through a 1536-byte descriptor program, the continuation path rewriting CommandPtrLo with ChannelStatus run set and active clear, then writing ChannelControl `$90009000` (run|wake), with the previous program's STOP still at the old CommandPtr.
+5. Power Macintosh 7200/7500/8500/9500 boot ROM (4 MB image: Open Firmware, NanoKernel, 68k Toolbox ROM with native-driver resources) — the Open Firmware device tree (`gc` node, `device_type "dbdma"`, `model "AAPL,343S1125"`, per-device `reg`/`AAPL,interrupts` properties, the `c94-iooffset`/`c94-dmaoffset` constants, the 7200's missing `mesh` node, absence of a Grand Central PCI vendor/device pair); Open Firmware's channel-8 boot-beep program at physical $FFE00060–$FFE0009F with sample data at $FFE200A0–$FFE32C5F, the start write $F0008000, the polled completion, and the parked end state (ChannelStatus $00008000, CommandPtrLo $FFE00090); the SWIM III driver literal pool ($F3008100/$F3008104/$F300810C); the MACE driver literal pool ($F3008200/$F3008300, $80008000/$80000000/$70000000); the NanoKernel's external-interrupt classification (all DBDMA channel numbers 0–10 at emulated 68k IPL 4); the native sound driver's parked-pointer write to channel 8; observed Mac OS 8.1 Sound Manager behavior on the audio-output ring and its InterruptClear acknowledges.
+6. P. Mackerras et al., Linux kernel PowerPC sources, 1996 onward — `arch/powerpc/include/asm/dbdma.h` (register offsets, status bits RUN/PAUSE/FLUSH/WAKE/DEAD/ACTIVE/BT, command encoding, the canonical stop/reset/start sequences) and the Power Macintosh drivers written against it: `drivers/scsi/mesh.c` and `mesh.h` (channel-10 data-phase order, the $FFF0 chunk bound, resCount short-transfer detection, the stop-channel-first init sequence), `drivers/scsi/mac53c94.c` (channel 0), `drivers/net/ethernet/apple/mace.c` (channels 2/3, the receive ring), `drivers/block/swim3.c` (channel 1, the STOP-terminated list), `drivers/tty/serial/pmac_zilog.c` (channels 4–7), `sound/ppc/pmac.c` and `awacs.h` (channels 8/9, the output ring), `arch/powerpc/platforms/powermac/pic.c`.
+7. Apple Computer, Inc. and the Open Software Foundation, MkLinux (OSF Research Institute) POWERMAC platform sources — `powermac_pci.h` (Grand Central base $F3000000, size $20000, per-device DMA offsets including `PCI_DMA_BASE_PHYS +0x8000`), `interrupt_pci.c` (the 32-bit interrupt table with the DBDMA channel entries), `mesh.c` (DR3; the channel-10 data path and the chip reset sequence).
+8. The NetBSD macppc port sources — `sys/arch/macppc/dev/dbdma.h` and `dbdma.c` (channel and command definitions), `meshreg.h` and `mesh.c`, `esp.c`, `zs.c`, `am79c950reg.h` and the MACE driver, `awacs.c`; all describing the same silicon.
+9. Apple Computer, Inc., *Macintosh Technology in the Common Hardware Reference Platform*, Morgan Kaufmann Publishers, Inc., San Francisco, 1996, ISBN 1-55860-393-X — the fuller DBDMA architecture that [1] §15.1 p. 171 points to for features beyond the subset the CHRP devices require.
+10. Mac OS 9.2.1 (the retail install CD's System) on a beige Power Macintosh G3 (Rev C ROM, `$78F57389`) — observed ATA-driver behavior on Heathrow DBDMA channel 11 while booting the CD from an ATAPI drive: a READ(12) of 933 blocks streamed through a 1536-byte descriptor program, the continuation path rewriting CommandPtrLo with ChannelStatus run set and active clear, then writing ChannelControl `$90009000` (run|wake), with the previous program's STOP still at the old CommandPtr.

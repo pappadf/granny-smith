@@ -10,9 +10,6 @@ implementation.
 Primary sources:
 - *Guide to the Macintosh Family Hardware* (2nd Edition, 1990)
 - *Macintosh Hardware Overview* (Rev 2.0, February 1991)
-- Macintosh ROM source code (reverse-engineered)
-- Macintosh OS source code (startup self-tests, Sound Manager primitives,
-  MMU switching logic)
 - Doug Brown's empirical hardware testing on real Mac IIci hardware (2011)
 - Linux kernel `mac_asc.h` / `macboing.c`
 - NetBSD `ascreg.h`
@@ -93,36 +90,24 @@ Both versions contain the complete FIFO and 4-voice wavetable synthesizer.
 The cost-reduced 344S0063 differs only in one observable way: bits 2–4 of
 the VOLUME register (`ascVolControl`, offset `0x806`) always read as zero,
 whereas on the 344S0053 they retain written values. The ROM POST exploits
-this to distinguish chip steppings at runtime:
-
-```
-move.b  #$1C, ascVolControl(a1)   ; write bits 2,3,4
-move.b  ascVolControl(a1), d3     ; read back
-andi.b  #$1C, d3
-bne.s   @GoTest                   ; non-zero → old silicon (344S0053)
-lea     sndrnnew, a4              ; zero → new silicon (344S0063)
-```
+this to distinguish chip steppings at runtime: it writes `$1C` (bits 2–4) to
+the VOLUME register and reads it back masked with `$1C`. A non-zero result
+means the older 344S0053; zero means the cost-reduced 344S0063.
 
 ### 2.2 VERSION Register Detection
 
 The VERSION register at offset `0x800` from the ASC base identifies the chip
-variant. Only the upper nibble is significant for type selection:
+variant. Software masks the byte with `$F0` and compares the upper nibble:
 
-```
-move.b  ascVersion(a1), d3        ; read VERSION byte
-and.b   #$F0, d3                  ; keep upper nibble only
-cmp.b   #batmanSound, d3          ; $B0?
-```
-
-| Upper nibble | Raw byte (typical) | Equate | Chip |
-|---|---|---|---|
-| `$00` | `$00` | — | Standard ASC (344S0053 / 344S0063) |
-| `$B0` | `$B8` | `batmanSound` | EASC "Batman" (343S1036) |
-| `$E0` | `$E8` | `elsieSound` | V8 / Eagle integrated ASC (LC, Classic II) |
+| Upper nibble | Raw byte (typical) | Chip |
+|---|---|---|
+| `$00` | `$00` | Standard ASC (344S0053 / 344S0063) |
+| `$B0` | `$B8` | EASC "Batman" (343S1036) |
+| `$E0` | `$E8` | V8 / Eagle integrated ASC (LC, Classic II) |
 
 The SE/30, IIx, and IIcx all return `$00`. Variants in the Batman family
 (nicknamed "BatRats") may return `$B1`–`$BF`; the `$F0` mask normalizes
-them. The `wombatSound` equate names one Sonora-based derivative.
+them. One Sonora-based derivative has a value of its own.
 
 ### 2.3 Successor Chips
 
@@ -301,8 +286,8 @@ flashes the menu bar instead.
 ## 4. Complete Register Map
 
 All offsets are relative to the ASC base address (`0x50F14000` on
-SE/30/IIx/IIcx). Register names in the "Apple equate" column are from
-Apple's internal ROM source code.
+SE/30/IIx/IIcx). The "Apple equate" column gives the names Apple's
+software uses for the registers.
 
 ### 4.1 SRAM / Buffer Region
 
@@ -640,7 +625,7 @@ in record mode.
 The half-empty interrupt threshold is at **512 bytes** — exactly half of the
 1,024-byte FIFO depth.
 
-**Naming convention:** Apple's own source code calls bits 0 and 2 the
+**Naming convention:** Apple's software calls bits 0 and 2 the
 *"Half Full Int"* (i.e., the FIFO level has reached the half-full point
 going downward), while this document uses the term *"half-empty"* to
 emphasize the refill-request semantics. Both refer to the same 512-byte
@@ -782,21 +767,19 @@ moveq.l #5, d1                  ; default: force level 5
 ### 8.3 Sound Manager Activation Sequence (Non-Batman ASC)
 
 When the Sound Manager first enables audio playback it performs a full chip
-reset:
+reset. With the VIA2 sound interrupt disabled first (`$10` written to the
+VIA2 IER), it writes:
 
-```asm
-; disable VIA2 sound interrupt first (move.b #$10, VIA2-IER)
-
-move.b  #$1,  ascMode(a4)           ; FIFO mode
-move.b  #$0,  ascPlayRecA(a4)       ; play mode, RFD off
-move.b  #$80, ascFifoControl(a4)    ; pulse clear strobe ON
-move.b  #$0,  ascFifoControl(a4)    ; pulse clear strobe OFF
-tst.b         ascFifoInt(a4)        ; read-clear any stale interrupt flags
-move.b  #2,   ascChipControl(a4)    ; stereo output
-move.b  #0,   ascWaveOneShot(a4)    ; clear wavetable one-shot flags
-move.b  #0,   ascVolControl(a4)     ; volume = 0 (set properly later)
-move.b  #0,   ascClockRate(a4)      ; 22.257 kHz
-```
+| Step | Register (offset) | Value | Effect |
+|---|---|---|---|
+| 1 | MODE (`$801`) | `$01` | FIFO mode |
+| 2 | PLAY/REC A (`$80A`) | `$00` | play mode, RFD off |
+| 3 | FIFO CONTROL (`$803`) | `$80`, then `$00` | pulse the FIFO clear strobe |
+| 4 | FIFO IRQ STATUS (`$804`) | read | clear any stale interrupt flags |
+| 5 | CHIP CONTROL (`$802`) | `$02` | stereo output |
+| 6 | WAVE ONE-SHOT (`$805`) | `$00` | clear the wavetable one-shot flags |
+| 7 | VOLUME (`$806`) | `$00` | volume 0 (set properly later) |
+| 8 | CLOCK RATE (`$807`) | `$00` | 22.257 kHz |
 
 After this sequence, the Sound Manager fills the FIFO and re-enables the
 VIA2 interrupt.
