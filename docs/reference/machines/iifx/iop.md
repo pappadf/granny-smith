@@ -37,13 +37,13 @@ invisible to host software and to this document. The IOP's firmware is
 not built into the chip; it is a discrete `'iopc'` resource downloaded
 from the boot ROM into the shared RAM on every cold boot.
 
-Apple software supports up to 8 IOPs per system (`MaxIopNum equ 7).
+Apple software supports up to 8 IOPs per system (IOP numbers 0–7, `MaxIopNum` = 7).
 The IIfx ships with exactly two:
 
-| Apple ID                | Front-side device                              | OSS source bit                           |
+| IOP number              | Front-side device                              | OSS source bit                           |
 | ----------------------- | ---------------------------------------------- | ---------------------------------------- |
-| `SccIopNum  equ 0`      | Zilog Z8530 SCC — dual-channel serial          | `OSSIntIOPSCC  equ 7` (bit 7)            |
-| `SwimIopNum equ 1`      | SWIM1 floppy controller + ADB single-wire bus  | `OSSIntIOPSWIM equ 6` (bit 6)            |
+| 0 (`SccIopNum`)         | Zilog Z8530 SCC — dual-channel serial          | 7 (`OSSIntIOPSCC`)                       |
+| 1 (`SwimIopNum`)        | SWIM1 floppy controller + ADB single-wire bus  | 6 (`OSSIntIOPSWIM`)                      |
 
 The Apple Sound Chip (ASC) is **not** routed through an IOP on the IIfx
 — it has its own OSS source and is reached directly by the 68030.
@@ -106,18 +106,18 @@ installed IOP in the per-IOP `IOPInfo` block, using the field names
 ### 4. `iopStatCtl`
 
 The single most important register. The same byte is both read and
-written, but with different semantics per bit.:
+written, but with different semantics per bit:
 
-```
-iopInBypassMode  equ 0   ; IOP is in BYPASS mode
-iopIncEnable     equ 1   ; enable iopRamAddr auto-increment
-iopRun           equ 2   ; 0 -> reset IOP, 1 -> run IOP
-iopGenInterrupt  equ 3   ; interrupt (kick) the IOP
-iopInt0Active    equ 4   ; IOP→host interrupt source 0
-iopInt1Active    equ 5   ; IOP→host interrupt source 1
-iopBypassIntReq  equ 6   ; peripheral /INT in bypass mode
-iopSCCWrReq      equ 7   ; SCC WREQ live signal (0 = active)
-```
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | `iopInBypassMode` | IOP is in bypass mode |
+| 1 | `iopIncEnable` | enable `iopRamAddr` auto-increment |
+| 2 | `iopRun` | 0 = reset the IOP, 1 = run it |
+| 3 | `iopGenInterrupt` | interrupt (kick) the IOP |
+| 4 | `iopInt0Active` | IOP→host interrupt source 0 |
+| 5 | `iopInt1Active` | IOP→host interrupt source 1 |
+| 6 | `iopBypassIntReq` | peripheral /INT in bypass mode |
+| 7 | `iopSCCWrReq` | SCC WREQ live signal (0 = active) |
 
 #### 4.1 Per-bit behaviour
 
@@ -215,12 +215,7 @@ image. The host-visible parts are:
 
 Slots above the seeded count *exist* in shared RAM but the firmware will halt (BRK loop) if a host ever kicks them on the SWIM IOP. The SCC IOP's higher slots are reserved for host-downloaded serial-driver code — port A on slots 2-4, port B on slots 5-7 (see §15.3).
 
-```
-MaxIopMsgNum    equ 7         ; transmit / receive slots are numbered 1..7
-MaxIopMsgLen    equ 32        ; up to 32 bytes per slot
-```
-
-So each direction has seven 32-byte mailbox slots, with state bytes
+Transmit and receive slots are numbered 1–7, with up to 32 bytes per slot, so each direction has seven 32-byte mailbox slots, with state bytes
 packed in the eight-byte block immediately following the base symbol
 (`$0200-$0207` for XmtMsg, `$0300-$0307` for RcvMsg).
 
@@ -238,12 +233,12 @@ For example, `XmtMsg[3].state = $0203` and `XmtMsg[3].msg = $0260`.
 
 ### 7. Message states
 
-```
-MsgIdle      equ 0     ; slot is unused
-NewMsgSent   equ 1     ; sender posted; awaiting processing
-MsgReceived  equ 2     ; processor claimed the slot; in flight
-MsgCompleted equ 3     ; reply available; receiver should drain it
-```
+| State | Name | Meaning |
+|---|---|---|
+| 0 | `MsgIdle` | slot is unused |
+| 1 | `NewMsgSent` | sender posted; awaiting processing |
+| 2 | `MsgReceived` | processor claimed the slot; in flight |
+| 3 | `MsgCompleted` | reply available; receiver should drain it |
 
 The state of a slot is owned by whoever is currently "handling" it: a
 slot in `NewMsgSent` belongs to its handler until that handler advances
@@ -304,7 +299,7 @@ the IOP manager:
 
 4. **Pre-seed the alive byte.**
    Write `$FF` to `IOPAliveAddr` (`$031F`). This satisfies the
-   `@AliveWaitLoop` check above on the very first iteration before the
+   alive-wait loop above on the very first iteration before the
    firmware has had a chance to run.
 
 5. **Release the IOP from reset.**
@@ -324,30 +319,24 @@ After step 6 the IOP is ready to accept mailbox traffic.
 The host sends a request via `_IOPMsgRequest` with `irRequestKind =
 irSendXmtMessage`. The end-to-end flow:
 
-1. **Caller builds an `IOPRequestInfo`**:
+1. **Caller builds an `IOPRequestInfo`** parameter block:
 
-   ```
-   irQLink       ds.l 1    ; queue link (used by IOPMgr internally)
-   irQType       ds.w 1    ; queue-element type
-   irIOPNumber   ds.b 1    ; SccIopNum or SwimIopNum
-   irRequestKind ds.b 1    ; irSendXmtMessage = 0
-   irMsgNumber   ds.b 1    ; 1..7
-   irMessageLen  ds.b 1    ; 0..32
-   irReplyLen    ds.b 1    ; 0..32
-   irReqActive   ds.b 1    ; written $FF by the trap, $00 by IOPInterrupt on completion
-   irMessagePtr  ds.l 1    ; host-side buffer with the outgoing bytes
-   irReplyPtr    ds.l 1    ; host-side buffer to receive the reply
-   irHandler     ds.l 1    ; completion callback (or 0)
-   ```
+   | Offset | Size | Field | Meaning |
+   |---|---|---|---|
+   | `+$00` | long | `irQLink` | queue link (used by the IOP Manager) |
+   | `+$04` | word | `irQType` | queue-element type |
+   | `+$06` | byte | `irIOPNumber` | IOP number (0 = SCC, 1 = SWIM) |
+   | `+$07` | byte | `irRequestKind` | request kind (below) |
+   | `+$08` | byte | `irMsgNumber` | slot, 1–7 |
+   | `+$09` | byte | `irMessageLen` | 0–32 |
+   | `+$0A` | byte | `irReplyLen` | 0–32 |
+   | `+$0B` | byte | `irReqActive` | $FF while active, $00 on completion |
+   | `+$0C` | long | `irMessagePtr` | host-side buffer with the outgoing bytes |
+   | `+$10` | long | `irReplyPtr` | host-side buffer to receive the reply |
+   | `+$14` | long | `irHandler` | completion callback (or 0) |
 
-   `irRequestKind` values:
-
-   ```
-   irSendXmtMessage   equ 0    ; send an XmtMsg, read reply when done
-   irSendRcvReply     equ 1    ; reply to a pending RcvMsg
-   irWaitRcvMessage   equ 2    ; install a waiter for an RcvMsg
-   irRemoveRcvWaiter  equ 3    ; cancel a waiter
-   ```
+   Request kinds: 0 = send a transmit message and read the reply when done; 1 = reply to a
+   pending receive message; 2 = install a waiter for a receive message; 3 = cancel a waiter.
 
 2. **Caller invokes `_IOPMsgRequest`** (`A0 = IOPRequestInfo`).
    IOPMgr's trap implementation:
@@ -359,7 +348,7 @@ irSendXmtMessage`. The end-to-end flow:
       empty), sends immediately. Otherwise leaves it for
       `IOPInterrupt` to dequeue when the current head completes.
 
-3. **Immediate-send path** (`@SendAndInterrupt`):
+3. **Immediate-send path**:
 
    1. Save the current `iopRamAddr` (so the trap leaves it as it
       found it).
@@ -465,14 +454,8 @@ Three OS traps are exposed by IOPMgr:
 | `_IOPMoveData`      | `$A088`     | `IOPMoveInfo`        | Bulk move/compare/patch bytes between host RAM and IOP shared RAM.                       |
 | `_IOPInfoAccess`    | `$A086`     | `IOPAccessInfo`      | Install / look up / remove an IOP (registers the firmware and per-slot dispatch tables). |
 
-`IOPMoveInfo`  supports four copy directions via `imCopyKind`:
-
-```
-imIopToHost   equ 0    ; IOP RAM → host RAM
-imHostToIop   equ 1    ; host RAM → IOP RAM
-imCompare     equ 2    ; compare IOP RAM with host RAM
-imPatchIop    equ 3    ; atomic patch of IOP RAM (no length)
-```
+`IOPMoveInfo` supports four copy kinds: 0 = IOP RAM → host RAM, 1 = host RAM → IOP RAM,
+2 = compare IOP RAM with host RAM, 3 = atomic patch of IOP RAM (no length).
 
 All three traps internally use `iopRamAddr`/`iopRamData` for the data
 movement and `iopStatCtl` for the kick/ack handshake. Clients of
@@ -979,8 +962,7 @@ Sony-slot reply.
 ### 17. SWIM IOP — slot 2 SonyIOP protocol
 
 Slot 2 carries the `.Sony` driver's IOP-mediated floppy protocol. The
-on-the-wire layout of the payload is the `SwimIopMsg record` from the
-System ROM. Both directions share the layout — XmtMsg payloads carry a
+on-the-wire layout of the payload is fixed (the `SwimIopMsg` layout). Both directions share the layout — XmtMsg payloads carry a
 `ReqKind` request code, RcvMsg payloads carry an `EvtKind` event code in
 the same byte position.
 
@@ -996,7 +978,7 @@ payloads):
 | `+$02` | word | `ErrorCode`   | Signed Mac OS result code in replies (noErr / -50 / etc.). |
 
 The bytes from `+$04` onward overlay one of several per-command payload
-shapes (an `AdditionalParam` union in the original source):
+shapes:
 
 **Initialize reply** (`xmtReqInitialize`):
 
@@ -1376,8 +1358,8 @@ boot-time IOP setup because POST runs the RPU probe between the SCC
 IOP heartbeat and the SWIM IOP heartbeat.
 
 The IIfx supports an **optional** RAM Parity Unit chip decoded at
-`$50F1E000-$50F1E01F` (the DecoderInfo's `RPUAddr` field is annotated
-"RPU - (optional)" in Apple's source). On unequipped IIfxs — including
+`$50F1E000-$50F1E01F` (the DecoderInfo's `RPUAddr` field holds its
+address; the unit is optional). On unequipped IIfxs — including
 every shipping production unit — the BIU30's memory decoder is left
 without a target for that range and **every access bus-errors**.
 

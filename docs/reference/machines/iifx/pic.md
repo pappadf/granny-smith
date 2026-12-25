@@ -84,7 +84,7 @@ Apple [1].
 One byte per interrupt source, at offset = source number. Only the low **3 bits** are stored: a
 read returns the value AND `$07`, and the ROM's POST round-trips every value 0…6 through each
 register [5] (POST phase $91, §4.2). Apple's documentation calls these registers the
-"Interrupt Mask registers" of the OSS [1] p. 222; ROM driver code names individual ones
+"Interrupt Mask registers" of the OSS [1] p. 222; individual ones are named
 `OSSMskPSwm` (offset `$006`, SWIM IOP) and `OSSMskPScc` (offset `$007`, SCC IOP).
 
 | Value | Meaning                                                    |
@@ -111,8 +111,8 @@ the shipping POST pass; neither is described by any Apple document.
 ### 2.4 Pending / status registers (`$200`–`$203`)
 
 The pending state is a 16-bit bitmap, one bit per source, readable as a big-endian word at
-`$202` (Apple's internal software symbol for it: `OSSIntStat`; Apple's prose calls it the
-"Interrupt Flags register" of the OSS [1] p. 393):
+`$202` (`OSSIntStat`; Apple's documentation calls it the "Interrupt Flags register" of the OSS
+[1] p. 393):
 
 | Byte  | Bits          | Meaning                          |
 | ----- | ------------- | -------------------------------- |
@@ -378,13 +378,8 @@ The autovector handler for level N, as reconstructed from ROM handler code [5]:
 4. Write 1s to the serviced bits at `$202`/`$203` to clear them.
 
 Concrete ROM example (SCSI bulk read): the wrapper raises source 9 on transfer
-completion; the driver's wait loop spins on bit 9 of the pending byte at `$202`:
-
-```
-@waitForIntr
-        btst.b  #1, (a1)        ; a1 = OSS + $202; bit 1 = source 9
-        beq.s   @waitForIntr
-```
+completion; the driver's wait loop spins on source 9 — bit 1 of the pending byte at `$202` — until it
+sets.
 
 IOP interrupts are the same shape: the IOP firmware raises `iopInt0Active`/`iopInt1Active` in its
 status/control register, asserting `/HINT`; the OSS bit (6 or 7) follows the line; the host
@@ -442,9 +437,8 @@ priority assignment is not documented in the available material (§6).
 1. **Source-numbering conflict.** An A/UX-header-derived numbering used by third-party
    operating-system code assigns pending bits 6–9 as sound, SCSI, ISM IOP, SCC IOP,
    contradicting the ROM-anchored numbering of §2.6 (SWIM IOP = 6, SCC IOP = 7, ASC = 8,
-   SCSI = 9). The ROM disassembly, Apple's own internal software symbols (`OSSIntIOPSWIM = 6`,
-   `OSSIntIOPSCC = 7`, `OSSIntSCSI = 9`) and the RPU's "IRQ14" all support the numbering used
-   here; the discrepancy is unresolved.
+   SCSI = 9). The ROM disassembly (`OSSIntIOPSWIM` = 6, `OSSIntIOPSCC` = 7, `OSSIntSCSI` = 9 as names) and
+   the RPU's "IRQ14" support the numbering used here; the discrepancy is unresolved.
 2. **Canonical Mac OS level assignment.** The observed boot state (§4.3) and a secondary
    reconstruction disagree on NuBus (2 vs 3), VIA1 (1 vs 6) and ASC (2 vs 5). Which set the
    shipping System 6/7 Start Manager writes on real silicon — and whether A/UX differs — is
