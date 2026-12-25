@@ -895,10 +895,11 @@ static value_t answer_udif_handle(io_leaf_t *j) {
 // A message for an errno a writer returned, quota first: in the browser a
 // full origin is what ENOSPC means.
 static void udif_errmsg(io_leaf_t *j, const char *what, int rc) {
+    const char *path = j->a ? j->a : "the image"; // (a copy that ran out of memory)
     if (rc == -ENOSPC || rc == -EDQUOT)
-        snprintf(j->err, sizeof j->err, "not enough storage to %s '%s'", what, j->a);
+        snprintf(j->err, sizeof j->err, "not enough storage to %s '%s'", what, path);
     else
-        snprintf(j->err, sizeof j->err, "%s '%s' failed: %s", what, j->a, strerror(rc < 0 ? -rc : EIO));
+        snprintf(j->err, sizeof j->err, "%s '%s' failed: %s", what, path, strerror(rc < 0 ? -rc : EIO));
 }
 
 static int work_udif_open(io_leaf_t *j) {
@@ -935,6 +936,12 @@ static udif_writer_t *udif_handle(io_leaf_t *j, int h) {
     return g_udif[h];
 }
 
+// The path handle `h` writes, for messages: never NULL, even when copying
+// it ran out of memory at open.
+static const char *udif_path(int h) {
+    return g_udif_path[h] ? g_udif_path[h] : "the image being written";
+}
+
 static void udif_release(int h) {
     g_udif[h] = NULL;
     free(g_udif_path[h]);
@@ -949,7 +956,7 @@ static int work_udif_append(io_leaf_t *j) {
     int rc = udif_writer_append(w, g_xfer, (size_t)u->len);
     if (rc) {
         free(j->a);
-        j->a = gs_strdup(g_udif_path[u->handle]);
+        j->a = gs_strdup(udif_path(u->handle));
         udif_errmsg(j, "write", rc);
     }
     udif_writer_progress(w, &u->st);
@@ -962,7 +969,7 @@ static int work_udif_finish(io_leaf_t *j) {
     if (!w)
         return -EBADF;
     free(j->a);
-    j->a = gs_strdup(g_udif_path[u->handle]);
+    j->a = gs_strdup(udif_path(u->handle));
     udif_release(u->handle);
     int rc = udif_writer_finish(w, &u->st); // frees the writer either way
     if (rc)
@@ -972,6 +979,18 @@ static int work_udif_finish(io_leaf_t *j) {
 
 static int work_udif_abort(io_leaf_t *j) {
     udif_job_t *u = (udif_job_t *)j->ud;
+    if (u->handle == -1) {
+        // Every handle: the recovery for a caller that lost track of its
+        // own (a page that went away mid-upload).
+        for (int h = 0; h < FILES_UDIF_HANDLES; h++) {
+            udif_writer_t *w = g_udif[h];
+            if (w) {
+                udif_release(h);
+                udif_writer_abort(w);
+            }
+        }
+        return 0;
+    }
     udif_writer_t *w = udif_handle(j, u->handle);
     if (!w)
         return -EBADF;
@@ -1357,7 +1376,8 @@ static DEF_METHOD(files_method_udif_finish) {
     return udif_dispatch("", NULL, u, work_udif_finish, answer_udif_stats, "files.udif_finish");
 }
 
-// `files.udif_abort(handle)` -- abandon the image and remove the partial file.
+// `files.udif_abort(handle)` -- abandon the image and remove the partial file;
+// handle -1 abandons every image being written.
 static DEF_METHOD(files_method_udif_abort) {
     udif_job_t *u = calloc(1, sizeof *u);
     if (u)
@@ -1646,7 +1666,7 @@ static const member_t files_members[] = {
     {.kind = MK_METHOD,
      .name = "udif_abort",
      .flags = M_CAT_INTERNAL,
-     .doc = "Abandon the image being written and remove the partial file",
+     .doc = "Abandon the image being written and remove the partial file (handle -1: every one)",
      .method = {.ui_flags = MM_IO,
                 .args = files_udif_handle_args,
                 .nargs = 1,
